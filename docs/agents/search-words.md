@@ -1,39 +1,46 @@
-# Building a search word
+# Build a search word
 
-## Steps
+For local checks use `npm run search` or `npm run side-by-side -- --ours`.
 
-1. **Measure on Scryfall** with `npm run scryfall:search`. Measure each comparison, a bad value, a pattern (`/…/`), negation, and every value the ticket names. Measure a rule that drops or folds characters for every kind of character the data holds, not just the examples' (#167 dropped every mark, though Scryfall keeps brackets). Look up each card you name in the `localcardboard` database first.
-2. **Record the measurements** in `docs/research/scryfall-search.md` §2, as a bold-titled block with the date. Write what we do differently under "What we do" or "Not followed", with the reason. A field value Scryfall silently answers with nothing can still be ignored here with a warning (Ronny, Nov 1, 2026). Follow Scryfall when the comparison makes the term a name word (LCB-168, Ronny, Dec 1, 2026): read `is>land` as `island`.
-3. **Write the tests first**, in the word group's test file.
-4. Register the [word](../../src/lib/search/words.ts) in its group. Route a new kind through `WORD_GROUPS`. Put helpers shared by Postgres and the daemon in [sql-helpers.ts](../../src/db/search/sql-helpers.ts).
-5. **Show it on the full card database** with `npm run search`, every search you measured in one `--each` call. When the change touches what every search runs, also run `npm run search -- --every-word`, which must end with 0 slow and 0 refused. It runs each word on `include:unstocked`, so it finds cards with no shop stock, and counts the searches that found 0 cards. On the full card database those are words with no paper card, such as `st:alchemy`. Compare counts like for like: ours with `include:unstocked` (and `include:extras` when Scryfall's side has `--extras`), Scryfall's with `game:paper`, because our database holds paper printings and no real stock yet.
+Plain `side-by-side` and `scryfall:search` can [contact Scryfall](data-sources.md#scryfall-and-mtgjson). They reuse [saved answers](../../src/lib/scryfall/saved-answers.ts) for the same query and options in the current half-day window. Each uncached page costs a request. `--ask-again` bypasses saved answers. `scryfall:get` requests the URL directly.
+
+1. Check example cards in the local catalogue first. With `npm run scryfall:search`, measure each comparison, a bad value, a pattern (`/…/`), negation and every requested value. For folding, test each kind of character present. Scryfall keeps brackets in set names (#167).
+2. Add a dated block with a bold title to [research §2](../research/scryfall-search.md#2-the-grammar). Explain differences under “What we do” or “Not followed”. Ronny allows ignoring a value with a warning where Scryfall silently finds nothing. Follow Scryfall for comparisons read as names, such as `is>land` matching `island` (LCB-168).
+3. Write the group tests first. Register the [word](../../src/lib/search/words.ts) and route new groups through [WORD_GROUPS](../../src/db/search/engine.ts). Keep shared SQL in [sql-helpers.ts](../../src/db/search/sql-helpers.ts).
+4. Repeat the measurements on the full local catalogue in one `npm run search -- --each` call. Quote each query separately. This gives summaries only.
+5. For changes shared by all searches, run `npm run search -- --every-word`. It times [each listed value the registry implements](../../test/search-word-list.test.ts) with `include:unstocked`. Display options run on `game:paper`. Test free text, aliases and comparisons separately. Slow or refused searches, unmatched land names and missed exact names fail the check. Investigate zero matches even though they pass.
+6. The tools default to `game:paper` on Scryfall's side to match our catalogue. Locally use **both** `--place 0,0 --miles 1` to exclude shop copies and `include:unstocked` to admit matches without copies. Omitting the area counts all listed shops. Verify `Coverage: no-shops` on a single query. Match `--extras` with `include:extras`.
 
 ## Check both search paths
 
-Give the [SQL engine](../../src/db/search/engine.ts) and the [daemon](../../src/db/search/daemon-search.ts) the same text, search area and stock. Add a case to the word group's tests, such as [copy matching](../../test/search-copies.test.ts), and the [daemon comparison](../../test/search-daemon.test.ts). Check the matching printings, shops, shop prices and warnings.
+[One copy](../../test/search-copies.test.ts) must fit all required copy filters. A $1 nonfoil and a $6 foil cannot satisfy `is:foil shopprice<5` together.
 
-Build with `npm run searchd:build`. Run `LCB_SEARCH_DAEMON_TESTS=required npm test -- test/search-daemon.test.ts` and the group's tests on local Postgres. Follow the [daemon and fallback recipe](../../.agents/skills/verify-localcardboard/features/search-daemon.md) to prove which path answered. Then [follow a result to a shop](journeys.md#find-a-card).
+Add [copy words](../../src/db/search/copy-words.ts) through the existing conditions for a copy and for the printing alone. Use [NEEDS_A_COPY](../../src/db/search/word-group.ts) for terms like `shop:` that require a copy even when negated. **Otherwise never null** means each SQL condition must return true or false. A null loses the row [even under negation](../../test/search-negation.test.ts).
 
-## Copy words
+Add the same case to the group tests and [daemon comparisons](../../test/search-daemon.test.ts). Give Postgres and the [daemon](../../src/db/search/daemon-search.ts) identical text, area and stock. Compare printing IDs, order, shops, shop prices and warnings. On [throwaway Postgres](testing.md#running-tests), build with `npm run searchd:build` and run the group tests plus `LCB_SEARCH_DAEMON_TESTS=required npm test -- test/search-daemon.test.ts`. [Prove which path answered](../../.agents/skills/verify-localcardboard/features/search-daemon.md), then [follow a result to a shop](journeys.md#find-a-card).
 
-- Add [copy words](../../src/db/search/copy-words.ts) without changing `copies.ts` or `engine.ts`. Use [NEEDS_A_COPY](../../src/db/search/word-group.ts) when a printing alone cannot match.
-- To count on the printings alone, as Scryfall does, pass `--place 0,0 --miles 1` to `npm run search`.
+## Measuring against Scryfall
 
-## Comparing printings with Scryfall's
+`npm run side-by-side` compares counts for the [query list](../../src/tools/side-by-side.txt). It applies step 6 automatically. `--only q01,q02` narrows either mode. Explain differences in [the comparison notes](../research/search-vs-scryfall.md). Keep each ticket's additions in separate blocks for merging.
 
-For a `prefer:`, `unique:` or `order:` change, compare which printing shows each card, not only the counts:
+For `prefer:`, `unique:` or `order:`, compare every page of one query at a time. Spell out `game:paper` because Scryfall rejects display options inside the helper's brackets. Use `unique:art` in the query. Scryfall's `--unique art` treats extras differently.
 
 ```sh
 q='t:pest prefer:oldest'
 npm run -s scryfall:search -- --names all --ids "$q game:paper" > scryfall.txt
 npm run -s search -- --page all --ids --place 0,0 --miles 1 "$q include:unstocked" > ours.txt
-diff scryfall.txt ours.txt
 ```
 
-Each line `diff` shows past the counts is a card the two sides show by different printings, or one only one side finds. `--names all` costs one Scryfall search for each 175 cards, so run one at a time.
+Check for refusals even at zero results. Review totals, warnings, printing details and cache messages separately. Extract only IDs, keeping duplicates.
 
-## Comparing a list of searches
+```sh
+for side in scryfall ours; do
+  sed -nE 's/^  ([[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12})  .*/\1/p' "$side.txt" > "$side.ids"
+  LC_ALL=C sort "$side.ids" > "$side.sorted"
+done
+wc -l scryfall.ids ours.ids
+diff -u scryfall.sorted ours.sorted
+diff -u scryfall.ids ours.ids
+```
 
-`npm run side-by-side` runs the test searches in `src/tools/side-by-side.txt` on both sides. Explain each difference in `docs/research/search-vs-scryfall.md`.
-
-Tickets built at the same time each add a block to a group file, a test file, entries in `words.ts` and research note §2. Keep each addition in its own block, so merging keeps both sides.
+Check ID counts against the totals. A sorted difference means a printing or its frequency changed. If only the second diff changes, the same printings moved.

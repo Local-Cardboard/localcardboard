@@ -1,11 +1,11 @@
 # Local Cardboard
 
-Local Cardboard helps Magic players find a card in stock at a local game shop and sends them to the shop to buy it. The pilot covers Tulsa. Scryfall supplies card data and MTGJSON supplies market prices. Shops choose how to share their stock.
+Local Cardboard helps Magic players find cards in stock nearby, compare shop prices and buy at the shop. The Tulsa pilot is in development. Live stock feeds are planned.
 
-This repository holds the backend. The player-facing UI lives in a separate repository.
+This repository holds the API, database schema, imports and search daemon. The [player web app](https://github.com/Local-Cardboard/localcardboard-web) lives separately.
 
-- [Decisions by task](docs/adr/README.md) links each choice to its reasons, current status and evidence.
-- [Architecture](docs/architecture.md) lists the live routes and how they get their data. The [player API contract](docs/api/README.md) types every reply for the web app. [Card details](docs/api/cards.md) show printings, market prices and local copies.
-- [Agent guide](AGENTS.md) covers setup and points to the guides for each task.
-- [Dev card assets](docs/agents/dev-assets.md) shows how to fetch a printing, its faces, pictures, market prices and rulings for a frontend preview.
-- [December 11 backend review](docs/backend-review.md) follows a player from a card name to a shop and shows where the trip breaks down.
+- Start with [installation and task guides](AGENTS.md), [testing](docs/agents/testing.md) or [player journey verification](.agents/skills/verify-localcardboard/SKILL.md).
+- See [local development](docs/agents/local-dev.md) for shared services and [card assets](docs/agents/dev-assets.md) for frontend previews.
+- Follow the [routes and data flow](docs/architecture.md#3-system-overview). The [player API guide](docs/api/README.md) explains the [JSON reply types](docs/api/contract.ts), [card details and shop offers](docs/api/cards.md).
+
+December 2026 reviews cover the [card-to-shop journey](docs/backend-review.md) and [backend architecture](docs/audit/backend-architecture-audit.md).
