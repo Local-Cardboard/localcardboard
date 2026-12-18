@@ -12,12 +12,12 @@ export function cardsWhose(test: SQL): SQL {
 
 // A card's printings in every game, for the counts Scryfall takes over all of them (the
 // print counts and is:unique; #166): the printings search reads, and the digital-only
-// ones the Scryfall import keeps of those it skips, never shown or searched themselves
-// (decision 31). A printing is `paper` for paperprints and papersets when it is
+// ones the Scryfall import keeps of those it skips, never shown or searched themselves.
+// A printing is `paper` for paperprints and papersets when it is
 // one of ours or in a paper set, as card_set holds every set Scryfall lists but its
 // digital ones, so an Arena-only printing in a paper set counts. A paper set that isn't
 // missing, and the printing's own: one that took a dropped set's code leaves the dropped
-// set's digital-only printings digital (decision 145).
+// set's digital-only printings digital.
 const inPaperSet = ownSetIsOne(digitalPrinting, isCurrent(cardSet));
 const digitalCard = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
 const everyGame = sql`(
@@ -70,7 +70,7 @@ const joke = alias(cardPrinting, "joke");
 // without an acorn stamp, a sticker sheet or a token that isn't silver-bordered (the
 // Happy Holidays Treasure); or it is a playtest card, in any set; or it is
 // silver-bordered and not a token (the Secret Lair Ponies; Unstable's tokens aren't).
-// The set is the printing's own (decision 145).
+// The set is the printing's own.
 const playtest = hasPromoType("playtest", joke);
 const funnySet = sql`${cardSet.setType} = 'funny'`;
 const inFunnySet = ownSetIsOne(joke, funnySet);
@@ -99,7 +99,7 @@ export function hasJokePrinting(when: SQL): SQL {
     LIMIT 1`;
 }
 
-// is:funny's test, never null: false for a printing with no oracle ID (decision 47),
+// is:funny's test, never null: false for a printing with no oracle ID,
 // and no null in the list, so -is:funny keeps every other printing. The IN can then be
 // a join on the oracle ID index, which COALESCE around it rules out.
 const jokeCardsWithIds = jokeCards(sql`${joke.oracleId} IS NOT NULL AND ${jokePrinting}`);
@@ -107,7 +107,7 @@ export const funnyCard: SQL = sql`(${cardPrinting.oracleId} IS NOT NULL
   AND ${cardPrinting.oracleId} IN (${jokeCardsWithIds}))`;
 
 // Every printing of a card one of whose printings lists related cards, as Scryfall's
-// is:related finds. EXISTS, not IN: a printing with no oracle ID (decision 47) would put a
+// is:related finds. EXISTS, not IN: a printing with no oracle ID would put a
 // null in the list, and -is:related would find nothing.
 const related = alias(cardPrinting, "related");
 export const relatedCard = sql`EXISTS (SELECT FROM ${cardPrinting} AS related

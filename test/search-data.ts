@@ -82,7 +82,7 @@ export function searchData(fixtures: {
   return { also: layers.also };
 }
 
-// These tests load no stock, so they search every card (decision 60).
+// These tests load no stock, so they search every card.
 export async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
   const searched = `${text} include:unstocked`;
   const result = await search(database.db, { text: searched, ...options });

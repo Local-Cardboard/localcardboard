@@ -10,13 +10,13 @@ A player can [search](../../src/db/search/search-endpoint.ts) even when [suggest
 
 Save page 3 of a search with five matches and `pageSize=2`. Reopen it after a shop runs out and only four cards still match. Expect `page: 3`, `lastPage: 2` and `cards: []`. When `page > lastPage`, offer the last page. If the player opens it, change only `page` in the URL. Check the two cards against the same filters, search area and sort order.
 
-Try [suggestions](../../.agents/skills/verify-localcardboard/features/suggest.md) for `lightnig bolt`. [Search](../../.agents/skills/verify-localcardboard/features/search.md) for the suggested name. Keep the card key. The [picture](../adr/0069-representative-printing.md) can show a different printing from the one behind a [shop price](../adr/0068-shop-and-shopprice-words.md). Repeat with `shop:<slug> unique:prints` to see which printings the shop offers. To [follow a shop link](#follow-a-shop-link) from one of those printings, set `SHOP` to its shop slug and `GO` to that shop's `goPath`. The link records page `search` and the pictured printing.
+Try [suggestions](../../.agents/skills/verify-localcardboard/features/suggest.md) for `lightnig bolt`. [Search](../../.agents/skills/verify-localcardboard/features/search.md) for the suggested name. Keep the card key. The picture can show a different printing from the one behind a shop price. Repeat with `shop:<slug> unique:prints` to see which printings the shop offers. To [follow a shop link](#follow-a-shop-link) from one of those printings, set `SHOP` to its shop slug and `GO` to that shop's `goPath`. The link records page `search` and the pictured printing.
 
 Open [card details](../api/cards.md) with the suggestion's key and no printing. With stock in the area, expect a printing a counted shop has, the same one an unfiltered search pictures. Check the [default printing tests](../../test/card-default-printing.test.ts). Resolve each face's `image` against the reply's URL. Pick a printing from `printings`. Open its `scryfallId` by both routes and compare the selected printing and faces. A missing selection gives alternatives. Check the [endpoint tests](../../test/card-endpoint.test.ts). Keep the search area on both requests. Compare `shopCount` with the number of shops on the selected printing.
 
 [Open the search picture and the shop price](../api/cards.md#open-a-picture-or-a-shop-price) separately. Use the same card key, displayed printing and area. For the price, add the original `q`, the chosen shop's `shop` slug and its quoted `price`. Compare `offer.matches` with the [stock lines](../../test/card-offer.test.ts). If there are matches, open one by its Scryfall ID. For the [shop link](#follow-a-shop-link), set `SHOP` to `offer.shop` and `GO` to that match’s `goPath`. It records page `card` and the match’s printing, even when the picture shows another. An unavailable offer has no matches and no link. On a fresh copy, use the [stock recipe](../../.agents/skills/verify-localcardboard/features/stock-import.md) to change the shop price and then withdraw the line. Reopen the old link each time. Check both prices and the empty result when no priced match remains.
 
-Check [stock coverage](../api/cards.md#find-copies-of-the-selected-printing) against the [shop list](../../.agents/skills/verify-localcardboard/features/shops.md). Count shops with `noStockYet: false` and compare with `shopsWithArrivals`. For an empty list of shops with copies, distinguish missing stock reports from an accepted empty list. See the [stock tests](../../test/card-stock.test.ts) and [decision 7](../adr/0007-one-stock-table.md).
+Check [stock coverage](../api/cards.md#find-copies-of-the-selected-printing) against the [shop list](../../.agents/skills/verify-localcardboard/features/shops.md). Count shops with `noStockYet: false` and compare with `shopsWithArrivals`. For an empty list of shops with copies, distinguish missing stock reports from an accepted empty list. See the [stock tests](../../test/card-stock.test.ts).
 
 Open a printing with a positive shop count. Use its ID as `PRINTING`. Check the stock lines and `openNow` against the shop's hours in its time zone. Keep the shop's slug as `SHOP` and its `goPath` as `GO`, then [follow the shop link](#follow-a-shop-link).
 
@@ -24,7 +24,7 @@ Check [suggestions](../../test/suggest-endpoint.test.ts), [search replies](../..
 
 ## Check a deck
 
-Keep unresolved entries visible in [deck replies](../../src/lib/deck/deck-endpoint.ts). Check `shopsLeftOut` and `mayHaveMore` before describing a shortfall. See [matching](../adr/0127-deck-matching-existing-tables.md), [deck tests](../../test/deck-check.test.ts) and [route tests](../../test/deck-endpoint.test.ts).
+Keep unresolved entries visible in [deck replies](../../src/lib/deck/deck-endpoint.ts). Check `shopsLeftOut` and `mayHaveMore` before describing a shortfall. See [deck tests](../../test/deck-check.test.ts) and [route tests](../../test/deck-endpoint.test.ts).
 
 Try the [pasted deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md) with one stocked card. These examples use Bash and jq.
 
@@ -62,7 +62,7 @@ Expect 302 to that shop and one new row with the slug, the link's `from` (`card`
 
 ## Publish stock
 
-Distinguish a [first empty delivery](../adr/README.md#read-stock-and-accept-a-delivery) from unknown stock. Check [arrivals](../../test/stock.test.ts), [shop imports](../../test/import-shops.test.ts) and [shop listings](../../test/shops-endpoint.test.ts).
+Distinguish a first empty delivery from unknown stock. Check [arrivals](../../test/stock.test.ts), [shop imports](../../test/import-shops.test.ts) and [shop listings](../../test/shops-endpoint.test.ts).
 
 Use the [stock recipe](../../.agents/skills/verify-localcardboard/features/stock-import.md) for deliveries. To check a listing change on the copy, first search for `shop:<slug> name:/^Lightning Bolt$/ unique:prints` and find the deck's printing. Then hide that shop using a temporary copy of the shop file.
 

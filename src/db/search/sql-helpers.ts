@@ -246,7 +246,7 @@ export function placeNamed(value: string): Place | undefined {
 }
 
 // A word of fewer than three letters and digits has no trigram, so the folded name index
-// returns every printing for it (decision 120).
+// returns every printing for it.
 export function hasTrigram(matched: string): boolean {
   return matched.replace(/[^a-z0-9]/g, "").length >= 3;
 }

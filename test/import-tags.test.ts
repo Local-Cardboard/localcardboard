@@ -560,14 +560,14 @@ describe("one tag file", () => {
       parentIds: [tagIds.sacrificeMatters],
     });
 
-    // Every tagging, by oracle ID, though no printing is loaded (decision 57).
+    // Every tagging, by oracle ID, though no printing is loaded.
     expect(await taggingCount()).toBe(FUNCTION_TAGGINGS);
     expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toEqual([
       "322f44f0-e6da-4ee0-b474-e7d5e9a461c5",
     ]);
     expect(await taggingsOf(tagIds.synergySacrificeSelf)).toHaveLength(15);
     expect(await taggingsOf(tagIds.sacrificeMatters)).toEqual([]);
-    // A tagging is its tag and what it tags; no weight or annotation (decision 57).
+    // A tagging is its tag and what it tags; no weight or annotation.
     const [one] = await database.db.select().from(tagging).limit(1);
     expect(Object.keys(one!).sort()).toEqual(["illustrationId", "oracleId", "tagId"]);
     expect(one!.illustrationId).toBeNull();

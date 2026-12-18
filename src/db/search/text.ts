@@ -29,7 +29,7 @@ export const textWords: WordGroup = {
 // `t:` matches inside the whole type line across faces, whatever its capitals. But a word
 // or phrase that names a type Scryfall knows matches only that whole type, in the type
 // line or given by the rules text (#101, #102). The known types are Scryfall's type
-// catalogs, which each Scryfall import stores in card_type (decision 58).
+// catalogs, which each Scryfall import stores in card_type.
 function typeCondition(term: Term, { narrowedByName }: SearchContext): SQL {
   const inside = textMatches(cardPrinting.typeLine, term);
   if (term.form === "regex") return inside;

@@ -56,7 +56,7 @@ export const relatedLines: string[] = jsonLines("test/fixtures/search/related.js
 export const layoutLines: string[] = jsonLines("test/fixtures/search/layouts.jsonl");
 
 // A made-up reversible card whose sides are different cards, so its printing has no
-// oracle ID (decision 47): Mechtitan's reversible printing (sld 1969, in layoutLines)
+// oracle ID: Mechtitan's reversible printing (sld 1969, in layoutLines)
 // with its back given another card's oracle ID. No real printing is one (Nov 4, 2026).
 export const TWO_CARD_REVERSIBLE_ID = syntheticId(189);
 const MECHTITAN = "Mechtitan // Mechtitan";
@@ -132,8 +132,7 @@ export function searchLine(name: string, set?: string): string {
 
 // A made-up printing: `base` with a new Scryfall ID and collector number, and
 // `changes` on top. A key set to undefined is left out. One moved to another set names
-// that set's ID too (setIdOf), as a printing's own set is the one its ID names
-// (decision 145).
+// that set's ID too (setIdOf), as a printing's own set is the one its ID names.
 export function editedLine(base: string, n: number, changes: Record<string, unknown>): string {
   const movedSet = typeof changes.set === "string" ? { set_id: setIdOf(changes.set) } : {};
   return JSON.stringify({
@@ -312,7 +311,7 @@ export interface TestStockLine {
 // Writes made-up stock lines through the stock module, from the source "test", one
 // shop's whole stock at a time (only tests and the dev seeder write made-up stock). Each shop is named by slug; by default a line is one Near Mint English
 // nonfoil copy at $1.00. Each call replaces the named shops' earlier test stock: it
-// arrives after the last call's, even in the same millisecond (decision 142). Gives the
+// arrives after the last call's, even in the same millisecond. Gives the
 // time it arrived.
 let lastArrival = 0;
 export async function loadStock(database: TestDatabase, lines: TestStockLine[]): Promise<Date> {
@@ -341,7 +340,7 @@ export async function loadStock(database: TestDatabase, lines: TestStockLine[]):
 }
 
 // Marks printings missing, as the Scryfall import does when Scryfall stops listing
-// them (decision 33). The full card database has none (Oct 30, 2026), so only a
+// them. The full card database has none (Oct 30, 2026), so only a
 // fixture can show one.
 export async function markMissing(database: TestDatabase, scryfallIds: string[]): Promise<void> {
   const ids = sql.join(
@@ -384,7 +383,7 @@ export interface TestMarketPrice {
 // Loads TCGplayer market prices, one per printing and finish, by running the price import
 // through the fake MTGJSON (#428): each printing gets a made-up MTGJSON ID and a row in
 // the card ID list, and each price a row in the price file, so only what the import stores
-// goes in (decision 65's `usd`). A price the import wouldn't store, in a finish the
+// goes in. A price the import wouldn't store, in a finish the
 // printing doesn't come in, say, fails the load. Skip empty files because the
 // importer rejects files without TCGplayer prices.
 export async function loadPrices(database: TestDatabase, prices: TestMarketPrice[]): Promise<void> {
@@ -450,12 +449,12 @@ function mtgjsonId(scryfallId: string): string {
   ].join("-");
 }
 
-// A small tag tree for the tag words (#117–#122; decision 57), tagging
+// A small tag tree for the tag words (#117–#122), tagging
 // searchLines' printings. Made up, with Scryfall's own slugs, labels and aliases where a
 // later ticket searches one. Each tag is its own entry, so a ticket can add tags or
 // taggings without touching the others'. A tagging is a card's name in searchLines (its
 // oracle ID for a function tag; for an art tag its picture, `#1` for its back face's),
-// or an ID we hold no printing of, as the tag files carry (decision 57).
+// or an ID we hold no printing of, as the tag files carry.
 export interface TestTag {
   id: string;
   kind: TagKind;

@@ -110,7 +110,7 @@ BASE=$($V doctor | awk '/^prod site / {print $3}')
 $V run broad-postgres -- node deploy/check/broad-search.mjs "$BASE" postgres
 ```
 
-Even on failure, restore with `$V web start prod` and check `$V doctor`. Require daemon activity with fallback off. Compare totals and hashes by query. Record p95 and failures. The [targets](../../../../docs/adr/0167-broad-search-speed.md) apply to the [rehearsal box](../../../../docs/agents/server.md#time-broad-searches).
+Even on failure, restore with `$V web start prod` and check `$V doctor`. Require daemon activity with fallback off. Compare totals and hashes by query. Record p95 and failures. The [speed targets apply to the rehearsal box](../../../../docs/agents/server.md#time-broad-searches).
 
 ### Compare missing and empty reports
 

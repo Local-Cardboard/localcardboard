@@ -41,7 +41,7 @@ describe("the lists and flags", () => {
 
   it("find no digital printing, with no warning, and leave out none when negated", async () => {
     // Scryfall: is:digital gives 9,161 printings, is:digital game:paper none. Our card file has
-    // no digital printing (decision 31).
+    // no digital printing.
     const { cards, warnings } = await find("is:digital");
     expect(cards).toEqual([]);
     expect(warnings).toEqual([]);

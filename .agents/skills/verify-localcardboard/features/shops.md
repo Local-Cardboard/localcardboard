@@ -1,6 +1,6 @@
 # Shops
 
-The site lists the counted shops at `/api/shops` as JSON: each shop's name, street, city, state, postal code, phone, website, map point, time zone, hours, weekly events and the date its schedule was checked. Each shop also says whether it is open now, and lists its events this week with their dates, both worked out at the moment of the request in the shop's time zone. With a search area it lists only the shops inside it, nearest first, each with its distance in miles. A shop that is not listed never appears. A shop with no stock arrival on record carries `"noStockYet":true`, whatever its inventory route (decision 162).
+The site lists the counted shops at `/api/shops` as JSON: each shop's name, street, city, state, postal code, phone, website, map point, time zone, hours, weekly events and the date its schedule was checked. Each shop also says whether it is open now, and lists its events this week with their dates, both worked out at the moment of the request in the shop's time zone. With a search area it lists only the shops inside it, nearest first, each with its distance in miles. A shop that is not listed never appears. A shop with no stock arrival on record carries `"noStockYet":true`, whatever its inventory route.
 
 ## Sub-features
 

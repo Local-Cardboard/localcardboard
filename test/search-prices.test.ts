@@ -24,8 +24,8 @@ import {
   testShops,
 } from "./search-fixtures";
 
-// The price words (#109): `usd`, TCGplayer's market price as on Scryfall (decision
-// 65), and our own `shopprice`, the shop's price for its copy (decision 68). Both are
+// The price words (#109): `usd`, TCGplayer's market price as on Scryfall,
+// and our own `shopprice`, the shop's price for its copy. Both are
 // copy words, under the fitting copy rule (search-copies.test.ts): on a copy, `usd`
 // tests the printing's market price in the copy's finish; for a card with no fitting
 // copy, Scryfall's one price for the printing: nonfoil, else foil, else etched

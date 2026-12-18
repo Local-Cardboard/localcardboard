@@ -560,7 +560,7 @@ describe("importPrices: the merge and the brake", () => {
   });
 });
 
-// MTGJSON lists each of its IDs once, in its card or its token ID list (decision 39). The
+// MTGJSON lists each of its IDs once, in its card or its token ID list. The
 // card list is staged before the token list, and each list in file order, so `first` and
 // `second` below are the order the two listings of one ID are staged in.
 describe("importPrices: an MTGJSON ID listed twice", () => {

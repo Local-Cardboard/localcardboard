@@ -13,8 +13,8 @@ import { inList, layoutIn, token } from "./sql-helpers";
 import { funnyPrinting, hasJokePrinting } from "./card-printings";
 import { setTypeIs } from "./set-lookup";
 
-// Extras are left out of results unless the search names them, as on Scryfall (decision
-// 55; research note §2, "Extras"), or says include:extras, which the engine reads (#99).
+// Extras are left out of results unless the search names them, as on Scryfall
+// (research note §2, "Extras"), or says include:extras, which the engine reads (#99).
 // The rules stay together here so each change is one edit.
 
 // The layouts of emblems, art-series cards, planes and phenomena, schemes and

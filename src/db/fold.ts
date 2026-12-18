@@ -66,7 +66,7 @@ export function nameAsSpaced(text: SQL): SQL {
 const DROPPED_FROM_NAMES = ` !"$%&'()*,-./:;<>?@[\\]_\`{|}…«»¿¡®꞉、–—‘’“”\u0085\u200b\u2011`;
 const DROPPED = new Set(DROPPED_FROM_NAMES);
 // Written out, not sent as a value, so the exact names index can be built on it; a change
-// to the list needs a migration building that index again (decision 123).
+// to the list needs a migration building that index again.
 const DROPPED_IN_SQL = sql.raw(`'${DROPPED_FROM_NAMES.replaceAll("'", "''")}'`);
 
 // The letters Unicode's decomposition leaves whole that Scryfall reads as others in a name
@@ -109,7 +109,7 @@ export function nameLowered(text: SQL): SQL {
 // The letters nameLettersAsRead reads as others, read so in SQL: those read as one letter
 // by one translate, the others each by a replace. Written out, not sent as values, so the
 // folded name column and the name indexes can be built on them; a change to the letters
-// needs a migration building those again (decision 123). Æ is left to unaccentedLower.
+// needs a migration building those again. Æ is left to unaccentedLower.
 function lettersAsReadInSql(text: SQL): SQL {
   const translated = sql`translate(${text}, ${TRANSLATED.from}, ${TRANSLATED.to})`;
   return REPLACED.reduce((read, { from, to }) => sql`replace(${read}, ${from}, ${to})`, translated);

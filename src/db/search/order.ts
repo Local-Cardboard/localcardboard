@@ -61,7 +61,7 @@ const NAME_COLUMNS = [
   sql`${cardPrinting.name} AS name`,
 ];
 
-// Scryfall's name order (decision 55): folded_name ignores spaces, punctuation, accents
+// Scryfall's name order: folded_name ignores spaces, punctuation, accents
 // and capitals.
 const NAME = [sql`folded_name COLLATE "C"`, sql`name COLLATE "C"`];
 

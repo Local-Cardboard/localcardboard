@@ -76,7 +76,7 @@ describe("the layout words", () => {
     expect(await names("not:adventure is:reversible")).toEqual([MECHTITAN]);
   });
 
-  it("give each result its card's key, a reversible card's whose sides differ its printing's (decision 47)", async () => {
+  it("give each result its card's key, a reversible card's whose sides differ its printing's", async () => {
     await loadPrintings(database, [twoCardReversibleLine()]);
     const { cards } = await find(withExtras(`is:reversible or !"Gaea's Cradle"`));
     const keys = cards.map((card) => [card.name, card.cardKey]);

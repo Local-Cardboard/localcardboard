@@ -75,13 +75,13 @@ The Rust daemon scans a memory-mapped snapshot to keep [broad searches](agents/s
 
 A [standby](agents/server.md#check-the-search-standby) can take over when one reader stops or freezes, sparing Postgres the search load. Both readers depend on the same host, snapshot file and [publication in Postgres](agents/database.md#refresh-search-after-an-import).
 
-**External requests.** We import Scryfall's bulk card file to avoid a request per printing. Search uses local data ([decision 58](adr/0058-search-never-calls-scryfall.md)). The player API returns Scryfall image URLs. Only previews use the [development asset server](agents/dev-assets.md).
+**External requests.** We import Scryfall's bulk card file to avoid a request per printing. Search uses local data. The player API returns Scryfall image URLs. Only previews use the [development asset server](agents/dev-assets.md).
 
 **Deployment.** [GitHub Actions](../.github/workflows/) builds and tests the app. Its nightly import uses a disposable database for search checks. The [rehearsal box](agents/server.md) runs locally. The pilot will route browser API calls through [Cloudflare Tunnel](agents/server.md#per-client-deck-check-limit) to the Vultr server. The tunnel and scheduled production imports are planned work.
 
 ## 4. Stock ingestion (M4)
 
-The [stock importer](../src/imports/stock.ts) expects a [file](../src/lib/stock-file.ts) with exact printing IDs. The [arrival decisions](adr/README.md#read-stock-and-accept-a-delivery) cover freshness, empty lists and unknown stock.
+The [stock importer](../src/imports/stock.ts) expects a [file](../src/lib/stock-file.ts) with exact printing IDs. The [stock glossary](../GLOSSARY.md#stock) covers freshness, empty lists and unknown stock.
 
 The pilot will take real stock only through a route the shop agrees to. Shop replies decide which route to connect first.
 
@@ -91,7 +91,7 @@ The pilot will take real stock only through a route the shop agrees to. Shop rep
 | Scheduled export | The shop's inventory system emails or drops a stock file on a schedule | Daily or weekly | Depends on the inventory system |
 | Spreadsheet export | The shop exports a file and sends it | As fresh as the last export | Any shop, TCGplayer Pro shops included |
 
-Each planned route will match the shop's records to exact printings before calling the same stock module ([decision 7](adr/0007-one-stock-table.md)). The proposed lookup uses a TCGplayer product ID when present, otherwise name, set and collector number. The current file reader expects that work to be done already.
+Each planned route will match the shop's records to exact printings before calling the same stock module. The proposed lookup uses a TCGplayer product ID when present, otherwise name, set and collector number. The current file reader expects that work to be done already.
 
 Reading a storefront or shop website is ruled out, with or without the shop's permission. Read-only store access means the store system's API, with a key the shop issues. Shop hours and weekly events come from the shops, or from web-search drafts Ronny confirms, never from shop websites, Google Maps or Facebook.
 
@@ -100,7 +100,7 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 [`data/source-terms.json`](../data/source-terms.json) lists where each source's terms are, the date they were last read and what changed. It names each approver by role and never by name.
 
 - **US Census Bureau.** The national Gazetteer files supply [place names and representative points](../src/tools/gazetteer.ts) for cities and ZIP Code Tabulation Areas.
-- **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line. Every request carries an accurate User-Agent and follows the [shared request limit](agents/data-sources.md#scryfall-and-mtgjson), including downloads. Community tags are tracked by ID so a bad one hides quickly ([decision 57](adr/0057-oracle-and-art-tags.md)).
+- **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line. Every request carries an accurate User-Agent and follows the [shared request limit](agents/data-sources.md#scryfall-and-mtgjson), including downloads. Community tags are tracked by ID so a bad one hides quickly.
 - **MTGJSON.** Its developer approved our use (Oct 19, 2026) on one condition: the site credits MTGJSON and TCGplayer visibly, with the [brand assets](https://mtgjson.com/brand-assets/) unaltered and no implied endorsement. The developer, not a lawyer, sees no restriction on fees, and asked us to consider their [Patreon](https://patreon.com/mtgjson).
 - **Moxfield.** Its Director of Community approved checking a deck from its Moxfield link (Nov 6, 2026) on four terms. We never ask Moxfield for help with the undocumented API. Moxfield data stays free for every player. We follow the [request limit and user-agent rules](agents/data-sources.md#moxfield). A shop listing fee fits, as long as players never pay. Other deck sites have no agreement, so players paste a deck list.
 - **Wizards of the Coast.** The Fan Content Policy covers card names and images and constrains any future shop fee. Every page's footer shows the Fan Content notice, word for word: "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC."
@@ -109,7 +109,7 @@ Reading a storefront or shop website is ruled out, with or without the shop's pe
 
 **Security**, set up before launch: SSH keys only, a firewall, automatic updates, and Postgres closed to the internet. Shop API credentials live only on the server.
 
-**Privacy.** The search area travels separately from the search text so a shared search carries no location ([decision 73](adr/0073-search-text-holds-the-search.md)). Search and shop URLs can contain coordinates. Check proxy logs before launch. Typed places, deck lists and Moxfield links travel in a POST body.
+**Privacy.** The search area travels separately from the search text so a shared search carries no location. Search and shop URLs can contain coordinates. Check proxy logs before launch. Typed places, deck lists and Moxfield links travel in a POST body.
 
 The [request log](../src/lib/request-log.ts) marks shared deck checks and replies with `repeat: true`. Keep deck submissions, digests and replies out of logs and off disk. Sharing across processes through Postgres would persist a digest of the deck.
 
@@ -119,17 +119,15 @@ Each `shop_click` row counts one eligible click, including repeats. The total me
 
 Vultr automatic backups, nightly off-server exports and a production restore test remain launch work.
 
-## 7. Decisions
+## 7. API and web responsibilities
 
 The [shared engineering standard](engineering/STANDARD.md#before-writing-code) defines what the API and web app each own. The [shared decisions](https://github.com/Local-Cardboard/engineering/blob/main/DECISIONS.md) explain why.
 
 When a player checks a deck, the API reports [how many shops it could not check](../test/deck-check.test.ts) in `shopsLeftOut`. The [web app shows that count](https://github.com/Local-Cardboard/localcardboard-web/blob/main/test/pages.test.tsx) so the player knows the check was incomplete.
 
-[Find decisions by task](adr/README.md). Each entry links the reasons for the choice to the code, tests or policy that apply today.
-
 ## 8. Cost and scale-up path
 
-The [rehearsal box](agents/server.md) uses the pilot target of 2 CPUs and 4 GB. [Decision 3](adr/0003-one-vultr-server-in-dallas.md) records the original hosting trade-off. The estimates below use [Vultr pricing](https://www.vultr.com/pricing/) checked Oct 27, 2026.
+The [rehearsal box](agents/server.md) uses the pilot target of 2 CPUs and 4 GB. The estimates below use [Vultr pricing](https://www.vultr.com/pricing/) checked Oct 27, 2026.
 
 | Item | Cost / month |
 | --- | --- |
@@ -167,11 +165,11 @@ Ordered by likely impact.
 1. **A player may make a wasted trip.** Check both when the shop last supplied stock and whether search has loaded it. A deck check shows last updated on each line it uses. The search summary gives the lowest shop price without that time.
 2. **One server.** An import spike or a crash takes the site, database and imports down together. Accepted for the pilot (§8).
 3. **Fee legality rests on our own reading.** A shop fee still needs a check against the Fan Content Policy and TCGplayer's terms.
-4. **Memory may be tight** with Postgres, the backend server and imports on one server ([decision 3](adr/0003-one-vultr-server-in-dallas.md)). Builds run on GitHub Actions, each import run records its peak memory, and the server resizes without a rebuild.
-5. **Scryfall's rules can change.** Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". The site sells nothing to players. Imports fail loudly on a format change ([decision 39](adr/0039-shape-checks-and-odd-records.md)).
+4. **Memory may be tight** with Postgres, the backend server and imports on one server. Builds run on GitHub Actions, each import run records its peak memory, and the server resizes without a rebuild.
+5. **Scryfall's rules can change.** Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". The site sells nothing to players. Imports fail loudly on a format change.
 6. **Community tags can be wrong or vandalised.** Hide a bad tag by its ID.
 7. **Image formats can change.** The import checks each picture's WebP links (`thumb`, `grid`, `display`).
-8. **MTGJSON's `csv/` folder isn't on its downloads page** ([decision 43](adr/0043-mtgjson-csv-folder-nightly.md)). If it moves, prices go stale until M7's alert reports it.
+8. **MTGJSON's `csv/` folder isn't on its downloads page**. If it moves, prices go stale until M7's alert reports it.
 9. **Moxfield's API can change or vanish** without notice. A failed check tells the player to paste the deck list.
 10. **Hosting and pricing figures** were checked Oct 27, 2026 and will drift.
 

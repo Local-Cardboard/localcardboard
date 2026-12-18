@@ -20,7 +20,7 @@ import {
   tulsaArea,
 } from "./search-fixtures";
 
-// Our own shop: word (#110; decisions 68 and 73), a copy word under the fitting copy
+// Our own shop: word (#110), a copy word under the fitting copy
 // rule (search-copies.test.ts). The shop lookup behind it, counted shops with a name,
 // is tested in counted-shops.test.ts. The test shops: Test Downtown Games and Test Midtown Cards inside
 // the Tulsa area, Test OKC Collectibles outside it, Test Unlisted Hobby not listed.

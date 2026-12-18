@@ -15,7 +15,7 @@ import {
   syntheticPrinting,
 } from "./scryfall-fixtures";
 
-// A set Scryfall dropped, and the set that took its code (decision 145): what the
+// A set Scryfall dropped, and the set that took its code: what the
 // printings of each read of their own set, and what a code or name a player types reads.
 // The fixture's Star Trek set, trk, is the dropped one, as a memorabilia set, and a
 // made-up expansion takes its code. The card file still lists printings of the dropped
@@ -198,7 +198,7 @@ describe("a digital-only printing of the dropped set", () => {
   });
 });
 
-// A printing an import from before decision 145 stored with no set ID that reads as
+// A printing an older import stored with no set ID that reads as
 // one: its object stays as it is, and its own set is the one its code names while no
 // other set has held that code. altc, a memorabilia set, holds its code alone; trk is
 // held by the dropped set and the one that took its code.

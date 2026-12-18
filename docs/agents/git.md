@@ -2,7 +2,7 @@
 
 ## Pushing and reviewing
 
-- Merge through a PR whose current head includes current `main` and has green CI (decision 152). For an already-pushed branch, merge `origin/main` into it so the update pushes without force. There is no merge queue.
+- Merge through a PR whose current head includes current `main` and has green CI. For an already-pushed branch, merge `origin/main` into it so the update pushes without force. There is no merge queue.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
 
 ## Recheck main before merging
@@ -27,8 +27,8 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 
 ## CI
 
-- A ready PR's CI answers in under 4 minutes at p90, with a hard stop at 5 (decision 152). Measure a CI change by its runs' times.
-- Decision 152's $15 a month limit is on hold. Ronny chose the 4-CPU runner on Dec 5, 2026, knowing it can bill more than the 2-CPU one. A new limit comes with a week of its real numbers.
+- A ready PR's CI answers in under 4 minutes at p90, with a hard stop at 5. Measure a CI change by its runs' times.
+- The $15 a month limit is on hold. Ronny chose the 4-CPU runner on Dec 5, 2026, knowing it can bill more than the 2-CPU one. A new limit comes with a week of its real numbers.
 - A new check starts as a warning that can't block a merge, and blocks only once proven.
 - Keep the secret scan at warning level until it has two clean weeks. Install gitleaks with `sudo agent-pkg-install gitleaks`. Explain each false positive in the allowlist in `.gitleaks.toml`.
 - Keep lint, typecheck, tests and the build in one job. Each job bills a whole minute, so splitting them costs more than the 30 s it saves.

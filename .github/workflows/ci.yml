@@ -1,6 +1,6 @@
 name: CI
 
-# The bar (decision 152): every CI answer for a push to a ready PR comes in
+# The bar: every CI answer for a push to a ready PR comes in
 # under 4 minutes at p90, from GitHub creating this run to the end of the last
 # job the push started (checks chosen by the changed files included), hard stop
 # at 5. Its $15 a month limit is on hold while the 4-CPU runner is measured
@@ -253,7 +253,7 @@ jobs:
               docs/architecture.md|docs/backend-review.md|docs/engineering/STANDARD.md|\
               .agents/skills/verify-localcardboard/SKILL.md|.agents/skills/verify-search-fallback/SKILL.md) continue ;;
             esac
-            [[ "$path" =~ ^docs/(adr|agents|research)/[a-zA-Z0-9_-]+\.md$ ]] && continue
+            [[ "$path" =~ ^docs/(agents|research)/[a-zA-Z0-9_-]+\.md$ ]] && continue
             [[ "$path" =~ ^\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$ ]] && continue
             docs_only=false
             break
@@ -295,7 +295,7 @@ jobs:
       # it scans the commits the PR adds: those in the PR merged into main that main lacks.
       # At night and on a push to main it scans every commit HEAD holds, which covers the
       # whole tree. gitleaks is downloaded here, pinned by version and checksum, so a failed
-      # download only warns too. A new check warns first (decision 152): continue-on-error
+      # download only warns too. A new check warns first: continue-on-error
       # shows a failure as an annotation and leaves the job, and Record the tested tree,
       # green. Added Dec 10, 2026. It blocks after two clean weeks.
       - name: Secret scan (warning)
@@ -316,7 +316,7 @@ jobs:
           npm run scan:secrets -- "--log-opts=$COMMITS"
 
       # Bun installs the dependencies, audits them and checks the types; Node
-      # runs everything else (decision 86).
+      # runs everything else.
       - name: Set up Bun
         if: github.event_name != 'pull_request' || steps.changes.outputs.docs_only != 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -354,7 +354,7 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('searchd/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
 
-      # A new check warns first (decision 152). continue-on-error shows a failure as an
+      # A new check warns first. continue-on-error shows a failure as an
       # annotation and leaves the job, and Record the tested tree, green. Added Dec 7,
       # 2026. Once it has stayed clean on main and every PR that runs it for two weeks,
       # remove continue-on-error so it blocks merges.
@@ -391,7 +391,7 @@ jobs:
         if: steps.changes.outputs.docs_only != 'true'
         env:
           # test/version-bump.test.ts compares a PR with main as it is now, the base
-          # Detect what changed uses, and reads its body for decision 36's exemption.
+          # Detect what changed uses, and reads its body for the version bump exemption.
           # The body is the one the event carried, so an edited body counts from the
           # next push.
           VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || '' }}
@@ -416,8 +416,8 @@ jobs:
           DATABASE_URL: ""
         run: npm run build
 
-      # Dependabot does not read bun.lock, so this stands in for its alerts
-      # (decision 86). It fails on a known vulnerability in any installed
+      # Dependabot does not read bun.lock, so this stands in for its alerts.
+      # It fails on a known vulnerability in any installed
       # package, until the package is bumped. The list of advisories is live,
       # so a new one fails this step whatever the change was. A PR runs it only
       # when it changes bun.lock, bunfig.toml or this workflow. Every push to main
@@ -434,7 +434,7 @@ jobs:
       # minutes. The Audit job below has a copy; change both together. A PR runs
       # it only when it changes searchd/Cargo.lock, searchd/Cargo.toml or this
       # workflow. Every push to main and every nightly run does. A new check
-      # warns first (decision 152), so continue-on-error shows a finding as an
+      # warns first, so continue-on-error shows a finding as an
       # annotation and leaves the job green. Added Dec 10, 2026. It blocks after
       # two clean weeks. !cancelled() runs it even when a step before it failed,
       # so a red nightly or push to main still shows what it found.

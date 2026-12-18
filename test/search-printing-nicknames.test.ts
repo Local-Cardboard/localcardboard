@@ -11,8 +11,8 @@ import {
 } from "./search-data";
 import { printingNicknameLines } from "./search-fixtures";
 
-// The printing nicknames (#132, part of #44): rules written from card fields (decision
-// 64), as Scryfall was measured to apply them (research note §2, "Printing nicknames").
+// The printing nicknames (#132, part of #44): rules written from card fields,
+// as Scryfall was measured to apply them (research note §2, "Printing nicknames").
 // Each expected list is worked out by hand from the fixture printings' preview, promo
 // types, sets and layouts (printingNicknameLines).
 

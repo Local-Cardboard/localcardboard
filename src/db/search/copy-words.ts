@@ -23,7 +23,7 @@ import {
 } from "./word-group";
 
 // The copy words: each tests a shop's copy, and a printing without a fitting copy
-// (decisions 65, 68 and 73; docs/agents/search-words.md).
+// (docs/agents/search-words.md).
 export const copyWords: WordGroup = {
   conditions: { usdfoil: usdFoilCondition },
   copyConditions: {
@@ -78,7 +78,7 @@ function shopPriceCondition(term: Term): CopyCondition {
 const FOIL: Finish = "foil";
 
 // `usdfoil<5` compares the printing's foil market price, a fact of the printing, so every
-// copy of it fits, nonfoil too (decision 65).
+// copy of it fits, nonfoil too.
 function usdFoilCondition(term: Term): SQL {
   const foil = sql`${FOIL}`;
   return priceIs(term, marketPrice(cardPrinting.scryfallId, foil), (test) =>

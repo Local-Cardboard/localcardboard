@@ -166,7 +166,7 @@ export const printingShape = z
     oracle_text: z.string().nullish(),
     flavor_text: z.string().nullish(),
     keywords: z.array(keyword),
-    // A reversible card has its oracle ID on each side instead (decision 47). The rules
+    // A reversible card has its oracle ID on each side instead. The rules
     // text, flavour text and mana cost columns read the faces whenever the field is
     // there, so it may be left out but not null or empty.
     card_faces: z

@@ -3,7 +3,7 @@
 # them (--extras, --unique prints, --unique art), then the search, as typed on Scryfall.
 # Our side counts the same way (include:extras, unique:). Except --unique art: on
 # Scryfall's side that option shows no extras, while the word unique:art does and our
-# side always does (decision 55), so the counts would be unlike; write
+# side always does, so the counts would be unlike; write
 # `unique:art game:paper` in the search instead (g14, #154). Lines starting with # are
 # comments. Each ticket adds its own block, headed by a comment naming it, at the end of
 # the file and with a blank line before it, so tickets built side by side merge cleanly.

@@ -49,7 +49,7 @@ The HTTP status says who acts next. Each refusal code has one status on every ro
 
 `GET /api/search?q=` gives 200 with `ok: false` and `empty`. The player typed that text, and the same text always gets the same refusal. `GET /api/search?q=bolt&page=0` gives 400 with `bad-request`. The client built that page number, and a player cannot fix it. The pasted list and the deck link follow the same split from the body's other fields.
 
-A search that uses up its time gives 200 with `too-slow`. The reply asks the player to narrow the search ([decision 71](../adr/0071-search-length-and-time-limits.md)). The time-out can't tell a broad search from a slow moment on the server, so the same search can succeed later. Still, never resend it by yourself. A full line is different. The server never started that search, so `busy` is a 503 with a wait.
+A search that uses up its time gives 200 with `too-slow`. The reply asks the player to narrow the search. The time-out can't tell a broad search from a slow moment on the server, so the same search can succeed later. Still, never resend it by yourself. A full line is different. The server never started that search, so `busy` is a 503 with a wait.
 
 ### Refusals
 
@@ -231,7 +231,7 @@ Tests cover [a shrunken search](../../test/search-endpoint.test.ts) and [a list 
 
 A plain search lists cards by name from A to Z. "Emeritus of Conflict // Lightning Bolt" comes before "Lightning Bolt". With `pageSize=1`, page 1 is the Emeritus card.
 
-This is deliberate. [Decision 55](../adr/0055-scryfall-search-syntax-at-launch.md) commits search to Scryfall's syntax and defaults, and Scryfall lists these two cards in the same order. The search daemon and Postgres agree on it.
+This is deliberate. Search follows Scryfall's syntax and defaults. Scryfall lists these two cards in the same order. The search daemon and Postgres agree on it.
 
 - Suggestions rank the exact name first. Open a suggestion by its `cardKey`. Never search for its name to find it.
 - For one card by exact name, search `name:/^Lightning Bolt$/`. `!"Lightning Bolt"` also matches a face, so it finds both cards.

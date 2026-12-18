@@ -3,7 +3,7 @@ name = "lcb-search"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Local Cardboard's search snapshot builder and daemon (decision 159)"
+description = "Local Cardboard's search snapshot builder and daemon"
 
 [[bin]]
 name = "lcb-search"

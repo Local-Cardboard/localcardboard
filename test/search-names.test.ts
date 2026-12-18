@@ -302,7 +302,7 @@ describe("did you mean", () => {
   });
 
   it("never suggests a printing search leaves out", async () => {
-    // Invoke Prejudice's one printing has a content warning (decision 49).
+    // Invoke Prejudice's one printing has a content warning.
     expect(await suggestion("invoke prejudce")).toBeUndefined();
     await markMissing(database, [printingId("Shock")]);
     expect(await suggestion("shockk")).toBeUndefined();
@@ -421,7 +421,7 @@ describe("search results", () => {
     expect(await names("-not:contentwarning")).toEqual(await names("is:contentwarning"));
   });
 
-  it("never show a missing printing, even to a search naming it exactly (decision 33)", async () => {
+  it("never show a missing printing, even to a search naming it exactly", async () => {
     await markMissing(database, [printingId("Shock")]);
     expect(await names('!"shock"')).toEqual([]);
     await expectNames(["shock or firebolt", "-shock firebolt"], ["Firebolt"]);
@@ -505,7 +505,7 @@ describe("refusals", () => {
     });
   });
 
-  it("refuse text over 1,000 characters (decision 71)", async () => {
+  it("refuse text over 1,000 characters", async () => {
     expect(await search(database.db, { text: "bolt ".repeat(201) })).toMatchObject({
       ok: false,
       refusal: "too-long",

@@ -587,7 +587,7 @@ export const madeUpShops = {
   },
 };
 
-// The mark reads only stock arrivals, never the inventory route (decision 162).
+// The mark reads only stock arrivals, never the inventory route.
 export const stockArrivals = {
   json: sql`(SELECT COALESCE(json_agg(DISTINCT ${shop.slug}), '[]')::text
     FROM ${stockArrival} JOIN ${shop} ON ${shop.id} = ${stockArrival.shopId})`,

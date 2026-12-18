@@ -1,7 +1,7 @@
 import type { CopiesAtShop } from "@/db/stock";
 import type { DeckEntry } from "./deck-list";
 
-// Which counted shops cover a deck list's copies, and how well (decision 127): code with
+// Which counted shops cover a deck list's copies, and how well: code with
 // no database, given the deck's found cards and their stock lines that count. Shop prices
 // are whole cents, and a subtotal is a bigint: the largest deck list at the dearest shop
 // price a stock line holds costs more cents than a number keeps exact.

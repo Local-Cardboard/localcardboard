@@ -16,7 +16,7 @@ afterAll(() => {
   if (leaks.length > 0) {
     const list = leaks.join("\n- ");
     throw new Error(
-      `Test file leaked shared worker state (decision 93); restore in afterEach/afterAll:\n- ${list}`,
+      `Test file leaked shared worker state; restore in afterEach/afterAll:\n- ${list}`,
     );
   }
 });

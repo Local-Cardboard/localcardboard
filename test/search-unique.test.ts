@@ -133,7 +133,7 @@ describe("unique:prints", () => {
   });
 });
 
-// Printings of one card come in the default pick's order (decision 69), whatever prefer:
+// Printings of one card come in the default pick's order, whatever prefer:
 // says, as Scryfall lists them in its own pick's order with prefer: or without (Nov 2,
 // 2026): an in-stock printing first, then released before previews, English first, then
 // is:default, newest first, then by set code and collector number.
@@ -187,7 +187,7 @@ describe("unique:", () => {
 
 // unique:art (#139; research note §2, "unique:art"): one result per artwork, keyed by the
 // printing's illustration IDs, every face's (illustration_ids, #116), shown by the
-// default pick (decision 69) among that artwork's matching printings, and counted in
+// default pick among that artwork's matching printings, and counted in
 // artworks. Lightning Bolt's lea 161 and m11 149 have different art.
 describe("unique:art", () => {
   const m11Art = (JSON.parse(m11) as { illustration_id: string }).illustration_id;

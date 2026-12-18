@@ -269,7 +269,7 @@ describe("each import's usage comment", () => {
   });
 });
 
-// On Postgres every file in a worker shares one loaded test/db.ts (decision 93). Were it
+// On Postgres every file in a worker shares one loaded test/db.ts. Were it
 // first loaded under this file's mock of @/db/client, each later file's database would
 // have no withSession (LCB-299). PGlite loads it afresh for each file.
 it.runIf(hasRealPostgres)(

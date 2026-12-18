@@ -8,7 +8,7 @@
         "https://www.law.cornell.edu/uscode/text/17/105"
       ],
       "lastRead": "2026-12-14",
-      "whatChanged": "First read. US government works are public domain in the US under 17 USC 105. We use Census place names, state codes, ZIP area codes and representative points. We credit the Census Bureau in decision 170."
+      "whatChanged": "First read. US government works are public domain in the US under 17 USC 105. We use Census place names, state codes, ZIP area codes and representative points. We credit the Census Bureau in docs/architecture.md."
     },
     {
       "source": "Scryfall",
@@ -19,7 +19,7 @@
         "https://scryfall.com/docs/api/images"
       ],
       "lastRead": "2026-12-10",
-      "whatChanged": "Nothing that changes our rules. The terms page shows no date. It still says \"You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards\". The API page still forbids a paywall and asks for added value. It still forbids covering or cropping off the artist and copyright line, and forbids altering card images. It asks for an accurate User-Agent and an Accept header on every request to api.scryfall.com. The rate limits page lists 2 a second for card search, named, random and collection, 10 a minute for manifest, and 10 a second for the rest. Scryfall sets no limit on files from *.scryfall.io, but our own limit of one request a second from the machine covers them too (decision 139). A 429 locks a client out for 30 seconds. The Card Imagery page lists the JPG and PNG sizes and, beside them, the WebP thumb, grid, display, crop and art images, each marked as replacing a JPG size. It gives no date for the switch."
+      "whatChanged": "Nothing that changes our rules. The terms page shows no date. It still says \"You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards\". The API page still forbids a paywall and asks for added value. It still forbids covering or cropping off the artist and copyright line, and forbids altering card images. It asks for an accurate User-Agent and an Accept header on every request to api.scryfall.com. The rate limits page lists 2 a second for card search, named, random and collection, 10 a minute for manifest, and 10 a second for the rest. Scryfall sets no limit on files from *.scryfall.io, but our own limit of one request a second from the machine covers them too. A 429 locks a client out for 30 seconds. The Card Imagery page lists the JPG and PNG sizes and, beside them, the WebP thumb, grid, display, crop and art images, each marked as replacing a JPG size. It gives no date for the switch."
     },
     {
       "source": "MTGJSON",

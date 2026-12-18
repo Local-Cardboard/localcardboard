@@ -39,7 +39,7 @@ const busyAnswer = () =>
   });
 
 // Each shop's link names the search page and the pictured printing, the one the player
-// looked at there. The price can belong to another printing (decision 69).
+// looked at there. The price can belong to another printing.
 function found(result: Extract<SearchResult, { ok: true }>): SearchResponse {
   const cards = result.cards.map((card) => ({
     ...card,

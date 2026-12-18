@@ -3,7 +3,8 @@
 ## Shops and images
 
 - Obtain stock only through routes the shop agreed to. Never scrape TCGplayer, Shopify or any storefront.
-- `data/shops.json` holds public shop details only, with Magic events only. Change it through a PR and load it with `npm run import:shops`. Keep outreach notes and private contacts in the shop tracker.
+- `data/shops.json` holds public shop details only. Change it through a PR and load it with `npm run import:shops`. Keep outreach notes and private contacts in the shop tracker.
+- List weekly hours and recurring Magic events supplied by the shop or confirmed by Ronny. One-off dates go stale between file reviews.
 - Keep verified shop coordinates through address edits and automatic geocoding. Street estimates missed pilot shops by 22 to 600 metres. Verify a new point if the shop moves.
 - After running `import:shops` by hand, read its warnings. It loads the whole file even when a shop loses its hours, weekly events or listing. To undo an unintended loss, load the last good file.
 - After a shop or stock change, including a restore, [refresh the running daemon](database.md#refresh-search-after-an-import). Check the [shop link and search result](journeys.md#publish-stock) together.
@@ -12,7 +13,7 @@
 
 ## Prices
 
-Load only TCGplayer's market price from MTGJSON, the two sources we credit (decision 5). The latest price puts a shop's offer in context. We keep no history to avoid tracking shops against TCGplayer over time. Players buy at shops, so the Scryfall import drops prices and purchase links.
+Load only TCGplayer's market price from MTGJSON, the two sources we credit. The latest price puts a shop's offer in context. We keep no history to avoid tracking shops against TCGplayer over time. Players buy at shops, so the Scryfall import drops prices and purchase links.
 
 ## Scryfall and MTGJSON
 

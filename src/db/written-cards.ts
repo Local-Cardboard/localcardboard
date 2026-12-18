@@ -253,7 +253,7 @@ const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
 // Some sets have an MTG Arena or Magic Online code not their own, Mercadian Masques' mmq
 // being mm on both. A missing set's codes name nothing, and a set's code
 // names its own printings alone: a dropped set's printings keep the code the new set
-// took, so they are told apart by their own set (decision 145).
+// took, so they are told apart by their own set.
 const hasSetAlias = sql`${isCurrent(cardSet)} AND (${cardSet.data}->>'arena_code' <> ${cardSet.code}
   OR ${cardSet.data}->>'mtgo_code' <> ${cardSet.code})`;
 const aloneAlias = sql`SELECT ${cardSet.scryfallId} AS set_id FROM ${cardSet}

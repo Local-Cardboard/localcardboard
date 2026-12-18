@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { everyCard, names, others, searchData } from "./search-data";
 import { commanderRoleLines } from "./search-fixtures";
 
-// The commander-role nicknames (#130, part of #44): rules written from card fields
-// (decision 64), as Scryfall was measured to apply them (research note §2, "Commander
+// The commander-role nicknames (#130, part of #44): rules written from card fields,
+// as Scryfall was measured to apply them (research note §2, "Commander
 // roles"). Each expected list is worked out by hand from the fixture printings' type
 // lines, rules text, keywords and legalities (commanderRoleLines).
 

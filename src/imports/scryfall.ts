@@ -1,5 +1,5 @@
 // Loads Scryfall's printings, sets and symbols. Daily production runs are planned.
-// Digital-only printings are read and skipped (decision 31), but every printing's
+// Digital-only printings are read and skipped, but every printing's
 // keywords, theirs too, are kept for kw: to tell a known keyword from an unknown one,
 // and each one's set and variation flag for prints, sets and is:unique to count.
 // Every run, an unchanged card file's included, also replaces the types t: knows with
@@ -7,7 +7,7 @@
 // (thumb, grid, display) included wherever it has pictures, and so is the text it keeps,
 // which Postgres must be able to store (no U+0000, no half of a surrogate pair): up to
 // 10 odd printings are skipped and listed, each kept as stored, and an 11th fails the
-// run (decision 39). A set, symbol or type that fails either check fails the run.
+// run. A set, symbol or type that fails either check fails the run.
 //   npm run import:scryfall                    one import run: all or nothing, logged in
 //                                              import_run with its counts and peak memory;
 //                                              a failed run logs what it read so far. A

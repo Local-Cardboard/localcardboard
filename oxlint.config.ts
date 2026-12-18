@@ -187,7 +187,7 @@ const dbBoundaries = [
     properties: [{ object: "cardPrinting", property: "oracleId" }],
     sqlPattern: String.raw`\boracle_id\b`,
     message:
-      "Key a card through cardKey, cardKeyOf, isOfCard or isOfCards (src/db/shown-printings.ts): a reversible card whose sides are different cards has no oracle ID, so its key is the printing's own ID (decision 47).",
+      "Key a card through cardKey, cardKeyOf, isOfCard or isOfCards (src/db/shown-printings.ts): a reversible card whose sides are different cards has no oracle ID, so its key is the printing's own ID.",
   },
 ];
 

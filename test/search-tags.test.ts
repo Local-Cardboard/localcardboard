@@ -14,7 +14,7 @@ import {
 } from "./search-data";
 import { searchLines, testTags } from "./search-fixtures";
 
-// Function tags (#117; decision 57), as Scryfall matches them (research note
+// Function tags (#117), as Scryfall matches them (research note
 // scryfall-search.md §2): a tag found by its slug finds the
 // cards it tags, through their oracle IDs. The test tag tree is testTags.
 
@@ -124,7 +124,7 @@ describe("tag names", () => {
 
 // Child tags (#119): searching a tag finds
 // the cards of every tag under it too, down to the deepest level. Taggings keep no
-// weight or annotation (decision 57; import-tags.test.ts), so neither changes results.
+// weight or annotation (import-tags.test.ts), so neither changes results.
 describe("otag with child tags", () => {
   it("finds the cards of the tags under it, down to the deepest level", async () => {
     expect(await names("otag:removal")).toEqual([
@@ -155,7 +155,7 @@ describe("otag with child tags", () => {
   });
 });
 
-// Art tags (#118; decision 57): a tag found by its slug finds the printings whose
+// Art tags (#118): a tag found by its slug finds the printings whose
 // artwork it tags, through their illustration IDs, on any face, so only the
 // printings with that picture.
 describe("art", () => {
@@ -265,7 +265,7 @@ describe("art tag names", () => {
   });
 });
 
-// Hidden tags (#122; decision 57): a tag listed by ID in data/hidden-tags.json is
+// Hidden tags (#122): a tag listed by ID in data/hidden-tags.json is
 // switched off. The search takes the list beside the text, so these tests hide fixture
 // tags without that file, which starts empty (hidden-tag-file.test.ts).
 describe("hidden tags", () => {

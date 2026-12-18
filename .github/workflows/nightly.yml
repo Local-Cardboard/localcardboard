@@ -1,6 +1,6 @@
 name: Nightly
 
-# Everything, once a day on main (decision 152): no path filter and no tree check. CI's full
+# Everything, once a day on main: no path filter and no tree check. CI's full
 # job (ci.yml, called), the every-word check on a fresh load of Scryfall's card file, and the
 # tests on PGlite.
 #

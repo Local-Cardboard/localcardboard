@@ -23,7 +23,7 @@ export default defineConfig(async () => {
       include: ["test/**/*.test.{ts,tsx}"],
       // On Postgres, files in a worker share its loaded modules instead of each loading
       // its own, so a file restores what it stubs, patches or opens. PGlite keeps each
-      // file apart: shared, its run takes a gigabyte more memory (decision 93). A new
+      // file apart: shared, its run takes a gigabyte more memory. A new
       // shuffled order each run shows a file that leaks; --sequence.seed=<the printed
       // seed> repeats that order.
       isolate: testDatabase.kind === "pglite",
