@@ -216,14 +216,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # No path filter on the workflow. Every change runs every step but the
-      # audits and the search daemon's checks, so a PR, docs-only included, runs the full
-      # suite before it reaches main. With no merge queue, a PR's own run is the only
-      # one before it merges (decision 152). Main requires this check, so a
-      # filter would stop it reporting on a PR the filter skips, and that PR
-      # could not merge. The audit runs on a PR when the change touches bun.lock,
-      # bunfig.toml or this workflow. The Rust advisory check runs on a PR when it
-      # touches searchd/Cargo.lock, searchd/Cargo.toml or this workflow.
+      # Keep the required job, guide check, secret scan and receipt for docs.
+      # Only a positive match below can skip backend work.
       - name: Detect what changed
         id: changes
         env:
@@ -232,25 +226,51 @@ jobs:
           # when the PR opened, so comparing with it adds whatever merged since.
           BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.before }}
         run: |
-          # A new branch has an all-zero base; after a force-push the old head
-          # may not be in the clone.
-          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo "No base to compare with; running the audits and the search daemon's checks."
+          full_checks() {
+            echo "Running all checks."
             {
               echo "dependencies=true"
               echo "rust_dependencies=true"
               echo "rust=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
+          }
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|push) ;;
+            *) full_checks ;;
+          esac
+          # Compare both sides of moves. Finish the diff before trusting any paths.
+          paths="$RUNNER_TEMP/changed-paths"
+          [ -n "$BASE" ] || full_checks
+          git diff --no-renames --name-only -z "$BASE" "$GITHUB_SHA" -- > "$paths" || full_checks
+          [ -s "$paths" ] || full_checks
+
+          # Only prose in known locations. Contract tests read docs/api/README.md.
+          docs_only=true
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              README.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|deploy/dev/README.md|\
+              docs/architecture.md|docs/backend-review.md|docs/engineering/STANDARD.md|\
+              .agents/skills/verify-localcardboard/SKILL.md|.agents/skills/verify-search-fallback/SKILL.md) continue ;;
+            esac
+            [[ "$path" =~ ^docs/(adr|agents|research)/[a-zA-Z0-9_-]+\.md$ ]] && continue
+            [[ "$path" =~ ^\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$ ]] && continue
+            docs_only=false
+            break
+          done < "$paths"
+          if [ "$docs_only" = true ]; then
+            echo "Documentation only. Skipping backend checks."
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          # --no-renames counts both paths of a move.
+
           check_paths() {
             local check=$1
             shift
             if git diff --quiet --no-renames "$BASE" "$GITHUB_SHA" -- .github/workflows/ci.yml "$@"; then
               echo "$check=false" >> "$GITHUB_OUTPUT"
             else
-              [ "$?" -eq 1 ] || exit 1
+              [ "$?" -eq 1 ] || full_checks
               echo "$check=true" >> "$GITHUB_OUTPUT"
             fi
           }
@@ -298,11 +318,13 @@ jobs:
       # Bun installs the dependencies, audits them and checks the types; Node
       # runs everything else (decision 86).
       - name: Set up Bun
+        if: github.event_name != 'pull_request' || steps.changes.outputs.docs_only != 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
       - name: Install dependencies
+        if: steps.changes.outputs.docs_only != 'true'
         run: bun install --frozen-lockfile
 
       - name: Guide references (warning)
@@ -314,9 +336,11 @@ jobs:
           fi
 
       - name: Lint
+        if: steps.changes.outputs.docs_only != 'true'
         run: npm run lint
 
       - name: Typecheck
+        if: steps.changes.outputs.docs_only != 'true'
         run: npm run typecheck
 
       - name: Restore Cargo cache
@@ -360,9 +384,11 @@ jobs:
           cargo test --locked
 
       - name: Migrate database
+        if: steps.changes.outputs.docs_only != 'true'
         run: npm run db:migrate
 
       - name: Test
+        if: steps.changes.outputs.docs_only != 'true'
         env:
           # test/version-bump.test.ts compares a PR with main as it is now, the base
           # Detect what changed uses, and reads its body for decision 36's exemption.
@@ -376,6 +402,7 @@ jobs:
         run: npm test -- --reporter=default --reporter=github-actions --reporter=./test/test-file-tripwire.ts
 
       - name: Restore Next.js build cache
+        if: steps.changes.outputs.docs_only != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
@@ -384,6 +411,7 @@ jobs:
 
       # Empty DATABASE_URL proves the site builds without a database.
       - name: Build
+        if: steps.changes.outputs.docs_only != 'true'
         env:
           DATABASE_URL: ""
         run: npm run build

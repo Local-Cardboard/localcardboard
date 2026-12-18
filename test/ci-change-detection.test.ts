@@ -45,13 +45,20 @@ function edit(path: string) {
   git("commit", "-qm", path);
 }
 
-function checks(base = "HEAD^", head = "HEAD") {
+function checks(base = "HEAD^", head = "HEAD", event = "pull_request") {
   const output = join(cwd, "outputs");
   writeFileSync(output, "");
   execFileSync("bash", ["-ec", script], {
     cwd,
     stdio: "pipe",
-    env: { ...env, BASE: base, GITHUB_SHA: head, GITHUB_OUTPUT: output, RUNNER_TEMP: cwd },
+    env: {
+      ...env,
+      GITHUB_EVENT_NAME: event,
+      BASE: base,
+      GITHUB_SHA: head,
+      GITHUB_OUTPUT: output,
+      RUNNER_TEMP: cwd,
+    },
   });
   return read(output)
     .trim()
@@ -102,7 +109,9 @@ it.each([
   ["docs/cards.jsonl", "test/fixtures/suggest-cards.jsonl", ["rust"]],
   ["test/fixtures/suggest-sets.jsonl", "docs/suggest-sets.jsonl", ["rust"]],
   ["docs/sets.jsonl", "test/fixtures/suggest-sets.jsonl", ["rust"]],
-  ["docs/old.md", "docs/new.md", []],
+  ["docs/agents/old.md", "docs/agents/new.md", ["docs_only"]],
+  ["src/old.ts", "docs/agents/moved.md", []],
+  ["docs/agents/moved.md", "src/new.ts", []],
 ] as const)("checks both names when moving %s to %s", (from, to, expected) => {
   git("rm", "-q", "--ignore-unmatch", to);
   edit(from);
@@ -113,14 +122,22 @@ it.each([
 });
 
 it.each([
-  ["docs/agents/git.md", []],
-  ["AGENTS.md", []],
-  [".agents/skills/verify-search-fallback/SKILL.md", []],
+  ["docs/agents/git.md", ["docs_only"]],
+  ["AGENTS.md", ["docs_only"]],
+  [".agents/skills/verify-search-fallback/SKILL.md", ["docs_only"]],
+  ["docs/adr/0001-first.md", ["docs_only"]],
   ["docs/api/card-trip.ts", []],
+  ["docs/api/contract.ts", []],
+  ["docs/api/README.md", []],
+  ["docs/audit/decisions.mjs", []],
+  ["docs/agents/tool.ts", []],
+  ["docs/unknown/file.md", []],
+  ["unknown.md", []],
+  [".agents/skills/verify-search-fallback/code-facts.tsv", []],
   ["src/lib/deck/command.ts", []],
   ["test/fixtures/moxfield-deck.json", []],
   ["test/fixtures/suggest-golden.json", []],
-  [".agents/skills/verify-localcardboard/features/suggest.md", []],
+  [".agents/skills/verify-localcardboard/features/suggest.md", ["docs_only"]],
   ["bun.lock", ["dependencies"]],
   ["bunfig.toml", ["dependencies"]],
   ["searchd/Cargo.lock", ["rust_dependencies", "rust"]],
@@ -135,6 +152,25 @@ it.each(["", "0".repeat(40)])("runs all checks with missing base '%s'", (base) =
   expect(checks(base)).toEqual(all);
 });
 
-it("fails the step when Git cannot read the commit under test", () => {
-  expect(() => checks("HEAD", "0".repeat(40))).toThrow();
+it("runs all checks when Git cannot read the commit under test", () => {
+  expect(checks("HEAD", "0".repeat(40))).toEqual(all);
+});
+
+it("only shortens PRs and pushes with a nonempty documentation diff", () => {
+  edit("README.md");
+  expect(checks("HEAD^", "HEAD", "push")).toEqual(["docs_only"]);
+  expect(checks("HEAD^", "HEAD", "schedule")).toEqual(all);
+  expect(checks("HEAD")).toEqual(all);
+  edit("src/app.ts");
+  expect(checks("HEAD~2")).toEqual([]);
+});
+
+it.each([
+  ["docs/agents/deleted.md", ["docs_only"]],
+  ["docs/api/deleted.ts", []],
+] as const)("checks the deleted path %s", (path, expected) => {
+  edit(path);
+  git("rm", path);
+  git("commit", "-qm", "delete");
+  expect(checks()).toEqual(expected);
 });
