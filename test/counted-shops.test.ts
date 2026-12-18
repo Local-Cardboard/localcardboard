@@ -5,7 +5,7 @@ import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { testShop } from "./fixtures";
 import { testShops, tulsaArea } from "./search-fixtures";
 
-// Which shops count (decision 73; glossary, "counted shop"): listed shops,
+// Which shops count (glossary, "counted shop"): listed shops,
 // inside the search area when there is one, nearest first with an area or else by
 // slug, with a distance only with an area. Made-up shops: search's four (Test Downtown
 // Games and Test Midtown Cards inside the Tulsa area, Test OKC Collectibles outside it,
@@ -100,7 +100,7 @@ describe("counted shops", () => {
   });
 });
 
-// The shop lookup (#110; decisions 68 and 73), behind search's shop: and M5's
+// The shop lookup (#110), behind search's shop: and M5's
 // as-you-type list: a name narrows the counted shops.
 describe("counted shops with a name", () => {
   it("are the listed shops whose slug is the name or whose name holds it, ignoring case", async () => {

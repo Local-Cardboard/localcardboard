@@ -32,7 +32,7 @@ function stockFileSource(slug: string, path: string): ImportSource<ArrivalFile, 
   return {
     name: stockImportSource(slug),
     staging: {},
-    // The file's modified time is when its stock arrived (decision 163). Node rounds `mtime`
+    // The file's modified time is when its stock arrived. Node rounds `mtime`
     // to the millisecond, which can put a file touched just now past now. This cuts the
     // time down to the millisecond instead, as `stat -c %y` shows it.
     find: async (note) => {

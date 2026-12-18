@@ -60,7 +60,7 @@ beforeEach(() => writes.loadUnlessHeld(load));
 
 // Each write's stock arrives a minute after the test's last one, the first at `arrived`,
 // unless the write says when: a source's stock replaces its earlier one only when it
-// arrived later (decision 142).
+// arrived later.
 let writesInTest = 0;
 beforeEach(() => {
   writesInTest = 0;
@@ -241,7 +241,7 @@ async function overlapping<T>(
   }
 }
 
-describe("which of a source's stocks is its latest (decision 142)", () => {
+describe("which of a source's stocks is its latest", () => {
   const shockAtShops = async () =>
     (await cardStock(database.db, cardKey("Shock"))).map((line) => [
       line.shop.slug,
@@ -535,7 +535,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
   it("takes stock written before the migration as each source's latest", async () => {
     await write([shock({ quantity: 2 }), firebolt({ shopPrice: "0.50" })], day("2026-11-02"));
     await write([shock()], { shop: "test-midtown", source: "a-file", ...day("2026-11-01") });
-    // As stock stood before decision 142: lines, with no arrival time kept beside them.
+    // Legacy stock lines have no recorded arrival time.
     await database.rows(sql`TRUNCATE stock_arrival`);
     const backfill = readFileSync(
       "drizzle/20261129154618_stock_arrival_backfill/migration.sql",
@@ -609,7 +609,7 @@ describe("which of a source's stocks is its latest (decision 142)", () => {
   );
 });
 
-describe("last updated (decision 80)", () => {
+describe("last updated", () => {
   it("is the stock's arrival time on every line written, changed or not", async () => {
     await write([shock(), firebolt()], { arrivedAt: new Date("2026-11-01T08:00:00Z") });
     await write([firebolt()], {
@@ -831,7 +831,7 @@ describe("a card's stock, nearest first", () => {
     ]);
   });
 
-  it("finds a reversible card whose sides are different cards by its printing's ID (decision 47)", async () => {
+  it("finds a reversible card whose sides are different cards by its printing's ID", async () => {
     await loadPrintings(database, [twoCardReversibleLine()]);
     await write([shock({ scryfallId: TWO_CARD_REVERSIBLE_ID }), shock()]);
     const lines = await cardStock(database.db, TWO_CARD_REVERSIBLE_ID);
@@ -928,7 +928,7 @@ describe("a set of cards' stock, for checking a deck", () => {
     expect(await cardsStock(database.db, [])).toEqual({ copies: [], firstShopLeftOut: null });
   });
 
-  it("finds a reversible card whose sides are different cards by its printing's ID (decision 47)", async () => {
+  it("finds a reversible card whose sides are different cards by its printing's ID", async () => {
     await loadPrintings(database, [twoCardReversibleLine()]);
     await write([shock({ scryfallId: TWO_CARD_REVERSIBLE_ID }), firebolt()]);
     const { copies } = await cardsStock(database.db, [TWO_CARD_REVERSIBLE_ID]);
@@ -982,7 +982,7 @@ describe("made-up development stock", () => {
   });
 });
 
-describe("a shop with no stock arrival on record (decision 162)", () => {
+describe("a shop with no stock arrival on record", () => {
   const marked = async () => {
     const [found] = await database.rows<{ arrivals: string }>(
       sql`SELECT ${stockArrivals.json} AS arrivals`,
@@ -1063,7 +1063,7 @@ const reads: [string, (area?: Area) => Promise<string[]>][] = [
 ];
 
 describe.each(reads)("the stock lines that count, in %s", (_, read) => {
-  it("are in stock, at a listed shop, on a shown printing (decisions 49, 60 and 33)", async () => {
+  it("are in stock, at a listed shop, on a shown printing", async () => {
     const bolt = (set: string, changes: LineChanges = {}) =>
       shock({ scryfallId: printingId("Lightning Bolt", set), ...changes });
     await write([
@@ -1086,7 +1086,7 @@ describe.each(reads)("the stock lines that count, in %s", (_, read) => {
     ]);
   });
 
-  it("with a search area, are only those at shops inside it (decision 73)", async () => {
+  it("with a search area, are only those at shops inside it", async () => {
     for (const shop of ["test-downtown", "test-midtown", "test-oklahoma-city", "test-unlisted"]) {
       await write([shock()], { shop });
     }

@@ -11,7 +11,7 @@ import { searchLines } from "./search-fixtures";
 
 searchData({ printings: searchLines, control: "Lightning Bolt" });
 
-// The search with include:unstocked first, as these tests load no stock (decision 60),
+// The search with include:unstocked first, as these tests load no stock,
 // so it is never inside a bracket the text leaves open.
 async function run(text: string) {
   const searched = `include:unstocked ${text}`;

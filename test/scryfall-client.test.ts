@@ -264,7 +264,7 @@ describe("Scryfall client", () => {
     );
   });
 
-  it("sends nothing to Moxfield, and leaves the address out of the error (decision 124)", async () => {
+  it("sends nothing to Moxfield, and leaves the address out of the error", async () => {
     const { fetch, calls } = scripted([]);
     const client = createHttpClient({ fetch });
     for (const address of [

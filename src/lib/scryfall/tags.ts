@@ -17,7 +17,7 @@ export interface TagRead {
 }
 
 // Scryfall's Tags page lets these lists be null, though the files hold [] (research
-// note §3.1); either reads as empty (decision 57).
+// note §3.1); either reads as empty.
 const idList = z.array(scryfallId).nullish();
 
 // A tagging carries the ID of its own file's kind only; the other key is left out,

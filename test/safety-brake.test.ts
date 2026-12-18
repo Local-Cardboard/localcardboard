@@ -35,7 +35,7 @@ describe("each source's limit", () => {
     under: number;
     over: number;
   }[] = [
-    // Scryfall: more than 1% of a table, and at least 5 rows (decision 33).
+    // Scryfall: more than 1% of a table, and at least 5 rows.
     { source: "scryfall", what: "printings", outOf: 1000, under: 10, over: 11 },
     { source: "scryfall", what: "printings", outOf: 100_000, under: 1000, over: 1001 },
     { source: "scryfall", what: "symbols", outOf: 84, under: 4, over: 5 },
@@ -57,7 +57,7 @@ describe("each source's limit", () => {
       under: 9,
       over: 10,
     },
-    // Tags: more than 5% of a file's stored tags or taggings (decision 57).
+    // Tags: more than 5% of a file's stored tags or taggings.
     { source: "tags", what: "function tags", outOf: 100, under: 5, over: 6 },
     { source: "tags", what: "art taggings", outOf: 25, under: 1, over: 2 },
   ];

@@ -74,7 +74,7 @@ const BOLTS = [
 // module's, tested in stock.test.ts; these check what search makes of them.
 
 describe("search, by default", () => {
-  it("shows only cards with at least one copy at a listed shop (decision 60)", async () => {
+  it("shows only cards with at least one copy at a listed shop", async () => {
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 2 },
       { shop: "test-midtown", scryfallId: printingId("Boltwing Marauder"), quantity: null },
@@ -196,7 +196,7 @@ describe("each in-stock card", () => {
   });
 });
 
-describe("the search area (decision 73)", () => {
+describe("the search area", () => {
   it("leaves out and counts a card stocked only outside it", async () => {
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Shock") },

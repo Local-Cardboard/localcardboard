@@ -634,7 +634,7 @@ describe("the safety brake", () => {
 });
 
 // The fixture's Star Trek set, and a made-up set Scryfall lists in its place under the
-// same code, trk (decision 145).
+// same code, trk.
 describe("a set whose code another set takes", () => {
   const starTrek = fixtureSetList.data.find((set) => set.code === "trk") as { id: string };
   const newTrek = { ...starTrek, id: syntheticId(900), name: "Star Trek Again" };
@@ -810,7 +810,7 @@ describe("a set whose code another set takes", () => {
   });
 });
 
-// A printing ID on more than one line (decision 39): read once when its lines would store
+// A printing ID on more than one line: read once when its lines would store
 // the same data; otherwise an odd record, its stored rows kept and an unseen one left out,
 // whichever line comes first.
 describe("a printing ID on more than one line", () => {
@@ -907,7 +907,7 @@ describe("failures", () => {
   });
 
   // Scryfall's January 2027 image change (research note §6): pictures are shown from the
-  // WebP links, so a printing that loses one is an odd record (decision 39).
+  // WebP links, so a printing that loses one is an odd record.
   type Pictures = Record<string, string>;
   const without = (pictures: Pictures, key: string) =>
     Object.fromEntries(Object.entries(pictures).filter(([name]) => name !== key));
@@ -1089,7 +1089,7 @@ describe("failures", () => {
 
 // Postgres's jsonb refuses U+0000 and half of a surrogate pair wherever they are, in a
 // key as in a string. A printing holding one is an odd record; a set, symbol, type or
-// listing holding one fails the run, as those lists have no odd records (decision 39).
+// listing holding one fails the run, as those lists have no odd records.
 describe("text Postgres can't store", () => {
   const refused = "has U+0000 or half of a surrogate pair, which Postgres can't store";
   const unstorable = [
@@ -1243,7 +1243,7 @@ describe("--check", () => {
     });
     expect(report.compressedBytes).toBeGreaterThan(0);
     expect(report.peakMemoryMb).toBeGreaterThan(0);
-    // Each of Scryfall's files asked for once, as the run asks for them (decision 36).
+    // Each of Scryfall's files asked for once, as the run asks for them.
     expect(fake.requests.map((request) => request.url)).toEqual([
       "https://api.scryfall.com/bulk-data/default_cards",
       "https://api.scryfall.com/sets",

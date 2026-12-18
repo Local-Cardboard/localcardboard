@@ -87,7 +87,7 @@ interface Refused {
   message: string;
 }
 
-// Our own limit for a search (decision 71), in characters. Scryfall's API docs state the
+// Our own limit for a search, in characters. Scryfall's API docs state the
 // same, but its search answered 1,100 characters on Nov 24, 2026 (#632).
 const MAX_SEARCH_CHARACTERS = 1000;
 

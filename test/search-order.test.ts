@@ -552,7 +552,7 @@ describe("order:spoiled", () => {
 // order:imageupdated (#147; research note §2, "order:imageupdated"). Scryfall's syntax
 // guide lists it, and its API's order=imageupdated sorts by each printing's
 // image_updated_at, but its search text doesn't know the word: "Unknown order choice"
-// (Nov 2, 2026). Our search reads only the search text (decision 73), so it stays
+// (Nov 2, 2026). Our search reads only the search text, so it stays
 // unknown here too.
 describe("order:imageupdated", () => {
   it("is ignored with a warning, as Scryfall's search ignores it", async () => {

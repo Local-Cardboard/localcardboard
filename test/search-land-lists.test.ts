@@ -9,7 +9,7 @@ import {
   twoCardReversibleLine,
 } from "./search-fixtures";
 
-// The land nicknames (#127): lists of card names in data/land-lists.json (decision 64),
+// The land nicknames (#127): lists of card names in data/land-lists.json,
 // as Scryfall answers them (research note §2, "Land nicknames"). has:x is is:x, and
 // not:x is -is:x.
 

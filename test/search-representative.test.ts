@@ -19,7 +19,7 @@ import {
 } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
-// Which printing stands for a card without stock or prefer: (#133; decision 69): from
+// Which printing stands for a card without stock or prefer: (#133): from
 // the card's printings that match the search, the newest released is:default printing,
 // else the newest released; English first; unreleased previews only when nothing else
 // matches. Lightning Bolt's two fixture printings, lea 161 (1993) and m11 149 (2010),
@@ -119,8 +119,8 @@ describe("the representative printing", () => {
   });
 });
 
-// An in-stock card is shown by a printing a counted shop has a fitting copy of (#134;
-// decision 69, step 2), then by the rules above; a card with none, by the rules above.
+// An in-stock card is shown by a printing a counted shop has a fitting copy of (#134).
+// The rules above break ties and apply to cards without a fitting copy.
 describe("the representative printing of an in-stock card", () => {
   const lea = printingId("Lightning Bolt", "lea");
   const m11Id = printingId("Lightning Bolt", "m11");

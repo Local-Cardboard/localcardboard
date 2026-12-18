@@ -7,8 +7,7 @@ import { z } from "zod";
 import { errorMessage } from "@/lib/error-message";
 
 // Sends with node:https so its TLS hello carries no ALPN, and opens a new connection for
-// every call (agent: false) so every hello is the one Cloudflare let through (decision
-// 124).
+// every call (agent: false) so every hello is the one Cloudflare let through.
 
 const MOXFIELD_HOST = "api2.moxfield.com";
 export const TIMEOUT_MS = 5_000;

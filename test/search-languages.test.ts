@@ -20,7 +20,7 @@ import {
   testShops,
 } from "./search-fixtures";
 
-// lang: (language:), a copy word (#108; decision 65): it tests the language of a shop's
+// lang: (language:), a copy word (#108): it tests the language of a shop's
 // copy, by the fitting copy rule (search-copies.test.ts). Without lang:, copies in any
 // language count. A card with no fitting copy is tested on its printing's own language:
 // our card file holds English, or the only printed language. Research note §2,
@@ -175,7 +175,7 @@ describe("Scryfall's other values", () => {
     }
   });
 
-  it("leaves in: with a language and new:language ignored for lack of data (decision 65)", async () => {
+  it("leaves in: with a language and new:language ignored for lack of data", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, lang: "ja" }]);
     for (const text of ["in:ja", "new:language"]) {
       const result = await find(`shock ${text}`);

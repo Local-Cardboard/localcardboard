@@ -184,12 +184,12 @@ const formats = listed(
   { built: true },
 );
 
-// Scryfall's games: our data holds only paper printings (decision 31), so game:astral
+// Scryfall's games: our data holds only paper printings, so game:astral
 // and game:sega, which Scryfall knows, find nothing.
 const games = listed("paper arena mtgo astral sega", { built: true });
 
 // Scryfall's security stamps, as its card data names them (research note §2). Only
-// digital printings carry the Arena one, and we keep none (decision 31), so stamp:arena
+// digital printings carry the Arena one, and we keep none, so stamp:arena
 // finds nothing.
 const securityStamps = listed("oval triangle acorn circle heart arena", { built: true });
 
@@ -537,7 +537,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     comparisons: EQUALS,
     dropsFromName: true,
   },
-  // Copy words, our own `shop:` and `shopprice` among them (decision 68); the finishes
+  // Copy words, our own `shop:` and `shopprice` among them; the finishes
   // are is: words. Scryfall ignores a lang: pattern (#108).
   lang: {
     aliases: ["language"],
@@ -547,7 +547,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     dropsFromName: true,
   },
   usd: { built: true, comparesNumbers: true, valueProblem: numberProblem },
-  // The printing's foil market price (#559; decision 65). Scryfall takes foilusd too
+  // The printing's foil market price (#559). Scryfall takes foilusd too
   // (Nov 23, 2026).
   usdfoil: {
     aliases: ["foilusd"],

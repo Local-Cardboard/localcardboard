@@ -112,7 +112,7 @@ describe("banned and restricted", () => {
 
 describe("game", () => {
   it("finds paper printings that are also in that game", async () => {
-    // Our data holds only paper printings (decision 31).
+    // Our data holds only paper printings.
     expect(await names("game:arena")).toEqual(["Bloom Tender", "Jace, the Mind Sculptor"]);
     expect(await printings("game:ARENA")).toEqual([
       "Bloom Tender ecl 166",

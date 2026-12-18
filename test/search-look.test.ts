@@ -203,7 +203,7 @@ describe("stamp", () => {
 
   it("finds nothing for the Arena stamp, which only digital printings carry", async () => {
     // Scryfall: stamp:arena gives 560 printings, and stamp:arena -is:digital none (Oct
-    // 30, 2026); we keep no digital-only printings (decision 31).
+    // 30, 2026); we keep no digital-only printings.
     const result = await find("stamp:arena");
     expect(result.cards).toEqual([]);
     expect(result.warnings).toEqual([]);

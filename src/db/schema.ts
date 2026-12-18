@@ -277,7 +277,7 @@ const flavorTexts = faceTexts("flavor_text");
 
 // A printing's flavour name as Scryfall's name words read it (#614; research note §2,
 // "Flavour names"). The folded flavour name index is built on `folded` where `present`,
-// so a condition that spells either any other way misses it (decision 120). `folded`
+// so a condition that spells either any other way misses it. `folded`
 // tests `present` first, from the row: Postgres may compute it, leaving `present` out,
 // for every printing another index returns.
 export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWrapper }) {
@@ -348,7 +348,7 @@ export const cardPrinting = pgTable(
       .primaryKey()
       .generatedAlwaysAs(sql`(data->>'id')::uuid`),
     // A reversible card has it only on each of its two sides, and takes it when the
-    // sides agree (decision 47). Null only if they don't.
+    // sides agree. Null only if they don't.
     oracleId: uuid("oracle_id").generatedAlwaysAs(
       sql`COALESCE((data->>'oracle_id')::uuid,
         CASE WHEN jsonb_array_length(data->'card_faces') = 2
@@ -457,10 +457,10 @@ export const cardPrinting = pgTable(
     setCode: text("set_code")
       .notNull()
       .generatedAlwaysAs(sql`data->>'set'`),
-    // The printing's own set (decision 145). A missing set keeps its row and its code,
+    // The printing's own set. A missing set keeps its row and its code,
     // which a new set may take, so the code alone can name two sets. Null when the stored
-    // object has no set ID that reads as one, which only an import from before decision
-    // 145 could store (ownSetIsOne in src/db/search/set-lookup.ts).
+    // object has no set ID that reads as one, which only older imports
+    // could store (ownSetIsOne in src/db/search/set-lookup.ts).
     setId: uuid("set_id").generatedAlwaysAs(
       sql`CASE WHEN data->>'set_id' ~* ${sql.raw(`'${UUID_PATTERN}'`)} THEN (data->>'set_id')::uuid END`,
     ),
@@ -563,7 +563,7 @@ export const cardPrinting = pgTable(
       .generatedAlwaysAs(presentFields),
     cardBackId: uuid("card_back_id").generatedAlwaysAs(sql`(data->>'card_back_id')::uuid`),
     // Every illustration ID it has, its own and each face's (#116), as art tags match
-    // printings by illustration ID (decision 57): a two-faced printing has its pictures
+    // printings by illustration ID: a two-faced printing has its pictures
     // only on its faces. Empty when it has none.
     illustrationIds: uuid("illustration_ids").array().notNull().generatedAlwaysAs(illustrationIds),
     tcgplayerId: integer("tcgplayer_id").generatedAlwaysAs(sql`(data->>'tcgplayer_id')::integer`),
@@ -619,8 +619,7 @@ export const cardPrinting = pgTable(
 // Scryfall's set list, without digital-only sets. Printings refer to sets by ID,
 // without a foreign key, so a set Scryfall hasn't listed yet can't block an import. A
 // set Scryfall drops stays, missing, and a new set may take its code; at most one set
-// that isn't missing holds a code, and a code typed in a search names that one
-// (decision 145).
+// that isn't missing holds a code, and a code typed in a search names that one.
 export const cardSet = pgTable(
   "card_set",
   {
@@ -689,11 +688,11 @@ export const cardKeyword = pgTable(
   (table) => [index("card_keyword_folded_idx").on(table.folded)],
 );
 
-// The printings the Scryfall import skips as not in paper (decision 31): digital-only
+// The printings the Scryfall import skips as not in paper: digital-only
 // ones, and a preview no game lists yet. Never shown or searched; prints, sets and
 // is:unique count them, as Scryfall's do, and paperprints and papersets those in a set
 // of card_set (research note §2, "Print counts"; #166). Each run that reads the card
-// file rebuilds them, keeping an odd one's row as it was (decision 39).
+// file rebuilds them, keeping an odd one's row as it was.
 export const digitalPrinting = pgTable(
   "digital_printing",
   {
@@ -710,7 +709,7 @@ export const digitalPrinting = pgTable(
 // and the rest), which t: matches only whole: t:land doesn't find a Lander, t:legend
 // finds Legendary (research note §2, "t: and the types Scryfall knows"). Each run of
 // the Scryfall import replaces them with that day's catalogs; search reads them here
-// and never asks Scryfall (decision 58).
+// and never asks Scryfall.
 export const cardType = pgTable(
   "card_type",
   {
@@ -947,7 +946,7 @@ export const droppedStockLine = pgTable(
 const tagKindList = quoted(TAG_KINDS);
 
 // Scryfall's function tags and art tags, from its two tag files, keyed by Scryfall's
-// tag ID because slugs change (decision 57). Each file loads only its own kind.
+// tag ID because slugs change. Each file loads only its own kind.
 export const tag = pgTable(
   "tag",
   {

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { everyCard, names, namesWithExtras, others, searchData } from "./search-data";
 import { cardShapeLines } from "./search-fixtures";
 
-// The card-shape nicknames (#131, part of #44): rules written from card fields
-// (decision 64), as Scryfall was measured to apply them (research note §2, "Card
+// The card-shape nicknames (#131, part of #44): rules written from card fields,
+// as Scryfall was measured to apply them (research note §2, "Card
 // shapes"). Each expected list is worked out by hand from the fixture printings' rules
 // text and keywords (cardShapeLines).
 

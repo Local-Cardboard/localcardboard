@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { landLists, parseLandListFile } from "@/lib/land-list-file";
 
-// The land nicknames' lists of card names (#127, decision 64).
+// The land nicknames' lists of card names (#127).
 
 const FETCHLANDS = ["Arid Mesa", "Scalding Tarn"];
 

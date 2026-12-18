@@ -1,8 +1,7 @@
 import { vi } from "vitest";
 
 // Captures process and global state around a test file so a shared Vitest worker fails
-// the leaking file itself instead of relying on shuffled order to hit a later file
-// (decision 93).
+// the leaking file itself instead of relying on shuffled order to hit a later file.
 
 const WATCHED_OBJECTS = [
   {

@@ -317,7 +317,7 @@ describe("oracleid", () => {
   });
 
   it("keeps a printing with no oracle ID when negated", async () => {
-    // A reversible card whose sides are different cards has none (decision 47).
+    // A reversible card whose sides are different cards has none.
     await loadPrintings(database, [twoCardReversibleLine()]);
     expect(await everyPrinting(`-oracleid:${PESTILENCE_DEMON}`)).toContain(
       "Mechtitan // Mechtitan sld s189",
@@ -331,7 +331,7 @@ describe("oracleid", () => {
   });
 });
 
-describe("a missing printing (decision 33)", () => {
+describe("a missing printing", () => {
   // The fixture printing in `set` at `number`.
   const idAt = (set: string, number: string) =>
     setsLines

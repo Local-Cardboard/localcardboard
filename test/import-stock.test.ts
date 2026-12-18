@@ -147,7 +147,7 @@ describe("a shop's arrival file", () => {
     expect(SOURCE).toBe("stock:test-downtown");
   });
 
-  it("when newer and leaving a line out, removes that line and re-dates the rest (decision 80)", async () => {
+  it("when newer and leaving a line out, removes that line and re-dates the rest", async () => {
     await load(await arrival("first.json", four, first));
     const outcome = await load(await arrival("second.json", four.slice(1), second));
     expect(outcome).toMatchObject({ status: "succeeded", counts: { lines: 3, written: 3 } });

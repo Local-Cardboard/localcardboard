@@ -12,7 +12,7 @@ describe("checkVersionBump", () => {
         changedFiles: [
           "src/lib/search/reader.ts",
           "src/imports/shops.ts",
-          "docs/adr/0036-user-agent.md",
+          "docs/agents/data-sources.md",
         ],
       }),
     ).toEqual({ kind: "not-triggered" });
@@ -82,14 +82,14 @@ describe("checkVersionBump", () => {
 
 describe("this change", () => {
   it.skipIf(process.env.GITHUB_EVENT_NAME === "push")(
-    "raises package.json's version when it changes how we talk to Scryfall or MTGJSON (decision 36)",
+    "raises package.json's version when it changes how we talk to Scryfall or MTGJSON",
     ({ skip }) => {
       const comparison = thisChange();
       if (!comparison) return skip("no main to compare with");
       const result = checkRepoVersionBump(comparison);
       const advice =
         result.kind === "missing-bump"
-          ? `${result.files.join(", ")} changed: raise package.json's version past ${result.version}, or put "${result.exemptions.join('" or "')}" in the PR body or a commit message (decision 36). An edited PR body counts from the next push; a commit message counts at once.`
+          ? `${result.files.join(", ")} changed: raise package.json's version past ${result.version}, or put "${result.exemptions.join('" or "')}" in the PR body or a commit message. An edited PR body counts from the next push; a commit message counts at once.`
           : "";
       expect(result.kind, advice).not.toBe("missing-bump");
     },

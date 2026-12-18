@@ -228,8 +228,7 @@ const CASES: Case[] = [
         lines: fixtureLines.filter((line) => !line.includes(`"set_id":"${String(trk.id)}"`)),
         updatedAt: nextDay,
       }).fetch,
-    // The dropped set keeps its row and its code, and the new set takes the code too
-    // (decision 145).
+    // The dropped set keeps its row and its code, and the new set takes the code too.
     reached: [
       async (c) => {
         const holders = await count(

@@ -12,7 +12,7 @@ import {
 } from "./search-fixtures";
 
 // The shown printings module (spec #187, "The shown printings module"): which printings
-// search and screens may show (decisions 49 and 33), and each card's key (decision 47).
+// search and screens may show, and each card's key.
 // Each check reads a printing the way the search engine does: through shownPrintingJson
 // and readShownPrinting.
 
@@ -41,12 +41,12 @@ const ids = async (printingIds: string[]) =>
   (await Promise.all(printingIds.map(shown))).map((found) => found?.printing.scryfallId ?? null);
 
 describe("shown printings", () => {
-  it("never show a printing with a content warning (decision 49)", async () => {
+  it("never show a printing with a content warning", async () => {
     // Invoke Prejudice's one printing has a content warning.
     expect(await ids([printingId("Invoke Prejudice"), BOLT_LEA])).toEqual([null, BOLT_LEA]);
   });
 
-  it("never show a missing printing (decision 33)", async () => {
+  it("never show a missing printing", async () => {
     await markMissing(database, [BOLT_LEA]);
     expect(await ids([BOLT_LEA, BOLT_M11])).toEqual([null, BOLT_M11]);
   });
@@ -82,7 +82,7 @@ describe("shown printings", () => {
     ]);
   });
 
-  it("key a reversible card whose sides are different cards by its printing (decision 47)", async () => {
+  it("key a reversible card whose sides are different cards by its printing", async () => {
     expect(await shown(TWO_CARD_REVERSIBLE_ID)).toMatchObject({
       cardKey: TWO_CARD_REVERSIBLE_ID,
       oracleId: null,

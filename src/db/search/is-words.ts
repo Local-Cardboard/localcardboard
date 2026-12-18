@@ -88,7 +88,7 @@ const reprints: IsWords = {
   firstprint: () => sql`NOT ${reprint}`,
   // Printed in one set alone, however many times in it, digital sets counted (#166).
   unique: () => cardsWhoseEveryGame(sql`${setCount} = 1`),
-  // Every printing on Scryfall, and ours are all paper printings (decision 31).
+  // Every printing on Scryfall, and ours are all paper printings.
   paperart: () => sql`true`,
 };
 

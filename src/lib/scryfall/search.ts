@@ -16,7 +16,7 @@ export function readUnique(value: string | undefined): Unique {
   throw new Error(`--unique takes cards, art or prints, not ${value ?? "nothing"}`);
 }
 
-// Our database holds only paper printings (decision 31), so a query searches paper
+// Our database holds only paper printings, so a query searches paper
 // cards only unless it names game: itself. game:paper is added with the query in
 // brackets, where Scryfall refuses a display option (prefer:, order:, unique: and so
 // on), so a query with one names game:paper itself. A query whose brackets don't pair,

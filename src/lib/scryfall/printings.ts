@@ -9,10 +9,10 @@ export interface StagedPrinting {
   json: string;
 }
 
-// What prints, sets and is:unique read of a printing the import skips as not in paper
-// (decision 31), as Scryfall counts those too (research note §2, "Print
-// counts"). The oracle ID is missing only on a reversible card. The set ID tells
-// whether its own set is a paper one, as its code may be another set's (decision 145).
+// What prints, sets and is:unique read of a printing the import skips as not in paper,
+// as Scryfall counts those too (research note §2, "Print counts").
+// The oracle ID is missing only on a reversible card. The set ID tells
+// whether its own set is a paper one, as its code may be another set's.
 export interface DigitalPrinting {
   id: string;
   oracleId: string | null;

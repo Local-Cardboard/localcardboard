@@ -15,7 +15,7 @@ import {
   setKindSetLines,
 } from "./search-fixtures";
 
-// The extras search leaves out unless it names them (#98, decision 55), as Scryfall
+// The extras search leaves out unless it names them (#98), as Scryfall
 // does (research note §2, "Extras"). Each expected list is worked out by hand from the
 // fixture printings' Scryfall data.
 
@@ -392,7 +392,7 @@ describe("include:extras", () => {
     }
   });
 
-  it("never shows a missing printing (decision 33)", async () => {
+  it("never shows a missing printing", async () => {
     await markMissing(database, [LHURGOYF]);
     expect(await names("!Lhurgoyf include:extras")).toEqual([]);
   });

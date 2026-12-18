@@ -100,7 +100,7 @@ describe("in: with a set", () => {
     await expectQuiet(["in:alpha", "in:A", "in:limitededitionalpha", "in:fifth"], [SHIVAN]);
   });
 
-  // A printing Scryfall no longer lists isn't searched (decision 33), so it isn't in the
+  // A printing Scryfall no longer lists isn't searched, so it isn't in the
   // card's history either (#123).
   it("leaves out missing printings", async () => {
     await markMissing(database, [historyId("lea", "174")]);

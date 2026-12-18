@@ -220,8 +220,7 @@ async function suggestedName(
 // stays as typed, joined by a space: an `and` typed between them goes, as in Scryfall's
 // link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`),
 // and so does a term the search ignored (`lightening bolt kw:fly`), as leftOut says. The
-// display options stay, where Scryfall's link drops them or Scryfall offers none
-// (decision 73).
+// display options stay, where Scryfall's link drops them or Scryfall offers none.
 function correctedSearch(text: string, rest: Part[], name: string): string {
   const kept = rest.map(({ span }) => text.slice(span.start, span.end));
   return [spelledForLink(name), ...kept].join(" ");

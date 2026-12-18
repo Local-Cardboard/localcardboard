@@ -21,7 +21,7 @@ import {
   testShops,
 } from "./search-fixtures";
 
-// The fitting copy rule (decisions 65, 68 and 73; spec #35, "The fitting copy rule")
+// The fitting copy rule (spec #35, "The fitting copy rule")
 // and its first copy words, the finishes (#107). The whole search is tested against
 // each pair of a printing and one of its copies at a counted shop; a card is in stock
 // when one pair passes. A card with no fitting copy is tested on the printing alone.

@@ -100,7 +100,7 @@ const restrictedSyntax = {
 };
 
 // ESLint's no-restricted-globals as ESLint 10 has it: a name in a type (typeof fetch)
-// is not a use. Oxlint's own rule reports it there too (decision 95). With ESLint's
+// is not a use. Oxlint's own rule reports it there too. With ESLint's
 // checkGlobalObject always on, it reports the name taken from a global object too, and
 // unlike ESLint's it follows a chain of any global objects (globalThis.window.fetch),
 // sees through a TypeScript wrapper or a ?. chain, reads destructuring, and follows a
@@ -242,7 +242,7 @@ const exitCodeOnly = {
 };
 
 // typescript-eslint's ban-ts-comment with its default options. Oxlint's own checks
-// TypeScript files only and differs from it on two cases (decision 95). The patterns
+// TypeScript files only and differs from it on two cases. The patterns
 // are TypeScript's own, as typescript-eslint copies them.
 const PRAGMA = /^\/\/\/?\s*@ts-(?<directive>check|nocheck)(?<description>.*)$/;
 const LINE_DIRECTIVE = /^\/*\s*@ts-(?<directive>expect-error|ignore)(?<description>.*)/;

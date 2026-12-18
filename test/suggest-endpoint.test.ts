@@ -93,7 +93,7 @@ describe("GET /api/suggest", () => {
     expect(await get(search)).toMatchObject({ status: 200, caching: CACHED, body: noNames("") });
   });
 
-  it("refuses a text over 1,000 characters, as search does (decision 71)", async () => {
+  it("refuses a text over 1,000 characters, as search does", async () => {
     const longest = "lightning bolt".padEnd(1_000);
     expect(first((await get(typed(longest))).body)?.name).toBe("Lightning Bolt");
     const tooLong = `${longest} `;

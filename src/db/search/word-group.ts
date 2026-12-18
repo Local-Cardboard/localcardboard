@@ -43,7 +43,7 @@ export function missingShopWarning(
   return { kind: "outside-area", reason };
 }
 
-// What a copy word tests (decisions 65 and 68). Neither SQL may ever be null: a
+// What a copy word tests. Neither SQL may ever be null: a
 // negated term is NOT of it, and NOT null leaves the row out.
 export interface CopyCondition {
   pair: SQL;

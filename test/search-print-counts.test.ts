@@ -58,7 +58,7 @@ describe("prints and paperprints", () => {
 
   it("leave out variations and missing printings", async () => {
     // As on Scryfall, digital-only variations too. A printing Scryfall no longer lists
-    // isn't searched (decision 33).
+    // isn't searched.
     expect(await names("prints=18")).toEqual([]);
     expect(await names('!"Brine Hag" prints=1')).toEqual([HAG]);
     await markMissing(database, [historyId("sld", "7180")]);

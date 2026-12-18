@@ -3,7 +3,7 @@ import type { Reporter, TestModule } from "vitest/node";
 const LIMIT_MS = 60_000;
 const TITLE = "Test file tripwire";
 
-// CI's Test step adds this reporter (decision 152). After the run it writes a GitHub warning
+// CI's Test step adds this reporter. After the run it writes a GitHub warning
 // for each test file over 60 s. A file's time is the one Vitest's default reporter prints
 // beside it, in whole milliseconds, which counts its beforeAll and afterAll hooks. Once
 // loaded it never throws, so measuring can't change the step's result. Vitest loads it

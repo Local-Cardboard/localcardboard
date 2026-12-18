@@ -862,7 +862,7 @@ describe("deep brackets", () => {
 });
 
 describe("the length limit", () => {
-  it("refuses text over 1,000 characters (decision 71)", () => {
+  it("refuses text over 1,000 characters", () => {
     expect(readSearch("a".repeat(1000)).ok).toBe(true);
     expect(readSearch("a".repeat(1001))).toMatchObject({ ok: false, reason: "too-long" });
     // Characters, not bytes or UTF-16 units: each of these is one character.
