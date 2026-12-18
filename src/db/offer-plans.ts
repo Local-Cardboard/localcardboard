@@ -15,6 +15,8 @@ export function forgetOfferPlans(pool: Db): void {
 }
 
 export class OfferPlans {
+  // Offer filters can generate many large statements. Evicting SQL from this set
+  // wouldn't close the prepared statement in Postgres. Keep the cap per session.
   private readonly kept = new Set<string>();
   private lastUnprepared?: string;
 

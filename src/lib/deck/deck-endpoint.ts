@@ -20,7 +20,7 @@ const MOST_BODY_BYTES = 200_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
 const CLIENT_LEFT = 499;
 // Two connections run checks. One more pair can wait within the five-second limit
-// even during a full snapshot build on the rehearsal server (decision 164).
+// even during a full snapshot build on the rehearsal server.
 const SLOTS = 4;
 const SLOTS_PER_CLIENT = 2;
 
@@ -163,7 +163,7 @@ export async function answerDeck(
     return badRequest("The deck check takes nothing in its address: send the area in the body");
   }
   // A full line answers busy before the body is read. Reading and parsing a long paste
-  // takes the site's one thread, which the shop link needs too (decision 164).
+  // takes the site's one thread, which the shop link needs too.
   const slots = processWideSlots();
   if (full(slots, client)) return busyAnswer();
   const body = await readJsonBody(request, MOST_BODY_BYTES);

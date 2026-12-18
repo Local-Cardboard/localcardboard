@@ -48,6 +48,8 @@ export class DaemonUnavailable extends Error {}
 
 const pendingStock = new WeakMap<Db, { generation: string; until: number }>();
 
+// Check Postgres on each new lookup, even after a successful health check.
+// An importer can commit without a socket or stop before sending a notification.
 export async function publishedGeneration(db: Db, deadline: number, waitForStock = false) {
   const read = readsBefore(db, deadline);
   for (;;) {
@@ -297,6 +299,7 @@ async function whileResponsive<T extends object>(
     if (error !== stillWaiting) throw error;
   }
 
+  // A stale reader can answer stats. Only the lookup checks the requested generation.
   const heartbeat = reader.generation(READER_CHECK_MS).catch(() => undefined);
   if ((await Promise.race([answer, heartbeat])) === undefined) {
     silentUntil.set(reader, performance.now() + TRY_READER_AGAIN_MS);
