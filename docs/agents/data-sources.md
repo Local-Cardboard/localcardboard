@@ -15,13 +15,17 @@ Load TCGplayer's market price from MTGJSON only. Load no other price provider, b
 
 ## Scryfall and MTGJSON
 
+Scryfall sees the combined traffic from one public IP. To avoid a lockout, imports, tools and agent sessions behind that address must share one request per second and pause together on a 429.
+
+The client shares turns and pauses only among processes using the same writable `~/.cache/localcardboard/scryfall-pace` directory and monotonic clock. Separate users or containers with private directories do not coordinate, even on one machine.
+
 - For a manual Scryfall request, use `npm run scryfall:get` or `npm run scryfall:search`, never curl.
 - Scryfall locks a client out for 30 seconds after an HTTP 429 and forbids retrying through the lockout. Never retry a 429 sooner or more often than the client does.
 - Switch off a bad Scryfall tag in `data/hidden-tags.json` through a PR.
 
 ## Moxfield
 
-Moxfield allows at most one call a second and bans our IP for more. The user-agent it issued is a server secret.
+All players share Moxfield's limit of one call a second. Exceeding it risks an IP ban and loss of our issued user-agent. Keep it secret on the server. A caller can die after sending a request but before recording the result. Postgres keeps outstanding reservations and provider pauses so overlapping processes and restarted servers respect the same wait.
 
 Agents send Moxfield no requests and give no command a deck link. Check link reading with the saved deck and the stand-in tests the [deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md) names. Only Ronny checks a real link, by that recipe's Moxfield link step.
 

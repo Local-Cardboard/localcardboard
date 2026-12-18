@@ -1009,8 +1009,6 @@ export const clickPages = ["search", "card", "deck", "shop"] as const;
 export type ClickPage = (typeof clickPages)[number];
 const clickPageList = quoted(clickPages);
 
-// One player sent to a shop through our own link (decision 161). It keeps no address
-// and no user agent.
 export const shopClick = pgTable(
   "shop_click",
   {

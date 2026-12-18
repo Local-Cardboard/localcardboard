@@ -88,8 +88,6 @@ jobs:
       - name: Migrate database
         run: npm run db:migrate
 
-      # Each request to Scryfall waits for this runner's turn, one a second at most
-      # (decision 139).
       - name: Import Scryfall's card file
         run: npm run import:scryfall
 

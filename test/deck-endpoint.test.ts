@@ -15,6 +15,7 @@ import {
 } from "@/lib/deck/same-submission";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
+import * as pace from "@/lib/moxfield/pace";
 import { logged, type Answer } from "@/lib/request-log";
 import { inContract } from "./contract-check";
 import {
@@ -867,6 +868,29 @@ describe("POST /api/deck with a Moxfield link", () => {
         unpricedCopies,
       }),
     );
+
+  it("waits for a dead caller's reservation to expire before reading the link", async () => {
+    standIn.answer(200, linkedDeck);
+    // The caller died without finishing its slot. Only Postgres remembers it.
+    expect(await pace.claimMoxfieldSlot(database.db)).toMatchObject({ ok: true });
+    resetMoxfieldGate();
+
+    const claims = vi.spyOn(pace, "claimMoxfieldSlot");
+    const reply = post(json({ link: DECK_LINK }));
+    try {
+      // Wait for the gate to poll again, then expire the reservation on the database clock.
+      await vi.waitFor(() =>
+        expect(claims.mock.calls.length > 1 || standIn.asked.length > 0).toBe(true),
+      );
+      expect(standIn.asked).toEqual([]);
+    } finally {
+      claims.mockRestore();
+      await database.rows(sql`UPDATE moxfield_pace SET in_flight_until = clock_timestamp()`);
+      await reply;
+    }
+    expect(await reply).toMatchObject({ status: 200, body: { ok: true } });
+    expect(standIn.asked).toEqual([ASKED_DECK]);
+  });
 
   it("answers a link with the shops and totals of that deck's list, asking Moxfield once", async () => {
     standIn.answer(200, linkedDeck);

@@ -33,7 +33,7 @@ export default defineConfig(async () => {
       // On Postgres each worker gets a database of its own (test/worker-databases.ts);
       // on PGlite each file has its own. Either way files run in parallel.
       provide: { testDatabase, allowedLocalWorkers: limit, localWorkerCapacity: capacity },
-      // No test sends to Scryfall (decision 139): with this set, in every test and every
+      // No test sends to Scryfall: with this set, in every test and every
       // command a test runs, the HTTP client's real network refuses Scryfall's hosts at
       // once, in a command started with an environment of its own too, as each worker is
       // started with it (src/lib/http-client/scryfall-refusal.ts). A test answers through a

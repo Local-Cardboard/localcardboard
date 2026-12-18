@@ -569,7 +569,7 @@ describe("Scryfall's transport", () => {
 });
 
 // vitest.config.ts sets REFUSE_SCRYFALL for every test, and loads test/refuse-scryfall.ts
-// in every worker (decision 139). These in-process checks verify nothing reaches Scryfall
+// in every worker. These in-process checks verify nothing reaches Scryfall
 // or MTGJSON without a fake network or stand-in server.
 describe("a test that forgot its fake network", () => {
   const refusal =
