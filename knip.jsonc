@@ -8,7 +8,6 @@
   // Knip's plugins find the rest: Next's pages, Vitest's tests.
   "entry": [
     "docs/api/card-trip.ts!",
-    "docs/audit/decisions.mjs!",
     "src/tools/card-database-tests.mjs!",
     ".github/dev-sync-alert.ts!",
     "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
@@ -49,7 +48,7 @@
     "flock",
     "gitleaks",
   ],
-  // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs (decision 95).
+  // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs.
   "ignoreDependencies": ["tsrs"],
   "ignoreIssues": {
     // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
