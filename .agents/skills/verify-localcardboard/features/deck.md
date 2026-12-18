@@ -138,29 +138,33 @@ Expect 302 under 1 s, one new click and zero losses. In `deck-load` (worker, sta
 
 ### Moxfield link, for Ronny only
 
-Run once by hand in a private shell with tracing off. Allow three real calls at most. Keep other callers idle. Moxfield bans our IP above one call per second. Never automate or retry a submission, even after a lost reply.
+Run once by hand in a private Bash shell with tracing and automatic export off (`set +x +a`). Anyone who can inspect the launcher or site environment can read the secret.
+
+Allow three real calls at most. Keep other callers idle. Moxfield bans our IP above one call per second. Never automate or retry a submission, even after a lost reply.
 
 **Stop on unexpected failure.** A 403 or 429 pauses all links for 15 minutes. A longer 429 `Retry-After` extends the pause. Upstream `trouble` (502) pauses links for 30 seconds. During a pause expect 503 `paused` with `Retry-After`. Respect the full pause across restarts and copies. Paste the list instead.
 
 Keep the secret, links and deck out of files, history and chat. Never use `$V run` for these submissions. It records commands and output. Never pass links to npm or npx. They save arguments in `~/.npm/_logs`.
 
 1. Read `RUN` from doctor. Run `$V sql pace "SELECT blocked_until, last_reason, now() FROM moxfield_pace"` before and after. **Stop before sending anything if a pause is active.**
-2. Use `read -rs MOXFIELD_USER_AGENT` for the issued secret, `read -rs LINK` for a public deck and `read -rs MISSING` for a missing one. Stop on a failed or empty read. Run `$V web start prod MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT"`. Read `BASE` again from doctor.
+2. Clear any exported values with `unset MOXFIELD_USER_AGENT LINK MISSING`. Use `read -rs MOXFIELD_USER_AGENT` for the issued secret, `read -rs LINK` for a public deck and `read -rs MISSING` for a missing one. Stop on a failed or empty read. Start the site with the assignment first. Stop on failure. Read `BASE` again from doctor.
+
+   ```sh
+   MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT" $V web start prod
+   ```
+
 3. Post the public link once. Expect 200 and the same shops, coverage and totals as the list piped through `jq -Rs '{list: .}'` to the same curl command. Substitute `"$MISSING"` once. Expect 404 `not-found-or-private` with a plain reason.
 
    ```sh
    printf '%s' "$LINK" | jq -Rs '{link: .}' | curl -qsSi -H 'Content-Type: application/json' --data-binary @- "$BASE/api/deck"
    ```
 
-4. First run the command below with the assignment changed to `MOXFIELD_USER_AGENT=`. Expect exit 1, `MOXFIELD_USER_AGENT is not set` and no upstream call. Then run as written and compare shops, coverage and totals.
+Skip the CLI refusal and comparison checks. Both expose the link in process arguments. `--link` cannot read from stdin.
 
-   ```sh
-   (vars=$($V env) && eval "$vars" && MOXFIELD_USER_AGENT="$MOXFIELD_USER_AGENT" ./node_modules/.bin/tsx src/lib/deck/command.ts --link "$LINK")
-   ```
-
-Even on failure, check the run folder including `web.log` and evidence. Strip query strings, fragments and trailing slashes before matching IDs. Expect no filenames (grep exits 1). Record only statuses and whether results matched.
+Even on failure, stop the site and check the run folder including `web.log` and evidence. Strip query strings, fragments and trailing slashes before matching IDs. Expect no filenames (grep exits 1). Record only statuses and whether results matched.
 
 ```sh
+$V web stop
 {
   printf '%s\n' "$LINK" "$MISSING" | sed -E 's/[?#].*//; s:/*$::; s:.*/::'
   printf '%s\n' "$MOXFIELD_USER_AGENT"
