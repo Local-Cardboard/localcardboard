@@ -232,7 +232,7 @@ describe("a nightly import's outcome", () => {
 });
 
 // Each src/imports/<name>.ts opens with a comment saying what it loads, when it runs, and
-// each flag with when a person uses it; docs/agents/commands.md sends agents there.
+// each flag with when a person uses it.
 describe("each import's usage comment", () => {
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as {
     scripts: Record<string, string>;
