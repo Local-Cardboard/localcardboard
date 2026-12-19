@@ -5,7 +5,7 @@ description: Verify search, suggestions, card details, shop prices, clicks, shop
 
 # Verify Local Cardboard
 
-Choose the player's action in the [feature index](features/README.md). Follow the recipe's preconditions and cover every listed entry point. For changes across features, follow the [player journey](../../../docs/agents/journeys.md).
+Choose a recipe in [Player journeys](../../../docs/agents/journeys.md). Follow its preconditions and cover every listed entry point.
 
 ## Launch
 
@@ -24,7 +24,7 @@ Check the run folder and database. `MISSING` (exit 1) is normal before first lau
 $V launch --daemon --web
 ```
 
-Launch ends with doctor. Require exit 0 and check migrations, card date, row counts, commit changes and the [baseline](features/README.md#baseline-preconditions). Omit services only where the recipe allows it.
+Start each recipe from this baseline unless its preconditions say otherwise. Launch ends with doctor. Require exit 0. Check migrations, commit changes, card file date and row counts. Use real cards and made-up stock at Tulsa shops. Confirm `search` names this run's daemon and `dev site` says `searching on daemon`.
 
 - For shops without cards, use `$V launch --empty`. Leave off `--daemon` until there is card data.
 - Use `--fresh` only if the source is missing. It downloads cards, prices and tags and generates stock. Read the [external request rules](../../../docs/agents/data-sources.md) first. All runs share the machine's Scryfall allowance.
@@ -40,7 +40,9 @@ Run `$V doctor` after a failure. Relaunch keeps a verified copy, uses the flags 
 
 ## Rules for driving
 
-- Use the recipe commands on the copy. See `$V help` for syntax. Single-quote literal searches. Run [tests](../../../docs/agents/testing.md) outside the copy and its environment. They reset tables.
+- Run recipe commands on the copy. Keep quotes and flags intact. Replace placeholders like `<port>` from doctor. Use one Bash shell for steps that share variables. Single-quote literal searches. See `$V help` for syntax.
+- Names and counts can change daily. Read exact values from the copy with `$V sql`. After writes, follow the recipe's restore steps or [clean up](#cleanup) and relaunch before another recipe.
+- Run [tests](../../../docs/agents/testing.md) outside the copy and its environment. They reset tables.
 - Use `curl -q` to ignore local settings. Never follow a shop redirect or retry a counted visit. Use synthetic decks and saved fixtures. Agents must never contact Moxfield or pass a deck link to any command.
 - Check the [external request rules](../../../docs/agents/data-sources.md) before card, price or tag imports, `scryfall:get`, `scryfall:search` or `side-by-side` without `--ours`. These can contact Scryfall or MTGJSON. Shop and stock imports read local files.
 - Run imports through `$V run`. Check [publication](../../../docs/agents/database.md#refresh-search-after-an-import) and search before rebuilding. Exit 1 can follow a commit. Replay a failed stock refresh if generations still match. A held full build needs [explicit publication](../../../docs/agents/database.md#publish-pending-imports) or `LCB_SEARCH_FULL_BUILD=allow` for one import.
@@ -48,7 +50,9 @@ Run `$V doctor` after a failure. Relaunch keeps a verified copy, uses the flags 
 
 ### Site
 
-Build with `$V web prod` and rebuild on `STALE`. Use this local production site for all timings and for HTTP checks unless the recipe specifies dev. The suggestion benchmark also overwrites `.next`. Run `$V web stop` before `$V run bench -- npm run bench:suggest`, then rebuild.
+Build with `$V web prod` and rebuild on `STALE`. Use this local production site for all timings and for HTTP checks unless the recipe specifies dev. Read `BASE` from doctor's `prod site` line and `RUN` from `run folder` for the journey examples.
+
+The suggestion benchmark also overwrites `.next`. Run `$V web stop` before `$V run bench -- npm run bench:suggest`, then rebuild.
 
 If the site started before the daemon, restart with `$V web start` for dev or `$V web start prod` for production. Each start clears `web.log` and can change ports. Save needed log evidence first and read the new URL from doctor.
 
@@ -68,13 +72,15 @@ Counts include unrelated traffic, busy replies and errors. A fallback can be sil
 
 ## Evidence
 
-Use real Postgres, real card data for lookups and clearly labeled made-up stock. Exercise the player's command or HTTP route. Tests, mocks and internal calls cannot prove that path.
+Exercise the player's command or HTTP route on real Postgres. Label made-up stock clearly. Tests, mocks and internal calls cannot prove that path.
 
 `$V search`, `$V run` and `$V sql` save commands and output in the run folder's `evidence/`. Keep secrets out of arguments, logs and evidence. Cite numbered files by feature ID and entry point.
 
 Keep the action and the observable result. Read changed rows back with `$V sql` and verify the next player action, including missing or changed data.
 
-Mark skipped checks unverified and give the command and reason. Never weaken a journey. Report temporary environment or fixture gaps in the task. Reserve recipe Gotchas for recurring failures, non-obvious prerequisites and consequential traps.
+Mark skipped checks unverified and give the command and reason. Never weaken a journey. Report temporary environment or fixture gaps in the task.
+
+In recipes, pair each player entry point with the exact command and expected result. Omit implementation details. Reserve Gotchas for recurring failures, non-obvious prerequisites and consequential traps.
 
 ## Cleanup
 

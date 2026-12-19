@@ -1,8 +1,8 @@
 # Player journeys
 
-Pick the action the player takes. Run its tests, then try the next action on a [verification copy](../../.agents/skills/verify-localcardboard/SKILL.md). Use the [feature recipes](../../.agents/skills/verify-localcardboard/features/README.md) for individual checks.
+Choose the recipe linked from the player's action. Run the endpoint tests first. Follow the [verification skill](../../.agents/skills/verify-localcardboard/SKILL.md) through cleanup, even on failure.
 
-Set `V=src/tools/lcb-verify.sh` and run `$V doctor` first. Leave another owner's run alone. On a fresh copy, run `$V launch --daemon --web`, then `$V web prod`. Take `BASE` and `RUN` from the `prod site` and `run folder` lines of `$V doctor`. Use the copy's production build even where a recipe uses dev. Keep the same search area throughout. The examples omit it. Save the evidence and run `$V cleanup` even if a step fails.
+To check connected actions below, start with a fresh baseline and [build the production site](../../.agents/skills/verify-localcardboard/SKILL.md#site). Keep the same search area throughout. The examples omit it.
 
 ## Find a card
 
@@ -10,15 +10,15 @@ A player can [search](../../src/db/search/search-endpoint.ts) even when [suggest
 
 Save page 3 of a search with five matches and `pageSize=2`. [Reopen it](../api/cards.md#open-a-saved-search) after a shop runs out and only four cards still match. Expect `page: 3`, `lastPage: 2` and `cards: []`. Follow the offered link. Check that only `page` changed and the right two cards appear in order.
 
-Try [suggestions](../../.agents/skills/verify-localcardboard/features/suggest.md) for `lightnig bolt`. Open [card details](../api/cards.md) by `cardKey` without `printing` or `cursor`. For the [default printing](../api/README.md#choose-the-printing-to-open), expect `printing.scryfallId` to equal `printings[0].scryfallId`. [Search](../../.agents/skills/verify-localcardboard/features/search.md) for `lightning bolt` and look for that key. In the [stocked extra test](../../test/card-default-printing.test.ts), `include:extras` brings the missing card back with the default picture.
+Try the [suggestions recipe](../../.agents/skills/verify-localcardboard/features/suggest.md) for `lightnig bolt`. Open [card details](../api/cards.md) by `cardKey` without `printing` or `cursor`. For the [default printing](../api/README.md#choose-the-printing-to-open), expect `printing.scryfallId` to equal `printings[0].scryfallId`. [Search](../../.agents/skills/verify-localcardboard/features/search.md) for `lightning bolt` and look for that key. In the [stocked extra test](../../test/card-default-printing.test.ts), `include:extras` brings the missing card back with the default picture.
 
-Pick a printing from `printings`. Open its `scryfallId` by both routes. Compare the printing, faces and [resolved pictures](../api/README.md#show-a-picture). Compare `shopCount` with the number of shops on the selected printing. Check the [alternatives for a missing selection](../../test/card-endpoint.test.ts).
+[Pick a printing](../../.agents/skills/verify-localcardboard/features/cards.md) from `printings`. Open its `scryfallId` by both routes. Compare the printing, faces and [resolved pictures](../api/README.md#show-a-picture). Compare `shopCount` with the number of shops on the selected printing. Check the [alternatives for a missing selection](../../test/card-endpoint.test.ts).
 
 [Open the search picture and the shop price](../api/cards.md#open-a-picture-or-a-shop-price) separately. Keep the pictured ID on both requests. Compare `offer.matches` with the [stock lines](../../test/card-offer.test.ts), including the `unique:art` case. After the player confirms any price change, open their chosen match by Scryfall ID. For a [visit](#follow-a-shop-link), use `offer.shop` and that match's `goPath`.
 
-On a fresh copy, [reopen the original quote](../../.agents/skills/verify-localcardboard/features/card-trip.md#reopen-the-original-price) after a price change and again after withdrawal. Check both prices on `changed` and no matches or offer link on `unavailable`. The [example client](../../test/card-trip.test.ts) stops before a visit in both cases.
+On a fresh copy, [reopen the original shop price](../../.agents/skills/verify-localcardboard/features/card-trip.md#reopen-the-original-price) after a price change and again after withdrawal. Check both prices on `changed` and no matches or offer link on `unavailable`. The [example client](../../test/card-trip.test.ts) stops before a visit in both cases.
 
-Check [stock coverage](../api/cards.md#find-copies-of-the-selected-printing) against the [shop list](../../.agents/skills/verify-localcardboard/features/shops.md). Compare `shopsWithArrivals` with the count of shops with `noStockYet: false`. Distinguish [missing reports from empty lists](../../test/card-stock.test.ts).
+Check [stock coverage](../api/cards.md#find-copies-of-the-selected-printing) against the [shop list recipe](../../.agents/skills/verify-localcardboard/features/shops.md). Compare `shopsWithArrivals` with the count of shops with `noStockYet: false`. Distinguish [missing reports from empty lists](../../test/card-stock.test.ts).
 
 Add `shop:<slug> unique:prints` to the search. Open a stocked printing. Check the stock lines and compare `openNow` with the shop's hours in its time zone. [Check the shop links](#follow-a-shop-link) from search and the open printing.
 
@@ -37,7 +37,7 @@ read -r SHOP PRINTING GO < <(jq -er 'first(.shops[] | select(.covered > 0) |
   [.shop.slug, .needs[0].lines[0].scryfallId, .needs[0].lines[0].goPath] | @tsv)' <<<"$deck")
 ```
 
-If there is no covered copy, choose another card from search. Use the same name below.
+If there is no covered copy, choose another card from search. Use the same name below. [Check the shop link](#follow-a-shop-link) from the covered line.
 
 ## Follow a shop link
 
@@ -73,7 +73,7 @@ $V run hide -- npm run -s import:shops -- "$hidden"
 rm "$hidden"
 ```
 
-After each hide and restore, repeat the search immediately. For a [fresh deck check](../api/README.md#wait-and-resend), wait three seconds after the previous deck reply. Rerun only the `deck=` command with the same paste. Check `ok: true` and `shopsLeftOut: 0` in the reply. Require a new `/api/deck` request log line in `$RUN/web.log` without `"repeat":true`.
+After each hide and restore, repeat the search immediately. Check [health](../../.agents/skills/verify-localcardboard/features/health.md) for stale search data. For a [fresh deck check](../api/README.md#wait-and-resend), wait three seconds after the previous deck reply. Rerun only the `deck=` command with the same paste. Check `ok: true` and `shopsLeftOut: 0` in the reply. Require a new `/api/deck` request log line in `$RUN/web.log` without `"repeat":true`.
 
 While hidden, expect the shop to disappear from search, the shop list and the deck. The saved `GO` must return 404 without a click. Restore with `$V run restore -- npm run -s import:shops -- data/shops.json`. Check that the shop returns in all three replies. Check `GO` with `Sec-Purpose: prefetch` for a 302 to its website and no new click.
 
