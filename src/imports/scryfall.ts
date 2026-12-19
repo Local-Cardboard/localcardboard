@@ -1,30 +1,15 @@
-// Loads Scryfall's printings, sets and symbols. Daily production runs are planned.
-// Digital-only printings are read and skipped, but every printing's
-// keywords, theirs too, are kept for kw: to tell a known keyword from an unknown one,
-// and each one's set and variation flag for prints, sets and is:unique to count.
-// Every run, an unchanged card file's included, also replaces the types t: knows with
-// Scryfall's type catalogs. Each printing's shape is checked, the WebP picture links
-// (thumb, grid, display) included wherever it has pictures, and so is the text it keeps,
-// which Postgres must be able to store (no U+0000, no half of a surrogate pair): up to
-// 10 odd printings are skipped and listed, each kept as stored, and an 11th fails the
-// run. A set, symbol or type that fails either check fails the run.
-//   npm run import:scryfall                    one import run: all or nothing, logged in
-//                                              import_run with its counts and peak memory;
-//                                              a failed run logs what it read so far. A
-//                                              card file no newer than the newest loaded
-//                                              is left undownloaded, its printings alone,
-//                                              while sets, symbols and types are still
-//                                              refreshed and the run is logged as
-//                                              unchanged. Prints what it did and its peak
-//                                              memory
-//   npm run import:scryfall -- --force         load the card file anyway. An older file
-//                                              omits newer printings, so the import
-//                                              can mark them missing.
-//   npm run import:scryfall -- --allow-missing let one run past the safety brake,
-//                                              after a person has checked the removals are real
-//   npm run import:scryfall -- --check         reads Scryfall's files through the run's
-//                                              own reader and reports what it read;
-//                                              no database
+// npm run import:scryfall  Load printings, sets, symbols and types.
+// Daily production runs are planned. A card file no newer than the newest success
+// is skipped before download. Sets, symbols and types still refresh.
+// Digital-only printings supply keywords and print counts.
+// Check picture links where present (thumb, grid, display) and stored text.
+// Up to 10 odd printings are skipped and reported. A usable ID protects a stored
+// printing. An 11th odd printing or an invalid set, symbol or type fails the run.
+// npm run import:scryfall -- --force          Reread even an older card file.
+// It can mark newer printings missing.
+// npm run import:scryfall -- --allow-missing  Override the brake for this run only
+// after a person verifies the missing printings, sets or symbols.
+// npm run import:scryfall -- --check          Fetch and read without a database.
 import type { TableCounts } from "@/db/scryfall";
 import { createHttpClient } from "@/lib/http-client";
 import { checkScryfall, importScryfall } from "@/lib/scryfall/import";

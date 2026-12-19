@@ -1,16 +1,8 @@
-// Loads the shop file into the database. Run by hand after the shop file changes.
-//   npm run import:shops           loads data/shops.json in one import run: checks the
-//                                  whole file first, then loads it all or nothing,
-//                                  logged in import_run with its counts and peak memory.
-//                                  The file has no date, so it is always loaded. A file
-//                                  that fails its check changes no shop and logs a failed
-//                                  run. Prints what changed, a warning naming the shops
-//                                  that lost their hours, weekly events or listing in
-//                                  this run (loaded anyway), any shop in
-//                                  the database but not in the file (left as it is), and
-//                                  peak memory
-//   npm run import:shops -- <file> loads another shop file the same way
-// It takes no flags: with no file date there is nothing to force, and no brake.
+// npm run import:shops            Load data/shops.json by hand after edits.
+// npm run import:shops -- <file>  Use another shop file.
+// No flags or date check. Validate the whole file and save it in one run.
+// Omitted shops stay as they are. Check warnings after loading. Losing hours,
+// weekly events or a listing does not stop the import.
 import { describeShopLosses, importShopFile } from "@/lib/shop-import";
 import { runImportCommand } from "./command";
 

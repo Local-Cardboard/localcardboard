@@ -2,42 +2,51 @@
 
 ## Shops and images
 
-- Obtain stock only through routes the shop agreed to. Never scrape TCGplayer, Shopify or any storefront.
+- Use only the inventory route the shop agreed to. Store access needs a shop-issued read-only key. Never scrape TCGplayer, Shopify or any storefront.
 - `data/shops.json` holds public shop details only. Change it through a PR and load it with `npm run import:shops`. Keep outreach notes and private contacts in the shop tracker.
-- List weekly hours and recurring Magic events supplied by the shop or confirmed by Ronny. One-off dates go stale between file reviews.
+- Use shop-supplied hours and recurring Magic events or search drafts Ronny confirms. Never take them from shop sites, Google Maps or Facebook. One-off dates go stale between file reviews.
 - Keep verified shop coordinates through address edits and automatic geocoding. Street estimates missed pilot shops by 22 to 600 metres. Verify a new point if the shop moves.
-- After running `import:shops` by hand, read its warnings. It loads the whole file even when a shop loses its hours, weekly events or listing. To undo an unintended loss, load the last good file.
+- After running `import:shops` by hand, read its warnings. It loads the whole file even when a shop loses its hours, weekly events or listing. Reload the last good file to restore lost details. It cannot hide a newly added shop by omission.
 - After a shop or stock change, including a restore, [refresh the running daemon](database.md#refresh-search-after-an-import). Check the [shop link and search result](journeys.md#publish-stock) together.
 - Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them.
 - Keep shop API keys and the database URL in server environment variables, never in the repository.
 
 ## Prices
 
-Load only TCGplayer's market price from MTGJSON, the two sources we credit. The latest price puts a shop's offer in context. We keep no history to avoid tracking shops against TCGplayer over time. Players buy at shops, so the Scryfall import drops prices and purchase links.
+Load only TCGplayer's market price through MTGJSON. Send TCGplayer no requests. Show credit to both as MTGJSON requires. Keep brand assets unchanged and imply no endorsement.
+
+The latest price puts a shop's offer in context. We keep no history to avoid tracking shops against TCGplayer over time. Players buy at shops, so the Scryfall import drops prices and purchase links.
 
 ## Scryfall and MTGJSON
 
-Scryfall sees the combined traffic from one public IP. To avoid a lockout, imports, tools and agent sessions behind that address must share one request per second and pause together on a 429.
+Follow the [source terms and credits](../architecture.md#5-licensing-and-data-terms). Keep card data free. Local stock adds value. Scryfall forbids using its service to sell, offer, advertise or trade goods or services. Ask Ronny to resolve any doubt about a proposed use before proceeding. Disable a bad tag by stable ID in `data/hidden-tags.json` through a PR.
 
-The client shares turns and pauses only among processes using the same writable `~/.cache/localcardboard/scryfall-pace` directory and monotonic clock. Separate users or containers with private directories do not coordinate, even on one machine.
+- For local comparison use `npm run side-by-side -- --ours`. Plain `side-by-side` and `npm run scryfall:search` can contact Scryfall on a [saved answer](../../src/lib/scryfall/saved-answers.ts) miss. `--only` just filters comparisons. `--ask-again` bypasses saved answers.
+- For manual Scryfall requests use `npm run scryfall:get` (direct) or `npm run scryfall:search`, never curl. Use the [HTTP client](../../src/lib/http-client/index.ts) with an accurate User-Agent and Accept header. Respect `REFUSE_SCRYFALL`. Use fixtures or local stand-ins for tests.
+- Card and tag imports contact Scryfall. Price imports contact MTGJSON. This includes `--check`. Shop and stock imports read local files.
 
-- For a manual Scryfall request, use `npm run scryfall:get` or `npm run scryfall:search`, never curl.
-- Scryfall locks a client out for 30 seconds after an HTTP 429 and forbids retrying through the lockout. Never retry a 429 sooner or more often than the client does.
-- Switch off a bad Scryfall tag in `data/hidden-tags.json` through a PR.
+Behind each public IP, share one Scryfall request per second across imports, tools and agent sessions. Count downloads too. Only Node callers using the [shared pace](../../src/lib/http-client/scryfall-pace.ts) with the same writable `~/.cache/localcardboard/scryfall-pace` directory and monotonic clock share turns and pauses. Coordinate separate users, containers and hosts yourself. MTGJSON requests share neither Scryfall turns nor its pause files.
+
+On HTTP 429 pause together for at least 30 seconds. Honor longer `Retry-After` values. Let the client handle any retry. A second 429 stops that client, even on another request. If Scryfall asks for more than 60 seconds, the client stops. The shared pause covers only the first minute. Never retry sooner or more often than the client permits.
 
 ## Moxfield
 
-All players share Moxfield's limit of one call a second. Exceeding it risks an IP ban and loss of our issued user-agent. Keep it secret on the server. A caller can die after sending a request but before recording the result. Postgres keeps outstanding reservations and provider pauses so overlapping processes and restarted servers respect the same wait.
+**Agents must never contact Moxfield or handle a deck link.** Give no command a link, even a dummy one. Use the saved deck and local stand-ins in the [deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md). Only Ronny runs its real link step.
 
-Agents send Moxfield no requests and give no command a deck link. Check link reading with the saved deck and the stand-in tests the [deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md) names. Only Ronny checks a real link, by that recipe's Moxfield link step.
+The [approval record](../../data/source-terms.json) covers reading one deck on explicit player submission. Only a player can submit or retry a link. Never automate either action. Keep Moxfield data free for every player. Never ask Moxfield for API help. Keep the issued user-agent secret on the server. All players share one request per second. Exceeding it risks an IP ban and loss of access.
+
+Only processes using the same [Postgres pacing row](../../src/lib/moxfield/pace.ts) share reservations and pauses across restarts. A reservation protects the next call if the sender dies. Keep other callers idle during a real link check.
+
+The [gate](../../src/lib/moxfield/gate.ts) shares queued or in-flight reads of the same deck and drops the raw response when the call ends. Separately, byte-identical submissions can [share a Local Cardboard check](../../src/lib/deck/same-submission.ts) across players in one process. A salted digest and a derived reply containing deck entries can remain in memory for two seconds after completion. A repeat can reuse the reply without another provider request. A 503 is never held for reuse. Keep links, submissions, digests and replies off disk and out of logs.
+
+**Open for Ronny** — Confirm whether the approval covers this temporary reuse across players. The record says we keep none of the deck after the call. Don't assume it authorizes retaining a derived reply.
 
 ## Terms re-reads
 
 - Re-read each source's terms each quarter and record it in `data/source-terms.json` through a PR.
 - Include Scryfall's [Tags](https://scryfall.com/docs/api/tags) and [Bulk Data](https://scryfall.com/docs/api/bulk-data) pages. The Oct 29, 2026 investigation found no separate tag licence. A contributor's grant to Scryfall doesn't establish permission for our reuse. Recheck our assumptions before changes to sales, paid access or redistribution.
-- Read the public pages. If nothing changed, record "Nothing".
-- The MTGJSON and Moxfield approvals are emails to Ronny. An agent reads them only through Ronny's own mail connector. Without it, it leaves that `lastRead` as null for Ronny to set in review.
+- Read the public pages. For Moxfield, ask Ronny to paste the public terms text instead. If nothing changed, record "Nothing".
+- The MTGJSON and Moxfield approvals are emails to Ronny. Only with his authorization, use Ronny's own mail connector. Otherwise leave `lastRead` null for Ronny to set in review.
 - Never copy anything from the Moxfield thread beyond its four terms. It also holds the user-agent, which is a server secret.
 - Name each approver by role, never by name. Keep their contact out of the repository.
-- Moxfield's terms page answers agents with HTTP 403, and agents send Moxfield no requests. Ask Ronny to paste the page's text into the thread.
-- If review takes more than 7 days, re-read the public pages before Ronny approves.
+- If review takes more than 7 days, repeat the public page review before Ronny approves.
