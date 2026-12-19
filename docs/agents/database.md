@@ -1,38 +1,60 @@
 # Database and imports
 
-Read the command's usage notes in [src/imports](../../src/imports/) and its test before changing an import. Keep the notes current. Explain any exceptions to the import rules beside the code. Never label the live database as a development one.
+Read the command's usage in [src/imports](../../src/imports/) and its test before editing. Keep usage and exceptions current beside the code. Never label a live database as development.
 
 ## Cards, tags and market prices
 
-- Before changing the [card import](../../src/imports/scryfall.ts), check the [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson).
-- An unchanged card file can still [update sets and types](../../src/lib/scryfall/import.ts). Check those results before deciding whether search needs a new snapshot.
-- For [tags](../../src/imports/tags.ts) and [market prices](../../src/imports/prices.ts), check the source's safety brake and [data terms](data-sources.md).
+Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson) before changing or running imports. `--check` downloads and reads files without a database. It cannot compare against earlier runs or stored rows, exercise safety brakes, save or publish.
+
+- [Cards](../../src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
+- [Tags](../../src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
+- [Market prices](../../src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build.
+
+Inspect `import_run.counts` for odd records, partial counts on failure and `brakeStopped`. A malformed printing or tag without a usable ID can look like a removal. Invalid file formats can fail immediately.
+
+`--force` skips only the comparison with the newest successful file date. Use `--allow-missing` only after a person verifies every loss. It overrides the [brakes](../../src/lib/safety-brake.ts) below. Validation and odd record limits still apply.
+
+| Import | When the brake stops the save |
+| --- | --- |
+| Cards | At least 5 and over 1% of present printings, sets or symbols would become missing, measured separately |
+| Tags | Over 5% of stored tags or taggings of that kind would go, even if others replace them |
+| Prices | TCGplayer row count drops over 5% from the last success, or at least 10 and over 1% of current rows link to no printing, even on a first load |
 
 ## Shops and stock
 
-- To hide a shop, set `listed` to `false`. Omitting it leaves it alone. Read the [shop import warnings](data-sources.md#shops-and-images).
-- Preserve the stock file's modified time with `cp -p`. A plain copy can make an old list look fresh to players. An accepted empty list withdraws that source's stock.
+To hide a shop, set `listed` to `false`. Omitting the shop leaves it alone. Read the [shop import warnings](data-sources.md#shops-and-images).
+
+Before [loading stock](../../src/imports/stock.ts), confirm the shop, printing matches and completeness. Preserve the genuine arrival time with `cp -p`. A plain copy or a timestamp change can make old stock look fresh and displace another source. The file's modified time, truncated to milliseconds, dates the arrival and every winning line, even at the same quantity and price.
+
+- Each delivery replaces one shop's list from one source. All files for a slug use `import-stock`, regardless of filename. `stock:<slug>` identifies the import log and date check.
+- For the same printing, finish, condition and language at that shop, the latest listing wins. Ties go to the first source in byte order. Never add counts. A valid delivery can win fewer lines than it supplies.
+- Omitting a line withdraws it only if this source still owns it. Withdrawal never restores a losing offer. A [late listing](../../test/stock.test.ts) competes against the last listing time, even after withdrawal. An accepted `[]` withdraws all remaining lines of that source. A first empty list counts as a report.
+- The [file parser](../../src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../src/db/stock.ts) checks stored printing IDs, duplicate lines, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
 
 ## Refresh search after an import
 
-The import saves its search revision in the same transaction as the data. A stop after commit leaves work pending, so check [publication](../../src/db/publish-search.ts) even on a replay. A failed tag import can publish the other tag file because the two commit separately. A dry run never publishes.
+A [run](../../src/db/import-run.ts) commits its data, log and any search revision together. If any run succeeds or reports `unchanged`, the command attempts [publication](../../src/db/publish-search.ts) when configured.
 
-- For Postgres alone, leave both `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset.
-- For the daemon, give the importer the site's database and socket. Set `LCB_SEARCH_SNAPSHOT` to the absolute path of the permanent snapshot. Use the daemon's operating system user, with `flock` and a built `lcb-search`. Only the owner can reload the daemon. A missing setting in the pair fails publication after commit.
-- With a [standby](server.md#check-the-search-standby), give the site, importers and publisher the same two socket settings. Keep `--socket` pointed at the primary even when it is down. Run one publisher. Give it only sockets it owns. It can direct either reader to the permanent file.
-- Shop and stock changes refresh automatically from a verified snapshot. A change to cards, sets, types, tags or market prices needs a full build. So do a first publication and an unverified snapshot. The importer holds full builds by default to protect deck checks under load. A held build leaves the revision pending. In a quiet window, run the publisher manually or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
+A publication error exits 1 after commit. A stop after commit can also leave work pending. Look for a non-null `import_run.search_revision` with no `published_at`.
 
-Nothing currently schedules a full build after nightly imports. The plan in [LCB-361](https://linear.app/local-cardboard/issue/LCB-361) keeps the daytime hold and runs `searchd:publish` in a quiet window after nightly imports. That includes imports that committed changes but exited 1 because the full build was held.
+- **Postgres alone** — Leave `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset. Postgres sees commits directly. Revisions can stay unpublished even on exit 0.
+- **Daemon** — Use the site's database and primary socket. Give importers both settings above, with the absolute path to the permanent snapshot. Setting only one fails publication after commit. Use the daemon owner's operating system account, a built `lcb-search` and `flock`. Only the owner can reload a reader.
+- **[Standby](server.md#check-the-search-standby)** — Give the site, importers and publisher the same primary and `LCB_SEARCH_STANDBY_SOCKET` settings. Both readers use one permanent file. Run one publisher with only sockets it owns. Keep `--socket` on the primary even when down. The standby can take over publication only when it and the checked file match the recorded generation.
+
+Changes to shops or stock alone publish automatically when the reader and file match the confirmed generation. After a failure, fix the paths or start the reader. If the generations still match, replay the file without `--force`. Even an unchanged run can publish pending stock.
+
+The first publication and any unverified snapshot need a full build. So do pending changes to printings, sets, types, keywords, digital print counts, tags or market prices. Imports hold it by default to protect deck checks under load. A hold exits 1 after commit and survives ordinary replay. In a quiet window run the publisher below or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
+
+[Nightly CI](../../.github/workflows/nightly.yml) loads cards for tests. [LCB-361](https://linear.app/local-cardboard/issue/LCB-361) plans quiet-window publication after nightly imports, including held builds. That job isn't in place.
 
 ### Publish pending imports
 
-If the importer has column-level `INSERT` grants on `import_run`, extend them to `search_revision` and `published_at` after migration. The importer names both columns even when it records a failed attempt. A table-level `INSERT` grant already covers them.
+Stop older publishers and migrate before starting the new site. An old publisher advancing only the revision clears the generation and leaves search stale. Check grants after migration.
 
-Check the database role that publishes search changes. It must be able to read `import_run.search_revision` and `import_run.published_at` and update `published_at`. The [publication trigger](../../drizzle/20261212050803_import_publication/migration.sql) uses that role to date each confirmed import. If the write fails, the revision stays pending. Restore access before retrying.
+- Column-level `INSERT` on `import_run` must include `search_revision` and `published_at`, even to log failures. Table-level `INSERT` covers both.
+- The publishing role needs to read both columns and update `published_at`. The [trigger](../../drizzle/20261212050803_import_publication/migration.sql) dates each covered import once. If it fails, restore access and retry. The revision stays pending.
 
-Stop older publishers and migrate before starting the new site. Publish once in a quiet window to verify the generation. If an older command later advances the published revision alone, Postgres clears the old generation. The site treats the snapshot as stale until the current publisher confirms a new one.
-
-A publication error leaves the import committed and sets a failing exit code. Check the paths and start the daemon if needed. If the previous generation still matches and only stock or shops changed, replay the file. A full build stays held on an ordinary replay. Use the publisher in a quiet window to complete it. Its socket must match `LCB_SEARCH_SOCKET`. If set, `LCB_SEARCH_SNAPSHOT` must match `--out`.
+Publish once in a quiet window to confirm the generation. `--socket` must match `LCB_SEARCH_SOCKET`. If set, `LCB_SEARCH_SNAPSHOT` must match `--out`. Automatic publication waits for another publisher. A competing manual publisher fails.
 
 ```sh
 npm run searchd:publish -- --out "$LCB_SEARCH_SNAPSHOT" --socket "$LCB_SEARCH_SOCKET"
@@ -47,25 +69,26 @@ $V run publish -- npm run -s searchd:publish -- --out "$RUN/search.lcb-snap.bin"
 $V sql revisions 'SELECT revision, full_revision, published_revision, generation FROM search_publication'
 ```
 
-- `published` gives the revision, refresh kind, and generation the daemon confirmed. The publisher checks that the daemon serves the new generation before replacing the old file. It then reloads the permanent path. Only a matching generation advances `published_revision`.
-- If `pending` is true, a newer revision existed when the publisher acknowledged this one. Run the publisher again. A pending full build takes precedence. A stock refresh requires a valid file with the generation the daemon serves.
-- `idle` means the revisions match and the recorded generation matches the file and the reader used for publication. If `db:migrate` rebuilds the card name index, compare suggestions from the daemon and Postgres. The rebuild alone does not advance the search revision.
-- With two readers, check both entries in `/api/health` after five seconds. A failed second reload leaves the publication in place. Start a missing reader and run the same publisher again. Even an `idle` run can move a reader from a deleted build file back to the permanent one. If confirmation takes over half a second the publisher warns, so check health before restarting a slow reader.
-- A second import waits for the publisher. A second manual publisher exits with an error. A reload can succeed just before the publisher stops. Retry in a quiet window if the generations disagree.
+- `published` reports the revision, refresh kind and generation. The publisher verifies the reader before replacing the file, reloads the permanent path and confirms the generation before advancing `published_revision`. A stop after reload can leave them out of step. Retry in a quiet window.
+- `pending: true` means another change arrived before acknowledgement. Publish again. A pending full build takes precedence over stock.
+- `idle` means the revisions match and the file and selected reader match the recorded generation. If `db:migrate` rebuilt the card name index, compare daemon and Postgres suggestions. That rebuild alone doesn't advance the revision.
+- With two readers, check both in `/api/health` after five seconds. A second reader failing to confirm within half a second can produce a warning without undoing publication. Check health before restarting a slow reader. Start a missing reader and publish again. Even an idle run can move a stale reader from a deleted build file back to the permanent file.
 
-Each build gets a private directory beside the snapshot. Leave the destination lock file in place. On retry, the publisher takes that lock and removes interrupted builds marked with a hard link to it. A stop during setup or cleanup can leave an empty, unmarked directory. It does not block a retry.
+Leave the destination lock file in place. When building again, the publisher uses it to identify and remove interrupted build directories marked with a hard link. An empty unmarked directory can remain without blocking recovery.
 
-[Check the result in search](journeys.md#publish-stock). A [daemon lookup](../../src/db/search/daemon-client.ts) needs matching revisions and the confirmed generation. Otherwise Postgres answers, or the site returns 503 with `LCB_SEARCH_FALLBACK=off`. Health can lag by five seconds.
+[Check a real player search and the shop link](journeys.md#publish-stock). A [daemon lookup](../../src/db/search/daemon-client.ts) needs matching revisions and a confirmed generation. Otherwise Postgres can answer or the site can return 503 with `LCB_SEARCH_FALLBACK=off`. [Prove the search path](../../.agents/skills/verify-localcardboard/SKILL.md#prove-the-search-path) with the socket configured and fallback off.
 
 ### Build a snapshot directly
 
-Search coverage requires snapshot format `LCBNAT06`. When upgrading from `LCBNAT05` or earlier, rebuild the daemon with `npm run searchd:build`. Follow the first build steps below for a full snapshot and restart each reader with the new binary. A stock refresh requires a snapshot in the current format. Until the new snapshot is published, the updated site sends searches to Postgres or returns 503 with fallback off. While the old daemon still serves the published snapshot, health can report the daemon as `ok`, because health reads the generation and not the tables. Check a search reply, not health alone. Between the restart and the publish, health reports `stale` and name suggestions also leave the daemon. The publisher then runs a second full build, because the direct build's generation is not the published one.
+Use a full build for first setup, after a restore and when changing snapshot formats. Keep traffic off after a restore until publication and search pass.
 
-To roll back, restore the old site code and the old `lcb-search` binary together. Then follow the same order as the upgrade: build a full snapshot directly without a socket, restart each reader with the old binary on that file, and publish. The old binary cannot open an `LCBNAT06` file. The new binary cannot build from the old site's stock plan, which has no `arrived` column.
+1. Match the site, build command and daemon binary. Run `npm run searchd:build` for first setup or upgrade from `LCBNAT05` or earlier. Stock coverage requires `LCBNAT06`. For rollback restore the old site and binary together. The old binary cannot read `LCBNAT06` and the new one needs the `arrived` column missing from the old stock plan.
+2. Run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. A stock refresh requires the current format.
+3. Start or restart every reader on that file with the matching binary. [Publish](#publish-pending-imports) and verify search. Expect another full build. A direct build cannot confirm the revision it read.
 
-For the first build, run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. Start the daemon with that file and run the publisher above. A direct build alone cannot confirm which revision it read. After a restore, rebuild and publish before serving traffic.
+During upgrade, health can still say `ok` for the old reader because it checks the generation without reading the tables. The updated site's searches can fall back to Postgres or return 503 with fallback off. After restart and before publication, expect `stale` and name suggestions to leave the daemon too.
 
-Direct SQL edits bypass the import record. On a verification copy, rebuild after those edits. The helper marks a revision pending and runs the publisher once. A stock request preserves any pending full build. A missing or mismatched generation also requires a full build.
+Direct SQL edits bypass import tracking. On a verification copy the helper marks a revision pending and publishes once. A stock request preserves any pending full build.
 
 | What changed | On a [verification copy](../../.agents/skills/verify-localcardboard/SKILL.md) with a daemon |
 | --- | --- |

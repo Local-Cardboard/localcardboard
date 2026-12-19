@@ -1,19 +1,13 @@
-// Loads TCGplayer's prices from MTGJSON onto our printings. Run nightly (M6).
-//   npm run import:prices                    one import run: all or nothing, logged in
-//                                            import_run with its counts and peak memory;
-//                                            a failed run logs what it read so far. A night
-//                                            MTGJSON hasn't rebuilt (Meta.json's date no
-//                                            newer than the newest loaded) is skipped
-//                                            before the ID lists and price file are
-//                                            downloaded, and logged as unchanged.
-//                                            Prints what it did and its peak memory
-//   npm run import:prices -- --force         load even if MTGJSON's date isn't newer
-//   npm run import:prices -- --allow-missing let one run past the safety brake,
-//                                            after a person has checked the drop, or the
-//                                            prices linked to no printing, are real
-//   npm run import:prices -- --check         reads MTGJSON's files through the run's own
-//                                            reader and reports what it read, a file with
-//                                            no TCGplayer prices included; no database
+// npm run import:prices  Load TCGplayer market prices from MTGJSON (nightly run planned).
+// After checking Meta.json, skip ID and price downloads for a build no newer
+// than the newest success. Keep prices omitted from a later build.
+// Odd rows, withheld prices and conflicting face prices share one limit of 10.
+// An 11th odd record or zero TCGplayer rows fails the whole import.
+// npm run import:prices -- --force          Reread any build. Older prices cannot replace newer ones.
+// npm run import:prices -- --allow-missing  Override the brakes for one run only
+// after a person verifies any drop in row count and any unlinked prices.
+// npm run import:prices -- --check          Fetch and read without a database.
+// This can report zero TCGplayer rows and misses conflicts found during saving.
 import type { PriceCounts } from "@/db/prices";
 import { createHttpClient } from "@/lib/http-client";
 import { checkPrices, importPrices } from "@/lib/mtgjson/import";
