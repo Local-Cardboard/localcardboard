@@ -21,14 +21,20 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sy
 
 After merge, use Bash in a clean, separate API checkout at the merged `main` revision.
 Leave the running checkout, service overrides, environment files, links and state files alone.
-The old updater's failed API commits stay on hold. A managed build already at `main` gets one in-place check if its receipt uses the old format.
-A normal run can recover an interrupted switch or promote a new build and restart both services.
+The old updater's failed API commits stay on hold. On the next run, a managed build already at `main` gets one in-place check if its receipt uses the old format.
+If the timer was both active and enabled, the upgrade runs the updater once before resuming the timer.
+That run can recover an interrupted switch or promote a new build and restart both services.
+
+**Paused installations.** Use the same commands. If the timer was stopped or disabled, the upgrade replaces the files and reloads systemd without starting the updater. The timer stays off.
+A [manual rollback](../../docs/agents/local-dev.md#update-the-dev-api) creates no hold, so the updater could reinstall the rejected build.
 
 ```bash
 (
   set -eu
   root="$HOME/.local/share/localcardboard/dev"
   conf="$HOME/.config/systemd/user"
+  timer_state=$(systemctl --user show lcb-dev-sync.timer -p ActiveState --value)
+  unit_state=$(systemctl --user show lcb-dev-sync.timer -p UnitFileState --value)
   systemctl --user disable --now lcb-dev-sync.timer
   while true; do
     state=$(systemctl --user show lcb-dev-sync.service -p ActiveState --value)
@@ -42,6 +48,10 @@ A normal run can recover an interrupted switch or promote a new build and restar
   install -m 600 deploy/dev/lcb-dev-sync.{service,timer} "$conf/"
   systemd-analyze --user verify "$conf"/lcb-dev-sync.{service,timer}
   systemctl --user daemon-reload
+  if [[ $timer_state != active || $unit_state != enabled ]]; then
+    echo 'Upgrade complete. Updates remain paused.'
+    exit 0
+  fi
   systemctl --user start lcb-dev-sync.service
   journalctl --user -u lcb-dev-sync.service -n 30
   systemctl --user enable --now lcb-dev-sync.timer
@@ -49,6 +59,7 @@ A normal run can recover an interrupted switch or promote a new build and restar
 )
 ```
 
+After a paused upgrade, run `systemctl --user enable --now lcb-dev-sync.timer` only when you are ready to accept `main` again.
 If a step fails before the timer resumes, leave it paused. [Check the journal and active build](../../docs/agents/local-dev.md#update-the-dev-api) before retrying.
 A failed service run still counts toward the [alert](#troubleshoot-the-linear-alert).
 
