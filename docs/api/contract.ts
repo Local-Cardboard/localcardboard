@@ -11,7 +11,6 @@ export type Suggested = {
   query: string;
   names: Suggestion[];
   confident: boolean;
-  hasMore?: boolean;
 };
 
 export interface Suggestion {
