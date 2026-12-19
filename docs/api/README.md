@@ -57,7 +57,7 @@ Allow **one automatic extra attempt per request**. Keep the request identical, i
 
 `busy` asks for one second. `timed-out` and `paused` can also carry `retryAfterSeconds`. It matches `Retry-After`. Respect it even for manual retries. For a long delay or a refusal without a delay, never resend automatically. Follow the [refusal table](#refusals).
 
-[Byte-for-byte identical deck submissions](../../GLOSSARY.md#decks) in one process can share work or reuse a reply for up to two seconds after completion. Repeats don't extend this window. Reuse isn't guaranteed and never covers 503s, oversized replies or aborted checks. The same retry rules apply.
+[Byte-for-byte identical deck submissions](../../GLOSSARY.md#decks) can share a check within one process, even across players. For up to two seconds after completion, a repeat can reuse the Local Cardboard reply without another stock check or Moxfield read. Repeats don't extend this window. The server never keeps 503s, oversized replies or aborted checks for later reuse. The same retry rules apply.
 
 ### Suggestions answer in time or with no names
 

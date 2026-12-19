@@ -613,6 +613,7 @@ describe("repeated deck submissions", () => {
       moxfieldDeck([{ quantity: 1, name: "Shock", scryfallId: printingId("Shock") }]),
     );
     await delay(80);
+    expect(keptDeckSubmissions()).toEqual({ answers: 0, bytes: 0 });
     expect((await send(link, options)).body.entries).toHaveLength(1);
     expect(standIn.asked).toHaveLength(2);
     expect(checks).toBe(2);
@@ -686,21 +687,58 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(2);
   });
 
-  it("shares an identical post across two client addresses", async () => {
-    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
-    const submit = (ip: string) =>
-      answerDeck(
-        () => {
-          checks++;
-          return database.db;
-        },
-        request(paste, ADDRESS, clientHeaders(ip)),
-      );
-    const first = await submit("192.0.2.1");
-    const second = await submit("192.0.2.2");
-    expect(first.response.status).toBe(200);
-    expect(await second.response.json()).toEqual(await first.response.json());
-    expect(checks).toBe(1);
+  it.each([
+    ["list", paste, 0],
+    ["link", link, 1],
+  ] as const)(
+    "shares a %s reply across clients only until two seconds after completion",
+    async (_, body, reads) => {
+      vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
+      const submit = (ip: string) =>
+        answerDeck(
+          (pool) => {
+            if (pool === "deck") checks++;
+            return database.db;
+          },
+          request(body, ADDRESS, clientHeaders(ip)),
+          { endpoint: standIn.endpoint },
+        );
+      const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+      try {
+        const first = await submit("192.0.2.1");
+        expect(first.response.status).toBe(200);
+        clock.mockReturnValue(1_999);
+        const second = await submit("192.0.2.2");
+        expect(second.repeat).toBe(true);
+        expect(await second.response.json()).toEqual(await first.response.json());
+        expect(standIn.asked).toHaveLength(reads);
+        expect(checks).toBe(1);
+
+        clock.mockReturnValue(2_000);
+        const fresh = await submit("192.0.2.2");
+        expect(fresh.response.status).toBe(200);
+        expect(fresh.repeat).toBeUndefined();
+        expect(standIn.asked).toHaveLength(2 * reads);
+        expect(checks).toBe(2);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("shares only the in-flight read when two submissions check the same link in different areas", async () => {
+    const [all, nearby] = await Promise.all([
+      send(link),
+      send(json({ link: DECK_LINK, area: tulsaArea })),
+    ]);
+    expect(all.body.shops).toHaveLength(3);
+    expect(nearby.body.shops).toHaveLength(2);
+    expect(standIn.asked).toEqual([ASKED_DECK]);
+    expect(checks).toBe(2);
+
+    await send(link + " ");
+    expect(standIn.asked).toEqual([ASKED_DECK, ASKED_DECK]);
+    expect(checks).toBe(3);
   });
 
   it("checks each change of area, mode, include or one space", async () => {

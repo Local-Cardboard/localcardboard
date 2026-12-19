@@ -37,9 +37,11 @@ The [approval record](../../data/source-terms.json) covers reading one deck on e
 
 Only processes using the same [Postgres pacing row](../../src/lib/moxfield/pace.ts) share reservations and pauses across restarts. A reservation protects the next call if the sender dies. Keep other callers idle during a real link check.
 
-The [gate](../../src/lib/moxfield/gate.ts) shares queued or in-flight reads of the same deck and drops the raw response when the call ends. Separately, byte-identical submissions can [share a Local Cardboard check](../../src/lib/deck/same-submission.ts) across players in one process. A salted digest and a derived reply containing deck entries can remain in memory for two seconds after completion. A repeat can reuse the reply without another provider request. A 503 is never held for reuse. Keep links, submissions, digests and replies off disk and out of logs.
+The [gate](../../src/lib/moxfield/gate.ts) shares a queued or in-flight read by deck ID within one process. It drops the raw Moxfield response when the call ends. Two players checking the same deck in different areas can share that read but get separate stock checks.
 
-**Open for Ronny** — Confirm whether the approval covers this temporary reuse across players. The record says we keep none of the deck after the call. Don't assume it authorizes retaining a derived reply.
+Byte-for-byte identical request bodies can also [share a Local Cardboard check](../../src/lib/deck/same-submission.ts) across players in one process. To avoid duplicate work, the process can keep a salted request digest and a derived reply containing deck entries and shop results in memory. Reuse ends two seconds after completion. Repeats never extend it. The process keeps at most 64 completed replies with at most 16 MiB of reply bodies in total. It never keeps a 503 for reuse. Keep links, submissions, digests and replies off disk and out of logs.
+
+**Ronny's decision (LCB-407).** Keep this two-second protection against duplicate submissions. Ronny confirmed that the access request disclosed caching. Moxfield granted access without adding caching restrictions. Cross-player reuse was not discussed separately or explicitly approved.
 
 ## Terms re-reads
 
