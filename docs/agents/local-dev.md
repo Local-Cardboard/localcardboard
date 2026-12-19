@@ -17,7 +17,7 @@ The updater checks both commits and CI again before changing the `current` link 
 Requests can briefly fail during a restart. If a restart or live check fails, it switches back and checks the previous build locally.
 If interrupted during the switch, the next normal run uses the `pending` link to recover before contacting GitHub.
 It uses the `staged` link to clean up the interrupted build. If it cannot identify the active or rollback directory, it keeps both.
-The timer holds a failed pair until either branch moves. To retry the same pair after resolving the cause, remove `$root/failed` while paused.
+After a failed switch, the timer holds that API and web pair until either branch moves. Earlier failures retry on the next run. To retry the same pair after resolving the cause, remove `$root/failed` while paused.
 A change to web alone gets checked against the running API without restarting it.
 An unchanged pair skips the build and restart. The receipt gives the API commit, web commit and build ID in that order.
 
@@ -29,7 +29,7 @@ journalctl --user -u lcb-dev-sync.service -n 30
 systemctl --user start lcb-dev-sync.service
 ```
 
-A lasting failure files a Linear issue. After every run, the [alert](../../deploy/dev/tell.sh) keeps two files in `$root`. `failing` exists from the first failed run until the next success, and its modification time is when the failures began. `told` exists once the alert for that streak was sent, and its modification time is the last send. After an hour of failures it starts the [alert workflow](../../.github/workflows/dev-sync-alert.yml). The workflow can fail after GitHub accepts it, so a lasting streak starts it again each day. An open issue with the title gains nothing from a repeat. That files one issue titled `The dev API sync has been failing for over an hour`, with the last stop line and both API commits. The home folder in a stop line is sent as `~`. A failed send retries on the next run. A success removes both files.
+For repeated failures or a missing Linear issue, [check the updater alert](../../deploy/dev/README.md#troubleshoot-the-linear-alert).
 
 For a failed check, read the journal before retrying. To hold the current build, run `systemctl --user disable --now lcb-dev-sync.timer` and let any active update finish.
 To roll back while paused, inspect both targets first. If `pending` exists, run the sync service to finish recovery first.

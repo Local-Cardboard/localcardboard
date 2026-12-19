@@ -4,7 +4,7 @@ Local Cardboard helps Magic players find cards at local shops, starting in Tulsa
 
 Read the [shared engineering standard](docs/engineering/STANDARD.md) before planning. Update it through [Local-Cardboard/engineering](https://github.com/Local-Cardboard/engineering). When a player reply changes, check how the [web app](https://github.com/Local-Cardboard/localcardboard-web) uses it. Record the API and web revisions you tested together.
 
-Use the [glossary](GLOSSARY.md) and short sentences. Explain technical points in plain words. Give Ronny short choices for open trade-offs. File [side findings in Linear](docs/agents/linear.md) separately.
+Use the [glossary](GLOSSARY.md) and short sentences. Explain technical points in plain words. Give Ronny short choices for open trade-offs. File side findings in Linear separately. The [historical Linear guide](https://github.com/Local-Cardboard/engineering/blob/10a728ba20112444d5a15116db837fea5dda2416/LINEAR.md) is for reference only.
 
 Write anything worth keeping into this repository. Do not keep it in agent memory.
 

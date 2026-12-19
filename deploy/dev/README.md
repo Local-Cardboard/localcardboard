@@ -2,21 +2,20 @@
 
 Use this only on the Linux dev machine with the [two user services](../../docs/agents/local-dev.md#persistent-services).
 It needs Node 24, Bun, Git, the GitHub CLI with read access to both repos and Actions, local Postgres with permission to create a disposable database, curl, jq, ss and flock.
-The GitHub CLI must also be able to start a workflow in the API repo, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. The [alert](tell.sh) uses it.
+The GitHub CLI must also be able to start a workflow in the API repo, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. See [alert troubleshooting](#troubleshoot-the-linear-alert).
 Both services must start from their working directory. The original checkout needs a working build stamped by `dev:drift`.
 Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
 Set `LCB_DEV_ORIGIN` in the shell to the same HTTPS origin the Mac uses on port 3010.
 
 Run these checks from the API repo. The [failure tests](test-sync.sh) use local Git repos and stand-ins for CI, builds and services.
 They check failed and stale CI, a contract mismatch, a recorded contract check, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
-The [alert tests](test-tell.sh) check when a streak of failed runs starts the alert, that it starts once a day at most, and that a failed send retries.
 The [route tests](../../test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
 shellcheck deploy/dev/*.sh
 deploy/dev/test-sync.sh
 deploy/dev/test-tell.sh
-npm test -- test/dev-sync.test.ts
+npm test -- test/dev-sync.test.ts test/dev-sync-alert.test.ts
 ```
 
 For the first install, run the following in Bash. The updater is copied separately. A new API checkout cannot change the update rules by itself.
@@ -57,3 +56,24 @@ For the first install, run the following in Bash. The updater is copied separate
 To update the scripts, pause the timer and wait for the service to finish. Repeat the script and unit installs, reload systemd, run the service once and enable the timer again.
 To remove the override, pause the timer, verify the original checkout and remove only the two installed `checkout.conf` files. Reload systemd and restart both services.
 See [operation and rollback](../../docs/agents/local-dev.md#keep-the-dev-api-in-sync-with-web).
+
+## Troubleshoot the Linear alert
+
+After each service run, [tell.sh](tell.sh) tracks failures in `~/.local/share/localcardboard/dev` without changing the service result. Check file modification times.
+
+- `failing` marks the first failure. The first failed run more than an hour later requests the [workflow](../../.github/workflows/dev-sync-alert.yml). A failed dispatch retries on the next failure. Check the service journal and the GitHub CLI permissions above.
+- `told` marks the last dispatch GitHub accepted. Check the Actions log to see whether Linear created an issue. Even if the job fails immediately, the next dispatch waits for a failed run more than 24 hours after acceptance.
+- A successful update check clears both files. It leaves the issue open.
+
+Anyone with dispatch access can supply the alert text on `main`. The updater sends the streak start, offered and served API commits and only the last stop line (home replaced by `~`) or exit status. Check the journal for the original cause if later runs report a held release.
+
+The [alert script](../../.github/dev-sync-alert.ts) checks up to 50 exact title matches in LCB, including archived issues. An open match suppresses even a new streak without adding a comment. Renamed issues and matches outside that page can be missed. If all matches are closed, it files a new issue and links the most recently created match. If linking fails, the issue already exists and retries skip it while open.
+
+The script refuses live runs outside `main`. For authentication errors, check the `LINEAR_API_KEY` secret in GitHub’s `ci-alerts` environment. For invalid IDs, look up the team, status and labels named in the script in Linear. Renames keep IDs. If Linear rejected a deleted ID, compare the current IDs with the constants and update the stale ones in the script.
+
+From the repo root, preview the search and creation requests offline with no key. This assumes no match and cannot validate live IDs.
+
+```sh
+REASON='fixture failure' SINCE=2026-01-01T00:00:00Z API=fixture-new SERVED=fixture-old \
+  node .github/dev-sync-alert.ts --dry-run
+```
