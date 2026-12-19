@@ -1,89 +1,104 @@
 # Shop links
 
-A player opens a shop's website. Local Cardboard counts the visit for that shop.
+A player chooses a shop link. Check the destination and the click record separately. A 302 can succeed even when the write fails.
 
 ## Sub-features
 
-- `go-forward` answers a listed shop's slug with `302`, `location` set to the shop's stored website, with letters outside ASCII encoded, and `cache-control: no-store`.
-- `go-count` adds one `shop_click` row per player click, with `from` as its page and `printing` as its printing.
-- `go-page-none` stores a `from` outside `search`, `card`, `deck` and `shop` as no page.
-- `go-printing-none` stores a `printing` that is not a stored printing as no printing, and still counts the click.
-- `go-not-counted` forwards a crawler, plain curl, a link preview, an empty `User-Agent`, a prefetch (`Sec-Purpose: prefetch`, `Purpose: prefetch` in any case, or `Next-Router-Prefetch`), a Next.js router fetch with any `RSC` header and a `HEAD` request, and counts none of them.
-- `go-timeout` gives 503 when the shop lookup runs out of time.
-- `go-lost` still redirects and logs `clickLost` if the write times out.
-- `go-unknown` answers an unknown or unlisted slug, or one with a NUL byte (`%00`), with `404` and `cache-control: no-store`, and counts nothing.
-- `go-path` gives every reply a [complete link](../../../../docs/api/README.md#follow-a-shop-link). A shop in `/api/shops` has `/api/go?shop=<slug>&from=shop`. A card's shop, a shop price match, a search result's shop and a deck line also name their printing.
-- `go-during-search` forwards the player in under one second and counts one click while both Postgres searches wait for stock.
+- `go-path` supplies a complete link for each [player action](../../../../docs/api/README.md#follow-a-shop-link).
+- `go-forward` redirects to the listed shop's stored website.
+- `go-count` records one row with the shop, page and optional printing.
+- `go-page-none` stores an unrecognized page as null.
+- `go-printing-none` stores an invalid or unknown printing as null.
+- `go-not-counted` redirects plain curl, recognized crawlers and previews, empty user agents, prefetches, router fetches and HEAD without counting.
+- `go-unknown` refuses a missing, unknown or unlisted shop.
+- `go-during-search` forwards and counts while searches wait for stock.
+- `go-timeout` returns 503 on a lookup timeout.
+- `go-lost` logs a lost write even though the player gets a redirect.
 
 ## How to get to it (user POV)
 
-- Open `/api/go?shop=<slug>&from=<page>&printing=<Scryfall ID>` on the production site.
-- Read a `goPath` from `/api/shops`, a search result, a card, a shop price match or a deck check. Use it unchanged.
+Use the returned `goPath` unchanged for `GET /api/go`. Shop lists and deck shops omit `printing`. Search uses the pictured printing, card details the open printing, and price matches and deck lines their own printing. On 404 refresh the page that supplied the link.
 
 ## Driving it with lcb-verify
 
 Preconditions:
 
-- `$V launch --web`, then `$V web prod`, and `$V doctor` exits 0. Read `<port>` from doctor's `prod site` line.
-- The route reads Postgres only, so the daemon is not needed.
-- Use `curl -q` without `-L` so the redirect stays on the copy.
-- Run `FIREFOX='Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'` in your shell. Every step sends it with `-A "$FIREFOX"` unless the step names another `User-Agent`.
+- Use a quiet disposable copy with synthetic stock and decks only. Run `$V launch`, then `$V web prod`. Require a passing [doctor](../SKILL.md#site) with Postgres only and no site overrides. Read `BASE` and `RUN` there.
+- Send each synthetic visit once to that loopback site. Never follow a redirect, contact a shop or retry a counted visit, even after a lost reply.
 
-- **Count first.** Run `$V sql clicks "SELECT count(*) FROM shop_click"`. Run it again after each step.
-- **Forward and count.** Run `$V run go -- curl -qs -i -A "$FIREFOX" 'http://127.0.0.1:<port>/api/go?shop=board-wipe-owasso&from=search'`. Expect `HTTP/1.1 302 Found`, `location: https://boardwipe.com/` and `cache-control: no-store`. The count is up by 1. `$V sql last "SELECT page, scryfall_id FROM shop_click ORDER BY clicked_at DESC LIMIT 1"` shows `search` and no printing.
-- **Script and router.** Repeat the request without `-A "$FIREFOX"`, then with it and `-H 'RSC: 0'`. Both give 302 and neither adds a click.
-- **Crawler.** The same request with `-A 'Googlebot/2.1'`. Expect `302` and the count unchanged.
-- **Prefetch.** The same request with `-H 'Sec-Purpose: prefetch'` added. Expect `302` and the count unchanged.
-- **HEAD.** The same request with `-I` in place of `-i`. Expect `302` and the count unchanged.
-- **Unknown shop.** The same request with `shop=nope`. Expect `HTTP/1.1 404 Not Found`, `cache-control: no-store`, a body with `"ok":false` and `"refusal":"not-found"`, and the count unchanged.
-- **Page and printing dropped.** The same request with `from=search` replaced by `from=nonsense&printing=00000000-0000-4000-8000-000000000001`. Expect `302`, and one new row with no page and no printing.
-- **goPath.** Run `$V run shops -- curl -qs 'http://127.0.0.1:<port>/api/shops'`. Expect board-wipe-owasso's `goPath` to be `/api/go?shop=board-wipe-owasso&from=shop`. Follow it with `-A "$FIREFOX"`. Expect 302 and one new row with page `shop` and no printing.
-- **Log.** Run `grep -c '"route":"/api/go"' <run folder>/web.log`. Expect the number of requests sent to `/api/go`. Run `grep -c 'shop=' <run folder>/web.log`. Expect 0.
-
-**While searches wait.** Use the [production site](../SKILL.md#site) above on a quiet Postgres-only run with no overrides. Board Wipe needs an in-stock, made-up Lightning Bolt line. Leave services as they are. If doctor reports a problem, follow [recovery](../SKILL.md#recover-a-launch).
+**Take a baseline.** Choose a listed shop. Stop unless its path is `/api/go?shop=<slug>&from=shop`. Compare each 302 `Location` with `new URL(website).href`. Expect an empty body and `Cache-Control: no-store`. Check that header on errors too.
 
 ```sh
-(
-  set -eo pipefail
-  BASE=$($V doctor | awk '/^prod site / {print $3}')
-  $V run go-during-search -- node deploy/check/blocked-search.mjs "$BASE"
-)
+FIREFOX='Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'
+shops=$($V run listed -- curl -q -fsS "$BASE/api/shops")
+read -r SHOP GO WEBSITE < <(jq -er 'first(.shops[]) | [.slug,.goPath,.website] | @tsv' <<<"$shops")
+printf '%s\n' "$SHOP" "$GO" "$WEBSITE"
+counts() {
+  $V sql clicks "SELECT s.slug, c.page, c.scryfall_id, count(*)
+    FROM shop_click c JOIN shop s ON s.id=c.shop_id
+    GROUP BY GROUPING SETS ((s.slug,c.page,c.scryfall_id), ()) ORDER BY 1,2,3"
+}
+counts
 ```
 
-Expect the same two search PIDs waiting across one 302 to `https://boardwipe.com/` in under a second. Both `clicks` and `matching` must rise by one for the printed shop, search page and printing. All four searches must return Lightning Bolt after release. Never follow the redirect or retry a lost visit.
+The blank slug gives the total. Compare each result with the previous counts. For a counted visit require **both** the total and the expected group to rise by one. A missing group starts at zero.
 
-**Lookup and write timeouts.** On the disposable production copy, run these after the other log checks. Each transaction holds a lock only during one request. Use the same `FIREFOX` value as above.
+**Check exceptions.** Expect no change for the prefetch (302) and missing slug (404, `ok: false`, `not-found`, no Location). The last request gives a 302 and adds one for `SHOP` with both page and printing null.
 
 ```sh
-BASE=$($V doctor | awk '/^prod site / {print $3}')
-RUN=$($V doctor | sed -n 's/^run folder //p')
-$V sql clicks 'SELECT count(*) FROM shop_click'
-$V run go-locks -- env BASE="$BASE" FIREFOX="$FIREFOX" bash -c 'exec psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1' <<'SQL'
+$V run prefetch -- curl -q -sSi -A "$FIREFOX" -H 'Sec-Purpose: prefetch' "$BASE$GO"
+counts
+$V run missing -- curl -q -sSi -A "$FIREFOX" "$BASE/api/go?from=shop"
+counts
+$V run invalid -- curl -q -sSi -A "$FIREFOX" "$BASE/api/go?shop=$SHOP&from=nonsense&printing=nope"
+counts
+```
+
+Use the [endpoint tests](../../../../test/go-endpoint.test.ts) for other user agents, headers, HEAD, unlisted shops, NUL and unknown IDs.
+
+**While searches wait.** The probe needs a listed `board-wipe-owasso` with a shown Lightning Bolt printing in stock from made-up lines only.
+
+```sh
+$V run go-during-search -- node deploy/check/blocked-search.mjs "$BASE"
+counts
+```
+
+Require the same two blocked search PIDs before and after a 302 in under a second. Check its destination against Board Wipe's website. Both `clicks` and `matching` must rise by one for the printed slug, search page and printing. All four searches must return Lightning Bolt after release.
+
+**Block the lookup, then the write.** Check both HTTP replies even if psql exits successfully. Each lock ends at rollback.
+
+```sh
+$V run go-locks -- env BASE="$BASE" FIREFOX="$FIREFOX" SHOP="$SHOP" \
+  bash -c 'exec psql -X "$DATABASE_URL" -v ON_ERROR_STOP=1' <<'SQL'
 BEGIN;
 LOCK TABLE shop IN ACCESS EXCLUSIVE MODE NOWAIT;
-\! curl -qsSi --max-time 5 -A "$FIREFOX" "$BASE/api/go?shop=board-wipe-owasso"
+\! curl -q -sSi --max-time 5 -A "$FIREFOX" "$BASE/api/go?shop=$SHOP"
 ROLLBACK;
 BEGIN;
 LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE NOWAIT;
-\! curl -qsSi --max-time 5 -A "$FIREFOX" "$BASE/api/go?shop=board-wipe-owasso"
+\! curl -q -sSi --max-time 5 -A "$FIREFOX" "$BASE/api/go?shop=$SHOP"
 ROLLBACK;
 SQL
-$V run go-errors -- grep '"route":"/api/go"' "$RUN/web.log"
-$V sql clicks 'SELECT count(*) FROM shop_click'
+counts
 ```
 
-Check both responses even if psql exits 0. Expect 503 with `late: true` for the blocked lookup, then 302 to Board Wipe with `clickLost: true` for the blocked write. The count stays the same. Keep this log separate from successful [card visits](card-trip.md).
+Expect 503 with `timed-out` and no Location, then 302 to the stored website. Neither adds a row. In the log below look for `late: true` then `clickLost: true`.
 
-**Under load.** Use the [rehearsal box](../../../../docs/agents/server.md) with a production site on port 3000. The probe reads the box's `rehearsal` database as its `rehearsal` user and the site's request log at `/srv/logs/web.log`. Use the same stock and deck for each run. Run `deploy/check/mixed-load.sh <synthetic-deck-file>` once with the daemon answering and once with it stopped. The file needs 1,000 distinct names, one `1 <name>` per line.
+**Prove recovery.** Make a new visit from the shop list. Expect 302 and one additional row for `SHOP`, page `shop`, null printing.
 
-The first line saves the deck, queries and lowest priced stock lines. The probe compares deck and search replies with the idle site. It checks the picture against search and every tied match against Postgres. It follows the first Lightning Bolt match's own `goPath`, which names the matched printing.
+```sh
+$V run go-forward -- curl -q -sSi -A "$FIREFOX" "$BASE$GO"
+counts
+$V run go-log -- grep '"route":"/api/go"' "$RUN/web.log"
+```
 
-For 20 seconds it sends 80 deck checks, 60 searches, five price opens and two shop links per second. Expect 50 Forest and 50 Lightning Bolt requests. Each card's successful opens must have a p95 at or below 500 ms. Expect 40 correct redirects under one second, 40 matching clicks, no lost clicks, no deck timeouts and no wrong offers. Report busy replies and timeouts separately. Compare completed requests per second with the same run on main. Flag a drop above 10%.
+Match one status per request. Only the blocked write should show `clickLost`. Reject query strings, slugs and printing IDs in the log.
+
+**Under load.** Only in an isolated [rehearsal box](../../../../docs/agents/server.md#the-rehearsal-box), run `deploy/check/mixed-load.sh <synthetic-deck-file>` with the daemon up and again with it stopped. Use the production site on box port 3000. Keep the same synthetic deck and stock, including priced Forest and Lightning Bolt at Board Wipe. The probe prints the deck. Use 1,000 distinct card names, one `1 <name>` per line.
+
+Compare deck and search replies with idle results. Check tied offers against Postgres. Over 20 seconds expect 40 correct redirects under one second, deltas of 40 total and 40 matching card clicks, and zero losses. Expect 50 opens per card and a p95 of at most 500 ms for each card's successful opens. Require no wrong offers or deck timeouts. Report busy replies and timeouts separately. Flag throughput drops over 10% against the same run on main.
 
 ## Gotchas
 
-- A query that names `from` or `printing` twice keeps the first. Replace `from=search`, never add a second `from`.
-- Use only synthetic decks. The load probe prints the entire deck.
-- Run `$V cleanup` and launch again for a run with no clicks.
-- A shop's website is from the shop file on Dec 10, 2026. Read `data/shops.json` when a step needs an exact value.
-- Time the route only on the production site. The dev site compiles the route on its first request, and its own request log prints the query string into `web.log`.
+- Repeated parameters use the first value. Keep a returned path intact.
+- Save evidence before [cleanup](../SKILL.md#cleanup). A new clone can already contain clicks. Always measure the difference.
