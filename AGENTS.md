@@ -4,7 +4,7 @@ Our player API, Postgres schema, imports and Rust search daemon help Magic playe
 
 Use plain language and the [glossary](GLOSSARY.md). Challenge assumptions and justify recommendations with evidence. Give Ronny short choices for trade-offs.
 
-Follow [Git and CI](docs/agents/git.md). Report side findings and unmet review requirements to Ronny. Get his explicit approval to delegate, spawn subagents, request reviews (even required ones), write to Linear or merge.
+Follow [Git and CI](docs/agents/git.md). Report side findings to Ronny. Get his explicit approval to delegate, spawn subagents, write to Linear or merge.
 
 ## Worktrees and handoffs
 

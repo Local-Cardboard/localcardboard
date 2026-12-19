@@ -1,12 +1,12 @@
 # Git and CI
 
-## Pushing and reviewing
+## Pushing and merging
 
 - Merge through a PR whose current head includes current `main` and has green CI. For an already-pushed branch, merge `origin/main` into it so the update pushes without force. There is no merge queue.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
-- Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage and get independent review.
-
-Until Ronny revisits review requirements, ordinary player-facing changes need one independent review from another model family. Pricing, stock, privacy, migrations and deployment need two independent reviews, failure cases and recovery evidence where applicable. Count only completed reviews of the change. Have a different model verify performance gains with the same inputs and setup.
+- Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage.
+- For changes to pricing, stock, privacy, migrations or deployment, test failure cases and show evidence of recovery where applicable.
+- Verify performance gains with the same inputs and setup.
 
 ## Recheck main before merging
 
@@ -16,17 +16,6 @@ PR CI shows a snapshot of `main` when the job starts. The agent merging the PR m
 2. If the run is pending, wait and recheck. If the result is unavailable, retry or verify it in Actions. Never count an unknown result or an older pass as green.
 3. If `main` failed, inspect the failed job. Record the SHA, run link, cause, owner, and corrective action on the PR. Fix any failure this PR introduces or worsens. An unrelated existing advisory can be fixed in a separate PR without holding up a green PR.
 4. Confirm `main` still points to that SHA. If it moved, update the PR, wait for green PR CI, and repeat the check.
-
-## Greptile reviews
-
-A ready PR that changes product code may get one Greptile review at Plus (3 credits). Automatic reviews stay off.
-
-From Dec 1, 2026 to the grant's expiry on Dec 30:
-
-- **Routine cap.** In Chicago time, allow 75 credits (25 requests) in each seven-day window starting Dec 1, 8, 15 and 22, and 18 credits for Dec 29–30. Unused capacity expires with its window. When requests compete, put migrations and changes that could corrupt stock, imports or search results first.
-- **Urgent reserve.** Keep 60 credits for fixes to an active outage, a security issue, or data loss or corruption, for use once the routine cap is reached.
-- **Before asking.** One coordinator keeps one shared ledger, so agents asking at once can't overrun the cap. Count pending requests. Confirm the balance and that the tier will be Plus, then comment `@greptileai review this at plus` once.
-- **Fallback.** With no capacity, no confirmed balance, or no review 15 minutes after asking, use an independent reviewer and record why on the PR. Send at most one request per PR. On an explicit credit refusal, every agent pauses requests until the balance is confirmed.
 
 ## CI
 
