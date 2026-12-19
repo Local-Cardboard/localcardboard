@@ -3,12 +3,12 @@
 Use this only on the Linux dev machine with the [two user services](../../docs/agents/local-dev.md#persistent-services).
 It needs Node 24, Bun, Git, the GitHub CLI with read access to `Local-Cardboard/localcardboard` and its Actions runs, local Postgres with permission to create a disposable database, curl, jq, ss and flock.
 The GitHub CLI must also be able to start a workflow in the API repo, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. See [alert troubleshooting](#troubleshoot-the-linear-alert).
-Both services must start from their working directory. The original checkout needs a working build stamped by `dev:drift`.
+Both services must start from their working directory. The original checkout needs a working build stamped by `dev:drift` in the API directory (the repository root or `apps/api`).
 Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
 
 Run these checks from the API repo. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.
 The [failure tests](test-sync.sh) use one local API repo and stand-ins for CI, builds and services.
-They check failed and stale CI, legacy receipts and holds, a recorded API contract check, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
+They check updates within and between both layouts, failed and stale CI, legacy receipts and holds, a recorded API contract check, a migration, a failed build, a moving branch, rollback and interruption.
 The [route tests](../../test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
@@ -21,6 +21,9 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sy
 
 ## Upgrade an existing installation
 
+**Before moving the API**, install this version while the backend is still at the root. A normal deployment does not replace the installed scripts.
+Keep both [service overrides](checkout.conf) pointed at `current`. The updater points that link at the API directory in each checkout, so neither service needs a path change at cutover or rollback.
+
 After merge, wait for push CI on API `main` to pass. From the root of a separate, clean API checkout on the latest `main`, run the [upgrade script](upgrade.sh).
 
 ```sh
@@ -30,6 +33,15 @@ deploy/dev/upgrade.sh
 The script checks the source checkout, exact API commit and push CI before touching the timer.
 It copies the scripts and units from that commit after any running sync finishes. It leaves environment files and checkout overrides alone.
 The new updater honors old failed-release holds and rechecks an old receipt for the current managed build without restarting it.
+Before the move, compare the installed scripts with the source and [verify the running build and both process directories](../../docs/agents/local-dev.md#update-the-dev-api).
+
+```sh
+(
+  for file in sync.sh tell.sh check.sh check.mjs; do
+    cmp "deploy/dev/$file" "$HOME/.local/share/localcardboard/dev/bin/$file" || exit 1
+  done
+)
+```
 
 - **Active and enabled timer.** The upgrade runs the updater once and resumes the timer on success. That run can recover an interrupted switch or promote a new build and restart both services.
 - **Stopped or disabled timer.** The upgrade leaves the timer stopped and disabled. It never starts the updater. A [manual rollback](../../docs/agents/local-dev.md#update-the-dev-api) creates no hold, so a later run can reinstall a rejected build.
@@ -68,7 +80,9 @@ Run the following in Bash. The updater is copied separately. A new API checkout 
     fi
   }
   link_once "$(dirname "$(realpath "$(command -v node)")")" "$root/node-bin"
-  link_once "$HOME/localcardboard" "$root/current"
+  api="$HOME/localcardboard"
+  if [[ -x $api/apps/api/src/tools/lcb-verify.sh ]]; then api+=/apps/api; fi
+  link_once "$api" "$root/current"
   install -m 700 deploy/dev/{sync.sh,tell.sh,check.sh,check.mjs} "$root/bin/"
   install -m 600 deploy/dev/lcb-dev-sync.{service,timer} "$conf/"
   printf 'LCB_DEV_ORIGIN=%s\n' "$LCB_DEV_ORIGIN" >"$conf/lcb-dev-sync.env"

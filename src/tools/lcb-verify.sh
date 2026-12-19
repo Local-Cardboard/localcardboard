@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
-FOLDER=$(printf %s "${ROOT##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c '[:lower:][:digit:]' _)
-NAME="${FOLDER:0:24}-$(printf %s "$ROOT" | sha256sum | cut -c1-16)"
+# Keep the same run and database across an API move. Run commands beside the API package.
+CHECKOUT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+FOLDER=$(printf %s "${CHECKOUT##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c '[:lower:][:digit:]' _)
+NAME="${FOLDER:0:24}-$(printf %s "$CHECKOUT" | sha256sum | cut -c1-16)"
 DB="lcb_verify_$NAME"
 VERIFY_HOME="${LCB_VERIFY_HOME:-$HOME/lcb-verify}"
 RUN_DIR="$VERIFY_HOME/$NAME"
@@ -353,6 +355,7 @@ start_site() {
 
 build_inputs() {
   local input inputs=(src)
+  if [[ $ROOT != "$CHECKOUT" ]]; then inputs+=("$CHECKOUT/package.json" "$CHECKOUT/bun.lock"); fi
   for input in data/hidden-tags.json data/land-lists.json next.config.ts tsconfig.json package.json bun.lock; do
     [ ! -e "$ROOT/$input" ] || inputs+=("$input")
   done
@@ -676,7 +679,7 @@ older_run() {
   if [ -f "$OLD_STATE" ]; then found="${found:+$found and }state file $OLD_STATE"; fi
   [ -n "$found" ] || return 0
   say "older run  $found"
-  say "           named by an older lcb-verify for any checkout called ${ROOT##*/}, so it may be another's."
+  say "           named by an older lcb-verify for any checkout called ${CHECKOUT##*/}, so it may be another's."
   say "           lcb-verify never uses or removes it: see 'Older runs' in .agents/skills/verify-localcardboard/SKILL.md"
 }
 

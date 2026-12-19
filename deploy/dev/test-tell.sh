@@ -59,12 +59,18 @@ expected=(workflow run dev-sync-alert.yml --repo Local-Cardboard/localcardboard 
 tell exit-code
 [[ $(sends) == 1 && $(date -u -r "$root/failing" +%FT%TZ) == "$since" ]]
 # The workflow can fail after GitHub accepts it, so a streak sends again each day.
+mkdir -p "$root/release/api/apps/api/.next"
+mv "$root/current" "$root/old"
+ln -sT "$root/release/api/apps/api" "$root/current"
+nested=$(printf '3%.0s' {1..40})
+echo "built $nested hash" >"$root/current/.next/lcb-dev-build"
 touch -d '23 hours ago' "$root/told"
 tell exit-code
 [[ $(sends) == 1 ]]
 touch -d '25 hours ago' "$root/told"
 tell exit-code path
 [[ $(sends) == 2 && $(grep '^reason=' sent | tail -1) == *'running from ~/release.X/api' ]]
+[[ $(tail -2 sent | head -1) == "served=$nested" ]]
 tell exit-code
 [[ $(sends) == 2 ]]
 # The home folder never leaves the machine.
