@@ -40,6 +40,7 @@ The first run with an old three-field receipt rechecks that build in place befor
 
 - **Interrupted update.** If `pending` or `staged` is a link, leave it in place. Run `systemctl --user start lcb-dev-sync.service`. A normal run restores and locally checks the `pending` build if present, cleans up staging and can continue into another update. A dry run refuses recovery. Recheck the active build even if the command fails. If recovery stalls or paths disagree, stay paused and preserve both builds.
 - **Failed switch.** The updater marks the proposed API commit in `$root/failed` before switching. A restart or live check failure triggers an attempted rollback. If the journal reports a hold, wait for API `main` to move or fix the cause and run `rm -- "$root/failed"` while paused to retry that commit. Old two-commit holds still apply to the first commit in the file. Failures before marking the commit normally retry automatically.
+- **Invalid failed release record.** Stay paused and inspect `$root/failed` and the original failure in the journal. A valid record is one full API commit ID and a final newline. Older records include a second commit ID after one space. Restore the verified failed API ID with its newline. If you cannot identify it, keep the file and stay paused.
 - **Late failure.** Once `pending` becomes `previous`, a receipt failure leaves the new build in place. The updater can recheck that managed build and finish writing the receipt without switching again. Fix the receipt problem and run the service again. Check [approval consumption](#check-a-changed-contract) before retrying after a rollback.
 
 For a normal retry, run `systemctl --user start lcb-dev-sync.service` and check the journal again.
@@ -62,6 +63,9 @@ For a normal retry, run `systemctl --user start lcb-dev-sync.service` and check 
 
 Confirm asset health reports `ok: true` and recheck both process directories.
 Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready to take updates again.
+
+Rolling back the API leaves the installed updater in place. An older updater that expects two commit IDs ignores a one-commit hold and can retry a rejected build.
+If you restore those older scripts, keep the timer disabled and do not start the service until you [install an updater that understands the hold](../../deploy/dev/README.md#upgrade-an-existing-installation).
 
 ## Check a changed contract
 
@@ -105,7 +109,8 @@ Extra fields are safe only if older consumers tolerate them and newer clients ha
 Check changed types, missing fields and unfamiliar refusals. Stage incompatible changes and withhold approval if either direction is uncertain.
 
 For shape or behavior changes, [test the affected requests on disposable copies of both API revisions](../../.agents/skills/verify-localcardboard/SKILL.md).
-Record the two API revisions, blob IDs and results on the PR.
+Record the two API revisions, blob IDs and results on the PR that last changed `docs/api/contract.ts` in this rollout.
+If several PRs changed it, link the earlier ones there and cover the whole transition from the running commit to the proposed one.
 Approval covers a pair of contract blobs, so it can still match after other code changes. Revisit behavior if either API revision changes.
 
 **Record the reviewed pair.** On the paused dev machine, use the API checkout above.

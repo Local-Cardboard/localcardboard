@@ -340,6 +340,15 @@ jobs:
             exit 1
           fi
 
+      - name: Dev updater ShellCheck (warning)
+        if: steps.changes.outputs.docs_only != 'true'
+        continue-on-error: true
+        run: |
+          if ! shellcheck deploy/dev/*.sh; then
+            echo "::warning title=Dev updater::Check the ShellCheck output for deploy/dev/*.sh."
+            exit 1
+          fi
+
       - name: Lint
         if: steps.changes.outputs.docs_only != 'true'
         run: npm run lint

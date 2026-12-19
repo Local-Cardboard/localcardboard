@@ -13,6 +13,10 @@ import { testShops } from "./search-fixtures";
 
 const run = promisify(execFile);
 
+it("checks the upgrade source before pausing and preserves a pause through retries", async () => {
+  await run("deploy/dev/test-upgrade.sh");
+}, 30_000);
+
 it("keeps the last good release through failed and interrupted updates", async () => {
   await run("deploy/dev/test-sync.sh");
 }, 30_000);

@@ -6,12 +6,14 @@ The GitHub CLI must also be able to start a workflow in the API repo, which take
 Both services must start from their working directory. The original checkout needs a working build stamped by `dev:drift`.
 Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
 
-Run these checks from the API repo. The [failure tests](test-sync.sh) use one local API repo and stand-ins for CI, builds and services.
+Run these checks from the API repo. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.
+The [failure tests](test-sync.sh) use one local API repo and stand-ins for CI, builds and services.
 They check failed and stale CI, legacy receipts and holds, a recorded API contract check, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
 The [route tests](../../test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
 shellcheck deploy/dev/*.sh
+deploy/dev/test-upgrade.sh
 deploy/dev/test-sync.sh
 deploy/dev/test-tell.sh
 DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sync-alert.test.ts
@@ -19,49 +21,30 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sy
 
 ## Upgrade an existing installation
 
-After merge, use Bash in a clean, separate API checkout at the merged `main` revision.
-Leave the running checkout, service overrides, environment files, links and state files alone.
-The old updater's failed API commits stay on hold. On the next run, a managed build already at `main` gets one in-place check if its receipt uses the old format.
-If the timer was both active and enabled, the upgrade runs the updater once before resuming the timer.
-That run can recover an interrupted switch or promote a new build and restart both services.
+After merge, wait for push CI on API `main` to pass. From the root of a separate, clean API checkout on the latest `main`, run the [upgrade script](upgrade.sh).
 
-**Paused installations.** Use the same commands. If the timer was stopped or disabled, the upgrade replaces the files and reloads systemd without starting the updater. The timer stays off.
-A [manual rollback](../../docs/agents/local-dev.md#update-the-dev-api) creates no hold, so the updater could reinstall the rejected build.
-
-```bash
-(
-  set -eu
-  root="$HOME/.local/share/localcardboard/dev"
-  conf="$HOME/.config/systemd/user"
-  timer_state=$(systemctl --user show lcb-dev-sync.timer -p ActiveState --value)
-  unit_state=$(systemctl --user show lcb-dev-sync.timer -p UnitFileState --value)
-  systemctl --user disable --now lcb-dev-sync.timer
-  while true; do
-    state=$(systemctl --user show lcb-dev-sync.service -p ActiveState --value)
-    case "$state" in
-      inactive|failed) break ;;
-      active|activating|deactivating) sleep 2 ;;
-      *) echo "Unexpected sync state: $state" >&2; exit 1 ;;
-    esac
-  done
-  install -m 700 deploy/dev/{sync.sh,tell.sh,check.sh,check.mjs} "$root/bin/"
-  install -m 600 deploy/dev/lcb-dev-sync.{service,timer} "$conf/"
-  systemd-analyze --user verify "$conf"/lcb-dev-sync.{service,timer}
-  systemctl --user daemon-reload
-  if [[ $timer_state != active || $unit_state != enabled ]]; then
-    echo 'Upgrade complete. Updates remain paused.'
-    exit 0
-  fi
-  systemctl --user start lcb-dev-sync.service
-  journalctl --user -u lcb-dev-sync.service -n 30
-  systemctl --user enable --now lcb-dev-sync.timer
-  systemctl --user list-timers lcb-dev-sync.timer
-)
+```sh
+deploy/dev/upgrade.sh
 ```
 
-After a paused upgrade, run `systemctl --user enable --now lcb-dev-sync.timer` only when you are ready to accept `main` again.
-If a step fails before the timer resumes, leave it paused. [Check the journal and active build](../../docs/agents/local-dev.md#update-the-dev-api) before retrying.
-A failed service run still counts toward the [alert](#troubleshoot-the-linear-alert).
+The script checks the source checkout, exact API commit and push CI before touching the timer.
+It copies the scripts and units from that commit after any running sync finishes. It leaves environment files and checkout overrides alone.
+The new updater honors old failed-release holds and rechecks an old receipt for the current managed build without restarting it.
+
+- **Active and enabled timer.** The upgrade runs the updater once and resumes the timer on success. That run can recover an interrupted switch or promote a new build and restart both services.
+- **Stopped or disabled timer.** The upgrade leaves the timer stopped and disabled. It never starts the updater. A [manual rollback](../../docs/agents/local-dev.md#update-the-dev-api) creates no hold, so a later run can reinstall a rejected build.
+
+### If the upgrade fails
+
+A failed source or CI check leaves the timer as it was. Correct the checkout or wait for green CI and try again.
+If the upgrade stops after pausing the timer, [inspect the timer, journal and active build](../../docs/agents/local-dev.md#update-the-dev-api).
+A failed service run counts toward the [alert](#troubleshoot-the-linear-alert). A fresh failure needs another failed run more than an hour later to send it.
+While paused, there is no automatic retry. An installation error before the service starts creates no failure streak.
+
+Fix the cause and rerun `deploy/dev/upgrade.sh` to finish any interrupted installation.
+A rerun while paused replaces the files and leaves updates off, even if the timer was running before the failure.
+Only when ready to accept `main` again, run `systemctl --user enable --now lcb-dev-sync.timer`.
+Confirm the next run in the journal. Keep the new updater in place for an [API rollback](../../docs/agents/local-dev.md#update-the-dev-api). Older updaters ignore its one-commit holds.
 
 ## First install
 

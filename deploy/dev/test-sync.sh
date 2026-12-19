@@ -129,6 +129,15 @@ for reason in red stale empty; do
   rm "$reason"
 done
 CI_RESULT=failure refuse 'no successful main CI run for api'
+# A damaged hold must stop with a reason and stay available for inspection.
+offered=$(git -C api rev-parse HEAD)
+for contents in '' "$offered" "$offered $offered" $'bad\n' "$offered"$'\nextra\n'; do
+  printf '%s' "$contents" >"$root/failed"
+  refuse 'Dev update stopped: invalid failed release record'
+  printf '%s' "$contents" | cmp - "$root/failed"
+done
+rm "$root/failed"
+[[ ! -s restarts ]]
 echo wrong >bootstrap/.next/BUILD_ID
 refuse 'unexpected build ID'
 echo first >bootstrap/.next/BUILD_ID

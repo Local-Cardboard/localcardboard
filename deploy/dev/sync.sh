@@ -5,13 +5,6 @@ umask 077
 configured="$HOME/.local/share/localcardboard/dev"
 here=$(cd "$(dirname "$0")" && pwd -P)
 units=(lcb-player-api.service lcb-dev-assets.service)
-cd "$configured"
-# The systemd drop-in names the configured path. Keep all release paths physical,
-# including when the user symlinks the dev directory to another disk.
-root=$(pwd -P)
-exec 9>sync.lock
-flock -n 9 || exit 1
-[[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || exit 2
 
 stop() { echo "Dev update stopped: $*" >&2; exit 1; }
 repo=Local-Cardboard/localcardboard-api
@@ -27,6 +20,22 @@ check_main() {
     stop "no successful main CI run for api $api"
   [[ $(main_head) == "$api" ]] || stop 'main moved during checks'
 }
+
+# The manual upgrade checks its source before pausing the timer. It must not
+# take the running updater's lock or recover an interrupted deployment.
+if [[ $# == 2 && $1 == --check-main ]]; then
+  api=$2
+  [[ $api =~ ^[a-f0-9]{40}$ && $(main_head) == "$api" ]] || stop 'upgrade source differs from API main'
+  check_main
+  exit 0
+fi
+[[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || exit 2
+cd "$configured"
+# The systemd drop-in names the configured path. Keep all release paths physical,
+# including when the user symlinks the dev directory to another disk.
+root=$(pwd -P)
+exec 9>sync.lock
+flock -n 9 || exit 1
 
 # Use a fresh link and rename it on the same filesystem. Keep both targets for rollback.
 point_to() {
@@ -114,7 +123,13 @@ check_current
 
 # Both the old two-commit hold and the current one start with the failed API commit.
 failed_api=
-if [[ -f failed ]]; then read -r failed_api _ <failed; fi
+if [[ -e failed || -L failed ]]; then
+  { [[ -f failed && ! -L failed ]] && IFS= read -r hold <failed &&
+    [[ $hold =~ ^[a-f0-9]{40}(\ [a-f0-9]{40})?$ ]] &&
+    printf '%s\n' "$hold" | cmp -s - failed; } ||
+    stop 'invalid failed release record. Inspect failed before retrying'
+  failed_api=${hold%% *}
+fi
 candidate=$old
 if [[ $served == "$api" && $old == "$root"/release.*/api ]]; then
   # Recheck a legacy or missing receipt in place, including after a late failure.
