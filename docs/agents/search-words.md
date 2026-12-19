@@ -52,3 +52,11 @@ diff -u scryfall.ids ours.ids
 Check ID counts against the totals. If only the second diff changes, the same printings moved. A sorted difference means a printing or its frequency changed. For results grouped by card, compare [card keys](../../GLOSSARY.md#cards) for the differing IDs. The same cards can match with different representative printings.
 
 Keep routine measurements and experiments in the PR and Git history. Record consequential decisions and their reasons beside the affected test or implementation. Include the evidence and when to reconsider if the code alone can't explain the choice.
+
+## Historical Scryfall research
+
+For “research note” references in search code and tests, find the cited section or heading in the retired notebook. Use these files for historical evidence only. Follow the [current request rules](data-sources.md#scryfall-and-mtgjson).
+
+- Search notebook, including grammar measurements in §2 — `git show e55e018a:docs/research/scryfall-search.md`
+- Side-by-side comparison log — `git show e55e018a:docs/research/search-vs-scryfall.md`
+- [Card images and tag matching](data-sources.md#historical-scryfall-notes) have separate notes.
