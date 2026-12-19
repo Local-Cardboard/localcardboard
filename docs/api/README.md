@@ -120,7 +120,7 @@ Resolve references with `new URL(image.urls.grid, response.url)` and keep the ca
 
 ## Identify a copy
 
-Match a stock line by **shop slug, printing Scryfall ID, finish, condition and language**. Use `language` in replies. A [shop import](../agents/database.md#shops-and-stock) uses `lang`.
+Match a stock line by **shop slug, printing Scryfall ID, finish, condition and language**. Replies use `language`. [Stock files](../agents/database.md#shops-and-stock) for `import:stock` use `lang`. `import:shops` loads shop details and schedules.
 
 Use the selected printing and shop for card lines, `offer.shop` and the match's ID for offers, and `shops[].shop.slug` and the line's ID for decks. `inStock: true` with `quantity: null` means at least one copy, count unknown. `lastUpdated` dates the stock arrival in UTC even if nothing changed. Reading a line today doesn't make it fresh.
 
@@ -158,6 +158,6 @@ Only the player initiates a visit. Never prefetch, automate or replay it. A 302 
 
 Label test inventory wherever it appears. Keep it out of production.
 
-- `madeUp: true` marks synthetic stock lines, offer matches and deck lines. Real lines omit it, including those that replace made-up lines.
-- `GET /api/shops` keeps `madeUpStock: true` on the shop until its last made-up line is gone.
-- Search prices have no marker. Check the shop flag by slug and inspect the matching offer lines to identify the source of a quote.
+- `madeUp: true` marks stock lines, offer matches and deck lines from the `made-up` source used by `dev-stock`.
+- `import:stock` records the source as `import-stock` even for a synthetic file. When that file replaces a `made-up` line, the marker disappears. **An absent marker does not prove the stock is real.**
+- `GET /api/shops` shows `madeUpStock: true` while the shop has any `made-up` lines. Search prices have no marker. Check the matching offer lines for a specific quote. Verify where the inventory came from before treating it as real.

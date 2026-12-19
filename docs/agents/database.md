@@ -71,8 +71,17 @@ $V sql revisions 'SELECT revision, full_revision, published_revision, generation
 
 - `published` reports the revision, refresh kind and generation. The publisher verifies the reader before replacing the file, reloads the permanent path and confirms the generation before advancing `published_revision`. A stop after reload can leave them out of step. Retry in a quiet window.
 - `pending: true` means another change arrived before acknowledgement. Publish again. A pending full build takes precedence over stock.
-- `idle` means the revisions match and the file and selected reader match the recorded generation. If `db:migrate` rebuilt the card name index, compare daemon and Postgres suggestions. That rebuild alone doesn't advance the revision.
+- `idle` means the revisions match and the file and selected reader match the recorded generation.
 - With two readers, check both in `/api/health` after five seconds. A second reader failing to confirm within half a second can produce a warning without undoing publication. Check health before restarting a slow reader. Start a missing reader and publish again. Even an idle run can move a stale reader from a deleted build file back to the permanent file.
+
+If `db:migrate` rebuilt the card-name index, check suggestions even after `idle`. The rebuild alone doesn't advance the revision. With the site's `DATABASE_URL` and `LCB_SEARCH_SOCKET` exported, try the affected prefix on the daemon, then on Postgres.
+
+```sh
+LCB_SEARCH_FALLBACK=off npm run -s suggest -- lightn
+LCB_SEARCH_SOCKET= npm run -s suggest -- lightn
+```
+
+If the results differ, [build a full snapshot, restart every reader and publish](#build-a-snapshot-directly) in a quiet window. A stock refresh keeps the old names. Repeat both commands on unchanged data and require the same names, order, tiers and confidence.
 
 Leave the destination lock file in place. When building again, the publisher uses it to identify and remove interrupted build directories marked with a hard link. An empty unmarked directory can remain without blocking recovery.
 

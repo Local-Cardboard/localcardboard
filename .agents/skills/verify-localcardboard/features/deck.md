@@ -68,13 +68,13 @@ Expect 7 of 8 copies found including the sideboard. Counterspell matches by set 
 
 Expect 200, `ok: true` and `no-store`. Compare coverage, priced subtotals and unpriced copies within 10 miles. The command groups shops covering none. Check `shopsLeftOut`, `noStockYet` and `mayHaveMore` before reporting a shortage.
 
-For one shop covering Lightning Bolt, check `madeUp: true`. Compare copies taken, shop prices and UTC `lastUpdated` against the command and stock rows.
+Set `SHOP` to the slug of a shop covering Lightning Bolt. Check `madeUp: true` on the line. Compare copies taken, shop prices and UTC `lastUpdated` against the command and stock rows.
 
 ```sh
 $V sql bolt-lines "SELECT p.set_code, p.collector_number, l.finish, l.condition, l.lang,
   l.quantity, l.shop_price, l.updated_at AT TIME ZONE 'UTC'
   FROM stock_line l JOIN card_printing p USING (scryfall_id) JOIN shop s ON s.id=l.shop_id
-  WHERE s.slug='<shop>' AND p.name='Lightning Bolt' AND l.in_stock ORDER BY l.shop_price"
+  WHERE s.slug='${SHOP:?}' AND p.name='Lightning Bolt' AND l.in_stock ORDER BY l.shop_price"
 ```
 
 Use the line's unchanged `goPath` for one [shop visit](../../../../docs/agents/journeys.md#follow-a-shop-link), during the load check if running it. Expect 302 and one click for page `deck` and that printing. Never follow the redirect. The [card trip](card-trip.md) checks the exact subtotal.
@@ -97,7 +97,6 @@ Check `$RUN/web.log` before restarting. Expect one line per post and no deck tex
 
 ### For changes to stock, requests or load
 
-- **Changed stock.** During [No stock yet](shops.md), run `deck_paste deck-no-stock-yet --lines`. Expect `trade-routes-tulsa: we do not have its stock yet`. After `$V run restock -- npm run -s dev-stock`, repeat the paste. The message should disappear. Check new lines and times against SQL. If the shop covers nothing, the count covering none rises by one. Refresh any daemon before searching.
 - **Repeated posts.** Wait three seconds after the last post or stock change. Post the identical `$BODY` twice within two seconds. Expect two 200s and `"repeat":true` only on the second log line. A browser reset through Cloudflare remains unverified.
 - **Interrupted upload.** Run `node -e 'const r=require("node:http").request(process.argv[1],{method:"POST"}); r.on("error",e=>console.log(e.code)); r.write(" ".repeat(50000)); setTimeout(()=>r.destroy(),300)' "$BASE/api/deck"`. Expect a client reset and 499 in `web.log` without a server error.
 
@@ -135,6 +134,16 @@ grep -c clickLost "$RUN/web.log"
 ```
 
 Expect 302 under 1 s, one new click and zero losses. In `deck-load` (worker, status, seconds), expect only 200 or 503 under 5 s. Worker 0 should get 200 within 1 s or 503 within 50 ms. For 503s check `web.log` for `busy` (`late: false`) versus timeouts (`late: true`). See the [server guide](../../../../docs/agents/server.md#per-client-deck-check-limit) for tunnel checks and rollback.
+
+**Changed stock.** Follow the [shops recipe](shops.md) in the same shell on a Postgres-only copy. At **Change the records last**, use the `SHOP` selected there. Before the first change, run the `bolt-lines` query for that slug and `deck_paste deck-no-stock-yet --lines`. Confirm the shop covers Lightning Bolt.
+
+Repeat the paste after each `nearby`, before the next change. Without an area, `deck_paste` counts all listed shops. Stop if it leaves any out. It omits the summary line when the count covering none is zero.
+
+1. After deleting the shop's `stock_line` rows, its arrival still counts. Expect `noStockYet: false` in the shop list. The count covering none rises by one.
+2. After deleting its `stock_arrival` rows and **before hiding the shop**, expect `noStockYet: true`. The command prints `$SHOP: we do not have its stock yet` with the selected slug. The count covering none returns to its original value.
+3. After setting `listed=false`, the shop leaves the list and the deck comparison. Its message disappears. The count covering none stays put.
+
+Run [`$V cleanup`](../SKILL.md#cleanup), then `$V launch` from the unchanged source and `$V web prod`. Read `BASE` again from doctor. Repeat `nearby`, the paste and the `bolt-lines` query. Match the original shop list, search coverage, deck lines, prices and arrival times.
 
 ### Moxfield link, for Ronny only
 

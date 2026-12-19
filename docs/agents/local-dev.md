@@ -12,7 +12,12 @@ Changes under `drizzle` need a separate rollout. Changes to the published API co
 The updater builds and tests a candidate against a disposable database. It checks the dev database for drift without migrating it.
 After switching both services, it checks API health, place lookup, nearby shops and asset health.
 
-**Investigate before retrying.** Read the journal back to the first failure. For repeated failures or a missing issue, [check the Linear alert](../../deploy/dev/README.md#troubleshoot-the-linear-alert).
+**Investigate before retrying.** Read the journal back to the first failure.
+Even with the timer paused, manual starts of `lcb-dev-sync.service` count toward the same failure streak.
+If a retry fails more than an hour into the streak, [tell.sh](../../deploy/dev/tell.sh) can trigger [Dev sync alert](../../.github/workflows/dev-sync-alert.yml).
+After GitHub accepts a dispatch, the next one in that streak needs a failure more than 24 hours later.
+The workflow opens a Linear issue unless it finds an open match.
+See [alert troubleshooting and the offline `--dry-run` preview](../../deploy/dev/README.md#troubleshoot-the-linear-alert).
 
 ```sh
 systemctl --user list-timers lcb-dev-sync.timer
