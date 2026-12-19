@@ -38,6 +38,8 @@ for (const line of data.trimEnd().split("\n")) {
   groups.set(prefix, group);
 }
 
+const maxPlaces = 8;
+
 function matches(text: string) {
   const comma = text.indexOf(",");
   const wholeName = comma < 0 ? undefined : key(text.slice(0, comma));
@@ -49,7 +51,7 @@ function matches(text: string) {
     if (query === name || query === label) exact.push(place);
     else if (label.startsWith(query)) partial.push(place);
   }
-  return exact.concat(partial).slice(0, 8);
+  return [...exact, ...partial].slice(0, maxPlaces);
 }
 
 export async function answerPlaces(request: Request): Promise<Answer> {
