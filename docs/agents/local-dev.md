@@ -25,7 +25,7 @@ Check which build is serving before changing links, clearing a hold or recording
 root="$HOME/.local/share/localcardboard/dev"
 realpath -e "$root/current"
 cat "$root/current/.next/lcb-dev-build"
-cat "$root/current/.next/BUILD_ID"
+cat "$root/current/.next/BUILD_ID" && printf '\n'
 git -C "$root/current" rev-parse HEAD
 for unit in lcb-player-api.service lcb-dev-assets.service; do
   pid=$(systemctl --user show "$unit" -p MainPID --value) && readlink -e "/proc/$pid/cwd"
@@ -52,7 +52,8 @@ For a normal retry, run `systemctl --user start lcb-dev-sync.service` and check 
   mv -T --exchange current previous
   systemctl --user restart lcb-player-api.service lcb-dev-assets.service
   (cd current && "$root/bin/check.sh" http://127.0.0.1:3000)
-  curl -fsS http://127.0.0.1:3011/health
+  curl -qfsS --max-time 8 --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 \
+    http://127.0.0.1:3011/health
 )
 ```
 
@@ -74,6 +75,7 @@ Stop if either object is unavailable, either compiler run fails or the compariso
   set -eu
   read -rp 'Running blob (from): ' from
   read -rp 'Proposed blob (to): ' to
+  [[ "$from" != "$to" ]] || { echo 'Expected two different blob IDs' >&2; exit 1; }
   dir=$(mktemp -d)
   trap 'rm -rf -- "$dir"' EXIT
   for id in "$from" "$to"; do
