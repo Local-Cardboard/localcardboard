@@ -280,13 +280,15 @@ jobs:
           check_paths rust \
             searchd/ drizzle/ src/db/ src/tools/searchd-snapshot.ts \
             src/app/api/search/ src/app/api/suggest/ src/app/api/health/ src/app/api/daemon-failure.ts \
-            src/imports/ src/lib/stock-import.ts src/lib/shop-import.ts test/import-command.test.ts \
+            src/imports/ src/lib/stock-import.ts src/lib/stock-file.ts src/lib/shop-import.ts test/import-command.test.ts \
             src/lib/scryfall/import.ts src/lib/scryfall/tag-import.ts src/lib/mtgjson/import.ts \
             src/lib/search/ src/lib/health/ src/lib/env.ts src/lib/refusal.ts src/lib/scryfall/languages.ts \
             data/hidden-tags.json src/lib/hidden-tag-file.ts data/land-lists.json src/lib/land-list-file.ts \
             test/search-coverage.test.ts test/search-daemon.test.ts test/search-publication.test.ts test/search-daemon-fixture.ts \
             test/db.ts test/search-fixtures.ts test/scryfall-fixtures.ts \
-            test/fixtures/scryfall/default-cards.jsonl test/fixtures/suggest-cards.jsonl test/fixtures/suggest-sets.jsonl
+            test/fixtures/search/printings.jsonl test/fixtures/search/mana.jsonl \
+            test/fixtures/search/type-rules.jsonl test/fixtures/search/stat-mana-rules.jsonl \
+            test/fixtures/scryfall/catalogs/ test/fixtures/scryfall/default-cards.jsonl test/fixtures/suggest-cards.jsonl test/fixtures/suggest-sets.jsonl
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

@@ -3,6 +3,7 @@ import {
   appendFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -80,18 +81,29 @@ const daemonTests = [
 const imports = daemonTests.flatMap((file) => [
   ...read(file).matchAll(/^import (?!type )[^;]* from "([@.])\/(.+)";$/gm),
 ]);
+// importSnapshot reads the type catalogs. daemonManaLines builds on four search fixtures.
+const catalogs = "test/fixtures/scryfall/catalogs";
+const publicationInputs = [
+  "src/imports/command.ts",
+  "src/lib/scryfall/import.ts",
+  "src/lib/stock-file.ts",
+  ...readdirSync(catalogs).map((file) => `${catalogs}/${file}`),
+  "test/fixtures/search/printings.jsonl",
+  "test/fixtures/search/mana.jsonl",
+  "test/fixtures/search/type-rules.jsonl",
+  "test/fixtures/search/stat-mana-rules.jsonl",
+];
 const daemonFiles = new Set([
   ...facts,
   ...imports.map(([, prefix, name]) => (prefix === "@" ? "src/" : "test/") + name + ".ts"),
   ...daemonTests,
-  "src/imports/command.ts",
+  ...publicationInputs,
   "src/imports/stock.ts",
   "src/imports/shops.ts",
   "src/imports/scryfall.ts",
   "src/imports/tags.ts",
   "src/imports/prices.ts",
   "src/lib/shop-import.ts",
-  "src/lib/scryfall/import.ts",
   "src/lib/scryfall/tag-import.ts",
   "src/lib/mtgjson/import.ts",
   "test/import-command.test.ts",
@@ -114,8 +126,10 @@ it.each([...daemonFiles])("runs the daemon checks for %s", (path) => {
 });
 
 it.each([
-  ["src/imports/command.ts", "docs/agents/command.md", ["rust"]],
-  ["docs/agents/command.md", "src/imports/command.ts", ["rust"]],
+  ...publicationInputs.flatMap((path) => [
+    [path, "docs/agents/moved-input.md", ["rust"]] as const,
+    ["docs/agents/moved-input.md", path, ["rust"]] as const,
+  ]),
   ["src/lib/shop-import.ts", "src/lib/other.ts", ["rust"]],
   ["src/lib/other.ts", "src/lib/shop-import.ts", ["rust"]],
   ["src/app/api/daemon-failure.ts", "docs/daemon-failure.ts", ["rust"]],

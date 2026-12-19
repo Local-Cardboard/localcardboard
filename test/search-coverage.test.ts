@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { publishImports } from "@/db/publish-search";
@@ -114,7 +115,7 @@ describe.skipIf(daemon.skip)("search coverage", () => {
     }
   });
 
-  it("publishes the stock command's delivery before the next search", async () => {
+  it("publishes the stock command's delivery before the next search", async ({ signal }) => {
     expect(await search(tulsa)).toMatchObject({ ok: true, total: 0 });
     const file = join(running.folder, "stock.json");
     const line = { ...SOL_RING_STOCK, finish: "nonfoil", condition: "near_mint", lang: "en" };
@@ -125,7 +126,7 @@ describe.skipIf(daemon.skip)("search coverage", () => {
     mkdirSync(dirname(binary), { recursive: true });
     symlinkSync(resolve(running.binary), binary);
     vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
-    execFileSync(
+    await promisify(execFile)(
       resolve("node_modules/.bin/tsx"),
       [
         "--tsconfig",
@@ -134,7 +135,7 @@ describe.skipIf(daemon.skip)("search coverage", () => {
         "test-midtown",
         file,
       ],
-      { cwd: running.folder },
+      { cwd: running.folder, signal },
     );
 
     const published = await search(tulsa);
