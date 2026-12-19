@@ -20,6 +20,7 @@ exec node "$api/src/tools/pre-push.ts" "$@"`,
 fi
 ${findBackend}
 node_modules/.bin/next typegen "$api" &&
+  { [ ! -f apps/web/package.json ] || node_modules/.bin/next typegen apps/web; } &&
   node_modules/.bin/lint-staged &&
   (npm run -s check:guides || echo 'Guide check failed. Run npm run check:guides to see the warnings.' >&2)`,
 };

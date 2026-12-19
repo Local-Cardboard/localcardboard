@@ -36,6 +36,25 @@
         "vitest": "5.0.5",
       },
     },
+    "apps/web": {
+      "name": "@localcardboard/web",
+      "dependencies": {
+        "next": "16.4.5",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+      },
+      "devDependencies": {
+        "@localcardboard/contracts": "workspace:*",
+        "@types/node": "24.19.2",
+        "@types/react": "19.3.0",
+        "@types/react-dom": "19.3.0",
+        "knip": "6.45.1",
+        "oxfmt": "0.79.0",
+        "oxlint": "1.94.0",
+        "typescript": "6.0.3",
+        "vitest": "5.0.5",
+      },
+    },
     "packages/contracts": {
       "name": "@localcardboard/contracts",
     },
@@ -170,6 +189,8 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@localcardboard/contracts": ["@localcardboard/contracts@workspace:packages/contracts"],
+
+    "@localcardboard/web": ["@localcardboard/web@workspace:apps/web"],
 
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.2.6", "", { "dependencies": { "@tybys/wasm-util": "^0.10.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || 2.0.0-beta.2", "@emnapi/runtime": "^1.7.1 || 2.0.0-beta.2" } }, "sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw=="],
 

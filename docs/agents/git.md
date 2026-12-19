@@ -27,6 +27,10 @@ PR CI shows a snapshot of `main` when the job starts. The agent merging the PR m
 
 ## CI
 
+The [CI job](../../.github/workflows/ci.yml) selects checks from both names of each changed file. Changes under `apps/web/` alone run the [web commands](../../README.md#player-frontend) without starting Postgres. Backend changes keep the existing Rust path checks. Changes to the contract source, generator, generated types, contracts workspace, shared configuration or lockfile check both apps. Unknown paths, missing diffs and nightly runs select everything. Known prose alone skips both apps. The secret scan, guide check, tested-tree receipt and main audits still apply.
+
+Web lint, typecheck, test and build start as warnings. Inspect each step before relying on a green job. Local Git hooks still check staged files and run repository-wide checks on code pushes.
+
 - Ready PRs target under 4 minutes at p90 from workflow creation to the last job's completion. Include queue time and checks selected by the changed files. Measure a CI change by its runs' times.
 - The `CI` job's execution timeout is 5 minutes on PRs and 10 minutes on `main` and nightly runs. Queue time does not count toward this timeout.
 - The $15 a month limit is on hold. Ronny chose the 4-CPU runner on Dec 5, 2026, knowing it can bill more than the 2-CPU one. A new limit comes with a week of its real numbers.

@@ -139,23 +139,7 @@ jobs:
       actions: read
       contents: read
     env:
-      # Throwaway credentials for the service container below; nothing real.
-      DATABASE_URL: postgres://ci:ci@localhost:5432/ci
       NEXT_TELEMETRY_DISABLED: "1"
-    services:
-      postgres:
-        image: postgis/postgis:18-3.6
-        env:
-          POSTGRES_USER: ci
-          POSTGRES_PASSWORD: ci
-          POSTGRES_DB: ci
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U ci"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       - name: Show live main CI
         id: main-status
@@ -230,6 +214,8 @@ jobs:
           full_checks() {
             echo "Running all checks."
             {
+              echo "backend=true"
+              echo "web=true"
               echo "dependencies=true"
               echo "rust_dependencies=true"
               echo "rust=true"
@@ -247,7 +233,8 @@ jobs:
           [ -s "$paths" ] || full_checks
 
           # Only prose in known locations. Contract tests read docs/api/README.md.
-          docs_only=true
+          backend=false
+          web=false
           while IFS= read -r -d '' path; do
             case "$path" in
               README.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|deploy/dev/README.md|\
@@ -256,19 +243,32 @@ jobs:
             esac
             [[ "$path" =~ ^docs/(agents|research)/[a-zA-Z0-9_-]+\.md$ ]] && continue
             [[ "$path" =~ ^\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$ ]] && continue
-            docs_only=false
-            break
+            case "$path" in
+              apps/web/*) web=true ;;
+              src/lib/contract.ts|src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
+              bun.lock|bunfig.toml|package.json|tsconfig.json|.nvmrc|\
+              .oxfmtrc.jsonc|oxlint.config.ts|oxlint-local-rules.mjs|knip.jsonc)
+                backend=true
+                web=true ;;
+              src/*|test/*|drizzle/*|drizzle.config.ts|data/*|searchd/*|next.config.ts|vitest.config.ts|\
+              docs/api/README.md|docs/api/card-trip.ts|deploy/*)
+                backend=true ;;
+              *) full_checks ;;
+            esac
           done < "$paths"
-          if [ "$docs_only" = true ]; then
-            echo "Documentation only. Skipping backend checks."
+          if [[ "$backend" == false && "$web" == false ]]; then
+            echo "Documentation only. Skipping application checks."
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "Selected backend=$backend web=$web"
 
           check_paths() {
             local check=$1
             shift
-            if git diff --quiet --no-renames "$BASE" "$GITHUB_SHA" -- .github/workflows/ci.yml "$@"; then
+            if git diff --quiet --no-renames "$BASE" "$GITHUB_SHA" -- "$@"; then
               echo "$check=false" >> "$GITHUB_OUTPUT"
             else
               [ "$?" -eq 1 ] || full_checks
@@ -341,7 +341,7 @@ jobs:
           fi
 
       - name: Dev updater ShellCheck (warning)
-        if: steps.changes.outputs.docs_only != 'true'
+        if: steps.changes.outputs.backend == 'true'
         continue-on-error: true
         run: |
           if ! shellcheck deploy/dev/*.sh; then
@@ -350,12 +350,51 @@ jobs:
           fi
 
       - name: Lint
-        if: steps.changes.outputs.docs_only != 'true'
+        if: steps.changes.outputs.backend == 'true'
         run: npm run lint
 
       - name: Typecheck
-        if: steps.changes.outputs.docs_only != 'true'
+        if: steps.changes.outputs.backend == 'true'
         run: npm run typecheck
+
+      # The web checks warn until proven on real changes. Keep each result visible.
+      - name: Web lint (warning)
+        if: steps.changes.outputs.web == 'true'
+        continue-on-error: true
+        run: npm run web:lint
+
+      - name: Web typecheck (warning)
+        if: steps.changes.outputs.web == 'true'
+        continue-on-error: true
+        run: npm run web:typecheck
+
+      - name: Web test (warning)
+        if: steps.changes.outputs.web == 'true'
+        continue-on-error: true
+        run: npm run web:test
+
+      - name: Web build (warning)
+        if: steps.changes.outputs.web == 'true'
+        continue-on-error: true
+        run: npm run web:build
+
+      # Job services start before change detection. Start PostGIS only for backend checks.
+      - name: Start PostgreSQL
+        id: postgres
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          container=$(docker run --detach --rm \
+            -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=ci \
+            -p 127.0.0.1:5432:5432 postgis/postgis:18-3.6)
+          echo "container=$container" >> "$GITHUB_OUTPUT"
+          for _ in {1..60}; do
+            if docker exec "$container" pg_isready -h 127.0.0.1 -U ci; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1
 
       - name: Restore Cargo cache
         if: steps.changes.outputs.rust == 'true'
@@ -407,12 +446,15 @@ jobs:
           cargo test --locked
 
       - name: Migrate database
-        if: steps.changes.outputs.docs_only != 'true'
+        if: steps.changes.outputs.backend == 'true'
+        env:
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
         run: npm run db:migrate
 
       - name: Test
-        if: steps.changes.outputs.docs_only != 'true'
+        if: steps.changes.outputs.backend == 'true'
         env:
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
           # Require comparisons after a build, even if a later Rust check warned.
           LCB_SEARCH_DAEMON_TESTS: ${{ steps.daemon.outputs.built == 'true' && 'required' || '' }}
           # test/version-bump.test.ts compares a PR with main as it is now, the base
@@ -426,8 +468,14 @@ jobs:
         # (test/test-file-tripwire.ts) and, once loaded, never changes the step's result.
         run: npm test -- --reporter=default --reporter=github-actions --reporter=./test/test-file-tripwire.ts
 
+      - name: Stop PostgreSQL
+        if: always() && steps.postgres.outputs.container != ''
+        env:
+          CONTAINER: ${{ steps.postgres.outputs.container }}
+        run: docker rm -f "$CONTAINER"
+
       - name: Restore Next.js build cache
-        if: steps.changes.outputs.docs_only != 'true'
+        if: steps.changes.outputs.backend == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
@@ -436,7 +484,7 @@ jobs:
 
       # Empty DATABASE_URL proves the site builds without a database.
       - name: Build
-        if: steps.changes.outputs.docs_only != 'true'
+        if: steps.changes.outputs.backend == 'true'
         env:
           DATABASE_URL: ""
         run: npm run build

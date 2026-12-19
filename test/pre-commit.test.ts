@@ -112,11 +112,14 @@ describe("hooks installed by another worktree", () => {
 
       install("next");
       install("lint-staged");
+      mkdirSync(join(checkout, "apps/web"), { recursive: true });
+      writeFileSync(join(checkout, "apps/web/package.json"), "{}");
       const commit = runHook();
       expect(commit.status, commit.stderr).toBe(0);
       expect(commit.stderr).toContain("Guide check failed");
       expect(readFileSync(called, "utf8").trim().split(/ *\n/)).toEqual([
         `next typegen ${api}`,
+        "next typegen apps/web",
         "lint-staged",
         "npm run -s check:guides",
       ]);

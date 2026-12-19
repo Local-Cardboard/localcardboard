@@ -62,6 +62,16 @@ class WeeklyHealth(unittest.TestCase):
         self.assertIn("| Lint | no data", text)
         self.assertNotIn(UNTRUSTED, text)
 
+    def test_web_steps_are_separate_from_backend_checks(self):
+        web = job(1)
+        web["steps"] = [dict(name="Test", conclusion="skipped")]
+        for step in ("lint", "typecheck", "test", "build"):
+            web["steps"].append(dict(name=f"Web {step} (warning)", conclusion="success"))
+        text = health.report(NOW, "a" * 40, fixture([run(1)], {1: [web]}))
+        self.assertIn("| Test | 0 | 0 | 0 | 0 | 1 | 0 |", text)
+        for step in ("lint", "typecheck", "test", "build"):
+            self.assertIn(f"| Web {step} (warning) | 1 | 0 | 0 | 0 | 0 | 0 |", text)
+
     def test_pagination_and_budget(self):
         api = fixture([run(i) for i in range(101)], {0: [job(1)]})
         ticks = iter([0, 0])
