@@ -1,45 +1,80 @@
 # Health
 
-The site answers `/api/health` with JSON that says whether Postgres and the search daemon answer, and which path answers searches. It answers 503 when Postgres can't be read, and 200 otherwise. With two readers the site reports each separately. Either can keep searches on the daemon. If neither can answer, Postgres handles searches by default. With fallback off they become unavailable. No proxy or browser may keep the answer.
+Check whether a player can still search and get suggestions when a reader or Postgres fails.
 
 ## Sub-features
 
-- `health-ok` answers 200 with `"ok":true`, `"searches":"daemon"` and every check `ok` when every part is up.
-- `health-standby` shows each reader separately when a standby is configured.
-- `health-daemon-down` answers 200 with the `daemon` check `failed` and `"searches":"postgres"` when the only daemon does not answer and fallback is on.
-- `health-daemon-stale` reports a reachable daemon as `stale` until it serves the verified revision.
-- `health-daemon-unused` gives the `daemon` check `unused` when no socket is set.
-- `health-postgres-down` answers 503 in under 3 s with the `postgres` check `failed` and `"searches":"unavailable"`. Even the daemon needs Postgres to verify its generation. An unset or empty `DATABASE_URL` gives the same 503.
-- `health-kept` keeps one answer for about 5 s and shares it between callers. 50 asks at once all get an answer.
-- `health-no-store` answers every request, the 503 too, with `cache-control: no-store`.
-- `health-plain` holds no path, pid or error text. Each check has `name`, `status` and nothing else in this version.
+- `health-ok` checks that the reader serves the published generation.
+- `health-standby` checks each reader during failover.
+- `health-daemon-down` checks fallback and recovery.
+- `health-daemon-stale` catches an unverified revision.
+- `health-daemon-unused` covers a site without a socket.
+- `health-postgres-down` covers a failed read or missing setting.
+- `health-kept` checks sharing and expiry.
+- `health-no-store` checks caching headers.
+- `health-plain` checks for private details.
 
 ## How to get to it (user POV)
 
-- Open `/api/health` on the production site.
+Open `/api/health` and compare it with a search and suggestions for `bolt`.
 
 ## Driving it with lcb-verify
 
 Preconditions:
 
-- `$V launch --daemon`, then `$V web prod`, and `$V doctor` exits 0. Read `<port>` from doctor's `prod site` line.
-- The answer is kept for 5 s. Wait 6 s after each change below before you ask again.
+Use a quiet disposable copy with Lightning Bolt in stock and `LCB_SEARCH_FALLBACK` unset. Run `$V launch --daemon`, then `$V web prod`. Require `$V doctor` to exit 0.
 
-- **Every part up.** Run `$V run health -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect `HTTP/1.1 200 OK`, `cache-control: no-store` and `{"ok":true,"searches":"daemon","checks":[{"name":"postgres","status":"ok"},{"name":"daemon","status":"ok"}]}`.
-- **With a standby in the rehearsal box.** [Stop the primary](../../../../docs/agents/server.md#check-the-search-standby). Expect 200, `"ok":false`, `"searches":"daemon"`, a failed `daemon` and an `ok` standby. Bring the primary back and check both readers.
-- **Pending import.** Follow the [failed publication and replay](search-daemon.md#check-a-pending-publication) steps. Expect 200 with `"ok":false` and `stale` before the replay, then `ok` after it.
-- **Daemon down.** Run `$V daemon stop`, wait 6 s, and run `$V run health-daemon-down -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect 200, the `daemon` check `failed` and `"searches":"postgres"`. Run `$V daemon start`, wait 6 s, and ask again. Expect every check `ok`.
-- **No socket.** Run `$V web start prod LCB_SEARCH_SOCKET=`. Read the port from doctor. Run `$V run health-unused -- curl -qsSi http://127.0.0.1:<port>/api/health`. Expect 200, `"ok":true`, `"searches":"postgres"` and daemon `unused`. Run `$V web start prod` to restore the socket.
-- **Postgres down.** Run `$V web start prod DATABASE_URL=postgresql:///lcb_missing`, then `$V run health-postgres-down -- curl -sS -i -w '%{time_total}\n' http://127.0.0.1:<port>/api/health`. Expect `HTTP/1.1 503 Service Unavailable`, the `postgres` check `failed`, `"searches":"unavailable"` and a time under 3 s.
-- **No database setting.** Run `$V web start prod DATABASE_URL=`, then `$V run health-no-url -- curl -sS -i http://127.0.0.1:<port>/api/health`. Expect 503 with the health JSON. In both database failure cases, a reachable daemon reads `stale` because health cannot verify its generation.
-- **Back up.** Run `$V web start prod`, then ask again. Expect 200.
-- **50 at once.** Run `$V run burst -- sh -c "seq 50 | xargs -P 50 -I{} curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://127.0.0.1:<port>/api/health"`. Expect 50 lines, each `200`.
-- **Log.** Run `grep -c '"route":"/api/health"' <run folder>/web.log`. Expect one line for each ask since the last `web start`. Healthy replies show `"late":false`.
+```sh
+RUN=$($V doctor | sed -n 's/^run folder //p')
+probe() {
+  BASE=$($V web status | awk '/^prod site +http/ {print $3}')
+  [ -n "$BASE" ] || return 1
+  local path
+  for path in health 'search?q=bolt' 'suggest?q=bolt'; do
+    $V run "${path%%\?*}-$1" -- curl -q -sSi -w '\ntime_total=%{time_total}\n' "$BASE/api/$path" || return
+  done
+}
+```
+
+Run the rows in order. Match checks by name. Save relevant `$RUN/web.log` lines before each site restart. It clears the log and replaces all overrides.
+
+Before changing `DATABASE_URL`, run `$V sql absent "SELECT NOT EXISTS (SELECT FROM pg_database WHERE datname='lcb_missing')"`. Skip the entire missing row unless it returns `t`. Never drop an existing database.
+
+| Command | Health HTTP | `ok` | `postgres` | `daemon` | `searches` |
+| --- | --- | --- | --- | --- | --- |
+| `probe baseline` | 200 | true | ok | ok | daemon |
+| `$V daemon stop && sleep 6 && probe down` | 200 | false | ok | failed | postgres |
+| `$V web start prod LCB_SEARCH_FALLBACK=off && probe off` | 200 | false | ok | failed | unavailable |
+| `$V daemon start && sleep 6 && probe up` | 200 | true | ok | ok | daemon |
+| `$V web start prod LCB_SEARCH_SOCKET= && probe unused` | 200 | true | ok | unused | postgres |
+| `$V web start prod LCB_SEARCH_FALLBACK=of && probe invalid` | 200 | false | ok | failed | unavailable |
+| `$V web start prod DATABASE_URL=postgresql:///lcb_missing && probe missing` | 503 | false | failed | stale | unavailable |
+| `$V web start prod DATABASE_URL= && probe empty` | 503 | false | failed | stale | unavailable |
+| `$V web start prod && probe restored` | 200 | true | ok | ok | daemon |
+
+- Require `Cache-Control: no-store` on every health reply, including 503. Reject paths, PIDs, connection details and error text in the body.
+- When `searches` is `unavailable`, require [503 unavailable](../../../../docs/api/README.md#refusals) and `no-store` from both player routes. Otherwise require 200, `ok: true` and matching cards or names.
+- Expect one log line per health request and `late: false` at baseline. For bad settings or database failures, look for the setting name or Postgres code. A publication warning may mention a retry. Reject raw queries, secrets and driver messages.
+- On failure, restart any stopped daemon and run the restored row to clear overrides.
+
+### Concurrent requests
+
+```sh
+grep -c '"route":"/api/health"' "$RUN/web.log"
+$V run burst -- sh -c 'seq 50 | xargs -P 50 -I{} curl -q -sS -o /dev/null -w "%{http_code}\n" "$1/api/health"' sh "$BASE"
+grep -c '"route":"/api/health"' "$RUN/web.log"
+```
+
+Require 50 HTTP 200s and 50 new log lines. This proves availability only. Run `npm test -- test/health.test.ts` [outside the copy](../../../../docs/agents/testing.md) to check one shared read without a socket and expiry at 5 s.
+
+### Publication and standby
+
+- Follow [pending publication and replay](search-daemon.md#check-a-pending-publication). Before replay require 200, `ok: false` and `stale`. Check both fallback settings without restarting the daemon. After replay and expiry require baseline health and the restored listing.
+- In an isolated [standby rehearsal](../../../../docs/agents/server.md#check-the-search-standby), freeze the primary. Require 200, `ok: false`, `daemon` failed, `standby` ok and `searches: "daemon"`. Always resume the primary and verify both readers return to `ok`.
 
 ## Gotchas
 
-- Health can reuse an open connection even when Postgres refuses new ones. If requests fail while health says `ok`, try opening a fresh session as the site user.
-- Time the route only on the production site. The dev site compiles the route on its first request.
-- A step that asks within 5 s of the last one gets the kept answer. It shows the state from before the change.
-- A reachable daemon with pending work or a different generation gives `stale`. Turn off fallback with `$V web start prod LCB_SEARCH_FALLBACK=off`. With no current daemon expect `"searches":"unavailable"` and status 503 on searches and suggestions. Only a failed Postgres check makes health return 503.
-- An invalid fallback, such as `$V web start prod LCB_SEARCH_FALLBACK=of`, makes searches and suggestions answer 503 with `no-store`, `"refusal":"unavailable"` and the message `Search is unavailable right now. Try again later.` while a socket is set. Health then gives the `daemon` check `failed` and `"searches":"unavailable"`. A missing or empty `DATABASE_URL`, a missing database, or a Postgres that refuses the connection gives the same 503. The error line in `web.log` names the setting or the Postgres code. When Postgres fails during the generation check, the warning reports a retry and leaves out the driver's message.
+- The site caches health for 5 s from the start of the checks. Hits do not extend it. Wait 6 s after changes unless the site restarts, clearing its cache.
+- Health checks share a 2 s limit. `late` records whether checks were still pending at that limit. Record curl's `time_total` in seconds separately. It can exceed 2 s.
+- A reachable daemon reads `stale` when Postgres cannot confirm its generation.
+- A pooled connection can still work when new connections fail. Check a fresh session as the site user if results disagree.

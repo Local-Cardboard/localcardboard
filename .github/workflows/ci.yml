@@ -1,9 +1,10 @@
 name: CI
 
-# The bar: every CI answer for a push to a ready PR comes in
-# under 4 minutes at p90, from GitHub creating this run to the end of the last
-# job the push started (checks chosen by the changed files included), hard stop
-# at 5. Its $15 a month limit is on hold while the 4-CPU runner is measured
+# Ready PRs target under 4 minutes at p90 from run creation to the last job's
+# completion, including queue time and checks selected by the changed files.
+# The CI job's execution timeout excludes queue time. It is 5 minutes on PRs
+# and 10 minutes on main and nightly runs.
+# The $15 a month limit is on hold while the 4-CPU runner is measured
 # (docs/agents/git.md). CI is main's only required check (ruleset protect-main), so keep
 # this job's name and add no path filter. A new check warns first and blocks
 # once proven. Every job has timeout-minutes, 5 or less for a new one that answers a push. Lint, typecheck, tests and build share one job: each
@@ -133,7 +134,7 @@ jobs:
     # starts, times its CPUs over 2, in pool minutes: at those medians 6 here,
     # 4 on 2 CPUs and 8 on 8.
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 10
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 10 }}
     permissions:
       actions: read
       contents: read
