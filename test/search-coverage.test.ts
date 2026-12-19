@@ -1,5 +1,6 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { publishImports } from "@/db/publish-search";
@@ -7,6 +8,7 @@ import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { importStockFile } from "@/lib/stock-import";
+import { BINARY } from "@/tools/searchd-snapshot";
 import { resetShops, type TestDatabase } from "./db";
 import {
   closeDaemonDatabase,
@@ -110,6 +112,39 @@ describe.skipIf(daemon.skip)("search coverage", () => {
       expect(refusal).toMatchObject({ ok: false, refusal: "empty" });
       expect(refusal).not.toHaveProperty("coverage");
     }
+  });
+
+  it("publishes the stock command's delivery before the next search", async () => {
+    expect(await search(tulsa)).toMatchObject({ ok: true, total: 0 });
+    const file = join(running.folder, "stock.json");
+    const line = { ...SOL_RING_STOCK, finish: "nonfoil", condition: "near_mint", lang: "en" };
+    writeFileSync(file, JSON.stringify([line]));
+
+    // The command uses the release path. Give it this run's binary without touching the checkout.
+    const binary = join(running.folder, BINARY);
+    mkdirSync(dirname(binary), { recursive: true });
+    symlinkSync(resolve(running.binary), binary);
+    vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+    execFileSync(
+      resolve("node_modules/.bin/tsx"),
+      [
+        "--tsconfig",
+        resolve("tsconfig.json"),
+        resolve("src/imports/stock.ts"),
+        "test-midtown",
+        file,
+      ],
+      { cwd: running.folder },
+    );
+
+    const published = await search(tulsa);
+    expect(published).toMatchObject({
+      ok: true,
+      total: 1,
+      cards: [{ shops: [{ slug: "test-midtown" }] }],
+    });
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    expect(published).toEqual(await search(tulsa));
   });
 
   it("publishes a first empty arrival with a stock-only refresh", async () => {
