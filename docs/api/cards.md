@@ -1,383 +1,121 @@
 # Card and printing details
 
-Use a `cardKey` from `GET /api/suggest` or `GET /api/search`. A card opens even when no shop has reported a copy. Both routes return the same reply, `Reply<"GET /api/cards/{cardKey}">` in the [contract](contract.ts). The [contract guide](README.md) covers the rules every route shares: statuses, refusals, money, pictures and shop links.
+Use the `cardKey` from suggestions or search. Both routes return [`CardFound`](contract.ts) on success, even without reported stock. Their [refusals differ](#recover-from-an-error). Both use `Cache-Control: no-store`.
 
-| GET request | Selected printing |
+| GET request | What opens |
 | --- | --- |
-| `/api/cards/{cardKey}` | The [default printing](README.md#choose-the-printing-to-open) |
-| `/api/cards/{cardKey}?printing={scryfallId}` | That printing of this card, even if it falls outside the current page |
-| `/api/printings/{printingId}` | The printing with this Scryfall ID, together with its card |
+| `/api/cards/{cardKey}` | The card's [current default](README.md#choose-the-printing-to-open) |
+| `/api/cards/{cardKey}?printing={scryfallId}` | That printing of this card |
+| `/api/printings/{printingId}` | The printing with this Scryfall ID and its card |
 
-All IDs are UUIDs. A card's key is its oracle ID, or its printing ID if it has no oracle ID. Only [shown printings](../../GLOSSARY.md#cards) count. Both routes read Postgres and send `Cache-Control: no-store`. Neither calls the development asset server or an upstream service.
+Use the returned UUIDs. A card key is the oracle ID when available, otherwise the printing ID. Only [shown printings](../../GLOSSARY.md#cards) qualify. Keep the same [area](README.md#choose-a-search-area) when opening, switching, paging or checking a price.
 
 ## Open a saved search
 
-On a successful `GET /api/search`, compare `page` with `lastPage`. A saved link can ask for page 3 after the matches shrink to two pages. The reply keeps `page: 3`, gives `lastPage: 2` and has no cards. Offer a link that changes only `page` to 2. Keep the search words, sort, area and page size.
+A saved page can disappear when stock changes. This [search reply excerpt](../../test/search-endpoint.test.ts) shows what happens when five matches shrink to four.
 
-With no matches, `total` is zero and `lastPage` is 1. Show any warnings and spelling suggestion. There is no page of cards to open.
-
-## Try the client
-
-Use Node 24 and a local production build with made-up stock. Set `BASE` to the URL on the [verification copy's](../../.agents/skills/verify-localcardboard/features/card-trip.md) `prod site` line. Run it from that copy's checkout, so `.next/BUILD_ID` names the copy's build. **The client requests one counted visit and stops at the redirect.** It first asks the site for that build's manifest and stops if the site does not serve it. Each production build gets a new ID, so the shared development site cannot pass. [Verify the redirect and recorded click](../agents/journeys.md#follow-a-shop-link) without repeating the visit.
-
-```sh
-node docs/api/card-trip.ts "$BASE" board-wipe-owasso "$(cat .next/BUILD_ID)"
+```json
+{ "page": 3, "pageSize": 2, "lastPage": 2, "total": 4, "cards": [] }
 ```
 
-The [example](card-trip.ts) runs on its own. Its only import is [contract.ts](contract.ts), and it holds no reply types of its own. To typecheck it outside this repository, copy both files into one folder. Use TypeScript with `moduleResolution: "bundler"` and `types: ["node"]` from `@types/node`. Running the example needs no database credentials or application packages.
-
-The client chooses Lightning Bolt for `lightnig bolt`. It opens the card by the suggestion's key with no printing. `opened` is the default printing, `openedAt` its shops and `pictures` one resolved picture URL per face. It then uses the key to find the search result. It opens the picture, switches to another printing if possible and checks the original shop price. It opens the first matching printing to read that shop's name, whether it is open now and its stock. The picture's shops can be different.
-
-The client keeps the original quote on a [retry](README.md#wait-and-resend). It submits only pasted lists and never repeats a shop visit.
-
-If the picture request returns `printing-unavailable`, the example opens the first alternative and stops at `step: "replaced"` before checking the price or visiting the shop. Never carry the [original quote](#open-a-picture-or-a-shop-price) over to a replacement.
-
-For the [example offer](#one-picture-and-a-different-printing-at-the-shop), `picture` identifies FDC #163. The client sends `2 Lightning Bolt (STA) 105` with `mode: "exact"` and the same area to `POST /api/deck`. It checks each line's printing, finish, condition, language and price against the offer. It also checks the count and `pricedSubtotal: "37.10"`. Only then does it request the [first match's `goPath`](README.md#follow-a-shop-link). Expect `step: "visit"`, `status: 302` and the shop's website in `location`.
-
-When several printings tie, the example asks for two copies of the first one. One copy of each of two printings cannot fill that exact request. Show the tied options so the player can choose.
-
-| If the client stops earlier | What to do |
-| --- | --- |
-| `step: "search"`, `ok: false` with HTTP 200 | Show the refusal and warnings. For example, `cardTrip(BASE, shop, build, "(")` returns `unpaired-bracket`. |
-| `step: "search"`, `refusal: "busy"`, `retryAfterSeconds: 1` | Keep the search. The one automatic extra attempt met a full line. Wait at least one second before trying again. |
-| `step: "no-match"` | This response had no match for the card and shop together. Check the search results, warnings and [coverage](#find-copies-of-the-selected-printing) before describing what the shop has. |
-| `step: "unpriced"` | Show stock without a price link. |
-| `step: "replaced"` with `gone` | `gone` names the missing printing and `picture` the one the example opened. In the web app, explain what disappeared, let the player choose and search again before quoting a price. |
-| `step: "picture"`, `refusal: "printing-unavailable"` | The replacement left the card too. Show the other printings and wait for a choice. |
-| `step: "price"` with a changed or unavailable offer | [Ask for confirmation or refresh search](#open-a-picture-or-a-shop-price). |
-| `step: "deck"`, `refusal: "busy"`, `retryAfterSeconds: 1` | Keep the list. The automatic retry also met a full line. Wait at least one second before trying again. |
-| `step: "deck"`, `refusal: "unavailable"` | Keep the list and stop automatic retries. On a local copy, check the [deck client setting](../agents/server.md#per-client-deck-check-limit). |
-| `step: "deck"` with a different cover, or `step: "refresh"` | Check current stock before making a visit. |
+If `page > lastPage` and `total > 0`, offer the last page. Change only `page`, keeping the words, sort, area and page size. With zero results, `lastPage` is 1. Show warnings, any spelling suggestion and [stock coverage](README.md#page-through-results). There's no page to open.
 
 ## Switch printings
 
-Each success includes `card`, the selected `printing`, its ordered `faces`, a page of `printings` and `nextCursor`. The page includes the selected printing only at its normal position. Use each summary's `scryfallId` to open that printing. Art variants and languages can have different IDs even when set and collector number agree.
+Open a summary by `scryfallId`. Different art or languages can share a set and collector number. A selected printing stays open even off the current page or out of stock. It appears in `printings` only at its normal position.
 
-Printings a counted shop has in stock come first. Within each group the page follows [the representative printing order](../../src/db/search/representative.ts) without search filters. Released printings come first. Then prefer English, a traditional treatment and the latest release date. Set code, collector number and finally Scryfall ID settle ties.
+Stocked printings at counted shops come first. Within each group, the [order](../../src/db/search/representative.ts) favors released printings, then English, traditional treatment and latest release. Set code, collector number and Scryfall ID break ties. Without `printing` or `cursor`, the card opens `printings[0]`.
 
-Both routes accept `pageSize` from 1 to 48, with 24 by default. Use decimal digits without a leading zero. To continue, keep the same URL and selection and set `cursor` to the previous `nextCursor`. Stop at `null`. The cursor is the last shown ID on the page. A new request sees current records, so a change in stock can [move a printing across the cursor](README.md#page-through-results). Restart without a cursor after a catalogue change or a new release if you need the full list again.
+1. Use `pageSize` from 1 to 48 (default 24), in digits without a leading zero. Send it once.
+2. Continue on `/api/printings/{printingId}` with the open ID. Without `printing`, the card route chooses a default on every request. Send `nextCursor` as `cursor` and stop at `null`.
+3. Deduplicate by Scryfall ID. [Stock changes](../../test/card-default-printing.test.ts) can move a printing across the cursor in either direction. Restart without a cursor to pick up skipped printings or after `invalid-cursor`. A cursor must be a single shown ID on this card with a following page.
 
 ## Display the selected printing
 
-The selected printing owns the art, legalities, finishes and dated market prices. Each face keeps its own text and stats in reading order. A card without separate faces has `faces: []`. The image's `face` is a zero-based index. Each face's `image` is its picture, also listed in `printing.images`. Split and Adventure cards share one picture, so both faces carry the same entry. Missing pictures give `images: []`, `image: null` on each face and a `null` thumbnail. [Resolve each URL](README.md#show-a-picture) against the reply's URL. Display the linked WebP image as supplied with artist and copyright visible.
+Use the selected printing for art, finishes, legalities and dated market prices. Read `faces` in order for text, stats and [pictures](README.md#show-a-picture). With no separate faces, use the card and printing fields. Allow missing face images and thumbnails.
 
-`marketPrices` holds TCGplayer market prices via MTGJSON, in decimal USD text per finish. `releasedAt` and `priceDate` are calendar dates in `YYYY-MM-DD`. A missing finish has no entry. No recorded market prices gives `{}`. A special treatment such as `galaxyfoil` stays in `promoTypes` and uses the foil market price. Credit MTGJSON and TCGplayer [as required](../architecture.md#5-licensing-and-data-terms).
+`marketPrices` holds TCGplayer prices by finish via MTGJSON. Missing finishes have no entry. A treatment such as `galaxyfoil` uses the foil price. Show the date and [credit both sources](../architecture.md#5-licensing-and-data-terms).
 
 ## Find copies of the selected printing
 
-Add `place=36.154,-95.9928&miles=30` to either route to use the same [search area](../../GLOSSARY.md#search) as search and shops. Keep both parameters when paging or switching printings. Omit both to count every listed shop. Each parameter uses its first value. An invalid or incomplete area gives HTTP 400.
+Each summary's `shopCount` counts distinct shops reporting that printing in stock. Read [coverage](README.md#page-through-results) before explaining a zero, including on 409 alternatives.
 
-Each summary's `shopCount` counts distinct shops reporting that printing in stock. A shop with several matching lines counts once. A zero means no reported copies. Check `coverage` before describing that result to the player. It applies to the whole page, including the alternatives in a 409.
-
-| `coverage.status` | What the records tell us |
-| --- | --- |
-| `no-shops` | There are no counted shops. |
-| `unknown` | No counted shop has an accepted stock arrival. A refused first file leaves stock unknown. |
-| `partial` | Some counted shops have sent stock. The rest are unknown. |
-| `all-reported` | Every counted shop has at least one accepted arrival. An empty list counts. |
-
-`coverage.countedShops` is the total. `coverage.shopsWithArrivals` counts shops that have ever sent an accepted list. An old list still counts. Neither count tells you whether a shop's stock is fresh.
-
-On success, `shops` lists only counted shops reporting copies of `printing.scryfallId`, even when that printing falls outside the page. Shops come nearest first, then by slug. Without an area, `distanceMiles` is absent. A shop at the given point has distance zero. `openNow` is `open` or `closed` when the shop lists its hours. Missing hours give `unknown`. The server uses the same instant in each shop's time zone.
-
-Each stock line gives the finish, condition and language of the copies. `inStock: true` with `quantity: null` means the shop reported stock without a count. Zero copies and out-of-stock lines do not appear. `lastUpdated` is the arrival time in UTC, even when the line did not change. `shopPrice` is [decimal USD text](README.md#money) per copy or `null` for no quoted price. The deck check uses the same text. For two copies at `"1.23"`, `pricedSubtotal` is `"2.46"`. A made-up development line carries [`madeUp: true`](README.md#made-up-stock-in-development).
-
-For a visit from this printing, use the [shop's `goPath`](README.md#follow-a-shop-link).
+`shops` lists only counted shops reporting copies of the selected printing, nearest first then by slug. Lines with zero copies or an out-of-stock flag are omitted. Show [unknown quantities](README.md#identify-a-copy), [unquoted prices](README.md#money) and [made-up stock](README.md#made-up-stock-in-development) explicitly. For a visit from this printing, use [that shop's `goPath`](README.md#follow-a-shop-link).
 
 ## Open a picture or a shop price
 
-For a picture click, open the card with `printing` set to the result's `printing.scryfallId`. For a shop price, start with that same URL and add all three parameters below. Keep the original search area on both links. Use `URLSearchParams` to encode the values.
+**Picture.** Open the card with `printing` set to the search result's `printing.scryfallId`. Keep the search area on both requests.
 
-| Parameter | Value from the search |
+**Shop price.** Start with the same card request. Add the following values with `URLSearchParams`. Only the card route accepts a price check. Send `printing`, `q`, `shop` and `price` together, each once.
+
+| Parameter | Value from search |
 | --- | --- |
-| `q` | The original search text with its filters and display options |
-| `shop` | The exact slug of the shop the player chose |
-| `price` | That shop's `lowestShopPrice` as decimal USD text, from `0.01` to `99999999.99` with two decimal places |
+| `q` | Original text including filters and display options |
+| `shop` | Chosen shop's exact slug |
+| `price` | That shop's `lowestShopPrice`, decimal USD text from `0.01` to `99999999.99` with two decimals and no extra leading zeros |
 
-When `lowestShopPrice` is `null`, the shop gave no matching price. Don't make a price link or use zero. Only the card route accepts a price selection. It requires `printing`, even for a search grouped by card.
+If the price is `null`, show stock without a price link. Keep the original quote on a [retry](README.md#wait-and-resend).
 
-The price request adds `offer`, a `ShopOffer` in the [contract](contract.ts). The picture and `shops` still describe the selected printing. Show the offer's search warnings. The server checks current stock at the chosen shop against the original area and filters. One copy must meet all the conditions of an AND. For example, a cheap nonfoil and a costly foil cannot satisfy `is:foil shopprice<10`.
+On success, `printing` and `shops` still describe the pictured printing. Read `offer` separately and show its warnings. The server checks current stock at the chosen shop against the search filters. A single copy must meet all AND conditions. A cheap nonfoil and a costly foil can't satisfy `is:foil shopprice<10`.
 
-By default, a shop's lowest price can come from another printing of the same card. With `unique:prints`, only the pictured printing qualifies.
+- **`unique:cards` (default)** allows another matching printing of the card.
+- **`unique:prints`** requires the pictured printing.
+- **`unique:art`** groups by artwork across cards. Printings without illustration IDs form one group. Search can quote another card in the group. The card route checks only the requested card within that group, so the offer can be `changed` or `unavailable` even with unchanged stock.
 
-With `unique:art`, search groups printings by artwork, even across cards. Printings without illustration IDs form one group. The quote can come from any matching card in the group. The card route checks only the requested card within that group, so the offer can be `changed` or `unavailable` even with unchanged stock.
+The previous price is for comparison. A cheaper line can win. Equal prices don't establish that the same copy is still available.
 
-| `offer.status` | What to show |
+| `offer.status` | Player action |
 | --- | --- |
-| `unchanged` | The current lowest matching shop price equals `previousPrice`. Show all copies tied at `currentPrice`. |
-| `changed` | Show both amounts and ask the player to confirm the new price before choosing a copy. |
-| `unavailable` | No priced copy qualifies. `currentPrice` is `null` and `matches` is empty. Refresh search. The shop may have left the area or stopped quoting a price. |
+| `unchanged` | Show all matches tied at the current lowest price. Let the player choose. |
+| `changed` | Show both prices. Require explicit confirmation of the new amount, even a decrease, before choosing a copy or continuing to the shop. |
+| `unavailable` | No priced copy qualifies. Remove the offer link and refresh search. The shop may have withdrawn stock, stopped quoting a price or left the area. |
 
-The old amount never filters stock. A new, cheaper copy can win. An equal amount proves nothing about which printing, finish or condition the shop offered earlier. Search has no historical stock line ID.
-
-Each match names a printing, even off the current page. Ties follow the search's printing preference, then Scryfall ID, finish, condition and language. Open `/api/printings/{match.scryfallId}` with the same area to check its market prices and local stock. For a visit, use [the chosen match's `goPath`](README.md#follow-a-shop-link).
+Ties follow the search's printing preference, then Scryfall ID, finish, condition and language. Open `/api/printings/{match.scryfallId}` and check the [chosen line](README.md#identify-a-copy) and price at `offer.shop`. If they no longer agree, refresh and let the player choose again. For a visit, use [that match's own `goPath`](README.md#follow-a-shop-link).
 
 ## Recover from an error
 
-Check `ok` before displaying a printing. Each error has `ok: false`, a `refusal` code and a `message`. The [status rule](README.md#read-a-reply) is the same on every route.
+- **409 `printing-unavailable` on the card route.** The requested printing disappeared, is hidden or belongs to another card. Keep the card open, explain what happened and let the player choose from `printings`. Drop any cursor to see the default first. The reply has no offer. Search again before quoting a replacement.
+- **404 on either route.** The card has no shown printing or the printing path names an unknown or hidden printing. Refresh the source list.
+- **Price check refused at 200.** Show the search message and warnings. Let the player edit the search before checking another quote.
 
-| HTTP | Refusal | Next action |
-| --- | --- | --- |
-| 200 | A search refusal such as `unpaired-bracket` | The `q` of a price request can't run as typed. Show `message` and `warnings`. Correct the search before opening the price again. The body is the one `GET /api/search` sends for that text. |
-| 400 | `bad-request` | Check the ID, page size, area and price parameters. Send each option once. Only the card route accepts `printing`, `q`, `shop` and `price`. |
-| 400 | `invalid-cursor` | Restart on page one. The cursor is malformed, repeated, or no longer points to a shown printing with a following page on this card. |
-| 404 | `not-found` | Refresh suggestions or search. The requested card has no shown printing or the printing path names a missing, unknown or hidden printing. |
-| 409 | `printing-unavailable` | Keep the card open. Ask the player to choose from `printings`. The requested ID may have disappeared or belong to another card. Without a `cursor`, the first entry is the card's default printing. With one, the list continues after it, so drop the cursor to find the default. |
-| 503 | `busy` or `timed-out` | Keep the selection. Wait `retryAfterSeconds`, one second, then [resend once](README.md#wait-and-resend). |
-
-Only the card route can answer 409, because it knows the card. A saved `/api/printings/{printingId}` link to a printing that disappeared gives 404. Refresh the search it came from.
-
-The [two routes share one connection](../../src/db/client.ts). Four requests can be in progress, including waits for that connection. Up to 44 more can wait for a place for up to 750 ms. If the line fills or stops moving for 200 ms, extra requests get `busy`. The one-second deadline includes both waits. A late read returns `timed-out`.
+For malformed requests, busy replies and timeouts, follow the [shared refusal table](README.md#refusals). Keep the selection when retrying.
 
 ## Response sizes
 
-The page size limits the printing summaries. The selected printing includes its stock lines. A price request also includes all tied matches. Its rules text, art and number of reported lines affect the response size.
+`pageSize` limits printing summaries only. The reply still includes the selected printing's stock lines and, for a price check, every tied match.
 
 ## Examples from a local copy
 
-The suggestion for `lightnig bolt` gave Lightning Bolt. One shop in the area sent an empty stock list (`[]`). Both requests select FDC #163 while the page shows only the first printing.
+### One picture and a different printing at the shop
 
-```http
-GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&pageSize=1&place=36.154,-95.9928&miles=0.1
-GET /api/printings/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9?pageSize=1&place=36.154,-95.9928&miles=0.1
-```
-
-Both routes return HTTP 200 with this body.
+In this [fixture](../../test/card-trip.test.ts), search shows Lightning Bolt M11 #1. Test Midtown quotes $2.01 for LEA #2. In this **partial card reply**, the match's visit link names LEA #2.
 
 ```json
 {
-  "ok": true,
-  "card": {
-    "cardKey": "4457ed35-7c10-48c8-9776-456485fdf070",
-    "oracleId": "4457ed35-7c10-48c8-9776-456485fdf070",
-    "name": "Lightning Bolt",
-    "manaCost": "{R}",
-    "typeLine": "Instant",
-    "oracleText": "Lightning Bolt deals 3 damage to any target.",
-    "manaValue": 1,
-    "colors": [
-      "R"
-    ],
-    "power": null,
-    "toughness": null,
-    "loyalty": null,
-    "defense": null,
-    "keywords": [],
-    "colorIdentity": [
-      "R"
-    ]
-  },
-  "printing": {
-    "scryfallId": "0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9",
-    "setId": "2a0b24ac-7614-4a08-b58a-b64f7c173361",
-    "setCode": "fdc",
-    "setName": "Foundations Commander",
-    "setType": "commander",
-    "collectorNumber": "163",
-    "releasedAt": "2026-10-02",
-    "rarity": "uncommon",
-    "language": "en",
-    "layout": "normal",
-    "legalities": {
-      "tlr": "legal",
-      "duel": "legal",
-      "brawl": "legal",
-      "penny": "not_legal",
-      "predh": "legal",
-      "future": "not_legal",
-      "legacy": "legal",
-      "modern": "legal",
-      "pauper": "legal",
-      "alchemy": "not_legal",
-      "pioneer": "not_legal",
-      "vintage": "legal",
-      "historic": "banned",
-      "standard": "not_legal",
-      "timeless": "legal",
-      "commander": "legal",
-      "gladiator": "legal",
-      "oldschool": "not_legal",
-      "premodern": "legal",
-      "oathbreaker": "legal",
-      "standardbrawl": "not_legal",
-      "paupercommander": "legal",
-      "competitivebrawl": "legal"
-    },
-    "finishes": [
-      "nonfoil"
-    ],
-    "marketPrices": {
-      "nonfoil": {
-        "price": "0.89",
-        "priceDate": "2026-12-07"
-      }
-    },
-    "frame": "2015",
-    "promoTypes": [],
-    "frameEffects": [],
-    "borderColor": "black",
-    "fullArt": false,
-    "textless": false,
-    "variation": false,
-    "illustrationId": "013e7eda-ef8e-44cd-9832-4033d9de1c34",
-    "artist": "Christopher Moeller",
-    "flavorName": null,
-    "printedName": null,
-    "printedText": null,
-    "flavorText": "The sparkmage shrieked, calling on the rage of the storms of his youth. To his surprise, the sky responded with a fierce energy he'd never thought to see again.",
-    "images": [
+  "printing": { "setCode": "m11", "collectorNumber": "1" },
+  "offer": {
+    "shop": "test-midtown",
+    "status": "unchanged",
+    "previousPrice": "2.01",
+    "currentPrice": "2.01",
+    "matches": [
       {
-        "face": 0,
-        "name": "Lightning Bolt",
-        "urls": {
-          "thumb": "https://cards.scryfall.io/thumb/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.webp?1789753088",
-          "grid": "https://cards.scryfall.io/grid/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.webp?1789753088",
-          "display": "https://cards.scryfall.io/display/front/0/8/0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9.webp?1789753088"
-        }
-      }
-    ]
-  },
-  "faces": [],
-  "shops": [],
-  "coverage": { "status": "all-reported", "countedShops": 1, "shopsWithArrivals": 1 },
-  "printings": [
-    {
-      "shopCount": 0,
-      "scryfallId": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2",
-      "setCode": "plst",
-      "collectorNumber": "CLB-187",
-      "releasedAt": "2026-10-19",
-      "language": "en",
-      "thumbnail": "https://cards.scryfall.io/thumb/front/1/3/132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2.webp?1787678033"
-    }
-  ],
-  "nextCursor": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2"
-}
-```
-
-A newer file reports two copies of Lightning Bolt STA #105. Here is the `shops` field for that printing at an open shop on the copy.
-
-```http
-GET /api/printings/b14fae63-2e82-49c1-8e62-d84a65f27479?place=36.154,-95.9928&miles=0.1
-```
-
-```json
-[
-  {
-    "slug": "board-wipe-owasso",
-    "name": "Test shop",
-    "distanceMiles": 0,
-    "openNow": "open",
-    "goPath": "/api/go?shop=board-wipe-owasso&from=card&printing=b14fae63-2e82-49c1-8e62-d84a65f27479",
-    "lines": [
-      {
-        "finish": "nonfoil",
-        "condition": "near_mint",
-        "language": "ja",
-        "inStock": true,
-        "quantity": 2,
-        "shopPrice": "1.23",
-        "lastUpdated": "2026-12-07T19:00:00.000Z"
+        "setCode": "lea",
+        "collectorNumber": "2",
+        "scryfallId": "00000000-0000-4000-8000-000000000002",
+        "goPath": "/api/go?shop=test-midtown&from=card&printing=00000000-0000-4000-8000-000000000002"
       }
     ]
   }
-]
-```
-
-Using a printing of Delver of Secrets with the Lightning Bolt key gives HTTP 409. The player can select the first alternative by its ID.
-
-```http
-GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=11bf83bb-c95b-4b4f-9a56-ce7a1816307a&pageSize=1&place=36.154,-95.9928&miles=0.1
-```
-
-```json
-{
-  "ok": false,
-  "refusal": "printing-unavailable",
-  "message": "That printing is not one of Lightning Bolt's shown printings. Choose another.",
-  "cardKey": "4457ed35-7c10-48c8-9776-456485fdf070",
-  "name": "Lightning Bolt",
-  "requestedPrintingId": "11bf83bb-c95b-4b4f-9a56-ce7a1816307a",
-  "coverage": { "status": "all-reported", "countedShops": 1, "shopsWithArrivals": 1 },
-  "printings": [
-    {
-      "shopCount": 0,
-      "scryfallId": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2",
-      "setCode": "plst",
-      "collectorNumber": "CLB-187",
-      "releasedAt": "2026-10-19",
-      "language": "en",
-      "thumbnail": "https://cards.scryfall.io/thumb/front/1/3/132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2.webp?1787678033"
-    }
-  ],
-  "nextCursor": "132dc07f-74e2-4bd7-bdb1-4f5d5253c7f2"
 }
 ```
 
-A missing printing at `GET /api/printings/00000000-0000-4000-8000-000000000001` gives HTTP 404.
+Reopen the same quote after a rise to $3.00. The offer returns `changed` with `previousPrice: "2.01"` and `currentPrice: "3.00"`. If the shop withdraws the last priced match, the card still opens. This is the **complete `offer` field only**.
 
 ```json
 {
-  "ok": false,
-  "refusal": "not-found",
-  "message": "No shown card or printing has this ID. Refresh the search or suggestion it came from."
-}
-```
-
-When the line is full the server returns HTTP 503 with `Retry-After: 1`.
-
-```json
-{
-  "ok": false,
-  "refusal": "busy",
-  "message": "The site is busy right now. Try again in a second.",
-  "retryAfterSeconds": 1
-}
-```
-
-### One picture and a different printing at the shop
-
-On a copy with made-up stock, `name:/^Lightning Bolt$/` showed FDC #163. Board Wipe quoted $18.55. The first link opens the picture. The second checks the shop price.
-
-```http
-GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&place=36.154,-95.9928&miles=30
-GET /api/cards/4457ed35-7c10-48c8-9776-456485fdf070?printing=0852f9f3-d7ef-4d31-93e3-93bc7c5a4ec9&place=36.154,-95.9928&miles=30&q=name%3A%2F%5ELightning+Bolt%24%2F&shop=board-wipe-owasso&price=18.55
-```
-
-Both return FDC #163 in `printing`. The second adds this `offer` for STA #105.
-
-```json
-{
-  "shop": "board-wipe-owasso",
-  "previousPrice": "18.55",
-  "warnings": [],
-  "status": "unchanged",
-  "currentPrice": "18.55",
-  "matches": [
-    {
-      "scryfallId": "b14fae63-2e82-49c1-8e62-d84a65f27479",
-      "setCode": "sta",
-      "collectorNumber": "105",
-      "finish": "nonfoil",
-      "condition": "near_mint",
-      "language": "ja",
-      "quantity": 2,
-      "inStock": true,
-      "shopPrice": "18.55",
-      "lastUpdated": "2026-12-08T03:17:21.830Z",
-      "madeUp": true,
-      "goPath": "/api/go?shop=board-wipe-owasso&from=card&printing=b14fae63-2e82-49c1-8e62-d84a65f27479"
-    }
-  ]
-}
-```
-
-A new arrival from the shop's own file replaces the made-up line. Its match has no `madeUp`. After a new arrival at $19.25, the same link returns `status: "changed"`, `previousPrice: "18.55"` and `currentPrice: "19.25"`. After the shop withdraws the line, the same request returns this `offer`.
-
-```json
-{
-  "shop": "board-wipe-owasso",
-  "previousPrice": "18.55",
+  "shop": "test-midtown",
+  "previousPrice": "2.01",
   "warnings": [],
   "status": "unavailable",
   "currentPrice": null,
@@ -385,12 +123,22 @@ A new arrival from the shop's own file replaces the made-up line. Its match has 
 }
 ```
 
-Omitting `price` from the second link returns HTTP 400.
+## Try the client
 
-```json
-{
-  "ok": false,
-  "refusal": "bad-request",
-  "message": "A shop price needs the card route with printing, q, shop and price together, each once, and price as decimal dollars such as 18.55."
-}
-```
+**The [example client](card-trip.ts) can record one local shop click.** Use Node 24 on a fresh [verification copy](../../.agents/skills/verify-localcardboard/features/card-trip.md) with made-up stock only. Bun can repeat a visit after a connection loss. Never use a shared development site or a live database.
+
+1. Build and start the copy's local production site as in the recipe. Set `BASE` to its HTTP loopback `prod site` URL. Run from that copy's checkout. The client requires a 200 for the build manifest and rejects `development`. The build ID can't verify database isolation. Never serve a second site from this checkout's `.next`.
+2. Count `shop_click` rows on the copy. Run once.
+
+   ```sh
+   node docs/api/card-trip.ts "$BASE" board-wipe-owasso "$(cat .next/BUILD_ID)"
+   ```
+
+3. At `step: "visit"` the client stops at the 302. Compare `location` with the shop's website and verify one new click for the shop, page `card` and first match's printing. **Never follow the external redirect or replay the visit**, even if the reply was lost.
+
+The client opens the suggestion's default and the search picture separately. It tries another printing on the page if available.
+
+- If the picture disappeared, the example tries the first alternative and stops at `replaced` on success, before pricing or visiting. In the app, let the player choose.
+- `no-match` means the search page didn't pair this card with this shop. Check warnings and coverage. `unpriced` means the shop gave no price.
+- A changed or unavailable offer stops at `price`. For an unchanged offer the client requests two copies of the first match's printing with an `exact` pasted deck. One copy each of two different printings won't do.
+- The client checks the allocated lines against the offer, their count and subtotal before requesting the match's link. On a mismatch, recheck stock before a visit. See the [client tests](../../test/card-trip.test.ts) for interruptions and lost replies.
