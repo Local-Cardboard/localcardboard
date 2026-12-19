@@ -19,7 +19,7 @@ use crate::json_out;
 use crate::layout::CardView;
 use crate::query::{Clock, Res, flag, need_arr, need_str};
 
-const MIN_QUERY_BYTES: usize = 2;
+const FEWEST_LETTERS: usize = 2;
 
 fn words<'q>(req: &'q Value, key: &str) -> Res<Vec<&'q [u8]>> {
     Ok(need_arr(req, key)?
@@ -44,7 +44,7 @@ pub fn suggest(
         joined_by_or: flag(req, "joinedByOr"),
     };
     let every = flag(req, "every");
-    if query.typed_folded.len() < MIN_QUERY_BYTES {
+    if query.typed_folded.len() < FEWEST_LETTERS {
         let nothing = Ranked {
             syntax: false,
             names: Vec::new(),
