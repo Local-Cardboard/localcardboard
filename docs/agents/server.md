@@ -1,54 +1,40 @@
 # Server
 
-The real server does not exist yet. Server work proves itself first in a rehearsal box on this machine.
+Vultr remains the preferred host. Production size, plan and capacity are undecided. The local box uses **2 CPUs, 4 GB and no swap** to expose contention and test recovery. Its limits neither set production requirements nor predict performance there.
 
 ## The rehearsal box
 
-`deploy/check/box.sh` makes a throwaway server on demand. It is Ubuntu 26.04 in a rootless podman container, with systemd as PID 1. It is capped at 2 CPUs and 4 GB with no swap, the size Ronny chose for the server. It needs podman: `sudo agent-pkg-install podman`. No sudo is needed after that.
+Use rootless Podman (`sudo agent-pkg-install podman` if missing). Run examples from the checkout root in one Bash session unless marked otherwise. For application rehearsals, install dependencies and build the production site and release daemon before `up`.
 
-Run it from the checkout's root:
-
-```sh
+```bash
 B=deploy/check/box.sh
+URL=http://127.0.0.1:3000
+$B help
 $B up
-$B exec 'systemctl is-system-running'
-$B down
 ```
 
-- `up` builds the image from `deploy/check/Containerfile`, starts the box and waits until systemd says `running`. It prints how many seconds that took. It exits 1 when the box boots degraded, or is not running 60 s after it starts. A slow first image build does not count against the 60 s.
-- `exec <command...>` runs the words as one command line with bash in the box, the way `ssh` does. It exits with the command's exit code.
-- `put <file> <path in box>` and `get <path in box> <file>` copy one file in or out.
-- `reboot` restarts the box and waits until systemd says `running` again.
-- `probe [NAME=value...] <script> [args...]` runs a Node script in a second container. It shares the box's network, so `127.0.0.1` is the box. It has no CPU or memory cap, so a load probe takes none of the site's 2 CPUs. Each `NAME=value` word before the script becomes a setting the script reads from `process.env`.
-- `outside <command...>` runs a command line in a second container on the box's network, the way another machine reaches the server. The box's address is in `$BOX_ADDRESS`.
-- `down` removes the box, any `probe` or `outside` container still running and the box's network. It removes nothing else.
+Help lists commands, the box name and the host evidence folder. Each checkout path has its own box, network and numbered `up` and `reboot` reports. Expect systemd `running`. For a degraded boot or 60-second timeout, inspect `$B exec 'systemctl --failed'`.
 
-Each checkout has its own box and network. `$B help` prints the box name and evidence folder. The name starts with `lcb-box-` and up to 24 characters of the checkout's folder name. A hash of the full path keeps checkouts with the same folder name apart. Run `$B down` before moving a checkout.
+The bare box needs Node 24 at `/usr/local/bin/node`, zoneinfo and disposable Postgres for the application. Package installs can start services. Keep real credentials and unrelated `.env` settings out of the checkout.
 
-`up` starts the image by the ID its build returned. A concurrent build can move the shared tag without changing which image starts. `up` and `reboot` keep numbered reports in the evidence folder.
-
-Inside the box, the checkout is at `/checkout`. It is a throwaway overlay: the box may write to it, and the writes stay out of the checkout. They go at the next `reboot`, not only at `down`, so a file the box must keep across a reboot lives outside `/checkout`, for example under `/srv`. `probe` and `outside` see the checkout read-only at `/checkout` and start there, so a path means the same thing on both sides. They run the official `node:24` image, which podman pulls on first use. It carries bash, curl, openssl and an ssh client.
-
-The image holds `openssh-server`, and a package starts its service at install, as on a real server.
+- Writes to the `/checkout` overlay stay out of the host checkout and disappear on reboot. Host edits may not appear. Send later files with `put`. Probes see the host checkout read-only.
+- Use `/srv` for files that must survive reboot. Unpack there and set `TMPDIR` to a writable directory there for bulk imports. `/tmp` consumes the memory allowance.
+- Before moving the checkout or finishing even a failed rehearsal, save probe output and use `get` for logs and captures. Run `$B down`. It removes this checkout's box, helpers and network, including all in-box data. Host evidence survives.
 
 ### The cap
 
-`up` reads the cap from the host and exits 1 when it did not apply. It checks what `podman inspect` asked for and the box's cgroup files: `memory.max` 4294967296, `memory.swap.max` 0 and `cpu.max` `200000 100000`. Inside the box, `nproc` and `free` show the host's CPUs and memory, not the cap. Rootless podman applies the cap only when the user's slice has the cpu and memory controllers. This machine has them.
-
-This machine has a 32 GB swap device. The box is started with no swap, so a unit over its limit is killed, as on the real server.
+Require `up` to pass both Podman and host cgroup checks. On failure, compare its report with `memory.max=4294967296`, `memory.swap.max=0` and `cpu.max=200000 100000`. Check that the user's slice has CPU and memory controllers. In-box `nproc` and `free` can show host resources. `reboot` checks boot only.
 
 ### Older boxes
 
-Earlier versions used the folder name alone. Two checkouts could share a box even when the names differed in case or punctuation. Either checkout's `down` removed it. The current script leaves these boxes alone. It reports an older box on `up`, on `down` and when this checkout's box is missing. The old evidence stays in `~/lcb-box/<folder>/evidence/`.
-
-Use the name from the warning in place of `lcb-box-example`. Check which checkout the box mounts.
+`box.sh` warns about older boxes and leaves them alone. Folder names could collide across checkouts. Old reports default to `~/lcb-box/<folder>/evidence/`. Use the name from the warning and identify the mounted checkout.
 
 ```sh
 OLD=lcb-box-example
 podman inspect -f '{{range .Config.CreateCommand}}{{println .}}{{end}}' "$OLD" | grep :/checkout:
 ```
 
-Only remove the box if it is yours and nobody else uses it. Copy out anything you need with `podman cp`. These commands remove its helpers, the box and its network. An older `box.sh` can remove a sibling's box, so use Podman directly.
+**Stop if ownership or use is uncertain.** Only for your own unused box, save needed files with `podman cp`, then remove it directly. An older `box.sh down` can delete a sibling's box.
 
 ```sh
 podman ps -aq --filter "label=lcb.box=$OLD" --filter label=lcb.box.helper=yes | xargs -r podman rm -f -t 0
@@ -58,181 +44,148 @@ podman network rm "$OLD-net"
 
 ## Load probes
 
-Two load probes for `/api/suggest` sit beside the script. Run them with `probe`, so they take none of the site's CPU.
+Use the [box setup](#the-rehearsal-box) above. Run the production site on box loopback with a migrated disposable database and synthetic stock. `probe` shares loopback but runs outside the cap. Keep the data fixed. Save original settings and restore them after each rehearsal, even on failure.
 
-```sh
-$B probe deploy/check/suggest-load.mjs http://127.0.0.1:3000 src/tools/bench/card-names.txt 8 suggest-8
-$B probe deploy/check/flood.mjs http://127.0.0.1:3000 64 20 flood-64
+For `/api/suggest`, read the JSON even on success. With eight players typing, require zero `non200` and `late`. Compare `foundAt6to8Letters` before and during fallback. Under flood, inspect those failure counts and `errors`.
+
+```bash
+$B probe deploy/check/suggest-load.mjs "$URL" src/tools/bench/card-names.txt 8 suggest-8
+$B probe deploy/check/flood.mjs "$URL" 64 20 flood-64
 ```
-
-- `suggest-load.mjs` types each card name the way a player does, one request per letter from 2 to 8 letters, with the given number of clients at once. It prints one JSON line with the times.
-- `flood.mjs` has many clients send new texts for some seconds, so no cache can help. It prints one JSON line with the times.
 
 ## Check the search standby
 
-Run this rehearsal after changing either reader, publication or search admission limits.
+After reader, publication or admission changes, run both rush tests. Use the [load setup](#load-probes) with Lightning Bolt in stock. Give the site user a writable `/run/lcb`. Run these commands as that user in separate box services, `lcb-searchd` and `lcb-standby`. Both need the same binary and absolute path to the permanent [published snapshot](database.md#publish-pending-imports). Never copy it for the standby.
 
-Use a production build in a disposable box with a [published snapshot](database.md#publish-pending-imports) and generated stock. Start two copies of the same binary as the site user. Both must use the permanent file, never a copy of it. For example, in separate services inside the box run these commands with the same absolute `LCB_SEARCH_SNAPSHOT` path.
-
-```sh
-lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/search.sock --threads 2
-lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/standby.sock --threads 2
+```bash
+/checkout/searchd/target/release/lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/search.sock --threads 2
+/checkout/searchd/target/release/lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/standby.sock --threads 2
 ```
 
-Set `LCB_SEARCH_SOCKET=/run/lcb/search.sock` and `LCB_SEARCH_STANDBY_SOCKET=/run/lcb/standby.sock` on the site, importers and publisher. For this check, give the site `LCB_SEARCH_FALLBACK=off` so a SQL search cannot hide a reader failure. Leave the data unchanged. The following commands assume the primary service is `lcb-searchd`. The pause ends even if the probe fails.
+Give the site, importers and publisher `LCB_SEARCH_SOCKET=/run/lcb/search.sock` and `LCB_SEARCH_STANDBY_SOCKET=/run/lcb/standby.sock`. Start the site with `LCB_SEARCH_FALLBACK=off` so Postgres cannot mask a failure.
 
-```sh
+Freeze the primary with `STOP`. Stopping a service closes connections and misses the wait on a silent reader. Allow six seconds for cached health to expire.
+
+```bash
 (
   set -eu
-  B=deploy/check/box.sh
-  URL=http://127.0.0.1:3000
+  mode=standby
+  units=lcb-searchd
   probe=deploy/check/search-rush.mjs
   reference=$($B probe "$probe" "$URL" both)
-  trap '$B exec "systemctl kill -s CONT lcb-searchd"' EXIT
-  $B exec 'systemctl kill -s STOP lcb-searchd'
+  trap '$B exec "systemctl kill -s CONT $units"' EXIT
+  $B exec "systemctl kill -s STOP $units"
   sleep 6
-  printf '%s\n' "$reference" | $B probe "$probe" "$URL" standby
+  printf '%s\n' "$reference" | $B probe "$probe" "$URL" "$mode"
 )
 ```
 
-Expect `"matched":2400` from 120 searches a second for 20 seconds. The probe compares each complete page with its healthy answer, including shop prices and order. It reads health before and after. While paused, the primary must fail and the standby must be current. Check `/api/health` six seconds after resuming. Both readers should say `ok`. Restore the site's original fallback setting. Remove the standby setting from all three callers before retiring the second service.
+Require a successful exit and `"matched":2400`. At 120 searches per second for 20 seconds, every first page must match its healthy answer, including prices and order. The probe checks health before and after. Expect `ok: false`, primary `failed`, standby `ok` and `searches: "daemon"`.
+
+**After either rush**, even on failure, ensure the trap resumed the frozen units. If interrupted, send `CONT` to those units manually. After six seconds run `$B probe deploy/check/search-rush.mjs "$URL" both` on the same site. Require healthy readers, daemon search and fresh answer hashes. If a reader is stale, [check publication](database.md#publish-pending-imports). Restore original settings and restart the site. Remove the standby setting from all three callers before retiring a temporary standby.
 
 ## Check the rush with both readers frozen
 
-Keep the same rehearsal data. Start the site with both readers and `LCB_SEARCH_FALLBACK=postgres`. In this example the two services inside the box are `lcb-searchd` and `lcb-standby`. Pause both after recording the healthy answers. Stopping the services would close the connections and miss the wait on a silent reader.
-
-```sh
-(
-  set -eu
-  B=deploy/check/box.sh
-  URL=http://127.0.0.1:3000
-  probe=deploy/check/search-rush.mjs
-  reference=$($B probe "$probe" "$URL" both)
-  trap '$B exec "systemctl kill -s CONT lcb-searchd lcb-standby"' EXIT
-  $B exec 'systemctl kill -s STOP lcb-searchd lcb-standby'
-  sleep 6
-  printf '%s\n' "$reference" | $B probe "$probe" "$URL" postgres
-)
-```
-
-Expect `"matched":2400`. Health must report both readers failed and searches on Postgres before and after the rush. Six seconds after the pause ends, check that both readers are back and the same site is searching on the daemon. Restore the site's original settings even if the probe failed.
+Use the [same setup and rush block](#check-the-search-standby). Start the site with both readers and `LCB_SEARCH_FALLBACK=postgres`. In the block set `mode=postgres` and `units="lcb-searchd lcb-standby"`. Expect both readers `failed`, `ok: false` and `searches: "postgres"` before and after the rush. Require all 2,400 matches, then verify recovery and restore settings as above.
 
 ## Time broad searches
 
-From the repository root, use a quiet box with the production build, the full catalog and enough generated offers to fill a page of 175 cards for each [search](../../src/tools/bench/broad-searches.txt) within 30 miles of Tulsa. Keep the data fixed. Try both paths with [the same site](../../deploy/check/broad-search.mjs).
+Use a quiet [box site](#load-probes) with the full catalog and enough offers within 30 miles of Tulsa to fill page one (175 cards) for every [query](../../src/tools/bench/broad-searches.txt).
 
-1. Start the site with the socket of a published daemon and `LCB_SEARCH_FALLBACK=off`. Run `$B probe deploy/check/broad-search.mjs http://127.0.0.1:3000 daemon`.
-2. Restart the site with `LCB_SEARCH_SOCKET=` to force Postgres. Run `$B probe deploy/check/broad-search.mjs http://127.0.0.1:3000 postgres`.
+1. Use one published daemon with `LCB_SEARCH_FALLBACK=off`. Run `$B probe deploy/check/broad-search.mjs "$URL" daemon`.
+2. Restart the same site with both socket settings empty. Run `$B probe deploy/check/broad-search.mjs "$URL" postgres`. Restore the original settings and restart.
 
-The probe checks health before and after. It warms each search once, then times 20 requests in turn, rotating which comes first. Each JSON line gives a search, its total, the response hash, p95 and maximum in milliseconds. Compare hashes across paths. Each search must return the full page in under 50 ms on the daemon and under 750 ms on Postgres in at least 19 of 20 requests. A combined p95 can hide one slow search. A refusal, a short page, a changed answer or a missed target makes the command fail. `npm run bench:search` times the engine alone and reports medians for the same list.
+Compare totals and hashes **by query across runs**. The probe checks health and rejects refusals, short pages and changes from each warmup within a run. Each query must finish in **under 50 ms on the daemon and under 750 ms on Postgres** in at least 19 of 20 timed requests. A pooled p95 can hide a slow query.
 
 ## What the box cannot show
 
-- A container is not Vultr's kernel, disk, network or vCPU. Times do not carry over.
-- Cloudflare, the Vultr firewall and Vultr's backups cannot be rehearsed here.
-- Inside the box, `/tmp` counts against the 4 GB memory limit. Unpack under `/srv`. For bulk imports, set `TMPDIR` to a writable directory under `/srv` to keep downloads off `/tmp`.
-- A change to the checkout after `up` may show in the box, but the overlay does not promise it. Build the site and the search daemon on this machine before `up`, and send later files in with `put`.
-- The image sets no `LANG`. A Vultr image may differ.
+Verify capacity and timing on the actual CPU, disk and network. Check the provider firewall, backups and Cloudflare Tunnel separately.
 
 ## Per-client deck check limit
 
-The pilot tunnel is planned. Neither the app nor the rehearsal box can verify it. Leave `LCB_DECK_CLIENT_SOURCE` empty in development and wherever the backend accepts direct traffic.
+Leave `LCB_DECK_CLIENT_SOURCE` empty in development and anywhere the backend accepts direct traffic. Before trusting visitor addresses, verify the real route.
 
-Before enabling the limit, verify all three conditions.
-
-- The browser posts directly to `/api/deck` on the player site. A UI server forwarding posts would give players one address.
+- Browsers post directly to `/api/deck` on the player site. A UI proxy could give everyone one address.
 - Cloudflare Tunnel is the only way in. The backend listens only on loopback on a trusted host. Confirm from outside that the origin is unreachable directly.
-- Cloudflare supplies exactly one visitor IP in `CF-Connecting-IP`. No Worker or rule removes or rewrites it.
+- Cloudflare supplies one visitor IP in `CF-Connecting-IP`. No Worker or rule removes or rewrites it.
 
-Set `LCB_DECK_CLIENT_SOURCE=cloudflare-tunnel` and restart the backend. Before opening traffic, use two browsers on separate networks with different public addresses. Send distinct pasted lists to the same backend process. While two checks from one address are running or waiting for Postgres, a third should get `busy` and the other network should still get a result. Repeat with the other network running the first two checks.
+Set `LCB_DECK_CLIENT_SOURCE=cloudflare-tunnel` and restart the backend. Before opening traffic, use two browsers on separate networks with different public addresses. Send distinct pasted lists to the same process. While two checks from one address run or wait for Postgres, expect `503 busy` for a third and a result for the other network. Swap roles and repeat. Players behind one address share two places. One player with multiple addresses can fill all four.
 
-Players sharing an address share the allowance. One player with several addresses can still fill all four places.
-
-If verification fails or the route changes, clear `LCB_DECK_CLIENT_SOURCE` and restart the backend to restore the global limit alone. For `unavailable`, check the server log for the setting or header name.
+For `unavailable`, check the server log for the setting or header name. **If verification fails or routing changes**, clear `LCB_DECK_CLIENT_SOURCE` and restart to restore the global limit alone.
 
 ## Rehearse a missed stock delivery
 
-The [stock timers](../../deploy/check/schedule-stock.sh) start only when you ask inside the box. They serve one synthetic shop, `rehearsal-tulsa`. Alerts and recoveries stay in a local file. Before the first shop goes live, [LCB-369](https://linear.app/local-cardboard/issue/LCB-369) calls for verifying that notices reach Ronny directly and setting up escalation.
+Check stock separately. `/api/health` can stay green through a missed delivery. Even HTTP 200 can mean search fell back or is unavailable. Read `ok` and `searches`.
 
-Check deliveries separately. A missed file can leave `/api/health` reporting success. Read `ok` and `searches` in the response body. Health can return HTTP 200 even when search has fallen back to Postgres or is unavailable.
+Use a migrated [box database](#the-rehearsal-box) with `rehearsal-tulsa` listed. The `rehearsal` account needs import and [publication rights](database.md#publish-pending-imports), a verified daemon and snapshot it owns, and read access to the stock file.
 
-Use a box with a migrated copy, the listed synthetic shop, zoneinfo and a [verified search daemon](database.md#publish-pending-imports). The `rehearsal` account runs both commands. It needs Node 24 at `/usr/local/bin/node`, the checkout dependencies, access to the stock file and ownership of the daemon and snapshot.
+Create `/srv/stock/target` inside the box as a root-only systemd environment file with this copy's `DATABASE_URL`, `LCB_SEARCH_SOCKET` and absolute `LCB_SEARCH_SNAPSHOT`. The [timers](../../deploy/check/schedule-stock.sh) discard `LCB_SEARCH_FULL_BUILD`.
 
-1. Create `/srv/stock/target` inside the box as a root-only systemd environment file. Set `DATABASE_URL`, `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` to this copy's settings. The timers discard `LCB_SEARCH_FULL_BUILD`.
-2. Put the saved fixture at `/srv/stock/rehearsal-tulsa.json`. Use `cp -p` to keep its modified time. Omit the file to rehearse a missed delivery.
-3. Run these commands inside the box. Set the first date you expect a delivery in Tulsa.
+Start with no file or import history for this synthetic shop. Set `FIRST` to the first due date in Tulsa. Yesterday gives an immediate missed deadline. Save the date for reboots.
 
-```sh
-cd /checkout
-deploy/check/schedule-stock.sh 2026-12-11
-systemctl list-timers 'lcb-*'
-systemctl start lcb-check-rehearsal-tulsa.service
-journalctl -q -u lcb-check-rehearsal-tulsa.service -o cat -n 5
-capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
-if test -f "$capture"; then tail -2 "$capture"; fi
+```bash
+FIRST=$(TZ=America/Chicago date -d yesterday +%F)
+$B exec "/checkout/deploy/check/schedule-stock.sh $FIRST"
+$B exec "systemctl list-timers 'lcb-*'"
 ```
 
-The import runs daily at 6 am in America/Chicago. The [check](../../deploy/check/check-stock.ts) runs separately at one minute past the hour and every five minutes after that. The date sets the first deadline for a missing delivery. Both timers start immediately. A rejected file or an unconfirmed save can raise an alert before the first deadline.
+Both timers start now. The import runs daily at 6 am America/Chicago. The [check](../../deploy/check/check-stock.ts) runs at minute 01 and every five minutes after. By 6 am each day from `FIRST`, require an accepted file dated since local midnight. A late file counts for its own day. An empty list counts. Rejection or unconfirmed publication can alert before the first deadline.
 
-At 6 am the shop needs an accepted list dated since local midnight. A late delivery counts for its own day. An accepted empty list counts.
+Run this check now and after every retry. Initially expect `missed` and one local alert. Read the latest journal entry for the current cause. The capture starts at the first alert and records one alert and one recovery per incident, even across restarts.
 
-Each check reports the source and four times in UTC.
+```bash
+$B exec 'systemctl start lcb-check-rehearsal-tulsa.service'
+$B exec 'journalctl -q -u lcb-check-rehearsal-tulsa.service -o cat -n 5'
+$B exec 'capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
+if test -f "$capture"; then tail -2 "$capture"; fi'
+```
+
+Read the source and UTC times together.
 
 | Field | Meaning |
 | --- | --- |
-| `attemptedAt` | Time the latest recorded attempt took the source lock. If it never did, the process start time. |
-| `receivedAt` | Modified time of the latest accepted stock file. |
-| `savedAt` | When the importer saved that delivery. |
-| `publishedAt` | When search confirmed the last published save. A newer save may still be waiting. |
+| `attemptedAt` | When the latest recorded attempt took the source lock, or its start time if it never did |
+| `receivedAt` | Modified time of the latest accepted file |
+| `savedAt` | When the importer saved that delivery |
+| `publishedAt` | Latest publication confirmation, possibly for an older save |
 
-An unchanged file keeps the delivery and save times. Retrying it can confirm a pending publication. The local file appears on the first alert. It records one alert per incident and one recovery, even across restarts. Check the latest journal entry after every retry. The cause can change while the incident stays open.
+A rejected file takes precedence over a missed delivery. Only a current delivery without a later rejection can get time to publish. For pending publication inspect `$B exec 'systemctl show lcb-import-rehearsal-tulsa.service -p ActiveState -p Result'`.
 
-The check reports a rejected file first, then a missed delivery. Only a current delivery with no later rejection can get time to finish publishing. For a pending revision the check reads the state of `lcb-import-rehearsal-tulsa.service`. The service state alone cannot identify the revision it tried to publish.
-
-Before reporting a stopped or failed import, the check reads the delivery again. If a newer save replaced it, the check tries once more with that revision. If the save changes again during the retry, the check fails and leaves the local file alone. Run the check again when the import finishes.
-
-| Issue | What to do |
+| Issue | Action |
 | --- | --- |
 | `failed-save` | Check the rejected file and its date. Supply a valid delivery newer than the last accepted one. |
-| `missed` | Check the timer and the file's date. Supply the missing delivery. |
-| `publishing` | The service is running and the pending save is under five minutes old. Check again after the service finishes. The local file stays unchanged. |
-| `failed-refresh` | The service failed and search has not confirmed the save. Check the daemon and its paths. Repair them and retry the same file. If a full build is held, [publish in a quiet window](database.md#publish-pending-imports). |
-| `unconfirmed` | Check the service state and the age of the pending save. |
+| `missed` | Check the timer and file date. Supply the missing delivery. |
+| `publishing` | The unit is `activating` and the save is under five minutes old. The capture stays unchanged. Recheck after completion. |
+| `failed-refresh` | The unit failed with a save still pending. Check daemon, paths and grants. Repair and retry the same file. [Publish held full builds in a quiet window](database.md#publish-pending-imports). |
+| `unconfirmed` | If still running five minutes after `savedAt`, check for a blocking publisher. Retry an inactive unit or fix systemd access if unreadable. |
 
-```sh
-systemctl show lcb-import-rehearsal-tulsa.service -p ActiveState -p Result
+Unit state alone cannot identify the revision. For a stopped or failed unit the check rereads the save and retries once if it changed. If it changes again and the check fails, history stays intact. Recheck after import.
+
+For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection started after the save finished takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
+
+Inside the box, copy a current fixture to `/srv/stock/rehearsal-tulsa.json` with `cp -p` to preserve arrival time. Retry **through the service**. A direct run can leave a stale `failed` state and a false `failed-refresh`. Starting an active unit won't launch another import. An unchanged file preserves `receivedAt` and `savedAt` but can finish pending publication.
+
+```bash
+$B exec 'systemctl start lcb-import-rehearsal-tulsa.service'
 ```
 
-`activating` means the import is running. If five minutes have passed since `savedAt`, check immediately for another publisher holding it up. An unchanged retry keeps the original `savedAt`. If the unit is inactive, retry the same file. If you cannot read its state, check access to systemd.
+Repeat the check above. Require `issue: null` and a recovery after the alert. [Find a delivered card](journeys.md#find-a-card), confirm its price and [verify one click](journeys.md#follow-a-shop-link). Stop at the redirect. After an empty list verify withdrawal of this source's copies.
 
-A save from before this migration has no recorded revision. The check preserves the accepted delivery time. It reports a rejected file only if that attempt started after the save finished. Overlapping records leave publication unconfirmed. An unchanged retry cannot establish the old publication time. Supply the next genuine delivery.
+Stop both timers with `$B exec 'systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer'`. Reboot drops the timers. Reschedule with the same date. Save the capture before teardown.
 
-Retry through the systemd service below. Running the importer directly does not reset the service state. If it still says `failed`, the check can report a false `failed-refresh` while the retry publishes. Starting an active service again does not run a second copy.
-
-```sh
-systemctl start lcb-import-rehearsal-tulsa.service
-systemctl start lcb-check-rehearsal-tulsa.service
-journalctl -q -u lcb-check-rehearsal-tulsa.service -o cat -n 5
-capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
-if test -f "$capture"; then tail -2 "$capture"; fi
-```
-
-[Find a card](journeys.md#find-a-card) from the delivery and check its price. [Follow its shop link](journeys.md#follow-a-shop-link) and verify the click. Stop at the redirect. After an accepted empty list, check that this shop no longer offers the withdrawn copies.
-
-Stop both timers with `systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer`. A reboot loses the timers. Start them again with the same first date. The capture survives until you remove the box.
+**Alerts stay in the box.** Before the first live shop, [verify that notices reach Ronny directly and set up escalation](https://linear.app/local-cardboard/issue/LCB-369).
 
 ## Rehearse a restore
 
-Only the owner of the rootless box runs [recovery](../../deploy/check/recover.sh), as root inside that box. Use a trusted export you made here. Restoring a dump runs SQL as the database administrator. Checksums detect damage. They cannot authenticate a backup.
+Only the rootless box owner runs [recovery](../../deploy/check/recover.sh), as root inside the box. **Use only trusted local dumps you made.** They execute SQL as the database administrator. Checksums detect damage but cannot authenticate a backup. Keep traffic and timers off. Stop on any error.
 
 ### Prepare the copy
 
-Build the production site and release daemon before starting the box. A [bare box](#the-rehearsal-box) supplies systemd. It needs Node 24 at `/usr/local/bin/node`, the checkout dependencies, zoneinfo, PostgreSQL 18 with ICU, PostGIS and the matching client tools. Use a fresh, running cluster at `/srv/pgdata` with peer authentication on `/run/postgresql` at port 5432. Keep outside traffic and timers off. Allow space for two databases, the backup, the PostgreSQL write-ahead log and two search snapshots.
+Start a fresh [box](#the-rehearsal-box) with PostgreSQL 18, ICU, PostGIS and matching client tools. Run a fresh cluster at `/srv/pgdata` with peer authentication on `/run/postgresql`, port 5432. Allow space for two databases, the backup, write-ahead log and two snapshots.
 
-Use a local custom-format dump of a migrated, disposable fixture. It needs the offline catalog, synthetic shops and made-up stock. List `rehearsal-1` within 30 miles of Tulsa. Give it two copies of Lightning Bolt together on its cheapest stock line. Set `SEED` to the fixture path on the host. Use Bash from the checkout root with `jq` on the host. Stop on any error.
+On the host, have `jq` and set `SEED` to a custom-format dump of a migrated offline catalog with synthetic shops and stock. List `rehearsal-1` within 30 miles of Tulsa. Put two copies of Lightning Bolt on its single cheapest line.
 
 ```bash
-B=deploy/check/box.sh
 $B put "$SEED" /srv/seed.dump
 $B exec 'bash -se' <<'BOX'
 useradd --create-home rehearsal
@@ -251,7 +204,7 @@ SQL
 BOX
 ```
 
-Start the source site on loopback with Postgres alone and `LCB_DB_IDLE_CONNECTIONS=keep`. Use the [public client](../../.agents/skills/verify-localcardboard/features/card-trip.md) once the site is ready. The source can import stock. The recovered site's rights cover reads, click inserts and [publication](database.md#publish-pending-imports).
+Start the source site. Require `ok: true` and `searches: "postgres"` before the first visit.
 
 ```bash
 $B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout \
@@ -260,7 +213,7 @@ $B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --worki
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```
 
-Use this check for every visit. Require `step: "visit"` and one new click for `rehearsal-1`, page `card` and the first offer match’s printing. Save the picture, printing switch, price, offered printing, warnings, exact subtotal and 302 location. Stop at the redirect. The client visits only a site that serves the box's own build, so the check reads that build's ID from the box.
+Define this function on the host. The [client](../api/card-trip.ts) checks the box build ID and stops at the 302. Require `step: "visit"` and one new `rehearsal-1` card click for the first offered printing. Save each reply to compare picture, printing switch, offer, price, warnings, exact two-copy subtotal and redirect location.
 
 ```bash
 check_card_visit() {
@@ -284,22 +237,22 @@ check_card_visit rehearsal
 
 ### Export and recover
 
-In another terminal, sample disk use through the first recovered visit. Keep the highest total in bytes. Stop sampling with Ctrl+C.
+In a second terminal, sample disk use through the first recovered visit. Save the highest observed total in bytes and stop with Ctrl+C.
 
 ```bash
 while deploy/check/box.sh exec 'du -scB1 /srv/pgdata /srv/recovery 2>/dev/null | tail -1'; do sleep 1; done
 ```
 
-Pick a new backup name each time. Use 1 to 24 lowercase letters or digits.
+Use fresh names for both backup and target. Each takes 1 to 24 lowercase letters or digits, with an additional `recover_` prefix for the target.
 
 ```bash
 start=$(date +%s)
 $B exec '/checkout/deploy/check/recover.sh export morning'
 ```
 
-The archive and manifest in `/srv/recovery/backup_morning` share one database snapshot. Save the export time in UTC, checksums, counts and ordered record digests. The box owner takes control of the directory once Postgres finishes writing.
+Save the export output with UTC time, checksums, counts and ordered digests. The archive and manifest in `/srv/recovery/backup_morning` share one database snapshot.
 
-Set `STOCK` on the host to a [stock list](database.md#shops-and-stock) with a different price for the same two copies. Its modification time must be later than the last file loaded for this shop. The importer skips an older file or one with the same time, even if its contents changed.
+Now change the source. Set `STOCK` to a complete [stock file](database.md#shops-and-stock) with a different lowest price for those same two copies. Use a later modification time than the previous delivery. The importer skips equal or older dates and rejects future ones.
 
 ```bash
 $B put "$STOCK" /srv/later.json
@@ -310,9 +263,7 @@ check_card_visit rehearsal
 $B exec 'systemctl stop lcb-source'
 ```
 
-Check that `offer.currentPrice` matches the new list and differs from the original visit. Stop the rehearsal if the price stayed the same. A new click alone cannot prove the import worked. Save both visits and keep imports stopped and port 3000 free.
-
-Use a fresh target name starting with `recover_` followed by 1 to 24 lowercase letters or digits. If any command fails, stop and inspect the failed attempt.
+**Stop unless `offer.currentPrice` changed to the new price.** A new click alone proves nothing about the import. Keep imports stopped and port 3000 free. Restore to a new directory and database, never over the source.
 
 ```bash
 $B exec '/checkout/deploy/check/recover.sh restore morning recover_first' &&
@@ -320,18 +271,23 @@ $B exec '/checkout/deploy/check/recover.sh restore morning recover_first' &&
   echo "$(( $(date +%s) - start )) seconds from export through the click check"
 ```
 
-Read the backup age in seconds. Later changes need separate reconciliation. Recovery checks the archive and the exact migrations before it creates the database. It compares shops, printings, stock lines, arrivals and clicks before starting search. It then builds and publishes a new snapshot in the quiet window. The site runs on loopback with fallback off. It must answer a complete health request using the verified generation.
+Expect a backup age in seconds. Recovery verifies checksums and migration hashes before creating the database. It then compares restored migrations, counts and [record digests](../../deploy/check/recovery.sql) for shops, printings, stock lines, arrivals and clicks. Require a rebuilt, published snapshot with a verified generation and a complete health reply from the recovered loopback site with fallback off.
 
 ### Check the recovered site
 
-1. Match the original client response. Check that the source still has its later price and click. Read `/srv/recovery/recover_first/web.log` for failed requests or a lost click.
-2. Restart `lcb-search-recover_first` and `lcb-site-recover_first` inside the box. Check `/api/health` for `ok: true` and `searches: "daemon"`. Repeat `check_card_visit recover_first` with the new starting count.
-3. Before teardown, save the backup age, later changes, visit checks, peak disk use and elapsed time including the source change. Run `$B exec 'cat /sys/fs/cgroup/memory.{peak,swap.peak,events}'` for peak memory in bytes, swap and out-of-memory events. Memory includes file cache.
+Match the **pre-export** visit. Verify the later price and click remain in the source's `stock_line` and `shop_click`. Reconcile changes since export separately. Check `/srv/recovery/recover_first/web.log` for errors and lost clicks.
 
-On failure, keep traffic off. Inspect the failed step and the unit logs. Stop any remaining units for that attempt. Leave its files and database alone. Retry the same good export with a fresh name such as `recover_second`. A damaged or incompatible export needs a known good backup and its matching checkout.
+Restart both units. Once ready, require `ok: true` and `searches: "daemon"` again before repeating `check_card_visit recover_first` for one more matching click.
 
-Use `$B down` after each rehearsal, including a failed one. This removes every copy, archive and service in the box.
+```bash
+$B exec 'systemctl restart lcb-search-recover_first lcb-site-recover_first'
+$B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
+```
 
-For the [failure and retry tests](../../deploy/check/test-recovery.sh), prepare the same fixture in a fresh box. Leave the source site off. Run `$B exec /checkout/deploy/check/test-recovery.sh` and use the function above to run `check_card_visit recover_retry`. Save the results before removing this box too.
+Save the backup age, later changes, visits, sampled disk peak and elapsed time including the source change. Save `$B exec 'cat /sys/fs/cgroup/memory.{peak,swap.peak,events}'` for peak bytes including file cache, swap and out-of-memory events.
 
-Ronny reviews the results before deciding whether to route traffic. The rehearsal changes no traffic and sets no production recovery target.
+**On failure**, keep traffic off. Inspect the failed step and unit journals. Stop surviving units for that attempt. Preserve its directory and database. Retry a good export under a fresh name such as `recover_second`. For damage or incompatibility use a known good backup with its matching checkout.
+
+For [failure and retry tests](../../deploy/check/test-recovery.sh), load the same seed in a fresh box. Leave the source site off. Define the function above without its final `check_card_visit rehearsal` call. Run `$B exec /checkout/deploy/check/test-recovery.sh`. After success, run `check_card_visit recover_retry`.
+
+[Save evidence and tear down](#the-rehearsal-box) each box, including failed runs. This sets no production recovery target. **Ronny must review the results and approve any traffic switch.**
