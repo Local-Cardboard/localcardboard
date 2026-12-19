@@ -39,6 +39,7 @@ beforeAll(() => {
 
 afterEach(() => {
   copy.verify("web", "stop");
+  copy.writeState("MODE=clone\nHEAD=abcdef\n");
   rmSync(join(copy.checkout, "src/page.ts"), { force: true });
   rmSync(join(copy.checkout, "src/added.ts"), { force: true });
   rmSync(join(copy.checkout, "data/hidden-tags.json"), { force: true });
@@ -49,6 +50,23 @@ afterAll(() => {
 });
 
 describe("lcb-verify's production site", () => {
+  it("reports the site's startup settings even when the daemon is down", () => {
+    copy.writeState("MODE=clone\nHEAD=abcdef\nSEARCH_VIA=daemon\n");
+    passes("web", "start", "LCB_SEARCH_FALLBACK=off");
+    const status = copy.verify("web", "status");
+    expect(status.code, status.out).toBe(0);
+    expect(status.out).toMatch(
+      /^dev site +http:\/\/127\.0\.0\.1:31\d\d .*search configured for daemon/,
+    );
+    expect(status.out).toContain("with LCB_SEARCH_FALLBACK set for this start only");
+    expect(status.out).not.toContain("=off");
+    const doctor = copy.verify("doctor");
+    expect(doctor.code, doctor.out).toBe(1);
+    expect(doctor.out).toContain("daemon DOWN");
+    expect(doctor.out).toContain(status.stdout);
+    expect(doctor.out).not.toContain("searching on");
+  });
+
   it("says STALE when a file under src changes, appears or goes away after the build", () => {
     const page = join(copy.checkout, "src/page.ts");
     const added = join(copy.checkout, "src/added.ts");

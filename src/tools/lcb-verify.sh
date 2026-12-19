@@ -477,10 +477,10 @@ web_status() {
     say "${mode}DOWN: pid $(state WEB_PID) on port $port isn't answering (see $RUN_DIR/web.log)"
     return 1
   fi
-  say "${mode}http://127.0.0.1:$port (pid $(state WEB_PID), this checkout's), searching on $(state WEB_SEARCH)$settings"
+  say "${mode}http://127.0.0.1:$port (pid $(state WEB_PID), this checkout's), search configured for $(state WEB_SEARCH)$settings"
   local bad=0 stale
   if uses_daemon && [ "$(state WEB_SEARCH)" = postgres ]; then
-    say "           STARTED BEFORE THE DAEMON: it never asks it; start it again with 'web start [prod]'"
+    say "           STARTED BEFORE THE DAEMON: no daemon socket configured. Restart with 'web start [prod]'"
     bad=1
   fi
   if [ "$(state WEB_MODE)" = prod ]; then
@@ -569,6 +569,10 @@ remove_dead_socket() {
     });' "$SOCKET" || say "left $SOCKET in place: another program may listen there"
 }
 
+fallback_hint() {
+  say "           Searches can fall back to Postgres by default. With LCB_SEARCH_FALLBACK=off they can fail instead."
+}
+
 daemon() {
   case "${1:-status}" in
   status)
@@ -583,7 +587,8 @@ daemon() {
   stop)
     stop_daemon
     if uses_daemon && [ ! -S "$SOCKET" ]; then
-      say "this run still sends searches to $SOCKET, so Postgres answers them with a warning ('daemon start' starts it again)"
+      say "this run is still configured for $SOCKET ('daemon start' starts it again)"
+      fallback_hint
     fi
     ;;
   snapshot)
@@ -614,17 +619,18 @@ read_time() {
 
 daemon_status() {
   if ! uses_daemon; then
-    say "search     Postgres only ('launch --daemon' adds the search daemon)"
+    say "search     Postgres only (no daemon socket configured). Use 'launch --daemon' to add one."
     return 0
   fi
   local stats pid generation bytes served built stock
   if ! stats=$(daemon_ask stats pid generation snapshotBytes served builtAtMs stockAtMs 2>/dev/null); then
-    say "search     daemon DOWN: nothing answers on $SOCKET, so Postgres answers with a warning ('daemon start' starts it)"
+    say "search     daemon DOWN: stats probe failed on $SOCKET ('daemon start' starts it)"
+    fallback_hint
     return 1
   fi
   read -r pid generation bytes served built stock <<<"$stats"
   our_daemon "$pid" || return 1
-  say "search     daemon pid $pid on $SOCKET, snapshot generation $generation ($((bytes / 1048576)) MiB), $served requests served"
+  say "search     daemon pid $pid answered a stats probe on $SOCKET, snapshot generation $generation ($((bytes / 1048576)) MiB), $served total replies (including probes, busy replies and errors)"
   say "           stock read from Postgres at $(read_time "$stock"), full build read at $(read_time "$built")"
   local changed
   changed=$(find "$ROOT/searchd/src" "$ROOT/searchd/Cargo.toml" "$ROOT/searchd/Cargo.lock" \
@@ -714,17 +720,17 @@ run() {
     die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify"
   need_launch
   app_env
-  local file code=0 answered answered_by
+  local file code=0 replies daemon_note
   file="$(next_stem "$label").txt"
   local out err
   out=$(mktemp) err=$(mktemp)
   (cd "$ROOT" && exec env "${APP_ENV[@]}" "$@") >"$out" 2>"$err" || code=$?
   if ! uses_daemon; then
-    answered_by="none in this run, so Postgres answers every search"
-  elif [ -n "$SERVED_BEFORE" ] && answered=$(served_since "$SERVED_BEFORE"); then
-    answered_by="sent $answered replies during this command (counts busy and error replies too)"
+    daemon_note="no socket configured for this run"
+  elif [ -n "$SERVED_BEFORE" ] && replies=$(served_since "$SERVED_BEFORE"); then
+    daemon_note="reply count during this command was $replies (includes other traffic, busy replies and errors)"
   else
-    answered_by="not answering on $SOCKET, so Postgres answered any search (or it failed, with LCB_SEARCH_FALLBACK=off)"
+    daemon_note="stats probe failed on $SOCKET. Search path unverified."
   fi
   {
     printf '$'
@@ -740,7 +746,7 @@ run() {
     done
     printf '\n'
     stamp
-    printf 'search daemon: %s\nexit code: %s\n--- stdout ---\n' "$answered_by" "$code"
+    printf 'search daemon: %s\nexit code: %s\n--- stdout ---\n' "$daemon_note" "$code"
     cat "$out"
     printf -- '--- stderr ---\n'
     cat "$err"

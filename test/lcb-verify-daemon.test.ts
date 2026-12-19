@@ -28,7 +28,7 @@ const serve = () => net.createServer((conn) => {
     while (got.length >= 4 && got.length >= 4 + got.readUInt32LE(0)) {
       const req = JSON.parse(got.toString("utf8", 4, 4 + got.readUInt32LE(0)));
       got = got.subarray(4 + got.readUInt32LE(0));
-      const fields = req.op === "stats" ? { pid: process.pid, served } : {};
+      const fields = req.op === "stats" ? { pid: process.pid, snapshotBytes: 1048576, served } : {};
       const reply = req.op === "ping" && process.env.PING_ERROR
         ? { id: req.id, ok: false, error: process.env.PING_ERROR }
         : { id: req.id, ok: true, ...fields, generation: "g1" };
@@ -150,6 +150,78 @@ afterEach(() => {
 });
 
 describe("lcb-verify's search daemon socket", () => {
+  it("reports a reachable daemon's reply count without crediting it for a lookup", () => {
+    for (const path of ["searchd/src", "src/db/search"]) {
+      mkdirSync(join(copy.checkout, path), { recursive: true });
+    }
+    for (const file of ["Cargo.toml", "Cargo.lock"]) {
+      writeFileSync(join(copy.checkout, "searchd", file), "");
+    }
+    const start = copy.verify("daemon", "start");
+    expect(start.code, start.out).toBe(0);
+    const status = copy.verify("daemon", "status");
+    expect(status.code, status.out).toBe(0);
+    expect(status.out).toContain(
+      `answered a stats probe on ${socket}, snapshot generation g1 (1 MiB)`,
+    );
+    expect(status.out).toMatch(/\d+ total replies .*probes.*errors/);
+
+    // The fixture's publish command never contacts the daemon.
+    const evidence = readFileSync(join(dirname(socket), "evidence/01-initial-publish.txt"), "utf8");
+    expect(evidence).toMatch(
+      /^search daemon: reply count during this command was 0 .*other traffic.*errors/m,
+    );
+  });
+
+  it("keeps the socket configured after stop and describes fallback as conditional", () => {
+    daemonLeft();
+    const stop = copy.verify("daemon", "stop");
+    expect(stop.code, stop.out).toBe(0);
+    expect(stop.out).toContain(`still configured for ${socket}`);
+    const status = copy.verifyWith({ LCB_SEARCH_FALLBACK: "off" }, "daemon", "status");
+    expect(status.code, status.out).toBe(1);
+    expect(status.out).toContain(`daemon DOWN: stats probe failed on ${socket}`);
+    for (const { out } of [stop, status]) {
+      expect(out).toContain("Postgres by default");
+      expect(out).toContain("LCB_SEARCH_FALLBACK=off");
+      expect(out).toContain("daemon start");
+      expect(out).not.toMatch(/Postgres answers|with a warning/);
+    }
+  });
+
+  it.each([
+    { fallback: undefined, code: 0 },
+    { fallback: "off", code: 1 },
+  ])(
+    "records a failed probe separately from exit $code with fallback $fallback",
+    ({ fallback, code }) => {
+      daemonLeft();
+      const result = copy.verifyWith(
+        { LCB_SEARCH_FALLBACK: fallback },
+        "run",
+        "lookup",
+        "--",
+        "sh",
+        "-c",
+        'test "$LCB_SEARCH_FALLBACK" != off && echo Bolt',
+      );
+      expect(result.code, result.out).toBe(code);
+      expect(result.stdout).toBe(code === 0 ? "Bolt\n" : "");
+      const evidence = readFileSync(join(dirname(socket), "evidence/01-lookup.txt"), "utf8");
+      expect(evidence).toContain(
+        `search daemon: stats probe failed on ${socket}. Search path unverified.\nexit code: ${code}\n--- stdout ---\n`,
+      );
+      expect(evidence).not.toContain("Postgres answered");
+    },
+  );
+
+  it("records the run's configuration even for a command that does no search", () => {
+    const result = copy.verify("run", "noop", "--", "true");
+    expect(result.code, result.out).toBe(0);
+    const evidence = readFileSync(join(dirname(socket), "evidence/01-noop.txt"), "utf8");
+    expect(evidence).toContain("search daemon: no socket configured for this run\nexit code: 0");
+  });
+
   it("publishes to the daemon it started, and stops and starts it again", () => {
     for (const round of [1, 2]) {
       const start = copy.verify("daemon", "start");
