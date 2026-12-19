@@ -1,24 +1,61 @@
 # Install the dev API updater
 
 Use this only on the Linux dev machine with the [two user services](../../docs/agents/local-dev.md#persistent-services).
-It needs Node 24, Bun, Git, the GitHub CLI with read access to both repos and Actions, local Postgres with permission to create a disposable database, curl, jq, ss and flock.
+It needs Node 24, Bun, Git, the GitHub CLI with read access to `Local-Cardboard/localcardboard-api` and its Actions runs, local Postgres with permission to create a disposable database, curl, jq, ss and flock.
 The GitHub CLI must also be able to start a workflow in the API repo, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. See [alert troubleshooting](#troubleshoot-the-linear-alert).
 Both services must start from their working directory. The original checkout needs a working build stamped by `dev:drift`.
 Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
-Set `LCB_DEV_ORIGIN` in the shell to the same HTTPS origin the Mac uses on port 3010.
 
-Run these checks from the API repo. The [failure tests](test-sync.sh) use local Git repos and stand-ins for CI, builds and services.
-They check failed and stale CI, a contract mismatch, a recorded contract check, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
+Run these checks from the API repo. The [failure tests](test-sync.sh) use one local API repo and stand-ins for CI, builds and services.
+They check failed and stale CI, legacy receipts and holds, a recorded API contract check, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
 The [route tests](../../test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
 shellcheck deploy/dev/*.sh
 deploy/dev/test-sync.sh
 deploy/dev/test-tell.sh
-npm test -- test/dev-sync.test.ts test/dev-sync-alert.test.ts
+DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sync-alert.test.ts
 ```
 
-For the first install, run the following in Bash. The updater is copied separately. A new API checkout cannot change the update rules by itself.
+## Upgrade an existing installation
+
+After merge, use Bash in a clean, separate API checkout at the merged `main` revision.
+Leave the running checkout, service overrides, environment files, links and state files alone.
+The old updater's failed API commits stay on hold. A managed build already at `main` gets one in-place check if its receipt uses the old format.
+A normal run can recover an interrupted switch or promote a new build and restart both services.
+
+```bash
+(
+  set -eu
+  root="$HOME/.local/share/localcardboard/dev"
+  conf="$HOME/.config/systemd/user"
+  systemctl --user disable --now lcb-dev-sync.timer
+  while true; do
+    state=$(systemctl --user show lcb-dev-sync.service -p ActiveState --value)
+    case "$state" in
+      inactive|failed) break ;;
+      active|activating|deactivating) sleep 2 ;;
+      *) echo "Unexpected sync state: $state" >&2; exit 1 ;;
+    esac
+  done
+  install -m 700 deploy/dev/{sync.sh,tell.sh,check.sh,check.mjs} "$root/bin/"
+  install -m 600 deploy/dev/lcb-dev-sync.{service,timer} "$conf/"
+  systemd-analyze --user verify "$conf"/lcb-dev-sync.{service,timer}
+  systemctl --user daemon-reload
+  systemctl --user start lcb-dev-sync.service
+  journalctl --user -u lcb-dev-sync.service -n 30
+  systemctl --user enable --now lcb-dev-sync.timer
+  systemctl --user list-timers lcb-dev-sync.timer
+)
+```
+
+If a step fails before the timer resumes, leave it paused. [Check the journal and active build](../../docs/agents/local-dev.md#update-the-dev-api) before retrying.
+A failed service run still counts toward the [alert](#troubleshoot-the-linear-alert).
+
+## First install
+
+Set `LCB_DEV_ORIGIN` in the shell to the dev API’s HTTPS origin on port 3010.
+Run the following in Bash. The updater is copied separately. A new API checkout cannot change the update rules by itself.
 
 ```bash
 (
@@ -53,9 +90,8 @@ For the first install, run the following in Bash. The updater is copied separate
 )
 ```
 
-To update the scripts, pause the timer and wait for the service to finish. Repeat the script and unit installs, reload systemd, run the service once and enable the timer again.
 To remove the override, pause the timer, verify the original checkout and remove only the two installed `checkout.conf` files. Reload systemd and restart both services.
-See [operation and rollback](../../docs/agents/local-dev.md#keep-the-dev-api-in-sync-with-web).
+See [operation and rollback](../../docs/agents/local-dev.md#update-the-dev-api).
 
 ## Troubleshoot the Linear alert
 

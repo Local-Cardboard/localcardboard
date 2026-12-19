@@ -1,15 +1,16 @@
 # Local development
 
-## Keep the dev API in sync with web
+## Update the dev API
 
 Follow the [installation guide](../../deploy/dev/README.md) on the Linux dev machine.
 The [timer](../../deploy/dev/lcb-dev-sync.timer) schedules the first check one minute after activation and the next five minutes after the sync service becomes inactive.
-Only the two GitHub `main` branches qualify. Keep the original checkout unchanged while it serves traffic or provides rollback.
+Keep the original checkout unchanged while it serves traffic or provides rollback.
 
-The [updater](../../deploy/dev/sync.sh) requires green push CI for both revisions before promotion.
-It builds a new API against a disposable database and checks drift against the dev database without migrating it.
-Changes under `drizzle` need a separate rollout. A web-only update against an installed release checks the running API without restarting it.
-The updater does not run the web app. Test web changes separately and record both revisions.
+The [updater](../../deploy/dev/sync.sh) watches only `Local-Cardboard/localcardboard-api`.
+Before and after verification it requires a successful `ci.yml` push run for the exact commit and checks that `main` still points to it.
+Changes under `drizzle` need a separate rollout. Changes to the published API contract need [a recorded check](#check-a-changed-contract).
+The updater builds and tests a candidate against a disposable database. It checks the dev database for drift without migrating it.
+After switching both services, it checks API health, place lookup, nearby shops and asset health.
 
 **Investigate before retrying.** Read the journal back to the first failure. For repeated failures or a missing issue, [check the Linear alert](../../deploy/dev/README.md#troubleshoot-the-linear-alert).
 
@@ -33,11 +34,13 @@ done
 ```
 
 Both process directories must resolve to `current`. The stamp's first two fields must match the build ID and Git commit respectively.
-`$root/verified` records the last written API commit, web commit and build ID. It can lag a switch or manual rollback.
+`$root/verified` records the API commit and build ID. It can lag a switch or manual rollback.
+A managed build already serving `main` with a matching receipt needs no restart or rebuild.
+The first run with an old three-field receipt rechecks that build in place before replacing the receipt.
 
 - **Interrupted update.** If `pending` or `staged` is a link, leave it in place. Run `systemctl --user start lcb-dev-sync.service`. A normal run restores and locally checks the `pending` build if present, cleans up staging and can continue into another update. A dry run refuses recovery. Recheck the active build even if the command fails. If recovery stalls or paths disagree, stay paused and preserve both builds.
-- **Failed switch.** The updater marks the pair in `$root/failed` before switching. A restart or live check failure triggers an attempted rollback. If the journal reports a hold, wait for either branch to move or fix the cause and run `rm -- "$root/failed"` while paused to allow the same pair. Failures before marking the pair normally retry automatically.
-- **Late failure.** Once `pending` becomes `previous`, a receipt failure leaves the new build in place. A matching API already running from a managed release bypasses the hold. Fix the receipt problem and run the service again. Check [approval consumption](#check-a-changed-contract) before retrying after a rollback.
+- **Failed switch.** The updater marks the proposed API commit in `$root/failed` before switching. A restart or live check failure triggers an attempted rollback. If the journal reports a hold, wait for API `main` to move or fix the cause and run `rm -- "$root/failed"` while paused to retry that commit. Old two-commit holds still apply to the first commit in the file. Failures before marking the commit normally retry automatically.
+- **Late failure.** Once `pending` becomes `previous`, a receipt failure leaves the new build in place. The updater can recheck that managed build and finish writing the receipt without switching again. Fix the receipt problem and run the service again. Check [approval consumption](#check-a-changed-contract) before retrying after a rollback.
 
 For a normal retry, run `systemctl --user start lcb-dev-sync.service` and check the journal again.
 
@@ -62,9 +65,8 @@ Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready t
 
 ## Check a changed contract
 
-Merge the API change first and copy `docs/api/contract.ts` to web's `src/lib/api/contract.ts`.
-The two proposed copies must match byte for byte. Approval cannot bypass `web and API contracts differ`.
-If the running API's contract differs from the proposed API's, the updater also requires a recorded compatibility check, even for comments.
+The updater compares `docs/api/contract.ts` at the running and proposed API commits.
+Any difference, even in comments, requires a recorded compatibility check.
 
 **Compare the files.** In an API checkout with dependencies installed, run `git fetch origin main`.
 Use Bash and enter the two full Git blob IDs from the journal's compatibility message, without punctuation.
@@ -96,15 +98,15 @@ Stop if either object is unavailable, either compiler run fails or the compariso
 )
 ```
 
-**Review meaning even when declarations match.** Compare comments, server behavior and web consumers.
+**Review meaning even when declarations match.** Compare comments, server behavior and published examples.
 Use `git diff "$running" origin/main -- src` with `running` set to the API commit from the active stamp.
-Can older web clients still act on new replies? Can web `main` still finish the same action after an API rollback?
+Can callers still act on new replies? Can they finish the same action after an API rollback?
 Extra fields are safe only if older consumers tolerate them and newer clients handle their absence.
 Check changed types, missing fields and unfamiliar refusals. Stage incompatible changes and withhold approval if either direction is uncertain.
 
-For shape or behavior changes, [verify both combinations on disposable copies](../../.agents/skills/verify-localcardboard/SKILL.md).
-Record revisions, blob IDs and results on the change's Linear issue.
-Approval covers a pair of contract blobs, so it can still match after other code changes. Revisit behavior if either branch moves.
+For shape or behavior changes, [test the affected requests on disposable copies of both API revisions](../../.agents/skills/verify-localcardboard/SKILL.md).
+Record the two API revisions, blob IDs and results on the PR.
+Approval covers a pair of contract blobs, so it can still match after other code changes. Revisit behavior if either API revision changes.
 
 **Record the reviewed pair.** On the paused dev machine, use the API checkout above.
 Confirm the IDs still match the running and proposed contracts. Enter the reviewed IDs again.
@@ -130,10 +132,10 @@ The updater needs a regular file with exactly one space and a final newline. Ins
 )
 ```
 
-A dry run (`sync.sh --check`), the “Already serving the checked pair” exit and failures before or during the update's live check leave the record alone.
-A normal run removes it immediately after that check passes, even for a web-only recheck.
+A dry run (`sync.sh --check`), the “Already serving the checked API build” exit and failures before or during the update's live check leave the record alone.
+A normal run removes it immediately after that check passes, including an in-place recheck.
 If saving `previous` then fails, recovery can restore the old build with approval already gone.
-[Check the active build](#keep-the-dev-api-in-sync-with-web) and whether the record remains. Reissue it only for a still-needed, verified transition.
+[Check the active build](#update-the-dev-api) and whether the record remains. Reissue it only for a still-needed, verified transition.
 
 ## Detect and correct drift
 
@@ -161,7 +163,7 @@ Repairs stop at the first unsafe or failed step.
 
 ## Persistent services
 
-The API repo owns the player API and preview assets for web development. Both run from `~/.local/share/localcardboard/dev/current` with the [checkout override](../../deploy/dev/checkout.conf). Without it, they use `~/localcardboard`.
+The API repo provides the player API and the preview asset server. Both run from `~/.local/share/localcardboard/dev/current` with the [checkout override](../../deploy/dev/checkout.conf). Without it, they use `~/localcardboard`.
 
 | Service | What it serves | Local address | Tailnet port |
 | --- | --- | --- | --- |

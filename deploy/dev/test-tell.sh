@@ -20,7 +20,7 @@ if [[ $* == *_SYSTEMD_INVOCATION_ID=path ]]; then
   echo "Dev update stopped: a unit is not running from $HOME/release.X/api"
 fi
 [[ $* == "--user -u lcb-dev-sync.service -o cat _SYSTEMD_INVOCATION_ID=this" ]] || exit 0
-echo 'Checking API and web'
+echo 'Checking API fixture'
 echo 'Dev update stopped: main moved during checks'
 echo 'Dev update stopped: contract changes need a compatibility check'
 SH

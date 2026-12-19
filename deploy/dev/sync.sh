@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installed separately from the builds it checks. Only the two main branches can promote.
+# Installed separately from the builds it checks.
 set -euo pipefail
 umask 077
 configured="$HOME/.local/share/localcardboard/dev"
@@ -14,23 +14,18 @@ flock -n 9 || exit 1
 [[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || exit 2
 
 stop() { echo "Dev update stopped: $*" >&2; exit 1; }
-repo() { echo "https://github.com/Local-Cardboard/localcardboard-$1.git"; }
-head_of() { git ls-remote --exit-code "$(repo "$1")" refs/heads/main | cut -f1; }
+repo=Local-Cardboard/localcardboard-api
+url="https://github.com/$repo.git"
+main_head() { git ls-remote --exit-code "$url" refs/heads/main | cut -f1; }
 
 # A green run for an older push, a different workflow or an open PR cannot qualify.
-passed() {
-  local path="repos/Local-Cardboard/localcardboard-$1/actions/workflows/ci.yml/runs"
-  gh api "$path?branch=main&event=push&head_sha=$2&per_page=1" |
-    jq -se --arg sha "$2" 'length == 1 and (.[0].workflow_runs[0] |
+check_main() {
+  gh api "repos/$repo/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$api&per_page=1" |
+    jq -se --arg sha "$api" 'length == 1 and (.[0].workflow_runs[0] |
       .head_sha == $sha and .head_branch == "main" and .event == "push" and
       .status == "completed" and .conclusion == "success")' >/dev/null ||
-    stop "no successful main CI run for $1 $2"
-}
-
-check_pair() {
-  passed api "$api"
-  passed web "$web"
-  [[ $(head_of api) == "$api" && $(head_of web) == "$web" ]] || stop 'main moved during checks'
+    stop "no successful main CI run for api $api"
+  [[ $(main_head) == "$api" ]] || stop 'main moved during checks'
 }
 
 # Use a fresh link and rename it on the same filesystem. Keep both targets for rollback.
@@ -111,53 +106,50 @@ if [[ -L pending || -L staged ]]; then
   cleanup
 fi
 old=$(realpath -e current)
-api=$(head_of api)
-web=$(head_of web)
-[[ $api =~ ^[a-f0-9]{40}$ && $web =~ ^[a-f0-9]{40}$ ]] || stop 'missing main revision'
-echo "Checking API $api and web $web"
+api=$(main_head)
+[[ $api =~ ^[a-f0-9]{40}$ ]] || stop 'missing main revision'
+echo "Checking API $api"
 read -r id served _ <current/.next/lcb-dev-build
 check_current
-if [[ $# == 0 && -f failed && $(cat failed) == "$api $web" &&
-      ( $served != "$api" || $old != "$root"/release.*/api ) ]]; then
-  stop 'holding a failed release until main changes or an operator clears failed'
-fi
-if [[ $# == 0 && $served == "$api" && -f verified && $(cat verified) == "$api $web $id" ]]; then
-  echo 'Already serving the checked pair.'
-  exit 0
-fi
 
-check_pair
-release=$(mktemp -d "$root/release.XXXXXXXX")
-ln -sT "$release" staged
-trap cleanup EXIT
-trap 'exit 1' TERM INT
-
-git clone -q --depth 1 --branch main "$(repo web)" "$release/web"
-[[ $(git -C "$release/web" rev-parse HEAD) == "$web" ]] || stop 'web moved during checkout'
-candidate=$release/api
+# Both the old two-commit hold and the current one start with the failed API commit.
+failed_api=
+if [[ -f failed ]]; then read -r failed_api _ <failed; fi
+candidate=$old
 if [[ $served == "$api" && $old == "$root"/release.*/api ]]; then
-  candidate=$old
+  # Recheck a legacy or missing receipt in place, including after a late failure.
+  if [[ $# == 0 && $failed_api != "$api" && -f verified && $(cat verified) == "$api $id" ]]; then
+    echo 'Already serving the checked API build.'
+    exit 0
+  fi
+  check_main
 else
-  git clone -q --depth 1 --branch main "$(repo api)" "$candidate"
-  [[ $(git -C "$candidate" rev-parse HEAD) == "$api" ]] || stop 'API moved during checkout'
-fi
-cmp -s "$candidate/docs/api/contract.ts" "$release/web/src/lib/api/contract.ts" ||
-  stop 'web and API contracts differ'
-# Compare the two Git trees even if someone pulls during the build. Only an operator's
-# record of this exact pair of contract blobs releases a change: one line, byte for byte.
-from=$(git -C "$old" rev-parse --verify "$served:docs/api/contract.ts")
-to=$(git -C "$candidate" rev-parse --verify "$api:docs/api/contract.ts")
-if [[ $from != "$to" ]]; then
-  { [[ -f contract-checked && ! -L contract-checked ]] &&
-    printf '%s %s\n' "$from" "$to" | cmp -s - contract-checked 2>/dev/null; } ||
-    stop "contract changes need a compatibility check, from $from to $to." \
-      'See docs/agents/local-dev.md#check-a-changed-contract'
-fi
-schema=$(git -C "$old" rev-parse --verify "$served:drizzle")
-[[ $(git -C "$candidate" rev-parse --verify "$api:drizzle") == "$schema" ]] ||
-  stop 'database changes need a separate rollout'
+  if [[ $# == 0 && $failed_api == "$api" ]]; then
+    stop 'holding a failed release until main changes or an operator clears failed'
+  fi
+  check_main
+  release=$(mktemp -d "$root/release.XXXXXXXX")
+  ln -sT "$release" staged
+  trap cleanup EXIT
+  trap 'exit 1' TERM INT
 
-if [[ $candidate != "$old" ]]; then
+  candidate=$release/api
+  git clone -q --depth 1 --branch main "$url" "$candidate"
+  [[ $(git -C "$candidate" rev-parse HEAD) == "$api" ]] || stop 'API moved during checkout'
+  # Compare the two Git trees even if someone pulls during the build. Only an operator's
+  # record of this exact pair of contract blobs releases a change: one line, byte for byte.
+  from=$(git -C "$old" rev-parse --verify "$served:docs/api/contract.ts")
+  to=$(git -C "$candidate" rev-parse --verify "$api:docs/api/contract.ts")
+  if [[ $from != "$to" ]]; then
+    { [[ -f contract-checked && ! -L contract-checked ]] &&
+      printf '%s %s\n' "$from" "$to" | cmp -s - contract-checked 2>/dev/null; } ||
+      stop "contract changes need a compatibility check, from $from to $to." \
+        'See docs/agents/local-dev.md#check-a-changed-contract'
+  fi
+  schema=$(git -C "$old" rev-parse --verify "$served:drizzle")
+  [[ $(git -C "$candidate" rev-parse --verify "$api:drizzle") == "$schema" ]] ||
+    stop 'database changes need a separate rollout'
+
   (
     cd "$candidate"
     # dev:drift --fix fetches origin/main. Keep it on the approved commit even if main moves.
@@ -171,7 +163,7 @@ if [[ $candidate != "$old" ]]; then
     [[ $(git rev-parse HEAD) == "$api" ]] || stop 'API moved during build'
     "$verify" run places -- "$here/check.sh" --candidate
     finish_verification "$release"
-    git remote set-url origin "$(repo api)"
+    git remote set-url origin "$url"
   )
 fi
 (
@@ -179,7 +171,7 @@ fi
   env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" \
     --import tsx src/tools/dev-drift.ts --no-fetch
 )
-check_pair
+check_main
 check_current
 origin=${LCB_DEV_ORIGIN:-http://127.0.0.1:3000}
 if [[ ${1:-} == --check ]]; then
@@ -187,14 +179,14 @@ if [[ ${1:-} == --check ]]; then
   echo 'Checks passed. Left the running services alone.'
   exit 0
 fi
-printf '%s %s %s\n' "$api" "$web" "$(cat "$candidate/.next/BUILD_ID")" >verified.next
+build=$(cat "$candidate/.next/BUILD_ID")
+printf '%s %s\n' "$api" "$build" >verified.next
 if [[ $candidate != "$old" ]]; then
-  rm -rf -- "$release/web"
   for unit in "${units[@]}"; do
     [[ $(systemctl --user show "$unit" -p WorkingDirectory --value) == "$configured/current" ]] ||
       stop "$unit does not use the dev release directory"
   done
-  printf '%s %s\n' "$api" "$web" >failed.next
+  printf '%s\n' "$api" >failed.next
   mv -Tf failed.next failed
   ln -sT "$old" pending
   point_to "$candidate" current
@@ -209,6 +201,6 @@ if [[ -L pending ]]; then
   mv -Tf pending previous
 fi
 mv -Tf verified.next verified
-rm -f failed
-echo "Serving API $api verified with web $web"
+if [[ $candidate != "$old" || $failed_api == "$api" ]]; then rm -f failed; fi
+echo "Serving API $api build $build"
 if [[ ${expired:-} == */api ]]; then discard_release "${expired%/api}"; fi
