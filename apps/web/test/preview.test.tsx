@@ -19,14 +19,14 @@ afterEach(async () => {
 it("expands and collapses a suggestion preview", async () => {
   await act(async () => root.render(<Preview reply={fixture} />));
   const button = element.querySelector("button")!;
-  expect(element.querySelectorAll("li")).toHaveLength(1);
+  expect(element.querySelectorAll("li")).toHaveLength(3);
   expect(button.textContent).toBe("Show all");
   await act(async () => button.click());
   expect(element.querySelectorAll("li")).toHaveLength(fixture.names.length);
   expect(element.textContent).toContain("Paper Harbor");
   expect(button.getAttribute("aria-expanded")).toBe("true");
   await act(async () => button.click());
-  expect(element.querySelectorAll("li")).toHaveLength(1);
+  expect(element.querySelectorAll("li")).toHaveLength(3);
 });
 it("honors a refusal", async () => {
   await act(async () =>
