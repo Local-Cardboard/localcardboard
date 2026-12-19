@@ -31,14 +31,12 @@ for (const line of data.trimEnd().split("\n")) {
     lng: Number(lng),
   };
   const normalized = key(place.name);
-  const prefix = normalized.slice(0, 2);
+  const prefix = normalized.substring(0, 2);
   const group = groups.get(prefix) ?? [];
   const label = state ? normalized + " " + state.toLowerCase() : normalized;
   group.push({ name: normalized, label, place });
   groups.set(prefix, group);
 }
-
-const maxPlaces = 8;
 
 function matches(text: string) {
   const comma = text.indexOf(",");
@@ -51,7 +49,7 @@ function matches(text: string) {
     if (query === name || query === label) exact.push(place);
     else if (label.startsWith(query)) partial.push(place);
   }
-  return [...exact, ...partial].slice(0, maxPlaces);
+  return [...exact, ...partial].slice(0, 8);
 }
 
 export async function answerPlaces(request: Request): Promise<Answer> {
