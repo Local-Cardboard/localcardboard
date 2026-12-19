@@ -45,10 +45,20 @@ Byte-for-byte identical request bodies can also [share a Local Cardboard check](
 
 ## Terms re-reads
 
-- Re-read each source's terms each quarter and record it in `data/source-terms.json` through a PR.
+- Re-read each source's terms each quarter and update the [source record](../../data/source-terms.json) through a PR.
+- Never contact TCGplayer or Moxfield. For their public terms, use only text Ronny pastes for this review. Read the other sources' public pages.
 - Include Scryfall's [Tags](https://scryfall.com/docs/api/tags) and [Bulk Data](https://scryfall.com/docs/api/bulk-data) pages. The Oct 29, 2026 investigation found no separate tag licence. A contributor's grant to Scryfall doesn't establish permission for our reuse. Recheck our assumptions before changes to sales, paid access or redistribution.
-- Read the public pages. For Moxfield, ask Ronny to paste the public terms text instead. If nothing changed, record "Nothing".
-- The MTGJSON and Moxfield approvals are emails to Ronny. Only with his authorization, use Ronny's own mail connector. Otherwise leave `lastRead` null for Ronny to set in review.
+- The MTGJSON and Moxfield approvals are emails to Ronny. Read them only with his authorization and only through his own mail connector.
 - Never copy anything from the Moxfield thread beyond its four terms. It also holds the user-agent, which is a server secret.
 - Name each approver by role, never by name. Keep their contact out of the repository.
-- If review takes more than 7 days, repeat the public page review before Ronny approves.
+- If review takes more than 7 days, repeat the public terms check before Ronny approves. Ask him for fresh text for TCGplayer and Moxfield.
+- If the public text is missing or you cannot check a required approval, leave that source's review pending. Keep `lastRead` null for Ronny to set in review. Record "Nothing" only after a complete review finds no changes.
+
+## Historical Scryfall notes
+
+These retired notes provide background only. Follow the [player API guide](../api/README.md#show-a-picture) when showing images.
+
+- [Card images](../../src/lib/scryfall/shapes.ts) (§2.4 and §6) — `git show c95d6015:docs/research/scryfall-card-data.md`
+- [Tag hierarchy and matching](../../src/db/search/tags.ts) (§4 and §8) — `git show c95d6015:docs/research/scryfall-tags.md`
+
+Section 5 of the card data note quotes Scryfall's [Oct 14, 2026 WebP announcement](https://scryfall.com/blog/new-webp-images-jpeg-deprecations-237). The [search notebook](search-words.md#historical-scryfall-research) cites it in §8 as `[b-webp]`. Scryfall planned to retire four JPEG sizes and end PNG hotlinking after January 1, 2027. It gave no exact cutoff.
