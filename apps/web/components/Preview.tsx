@@ -7,7 +7,7 @@ export function Preview({ reply }: { reply: Reply<"GET /api/suggest"> }) {
   const [expanded, setExpanded] = useState(false);
   if (!reply.ok) return <p role="alert">{reply.message}</p>;
   if (reply.mode !== "name" || !reply.names.length) return <p>No suggestions</p>;
-  const visible = expanded ? reply.names : reply.names.slice(0, 2);
+  const visible = expanded ? reply.names : reply.names.slice(0, 1);
   return (
     <section>
       <ul>
@@ -15,7 +15,7 @@ export function Preview({ reply }: { reply: Reply<"GET /api/suggest"> }) {
           <li key={item.cardKey}>{item.name}</li>
         ))}
       </ul>
-      {reply.names.length > 2 && (
+      {reply.names.length > 1 && (
         <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? "Show fewer" : "Show all"}
         </button>
