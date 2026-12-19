@@ -1,7 +1,6 @@
 import hashlib
 import json
 import os
-import re
 import subprocess
 import time
 from collections import Counter
@@ -39,7 +38,7 @@ GAPS = """
 - **Architecture, docs and agent guidance** need a check against current behavior. Change dates cannot establish accuracy.
 - **Performance** needs a repeatable workload. This report measures no player latency.
 - **Dependencies** need a freshness review. Audit steps do not cover every update.
-- **Contract compatibility** needs paired API and web revisions and player journey tests.
+- **Contract compatibility** needs player journey tests through rollout and rollback.
 """
 
 
@@ -144,25 +143,8 @@ def actions(api, start, end, clock=time.monotonic):
         yield ""
 
 
-def standard(root):
-    folder = root / "docs/engineering"
-    try:
-        pin = json.loads((folder / "source.json").read_bytes())
-        if (pin["repo"] != "Local-Cardboard/engineering"
-                or not re.fullmatch("[0-9a-f]{40}", pin["revision"])
-                or not re.fullmatch("[0-9a-f]{64}", pin["sha256"])):
-            raise ValueError
-        digest = hashlib.sha256((folder / "STANDARD.md").read_bytes()).hexdigest()
-    except (OSError, ValueError, TypeError, KeyError):
-        return "Standard or pin missing or unreadable."
-    status = "match" if digest == pin["sha256"] else "mismatch"
-    return f"Standard pin `{pin['revision']}`. Local SHA-256 **{status}**. Upstream freshness unknown."
-
-
 def snapshot(revision):
     yield "## Repository snapshot"
-    yield ""
-    yield f"[Local pin]({BASE}/blob/{revision}/docs/engineering/source.json) · {standard(Path.cwd())}"
     yield ""
     yield "| Area | File | Last change in Git (UTC) |"
     yield "| --- | --- | --- |"

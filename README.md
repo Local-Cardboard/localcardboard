@@ -2,7 +2,7 @@
 
 Local Cardboard helps Magic players find cards in stock nearby, compare shop prices and buy at the shop. The Tulsa pilot is in development. Live stock feeds are planned.
 
-This repository holds the API, database schema, imports and search daemon. The [player web app](https://github.com/Local-Cardboard/localcardboard-web) lives separately.
+This repository holds the API, database schema, imports and search daemon.
 
 - Start with [installation and task guides](AGENTS.md), [testing](docs/agents/testing.md) or [player journey verification](.agents/skills/verify-localcardboard/SKILL.md).
 - See [local development](docs/agents/local-dev.md) for shared services and [card assets](docs/agents/dev-assets.md) for frontend previews.

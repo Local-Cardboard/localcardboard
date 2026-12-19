@@ -256,6 +256,20 @@ describe("POST /api/deck", () => {
     });
   });
 
+  it("keeps an unchecked shop out of the reply's zero-copy results", async () => {
+    await loadStock(database, [{ shop: "test-midtown", scryfallId: printingId("Firebolt") }]);
+    const pasted = readPastedDeck(LINKED_LIST);
+    if (!pasted.ok) throw new Error(pasted.message);
+    const check = await checkDeck(database.db, pasted.deck, { mostStockLines: 2 });
+    if (!check.ok) throw new Error(check.refusal);
+    const body = inContract("POST /api/deck", 200, deckAnswer(pasted.deck, check));
+    expect(body.shopsLeftOut).toBe(1);
+    expect(body.shops).toMatchObject([
+      { shop: { slug: "test-downtown" }, covered: 2 },
+      { shop: { slug: "test-midtown", noStockYet: false }, covered: 0 },
+    ]);
+  });
+
   it("checks with the mode and the optional boards the body names", async () => {
     const list = "2 Shock (M21) 159\n1 Lightning Bolt\n\nMaybeboard\n1 Firebolt\n";
     const { body } = await post(json({ list, mode: "exact", include: ["maybe"] }));
