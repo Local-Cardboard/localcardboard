@@ -10,7 +10,7 @@
     },
     {
       "path": "docs/agents/database.md",
-      "description": "Rules the code must obey for imports, migrations, SQL and single-owner tables"
+      "description": "Import safety, stock arrivals and search publication. See local/db-boundaries in oxlint.config.ts and oxlint-local-rules.mjs for SQL ownership rules"
     },
     {
       "path": "GLOSSARY.md",
