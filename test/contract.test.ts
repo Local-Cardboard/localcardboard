@@ -17,7 +17,7 @@ import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { BUSY_SECONDS, REFUSAL_STATUS, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { contractTypes, PUBLISHED } from "@/tools/contract-types";
-import type { CardFound, SearchFound } from "../docs/api/contract";
+import type { CardFound, SearchFound } from "@localcardboard/contracts";
 import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { ids, line as printingLine, syntheticId, syntheticPrinting } from "./scryfall-fixtures";

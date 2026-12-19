@@ -9,6 +9,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -203,7 +204,7 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
       git(root, "restore", path);
     }
     writeFileSync(join(local, "package.json"), '{"version":"1.0.0"}');
-    expect(drift("--no-fetch").out).toContain("missing or wrong version for local");
+    expect(drift("--no-fetch").out).toContain("missing or mismatched: local");
     expect(calls()).toEqual(["build"]);
   });
 
@@ -277,6 +278,40 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
     const fixed = drift("--fix", "--restart");
     expect(fixed.code, fixed.out).toBe(0);
     expect(calls()).toEqual(["build", ...RESTARTS]);
+  });
+
+  it("requires the locked workspace link alongside exact registry versions", () => {
+    const name = "@example/contracts";
+    const workspace = join(origin, "packages/contracts");
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, "package.json"), JSON.stringify({ name }));
+    writeFileSync(
+      join(origin, "bun.lock"),
+      JSON.stringify({
+        workspaces: {
+          "": { dependencies: { example: "1.0.0" }, devDependencies: { [name]: "workspace:*" } },
+          "packages/contracts": { name },
+        },
+      }),
+    );
+    commit(origin);
+    git(checkout, "pull", "-q", "--ff-only");
+    const installed = join(checkout, "node_modules", name);
+    const target = join(checkout, "packages/contracts");
+    const mismatch = `missing or mismatched: ${name}`;
+    expect(drift("--no-fetch").out).toContain(mismatch);
+    mkdirSync(join(checkout, "node_modules/@example"));
+    symlinkSync(workspace, installed);
+    expect(drift("--no-fetch").out).toContain(mismatch);
+    rmSync(installed);
+    symlinkSync(target, installed);
+    const fixed = drift("--fix");
+    expect(fixed.code, fixed.out).toBe(0);
+    expect(calls()).toEqual(["build"]);
+    writeFileSync(join(checkout, "node_modules/example/package.json"), '{"version":"2.0.0"}');
+    expect(drift("--no-fetch").out).toContain("missing or mismatched: example");
+    writeFileSync(join(target, "package.json"), '{"name":"other"}');
+    expect(drift("--no-fetch").out).toContain(name);
   });
 
   it("rechecks dependencies after a fast-forward and installs only on a mismatch", () => {

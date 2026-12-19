@@ -168,7 +168,7 @@ npm run dev:drift -- --checkout "$HOME/localcardboard" --fix
 
 Repairs stop at the first unsafe or failed step.
 
-- **Checkout and dependencies.** Use a clean `main` with no local commits. Save tracked edits and move untracked files that block the fast-forward. A direct dependency version mismatch triggers a frozen install.
+- **Checkout and dependencies.** Use a clean `main` with no local commits. Save tracked edits and move untracked files that block the fast-forward. A missing dependency, wrong version or workspace link to the wrong checkout triggers a frozen install.
 - **Migrations.** Only `STALE` history triggers `npm run db:migrate`. Move untracked migrations aside first. If migration fails, rerun that command in the target checkout and follow its recovery instructions. Maintenance can fail after the migrations commit, even when the next drift check shows current history. For `CHANGED`, `DIVERGED` or `AHEAD`, use a matching checkout or separate dev database.
 - **Build.** Let `--fix` rebuild and stamp a stale or unrecorded build. The stamp cannot tell you what a process loaded. On machines without the updater, `--fix --restart` first checks both units' configured working directories against the checkout. It restarts both at the build step even for a current build. On the managed machine use the updater.
 - **Search.** Without `LCB_SEARCH_SOCKET`, Postgres answers searches. With a daemon, the check reads publication records only. Repairs never publish. [Publish pending changes explicitly](database.md#publish-pending-imports) in a quiet window, rerun the check and confirm the serving generation in [health](../../.agents/skills/verify-localcardboard/features/health.md) before testing a [player search](journeys.md#find-a-card) on a copy.

@@ -1,32 +1,36 @@
 {
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
-  // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
-  // reads from them alone and finds code only a test calls (LOC-71): the test-command
-  // check lcb-verify.sh runs, the dev sync alert, and every command
-  // package.json runs, its git hooks' included, as production mode reads only its start
-  // script.
-  // Knip's plugins find the rest: Next's pages, Vitest's tests.
-  "entry": [
-    "docs/api/card-trip.ts!",
-    "src/tools/card-database-tests.mjs!",
-    ".github/dev-sync-alert.ts!",
-    "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
-    "src/db/migrate.ts!",
-    "src/db/publish-search.ts!",
-    "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
-    "src/lib/deck/command.ts!",
-    "src/tools/{check-guides,gazetteer,contract-types,deck-bench,dev-assets-server,dev-drift,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
-    "deploy/check/check-stock.ts!",
-    "deploy/dev/check.mjs!",
-    "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
-  ],
-  // Knip's own project, and in production mode none of the tests' helpers.
-  "project": [
-    "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
-    "!test/**!",
-    "!.agents/skills/**",
-    "!.agents/skills/**!",
-  ],
+  "workspaces": {
+    ".": {
+      // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
+      // reads from them alone and finds code only a test calls (LOC-71): the test-command
+      // check lcb-verify.sh runs, the dev sync alert, and every command
+      // package.json runs, its git hooks' included, as production mode reads only its start
+      // script.
+      // Knip's plugins find the rest: Next's pages, Vitest's tests.
+      "entry": [
+        "docs/api/card-trip.ts!",
+        "src/tools/card-database-tests.mjs!",
+        ".github/dev-sync-alert.ts!",
+        "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
+        "src/db/migrate.ts!",
+        "src/db/publish-search.ts!",
+        "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
+        "src/lib/deck/command.ts!",
+        "src/tools/{check-guides,gazetteer,contract-types,deck-bench,dev-assets-server,dev-drift,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
+        "deploy/check/check-stock.ts!",
+        "deploy/dev/check.mjs!",
+        "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
+      ],
+      // Knip's own project, and in production mode none of the tests' helpers.
+      "project": [
+        "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
+        "!test/**!",
+        "!.agents/skills/**",
+        "!.agents/skills/**!",
+      ],
+    },
+  },
   // The entries' exports too. Knip leaves the pages and test files its plugins find
   // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
   "includeEntryExports": true,
