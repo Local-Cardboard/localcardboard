@@ -2,7 +2,8 @@
 // Daily production runs are planned. A card file no newer than the newest success
 // is skipped before download. Sets, symbols and types still refresh.
 // Digital-only printings supply keywords and print counts.
-// Check picture links where present (thumb, grid, display) and stored text.
+// The importer checks that Postgres can store the text it keeps. When image_uris
+// is present, it validates thumb, grid and display URLs without fetching images.
 // Up to 10 odd printings are skipped and reported. A usable ID protects a stored
 // printing. An 11th odd printing or an invalid set, symbol or type fails the run.
 // npm run import:scryfall -- --force          Reread even an older card file.

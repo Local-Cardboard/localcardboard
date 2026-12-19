@@ -39,10 +39,10 @@ $V sql one-shop "SELECT p.name FROM stock_line l JOIN card_printing p USING (scr
   HAVING count(DISTINCT l.shop_id)=1 AND min(s.slug)='$SHOP' ORDER BY p.name LIMIT 3"
 ```
 
-Require just the `made-up` arrival and no prior runs. Pick a returned name with other stock left at the shop. Require one card with just this shop in search. Substitute your choice below.
+Require just the `made-up` arrival and no prior runs. Replace the placeholder with a name from `one-shop`. Check that search returns one card with just this shop.
 
 ```sh
-CARD='Lightning Bolt'
+CARD='<name from one-shop>'
 QUERY="name:/^$CARD$/ include:unstocked"
 LCB_SEARCH_FALLBACK=off $V search "$QUERY"
 ```
@@ -67,6 +67,12 @@ jq 'map(del(.name))' "$RUN/named.json" > "$RUN/all.json"
 $V run stock-all -- npm run -s import:stock -- "$SHOP" "$RUN/all.json"
 LCB_SEARCH_FALLBACK=off $V search "$QUERY"
 jq --arg card "$CARD" 'map(select(.name!=$card) | del(.name))' "$RUN/named.json" > "$RUN/without.json"
+jq length "$RUN"/{all,without}.json
+```
+
+Stop unless the second count is smaller than the first and still above zero. The file must omit the chosen card and keep a line for the bad finish test.
+
+```sh
 $V run stock-without -- npm run -s import:stock -- "$SHOP" "$RUN/without.json"
 LCB_SEARCH_FALLBACK=off $V search "$QUERY"
 ```
@@ -87,7 +93,6 @@ LINES="SELECT a.arrived_at, count(l.scryfall_id) AS kept,
 stat -c %y "$RUN"/{all,without}.json
 $V sql runs "$RUNS"
 $V sql lines "$LINES"
-jq length "$RUN"/{all,without}.json
 ```
 
 Match each `file_updated_at` to its file time truncated to milliseconds. Both runs must have `status=succeeded`, distinct revisions and `counts.lines` and `counts.written` equal to their respective file lengths. Require the second arrival time, the second file's length and two zeroes in `lines`. Expect `published_at` on both runs with confirmed publication and null on Postgres alone.
