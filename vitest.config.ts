@@ -1,13 +1,12 @@
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { workerBudgetFor } from "./test/local-postgres-workers.js";
 import { chooseTestDatabase, LOCAL_SOCKET } from "./test/test-database.js";
 
-const checkout = fileURLToPath(new URL(".", import.meta.url));
+const configDir = fileURLToPath(new URL(".", import.meta.url));
 const REFUSE_SCRYFALL_LOOKUPS = new URL("./test/refuse-scryfall-lookups.ts", import.meta.url).href;
-const testDatabase = chooseTestDatabase(process.env, basename(checkout), existsSync(LOCAL_SOCKET));
+const testDatabase = chooseTestDatabase(process.env, configDir, existsSync(LOCAL_SOCKET));
 
 export default defineConfig(async () => {
   // On real Postgres, one worker per CPU: CI's 4 CPUs get 4, where Vitest's default would

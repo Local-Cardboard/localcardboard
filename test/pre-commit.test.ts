@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,23 +13,26 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { gitFixtureEnv, worktreeRoot } from "./git-fixture";
 
-const HOOK = (
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-    "simple-git-hooks": { "pre-commit": string };
-  }
-)["simple-git-hooks"]["pre-commit"];
+const root = worktreeRoot(join(import.meta.dirname, ".."));
 const DOWNLOADERS = ["npx", "npm", "bunx", "bun"];
 
 let dir: string;
 let checkout: string;
 let called: string;
 
-function runHook() {
+function runHook(hook = "pre-commit") {
   const stubs = join(dir, "stubs");
-  return spawnSync("sh", ["-c", HOOK], {
+  return spawnSync(join(dir, "repo/.git/hooks", hook), ["upstream", "remote with spaces"], {
+    input: "refs from git\n",
     cwd: checkout,
-    env: { ...process.env, PATH: `${stubs}:${process.env.PATH}` },
+    env: {
+      ...gitFixtureEnv(),
+      SIMPLE_GIT_HOOKS_RC: "",
+      SKIP_SIMPLE_GIT_HOOKS: "",
+      PATH: `${stubs}:${process.env.PATH}`,
+    },
     encoding: "utf8",
   });
 }
@@ -41,13 +45,25 @@ function install(tool: string): void {
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "lcb-pre-commit-"));
+  dir = mkdtempSync(join(tmpdir(), "lcb-git-hooks-"));
   checkout = join(dir, "checkout");
   called = join(dir, "called");
-  mkdirSync(checkout);
+  const repo = join(dir, "repo");
+  const env = { ...gitFixtureEnv(), SKIP_INSTALL_SIMPLE_GIT_HOOKS: "" };
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env });
+  mkdirSync(repo);
+  git("init", "-q", "--template=");
+  git("commit", "--allow-empty", "-qm", "start");
+  git("worktree", "add", "-q", "--detach", checkout);
+  const config = "simple-git-hooks.mjs";
+  copyFileSync(join(root, config), join(repo, config));
+  execFileSync(join(root, "node_modules/.bin/simple-git-hooks"), { cwd: repo, env });
   mkdirSync(join(dir, "stubs"));
   for (const tool of DOWNLOADERS) {
-    writeFileSync(join(dir, "stubs", tool), `#!/bin/sh\necho "${tool} $*" >> "${called}"\n`);
+    writeFileSync(
+      join(dir, "stubs", tool),
+      `#!/bin/sh\necho "${tool} $*" >> "${called}"\nexit 1\n`,
+    );
     chmodSync(join(dir, "stubs", tool), 0o755);
   }
 });
@@ -63,7 +79,7 @@ describe("the pre-commit hook in a checkout without installed dependencies", () 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("bun install --frozen-lockfile");
     expect(existsSync(called)).toBe(false);
-    expect(readdirSync(checkout)).toEqual([]);
+    expect(readdirSync(checkout)).toEqual([".git"]);
   });
 
   it.each(["next", "lint-staged"])("stops when only %s is installed", (tool) => {
@@ -73,6 +89,46 @@ describe("the pre-commit hook in a checkout without installed dependencies", () 
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("bun install --frozen-lockfile");
+    expect(existsSync(called)).toBe(false);
+  });
+});
+
+describe("hooks installed by another worktree", () => {
+  it.each([".", "apps/api"])(
+    "checks the backend in %s and forwards push input and failure",
+    (api) => {
+      const tools = join(checkout, api, "src/tools");
+      mkdirSync(tools, { recursive: true });
+      writeFileSync(
+        join(tools, "pre-push.ts"),
+        `import { readFileSync } from "node:fs";
+         console.log(JSON.stringify(process.argv.slice(2)));
+         process.stdout.write(readFileSync(0));
+         process.exit(7);`,
+      );
+      const push = runHook("pre-push");
+      expect(push.status, push.stderr).toBe(7);
+      expect(push.stdout).toBe('["upstream","remote with spaces"]\nrefs from git\n');
+
+      install("next");
+      install("lint-staged");
+      const commit = runHook();
+      expect(commit.status, commit.stderr).toBe(0);
+      expect(commit.stderr).toContain("Guide check failed");
+      expect(readFileSync(called, "utf8").trim().split(/ *\n/)).toEqual([
+        `next typegen ${api}`,
+        "lint-staged",
+        "npm run -s check:guides",
+      ]);
+    },
+  );
+
+  it.each(["pre-push", "pre-commit"])("stops %s if neither layout is present", (hook) => {
+    install("next");
+    install("lint-staged");
+    const result = runHook(hook);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("src/tools/pre-push.ts");
     expect(existsSync(called)).toBe(false);
   });
 });

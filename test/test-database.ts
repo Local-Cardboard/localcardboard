@@ -1,9 +1,11 @@
-import { basename } from "node:path";
+import { hash } from "node:crypto";
+import { basename, resolve } from "node:path";
+import { worktreeRoot } from "./git-fixture.js";
 
 // Which database a test run uses, decided once in vitest.config.ts:
 // - "given": DATABASE_URL is set (CI, or a run pointed at a database), used unchanged.
 // - "local": this machine's Postgres socket is there, so the run makes its own base
-//   database, named for the checkout folder, and drops it at the end.
+//   database, named for the worktree, and drops it at the end.
 // - "pglite": TEST_DATABASE=pglite, or no Postgres at all.
 export type TestDatabaseChoice =
   | { kind: "given"; url: string }
@@ -18,9 +20,17 @@ export const MAX_DATABASE_NAME_BYTES = 63;
 const MAX_BASE_NAME = MAX_DATABASE_NAME_BYTES - 4;
 const PREFIX = "lcb_test_";
 
-export function localBaseDatabaseName(checkoutFolder: string): string {
-  const safe = checkoutFolder.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+function folderDatabaseName(root: string): string {
+  const safe = basename(root)
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_");
   return `${PREFIX}${safe}`.slice(0, MAX_BASE_NAME);
+}
+
+export function localBaseDatabaseName(root: string): string {
+  // Different worktrees can have identical folder names, even before truncation.
+  const suffix = "_" + hash("sha256", resolve(root), "hex").slice(0, 16);
+  return folderDatabaseName(root).slice(0, MAX_BASE_NAME - suffix.length) + suffix;
 }
 
 // A base localBaseDatabaseName could make, or one of its workers' (worker-databases.ts).
@@ -38,7 +48,8 @@ export function staleTestDatabases(
 ): string[] {
   const kept = new Set([
     runningBase,
-    ...checkouts.map((path) => localBaseDatabaseName(basename(path))),
+    ...checkouts.map(localBaseDatabaseName),
+    ...checkouts.map(folderDatabaseName), // Older worktrees still use the folder alone.
   ]);
   return databases.filter(
     (name) =>
@@ -73,7 +84,7 @@ export function assertSafeTestDatabase(url: string): void {
 
 export function chooseTestDatabase(
   env: Record<string, string | undefined>,
-  checkoutFolder: string,
+  configDir: string,
   localSocketExists: boolean,
 ): TestDatabaseChoice {
   if (env.DATABASE_URL) {
@@ -81,6 +92,6 @@ export function chooseTestDatabase(
     return { kind: "given", url: env.DATABASE_URL };
   }
   if (env.TEST_DATABASE === "pglite" || !localSocketExists) return { kind: "pglite" };
-  const name = localBaseDatabaseName(checkoutFolder);
+  const name = localBaseDatabaseName(worktreeRoot(configDir));
   return { kind: "local", url: `postgresql:///${name}?host=${LOCAL_SOCKET_DIRECTORY}` };
 }

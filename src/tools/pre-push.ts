@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 type PushedRef = { localRef: string; localSha: string; remoteSha: string };
 type Check = { name: string; command: string; args: string[] };
@@ -108,11 +108,12 @@ function bin(name: string): string {
 function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks: Check[] } {
   const all = changed === "all";
   const paths = all ? [] : [...changed];
+  const settings = paths.map((path) => path.replace(/^apps\/api\//, ""));
   const present = paths.filter((path) => existsSync(path));
   const code = all || paths.some(isCode);
   const checks: Check[] = [];
 
-  if (all || paths.some((path) => FORMAT_SETTINGS.has(path))) {
+  if (all || settings.some((path) => FORMAT_SETTINGS.has(path))) {
     checks.push({ name: "format", command: bin("oxfmt"), args: ["--check", "."] });
   } else if (present.length > 0) {
     checks.push({
@@ -123,7 +124,7 @@ function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks:
   }
 
   const lint = ["--type-aware", "--max-warnings", "0"];
-  if (all || paths.some((path) => TYPESCRIPT.test(path) || LINT_SETTINGS.has(path))) {
+  if (all || settings.some((path) => TYPESCRIPT.test(path) || LINT_SETTINGS.has(path))) {
     checks.push({ name: "lint", command: bin("oxlint"), args: lint });
   } else {
     const scripts = present.filter((path) => JAVASCRIPT.test(path));
@@ -137,11 +138,15 @@ function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks:
   }
 
   if (code) {
-    checks.push({
-      name: "typecheck",
-      command: bin("tsrs"),
-      args: ["--noEmit", "--incremental", "false"],
-    });
+    const args = ["--noEmit", "--incremental", "false"];
+    checks.push({ name: "typecheck", command: bin("tsrs"), args });
+    if (api) {
+      checks.push({
+        name: "typecheck API",
+        command: bin("tsrs"),
+        args: [...args, "--project", api],
+      });
+    }
     checks.push({ name: "knip", command: bin("knip"), args: ["--no-progress"] });
     checks.push({
       name: "knip:production",
@@ -173,6 +178,9 @@ function run(
 
 const remote = process.argv[2] ?? "origin";
 process.chdir(git("rev-parse", "--show-toplevel").trim());
+// Git paths and checks for the whole repository stay rooted here. This script
+// lives in the API's src/tools, so the API may have its own TypeScript project.
+const api = relative(process.cwd(), join(import.meta.dirname, "../.."));
 const changed = changedPaths(parsePushedRefs(readFileSync(0, "utf8")), remote);
 const { typegen, checks } = chooseChecks(changed);
 if (checks.length === 0) {
@@ -194,8 +202,10 @@ const names = checks.map((check) => check.name).join(", ");
 console.log(`pre-push: ${names} on ${scope}`);
 // tsrs and Oxlint's type-aware rules read the route types next typegen writes.
 const results = [];
-if (typegen)
-  results.push(await run({ name: "next typegen", command: bin("next"), args: ["typegen"] }));
+if (typegen) {
+  const args = api ? ["typegen", api] : ["typegen"];
+  results.push(await run({ name: "next typegen", command: bin("next"), args }));
+}
 if (results.every((result) => result.ok)) results.push(...(await Promise.all(checks.map(run))));
 for (const { check, ok, output, seconds } of results) {
   console.log(`${ok ? "ok  " : "FAIL"} ${check.name} (${seconds.toFixed(1)} s)`);
