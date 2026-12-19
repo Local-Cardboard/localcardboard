@@ -213,7 +213,9 @@ $B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --worki
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```
 
-Define this function on the host. The [client](../api/card-trip.ts) checks the box build ID and stops at the 302. Require `step: "visit"` and one new `rehearsal-1` card click for the first offered printing. Save each reply to compare picture, printing switch, offer, price, warnings, exact two-copy subtotal and redirect location.
+Define this function on the host. The [client](../api/card-trip.ts) checks the box build ID and stops at the 302. Each call can count a visit. Run each planned check once. Never replay a visit, even after a lost reply.
+
+Require `step: "visit"` and one new `rehearsal-1` card click for the first offered printing. Save each reply to compare picture, printing switch, offer, price, warnings, exact two-copy subtotal and redirect location.
 
 ```bash
 check_card_visit() {
@@ -233,6 +235,7 @@ SQL
   test "$last" = "$((before + 1))|rehearsal-1|card|$printing"
 }
 check_card_visit rehearsal
+$B exec 'journalctl -q -u lcb-source -o cat' | grep -F '"route":"/api/deck"'
 ```
 
 ### Export and recover
@@ -254,16 +257,25 @@ Save the export output with UTC time, checksums, counts and ordered digests. The
 
 Now change the source. Set `STOCK` to a complete [stock file](database.md#shops-and-stock) with a different lowest price for those same two copies. Use a later modification time than the previous delivery. The importer skips equal or older dates and rejects future ones.
 
+Changing only the price leaves the client's `POST /api/deck` body unchanged. The same process can [reuse the reply](../api/README.md#wait-and-resend) for two seconds after completion. For a [fresh check](journeys.md#publish-stock), wait at least three seconds after the previous deck reply before running `check_card_visit rehearsal` below.
+
 ```bash
 $B put "$STOCK" /srv/later.json
 $B exec 'cd /checkout && chmod 644 /srv/later.json && runuser -u rehearsal -- env \
   DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
   /usr/local/bin/node --import tsx src/imports/stock.ts rehearsal-1 /srv/later.json'
+sleep 3
 check_card_visit rehearsal
+$B exec 'journalctl -q -u lcb-source -o cat' | grep -F '"route":"/api/deck"'
 $B exec 'systemctl stop lcb-source'
 ```
 
-**Stop unless `offer.currentPrice` changed to the new price.** A new click alone proves nothing about the import. Keep imports stopped and port 3000 free. Restore to a new directory and database, never over the source.
+**Stop unless both checks pass.** A new click alone proves nothing about the import.
+
+- Compare the source journal with the first visit. Require a new `/api/deck` line with status 200 and no `"repeat":true`.
+- Require `offer.currentPrice` to have changed to the new price and `pricedSubtotal` to equal twice that price.
+
+Keep imports stopped and port 3000 free. Restore to a new directory and database, never over the source.
 
 ```bash
 $B exec '/checkout/deploy/check/recover.sh restore morning recover_first' &&
@@ -288,6 +300,6 @@ Save the backup age, later changes, visits, sampled disk peak and elapsed time i
 
 **On failure**, keep traffic off. Inspect the failed step and unit journals. Stop surviving units for that attempt. Preserve its directory and database. Retry a good export under a fresh name such as `recover_second`. For damage or incompatibility use a known good backup with its matching checkout.
 
-For [failure and retry tests](../../deploy/check/test-recovery.sh), load the same seed in a fresh box. Leave the source site off. Define the function above without its final `check_card_visit rehearsal` call. Run `$B exec /checkout/deploy/check/test-recovery.sh`. After success, run `check_card_visit recover_retry`.
+For [failure and retry tests](../../deploy/check/test-recovery.sh), load the same seed in a fresh box. Leave the source site off. Define only the function above. Skip the source visit and journal check. Run `$B exec /checkout/deploy/check/test-recovery.sh`. After success, run `check_card_visit recover_retry`.
 
 [Save evidence and tear down](#the-rehearsal-box) each box, including failed runs. This sets no production recovery target. **Ronny must review the results and approve any traffic switch.**
