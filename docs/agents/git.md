@@ -36,3 +36,17 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
 - When choosing checks for a renamed file, consider both its old and new paths.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
+
+## Weekly health
+
+Open a [Weekly health](https://github.com/Local-Cardboard/localcardboard-api/actions/workflows/weekly-health.yml) run summary in GitHub Actions. Choose **Run workflow** on `main` for a fresh report.
+
+Missing evidence never counts as a pass. Partial counts cover only observed runs and complete job lookups. A passing rerun can hide an earlier failure. Reruns and repeated failures alone don’t prove flakiness. Compare individual test results under the same conditions.
+
+Run the offline fixtures from the repository root with `python3 -B -m unittest discover -s .github -p test_weekly_health.py`.
+
+### Monthly review
+
+1. Compare API and web summaries for matching dates. Record both revisions and links. Keep counts separate.
+2. Investigate gaps and repeated failures. Check **What still needs review** against player journeys, including escaped defects and contract changes.
+3. Prioritize by player impact. Give the coordinator the affected action, impact, evidence, owner and verification check for each bounded follow-up.
