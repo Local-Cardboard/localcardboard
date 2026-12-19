@@ -1,0 +1,13 @@
+{
+  "name": "@lcb/contracts",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "scripts": {
+    "typecheck": "bun check --no-script"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  },
+  "types": "./index.ts"
+}

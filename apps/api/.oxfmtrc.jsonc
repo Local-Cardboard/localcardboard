@@ -1,0 +1,13 @@
+{
+  "printWidth": 100,
+  "sortPackageJson": false,
+  "ignorePatterns": [
+    ".next/",
+    ".turbo/",
+    "drizzle/",
+    "node_modules/",
+    "*.md",
+    "next-env.d.ts",
+    "test/fixtures/scryfall/",
+  ],
+}

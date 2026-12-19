@@ -68,7 +68,7 @@ Stop unless the trip reaches `visit`. Require [daemon activity](../SKILL.md#prov
 
 ### Check interruptions
 
-Run the [client tests](../../../../test/card-trip.test.ts) [outside the copy](../../../../docs/agents/testing.md) with `npx vitest run test/card-trip.test.ts`. If using a loopback proxy, keep redirects off. A dropped search reply allows one retry. A lost shop reply must stop the client.
+Run the [client tests](../../../../apps/api/test/card-trip.test.ts) [outside the copy](../../../../docs/agents/testing.md) with `npx vitest run test/card-trip.test.ts`. If using a loopback proxy, keep redirects off. A dropped search reply allows one retry. A lost shop reply must stop the client.
 
 For a separate [fallback](search-daemon.md) trip before changing stock, run `$V web start prod`, reread `BASE` and run `$V daemon stop`. Use `fallback=$(run_trip fallback)` once. Expect the same picture, warnings, offer, subtotal and redirect, one new click and a fallback warning. Save the log. Even on failure, run `$V daemon start` and `$V doctor` or [clean up](../SKILL.md#cleanup).
 

@@ -1,44 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
-  // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
-  // reads from them alone and finds code only a test calls (LOC-71): the test-command
-  // check lcb-verify.sh runs, the dev sync alert, and every command
-  // package.json runs, its git hooks' included, as production mode reads only its start
-  // script.
-  // Knip's plugins find the rest: Next's pages, Vitest's tests.
-  "entry": [
-    "docs/api/card-trip.ts!",
-    "src/tools/card-database-tests.mjs!",
-    ".github/dev-sync-alert.ts!",
-    "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
-    "src/db/migrate.ts!",
-    "src/db/publish-search.ts!",
-    "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
-    "src/lib/deck/command.ts!",
-    "src/tools/{check-guides,gazetteer,contract-types,deck-bench,dev-assets-server,dev-drift,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
-    "deploy/check/check-stock.ts!",
-    "deploy/dev/check.mjs!",
-    "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
-  ],
-  // Knip's own project, and in production mode none of the tests' helpers.
-  "project": [
-    "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
-    "!test/**!",
-    "!.agents/skills/**",
-    "!.agents/skills/**!",
-  ],
-  // The entries' exports too. Knip leaves the pages and test files its plugins find
-  // alone; Oxlint keeps their exports to what Next reads, and none (oxlint.config.ts).
   "includeEntryExports": true,
-  // A name its own module uses is live code, even when a test imports it too, so
-  // production mode reports only what nothing but a test calls. An export that only its
-  // own file uses goes unreported in both runs: nothing on main had one (LOC-71).
-  // An export only tests call, on purpose or until its caller is built, is tagged
-  // @internal beside it with the reason, which production mode skips.
   "ignoreExportsUsedInFile": true,
-  // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
-  // system's: the stand-ins' certificates are made with it (test/self-signed.ts).
-  // gitleaks is the system's too: scan:secrets runs it, and CI downloads it.
   "ignoreBinaries": [
     "post-commit",
     "post-checkout",
@@ -48,15 +11,54 @@
     "flock",
     "gitleaks",
   ],
-  // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs.
   "ignoreDependencies": ["tsrs"],
   "ignoreIssues": {
-    // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
-    "src/db/migrate.ts": ["binaries"],
-    // The types for the .mjs tools, which TypeScript finds by name: their callers
-    // import the .mjs, so Knip sees neither the file nor its exports used.
-    "src/tools/{call,card-database-tests}.d.mts": ["files", "exports"],
-    // The generated contract a client copies: each type is there for the client to import.
+    "apps/api/src/db/migrate.ts": ["binaries"],
+    "apps/api/src/tools/{call,card-database-tests}.d.mts": ["files", "exports"],
     "docs/api/contract.ts": ["types"],
+  },
+  "workspaces": {
+    ".": {
+      "entry": [
+        "docs/api/card-trip.ts!",
+        ".github/dev-sync-alert.ts!",
+        "deploy/dev/check.mjs!",
+        "tooling/*.mjs!",
+      ],
+      "project": [
+        "docs/api/*.ts!",
+        ".github/*.ts!",
+        "deploy/dev/*.mjs!",
+        "tooling/*.mjs!",
+        "oxlint*.{ts,mjs}!",
+      ],
+    },
+    "apps/api": {
+      "entry": [
+        "src/tools/card-database-tests.mjs!",
+        "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
+        "src/db/migrate.ts!",
+        "src/db/publish-search.ts!",
+        "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
+        "src/lib/deck/command.ts!",
+        "src/tools/{check-guides,gazetteer,contract-types,deck-bench,dev-assets-server,dev-drift,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
+        "deploy/check/check-stock.ts!",
+        "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
+      ],
+      "project": [
+        "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
+        "!test/**!",
+        "!.agents/skills/**",
+        "!.agents/skills/**!",
+      ],
+    },
+    "apps/web": {
+      "project": [
+        "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
+        "!test/**!",
+        "!.agents/skills/**",
+        "!.agents/skills/**!",
+      ],
+    },
   },
 }

@@ -26,7 +26,7 @@ A **stock line** groups one shop's copies of one printing with the same finish, 
 
 A **stock arrival** is a complete list accepted for one shop from one **source**, such as the shop's file feed. For a file, arrival time is its [modified time](docs/agents/database.md#shops-and-stock). A newer list withdraws omitted lines that source still owns. An empty list withdraws all its remaining lines. The same source can't change the list at the same arrival time.
 
-When sources list the same line, the latest listing wins. Ties go to the first source in byte order. Never add counts across sources. A withdrawal doesn't hand the line back to an earlier source. Compare [late arrivals](test/stock.test.ts) with the last listing time, even after withdrawal.
+When sources list the same line, the latest listing wins. Ties go to the first source in byte order. Never add counts across sources. A withdrawal doesn't hand the line back to an earlier source. Compare [late arrivals](apps/api/test/stock.test.ts) with the last listing time, even after withdrawal.
 
 **Last updated** dates the arrival behind that line, even if the quantity and price stayed the same. Loading or reading it later doesn't make it fresher.
 
@@ -54,7 +54,7 @@ By default each result needs a **fitting copy**. One copy at a counted shop must
 
 - Search groups by card key by default (`unique:cards`). `unique:prints` separates printings.
 - `unique:art` groups by illustration IDs, including whether the back repeats the front. Printings without art IDs form one group. The group's price can come from another card.
-- **Extras** include tokens, emblems and art-series cards. Search normally omits them unless the [query calls for them](src/db/search/extras.ts). Un-set cards aren't automatically extras. Both `include:extras` and `unique:art` admit extras.
+- **Extras** include tokens, emblems and art-series cards. Search normally omits them unless the [query calls for them](apps/api/src/db/search/extras.ts). Un-set cards aren't automatically extras. Both `include:extras` and `unique:art` admit extras.
 - `include:unstocked` also shows matches without a reported fitting copy. A term like `shop:` still needs a copy.
 
 A Scryfall **function tag** describes what a card does. An **art tag** describes a picture. A **tagging** links a tag to a card by oracle ID or to artwork by illustration ID.
@@ -65,7 +65,7 @@ A **tag name** can be a short name, display name or alias. Names can change, so 
 
 A **deck list** gives cards, quantities and sections such as commander, main deck and sideboard. A player submits pasted text or a Moxfield link to **check a deck** against stock. `shopsLeftOut` counts shops the check didn't reach. An in-stock line without a count covers one copy. `mayHaveMore` flags a possible undercount. Unpriced copies help cover the deck but stay out of the priced subtotal.
 
-Byte-for-byte identical submissions can [share a check](src/lib/deck/same-submission.ts) in one server process, even across players. For up to two seconds after completion, the process can hold a salted request digest and a reply containing deck entries in memory. A repeat can reuse that reply without another Moxfield read. The API never holds a 503 for reuse or saves decks or links to disk. [Retry rules](docs/api/README.md#wait-and-resend) still apply.
+Byte-for-byte identical submissions can [share a check](apps/api/src/lib/deck/same-submission.ts) in one server process, even across players. For up to two seconds after completion, the process can hold a salted request digest and a reply containing deck entries in memory. A repeat can reuse that reply without another Moxfield read. The API never holds a 503 for reuse or saves decks or links to disk. [Retry rules](docs/api/README.md#wait-and-resend) still apply.
 
 ## Shops
 

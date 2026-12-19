@@ -25,3 +25,5 @@ graphify-out/
 
 searchd/target/
 *.lcb-snap.bin
+
+.turbo/

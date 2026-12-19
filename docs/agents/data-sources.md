@@ -21,11 +21,11 @@ The latest price puts a shop's offer in context. We keep no history to avoid tra
 
 Follow the [source terms and credits](../architecture.md#5-licensing-and-data-terms). Keep card data free. Local stock adds value. Scryfall forbids using its service to sell, offer, advertise or trade goods or services. Ask Ronny to resolve any doubt about a proposed use before proceeding. Disable a bad tag by stable ID in `data/hidden-tags.json` through a PR.
 
-- For local comparison use `npm run side-by-side -- --ours`. Plain `side-by-side` and `npm run scryfall:search` can contact Scryfall on a [saved answer](../../src/lib/scryfall/saved-answers.ts) miss. `--only` just filters comparisons. `--ask-again` bypasses saved answers.
-- For manual Scryfall requests use `npm run scryfall:get` (direct) or `npm run scryfall:search`, never curl. Use the [HTTP client](../../src/lib/http-client/index.ts) with an accurate User-Agent and Accept header. Respect `REFUSE_SCRYFALL`. Use fixtures or local stand-ins for tests.
+- For local comparison use `npm run side-by-side -- --ours`. Plain `side-by-side` and `npm run scryfall:search` can contact Scryfall on a [saved answer](../../apps/api/src/lib/scryfall/saved-answers.ts) miss. `--only` just filters comparisons. `--ask-again` bypasses saved answers.
+- For manual Scryfall requests use `npm run scryfall:get` (direct) or `npm run scryfall:search`, never curl. Use the [HTTP client](../../apps/api/src/lib/http-client/index.ts) with an accurate User-Agent and Accept header. Respect `REFUSE_SCRYFALL`. Use fixtures or local stand-ins for tests.
 - Card and tag imports contact Scryfall. Price imports contact MTGJSON. This includes `--check`. Shop and stock imports read local files.
 
-Behind each public IP, share one Scryfall request per second across imports, tools and agent sessions. Count downloads too. Only Node callers using the [shared pace](../../src/lib/http-client/scryfall-pace.ts) with the same writable `~/.cache/localcardboard/scryfall-pace` directory and monotonic clock share turns and pauses. Coordinate separate users, containers and hosts yourself. MTGJSON requests share neither Scryfall turns nor its pause files.
+Behind each public IP, share one Scryfall request per second across imports, tools and agent sessions. Count downloads too. Only Node callers using the [shared pace](../../apps/api/src/lib/http-client/scryfall-pace.ts) with the same writable `~/.cache/localcardboard/scryfall-pace` directory and monotonic clock share turns and pauses. Coordinate separate users, containers and hosts yourself. MTGJSON requests share neither Scryfall turns nor its pause files.
 
 On HTTP 429 pause together for at least 30 seconds. Honor longer `Retry-After` values. Let the client handle any retry. A second 429 stops that client, even on another request. If Scryfall asks for more than 60 seconds, the client stops. The shared pause covers only the first minute. Never retry sooner or more often than the client permits.
 
@@ -33,19 +33,19 @@ On HTTP 429 pause together for at least 30 seconds. Honor longer `Retry-After` v
 
 **Agents must never contact Moxfield or handle a deck link.** Give no command a link, even a dummy one. Use the saved deck and local stand-ins in the [deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md). Only Ronny runs its real link step.
 
-The [approval record](../../data/source-terms.json) covers reading one deck on explicit player submission. Only a player can submit or retry a link. Never automate either action. Keep Moxfield data free for every player. Never ask Moxfield for API help. Keep the issued user-agent secret on the server. All players share one request per second. Exceeding it risks an IP ban and loss of access.
+The [approval record](../../apps/api/data/source-terms.json) covers reading one deck on explicit player submission. Only a player can submit or retry a link. Never automate either action. Keep Moxfield data free for every player. Never ask Moxfield for API help. Keep the issued user-agent secret on the server. All players share one request per second. Exceeding it risks an IP ban and loss of access.
 
-Only processes using the same [Postgres pacing row](../../src/lib/moxfield/pace.ts) share reservations and pauses across restarts. A reservation protects the next call if the sender dies. Keep other callers idle during a real link check.
+Only processes using the same [Postgres pacing row](../../apps/api/src/lib/moxfield/pace.ts) share reservations and pauses across restarts. A reservation protects the next call if the sender dies. Keep other callers idle during a real link check.
 
-The [gate](../../src/lib/moxfield/gate.ts) shares a queued or in-flight read by deck ID within one process. It drops the raw Moxfield response when the call ends. Two players checking the same deck in different areas can share that read but get separate stock checks.
+The [gate](../../apps/api/src/lib/moxfield/gate.ts) shares a queued or in-flight read by deck ID within one process. It drops the raw Moxfield response when the call ends. Two players checking the same deck in different areas can share that read but get separate stock checks.
 
-Byte-for-byte identical request bodies can also [share a Local Cardboard check](../../src/lib/deck/same-submission.ts) across players in one process. To avoid duplicate work, the process can keep a salted request digest and a derived reply containing deck entries and shop results in memory. Reuse ends two seconds after completion. Repeats never extend it. The process keeps at most 64 completed replies with at most 16 MiB of reply bodies in total. It never keeps a 503 for reuse. Keep links, submissions, digests and replies off disk and out of logs.
+Byte-for-byte identical request bodies can also [share a Local Cardboard check](../../apps/api/src/lib/deck/same-submission.ts) across players in one process. To avoid duplicate work, the process can keep a salted request digest and a derived reply containing deck entries and shop results in memory. Reuse ends two seconds after completion. Repeats never extend it. The process keeps at most 64 completed replies with at most 16 MiB of reply bodies in total. It never keeps a 503 for reuse. Keep links, submissions, digests and replies off disk and out of logs.
 
 **Ronny's decision (LCB-407).** Keep this two-second protection against duplicate submissions. Ronny confirmed that the access request disclosed caching. Moxfield granted access without adding caching restrictions. Cross-player reuse was not discussed separately or explicitly approved.
 
 ## Terms re-reads
 
-- Re-read each source's terms each quarter and update the [source record](../../data/source-terms.json) through a PR.
+- Re-read each source's terms each quarter and update the [source record](../../apps/api/data/source-terms.json) through a PR.
 - Never contact TCGplayer or Moxfield. For their public terms, use only text Ronny pastes for this review. Read the other sources' public pages.
 - Include Scryfall's [Tags](https://scryfall.com/docs/api/tags) and [Bulk Data](https://scryfall.com/docs/api/bulk-data) pages. The Oct 29, 2026 investigation found no separate tag licence. A contributor's grant to Scryfall doesn't establish permission for our reuse. Recheck our assumptions before changes to sales, paid access or redistribution.
 - The MTGJSON and Moxfield approvals are emails to Ronny. Read them only with his authorization and only through his own mail connector.
@@ -58,7 +58,7 @@ Byte-for-byte identical request bodies can also [share a Local Cardboard check](
 
 These retired notes provide background only. Follow the [player API guide](../api/README.md#show-a-picture) when showing images.
 
-- [Card images](../../src/lib/scryfall/shapes.ts) (§2.4 and §6) — `git show c95d6015:docs/research/scryfall-card-data.md`
-- [Tag hierarchy and matching](../../src/db/search/tags.ts) (§4 and §8) — `git show c95d6015:docs/research/scryfall-tags.md`
+- [Card images](../../apps/api/src/lib/scryfall/shapes.ts) (§2.4 and §6) — `git show c95d6015:docs/research/scryfall-card-data.md`
+- [Tag hierarchy and matching](../../apps/api/src/db/search/tags.ts) (§4 and §8) — `git show c95d6015:docs/research/scryfall-tags.md`
 
 Section 5 of the card data note quotes Scryfall's [Oct 14, 2026 WebP announcement](https://scryfall.com/blog/new-webp-images-jpeg-deprecations-237). The [search notebook](search-words.md#historical-scryfall-research) cites it in §8 as `[b-webp]`. Scryfall planned to retire four JPEG sizes and end PNG hotlinking after January 1, 2027. It gave no exact cutoff.
