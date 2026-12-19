@@ -42,7 +42,9 @@ Imports commit search revisions with the data. If [publication](agents/database.
 
 A full build reads one consistent view of Postgres. The publisher records the snapshot generation only after a reader confirms it. Each new [daemon lookup](../src/db/search/daemon-client.ts) requires matching current and published revisions in Postgres. It uses one confirmed generation throughout, even during reloads.
 
-A [standby](agents/server.md#check-the-search-standby) can cover a stopped or frozen reader. Both depend on the same host, file and publication record. If publication stays pending or no reader can serve the verified generation, the API tries Postgres by default. With fallback off, search returns 503. Neither path survives loss of Postgres.
+A [standby](agents/server.md#check-the-search-standby) can cover a stopped or frozen reader. Both share the host, file and publication record. Both search paths depend on Postgres.
+
+If publication stays pending or the daemon is unavailable, [search](../src/db/search/search-endpoint.ts) tries Postgres by default or returns 503 `unavailable` with fallback off. A full queue can still yield `busy`. On either path, a search that runs out of time returns 200 `too-slow`.
 
 ## 4. Shop inventory
 
@@ -86,11 +88,11 @@ Funding remains open. Check any proposed shop fee against the Fan Content Policy
 
 Browsers can silently repeat a POST. One process can [share a check](../GLOSSARY.md#decks) across players for byte-identical submissions. It can hold a salted digest and reply in memory for up to two seconds after completion. Keep submissions, digests and replies off disk and out of logs. Postgres coordinates [Moxfield request timing](agents/data-sources.md#moxfield) across processes without storing decks.
 
-**Clicks.** Only the player follows a [shop link](api/README.md#follow-a-shop-link). Never prefetch, automate or replay it. Count eligible clicks, including repeats. Totals measure neither unique players nor visits. Store the shop, time and optional page and printing. Omit IP addresses, user agents and other visitor identifiers. A failed click write preserves the redirect and sets `clickLost` in the [request log](../src/lib/request-log.ts).
+**Clicks.** Only the player follows a [shop link](api/README.md#follow-a-shop-link). Never prefetch, automate or replay it. Count eligible clicks, including repeats. Totals measure neither unique players nor visits. Store the shop, time and optional page and printing. Omit IP addresses, user agents and other visitor identifiers. Before collecting any new click field, review whether it could tie clicks to a person. A failed click write preserves the redirect and sets `clickLost` in the [request log](../src/lib/request-log.ts).
 
 ## 7. Production readiness
 
-Production hosting, capacity and recovery targets remain undecided. About $30 a month is a planning goal. The [local rehearsal box](agents/server.md) caps workloads at 2 CPUs and 4 GB without swap to expose contention and exercise recovery. These local limits set no production requirement. Timings do not reliably predict production performance. On a shared host, imports can starve requests and a host failure can stop the API, database, search and imports together.
+Vultr is our preferred hosting provider. The production plan, server size, capacity and recovery targets remain undecided. About $30 a month is a planning goal. The [local rehearsal box](agents/server.md) caps workloads at 2 CPUs and 4 GB without swap to expose contention and exercise recovery. These local limits set no production requirement. Timings do not reliably predict production performance. On a shared host, imports can starve requests and a host failure can stop the API, database, search and imports together.
 
 Size production from representative measurements of traffic, shop counts, imports, snapshot builds and SQL fallback. Include peak memory and disk space during restores. Before expanding beyond Tulsa, measure shop list sizes and decide how to keep shop details current. Resolve multi-location shops before directing players to specific branches for stock or events.
 
