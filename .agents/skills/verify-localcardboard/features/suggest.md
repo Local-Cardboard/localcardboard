@@ -50,7 +50,7 @@ Expect 200 JSON, `ok: true`, the decoded `query` and `Cache-Control: public, max
 
 - The typo has `mode: "name"` and `confident: true`. Require Lightning Bolt as the first name and face. Compare count, order, names and tiers with the command (at most ten names). Require distinct `cardKey` values. Search with `$V search 'Lightning Bolt'` and [open the first suggestion's key](cards.md).
 - Syntax has `mode: "syntax"` with neither `names` nor `confident`. Empty and unreadable text have `mode: "name"`, `names: []` and `confident: false`.
-- A 200 ms timeout gives the same empty name result with `no-store` and `late: true`. Save it and retry. The [endpoint test](../../../../test/suggest-endpoint.test.ts) forces this case. For 503 see [pending work](search-daemon.md#check-a-pending-publication) and [database and fallback settings](health.md#gotchas).
+- A 200 ms timeout gives the same empty name result with `no-store` and `late: true`. Save it and retry. The [endpoint test](../../../../apps/api/test/suggest-endpoint.test.ts) forces this case. For 503 see [pending work](search-daemon.md#check-a-pending-publication) and [database and fallback settings](health.md#gotchas).
 
 ### Score both lists
 
@@ -66,4 +66,4 @@ On unchanged full card data require exit 0. Compare entry and held-out counts, t
 
 - `--write-cards` rewrites golden test fixtures. Leave it off for verification.
 - `bench:suggest` overwrites `.next`. Follow the [site steps](../SKILL.md#site) to stop the site before the benchmark and rebuild it afterward.
-- Run the [typing probe](../../../../deploy/check/suggest-load.mjs) for eight players on the [rehearsal box](../../../../docs/agents/server.md#check-the-rush-with-both-readers-frozen) with both readers running, then paused with fallback on. Require zero `non200` and `late`, compare `foundAt6to8Letters` and resume both readers.
+- Run the [typing probe](../../../../apps/api/deploy/check/suggest-load.mjs) for eight players on the [rehearsal box](../../../../docs/agents/server.md#check-the-rush-with-both-readers-frozen) with both readers running, then paused with fallback on. Require zero `non200` and `late`, compare `foundAt6to8Letters` and resume both readers.

@@ -1,0 +1,32 @@
+:root {
+  color-scheme: light;
+  --gap: 12px;
+}
+body {
+  margin: 0;
+  font: 1rem/1.5 system-ui;
+  background: #fafaf8;
+  color: #1f2926;
+}
+main {
+  max-width: 38rem;
+  margin: 5rem auto;
+  padding: 1.25rem;
+}
+ul {
+  display: grid;
+  gap: var(--gap);
+  list-style: none;
+  padding: 0;
+}
+li {
+  padding: 1rem;
+  background: white;
+  border-left: 0.24rem solid #365749;
+}
+button {
+  color: white;
+  background: #365749;
+  border: 0;
+  padding: 0.5rem 1rem;
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "globalDependencies": [
+    "tsconfig*.json",
+    "bunfig.toml",
+    "bun.lock",
+    "package.json",
+    ".nvmrc",
+    "oxlint*",
+    ".oxfmtrc.jsonc",
+    "docs/api/**",
+    "deploy/dev/**",
+    ".github/dev-sync-alert.ts",
+    "tooling/**"
+  ],
+  "globalEnv": ["BENCH_PLATFORM", "CI", "NODE_ENV", "TZ", "LANG", "NEXT_PUBLIC_*"],
+  "globalPassThroughEnv": ["NEXT_TELEMETRY_DISABLED", "DO_NOT_TRACK", "NO_COLOR"],
+  "tasks": {
+    "lint": { "dependsOn": ["^typecheck"], "outputs": [] },
+    "typecheck": { "dependsOn": ["^typecheck"], "outputs": [] },
+    "build": {
+      "dependsOn": ["^typecheck"],
+      "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**", "!.next/lcb-dev-build"]
+    },
+    "@lcb/web#typecheck": {
+      "dependsOn": ["^typecheck"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.css", "!public/**"],
+      "outputs": []
+    },
+    "@lcb/web#test": {
+      "dependsOn": ["^typecheck"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.css", "!public/**"],
+      "outputs": []
+    },
+    "@lcb/api#test": { "cache": false }
+  }
+}

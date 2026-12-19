@@ -90,7 +90,7 @@ Use the [same setup and rush block](#check-the-search-standby). Start the site w
 
 ## Time broad searches
 
-Use a quiet [box site](#load-probes) with the full catalog and enough offers within 30 miles of Tulsa to fill page one (175 cards) for every [query](../../src/tools/bench/broad-searches.txt).
+Use a quiet [box site](#load-probes) with the full catalog and enough offers within 30 miles of Tulsa to fill page one (175 cards) for every [query](../../apps/api/src/tools/bench/broad-searches.txt).
 
 1. Use one published daemon with `LCB_SEARCH_FALLBACK=off`. Run `$B probe deploy/check/broad-search.mjs "$URL" daemon`.
 2. Restart the same site with both socket settings empty. Run `$B probe deploy/check/broad-search.mjs "$URL" postgres`. Restore the original settings and restart.
@@ -119,7 +119,7 @@ Check stock separately. `/api/health` can stay green through a missed delivery. 
 
 Use a migrated [box database](#the-rehearsal-box) with `rehearsal-tulsa` listed. The `rehearsal` account needs import and [publication rights](database.md#publish-pending-imports), a verified daemon and snapshot it owns, and read access to the stock file.
 
-Create `/srv/stock/target` inside the box as a root-only systemd environment file with this copy's `DATABASE_URL`, `LCB_SEARCH_SOCKET` and absolute `LCB_SEARCH_SNAPSHOT`. The [timers](../../deploy/check/schedule-stock.sh) discard `LCB_SEARCH_FULL_BUILD`.
+Create `/srv/stock/target` inside the box as a root-only systemd environment file with this copy's `DATABASE_URL`, `LCB_SEARCH_SOCKET` and absolute `LCB_SEARCH_SNAPSHOT`. The [timers](../../apps/api/deploy/check/schedule-stock.sh) discard `LCB_SEARCH_FULL_BUILD`.
 
 Start with no file or import history for this synthetic shop. Set `FIRST` to the first due date in Tulsa. Yesterday gives an immediate missed deadline. Save the date for reboots.
 
@@ -129,7 +129,7 @@ $B exec "/checkout/deploy/check/schedule-stock.sh $FIRST"
 $B exec "systemctl list-timers 'lcb-*'"
 ```
 
-Both timers start now. The import runs daily at 6 am America/Chicago. The [check](../../deploy/check/check-stock.ts) runs at minute 01 and every five minutes after. By 6 am each day from `FIRST`, require an accepted file dated since local midnight. A late file counts for its own day. An empty list counts. Rejection or unconfirmed publication can alert before the first deadline.
+Both timers start now. The import runs daily at 6 am America/Chicago. The [check](../../apps/api/deploy/check/check-stock.ts) runs at minute 01 and every five minutes after. By 6 am each day from `FIRST`, require an accepted file dated since local midnight. A late file counts for its own day. An empty list counts. Rejection or unconfirmed publication can alert before the first deadline.
 
 Run this check now and after every retry. Initially expect `missed` and one local alert. Read the latest journal entry for the current cause. The capture starts at the first alert and records one alert and one recovery per incident, even across restarts.
 
@@ -177,7 +177,7 @@ Stop both timers with `$B exec 'systemctl stop lcb-import-rehearsal-tulsa.timer 
 
 ## Rehearse a restore
 
-Only the rootless box owner runs [recovery](../../deploy/check/recover.sh), as root inside the box. **Use only trusted local dumps you made.** They execute SQL as the database administrator. Checksums detect damage but cannot authenticate a backup. Keep traffic and timers off. Stop on any error.
+Only the rootless box owner runs [recovery](../../apps/api/deploy/check/recover.sh), as root inside the box. **Use only trusted local dumps you made.** They execute SQL as the database administrator. Checksums detect damage but cannot authenticate a backup. Keep traffic and timers off. Stop on any error.
 
 ### Prepare the copy
 
@@ -283,7 +283,7 @@ $B exec '/checkout/deploy/check/recover.sh restore morning recover_first' &&
   echo "$(( $(date +%s) - start )) seconds from export through the click check"
 ```
 
-Expect a backup age in seconds. Recovery verifies checksums and migration hashes before creating the database. It then compares restored migrations, counts and [record digests](../../deploy/check/recovery.sql) for shops, printings, stock lines, arrivals and clicks. Require a rebuilt, published snapshot with a verified generation and a complete health reply from the recovered loopback site with fallback off.
+Expect a backup age in seconds. Recovery verifies checksums and migration hashes before creating the database. It then compares restored migrations, counts and [record digests](../../apps/api/deploy/check/recovery.sql) for shops, printings, stock lines, arrivals and clicks. Require a rebuilt, published snapshot with a verified generation and a complete health reply from the recovered loopback site with fallback off.
 
 ### Check the recovered site
 
@@ -300,6 +300,6 @@ Save the backup age, later changes, visits, sampled disk peak and elapsed time i
 
 **On failure**, keep traffic off. Inspect the failed step and unit journals. Stop surviving units for that attempt. Preserve its directory and database. Retry a good export under a fresh name such as `recover_second`. For damage or incompatibility use a known good backup with its matching checkout.
 
-For [failure and retry tests](../../deploy/check/test-recovery.sh), load the same seed in a fresh box. Leave the source site off. Define only the function above. Skip the source visit and journal check. Run `$B exec /checkout/deploy/check/test-recovery.sh`. After success, run `check_card_visit recover_retry`.
+For [failure and retry tests](../../apps/api/deploy/check/test-recovery.sh), load the same seed in a fresh box. Leave the source site off. Define only the function above. Skip the source visit and journal check. Run `$B exec /checkout/deploy/check/test-recovery.sh`. After success, run `check_card_visit recover_retry`.
 
 [Save evidence and tear down](#the-rehearsal-box) each box, including failed runs. This sets no production recovery target. **Ronny must review the results and approve any traffic switch.**

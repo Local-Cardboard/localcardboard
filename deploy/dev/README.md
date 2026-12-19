@@ -9,7 +9,7 @@ Keep its commit and tracked files unchanged through the first switch so the upda
 Run these checks from the API repo. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.
 The [failure tests](test-sync.sh) use one local API repo and stand-ins for CI, builds and services.
 They check failed and stale CI, legacy receipts and holds, a recorded API contract check, a migration, a failed build, a moving branch, rollback, interruption and repeated updates.
-The [route tests](../../test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
+The [route tests](../../apps/api/test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
 shellcheck deploy/dev/*.sh

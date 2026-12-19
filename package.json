@@ -7,77 +7,42 @@
   "engines": {
     "node": ">=24 <25"
   },
-  "scripts": {
-    "dev": "next dev -H 127.0.0.1",
-    "build": "next build",
-    "start": "next start -H 127.0.0.1",
-    "lint": "next typegen && oxlint --type-aware --max-warnings 0 && oxfmt --check . && knip --no-progress && knip --production --no-progress",
-    "format": "oxfmt --write .",
-    "prepare": "simple-git-hooks",
-    "typecheck": "next typegen && bun check --no-script",
-    "test": "vitest run",
-    "check:guides": "node src/tools/check-guides.ts",
-    "contract:types": "tsx src/tools/contract-types.ts",
-    "scan:secrets": "command -v gitleaks >/dev/null || { echo 'scan:secrets: gitleaks is not installed, so nothing was scanned. Install it with: sudo agent-pkg-install gitleaks' >&2; exit 1; }; gitleaks git --no-banner --no-color --redact --verbose --log-opts=HEAD",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/db/migrate.ts",
-    "import:scryfall": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/scryfall.ts",
-    "import:prices": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/prices.ts",
-    "import:tags": "NODE_OPTIONS='--max-old-space-size=256 --max-semi-space-size=4' tsx src/imports/tags.ts",
-    "import:shops": "tsx src/imports/shops.ts",
-    "import:stock": "tsx src/imports/stock.ts",
-    "search": "tsx src/db/search/command.ts",
-    "suggest": "tsx src/db/search/suggest-command.ts",
-    "deck": "tsx src/lib/deck/command.ts",
-    "dev-stock": "tsx src/db/search/dev-stock.ts",
-    "dev:drift": "tsx src/tools/dev-drift.ts",
-    "dev:assets": "tsx src/tools/dev-assets-server.ts",
-    "searchd:closed-sql": "tsx src/db/search/closed-sql.ts",
-    "searchd:build": "cargo build --manifest-path searchd/Cargo.toml --release",
-    "searchd:test": "cargo test --manifest-path searchd/Cargo.toml",
-    "searchd:snapshot": "tsx src/tools/searchd-snapshot.ts",
-    "searchd:publish": "tsx src/db/publish-search.ts",
-    "searchd:serve": "searchd/target/release/lcb-search serve",
-    "scryfall:search": "tsx src/tools/scryfall-search.ts",
-    "scryfall:get": "tsx src/tools/scryfall-get.ts",
-    "side-by-side": "tsx src/tools/side-by-side.ts",
-    "eval:suggest": "tsx src/tools/suggest-eval.ts",
-    "bench:suggest": "tsx src/tools/suggest-bench.ts",
-    "bench:search": "tsx src/tools/search-bench.ts",
-    "bench:deck": "tsx src/tools/deck-bench.ts",
-    "audit:tests": "tsx src/tools/test-audit.ts"
+  "overrides": {
+    "minimatch@^10.0.0": "^11.0.1"
   },
-  "dependencies": {
-    "drizzle-orm": "1.0.0-rc.5",
-    "next": "16.4.5",
-    "pg": "8.23.1",
-    "pg-copy-streams": "7.0.0",
-    "postgres": "4.1.1",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "zod": "4.6.7"
+  "trustedDependencies": [],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "prepare": "simple-git-hooks",
+    "scan:secrets": "command -v gitleaks >/dev/null || { echo 'scan:secrets: gitleaks is not installed, so nothing was scanned. Install it with: sudo agent-pkg-install gitleaks' >&2; exit 1; }; gitleaks git --no-banner --no-color --redact --verbose --log-opts=HEAD",
+    "format": "oxfmt --write .",
+    "check:guides": "node apps/api/src/tools/check-guides.ts",
+    "lint": "next typegen apps/api && next typegen apps/web && oxlint --type-aware --max-warnings 0 && oxfmt --check . && knip --no-progress && knip --production --no-progress",
+    "typecheck": "bun check --no-script && npm --prefix apps/api run typecheck && npm --prefix apps/web run typecheck",
+    "check:common": "oxlint --type-aware --max-warnings 0 .github docs/api deploy/dev packages/contracts oxlint.config.ts oxlint-local-rules.mjs tooling && oxfmt --check . && tsrs --noEmit --incremental false && knip --no-progress && knip --production --no-progress",
+    "contract:types": "npm --prefix apps/api run contract:types --",
+    "test": "npm --prefix apps/api test --",
+    "build": "npm --prefix apps/api run build",
+    "db:migrate": "npm --prefix apps/api run db:migrate",
+    "import:scryfall": "npm --prefix apps/api run import:scryfall --",
+    "search": "npm --prefix apps/api run search --",
+    "affected": "turbo run build --affected --dry=json --cache=local:rw"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.5.12",
-    "@electric-sql/pglite-postgis": "0.2.12",
     "@types/node": "24.19.2",
-    "@types/pg": "8.23.1",
-    "@types/pg-copy-streams": "1.2.5",
-    "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
-    "drizzle-kit": "1.0.0-rc.5",
-    "fast-check": "4.10.3",
     "knip": "6.45.1",
     "lint-staged": "17.6.0",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
     "simple-git-hooks": "2.14.0",
     "tsrs": "7.1.0-beta.tsrs4",
-    "tsx": "4.23.15",
     "typescript": "6.0.3",
-    "vitest": "5.0.5"
+    "next": "16.4.5",
+    "turbo": "2.11.17"
   },
-  "trustedDependencies": [],
   "simple-git-hooks": {
     "preserveUnused": [
       "post-commit",
@@ -85,14 +50,11 @@
       "post-merge",
       "post-rewrite"
     ],
-    "pre-push": "if [ -f src/tools/pre-push.ts ]; then node src/tools/pre-push.ts \"$@\"; else echo 'pre-push: this checkout has no src/tools/pre-push.ts, so nothing is checked.'; fi",
-    "pre-commit": "if [ ! -x node_modules/.bin/next ] || [ ! -x node_modules/.bin/lint-staged ]; then echo 'pre-commit: this checkout has no installed dependencies, so nothing was checked and nothing was committed. Run: bun install --frozen-lockfile' >&2; exit 1; fi; node_modules/.bin/next typegen && node_modules/.bin/lint-staged && (npm run -s check:guides || echo 'Guide check failed. Run npm run check:guides to see the warnings.' >&2)"
+    "pre-push": "node apps/api/src/tools/pre-push.ts \"$@\"",
+    "pre-commit": "if [ ! -x node_modules/.bin/next ] || [ ! -x node_modules/.bin/lint-staged ]; then echo 'pre-commit: this checkout has no installed dependencies, so nothing was checked and nothing was committed. Run: bun install --frozen-lockfile' >&2; exit 1; fi; node_modules/.bin/next typegen apps/api && node_modules/.bin/next typegen apps/web && node_modules/.bin/lint-staged && (npm run -s check:guides || echo 'Guide check failed. Run npm run check:guides to see the warnings.' >&2)"
   },
   "lint-staged": {
     "*": "oxfmt --check --no-error-on-unmatched-pattern",
     "*.{ts,tsx,js,mjs}": "oxlint --type-aware --max-warnings 0 --no-error-on-unmatched-pattern"
-  },
-  "overrides": {
-    "minimatch@^10.0.0": "^11.0.1"
   }
 }

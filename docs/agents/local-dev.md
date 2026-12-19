@@ -157,7 +157,7 @@ Omit `--checkout` to inspect the checkout you run from.
 npm run dev:drift -- --checkout "$HOME/localcardboard"
 ```
 
-The [check](../../src/tools/dev-drift.ts) fetches `origin/main`. Use `--no-fetch` for inspection against the cached revision.
+The [check](../../apps/api/src/tools/dev-drift.ts) fetches `origin/main`. Use `--no-fetch` for inspection against the cached revision.
 Exit 1 means drift or a failed check. Confirm the checkout and database belong together before running repairs.
 
 ```sh
@@ -194,7 +194,7 @@ curl -fsS http://127.0.0.1:3011/health
 
 From the API checkout with Node 24, check the explicit database name in the main process environment.
 Repeat with `lcb-dev-assets.service`. Both should name the same database.
-The [name helper](../../test/test-database.ts) uses the last decoded `database` query value when present, otherwise the decoded path.
+The [name helper](../../apps/api/test/test-database.ts) uses the last decoded `database` query value when present, otherwise the decoded path.
 
 ```sh
 pid=$(systemctl --user show --property=MainPID --value lcb-player-api.service)

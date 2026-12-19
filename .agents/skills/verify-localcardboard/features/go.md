@@ -54,7 +54,7 @@ $V run invalid -- curl -q -sSi -A "$FIREFOX" "$BASE/api/go?shop=$SHOP&from=nonse
 counts
 ```
 
-Use the [endpoint tests](../../../../test/go-endpoint.test.ts) for other user agents, headers, HEAD, unlisted shops, NUL and unknown IDs.
+Use the [endpoint tests](../../../../apps/api/test/go-endpoint.test.ts) for other user agents, headers, HEAD, unlisted shops, NUL and unknown IDs.
 
 **While searches wait.** The probe needs a listed `board-wipe-owasso` with a shown Lightning Bolt printing in stock from made-up lines only.
 
