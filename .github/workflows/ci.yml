@@ -280,11 +280,15 @@ jobs:
           check_paths rust \
             searchd/ drizzle/ src/db/ src/tools/searchd-snapshot.ts \
             src/app/api/search/ src/app/api/suggest/ src/app/api/health/ src/app/api/daemon-failure.ts \
-            src/lib/stock-import.ts src/lib/search/ src/lib/health/ src/lib/env.ts src/lib/refusal.ts src/lib/scryfall/languages.ts \
+            src/imports/ src/lib/stock-import.ts src/lib/stock-file.ts src/lib/shop-import.ts test/import-command.test.ts \
+            src/lib/scryfall/import.ts src/lib/scryfall/tag-import.ts src/lib/mtgjson/import.ts \
+            src/lib/search/ src/lib/health/ src/lib/env.ts src/lib/refusal.ts src/lib/scryfall/languages.ts \
             data/hidden-tags.json src/lib/hidden-tag-file.ts data/land-lists.json src/lib/land-list-file.ts \
             test/search-coverage.test.ts test/search-daemon.test.ts test/search-publication.test.ts test/search-daemon-fixture.ts \
             test/db.ts test/search-fixtures.ts test/scryfall-fixtures.ts \
-            test/fixtures/scryfall/default-cards.jsonl test/fixtures/suggest-cards.jsonl test/fixtures/suggest-sets.jsonl
+            test/fixtures/search/printings.jsonl test/fixtures/search/mana.jsonl \
+            test/fixtures/search/type-rules.jsonl test/fixtures/search/stat-mana-rules.jsonl \
+            test/fixtures/scryfall/catalogs/ test/fixtures/scryfall/default-cards.jsonl test/fixtures/suggest-cards.jsonl test/fixtures/suggest-sets.jsonl
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -364,13 +368,19 @@ jobs:
       # leaves an lcb-search built from this tree. A failed build leaves none, so
       # the daemon tests skip, and this step says so in a warning.
       - name: Search daemon (warning)
+        id: daemon
         if: steps.changes.outputs.rust == 'true'
         continue-on-error: true
         timeout-minutes: 5
         working-directory: searchd
         run: |
           rm -f target/debug/lcb-search target/release/lcb-search
-          trap '[ -x target/debug/lcb-search ] || echo "::warning title=Search daemon::No lcb-search was built from this tree, so Test skips the daemon tests."' EXIT
+          warn_skipped() {
+            message="Search daemon tests skipped. No lcb-search was built from this tree."
+            echo "::warning title=Search daemon::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap warn_skipped EXIT
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 --component clippy,rustfmt
             export PATH="$HOME/.cargo/bin:$PATH"
@@ -379,6 +389,9 @@ jobs:
             rustup default 1.100.1
           fi
           cargo build --locked
+          test -x target/debug/lcb-search
+          trap - EXIT
+          echo "built=true" >> "$GITHUB_OUTPUT"
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
@@ -390,6 +403,8 @@ jobs:
       - name: Test
         if: steps.changes.outputs.docs_only != 'true'
         env:
+          # Require comparisons after a build, even if a later Rust check warned.
+          LCB_SEARCH_DAEMON_TESTS: ${{ steps.daemon.outputs.built == 'true' && 'required' || '' }}
           # test/version-bump.test.ts compares a PR with main as it is now, the base
           # Detect what changed uses, and reads its body for the version bump exemption.
           # The body is the one the event carried, so an edited body counts from the
