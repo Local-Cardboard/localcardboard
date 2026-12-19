@@ -6,8 +6,25 @@ import { changeOf, type RepoComparison } from "./pr-change";
 // Scryfall or MTGJSON raises it, unless the change says one of its two phrases.
 export const EXEMPTION = "no version bump: nothing Scryfall or MTGJSON can see changed";
 const TOOLS_EXEMPTION = "no version bump: tools only";
-const TALKS_TO_SCRYFALL_OR_MTGJSON =
-  /^(src\/lib\/http-client\/index\.ts$|src\/lib\/scryfall\/|src\/lib\/mtgjson\/|src\/imports\/(?:scryfall|prices|tags)\.ts$)/;
+// Keep direct callers and request inputs explicit. Other tools use the same
+// client for unrelated hosts, and Moxfield has its own transport.
+const REQUEST_FILES = new Set([
+  "src/lib/version.ts",
+  "src/lib/http-client/index.ts",
+  "src/lib/http-client/scryfall-pace.ts",
+  "src/lib/http-client/scryfall-refusal.ts",
+  "src/lib/http-client/scryfall-transport.ts",
+  "src/imports/scryfall.ts",
+  "src/imports/prices.ts",
+  "src/imports/tags.ts",
+  "src/tools/scryfall-get.ts",
+  "src/tools/scryfall-search.ts",
+  "src/tools/dev-assets.ts",
+  "src/tools/dev-assets-server.ts",
+  "src/tools/side-by-side.ts",
+  "src/tools/side-by-side.txt",
+  "src/db/search/side-by-side.ts",
+]);
 // Only agent tools run these, never the site or an import.
 const RUN_ONLY_BY_TOOLS: readonly string[] = [
   "src/lib/scryfall/saved-answers.ts",
@@ -31,7 +48,12 @@ export function checkVersionBump({
   headVersion: string;
   exemptionText: string;
 }): VersionBumpResult {
-  const files = changedFiles.filter((file) => TALKS_TO_SCRYFALL_OR_MTGJSON.test(file));
+  const files = changedFiles.filter(
+    (file) =>
+      file.startsWith("src/lib/scryfall/") ||
+      file.startsWith("src/lib/mtgjson/") ||
+      REQUEST_FILES.has(file),
+  );
   if (files.length === 0) return { kind: "not-triggered" };
   if (compareVersions(headVersion, baseVersion) > 0) {
     return { kind: "bumped", from: baseVersion, to: headVersion };
