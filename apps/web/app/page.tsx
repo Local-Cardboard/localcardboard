@@ -12,7 +12,7 @@ const shops: SearchShop[] = [
 
 export default function Home() {
   return (
-    <main>
+    <main style={{ lineHeight: 1.5 }}>
       <h1>Local Cardboard</h1>
       <p>Sample shops and prices for a fictional card. No live stock.</p>
       <ul>
