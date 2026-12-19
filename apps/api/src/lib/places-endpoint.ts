@@ -31,7 +31,7 @@ for (const line of data.trimEnd().split("\n")) {
     lng: Number(lng),
   };
   const normalized = key(place.name);
-  const prefix = normalized.substring(0, 2);
+  const prefix = normalized.slice(0, 2);
   const group = groups.get(prefix) ?? [];
   const label = state ? normalized + " " + state.toLowerCase() : normalized;
   group.push({ name: normalized, label, place });
