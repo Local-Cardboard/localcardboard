@@ -3,7 +3,6 @@
   "globalDependencies": [
     "tsconfig*.json",
     "bunfig.toml",
-    "bun.lock",
     "package.json",
     ".nvmrc",
     "oxlint*",
@@ -16,22 +15,33 @@
   "globalEnv": ["BENCH_PLATFORM", "CI", "NODE_ENV", "TZ", "LANG", "NEXT_PUBLIC_*"],
   "globalPassThroughEnv": ["NEXT_TELEMETRY_DISABLED", "DO_NOT_TRACK", "NO_COLOR"],
   "tasks": {
-    "lint": { "dependsOn": ["^typecheck"], "outputs": [] },
-    "typecheck": { "dependsOn": ["^typecheck"], "outputs": [] },
+    "lint": {
+      "dependsOn": ["^typecheck"],
+      "outputs": [],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"]
+    },
+    "typecheck": {
+      "dependsOn": ["^typecheck"],
+      "outputs": [],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"]
+    },
     "build": {
       "dependsOn": ["^typecheck"],
-      "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**", "!.next/lcb-dev-build"]
+      "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**", "!.next/lcb-dev-build"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"]
     },
     "@lcb/web#typecheck": {
       "dependsOn": ["^typecheck"],
-      "inputs": ["$TURBO_DEFAULT$", "!**/*.css", "!public/**"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.css", "!public/**", ".env*"],
       "outputs": []
     },
     "@lcb/web#test": {
       "dependsOn": ["^typecheck"],
-      "inputs": ["$TURBO_DEFAULT$", "!**/*.css", "!public/**"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.css", "!public/**", ".env*"],
       "outputs": []
     },
-    "@lcb/api#test": { "cache": false }
+    "@lcb/api#test": {
+      "cache": false
+    }
   }
 }

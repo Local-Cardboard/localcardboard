@@ -12,6 +12,8 @@ function select() {
   const paths = changes();
   if (
     !paths.length ||
+    paths.includes("apps/api/src/tools/contract-types.ts") ||
+    paths.includes("apps/api/src/lib/contract.ts") ||
     paths.some(
       (p) =>
         !p.startsWith("apps/web/") &&

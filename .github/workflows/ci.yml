@@ -294,6 +294,7 @@ jobs:
           echo "PROOF base=$(git rev-parse HEAD^1) head=$HEAD_SHA merge=$GITHUB_SHA tree=$(git rev-parse "HEAD^{tree}") event_base=$BASE_SHA"
           git diff --no-renames --name-status HEAD^1 HEAD --
           echo "TOOLS node=$(node --version) cpus=$(nproc) os=$(uname -m)"
+          lscpu | grep -E "^(Model name|CPU.s.):" || true
 
       # Looks for key-shaped strings with gitleaks and the rules in .gitleaks.toml. On a PR
       # it scans the commits the PR adds: those in the PR merged into main that main lacks.
@@ -337,9 +338,11 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.before }}
         run: |
-          echo "BENCH_PLATFORM=$(uname -sm)-$(node -v)-$(bun -v)" >> "$GITHUB_ENV"
+          echo "BENCH_PLATFORM=$(uname -sm)-$(node -v)-$(bun -v)-$(sha256sum bun.lock | cut -d " " -f1)" >> "$GITHUB_ENV"
           echo "TOOLS bun=$(bun -v)"
+          node_modules/.bin/turbo --version
           bun tooling/select.mjs
+          grep -Eq '^(api|web)=true$' "$GITHUB_OUTPUT"
 
       - name: Guide references (warning)
         continue-on-error: true
@@ -394,11 +397,11 @@ jobs:
         if: steps.plan.outputs.web == 'true'
         run: node_modules/.bin/turbo run build --filter=@lcb/web --cache=local:rw --output-logs=full
 
-      - name: Api lint
+      - name: API lint
         if: steps.plan.outputs.api == 'true'
         run: node_modules/.bin/turbo run lint --filter=@lcb/api --cache=local:rw --output-logs=full
 
-      - name: Api typecheck
+      - name: API typecheck
         if: steps.plan.outputs.api == 'true'
         run: node_modules/.bin/turbo run typecheck --filter=@lcb/api --cache=local:rw --output-logs=full
 
@@ -502,7 +505,7 @@ jobs:
           key: mb379b-api-next-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/api/**/*.ts', 'apps/api/**/*.tsx', 'apps/api/**/*.css', 'packages/contracts/*.ts', 'docs/api/contract.ts', 'tsconfig.base.json', '!**/node_modules/**', '!**/.next/**', '!**/next-env.d.ts') }}
           restore-keys: mb379b-api-next-${{ hashFiles('bun.lock') }}-
 
-      - name: Api build
+      - name: API build
         if: steps.plan.outputs.api == 'true'
         run: node_modules/.bin/turbo run build --filter=@lcb/api --cache=local:rw --output-logs=full
 
