@@ -6,7 +6,7 @@ Follow the [installation guide](../../deploy/dev/README.md) on the Linux dev mac
 The [timer](../../deploy/dev/lcb-dev-sync.timer) schedules the first check one minute after activation and the next five minutes after the sync service becomes inactive.
 Keep the original checkout unchanged while it serves traffic or provides rollback.
 
-The [updater](../../deploy/dev/sync.sh) watches only `Local-Cardboard/localcardboard-api`.
+The [updater](../../deploy/dev/sync.sh) watches only `Local-Cardboard/localcardboard`.
 Before and after verification it requires a successful `ci.yml` push run for the exact commit and checks that `main` still points to it.
 Changes under `drizzle` need a separate rollout. Changes to the published API contract need [a recorded check](#check-a-changed-contract).
 The updater builds and tests a candidate against a disposable database. It checks the dev database for drift without migrating it.

@@ -54,6 +54,7 @@ class WeeklyHealth(unittest.TestCase):
         self.assertIn("Runs observed: 3.", text)
         self.assertIn("Runs with reruns: 1. [1]", text)
         self.assertIn("latest attempt: [2]", text)
+        self.assertIn("[2](https://github.com/Local-Cardboard/localcardboard/actions/runs/2)", text)
         self.assertNotIn("/runs/3)", text)
         self.assertIn("| Runs (latest) | 1 | 1 | 0 | 1 | 0 | 0 |", text)
         self.assertIn("| Test | 1 | 2 | 0 | 1 | 0 | 0 |", text)

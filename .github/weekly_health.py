@@ -7,7 +7,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-REPO = "Local-Cardboard/localcardboard-api"
+REPO = "Local-Cardboard/localcardboard"
 BASE = f"https://github.com/{REPO}"
 AUDITS = ("Audit dependencies", "Rust advisories (warning)")
 CI_STEPS = (

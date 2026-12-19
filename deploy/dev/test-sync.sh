@@ -17,7 +17,7 @@ cd "$HOME"
 git config --global user.email dev@example.invalid
 git config --global user.name Test
 git init -qb main api
-git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard-api.git
+git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard.git
 commit() { git -C api add . && git -C api commit -qm "$1"; }
 echo schema > api/drizzle/schema
 echo contract > api/docs/api/contract.ts
@@ -60,7 +60,7 @@ cat >bin/gh <<'SH'
 #!/bin/bash
 sha=$(git -C "$HOME/api" rev-parse HEAD)
 if [[ -f $HOME/pinned ]]; then sha=$(cat "$HOME/pinned"); fi
-path=repos/Local-Cardboard/localcardboard-api/actions/workflows/ci.yml/runs
+path=repos/Local-Cardboard/localcardboard/actions/workflows/ci.yml/runs
 [[ $1 == api && $2 == "$path?branch=main&event=push&head_sha=$sha&per_page=1" ]] || exit 1
 [[ ! -f $HOME/red ]] || exit 1
 [[ ! -f $HOME/empty ]] || exit 0

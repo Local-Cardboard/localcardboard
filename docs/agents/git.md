@@ -43,7 +43,7 @@ From Dec 1, 2026 to the grant's expiry on Dec 30:
 
 ## Weekly health
 
-Open a [Weekly health](https://github.com/Local-Cardboard/localcardboard-api/actions/workflows/weekly-health.yml) run summary in GitHub Actions. Choose **Run workflow** on `main` for a fresh report.
+Open a [Weekly health](https://github.com/Local-Cardboard/localcardboard/actions/workflows/weekly-health.yml) run summary in GitHub Actions. Choose **Run workflow** on `main` for a fresh report.
 
 Missing evidence never counts as a pass. Partial counts cover only observed runs and complete job lookups. A passing rerun can hide an earlier failure. Reruns and repeated failures alone don’t prove flakiness. Compare individual test results under the same conditions.
 

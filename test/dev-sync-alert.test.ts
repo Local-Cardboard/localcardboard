@@ -56,7 +56,9 @@ describe("the dev sync alert", () => {
     for (const part of [STREAK.reason, STREAK.since, STREAK.api, STREAK.served]) {
       expect(text).toContain(part);
     }
-    expect(text).toContain("docs/agents/local-dev.md#update-the-dev-api");
+    expect(text).toContain(
+      "https://github.com/Local-Cardboard/localcardboard/blob/main/docs/agents/local-dev.md#update-the-dev-api",
+    );
     expect(text).toContain("docs/agents/local-dev.md#check-a-changed-contract");
     expect(text).toContain("The shared dev API may be behind main.");
     expect(text).toContain("**Done when:**");
