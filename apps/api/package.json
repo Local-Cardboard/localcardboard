@@ -32,8 +32,7 @@
     "tsrs": "7.1.0-beta.tsrs4",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
-    "vitest": "5.0.5",
-    "escape-string-regexp": "5.0.0"
+    "vitest": "5.0.5"
   },
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
