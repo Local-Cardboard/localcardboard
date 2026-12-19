@@ -1,5 +1,5 @@
 [Unit]
-Description=Check the web app before updating the Local Cardboard dev API
+Description=Verify and update the Local Cardboard dev API from main
 
 [Service]
 Type=oneshot

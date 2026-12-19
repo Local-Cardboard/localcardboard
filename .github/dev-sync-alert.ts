@@ -138,7 +138,7 @@ const dryRun: Send = async (query, variables) => {
 function describe(streak: Streak, before: Issue | undefined): string {
   return `**What's wrong:** Every run of the dev API updater has failed since ${streak.since}. The last one stopped with \`${streak.reason}\`. The dev API still serves API commit \`${streak.served}\`, while \`main\` offers \`${streak.api}\`.${before ? ` The same alert was filed before as [${before.identifier}](${before.url}), now closed.` : ""}
 
-**Why it matters:** Web changes tested against the shared dev API meet an old build, and the updater fails again every five minutes.
+**Why it matters:** The shared dev API may be behind main. The updater retries every five minutes.
 
 **Done when:** A run of \`lcb-dev-sync.service\` succeeds, or the timer is paused on purpose with the reason recorded here.
 
@@ -146,7 +146,7 @@ function describe(streak: Streak, before: Issue | undefined): string {
 
 +++ Agent notes
 
-- Guide: [keep the dev API in sync with web](${GUIDE}#keep-the-dev-api-in-sync-with-web). A contract change needs [a recorded check](${GUIDE}#check-a-changed-contract).
+- Guide: [update the dev API](${GUIDE}#update-the-dev-api). A contract change needs [a recorded check](${GUIDE}#check-a-changed-contract).
 - Evidence: \`journalctl --user -u lcb-dev-sync.service -n 30\` on the dev machine.
 - Related: LCB-385${before ? `, ${before.identifier}` : ""}.
 

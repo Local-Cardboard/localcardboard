@@ -1,5 +1,5 @@
 [Unit]
-Description=Watch the Local Cardboard main branches for compatible dev updates
+Description=Check Local Cardboard API main for dev updates
 
 [Timer]
 OnActiveSec=1min
