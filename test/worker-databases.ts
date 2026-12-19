@@ -96,7 +96,7 @@ export function templateDatabaseName(base: string): string {
   return databaseName(new URL(templateUrl(base)));
 }
 
-// root is the checkout: the global setup runs in the directory Vitest was started from.
+// Vitest's project root holds the backend migrations, even when it's below the Git root.
 async function migrateTemplate(base: string, root: string): Promise<void> {
   const url = templateUrl(base);
   await createDatabase(base, url);
@@ -167,13 +167,13 @@ async function dropLocalBase(base: string): Promise<void> {
 
 // The folder of every checkout of the repository at root, or undefined when git can't say.
 export function listedCheckouts(root: string): string[] | undefined {
-  const listed = spawnSync("git", ["worktree", "list", "--porcelain"], {
+  const listed = spawnSync("git", ["worktree", "list", "--porcelain", "-z"], {
     cwd: root,
     encoding: "utf8",
   });
   if (listed.status !== 0) return undefined;
   return listed.stdout
-    .split("\n")
+    .split("\0")
     .flatMap((line) => (line.startsWith("worktree ") ? [line.slice("worktree ".length)] : []));
 }
 

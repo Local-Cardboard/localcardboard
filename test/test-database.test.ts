@@ -1,11 +1,18 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openTestDatabase } from "./db";
+import { gitFixtureEnv } from "./git-fixture";
 import {
   assertSafeTestDatabase,
   chooseTestDatabase,
+  databaseName,
   localBaseDatabaseName,
   staleTestDatabases,
 } from "./test-database";
+import { listedCheckouts, workerDatabaseUrl } from "./worker-databases";
 
 const refusal = (name: string) => `never point DATABASE_URL at ${name}.`;
 
@@ -78,11 +85,47 @@ describe("chooseTestDatabase", () => {
     expect(chooseTestDatabase(env, "checkout", true)).toEqual({ kind: "pglite" });
   });
 
-  it("uses a database named for the checkout through the local socket", () => {
-    expect(chooseTestDatabase({}, "t3-dc707d8f", true)).toEqual({
-      kind: "local",
-      url: "postgresql:///lcb_test_t3_dc707d8f?host=/var/run/postgresql",
-    });
+  it("keeps each worktree's base and workers when the config moves into apps/api", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "lcb-databases-")));
+    const first = join(dir, "one", "same name");
+    const second = join(dir, "two\nlines", "same name");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: dir, env: gitFixtureEnv() });
+    try {
+      git("init", "-q", "--template=", first);
+      git("-C", first, "commit", "--allow-empty", "-qm", "start");
+      git("-C", first, "worktree", "add", "-q", "--detach", second);
+      for (const root of [first, second]) mkdirSync(join(root, "apps/api"), { recursive: true });
+
+      const bases = [first, second].map((root) => {
+        const choice = chooseTestDatabase({}, join(root, "apps/api"), true);
+        expect(choice).toEqual(chooseTestDatabase({}, root, true));
+        const base = localBaseDatabaseName(root);
+        expect(choice).toEqual({
+          kind: "local",
+          url: `postgresql:///${base}?host=/var/run/postgresql`,
+        });
+        return base;
+      });
+      expect(bases[0]).not.toBe(bases[1]);
+      const listed = listedCheckouts(join(first, "apps/api"));
+      expect(listed).toEqual([first, second]);
+      const databases = bases.flatMap((base) => [base, `${base}_w0`, `${base}_w2`]);
+      expect(staleTestDatabases(databases, listed!, "running")).toEqual([]);
+      expect(staleTestDatabases(databases, [first], "running")).toEqual(databases.slice(3));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses distinct config directories when Git is unavailable", () => {
+    vi.stubEnv("PATH", "");
+    try {
+      const first = chooseTestDatabase({}, "/one/apps/api", true);
+      expect(first).not.toEqual(chooseTestDatabase({}, "/two/apps/api", true));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("uses PGlite with no DATABASE_URL and no local socket", () => {
@@ -92,11 +135,16 @@ describe("chooseTestDatabase", () => {
 
 describe("localBaseDatabaseName", () => {
   it("is never the card database", () => {
-    expect(localBaseDatabaseName("localcardboard")).toBe("lcb_test_localcardboard");
+    expect(localBaseDatabaseName("/dev/localcardboard")).toMatch(/^lcb_test_localcardboard_/);
   });
 
-  it("leaves room for a worker's suffix inside Postgres's 63 bytes", () => {
-    expect(`${localBaseDatabaseName("Very-Long.".repeat(10))}_w8`.length).toBeLessThanOrEqual(63);
+  it("keeps the distinguishing suffix and room for workers even on long paths", () => {
+    const prefix = "/dev/" + "Very-Long.".repeat(10);
+    const name = localBaseDatabaseName(prefix + "a");
+    expect(name).not.toBe(localBaseDatabaseName(prefix + "b"));
+    const worker = workerDatabaseUrl(`postgresql:///${name}`, "99");
+    expect(databaseName(new URL(worker))).toBe(`${name}_w99`);
+    expect(Buffer.byteLength(`${name}_w99`)).toBeLessThanOrEqual(63);
   });
 });
 

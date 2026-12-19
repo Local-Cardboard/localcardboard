@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,16 +11,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { gitFixtureEnv } from "./git-fixture";
+import { gitFixtureEnv, worktreeRoot } from "./git-fixture";
 
-const HOOK = fileURLToPath(new URL("../src/tools/pre-push.ts", import.meta.url));
+const HOOK = "src/tools/pre-push.ts";
 const NO_COMMIT = "0".repeat(40);
 const TOOLS = ["oxfmt", "oxlint", "tsrs", "knip", "next"];
 const TYPECHECK = "tsrs --noEmit --incremental false";
+const root = worktreeRoot(join(import.meta.dirname, ".."));
 const LINT_STEPS = (
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+  JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
     scripts: { lint: string };
   }
 ).scripts.lint
@@ -46,9 +47,9 @@ function commit(...paths: string[]): void {
   git("commit", "-qam", "change");
 }
 
-function push() {
+function push(script = HOOK) {
   writeFileSync(log, "");
-  const hook = spawnSync(process.execPath, [HOOK, "origin"], {
+  const hook = spawnSync(process.execPath, [script, "origin"], {
     cwd: checkout,
     env,
     encoding: "utf8",
@@ -82,6 +83,8 @@ beforeAll(() => {
     writeFileSync(join(checkout, path), "start\n");
   }
   writeFileSync(join(checkout, ".gitignore"), "node_modules/\n");
+  mkdirSync(join(checkout, "src/tools"));
+  copyFileSync(new URL("../src/tools/pre-push.ts", import.meta.url), join(checkout, HOOK));
   mkdirSync(join(checkout, "node_modules/.bin"), { recursive: true });
   for (const tool of TOOLS) {
     const stub = join(checkout, "node_modules/.bin", tool);
@@ -102,6 +105,24 @@ beforeEach(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the pre-push hook", () => {
+  it("checks the API and the whole repo after moving the backend", () => {
+    mkdirSync(join(checkout, "apps/api"), { recursive: true });
+    git("mv", "src", "apps/api/");
+    writeFileSync(join(checkout, "apps/api/package.json"), "{}");
+    writeFileSync(join(checkout, "apps/api/tsconfig.json"), "{}");
+    git("add", "apps");
+    git("commit", "-qm", "move backend");
+    const { status, stdout, stderr, started } = push(`apps/api/${HOOK}`);
+    expect(status, stdout + stderr).toBe(0);
+    expect(started).toEqual(
+      [
+        ...LINT_STEPS.map((step) => (step === "next typegen" ? "next typegen apps/api" : step)),
+        TYPECHECK,
+        `${TYPECHECK} --project apps/api`,
+      ].sort(),
+    );
+  });
+
   it.each([
     { changed: ["src/lib/cards.ts"] },
     { changed: [EXAMPLE] },
