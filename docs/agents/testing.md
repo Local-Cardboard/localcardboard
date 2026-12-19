@@ -1,6 +1,6 @@
 # Testing
 
-Start with the [player journey](journeys.md) and its endpoint tests. Then run the [verification recipe](../../.agents/skills/verify-localcardboard/features/README.md) on a disposable copy. Keep tests outside that copy. They reset the tables they touch.
+Start with the endpoint tests in [Player journeys](journeys.md). Run the linked recipe on a disposable copy. Keep tests outside that copy. They reset the tables they touch.
 
 ## Running tests
 
