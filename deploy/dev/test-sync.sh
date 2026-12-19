@@ -39,6 +39,7 @@ if [[ $1 == cleanup ]]; then
 fi
 if [[ $1 == run && $2 == build ]]; then
   [[ $* == 'run build -- npm run -s dev:drift -- --fix' ]]
+  git rev-parse HEAD >>"$HOME/builds"
   if [[ -f $HOME/fail-build ]]; then echo 'build failed'; exit 1; fi
   if [[ -f $HOME/late-failure ]]; then touch "$HOME/red"; fi
   if [[ -f $HOME/move-api ]]; then
@@ -104,6 +105,7 @@ if [[ $1 == --candidate ]]; then
   [[ ! -f $HOME/fail-candidate ]] || { echo 'candidate failed'; exit 1; }
   exit 0
 fi
+if [[ -f $HOME/move-live ]]; then git -C "$HOME/api" commit -q --allow-empty -m moved; fi
 # fail-live fails every build but the one it names, or the first checkout when it is empty.
 [[ ! -f $HOME/fail-live ]] && exit 0
 good=$(cat "$HOME/fail-live")
@@ -395,8 +397,58 @@ bin/sync.sh
 [[ $(wc -l <restarts) == 18 && ! -e $root/failed ]]
 [[ $(realpath -e "$root/previous") == "$before" && ! -d $first_nested ]]
 
+# A checked web change keeps the deployed identity and rollback target. Dry
+# runs, red CI, failed health and a race with main cannot cache a comparison.
+web=api/apps/web/app
+mkdir -p "$web"
+echo red >"$web/style.css"
+commit style
+active=$(realpath -e "$root/current")
+served=$(git -C "$active" rev-parse HEAD)
+count=$(wc -l <builds)
+echo keep >"$root/contract-checked"
+CI_RESULT=failure refuse 'no successful main CI'
+# Even matching partial tree listings cannot prove that a skip is safe.
+export real_git
+real_git=$(command -v git)
+cat >bin/git <<'SH'
+#!/bin/bash
+if [[ $3 == ls-tree ]]; then printf 'partial\0'; exit 1; fi
+exec "$real_git" "$@"
+SH
+chmod +x bin/git
+refuse 'cannot compare backend inputs'
+rm bin/git
+touch fail-assets
+if bin/sync.sh >log 2>&1; then exit 1; fi
+[[ ! -e fail-assets ]]
+git -C api rev-parse HEAD >pinned
+touch move-live
+refuse 'main moved'
+rm move-live pinned
+bin/sync.sh --check
+[[ ! -e $root/observed ]]
+bin/sync.sh
+[[ $(cat "$root/observed") == "$(git -C api rev-parse HEAD) $served built" ]]
+bin/sync.sh | grep 'Already checked main'
+[[ $(cat "$root/verified") == "$served built" && $(cat "$active/.next/lcb-dev-build") == "built $served hash" ]]
+[[ $(cat running) == "$active" && $(realpath "$root/current") == "$active" ]]
+[[ $(realpath "$root/previous") == "$before" && $(cat "$root/contract-checked") == keep ]]
+[[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 18 && ! -L $root/staged ]]
+
+# A comparison for another build or a stale verified receipt cannot skip.
+echo "$(git -C api rev-parse HEAD) $served other" >"$root/observed"
+CI_RESULT=failure refuse 'no successful main CI'
+bin/sync.sh
+echo "$served other" >"$root/verified"
+touch fail-build
+refuse 'build failed'
+rm fail-build
+echo "$served built" >"$root/verified"
+
 # A pure move needs no approval. Both builds remain usable for a manual rollback.
 before=$(realpath -e "$root/current")
+git -C api rm -q apps/web/app/style.css
 mkdir -p api/apps/api
 git -C api mv src drizzle apps/api/
 commit move
@@ -404,4 +456,92 @@ bin/sync.sh
 [[ $(cat running) == */api/apps/api && $(realpath -e "$root/previous") == "$before" ]]
 [[ $(cat "$root/verified") == "$(git -C api rev-parse HEAD) built" && $(wc -l <restarts) == 19 ]]
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
-echo 'Passed both layouts, CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'
+
+deploy_once() {
+  local old revision builds restarts
+  old=$(realpath -e "$root/current")
+  revision=$(git -C api rev-parse HEAD)
+  builds=$(wc -l <builds)
+  restarts=$(wc -l <restarts)
+  bin/sync.sh
+  [[ $(wc -l <builds) == $((builds+1)) && $(tail -1 builds) == "$revision" ]]
+  [[ $(wc -l <restarts) == $((restarts+1)) && $(realpath -e "$root/previous") == "$old" ]]
+  [[ $(cat "$root/verified") == "$revision built" && $(git -C "$root/current" rev-parse HEAD) == "$revision" ]]
+}
+
+# Nested layout. A web edit may be the last of several commits.
+mkdir -p "$web"
+echo page >"$web/page.tsx"
+commit page
+count=$(wc -l <builds)
+bin/sync.sh | grep 'Web-only'
+[[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 19 ]]
+endpoint=api/apps/api/src/endpoint.ts
+echo new >"$endpoint"
+commit missed
+echo blue >"$web/style.css"
+commit style
+deploy_once
+[[ $(cat "$root/current/src/endpoint.ts") == new ]]
+git -C api mv apps/api/src/endpoint.ts apps/web/app/moved.ts
+commit moved
+echo green >"$web/style.css"
+commit style
+deploy_once
+[[ ! -e $root/current/src/endpoint.ts ]]
+echo mixed >"$endpoint"
+echo purple >"$web/style.css"
+commit mixed
+deploy_once
+
+for file in bun.lock apps/web/package.json tsconfig.json apps/web/unknown packages/contracts/index.ts; do
+  mkdir -p "api/$(dirname "$file")"
+  echo changed >"api/$file"
+  commit "$file"
+  deploy_once
+done
+chmod +x "$endpoint"
+commit executable
+deploy_once
+
+# Failed asset health rolls back. Neither a web edit nor its revert can
+# promote the same failed backend, even with a legacy hold outside clone depth.
+active=$(realpath -e "$root/current")
+receipt=$(cat "$root/verified")
+echo broken >"$endpoint"
+commit broken
+touch fail-assets
+refuse Restoring
+held=$(git -C api rev-parse HEAD)
+[[ $(cat "$root/failed") == "$held" && $(cat running) == "$active" ]]
+count=$(wc -l <builds)
+switches=$(wc -l <restarts)
+echo orange >"$web/style.css"
+commit style
+refuse 'holding a failed release'
+echo "$legacy" >"$root/failed"
+refuse 'cannot compare the failed release'
+[[ $(cat "$root/failed") == "$legacy" ]]
+echo "$held $legacy" >"$root/failed"
+git -C api restore --source="$held" apps/web
+commit revert
+refuse 'holding a failed release'
+[[ $(cat "$root/failed") == "$held $legacy" && $(cat "$root/verified") == "$receipt" ]]
+[[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == "$switches" ]]
+[[ ! -L $root/staged && ! -L $root/pending ]]
+echo fixed >"$endpoint"
+commit repair
+deploy_once
+[[ ! -e $root/failed && $(cat "$root/current/src/endpoint.ts") == fixed ]]
+
+# An operator can retry the same inputs after a web change.
+echo retry >"$endpoint"
+commit retry
+touch fail-restart
+refuse Restoring
+echo black >"$web/style.css"
+commit style
+refuse 'holding a failed release'
+rm "$root/failed"
+deploy_once
+echo 'Passed both layouts, web skips, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'

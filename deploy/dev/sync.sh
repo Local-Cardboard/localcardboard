@@ -81,6 +81,24 @@ live_check() {
   running_from "$(realpath -e current)"
 }
 
+check_drift() (
+  cd "$1"
+  env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" \
+    --import tsx src/tools/dev-drift.ts --no-fetch
+)
+
+# Releases are independent shallow clones. Compare complete Git entries (mode,
+# object and path), omitting only ordinary web source, test and asset files.
+backend_inputs() {
+  git -C "$1" ls-tree -rz --full-tree "$2^{commit}" |
+    LC_ALL=C grep -zEv $'^100644 blob [0-9a-f]+\tapps/web/(app|components|test|public)/.+\\.(tsx?|jsx?|css|svg|png|jpe?g|webp|ico|woff2?)$' |
+    git hash-object --stdin || stop "cannot compare backend inputs at $2"
+}
+
+matches_record() {
+  [[ -f $1 && ! -L $1 ]] && printf '%s\n' "$2" | cmp -s - "$1"
+}
+
 # The pending link survives a killed process. Only a successful live check turns it into previous.
 recover() {
   local target
@@ -155,16 +173,28 @@ if [[ -e failed || -L failed ]]; then
   failed_api=${hold%% *}
 fi
 candidate=$old
-if [[ $served == "$api" && $old_checkout == "$root"/release.*/api ]]; then
+origin=${LCB_DEV_ORIGIN:-http://127.0.0.1:3000}
+managed=false
+if [[ $old_checkout == "$root"/release.*/api ]]; then managed=true; fi
+if [[ $managed == true && $served == "$api" ]]; then
   # Recheck a legacy or missing receipt in place, including after a late failure.
-  if [[ $# == 0 && $failed_api != "$api" && -f verified && $(cat verified) == "$api $id" ]]; then
+  if [[ $# == 0 && $failed_api != "$api" ]] && matches_record verified "$api $id"; then
     echo 'Already serving the checked API build.'
     exit 0
   fi
   check_main
 else
   if [[ $# == 0 && $failed_api == "$api" ]]; then
-    stop 'holding a failed release until main changes or an operator clears failed'
+    stop 'holding a failed release until backend inputs change or an operator clears failed'
+  fi
+  # A repeat poll can reuse a successful comparison for this exact running build.
+  can_skip=false
+  if [[ $managed == true && -z $failed_api ]] && matches_record verified "$served $id"; then
+    can_skip=true
+    if [[ $# == 0 ]] && matches_record observed "$api $served $id"; then
+      echo "Already checked main $api against API $served build $id."
+      exit 0
+    fi
   fi
   check_main
   release=$(mktemp -d "$root/release.XXXXXXXX")
@@ -173,7 +203,8 @@ else
   trap 'exit 1' TERM INT
 
   checkout=$release/api
-  git clone -q --depth 1 --branch main "$url" "$checkout"
+  # Keep the parent so we can recognize an explicit empty retry commit.
+  git clone -q --depth 2 --branch main "$url" "$checkout"
   [[ $(git -C "$checkout" rev-parse HEAD) == "$api" ]] || stop 'API moved during checkout'
   candidate=$(api_directory "$checkout")
   # Compare the two Git trees even if someone pulls during the build. Only an operator's
@@ -190,6 +221,39 @@ else
   schema=$(git -C "$old" rev-parse --verify "$served:./drizzle")
   [[ $(git -C "$candidate" rev-parse --verify "$api:./drizzle") == "$schema" ]] ||
     stop 'database changes need a separate rollout'
+
+  inputs=$(backend_inputs "$checkout" "$api")
+  if [[ $# == 0 && -n $failed_api ]]; then
+    # Rollback discards the failed checkout. Fetch its exact commit if it
+    # fell outside the shallow clone, including for legacy two-commit holds.
+    git -C "$checkout" cat-file -e "$failed_api^{commit}" 2>/dev/null ||
+      git -C "$checkout" fetch -q --no-tags --depth 1 "$url" "$failed_api" ||
+      stop 'cannot compare the failed release. Inspect failed before retrying'
+    rejected=$(backend_inputs "$checkout" "$failed_api")
+    if [[ $inputs == "$rejected" ]]; then
+      # An empty child of the failed commit can retry. Reverting intervening
+      # web edits to the same tree must not have that effect.
+      failed_tree=$(git -C "$checkout" rev-parse "$failed_api^{tree}")
+      [[ $(git -C "$checkout" log -1 --format='%P %T' "$api") == "$failed_api $failed_tree" ]] ||
+        stop 'holding a failed release until backend inputs change or an operator clears failed'
+    fi
+  elif [[ $can_skip == true ]]; then
+    deployed=$(backend_inputs "$old_checkout" "$served")
+    old_tree=$(git -C "$old_checkout" rev-parse "$served^{tree}")
+    new_tree=$(git -C "$checkout" rev-parse "$api^{tree}")
+    if [[ $old_tree != "$new_tree" && $inputs == "$deployed" ]]; then
+      check_drift "$old"
+      live_check "$origin"
+      check_main
+      check_current
+      if [[ $# == 0 ]]; then
+        printf '%s %s %s\n' "$api" "$served" "$id" >observed.next
+        mv -Tf observed.next observed
+      fi
+      echo "Web-only changes at main $api. Still serving API $served build $id."
+      exit 0
+    fi
+  fi
 
   (
     cd "$checkout"
@@ -208,14 +272,9 @@ else
     git remote set-url origin "$url"
   )
 fi
-(
-  cd "$candidate"
-  env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" \
-    --import tsx src/tools/dev-drift.ts --no-fetch
-)
+check_drift "$candidate"
 check_main
 check_current
-origin=${LCB_DEV_ORIGIN:-http://127.0.0.1:3000}
 if [[ ${1:-} == --check ]]; then
   if [[ $candidate == "$old" ]]; then live_check "$origin"; fi
   echo 'Checks passed. Left the running services alone.'
