@@ -2,132 +2,171 @@
 
 ## Keep the dev API in sync with web
 
-The [dev timer](../../deploy/dev/lcb-dev-sync.timer) checks the two GitHub `main` branches every five minutes.
-Pushing a feature branch, editing files on the Mac or pulling into `~/localcardboard` leaves the running build alone.
-Test a web branch against the tailnet API separately and record both revisions.
+Follow the [installation guide](../../deploy/dev/README.md) on the Linux dev machine.
+The [timer](../../deploy/dev/lcb-dev-sync.timer) schedules the first check one minute after activation and the next five minutes after the sync service becomes inactive.
+Only the two GitHub `main` branches qualify. Keep the original checkout unchanged while it serves traffic or provides rollback.
 
-The [updater](../../deploy/dev/sync.sh) requires successful push CI for both commits and the same player contract in both repos and the running release.
-Even when both new copies agree, a changed contract waits for a [recorded check](#check-a-changed-contract) with older clients and the rollback build.
-Plan changes under `drizzle` separately too.
-It builds the API in a new directory, uses a disposable database with listed shops and checks the real database history without applying migrations.
-The [route check](../../deploy/dev/check.sh) checks the coordinates for Tulsa and ZIP 00601, an unknown place and a refusal.
-It uses the city's point to ask for nearby shops in distance order. Both routes must return HTTP 200, forbid caching and match the release's schemas.
+The [updater](../../deploy/dev/sync.sh) requires green push CI for both revisions before promotion.
+It builds a new API against a disposable database and checks drift against the dev database without migrating it.
+Changes under `drizzle` need a separate rollout. A web-only update against an installed release checks the running API without restarting it.
+The updater does not run the web app. Test web changes separately and record both revisions.
 
-The updater checks both commits and CI again before changing the `current` link and restarting both services.
-Requests can briefly fail during a restart. If a restart or live check fails, it switches back and checks the previous build locally.
-If interrupted during the switch, the next normal run uses the `pending` link to recover before contacting GitHub.
-It uses the `staged` link to clean up the interrupted build. If it cannot identify the active or rollback directory, it keeps both.
-After a failed switch, the timer holds that API and web pair until either branch moves. Earlier failures retry on the next run. To retry the same pair after resolving the cause, remove `$root/failed` while paused.
-A change to web alone gets checked against the running API without restarting it.
-An unchanged pair skips the build and restart. The receipt gives the API commit, web commit and build ID in that order.
+**Investigate before retrying.** Read the journal back to the first failure. For repeated failures or a missing issue, [check the Linear alert](../../deploy/dev/README.md#troubleshoot-the-linear-alert).
+
+```sh
+systemctl --user list-timers lcb-dev-sync.timer
+journalctl --user -u lcb-dev-sync.service -n 30
+```
+
+**Pause** with `systemctl --user disable --now lcb-dev-sync.timer`. Wait for any active sync to finish.
+Check which build is serving before changing links, clearing a hold or recording approval.
 
 ```sh
 root="$HOME/.local/share/localcardboard/dev"
-cat "$root/verified"
-systemctl --user list-timers lcb-dev-sync.timer
-journalctl --user -u lcb-dev-sync.service -n 30
-systemctl --user start lcb-dev-sync.service
+realpath -e "$root/current"
+cat "$root/current/.next/lcb-dev-build"
+cat "$root/current/.next/BUILD_ID" && printf '\n'
+git -C "$root/current" rev-parse HEAD
+for unit in lcb-player-api.service lcb-dev-assets.service; do
+  pid=$(systemctl --user show "$unit" -p MainPID --value) && readlink -e "/proc/$pid/cwd"
+done
 ```
 
-For repeated failures or a missing Linear issue, [check the updater alert](../../deploy/dev/README.md#troubleshoot-the-linear-alert).
+Both process directories must resolve to `current`. The stamp's first two fields must match the build ID and Git commit respectively.
+`$root/verified` records the last written API commit, web commit and build ID. It can lag a switch or manual rollback.
 
-For a failed check, read the journal before retrying. To hold the current build, run `systemctl --user disable --now lcb-dev-sync.timer` and let any active update finish.
-To roll back while paused, inspect both targets first. If `pending` exists, run the sync service to finish recovery first.
-The first previous target is the original checkout. Check that it still holds the recorded build.
+- **Interrupted update.** If `pending` or `staged` is a link, leave it in place. Run `systemctl --user start lcb-dev-sync.service`. A normal run restores and locally checks the `pending` build if present, cleans up staging and can continue into another update. A dry run refuses recovery. Recheck the active build even if the command fails. If recovery stalls or paths disagree, stay paused and preserve both builds.
+- **Failed switch.** The updater marks the pair in `$root/failed` before switching. A restart or live check failure triggers an attempted rollback. If the journal reports a hold, wait for either branch to move or fix the cause and run `rm -- "$root/failed"` while paused to allow the same pair. Failures before marking the pair normally retry automatically.
+- **Late failure.** Once `pending` becomes `previous`, a receipt failure leaves the new build in place. A matching API already running from a managed release bypasses the hold. Fix the receipt problem and run the service again. Check [approval consumption](#check-a-changed-contract) before retrying after a rollback.
+
+For a normal retry, run `systemctl --user start lcb-dev-sync.service` and check the journal again.
+
+**Manual rollback.** Stay paused. Resolve interrupted updates first. Inspect `current` and `previous` with the stamp and Git checks above. Confirm the rollback target still has clean tracked files and a compatible build, especially if it is the original checkout. Restarts briefly interrupt requests.
 
 ```sh
-cd "$HOME/.local/share/localcardboard/dev"
-cat current/.next/lcb-dev-build previous/.next/lcb-dev-build
-mv -T --exchange current previous
-systemctl --user restart lcb-player-api.service lcb-dev-assets.service
-root=$PWD
-(cd current && "$root/bin/check.sh" http://127.0.0.1:3000)
+(
+  set -eu
+  cd "$HOME/.local/share/localcardboard/dev"
+  root=$PWD
+  test ! -L pending && test ! -L staged || exit 1
+  mv -T --exchange current previous
+  systemctl --user restart lcb-player-api.service lcb-dev-assets.service
+  (cd current && "$root/bin/check.sh" http://127.0.0.1:3000)
+  curl -qfsS --max-time 8 --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 \
+    http://127.0.0.1:3011/health
+)
 ```
 
-The receipt records the last automatic success. After a manual rollback, read `current/.next/lcb-dev-build` for the active build.
-Resume with `systemctl --user enable --now lcb-dev-sync.timer` when the problem is resolved.
-See [installation and failure tests](../../deploy/dev/README.md).
+Confirm asset health reports `ok: true` and recheck both process directories.
+Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready to take updates again.
 
 ## Check a changed contract
 
-A contract change reaches the dev API in this order:
+Merge the API change first and copy `docs/api/contract.ts` to web's `src/lib/api/contract.ts`.
+The two proposed copies must match byte for byte. Approval cannot bypass `web and API contracts differ`.
+If the running API's contract differs from the proposed API's, the updater also requires a recorded compatibility check, even for comments.
 
-1. The API change merges first.
-2. Web `main` then carries the identical `contract.ts`. Until it does, the updater stops with `web and API contracts differ`.
-3. Someone checks the change against older clients and records it. Until then, the updater stops with `contract changes need a compatibility check, from <from> to <to>`.
+**Compare the files.** In an API checkout with dependencies installed, run `git fetch origin main`.
+Use Bash and enter the two full Git blob IDs from the journal's compatibility message, without punctuation.
+Stop if either object is unavailable, either compiler run fails or the comparison fails.
 
-The two IDs are Git blob IDs of `docs/api/contract.ts`, in the running build and in API `main`. A blob ID names the file's content, so a record stays valid while `main` moves without touching the contract.
+```bash
+(
+  set -eu
+  read -rp 'Running blob (from): ' from
+  read -rp 'Proposed blob (to): ' to
+  [[ "$from" != "$to" ]] || { echo 'Expected two different blob IDs' >&2; exit 1; }
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  for id in "$from" "$to"; do
+    [[ "$id" =~ ^[0-9a-f]{40}$ && $(git cat-file -t "$id") == blob ]] || exit 1
+    mkdir "$dir/$id"
+    git cat-file blob "$id" >"$dir/$id/contract.ts"
+    node_modules/.bin/tsc --ignoreConfig --declaration --emitDeclarationOnly --removeComments \
+      --skipLibCheck --outDir "$dir/$id" "$dir/$id/contract.ts"
+  done
+  git diff "$from" "$to"
+  if diff -u "$dir/$from/contract.d.ts" "$dir/$to/contract.d.ts"; then
+    echo 'Declarations match'
+  else
+    status=$?
+    if (( status != 1 )); then echo 'Comparison failed' >&2; exit "$status"; fi
+    echo 'Declarations differ'
+  fi
+)
+```
 
-The thread that merged the API contract change runs the check, or whoever takes the alert issue.
+**Review meaning even when declarations match.** Compare comments, server behavior and web consumers.
+Use `git diff "$running" origin/main -- src` with `running` set to the API commit from the active stamp.
+Can older web clients still act on new replies? Can web `main` still finish the same action after an API rollback?
+Extra fields are safe only if older consumers tolerate them and newer clients handle their absence.
+Check changed types, missing fields and unfamiliar refusals. Stage incompatible changes and withhold approval if either direction is uncertain.
 
-1. Read `<from>` and `<to>` from the journal line. In an API checkout that has fetched `main`, `git diff <from> <to>` shows the change.
-2. **Shape.** Write out both files' types without comments and compare them. Run this from an API checkout with dependencies installed. Equal output means only comments or layout changed. A comment can still change a rule, so go on to step 3 either way.
+For shape or behavior changes, [verify both combinations on disposable copies](../../.agents/skills/verify-localcardboard/SKILL.md).
+Record revisions, blob IDs and results on the change's Linear issue.
+Approval covers a pair of contract blobs, so it can still match after other code changes. Revisit behavior if either branch moves.
 
-   ```sh
-   git fetch origin main
-   from=<from> to=<to>
-   dir=$(mktemp -d)
-   for id in "$from" "$to"; do
-     mkdir "$dir/$id"
-     git cat-file blob "$id" >"$dir/$id/contract.ts"
-     node_modules/.bin/tsc --ignoreConfig --declaration --emitDeclarationOnly --removeComments \
-       --skipLibCheck --outDir "$dir/$id" "$dir/$id/contract.ts"
-   done
-   cmp "$dir/$from/contract.d.ts" "$dir/$to/contract.d.ts"
-   rm -r "$dir"
-   ```
+**Record the reviewed pair.** On the paused dev machine, use the API checkout above.
+Confirm the IDs still match the running and proposed contracts. Enter the reviewed IDs again.
+The updater needs a regular file with exactly one space and a final newline. Inspect any existing record before replacing it.
 
-3. **Meaning.** Ask two questions about each changed sentence and each changed field. Can a web build made from the old contract still read and act on the new build's replies? Can web `main` still work if the API rolls back to the previous build? The running commit is the second field of `current/.next/lcb-dev-build`. Read `git diff <running commit> <API main> -- src` for changes in behavior behind the words. A new reply field is safe for older clients, but web `main` must cope without it after a rollback. A removed or renamed field, a changed type or a new refusal code breaks older clients. Roll those out in steps instead, and write no record.
-4. When the shape or the server's behavior changed, run the older web revision against a disposable copy of the new build before you record anything. Follow the [verification skill](../../.agents/skills/verify-localcardboard/SKILL.md). Never use the shared dev services for this.
-5. Record the result on the Linear issue for the contract change. Then write the record and start the updater.
+```bash
+(
+  set -eu
+  root="$HOME/.local/share/localcardboard/dev"
+  read -rp 'Reviewed running blob: ' from
+  read -rp 'Reviewed proposed blob: ' to
+  for id in "$from" "$to"; do
+    [[ "$id" =~ ^[0-9a-f]{40}$ && $(git cat-file -t "$id") == blob ]] || exit 1
+  done
+  [[ "$from" != "$to" ]] || exit 1
+  [[ "$from" == "$(git -C "$root/current" rev-parse HEAD:docs/api/contract.ts)" ]] || exit 1
+  [[ "$to" == "$(git rev-parse origin/main:docs/api/contract.ts)" ]] || exit 1
+  record=$(mktemp "$root/approval.XXXXXXXX")
+  trap 'rm -f -- "$record"' EXIT
+  printf '%s %s\n' "$from" "$to" >"$record"
+  mv -Tf "$record" "$root/contract-checked"
+  systemctl --user start lcb-dev-sync.service
+)
+```
 
-   ```sh
-   root="$HOME/.local/share/localcardboard/dev"
-   printf '%s %s\n' <from> <to> >"$root/contract-checked"
-   systemctl --user start lcb-dev-sync.service
-   ```
-
-The record is a plain file that holds exactly that one line, byte for byte. A link, a pipe, a blank line or a record for another pair holds the update the same way. A run removes the record once its live check passes, including a run that only rechecks web. A run that finds the checked pair already served leaves a record alone. A dry run or a failed switch keeps it for the retry.
+A dry run (`sync.sh --check`), the “Already serving the checked pair” exit and failures before or during the update's live check leave the record alone.
+A normal run removes it immediately after that check passes, even for a web-only recheck.
+If saving `previous` then fails, recovery can restore the old build with approval already gone.
+[Check the active build](#keep-the-dev-api-in-sync-with-web) and whether the record remains. Reissue it only for a still-needed, verified transition.
 
 ## Detect and correct drift
 
-Use these commands on a development checkout. Keep the timer's release directories read-only.
-Set `DATABASE_URL` to the development database in your shell. Use the same search settings as the site.
-Run the check from an installed checkout. Omit `--checkout` to inspect that checkout.
+Run `bun install --frozen-lockfile` in a development checkout. Keep managed releases read-only.
+Set `DATABASE_URL` privately in your shell and use the site's search settings.
+Omit `--checkout` to inspect the checkout you run from.
 
 ```sh
 npm run dev:drift -- --checkout "$HOME/localcardboard"
 ```
 
-The check fetches `origin/main`. To leave Git's files alone, add `--no-fetch`. That uses the last fetched commit.
-Exit 0 means the checks passed. Exit 1 means drift remains or a check failed.
-
-- **Checkout.** Check the branch, commits behind and ahead, and tracked edits. Untracked files appear for reference.
-- **Dependencies.** The check compares the direct versions pinned in `bun.lock` with each installed package's version. It includes development tools. It skips indirect dependencies and file contents.
-- **Migrations.** The check compares tracked migration names and SQL hashes in Drizzle's order. For `CHANGED`, `DIVERGED` or `AHEAD`, use a checkout that matches the database history or a separate development database.
-- **Build.** The check compares the build ID in `.next`, the commit and a hash of tracked source, bundled data and build settings. Only `--fix` records these together. An older build or a manual rebuild needs one rebuild with `--fix`. The check cannot tell which build a service has loaded.
-- **Search publication.** With no `LCB_SEARCH_SOCKET`, Postgres answers searches. With a daemon, check the published revision, confirmed generation and pending imports. These are database records. The check never asks the daemon, so read [health](../../.agents/skills/verify-localcardboard/features/health.md) to see whether it is serving that generation.
-
-Before you correct drift, check that the database and checkout belong together. The command stops at the first unsafe or failed step.
+The [check](../../src/tools/dev-drift.ts) fetches `origin/main`. Use `--no-fetch` for inspection against the cached revision.
+Exit 1 means drift or a failed check. Confirm the checkout and database belong together before running repairs.
 
 ```sh
 npm run dev:drift -- --checkout "$HOME/localcardboard" --fix
 ```
 
-1. The command fast-forwards only a clean `main` with no local commits. Save tracked edits before you retry. Move any untracked file that blocks the merge.
-2. If dependencies differ, it runs `bun install --frozen-lockfile`.
-3. For `STALE` migrations, it runs `npm run db:migrate`. If untracked SQL would run too, move that migration aside and retry. If the command fails, run it yourself and follow its retry steps. Its maintenance can fail after the migrations commit, and the next check would then show the history as current.
-4. For a stale build, it runs `npm run build` and records the result. On a machine without the timer, `--fix --restart` also restarts both services, even if the build is already current. It stops before changing anything unless both services run from this checkout. On the dev machine use the updater above.
-5. The command never publishes search data. For a pending change, [publish in a quiet window](database.md#publish-pending-imports). Run the check again before you test a [player search](journeys.md#find-a-card).
+Repairs stop at the first unsafe or failed step.
+
+- **Checkout and dependencies.** Use a clean `main` with no local commits. Save tracked edits and move untracked files that block the fast-forward. A direct dependency version mismatch triggers a frozen install.
+- **Migrations.** Only `STALE` history triggers `npm run db:migrate`. Move untracked migrations aside first. If migration fails, rerun that command in the target checkout and follow its recovery instructions. Maintenance can fail after the migrations commit, even when the next drift check shows current history. For `CHANGED`, `DIVERGED` or `AHEAD`, use a matching checkout or separate dev database.
+- **Build.** Let `--fix` rebuild and stamp a stale or unrecorded build. The stamp cannot tell you what a process loaded. On machines without the updater, `--fix --restart` first checks both units' configured working directories against the checkout. It restarts both at the build step even for a current build. On the managed machine use the updater.
+- **Search.** Without `LCB_SEARCH_SOCKET`, Postgres answers searches. With a daemon, the check reads publication records only. Repairs never publish. [Publish pending changes explicitly](database.md#publish-pending-imports) in a quiet window, rerun the check and confirm the serving generation in [health](../../.agents/skills/verify-localcardboard/features/health.md) before testing a [player search](journeys.md#find-a-card) on a copy.
 
 ## Persistent services
 
-Two user services on the development machine serve the web repo. Both run from `~/.local/share/localcardboard/dev/current` with the [checkout override](../../deploy/dev/checkout.conf). Without it, they use `~/localcardboard`.
+The API repo owns the player API and preview assets for web development. Both run from `~/.local/share/localcardboard/dev/current` with the [checkout override](../../deploy/dev/checkout.conf). Without it, they use `~/localcardboard`.
 
 | Service | What it serves | Local address | Tailnet port |
 | --- | --- | --- | --- |
-| `lcb-player-api.service` | The player API, as a production build (`npm run start`) | `http://127.0.0.1:3000` | 3010 |
-| `lcb-dev-assets.service` | The [development asset server](dev-assets.md) | `http://127.0.0.1:3011` | 3011 |
+| `lcb-player-api.service` | The production build in `.next` (`npm run start`) | `http://127.0.0.1:3000` | 3010 |
+| `lcb-dev-assets.service` | The [development asset server](dev-assets.md) from source | `http://127.0.0.1:3011` | 3011 |
 
 `tailscale serve status` shows the two tailnet ports. Reach them at the machine's tailnet HTTPS name. The asset server is for previews only. Keep its address out of production settings.
 
@@ -141,20 +180,33 @@ curl -fsS http://127.0.0.1:3000/api/health
 curl -fsS http://127.0.0.1:3011/health
 ```
 
-To check which database a service uses without printing its credentials, read the name alone from the running process.
+From the API checkout with Node 24, check the explicit database name in the main process environment.
+Repeat with `lcb-dev-assets.service`. Both should name the same database.
+The [name helper](../../test/test-database.ts) uses the last decoded `database` query value when present, otherwise the decoded path.
 
 ```sh
 pid=$(systemctl --user show --property=MainPID --value lcb-player-api.service)
-node -e '
-const set = require("node:fs").readFileSync(`/proc/${process.argv[1]}/environ`, "utf8")
-  .split("\0").find((line) => line.startsWith("DATABASE_URL="));
-const url = set && URL.parse(set.slice(13));
-console.log(url ? `database ${url.pathname.slice(1)}` : "no readable DATABASE_URL");
-' "$pid"
+node --input-type=module - "$pid" <<'NODE'
+import { readFileSync } from "node:fs";
+import { databaseName } from "./test/test-database.ts";
+
+let name;
+try {
+  const pid = process.argv[2];
+  if (/^[1-9]\d*$/.test(pid)) {
+    const entry = readFileSync(`/proc/${pid}/environ`, "utf8")
+      .split("\0").find(line => line.startsWith("DATABASE_URL="));
+    const raw = entry?.slice("DATABASE_URL=".length);
+    if (/^postgres(ql)?:\/\//.test(raw)) name = databaseName(new URL(raw));
+  }
+} catch {
+  // Parser errors can include credentials.
+}
+console.log(name && /^[\p{L}\p{N}_. -]+$/u.test(name) ? `database ${name}` : "database unknown");
+NODE
 ```
 
-The command parses the setting and prints its database name only. Never print the whole value or cut it up with text tools: a password or a socket path can sit anywhere in it.
-
-Expect the same database name for both services. The player API serves the build in `.next`. The asset server runs the source from the same release.
+This checks configuration only. Missing, empty, unreadable or unusual names can give `database unknown`.
+Never print the environment, URL or parser error to investigate. A matching name alone cannot identify the server or confirm a connection.
 
 Never drive these services or their database from a [verification run](../../.agents/skills/verify-localcardboard/SKILL.md). Stock changes and counted clicks belong on a copy.
