@@ -41,7 +41,7 @@ type Send = (query: string, variables: Record<string, unknown>) => Promise<unkno
 
 const TITLE = "The dev API sync has been failing for over an hour";
 const GUIDE =
-  "https://github.com/Local-Cardboard/localcardboard-api/blob/main/docs/agents/local-dev.md";
+  "https://github.com/Local-Cardboard/localcardboard/blob/main/docs/agents/local-dev.md";
 
 // What tell.sh sends: the last run's stop line, when the failures began, and two API commits.
 export type Streak = { reason: string; since: string; api: string; served: string };

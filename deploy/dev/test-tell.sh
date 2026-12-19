@@ -27,7 +27,7 @@ SH
 cat >bin/git <<SH
 #!/bin/bash
 [[ ! -f \$HOME/git-fails ]] || exit 1
-[[ \$1 == ls-remote ]] && printf '%s\trefs/heads/main\n' $api
+[[ \$* == "ls-remote --exit-code https://github.com/Local-Cardboard/localcardboard.git refs/heads/main" ]] && printf '%s\trefs/heads/main\n' $api
 SH
 cat >bin/gh <<'SH'
 #!/bin/bash
@@ -51,7 +51,7 @@ hour_old
 since=$(date -u -r "$root/failing" +%FT%TZ)
 tell exit-code
 [[ -f $root/told && $(sends) == 1 ]]
-expected=(workflow run dev-sync-alert.yml --repo Local-Cardboard/localcardboard-api --ref main
+expected=(workflow run dev-sync-alert.yml --repo Local-Cardboard/localcardboard --ref main
   -f 'reason=Dev update stopped: contract changes need a compatibility check'
   -f "since=$since" -f "api=$api" -f "served=$served" --)
 [[ $(cat sent) == "$(printf '%s\n' "${expected[@]}")" ]]

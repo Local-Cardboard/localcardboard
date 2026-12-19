@@ -15,7 +15,7 @@ echo keep >"$root/failed"
 echo keep >"$conf/lcb-dev-sync.env"
 git config --global user.email dev@example.invalid
 git config --global user.name Test
-git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard-api.git
+git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard.git
 git init -qb main api
 cp "$here"/{upgrade.sh,sync.sh,tell.sh,check.sh,check.mjs,lcb-dev-sync.service,lcb-dev-sync.timer} api/deploy/dev/
 git -C api add .
@@ -25,7 +25,7 @@ git clone -q api source
 cat >bin/gh <<'SH'
 #!/bin/bash
 sha=$(git -C "$HOME/api" rev-parse HEAD)
-[[ $1 == api && $2 == "repos/Local-Cardboard/localcardboard-api/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" ]] || exit 1
+[[ $1 == api && $2 == "repos/Local-Cardboard/localcardboard/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" ]] || exit 1
 if [[ -f $HOME/move ]]; then git -C "$HOME/api" commit -q --allow-empty -m moved; fi
 printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"%s","conclusion":"success"}]}' "$sha" "${RUN_STATUS:-completed}"
 SH

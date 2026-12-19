@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 units=(lcb-player-api.service lcb-dev-assets.service)
 
 stop() { echo "Dev update stopped: $*" >&2; exit 1; }
-repo=Local-Cardboard/localcardboard-api
+repo=Local-Cardboard/localcardboard
 url="https://github.com/$repo.git"
 main_head() { git ls-remote --exit-code "$url" refs/heads/main | cut -f1; }
 
