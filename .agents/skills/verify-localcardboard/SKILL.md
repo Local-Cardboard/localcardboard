@@ -24,9 +24,12 @@ Check the run folder and database. `MISSING` (exit 1) is normal before first lau
 $V launch --daemon --web
 ```
 
-Start each recipe from this baseline unless its preconditions say otherwise. Launch ends with doctor. Require exit 0. Check migrations, commit changes, card file date and row counts. Use real cards and made-up stock at Tulsa shops. Confirm `search` names this run's daemon and `dev site` says `searching on daemon`.
+Start each recipe from this baseline unless its preconditions say otherwise. Launch ends with doctor. Require exit 0. Check migrations, commit changes, card file date and row counts. Use real cards and made-up stock at Tulsa shops.
+
+Check `search` for the PID and socket of this run's daemon. It should say `answered a stats probe`. Confirm `dev site` says `search configured for daemon`. That records the site's settings at startup. [Prove the search path](#prove-the-search-path) separately.
 
 - For shops without cards, use `$V launch --empty`. Leave off `--daemon` until there is card data.
+  The [first migration](../../../drizzle/20261028034101_enable_extensions/migration.sql) runs `CREATE EXTENSION IF NOT EXISTS` for `postgis` and `pg_trgm`. Both must be available on the server. The launch role needs permission to install any extension the new copy didn't inherit from `template1`. `CREATEDB` alone may be insufficient, especially for PostGIS. If `migrate.log` shows an extension permission error, have the administrator install that extension in the verified copy and rerun `$V launch --empty`.
 - Use `--fresh` only if the source is missing. It downloads cards, prices and tags and generates stock. Read the [external request rules](../../../docs/agents/data-sources.md) first. All runs share the machine's Scryfall allowance.
 - For a socket path over 107 bytes, clean up any existing copy you own before exporting a shorter absolute `LCB_VERIFY_HOME`. Changing the folder leaves the database name unchanged.
 
@@ -68,7 +71,9 @@ Use a quiet copy and a fresh request that needs a lookup, such as `bolt` or a `l
 
 Record the settings, result, `search daemon:` line and any fallback warning from stderr or `web.log`. Restart any daemon you stopped and clear site overrides with a plain restart.
 
-Counts include unrelated traffic, busy replies and errors. A fallback can be silent because warnings are limited to once a minute. A failed socket probe (`not answering`) can accompany a failed lookup. Pending publication can bypass the daemon entirely. Check both stock and full build times in doctor. Use [health](features/health.md) to check publication. None of these diagnostics proves which path served a request. Report uncertain paths as unverified.
+Counts include unrelated traffic, busy replies and errors. `stats probe failed` means a reading was unavailable. `Reply count unverified` means the daemon PID changed or the counters couldn't be compared. Neither means zero replies. Check the command result or HTTP response for success or failure.
+
+A fallback can be silent because warnings are limited to once a minute. Pending publication can bypass a reachable daemon entirely. Check both stock and full build times in doctor. Use [health](features/health.md) to check publication. None of these diagnostics proves which path served a request. Report uncertain paths as unverified.
 
 ## Evidence
 
