@@ -2,7 +2,6 @@
   "compilerOptions": {
     "target": "ES2023",
     "strict": true,
-    "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
     "noUncheckedIndexedAccess": true,
     "module": "esnext",

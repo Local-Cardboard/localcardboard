@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Preview } from "../components/Preview";
-import { fixture } from "../components/fixture";
+import { fixture } from "../components/examples";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let element: HTMLDivElement;

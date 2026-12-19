@@ -1,5 +1,5 @@
 import { Preview } from "../components/Preview";
-import { fixture } from "../components/fixture";
+import { fixture } from "../components/examples";
 
 export default function Page() {
   return (
