@@ -29,6 +29,11 @@ const serve = () => net.createServer((conn) => {
       const req = JSON.parse(got.toString("utf8", 4, 4 + got.readUInt32LE(0)));
       got = got.subarray(4 + got.readUInt32LE(0));
       const fields = req.op === "stats" ? { pid: process.pid, snapshotBytes: 1048576, served } : {};
+      if (req.op === "stats" && fs.existsSync(path + ".stats")) {
+        const plan = JSON.parse(fs.readFileSync(path + ".stats", "utf8"));
+        Object.assign(fields, plan.replies[plan.probes++]);
+        fs.writeFileSync(path + ".stats", JSON.stringify(plan));
+      }
       const reply = req.op === "ping" && process.env.PING_ERROR
         ? { id: req.id, ok: false, error: process.env.PING_ERROR }
         : { id: req.id, ok: true, ...fields, generation: "g1" };
@@ -171,6 +176,39 @@ describe("lcb-verify's search daemon socket", () => {
     expect(evidence).toMatch(
       /^search daemon: reply count during this command was 0 .*other traffic.*errors/m,
     );
+  });
+
+  // Script the two stats replies after startup so no test has to race a real restart.
+  const changed = "PID changed between stats probes. Reply count unverified.";
+  const invalid = "invalid reply counters. Reply count unverified.";
+  const unavailable = "stats probe failed on ";
+  it.each([
+    { before: 2, after: { pid: 2147483647, served: 0 }, expected: changed },
+    { before: 2, after: { pid: 2147483647, served: 4 }, expected: changed },
+    { before: 2, after: { served: 0 }, expected: invalid },
+    { before: 2, after: { served: 2 }, expected: invalid },
+    { before: -1, after: { served: 4 }, expected: invalid },
+    { before: 2, after: { served: "4" }, expected: invalid },
+    { before: 2, after: { served: Number.MAX_SAFE_INTEGER + 1 }, expected: invalid },
+    { before: 2, after: { served: 3 }, expected: "reply count during this command was 0 " },
+    { before: 2, after: { served: 4 }, expected: "reply count during this command was 1 " },
+    { before: null, after: { served: 4 }, expected: unavailable },
+    { before: 2, after: { served: null }, expected: unavailable },
+    { before: 2, after: { ok: false }, expected: unavailable },
+  ])("records daemon activity from $before to $after", ({ before, after, expected }) => {
+    const start = copy.verify("daemon", "start");
+    expect(start.code, start.out).toBe(0);
+    const plan = socket + ".stats";
+    writeFileSync(plan, JSON.stringify({ probes: 0, replies: [{ served: before }, after] }));
+
+    const result = copy.verify("run", "probe", "--", "sh", "-c", "echo out; echo err >&2; exit 17");
+    expect(result.code, result.out).toBe(17);
+    expect(result.stdout).toBe("out\n");
+    expect(result.out).toContain("out\nerr\n[exit 17, kept in ");
+    expect(JSON.parse(readFileSync(plan, "utf8")).probes).toBe(before === null ? 1 : 2);
+    const evidence = readFileSync(join(dirname(socket), "evidence/02-probe.txt"), "utf8");
+    expect(evidence).toContain("exit code: 17\n--- stdout ---\nout\n--- stderr ---\nerr\n");
+    expect(evidence).toContain(`search daemon: ${expected}`);
   });
 
   it("keeps the socket configured after stop and describes fallback as conditional", () => {

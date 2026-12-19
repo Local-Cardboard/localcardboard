@@ -134,10 +134,10 @@ stop_group() {
 app_env() {
   SERVED_BEFORE=""
   if uses_daemon; then
-    local stats pid
+    local stats
     if stats=$(daemon_ask stats pid served 2>/dev/null); then
-      read -r pid SERVED_BEFORE <<<"$stats"
-      our_daemon "$pid" || die "leaving the other daemon alone"
+      read -r DAEMON_PID_BEFORE SERVED_BEFORE <<<"$stats"
+      our_daemon "$DAEMON_PID_BEFORE" || die "leaving the other daemon alone"
     fi
     APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="$SOCKET" LCB_SEARCH_SNAPSHOT="$SNAPSHOT")
   else
@@ -170,16 +170,30 @@ daemon_ask() {
         process.exit(1);
       }
       if (fields.includes("pid") && !Number.isSafeInteger(reply.pid)) process.exit(1);
+      // Keep the PID for the ownership check even if the counter is unusable.
+      if (reply.served != null && (!Number.isSafeInteger(reply.served) || reply.served < 0)) {
+        reply.served = "invalid";
+      }
       console.log(fields.map((field) => reply[field]).join(" "));
       process.exitCode = 0;
       socket.destroy();
     });' "$SOCKET" "$@"
 }
 
-served_since() {
-  local now
-  now=$(daemon_ask stats served 2>/dev/null) || return 1
-  echo $((now - $1 - 1))
+daemon_activity() {
+  local stats pid served
+  [ -n "$SERVED_BEFORE" ] || return 1
+  stats=$(daemon_ask stats pid served 2>/dev/null) || return 1
+  read -r pid served <<<"$stats"
+  [ -n "$served" ] || return 1
+  # The first stats reply increments the counter just after reading it.
+  if [ "$pid" != "$DAEMON_PID_BEFORE" ]; then
+    say "PID changed between stats probes. Reply count unverified."
+  elif [[ "$SERVED_BEFORE" = invalid || "$served" = invalid ]] || ((served <= SERVED_BEFORE)); then
+    say "invalid reply counters. Reply count unverified."
+  else
+    say "reply count during this command was $((served - SERVED_BEFORE - 1)) (includes other traffic, busy replies and errors)"
+  fi
 }
 
 # Read the identity on the connection that created the copy. A busy template
@@ -720,16 +734,14 @@ run() {
     die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify"
   need_launch
   app_env
-  local file code=0 replies daemon_note
+  local file code=0 daemon_note
   file="$(next_stem "$label").txt"
   local out err
   out=$(mktemp) err=$(mktemp)
   (cd "$ROOT" && exec env "${APP_ENV[@]}" "$@") >"$out" 2>"$err" || code=$?
   if ! uses_daemon; then
     daemon_note="no socket configured for this run"
-  elif [ -n "$SERVED_BEFORE" ] && replies=$(served_since "$SERVED_BEFORE"); then
-    daemon_note="reply count during this command was $replies (includes other traffic, busy replies and errors)"
-  else
+  elif ! daemon_note=$(daemon_activity); then
     daemon_note="stats probe failed on $SOCKET. Search path unverified."
   fi
   {
