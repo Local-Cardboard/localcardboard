@@ -1,6 +1,6 @@
 ---
 name: verify-search-fallback
-description: "Model-check search publication and fallback. Use when changing import revisions or published_at, search_publication triggers, publish-search.ts, searchd/src/serve/, snapshot builds and stock updates, generation checks, cache or reloads, daemon-client.ts, daemon-connection.ts, daemon-search.ts, name suggestions or LCB_SEARCH_FALLBACK. Checks that each daemon answer uses one authorized snapshot, that no answer uses a snapshot older than one served at that path before the request, and that an import is dated only on its first confirmed publication."
+description: "Model-check search publication and fallback. Use when changing import revisions or published_at, search_publication triggers, publish-search.ts, apps/api/searchd/src/serve/, snapshot builds and stock updates, generation checks, cache or reloads, daemon-client.ts, daemon-connection.ts, daemon-search.ts, name suggestions or LCB_SEARCH_FALLBACK. Checks that each daemon answer uses one authorized snapshot, that no answer uses a snapshot older than one served at that path before the request, and that an import is dated only on its first confirmed publication."
 ---
 
 # Verify the search daemon's snapshot handoff
@@ -69,8 +69,8 @@ Fix product code only when asked. If a step is impossible, correct the model, ex
 
 For generation failures, use a disposable database and `npm run searchd:build`. Follow the [snapshot guide](../../../docs/agents/database.md#build-a-snapshot-directly).
 Run `npm run searchd:snapshot`, then `npm run searchd:snapshot -- --stock-only`. Expect `previousGeneration` to match the build and
-`generation` to change. Inspect the file with `searchd/target/release/lcb-search check --snapshot searchd/target/search.lcb-snap.bin`.
-Use the [daemon tests](../../../test/search-daemon.test.ts) to replay client, restart or reload failures.
+`generation` to change. Inspect the file with `apps/api/searchd/target/release/lcb-search check --snapshot apps/api/searchd/target/search.lcb-snap.bin`.
+Use the [daemon tests](../../../apps/api/test/search-daemon.test.ts) to replay client, restart or reload failures.
 
 ## What TLC checks
 
@@ -79,8 +79,8 @@ establish that the code implements the models, that publication completes or tha
 
 ### Publication and fallback
 
-[Publication.tla](Publication.tla) tracks which changes a publication covers. When a refresh is needed, the [import](../../../src/db/import-run.ts)
-saves the data, revision and run together. The [publisher](../../../src/db/publish-search.ts) captures the publication row once under an advisory
+[Publication.tla](Publication.tla) tracks which changes a publication covers. When a refresh is needed, the [import](../../../apps/api/src/db/import-run.ts)
+saves the data, revision and run together. The [publisher](../../../apps/api/src/db/publish-search.ts) captures the publication row once under an advisory
 lock. If it reads revision 4 and a shop changes a price at revision 5 during the build, confirming 4 must leave 5 pending.
 
 - **AuthorizedPromotion.** The standby's reported generation must match both the saved generation and the installed file. The publisher tries it
@@ -90,9 +90,9 @@ lock. If it reads revision 4 and a shop changes a price at revision 5 during the
 - **ConfirmedReload.** The socket must confirm the candidate before rename and confirm the installed file before acknowledgement.
   Check both reload reports and follow-up pings in code. A ping only describes that instant.
 - **VerifiedRevision.** Acknowledge only the captured target if the previous published revision still matches. The
-  [before-update trigger](../../../drizzle/20261212011052_published_generation/migration.sql) clears a reused generation on a legacy advance so
+  [before-update trigger](../../../apps/api/drizzle/20261212011052_published_generation/migration.sql) clears a reused generation on a legacy advance so
   the old file cannot authorize new work.
-- **FirstPublication.** The [dating trigger](../../../drizzle/20261212050803_import_publication/migration.sql) dates an import once,
+- **FirstPublication.** The [dating trigger](../../../apps/api/drizzle/20261212050803_import_publication/migration.sql) dates an import once,
   at the first confirmed publication covering it. Failures and earlier revisions leave it undated. Replay preserves that date.
 - **AuthorizedAnswer.** Tables and answers from either reader, including direct name lookups, must match the verified generation read when
   `revision = published_revision`. A later import cannot revoke an earlier read.
@@ -121,8 +121,8 @@ Compare generations only for equality. Each path lock orders atomic renames at t
 need not contain newer Postgres rows. The model gives every write distinct data. A byte copy keeps its identity. So does a private candidate when
 the publisher moves it under the destination lock. Manual rollback to an older file is outside the model.
 
-Each [build](../../../searchd/src/builder/mod.rs) and [stock update](../../../searchd/src/stock_update.rs) calls
-[Generation::mint](../../../searchd/src/format.rs) for 32 random OS bytes encoded as 64 lowercase hex digits. The model assumes successful draws
+Each [build](../../../apps/api/searchd/src/builder/mod.rs) and [stock update](../../../apps/api/searchd/src/stock_update.rs) calls
+[Generation::mint](../../../apps/api/searchd/src/format.rs) for 32 random OS bytes encoded as 64 lowercase hex digits. The model assumes successful draws
 never repeat. A random source error stops the write. The clock, old header and path history in `BuildGeneration` exist for mutants.
 
 Counters on separate paths can collide. A full build can replace a missing or unreadable file while the old mapping is still live. Falling back
@@ -138,23 +138,23 @@ Separate configs keep exploration tractable. See each file for restart, socket d
   Both files can be missing or unreadable. This also exercises failure to mint a generation.
 - [Chart.cfg](Chart.cfg) isolates one search and one stock update for mutants only.
 
-No run combines two searches with file loss or a stock update with owner reloads. [Reload](../../../searchd/src/serve/mod.rs) serializes open
-and swap so a slow reload cannot overwrite a newer one. A failed open or [unsent reload](../../../searchd/src/protocol.rs) can leave the daemon
+No run combines two searches with file loss or a stock update with owner reloads. [Reload](../../../apps/api/searchd/src/serve/mod.rs) serializes open
+and swap so a slow reload cannot overwrite a newer one. A failed open or [unsent reload](../../../apps/api/searchd/src/protocol.rs) can leave the daemon
 on an earlier snapshot despite a successful write. A reply already computed can arrive after a swap.
 
 **Why helpers need `gen`.** Compile on snapshot A. The owner reloads another path serving B. Run a helper without `gen`. Reload A before
 the final `search`. Its check passes even though the helper used B. The `helper sent without gen` mutant targets A → B → A in `Paths.cfg`.
-[Rust](../../../searchd/src/serve/handle.rs) accepts calls without `gen`. With `gen`, it must check the generation and answer
+[Rust](../../../apps/api/searchd/src/serve/handle.rs) accepts calls without `gen`. With `gen`, it must check the generation and answer
 from the same load of `State.current`.
 
 ## Check the production paths
 
 ### Which reader can answer?
 
-- [Settings](../../../src/lib/env.ts) are read before the transaction check. Without `LCB_SEARCH_SOCKET`, the client goes directly
+- [Settings](../../../apps/api/src/lib/env.ts) are read before the transaction check. Without `LCB_SEARCH_SOCKET`, the client goes directly
   to Postgres even with `off` or a standby configured. A configured but unreachable socket follows the failure policy.
   A `PgAsyncTransaction` also bypasses the daemon with valid settings. Invalid daemon settings can throw before that bypass.
-- The [client](../../../src/db/search/daemon-client.ts) checks publication before trying either reader. It can briefly poll for stock only with a standby,
+- The [client](../../../apps/api/src/db/search/daemon-client.ts) checks publication before trying either reader. It can briefly poll for stock only with a standby,
   a saved generation and enough time. A pending full change skips polling. The 200 ms suggestion route has too little time to poll.
   A pending or unverified final read sends no lookup to either reader. A request already authorized before an import may still finish.
 - Even with fallback off, a paired lookup may try the other reader with the same generation. This is independent of publisher
@@ -162,31 +162,31 @@ from the same load of `State.current`.
 
 ### Can calls mix snapshots?
 
-- [Meta](../../../searchd/src/serve/clients.rs) returns tables and generation from one load. Check the reply and tables against
+- [Meta](../../../apps/api/searchd/src/serve/clients.rs) returns tables and generation from one load. Check the reply and tables against
   the authorized generation and require one boolean arrival flag per shop. `withTables` retries only stale generations, up to
   three attempts per invocation. It drops the matching promise and recompiles on accepted tables. Failed table reads also clear their promise.
-  A [socket close](../../../src/db/search/daemon-connection.ts) fails waiting calls and clears the cache. Clearing saves retries.
+  A [socket close](../../../apps/api/src/db/search/daemon-connection.ts) fails waiting calls and clears the cache. Clearing saves retries.
   Generation checks protect correctness. The snapshot model allows rejection of any successful tables read as stale.
-- The snapshot model uses one helper and one final call to expose a split answer. A real [Query](../../../src/db/search/daemon-search.ts)
+- The snapshot model uses one helper and one final call to expose a split answer. A real [Query](../../../apps/api/src/db/search/daemon-search.ts)
   can stop without sending anything or send up to three helpers (`regex_check`, `tags`, `distances`) and `search`.
   All use the `send` that adds `gen`. Count `meta`, probes, retries and other readers separately.
-  [Suggestions and cardsAnswerReads](../../../src/db/search/suggest.ts) skip tables and pass the generation directly to the ranker.
+  [Suggestions and cardsAnswerReads](../../../apps/api/src/db/search/suggest.ts) skip tables and pass the generation directly to the ranker.
 
 ### What reaches the player?
 
 - Socket wait errors can trigger fallback. `throughDaemon` rethrows errors matching `isTimedOut` unless the paired reader budget was shortened
-  and request time remains. With fallback enabled this lets [suggestions](../../../src/db/search/suggest-endpoint.ts) try Postgres within 200 ms.
+  and request time remains. With fallback enabled this lets [suggestions](../../../apps/api/src/db/search/suggest-endpoint.ts) try Postgres within 200 ms.
   Timeouts can yield empty suggestions or `too-slow` on search. The snapshot model separates timeout from fallback without measuring time.
 - The models' `postgres` state represents the choice to try Postgres. In code, `throughDaemon` returns `undefined` and the
-  [caller](../../../src/db/search/engine.ts) can try the whole lookup. The [queue](../../../src/db/search/search-endpoint.ts) can still return `busy` and Postgres can fail.
+  [caller](../../../apps/api/src/db/search/engine.ts) can try the whole lookup. The [queue](../../../apps/api/src/db/search/search-endpoint.ts) can still return `busy` and Postgres can fail.
 - With fallback off, unresolved publication or a final non-timeout error reading publication or using the daemon raises `DaemonUnavailable`.
-  Both routes return [503 with no-store](../../../src/app/api/daemon-failure.ts). [Outage tests](../../../test/search-outage.test.ts)
+  Both routes return [503 with no-store](../../../apps/api/src/app/api/daemon-failure.ts). [Outage tests](../../../apps/api/test/search-outage.test.ts)
   also cover separate 503s for invalid settings and connection failures.
 
 Use [local Postgres and a built daemon](../../../docs/agents/testing.md#running-tests) for
-[publication and standby tests](../../../test/search-publication.test.ts) and
-[daemon comparisons with Postgres](../../../test/search-daemon.test.ts), including reader failures and reloads. Set `LCB_SEARCH_DAEMON_TESTS=required`
-to catch skips. Check [publication dates](../../../test/import-stock.test.ts) and [delivery alerts](../../../test/check-stock.test.ts) separately.
+[publication and standby tests](../../../apps/api/test/search-publication.test.ts) and
+[daemon comparisons with Postgres](../../../apps/api/test/search-daemon.test.ts), including reader failures and reloads. Set `LCB_SEARCH_DAEMON_TESTS=required`
+to catch skips. Check [publication dates](../../../apps/api/test/import-stock.test.ts) and [delivery alerts](../../../apps/api/test/check-stock.test.ts) separately.
 TLC cannot check which saves need a refresh, snapshot contents, matching, ranking or how often a lookup falls back.
 
 Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-an-import). Rehearse
@@ -199,7 +199,7 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 1. [Review drift](#investigate-drift) since the sync commit, including changes the snippets missed. Trace each affected action and invariant.
 2. Model the new behavior at the code's atomic boundaries. For example, split `SendsCall` if the daemon loads `State.current` twice so a reload
-   can intervene. Update `code-facts.tsv` to match. [CI path tests](../../../test/ci-change-detection.test.ts) also use the file column to check
+   can intervene. Update `code-facts.tsv` to match. [CI path tests](../../../apps/api/test/ci-change-detection.test.ts) also use the file column to check
    daemon test selection. CI does not run TLC.
 3. Change a property only when the promise changes deliberately. Record both versions and evidence in a guide, test or commit message.
 4. Update affected mutants so each still introduces its named mistake. Run both modes in order. Only after both pass and you confirm the models
@@ -209,4 +209,4 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 - LCB-302 replaced clock-based generations with random names and limited the ordering in `NoOlderThanServed` to each path.
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 16, 2026. Checked product code at `38c005db866808aea6db10aced82636d71e1df4b`. Full builds and stock refreshes write arrival flags alongside stock. Missing flags follow the existing tables failure path, and `lcb-search check` refuses a snapshot without them. The shared refusal handler still returns 503 with caching disabled when fallback is off. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.
+- Synced: Dec 19, 2026. The covered files under `apps/api` match their original bytes at `ed0df8d9986f6e2796feee515cd76bf9078b8058`. Full builds and stock refreshes write arrival flags alongside stock. Missing flags follow the existing tables failure path, and `lcb-search check` refuses a snapshot without them. The shared refusal handler still returns 503 with caching disabled when fallback is off. `check.sh` finds the last commit that changed this line so a squash merge keeps the baseline. The model covers the choice to use Postgres. The route can still report a connection failure.

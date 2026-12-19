@@ -4,6 +4,24 @@
   "workspaces": {
     "": {
       "name": "localcardboard",
+      "devDependencies": {
+        "@types/node": "24.19.2",
+        "drizzle-orm": "1.0.0-rc.5",
+        "knip": "6.45.1",
+        "lint-staged": "17.6.0",
+        "next": "16.4.5",
+        "oxfmt": "0.79.0",
+        "oxlint": "1.94.0",
+        "postgres": "4.1.1",
+        "simple-git-hooks": "2.14.0",
+        "tsrs": "7.1.0-beta.tsrs4",
+        "typescript": "6.0.3",
+        "zod": "4.6.7",
+      },
+    },
+    "apps/api": {
+      "name": "@localcardboard/api",
+      "version": "0.5.9",
       "dependencies": {
         "drizzle-orm": "1.0.0-rc.5",
         "next": "16.4.5",
@@ -25,12 +43,6 @@
         "@types/react-dom": "19.3.0",
         "drizzle-kit": "1.0.0-rc.5",
         "fast-check": "4.10.3",
-        "knip": "6.45.1",
-        "lint-staged": "17.6.0",
-        "oxfmt": "0.79.0",
-        "oxlint": "1.94.0",
-        "simple-git-hooks": "2.14.0",
-        "tsrs": "7.1.0-beta.tsrs4",
         "tsx": "4.23.15",
         "typescript": "6.0.3",
         "vitest": "5.0.5",
@@ -187,6 +199,8 @@
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
+
+    "@localcardboard/api": ["@localcardboard/api@workspace:apps/api"],
 
     "@localcardboard/contracts": ["@localcardboard/contracts@workspace:packages/contracts"],
 

@@ -8,7 +8,8 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(site) || !["both", "standby", "postgres"
   throw new Error("Pass http://127.0.0.1:<port> and both, standby or postgres");
 }
 
-const lines = (file) => readFileSync(`src/tools/bench/${file}.txt`, "utf8").trim().split(/\r?\n/);
+const lines = (file) =>
+  readFileSync(`apps/api/src/tools/bench/${file}.txt`, "utf8").trim().split(/\r?\n/);
 const names = lines("card-names").slice(0, 24);
 const syntax = lines("rush-syntax");
 assert.equal(syntax.length, 8);

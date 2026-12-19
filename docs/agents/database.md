@@ -1,18 +1,18 @@
 # Database and imports
 
-Read the command's usage in [src/imports](../../src/imports/) and its test before editing. Keep usage and exceptions current beside the code. Never label a live database as development.
+Read the command's usage in [apps/api/src/imports](../../apps/api/src/imports/) and its test before editing. Keep usage and exceptions current beside the code. Never label a live database as development.
 
 ## Cards, tags and market prices
 
 Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson) before changing or running imports. `--check` downloads and reads files without a database. It cannot compare against earlier runs or stored rows, exercise safety brakes, save or publish.
 
-- [Cards](../../src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
-- [Tags](../../src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
-- [Market prices](../../src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build.
+- [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
+- [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
+- [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build.
 
 Inspect `import_run.counts` for odd records, partial counts on failure and `brakeStopped`. A malformed printing or tag without a usable ID can look like a removal. Invalid file formats can fail immediately.
 
-`--force` skips only the comparison with the newest successful file date. Use `--allow-missing` only after a person verifies every loss. It overrides the [brakes](../../src/lib/safety-brake.ts) below. Validation and odd record limits still apply.
+`--force` skips only the comparison with the newest successful file date. Use `--allow-missing` only after a person verifies every loss. It overrides the [brakes](../../apps/api/src/lib/safety-brake.ts) below. Validation and odd record limits still apply.
 
 | Import | When the brake stops the save |
 | --- | --- |
@@ -24,16 +24,16 @@ Inspect `import_run.counts` for odd records, partial counts on failure and `brak
 
 To hide a shop, set `listed` to `false`. Omitting the shop leaves it alone. Read the [shop import warnings](data-sources.md#shops-and-images).
 
-Before [loading stock](../../src/imports/stock.ts), confirm the shop, printing matches and completeness. Preserve the genuine arrival time with `cp -p`. A plain copy or a timestamp change can make old stock look fresh and displace another source. The file's modified time, truncated to milliseconds, dates the arrival and every winning line, even at the same quantity and price.
+Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, printing matches and completeness. Preserve the genuine arrival time with `cp -p`. A plain copy or a timestamp change can make old stock look fresh and displace another source. The file's modified time, truncated to milliseconds, dates the arrival and every winning line, even at the same quantity and price.
 
 - Each delivery replaces one shop's list from one source. All files for a slug use `import-stock`, regardless of filename. `stock:<slug>` identifies the import log and date check.
 - For the same printing, finish, condition and language at that shop, the latest listing wins. Ties go to the first source in byte order. Never add counts. A valid delivery can win fewer lines than it supplies.
-- Omitting a line withdraws it only if this source still owns it. Withdrawal never restores a losing offer. A [late listing](../../test/stock.test.ts) competes against the last listing time, even after withdrawal. An accepted `[]` withdraws all remaining lines of that source. A first empty list counts as a report.
-- The [file parser](../../src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../src/db/stock.ts) checks stored printing IDs, duplicate lines, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
+- Omitting a line withdraws it only if this source still owns it. Withdrawal never restores a losing offer. A [late listing](../../apps/api/test/stock.test.ts) competes against the last listing time, even after withdrawal. An accepted `[]` withdraws all remaining lines of that source. A first empty list counts as a report.
+- The [file parser](../../apps/api/src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../apps/api/src/db/stock.ts) checks stored printing IDs, duplicate lines, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
 
 ## Refresh search after an import
 
-A [run](../../src/db/import-run.ts) commits its data, log and any search revision together. If any run succeeds or reports `unchanged`, the command attempts [publication](../../src/db/publish-search.ts) when configured.
+A [run](../../apps/api/src/db/import-run.ts) commits its data, log and any search revision together. If any run succeeds or reports `unchanged`, the command attempts [publication](../../apps/api/src/db/publish-search.ts) when configured.
 
 A publication error exits 1 after commit. A stop after commit can also leave work pending. Look for a non-null `import_run.search_revision` with no `published_at`.
 
@@ -52,7 +52,7 @@ The first publication and any unverified snapshot need a full build. So do pendi
 Stop older publishers and migrate before starting the new site. An old publisher advancing only the revision clears the generation and leaves search stale. Check grants after migration.
 
 - Column-level `INSERT` on `import_run` must include `search_revision` and `published_at`, even to log failures. Table-level `INSERT` covers both.
-- The publishing role needs to read both columns and update `published_at`. The [trigger](../../drizzle/20261212050803_import_publication/migration.sql) dates each covered import once. If it fails, restore access and retry. The revision stays pending.
+- The publishing role needs to read both columns and update `published_at`. The [trigger](../../apps/api/drizzle/20261212050803_import_publication/migration.sql) dates each covered import once. If it fails, restore access and retry. The revision stays pending.
 
 Publish once in a quiet window to confirm the generation. `--socket` must match `LCB_SEARCH_SOCKET`. If set, `LCB_SEARCH_SNAPSHOT` must match `--out`. Automatic publication waits for another publisher. A competing manual publisher fails.
 
@@ -63,7 +63,7 @@ npm run searchd:publish -- --out "$LCB_SEARCH_SNAPSHOT" --socket "$LCB_SEARCH_SO
 On a [verification copy](../../.agents/skills/verify-localcardboard/SKILL.md) with a daemon, use the run's paths.
 
 ```sh
-V=src/tools/lcb-verify.sh
+V=apps/api/src/tools/lcb-verify.sh
 RUN=$($V doctor | sed -n 's/^run folder //p')
 $V run publish -- npm run -s searchd:publish -- --out "$RUN/search.lcb-snap.bin" --socket "$RUN/search.sock"
 $V sql revisions 'SELECT revision, full_revision, published_revision, generation FROM search_publication'
@@ -85,7 +85,7 @@ If the results differ, [build a full snapshot, restart every reader and publish]
 
 Leave the destination lock file in place. When building again, the publisher uses it to identify and remove interrupted build directories marked with a hard link. An empty unmarked directory can remain without blocking recovery.
 
-[Check a real player search and the shop link](journeys.md#publish-stock). A [daemon lookup](../../src/db/search/daemon-client.ts) needs matching revisions and a confirmed generation. Otherwise Postgres can answer or the site can return 503 with `LCB_SEARCH_FALLBACK=off`. [Prove the search path](../../.agents/skills/verify-localcardboard/SKILL.md#prove-the-search-path) with the socket configured and fallback off.
+[Check a real player search and the shop link](journeys.md#publish-stock). A [daemon lookup](../../apps/api/src/db/search/daemon-client.ts) needs matching revisions and a confirmed generation. Otherwise Postgres can answer or the site can return 503 with `LCB_SEARCH_FALLBACK=off`. [Prove the search path](../../.agents/skills/verify-localcardboard/SKILL.md#prove-the-search-path) with the socket configured and fallback off.
 
 ### Build a snapshot directly
 

@@ -26,12 +26,13 @@ EVIDENCE = (
     ("Agent guidance", "docs/agents/testing.md"),
     ("Architecture", "docs/architecture.md"),
     ("API docs", "docs/api/README.md"),
-    ("Contract source", "src/lib/contract.ts"),
+    ("Contract source", "apps/api/src/lib/contract.ts"),
     ("Published contract", "docs/api/contract.ts"),
     ("Contract workspace", "packages/contracts/index.ts"),
+    ("Backend", "apps/api/package.json"),
     ("Player frontend", "apps/web/package.json"),
     ("Dependencies", "bun.lock"),
-    ("Search dependencies", "searchd/Cargo.lock"),
+    ("Search dependencies", "apps/api/searchd/Cargo.lock"),
 )
 RESULTS = ("success", "failure", "timed_out", "cancelled", "skipped", "other")
 GAPS = """

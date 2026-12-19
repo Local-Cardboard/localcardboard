@@ -158,19 +158,19 @@ If saving `previous` then fails, recovery can restore the old build with approva
 ## Detect and correct drift
 
 Run `bun install --frozen-lockfile` at the repository root in a development checkout. Keep managed releases read-only.
-Run `dev:drift` from the API directory. If using `--checkout`, pass the target API directory (append `/apps/api` to the examples below for a moved API).
+Run `dev:drift` from the root or `apps/api`. For `--checkout`, pass the absolute path to the target API directory.
 Set `DATABASE_URL` privately in your shell and use the site's search settings.
 Omit `--checkout` to inspect the checkout you run from.
 
 ```sh
-npm run dev:drift -- --checkout "$HOME/localcardboard"
+npm run dev:drift -- --checkout "$HOME/localcardboard/apps/api"
 ```
 
-The [check](../../src/tools/dev-drift.ts) fetches `origin/main`. Use `--no-fetch` for inspection against the cached revision.
+The [check](../../apps/api/src/tools/dev-drift.ts) fetches `origin/main`. Use `--no-fetch` for inspection against the cached revision.
 Exit 1 means drift or a failed check. Confirm the checkout and database belong together before running repairs.
 
 ```sh
-npm run dev:drift -- --checkout "$HOME/localcardboard" --fix
+npm run dev:drift -- --checkout "$HOME/localcardboard/apps/api" --fix
 ```
 
 Repairs stop at the first unsafe or failed step.
@@ -201,15 +201,15 @@ curl -fsS http://127.0.0.1:3000/api/health
 curl -fsS http://127.0.0.1:3011/health
 ```
 
-From the API checkout with Node 24, check the explicit database name in the main process environment.
+From the repository root with Node 24, check the explicit database name in the main process environment.
 Repeat with `lcb-dev-assets.service`. Both should name the same database.
-The [name helper](../../test/test-database.ts) uses the last decoded `database` query value when present, otherwise the decoded path.
+The [name helper](../../apps/api/test/test-database.ts) uses the last decoded `database` query value when present, otherwise the decoded path.
 
 ```sh
 pid=$(systemctl --user show --property=MainPID --value lcb-player-api.service)
 node --input-type=module - "$pid" <<'NODE'
 import { readFileSync } from "node:fs";
-import { databaseName } from "./test/test-database.ts";
+import { databaseName } from "./apps/api/test/test-database.ts";
 
 let name;
 try {

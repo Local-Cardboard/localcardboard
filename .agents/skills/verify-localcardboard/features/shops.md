@@ -43,7 +43,7 @@ $V run shops-list -- curl -q -sSi "$BASE/api/shops"
 ```
 
 - Match the ordered slugs and names. Check contact details, `location` (only `lat` and `lng`) and `/api/go?shop=<slug>&from=shop`. Expect no `distanceMiles`, `listed` or `inventoryRoute`. Missing phone, hours and `scheduleCheckedOn` are null.
-- Check `openNow` at the request time in each `timeZone`. Opening is inclusive, closing exclusive. Include yesterday's overnight hours. Missing hours give `unknown`. Use the [fixed-clock tests](../../../../test/shops-endpoint.test.ts) for overnight, closed and daylight saving boundaries.
+- Check `openNow` at the request time in each `timeZone`. Opening is inclusive, closing exclusive. Include yesterday's overnight hours. Missing hours give `unknown`. Use the [fixed-clock tests](../../../../apps/api/test/shops-endpoint.test.ts) for overnight, closed and daylight saving boundaries.
 - Compare `weeklyEvents` in stored order (Monday is 1, times are `HH:MM`). Expect each once in `eventsThisWeek`, sorted by date then `startsAt`, from today through six days ahead. Earlier events today still count. Both arrays default to `[]`. Both use `fee` as two-decimal USD text (0 cents gives `"0.00"`, 500 gives `"5.00"`) and omit it for unknown fees. Neither exposes `feeCents`.
 - Match `noStockYet` to missing arrivals across all sources. Even an old or empty accepted list counts. Expect `madeUpStock: true` only while made-up lines remain, otherwise absent.
 
@@ -66,10 +66,10 @@ zip=$(places 74104)
 jq . <<<"$zip"
 ```
 
-Expect 200 and `no-store`. Compare choices with [local places](../../../../data/places.tsv).
+Expect 200 and `no-store`. Compare choices with [local places](../../../../apps/api/data/places.tsv).
 
 - Tuls offers Tulsa (`kind: "city"`, state OK). For Springfield, check the eight-choice cap and narrow to MO. Never pick the first ambiguous result automatically.
-- Tulsa, TX gives `ok: true, places: []`. Unusable text gives `ok: false` and `unreadable-place`. Neither selects an area. See [place tests](../../../../test/places-endpoint.test.ts) for malformed bodies.
+- Tulsa, TX gives `ok: true, places: []`. Unusable text gives `ok: false` and `unreadable-place`. Neither selects an area. See [place tests](../../../../apps/api/test/places-endpoint.test.ts) for malformed bodies.
 - ZIPs have `kind: "zip"`, null state and a text name including any leading zeros.
 
 **Use the chosen ZIP.** Send the selected latitude, longitude and positive radius separately from the card query.

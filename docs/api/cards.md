@@ -12,7 +12,7 @@ Use the returned UUIDs. A card key is the oracle ID when available, otherwise th
 
 ## Open a saved search
 
-A saved page can disappear when stock changes. This [search reply excerpt](../../test/search-endpoint.test.ts) shows what happens when five matches shrink to four.
+A saved page can disappear when stock changes. This [search reply excerpt](../../apps/api/test/search-endpoint.test.ts) shows what happens when five matches shrink to four.
 
 ```json
 { "page": 3, "pageSize": 2, "lastPage": 2, "total": 4, "cards": [] }
@@ -24,11 +24,11 @@ If `page > lastPage` and `total > 0`, offer the last page. Change only `page`, k
 
 Open a summary by `scryfallId`. Different art or languages can share a set and collector number. A selected printing stays open even off the current page or out of stock. It appears in `printings` only at its normal position.
 
-Stocked printings at counted shops come first. Within each group, the [order](../../src/db/search/representative.ts) favors released printings, then English, traditional treatment and latest release. Set code, collector number and Scryfall ID break ties. Without `printing` or `cursor`, the card opens `printings[0]`.
+Stocked printings at counted shops come first. Within each group, the [order](../../apps/api/src/db/search/representative.ts) favors released printings, then English, traditional treatment and latest release. Set code, collector number and Scryfall ID break ties. Without `printing` or `cursor`, the card opens `printings[0]`.
 
 1. Use `pageSize` from 1 to 48 (default 24), in digits without a leading zero. Send it once.
 2. Continue on `/api/printings/{printingId}` with the open ID. Without `printing`, the card route chooses a default on every request. Send `nextCursor` as `cursor` and stop at `null`.
-3. Deduplicate by Scryfall ID. [Stock changes](../../test/card-default-printing.test.ts) can move a printing across the cursor in either direction. Restart without a cursor to pick up skipped printings or after `invalid-cursor`. A cursor must be a single shown ID on this card with a following page.
+3. Deduplicate by Scryfall ID. [Stock changes](../../apps/api/test/card-default-printing.test.ts) can move a printing across the cursor in either direction. Restart without a cursor to pick up skipped printings or after `invalid-cursor`. A cursor must be a single shown ID on this card with a following page.
 
 ## Display the selected printing
 
@@ -88,7 +88,7 @@ For malformed requests, busy replies and timeouts, follow the [shared refusal ta
 
 ### One picture and a different printing at the shop
 
-In this [fixture](../../test/card-trip.test.ts), search shows Lightning Bolt M11 #1. Test Midtown quotes $2.01 for LEA #2. In this **partial card reply**, the match's visit link names LEA #2.
+In this [fixture](../../apps/api/test/card-trip.test.ts), search shows Lightning Bolt M11 #1. Test Midtown quotes $2.01 for LEA #2. In this **partial card reply**, the match's visit link names LEA #2.
 
 ```json
 {
@@ -127,11 +127,11 @@ Reopen the same quote after a rise to $3.00. The offer returns `changed` with `p
 
 **The [example client](card-trip.ts) can record one local shop click.** Use Node 24 on a fresh [verification copy](../../.agents/skills/verify-localcardboard/features/card-trip.md) with made-up stock only. Bun can repeat a visit after a connection loss. Never use a shared development site or a live database.
 
-1. Build and start the copy's local production site as in the recipe. Set `BASE` to its HTTP loopback `prod site` URL. Run from that copy's checkout. The client requires a 200 for the build manifest and rejects `development`. The build ID can't verify database isolation. Never serve a second site from this checkout's `.next`.
+1. Build and start the copy's local production site as in the recipe. Set `BASE` to its HTTP loopback `prod site` URL. Run from that copy's checkout. The client requires a 200 for the build manifest and rejects `development`. The build ID can't verify database isolation. Never serve a second site from this checkout's `apps/api/.next`.
 2. Count `shop_click` rows on the copy. Run once.
 
    ```sh
-   node docs/api/card-trip.ts "$BASE" board-wipe-owasso "$(cat .next/BUILD_ID)"
+   node docs/api/card-trip.ts "$BASE" board-wipe-owasso "$(cat apps/api/.next/BUILD_ID)"
    ```
 
 3. At `step: "visit"` the client stops at the 302. Compare `location` with the shop's website and verify one new click for the shop, page `card` and first match's printing. **Never follow the external redirect or replay the visit**, even if the reply was lost.
@@ -141,4 +141,4 @@ The client opens the suggestion's default and the search picture separately. It 
 - If the picture disappeared, the example tries the first alternative and stops at `replaced` on success, before pricing or visiting. In the app, let the player choose.
 - `no-match` means the search page didn't pair this card with this shop. Check warnings and coverage. `unpriced` means the shop gave no price.
 - A changed or unavailable offer stops at `price`. For an unchanged offer the client requests two copies of the first match's printing with an `exact` pasted deck. One copy each of two different printings won't do.
-- The client checks the allocated lines against the offer, their count and subtotal before requesting the match's link. On a mismatch, recheck stock before a visit. See the [client tests](../../test/card-trip.test.ts) for interruptions and lost replies.
+- The client checks the allocated lines against the offer, their count and subtotal before requesting the match's link. On a mismatch, recheck stock before a visit. See the [client tests](../../apps/api/test/card-trip.test.ts) for interruptions and lost replies.

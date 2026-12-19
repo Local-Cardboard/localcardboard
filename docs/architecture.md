@@ -10,7 +10,7 @@ The [player API](api/README.md) owns inventory, pricing, matching and deck alloc
 
 ### Launch scope still to verify
 
-Multi-shop deck assembly and trip optimization remain in launch scope. Ronny still needs to decide whether the Tulsa pilot requires both. Today's [deck check](../src/lib/deck/cover.ts) scores each shop separately. Adding those totals can count the same request twice.
+Multi-shop deck assembly and trip optimization remain in launch scope. Ronny still needs to decide whether the Tulsa pilot requires both. Today's [deck check](../apps/api/src/lib/deck/cover.ts) scores each shop separately. Adding those totals can count the same request twice.
 
 The API must maximize coverage across shops within the player's budget, stop and travel limits. Honor shop, printing, finish, condition and language choices. Never allocate a copy twice or claim the best plan from incomplete stock. Test small cases against every possible allocation.
 
@@ -44,29 +44,29 @@ flowchart LR
 
 Bulk imports let search match Scryfall cards and tags against local stock. A Scryfall outage can interrupt [image loading](api/README.md#show-a-picture) while search keeps working.
 
-Postgres is the source of truth. The optional Rust daemon scans a memory-mapped snapshot to speed up broad searches. [Both paths must agree](agents/search-words.md#check-both-search-paths) on printings, order, shops, prices and warnings. Separate [connection pools](../src/db/client.ts) keep heavy searches and deck checks from taking the connections needed for shop links.
+Postgres is the source of truth. The optional Rust daemon scans a memory-mapped snapshot to speed up broad searches. [Both paths must agree](agents/search-words.md#check-both-search-paths) on printings, order, shops, prices and warnings. Separate [connection pools](../apps/api/src/db/client.ts) keep heavy searches and deck checks from taking the connections needed for shop links.
 
 ### When search can use a snapshot
 
 Imports commit search revisions with the data. If [publication](agents/database.md#refresh-search-after-an-import) fails afterward, the data stays saved and the revision stays pending. Shop and stock changes can refresh a verified snapshot. Catalogue, tag and market price changes need a full build. Imports hold full builds by default to protect deck checks under load.
 
-A full build reads one consistent view of Postgres. The publisher records the snapshot generation only after a reader confirms it. Each new [daemon lookup](../src/db/search/daemon-client.ts) requires matching current and published revisions in Postgres. It uses one confirmed generation throughout, even during reloads.
+A full build reads one consistent view of Postgres. The publisher records the snapshot generation only after a reader confirms it. Each new [daemon lookup](../apps/api/src/db/search/daemon-client.ts) requires matching current and published revisions in Postgres. It uses one confirmed generation throughout, even during reloads.
 
 A [standby](agents/server.md#check-the-search-standby) can cover a stopped or frozen reader. Both share the host, file and publication record. Both search paths depend on Postgres.
 
-If publication stays pending or the daemon is unavailable, [search](../src/db/search/search-endpoint.ts) tries Postgres by default or returns 503 `unavailable` with fallback off. A full queue can still yield `busy`. On either path, a search that runs out of time returns 200 `too-slow`.
+If publication stays pending or the daemon is unavailable, [search](../apps/api/src/db/search/search-endpoint.ts) tries Postgres by default or returns 503 `unavailable` with fallback off. A full queue can still yield `busy`. On either path, a search that runs out of time returns 200 `too-slow`.
 
 ## 4. Shop inventory
 
-The [file importer](../src/lib/stock-file.ts) expects exact Scryfall printing IDs. No live feed is connected. All routes should feed one [stock model](../GLOSSARY.md#stock) so search, card details and deck checks agree. Label [made-up stock](api/README.md#made-up-stock-in-development) everywhere in development and keep it out of production.
+The [file importer](../apps/api/src/lib/stock-file.ts) expects exact Scryfall printing IDs. No live feed is connected. All routes should feed one [stock model](../GLOSSARY.md#stock) so search, card details and deck checks agree. Label [made-up stock](api/README.md#made-up-stock-in-development) everywhere in development and keep it out of production.
 
 - **Freshness** depends on the shop's route. A line's last update is the list's arrival time, even for unchanged copies. For files, preserve the [modified time](agents/database.md#shops-and-stock). Importing, publishing or reading a list later cannot make it fresher. Card and deck lines show this date. Search prices omit it.
-- **[Coverage](api/README.md#page-through-results)** counts listed shops in the area that ever sent an accepted list, even an empty or old one. Distinguish no shops, missing reports and no reported copies. A client once showed zero copies for unchecked shops. When [`shopsLeftOut`](../test/deck-endpoint.test.ts) is positive, show how many shops the deck check missed.
+- **[Coverage](api/README.md#page-through-results)** counts listed shops in the area that ever sent an accepted list, even an empty or old one. Distinguish no shops, missing reports and no reported copies. A client once showed zero copies for unchecked shops. When [`shopsLeftOut`](../apps/api/test/deck-endpoint.test.ts) is positive, show how many shops the deck check missed.
 - **Availability** comes from the latest listing of each line. A newer complete list withdraws omitted lines that source still owns. An empty list withdraws all of them. Never add counts across sources or revive older listings on withdrawal.
 
 An in-stock flag without a count means at least one copy. [Deck checks](../GLOSSARY.md#decks) count one and flag possible undercounts. Unpriced copies help cover a deck but stay out of the subtotal. Never treat an unknown price as zero.
 
-[Market prices](agents/data-sources.md#prices) give context for shop prices. We keep only the latest dated value per printing and finish to avoid tracking shops against the market over time. If [MTGJSON's unlisted CSV files](../src/lib/mtgjson/files.ts) move, those prices can go stale.
+[Market prices](agents/data-sources.md#prices) give context for shop prices. We keep only the latest dated value per printing and finish to avoid tracking shops against the market over time. If [MTGJSON's unlisted CSV files](../apps/api/src/lib/mtgjson/files.ts) move, those prices can go stale.
 
 ### Before connecting a real feed
 
@@ -78,9 +78,9 @@ Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cov
 
 ## 5. Licensing and data terms
 
-The [source record](../data/source-terms.json) tracks terms and approvals. The [data guide](agents/data-sources.md) covers request limits and reviews.
+The [source record](../apps/api/data/source-terms.json) tracks terms and approvals. The [data guide](agents/data-sources.md) covers request limits and reviews.
 
-- **US Census Bureau.** The national Gazetteer files supply [place names and representative points](../src/tools/gazetteer.ts) for cities and ZIP Code Tabulation Areas.
+- **US Census Bureau.** The national Gazetteer files supply [place names and representative points](../apps/api/src/tools/gazetteer.ts) for cities and ZIP Code Tabulation Areas.
 - **Scryfall.** Keep card data free. Local stock supplies the added value Scryfall asks for. Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". Keep artist and copyright visible. Never crop, alter, blur or watermark images. Send an accurate User-Agent on every request and an Accept header on API calls. Our [shared limit](agents/data-sources.md#scryfall-and-mtgjson) also covers downloads. Hide bad community tags by stable ID.
 - **MTGJSON and TCGplayer.** We get TCGplayer's Market Price only from MTGJSON files, with no requests to TCGplayer. MTGJSON's approval requires visible credit to both MTGJSON and TCGplayer. Keep [brand assets](https://mtgjson.com/brand-assets/) unaltered and imply no endorsement.
 - **Moxfield.** Approval covers reading one deck from a player-submitted link. Never ask Moxfield for help with its undocumented API. Keep Moxfield data free for everyone. Share a limit of one request per second across all players and keep the issued user-agent secret on the server. Offer pasted lists if link reading fails or the deck is elsewhere.
@@ -100,7 +100,7 @@ No tracking pixels, fingerprinting or session replay. Keep real player data out 
 
 Browsers can silently repeat a POST. One process can [share a check](../GLOSSARY.md#decks) across players for byte-identical submissions. It can hold a salted digest and reply in memory for up to two seconds after completion. Keep submissions, digests and replies off disk and out of logs. Postgres coordinates [Moxfield request timing](agents/data-sources.md#moxfield) across processes without storing decks.
 
-**Clicks.** Only the player follows a [shop link](api/README.md#follow-a-shop-link). Never prefetch, automate or replay it. Count eligible clicks, including repeats. Totals measure neither unique players nor visits. Store the shop, time and optional page and printing. Omit IP addresses, user agents and other visitor identifiers. Before collecting any new click field, review whether it could tie clicks to a person. A failed click write preserves the redirect and sets `clickLost` in the [request log](../src/lib/request-log.ts).
+**Clicks.** Only the player follows a [shop link](api/README.md#follow-a-shop-link). Never prefetch, automate or replay it. Count eligible clicks, including repeats. Totals measure neither unique players nor visits. Store the shop, time and optional page and printing. Omit IP addresses, user agents and other visitor identifiers. Before collecting any new click field, review whether it could tie clicks to a person. A failed click write preserves the redirect and sets `clickLost` in the [request log](../apps/api/src/lib/request-log.ts).
 
 ## 7. Production readiness
 

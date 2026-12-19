@@ -39,7 +39,7 @@ async function checkSite(site, engine) {
   const get = (path) =>
     fetch(site + path, { redirect: "error", signal: AbortSignal.timeout(10_000) });
   await checkEngine(get, engine);
-  const queries = readFileSync("src/tools/bench/broad-searches.txt", "utf8")
+  const queries = readFileSync("apps/api/src/tools/bench/broad-searches.txt", "utf8")
     .split(/\r?\n/)
     .filter(Boolean);
   assert(queries.length > 0, "The broad search list is empty");

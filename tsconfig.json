@@ -13,25 +13,11 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "jsx": "react-jsx",
-    "incremental": true,
-    "plugins": [
-      {
-        "name": "next"
-      }
-    ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./apps/api/src/*"]
     },
     "esModuleInterop": true
   },
-  "include": [
-    "next-env.d.ts",
-    "**/*.ts",
-    "**/*.tsx",
-    "**/*.mts",
-    ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
-  ],
-  "exclude": ["apps/web", "node_modules", ".claude/worktrees", ".next/dev"]
+  "include": ["**/*.ts", "**/*.tsx", "**/*.mts", ".github/**/*.ts"],
+  "exclude": ["apps/api", "apps/web", "node_modules", ".claude/worktrees", ".next", "next-env.d.ts"]
 }

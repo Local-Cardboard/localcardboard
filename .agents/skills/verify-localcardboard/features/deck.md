@@ -42,7 +42,7 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/moxfield-read-deck.test.ts \
   test/deck-endpoint.test.ts test/deck-check.test.ts test/deck-read-paste.test.ts test/deck-cover.test.ts
 ```
 
-The [stand-in](../../../../test/moxfield-stand-in.ts) covers link failures, pauses and an unset user-agent on the route. PGlite skips concurrent deliveries and [pool isolation](../../../../test/pools.test.ts). Point `TEST_PG_URL` at a dedicated throwaway Postgres database for those checks.
+The [stand-in](../../../../apps/api/test/moxfield-stand-in.ts) covers link failures, pauses and an unset user-agent on the route. PGlite skips concurrent deliveries and [pool isolation](../../../../apps/api/test/pools.test.ts). Point `TEST_PG_URL` at a dedicated throwaway Postgres database for those checks.
 
 ```sh
 DATABASE_URL="${TEST_PG_URL:?}" npm test -- test/deck-check.test.ts test/pools.test.ts

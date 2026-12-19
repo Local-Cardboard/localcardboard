@@ -2,33 +2,32 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   "workspaces": {
     ".": {
-      // Marked with ! where it runs outside the tests, so `knip --production` (npm run lint)
-      // reads from them alone and finds code only a test calls (LOC-71): the test-command
-      // check lcb-verify.sh runs, the dev sync alert, and every command
-      // package.json runs, its git hooks' included, as production mode reads only its start
-      // script.
-      // Knip's plugins find the rest: Next's pages, Vitest's tests.
       "entry": [
         "docs/api/card-trip.ts!",
-        "src/tools/card-database-tests.mjs!",
         ".github/dev-sync-alert.ts!",
+        "tools/check-guides.ts!",
+        "deploy/check/check-stock.ts!",
+        "deploy/dev/check.mjs!",
+        "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
+      ],
+      "project": [
+        "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
+        "!.agents/skills/**",
+        "!.agents/skills/**!",
+      ],
+    },
+    "apps/api": {
+      // Include commands run by scripts and hooks in production checks too.
+      "entry": [
+        "src/tools/card-database-tests.mjs!",
         "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
         "src/db/migrate.ts!",
         "src/db/publish-search.ts!",
         "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
         "src/lib/deck/command.ts!",
-        "src/tools/{check-guides,gazetteer,contract-types,deck-bench,dev-assets-server,dev-drift,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
-        "deploy/check/check-stock.ts!",
-        "deploy/dev/check.mjs!",
-        "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
+        "src/tools/{gazetteer,contract-types,deck-bench,dev-assets-server,dev-drift,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
       ],
-      // Knip's own project, and in production mode none of the tests' helpers.
-      "project": [
-        "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
-        "!test/**!",
-        "!.agents/skills/**",
-        "!.agents/skills/**!",
-      ],
+      "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },
   },
   // The entries' exports too. Knip leaves the pages and test files its plugins find
@@ -41,7 +40,7 @@
   // @internal beside it with the reason, which production mode skips.
   "ignoreExportsUsedInFile": true,
   // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
-  // system's: the stand-ins' certificates are made with it (test/self-signed.ts).
+  // system's: the stand-ins' certificates are made with it (apps/api/test/self-signed.ts).
   // gitleaks is the system's too: scan:secrets runs it, and CI downloads it.
   "ignoreBinaries": [
     "post-commit",
@@ -56,10 +55,10 @@
   "ignoreDependencies": ["tsrs"],
   "ignoreIssues": {
     // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
-    "src/db/migrate.ts": ["binaries"],
+    "apps/api/src/db/migrate.ts": ["binaries"],
     // The types for the .mjs tools, which TypeScript finds by name: their callers
     // import the .mjs, so Knip sees neither the file nor its exports used.
-    "src/tools/{call,card-database-tests}.d.mts": ["files", "exports"],
+    "apps/api/src/tools/{call,card-database-tests}.d.mts": ["files", "exports"],
     // The generated contract a client copies: each type is there for the client to import.
     "docs/api/contract.ts": ["types"],
   },

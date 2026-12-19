@@ -13,7 +13,7 @@ assert.ok(
 );
 assert.match(PGPORT ?? "5432", /^\d+$/);
 
-const launcher = fileURLToPath(new URL("../../src/tools/lcb-verify.sh", import.meta.url));
+const launcher = fileURLToPath(new URL("../../apps/api/src/tools/lcb-verify.sh", import.meta.url));
 const [dbId, build] = execFileSync(launcher, ["web", "check-prod", site], { encoding: "utf8" })
   .trim()
   .split(" ");

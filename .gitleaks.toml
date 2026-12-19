@@ -8,6 +8,7 @@
 # token (square-access-token), a private-key block (private-key) and an AWS-shaped access key
 # (aws-access-token). The rules below add the ones that have no rule of their own.
 #
+# Optional apps/api/ on moved files also covers the original paths in Git history.
 # Every allowlist entry says why its value is not a secret. It names the value by path and by
 # its made-up text, never by line number, since lines move. gitleaks never scans this file.
 title = "Local Cardboard secret scan"
@@ -32,7 +33,7 @@ regexes = ['''^postgres://ci:ci@$''']
 paths = [
   '''^\.github/workflows/ci\.yml$''',
   '''^\.github/workflows/nightly\.yml$''',
-  '''^test/test-database\.test\.ts$''',
+  '''^(apps/api/)?test/test-database\.test\.ts$''',
   # History only: every-word.yml held it until 0578bfa deleted the file.
   '''^\.github/workflows/every-word\.yml$''',
   # History only: local-postgres-lock.test.ts held it until 4760ef0 deleted the file.
@@ -44,35 +45,35 @@ description = "The template's placeholder. Real settings go in .env, which is ne
 condition = "AND"
 regexTarget = "match"
 regexes = ['''^postgres://localcardboard:change-me@$''']
-paths = ['''^\.env\.example$''']
+paths = ['''^(apps/api/)?\.env\.example$''']
 
 [[rules.allowlists]]
 description = "A made-up address that a search daemon test parses. db.example is a name nobody can own."
 condition = "AND"
 regexTarget = "match"
 regexes = ['''^postgres://user:secret@$''']
-paths = ['''^searchd/src/db\.rs$''']
+paths = ['''^(apps/api/)?searchd/src/db\.rs$''']
 
 [[rules.allowlists]]
 description = "An example address in the search daemon's help text."
 condition = "AND"
 regexTarget = "match"
 regexes = ['''^postgres://user:pass@$''']
-paths = ['''^searchd/src/main\.rs$''']
+paths = ['''^(apps/api/)?searchd/src/main\.rs$''']
 
 [[rules.allowlists]]
 description = "A made-up address that a test reads back from DATABASE_URL."
 condition = "AND"
 regexTarget = "match"
 regexes = ['''^postgres://user:pass@$''']
-paths = ['''^test/env\.test\.ts$''']
+paths = ['''^(apps/api/)?test/env\.test\.ts$''']
 
 [[rules.allowlists]]
 description = "A made-up address that a test checks stays out of an error message. db.example.com is a name nobody can own."
 condition = "AND"
 regexTarget = "match"
 regexes = ['''^postgresql://shop:hunter2@$''']
-paths = ['''^test/error-message\.test\.ts$''']
+paths = ['''^(apps/api/)?test/error-message\.test\.ts$''']
 
 [[rules.allowlists]]
 description = "The outage tests use two unreachable local addresses to check that search logs omit the test password."
@@ -82,7 +83,7 @@ regexes = [
   '''^\s*DATABASE_URL: "postgresql://lcb:s3cret@localhost/lcb_private\?host=/nonexistent",$''',
   '''^\s*DATABASE_URL: "postgresql://lcb:s3cret@127\.0\.0\.1:1/lcb_private",$''',
 ]
-paths = ['''^test/search-outage\.test\.ts$''']
+paths = ['''^(apps/api/)?test/search-outage\.test\.ts$''']
 
 # No entry for postgres://localcardboard:x@, which test/search-stock.test.ts held until b5ecacf:
 # gitleaks' own allowlist already passes a password that is one letter, or one letter repeated.
@@ -113,7 +114,7 @@ description = "A Scryfall ID, not a key: the token printing that the Scryfall te
 targetRules = ["generic-api-key"]
 condition = "AND"
 regexes = ['''^076f934b-a244-45f1-bcb3-7c5e882e9911$''']
-paths = ['''^test/scryfall-fixtures\.ts$''']
+paths = ['''^(apps/api/)?test/scryfall-fixtures\.ts$''']
 
 [[allowlists]]
 description = "Lightning Bolt's public Oracle ID appears as a card key in the API guide, the backend audit and these tests."
@@ -124,7 +125,7 @@ paths = [
   '''^docs/api/cards\.md$''',
   '''^docs/audit/backend-architecture-audit\.md$''',
   '''^docs/audit/evidence/(0-card-trip|1-journey)\.txt$''',
-  '''^test/(card-details|card-endpoint|card-offer|card-stock|pools)\.test\.ts$''',
+  '''^(apps/api/)?test/(card-details|card-endpoint|card-offer|card-stock|pools)\.test\.ts$''',
 ]
 
 [[allowlists]]

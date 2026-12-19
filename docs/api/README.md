@@ -25,7 +25,7 @@ For a standalone client, copy [contract.ts](contract.ts) unchanged. It has no im
 
 `Responses` lists JSON replies by route and status. `Reply<"GET /api/search">` covers all search replies. Use `PlacesRequest` and `DeckRequest` for POST bodies.
 
-After changing the [schemas](../../src/lib/contract.ts), run `npm run contract:types`. The [contract tests](../../test/contract.test.ts) check generation, typecheck the client in isolation and validate sample replies by route and status. TypeScript alone doesn't validate incoming JSON.
+After changing the [schemas](../../apps/api/src/lib/contract.ts), run `npm run contract:types`. The [contract tests](../../apps/api/test/contract.test.ts) check generation, typecheck the client in isolation and validate sample replies by route and status. TypeScript alone doesn't validate incoming JSON.
 
 ## Read a reply
 
@@ -134,7 +134,7 @@ Use the selected printing and shop for card lines, `offer.shop` and the match's 
 
 ## Money
 
-`Money` is USD text with two decimals. Compare the canonical strings directly for equality. For ordering and arithmetic, convert each amount to whole cents with `BigInt(text.replace(".", ""))`. A [deck subtotal](../../test/deck-endpoint.test.ts) can exceed the safe integer range in cents.
+`Money` is USD text with two decimals. Compare the canonical strings directly for equality. For ordering and arithmetic, convert each amount to whole cents with `BigInt(text.replace(".", ""))`. A [deck subtotal](../../apps/api/test/deck-endpoint.test.ts) can exceed the safe integer range in cents.
 
 `shopPrice` is per copy. A null price means no quote. Never replace it with zero or a [market price](cards.md#display-the-selected-printing).
 

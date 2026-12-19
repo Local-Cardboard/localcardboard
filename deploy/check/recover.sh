@@ -4,7 +4,7 @@ umask 022
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/bin LC_ALL=C
 fail() { echo "recover: $*" >&2; exit 1; }
 [[ $EUID == 0 && -f /run/.containerenv && $(hostname) == box ]] || fail 'run as the box owner inside the rehearsal box'
-cd /checkout
+cd /checkout/apps/api
 
 if [[ $# == 2 && $1 == export || $# == 3 && $1 == restore && $3 =~ ^recover_[a-z0-9]{1,24}$ ]]; then
   [[ $2 =~ ^[a-z0-9]{1,24}$ ]] || fail 'invalid backup name'
@@ -42,7 +42,7 @@ SELECT floor(extract(epoch FROM transaction_timestamp()))::bigint \g :epoch
 \if :SHELL_ERROR
   DO $$ BEGIN RAISE EXCEPTION 'pg_dump failed'; END $$;
 \endif
-\i deploy/check/recovery.sql
+\i /checkout/deploy/check/recovery.sql
 COMMIT;
 SQL
   chown root "$backup"
@@ -72,7 +72,7 @@ pg createdb -T template0 -E UTF8 --locale=C.UTF-8 "$db"
 check_database "$db"
 pg pg_restore --exit-on-error --no-owner --no-acl -d "$db" <"$backup/archive"
 
-sql "$db" -v migrations="$dir/migrations" -f deploy/check/recovery.sql >"$dir/records"
+sql "$db" -v migrations="$dir/migrations" -f /checkout/deploy/check/recovery.sql >"$dir/records"
 cmp -s "$backup/migrations" "$dir/migrations" || fail 'restored migrations differ'
 diff -u "$backup/records" "$dir/records" || fail 'restored records differ'
 cat "$dir/records"
@@ -91,7 +91,7 @@ install -d -m 700 -o rehearsal "$dir/search"
 snapshot=$dir/search/db.bin
 socket=$dir/search/db.sock
 url="postgresql:///$db?host=/run/postgresql"
-binary=/checkout/searchd/target/release/lcb-search
+binary=/checkout/apps/api/searchd/target/release/lcb-search
 app() { runuser -u rehearsal -- env -i PATH="$PATH" USER=rehearsal DATABASE_URL="$url" "$@"; }
 wait_for() {
   local deadline=$((SECONDS + 10))
@@ -116,10 +116,10 @@ file=$(app "$binary" check --snapshot "$snapshot" | node -p "JSON.parse(require(
 [[ $file == "$generation" && $file =~ ^[0-9a-f]{64}$ ]] || fail 'unconfirmed snapshot'
 
 echo "Verified generation $generation"
-systemd-run --quiet --collect --unit="$site" --uid=rehearsal --working-directory=/checkout \
+systemd-run --quiet --collect --unit="$site" --uid=rehearsal --working-directory=/checkout/apps/api \
   -p StandardOutput=append:"$dir/web.log" -p StandardError=append:"$dir/web.log" \
   -E NODE_ENV=production -E LCB_DB_IDLE_CONNECTIONS=keep -E LCB_SEARCH_FALLBACK=off -E LCB_SEARCH_SOCKET="$socket" -E DATABASE_URL="$url" \
-  /usr/local/bin/node node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1
+  /usr/local/bin/node /checkout/node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1
 trap 'systemctl stop "$site" "$search"' EXIT
 wait_for curl -qfs --noproxy '*' --max-time 5 -o "$dir/health" http://127.0.0.1:3000/api/health ||
   fail "$site did not complete a health request"

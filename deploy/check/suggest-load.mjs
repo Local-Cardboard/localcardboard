@@ -1,7 +1,7 @@
 // Load probe for /api/suggest. Plain Node, with no imports from the app.
 // It types each card name the way a player does: one request per letter, from 2 to 8 letters.
 // Run it beside the box, so it takes none of the site's CPU:
-//   deploy/check/box.sh probe deploy/check/suggest-load.mjs <site> src/tools/bench/card-names.txt <clients> <label>
+//   deploy/check/box.sh probe deploy/check/suggest-load.mjs <site> apps/api/src/tools/bench/card-names.txt <clients> <label>
 import { readFileSync } from "node:fs";
 
 const [site, namesFile, clientsArg, label] = process.argv.slice(2);

@@ -18,13 +18,13 @@ Use the [standalone client](../../../../docs/api/cards.md#try-the-client). It ca
 Preconditions:
 
 - Start with a fresh disposable copy, made-up stock and a current daemon. Run `$V web prod`. Use a fresh Bash shell, jq and **Node 24 only**. Bun can repeat a counted visit after connection loss.
-- Use only this run's loopback site. The client requires a 200 for the build manifest first and rejects `development`. A build ID cannot identify the database. Never serve another site from this checkout's `.next`.
+- Use only this run's loopback site. The client requires a 200 for the build manifest first and rejects `development`. A build ID cannot identify the database. Never serve another site from this checkout's `apps/api/.next`.
 - Count clicks before and after every run, even on failure. **Never follow the redirect or replay a visit**, even after a lost reply. Save `web.log` before restarts. Read `BASE` again after each restart and `BUILD` after each build.
 
 ```sh
 SHOP=board-wipe-owasso
 RUN=$($V doctor | sed -n 's/^run folder //p')
-BUILD=$(cat .next/BUILD_ID)
+BUILD=$(cat apps/api/.next/BUILD_ID)
 AREA='place=36.154,-95.9928&miles=30'
 QUERY='q=name%3A%2F%5ELightning%20Bolt%24%2F'
 $V sql sources "SELECT source, arrived_at FROM stock_arrival WHERE shop_id=(SELECT id FROM shop WHERE slug='$SHOP')
@@ -46,7 +46,7 @@ run_trip() (
   clicks before >&2 || exit
   trap 'clicks after >&2' EXIT
   $V run "$1" -- env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT \
-    node docs/api/card-trip.ts "$BASE" "$SHOP" "$BUILD"
+    node ../../docs/api/card-trip.ts "$BASE" "$SHOP" "$BUILD"
 )
 trip=$(run_trip trip)
 jq -e 'select(.step=="visit" and .status==302 and .other!=null and .other!=.picture)' <<<"$trip"
@@ -68,7 +68,7 @@ Stop unless the trip reaches `visit`. Require [daemon activity](../SKILL.md#prov
 
 ### Check interruptions
 
-Run the [client tests](../../../../test/card-trip.test.ts) [outside the copy](../../../../docs/agents/testing.md) with `npx vitest run test/card-trip.test.ts`. If using a loopback proxy, keep redirects off. A dropped search reply allows one retry. A lost shop reply must stop the client.
+Run the [client tests](../../../../apps/api/test/card-trip.test.ts) [outside the copy](../../../../docs/agents/testing.md) with `npm test -- test/card-trip.test.ts`. If using a loopback proxy, keep redirects off. A dropped search reply allows one retry. A lost shop reply must stop the client.
 
 For a separate [fallback](search-daemon.md) trip before changing stock, run `$V web start prod`, reread `BASE` and run `$V daemon stop`. Use `fallback=$(run_trip fallback)` once. Expect the same picture, warnings, offer, subtotal and redirect, one new click and a fallback warning. Save the log. Even on failure, run `$V daemon start` and `$V doctor` or [clean up](../SKILL.md#cleanup).
 
@@ -142,7 +142,7 @@ set -eo pipefail
 trap '$V run last-log -- cat "$RUN/web.log" || true; $V cleanup' EXIT
 $V web start prod LCB_SEARCH_FALLBACK=off
 BASE=$($V doctor | awk '/^prod site / {print $3}')
-BUILD=$(cat .next/BUILD_ID)
+BUILD=$(cat apps/api/.next/BUILD_ID)
 check_picture() {
   $V run "$1" -- curl -qfsS "$BASE/api/search?$AREA&$QUERY" |
     jq -e --arg key "$KEY" --arg id "$PICTURE" 'any(.cards[]; .cardKey==$key and .printing.scryfallId==$id)'
