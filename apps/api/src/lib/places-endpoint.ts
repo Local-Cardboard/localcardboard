@@ -40,7 +40,7 @@ for (const line of data.trimEnd().split("\n")) {
 
 function matches(text: string) {
   const comma = text.indexOf(",");
-  const wholeName = comma < 0 ? undefined : key(text.slice(0, comma));
+  const wholeName = comma < 0 ? undefined : key(text.substring(0, comma));
   const query = key(text);
   const exact: Place[] = [];
   const partial: Place[] = [];
