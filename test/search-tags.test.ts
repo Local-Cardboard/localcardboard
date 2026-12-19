@@ -14,9 +14,8 @@ import {
 } from "./search-data";
 import { searchLines, testTags } from "./search-fixtures";
 
-// Function tags (#117), as Scryfall matches them (research note
-// scryfall-search.md §2): a tag found by its slug finds the
-// cards it tags, through their oracle IDs. The test tag tree is testTags.
+// A function tag found by slug reaches every printing through the card's oracle ID
+// (#117). The test tag tree is testTags.
 
 searchData({ printings: searchLines, tags: testTags, control: "Wasteland" });
 

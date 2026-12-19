@@ -1,14 +1,22 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { search } from "@/db/search/engine";
 import { readSearch } from "@/lib/search/reader";
 import { syntheticId } from "./scryfall-fixtures";
 import { database, expectIgnored, names, searchData } from "./search-data";
-import { editedLine, loadPrintings, manaLines, searchLines, statsLines } from "./search-fixtures";
+import {
+  editedLine,
+  loadPrintings,
+  manaFaceLines,
+  manaLines,
+  manaSearches,
+  searchLines,
+  statsLines,
+} from "./search-fixtures";
 
-// Mana cost and devotion (#57), as Scryfall matches them (research note §1.2 and §7).
-// Each expected list is worked out by hand from the fixture printings' Scryfall data.
+// Mana cost and devotion (#57). Expected matches come from the fixture faces and costs.
 
-searchData({
+const fixtures = searchData({
   printings: [...searchLines, ...statsLines, ...manaLines],
   control: "Shock",
   controlSearch: "!shock",
@@ -194,6 +202,31 @@ describe("m: (mana cost)", () => {
       expect(kind, symbol).toBe("searched");
     }
   });
+});
+
+describe("mana cost and devotion on cards with two faces", () => {
+  fixtures.also(() => loadPrintings(database, manaFaceLines));
+
+  async function check({ text, expected }: (typeof manaSearches.costs)[number]) {
+    expect(await search(database.db, { text })).toMatchObject(expected);
+  }
+
+  // Scryfall put the same reversible cost both above and below {W} (#563).
+  // Compare each nonempty face cost. Only Wasteland needs the empty cost here.
+  // Ishgard has mana value zero, but Faith & Grief costs {3}{W}{W}.
+  it.each(manaSearches.costs)("uses an empty cost only when no face has a cost for $text", check);
+
+  // Either permanent face can be on the battlefield (#564). Plargg gives no white
+  // devotion and Augusta gives one. Ishgard's Adventure is a sorcery.
+  it.each(manaSearches.permanents)(
+    "counts devotion on each permanent face separately for $text",
+    check,
+  );
+
+  // Scryfall's hybrid counts could satisfy neither = nor != (#564). Count each
+  // symbol once if either colour matches. Jinnie has three green or white symbols,
+  // but her red and white are on two different symbols.
+  it.each(manaSearches.hybrid)("counts each matching symbol once for $text", check);
 });
 
 describe("devotion:", () => {

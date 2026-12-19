@@ -26,8 +26,15 @@ import {
   type Send,
   type Tables,
 } from "@/db/search/daemon-client";
+import { DaemonConnection } from "@/db/search/daemon-connection";
 import { daemonWords } from "@/db/search/daemon-search";
-import { search, searchWithTimeLimit, WORD_GROUPS, type SearchRequest } from "@/db/search/engine";
+import {
+  search,
+  searchWithTimeLimit,
+  TIME_LIMIT_MS,
+  WORD_GROUPS,
+  type SearchRequest,
+} from "@/db/search/engine";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { cardsAnswerReads, suggest, suggestFromDaemon } from "@/db/search/suggest";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
@@ -49,7 +56,14 @@ import {
   type RunningDaemon,
   type Session,
 } from "./search-daemon-fixture";
-import { editedLine, loadStock, suggestCardLines, tulsaArea } from "./search-fixtures";
+import {
+  daemonManaLines,
+  editedLine,
+  loadStock,
+  manaSearches,
+  suggestCardLines,
+  tulsaArea,
+} from "./search-fixtures";
 import { ids, line, syntheticId } from "./scryfall-fixtures";
 
 const daemonAvailability = daemonTestGate("test/search-daemon.test.ts");
@@ -573,6 +587,54 @@ describe.skipIf(daemonAvailability.skip)(
     it.each(SEARCHES)("searches $text as Postgres does", async (request) => {
       const searched = await fromPostgres(() => search(database.db, request));
       expect(await search(database.db, request)).toEqual(searched);
+    });
+
+    describe("produced mana, face costs and devotion", () => {
+      let generation: string;
+
+      beforeAll(async () => {
+        await importDaemonCards(database, daemonManaLines);
+        expect(rebuild()).toBe(0);
+        generation = running.checkedGeneration();
+        expect((await running.ask({ op: "ping" })).generation).toBe(generation);
+      });
+
+      afterAll(async () => {
+        await importDaemonCards(database);
+        expect(rebuild()).toBe(0);
+      });
+
+      it.each(Object.values(manaSearches).flat())(
+        "finds the expected printings on both paths for $text",
+        async ({ text, expected }) => {
+          const beforePostgres = vi.fn(() => undefined);
+          const postgresResult = await fromPostgres(() =>
+            searchWithTimeLimit(database.db, { text }, TIME_LIMIT_MS, beforePostgres),
+          );
+          expect(beforePostgres).toHaveBeenCalledOnce();
+          expect(postgresResult).toMatchObject(expected);
+
+          const call = vi.spyOn(DaemonConnection.prototype, "call");
+          try {
+            const daemonResult = await searchWithTimeLimit(
+              database.db,
+              { text },
+              TIME_LIMIT_MS,
+              () => {
+                throw new Error("Expected a daemon search, reached Postgres");
+              },
+            );
+            expect(call).toHaveBeenCalledWith(
+              expect.objectContaining({ op: "search", gen: generation }),
+              expect.any(Number),
+            );
+            expect(daemonResult).toMatchObject(expected);
+            expect(daemonResult).toEqual(postgresResult);
+          } finally {
+            call.mockRestore();
+          }
+        },
+      );
     });
 
     it.each([

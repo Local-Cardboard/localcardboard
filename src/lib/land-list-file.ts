@@ -14,6 +14,10 @@ const landList = z.strictObject({
   nickname: z.string().refine((nickname) => Object.hasOwn(isWordValues, nickname), {
     error: (issue) => `"${String(issue.input)}" isn't an is: word`,
   }),
+  // The cycle tag records where the list started. Reviewed names decide membership.
+  // Regenerating from current tags can add false matches. File edits don't advance
+  // the search revision. Start fresh processes, rebuild the full snapshot and publish it.
+  // A stock-only refresh copies the old card classifications.
   tag: z
     .string()
     .regex(/^cycle-[a-z0-9-]+$/, "must be a Scryfall cycle tag's short name")

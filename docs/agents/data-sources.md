@@ -34,6 +34,7 @@ Agents send Moxfield no requests and give no command a deck link. Check link rea
 ## Terms re-reads
 
 - Re-read each source's terms each quarter and record it in `data/source-terms.json` through a PR.
+- Include Scryfall's [Tags](https://scryfall.com/docs/api/tags) and [Bulk Data](https://scryfall.com/docs/api/bulk-data) pages. The Oct 29, 2026 investigation found no separate tag licence. A contributor's grant to Scryfall doesn't establish permission for our reuse. Recheck our assumptions before changes to sales, paid access or redistribution.
 - Read the public pages. If nothing changed, record "Nothing".
 - The MTGJSON and Moxfield approvals are emails to Ronny. An agent reads them only through Ronny's own mail connector. Without it, it leaves that `lastRead` as null for Ronny to set in review.
 - Never copy anything from the Moxfield thread beyond its four terms. It also holds the user-agent, which is a server secret.
