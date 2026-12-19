@@ -38,7 +38,8 @@ function repair(command: string, ...args: string[]) {
 }
 
 function checkout(fix: boolean, fetch: boolean) {
-  if (git("rev-parse", "--show-prefix").trim()) throw new CheckFailed("Use the checkout root.");
+  const prefix = git("rev-parse", "--show-prefix").trim();
+  if (prefix && prefix !== "apps/api/") throw new CheckFailed("Use the API directory.");
   if (fetch) git("fetch", "--no-tags", "origin", `refs/heads/main:${MAIN}`);
   const branch = git("branch", "--show-current").trim() || "detached HEAD";
   const [behind, ahead] = git("rev-list", "--left-right", "--count", `${MAIN}...HEAD`)
@@ -61,35 +62,49 @@ function checkout(fix: boolean, fetch: boolean) {
   return true;
 }
 
-function missingDependencies() {
+function missingDependencies(root: string) {
   const locked = run(
     "bun",
+    "--cwd",
+    root,
     "-e",
     `
     import lock from "./bun.lock";
-    const root = lock.workspaces[""];
-    console.log(JSON.stringify({ ...root.dependencies, ...root.devDependencies }));
+    const direct = (pkg) => ({ ...pkg.dependencies, ...pkg.devDependencies });
+    console.log(JSON.stringify({
+      root: direct(lock.workspaces[""]),
+      api: direct(lock.workspaces["apps/api"] ?? {}),
+    }));
   `,
   );
-  const versions = z.record(z.string(), z.string()).parse(JSON.parse(locked));
-  return Object.entries(versions)
-    .filter(([name, version]) => {
-      const file = join("node_modules", name, "package.json");
-      return !existsSync(file) || JSON.parse(readFileSync(file, "utf8")).version !== version;
-    })
-    .map(([name]) => name);
+  const versions = z.record(z.string(), z.string());
+  const packages = z.object({ root: versions, api: versions }).parse(JSON.parse(locked));
+  function mismatches(directory: string, expected: Record<string, string>) {
+    return Object.entries(expected)
+      .filter(([name, version]) => {
+        const file = join("node_modules", name, "package.json");
+        const local = join(directory, file);
+        const installed = existsSync(local) ? local : join(root, file);
+        return (
+          !existsSync(installed) || JSON.parse(readFileSync(installed, "utf8")).version !== version
+        );
+      })
+      .map(([name]) => name);
+  }
+  return [...mismatches(root, packages.root), ...mismatches(".", packages.api)];
 }
 
 function dependencies(fix: boolean) {
-  const missing = missingDependencies();
+  const root = git("rev-parse", "--show-toplevel").trim();
+  const missing = missingDependencies(root);
   if (!missing.length) {
     console.log("Dependencies: direct versions match bun.lock");
     return true;
   }
   console.log(`Dependencies: missing or wrong version for ${missing.join(", ")}`);
   if (!fix) return false;
-  repair("bun", "install", "--frozen-lockfile");
-  const remaining = missingDependencies();
+  repair("bun", "install", "--frozen-lockfile", ...(root === process.cwd() ? [] : ["--cwd", root]));
+  const remaining = missingDependencies(root);
   if (remaining.length)
     throw new CheckFailed(`Still missing or mismatched: ${remaining.join(", ")}`);
   return true;
@@ -169,6 +184,8 @@ function buildInputs() {
     "tsconfig.json",
     "package.json",
     "bun.lock",
+    ":(top)package.json",
+    ":(top)bun.lock",
   );
   for (const file of files.split("\0")) {
     if (!file) continue;

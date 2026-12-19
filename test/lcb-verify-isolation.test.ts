@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -73,7 +74,7 @@ mkdir "$FAKE_PG/$name" || exit 1
 echo 1:42:10 >"$FAKE_PG/$name/id"
 `,
   dropdb: '#!/bin/sh\nrm -r "$FAKE_PG/$1"\n',
-  npm: "#!/bin/sh\n",
+  npm: "#!/bin/sh\npwd -P\n",
 };
 
 const LINUX_SOCKET_PATH_BYTES = 107;
@@ -146,6 +147,30 @@ function databases() {
 }
 
 describe("lcb-verify's run for each checkout", () => {
+  it("keeps the run identity but migrates and runs commands in the moved API", () => {
+    const copy = checkout("moved");
+    const name = copy.database();
+    const folder = copy.runFolder();
+    const api = join(copy.folder, "apps/api");
+    mkdirSync(api, { recursive: true });
+    for (const path of ["src", "drizzle"]) renameSync(join(copy.folder, path), join(api, path));
+    symlinkSync(
+      new URL("../src/tools/card-database-tests.mjs", import.meta.url),
+      join(api, "src/tools/card-database-tests.mjs"),
+    );
+    const options = { script: join(api, "src/tools/lcb-verify.sh") };
+    expect(copy.database(options)).toBe(name);
+    expect(copy.runFolder(options)).toBe(folder);
+    const launch = copy.verify(["launch", "--empty"], options);
+    expect(launch.code, launch.out).toBe(0);
+    expect(readFileSync(join(folder, "migrate.log"), "utf8").trim()).toBe(api);
+    const run = copy.verify(["run", "build", "--", "pwd"], options);
+    expect(run.code, run.out).toBe(0);
+    expect(run.out.split("\n")[0]).toBe(api);
+    expect(copy.verify(["cleanup"], options).code).toBe(0);
+    expect(databases()).toEqual([]);
+  });
+
   it("keeps two checkouts with the same folder name apart through launch, doctor and cleanup", () => {
     const first = checkout("primary/Same-name");
     const second = checkout("sibling/Same-name");

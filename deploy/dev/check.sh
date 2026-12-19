@@ -5,7 +5,9 @@ set -euo pipefail
 base=${1:?expected a dev origin or --candidate}
 if [[ $base == --candidate ]]; then
   base=http://127.0.0.1:3099
-  node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3099 &
+  next=node_modules/next/dist/bin/next
+  if [[ ! -f $next ]]; then next="$(git rev-parse --show-toplevel)/$next"; fi
+  node "$next" start -H 127.0.0.1 -p 3099 &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 fi

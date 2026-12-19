@@ -85,6 +85,14 @@ git switch -q main
 ln -sT "$PWD" "$root/previous"
 failed_upgrade 'separate checkout'
 rm "$root/previous"
+rmdir "$root/current"
+mkdir -p apps/api
+for link in current previous pending; do
+  ln -sT "$PWD/apps/api" "$root/$link"
+  failed_upgrade 'separate checkout'
+  rm "$root/$link"
+done
+mkdir "$root/current"
 RUN_STATUS=in_progress failed_upgrade 'no successful main CI'
 touch "$HOME/move"
 failed_upgrade 'main moved'

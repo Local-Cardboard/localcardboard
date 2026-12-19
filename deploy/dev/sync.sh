@@ -37,6 +37,18 @@ root=$(pwd -P)
 exec 9>sync.lock
 flock -n 9 || exit 1
 
+# Each release contains a whole checkout in api/. Service links point directly
+# at its backend, so a switch or rollback also selects the right .next and tools.
+api_directory() {
+  local tool=src/tools/lcb-verify.sh path
+  path=$(git -C "$1" ls-files -- "$tool" "apps/api/$tool") || stop "cannot identify API in $1"
+  case $path in
+    "$tool") echo "$1" ;;
+    "apps/api/$tool") echo "$1/apps/api" ;;
+    *) stop "expected one API checkout in $1" ;;
+  esac
+}
+
 # Use a fresh link and rename it on the same filesystem. Keep both targets for rollback.
 point_to() {
   ln -sfnT "$1" "$2.next"
@@ -81,25 +93,30 @@ recover() {
 }
 
 finish_verification() {
-  (cd "$1/api" && src/tools/lcb-verify.sh cleanup)
+  local app
+  app=$(api_directory "$1/api")
+  (cd "$app" && src/tools/lcb-verify.sh cleanup)
   rm "$1/verifying"
 }
 
 # A failed lookup must never make an active release look disposable.
 discard_release() {
-  local dir=$1 active fallback=
+  local dir=$1 active app fallback=
   [[ $dir == "$root"/release.???????? && ${dir#"$root/"} =~ ^release\.[a-zA-Z0-9]{8}$ ]] || return 0
   active=$(realpath -e current) || stop 'cannot identify the active release'
   if [[ -L previous ]]; then
     fallback=$(realpath -e previous) || stop 'cannot identify the rollback release'
   fi
-  if [[ $dir/api != "$active" && $dir/api != "$fallback" &&
-        ! $dir/api -ef $active && ! $dir/api -ef $fallback ]]; then
-    if [[ -f $dir/verifying ]]; then finish_verification "$dir"; fi
-    rm -rf -- "$dir"
-  fi
+  for app in "$dir/api" "$dir/api/apps/api"; do
+    if [[ $app == "$active" || $app == "$fallback" || $app -ef $active || $app -ef $fallback ]]; then
+      return 0
+    fi
+  done
+  if [[ -f $dir/verifying ]]; then finish_verification "$dir"; fi
+  rm -rf -- "$dir"
 }
 
+expired=
 cleanup() {
   if [[ -L pending ]]; then recover; fi
   if [[ -L staged ]]; then
@@ -108,6 +125,11 @@ cleanup() {
     discard_release "$dir"
     rm staged
   fi
+  # Rotation can succeed even if saving the receipt fails.
+  if [[ $expired == */api ]]; then
+    expired=${expired%/apps/api}
+    discard_release "${expired%/api}"
+  fi
 }
 
 if [[ -L pending || -L staged ]]; then
@@ -115,6 +137,8 @@ if [[ -L pending || -L staged ]]; then
   cleanup
 fi
 old=$(realpath -e current)
+old_checkout=$(git -C "$old" rev-parse --show-toplevel)
+[[ $(api_directory "$old_checkout") == "$old" ]] || stop 'current does not point to the API directory'
 api=$(main_head)
 [[ $api =~ ^[a-f0-9]{40}$ ]] || stop 'missing main revision'
 echo "Checking API $api"
@@ -131,7 +155,7 @@ if [[ -e failed || -L failed ]]; then
   failed_api=${hold%% *}
 fi
 candidate=$old
-if [[ $served == "$api" && $old == "$root"/release.*/api ]]; then
+if [[ $served == "$api" && $old_checkout == "$root"/release.*/api ]]; then
   # Recheck a legacy or missing receipt in place, including after a late failure.
   if [[ $# == 0 && $failed_api != "$api" && -f verified && $(cat verified) == "$api $id" ]]; then
     echo 'Already serving the checked API build.'
@@ -148,28 +172,31 @@ else
   trap cleanup EXIT
   trap 'exit 1' TERM INT
 
-  candidate=$release/api
-  git clone -q --depth 1 --branch main "$url" "$candidate"
-  [[ $(git -C "$candidate" rev-parse HEAD) == "$api" ]] || stop 'API moved during checkout'
+  checkout=$release/api
+  git clone -q --depth 1 --branch main "$url" "$checkout"
+  [[ $(git -C "$checkout" rev-parse HEAD) == "$api" ]] || stop 'API moved during checkout'
+  candidate=$(api_directory "$checkout")
   # Compare the two Git trees even if someone pulls during the build. Only an operator's
   # record of this exact pair of contract blobs releases a change: one line, byte for byte.
-  from=$(git -C "$old" rev-parse --verify "$served:docs/api/contract.ts")
-  to=$(git -C "$candidate" rev-parse --verify "$api:docs/api/contract.ts")
+  from=$(git -C "$old_checkout" rev-parse --verify "$served:docs/api/contract.ts")
+  to=$(git -C "$checkout" rev-parse --verify "$api:docs/api/contract.ts")
   if [[ $from != "$to" ]]; then
     { [[ -f contract-checked && ! -L contract-checked ]] &&
       printf '%s %s\n' "$from" "$to" | cmp -s - contract-checked 2>/dev/null; } ||
       stop "contract changes need a compatibility check, from $from to $to." \
         'See docs/agents/local-dev.md#check-a-changed-contract'
   fi
-  schema=$(git -C "$old" rev-parse --verify "$served:drizzle")
-  [[ $(git -C "$candidate" rev-parse --verify "$api:drizzle") == "$schema" ]] ||
+  # Git resolves :./ relative to each API directory, even across a move.
+  schema=$(git -C "$old" rev-parse --verify "$served:./drizzle")
+  [[ $(git -C "$candidate" rev-parse --verify "$api:./drizzle") == "$schema" ]] ||
     stop 'database changes need a separate rollout'
 
   (
-    cd "$candidate"
+    cd "$checkout"
     # dev:drift --fix fetches origin/main. Keep it on the approved commit even if main moves.
-    git remote set-url origin "$candidate"
+    git remote set-url origin "$checkout"
     bun install --frozen-lockfile
+    cd "$candidate"
     # Only this disposable database may be migrated. The real database is checked read-only.
     verify=src/tools/lcb-verify.sh
     touch "$release/verifying"
@@ -218,4 +245,3 @@ fi
 mv -Tf verified.next verified
 if [[ $candidate != "$old" || $failed_api == "$api" ]]; then rm -f failed; fi
 echo "Serving API $api build $build"
-if [[ ${expired:-} == */api ]]; then discard_release "${expired%/api}"; fi

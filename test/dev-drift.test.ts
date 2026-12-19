@@ -170,6 +170,43 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
     await database.close();
   });
 
+  it("checks the moved API build against the repository commit, lockfile and both manifests", () => {
+    const api = join(origin, "apps/api");
+    mkdirSync(api, { recursive: true });
+    for (const path of ["src", "drizzle", "package.json"])
+      renameSync(join(origin, path), join(api, path));
+    writeFileSync(join(origin, "package.json"), "{}");
+    writeFileSync(
+      join(origin, "bun.lock"),
+      JSON.stringify({
+        workspaces: {
+          "": { dependencies: { example: "1.0.0" } },
+          "apps/api": { dependencies: { local: "2.0.0" } },
+        },
+      }),
+    );
+    const head = commit(origin);
+    git(checkout, "pull", "-q", "--ff-only");
+    const root = checkout;
+    checkout = join(root, "apps/api");
+    const local = join(checkout, "node_modules/local");
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(local, "package.json"), '{"version":"2.0.0"}');
+    const fixed = drift("--fix");
+    expect(fixed.code, fixed.out).toBe(0);
+    expect(readFileSync(join(checkout, ".next/lcb-dev-build"), "utf8")).toContain(head);
+    expect(existsSync(join(root, ".next"))).toBe(false);
+    expect(drift("--no-fetch").code).toBe(0);
+    for (const path of ["bun.lock", "package.json", "apps/api/package.json", "apps/api/" + INPUT]) {
+      appendFileSync(join(root, path), "\n");
+      expect(drift("--no-fetch").out, path).toContain("Build: STALE");
+      git(root, "restore", path);
+    }
+    writeFileSync(join(local, "package.json"), '{"version":"1.0.0"}');
+    expect(drift("--no-fetch").out).toContain("missing or wrong version for local");
+    expect(calls()).toEqual(["build"]);
+  });
+
   it("fetches, fast-forwards, and rebuilds once without treating a local image as drift", () => {
     writeFileSync(join(checkout, MASCOT), "mine");
     writeFileSync(join(origin, INPUT), "new\n");

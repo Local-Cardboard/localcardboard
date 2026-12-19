@@ -24,16 +24,21 @@ echo contract > api/docs/api/contract.ts
 cat >api/src/tools/lcb-verify.sh <<'SH'
 #!/bin/bash
 set -eu
-if [[ $1 == launch && $2 == --empty ]]; then touch "$HOME/disposable"; fi
+[[ -d drizzle && -f $(git rev-parse --show-toplevel)/installed ]]
+if [[ $1 == launch && $2 == --empty ]]; then pwd -P >"$HOME/disposable"; fi
 if [[ $1 == run ]]; then
-  [[ -f $HOME/disposable ]]
+  [[ $(cat "$HOME/disposable") == "$(pwd -P)" ]]
   if [[ $2 == places ]]; then
     [[ $3 == -- && $5 == --candidate ]]
     "$4" "$5"
   fi
 fi
-if [[ $1 == cleanup ]]; then rm -f "$HOME/disposable"; fi
+if [[ $1 == cleanup ]]; then
+  [[ $(cat "$HOME/disposable") == "$(pwd -P)" ]]
+  rm "$HOME/disposable"
+fi
 if [[ $1 == run && $2 == build ]]; then
+  [[ $* == 'run build -- npm run -s dev:drift -- --fix' ]]
   if [[ -f $HOME/fail-build ]]; then echo 'build failed'; exit 1; fi
   if [[ -f $HOME/late-failure ]]; then touch "$HOME/red"; fi
   if [[ -f $HOME/move-api ]]; then
@@ -69,19 +74,23 @@ printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","
 SH
 cat >bin/systemctl <<'SH'
 #!/bin/bash
+set -e
 case $* in
   *MainPID*) echo 123 ;;
   *WorkingDirectory*) echo "$HOME/.local/share/localcardboard/dev/current" ;;
   *restart*)
     [[ $* == "--user restart lcb-player-api.service lcb-dev-assets.service" ]] || exit 1
-    realpath "$root/current" >> "$HOME/restarts"
+    cd "$root/current"
+    [[ -x src/tools/lcb-verify.sh && -f .next/lcb-dev-build ]]
+    pwd -P >"$HOME/running"
+    cat "$HOME/running" >>"$HOME/restarts"
     if [[ -f $HOME/fail-restart ]]; then rm "$HOME/fail-restart"; exit 1; fi ;;
   *) exit 1 ;;
 esac
 SH
 cat >bin/readlink <<'SH'
 #!/bin/bash
-if [[ $* == *"/proc/123/cwd" ]]; then realpath "$root/current"; else /usr/bin/readlink "$@"; fi
+if [[ $* == *"/proc/123/cwd" ]]; then cat "$HOME/running"; else /usr/bin/readlink "$@"; fi
 SH
 cat >bin/realpath <<'SH'
 #!/bin/bash
@@ -90,6 +99,7 @@ exec /usr/bin/realpath "$@"
 SH
 cat >bin/check.sh <<'SH'
 #!/bin/bash
+[[ -x src/tools/lcb-verify.sh && -f .next/BUILD_ID ]] || exit 1
 if [[ $1 == --candidate ]]; then
   [[ ! -f $HOME/fail-candidate ]] || { echo 'candidate failed'; exit 1; }
   exit 0
@@ -111,16 +121,24 @@ fi
 SH
 cat >bin/node <<'SH'
 #!/bin/bash
-[[ -z ${DATABASE_URL:-} && -z ${LCB_SEARCH_SOCKET:-} && $1 == --env-file=* ]]
+[[ -z ${DATABASE_URL:-} && -z ${LCB_SEARCH_SOCKET:-} && $1 == --env-file=* &&
+   ${*:2} == '--import tsx src/tools/dev-drift.ts --no-fetch' && -f .next/lcb-dev-build ]]
+SH
+cat >bin/bun <<'SH'
+#!/bin/bash
+[[ $* == 'install --frozen-lockfile' && -d .git ]] || exit 1
+touch installed
 SH
 export DATABASE_URL=wrong LCB_SEARCH_SOCKET=wrong
-ln -s /usr/bin/true bin/bun
-chmod +x bin/{systemctl,readlink,realpath,curl,check.sh,gh,node}
+chmod +x bin/{systemctl,readlink,realpath,curl,check.sh,gh,node,bun}
+realpath "$root/current" >running
 : >restarts
 refuse() {
+  local active
+  active=$(realpath -e "$root/current")
   if bin/sync.sh >log 2>&1; then cat log; echo "Expected failure for $1"; exit 1; fi
   grep -q "$1" log || { cat log; exit 1; }
-  [[ $(realpath "$root/current") == "$HOME/bootstrap" ]]
+  [[ $(realpath -e "$root/current") == "$active" ]]
 }
 
 for reason in red stale empty; do
@@ -278,21 +296,38 @@ done
 [[ $(wc -l <restarts) == 8 && ! -d $first && -d bootstrap ]]
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
 
-# A recorded check releases a contract change. A dry run keeps the record, and the switch uses it up.
+# Move the API, leaving the published contract in the repository root.
 before=$(realpath "$root/current")
+mkdir -p api/apps/api
+cp -R api/src api/apps/api/
+commit ambiguous
+refuse 'expected one API checkout'
+git -C api rm -qr src
+git -C api mv drizzle apps/api/
+echo changed >api/apps/api/drizzle/schema
+commit migration
+refuse 'database changes need a separate rollout'
+[[ $(realpath "$root/current") == "$before" && $(wc -l <restarts) == 8 ]]
+echo schema >api/apps/api/drizzle/schema
+commit move
+touch fail-candidate
+refuse 'candidate failed'
+[[ ! -e disposable && ! -L $root/staged ]]
+rm fail-candidate
+
+# A recorded check releases a contract change. A dry run keeps the record, and the switch uses it up.
 from=$(git -C api rev-parse HEAD:docs/api/contract.ts)
 echo checked >api/docs/api/contract.ts
 commit checked
 to=$(git -C api rev-parse HEAD:docs/api/contract.ts)
-if bin/sync.sh >log 2>&1; then exit 1; fi
-grep -q "contract changes need a compatibility check, from $from to $to" log
+refuse "contract changes need a compatibility check, from $from to $to"
 printf '%s %s\n' "$from" "$to" >"$root/contract-checked"
 bin/sync.sh --check
 [[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
 # A failed switch goes back and keeps the record for the retry.
 echo "$before" >fail-live
-if bin/sync.sh >log 2>&1; then exit 1; fi
-grep -q Restoring log
+refuse Restoring
+[[ $(tail -2 restarts | head -1) == */api/apps/api && $(cat running) == "$before" ]]
 [[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
 [[ ! -L $root/pending && ! -L $root/staged ]]
 rm fail-live "$root/failed"
@@ -319,15 +354,54 @@ rm -r "$root/verified"
 bin/sync.sh
 [[ -f $root/verified && ! -e $root/failed ]]
 [[ $(wc -l <restarts) == 13 ]]
+first_nested=$(realpath -e "$root/current")
+[[ $first_nested == */api/apps/api && $(realpath -e "$root/previous") == "$before" ]]
+bin/sync.sh | grep 'Already serving'
+echo wrong >"$first_nested/.next/BUILD_ID"
+refuse 'unexpected build ID'
+echo built >"$first_nested/.next/BUILD_ID"
+git -C api commit -q --allow-empty -m nested
+bin/sync.sh
+before=$(realpath -e "$root/current")
+[[ $before == */api/apps/api && $before != "$first_nested" ]]
+[[ $(realpath -e "$root/previous") == "$first_nested" && $(wc -l <restarts) == 14 ]]
+
 # An unhealthy asset service rolls both services back. The legacy hold survives a retry.
-before=$(realpath "$root/current")
-git -C api commit -q --allow-empty -m assets
+git -C api mv apps/api/{src,drizzle} .
+commit return
 touch fail-assets
-if bin/sync.sh >log 2>&1; then exit 1; fi
-grep -q Restoring log
+refuse Restoring
 [[ $(realpath "$root/current") == "$before" && ! -e fail-assets ]]
 echo "$(git -C api rev-parse HEAD) $legacy" >"$root/failed"
+refuse 'holding a failed release'
+[[ $(wc -l <restarts) == 16 && $(cat running) == "$before" ]]
+
+# A killed update left the root build selected. Restore the nested build offline.
+abandoned=$(mktemp -d "$(realpath "$root")/release.XXXXXXXX")
+cp -R bootstrap "$abandoned/api"
+ln -sT "$abandoned" "$root/staged"
+ln -sT "$before" "$root/pending"
+ln -sfnT "$abandoned/api" "$root/current"
+mv api offline
 if bin/sync.sh >log 2>&1; then exit 1; fi
-grep -q 'holding a failed release' log
-[[ $(wc -l <restarts) == 15 ]]
-echo 'Passed CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'
+mv offline api
+[[ $(cat running) == "$before" && $(realpath -e "$root/current") == "$before" ]]
+[[ ! -L $root/pending && ! -L $root/staged && ! -d $abandoned && -f $root/failed ]]
+[[ $(realpath -e "$root/previous") == "$first_nested" && $(wc -l <restarts) == 17 ]]
+
+git -C api commit -q --allow-empty -m retry
+bin/sync.sh
+[[ $(realpath -e "$root/current") == "$(git -C "$root/current" rev-parse --show-toplevel)" ]]
+[[ $(wc -l <restarts) == 18 && ! -e $root/failed ]]
+[[ $(realpath -e "$root/previous") == "$before" && ! -d $first_nested ]]
+
+# A pure move needs no approval. Both builds remain usable for a manual rollback.
+before=$(realpath -e "$root/current")
+mkdir -p api/apps/api
+git -C api mv src drizzle apps/api/
+commit move
+bin/sync.sh
+[[ $(cat running) == */api/apps/api && $(realpath -e "$root/previous") == "$before" ]]
+[[ $(cat "$root/verified") == "$(git -C api rev-parse HEAD) built" && $(wc -l <restarts) == 19 ]]
+[[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
+echo 'Passed both layouts, CI, contract, migration, build, moving main, dry run, rollback, recovery, retry and retention checks.'

@@ -8,8 +8,10 @@ stop() { echo "Upgrade stopped: $*" >&2; exit 1; }
 
 [[ . -ef $(git rev-parse --show-toplevel) && $0 -ef deploy/dev/upgrade.sh ]] ||
   stop 'run deploy/dev/upgrade.sh from the API repository root'
-[[ ! . -ef $root/current && ! . -ef $root/previous && ! . -ef $root/pending ]] ||
-  stop 'use a separate checkout from the running and rollback builds'
+for link in current previous pending; do
+  [[ ! . -ef $root/$link && ! apps/api -ef $root/$link ]] ||
+    stop 'use a separate checkout from the running and rollback builds'
+done
 revision=$(git rev-parse HEAD)
 edits=$(git status --porcelain --untracked-files=normal)
 [[ -z $edits && $(git branch --show-current) == main ]] || stop 'use a clean main checkout'

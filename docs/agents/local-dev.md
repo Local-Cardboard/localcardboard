@@ -8,7 +8,7 @@ Keep the original checkout unchanged while it serves traffic or provides rollbac
 
 The [updater](../../deploy/dev/sync.sh) watches only `Local-Cardboard/localcardboard`.
 Before and after verification it requires a successful `ci.yml` push run for the exact commit and checks that `main` still points to it.
-Changes under `drizzle` need a separate rollout. Changes to the published API contract need [a recorded check](#check-a-changed-contract).
+The updater compares each API directory's `drizzle` tree. Moving it intact is safe. Changes to its contents need a separate rollout. Changes to the published API contract need [a recorded check](#check-a-changed-contract).
 The updater builds and tests a candidate against a disposable database. It checks the dev database for drift without migrating it.
 After switching both services, it checks API health, place lookup, nearby shops and asset health.
 
@@ -38,6 +38,7 @@ for unit in lcb-player-api.service lcb-dev-assets.service; do
 done
 ```
 
+The links `current`, `previous` and `pending` each select the API directory of one build. That can be the checkout root or its `apps/api` directory. Use `git -C "$root/current" rev-parse --show-toplevel` to find the repository root.
 Both process directories must resolve to `current`. The stamp's first two fields must match the build ID and Git commit respectively.
 `$root/verified` records the API commit and build ID. It can lag a switch or manual rollback.
 A managed build already serving `main` with a matching receipt needs no restart or rebuild.
@@ -69,7 +70,7 @@ For a normal retry, run `systemctl --user start lcb-dev-sync.service` and check 
 Confirm asset health reports `ok: true` and recheck both process directories.
 Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready to take updates again.
 
-Rolling back the API leaves the installed updater in place. An older updater that expects two commit IDs ignores a one-commit hold and can retry a rejected build.
+Keep the installed updater when rolling back across layouts. A root-only updater can remove a nested release it fails to recognize. An older updater that expects two commit IDs ignores a one-commit hold and can retry a rejected build.
 If you restore those older scripts, keep the timer disabled and do not start the service until you [install an updater that understands the hold](../../deploy/dev/README.md#upgrade-an-existing-installation).
 
 ## Check a changed contract
@@ -108,7 +109,7 @@ Stop if either object is unavailable, either compiler run fails or the compariso
 ```
 
 **Review meaning even when declarations match.** Compare comments, server behavior and published examples.
-Use `git diff "$running" origin/main -- src` with `running` set to the API commit from the active stamp.
+From the repository root, use `git diff "$running" origin/main -- src apps/api/src` with `running` set to the API commit from the active stamp.
 Can callers still act on new replies? Can they finish the same action after an API rollback?
 Extra fields are safe only if older consumers tolerate them and newer clients handle their absence.
 Check changed types, missing fields and unfamiliar refusals. Stage incompatible changes and withhold approval if either direction is uncertain.
@@ -149,7 +150,8 @@ If saving `previous` then fails, recovery can restore the old build with approva
 
 ## Detect and correct drift
 
-Run `bun install --frozen-lockfile` in a development checkout. Keep managed releases read-only.
+Run `bun install --frozen-lockfile` at the repository root in a development checkout. Keep managed releases read-only.
+Run `dev:drift` from the API directory. If using `--checkout`, pass the target API directory (append `/apps/api` to the examples below for a moved API).
 Set `DATABASE_URL` privately in your shell and use the site's search settings.
 Omit `--checkout` to inspect the checkout you run from.
 
