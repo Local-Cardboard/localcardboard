@@ -19,8 +19,8 @@ Open `GET /api/cards/{cardKey}` from a [suggestion](suggest.md). Choose a printi
 
 Preconditions:
 
-- Run `$V web prod`. Use Bash and jq. Keep the same search area on both routes.
-- Use Lightning Bolt with stock in the area and at least two shown printings. Both routes read Postgres and return `Cache-Control: no-store`.
+- Run `$V web prod` on a fresh copy with made-up stock and a current daemon. Use one Bash shell with jq. Keep the same search area on both routes.
+- Require stocked Lightning Bolt and at least two shown printings. Both routes read Postgres. Check `Cache-Control: no-store` on successes and refusals.
 
 ### Page and switch
 
@@ -31,75 +31,108 @@ AREA='place=36.154,-95.9928&miles=30'
 KEY=$($V run choose -- curl -qfsS "$BASE/api/suggest?q=lightnig%20bolt" |
   jq -er '.names[] | select(.name=="Lightning Bolt") | .cardKey')
 CARD="$BASE/api/cards/$KEY"
-first=$($V run first -- curl -qfsS "$CARD?$AREA&pageSize=1")
+first=$($V run first -- curl -qfsS -D /dev/stderr "$CARD?$AREA&pageSize=1")
 ID=$(jq -er '.printing.scryfallId' <<<"$first")
 CURSOR=$(jq -er .nextCursor <<<"$first")
 jq -e --arg id "$ID" '
-  .printings[0].scryfallId == $id and .nextCursor == $id and (.shops | length > 0)
+  [.printings[].scryfallId] == [$id] and .nextCursor == $id and
+  (.shops | length > 0) and .printings[0].shopCount == (.shops | length)
 ' <<<"$first"
+pair=$($V run pair -- curl -qfsS "$CARD?$AREA&pageSize=2")
 second=$($V run second -- curl -qfsS "$CARD?$AREA&pageSize=1&printing=$ID&cursor=$CURSOR")
 NEXT=$(jq -er '.printings[0].scryfallId' <<<"$second")
-jq -e --arg id "$ID" '.printing.scryfallId == $id and .printings[0].scryfallId != $id' <<<"$second"
-byCard=$($V run select -- curl -qfsS "$CARD?$AREA&printing=$NEXT")
-byId=$($V run printing -- curl -qfsS "$BASE/api/printings/$NEXT?$AREA")
+jq -e --arg id "$ID" --arg next "$NEXT" --argjson pair "$pair" '
+  .printing.scryfallId == $id and $next != $id and .printings == $pair.printings[1:2]
+' <<<"$second"
+byCard=$($V run select -- curl -qfsS "$CARD?$AREA&pageSize=1&printing=$NEXT")
+byId=$($V run printing -- curl -qfsS -D /dev/stderr "$BASE/api/printings/$NEXT?$AREA&pageSize=1")
 diff <(jq -S . <<<"$byCard") <(jq -S . <<<"$byId")
-jq -e --arg key "$KEY" --arg next "$NEXT" '.card.cardKey == $key and .printing.scryfallId == $next' <<<"$byId"
-FACES='[.faces[] | .image.urls.grid]'
-$V run shared -- curl -qfsS "$BASE/api/printings/18303862-4726-4136-814f-157aa7006579?$AREA" | jq -c "$FACES"
+jq -e --arg key "$KEY" --arg next "$NEXT" --arg id "$ID" --argjson page "$second" '
+  .card.cardKey == $key and .printing.scryfallId == $next and
+  [.printings[].scryfallId] == [$id] and .nextCursor == $id and
+  (.shops | length) == $page.printings[0].shopCount
+' <<<"$byId"
 ```
 
-`ID` is the default printing. Plain search skips extras, so it can picture another printing or omit the card. Fire // Ice gives the same picture URL for both faces. A printing of Delver of Secrets gives two. Check the [default printing tests](../../../../test/card-default-printing.test.ts) for unknown stock, no stock and stock that changes.
+Page two must show the second summary from `pair` and keep the [default](../../../../test/card-default-printing.test.ts) `ID` selected. Both routes then select `NEXT` off page one. Repeat both reads if a shop just opened or closed. Plain search skips extras, so it can picture another printing or omit the card.
 
-Compare the summary's `shopCount` with the length of `byId.shops`. If a shop just opened or closed, repeat both requests.
+Require both names below. Compare grid URLs as text only. Expect one shared picture for Fire // Ice and two different pictures for Delver. A face without a picture has `image: null`.
+
+```sh
+ids=$($V sql faces "COPY (SELECT DISTINCT ON (name) scryfall_id FROM card_printing
+  WHERE name IN ('Fire // Ice','Delver of Secrets // Insectile Aberration')
+  AND NOT content_warning AND missing_since IS NULL
+  AND (data #>> '{image_uris,grid}' IS NOT NULL OR data #>> '{card_faces,1,image_uris,grid}' IS NOT NULL)
+  ORDER BY name, scryfall_id) TO STDOUT")
+while read -r face; do
+  $V run faces -- curl -qfsS "$BASE/api/printings/$face?$AREA" | jq '{name:.card.name, grids:[.faces[].image.urls.grid]}'
+done <<<"$ids"
+```
 
 ### Recover a selection
 
 ```sh
-MISSING=00000000-0000-4000-8000-000000000001
+MISSING=$($V sql absent "COPY (SELECT gen_random_uuid()) TO STDOUT")
 $V run gone -- curl -qsSi "$BASE/api/printings/$MISSING?$AREA"
-$V run alternatives -- curl -qsSi "$CARD?$AREA&printing=$MISSING&pageSize=1"
+alternatives=$($V run alternatives -- curl -qsS -D /dev/stderr "$CARD?$AREA&printing=$MISSING&pageSize=1")
+ALT=$(jq -er --arg missing "$MISSING" '
+  select(.refusal=="printing-unavailable" and .requestedPrintingId==$missing and
+    .coverage and (has("printing") or has("offer") | not)) | .printings[0].scryfallId
+' <<<"$alternatives")
+$V run recover -- curl -qfsS "$CARD?$AREA&printing=$ALT" |
+  jq -e --arg alt "$ALT" '.printing.scryfallId==$alt'
 $V run bad-cursor -- curl -qsSi "$CARD?$AREA&cursor=no"
 $V run stale-cursor -- curl -qsSi "$CARD?$AREA&cursor=$MISSING"
 $V run bad-size -- curl -qsSi "$CARD?$AREA&pageSize=49"
 $V run incomplete -- curl -qsSi "$CARD?miles=30"
 ```
 
-Expect 404 `not-found` for the printing alone. Expect 409 `printing-unavailable` on the card, with coverage and alternatives but no selected printing. Open the first alternative with `$V run recover -- curl -qfsS "$CARD?$AREA&printing=$ID"`. Expect the original selection. Both a malformed cursor and a printing ID missing from this card give 400 `invalid-cursor` with `Cache-Control: no-store`. The last two requests give 400 `bad-request`.
+Expect 404 `not-found` by ID. On the card, open the first alternative from the 409 `printing-unavailable` reply. Search again before quoting a replacement. Both cursors give 400 `invalid-cursor`. Restart without a cursor. The last two requests give 400 `bad-request`.
 
 ### Read stock coverage
 
 ```sh
-$V run counted -- curl -qfsS "$BASE/api/shops?$AREA" |
-  jq '[.shops | length, (map(select(.noStockYet == false)) | length)]'
-jq .coverage <<<"$first"
+counted=$($V run counted -- curl -qfsS "$BASE/api/shops?$AREA")
+jq '[.shops | length, (map(select(.noStockYet == false)) | length)]' <<<"$counted"
+$V run coverage -- curl -qfsS "$CARD?$AREA" | jq .coverage
 $V run outside -- curl -qfsS "$CARD?place=0,0&miles=1" | jq '.coverage, .shops'
 ```
 
-Compare the two counts with `countedShops` and `shopsWithArrivals`. Expect `all-reported` on made-up stock. Outside Tulsa, expect `no-shops`, two zeroes and an empty list.
+Compare the two counts with `countedShops` and `shopsWithArrivals`. Require at least two shops and `all-reported` for the next check. Outside Tulsa, expect `no-shops`, two zeroes and an empty list.
 
 ### Compare a missing report with an empty one
 
-Run this last on a copy with made-up stock only at 2d6 Games. Use the [shop list](shops.md) to check the coordinates. The small area must contain only that shop.
+Run last. Choose a reporting shop with no other shop within 0.1 miles. Require just the `made-up` arrival and no prior stock file import.
 
 ```sh
 RUN=$($V doctor | sed -n 's/^run folder //p')
-NEAR='place=36.061585,-95.89937&miles=0.1'
-$V run one -- curl -qfsS "$BASE/api/shops?$NEAR" | jq '.shops[].slug'
-$V sql remove-lines "DELETE FROM stock_line WHERE shop_id=(SELECT id FROM shop WHERE slug='2d6-games-tulsa')"
-$V sql remove-arrival "DELETE FROM stock_arrival WHERE shop_id=(SELECT id FROM shop WHERE slug='2d6-games-tulsa')"
+SHOP=2d6-games-tulsa
+AT_SHOP="shop_id=(SELECT id FROM shop WHERE slug='$SHOP')"
+NEAR=$(jq -er --arg shop "$SHOP" '.shops[] | select(.slug==$shop and .noStockYet==false) |
+  "place=\(.location.lat),\(.location.lng)&miles=0.1"' <<<"$counted")
+$V run one -- curl -qfsS "$BASE/api/shops?$NEAR" | jq -e --arg shop "$SHOP" '[.shops[].slug]==[$shop]'
+$V sql sources "SELECT source FROM stock_arrival WHERE $AT_SHOP
+  UNION ALL SELECT source FROM import_run WHERE source='stock:$SHOP'"
+```
+
+If those checks pass, remove the report and import an empty list.
+
+```sh
+$V sql remove-lines "DELETE FROM stock_line WHERE $AT_SHOP"
+$V sql remove-arrival "DELETE FROM stock_arrival WHERE $AT_SHOP"
 $V daemon snapshot --stock-only
 $V run partial -- curl -qfsS "$CARD?$AREA" | jq .coverage
 $V run unknown -- curl -qfsS "$CARD?$NEAR" | jq '.coverage, .shops'
 $V run missing-report -- curl -qfsS "$BASE/api/shops?$NEAR" | jq '.shops[].noStockYet'
 printf '[]\n' > "$RUN/empty.json"
-$V run empty -- npm run -s import:stock -- 2d6-games-tulsa "$RUN/empty.json"
+$V run empty -- npm run -s import:stock -- "$SHOP" "$RUN/empty.json"
 rm "$RUN/empty.json"
-$V sql arrival "SELECT source, arrived_at FROM stock_arrival WHERE shop_id=(SELECT id FROM shop WHERE slug='2d6-games-tulsa')"
+$V sql arrival "SELECT source, arrived_at FROM stock_arrival WHERE $AT_SHOP"
 $V run reported -- curl -qfsS "$CARD?$NEAR" | jq '.coverage, .shops'
 $V run empty-report -- curl -qfsS "$BASE/api/shops?$NEAR" | jq '.shops[].noStockYet'
 ```
 
-Expect `partial` across Tulsa, with one fewer arrival. In the small area expect `unknown` and `noStockYet: true`. The accepted empty list adds one arrival. Expect `all-reported` and `noStockYet: false` there. Both small-area card requests must show no shops with copies. Run `$V cleanup` after this check.
+Expect `partial` across Tulsa, with one fewer arrival. In the small area expect `unknown` and `noStockYet: true`. The accepted empty list adds one arrival. Expect `all-reported` and `noStockYet: false` there. Both small-area card requests must show no shops with copies. Even on failure, remove the input file and [clean up](../SKILL.md#cleanup).
 
 ## Gotchas
 
