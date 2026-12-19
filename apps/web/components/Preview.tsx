@@ -1,5 +1,6 @@
 "use client";
 
+import { clsx } from "clsx";
 import { useState } from "react";
 import type { Reply } from "@lcb/contracts";
 
@@ -9,7 +10,7 @@ export function Preview({ reply }: { reply: Reply<"GET /api/suggest"> }) {
   if (reply.mode !== "name" || !reply.names.length) return <p>No suggestions</p>;
   const visible = expanded ? reply.names : reply.names.slice(0, 2);
   return (
-    <section>
+    <section className={clsx("preview", { expanded })}>
       <ul>
         {visible.map((item) => (
           <li key={item.cardKey}>{item.name}</li>
