@@ -353,7 +353,7 @@ const suggested = named(
       query: z.string(),
       names: z.array(suggestion),
       confident: z.boolean(),
-      truncated: z.boolean().optional(),
+      hasMore: z.boolean().optional(),
     }),
   ]),
   "Suggested",

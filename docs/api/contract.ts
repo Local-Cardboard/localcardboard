@@ -11,7 +11,7 @@ export type Suggested = {
   query: string;
   names: Suggestion[];
   confident: boolean;
-  truncated?: boolean;
+  hasMore?: boolean;
 };
 
 export interface Suggestion {
