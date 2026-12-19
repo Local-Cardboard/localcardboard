@@ -126,7 +126,7 @@ Use the selected printing and shop for card lines, `offer.shop` and the match's 
 
 ## Money
 
-`Money` is USD text with two decimals. Compare amounts as text and calculate in whole cents with `BigInt(text.replace(".", ""))`. A [deck subtotal](../../test/deck-endpoint.test.ts) can exceed the safe integer range in cents.
+`Money` is USD text with two decimals. Compare the canonical strings directly for equality. For ordering and arithmetic, convert each amount to whole cents with `BigInt(text.replace(".", ""))`. A [deck subtotal](../../test/deck-endpoint.test.ts) can exceed the safe integer range in cents.
 
 `shopPrice` is per copy. A null price means no quote. Never replace it with zero or a [market price](cards.md#display-the-selected-printing).
 
