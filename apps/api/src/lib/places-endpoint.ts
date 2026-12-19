@@ -49,7 +49,7 @@ function matches(text: string) {
     if (query === name || query === label) exact.push(place);
     else if (label.startsWith(query)) partial.push(place);
   }
-  return [...exact, ...partial].slice(0, 8);
+  return exact.concat(partial).slice(0, 8);
 }
 
 export async function answerPlaces(request: Request): Promise<Answer> {
