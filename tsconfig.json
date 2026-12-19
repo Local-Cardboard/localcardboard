@@ -33,5 +33,5 @@
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules", ".claude/worktrees", ".next/dev"]
+  "exclude": ["apps/web", "node_modules", ".claude/worktrees", ".next/dev"]
 }

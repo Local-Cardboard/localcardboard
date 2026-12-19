@@ -1,0 +1,29 @@
+{
+  "name": "@localcardboard/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 3001",
+    "lint": "next typegen && cd ../.. && oxlint --type-aware --max-warnings 0 apps/web && oxfmt --check apps/web && knip --no-progress --workspace apps/web && knip --production --no-progress --workspace apps/web",
+    "typecheck": "next typegen && bun check --no-script",
+    "test": "vitest run",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3001"
+  },
+  "dependencies": {
+    "next": "16.4.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@localcardboard/contracts": "workspace:*",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "knip": "6.45.1",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
+    "typescript": "6.0.3",
+    "vitest": "5.0.5"
+  }
+}

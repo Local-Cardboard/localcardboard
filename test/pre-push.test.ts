@@ -24,6 +24,10 @@ const LINT_STEPS = (
     scripts: { lint: string };
   }
 ).scripts.lint
+  // The hook runs these same tools across all workspaces.
+  .replace(" --ignore-pattern apps/web", "")
+  .replace(" '!apps/web/**'", "")
+  .replaceAll(" --workspace '!apps/web'", "")
   .split("&&")
   .map((step) => step.trim());
 const EXAMPLE = "docs/api/card-trip.ts";
@@ -105,6 +109,17 @@ beforeEach(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the pre-push hook", () => {
+  it("generates routes and checks the separate web project", () => {
+    mkdirSync(join(checkout, "apps/web"), { recursive: true });
+    writeFileSync(join(checkout, "apps/web/package.json"), "{}");
+    writeFileSync(join(checkout, "apps/web/tsconfig.json"), "{}");
+    git("add", "apps/web");
+    git("commit", "-qm", "add web");
+    expect(commandsStartedByPush()).toEqual(
+      [...LINT_STEPS, TYPECHECK, "next typegen apps/web", `${TYPECHECK} --project apps/web`].sort(),
+    );
+  });
+
   it("checks the API and the whole repo after moving the backend", () => {
     mkdirSync(join(checkout, "apps/api"), { recursive: true });
     git("mv", "src", "apps/api/");

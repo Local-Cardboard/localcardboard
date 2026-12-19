@@ -108,7 +108,7 @@ function bin(name: string): string {
 function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks: Check[] } {
   const all = changed === "all";
   const paths = all ? [] : [...changed];
-  const settings = paths.map((path) => path.replace(/^apps\/api\//, ""));
+  const settings = paths.map((path) => path.replace(/^apps\/(api|web)\//, ""));
   const present = paths.filter((path) => existsSync(path));
   const code = all || paths.some(isCode);
   const checks: Check[] = [];
@@ -140,11 +140,11 @@ function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks:
   if (code) {
     const args = ["--noEmit", "--incremental", "false"];
     checks.push({ name: "typecheck", command: bin("tsrs"), args });
-    if (api) {
+    for (const project of projects) {
       checks.push({
-        name: "typecheck API",
+        name: `typecheck ${project}`,
         command: bin("tsrs"),
-        args: [...args, "--project", api],
+        args: [...args, "--project", project],
       });
     }
     checks.push({ name: "knip", command: bin("knip"), args: ["--no-progress"] });
@@ -181,6 +181,8 @@ process.chdir(git("rev-parse", "--show-toplevel").trim());
 // Git paths and checks for the whole repository stay rooted here. This script
 // lives in the API's src/tools, so the API may have its own TypeScript project.
 const api = relative(process.cwd(), join(import.meta.dirname, "../.."));
+const web = existsSync("apps/web/package.json") ? "apps/web" : "";
+const projects = [api, web].filter(Boolean);
 const changed = changedPaths(parsePushedRefs(readFileSync(0, "utf8")), remote);
 const { typegen, checks } = chooseChecks(changed);
 if (checks.length === 0) {
@@ -205,6 +207,9 @@ const results = [];
 if (typegen) {
   const args = api ? ["typegen", api] : ["typegen"];
   results.push(await run({ name: "next typegen", command: bin("next"), args }));
+  if (web) {
+    results.push(await run({ name: "web typegen", command: bin("next"), args: ["typegen", web] }));
+  }
 }
 if (results.every((result) => result.ok)) results.push(...(await Promise.all(checks.map(run))));
 for (const { check, ok, output, seconds } of results) {

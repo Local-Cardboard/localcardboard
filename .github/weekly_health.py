@@ -12,6 +12,7 @@ BASE = f"https://github.com/{REPO}"
 AUDITS = ("Audit dependencies", "Rust advisories (warning)")
 CI_STEPS = (
     "Lint", "Typecheck", "Test", "Build", "Guide references (warning)",
+    "Web lint (warning)", "Web typecheck (warning)", "Web test (warning)", "Web build (warning)",
     "Search daemon (warning)", *AUDITS,
 )
 CHECKS = {
@@ -25,6 +26,8 @@ EVIDENCE = (
     ("API docs", "docs/api/README.md"),
     ("Contract source", "src/lib/contract.ts"),
     ("Published contract", "docs/api/contract.ts"),
+    ("Contract workspace", "packages/contracts/index.ts"),
+    ("Player frontend", "apps/web/package.json"),
     ("Dependencies", "bun.lock"),
     ("Search dependencies", "searchd/Cargo.lock"),
 )
@@ -162,7 +165,7 @@ def report(now, revision, api=gh_api):
     today = now.astimezone(timezone.utc).date()
     start, end = str(today - timedelta(days=7)), str(today - timedelta(days=1))
     return "\n".join([
-        "# Weekly API health", "",
+        "# Weekly Local Cardboard health", "",
         f"Runs created **{start} through {end} UTC**, inclusive. [Revision {revision[:12]}]({BASE}/commit/{revision}).",
         "",
         "Selected jobs and steps count all observed attempts, including later reruns. "
