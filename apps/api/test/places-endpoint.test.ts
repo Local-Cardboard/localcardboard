@@ -1,3 +1,4 @@
+import escapeStringRegexp from "escape-string-regexp";
 import { afterEach, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/places/route";
 import type { PlacesResponse } from "@/lib/contract";
@@ -31,6 +32,8 @@ it("accepts a city with or without a state and offers prefixes", async () => {
   for (const text of ["Tulsa", "  tulsa  ok ", "Tulsa, OK", "Tulsa,OK"])
     expect(await find(text)).toEqual([tulsa]);
   expect(await find("Tuls")).toContainEqual(tulsa);
+  const literal = new RegExp(escapeStringRegexp("Tulsa, OK"));
+  expect((await labels("Tuls")).some((label) => literal.test(label))).toBe(true);
   expect(await find("Oklahoma City, OK")).toMatchObject([{ name: "Oklahoma City" }]);
 });
 
