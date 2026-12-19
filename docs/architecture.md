@@ -1,176 +1,101 @@
 # Local Cardboard architecture
 
-| | |
-| --- | --- |
-| **Status** | Pilot in development. Linear team LCB tracks the work. |
-| **Owner** | Ronny Huddleston |
-| **Last updated** | Dec 18, 2026 |
-| **Next review** | Before connecting the first agreed inventory route |
-| **Related** | [Tulsa pilot shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit) |
-
 ## 1. Context and scope
 
-Local Cardboard helps Magic players find a card at a local game shop and sends them to the shop to buy it. The pilot covers the Tulsa area. This repository holds the Next.js API, PostgreSQL with PostGIS, imports and the Rust search daemon. The player-facing UI lives in a separate repository.
+Local Cardboard helps Magic players find the right printing nearby, compare shop prices and buy at the shop. The Tulsa pilot is in development. Search is free and account-free. We sell no cards, run no ads and never rank shops by payment or clicks.
 
-- **Players** can search without an account. Search gives each counted shop's lowest matching shop price. [Card details](api/cards.md) show copies of the selected printing by shop, with condition and shop price.
-- **Shops** supply stock through a route they agree to, and get the foot traffic.
-- **Ronny** reviews and approves all work.
+The [player API](api/README.md) owns inventory, pricing, matching and deck allocation. The web app owns interaction, accessibility, rendering and local preferences. The [engineering standard](engineering/STANDARD.md#before-writing-code) sets this boundary.
 
-It depends on Scryfall for card data, search syntax and card images, on MTGJSON for TCGplayer's Market Price, and on each shop's inventory system for stock. Local Cardboard LLC, a single-member Oklahoma LLC, owns localcardboard.com, with Cloudflare in front of it.
+## 2. From a search to a shop
 
-## 2. Goals and non-goals
+Search counts all listed shops unless the player limits the area. By default, one reported copy must meet all required copy filters. A $1 nonfoil and a $6 foil cannot satisfy `is:foil shopprice<5` together.
 
-**Goals**
-
-- Answer "who near me has this card" quickly and accurately.
-- Keep searching free and account-free for players, as Scryfall requires (§5).
-- Add value beyond Scryfall's data. The local stock is the product.
-- Keep the pilot near $30 a month.
-- Build in small, reviewable steps.
-- Leave a clean path to an iOS app and to nationwide coverage.
-
-**Non-goals for now**
-
-- Selling cards on the site. Every purchase happens at the shop.
-- Player accounts, wishlists, or any paywall on card data.
-- An iOS app during the pilot.
-- A managed or highly available database during the pilot.
-- Scraping any storefront, even with the shop's permission.
-- Real-time stock for every shop. Freshness depends on each shop's route.
+The pictured printing may differ from the one behind a shop's lowest price. When the player opens a price, the API [rechecks the offer](api/cards.md#open-a-picture-or-a-shop-price) against current stock using the original area and filters. Even an unchanged price cannot identify the original copy. Ask the player to confirm any price change, choose a match and follow that match's shop link. If the offer disappears, refresh search. Never silently substitute a printing.
 
 ## 3. System overview
 
-This diagram shows the backend as built. The UI and the shop's website sit outside this repository.
-
 ```mermaid
 flowchart LR
-    UI[Player-facing UI] --> API
+    UI[Player browser] --> API
     subgraph Backend
         API[Next.js API] -->|search and suggestions when enabled| Daemon[Rust search daemon]
-        API -->|cards, shops, links, deck checks and SQL search| DB[(Postgres and PostGIS)]
+        API -->|details, deck checks, links and SQL search| DB[(Postgres and PostGIS)]
+        API --> Places[Local Census file]
         Import[Import commands] --> DB
         DB -->|publish after commit| Snapshot[Snapshot file]
         Snapshot -->|start or reload| Daemon
     end
-    Sources[Card data, tags and market prices] --> Import
+    Sources[Scryfall and MTGJSON] --> Import
     Files[Shop and stock files] --> Import
-    API -->|deck link only| Moxfield
-    API -->|redirect via the browser| Website[Shop website]
+    API -->|one deck by ID| Moxfield
+    UI -->|image URLs from API| Images[Scryfall images]
+    UI -->|API redirect| Website[Shop website]
 ```
 
-The [player API contract](api/README.md) types every reply of the player routes and gives the rules they share. The web app copies [one file](api/contract.ts).
+Bulk imports let search match Scryfall cards and tags against local stock. A Scryfall outage can interrupt [image loading](api/README.md#show-a-picture) while search keeps working.
 
-| HTTP route | What it returns | Where the answer comes from |
-| --- | --- | --- |
-| [`GET /api/suggest`](../src/db/search/suggest-endpoint.ts) | Names, faces and card keys, or a signal that the text is search syntax | Daemon or Postgres |
-| [`GET /api/search`](../src/db/search/search-endpoint.ts) | Results, representative printings, shop prices, counts and warnings | Daemon or Postgres |
-| [`GET /api/cards/{cardKey}` and `GET /api/printings/{printingId}`](api/cards.md) | One printing, its faces, market prices and stock by shop, coverage and a page of shown printings. The card route also checks a shop price against current copies. | Postgres |
-| [`POST /api/places`](../src/lib/places-endpoint.ts) | Cities and ZIP areas for a typed place | Local Census file |
-| [`GET /api/shops`](../src/db/shops-endpoint.ts) | Counted shops, contact details, schedules, open now, events this week and shop links | Postgres and the shop's local time |
-| [`POST /api/deck`](../src/lib/deck/deck-endpoint.ts) | Matched entries, shops ranked by copies covered, stock lines taken and subtotals | A pasted deck list or one Moxfield read, then Postgres |
-| [`GET /api/go` and `HEAD`](../src/db/go-endpoint.ts) | A redirect to a listed shop's website. Eligible GETs also record a click. | Postgres |
-| [`GET /api/health`](../src/lib/health/health-endpoint.ts) | Whether Postgres answers and the daemon serves the published generation | Database reads and a daemon stats request |
+Postgres is the source of truth. The optional Rust daemon scans a memory-mapped snapshot to speed up broad searches. [Both paths must agree](agents/search-words.md#check-both-search-paths) on printings, order, shops, prices and warnings. Separate [connection pools](../src/db/client.ts) keep heavy searches and deck checks from taking the connections needed for shop links.
 
-The Rust daemon scans a memory-mapped snapshot to keep [broad searches](agents/server.md#time-broad-searches) fast. Postgres remains the [reference for search results](agents/search-words.md#check-both-search-paths). It owns the data, defines [rules used to build the snapshot](../src/db/search/closed-sql.ts) and must give the same answers when it handles searches itself.
+### When search can use a snapshot
 
-A [standby](agents/server.md#check-the-search-standby) can take over when one reader stops or freezes, sparing Postgres the search load. Both readers depend on the same host, snapshot file and [publication in Postgres](agents/database.md#refresh-search-after-an-import).
+Imports commit search revisions with the data. If [publication](agents/database.md#refresh-search-after-an-import) fails afterward, the data stays saved and the revision stays pending. Shop and stock changes can refresh a verified snapshot. Catalogue, tag and market price changes need a full build. Imports hold full builds by default to protect deck checks under load.
 
-**External requests.** We import Scryfall's bulk card file to avoid a request per printing. Search uses local data. The player API returns Scryfall image URLs. Only previews use the [development asset server](agents/dev-assets.md).
+A full build reads one consistent view of Postgres. The publisher records the snapshot generation only after a reader confirms it. Each new [daemon lookup](../src/db/search/daemon-client.ts) requires matching current and published revisions in Postgres. It uses one confirmed generation throughout, even during reloads.
 
-**Deployment.** [GitHub Actions](../.github/workflows/) builds and tests the app. Its nightly import uses a disposable database for search checks. The [rehearsal box](agents/server.md) runs locally. The pilot will route browser API calls through [Cloudflare Tunnel](agents/server.md#per-client-deck-check-limit) to the Vultr server. The tunnel and scheduled production imports are planned work.
+A [standby](agents/server.md#check-the-search-standby) can cover a stopped or frozen reader. Both depend on the same host, file and publication record. If publication stays pending or no reader can serve the verified generation, the API tries Postgres by default. With fallback off, search returns 503. Neither path survives loss of Postgres.
 
-## 4. Stock ingestion (M4)
+## 4. Shop inventory
 
-The [stock importer](../src/imports/stock.ts) expects a [file](../src/lib/stock-file.ts) with exact printing IDs. The [stock glossary](../GLOSSARY.md#stock) covers freshness, empty lists and unknown stock.
+The [file importer](../src/lib/stock-file.ts) expects exact Scryfall printing IDs. No live feed is connected. All routes should feed one [stock model](../GLOSSARY.md#stock) so search, card details and deck checks agree. Label [made-up stock](api/README.md#made-up-stock-in-development) everywhere in development and keep it out of production.
 
-The pilot will take real stock only through a route the shop agrees to. Shop replies decide which route to connect first.
+- **Freshness** depends on the shop's route. A line's last update is the list's arrival time, even for unchanged copies. For files, preserve the [modified time](agents/database.md#shops-and-stock). Importing, publishing or reading a list later cannot make it fresher. Card and deck lines show this date. Search prices omit it.
+- **[Coverage](api/README.md#page-through-results)** counts listed shops in the area that ever sent an accepted list, even an empty or old one. Distinguish no shops, missing reports and no reported copies. Show how many shops a deck check could not reach.
+- **Availability** comes from the latest listing of each line. A newer complete list withdraws omitted lines that source still owns. An empty list withdraws all of them. Never add counts across sources or revive older listings on withdrawal.
 
-| Route | How it works | Freshness | Likely fit |
-| --- | --- | --- | --- |
-| Read-only store access | The shop grants read-only API access to its Shopify, Square or Lightspeed store | Near real time | Trade Routes, Board Wipe, Brick & Board, Chronoforge |
-| Scheduled export | The shop's inventory system emails or drops a stock file on a schedule | Daily or weekly | Depends on the inventory system |
-| Spreadsheet export | The shop exports a file and sends it | As fresh as the last export | Any shop, TCGplayer Pro shops included |
+An in-stock flag without a count means at least one copy. [Deck checks](../GLOSSARY.md#decks) count one and flag possible undercounts. Unpriced copies help cover a deck but stay out of the subtotal. Never treat an unknown price as zero.
 
-Each planned route will match the shop's records to exact printings before calling the same stock module. The proposed lookup uses a TCGplayer product ID when present, otherwise name, set and collector number. Before connecting a real feed, verify the matches and test how the route handles unmatched lines and unexpectedly empty exports.
+[Market prices](agents/data-sources.md#prices) give context for shop prices. We keep only the latest dated value per printing and finish to avoid tracking shops against the market over time. If [MTGJSON's unlisted CSV files](../src/lib/mtgjson/files.ts) move, those prices can go stale.
 
-Reading a storefront or shop website is ruled out, with or without the shop's permission. Read-only store access means the store system's API, with a key the shop issues. Shop hours and weekly events come from the shops, or from web-search drafts Ronny confirms, never from shop websites, Google Maps or Facebook.
+### Before connecting a real feed
+
+Use only a route the shop agrees to. Store access requires a shop-issued read-only API key kept on the server. Never scrape any storefront, even with permission.
+
+Keep private contacts in the [shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit). Hours and weekly events come from shops or web-search drafts Ronny confirms, never from shop websites, Google Maps or Facebook.
+
+Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cover multiple printings. Test unmatched lines and unexpectedly empty exports before they can withdraw real stock. Check [search results and shop links together](agents/journeys.md#publish-stock). Before the first shop goes live, prove [delivery alerts](agents/server.md#rehearse-a-missed-stock-delivery) reach Ronny and set up escalation. Rehearsal alerts stay local.
 
 ## 5. Licensing and data terms
 
-[`data/source-terms.json`](../data/source-terms.json) lists where each source's terms are, the date they were last read and what changed. It names each approver by role and never by name.
+The [source record](../data/source-terms.json) tracks terms and approvals. The [data guide](agents/data-sources.md) covers request limits and reviews.
 
 - **US Census Bureau.** The national Gazetteer files supply [place names and representative points](../src/tools/gazetteer.ts) for cities and ZIP Code Tabulation Areas.
-- **Scryfall.** Card data can't be paywalled, and the site must add value beyond repackaging it. Images are never cropped, altered, blurred or watermarked, and keep the artist and copyright line. Every request carries an accurate User-Agent and follows the [shared request limit](agents/data-sources.md#scryfall-and-mtgjson), including downloads. Community tags are tracked by ID so a bad one hides quickly.
-- **MTGJSON.** Its developer approved our use (Oct 19, 2026) on one condition: the site credits MTGJSON and TCGplayer visibly, with the [brand assets](https://mtgjson.com/brand-assets/) unaltered and no implied endorsement. The developer, not a lawyer, sees no restriction on fees, and asked us to consider their [Patreon](https://patreon.com/mtgjson).
-- **Moxfield.** Its Director of Community approved checking a deck from its Moxfield link (Nov 6, 2026) on four terms. We never ask Moxfield for help with the undocumented API. Moxfield data stays free for every player. We follow the [request limit and user-agent rules](agents/data-sources.md#moxfield). A shop listing fee fits, as long as players never pay. Other deck sites have no agreement, so players paste a deck list.
-- **Wizards of the Coast.** The Fan Content Policy covers card names and images and constrains any future shop fee. Every page's footer shows the Fan Content notice, word for word: "Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC."
+- **Scryfall.** Keep card data free. Local stock supplies the added value Scryfall asks for. Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". Keep artist and copyright visible. Never crop, alter, blur or watermark images. Send an accurate User-Agent on every request and an Accept header on API calls. Our [shared limit](agents/data-sources.md#scryfall-and-mtgjson) also covers downloads. Hide bad community tags by stable ID.
+- **MTGJSON and TCGplayer.** We get TCGplayer's Market Price only from MTGJSON files, with no requests to TCGplayer. MTGJSON's approval requires visible credit to both MTGJSON and TCGplayer. Keep [brand assets](https://mtgjson.com/brand-assets/) unaltered and imply no endorsement.
+- **Moxfield.** Approval covers reading one deck from a player-submitted link. Never ask Moxfield for help with its undocumented API. Keep Moxfield data free for everyone. Share a limit of one request per second across all players and keep the issued user-agent secret on the server. Offer pasted lists if link reading fails or the deck is elsewhere.
+- **Wizards of the Coast.** Fan Content must stay free to access. Show this exact notice in every page's footer.
 
-## 6. Security, privacy and recovery
+> Local Cardboard is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
 
-**Security**, set up before launch: SSH keys only, a firewall, automatic updates, and Postgres closed to the internet. Shop API credentials live only on the server.
+Funding remains open. Check any proposed shop fee against the Fan Content Policy and TCGplayer's terms. Revisit [tag reuse](agents/data-sources.md#terms-re-reads) before changing sales, paid access or redistribution.
 
-**Privacy.** The search area travels separately from the search text so a shared search carries no location. Search and shop URLs can contain coordinates. Check proxy logs before launch. Typed places, deck lists and Moxfield links travel in a POST body.
+## 6. Privacy and shop clicks
 
-The [request log](../src/lib/request-log.ts) marks shared deck checks and replies with `repeat: true`. Keep deck submissions, digests and replies out of logs and off disk. Sharing across processes through Postgres would persist a digest of the deck.
+**Location.** Keep the search area separate from shareable search text. Send typed places in POST bodies and never persist them. Search, card, printing and shop API URLs can carry coordinates. Keep locations and decks out of page URLs and shared links. Exclude them, raw queries and URLs from logs and telemetry at every hop.
 
-Each `shop_click` row counts one eligible click, including repeats. The total measures neither unique players nor shop visits. We keep the shop, time and optional printing and page. To avoid tracking visitors, we omit IP addresses, user agents and other visitor identifiers. Before adding a field, consider whether it could tie clicks to a person. A failed write still lets the player through and adds `clickLost: true` to the log.
+**Decks.** POST lists and links only on explicit browser submission. Only players retry links. The browser may resend a paste once, only after the short wait requested in a [busy reply](api/README.md#wait-and-resend). A lost reply requires a new submission for either.
 
-**Recovery.** The [rehearsal](agents/server.md#rehearse-a-restore) restores a trusted export to a new database inside the box. The operator compares the saved records, rebuilds search and checks the public trip through the counted shop link. Ronny reviews the backup age, later changes and time to the first correct visit before any traffic switch.
+Browsers can silently repeat a POST. One process can [share a check](../GLOSSARY.md#decks) across players for byte-identical submissions. It can hold a salted digest and reply in memory for up to two seconds after completion. Keep submissions, digests and replies off disk and out of logs. Postgres coordinates [Moxfield request timing](agents/data-sources.md#moxfield) across processes without storing decks.
 
-Vultr automatic backups, nightly off-server exports and a production restore test remain launch work.
+**Clicks.** Only the player follows a [shop link](api/README.md#follow-a-shop-link). Never prefetch, automate or replay it. Count eligible clicks, including repeats. Totals measure neither unique players nor visits. Store the shop, time and optional page and printing. Omit IP addresses, user agents and other visitor identifiers. A failed click write preserves the redirect and sets `clickLost` in the [request log](../src/lib/request-log.ts).
 
-## 7. API and web responsibilities
+## 7. Production readiness
 
-The [shared engineering standard](engineering/STANDARD.md#before-writing-code) defines what the API and web app each own. The [shared decisions](https://github.com/Local-Cardboard/engineering/blob/main/DECISIONS.md) explain why.
+Production hosting, capacity and recovery targets remain undecided. About $30 a month is a planning goal. The [local rehearsal box](agents/server.md) caps workloads at 2 CPUs and 4 GB without swap to expose contention and exercise recovery. These local limits set no production requirement. Timings do not reliably predict production performance. On a shared host, imports can starve requests and a host failure can stop the API, database, search and imports together.
 
-When a player checks a deck, the API reports [how many shops it could not check](../test/deck-check.test.ts) in `shopsLeftOut`. The [web app shows that count](https://github.com/Local-Cardboard/localcardboard-web/blob/main/test/pages.test.tsx) so the player knows the check was incomplete.
+Size production from representative measurements of traffic, shop counts, imports, snapshot builds and SQL fallback. Include peak memory and disk space during restores. Before expanding beyond Tulsa, measure shop list sizes and decide how to keep shop details current. Resolve multi-location shops before directing players to specific branches for stock or events.
 
-## 8. Cost and scale-up path
+### Before opening traffic
 
-The [rehearsal box](agents/server.md) uses the pilot target of 2 CPUs and 4 GB. The estimates below use [Vultr pricing](https://www.vultr.com/pricing/) checked Oct 27, 2026.
-
-| Item | Cost / month |
-| --- | --- |
-| Vultr High Performance, 2 vCPU / 4 GB / 100 GB NVMe, Dallas | $24.00 |
-| Vultr automatic backups (20%) | $4.80 |
-| Cloudflare free plan | $0 |
-| Domain (already owned) | paid |
-| **Total** | **about $28.80** |
-
-Scale up only when testing or traffic calls for it, cheapest first:
-
-1. Resize the server (next size: 4 vCPU / 8 GB, $48 a month).
-2. Cache more pages at Cloudflare so most visits never reach the server.
-3. Move Postgres to its own server or Vultr managed Postgres ($30 a month for 2 GB, $50 with standby).
-4. Add read replicas or more app servers behind a load balancer ($10 a month).
-
-Shop locations already support distance searches. Before expanding beyond Tulsa, measure searches with more counted shops and test how much data the shop list returns.
-
-## 9. Open questions
-
-| Question | Blocks | Needed by | Owner |
-| --- | --- | --- | --- |
-| Which inventory route each pilot shop will use | First shop integration | After the outreach replies | Ronny |
-| How the business makes money (maybe a small shop fee that keeps card data free), and whether to support MTGJSON on Patreon | Nothing in the pilot | After the pilot | Ronny |
-| Uptime monitoring and import-failure alerts (M7) | Recovery | Before launch | Ronny |
-| Move to TypeScript 7 and Drizzle 1.0 final | Nothing | Once each is released | Agents |
-| How shop details stay current at scale | Growing beyond Tulsa | Before adding shops outside the pilot | Ronny |
-| Should we host card images ourselves? | Nothing | Before a wider launch | Ronny |
-| How to list a shop with several locations (Oinkers Island is one shop for now) | Accurate directions to events at another address | Before recommending a trip to an event or showing stock by location | Ronny |
-
-## 10. Risks
-
-Ordered by likely impact.
-
-1. **A player may make a wasted trip.** Check both when the shop last supplied stock and whether search has loaded it. A deck check shows last updated on each line it uses. The search summary gives the lowest shop price without that time.
-2. **One server.** An import spike or a crash takes the site, database and imports down together. Accepted for the pilot (§8).
-3. **Fee legality rests on our own reading.** A shop fee still needs a check against the Fan Content Policy and TCGplayer's terms.
-4. **Memory may be tight** with Postgres, the backend server and imports on one server. Builds run on GitHub Actions, each import run records its peak memory, and the server resizes without a rebuild.
-5. **Scryfall's rules can change.** Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". The site sells nothing to players. Imports fail loudly on a format change.
-6. **Community tags can be wrong or vandalised.** Hide a bad tag by its ID.
-7. **Image formats can change.** The import checks each picture's WebP links (`thumb`, `grid`, `display`).
-8. **MTGJSON's `csv/` folder isn't on its downloads page**. If it moves, prices go stale until M7's alert reports it.
-9. **Moxfield's API can change or vanish** without notice. A failed check tells the player to paste the deck list.
-10. **Hosting and pricing figures** were checked Oct 27, 2026 and will drift.
-
-Terms are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+- **Access.** Use key-only SSH, a firewall and automatic updates. Keep Postgres off the public internet. Check proxy logs. Leave [per-client deck limits](agents/server.md#per-client-deck-check-limit) off unless the trusted proxy is the only way in and supplies the verified client address.
+- **Monitoring.** Schedule production imports and required full builds. Monitor uptime, failed imports, missed deliveries and publication separately. Health can return HTTP 200 even when search is unavailable. A healthy reader can still serve old stock or prices.
+- **Recovery.** Verify automatic backups, nightly off-server exports, rollback and a production restore. [Rehearse recovery](agents/server.md#rehearse-a-restore) from a trusted export into a fresh database. Compare saved records, rebuild and publish search, then verify the price, redirect and recorded click on an isolated copy. Keep traffic off on failure. Ronny reviews backup age, changes since export and time to the first correct visit before [approving production](engineering/STANDARD.md#prove-and-ship).
