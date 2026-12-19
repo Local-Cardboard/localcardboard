@@ -15,7 +15,15 @@ Use [contract.ts](contract.ts) for fields and types, this guide for shared behav
 
 ## Use the contract
 
-Copy [contract.ts](contract.ts) into the client unchanged. It has no imports. `Responses` lists JSON replies by route and status. `Reply<"GET /api/search">` covers all search replies. Use `PlacesRequest` and `DeckRequest` for POST bodies. See the [standalone client](card-trip.ts) and [safe run instructions](cards.md#try-the-client).
+In this repository, declare `"@localcardboard/contracts": "workspace:*"` in the consumer's `devDependencies`. Run `bun install` at the repository root and commit the root lockfile. The [private workspace](../../packages/contracts/index.ts) re-exports only types from [contract.ts](contract.ts). The backend owns the schemas, runtime validation and business logic.
+
+```ts
+import type { Reply, Responses } from "@localcardboard/contracts";
+```
+
+For a standalone client, copy [contract.ts](contract.ts) unchanged. It has no imports. See the [standalone client](card-trip.ts) and [safe run instructions](cards.md#try-the-client).
+
+`Responses` lists JSON replies by route and status. `Reply<"GET /api/search">` covers all search replies. Use `PlacesRequest` and `DeckRequest` for POST bodies.
 
 After changing the [schemas](../../src/lib/contract.ts), run `npm run contract:types`. The [contract tests](../../test/contract.test.ts) check generation, typecheck the client in isolation and validate sample replies by route and status. TypeScript alone doesn't validate incoming JSON.
 

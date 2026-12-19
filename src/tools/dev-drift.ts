@@ -74,20 +74,33 @@ function missingDependencies(root: string) {
     console.log(JSON.stringify({
       root: direct(lock.workspaces[""]),
       api: direct(lock.workspaces["apps/api"] ?? {}),
+      workspaces: Object.fromEntries(Object.entries(lock.workspaces)
+        .filter(([path, pkg]) => path && pkg.name)
+        .map(([path, pkg]) => [pkg.name, path])),
     }));
   `,
   );
-  const versions = z.record(z.string(), z.string());
-  const packages = z.object({ root: versions, api: versions }).parse(JSON.parse(locked));
+  const strings = z.record(z.string(), z.string());
+  const packages = z
+    .object({ root: strings, api: strings, workspaces: strings })
+    .parse(JSON.parse(locked));
   function mismatches(directory: string, expected: Record<string, string>) {
     return Object.entries(expected)
       .filter(([name, version]) => {
         const file = join("node_modules", name, "package.json");
         const local = join(directory, file);
         const installed = existsSync(local) ? local : join(root, file);
-        return (
-          !existsSync(installed) || JSON.parse(readFileSync(installed, "utf8")).version !== version
-        );
+        if (!existsSync(installed)) return true;
+        const pkg = JSON.parse(readFileSync(installed, "utf8"));
+        if (version === "workspace:*") {
+          const path = packages.workspaces[name];
+          return (
+            !path ||
+            pkg.name !== name ||
+            realpathSync(installed) !== join(root, path, "package.json")
+          );
+        }
+        return pkg.version !== version;
       })
       .map(([name]) => name);
   }
@@ -98,10 +111,10 @@ function dependencies(fix: boolean) {
   const root = git("rev-parse", "--show-toplevel").trim();
   const missing = missingDependencies(root);
   if (!missing.length) {
-    console.log("Dependencies: direct versions match bun.lock");
+    console.log("Dependencies: direct versions and workspace links match bun.lock");
     return true;
   }
-  console.log(`Dependencies: missing or wrong version for ${missing.join(", ")}`);
+  console.log(`Dependencies: missing or mismatched: ${missing.join(", ")}`);
   if (!fix) return false;
   repair("bun", "install", "--frozen-lockfile", ...(root === process.cwd() ? [] : ["--cwd", root]));
   const remaining = missingDependencies(root);
