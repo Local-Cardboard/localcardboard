@@ -152,6 +152,7 @@ it.each([
 
 it.each([
   ["docs/agents/git.md", ["docs_only"]],
+  ["docs/architecture.md", ["docs_only"]],
   ["AGENTS.md", ["docs_only"]],
   [".agents/skills/verify-search-fallback/SKILL.md", ["docs_only"]],
   ["docs/research/example-note.md", ["docs_only"]],
@@ -172,6 +173,7 @@ it.each([
   ["bunfig.toml", ["dependencies"]],
   ["searchd/Cargo.lock", ["rust_dependencies", "rust"]],
   ["searchd/Cargo.toml", ["rust_dependencies", "rust"]],
+  [".github/weekly_health.py", []],
   [".github/workflows/ci.yml", all],
 ] as const)("selects the checks for %s", (path, expected) => {
   edit(path);

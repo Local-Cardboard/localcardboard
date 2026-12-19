@@ -4,6 +4,9 @@
 
 - Merge through a PR whose current head includes current `main` and has green CI. For an already-pushed branch, merge `origin/main` into it so the update pushes without force. There is no merge queue.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
+- Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage and get independent review.
+
+Until Ronny revisits review requirements, ordinary player-facing changes need one independent review from another model family. Pricing, stock, privacy, migrations and deployment need two independent reviews, failure cases and recovery evidence where applicable. Count only completed reviews of the change. Have a different model verify performance gains with the same inputs and setup.
 
 ## Recheck main before merging
 
@@ -48,6 +51,4 @@ Run the offline fixtures from the repository root with `python3 -B -m unittest d
 
 ### Monthly review
 
-1. Compare API and web summaries for matching dates. Record both revisions and links. Keep counts separate.
-2. Investigate gaps and repeated failures. Check **What still needs review** against player journeys, including escaped defects and contract changes.
-3. Prioritize by player impact. Give the coordinator the affected action, impact, evidence, owner and verification check for each bounded follow-up.
+Investigate gaps and repeated failures. Check **What still needs review** against player journeys, including escaped defects and contract changes. Prioritize by player impact. Record the evidence, affected action and how to verify each fix.

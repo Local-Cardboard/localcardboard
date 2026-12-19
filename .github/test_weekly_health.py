@@ -1,5 +1,4 @@
 import hashlib
-import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -96,18 +95,3 @@ class WeeklyHealth(unittest.TestCase):
             receipt = health.append_summary(target, text)
             self.assertEqual(target.read_text(), text)
             self.assertEqual(receipt, hashlib.sha256(text.encode()).hexdigest())
-
-    def test_local_standard(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            folder = root / "docs/engineering"
-            folder.mkdir(parents=True)
-            self.assertIn("missing", health.standard(root))
-            pin = dict(repo="Local-Cardboard/engineering", revision="a" * 40,
-                       sha256=hashlib.sha256(b"standard").hexdigest())
-            (folder / "source.json").write_text(json.dumps(pin))
-            standard = folder / "STANDARD.md"
-            standard.write_bytes(b"standard")
-            self.assertIn("**match**", health.standard(root))
-            standard.write_bytes(b"edited")
-            self.assertIn("**mismatch**", health.standard(root))

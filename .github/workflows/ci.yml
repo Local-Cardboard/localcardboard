@@ -251,7 +251,7 @@ jobs:
           while IFS= read -r -d '' path; do
             case "$path" in
               README.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|deploy/dev/README.md|\
-              docs/architecture.md|docs/engineering/STANDARD.md|\
+              docs/architecture.md|\
               .agents/skills/verify-localcardboard/SKILL.md|.agents/skills/verify-search-fallback/SKILL.md) continue ;;
             esac
             [[ "$path" =~ ^docs/(agents|research)/[a-zA-Z0-9_-]+\.md$ ]] && continue
