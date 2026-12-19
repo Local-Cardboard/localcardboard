@@ -29,7 +29,7 @@ PR CI shows a snapshot of `main` when the job starts. The agent merging the PR m
 
 The [CI job](../../.github/workflows/ci.yml) selects checks from both names of each changed file. Changes under `apps/web/` alone run the [web commands](../../README.md#player-frontend) without starting Postgres. Backend changes keep the existing Rust path checks. Changes to the contract source, generator, generated types, contracts workspace, shared configuration or lockfile check both apps. Unknown paths, missing diffs and nightly runs select everything. Known prose alone skips both apps. The secret scan, guide check, tested-tree receipt and main audits still apply.
 
-Web lint, typecheck, test and build start as warnings. Inspect each step before relying on a green job. Local Git hooks still check staged files and run repository-wide checks on code pushes.
+When selected, Web lint, Web typecheck, Web test and Web build must all pass for the required `CI` job to pass. Local Git hooks still check staged files and run repository-wide checks on code pushes.
 
 - Ready PRs target under 4 minutes at p90 from workflow creation to the last job's completion. Include queue time and checks selected by the changed files. Measure a CI change by its runs' times.
 - The `CI` job's execution timeout is 5 minutes on PRs and 10 minutes on `main` and nightly runs. Queue time does not count toward this timeout.
@@ -46,7 +46,7 @@ Web lint, typecheck, test and build start as warnings. Inspect each step before 
 
 Open a [Weekly health](https://github.com/Local-Cardboard/localcardboard/actions/workflows/weekly-health.yml) run summary in GitHub Actions. Choose **Run workflow** on `main` for a fresh report.
 
-Missing evidence never counts as a pass. Partial counts cover only observed runs and complete job lookups. A passing rerun can hide an earlier failure. Reruns and repeated failures alone don’t prove flakiness. Compare individual test results under the same conditions.
+The report lists earlier warning-only web checks separately when present. Missing evidence never counts as a pass. Partial counts cover only observed runs and complete job lookups. A passing rerun can hide an earlier failure. Reruns and repeated failures alone don’t prove flakiness. Compare individual test results under the same conditions.
 
 Run the offline fixtures from the repository root with `python3 -B -m unittest discover -s .github -p test_weekly_health.py`.
 

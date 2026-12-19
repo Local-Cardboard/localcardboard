@@ -10,9 +10,11 @@ from pathlib import Path
 REPO = "Local-Cardboard/localcardboard"
 BASE = f"https://github.com/{REPO}"
 AUDITS = ("Audit dependencies", "Rust advisories (warning)")
+WEB_STEPS = ("Web lint", "Web typecheck", "Web test", "Web build")
+LEGACY_WEB_STEPS = tuple(f"{name} (warning)" for name in WEB_STEPS)
 CI_STEPS = (
     "Lint", "Typecheck", "Test", "Build", "Guide references (warning)",
-    "Web lint (warning)", "Web typecheck (warning)", "Web test (warning)", "Web build (warning)",
+    *WEB_STEPS, *LEGACY_WEB_STEPS,
     "Search daemon (warning)", *AUDITS,
 )
 CHECKS = {
@@ -142,6 +144,8 @@ def actions(api, start, end, clock=time.monotonic):
             yield f"| **{name}** | {counts(matches)} |"
             for step in steps:
                 observed = [s for j in matches for s in j.get("steps") or [] if s["name"] == step]
+                if step in LEGACY_WEB_STEPS and not observed:
+                    continue
                 yield f"| {step} | {counts(observed)} |"
         yield ""
 

@@ -357,25 +357,20 @@ jobs:
         if: steps.changes.outputs.backend == 'true'
         run: npm run typecheck
 
-      # The web checks warn until proven on real changes. Keep each result visible.
-      - name: Web lint (warning)
+      - name: Web lint
         if: steps.changes.outputs.web == 'true'
-        continue-on-error: true
         run: npm run web:lint
 
-      - name: Web typecheck (warning)
+      - name: Web typecheck
         if: steps.changes.outputs.web == 'true'
-        continue-on-error: true
         run: npm run web:typecheck
 
-      - name: Web test (warning)
+      - name: Web test
         if: steps.changes.outputs.web == 'true'
-        continue-on-error: true
         run: npm run web:test
 
-      - name: Web build (warning)
+      - name: Web build
         if: steps.changes.outputs.web == 'true'
-        continue-on-error: true
         run: npm run web:build
 
       # Job services start before change detection. Start PostGIS only for backend checks.

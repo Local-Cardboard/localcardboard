@@ -43,9 +43,9 @@ it("gates database startup and each application step on the selector", () => {
     expect(step(name), name).toContain("if: steps.changes.outputs.rust == 'true'");
   }
   for (const command of ["lint", "typecheck", "test", "build"]) {
-    const block = step(`Web ${command} (warning)`);
+    const block = step(`Web ${command}`);
     expect(block).toContain("if: steps.changes.outputs.web == 'true'");
-    expect(block).toContain("continue-on-error: true");
+    expect(block).not.toContain("continue-on-error:");
     expect(block).toContain(`run: npm run web:${command}`);
   }
 });
