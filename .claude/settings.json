@@ -33,37 +33,12 @@
       "Read(**/.env)",
       "Read(**/.env.*)",
       "Read(!**/.env.example)",
-      "Read(**/secrets/**)",
-      "mcp__linear__save_issue_label",
-      "mcp__linear__create_issue_label",
-      "mcp__linear__retire_issue_label",
-      "mcp__linear__restore_issue_label",
-      "mcp__linear__save_project_label",
-      "mcp__linear__retire_project_label",
-      "mcp__linear__restore_project_label",
-      "mcp__linear__save_initiative_label",
-      "mcp__linear__create_initiative_label",
-      "mcp__linear__retire_initiative_label",
-      "mcp__linear__restore_initiative_label",
-      "mcp__linear__save_project",
-      "mcp__linear__save_milestone",
-      "mcp__linear__save_initiative",
-      "mcp__linear__delete_home_resource",
-      "mcp__claude_ai_Linear__save_issue_label",
-      "mcp__claude_ai_Linear__create_issue_label",
-      "mcp__claude_ai_Linear__retire_issue_label",
-      "mcp__claude_ai_Linear__restore_issue_label",
-      "mcp__claude_ai_Linear__save_project_label",
-      "mcp__claude_ai_Linear__retire_project_label",
-      "mcp__claude_ai_Linear__restore_project_label",
-      "mcp__claude_ai_Linear__save_initiative_label",
-      "mcp__claude_ai_Linear__create_initiative_label",
-      "mcp__claude_ai_Linear__retire_initiative_label",
-      "mcp__claude_ai_Linear__restore_initiative_label",
-      "mcp__claude_ai_Linear__save_project",
-      "mcp__claude_ai_Linear__save_milestone",
-      "mcp__claude_ai_Linear__save_initiative",
-      "mcp__claude_ai_Linear__delete_home_resource"
+      "Read(**/secrets/**)"
     ]
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
   }
 }
