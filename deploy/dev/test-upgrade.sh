@@ -58,7 +58,8 @@ case "$*" in
     fi
     echo probe >>"$HOME/events"
     if [[ -f $HOME/kill ]]; then kill -KILL "$PPID"; exit 1; fi
-    [[ ! -f $HOME/fail-start ]] || exit 1
+    if [[ -f $HOME/term ]]; then kill -TERM "$PPID"; exit 1; fi
+    if [[ -f $HOME/fail-start ]]; then touch "$HOME/fail-reload"; exit 1; fi
     "$root/bin/sync.sh"
     SERVICE_RESULT=success "$root/bin/tell.sh" ;;
   '--user restart lcb-dev-sync.timer')
@@ -225,7 +226,7 @@ snapshot >"$HOME/good"
 
 # Invalid source, missing files, startup failure (even a false success),
 # partial install and failed reload all keep the complete previous version.
-for fault in syntax missing javascript corrupt fail-verify early-exit no-post wrong-target no-start fail-install fail-reload fail-start fail-timer kill; do
+for fault in syntax missing javascript corrupt fail-verify early-exit no-post wrong-target no-start fail-install fail-reload fail-start fail-timer; do
   cp "$root/bin/"* deploy/dev/
   chmod 644 deploy/dev/check.mjs
   cp "$conf"/lcb-dev-sync.{service,timer} deploy/dev/
@@ -245,12 +246,8 @@ for fault in syntax missing javascript corrupt fail-verify early-exit no-post wr
   save
   queue
   if [[ $fault == corrupt ]]; then echo '# changed' >>"$root/updater-pending/check.sh"; fi
-  if [[ $fault == kill ]]; then
-    if apply; then exit 1; fi
-    [[ -d $root/updater-pending/old ]]
-    # Simulate a fresh path activation with an unusable installed entry point.
-    rm "$root/bin/sync.sh" "$HOME/kill"
-    touch "$HOME/fail-reload"
+  if [[ $fault == fail-start ]]; then
+    # The first restore fails at daemon-reload. Keep the startup rejection.
     if apply; then exit 1; fi
     [[ -d $root/updater-pending/old ]]
     grep -q 'updater installation failed' "$HOME/alerts"
@@ -264,6 +261,22 @@ for fault in syntax missing javascript corrupt fail-verify early-exit no-post wr
   [[ ! -e $root/updater-pending ]]
 done
 rm "$root/updater-failed"
+# An interruption alone must allow a retry of the very same files.
+queue
+touch "$HOME/term"
+if apply; then exit 1; else [[ $? == 75 ]]; fi
+rm "$HOME/term"
+snapshot | cmp - "$HOME/good"
+[[ ! -e $root/updater-failed && ! -e $HOME/alerts ]]
+queue
+touch "$HOME/kill"
+if apply; then exit 1; fi
+[[ -d $root/updater-pending/old ]]
+# Simulate a fresh path activation with an unusable installed entry point.
+rm "$root/bin/sync.sh" "$HOME/kill"
+if apply; then exit 1; else [[ $? == 75 ]]; fi
+snapshot | cmp - "$HOME/good"
+[[ ! -e $root/updater-failed && ! -e $root/updater-pending ]]
 queue
 apply
 [[ $(tail -1 "$HOME/events") == restart ]]

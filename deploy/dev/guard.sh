@@ -89,13 +89,16 @@ restore() {
 
 finish() {
   local status=$?
-  trap - EXIT
-  if [[ -d $pending/old ]]; then restore; fi
-  if [[ -e $pending/attempt ]]; then
-    cp "$pending/key" updater-failed.next
-    mv -Tf updater-failed.next updater-failed
+  trap - EXIT TERM INT
+  if [[ ${1:-} == interrupted ]]; then
+    echo 'Dev update deferred: updater installation interrupted' >&2
+    status=75
+  elif [[ -e $pending/attempt ]]; then
+    # Record a confirmed failure before rollback, which can itself be interrupted.
+    mv -Tf "$pending/key" updater-failed
     status=1
   fi
+  if [[ -d $pending/old ]]; then restore; fi
   rm -rf updater-next
   mv -T "$pending" updater-next
   exit "$status"
@@ -131,8 +134,8 @@ exec 9>sync.lock
 flock 9
 [[ -d $pending ]] || exit 0
 trap finish EXIT
-trap 'exit 1' TERM INT
-[[ ! -e $pending/attempt ]] || stop 'installation interrupted'
+trap 'finish interrupted' TERM INT
+[[ ! -e $pending/attempt ]] || finish interrupted
 wait_for_sync
 revision=$(cat "$pending/revision")
 touch "$pending/attempt"
