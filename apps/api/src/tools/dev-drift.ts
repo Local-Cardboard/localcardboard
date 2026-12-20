@@ -49,7 +49,8 @@ function checkout(fix: boolean, fetch: boolean) {
   console.log(
     `Checkout: ${branch}, ${behind} behind and ${ahead} ahead of ${fetch ? "" : "cached "}origin/main, tracked files ${dirty ? "modified" : "clean"}`,
   );
-  for (const file of git("ls-files", "-z", "--others", "--exclude-standard").split("\0")) {
+  const files = git("ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--", ":/");
+  for (const file of files.split("\0")) {
     if (file) console.log(`Untracked: ${JSON.stringify(file)}`);
   }
   if (branch !== "main" || ahead !== "0" || dirty) {
