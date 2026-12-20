@@ -35,5 +35,10 @@
       "Read(!**/.env.example)",
       "Read(**/secrets/**)"
     ]
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
   }
 }
