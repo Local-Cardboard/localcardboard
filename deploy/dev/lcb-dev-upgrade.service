@@ -1,0 +1,12 @@
+[Unit]
+Description=Install or restore the Local Cardboard dev updater
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/localcardboard/dev/guard.sh apply
+ExecStopPost=-%h/.local/share/localcardboard/dev/guard.sh report
+TimeoutStopSec=3min
+Environment=PATH=%h/.local/share/localcardboard/dev/node-bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1
+TimeoutStartSec=15min
+UMask=0077

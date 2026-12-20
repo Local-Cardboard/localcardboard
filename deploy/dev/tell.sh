@@ -6,6 +6,10 @@
 set -euo pipefail
 umask 077
 cd "$HOME/.local/share/localcardboard/dev"
+if [[ -f updater-pending/probe && ${UPDATER_FAILURE:-} != 1 ]]; then
+  touch updater-pending/post
+  exit 0
+fi
 age() { echo $(($(date +%s) - $(stat -c %Y "$1"))); }
 
 # failing's time is when this streak of failures began. told's time is when its alert was last
@@ -26,6 +30,9 @@ fi
 # Only the run's stop line leaves the machine, never the rest of the journal.
 reason=$(journalctl --user -u lcb-dev-sync.service -o cat _SYSTEMD_INVOCATION_ID="${INVOCATION_ID:-}" |
   grep '^Dev update stopped:' | tail -1) || true
+if [[ ${UPDATER_FAILURE:-} == 1 ]]; then
+  reason='Dev update stopped: updater installation failed. Check lcb-dev-upgrade.service.'
+fi
 reason=${reason//"$HOME"/\~}
 api=$(timeout 30 git ls-remote --exit-code https://github.com/Local-Cardboard/localcardboard.git \
   refs/heads/main | cut -f1) || true

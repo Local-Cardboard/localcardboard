@@ -8,7 +8,7 @@ export HOME="$sandbox" PATH="$sandbox/bin:$PATH" XDG_RUNTIME_DIR="$sandbox/run"
 export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL="$sandbox/.gitconfig" GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE DBUS_SESSION_BUS_ADDRESS
 cd "$HOME"
-root="$HOME/.local/share/localcardboard/dev"
+export root="$HOME/.local/share/localcardboard/dev"
 conf="$HOME/.config/systemd/user"
 mkdir -p bin run api/deploy/dev "$root/bin" "$root/current" "$conf"
 echo keep >"$root/failed"
@@ -17,13 +17,14 @@ git config --global user.email dev@example.invalid
 git config --global user.name Test
 git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard.git
 git init -qb main api
-cp "$here"/{upgrade.sh,sync.sh,tell.sh,check.sh,check.mjs,lcb-dev-sync.service,lcb-dev-sync.timer} api/deploy/dev/
+cp "$here"/{upgrade.sh,guard.sh,sync.sh,tell.sh,check.sh,check.mjs,lcb-dev-*} api/deploy/dev/
 git -C api add .
 git -C api commit -qm base
 git clone -q api source
 
 cat >bin/gh <<'SH'
 #!/bin/bash
+if [[ $1 == workflow ]]; then echo "$*" >>"$HOME/alerts"; exit 0; fi
 sha=$(git -C "$HOME/api" rev-parse HEAD)
 [[ $1 == api && $2 == "repos/Local-Cardboard/localcardboard/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" ]] || exit 1
 if [[ -f $HOME/move ]]; then git -C "$HOME/api" commit -q --allow-empty -m moved; fi
@@ -33,23 +34,37 @@ cat >bin/systemctl <<'SH'
 #!/bin/bash
 set -eu
 case "$*" in
+  '--user disable --now lcb-dev-sync.timer')
+    echo inactive >"$HOME/active"
+    echo disabled >"$HOME/enabled" ;;
+  '--user show lcb-dev-sync.timer -p Triggers --value')
+    if [[ -f $HOME/wrong-target ]]; then echo other.service; else echo lcb-dev-sync.service; fi ;;
   '--user show lcb-dev-sync.timer -p ActiveState --value') cat "$HOME/active" ;;
   '--user show lcb-dev-sync.timer -p UnitFileState --value') cat "$HOME/enabled" ;;
-  '--user disable --now lcb-dev-sync.timer')
-    echo disable >>"$HOME/events"
-    echo inactive >"$HOME/active"
+  '--user show lcb-dev-sync.service -p ActiveState --value') echo inactive ;;
+  '--user enable --now lcb-dev-upgrade.path') touch "$HOME/watching" ;;
+  '--user is-active --quiet lcb-dev-upgrade.path') test -e "$HOME/watching" ;;
+  '--user is-active --quiet lcb-dev-sync.timer') grep -qx active "$HOME/active" ;;
+  '--user daemon-reload')
+    echo reload >>"$HOME/events"
     if [[ -f $HOME/edit ]]; then echo changed >>"$HOME/source/deploy/dev/check.sh"; fi
-    echo disabled >"$HOME/enabled" ;;
-  '--user show lcb-dev-sync.service -p ActiveState --value') echo "${SERVICE_STATE:-inactive}" ;;
-  '--user daemon-reload') echo reload >>"$HOME/events" ;;
+    if [[ -f $HOME/fail-reload ]]; then rm "$HOME/fail-reload"; exit 1; fi ;;
+  '--user start lcb-dev-upgrade.service') exec "$root/guard.sh" apply ;;
   '--user start lcb-dev-sync.service')
-    echo start >>"$HOME/events"
-    [[ ! -f $HOME/fail-start ]] ;;
-  '--user enable --now lcb-dev-sync.timer')
-    echo resume >>"$HOME/events"
-    echo active >"$HOME/active"
-    echo enabled >"$HOME/enabled" ;;
-  '--user list-timers lcb-dev-sync.timer') ;;
+    if [[ ! -e $root/updater-pending/probe ]]; then
+      echo deploy >>"$HOME/events"
+      if [[ -f $HOME/fail-deploy ]]; then echo 'deployment failed'; exit 1; fi
+      exit 0
+    fi
+    echo probe >>"$HOME/events"
+    if [[ -f $HOME/kill ]]; then kill -KILL "$PPID"; exit 1; fi
+    [[ ! -f $HOME/fail-start ]] || exit 1
+    "$root/bin/sync.sh"
+    SERVICE_RESULT=success "$root/bin/tell.sh" ;;
+  '--user restart lcb-dev-sync.timer')
+    echo restart >>"$HOME/events"
+    if [[ -f $HOME/fail-timer ]]; then rm "$HOME/fail-timer"; echo inactive >"$HOME/active"; exit 1; fi
+    echo active >"$HOME/active" ;;
   *) exit 1 ;;
 esac
 SH
@@ -58,6 +73,12 @@ cat >bin/systemd-analyze <<'SH'
 echo verify >>"$HOME/events"
 [[ -f $3 && -f $4 && ! -f $HOME/fail-verify ]]
 SH
+cat >bin/install <<'SH'
+#!/bin/bash
+if [[ -e $HOME/fail-install && $3 == updater-pending/tell.sh ]]; then exit 1; fi
+exec /usr/bin/install "$@"
+SH
+chmod +x bin/install
 ln -s /usr/bin/true bin/journalctl
 chmod +x bin/{systemctl,systemd-analyze,gh}
 
@@ -101,43 +122,156 @@ failed_upgrade 'source differs'
 [[ ! -s $HOME/events && ! -e $root/bin/sync.sh ]]
 git pull -q --ff-only
 
-# A change while the timer stops cannot alter the files we install.
+# Bootstrap directly from the scripts before #1106. In a shallow checkout
+# use a stand-in for the old sync's --check-main interface.
+legacy=51e94075b71f4e354f8131f2bc5f48c79a0ff1d0
+scripts=(sync.sh tell.sh check.sh check.mjs)
+units=(lcb-dev-sync.service lcb-dev-sync.timer)
+cp deploy/dev/lcb-dev-sync.* "$conf/"
+if git -C "$here" cat-file -e "$legacy^{commit}" 2>/dev/null; then
+  for file in "${scripts[@]}"; do git -C "$here" show "$legacy:deploy/dev/$file" >"$root/bin/$file"; done
+else
+  cp deploy/dev/{check.sh,check.mjs,tell.sh} "$root/bin/"
+  cat >"$root/bin/sync.sh" <<'SH'
+#!/bin/bash
+[[ $1 == --check-main ]]
+SH
+fi
+chmod 700 "$root/bin/"*
+cp "$root/bin/sync.sh" "$HOME/legacy"
 touch "$HOME/edit"
+timer inactive disabled
 deploy/dev/upgrade.sh
+cmp "$HOME/legacy" "$root/updater-previous/old/sync.sh"
 git show HEAD:deploy/dev/check.sh | cmp - "$root/bin/check.sh"
 git restore deploy/dev/check.sh
 rm "$HOME/edit"
-
-# Only an active, enabled timer gets a service run and automatic resume.
+[[ $(xargs <"$HOME/events") == 'verify reload verify probe' ]]
+[[ $(cat "$root/failed") == keep && $(cat "$conf/lcb-dev-sync.env") == keep ]]
 for active in active inactive; do
   for enabled in enabled disabled; do
     timer "$active" "$enabled"
     deploy/dev/upgrade.sh
+    expected='verify reload'
     if [[ $active/$enabled == active/enabled ]]; then
-      [[ $(xargs <"$HOME/events") == 'disable verify reload start resume' ]]
+      expected+=' deploy'
       [[ $(cat "$HOME/active") == active && $(cat "$HOME/enabled") == enabled ]]
     else
-      [[ $(xargs <"$HOME/events") == 'disable verify reload' ]]
       [[ $(cat "$HOME/active") == inactive && $(cat "$HOME/enabled") == disabled ]]
     fi
+    [[ $(xargs <"$HOME/events") == "$expected" ]]
   done
 done
-for file in sync.sh tell.sh check.sh check.mjs; do cmp "deploy/dev/$file" "$root/bin/$file"; done
-[[ $(cat "$root/failed") == keep && $(cat "$conf/lcb-dev-sync.env") == keep ]]
 
-# A failed service start or installation needs explicit recovery, even on retry.
+# A normal application error after successful startup keeps the replacement.
 timer active enabled
-SERVICE_STATE=unexpected failed_upgrade 'unexpected sync state'
-[[ $(xargs <"$HOME/events") == disable ]]
-for fault in fail-verify fail-start; do
-  timer active enabled
-  touch "$HOME/$fault"
-  failed_upgrade 'systemctl --user enable --now lcb-dev-sync.timer'
-  grep -Fq 'no automatic retry' "$HOME/log"
-  [[ $(cat "$HOME/active") == inactive && $(cat "$HOME/enabled") == disabled ]]
-  rm "$HOME/$fault"
-  : >"$HOME/events"
-  deploy/dev/upgrade.sh
-  [[ $(xargs <"$HOME/events") == 'disable verify reload' ]]
+echo '# upgraded' >>"$HOME/api/deploy/dev/check.sh"
+git -C "$HOME/api" commit -qam upgrade
+git pull -q --ff-only
+touch "$HOME/fail-deploy"
+failed_upgrade 'deployment failed'
+rm "$HOME/fail-deploy"
+cmp deploy/dev/check.sh "$root/bin/check.sh"
+[[ ! -e $root/updater-failed && $(cat "$HOME/active") == active ]]
+
+cd "$HOME/api"
+save() { git add . && git commit -qm change; }
+offer() { "$root/guard.sh" offer "$PWD" "$(git rev-parse HEAD)"; }
+queue() {
+  if offer; then exit 1; else [[ $? == 75 && -d $root/updater-pending ]]; fi
+}
+apply() {
+  local status=0
+  "$root/guard.sh" apply || status=$?
+  if (( status != 0 )); then
+    SERVICE_RESULT=exit-code EXIT_STATUS=$status "$root/guard.sh" report
+  fi
+  return "$status"
+}
+snapshot() {
+  for file in "${scripts[@]}"; do sha256sum "$root/bin/$file"; done
+  for file in "${units[@]}"; do sha256sum "$conf/$file"; done
+}
+reject() {
+  if apply >"$HOME/log" 2>&1; then cat "$HOME/log"; exit 1; fi
+  [[ -f $root/updater-failed && ! -e $root/updater-pending ]]
+  snapshot | cmp - "$HOME/good"
+  grep -q 'updater installation failed' "$HOME/alerts"
+  SERVICE_RESULT=success "$root/bin/tell.sh"
+  rm "$HOME/alerts"
+}
+timer active enabled
+offer
+[[ ! -s $HOME/events ]]
+inode=$(stat -c %i "$root/bin/sync.sh")
+echo '# update' >>deploy/dev/check.sh
+save
+queue
+if RUN_STATUS=in_progress apply; then exit 1; else [[ $? == 75 ]]; fi
+[[ ! -e $root/updater-failed && ! -e $HOME/alerts ]]
+queue
+touch "$HOME/move"
+if apply; then exit 1; else [[ $? == 75 ]]; fi
+rm "$HOME/move"
+[[ ! -e $root/updater-failed && ! -e $HOME/alerts ]]
+timer active enabled
+queue
+apply
+cmp deploy/dev/check.sh "$root/bin/check.sh"
+[[ $(stat -c %i "$root/bin/sync.sh") == "$inode" && $(xargs <"$HOME/events") == 'verify probe' ]]
+offer
+[[ ! -e $root/updater-pending ]]
+snapshot >"$HOME/good"
+
+# Invalid source, missing files, startup failure (even a false success),
+# partial install and failed reload all keep the complete previous version.
+for fault in syntax missing javascript corrupt fail-verify early-exit no-post wrong-target no-start fail-install fail-reload fail-start fail-timer kill; do
+  cp "$root/bin/"* deploy/dev/
+  chmod 644 deploy/dev/check.mjs
+  cp "$conf"/lcb-dev-sync.{service,timer} deploy/dev/
+  echo "# $fault" >>deploy/dev/sync.sh
+  echo "# $fault" >>deploy/dev/tell.sh
+  echo "# $fault" >>deploy/dev/lcb-dev-sync.service
+  echo "# $fault" >>deploy/dev/lcb-dev-sync.timer
+  case $fault in
+    syntax) echo 'if' >>deploy/dev/check.sh ;;
+    missing) rm deploy/dev/check.mjs ;;
+    javascript) echo 'const =' >>deploy/dev/check.mjs ;;
+    early-exit) sed -i '2i exit 0' deploy/dev/sync.sh ;;
+    no-post) sed -i '2i exit 0' deploy/dev/tell.sh ;;
+    no-start) sed -i '1c #!/missing/interpreter' deploy/dev/sync.sh ;;
+    *) touch "$HOME/$fault" ;;
+  esac
+  save
+  queue
+  if [[ $fault == corrupt ]]; then echo '# changed' >>"$root/updater-pending/check.sh"; fi
+  if [[ $fault == kill ]]; then
+    if apply; then exit 1; fi
+    [[ -d $root/updater-pending/old ]]
+    # Simulate a fresh path activation with an unusable installed entry point.
+    rm "$root/bin/sync.sh" "$HOME/kill"
+    touch "$HOME/fail-reload"
+    if apply; then exit 1; fi
+    [[ -d $root/updater-pending/old ]]
+    grep -q 'updater installation failed' "$HOME/alerts"
+  fi
+  reject
+  [[ $(cat "$HOME/active") == active ]]
+  rm -f "$HOME/$fault"
+  echo "$fault" >>README.md
+  save
+  if offer; then exit 1; fi
+  [[ ! -e $root/updater-pending ]]
 done
-echo 'Passed upgrade source, CI, timer state, failure and retry checks.'
+rm "$root/updater-failed"
+queue
+apply
+[[ $(tail -1 "$HOME/events") == restart ]]
+timer inactive disabled
+echo '# paused' >>deploy/dev/lcb-dev-sync.timer
+save
+queue
+apply
+[[ $(xargs <"$HOME/events") == 'verify reload probe' ]]
+[[ ! -e $root/updater-failed && $(cat "$HOME/active") == inactive ]]
+echo 'Passed manual and automatic upgrades, holds, rollback, interruption and timer checks.'

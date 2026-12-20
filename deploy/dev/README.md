@@ -24,47 +24,51 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sy
 
 ## Upgrade an existing installation
 
-To pick up documentation skips and immediate alerts, compare the installed scripts with the merged versions as shown below. A normal deployment does not replace them. If they already match, skip the upgrade.
-Keep both [service overrides](checkout.conf) pointed at `current`. The updater points that link at the API directory in each checkout, so neither service needs a path change at cutover or rollback.
-
-After merge, wait for push CI on API `main` to pass. From the root of a separate, clean API checkout on the latest `main`, run the [upgrade script](upgrade.sh).
+Run one final manual installation after this change merges and the latest push to `main` passes CI.
+Go straight from the version before #1106. No intermediate installation is needed.
+Keep both [service overrides](checkout.conf) pointed at `current`.
+Use the root of a separate clean checkout of the latest API `main`, outside the running, previous and pending builds.
 
 ```sh
 deploy/dev/upgrade.sh
+systemctl --user is-active lcb-dev-upgrade.path
+systemctl --user list-timers --all lcb-dev-sync.timer
+journalctl --user -u lcb-dev-upgrade.service -u lcb-dev-sync.service -n 50
 ```
 
-The script checks the source checkout, exact API commit and push CI before touching the timer.
-It copies the scripts and units from that commit after any running sync finishes. It leaves environment files and checkout overrides alone.
-The new updater honors old failed-release holds and rechecks an old receipt for the current managed build without restarting it.
-Compare the installed scripts with the source and [verify the running build and both process directories](../../docs/agents/local-dev.md#update-the-dev-api).
+The [installer](upgrade.sh) checks the exact push and waits for the deployment lock. It installs the [guard](guard.sh) and enables its [path unit](lcb-dev-upgrade.path).
+Then it uses the same staged install and startup check as an automatic upgrade. It leaves environment files, checkout overrides and deployment records alone.
+With an active, enabled timer it also starts a normal update. This can recover an interrupted API switch or promote a new build and restart both services.
+With a stopped or disabled timer it requests only the startup check and leaves the timer stopped and disabled. Use `systemctl --user disable --now lcb-dev-sync.timer` for a pause that survives login and reboot.
+[Verify the running build and both process directories](../../docs/agents/local-dev.md#update-the-dev-api).
 
-```sh
-(
-  for file in sync.sh tell.sh check.sh check.mjs; do
-    cmp "deploy/dev/$file" "$HOME/.local/share/localcardboard/dev/bin/$file" || exit 1
-  done
-)
-```
+### Automatic upgrades
 
-- **Active and enabled timer.** The upgrade runs the updater once and resumes the timer on success. That run can recover an interrupted switch or promote a new build and restart both services.
-- **Stopped or disabled timer.** The upgrade leaves the timer stopped and disabled. It never starts the updater. A [manual rollback](../../docs/agents/local-dev.md#update-the-dev-api) creates no hold, so a later run can reinstall a rejected build.
+On a new checkout, a normal sync compares `sync.sh`, `tell.sh`, `check.sh`, `check.mjs`, `lcb-dev-sync.service` and `lcb-dev-sync.timer` from the exact green push with the installed files.
+A dry run never queues an install. If anything changed, sync hands off the staged files and exits 75. The next normal run handles the API deployment.
+The path unit starts the [upgrade service](lcb-dev-upgrade.service) when `updater-pending` appears, including at login after an interruption. Leave the path enabled even during a deployment pause.
+
+The guard takes the sync lock, checks Git modes and contents, Bash and Node syntax and both units, saves all six originals and rechecks push CI and `main`.
+It replaces only changed files by rename and reloads systemd only for unit changes. It starts the sync service under the lock. Both the updater and its alert hook must acknowledge startup without deploying or clearing a failure streak.
+Only a changed, running timer needs a restart. The previous files remain in `updater-previous/old`.
+The guard and its two units stay outside the automatic replacement set. Changes to those recovery files or to the set of managed files need another manual installation.
 
 ### If the upgrade fails
 
-A failed source or CI check leaves the timer as it was. Correct the checkout or wait for green CI and try again.
-If the upgrade stops after pausing the timer, [inspect the timer, journal and active build](../../docs/agents/local-dev.md#update-the-dev-api).
-The first failed update requests the [alert](#troubleshoot-the-linear-alert) immediately, including during an upgrade.
-While paused, there is no automatic retry. An installation error before the service starts creates no failure streak.
+Read both journals above. A CI wait or moving branch defers the install. A validation failure leaves the installed files alone.
+On installation or startup failure the guard restores the saved files, including changed units, even if the new sync service cannot start.
+After interruption the path unit runs the guard again. It checks an untouched queue or rolls back an unfinished attempt. A failure in the later API build or health checks follows [API rollback](../../docs/agents/local-dev.md#update-the-dev-api) and keeps the new updater.
 
-Fix the cause and rerun `deploy/dev/upgrade.sh` to finish any interrupted installation.
-A rerun while paused replaces the files and leaves updates off, even if the timer was running before the failure.
-Only when ready to accept `main` again, run `systemctl --user enable --now lcb-dev-sync.timer`.
-Confirm the next run in the journal. Keep the new updater in place for an [API rollback](../../docs/agents/local-dev.md#update-the-dev-api). Older updaters ignore its one-commit holds.
+- **Rejected updater.** The guard requests the [failure alert](#troubleshoot-the-linear-alert). Under `root="$HOME/.local/share/localcardboard/dev"`, `updater-failed` holds the six Git entries by their combined hash. Sync stops before deploying while those inputs match, even after unrelated commits. A fix to those files releases the hold. To explicitly retry, pause the timer, wait for both services to finish and confirm `updater-pending` is absent. Fix the cause and remove only `"$root/updater-failed"`. Start `lcb-dev-sync.service` again or repeat the manual installation if still on the pre-#1106 version. Keep the separate API hold `failed` intact.
+- **Recovery stalled.** If `updater-pending` remains after the guard stops, pause the timer. Preserve that directory and its `old` backup. Correct the journaled error, for example a full disk. Run `systemctl --user reset-failed lcb-dev-upgrade.service lcb-dev-upgrade.path` and `systemctl --user enable --now lcb-dev-upgrade.path`. Check the journal for restoration and the hold before retrying. If the guard or path itself is damaged, repair those files from a known working installation before resuming recovery.
+- **Manual install interrupted.** If no transaction is pending, repeat the clean checkout procedure above after fixing the cause. An old updater restored during this first installation still has its old alert delay and needs the manual installation again.
+
+Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready to accept `main`. Check the next normal run in the journal.
 
 ## First install
 
 Set `LCB_DEV_ORIGIN` in the shell to the dev API’s HTTPS origin on port 3010.
-Run the following in Bash. The updater is copied separately. A new API checkout cannot change the update rules by itself.
+Run the following in Bash from a clean, separate checkout of the latest API `main` after push CI passes.
 
 ```bash
 (
@@ -86,16 +90,21 @@ Run the following in Bash. The updater is copied separately. A new API checkout 
   api="$HOME/localcardboard"
   if [[ -x $api/apps/api/src/tools/lcb-verify.sh ]]; then api+=/apps/api; fi
   link_once "$api" "$root/current"
+  deploy/dev/sync.sh --check-main "$(git rev-parse HEAD)"
   install -m 700 deploy/dev/{sync.sh,tell.sh,check.sh,check.mjs} "$root/bin/"
+  install -m 700 deploy/dev/guard.sh "$root/"
   install -m 600 deploy/dev/lcb-dev-sync.{service,timer} "$conf/"
+  install -m 600 deploy/dev/lcb-dev-upgrade.{service,path} "$conf/"
   printf 'LCB_DEV_ORIGIN=%s\n' "$LCB_DEV_ORIGIN" >"$conf/lcb-dev-sync.env"
   systemd-analyze --user verify "$conf"/lcb-dev-sync.{service,timer}
+  systemd-analyze --user verify "$conf"/lcb-dev-upgrade.{service,path}
   "$root/bin/sync.sh" --check
   for name in lcb-player-api lcb-dev-assets; do
     install -d -m 700 "$conf/$name.service.d"
     install -m 600 deploy/dev/checkout.conf "$conf/$name.service.d/"
   done
   systemctl --user daemon-reload
+  systemctl --user enable --now lcb-dev-upgrade.path
   systemctl --user start lcb-dev-sync.service
   systemctl --user enable --now lcb-dev-sync.timer
 )
@@ -108,7 +117,7 @@ See [operation and rollback](../../docs/agents/local-dev.md#update-the-dev-api).
 
 After each service run, [tell.sh](tell.sh) tracks failures in `~/.local/share/localcardboard/dev` without changing the service result. Check file modification times.
 
-- Exit status 75 means another run holds the lock, push CI has yet to appear or finish, or `main` moved during checkout or verification. The update stops and leaves both files alone. Failed CI and errors reading CI still count as failures.
+- Exit status 75 means a handoff is pending, another run holds the lock, push CI has yet to appear or finish, or `main` moved during checkout or verification. The update stops and leaves both files alone. Failed CI and errors reading CI still count as failures.
 - `failing` marks the first failure, which immediately requests the [workflow](../../.github/workflows/dev-sync-alert.yml). A failed dispatch retries on the next failure. Check the service journal and the GitHub CLI permissions above.
 - `told` marks the last dispatch GitHub accepted. Check the Actions log to see whether Linear created an issue. Even if the job fails immediately, the next dispatch waits for a failed run more than 24 hours after acceptance.
 - A successful update check clears both files. It leaves the issue open.
