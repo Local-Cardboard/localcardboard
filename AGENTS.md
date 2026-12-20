@@ -8,15 +8,13 @@ Local Cardboard helps Magic players find cards at local shops, starting in Tulsa
 
 Use plain language and the [glossary](GLOSSARY.md). Challenge assumptions and justify recommendations with evidence. Give Ronny short choices for trade-offs.
 
-Follow [Git and CI](docs/agents/git.md). Report side findings to Ronny. Get his explicit approval to delegate, spawn subagents, write to Linear or merge.
+Follow [Git and CI](docs/agents/git.md). Report side findings to Ronny. Get his explicit approval to write to Linear or merge.
 
-## Worktrees and handoffs
+## Worktrees
 
-After a T3 handoff or provider switch, read your own thread with `t3_thread_read` before editing. After compaction alone, look up only missing context. Share files in the worktree or `~/.t3/userdata/attachments`, never `$TMPDIR` or `/tmp`.
+Check the branch and local changes before editing. Preserve others' edits and commit only yours. Record lasting decisions in the repo.
 
-Check the branch and local changes before editing. Preserve others' edits and commit only yours. Record lasting decisions in the repo, never in agent memory.
-
-Run `bun install --frozen-lockfile` per checkout. Don't edit installed dependencies in place. They can be hard-linked across worktrees. Use `sudo agent-pkg-install <name>` for system packages and `-a universal --copy` with `npx skills add`.
+Don't edit installed dependencies in place. They can be hard-linked across worktrees.
 
 ## Open only what applies
 
