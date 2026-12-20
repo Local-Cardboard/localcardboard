@@ -13,6 +13,8 @@ mkdir -p "$root" "$HOME/bin" "$HOME/api/docs/api" "$HOME/api/src/tools" "$HOME/a
 mv "$root" "$HOME/dev-storage"
 ln -sT "$HOME/dev-storage" "$root"
 cp "$here"/{sync,tell}.sh "$HOME/bin/"
+# Keep the deployment matrix independent of the updater file set.
+ln -s /usr/bin/true "$root/guard.sh"
 cd "$HOME"
 git config --global user.email dev@example.invalid
 git config --global user.name Test
@@ -86,6 +88,7 @@ cat >bin/systemctl <<'SH'
 #!/bin/bash
 set -e
 case $* in
+  '--user is-active --quiet lcb-dev-upgrade.path') exit 0 ;;
   *MainPID*) echo 123 ;;
   *WorkingDirectory*) echo "$HOME/.local/share/localcardboard/dev/current" ;;
   *restart*)
@@ -639,4 +642,19 @@ commit style
 refuse 'holding a failed release'
 rm "$root/failed"
 deploy_once
+# Hand off a real automatic upgrade only from a normal, CI-approved run.
+rm "$root/guard.sh"
+cp "$here/guard.sh" "$root/"
+cp "$here"/{sync.sh,tell.sh,check.sh,check.mjs,lcb-dev-sync.*} api/deploy/dev/
+commit updater
+CI_STATUS=in_progress refuse deferred
+CI_RESULT=failure refuse 'no successful main CI'
+bin/sync.sh --check
+[[ ! -e $root/updater-pending ]]
+refuse 'Queued updater'
+check_alert wait
+[[ ! -L $root/staged && $(cat "$root/updater-pending/revision") == "$(git -C api rev-parse HEAD)" ]]
+cmp api/deploy/dev/sync.sh "$root/updater-pending/sync.sh"
+refuse 'updater installation pending'
+check_alert wait
 echo 'Passed both layouts, web and documentation skips, immediate alerts, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'

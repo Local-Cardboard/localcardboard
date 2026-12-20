@@ -5,6 +5,9 @@
 Follow the [installation guide](../../deploy/dev/README.md) on the Linux dev machine.
 The [timer](../../deploy/dev/lcb-dev-sync.timer) schedules the first check one minute after activation and the next five minutes after the sync service becomes inactive.
 Keep the original checkout unchanged while it serves traffic or provides rollback.
+[Install the independent guard once](../../deploy/dev/README.md#upgrade-an-existing-installation), including on machines still running the updater from before #1106.
+A sync that queues new updater files defers deployment until the next normal run. The guard tests startup even with the timer paused.
+For a held or interrupted updater, [check the upgrade journal and recovery files](../../deploy/dev/README.md#if-the-upgrade-fails) before touching the API links or holds.
 
 The [updater](../../deploy/dev/sync.sh) watches only `Local-Cardboard/localcardboard`.
 Before and after verification it requires a successful `ci.yml` push run for the exact commit and checks that `main` still points to it.
@@ -29,7 +32,7 @@ See [alert troubleshooting and the offline `--dry-run` preview](../../deploy/dev
 
 ```sh
 systemctl --user list-timers lcb-dev-sync.timer
-journalctl --user -u lcb-dev-sync.service -n 30
+journalctl --user -u lcb-dev-sync.service -u lcb-dev-upgrade.service -n 50
 ```
 
 **Pause** with `systemctl --user disable --now lcb-dev-sync.timer`. Wait for any active sync to finish.

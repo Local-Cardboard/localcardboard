@@ -1,0 +1,8 @@
+[Unit]
+Description=Finish or recover a pending Local Cardboard updater installation
+
+[Path]
+PathExists=%h/.local/share/localcardboard/dev/updater-pending
+
+[Install]
+WantedBy=default.target

@@ -34,11 +34,13 @@ check_main() {
   [[ $result == pass ]] || stop "no successful main CI run for api $api"
 }
 
-# The manual upgrade checks its source before pausing the timer. It must not
-# take the running updater's lock or recover an interrupted deployment.
+# The installer already owns the lock during its final CI check.
 if [[ $# == 2 && $1 == --check-main ]]; then
   api=$2
-  [[ $api =~ ^[a-f0-9]{40}$ && $(main_head) == "$api" ]] || stop 'upgrade source differs from API main'
+  [[ $api =~ ^[a-f0-9]{40}$ ]] || stop 'invalid upgrade revision'
+  offered=$(main_head)
+  [[ $offered =~ ^[a-f0-9]{40}$ ]] || stop 'missing main revision'
+  [[ $offered == "$api" ]] || defer 'upgrade source differs from API main'
   check_main
   exit 0
 fi
@@ -47,11 +49,18 @@ cd "$configured"
 # The systemd drop-in names the configured path. Keep all release paths physical,
 # including when the user symlinks the dev directory to another disk.
 root=$(pwd -P)
+# The independent installer owns sync.lock until it sees both startup receipts.
+if [[ $# == 0 && -f updater-pending/probe ]]; then
+  touch updater-pending/ready
+  exit 0
+fi
 exec 9>sync.lock
 flock -n -E 75 9 || {
   [[ $? == 75 ]] || stop 'cannot acquire the update lock'
   defer 'another update is running'
 }
+
+[[ ! -d updater-pending ]] || defer 'updater installation pending'
 
 # Each release contains a whole checkout in api/. Service links point directly
 # at its backend, so a switch or rollback also selects the right .next and tools.
@@ -229,6 +238,9 @@ else
   git clone -q --depth 2 --branch main "$url" "$checkout"
   cloned=$(git -C "$checkout" rev-parse HEAD)
   [[ $cloned == "$api" ]] || defer 'API moved during checkout'
+  if [[ $# == 0 ]]; then
+    ./guard.sh offer "$checkout" "$api" || exit $?
+  fi
   candidate=$(api_directory "$checkout")
   # Compare the two Git trees even if someone pulls during the build. Only an operator's
   # record of this exact pair of contract blobs releases a change: one line, byte for byte.
