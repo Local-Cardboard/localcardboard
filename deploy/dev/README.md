@@ -10,7 +10,8 @@ Keep its commit and tracked files unchanged through the first switch so the upda
 
 Run these checks from the API repo. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.
 The [failure tests](test-sync.sh) use one local API repo and stand-ins for CI, builds and services.
-They check updates within and between both layouts, failed and stale CI, legacy receipts and holds, a recorded API contract check, a migration, a failed build, a moving branch, rollback and interruption.
+They check both layouts, documentation and web skips, missed backend changes, CI, receipts, holds, contract and migration checks, failed builds, moving branches, rollback and interruption.
+The [alert tests](test-tell.sh) use a fake journal, Git and GitHub to check dispatch, retries and recovery offline.
 The [route tests](../../apps/api/test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
@@ -23,7 +24,7 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sy
 
 ## Upgrade an existing installation
 
-Before deploying `apps/api` for the first time, verify the installed scripts with the comparison below. A normal deployment does not replace them. If they already match, skip the upgrade.
+To pick up documentation skips and immediate alerts, compare the installed scripts with the merged versions as shown below. A normal deployment does not replace them. If they already match, skip the upgrade.
 Keep both [service overrides](checkout.conf) pointed at `current`. The updater points that link at the API directory in each checkout, so neither service needs a path change at cutover or rollback.
 
 After merge, wait for push CI on API `main` to pass. From the root of a separate, clean API checkout on the latest `main`, run the [upgrade script](upgrade.sh).
@@ -52,7 +53,7 @@ Compare the installed scripts with the source and [verify the running build and 
 
 A failed source or CI check leaves the timer as it was. Correct the checkout or wait for green CI and try again.
 If the upgrade stops after pausing the timer, [inspect the timer, journal and active build](../../docs/agents/local-dev.md#update-the-dev-api).
-A failed service run counts toward the [alert](#troubleshoot-the-linear-alert). A fresh failure needs another failed run more than an hour later to send it.
+The first failed update requests the [alert](#troubleshoot-the-linear-alert) immediately, including during an upgrade.
 While paused, there is no automatic retry. An installation error before the service starts creates no failure streak.
 
 Fix the cause and rerun `deploy/dev/upgrade.sh` to finish any interrupted installation.
@@ -107,13 +108,14 @@ See [operation and rollback](../../docs/agents/local-dev.md#update-the-dev-api).
 
 After each service run, [tell.sh](tell.sh) tracks failures in `~/.local/share/localcardboard/dev` without changing the service result. Check file modification times.
 
-- `failing` marks the first failure. The first failed run more than an hour later requests the [workflow](../../.github/workflows/dev-sync-alert.yml). A failed dispatch retries on the next failure. Check the service journal and the GitHub CLI permissions above.
+- Exit status 75 means the push run has yet to appear or finish, or `main` moved during checkout or verification. The update stops and leaves both files alone. Failed CI and errors reading CI still count as failures.
+- `failing` marks the first failure, which immediately requests the [workflow](../../.github/workflows/dev-sync-alert.yml). A failed dispatch retries on the next failure. Check the service journal and the GitHub CLI permissions above.
 - `told` marks the last dispatch GitHub accepted. Check the Actions log to see whether Linear created an issue. Even if the job fails immediately, the next dispatch waits for a failed run more than 24 hours after acceptance.
 - A successful update check clears both files. It leaves the issue open.
 
 Anyone with dispatch access can supply the alert text on `main`. The updater sends the streak start, offered and served API commits and only the last stop line (home replaced by `~`) or exit status. Check the journal for the original cause if later runs report a held release.
 
-The [alert script](../../.github/dev-sync-alert.ts) checks up to 50 exact title matches in LCB, including archived issues. An open match suppresses even a new streak without adding a comment. Renamed issues and matches outside that page can be missed. If all matches are closed, it files a new issue and links the most recently created match. If linking fails, the issue already exists and retries skip it while open.
+The [alert script](../../.github/dev-sync-alert.ts) checks up to 50 exact matches in LCB for each of the current and former alert titles, including archived issues. An open match suppresses even a new streak without adding a comment. Renamed issues and matches outside those results can be missed. If all matches are closed, it files a new issue and links the most recently created match. If linking fails, the issue already exists and retries skip it while open.
 
 The script refuses live runs outside `main`. For authentication errors, check the `LINEAR_API_KEY` secret in GitHub’s `ci-alerts` environment. For invalid IDs, look up the team, status and labels named in the script in Linear. Renames keep IDs. If Linear rejected a deleted ID, compare the current IDs with the constants and update the stale ones in the script.
 

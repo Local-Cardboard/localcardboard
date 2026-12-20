@@ -1,10 +1,10 @@
 // The dev sync alert (LCB-385): deploy/dev/tell.sh on the dev machine starts
-// .github/workflows/dev-sync-alert.yml once the shared dev API's updater has failed for
-// over an hour. This files one Linear issue for the streak:
+// .github/workflows/dev-sync-alert.yml on the first failed update.
+// This files one Linear issue for the streak:
 //   node .github/dev-sync-alert.ts            files it (REASON, SINCE, API, SERVED,
 //                                             LINEAR_API_KEY), from main only
 //   node .github/dev-sync-alert.ts --dry-run  prints the GraphQL, sends nothing
-// The title never changes, so while the issue is open a new streak adds nothing.
+// An open issue under either title suppresses duplicates across the upgrade.
 
 // LCB's IDs, checked by name with Linear's MCP tools on Nov 30, 2026: an ID outlives a
 // rename, and a deleted one makes Linear refuse the issue, which fails the job.
@@ -39,16 +39,17 @@ type Issue = {
 };
 type Send = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
 
-const TITLE = "The dev API sync has been failing for over an hour";
+const TITLE = "The dev API sync failed";
+const OLD_TITLE = "The dev API sync has been failing for over an hour";
 const GUIDE =
   "https://github.com/Local-Cardboard/localcardboard/blob/main/docs/agents/local-dev.md";
 
 // What tell.sh sends: the last run's stop line, when the failures began, and two API commits.
 export type Streak = { reason: string; since: string; api: string; served: string };
 
-/** Files `streak` unless an open issue has the title, and says what it did. */
+/** Files `streak` unless an open issue has either title, and says what it did. */
 export async function fileStreak(streak: Streak, send: Send): Promise<string> {
-  const issues = await search(send);
+  const issues = [...(await search(send, TITLE)), ...(await search(send, OLD_TITLE))];
   const open = issues.find((issue) => !CLOSED.includes(issue.state.type));
   if (open)
     return `${open.identifier} is open for this failure, so this run adds nothing: ${open.url}`;
@@ -56,8 +57,8 @@ export async function fileStreak(streak: Streak, send: Send): Promise<string> {
   return fileIssue(streak, before, send);
 }
 
-async function search(send: Send): Promise<Issue[]> {
-  const { issues } = (await send(SEARCH, { team: TEAM, title: TITLE })) as {
+async function search(send: Send, title: string): Promise<Issue[]> {
+  const { issues } = (await send(SEARCH, { team: TEAM, title })) as {
     issues: { nodes: Issue[] };
   };
   return issues.nodes;
@@ -136,13 +137,13 @@ const dryRun: Send = async (query, variables) => {
 
 // The shape of Linear's Agent finding template.
 function describe(streak: Streak, before: Issue | undefined): string {
-  return `**What's wrong:** Every run of the dev API updater has failed since ${streak.since}. The last one stopped with \`${streak.reason}\`. The dev API still serves API commit \`${streak.served}\`, while \`main\` offers \`${streak.api}\`.${before ? ` The same alert was filed before as [${before.identifier}](${before.url}), now closed.` : ""}
+  return `**What's wrong:** The dev API updater first failed at ${streak.since}. The latest failure was \`${streak.reason}\`. The selected API commit is \`${streak.served}\`, while \`main\` offers \`${streak.api}\`.${before ? ` The same alert was filed before as [${before.identifier}](${before.url}), now closed.` : ""}
 
-**Why it matters:** The shared dev API may be behind main. The updater retries every five minutes.
+**Why it matters:** The shared dev API may be behind main. When enabled, the timer retries five minutes after each run.
 
 **Done when:** A run of \`lcb-dev-sync.service\` succeeds, or the timer is paused on purpose with the reason recorded here.
 
-**Found while:** Dev sync alert, after an hour of failed runs on the dev machine. Filed by: GitHub Actions (\`.github/workflows/dev-sync-alert.yml\`)
+**Found while:** Dev sync alert on the dev machine. Filed by: GitHub Actions (\`.github/workflows/dev-sync-alert.yml\`)
 
 +++ Agent notes
 

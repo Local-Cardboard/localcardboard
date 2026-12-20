@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs after every run of lcb-dev-sync.service, as its ExecStopPost, and cannot change its result.
-# After an hour of failed runs it starts the alert workflow, which files one Linear issue.
+# The first failure starts the alert workflow, which files one Linear issue.
 # The workflow can still fail after GitHub accepts it, so a lasting streak sends again each day.
 # Every step can be repeated, so a run stopped at any line leaves the next one to finish.
 set -euo pipefail
@@ -15,11 +15,12 @@ if [[ ${SERVICE_RESULT:-} == success ]]; then
   rm -f told
   exit 0
 fi
+# sync.sh exits 75 while waiting for CI or when main moves. Neither means recovery.
+if [[ ${SERVICE_RESULT:-} == exit-code && ${EXIT_STATUS:-} == 75 ]]; then exit 0; fi
 if [[ ! -e failing ]]; then
   rm -f told
   touch failing
 fi
-(($(age failing) > 3600)) || exit 0
 [[ ! -e told ]] || (($(age told) > 86400)) || exit 0
 
 # Only the run's stop line leaves the machine, never the rest of the journal.

@@ -1,24 +1,37 @@
 #!/usr/bin/env bash
 # Installed separately from the builds it checks.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 configured="$HOME/.local/share/localcardboard/dev"
 here=$(cd "$(dirname "$0")" && pwd -P)
 units=(lcb-player-api.service lcb-dev-assets.service)
 
 stop() { echo "Dev update stopped: $*" >&2; exit 1; }
+# Keep a wait nonzero for upgrades and dry runs. tell.sh leaves the alert state alone.
+defer() { echo "Dev update deferred: $*" >&2; exit 75; }
+# Reserve 75 for explicit deferrals, even if a build or service command returns it.
+trap 'if (( $? == 75 )); then stop "command failed with status 75"; fi' ERR
 repo=Local-Cardboard/localcardboard
 url="https://github.com/$repo.git"
 main_head() { git ls-remote --exit-code "$url" refs/heads/main | cut -f1; }
 
 # A green run for an older push, a different workflow or an open PR cannot qualify.
 check_main() {
-  gh api "repos/$repo/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$api&per_page=1" |
-    jq -se --arg sha "$api" 'length == 1 and (.[0].workflow_runs[0] |
-      .head_sha == $sha and .head_branch == "main" and .event == "push" and
-      .status == "completed" and .conclusion == "success")' >/dev/null ||
-    stop "no successful main CI run for api $api"
-  [[ $(main_head) == "$api" ]] || stop 'main moved during checks'
+  local result head
+  result=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$api&per_page=1" |
+    jq -ser --arg sha "$api" '
+      select(length == 1) | .[0].workflow_runs |
+      if . == [] then "wait"
+      else .[0] | select(.head_sha == $sha and .head_branch == "main" and .event == "push") |
+        if .status == "completed" and .conclusion == "success" then "pass"
+        elif (.status | IN("queued","in_progress","waiting","pending","requested")) then "wait"
+        else "failed" end
+      end') || stop "no successful main CI run for api $api"
+  head=$(main_head)
+  [[ $head =~ ^[a-f0-9]{40}$ ]] || stop 'missing main revision'
+  [[ $head == "$api" ]] || defer 'main moved during checks'
+  if [[ $result == wait ]]; then defer "no successful main CI run for api $api yet"; fi
+  [[ $result == pass ]] || stop "no successful main CI run for api $api"
 }
 
 # The manual upgrade checks its source before pausing the timer. It must not
@@ -88,10 +101,16 @@ check_drift() (
 )
 
 # Releases are independent shallow clones. Compare complete Git entries (mode,
-# object and path), omitting only ordinary web source, test and asset files.
+# object and path). Match only ordinary web files and the prose listed in ci.yml.
 backend_inputs() {
+  local file=$'^100644 blob [0-9a-f]+\t'
   git -C "$1" ls-tree -rz --full-tree "$2^{commit}" |
-    LC_ALL=C grep -zEv $'^100644 blob [0-9a-f]+\tapps/web/(app|components|test|public)/.+\\.(tsx?|jsx?|css|svg|png|jpe?g|webp|ico|woff2?)$' |
+    LC_ALL=C grep -zEv \
+      -e "$file"'apps/web/(app|components|test|public)/.+\.(tsx?|jsx?|css|svg|png|jpe?g|webp|ico|woff2?)$' \
+      -e "$file"'(README|AGENTS|CLAUDE|GLOSSARY|deploy/dev/README|docs/architecture)\.md$' \
+      -e "$file"'docs/(agents|research)/[a-zA-Z0-9_-]+\.md$' \
+      -e "$file"'\.agents/skills/(verify-localcardboard|verify-search-fallback)/SKILL\.md$' \
+      -e "$file"'\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$' |
     git hash-object --stdin || stop "cannot compare backend inputs at $2"
 }
 
@@ -205,7 +224,8 @@ else
   checkout=$release/api
   # Keep the parent so we can recognize an explicit empty retry commit.
   git clone -q --depth 2 --branch main "$url" "$checkout"
-  [[ $(git -C "$checkout" rev-parse HEAD) == "$api" ]] || stop 'API moved during checkout'
+  cloned=$(git -C "$checkout" rev-parse HEAD)
+  [[ $cloned == "$api" ]] || defer 'API moved during checkout'
   candidate=$(api_directory "$checkout")
   # Compare the two Git trees even if someone pulls during the build. Only an operator's
   # record of this exact pair of contract blobs releases a change: one line, byte for byte.
@@ -232,7 +252,7 @@ else
     rejected=$(backend_inputs "$checkout" "$failed_api")
     if [[ $inputs == "$rejected" ]]; then
       # An empty child of the failed commit can retry. Reverting intervening
-      # web edits to the same tree must not have that effect.
+      # web or documentation edits to the same tree must not have that effect.
       failed_tree=$(git -C "$checkout" rev-parse "$failed_api^{tree}")
       [[ $(git -C "$checkout" log -1 --format='%P %T' "$api") == "$failed_api $failed_tree" ]] ||
         stop 'holding a failed release until backend inputs change or an operator clears failed'
@@ -250,7 +270,7 @@ else
         printf '%s %s %s\n' "$api" "$served" "$id" >observed.next
         mv -Tf observed.next observed
       fi
-      echo "Web-only changes at main $api. Still serving API $served build $id."
+      echo "Only web or documentation changes at main $api. Still serving API $served build $id."
       exit 0
     fi
   fi

@@ -22,7 +22,7 @@ finish() {
     echo 'Upgrade interrupted. Check the timer and the service journal.' >&2
     echo '  systemctl --user list-timers --all lcb-dev-sync.timer' >&2
     echo '  journalctl --user -u lcb-dev-sync.service -n 30' >&2
-    echo 'While paused, there is no automatic retry to trigger a later alert.' >&2
+    echo 'While paused, there is no automatic retry for a failed update or alert dispatch.' >&2
     echo 'Fix the failure and finish the upgrade. A rerun while paused leaves updates off.' >&2
     echo 'Only when ready to accept main, run systemctl --user enable --now lcb-dev-sync.timer' >&2
   fi

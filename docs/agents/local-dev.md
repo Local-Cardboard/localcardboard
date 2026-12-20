@@ -12,14 +12,17 @@ The updater compares each API directory's `drizzle` tree. Moving it intact is sa
 For a backend update, the updater builds and tests a candidate against a disposable database. It checks the dev database for drift without migrating it.
 After switching both services, it checks API health, place lookup, nearby shops and asset health.
 
-**Web-only changes.** With a verified managed build and no failed switch on hold, the updater compares the running commit with the full proposed tree, even after missed updates.
-Only changes to ordinary source, test and asset files on the [updater's list](../../deploy/dev/sync.sh) under `apps/web/{app,components,test,public}` qualify.
-It checks drift and live health, then rechecks CI, `main` and the running build. Both services keep running from the same checkout.
-Manifests, lockfiles, shared contracts, configuration and unknown paths still go through backend verification.
+**Documentation and web changes.** With a verified managed build and no failed switch on hold, the updater compares the running commit with the full proposed tree, even after missed updates.
+The [updater’s list](../../deploy/dev/sync.sh) covers the prose paths in [CI](../../.github/workflows/ci.yml) and selected web source, tests and assets under `apps/web/{app,components,test,public}`.
+Any combination of those ordinary, non-executable files can skip the build and restarts.
+The updater checks drift and live health, then rechecks CI, `main` and the running build. Both services keep running from the same checkout.
+Changes under `docs/api/`, unknown Markdown paths, symlinks, executable files, manifests, lockfiles, shared contracts and configuration still go through backend verification.
 
 **Investigate before retrying.** Read the journal back to the first failure.
 Even with the timer paused, manual starts of `lcb-dev-sync.service` count toward the same failure streak.
-If a retry fails more than an hour into the streak, [tell.sh](../../deploy/dev/tell.sh) can trigger [Dev sync alert](../../.github/workflows/dev-sync-alert.yml).
+On the first failure, [tell.sh](../../deploy/dev/tell.sh) immediately requests [Dev sync alert](../../.github/workflows/dev-sync-alert.yml).
+Waiting for push CI or seeing `main` advance during verification defers the update without starting or clearing a failure streak.
+A completed CI failure, a failed build, a service startup failure or a failed health check triggers the alert even if rollback succeeds.
 After GitHub accepts a dispatch, the next one in that streak needs a failure more than 24 hours later.
 The workflow opens a Linear issue unless it finds an open match.
 See [alert troubleshooting and the offline `--dry-run` preview](../../deploy/dev/README.md#troubleshoot-the-linear-alert).
@@ -48,10 +51,10 @@ Both process directories must resolve to `current`. The stamp's first two fields
 `$root/verified` records the API commit and build ID. It can lag a switch or manual rollback.
 A managed build already serving `main` with a matching receipt needs no restart or rebuild.
 The first run with an old three-field receipt rechecks that build in place before replacing the receipt.
-`$root/observed` records the last web-only comparison as the proposed commit, served commit and build ID. A repeat poll can reuse it only when all three match and the deployed receipt still agrees. A dry run repeats the checks without saving the comparison.
+`$root/observed` records the proposed commit, served commit and build ID from the last successful comparison that skipped a build. A repeat poll can reuse it only when all three match and the deployed receipt still agrees. A dry run repeats the checks without saving the comparison.
 
 - **Interrupted update.** If `pending` or `staged` is a link, leave it in place. Run `systemctl --user start lcb-dev-sync.service`. A normal run restores and locally checks the `pending` build if present, cleans up staging and can continue into another update. A dry run refuses recovery. Recheck the active build even if the command fails. If recovery stalls or paths disagree, stay paused and preserve both builds.
-- **Failed switch.** The updater marks the proposed API commit in `$root/failed` before switching. A restart or live check failure triggers an attempted rollback. Web-only edits and their reverts keep the hold. The updater fetches the failed commit if needed and stops if it cannot compare it. Old two-commit holds still apply to the first commit in the file.
+- **Failed switch.** The updater marks the proposed API commit in `$root/failed` before switching. A restart or live check failure triggers an attempted rollback. Edits confined to the documentation and web files above keep the hold, even if later reverted. The updater fetches the failed commit if needed and stops if it cannot compare it. Old two-commit holds still apply to the first commit in the file.
 - **Retry.** A change to backend inputs or an empty commit directly on the failed commit permits another attempt. To retry manually, fix the cause and run `rm -- "$root/failed"` while paused. Failures before marking the commit normally retry automatically.
 - **Invalid failed release record.** Stay paused and inspect `$root/failed` and the original failure in the journal. A valid record is one full API commit ID and a final newline. Older records include a second commit ID after one space. Restore the verified failed API ID with its newline. If you cannot identify it, keep the file and stay paused.
 - **Late failure.** Once `pending` becomes `previous`, a receipt failure leaves the new build in place. The updater can recheck that managed build and finish writing the receipt without switching again. Fix the receipt problem and run the service again. Check [approval consumption](#check-a-changed-contract) before retrying after a rollback.
@@ -150,7 +153,7 @@ The updater needs a regular file with exactly one space and a final newline. Ins
 )
 ```
 
-A dry run (`sync.sh --check`), a web-only skip, the “Already serving the checked API build” exit and failures before or during the update's live check leave the record alone.
+A dry run (`sync.sh --check`), a skipped build for documentation or web changes, the “Already serving the checked API build” exit and failures before or during the update's live check leave the record alone.
 A normal run removes it immediately after that check passes, including an in-place recheck.
 If saving `previous` then fails, recovery can restore the old build with approval already gone.
 [Check the active build](#update-the-dev-api) and whether the record remains. Reissue it only for a still-needed, verified transition.

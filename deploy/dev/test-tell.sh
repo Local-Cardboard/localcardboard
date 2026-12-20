@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The alert after an hour of failed dev updates, with stand-ins for the journal, Git and GitHub.
+# Immediate deployment alerts, with stand-ins for the journal, Git and GitHub.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 sandbox=$(mktemp -d)
@@ -37,25 +37,23 @@ SH
 chmod +x bin/{journalctl,git,gh}
 : >sent
 sends() { grep -c '^--$' sent || true; }
-tell() { SERVICE_RESULT=$1 EXIT_STATUS=1 INVOCATION_ID=${2:-this} bin/tell.sh; }
-hour_old() { touch -d '61 minutes ago' "$root/failing"; }
+tell() { SERVICE_RESULT=$1 EXIT_STATUS=${3:-1} INVOCATION_ID=${2:-this} bin/tell.sh; }
 
-# A fresh failure starts the streak and sends nothing.
+# A deferred update neither starts nor clears a streak.
+tell exit-code quiet 75
+[[ ! -e $root/failing && ! -e $root/told && $(sends) == 0 ]]
+
+# The very first failure sends this run's last stop line.
 tell exit-code
-[[ -f $root/failing && ! -e $root/told && $(sends) == 0 ]]
-touch -d '59 minutes ago' "$root/failing"
-tell exit-code
-[[ ! -e $root/told && $(sends) == 0 ]]
-# An hour-old streak sends once, with this run's last stop line.
-hour_old
 since=$(date -u -r "$root/failing" +%FT%TZ)
-tell exit-code
 [[ -f $root/told && $(sends) == 1 ]]
 expected=(workflow run dev-sync-alert.yml --repo Local-Cardboard/localcardboard --ref main
   -f 'reason=Dev update stopped: contract changes need a compatibility check'
   -f "since=$since" -f "api=$api" -f "served=$served" --)
 [[ $(cat sent) == "$(printf '%s\n' "${expected[@]}")" ]]
-# The next failed run sends nothing more.
+# Waiting between failed runs does not reset duplicate suppression.
+tell exit-code quiet 75
+[[ -f $root/failing && -f $root/told ]]
 tell exit-code
 [[ $(sends) == 1 && $(date -u -r "$root/failing" +%FT%TZ) == "$since" ]]
 # The workflow can fail after GitHub accepts it, so a streak sends again each day.
@@ -80,8 +78,6 @@ tell success
 [[ ! -e $root/failing && ! -e $root/told ]]
 
 # A new streak alerts again. A failed send leaves told absent and retries on the next run.
-tell timeout
-hour_old
 touch gh-fails
 if tell exit-code; then exit 1; fi
 [[ ! -e $root/told && $(sends) == 2 ]]
@@ -99,5 +95,5 @@ rm git-fails
 # A run stopped between its steps: told without failing belongs to an old streak.
 rm "$root/failing"
 tell exit-code
-[[ -f $root/failing && ! -e $root/told && $(sends) == 3 ]]
-echo 'Passed fresh, hour-old, repeated, daily, failed-send, cleared, renewed and interrupted streaks.'
+[[ -f $root/failing && -f $root/told && $(sends) == 4 ]]
+echo 'Passed deferred, immediate, repeated, daily, failed-send, cleared, renewed and interrupted streaks.'
