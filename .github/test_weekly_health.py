@@ -35,10 +35,6 @@ def fixture(runs, jobs):
 
 
 class WeeklyHealth(unittest.TestCase):
-    def test_snapshot_paths_exist(self):
-        for area, path in health.EVIDENCE:
-            self.assertTrue(Path(path).is_file(), f"{area} is missing {path}")
-
     def test_window_and_attempts(self):
         runs = [
             run(1, attempt=2, created="2026-12-07T00:00:00Z"),

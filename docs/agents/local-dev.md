@@ -207,7 +207,7 @@ The [name helper](../../apps/api/test/test-database.ts) uses the last decoded `d
 
 ```sh
 pid=$(systemctl --user show --property=MainPID --value lcb-player-api.service)
-node --input-type=module - "$pid" <<'NODE'
+node --import tsx --input-type=module - "$pid" <<'NODE'
 import { readFileSync } from "node:fs";
 import { databaseName } from "./apps/api/test/test-database.ts";
 
