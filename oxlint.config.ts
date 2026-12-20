@@ -225,7 +225,7 @@ const testExports = {
 
 export default defineConfig({
   plugins: ["typescript", "import"],
-  jsPlugins: ["./oxlint-local-rules.mjs"],
+  jsPlugins: ["./tools/lint/oxlint-local-rules.mjs"],
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
   options: { reportUnusedDisableDirectives: "warn" },

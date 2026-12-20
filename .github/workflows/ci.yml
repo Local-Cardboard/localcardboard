@@ -249,7 +249,7 @@ jobs:
               apps/web/*) web=true ;;
               apps/api/src/lib/contract.ts|apps/api/src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
               bun.lock|bunfig.toml|package.json|tsconfig.json|.nvmrc|\
-              .oxfmtrc.jsonc|oxlint.config.ts|oxlint-local-rules.mjs|knip.jsonc)
+              .oxfmtrc.jsonc|oxlint.config.ts|tools/lint/oxlint-local-rules.mjs|knip.jsonc)
                 backend=true
                 web=true ;;
               apps/api/src/*|apps/api/test/*|apps/api/drizzle/*|apps/api/data/*|apps/api/searchd/*|\

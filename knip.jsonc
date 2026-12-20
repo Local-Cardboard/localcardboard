@@ -2,6 +2,7 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   "workspaces": {
     ".": {
+      "simple-git-hooks": { "config": ["tools/simple-git-hooks.mjs"] },
       "entry": [
         "docs/api/card-trip.ts!",
         ".github/dev-sync-alert.ts!",
