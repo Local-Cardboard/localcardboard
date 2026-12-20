@@ -3,7 +3,9 @@
 Use this only on the Linux dev machine with the [two user services](../../docs/agents/local-dev.md#persistent-services).
 It needs Node 24, Bun, Git, the GitHub CLI with read access to `Local-Cardboard/localcardboard` and its Actions runs, local Postgres with permission to create a disposable database, curl, jq, ss and flock.
 The GitHub CLI must also be able to start a workflow in the API repo, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. See [alert troubleshooting](#troubleshoot-the-linear-alert).
-Both services must start from their working directory. The original checkout needs a working build stamped by `dev:drift` in the API directory (the repository root or `apps/api`).
+Start both services from their working directory using their package scripts.
+Hardcoded paths under `./node_modules` can break when Bun installs tools such as `tsx` at the repository root above `apps/api`.
+The original checkout needs a working build stamped by `dev:drift` in the API directory (the repository root or `apps/api`).
 Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
 
 Run these checks from the API repo. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.

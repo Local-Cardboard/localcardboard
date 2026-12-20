@@ -187,7 +187,7 @@ The API repo provides the player API and the preview asset server. Both run from
 | Service | What it serves | Local address | Tailnet port |
 | --- | --- | --- | --- |
 | `lcb-player-api.service` | The production build in `.next` (`npm run start`) | `http://127.0.0.1:3000` | 3010 |
-| `lcb-dev-assets.service` | The [development asset server](dev-assets.md) from source | `http://127.0.0.1:3011` | 3011 |
+| `lcb-dev-assets.service` | The [development asset server](dev-assets.md) from source (`npm run dev:assets`) | `http://127.0.0.1:3011` | 3011 |
 
 `tailscale serve status` shows the two tailnet ports. Reach them at the machine's tailnet HTTPS name. The asset server is for previews only. Keep its address out of production settings.
 
