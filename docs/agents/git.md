@@ -4,7 +4,7 @@ Use Conventional Commits for commit subjects and PR titles. Use the [`pr` skill]
 
 ## Shared hooks across worktrees
 
-Linked worktrees share both hooks. A frozen install in a checkout older than [the shared hook config](../../simple-git-hooks.mjs) overwrites them and can let an unchecked push through from `apps/api`.
+Linked worktrees share both hooks. A frozen install in a checkout older than [the shared hook config](../../tools/simple-git-hooks.mjs) overwrites them and can let an unchecked push through from `apps/api`.
 
 1. Update older worktrees before installing. If one must stay old, use `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 bun install --frozen-lockfile` there or give it a separate clone. This setting only skips installation. The hooks still run.
 2. Run `bun install --frozen-lockfile` in an updated worktree. Repeat after any old install that replaced the hooks. Check that both `git rev-parse --git-path hooks/pre-commit` and `git rev-parse --git-path hooks/pre-push` point to executable files that recognize both layouts.

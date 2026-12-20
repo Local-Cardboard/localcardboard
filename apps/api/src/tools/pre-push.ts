@@ -12,7 +12,7 @@ const FORMAT_SETTINGS = new Set([".gitignore", ".oxfmtrc.jsonc", "package.json",
 const LINT_SETTINGS = new Set([
   ".gitignore",
   "oxlint.config.ts",
-  "oxlint-local-rules.mjs",
+  "tools/lint/oxlint-local-rules.mjs",
   "tsconfig.json",
   "package.json",
   "bun.lock",

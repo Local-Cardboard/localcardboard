@@ -55,9 +55,14 @@ beforeEach(() => {
   git("init", "-q", "--template=");
   git("commit", "--allow-empty", "-qm", "start");
   git("worktree", "add", "-q", "--detach", checkout);
-  const config = "simple-git-hooks.mjs";
+  const config = "tools/simple-git-hooks.mjs";
+  mkdirSync(join(repo, "tools"));
+  copyFileSync(join(root, "package.json"), join(repo, "package.json"));
   copyFileSync(join(root, config), join(repo, config));
-  execFileSync(join(root, "node_modules/.bin/simple-git-hooks"), { cwd: repo, env });
+  execFileSync("npm", ["run", "prepare"], {
+    cwd: repo,
+    env: { ...env, PATH: `${root}/node_modules/.bin:${process.env.PATH}` },
+  });
   mkdirSync(join(dir, "stubs"));
   for (const tool of DOWNLOADERS) {
     writeFileSync(
