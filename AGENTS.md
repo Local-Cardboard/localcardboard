@@ -1,6 +1,10 @@
-# Local Cardboard backend
+# Local Cardboard monorepo
 
-Our player API, Postgres schema, imports and Rust search daemon help Magic players find cards at local shops, starting in Tulsa.
+Local Cardboard helps Magic players find cards at local shops, starting in Tulsa.
+
+- `apps/api` holds the player API, Postgres schema, imports and Rust search daemon. See [backend commands](README.md#backend) and [verification](#verification).
+- `apps/web` holds the player website. Use the [frontend commands and checks](README.md#player-frontend).
+- `packages/contracts` re-exports [shared API types](docs/api/README.md#use-the-contract). Change schemas in `apps/api` and check both apps.
 
 Use plain language and the [glossary](GLOSSARY.md). Challenge assumptions and justify recommendations with evidence. Give Ronny short choices for trade-offs.
 

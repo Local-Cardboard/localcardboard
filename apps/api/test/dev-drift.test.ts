@@ -144,6 +144,24 @@ it("keeps an untracked file when the fast-forward would overwrite it", () => {
   expect(calls()).toEqual([]);
 });
 
+it("reports untracked files across the repository from apps/api", () => {
+  const root = checkout;
+  checkout = join(root, "apps/api");
+  mkdirSync(checkout, { recursive: true });
+  mkdirSync(join(root, "apps/web"));
+  const paths = ["notes.txt", "apps/api/local file.txt", "apps/web/draft.tsx"];
+  for (const path of paths) writeFileSync(join(root, path), "mine");
+  writeFileSync(join(origin, "notes.txt"), "upstream");
+  commit(origin);
+
+  const { code, out } = drift("--fix");
+  expect(code, out).toBe(1);
+  for (const path of paths) expect(out).toContain(`Untracked: "${path}"`);
+  expect(out).not.toContain("node_modules");
+  expect(readFileSync(join(root, "notes.txt"), "utf8")).toBe("mine");
+  expect(calls()).toEqual([]);
+});
+
 it("never repairs against a cached or unreachable remote", () => {
   git(checkout, "remote", "set-url", "origin", join(dir, "missing"));
   expect(drift("--no-fetch", "--fix").code).toBe(1);
