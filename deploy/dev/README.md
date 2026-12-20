@@ -9,7 +9,7 @@ Keep its commit and tracked files unchanged through the first switch so the upda
 Run these checks from the API repo. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.
 The [failure tests](test-sync.sh) use one local API repo and stand-ins for CI, builds and services.
 They check updates within and between both layouts, failed and stale CI, legacy receipts and holds, a recorded API contract check, a migration, a failed build, a moving branch, rollback and interruption.
-The [route tests](../../test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
+The [route tests](../../apps/api/test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
 shellcheck deploy/dev/*.sh
@@ -21,7 +21,7 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sy
 
 ## Upgrade an existing installation
 
-**Before moving the API**, install this version while the backend is still at the root. A normal deployment does not replace the installed scripts.
+Before deploying `apps/api` for the first time, verify the installed scripts with the comparison below. A normal deployment does not replace them. If they already match, skip the upgrade.
 Keep both [service overrides](checkout.conf) pointed at `current`. The updater points that link at the API directory in each checkout, so neither service needs a path change at cutover or rollback.
 
 After merge, wait for push CI on API `main` to pass. From the root of a separate, clean API checkout on the latest `main`, run the [upgrade script](upgrade.sh).
@@ -33,7 +33,7 @@ deploy/dev/upgrade.sh
 The script checks the source checkout, exact API commit and push CI before touching the timer.
 It copies the scripts and units from that commit after any running sync finishes. It leaves environment files and checkout overrides alone.
 The new updater honors old failed-release holds and rechecks an old receipt for the current managed build without restarting it.
-Before the move, compare the installed scripts with the source and [verify the running build and both process directories](../../docs/agents/local-dev.md#update-the-dev-api).
+Compare the installed scripts with the source and [verify the running build and both process directories](../../docs/agents/local-dev.md#update-the-dev-api).
 
 ```sh
 (

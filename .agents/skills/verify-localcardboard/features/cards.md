@@ -54,7 +54,7 @@ jq -e --arg key "$KEY" --arg next "$NEXT" --arg id "$ID" --argjson page "$second
 ' <<<"$byId"
 ```
 
-Page two must show the second summary from `pair` and keep the [default](../../../../test/card-default-printing.test.ts) `ID` selected. Both routes then select `NEXT` off page one. Repeat both reads if a shop just opened or closed. Plain search skips extras, so it can picture another printing or omit the card.
+Page two must show the second summary from `pair` and keep the [default](../../../../apps/api/test/card-default-printing.test.ts) `ID` selected. Both routes then select `NEXT` off page one. Repeat both reads if a shop just opened or closed. Plain search skips extras, so it can picture another printing or omit the card.
 
 Require both names below. Compare grid URLs as text only. Expect one shared picture for Fire // Ice and two different pictures for Delver. A face without a picture has `image: null`.
 
@@ -137,5 +137,5 @@ Expect `partial` across Tulsa, with one fewer arrival. In the small area expect 
 ## Gotchas
 
 - A printing can be selected off the page. Never replace it with the first summary.
-- On 503 `busy` or `timed-out`, check `Retry-After: 1` and `retryAfterSeconds: 1`, and retry the same selection after one second. See the [route tests](../../../../test/card-endpoint.test.ts).
+- On 503 `busy` or `timed-out`, check `Retry-After: 1` and `retryAfterSeconds: 1`, and retry the same selection after one second. See the [route tests](../../../../apps/api/test/card-endpoint.test.ts).
 - The [development asset server](../../../../docs/agents/dev-assets.md) has separate routes for previews. A preview cannot prove either player route.

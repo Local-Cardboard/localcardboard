@@ -448,7 +448,7 @@ const OLD_PICTURE_NAME = new RegExp(`^${OLD_PICTURE}$`);
 const OLD_PICTURE_SQL = new RegExp(String.raw`image_uris'?\s*(?:->>?\s*'|,\s*|\.)${OLD_PICTURE}\b`);
 const PICTURE_LINKS = new Set(["image_uris", "imageUris"]);
 const PICTURE_MESSAGE =
-  "Show a card picture from Scryfall's WebP links, thumb, grid or display (pictureLinks in src/lib/scryfall/shapes.ts): its January 2027 image change takes away small, normal, large, png, border_crop and art_crop.";
+  "Show a card picture from Scryfall's WebP links, thumb, grid or display (pictureLinks in apps/api/src/lib/scryfall/shapes.ts): its January 2027 image change takes away small, normal, large, png, border_crop and art_crop.";
 
 function holdsPictureLinks(node) {
   const value = unwrap(node);

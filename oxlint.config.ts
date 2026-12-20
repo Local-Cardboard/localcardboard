@@ -31,7 +31,7 @@ const stagingSql = String.raw`/CREATE\s+TEMP(ORARY)?\s+TABLE\s+IF\s+NOT\s+EXISTS
 const ownStaging = {
   selector: `:matches(Literal[value=${stagingSql}], TemplateElement[value.raw=${stagingSql}])`,
   message:
-    "Stage rows through src/db/staging.ts: createStaging makes the tables, and the run's stager fills them (COPY on Postgres, inserts on PGlite).",
+    "Stage rows through apps/api/src/db/staging.ts: createStaging makes the tables, and the run's stager fills them (COPY on Postgres, inserts on PGlite).",
 };
 
 // local/restricted-syntax's option for a file, as an override's option replaces the
@@ -45,10 +45,10 @@ const syntax = (...more: Selector[]): ["error", ...Selector[]] => [
 ];
 
 const FETCH_MESSAGE =
-  "Fetch through createHttpClient (src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
+  "Fetch through createHttpClient (apps/api/src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
 
 const NETWORK_MESSAGE =
-  "Send through createHttpClient (src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): Node's network modules stay in the transports, src/lib/http-client/moxfield.ts and scryfall-transport.ts.";
+  "Send through createHttpClient (apps/api/src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (apps/api/src/lib/moxfield/deck.ts): Node's network modules stay in the transports, apps/api/src/lib/http-client/moxfield.ts and scryfall-transport.ts.";
 const NETWORK_IMPORTS = {
   paths: ["http", "https", "http2", "tls", "net", "undici"]
     .flatMap((name) => [name, `node:${name}`])
@@ -61,7 +61,7 @@ const MOXFIELD_IMPORTS = {
     {
       group: ["**/moxfield", "**/moxfield.*"],
       message:
-        "Call Moxfield through getMoxfieldDeck (src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
+        "Call Moxfield through getMoxfieldDeck (apps/api/src/lib/moxfield/deck.ts): it keeps calls more than a second apart and stops after a 429.",
       allowTypeImports: true,
     },
   ],
@@ -84,13 +84,13 @@ const restrictedImports = (...bans: ImportBans[]): ["error", ImportBans] => [
 // The files that send to Moxfield or Scryfall themselves, or to the search daemon's local
 // socket, and the bans each keeps. Everywhere else in src keeps all of them.
 const TRANSPORTS: Record<string, ImportBans[]> = {
-  "src/lib/http-client/moxfield.ts": [],
-  "src/lib/moxfield/deck.ts": [NETWORK_IMPORTS],
-  "src/lib/http-client/scryfall-transport.ts": [MOXFIELD_IMPORTS],
-  "src/db/search/daemon-connection.ts": [MOXFIELD_IMPORTS],
+  "apps/api/src/lib/http-client/moxfield.ts": [],
+  "apps/api/src/lib/moxfield/deck.ts": [NETWORK_IMPORTS],
+  "apps/api/src/lib/http-client/scryfall-transport.ts": [MOXFIELD_IMPORTS],
+  "apps/api/src/db/search/daemon-connection.ts": [MOXFIELD_IMPORTS],
 };
 
-const DEV_HTTP_SERVERS = ["src/tools/dev-assets-server.ts"];
+const DEV_HTTP_SERVERS = ["apps/api/src/tools/dev-assets-server.ts"];
 const HTTP_CLIENT_NAMES = ["default", "Agent", "ClientRequest", "get", "globalAgent", "request"];
 const NON_HTTP_SERVER_IMPORTS: ImportBans = {
   paths: [
@@ -105,7 +105,7 @@ const NON_HTTP_SERVER_IMPORTS: ImportBans = {
 };
 
 const COMMAND_MESSAGE =
-  "Go through runImportCommand (src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
+  "Go through runImportCommand (apps/api/src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
 const COMMAND_IMPORTS = {
   paths: [
     { name: "node:util", importNames: ["parseArgs"], message: COMMAND_MESSAGE },
@@ -116,58 +116,59 @@ const COMMAND_IMPORTS = {
 
 const dbBoundaries = [
   {
-    allowed: ["src/db/schema.ts", "src/db/import-run.ts"],
+    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/import-run.ts"],
     symbols: ["importRun", "importStatus"],
     sqlPattern: String.raw`\bimport_run\b`,
     message:
-      "Record import runs through runImport (src/db/import-run.ts): it takes the per-source lock and logs status, counts and peak memory.",
+      "Record import runs through runImport (apps/api/src/db/import-run.ts): it takes the per-source lock and logs status, counts and peak memory.",
   },
   {
-    allowed: ["src/db/schema.ts", "src/db/prices.ts"],
+    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/prices.ts"],
     symbols: ["cardPrice"],
     sqlPattern: String.raw`\bcard_price\b`,
     message:
-      "Read and write market prices through src/db/prices.ts (marketPrice, printingMarketPrice, marketPriceMeets, printingMarketPriceMeets, applyPrices).",
+      "Read and write market prices through apps/api/src/db/prices.ts (marketPrice, printingMarketPrice, marketPriceMeets, printingMarketPriceMeets, applyPrices).",
   },
   {
-    allowed: ["src/db/schema.ts", "src/db/stock.ts"],
+    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/stock.ts"],
     symbols: ["stockLine", "stockArrival", "droppedStockLine"],
     sqlPattern: String.raw`\b(?:dropped_)?stock_line\b|\bstock_arrival\b`,
     message:
-      "Read and write stock through src/db/stock.ts (writeShopStock, stockSummaryOfShown, cardStock).",
+      "Read and write stock through apps/api/src/db/stock.ts (writeShopStock, stockSummaryOfShown, cardStock).",
   },
   {
-    allowed: ["src/db/schema.ts", "src/db/clicks.ts"],
+    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/clicks.ts"],
     symbols: ["shopClick"],
     sqlPattern: String.raw`\bshop_click\b`,
-    message: "Record a player sent to a shop through src/db/clicks.ts (recordShopClick).",
+    message: "Record a player sent to a shop through apps/api/src/db/clicks.ts (recordShopClick).",
   },
   {
-    allowed: ["src/db/schema.ts", "src/lib/moxfield/pace.ts"],
+    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/lib/moxfield/pace.ts"],
     symbols: ["moxfieldPace"],
     sqlPattern: String.raw`\bmoxfield_pace\b`,
     message:
-      "Take and give back the Moxfield call slot through src/lib/moxfield/pace.ts (claimMoxfieldSlot, finishMoxfieldSlot).",
+      "Take and give back the Moxfield call slot through apps/api/src/lib/moxfield/pace.ts (claimMoxfieldSlot, finishMoxfieldSlot).",
   },
   {
-    under: ["src/db/search/", "src/app/"],
-    allowed: ["src/db/search/dev-stock.ts"],
+    under: ["apps/api/src/db/search/", "apps/api/src/app/"],
+    allowed: ["apps/api/src/db/search/dev-stock.ts"],
     properties: [
       { object: "cardPrinting", property: "contentWarning" },
       { object: "cardPrinting", property: "missingSince" },
     ],
     sqlPattern: String.raw`\bcontent_warning\b|(?<!card_set"?\."?)\bmissing_since\b`,
-    message: "Check whether a printing is shown through isShown (src/db/shown-printings.ts).",
+    message:
+      "Check whether a printing is shown through isShown (apps/api/src/db/shown-printings.ts).",
   },
   {
-    under: ["src/db/search/", "src/app/"],
-    allowed: ["src/db/search/dev-stock.ts"],
+    under: ["apps/api/src/db/search/", "apps/api/src/app/"],
+    allowed: ["apps/api/src/db/search/dev-stock.ts"],
     properties: [{ object: "shop", property: "listed" }],
     sqlPattern: String.raw`(?:\b(?:WHERE|AND|OR|NOT)\s+(?:[A-Za-z_"]+\.)?"?listed"?\b|\bshop"?\."?listed\b)`,
-    message: "Filter listed shops through countedShops (src/db/shops.ts).",
+    message: "Filter listed shops through countedShops (apps/api/src/db/shops.ts).",
   },
   {
-    under: ["src/app/"],
+    under: ["apps/api/src/app/"],
     properties: [
       { object: "cardSet", property: "iconSvgUri" },
       { object: "cardSymbol", property: "svgUri" },
@@ -177,17 +178,17 @@ const dbBoundaries = [
       "Show set and card symbols from our own copy, never Scryfall's icon_svg_uri or svg_uri links (Scryfall redraws them).",
   },
   {
-    under: ["src/db/search/"],
+    under: ["apps/api/src/db/search/"],
     allowed: [
-      "src/db/search/tags.ts",
-      "src/db/search/card-printings.ts",
-      "src/db/search/sets.ts",
-      "src/db/search/closed-sql.ts",
+      "apps/api/src/db/search/tags.ts",
+      "apps/api/src/db/search/card-printings.ts",
+      "apps/api/src/db/search/sets.ts",
+      "apps/api/src/db/search/closed-sql.ts",
     ],
     properties: [{ object: "cardPrinting", property: "oracleId" }],
     sqlPattern: String.raw`\boracle_id\b`,
     message:
-      "Key a card through cardKey, cardKeyOf, isOfCard or isOfCards (src/db/shown-printings.ts): a reversible card whose sides are different cards has no oracle ID, so its key is the printing's own ID.",
+      "Key a card through cardKey, cardKeyOf, isOfCard or isOfCards (apps/api/src/db/shown-printings.ts): a reversible card whose sides are different cards has no oracle ID, so its key is the printing's own ID.",
   },
 ];
 
@@ -234,7 +235,7 @@ export default defineConfig({
     "out/**",
     "build/**",
     "coverage/**",
-    "drizzle/**",
+    "apps/api/drizzle/**",
     "next-env.d.ts",
   ],
   rules: {
@@ -268,7 +269,11 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/app/api/**", "src/db/**/*-endpoint.ts", "src/lib/**/*-endpoint.ts"],
+      files: [
+        "apps/api/src/app/api/**",
+        "apps/api/src/db/**/*-endpoint.ts",
+        "apps/api/src/lib/**/*-endpoint.ts",
+      ],
       rules: { "local/api-response-cache-control": "error" },
     },
     {
@@ -290,7 +295,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/**"],
+      files: ["apps/api/src/**", "tools/**"],
       rules: {
         ...at("error", "local/no-bare-pipe local/scryfall-image-links local/public-env"),
         "local/db-boundaries": ["error", ...dbBoundaries],
@@ -298,7 +303,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/**"],
+      files: ["apps/api/src/**", "tools/**"],
       excludeFiles: [...Object.keys(TRANSPORTS), ...DEV_HTTP_SERVERS],
       rules: {
         "no-restricted-imports": restrictedImports(NETWORK_IMPORTS, MOXFIELD_IMPORTS),
@@ -315,8 +320,8 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/**"],
-      excludeFiles: ["src/lib/http-client/index.ts"],
+      files: ["apps/api/src/**", "tools/**"],
+      excludeFiles: ["apps/api/src/lib/http-client/index.ts"],
       rules: {
         "local/restricted-globals": [
           "error",
@@ -328,13 +333,13 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/{lib,db,imports}/**"],
-      excludeFiles: ["src/db/staging.ts"],
+      files: ["apps/api/src/{lib,db,imports}/**"],
+      excludeFiles: ["apps/api/src/db/staging.ts"],
       rules: { "local/restricted-syntax": syntax(ownStaging, computedImport) },
     },
     {
-      files: ["src/imports/**"],
-      excludeFiles: ["src/imports/command.ts"],
+      files: ["apps/api/src/imports/**"],
+      excludeFiles: ["apps/api/src/imports/command.ts"],
       rules: {
         "no-restricted-properties": [
           "error",
@@ -352,15 +357,15 @@ export default defineConfig({
       },
     },
     {
-      files: ["src/app/**/{page,layout,template,default}.tsx"],
+      files: ["apps/api/src/app/**/{page,layout,template,default}.tsx"],
       rules: { "local/restricted-syntax": syntax(computedImport, ...pageExports) },
     },
     {
-      files: ["test/**/*.test.{ts,tsx}"],
+      files: ["apps/api/test/**/*.test.{ts,tsx}"],
       rules: { "local/restricted-syntax": syntax(testExports) },
     },
     {
-      files: ["test/**"],
+      files: ["apps/api/test/**"],
       rules: { "local/exit-code-only": "error" },
     },
   ],

@@ -1,12 +1,12 @@
 # Git and CI
 
-## Shared hooks before moving the backend
+## Shared hooks across worktrees
 
 Linked worktrees share both hooks. A frozen install in a checkout older than [the shared hook config](../../simple-git-hooks.mjs) overwrites them and can let an unchecked push through from `apps/api`.
 
-1. Update active worktrees before the move. If one must stay old, use `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 bun install --frozen-lockfile` there or give it a separate clone. This setting only skips installation. The hooks still run.
+1. Update older worktrees before installing. If one must stay old, use `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 bun install --frozen-lockfile` there or give it a separate clone. This setting only skips installation. The hooks still run.
 2. Run `bun install --frozen-lockfile` in an updated worktree. Repeat after any old install that replaced the hooks. Check that both `git rev-parse --git-path hooks/pre-commit` and `git rev-parse --git-path hooks/pre-push` point to executable files that recognize both layouts.
-3. Keep hook installation, tool binaries, staged checks, the guide command and repository-wide checks at the root. When moving the API, update their paths and keep a TypeScript project in each location. Try a commit and push from each layout in a disposable clone.
+3. Keep hook installation, tool binaries, staged checks, the guide command and repository-wide checks at the root. Keep TypeScript projects at the root and in each app. For hook changes, try a commit and push from each layout in a disposable clone.
 
 ## Pushing and merging
 

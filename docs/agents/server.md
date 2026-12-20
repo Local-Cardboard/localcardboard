@@ -49,7 +49,7 @@ Use the [box setup](#the-rehearsal-box) above. Run the production site on box lo
 For `/api/suggest`, read the JSON even on success. With eight players typing, require zero `non200` and `late`. Compare `foundAt6to8Letters` before and during fallback. Under flood, inspect those failure counts and `errors`.
 
 ```bash
-$B probe deploy/check/suggest-load.mjs "$URL" src/tools/bench/card-names.txt 8 suggest-8
+$B probe deploy/check/suggest-load.mjs "$URL" apps/api/src/tools/bench/card-names.txt 8 suggest-8
 $B probe deploy/check/flood.mjs "$URL" 64 20 flood-64
 ```
 
@@ -58,8 +58,8 @@ $B probe deploy/check/flood.mjs "$URL" 64 20 flood-64
 After reader, publication or admission changes, run both rush tests. Use the [load setup](#load-probes) with Lightning Bolt in stock. Give the site user a writable `/run/lcb`. Run these commands as that user in separate box services, `lcb-searchd` and `lcb-standby`. Both need the same binary and absolute path to the permanent [published snapshot](database.md#publish-pending-imports). Never copy it for the standby.
 
 ```bash
-/checkout/searchd/target/release/lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/search.sock --threads 2
-/checkout/searchd/target/release/lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/standby.sock --threads 2
+/checkout/apps/api/searchd/target/release/lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/search.sock --threads 2
+/checkout/apps/api/searchd/target/release/lcb-search serve --snapshot "$LCB_SEARCH_SNAPSHOT" --socket /run/lcb/standby.sock --threads 2
 ```
 
 Give the site, importers and publisher `LCB_SEARCH_SOCKET=/run/lcb/search.sock` and `LCB_SEARCH_STANDBY_SOCKET=/run/lcb/standby.sock`. Start the site with `LCB_SEARCH_FALLBACK=off` so Postgres cannot mask a failure.
@@ -90,7 +90,7 @@ Use the [same setup and rush block](#check-the-search-standby). Start the site w
 
 ## Time broad searches
 
-Use a quiet [box site](#load-probes) with the full catalog and enough offers within 30 miles of Tulsa to fill page one (175 cards) for every [query](../../src/tools/bench/broad-searches.txt).
+Use a quiet [box site](#load-probes) with the full catalog and enough offers within 30 miles of Tulsa to fill page one (175 cards) for every [query](../../apps/api/src/tools/bench/broad-searches.txt).
 
 1. Use one published daemon with `LCB_SEARCH_FALLBACK=off`. Run `$B probe deploy/check/broad-search.mjs "$URL" daemon`.
 2. Restart the same site with both socket settings empty. Run `$B probe deploy/check/broad-search.mjs "$URL" postgres`. Restore the original settings and restart.
@@ -207,9 +207,9 @@ BOX
 Start the source site. Require `ok: true` and `searches: "postgres"` before the first visit.
 
 ```bash
-$B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout \
+$B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout/apps/api \
   -E NODE_ENV=production -E LCB_DB_IDLE_CONNECTIONS=keep -E DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
-  /usr/local/bin/node node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1'
+  /usr/local/bin/node /checkout/node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1'
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```
 
@@ -222,7 +222,7 @@ check_card_visit() {
   local before build trip printing last
   [[ $1 =~ ^(rehearsal|recover_[a-z0-9]{1,24})$ ]] || return 1
   before=$($B exec "runuser -u rehearsal -- psql -XAt -d $1 -c 'SELECT count(*) FROM shop_click'") || return 1
-  build=$($B exec 'cat /checkout/.next/BUILD_ID') || return 1
+  build=$($B exec 'cat /checkout/apps/api/.next/BUILD_ID') || return 1
   trip=$($B probe docs/api/card-trip.ts http://127.0.0.1:3000 rehearsal-1 "$build") || return 1
   printf '%s\n' "$trip"
   printing=$(jq -er 'select(.step=="visit" and .status==302) | .offer.matches[0].scryfallId' <<<"$trip") || return 1
@@ -261,7 +261,7 @@ Changing only the price leaves the client's `POST /api/deck` body unchanged. The
 
 ```bash
 $B put "$STOCK" /srv/later.json
-$B exec 'cd /checkout && chmod 644 /srv/later.json && runuser -u rehearsal -- env \
+$B exec 'cd /checkout/apps/api && chmod 644 /srv/later.json && runuser -u rehearsal -- env \
   DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
   /usr/local/bin/node --import tsx src/imports/stock.ts rehearsal-1 /srv/later.json'
 sleep 3

@@ -11,10 +11,12 @@ Choose a recipe in [Player journeys](../../../docs/agents/journeys.md). Follow i
 
 Use Bash at the checkout root with Node 24, jq and Postgres with PostGIS. Install dependencies with `bun install --frozen-lockfile`. The daemon needs `cargo` and the site needs Linux `ss` from iproute2.
 
+The launcher runs commands in `apps/api`. Paths passed to `$V run` are relative to that directory. Use absolute paths for input files you create.
+
 Launch normally clones `localcardboard` on `/var/run/postgresql`, port 5432. For a private server, first export its socket directory as `PGHOST` and port as `PGPORT`. Keep both and `LCB_VERIFY_HOME` unchanged through cleanup.
 
 ```sh
-V=src/tools/lcb-verify.sh
+V=apps/api/src/tools/lcb-verify.sh
 $V doctor
 ```
 
@@ -29,7 +31,7 @@ Start each recipe from this baseline unless its preconditions say otherwise. Lau
 Check `search` for the PID and socket of this run's daemon. It should say `answered a stats probe`. Confirm `dev site` says `search configured for daemon`. That records the site's settings at startup. [Prove the search path](#prove-the-search-path) separately.
 
 - For shops without cards, use `$V launch --empty`. Leave off `--daemon` until there is card data.
-  The [first migration](../../../drizzle/20261028034101_enable_extensions/migration.sql) runs `CREATE EXTENSION IF NOT EXISTS` for `postgis` and `pg_trgm`. Both must be available on the server. The launch role needs permission to install any extension the new copy didn't inherit from `template1`. `CREATEDB` alone may be insufficient, especially for PostGIS. If `migrate.log` shows an extension permission error, have the administrator install that extension in the verified copy and rerun `$V launch --empty`.
+  The [first migration](../../../apps/api/drizzle/20261028034101_enable_extensions/migration.sql) runs `CREATE EXTENSION IF NOT EXISTS` for `postgis` and `pg_trgm`. Both must be available on the server. The launch role needs permission to install any extension the new copy didn't inherit from `template1`. `CREATEDB` alone may be insufficient, especially for PostGIS. If `migrate.log` shows an extension permission error, have the administrator install that extension in the verified copy and rerun `$V launch --empty`.
 - Use `--fresh` only if the source is missing. It downloads cards, prices and tags and generates stock. Read the [external request rules](../../../docs/agents/data-sources.md) first. All runs share the machine's Scryfall allowance.
 - For a socket path over 107 bytes, clean up any existing copy you own before exporting a shorter absolute `LCB_VERIFY_HOME`. Changing the folder leaves the database name unchanged.
 
@@ -55,7 +57,7 @@ Run `$V doctor` after a failure. Relaunch keeps a verified copy, uses the flags 
 
 Build with `$V web prod` and rebuild on `STALE`. Use this local production site for all timings and for HTTP checks unless the recipe specifies dev. Read `BASE` from doctor's `prod site` line and `RUN` from `run folder` for the journey examples.
 
-The suggestion benchmark also overwrites `.next`. Run `$V web stop` before `$V run bench -- npm run bench:suggest`, then rebuild.
+The suggestion benchmark also overwrites `apps/api/.next`. Run `$V web stop` before `$V run bench -- npm run bench:suggest`, then rebuild.
 
 If the site started before the daemon, restart with `$V web start` for dev or `$V web start prod` for production. Each start clears `web.log` and can change ports. Save needed log evidence first and read the new URL from doctor.
 

@@ -245,12 +245,14 @@ jobs:
             [[ "$path" =~ ^\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$ ]] && continue
             case "$path" in
               apps/web/*) web=true ;;
-              src/lib/contract.ts|src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
+              apps/api/src/lib/contract.ts|apps/api/src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\
               bun.lock|bunfig.toml|package.json|tsconfig.json|.nvmrc|\
               .oxfmtrc.jsonc|oxlint.config.ts|oxlint-local-rules.mjs|knip.jsonc)
                 backend=true
                 web=true ;;
-              src/*|test/*|drizzle/*|drizzle.config.ts|data/*|searchd/*|next.config.ts|vitest.config.ts|\
+              apps/api/src/*|apps/api/test/*|apps/api/drizzle/*|apps/api/data/*|apps/api/searchd/*|\
+              apps/api/drizzle.config.ts|apps/api/next.config.ts|apps/api/vitest.config.ts|\
+              apps/api/package.json|apps/api/tsconfig.json|tools/check-guides.ts|\
               docs/api/README.md|docs/api/card-trip.ts|deploy/*)
                 backend=true ;;
               *) full_checks ;;
@@ -277,19 +279,19 @@ jobs:
           }
           # The frozen install fails if package.json and bun.lock disagree.
           check_paths dependencies bun.lock bunfig.toml
-          check_paths rust_dependencies searchd/Cargo.lock searchd/Cargo.toml
+          check_paths rust_dependencies apps/api/searchd/Cargo.lock apps/api/searchd/Cargo.toml
           check_paths rust \
-            searchd/ drizzle/ src/db/ src/tools/searchd-snapshot.ts \
-            src/app/api/search/ src/app/api/suggest/ src/app/api/health/ src/app/api/daemon-failure.ts \
-            src/imports/ src/lib/stock-import.ts src/lib/stock-file.ts src/lib/shop-import.ts test/import-command.test.ts \
-            src/lib/scryfall/import.ts src/lib/scryfall/tag-import.ts src/lib/mtgjson/import.ts \
-            src/lib/search/ src/lib/health/ src/lib/env.ts src/lib/refusal.ts src/lib/scryfall/languages.ts \
-            data/hidden-tags.json src/lib/hidden-tag-file.ts data/land-lists.json src/lib/land-list-file.ts \
-            test/search-coverage.test.ts test/search-daemon.test.ts test/search-publication.test.ts test/search-daemon-fixture.ts \
-            test/db.ts test/search-fixtures.ts test/scryfall-fixtures.ts \
-            test/fixtures/search/printings.jsonl test/fixtures/search/mana.jsonl \
-            test/fixtures/search/type-rules.jsonl test/fixtures/search/stat-mana-rules.jsonl \
-            test/fixtures/scryfall/catalogs/ test/fixtures/scryfall/default-cards.jsonl test/fixtures/suggest-cards.jsonl test/fixtures/suggest-sets.jsonl
+            apps/api/searchd/ apps/api/drizzle/ apps/api/src/db/ apps/api/src/tools/searchd-snapshot.ts \
+            apps/api/src/app/api/search/ apps/api/src/app/api/suggest/ apps/api/src/app/api/health/ apps/api/src/app/api/daemon-failure.ts \
+            apps/api/src/imports/ apps/api/src/lib/stock-import.ts apps/api/src/lib/stock-file.ts apps/api/src/lib/shop-import.ts apps/api/test/import-command.test.ts \
+            apps/api/src/lib/scryfall/import.ts apps/api/src/lib/scryfall/tag-import.ts apps/api/src/lib/mtgjson/import.ts \
+            apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts apps/api/src/lib/scryfall/languages.ts \
+            apps/api/data/hidden-tags.json apps/api/src/lib/hidden-tag-file.ts apps/api/data/land-lists.json apps/api/src/lib/land-list-file.ts \
+            apps/api/test/search-coverage.test.ts apps/api/test/search-daemon.test.ts apps/api/test/search-publication.test.ts apps/api/test/search-daemon-fixture.ts \
+            apps/api/test/db.ts apps/api/test/search-fixtures.ts apps/api/test/scryfall-fixtures.ts \
+            apps/api/test/fixtures/search/printings.jsonl apps/api/test/fixtures/search/mana.jsonl \
+            apps/api/test/fixtures/search/type-rules.jsonl apps/api/test/fixtures/search/stat-mana-rules.jsonl \
+            apps/api/test/fixtures/scryfall/catalogs/ apps/api/test/fixtures/scryfall/default-cards.jsonl apps/api/test/fixtures/suggest-cards.jsonl apps/api/test/fixtures/suggest-sets.jsonl
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -398,8 +400,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            searchd/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('searchd/Cargo.lock') }}
+            apps/api/searchd/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
 
       # A new check warns first. continue-on-error shows a failure as an
@@ -416,7 +418,7 @@ jobs:
         if: steps.changes.outputs.rust == 'true'
         continue-on-error: true
         timeout-minutes: 5
-        working-directory: searchd
+        working-directory: apps/api/searchd
         run: |
           rm -f target/debug/lcb-search target/release/lcb-search
           warn_skipped() {
@@ -452,7 +454,7 @@ jobs:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
           # Require comparisons after a build, even if a later Rust check warned.
           LCB_SEARCH_DAEMON_TESTS: ${{ steps.daemon.outputs.built == 'true' && 'required' || '' }}
-          # test/version-bump.test.ts compares a PR with main as it is now, the base
+          # apps/api/test/version-bump.test.ts compares a PR with main as it is now, the base
           # Detect what changed uses, and reads its body for the version bump exemption.
           # The body is the one the event carried, so an edited body counts from the
           # next push.
@@ -460,7 +462,8 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         # Naming a reporter drops Vitest's two defaults, default and github-actions, so this
         # names them again. The third warns for each test file over 60 s on this runner
-        # (test/test-file-tripwire.ts) and, once loaded, never changes the step's result.
+        # (apps/api/test/test-file-tripwire.ts) and, once loaded, never changes the step's result.
+        working-directory: apps/api
         run: npm test -- --reporter=default --reporter=github-actions --reporter=./test/test-file-tripwire.ts
 
       - name: Stop PostgreSQL
@@ -473,8 +476,8 @@ jobs:
         if: steps.changes.outputs.backend == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .next/cache
-          key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('src/**') }}
+          path: apps/api/.next/cache
+          key: next-${{ hashFiles('bun.lock') }}-${{ hashFiles('apps/api/src/**') }}
           restore-keys: next-${{ hashFiles('bun.lock') }}-
 
       # Empty DATABASE_URL proves the site builds without a database.
@@ -497,10 +500,10 @@ jobs:
         run: bun audit
 
       # The same check for the search daemon's crates: cargo-audit reads
-      # searchd/Cargo.lock against the RustSec advisory list, fetched live. A
+      # apps/api/searchd/Cargo.lock against the RustSec advisory list, fetched live. A
       # prebuilt binary, pinned by version and checksum, as building it takes
       # minutes. The Audit job below has a copy; change both together. A PR runs
-      # it only when it changes searchd/Cargo.lock, searchd/Cargo.toml or this
+      # it only when it changes apps/api/searchd/Cargo.lock, apps/api/searchd/Cargo.toml or this
       # workflow. Every push to main and every nightly run does. A new check
       # warns first, so continue-on-error shows a finding as an
       # annotation and leaves the job green. Added Dec 10, 2026. It blocks after
@@ -519,7 +522,7 @@ jobs:
             "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
           echo "$SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/$name/cargo-audit" audit --file searchd/Cargo.lock
+          "$RUNNER_TEMP/$name/cargo-audit" audit --file apps/api/searchd/Cargo.lock
 
       # Main's Tree check reads this notice: the tree this job checked out and
       # the main it compared the change with, written only once every step before
@@ -539,7 +542,7 @@ jobs:
   # A hit skips the ci job and its audits with it. The lists of advisories change
   # with no push, so main's lockfiles are still audited on every hit. bun audit
   # reads bun.lock alone, so nothing is installed for it. cargo-audit reads
-  # searchd/Cargo.lock alone, so only its binary is fetched. GitHub's runner:
+  # apps/api/searchd/Cargo.lock alone, so only its binary is fetched. GitHub's runner:
   # Blacksmith bills every job at least a minute.
   audit:
     name: Audit
@@ -576,4 +579,4 @@ jobs:
             "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
           echo "$SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/$name/cargo-audit" audit --file searchd/Cargo.lock
+          "$RUNNER_TEMP/$name/cargo-audit" audit --file apps/api/searchd/Cargo.lock

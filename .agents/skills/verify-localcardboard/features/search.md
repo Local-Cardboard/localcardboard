@@ -104,10 +104,10 @@ Each query needs 175 results within 30 miles of Tulsa. Use the current productio
 ```sh
 $V web start prod LCB_SEARCH_FALLBACK=off
 BASE=$($V doctor | awk '/^prod site / {print $3}')
-$V run broad-daemon -- node deploy/check/broad-search.mjs "$BASE" daemon
+$V run broad-daemon -- env -C ../.. node deploy/check/broad-search.mjs "$BASE" daemon
 $V web start prod LCB_SEARCH_SOCKET=
 BASE=$($V doctor | awk '/^prod site / {print $3}')
-$V run broad-postgres -- node deploy/check/broad-search.mjs "$BASE" postgres
+$V run broad-postgres -- env -C ../.. node deploy/check/broad-search.mjs "$BASE" postgres
 ```
 
 Even on failure, restore with `$V web start prod` and check `$V doctor`. Require daemon activity with fallback off. Compare totals and hashes by query. Record p95 and failures. The [speed targets apply to the rehearsal box](../../../../docs/agents/server.md#time-broad-searches).

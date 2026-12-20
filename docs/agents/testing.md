@@ -19,6 +19,6 @@ DATABASE_URL= TEST_DATABASE=pglite npm test
 ## Writing and debugging tests
 
 - Reproduce PostgreSQL or PostGIS compatibility issues with [CI's database image](../../.github/workflows/ci.yml) (the `Start PostgreSQL` step).
-- Gate a test that needs several Postgres sessions or streaming `COPY` on `hasRealPostgres` from `test/db.ts`.
+- Gate a test that needs several Postgres sessions or streaming `COPY` on `hasRealPostgres` from `apps/api/test/db.ts`.
 - If a file fails only in some orders, rerun with the printed seed. Fix the file that leaked state, and leave retry counts and timeouts alone.
 - When claiming a Git, GitHub, filesystem or database failure is harmless, make that call fail in a test and check the outcome.

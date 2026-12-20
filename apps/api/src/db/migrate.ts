@@ -1,0 +1,127 @@
+import { spawnSync } from "node:child_process";
+import { constants } from "node:os";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Client } from "pg";
+import { getDatabaseUrl } from "@/lib/env";
+import { errorMessage } from "@/lib/error-message";
+import { ROW_KIND } from "@/lib/search/suggest-keys";
+import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "./card-names";
+import { importRunLock } from "./import-run";
+import { rows } from "./query";
+import { cardNameIndex } from "./schema";
+import { SCRYFALL_SOURCE } from "./scryfall";
+
+async function needsPrintingVacuum(client: Client, retry = false): Promise<boolean> {
+  const { rows } = await client.query<{ needs_vacuum: boolean }>(
+    `
+    SELECT CASE WHEN $1 OR relallvisible = 0
+      THEN EXISTS (SELECT FROM public.card_printing)
+      ELSE false
+    END AS needs_vacuum
+    FROM pg_catalog.pg_class
+    WHERE oid = 'public.card_printing'::regclass
+  `,
+    [retry],
+  );
+  return rows[0]?.needs_vacuum === true;
+}
+
+async function restorePrintingVisibility(client: Client, retry: boolean) {
+  if (!(await needsPrintingVacuum(client, retry))) return;
+
+  // VACUUM marks a page all-visible only once the commit of each row on it is on disk.
+  // Postgres tracks that for each group of 32 transaction IDs, so another session's commit
+  // in the group that is not on disk yet, as with synchronous_commit = off, holds back the
+  // rewritten rows (LCB-303). This message waits until all WAL written so far is on disk.
+  await client.query(
+    "SELECT pg_logical_emit_message(transactional => false, prefix => 'db:migrate', message => '', flush => true)",
+  );
+
+  // PostgreSQL warns and returns success when the role cannot vacuum the table.
+  await client.query("SET client_min_messages = WARNING");
+  let warning: string | undefined;
+  client.on("notice", (notice) => {
+    if (notice.severity === "WARNING" || notice.code === "01000") warning ??= notice.message;
+  });
+  await client.query("VACUUM (TRUNCATE FALSE) public.card_printing");
+  if (warning) throw new Error(warning);
+  if (await needsPrintingVacuum(client)) {
+    throw new Error(
+      "card_printing still has no all-visible pages after VACUUM. A transaction that started before the migration may still be open.",
+    );
+  }
+}
+
+// Each Scryfall import builds the card-name index. This builds it when a migration has
+// just made its tables or an older CARD_NAME_INDEX_VERSION built it, once any running
+// import ends.
+async function backfillCardNameIndex(client: Client): Promise<void> {
+  await drizzle({ client }).transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${importRunLock(SCRYFALL_SOURCE)})`);
+    const { rowKind, indexVersion } = cardNameIndex;
+    const [{ stale } = { stale: false }] = await rows<{ stale: boolean }>(
+      tx,
+      sql`SELECT EXISTS (SELECT FROM ${cardName}) AND (
+        (SELECT count(*) FROM ${cardName})
+          <> (SELECT count(*) FROM ${cardNameIndex} WHERE ${rowKind} < ${ROW_KIND.flavorName})
+        OR (SELECT min(${indexVersion}) FROM ${cardNameIndex}) IS DISTINCT FROM ${CARD_NAME_INDEX_VERSION}
+      ) AS stale`,
+    );
+    if (stale) await rebuildCardNameIndex(tx);
+  });
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const retry = args.length === 1 && args[0] === "--retry-vacuum";
+  if (args.length > 0 && !retry) {
+    throw new Error(
+      "db:migrate accepts only --retry-vacuum. Use npx drizzle-kit migrate for Drizzle flags.",
+    );
+  }
+
+  const databaseUrl = getDatabaseUrl();
+  const migration = spawnSync("../../node_modules/.bin/drizzle-kit", ["migrate"], {
+    stdio: "inherit",
+  });
+  if (migration.error) throw migration.error;
+  if (migration.status !== 0) {
+    process.exitCode = migration.signal
+      ? 128 + constants.signals[migration.signal]
+      : (migration.status ?? 1);
+    return;
+  }
+
+  const client = new Client({ connectionString: databaseUrl });
+  let disconnect: Error | undefined;
+  client.on("error", (error) => {
+    disconnect ??= error;
+  });
+  try {
+    try {
+      await client.connect();
+      await restorePrintingVisibility(client, retry);
+    } catch (error) {
+      throw new Error(
+        `Migrations are committed. Printing maintenance failed. Rerun npm run db:migrate -- --retry-vacuum to retry.\n${errorMessage(disconnect ?? error)}`,
+      );
+    }
+    try {
+      await backfillCardNameIndex(client);
+    } catch (error) {
+      throw new Error(
+        `Migrations are committed. Building the card-name index failed. Rerun npm run db:migrate to retry.\n${errorMessage(disconnect ?? error)}`,
+      );
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(`db:migrate: ${errorMessage(error)}`);
+  process.exitCode = 1;
+}
