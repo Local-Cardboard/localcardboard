@@ -16,8 +16,8 @@ import { gitFixtureEnv, worktreeRoot } from "./git-fixture";
 
 const HOOK = "src/tools/pre-push.ts";
 const NO_COMMIT = "0".repeat(40);
-const TOOLS = ["oxfmt", "oxlint", "tsrs", "knip", "next"];
-const TYPECHECK = "tsrs --noEmit --incremental false";
+const TOOLS = ["oxfmt", "oxlint", "bun", "knip", "next"];
+const TYPECHECK = "bun check --no-script";
 const root = worktreeRoot(join(import.meta.dirname, ".."));
 const LINT_STEPS = (
   JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
@@ -32,7 +32,13 @@ const LINT_STEPS = (
   .split("&&")
   .map((step) => step.trim());
 const EXAMPLE = "docs/api/card-trip.ts";
-const FILES = [EXAMPLE, "docs/guide.md", "README.md", "src/lib/cards.ts"];
+const FILES = [
+  EXAMPLE,
+  "docs/guide.md",
+  "README.md",
+  "src/lib/cards.ts",
+  "packages/contracts/package.json",
+];
 
 let dir: string;
 let checkout: string;
@@ -82,7 +88,11 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "lcb-pre-push-"));
   checkout = join(dir, "checkout");
   log = join(dir, "tools.log");
-  env = { ...gitFixtureEnv(), PRE_PUSH_TEST_LOG: log };
+  env = {
+    ...gitFixtureEnv(),
+    PRE_PUSH_TEST_LOG: log,
+    PATH: `${join(checkout, "node_modules/.bin")}:${process.env.PATH}`,
+  };
   for (const path of FILES) {
     mkdirSync(dirname(join(checkout, path)), { recursive: true });
     writeFileSync(join(checkout, path), "start\n");
@@ -110,6 +120,14 @@ beforeEach(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the pre-push hook", () => {
+  it.each(["packages/contracts/package.json", ".gitignore"])(
+    "checks the whole repo for %s",
+    (file) => {
+      commit(file);
+      expect(commandsStartedByPush()).toEqual([...LINT_STEPS, TYPECHECK].sort());
+    },
+  );
+
   it("generates routes and checks the separate web project", () => {
     mkdirSync(join(checkout, "apps/web"), { recursive: true });
     writeFileSync(join(checkout, "apps/web/package.json"), "{}");

@@ -1,4 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { worktreeRoot } from "./git-fixture";
 
 export interface RepoComparison {
@@ -30,7 +32,11 @@ export function changeOf({
   const messages = git("log", "--format=%B", `${base}..${head ?? "HEAD"}`);
   // The base can still have the API at the root. Check both sides of a move
   // against the same API-relative paths, including untracked files.
-  function apiFileAt(commit: string, path: string) {
+  function apiFileAt(commit: string | undefined, path: string) {
+    if (!commit) {
+      const api = existsSync(join(cwd, "apps/api/package.json")) ? join(cwd, "apps/api") : cwd;
+      return readFileSync(join(api, path), "utf8");
+    }
     const nested = git("ls-tree", "--name-only", commit, "apps/api/package.json").trim();
     return git("show", `${commit}:${nested ? "apps/api/" : ""}${path}`);
   }

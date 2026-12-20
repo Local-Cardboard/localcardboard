@@ -2,6 +2,7 @@
   "name": "@localcardboard/api",
   "version": "0.5.9",
   "private": true,
+  "exports": {},
   "type": "module",
   "scripts": {
     "dev": "next dev -H 127.0.0.1",

@@ -26,8 +26,13 @@ echo contract > api/docs/api/contract.ts
 cat >api/src/tools/lcb-verify.sh <<'SH'
 #!/bin/bash
 set -eu
-[[ -d drizzle && -f $(git rev-parse --show-toplevel)/installed ]]
-if [[ $1 == launch && $2 == --empty ]]; then pwd -P >"$HOME/disposable"; fi
+checkout=$(git rev-parse --show-toplevel)
+[[ -d drizzle && -f $checkout/installed ]]
+[[ ${LCB_VERIFY_HOME:-} == "${checkout%/api}/verify" ]] || { echo 'wrong verification home'; exit 1; }
+if [[ $1 == launch && $2 == --empty ]]; then
+  pwd -P >"$HOME/disposable"
+  touch "$LCB_VERIFY_HOME/evidence"
+fi
 if [[ $1 == run ]]; then
   [[ $(cat "$HOME/disposable") == "$(pwd -P)" ]]
   if [[ $2 == places ]]; then
@@ -37,6 +42,7 @@ if [[ $1 == run ]]; then
 fi
 if [[ $1 == cleanup ]]; then
   [[ $(cat "$HOME/disposable") == "$(pwd -P)" ]]
+  if [[ -f $HOME/fail-cleanup ]]; then echo 'cleanup failed'; exit 1; fi
   rm "$HOME/disposable"
 fi
 if [[ $1 == run && $2 == build ]]; then
@@ -253,10 +259,16 @@ BUILD_STATUS=75 refuse 'build failed'
 check_alert failure
 [[ ! -e disposable ]]
 rm fail-build
+# A failed cleanup must leave the staged copy available to the next invocation.
+touch fail-cleanup
+refuse 'cleanup failed'
+staged=$(readlink "$root/staged")
+[[ -e disposable && -f $staged/verifying && -f $staged/verify/evidence ]]
+rm fail-cleanup
 touch fail-candidate
 refuse 'candidate failed'
 check_alert failure
-[[ ! -e disposable ]]
+[[ ! -e disposable && ! -e $staged ]]
 rm fail-candidate
 touch late-failure
 refuse 'no successful main CI run for api'
@@ -297,6 +309,7 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 grep -q 'cannot identify the active release' log
 rm fail-path
 first=$(realpath "$root/current")
+[[ -f ${first%/api}/verify/evidence ]]
 [[ -d $first && $first != "$HOME/bootstrap" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
 [[ ! -e $root/failed ]]
 bin/sync.sh

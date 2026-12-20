@@ -51,7 +51,7 @@
     "bench:deck": "npm --prefix apps/api run bench:deck --",
     "audit:tests": "npm --prefix apps/api run audit:tests --",
     "web:dev": "npm --prefix apps/web run dev --",
-    "web:lint": "npm --prefix apps/web run lint --",
+    "web:lint": "next typegen apps/web && oxlint --type-aware --max-warnings 0 apps/web && oxfmt --check apps/web && knip --no-progress --workspace apps/web && knip --production --no-progress --workspace apps/web",
     "web:typecheck": "npm --prefix apps/web run typecheck --",
     "web:test": "npm --prefix apps/web run test --",
     "web:build": "npm --prefix apps/web run build --",
@@ -59,7 +59,6 @@
   },
   "devDependencies": {
     "@types/node": "24.19.2",
-    "drizzle-orm": "1.0.0-rc.5",
     "knip": "6.45.1",
     "lint-staged": "17.6.0",
     "next": "16.4.5",
@@ -68,15 +67,11 @@
     "postgres": "4.1.1",
     "simple-git-hooks": "2.14.0",
     "tsrs": "7.1.0-beta.tsrs4",
-    "typescript": "6.0.3",
-    "zod": "4.6.7"
+    "typescript": "6.0.3"
   },
   "trustedDependencies": [],
   "lint-staged": {
     "*": "oxfmt --check --no-error-on-unmatched-pattern",
-    "*.{ts,tsx,js,mjs}": "oxlint --type-aware --max-warnings 0 --no-error-on-unmatched-pattern"
-  },
-  "overrides": {
-    "minimatch@^10.0.0": "^11.0.1"
+    "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}": "oxlint --type-aware --max-warnings 0 --no-error-on-unmatched-pattern"
   }
 }

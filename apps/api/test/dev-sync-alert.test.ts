@@ -65,6 +65,7 @@ describe("the dev sync alert", () => {
       "https://github.com/Local-Cardboard/localcardboard/blob/main/docs/agents/local-dev.md#update-the-dev-api",
     );
     expect(text).toContain("docs/agents/local-dev.md#check-a-changed-contract");
+    expect(text).toContain("-u lcb-dev-sync.service -u lcb-dev-upgrade.service");
     expect(text).toContain("The shared dev API may be behind main.");
     expect(text).toContain("**Done when:**");
     expect(text).toContain("Filed by: GitHub Actions");

@@ -11,7 +11,7 @@ test -r /srv/stock/target
 options=(--uid=rehearsal --working-directory=/checkout/apps/api --timer-property=AccuracySec=1s
   -p Type=oneshot -p EnvironmentFile=/srv/stock/target -p UnsetEnvironment=LCB_SEARCH_FULL_BUILD)
 systemd-run "${options[@]}" --unit="lcb-check-$slug" --on-calendar='*-*-* *:01/5:00 America/Chicago' \
-  -p StateDirectory=lcb-stock /usr/local/bin/node --import tsx /checkout/deploy/check/check-stock.ts "$slug" "$1"
+  -p StateDirectory=lcb-stock /usr/local/bin/node --import tsx src/tools/check-stock.ts "$slug" "$1"
 # A parser error can quote the input file.
 systemd-run "${options[@]}" --unit="lcb-import-$slug" --on-calendar='*-*-* 06:00:00 America/Chicago' \
   -p StandardOutput=null -p StandardError=null \

@@ -356,7 +356,7 @@ start_site() {
 build_inputs() {
   local input inputs=(src)
   if [[ $ROOT != "$CHECKOUT" ]]; then inputs+=("$CHECKOUT/package.json" "$CHECKOUT/bun.lock"); fi
-  for input in data/hidden-tags.json data/land-lists.json next.config.ts tsconfig.json package.json bun.lock; do
+  for input in data/hidden-tags.json data/land-lists.json data/places.tsv next.config.ts tsconfig.json package.json bun.lock; do
     [ ! -e "$ROOT/$input" ] || inputs+=("$input")
   done
   (cd "$ROOT" && find "${inputs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum) |
@@ -372,7 +372,7 @@ stale_build() {
   elif [ "$id" != "$(state BUILD_ID)" ]; then
     echo "the build in .next isn't the one 'web prod' made for this run"
   elif [ "$(state BUILD_INPUTS)" != "$(build_inputs)" ]; then
-    echo "the source, bundled search data or build settings changed"
+    echo "the source, bundled data or build settings changed"
   fi
 }
 
@@ -763,6 +763,7 @@ run() {
     stamp
     printf 'search daemon: %s\nexit code: %s\n--- stdout ---\n' "$daemon_note" "$code"
     cat "$out"
+    if [[ -s $out && $(tail -c 1 "$out" | wc -l) == 0 ]]; then printf '\n'; fi
     printf -- '--- stderr ---\n'
     cat "$err"
   } >"$file"

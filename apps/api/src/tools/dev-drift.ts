@@ -37,9 +37,21 @@ function repair(command: string, ...args: string[]) {
   run(command, ...args);
 }
 
+// Ignore leftover builds and source directories when crossing the workspace move.
+function inApiDirectory(revision: string) {
+  const tool = "src/tools/lcb-verify.sh";
+  const path = git(
+    "ls-tree",
+    "--full-tree",
+    "--name-only",
+    revision,
+    tool,
+    `apps/api/${tool}`,
+  ).trim();
+  return path === git("rev-parse", "--show-prefix").trim() + tool;
+}
+
 function checkout(fix: boolean, fetch: boolean) {
-  const prefix = git("rev-parse", "--show-prefix").trim();
-  if (prefix && prefix !== "apps/api/") throw new CheckFailed("Use the API directory.");
   if (fetch) git("fetch", "--no-tags", "origin", `refs/heads/main:${MAIN}`);
   const branch = git("branch", "--show-current").trim() || "detached HEAD";
   const [behind, ahead] = git("rev-list", "--left-right", "--count", `${MAIN}...HEAD`)
@@ -59,6 +71,9 @@ function checkout(fix: boolean, fetch: boolean) {
   }
   if (behind === "0") return true;
   if (!fix) return false;
+  if (!inApiDirectory(MAIN)) {
+    throw new CheckFailed("The API moved. Fast-forward separately and rerun from apps/api.");
+  }
   repair("git", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", MAIN);
   return true;
 }
@@ -105,7 +120,7 @@ function missingDependencies(root: string) {
       })
       .map(([name]) => name);
   }
-  return [...mismatches(root, packages.root), ...mismatches(".", packages.api)];
+  return [...new Set([...mismatches(root, packages.root), ...mismatches(".", packages.api)])];
 }
 
 function dependencies(fix: boolean) {
@@ -194,6 +209,7 @@ function buildInputs() {
     "src",
     "data/hidden-tags.json",
     "data/land-lists.json",
+    "data/places.tsv",
     "next.config.ts",
     "tsconfig.json",
     "package.json",
@@ -284,6 +300,10 @@ async function main() {
     return 1;
   }
   if (directory !== undefined) process.chdir(directory);
+  if (!inApiDirectory("HEAD")) {
+    console.error("Checkout: Use the API directory (apps/api in the monorepo).");
+    return 1;
+  }
   const checks = [
     ...(restart ? [{ name: "Services", check: servedHere }] : []),
     { name: "Checkout", check: () => checkout(fix, !cached) },

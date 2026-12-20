@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { changeOf, type RepoComparison } from "./pr-change";
 
 // Our User-Agent sends package.json's version, so a change to how we talk to
@@ -76,23 +74,19 @@ function compareVersions(a: string, b: string): number {
 
 function parseVersion(version: string): [number, number, number] {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-  if (!match) throw new Error(`package.json's version ${version} is not major.minor.patch`);
+  if (!match) throw new Error(`The API version ${version} is not major.minor.patch`);
   return [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
 /** Checks the change from `base` to `head`, its commit messages and PR body included. */
 export function checkRepoVersionBump(comparison: RepoComparison): VersionBumpResult {
-  const { head, cwd = process.cwd() } = comparison;
   const { changedFiles, text, apiFileAt } = changeOf(comparison);
-  const versionIn = (packageJson: string) =>
-    (JSON.parse(packageJson) as { version: string }).version;
-  const headPackage = head
-    ? apiFileAt(head, "package.json")
-    : readFileSync(join(cwd, "package.json"), "utf8");
+  const versionAt = (commit?: string) =>
+    (JSON.parse(apiFileAt(commit, "package.json")) as { version: string }).version;
   return checkVersionBump({
     changedFiles,
-    baseVersion: versionIn(apiFileAt(comparison.base, "package.json")),
-    headVersion: versionIn(headPackage),
+    baseVersion: versionAt(comparison.base),
+    headVersion: versionAt(comparison.head),
     exemptionText: text,
   });
 }

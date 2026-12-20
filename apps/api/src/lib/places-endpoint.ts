@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { placesRequest, type Place, type PlacesResponse } from "./contract";
 import { readJsonBody } from "./json-body";
 import { refuse, refuseTooLarge } from "./refusal";
@@ -19,7 +18,7 @@ function key(text: string) {
 
 // Group by the first two characters so a keystroke scans only a small part of the file.
 const groups = new Map<string, { name: string; label: string; place: Place }[]>();
-const data = readFileSync(join(process.cwd(), "data/places.tsv"), "utf8");
+const data = readFileSync(new URL("../../data/places.tsv", import.meta.url), "utf8");
 for (const line of data.trimEnd().split("\n")) {
   const [name, state, lat, lng] = line.split("\t");
   const place: Place = {

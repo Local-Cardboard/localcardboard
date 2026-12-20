@@ -29,7 +29,7 @@ import {
 } from "./search-fixtures";
 
 const MISSING_BINARY =
-  "No lcb-search binary in searchd/target/release or searchd/target/debug. Run `npm run searchd:build`.";
+  "No release or debug lcb-search binary in apps/api/searchd/target. Run `npm run searchd:build`.";
 
 const sol = idIn(suggestCardLines, "Sol Ring");
 export const counterspell = idIn(suggestCardLines, "Counterspell");

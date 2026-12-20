@@ -140,6 +140,7 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
 }
 
 if (import.meta.main) {
+  process.chdir(join(import.meta.dirname, ".."));
   const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0");
   const files = new Map<string, string>();
   for (const file of tracked) {

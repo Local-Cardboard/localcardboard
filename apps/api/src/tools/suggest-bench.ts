@@ -13,6 +13,7 @@ import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
+import { API_ROOT, apiBin } from "./api-paths";
 import { loadGoldenList } from "./suggest-eval";
 
 const PORT = 3170;
@@ -37,7 +38,7 @@ const HARD_TEXTS = [
 ];
 const HARD_TEXT_TIMES = 50;
 
-const NEXT = "../../node_modules/.bin/next";
+const NEXT = apiBin("next");
 const quietNext = { ...process.env, NEXT_TELEMETRY_DISABLED: "1" };
 
 interface BenchText {
@@ -196,7 +197,9 @@ export function describeObservedEngine(
 async function describeDatabase(db: Db): Promise<string> {
   const [database] = await rows<{ name: string }>(db, sql`SELECT current_database() AS name`);
   const applied = await count(db, "SELECT count(*) AS n FROM drizzle.__drizzle_migrations");
-  const folders = await readdir("drizzle", { withFileTypes: true });
+  const folders = await readdir(new URL("../../drizzle/", import.meta.url), {
+    withFileTypes: true,
+  });
   const expected = folders.filter((entry) => entry.isDirectory()).length;
   const printings = await count(db, "SELECT count(*) AS n FROM card_printing");
   const names = await count(db, sql`SELECT count(DISTINCT ${cardName.name}) AS n FROM ${cardName}`);
@@ -243,7 +246,7 @@ async function postgresPids(db: Db): Promise<Set<number>> {
 
 function build(): void {
   const started = performance.now();
-  const built = spawnSync(NEXT, ["build"], { env: quietNext, encoding: "utf8" });
+  const built = spawnSync(NEXT, ["build"], { cwd: API_ROOT, env: quietNext, encoding: "utf8" });
   if (built.status !== 0) throw new Error(`next build failed:\n${built.stdout}${built.stderr}`);
   console.log(`built in ${((performance.now() - started) / 1000).toFixed(0)} s`);
 }
@@ -252,6 +255,7 @@ function build(): void {
 // after taking the port, so a server already there can't be timed by mistake.
 async function serve(): Promise<ChildProcess> {
   const server = spawn(NEXT, ["start", "-H", "127.0.0.1", "-p", String(PORT)], {
+    cwd: API_ROOT,
     env: quietNext,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],

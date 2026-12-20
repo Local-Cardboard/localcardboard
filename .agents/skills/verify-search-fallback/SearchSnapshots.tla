@@ -1,9 +1,9 @@
 --------------------------- MODULE SearchSnapshots ---------------------------
 (***************************************************************************)
-(* The search daemon (searchd/), the two commands that write its snapshot, *)
-(* and the Node client in src/db/search/ that compiles a search against    *)
-(* one snapshot's tables. code-facts.tsv names the line of code behind     *)
-(* each part of this model that a code change can make untrue.             *)
+(* The daemon in apps/api/searchd/, the two snapshot writers and the Node  *)
+(* client in apps/api/src/db/search/ that compiles a search against one   *)
+(* snapshot's tables. code-facts.tsv names the line of code behind each   *)
+(* part of this model that a code change can make untrue.                  *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 

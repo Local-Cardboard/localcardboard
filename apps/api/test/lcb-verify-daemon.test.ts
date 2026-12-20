@@ -254,10 +254,12 @@ describe("lcb-verify's search daemon socket", () => {
   );
 
   it("records the run's configuration even for a command that does no search", () => {
-    const result = copy.verify("run", "noop", "--", "true");
+    const result = copy.verify("run", "noop", "--", "printf", "{}");
     expect(result.code, result.out).toBe(0);
+    expect(result.stdout).toBe("{}");
     const evidence = readFileSync(join(dirname(socket), "evidence/01-noop.txt"), "utf8");
     expect(evidence).toContain("search daemon: no socket configured for this run\nexit code: 0");
+    expect(evidence).toContain("--- stdout ---\n{}\n--- stderr ---\n");
   });
 
   it("publishes to the daemon it started, and stops and starts it again", () => {
