@@ -575,9 +575,9 @@ describe("a test that forgot its fake network", () => {
   const refusal =
     "Not sent: a test reaches Scryfall only through a fake network or a stand-in server (REFUSE_SCRYFALL)";
   const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
-  const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
-  const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
-  const MOXFIELD_REFUSAL = "Not sent: no test sends to Moxfield (test/refuse-scryfall.ts)";
+  const REFUSAL = "Not sent: no test sends to Scryfall (apps/api/test/refuse-scryfall.ts)";
+  const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (apps/api/test/refuse-scryfall.ts)";
+  const MOXFIELD_REFUSAL = "Not sent: no test sends to Moxfield (apps/api/test/refuse-scryfall.ts)";
 
   afterEach(() => {
     vi.restoreAllMocks();

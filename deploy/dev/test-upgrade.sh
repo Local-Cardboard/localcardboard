@@ -43,8 +43,11 @@ case "$*" in
   '--user show lcb-dev-sync.timer -p ActiveState --value') cat "$HOME/active" ;;
   '--user show lcb-dev-sync.timer -p UnitFileState --value') cat "$HOME/enabled" ;;
   '--user show lcb-dev-sync.service -p ActiveState --value')
+    if [[ -e $HOME/busy ]]; then exec sleep 5; fi
     if [[ -e $HOME/sync-active ]]; then echo active; else echo inactive; fi ;;
-  '--user stop lcb-dev-sync.service') rm -f "$HOME/sync-active" ;;
+  '--user stop lcb-dev-sync.service')
+    if [[ -e $HOME/hang-stop ]]; then exec sleep 5; fi
+    rm -f "$HOME/sync-active" ;;
   '--user enable --now lcb-dev-upgrade.path') touch "$HOME/watching" ;;
   '--user is-active --quiet lcb-dev-upgrade.path') test -e "$HOME/watching" ;;
   '--user is-active --quiet lcb-dev-sync.timer') grep -qx active "$HOME/active" ;;
@@ -62,8 +65,9 @@ case "$*" in
       exit 0
     fi
     echo probe >>"$HOME/events"
-    if [[ -f $HOME/kill ]]; then kill -KILL "$PPID"; exit 1; fi
-    if [[ -f $HOME/term ]]; then kill -TERM "$PPID"; exit 1; fi
+    if [[ -f $HOME/kill ]]; then kill -KILL "$GUARD_PID"; exit 1; fi
+    if [[ -f $HOME/term ]]; then kill -TERM "$GUARD_PID"; exit 1; fi
+    if [[ -f $HOME/hang-start || -f $HOME/hang-stop ]]; then exec sleep 5; fi
     if [[ -f $HOME/fail-start ]]; then touch "$HOME/fail-reload"; exit 1; fi
     "$root/bin/sync.sh"
     if grep -qx RemainAfterExit=yes "$HOME/.config/systemd/user/lcb-dev-sync.service"; then
@@ -78,6 +82,14 @@ case "$*" in
   *) exit 1 ;;
 esac
 SH
+cat >bin/timeout <<'SH'
+#!/bin/bash
+# Exercise real timeouts on the blocked calls without a minute's wait.
+if [[ $4 == systemctl && ( -e $HOME/busy || -e $HOME/hang-start || -e $HOME/hang-stop ) ]]; then
+  exec /usr/bin/timeout -k 1 0.2 "${@:4}"
+fi
+exec /usr/bin/timeout "$@"
+SH
 cat >bin/systemd-analyze <<'SH'
 #!/bin/bash
 echo verify >>"$HOME/events"
@@ -90,7 +102,7 @@ exec /usr/bin/install "$@"
 SH
 chmod +x bin/install
 ln -s /usr/bin/true bin/journalctl
-chmod +x bin/{systemctl,systemd-analyze,gh}
+chmod +x bin/{systemctl,systemd-analyze,gh,timeout}
 
 cd source
 timer() {
@@ -192,7 +204,7 @@ queue() {
 }
 apply() {
   local status=0
-  "$root/guard.sh" apply || status=$?
+  (export GUARD_PID=$BASHPID; exec "$root/guard.sh" apply) || status=$?
   if (( status != 0 )); then
     SERVICE_RESULT=exit-code EXIT_STATUS=$status "$root/guard.sh" report
   fi
@@ -233,9 +245,33 @@ offer
 [[ ! -e $root/updater-pending ]]
 snapshot >"$HOME/good"
 
+# A damaged or redirected hold must never clear itself or admit a replacement.
+held=$(git rev-parse HEAD)
+for contents in '' "$held" $'bad\n' "$held"$'\nextra\n'; do
+  printf '%s' "$contents" >"$root/updater-failed"
+  if offer; then exit 1; fi
+  printf '%s' "$contents" | cmp - "$root/updater-failed"
+done
+rm "$root/updater-failed"
+ln -s missing "$root/updater-failed"
+if offer; then exit 1; fi
+[[ -L $root/updater-failed && ! -e $root/updater-pending ]]
+rm "$root/updater-failed"
+env -u SERVICE_RESULT "$root/guard.sh" report
+grep -q 'updater installation failed' "$HOME/alerts"
+SERVICE_RESULT=success "$root/bin/tell.sh"
+rm "$HOME/alerts"
+
 # Main moves during the replacement's check, after the installed one passed.
 echo '# new sync' >>deploy/dev/sync.sh
 save
+queue
+touch "$HOME/busy"
+if apply; then exit 1; fi
+[[ ! -e $root/updater-failed && ! -e $root/updater-pending ]]
+snapshot | cmp - "$HOME/good"
+rm "$HOME/busy" "$HOME/alerts"
+SERVICE_RESULT=success "$root/bin/tell.sh"
 queue
 touch "$HOME/move-next"
 if apply; then exit 1; else [[ $? == 75 ]]; fi
@@ -245,7 +281,7 @@ snapshot | cmp - "$HOME/good"
 
 # Invalid source, missing files, startup failure (even a false success),
 # partial install and failed reload all keep the complete previous version.
-for fault in broken-check stay-active syntax missing javascript corrupt fail-verify early-exit no-post wrong-target no-start fail-install fail-reload fail-start fail-timer; do
+for fault in broken-check stay-active syntax missing javascript corrupt fail-verify early-exit no-post wrong-target no-start fail-install fail-reload fail-start hang-start hang-stop fail-timer; do
   cp "$root/bin/"* deploy/dev/
   chmod 644 deploy/dev/check.mjs
   cp "$conf"/lcb-dev-sync.{service,timer} deploy/dev/
@@ -267,17 +303,25 @@ for fault in broken-check stay-active syntax missing javascript corrupt fail-ver
   save
   queue
   if [[ $fault == corrupt ]]; then echo '# changed' >>"$root/updater-pending/check.sh"; fi
-  if [[ $fault == fail-start ]]; then
-    # The first restore fails at daemon-reload. Keep the startup rejection.
+  if [[ $fault == fail-start || $fault == hang-stop ]]; then
+    # Recovery itself fails. Keep the startup rejection and the backup for a retry.
+    : >"$HOME/events"
     if apply; then exit 1; fi
-    [[ -d $root/updater-pending/old ]]
+    [[ -d $root/updater-pending/old && -f $root/updater-failed ]]
     grep -q 'updater installation failed' "$HOME/alerts"
+    if [[ $fault == hang-stop ]]; then
+      grep -qx restart "$HOME/events"
+      rm "$HOME/hang-stop"
+    fi
   fi
   reject
   [[ $(cat "$HOME/active") == active ]]
   if [[ $fault == broken-check ]]; then
     grep -q 'replacement failed --check-main' "$HOME/log"
     "$root/bin/sync.sh" --check-main "$(git rev-parse HEAD)"
+  elif [[ $fault == hang-start ]]; then
+    grep -q 'startup probe.*timed out' "$HOME/log"
+    [[ $(tail -1 "$HOME/events") == restart ]]
   elif [[ $fault == stay-active ]]; then
     grep -q 'unexpected sync state active' "$HOME/log"
     : >"$HOME/events"

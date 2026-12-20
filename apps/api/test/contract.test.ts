@@ -16,6 +16,7 @@ import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { BUSY_SECONDS, REFUSAL_STATUS, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
+import { apiBin } from "@/tools/api-paths";
 import { contractTypes, PUBLISHED } from "@/tools/contract-types";
 import type { CardFound, SearchFound } from "@localcardboard/contracts";
 import { inContract } from "./contract-check";
@@ -54,10 +55,10 @@ describe("the published contract", () => {
         noUncheckedIndexedAccess: true,
         noEmit: true,
         types: ["node"],
-        typeRoots: [resolve("../../node_modules/@types")],
+        typeRoots: [resolve("node_modules/@types"), resolve("../../node_modules/@types")],
       };
       writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions }));
-      const tsc = spawnSync(resolve("../../node_modules/.bin/tsc"), ["-p", folder], {
+      const tsc = spawnSync(apiBin("tsc"), ["-p", folder], {
         encoding: "utf8",
       });
       expect({ output: tsc.stdout + tsc.stderr, status: tsc.status, error: tsc.error }).toEqual({

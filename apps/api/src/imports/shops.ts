@@ -3,11 +3,12 @@
 // No flags or date check. Validate the whole file and save it in one run.
 // Omitted shops stay as they are. Check warnings after loading. Losing hours,
 // weekly events or a listing does not stop the import.
+import { join, relative } from "node:path";
 import { describeShopLosses, importShopFile } from "@/lib/shop-import";
 import { runImportCommand } from "./command";
 
 await runImportCommand("import:shops", {
-  defaultFile: "data/shops.json",
+  defaultFile: relative(process.cwd(), join(import.meta.dirname, "../../data/shops.json")),
   run: (db, path) => importShopFile(db, path),
   print: ({ counts, fileUri: path }) => {
     console.log(

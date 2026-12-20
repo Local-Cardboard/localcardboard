@@ -1,17 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
 import { is, sql, type SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { rows } from "@/db/query";
 import * as schema from "@/db/schema";
 import { findWrittenCards } from "@/db/written-cards";
+import { apiBin } from "@/tools/api-paths";
 import { openTestDatabase, resetScryfall, resetTags, type TestDatabase } from "./db";
 import { loadPrintings, printingId, searchLine } from "./search-fixtures";
 
 function schemaDdlStatements(): string[] {
-  const drizzleKit = join("../..", "node_modules", ".bin", "drizzle-kit");
-  const ddl = execFileSync(drizzleKit, ["export"], {
+  const ddl = execFileSync(apiBin("drizzle-kit"), ["export"], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });

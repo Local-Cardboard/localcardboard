@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
@@ -9,7 +9,7 @@ import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { importStockFile } from "@/lib/stock-import";
-import { BINARY } from "@/tools/searchd-snapshot";
+import { apiBin } from "@/tools/api-paths";
 import { resetShops, type TestDatabase } from "./db";
 import {
   closeDaemonDatabase,
@@ -121,17 +121,23 @@ describe.skipIf(daemon.skip)("search coverage", () => {
     const line = { ...SOL_RING_STOCK, finish: "nonfoil", condition: "near_mint", lang: "en" };
     writeFileSync(file, JSON.stringify([line]));
 
-    // The command uses the release path. Give it this run's binary without touching the checkout.
-    const binary = join(running.folder, BINARY);
-    mkdirSync(dirname(binary), { recursive: true });
-    symlinkSync(resolve(running.binary), binary);
+    // Run from the repository root. Only the API directory has a binary (CI builds debug).
+    const api = join(running.folder, "apps/api");
+    const release = join(api, "searchd/target/release");
+    mkdirSync(release, { recursive: true });
+    symlinkSync(resolve(running.binary), join(release, "lcb-search"));
+    cpSync("src", join(api, "src"), { recursive: true });
+    for (const path of ["data", "package.json", "tsconfig.json", "node_modules"]) {
+      symlinkSync(resolve(path), join(api, path));
+    }
+    symlinkSync(resolve("../../node_modules"), join(running.folder, "node_modules"));
     vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
     await promisify(execFile)(
-      resolve("../../node_modules/.bin/tsx"),
+      apiBin("tsx"),
       [
         "--tsconfig",
-        resolve("tsconfig.json"),
-        resolve("src/imports/stock.ts"),
+        "apps/api/tsconfig.json",
+        "apps/api/src/imports/stock.ts",
         "test-midtown",
         file,
       ],

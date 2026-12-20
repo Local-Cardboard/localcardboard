@@ -30,9 +30,13 @@ offer() {
   mkdir "$stage"
   git -C "$checkout" ls-tree "$revision" -- "${paths[@]}" >"$stage/entries"
   key=$(git hash-object "$stage/entries")
-  if [[ -e updater-failed ]]; then
+  if [[ -e updater-failed || -L updater-failed ]]; then
     local held
-    held=$(cat updater-failed)
+    if [[ ! -f updater-failed || -L updater-failed ]] ||
+       ! IFS= read -r held <updater-failed || [[ ! $held =~ ^[a-f0-9]{40}$ ]] ||
+       ! printf '%s\n' "$held" | cmp -s - updater-failed; then
+      stop 'invalid updater-failed record'
+    fi
     [[ $held != "$key" ]] || stop "held at $key until its files change or an operator clears updater-failed"
   fi
   echo "$key" >"$stage/key"
@@ -75,14 +79,13 @@ replace() {
 }
 
 restore() {
-  local file
+  local file status=0
   echo 'Restoring the previous updater.' >&2
   for file in "${files[@]}"; do replace "$pending/old" "$file"; done
   if [[ -e $pending/reload ]]; then systemctl --user daemon-reload; fi
   # Reloading a unit leaves an active probe running. The timer needs it stopped.
   if [[ -e $pending/probe ]]; then
-    systemctl --user stop "$service"
-    wait_for_sync
+    sync_service 60 stop || status=$?
   fi
   if [[ -e $pending/restart ]]; then
     # A pause during an interrupted install takes precedence over recovery.
@@ -90,6 +93,8 @@ restore() {
     enabled=$(systemctl --user show "$timer" -p UnitFileState --value)
     if [[ $enabled == enabled ]]; then systemctl --user restart "$timer"; fi
   fi
+  # Keep the backup and pending marker for another recovery attempt.
+  (( status == 0 )) || stop 'could not stop the startup probe'
 }
 
 finish() {
@@ -111,21 +116,27 @@ finish() {
 
 # The sync lock is released before systemd runs ExecStopPost. Wait for that
 # job to finish before replacing its files or checking its startup receipts.
-wait_for_sync() {
-  local state
+sync_service() {
+  # A oneshot start or stop can block for the entire duration of the job.
+  local deadline=$((SECONDS + $1)) remaining state
+  if [[ $# == 2 ]]; then
+    timeout -k 5 "$1" systemctl --user "$2" "$service" || return $?
+  fi
   while true; do
-    state=$(systemctl --user show "$service" -p ActiveState --value)
+    remaining=$((deadline - SECONDS))
+    (( remaining > 0 )) || return 124
+    state=$(timeout -k 5 "$remaining" systemctl --user show "$service" -p ActiveState --value) || return $?
     case $state in
       inactive|failed) return 0 ;;
       activating|deactivating) sleep 1 ;;
-      *) stop "unexpected sync state $state" ;;
+      *) echo "unexpected sync state $state" >&2; return 1 ;;
     esac
   done
 }
 
 # ExecStopPost also runs if the guard was killed or restoration itself failed.
 if [[ $1 == report ]]; then
-  if [[ $SERVICE_RESULT == success || ( $SERVICE_RESULT == exit-code && ${EXIT_STATUS:-} == 75 ) ]]; then
+  if [[ ${SERVICE_RESULT:-} == success || ( ${SERVICE_RESULT:-} == exit-code && ${EXIT_STATUS:-} == 75 ) ]]; then
     exit 0
   fi
   echo 'Dev update stopped: updater installation failed. Check lcb-dev-upgrade.service.' >&2
@@ -141,7 +152,7 @@ flock 9
 trap finish EXIT
 trap 'finish interrupted' TERM INT
 [[ ! -e $pending/attempt ]] || finish interrupted
-wait_for_sync
+sync_service 120 || stop 'previous sync did not finish'
 revision=$(cat "$pending/revision")
 touch "$pending/attempt"
 [[ ! -e $pending/invalid ]] || stop 'missing file or invalid Git mode'
@@ -197,8 +208,7 @@ fi
 # The ordinary systemd entry points must both acknowledge startup. Neither
 # the deploy nor alert state changes during this probe, even on a paused host.
 touch "$pending/probe"
-systemctl --user start "$service"
-wait_for_sync
+sync_service 60 start || stop 'startup probe failed or timed out'
 [[ -f $pending/ready && -f $pending/post ]] || stop 'startup was not acknowledged'
 if [[ -e $pending/restart ]]; then
   systemctl --user restart "$timer"

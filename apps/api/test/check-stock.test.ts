@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkStock, systemdImportService } from "../../../deploy/check/check-stock";
+import { checkStock, systemdImportService } from "@/tools/check-stock";
 import { connectForImport } from "@/db/client";
 import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";

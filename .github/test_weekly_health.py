@@ -22,11 +22,11 @@ def job(number, result="success", attempt=1, name="CI"):
     ])
 
 
-def fixture(runs, jobs):
+def fixture(runs, jobs, workflow="ci.yml"):
     def api(path):
-        if "nightly.yml" in path:
-            return {"total_count": 0, "workflow_runs": []}
-        if "ci.yml" in path:
+        if path.startswith("workflows/"):
+            if not path.startswith(f"workflows/{workflow}/"):
+                return {"total_count": 0, "workflow_runs": []}
             page = int(path.split("&page=")[1])
             return {"total_count": len(runs), "workflow_runs": runs[(page-1)*100:page*100]}
         batch = jobs[int(path.split("/")[1])]
@@ -35,6 +35,22 @@ def fixture(runs, jobs):
 
 
 class WeeklyHealth(unittest.TestCase):
+    def test_warning_steps_and_alert_failures(self):
+        ci = job(1)
+        ci["steps"].extend([
+            dict(name="Secret scan (warning)", conclusion="failure"),
+            dict(name="Dev updater ShellCheck (warning)", conclusion="skipped"),
+        ])
+        text = health.report(NOW, "a" * 40, fixture([run(1)], {1: [ci]}))
+        self.assertIn("| Secret scan (warning) | 0 | 1 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("| Dev updater ShellCheck (warning) | 0 | 0 | 0 | 0 | 1 | 0 |", text)
+
+        alert = job(2, "failure", name="File it in Linear")
+        api = fixture([run(2, "failure")], {2: [alert]}, "dev-sync-alert.yml")
+        text = health.report(NOW, "a" * 40, api)
+        self.assertIn("| **File it in Linear** | 0 | 1 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("latest attempt: [2]", text)
+
     def test_window_and_attempts(self):
         runs = [
             run(1, attempt=2, created="2026-12-07T00:00:00Z"),

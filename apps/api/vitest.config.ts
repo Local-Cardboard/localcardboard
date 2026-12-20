@@ -9,10 +9,8 @@ const REFUSE_SCRYFALL_LOOKUPS = new URL("./test/refuse-scryfall-lookups.ts", imp
 const testDatabase = chooseTestDatabase(process.env, configDir, existsSync(LOCAL_SOCKET));
 
 export default defineConfig(async () => {
-  // On real Postgres, one worker per CPU: CI's 4 CPUs get 4, where Vitest's default would
-  // give fewer. At most 8, and on this machine's Postgres no more than the connections other
-  // sessions leave free allow (test/local-postgres-workers.ts). The global setup refuses a
-  // --maxWorkers above that count there.
+  // One worker per CPU, at most 8. Starting more PGlite instances at once can
+  // starve subprocess tests. Local Postgres also limits workers by free connections.
   const { limit, capacity } = await workerBudgetFor(testDatabase, process.env);
   return {
     resolve: {
@@ -55,7 +53,7 @@ export default defineConfig(async () => {
       globalSetup: ["test/worker-databases.ts"],
       // test/refuse-scryfall.ts first, so the baseline the second takes holds its fetch.
       setupFiles: ["test/refuse-scryfall.ts", "test/worker-database-setup.ts"],
-      ...(testDatabase.kind !== "pglite" && { maxWorkers: limit }),
+      maxWorkers: limit,
     },
   };
 });

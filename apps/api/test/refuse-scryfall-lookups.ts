@@ -15,9 +15,11 @@ const pace: string = "../src/lib/http-client/scryfall-pace.ts";
 const { isScryfall } = (await import(pace)) as typeof import("@/lib/http-client/scryfall-pace");
 
 export const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
-export const REFUSAL = "Not sent: no test sends to Scryfall (test/refuse-scryfall.ts)";
-export const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (test/refuse-scryfall.ts)";
-export const MOXFIELD_REFUSAL = "Not sent: no test sends to Moxfield (test/refuse-scryfall.ts)";
+export const REFUSAL = "Not sent: no test sends to Scryfall (apps/api/test/refuse-scryfall.ts)";
+export const MTGJSON_REFUSAL =
+  "Not sent: no test sends to MTGJSON (apps/api/test/refuse-scryfall.ts)";
+export const MOXFIELD_REFUSAL =
+  "Not sent: no test sends to Moxfield (apps/api/test/refuse-scryfall.ts)";
 
 const isAt = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 

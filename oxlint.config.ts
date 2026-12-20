@@ -114,9 +114,11 @@ const COMMAND_IMPORTS = {
   patterns: [{ group: ["@/db/client", "**/db/client"], message: COMMAND_MESSAGE }],
 };
 
+// The rehearsal checker reads import history and arrivals together to detect missed deliveries.
+const deliveryCheck = "apps/api/src/tools/check-stock.ts";
 const dbBoundaries = [
   {
-    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/import-run.ts"],
+    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/import-run.ts", deliveryCheck],
     symbols: ["importRun", "importStatus"],
     sqlPattern: String.raw`\bimport_run\b`,
     message:
@@ -130,7 +132,7 @@ const dbBoundaries = [
       "Read and write market prices through apps/api/src/db/prices.ts (marketPrice, printingMarketPrice, marketPriceMeets, printingMarketPriceMeets, applyPrices).",
   },
   {
-    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/stock.ts"],
+    allowed: ["apps/api/src/db/schema.ts", "apps/api/src/db/stock.ts", deliveryCheck],
     symbols: ["stockLine", "stockArrival", "droppedStockLine"],
     sqlPattern: String.raw`\b(?:dropped_)?stock_line\b|\bstock_arrival\b`,
     message:
@@ -231,10 +233,11 @@ export default defineConfig({
     ".agents/skills/**",
     ".claude/skills/**",
     ".claude/worktrees/**",
-    ".next/**",
-    "out/**",
+    "**/.next/**",
+    "**/out/**",
     "build/**",
-    "coverage/**",
+    "apps/*/build/**",
+    "**/coverage/**",
     "apps/api/drizzle/**",
     "next-env.d.ts",
   ],
@@ -295,11 +298,41 @@ export default defineConfig({
       },
     },
     {
-      files: ["apps/api/src/**", "tools/**"],
+      files: ["apps/api/src/**", "apps/web/**", "tools/**"],
       rules: {
         ...at("error", "local/no-bare-pipe local/scryfall-image-links local/public-env"),
-        "local/db-boundaries": ["error", ...dbBoundaries],
         "local/restricted-syntax": syntax(computedImport),
+      },
+    },
+    {
+      files: ["apps/api/src/**", "tools/**"],
+      rules: { "local/db-boundaries": ["error", ...dbBoundaries] },
+    },
+    {
+      files: ["apps/web/**"],
+      rules: {
+        "no-restricted-imports": restrictedImports({
+          paths: [],
+          patterns: [
+            {
+              group: [
+                "@localcardboard/api",
+                "@localcardboard/api/**",
+                "**/../api/**",
+                "**/apps/api/**",
+                "**/docs/api/**",
+              ],
+              message: "Use @localcardboard/contracts for player API types.",
+            },
+            {
+              group: ["drizzle-orm", "pg", "pg-copy-streams", "postgres"].flatMap((name) => [
+                name,
+                `${name}/**`,
+              ]),
+              message: "Keep database access in apps/api.",
+            },
+          ],
+        }),
       },
     },
     {
@@ -357,7 +390,10 @@ export default defineConfig({
       },
     },
     {
-      files: ["apps/api/src/app/**/{page,layout,template,default}.tsx"],
+      files: [
+        "apps/api/src/app/**/{page,layout,template,default}.tsx",
+        "apps/web/app/**/{page,layout,template,default}.tsx",
+      ],
       rules: { "local/restricted-syntax": syntax(computedImport, ...pageExports) },
     },
     {
@@ -365,7 +401,11 @@ export default defineConfig({
       rules: { "local/restricted-syntax": syntax(testExports) },
     },
     {
-      files: ["apps/api/test/**"],
+      files: ["apps/web/test/**/*.test.{ts,tsx}"],
+      rules: { "local/restricted-syntax": syntax(computedImport, testExports) },
+    },
+    {
+      files: ["apps/{api,web}/test/**"],
       rules: { "local/exit-code-only": "error" },
     },
   ],

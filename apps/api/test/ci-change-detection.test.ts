@@ -113,6 +113,10 @@ const catalogs = "apps/api/test/fixtures/scryfall/catalogs";
 const publicationInputs = [
   "apps/api/src/imports/command.ts",
   "apps/api/src/lib/scryfall/import.ts",
+  "apps/api/src/lib/scryfall/printings.ts",
+  "apps/api/src/lib/scryfall/shapes.ts",
+  "apps/api/src/lib/scryfall/tags.ts",
+  "apps/api/src/lib/search-area.ts",
   "apps/api/src/lib/stock-file.ts",
   ...readdirSync(join("../..", catalogs)).map((file) => `${catalogs}/${file}`),
   "apps/api/test/fixtures/search/printings.jsonl",

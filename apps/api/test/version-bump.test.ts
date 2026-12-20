@@ -121,6 +121,8 @@ it("checks both sides of Git renames and reads exemptions only from the PR or co
   git("commit", "-qm", "Move into the client");
   const missing = { kind: "missing-bump", files: [pace] };
   expect(checkRepoVersionBump(comparison)).toMatchObject(missing);
+  const working = { cwd, env, base: "HEAD^" };
+  expect(checkRepoVersionBump(working)).toMatchObject(missing);
   expect(checkRepoVersionBump({ ...comparison, prBody: EXEMPTION })).toEqual({
     kind: "exempt",
     phrase: EXEMPTION,
@@ -128,8 +130,12 @@ it("checks both sides of Git renames and reads exemptions only from the PR or co
 
   mkdirSync(join(cwd, "apps/api"), { recursive: true });
   git("mv", "src", "package.json", "apps/api/");
+  writeFileSync(join(cwd, "package.json"), "{}");
+  git("add", "package.json");
   git("commit", "-qm", "Move the API");
   expect(checkRepoVersionBump(comparison)).toMatchObject({ kind: "missing-bump" });
+  writeFileSync(join(cwd, "apps/api/package.json"), '{"version":"0.5.3"}');
+  expect(checkRepoVersionBump(working)).toEqual({ kind: "bumped", from: "0.5.2", to: "0.5.3" });
   git("mv", "apps/api/" + pace, "other.ts");
   git("commit", "-qm", "Move out of the client");
   expect(checkRepoVersionBump(comparison)).toMatchObject(missing);
@@ -142,14 +148,14 @@ it("checks both sides of Git renames and reads exemptions only from the PR or co
 
 describe("this change", () => {
   it.skipIf(process.env.GITHUB_EVENT_NAME === "push")(
-    "raises package.json's version when it changes how we talk to Scryfall or MTGJSON",
+    "raises the API version when it changes how we talk to Scryfall or MTGJSON",
     ({ skip }) => {
       const comparison = thisChange();
       if (!comparison) return skip("no main to compare with");
       const result = checkRepoVersionBump(comparison);
       const advice =
         result.kind === "missing-bump"
-          ? `${result.files.join(", ")} changed: raise package.json's version past ${result.version}, or put "${result.exemptions.join('" or "')}" in the PR body or a commit message. An edited PR body counts from the next push; a commit message counts at once.`
+          ? `${result.files.join(", ")} changed: raise the version in apps/api/package.json past ${result.version}, or put "${result.exemptions.join('" or "')}" in the PR body or a commit message. An edited PR body counts from the next push; a commit message counts at once.`
           : "";
       expect(result.kind, advice).not.toBe("missing-bump");
     },

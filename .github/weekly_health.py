@@ -14,12 +14,14 @@ WEB_STEPS = ("Web lint", "Web typecheck", "Web test", "Web build")
 LEGACY_WEB_STEPS = tuple(f"{name} (warning)" for name in WEB_STEPS)
 CI_STEPS = (
     "Lint", "Typecheck", "Test", "Build", "Guide references (warning)",
+    "Secret scan (warning)", "Dev updater ShellCheck (warning)",
     *WEB_STEPS, *LEGACY_WEB_STEPS,
     "Search daemon (warning)", *AUDITS,
 )
 CHECKS = {
     "nightly.yml": {"CI / CI": CI_STEPS, "Every word": (), "PGlite": ()},
     "ci.yml": {"Tree check": (), "CI": CI_STEPS, "Audit": AUDITS},
+    "dev-sync-alert.yml": {"File it in Linear": ()},
 }
 EVIDENCE = (
     ("Agent guidance", "AGENTS.md"),

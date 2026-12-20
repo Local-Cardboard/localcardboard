@@ -21,10 +21,7 @@ permissions:
   contents: read
 
 # One run at a time, the next queued. A flex job can wait most of a day to start and a failed
-# job can be rerun, so two runs can overlap. Called, ci.yml takes its own group, Nightly-<ref>,
-# which cancels a run in progress, so without this one run's CI would cancel the other's.
-# GitHub compares group names ignoring case, so this one must differ from Nightly-<ref> in more
-# than case: in the same group, ci.yml's cancel-in-progress would cancel the run calling it.
+# job can be rerun, so two runs can overlap. The called CI workflow groups only PR runs.
 concurrency:
   group: nightly-run-${{ github.ref }}
   cancel-in-progress: false

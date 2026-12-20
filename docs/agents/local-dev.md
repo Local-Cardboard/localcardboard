@@ -91,7 +91,7 @@ If you restore those older scripts, keep the timer disabled and do not start the
 The updater compares `docs/api/contract.ts` at the running and proposed API commits.
 Any difference, even in comments, requires a recorded compatibility check.
 
-**Compare the files.** In an API checkout with dependencies installed, run `git fetch origin main`.
+**Compare the files.** From the repository root with dependencies installed, run `git fetch origin main`.
 Use Bash and enter the two full Git blob IDs from the journal's compatibility message, without punctuation.
 Stop if either object is unavailable, either compiler run fails or the comparison fails.
 
@@ -188,7 +188,7 @@ Repairs stop at the first unsafe or failed step.
 
 ## Persistent services
 
-The API repo provides the player API and the preview asset server. Both run from `~/.local/share/localcardboard/dev/current` with the [checkout override](../../deploy/dev/checkout.conf). Without it, they use `~/localcardboard`.
+The player API and preview asset server run from `~/.local/share/localcardboard/dev/current` with the [checkout override](../../deploy/dev/checkout.conf). Without it, they use `~/localcardboard`.
 
 | Service | What it serves | Local address | Tailnet port |
 | --- | --- | --- | --- |
