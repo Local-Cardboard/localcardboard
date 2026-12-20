@@ -12,7 +12,7 @@ mkdir -p "$root" "$HOME/bin" "$HOME/api/docs/api" "$HOME/api/src/tools" "$HOME/a
 # The user can put the large builds on another disk.
 mv "$root" "$HOME/dev-storage"
 ln -sT "$HOME/dev-storage" "$root"
-cp "$here/sync.sh" "$HOME/bin/"
+cp "$here"/{sync,tell}.sh "$HOME/bin/"
 cd "$HOME"
 git config --global user.email dev@example.invalid
 git config --global user.name Test
@@ -40,7 +40,7 @@ fi
 if [[ $1 == run && $2 == build ]]; then
   [[ $* == 'run build -- npm run -s dev:drift -- --fix' ]]
   git rev-parse HEAD >>"$HOME/builds"
-  if [[ -f $HOME/fail-build ]]; then echo 'build failed'; exit 1; fi
+  if [[ -f $HOME/fail-build ]]; then echo 'build failed'; exit "${BUILD_STATUS:-1}"; fi
   if [[ -f $HOME/late-failure ]]; then touch "$HOME/red"; fi
   if [[ -f $HOME/move-api ]]; then
     git -C "$HOME/api" rev-parse HEAD >"$HOME/pinned"
@@ -62,16 +62,25 @@ echo first >bootstrap/.next/BUILD_ID
 echo "first $(git -C api rev-parse HEAD) hash" >bootstrap/.next/lcb-dev-build
 ln -s "$HOME/bootstrap" "$root/current"
 
+cat >bin/journalctl <<'SH'
+#!/bin/bash
+cat "$HOME/log"
+SH
 cat >bin/gh <<'SH'
 #!/bin/bash
+if [[ $1 == workflow && $2 == run && $3 == dev-sync-alert.yml ]]; then
+  echo "$*" >>"$HOME/alerts"
+  exit 0
+fi
 sha=$(git -C "$HOME/api" rev-parse HEAD)
 if [[ -f $HOME/pinned ]]; then sha=$(cat "$HOME/pinned"); fi
 path=repos/Local-Cardboard/localcardboard/actions/workflows/ci.yml/runs
 [[ $1 == api && $2 == "$path?branch=main&event=push&head_sha=$sha&per_page=1" ]] || exit 1
 [[ ! -f $HOME/red ]] || exit 1
 [[ ! -f $HOME/empty ]] || exit 0
+if [[ -f $HOME/no-run ]]; then echo '{"workflow_runs":[]}'; exit 0; fi
 if [[ -f $HOME/stale ]]; then sha=older; fi
-printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"completed","conclusion":"%s"}]}' "$sha" "${CI_RESULT:-success}"
+printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"%s","conclusion":"%s"}]}' "$sha" "${CI_STATUS:-completed}" "${CI_RESULT:-success}"
 SH
 cat >bin/systemctl <<'SH'
 #!/bin/bash
@@ -132,23 +141,57 @@ cat >bin/bun <<'SH'
 touch installed
 SH
 export DATABASE_URL=wrong LCB_SEARCH_SOCKET=wrong
-chmod +x bin/{systemctl,readlink,realpath,curl,check.sh,gh,node,bun}
+chmod +x bin/{systemctl,readlink,realpath,curl,check.sh,gh,journalctl,node,bun}
 realpath "$root/current" >running
 : >restarts
 refuse() {
   local active
   active=$(realpath -e "$root/current")
-  if bin/sync.sh >log 2>&1; then cat log; echo "Expected failure for $1"; exit 1; fi
+  if bin/sync.sh >log 2>&1; then
+    cat log
+    echo "Expected failure for $1"
+    exit 1
+  else
+    status=$?
+  fi
   grep -q "$1" log || { cat log; exit 1; }
   [[ $(realpath -e "$root/current") == "$active" ]]
 }
 
+# Pass the real exit status through the service's offline post-run hook.
+check_alert() {
+  : >alerts
+  SERVICE_RESULT=exit-code EXIT_STATUS=$status bin/tell.sh
+  if [[ $1 == wait ]]; then
+    [[ $status == 75 && ! -s alerts && ! -e $root/failing ]]
+  else
+    [[ $(wc -l <alerts) == 1 && -e $root/told ]]
+    SERVICE_RESULT=success bin/tell.sh
+  fi
+}
+
+# A timer run can overlap a manual dry run.
+(
+  flock -n 8
+  refuse 'another update is running'
+  check_alert wait
+) 8>"$root/sync.lock"
+
+touch no-run
+refuse 'no successful main CI'
+check_alert wait
+rm no-run
+for state in queued in_progress; do
+  CI_STATUS=$state refuse 'no successful main CI'
+  check_alert wait
+done
 for reason in red stale empty; do
   touch "$reason"
   refuse 'no successful main CI run for api'
   rm "$reason"
 done
 CI_RESULT=failure refuse 'no successful main CI run for api'
+check_alert failure
 # A damaged hold must stop with a reason and stay available for inspection.
 offered=$(git -C api rev-parse HEAD)
 for contents in '' "$offered" "$offered $offered" $'bad\n' "$offered"$'\nextra\n'; do
@@ -201,10 +244,15 @@ echo schema >api/drizzle/schema
 commit restored
 touch fail-build
 refuse 'build failed'
+check_alert failure
+# A build tool's own temporary failure is still a failed deployment.
+BUILD_STATUS=75 refuse 'build failed'
+check_alert failure
 [[ ! -e disposable ]]
 rm fail-build
 touch fail-candidate
 refuse 'candidate failed'
+check_alert failure
 [[ ! -e disposable ]]
 rm fail-candidate
 touch late-failure
@@ -213,6 +261,7 @@ refuse 'no successful main CI run for api'
 rm late-failure red
 touch move-api
 refuse 'main moved'
+check_alert wait
 rm move-api pinned
 bin/sync.sh --check
 [[ ! -s restarts && ! -e $root/verified ]]
@@ -221,6 +270,7 @@ git -C bootstrap pull -q --ff-only "$HOME/api" main
 echo "first $(git -C api rev-parse HEAD) hash" >bootstrap/.next/lcb-dev-build
 touch fail-live
 refuse 'Restoring'
+check_alert failure
 [[ $(wc -l <restarts) == 2 && $(tail -1 restarts) == "$HOME/bootstrap" && ! -e $root/verified ]]
 rm fail-live
 api=$(git -C api rev-parse HEAD)
@@ -236,6 +286,7 @@ refuse 'holding a failed release'
 rm "$root/failed"
 touch fail-restart
 refuse 'Restoring'
+check_alert failure
 [[ $(wc -l <restarts) == 4 && ! -L $root/pending ]]
 git -C api commit -q --allow-empty -m retry
 touch fail-path
@@ -373,6 +424,7 @@ git -C api mv apps/api/{src,drizzle} .
 commit return
 touch fail-assets
 refuse Restoring
+check_alert failure
 [[ $(realpath "$root/current") == "$before" && ! -e fail-assets ]]
 echo "$(git -C api rev-parse HEAD) $legacy" >"$root/failed"
 refuse 'holding a failed release'
@@ -413,18 +465,25 @@ export real_git
 real_git=$(command -v git)
 cat >bin/git <<'SH'
 #!/bin/bash
+if [[ $1 == clone && -f $HOME/move-clone ]]; then
+  "$real_git" -C "$HOME/api" commit -q --allow-empty -m moved
+fi
 if [[ $3 == ls-tree ]]; then printf 'partial\0'; exit 1; fi
 exec "$real_git" "$@"
 SH
 chmod +x bin/git
 refuse 'cannot compare backend inputs'
-rm bin/git
+touch move-clone
+refuse 'API moved during checkout'
+check_alert wait
+rm bin/git move-clone
 touch fail-assets
 if bin/sync.sh >log 2>&1; then exit 1; fi
 [[ ! -e fail-assets ]]
 git -C api rev-parse HEAD >pinned
 touch move-live
 refuse 'main moved'
+check_alert wait
 rm move-live pinned
 bin/sync.sh --check
 [[ ! -e $root/observed ]]
@@ -469,20 +528,45 @@ deploy_once() {
   [[ $(cat "$root/verified") == "$revision built" && $(git -C "$root/current" rev-parse HEAD) == "$revision" ]]
 }
 
-# Nested layout. A web edit may be the last of several commits.
+# Documentation alone and together with web changes keeps both releases intact.
+active=$(realpath -e "$root/current")
+served=$(git -C "$active" rev-parse HEAD)
+count=$(wc -l <builds)
+for file in README.md AGENTS.md CLAUDE.md GLOSSARY.md deploy/dev/README.md docs/architecture.md \
+  docs/agents/local-dev.md docs/research/Notes_1.md .agents/skills/verify-localcardboard/SKILL.md \
+  .agents/skills/verify-search-fallback/SKILL.md .agents/skills/verify-localcardboard/features/search.md; do
+  mkdir -p "api/$(dirname "$file")"
+  echo prose >"api/$file"
+done
+commit docs
+touch fail-assets
+if bin/sync.sh >log 2>&1; then exit 1; fi
+[[ ! -e fail-assets && $(cat "$root/observed") != "$(git -C api rev-parse HEAD) $served built" ]]
+bin/sync.sh
+[[ $(cat "$root/observed") == "$(git -C api rev-parse HEAD) $served built" ]]
+[[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 19 ]]
+echo more >>api/README.md
 mkdir -p "$web"
 echo page >"$web/page.tsx"
 commit page
-count=$(wc -l <builds)
-bin/sync.sh | grep 'Web-only'
+bin/sync.sh
+[[ $(cat "$root/observed") == "$(git -C api rev-parse HEAD) $served built" ]]
+[[ $(cat "$root/verified") == "$served built" && $(cat running) == "$active" ]]
+[[ $(realpath -e "$root/previous") == "$before" && $(realpath -e "$root/current") == "$active" ]]
 [[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 19 ]]
 endpoint=api/apps/api/src/endpoint.ts
 echo new >"$endpoint"
 commit missed
+echo update >>api/README.md
+commit docs
+deploy_once
+[[ $(cat "$root/current/src/endpoint.ts") == new ]]
+echo newer >"$endpoint"
+commit missed
 echo blue >"$web/style.css"
 commit style
 deploy_once
-[[ $(cat "$root/current/src/endpoint.ts") == new ]]
+[[ $(cat "$root/current/src/endpoint.ts") == newer ]]
 git -C api mv apps/api/src/endpoint.ts apps/web/app/moved.ts
 commit moved
 echo green >"$web/style.css"
@@ -490,21 +574,29 @@ commit style
 deploy_once
 [[ ! -e $root/current/src/endpoint.ts ]]
 echo mixed >"$endpoint"
+echo mixed >>api/README.md
 echo purple >"$web/style.css"
 commit mixed
 deploy_once
 
-for file in bun.lock apps/web/package.json tsconfig.json apps/web/unknown packages/contracts/index.ts; do
+for file in bun.lock apps/web/package.json tsconfig.json apps/web/unknown packages/contracts/index.ts \
+  docs/api/README.md docs/api/card-trip.ts docs/agents/nested/unknown.md docs/research/run.sh unknown.md; do
   mkdir -p "api/$(dirname "$file")"
   echo changed >"api/$file"
   commit "$file"
   deploy_once
 done
+chmod +x api/README.md
+commit executable-doc
+deploy_once
+ln -sfT README.md api/AGENTS.md
+commit symlink
+deploy_once
 chmod +x "$endpoint"
 commit executable
 deploy_once
 
-# Failed asset health rolls back. Neither a web edit nor its revert can
+# Failed asset health rolls back. No prose or web edit or revert can
 # promote the same failed backend, even with a legacy hold outside clone depth.
 active=$(realpath -e "$root/current")
 receipt=$(cat "$root/verified")
@@ -516,6 +608,9 @@ held=$(git -C api rev-parse HEAD)
 [[ $(cat "$root/failed") == "$held" && $(cat running) == "$active" ]]
 count=$(wc -l <builds)
 switches=$(wc -l <restarts)
+echo change >>api/docs/architecture.md
+commit docs
+refuse 'holding a failed release'
 echo orange >"$web/style.css"
 commit style
 refuse 'holding a failed release'
@@ -523,7 +618,7 @@ echo "$legacy" >"$root/failed"
 refuse 'cannot compare the failed release'
 [[ $(cat "$root/failed") == "$legacy" ]]
 echo "$held $legacy" >"$root/failed"
-git -C api restore --source="$held" apps/web
+git -C api restore --source="$held" apps/web docs/architecture.md
 commit revert
 refuse 'holding a failed release'
 [[ $(cat "$root/failed") == "$held $legacy" && $(cat "$root/verified") == "$receipt" ]]
@@ -544,4 +639,4 @@ commit style
 refuse 'holding a failed release'
 rm "$root/failed"
 deploy_once
-echo 'Passed both layouts, web skips, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'
+echo 'Passed both layouts, web and documentation skips, immediate alerts, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'

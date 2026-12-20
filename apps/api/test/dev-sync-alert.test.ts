@@ -8,20 +8,24 @@ const STREAK = {
   served: "2".repeat(40),
 };
 
-// Linear holding `existing` under the title. Each created issue lands in `created`.
-function linear(existing: { state: string; identifier: string }[] = []) {
+const TITLE = "The dev API sync failed";
+const OLD_TITLE = "The dev API sync has been failing for over an hour";
+
+function linear(existing: { title: string; state: string; identifier: string }[] = []) {
   const created: { title: string; description: string }[] = [];
   const send = async (query: string, variables: Record<string, unknown>) => {
     if (!query.includes("issueCreate") && !query.includes("issueRelationCreate")) {
       return {
         issues: {
-          nodes: existing.map((issue, n) => ({
-            id: `id-${n}`,
-            identifier: issue.identifier,
-            url: `https://linear.app/${issue.identifier}`,
-            createdAt: `2026-12-0${n + 1}T00:00:00Z`,
-            state: { type: issue.state },
-          })),
+          nodes: existing
+            .filter((issue) => issue.title === variables.title)
+            .map((issue, n) => ({
+              id: `id-${n}`,
+              identifier: issue.identifier,
+              url: `https://linear.app/${issue.identifier}`,
+              createdAt: `2026-12-0${n + 1}T00:00:00Z`,
+              state: { type: issue.state },
+            })),
         },
       };
     }
@@ -50,8 +54,9 @@ describe("the dev sync alert", () => {
     expect(await fileStreak(STREAK, send)).toBe("Filed LCB-9: https://linear.app/LCB-9");
     expect(created).toHaveLength(1);
     const [issue] = created;
-    expect(issue!.title).toBe("The dev API sync has been failing for over an hour");
+    expect(issue!.title).toBe(TITLE);
     const text = issue!.description;
+    expect(text).not.toMatch(/hour|every run/i);
     expect(text).toMatch(/^\*\*What's wrong:\*\* /);
     for (const part of [STREAK.reason, STREAK.since, STREAK.api, STREAK.served]) {
       expect(text).toContain(part);
@@ -65,14 +70,16 @@ describe("the dev sync alert", () => {
     expect(text).toContain("Filed by: GitHub Actions");
   });
 
-  it("adds nothing while an issue with the title is open", async () => {
-    const { send, created } = linear([{ state: "started", identifier: "LCB-5" }]);
+  it.each([TITLE, OLD_TITLE])("adds nothing while %s is open", async (title) => {
+    const { send, created } = linear([{ title, state: "started", identifier: "LCB-5" }]);
     expect(await fileStreak(STREAK, send)).toMatch(/^LCB-5 is open/);
     expect(created).toEqual([]);
   });
 
   it("names the closed issue from an earlier streak", async () => {
-    const { send, created } = linear([{ state: "completed", identifier: "LCB-5" }]);
+    const { send, created } = linear([
+      { title: OLD_TITLE, state: "completed", identifier: "LCB-5" },
+    ]);
     expect(await fileStreak(STREAK, send)).toMatch(/linked to LCB-5/);
     expect(created[0]!.description).toContain("filed before as [LCB-5]");
   });

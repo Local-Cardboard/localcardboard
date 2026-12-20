@@ -1,8 +1,7 @@
 name: Dev sync alert
 
-# Files one Linear issue in LCB's Triage when the shared dev API's updater has failed for over
-# an hour (LCB-385). deploy/dev/tell.sh on the dev machine starts it at most once a day per streak of failed
-# runs, with gh. While an issue with the fixed title is open, a run adds nothing.
+# deploy/dev/tell.sh requests this on the first failed dev update and daily
+# while failures continue (LCB-385). An open Linear issue suppresses duplicates.
 on:
   workflow_dispatch:
     inputs:
