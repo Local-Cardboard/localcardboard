@@ -66,7 +66,9 @@ offer() {
 replace() {
   local source=$1 file=$2 target mode=700
   target=$(destination "$file")
-  if cmp -s "$source/$file" "$target"; then return; fi
+  # In a Bash 5.2 EXIT trap a bare return can inherit the failed startup's
+  # status and abort restoration before we reach the remaining files.
+  if cmp -s "$source/$file" "$target"; then return 0; fi
   if [[ $target == "$conf/"* ]]; then mode=600; fi
   install -m "$mode" "$source/$file" "$target.next"
   mv -Tf "$target.next" "$target"
