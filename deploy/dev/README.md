@@ -49,6 +49,7 @@ A dry run never queues an install. If anything changed, sync hands off the stage
 The path unit starts the [upgrade service](lcb-dev-upgrade.service) when `updater-pending` appears, including at login after an interruption. Leave the path enabled even during a deployment pause.
 
 The guard takes the sync lock, checks Git modes and contents, Bash and Node syntax and both units, saves all six originals and rechecks push CI and `main`.
+A changed `sync.sh` must also pass `--check-main` for the same commit within 60 seconds. If it fails, the installed updater rechecks the push so a CI wait or moving branch can defer the upgrade.
 It replaces only changed files by rename and reloads systemd only for unit changes. It starts the sync service under the lock. Both the updater and its alert hook must acknowledge startup without deploying or clearing a failure streak.
 Only a changed, running timer needs a restart. The previous files remain in `updater-previous/old`.
 The guard and its two units stay outside the automatic replacement set. Changes to those recovery files or to the set of managed files need another manual installation.
@@ -56,7 +57,7 @@ The guard and its two units stay outside the automatic replacement set. Changes 
 ### If the upgrade fails
 
 Read both journals above. A CI wait or moving branch defers the install. A validation failure leaves the installed files alone.
-On installation or startup failure the guard restores the saved files, including changed units, even if the new sync service cannot start.
+On installation or startup failure the guard restores the saved files, including changed units, even if the new sync service cannot start. It stops any active startup probe so the next timer run can start the restored updater.
 After interruption the path unit runs the guard again. It checks an untouched queue or rolls back an unfinished attempt. The next normal sync can retry the same files unless the guard already recorded a failure before rollback.
 A failure in the later API build or health checks follows [API rollback](../../docs/agents/local-dev.md#update-the-dev-api) and keeps the new updater.
 

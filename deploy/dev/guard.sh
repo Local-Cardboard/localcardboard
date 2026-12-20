@@ -79,6 +79,11 @@ restore() {
   echo 'Restoring the previous updater.' >&2
   for file in "${files[@]}"; do replace "$pending/old" "$file"; done
   if [[ -e $pending/reload ]]; then systemctl --user daemon-reload; fi
+  # Reloading a unit leaves an active probe running. The timer needs it stopped.
+  if [[ -e $pending/probe ]]; then
+    systemctl --user stop "$service"
+    wait_for_sync
+  fi
   if [[ -e $pending/restart ]]; then
     # A pause during an interrupted install takes precedence over recovery.
     local enabled
@@ -111,7 +116,7 @@ wait_for_sync() {
   while true; do
     state=$(systemctl --user show "$service" -p ActiveState --value)
     case $state in
-      inactive|failed) return ;;
+      inactive|failed) return 0 ;;
       activating|deactivating) sleep 1 ;;
       *) stop "unexpected sync state $state" ;;
     esac
@@ -164,12 +169,23 @@ if ! cmp -s "$pending/$timer" "$conf/$timer"; then
   state=$(systemctl --user show "$timer" -p ActiveState --value)
   if [[ $state == active ]]; then touch "$pending/restart"; fi
 fi
-# A late CI wait or a moving branch is not a rejected updater.
-bin/sync.sh --check-main "$revision" || {
-  status=$?
-  rm "$pending/attempt"
-  exit "$status"
+# Only the installed updater decides whether the push still qualifies.
+check_main() {
+  bin/sync.sh --check-main "$revision" || {
+    status=$?
+    rm "$pending/attempt"
+    exit "$status"
+  }
 }
+check_main
+if ! cmp -s bin/sync.sh "$pending/sync.sh"; then
+  # The replacement must be able to validate its own successor.
+  chmod 700 "$pending/sync.sh"
+  timeout -k 5 60 "$pending/sync.sh" --check-main "$revision" || {
+    check_main # A late CI wait or moving main must not put the files on hold.
+    stop 'replacement failed --check-main'
+  }
+fi
 mv -T "$pending/backup" "$pending/old"
 for file in "${files[@]}"; do replace "$pending" "$file"; done
 if [[ -e $pending/reload ]]; then
