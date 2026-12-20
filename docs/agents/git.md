@@ -1,5 +1,7 @@
 # Git and CI
 
+Use Conventional Commits for commit subjects and PR titles. Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descriptions.
+
 ## Shared hooks across worktrees
 
 Linked worktrees share both hooks. A frozen install in a checkout older than [the shared hook config](../../simple-git-hooks.mjs) overwrites them and can let an unchecked push through from `apps/api`.
