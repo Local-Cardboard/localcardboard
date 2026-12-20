@@ -170,6 +170,13 @@ check_alert() {
   fi
 }
 
+# A timer run can overlap a manual dry run.
+(
+  flock -n 8
+  refuse 'another update is running'
+  check_alert wait
+) 8>"$root/sync.lock"
+
 touch no-run
 refuse 'no successful main CI'
 check_alert wait

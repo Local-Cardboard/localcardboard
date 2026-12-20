@@ -15,7 +15,7 @@ if [[ ${SERVICE_RESULT:-} == success ]]; then
   rm -f told
   exit 0
 fi
-# sync.sh exits 75 while waiting for CI or when main moves. Neither means recovery.
+# A deferred update (exit 75) neither starts nor clears a failure streak.
 if [[ ${SERVICE_RESULT:-} == exit-code && ${EXIT_STATUS:-} == 75 ]]; then exit 0; fi
 if [[ ! -e failing ]]; then
   rm -f told

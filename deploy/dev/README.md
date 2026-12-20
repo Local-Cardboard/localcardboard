@@ -108,7 +108,7 @@ See [operation and rollback](../../docs/agents/local-dev.md#update-the-dev-api).
 
 After each service run, [tell.sh](tell.sh) tracks failures in `~/.local/share/localcardboard/dev` without changing the service result. Check file modification times.
 
-- Exit status 75 means the push run has yet to appear or finish, or `main` moved during checkout or verification. The update stops and leaves both files alone. Failed CI and errors reading CI still count as failures.
+- Exit status 75 means another run holds the lock, push CI has yet to appear or finish, or `main` moved during checkout or verification. The update stops and leaves both files alone. Failed CI and errors reading CI still count as failures.
 - `failing` marks the first failure, which immediately requests the [workflow](../../.github/workflows/dev-sync-alert.yml). A failed dispatch retries on the next failure. Check the service journal and the GitHub CLI permissions above.
 - `told` marks the last dispatch GitHub accepted. Check the Actions log to see whether Linear created an issue. Even if the job fails immediately, the next dispatch waits for a failed run more than 24 hours after acceptance.
 - A successful update check clears both files. It leaves the issue open.

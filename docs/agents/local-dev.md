@@ -21,7 +21,7 @@ Changes under `docs/api/`, unknown Markdown paths, symlinks, executable files, m
 **Investigate before retrying.** Read the journal back to the first failure.
 Even with the timer paused, manual starts of `lcb-dev-sync.service` count toward the same failure streak.
 On the first failure, [tell.sh](../../deploy/dev/tell.sh) immediately requests [Dev sync alert](../../.github/workflows/dev-sync-alert.yml).
-Waiting for push CI or seeing `main` advance during verification defers the update without starting or clearing a failure streak.
+The updater defers without starting or clearing a failure streak if another run holds the lock, push CI is pending or `main` advances during verification.
 A completed CI failure, a failed build, a service startup failure or a failed health check triggers the alert even if rollback succeeds.
 After GitHub accepts a dispatch, the next one in that streak needs a failure more than 24 hours later.
 The workflow opens a Linear issue unless it finds an open match.

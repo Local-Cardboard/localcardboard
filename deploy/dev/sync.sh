@@ -48,7 +48,10 @@ cd "$configured"
 # including when the user symlinks the dev directory to another disk.
 root=$(pwd -P)
 exec 9>sync.lock
-flock -n 9 || exit 1
+flock -n -E 75 9 || {
+  [[ $? == 75 ]] || stop 'cannot acquire the update lock'
+  defer 'another update is running'
+}
 
 # Each release contains a whole checkout in api/. Service links point directly
 # at its backend, so a switch or rollback also selects the right .next and tools.
