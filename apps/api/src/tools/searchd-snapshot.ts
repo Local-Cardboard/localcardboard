@@ -6,8 +6,9 @@ import { parseArgs } from "node:util";
 import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
 import { getDatabaseUrl } from "@/lib/env";
 
-export const BINARY = "searchd/target/release/lcb-search";
-const SNAPSHOT = "searchd/target/search.lcb-snap.bin";
+const TARGET = join(import.meta.dirname, "../../searchd/target");
+export const BINARY = join(TARGET, "release/lcb-search");
+const SNAPSHOT = join(TARGET, "search.lcb-snap.bin");
 
 export function runSnapshot(argv: string[]): number {
   const { values } = parseArgs({

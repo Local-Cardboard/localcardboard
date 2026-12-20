@@ -78,5 +78,8 @@ await withDownloadFolder("gazetteer", async (folder) => {
   if (unused.size)
     throw new Error(`No Census row to rename: ${[...unused].join("; ").replaceAll("\t", ", ")}`);
   for (const row of zips) lines.push([row[0], "", row[5], row[6]].join("\t"));
-  await writeFile("data/places.tsv", lines.sort().join("\n") + "\n");
+  await writeFile(
+    new URL("../../data/places.tsv", import.meta.url),
+    lines.sort().join("\n") + "\n",
+  );
 });

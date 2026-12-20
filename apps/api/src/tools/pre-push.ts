@@ -8,8 +8,9 @@ type Check = { name: string; command: string; args: string[] };
 const NO_COMMIT = /^0+$/;
 const TYPESCRIPT = /\.(ts|tsx|mts|cts)$/;
 const JAVASCRIPT = /\.(js|jsx|mjs|cjs)$/;
-const FORMAT_SETTINGS = new Set([".oxfmtrc.jsonc", "package.json", "bun.lock"]);
+const FORMAT_SETTINGS = new Set([".gitignore", ".oxfmtrc.jsonc", "package.json", "bun.lock"]);
 const LINT_SETTINGS = new Set([
+  ".gitignore",
   "oxlint.config.ts",
   "oxlint-local-rules.mjs",
   "tsconfig.json",
@@ -108,7 +109,7 @@ function bin(name: string): string {
 function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks: Check[] } {
   const all = changed === "all";
   const paths = all ? [] : [...changed];
-  const settings = paths.map((path) => path.replace(/^apps\/(api|web)\//, ""));
+  const settings = paths.map((path) => path.replace(/^(?:apps|packages)\/[^/]+\//, ""));
   const present = paths.filter((path) => existsSync(path));
   const code = all || paths.some(isCode);
   const checks: Check[] = [];
@@ -138,12 +139,12 @@ function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks:
   }
 
   if (code) {
-    const args = ["--noEmit", "--incremental", "false"];
-    checks.push({ name: "typecheck", command: bin("tsrs"), args });
+    const args = ["check", "--no-script"];
+    checks.push({ name: "typecheck", command: "bun", args });
     for (const project of projects) {
       checks.push({
         name: `typecheck ${project}`,
-        command: bin("tsrs"),
+        command: "bun",
         args: [...args, "--project", project],
       });
     }
@@ -202,7 +203,7 @@ const started = performance.now();
 const scope = changed === "all" ? "every file" : `${changed.size} changed path(s)`;
 const names = checks.map((check) => check.name).join(", ");
 console.log(`pre-push: ${names} on ${scope}`);
-// tsrs and Oxlint's type-aware rules read the route types next typegen writes.
+// Bun and Oxlint's type-aware rules read the route types next typegen writes.
 const results = [];
 if (typegen) {
   const args = api ? ["typegen", api] : ["typegen"];

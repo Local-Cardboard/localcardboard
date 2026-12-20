@@ -5,6 +5,7 @@
   "sortPackageJson": false,
   "ignorePatterns": [
     ".next/",
+    "next-env.d.ts",
     "coverage/",
     "apps/api/drizzle/",
     "node_modules/",

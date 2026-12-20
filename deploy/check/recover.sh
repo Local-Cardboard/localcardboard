@@ -116,10 +116,11 @@ file=$(app "$binary" check --snapshot "$snapshot" | node -p "JSON.parse(require(
 [[ $file == "$generation" && $file =~ ^[0-9a-f]{64}$ ]] || fail 'unconfirmed snapshot'
 
 echo "Verified generation $generation"
+next=$(node -p 'require.resolve("next/dist/bin/next")')
 systemd-run --quiet --collect --unit="$site" --uid=rehearsal --working-directory=/checkout/apps/api \
   -p StandardOutput=append:"$dir/web.log" -p StandardError=append:"$dir/web.log" \
   -E NODE_ENV=production -E LCB_DB_IDLE_CONNECTIONS=keep -E LCB_SEARCH_FALLBACK=off -E LCB_SEARCH_SOCKET="$socket" -E DATABASE_URL="$url" \
-  /usr/local/bin/node /checkout/node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1
+  /usr/local/bin/node "$next" start -p 3000 -H 127.0.0.1
 trap 'systemctl stop "$site" "$search"' EXIT
 wait_for curl -qfs --noproxy '*' --max-time 5 -o "$dir/health" http://127.0.0.1:3000/api/health ||
   fail "$site did not complete a health request"

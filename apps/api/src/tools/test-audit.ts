@@ -5,8 +5,9 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import ts from "typescript";
 import { z } from "zod";
+import { apiBin } from "./api-paths.ts";
 
-const ROOT = process.cwd();
+const ROOT = existsSync("apps/api/package.json") ? resolve("apps/api") : process.cwd();
 
 const USAGE = `Usage: npm run audit:tests -- [options]
 
@@ -134,7 +135,7 @@ const DB_IDENTIFIERS = new Set([
 ]);
 
 function analyzeStatic(file: string): StaticMetrics {
-  const text = readFileSync(file, "utf8");
+  const text = readFileSync(join(ROOT, file), "utf8");
   const lines = text.split("\n").length;
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 
@@ -364,7 +365,7 @@ function runVitestTimings(): {
   console.error("Running Vitest to capture per-test timings...");
   try {
     const result = spawnSync(
-      resolve("../../node_modules/.bin/vitest"),
+      apiBin("vitest"),
       ["run", "--reporter=json", `--outputFile=${jsonPath}`],
       { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] },
     );
@@ -450,7 +451,7 @@ if (values.help) {
   process.exit(0);
 }
 
-const testFiles = globSync("test/**/*.test.{ts,tsx}").sort();
+const testFiles = globSync("test/**/*.test.{ts,tsx}", { cwd: ROOT }).sort();
 let vitestReport: VitestReport | undefined;
 let vitestExitStatus = 0;
 

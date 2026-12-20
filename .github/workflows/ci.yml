@@ -23,8 +23,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Each push checks its own diff. Only newer runs of the same PR can supersede one another.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # On a push to main it looks for a CI job on the merged PR's head that passed
@@ -140,6 +141,7 @@ jobs:
       contents: read
     env:
       NEXT_TELEMETRY_DISABLED: "1"
+      RUST_VERSION: "1.100.1"
     steps:
       - name: Show live main CI
         id: main-status
@@ -281,11 +283,12 @@ jobs:
           check_paths dependencies bun.lock bunfig.toml
           check_paths rust_dependencies apps/api/searchd/Cargo.lock apps/api/searchd/Cargo.toml
           check_paths rust \
-            apps/api/searchd/ apps/api/drizzle/ apps/api/src/db/ apps/api/src/tools/searchd-snapshot.ts \
+            apps/api/searchd/ apps/api/drizzle/ apps/api/src/db/ apps/api/src/tools/searchd-snapshot.ts apps/api/src/tools/api-paths.ts \
             apps/api/src/app/api/search/ apps/api/src/app/api/suggest/ apps/api/src/app/api/health/ apps/api/src/app/api/daemon-failure.ts \
             apps/api/src/imports/ apps/api/src/lib/stock-import.ts apps/api/src/lib/stock-file.ts apps/api/src/lib/shop-import.ts apps/api/test/import-command.test.ts \
             apps/api/src/lib/scryfall/import.ts apps/api/src/lib/scryfall/tag-import.ts apps/api/src/lib/mtgjson/import.ts \
-            apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts apps/api/src/lib/scryfall/languages.ts \
+            apps/api/src/lib/scryfall/{languages,printings,shapes,tags}.ts apps/api/src/lib/search-area.ts \
+            apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts \
             apps/api/data/hidden-tags.json apps/api/src/lib/hidden-tag-file.ts apps/api/data/land-lists.json apps/api/src/lib/land-list-file.ts \
             apps/api/test/search-coverage.test.ts apps/api/test/search-daemon.test.ts apps/api/test/search-publication.test.ts apps/api/test/search-daemon-fixture.ts \
             apps/api/test/db.ts apps/api/test/search-fixtures.ts apps/api/test/scryfall-fixtures.ts \
@@ -342,12 +345,13 @@ jobs:
             exit 1
           fi
 
+      # Keep this advisory until it has run cleanly on both sets of deployment scripts.
       - name: Dev updater ShellCheck (warning)
         if: steps.changes.outputs.backend == 'true'
         continue-on-error: true
         run: |
-          if ! shellcheck deploy/dev/*.sh; then
-            echo "::warning title=Dev updater::Check the ShellCheck output for deploy/dev/*.sh."
+          if ! shellcheck deploy/dev/*.sh deploy/check/*.sh; then
+            echo "::warning title=Deployment scripts::Check the ShellCheck output for deploy/dev and deploy/check."
             exit 1
           fi
 
@@ -401,8 +405,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       # A new check warns first. continue-on-error shows a failure as an
       # annotation and leaves the job, and Record the tested tree, green. Added Dec 7,
@@ -428,11 +432,11 @@ jobs:
           }
           trap warn_skipped EXIT
           if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.1 --component clippy,rustfmt
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" --component clippy,rustfmt
             export PATH="$HOME/.cargo/bin:$PATH"
           else
-            rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
-            rustup default 1.100.1
+            rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
+            rustup default "$RUST_VERSION"
           fi
           cargo build --locked
           test -x target/debug/lcb-search

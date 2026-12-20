@@ -141,12 +141,15 @@ recover() {
   rm pending
 }
 
-finish_verification() {
+finish_verification() (
   local app
   app=$(api_directory "$1/api")
-  (cd "$app" && src/tools/lcb-verify.sh cleanup)
+  cd "$app"
+  # An interrupted release from the old updater still uses the default home.
+  if [[ -d $1/verify ]]; then export LCB_VERIFY_HOME="$1/verify"; fi
+  src/tools/lcb-verify.sh cleanup
   rm "$1/verifying"
-}
+)
 
 # A failed lookup must never make an active release look disposable.
 discard_release() {
@@ -298,6 +301,8 @@ else
     cd "$candidate"
     # Only this disposable database may be migrated. The real database is checked read-only.
     verify=src/tools/lcb-verify.sh
+    export LCB_VERIFY_HOME="$release/verify"
+    mkdir "$LCB_VERIFY_HOME"
     touch "$release/verifying"
     "$verify" launch --empty
     "$verify" run build -- npm run -s dev:drift -- --fix

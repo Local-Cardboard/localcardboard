@@ -148,7 +148,7 @@ function describe(streak: Streak, before: Issue | undefined): string {
 +++ Agent notes
 
 - Guide: [update the dev API](${GUIDE}#update-the-dev-api). A contract change needs [a recorded check](${GUIDE}#check-a-changed-contract).
-- Evidence: \`journalctl --user -u lcb-dev-sync.service -n 30\` on the dev machine.
+- Evidence: \`journalctl --user -u lcb-dev-sync.service -u lcb-dev-upgrade.service -n 30\` on the dev machine.
 - Related: LCB-385${before ? `, ${before.identifier}` : ""}.
 
 +++`;

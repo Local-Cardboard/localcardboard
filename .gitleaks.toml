@@ -62,11 +62,18 @@ regexes = ['''^postgres://user:pass@$''']
 paths = ['''^(apps/api/)?searchd/src/main\.rs$''']
 
 [[rules.allowlists]]
-description = "A made-up address that a test reads back from DATABASE_URL."
+description = "Made-up DATABASE_URL values for testing environment parsing and database pool settings."
 condition = "AND"
 regexTarget = "match"
 regexes = ['''^postgres://user:pass@$''']
-paths = ['''^(apps/api/)?test/env\.test\.ts$''']
+paths = ['''^(apps/api/)?test/(env|db-client)\.test\.ts$''']
+
+[[rules.allowlists]]
+description = "The drift test uses a deliberately unreachable database to check password redaction."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgresql://user:secret@$''']
+paths = ['''^(apps/api/)?test/dev-drift\.test\.ts$''']
 
 [[rules.allowlists]]
 description = "A made-up address that a test checks stays out of an error message. db.example.com is a name nobody can own."
@@ -125,7 +132,7 @@ paths = [
   '''^docs/api/cards\.md$''',
   '''^docs/audit/backend-architecture-audit\.md$''',
   '''^docs/audit/evidence/(0-card-trip|1-journey)\.txt$''',
-  '''^(apps/api/)?test/(card-details|card-endpoint|card-offer|card-stock|pools)\.test\.ts$''',
+  '''^(apps/api/)?test/(card-default-printing|card-details|card-endpoint|card-offer|card-stock|contract|pools)\.test\.ts$''',
 ]
 
 [[allowlists]]

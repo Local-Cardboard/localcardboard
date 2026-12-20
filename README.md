@@ -3,6 +3,7 @@
 Local Cardboard helps Magic players find cards in stock nearby, compare shop prices and buy at the shop. The Tulsa pilot is in development. Live stock feeds are planned.
 
 Use Node 24 and Bun 1.4.4. Run `bun install --frozen-lockfile` at the root. Commit the single root lockfile when dependencies change.
+Deployment hosts also need the full install for `tsx` and `drizzle-kit`.
 
 | Workspace | What belongs here |
 | --- | --- |

@@ -129,7 +129,7 @@ $B exec "/checkout/deploy/check/schedule-stock.sh $FIRST"
 $B exec "systemctl list-timers 'lcb-*'"
 ```
 
-Both timers start now. The import runs daily at 6 am America/Chicago. The [check](../../deploy/check/check-stock.ts) runs at minute 01 and every five minutes after. By 6 am each day from `FIRST`, require an accepted file dated since local midnight. A late file counts for its own day. An empty list counts. Rejection or unconfirmed publication can alert before the first deadline.
+Both timers start now. The import runs daily at 6 am America/Chicago. The [check](../../apps/api/src/tools/check-stock.ts) runs at minute 01 and every five minutes after. By 6 am each day from `FIRST`, require an accepted file dated since local midnight. A late file counts for its own day. An empty list counts. Rejection or unconfirmed publication can alert before the first deadline.
 
 Run this check now and after every retry. Initially expect `missed` and one local alert. Read the latest journal entry for the current cause. The capture starts at the first alert and records one alert and one recovery per incident, even across restarts.
 
@@ -207,9 +207,13 @@ BOX
 Start the source site. Require `ok: true` and `searches: "postgres"` before the first visit.
 
 ```bash
-$B exec 'systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout/apps/api \
+$B exec 'bash -se' <<'BOX'
+cd /checkout/apps/api
+next=$(node -p 'require.resolve("next/dist/bin/next")')
+systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout/apps/api \
   -E NODE_ENV=production -E LCB_DB_IDLE_CONNECTIONS=keep -E DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
-  /usr/local/bin/node /checkout/node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1'
+  /usr/local/bin/node "$next" start -p 3000 -H 127.0.0.1
+BOX
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```
 

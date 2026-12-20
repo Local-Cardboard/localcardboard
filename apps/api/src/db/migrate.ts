@@ -6,6 +6,7 @@ import { Client } from "pg";
 import { getDatabaseUrl } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { ROW_KIND } from "@/lib/search/suggest-keys";
+import { API_ROOT, apiBin } from "@/tools/api-paths";
 import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "./card-names";
 import { importRunLock } from "./import-run";
 import { rows } from "./query";
@@ -77,12 +78,13 @@ async function main() {
   const retry = args.length === 1 && args[0] === "--retry-vacuum";
   if (args.length > 0 && !retry) {
     throw new Error(
-      "db:migrate accepts only --retry-vacuum. Use npx drizzle-kit migrate for Drizzle flags.",
+      "db:migrate accepts only --retry-vacuum. For Drizzle flags, run npx drizzle-kit migrate from apps/api.",
     );
   }
 
   const databaseUrl = getDatabaseUrl();
-  const migration = spawnSync("../../node_modules/.bin/drizzle-kit", ["migrate"], {
+  const migration = spawnSync(apiBin("drizzle-kit"), ["migrate"], {
+    cwd: API_ROOT,
     stdio: "inherit",
   });
   if (migration.error) throw migration.error;

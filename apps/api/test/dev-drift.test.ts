@@ -75,6 +75,8 @@ beforeEach(() => {
     { mode: 0o755 },
   );
   mkdirSync(join(origin, "src/app"), { recursive: true });
+  mkdirSync(join(origin, "src/tools"));
+  writeFileSync(join(origin, "src/tools/lcb-verify.sh"), "");
   writeFileSync(join(origin, INPUT), "first\n");
   writeFileSync(join(origin, ".gitignore"), ".next/\nnode_modules/\n");
   writeFileSync(
@@ -144,10 +146,41 @@ it("keeps an untracked file when the fast-forward would overwrite it", () => {
   expect(calls()).toEqual([]);
 });
 
+function moveApi() {
+  const api = join(origin, "apps/api");
+  mkdirSync(api, { recursive: true });
+  for (const path of ["src", "drizzle", "package.json"])
+    renameSync(join(origin, path), join(api, path));
+  writeFileSync(join(origin, "package.json"), "{}");
+}
+
+it("stops before fixing or checking the wrong directory across an API move", () => {
+  const before = git(checkout, "rev-parse", "HEAD");
+  moveApi();
+  commit(origin);
+  expect(drift("--fix").out).toContain("apps/api");
+  expect(git(checkout, "rev-parse", "HEAD")).toBe(before);
+
+  git(checkout, "pull", "-q", "--ff-only");
+  const moved = git(checkout, "rev-parse", "HEAD");
+  writeFileSync(join(origin, "change"), "");
+  commit(origin);
+  for (const flag of ["--no-fetch", "--fix"]) {
+    const { code, out } = drift(flag);
+    expect(code, out).toBe(1);
+    expect(out).toContain("apps/api");
+    expect(out).not.toMatch(/Dependencies:|Migrations:|Build:/);
+    expect(git(checkout, "rev-parse", "HEAD")).toBe(moved);
+  }
+  expect(calls()).toEqual([]);
+});
+
 it("reports untracked files across the repository from apps/api", () => {
+  moveApi();
+  commit(origin);
+  git(checkout, "pull", "-q", "--ff-only");
   const root = checkout;
   checkout = join(root, "apps/api");
-  mkdirSync(checkout, { recursive: true });
   mkdirSync(join(root, "apps/web"));
   const paths = ["notes.txt", "apps/api/local file.txt", "apps/web/draft.tsx"];
   for (const path of paths) writeFileSync(join(root, path), "mine");
@@ -171,8 +204,8 @@ it("never repairs against a cached or unreachable remote", () => {
   expect(calls()).toEqual([]);
 });
 
-it("reports other checks when the database setting is invalid without printing it", () => {
-  env.DATABASE_URL = "postgresql://user:secret@invalid:port/db";
+it("reports other checks when the database is unreachable without printing its address", () => {
+  env.DATABASE_URL = "postgresql://user:secret@localhost/db?host=/nonexistent";
   const { code, out } = drift();
   expect(code, out).toBe(1);
   expect(out).not.toContain("secret");
@@ -190,17 +223,15 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
   });
 
   it("checks the moved API build against the repository commit, lockfile and both manifests", () => {
-    const api = join(origin, "apps/api");
-    mkdirSync(api, { recursive: true });
-    for (const path of ["src", "drizzle", "package.json"])
-      renameSync(join(origin, path), join(api, path));
-    writeFileSync(join(origin, "package.json"), "{}");
+    moveApi();
+    mkdirSync(join(origin, "apps/api/data"));
+    writeFileSync(join(origin, "apps/api/data/places.tsv"), "places");
     writeFileSync(
       join(origin, "bun.lock"),
       JSON.stringify({
         workspaces: {
           "": { dependencies: { example: "1.0.0" } },
-          "apps/api": { dependencies: { local: "2.0.0" } },
+          "apps/api": { dependencies: { example: "1.0.0", local: "2.0.0" } },
         },
       }),
     );
@@ -216,13 +247,21 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
     expect(readFileSync(join(checkout, ".next/lcb-dev-build"), "utf8")).toContain(head);
     expect(existsSync(join(root, ".next"))).toBe(false);
     expect(drift("--no-fetch").code).toBe(0);
-    for (const path of ["bun.lock", "package.json", "apps/api/package.json", "apps/api/" + INPUT]) {
+    for (const path of [
+      "bun.lock",
+      "package.json",
+      "apps/api/package.json",
+      "apps/api/data/places.tsv",
+      "apps/api/" + INPUT,
+    ]) {
       appendFileSync(join(root, path), "\n");
       expect(drift("--no-fetch").out, path).toContain("Build: STALE");
       git(root, "restore", path);
     }
     writeFileSync(join(local, "package.json"), '{"version":"1.0.0"}');
     expect(drift("--no-fetch").out).toContain("missing or mismatched: local");
+    rmSync(join(root, "node_modules/example/package.json"));
+    expect(drift("--no-fetch").out).toContain("missing or mismatched: example, local\n");
     expect(calls()).toEqual(["build"]);
   });
 

@@ -2,14 +2,14 @@
 
 Use this only on the Linux dev machine with the [two user services](../../docs/agents/local-dev.md#persistent-services).
 It needs Node 24, Bun, Git, the GitHub CLI with read access to `Local-Cardboard/localcardboard` and its Actions runs, local Postgres with permission to create a disposable database, curl, jq, ss and flock.
-The GitHub CLI must also be able to start a workflow in the API repo, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. See [alert troubleshooting](#troubleshoot-the-linear-alert).
+The GitHub CLI must also be able to start a workflow in this repository, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. See [alert troubleshooting](#troubleshoot-the-linear-alert).
 Start both services from their working directory using their package scripts.
 Hardcoded paths under `./node_modules` can break when Bun installs tools such as `tsx` at the repository root above `apps/api`.
 The original checkout needs a working build stamped by `dev:drift` in the API directory (the repository root or `apps/api`).
 Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
 
-Run these checks from the API repo. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.
-The [failure tests](test-sync.sh) use one local API repo and stand-ins for CI, builds and services.
+Run these checks from the repository root. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.
+The [failure tests](test-sync.sh) use one local repository and stand-ins for CI, builds and services.
 They check both layouts, documentation and web skips, missed backend changes, CI, receipts, holds, contract and migration checks, failed builds, moving branches, rollback and interruption.
 The [alert tests](test-tell.sh) use a fake journal, Git and GitHub to check dispatch, retries and recovery offline.
 The [route tests](../../apps/api/test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
@@ -24,10 +24,10 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sy
 
 ## Upgrade an existing installation
 
-Run one final manual installation after this change merges and the latest push to `main` passes CI.
-Go straight from the version before #1106. No intermediate installation is needed.
+Once the latest push to `main` passes CI, run the manual installation once to pick up the guard's startup timeout.
+This includes installations with automatic upgrades enabled. You can upgrade directly from before #1106.
 Keep both [service overrides](checkout.conf) pointed at `current`.
-Use the root of a separate clean checkout of the latest API `main`, outside the running, previous and pending builds.
+Run from the root of a separate clean checkout of `main`, outside the running, previous and pending builds.
 
 ```sh
 deploy/dev/upgrade.sh
@@ -50,7 +50,7 @@ The path unit starts the [upgrade service](lcb-dev-upgrade.service) when `update
 
 The guard takes the sync lock, checks Git modes and contents, Bash and Node syntax and both units, saves all six originals and rechecks push CI and `main`.
 A changed `sync.sh` must also pass `--check-main` for the same commit within 60 seconds. If it fails, the installed updater rechecks the push so a CI wait or moving branch can defer the upgrade.
-It replaces only changed files by rename and reloads systemd only for unit changes. It starts the sync service under the lock. Both the updater and its alert hook must acknowledge startup without deploying or clearing a failure streak.
+It replaces only changed files by rename and reloads systemd only for unit changes. It starts the sync service under the lock. Both the updater and its alert hook must acknowledge startup within 60 seconds without deploying or clearing a failure streak.
 Only a changed, running timer needs a restart. The previous files remain in `updater-previous/old`.
 The guard and its two units stay outside the automatic replacement set. Changes to those recovery files or to the set of managed files need another manual installation.
 
