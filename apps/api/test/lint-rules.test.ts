@@ -63,7 +63,7 @@ function plan(): Planned[] {
     }
   }
   for (const { path, banned, allowed = [] } of IMPORT_BANS) {
-    const lines = Object.values(banned).map((line, index) => line.replace("$", `seed${index}`));
+    const lines = Object.values(banned).map((line, index) => line.replaceAll("$", `seed${index}`));
     if (lines.length > 0) {
       const kept = lines.map((_, index) => `seed${index}`).join(", ");
       planned.push({
