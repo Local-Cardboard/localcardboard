@@ -206,15 +206,15 @@ if [[ -L pending || -L staged ]]; then
   [[ $# == 0 ]] || stop 'interrupted update needs a normal run'
   cleanup
 fi
-if [[ $# == 0 ]]; then refresh_search; fi
 old=$(realpath -e current)
 old_checkout=$(git -C "$old" rev-parse --show-toplevel)
 [[ $(api_directory "$old_checkout") == "$old" ]] || stop 'current does not point to the API directory'
+read -r id served _ <current/.next/lcb-dev-build
+check_current
+if [[ $# == 0 ]]; then refresh_search; fi
 api=$(main_head)
 [[ $api =~ ^[a-f0-9]{40}$ ]] || stop 'missing main revision'
 echo "Checking API $api"
-read -r id served _ <current/.next/lcb-dev-build
-check_current
 
 # Both the old two-commit hold and the current one start with the failed API commit.
 failed_api=

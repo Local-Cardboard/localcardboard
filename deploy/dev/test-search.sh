@@ -31,13 +31,19 @@ cat >bin/systemctl <<'SH'
 [[ $* == '--user start lcb-searchd.service' || $* == '--user stop lcb-searchd.service' ]] || exit 1
 echo "$2" >>"$HOME/log"
 SH
+# Like Cargo with an older checkout, keep the last binary until it is cleaned.
 cat >bin/cargo <<'SH'
 #!/bin/bash
-[[ $* == 'build --release --locked --manifest-path searchd/Cargo.toml' ]] || exit 1
-echo build >>"$HOME/log"
-[[ ! -f $HOME/fail-build ]] || exit 1
-mkdir -p "$CARGO_TARGET_DIR/release"
-cp searchd/main.rs "$CARGO_TARGET_DIR/release/lcb-search"
+built="$CARGO_TARGET_DIR/release/lcb-search"
+case $* in
+  'clean --release --locked -p lcb-search --manifest-path searchd/Cargo.toml') rm -f "$built" ;;
+  'build --release --locked --manifest-path searchd/Cargo.toml')
+    echo build >>"$HOME/log"
+    [[ ! -f $HOME/fail-build ]] || exit 1
+    mkdir -p "${built%/*}"
+    [[ -f $built ]] || cp searchd/main.rs "$built" ;;
+  *) exit 1 ;;
+esac
 SH
 cat >bin/node <<'SH'
 #!/bin/bash
@@ -49,7 +55,7 @@ search="$HOME/.local/share/localcardboard/search"
 case $4 in
   src/db/search/closed-sql.ts) cat "$HOME/plan" ;;
   src/tools/searchd-snapshot.ts)
-    [[ ${*:5} == "--binary $search/target/release/lcb-search --out $search/next.bin" ]] || exit 1
+    [[ ${*:5} == "--binary $search/lcb-search --out $search/next.bin" ]] || exit 1
     echo snapshot >>"$HOME/log"
     echo "built by $(cat "$6")" >"$search/next.bin" ;;
   src/db/publish-search.ts)
@@ -71,7 +77,7 @@ expect() {
   api/deploy/dev/search.sh >out 2>&1 || result=$?
   [[ $result == "$1" && $(xargs <log) == "$2" ]] || { echo "Expected $1 [$2], got $result [$(xargs <log)]"; cat out; exit 1; }
 }
-full='build snapshot stop start publish'
+full='stop build snapshot start publish'
 
 echo ok >status
 expect 0 "$full"
@@ -98,12 +104,12 @@ expect 0 "$full"
 echo note >api/README.md
 commit note
 expect 0 ''
-# A failed build leaves the serving daemon alone and tries again next time.
+# A failed build leaves searches to Postgres and tries again next time.
 echo broken >api/apps/api/searchd/main.rs
 commit broken
 touch fail-build
-expect 1 build
-[[ $(cat "$dir/lcb-search") == newer ]]
+expect 1 'stop build'
+[[ ! -e $dir/search.lcb-snap.bin ]] # An API restart cannot bring the old daemon back.
 rm fail-build
 expect 0 "$full"
 # A daemon that stays behind fails and is rebuilt until it works, even after going back to

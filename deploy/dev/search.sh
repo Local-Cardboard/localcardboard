@@ -26,17 +26,21 @@ daemon_status() {
     http://127.0.0.1:3000/api/health | jq -er '.checks[] | select(.name == "daemon").status'
 }
 
-# Build beside the serving files, so searches leave the daemon only for the restart.
+# Stop the old daemon first. Its answers may not match this release, and health cannot tell.
+# Postgres answers until the new one is published, even if the build fails.
 rebuild() {
-  CARGO_TARGET_DIR="$dir/target" cargo build --release --locked --manifest-path searchd/Cargo.toml
-  tool src/tools/searchd-snapshot.ts --binary "$dir/target/release/lcb-search" --out "$dir/next.bin"
-  install -m 700 "$dir/target/release/lcb-search" "$dir/lcb-search.next"
   # Wait for a publisher that is still writing. It would put the old snapshot back.
   exec 8>>"$snapshot.lock"
   flock 8
-  rm -f "$dir/built" # It describes the files replaced below, which going back must rebuild.
+  # Without these, going back rebuilds and an API restart cannot bring the old daemon back.
+  rm -f "$dir/built" "$snapshot"
   systemctl --user stop "$unit"
-  mv -Tf "$dir/lcb-search.next" "$dir/lcb-search"
+  # Cargo compares file times, so going back to an older checkout would keep the newer binary.
+  export CARGO_TARGET_DIR="$dir/target"
+  cargo clean --release --locked -p lcb-search --manifest-path searchd/Cargo.toml
+  cargo build --release --locked --manifest-path searchd/Cargo.toml
+  install -m 700 "$dir/target/release/lcb-search" "$dir/lcb-search"
+  tool src/tools/searchd-snapshot.ts --binary "$dir/lcb-search" --out "$dir/next.bin"
   mv -Tf "$dir/next.bin" "$snapshot"
   exec 8>&-
 }

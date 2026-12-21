@@ -147,7 +147,7 @@ The sync builds the daemon and its first snapshot. Expect `searches: "daemon"`. 
 Every normal sync then runs [search.sh](search.sh) from the release it serves, even while an update waits or is held. A new release runs its own copy again after the switch.
 
 - **Saved data.** Imports and `dev-stock` record a search revision. The next sync publishes it, usually within five minutes. Until then Postgres answers with the new data. Health reports `stale` and `ok: false`.
-- **Daemon changes.** The sync rebuilds the daemon and snapshot when `searchd`, `drizzle` or the snapshot queries change. `built` in `~/.local/share/localcardboard/search` records the last inputs that served correctly.
+- **Daemon changes.** The sync rebuilds the daemon and snapshot when `searchd`, `drizzle` or the snapshot queries change. Postgres answers from the start of a rebuild until its data is published. `built` in `~/.local/share/localcardboard/search` records the last inputs that served correctly.
 - **Direct SQL.** Edits to shops, stock or cards leave no revision, so the daemon keeps the old data. Remove `built` from that folder and start `lcb-dev-sync.service` to rebuild.
 - **Failures.** A failed refresh never holds back an API update. The sync finishes its other work, then stops with `the search daemon refresh failed` and [alerts](#troubleshoot-the-linear-alert). Look for `Search refresh stopped` in its journal.
 

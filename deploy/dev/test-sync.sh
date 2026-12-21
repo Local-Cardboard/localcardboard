@@ -678,7 +678,7 @@ bin/sync.sh | grep 'Already serving'
 bin/sync.sh --check
 served=$(git -C api rev-parse HEAD)
 [[ $(cat refreshes) == "$served" ]]
-# Saved data still reaches the daemon while an update waits. Only the refresh failure alerts.
+# Saved data still reaches the daemon while an update waits. The next full run reports a failure.
 echo waiting >"$endpoint"
 commit waiting
 CI_STATUS=in_progress refuse 'no successful main CI'
