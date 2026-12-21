@@ -7,6 +7,10 @@ Every commit subject and PR title must use Conventional Commits with a scope in 
 - `docs(agents): require scopes in commit subjects and PR titles`
 - `fix(api): preserve slashes in card names`
 
+The [PR title check](../../.github/workflows/pr-title.yml) warns on opens, edits, pushes, reopens and transitions to ready for review. Use a lowercase type and a scope made of lowercase letters or digits, with optional hyphens between words. Breaking changes can use `feat(api)!: description`.
+
+GitHub defaults the squash commit subject to the PR title. Keep that title when merging. Check individual commit subjects yourself.
+
 Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descriptions.
 
 ## Worktree setup and shared hooks
