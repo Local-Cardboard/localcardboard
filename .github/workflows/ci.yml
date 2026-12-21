@@ -359,6 +359,20 @@ jobs:
         if: steps.changes.outputs.backend == 'true'
         run: npm run lint
 
+      # The rules on trial in oxlint.config.ts (CANDIDATES), over both apps. A new check
+      # warns first: continue-on-error shows a finding as an annotation and leaves the
+      # job, and Record the tested tree, green. Added Dec 21, 2026. A rule joins the
+      # blocking rules after two clean weeks.
+      - name: Lint candidates (warning)
+        if: steps.changes.outputs.backend == 'true' || steps.changes.outputs.web == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          if ! npm run lint:candidates; then
+            echo "::warning title=Lint candidates::A rule on trial reported a finding. Read this step's output."
+            exit 1
+          fi
+
       - name: Typecheck
         if: steps.changes.outputs.backend == 'true'
         run: npm run typecheck

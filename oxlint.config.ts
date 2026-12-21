@@ -9,6 +9,29 @@ const at = (level: "error" | "warn", rules: string) =>
       .map((rule) => [rule, level]),
   );
 
+// Rules on trial: `npm run lint:candidates` and CI's Lint candidates step report them, and
+// neither can block a merge. Each reports code that is wrong however it was meant and
+// that the type checker accepts, and none reports anything in the repository as it is
+// (docs/research/lint-rules.md). A rule moves to the rules below once the step has two
+// clean weeks (docs/agents/git.md), with its seed in apps/api/test/lint-fixtures.ts.
+const ON_TRIAL = process.env.LINT_CANDIDATES === "1";
+const trial = (rules: string) => (ON_TRIAL ? at("warn", rules) : {});
+const CANDIDATES = `
+  for-direction no-compare-neg-zero no-cond-assign no-constant-condition no-debugger
+  no-dupe-else-if no-duplicate-case no-empty-character-class no-empty-pattern no-eval
+  no-ex-assign no-global-assign no-invalid-regexp no-loss-of-precision
+  no-misleading-character-class no-self-assign no-sparse-arrays no-unassigned-vars
+  no-unreachable no-unsafe-finally no-unused-labels no-unused-private-class-members
+  no-useless-backreference require-yield
+  unicorn/no-invalid-fetch-options unicorn/no-invalid-remove-event-listener
+  oxc/bad-char-at-comparison oxc/bad-match-all-arg oxc/bad-min-max-func
+  oxc/bad-replace-all-arg oxc/const-comparisons oxc/erasing-op oxc/missing-throw
+  oxc/number-arg-out-of-range oxc/uninvoked-array-callback`;
+// The candidates that read TypeScript's types.
+const TYPED_CANDIDATES = `
+  typescript/no-array-delete typescript/no-for-in-array typescript/no-implied-eval
+  typescript/no-unsafe-unary-minus`;
+
 const nestedSql = {
   selector:
     "TaggedTemplateExpression[tag.name='sql'] > TemplateLiteral > CallExpression CallExpression",
@@ -224,7 +247,7 @@ const testExports = {
 };
 
 export default defineConfig({
-  plugins: ["typescript", "import"],
+  plugins: ["typescript", "import", ...(ON_TRIAL ? (["unicorn", "oxc", "vitest"] as const) : [])],
   jsPlugins: ["./tools/lint/oxlint-local-rules.mjs"],
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
@@ -254,8 +277,12 @@ export default defineConfig({
       typescript/no-this-alias typescript/no-unnecessary-type-constraint
       typescript/no-unsafe-declaration-merging typescript/no-unsafe-function-type
       typescript/no-wrapper-object-types typescript/prefer-as-const
-      typescript/prefer-namespace-keyword typescript/triple-slash-reference`,
+      typescript/triple-slash-reference`,
     ),
+    ...trial(CANDIDATES),
+    // An expect() with no matcher, or one nobody awaits, checks nothing. Vitest's expect
+    // takes a message as its second argument.
+    ...(ON_TRIAL ? { "vitest/valid-expect": ["warn", { maxArgs: 2 }] as const } : {}),
     ...at("warn", "no-unused-vars import/no-anonymous-default-export"),
     "no-unused-expressions": [
       "warn",
@@ -283,8 +310,9 @@ export default defineConfig({
       // Rules that need TypeScript's types, from tsrs-lint when `npm run lint` passes
       // --type-aware: a promise nobody awaits (postgres.js 4, #457, will reject a
       // statement sent after its transaction ends), an async function where a plain
-      // callback goes, and a switch that misses a case. Not typescript-eslint's presets:
-      // tried Nov 18, 2026, their 164 findings were noise but for one.
+      // callback goes, and a switch that misses a case. Not typescript-eslint's
+      // recommended-type-checked preset: its other 19 rules reported 476 findings in
+      // TypeScript files on Dec 21, 2026, none of them a defect (docs/research/lint-rules.md).
       files: ["**/*.{ts,tsx,mts}"],
       rules: {
         ...at(
@@ -295,6 +323,7 @@ export default defineConfig({
           "error",
           { considerDefaultExhaustiveForUnions: true },
         ],
+        ...trial(TYPED_CANDIDATES),
       },
     },
     {
