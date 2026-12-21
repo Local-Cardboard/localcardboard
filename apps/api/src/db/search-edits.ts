@@ -9,8 +9,6 @@ import { snapshotPlan } from "./search/closed-sql";
 const seenState = z.object({
   stock: z.string(),
   cards: z.string(),
-  revision: z.string(),
-  full: z.string(),
 });
 type State = z.infer<typeof seenState>;
 
@@ -30,18 +28,16 @@ export async function readSearchState(db: Db): Promise<State> {
       FROM pg_stat_user_tables WHERE schemaname = 'public'
     )
     SELECT md5(string_agg(line, ',' ORDER BY line) FILTER (WHERE ${stockSql} ~ name)) AS stock,
-      md5(string_agg(line, ',' ORDER BY line) FILTER (WHERE ${cardSql} ~ name)) AS cards,
-      coalesce((SELECT revision FROM search_publication), 0)::text AS revision,
-      coalesce((SELECT full_revision FROM search_publication), 0)::text AS full
+      md5(string_agg(line, ',' ORDER BY line) FILTER (WHERE ${cardSql} ~ name)) AS cards
     FROM counted`,
   );
   return seenState.parse(state);
 }
 
-// Imports record a revision with their data. Rows that changed without one were edited directly.
-export function missedRefresh(seen: State | undefined, now: State) {
-  if (!seen || (now.cards !== seen.cards && now.full === seen.full)) return "full";
-  return now.stock !== seen.stock && now.revision === seen.revision ? "stock" : null;
+// Never skip this for an import's own revision. It may have been published before a later edit.
+export function refreshFor(seen: State | undefined, now: State) {
+  if (now.cards !== seen?.cards) return "full";
+  return now.stock === seen.stock ? null : "stock";
 }
 
 function parseSeen(text: string | undefined) {
@@ -56,11 +52,10 @@ if (import.meta.main) {
   try {
     const db = getDb();
     const now = await readSearchState(db);
-    const refresh = missedRefresh(parseSeen(process.argv[2]), now);
+    const refresh = refreshFor(parseSeen(process.argv[2]), now);
     if (refresh) {
-      now.revision = String(await recordSearchChange(db, refresh));
-      if (refresh === "full") now.full = now.revision;
-      console.error(`Search data changed outside an import. Recorded a ${refresh} refresh.`);
+      await recordSearchChange(db, refresh);
+      console.error(`Search data changed since the last refresh. Recorded a ${refresh} refresh.`);
     }
     console.log(JSON.stringify(now));
   } catch (error) {
