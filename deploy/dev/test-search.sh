@@ -54,6 +54,14 @@ search="$HOME/.local/share/localcardboard/search"
 [[ -z ${DATABASE_URL:-} && $USER == "$(id -un)" && $LCB_SEARCH_SOCKET == "$search/search.sock" ]] || exit 1
 case $4 in
   src/db/search/closed-sql.ts) cat "$HOME/plan" ;;
+  # A changed edits file is a direct edit unless the revision moved too.
+  src/db/search-edits.ts)
+    read -r edits revision <"$HOME/data"
+    if [[ $5 == *"\"revision\":\"$revision\""* && $5 != *"\"$edits\""* ]]; then
+      echo "$edits $((++revision))" >"$HOME/data"
+      echo stale >"$HOME/status"
+    fi
+    echo "{\"stock\":\"$edits\",\"revision\":\"$revision\"}" ;;
   src/tools/searchd-snapshot.ts)
     [[ ${*:5} == "--binary $search/lcb-search --out $search/next.bin" ]] || exit 1
     echo snapshot >>"$HOME/log"
@@ -68,7 +76,7 @@ esac
 SH
 chmod +x bin/*
 echo plan >plan
-python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$dir/search.sock"
+echo 'none 1' >data
 : >busy
 # Compare the steps taken, in order.
 expect() {
@@ -91,6 +99,18 @@ echo stale >status
 expect 0 'start publish start publish start publish'
 echo failed >status
 expect 0 'start publish'
+# So does a direct SQL edit. A failed publish leaves it unseen, and an import's edit is its own.
+echo 'edited 1' >data
+printf 'x\nx\nx\n' >busy
+expect 1 'start publish start publish start publish'
+grep -q none "$dir/seen"
+expect 0 'start publish'
+grep -q edited "$dir/seen"
+expect 0 ''
+echo 'imported 3' >data
+expect 0 'start publish'
+grep -q '"3"' "$dir/seen"
+expect 0 ''
 # The binary, the tables and the queries each need a new build. Other code doesn't.
 echo newer >api/apps/api/searchd/main.rs
 commit daemon

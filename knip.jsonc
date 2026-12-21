@@ -22,7 +22,7 @@
         "src/tools/card-database-tests.mjs!",
         "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
         "src/db/migrate.ts!",
-        "src/db/publish-search.ts!",
+        "src/db/{publish-search,search-edits}.ts!",
         "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
         "src/lib/deck/command.ts!",
         "src/tools/{check-stock,gazetteer,contract-types,deck-bench,dev-assets-server,dev-drift,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",

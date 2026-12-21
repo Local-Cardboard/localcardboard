@@ -56,10 +56,19 @@ fi
 plan=$(tool src/db/search/closed-sql.ts)
 plan=$(git hash-object --stdin <<<"$plan")
 inputs="$(git rev-parse HEAD:./searchd) $(git rev-parse HEAD:./drizzle) $plan"
+# Direct SQL edits leave no search revision, so record one for them. Save what we saw only once
+# it is served, or a failed run would hide an edit from the next.
+seen=$(cat "$dir/seen" 2>/dev/null) || seen=
+now=$(tool src/db/search-edits.ts "$seen")
+served() {
+  echo "$now" >"$dir/seen.next"
+  mv -Tf "$dir/seen.next" "$dir/seen"
+}
 if [[ ! -f $dir/built || $(cat "$dir/built") != "$inputs" ]]; then
   echo 'Rebuilding the search daemon for this release.'
   rebuild
-elif [[ $status == ok ]]; then
+elif [[ $status == ok && $(jq .revision <<<"$now") == "$(jq .revision <<<"${seen:-null}")" ]]; then
+  served
   echo 'The search daemon is up to date.'
   exit 0
 fi
@@ -67,16 +76,13 @@ fi
 # An import can hold the publication lock or save again while we publish.
 for _ in 1 2 3; do
   systemctl --user start "$unit"
-  for _ in {1..50}; do
-    [[ ! -S $socket ]] || break
-    sleep 0.1
-  done
   tool src/db/publish-search.ts --binary "$dir/lcb-search" --out "$snapshot" --socket "$socket" || true
   sleep "${SEARCH_HEALTH_WAIT:-6}" # The API keeps each health answer for 5 seconds.
   status=$(daemon_status) || status=unknown
   if [[ $status == ok ]]; then
     echo "$inputs" >"$dir/built.next"
     mv -Tf "$dir/built.next" "$dir/built"
+    served
     echo 'The search daemon serves the latest data.'
     exit 0
   fi
