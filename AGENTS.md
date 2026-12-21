@@ -6,7 +6,7 @@ Local Cardboard helps Magic players find cards at local shops.
 - `apps/web` holds the player website. Use the [frontend commands and checks](README.md#player-frontend).
 - `packages/contracts` re-exports [shared API types](docs/api/README.md#use-the-contract). Change schemas in `apps/api` and check both apps.
 
-Use plain language. Challenge assumptions and justify recommendations with evidence. Give short choices for trade-offs.
+Challenge assumptions and justify recommendations with empirical evidence. Give short choices for trade-offs.
 
 Use the shared [glossary](GLOSSARY.md) across both apps when discussing the product, naming features or writing player-facing text. “Card” can mean a Magic card or a UI component. Use context and name the specific part in your reply. If “make the cards smaller” could mean the [result tiles or just the card images](GLOSSARY.md#search-results), ask which before editing.
 

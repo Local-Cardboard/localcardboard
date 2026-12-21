@@ -1,0 +1,68 @@
+name: Health reviews
+
+on:
+  workflow_run:
+    workflows: ["Weekly health"]
+    branches: [main]
+    types: [completed]
+  schedule:
+    # First of each month, after midnight in Chicago.
+    - cron: "17 14 1 * *"
+
+permissions: {}
+
+jobs:
+  notify:
+    # Include failed reports. Never check out code from the triggering run.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' ||
+       github.event.workflow_run.path == '.github/workflows/weekly-health.yml')
+    runs-on: ubuntu-24.04
+    environment: ci-alerts
+    permissions:
+      id-token: write
+    timeout-minutes: 5
+    steps:
+      - name: Join the tailnet for this review
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.T3_HEALTH_TS_CLIENT_ID }}
+          audience: ${{ secrets.T3_HEALTH_TS_AUDIENCE }}
+          tags: tag:lcb-health
+          args: --accept-dns=false --shields-up
+          use-cache: "false"
+      - name: Request the T3 review
+        env:
+          REPORT: ${{ github.event_name == 'schedule' && 'monthly' || 'weekly' }}
+          RUN_ID: ${{ github.event.workflow_run.id || github.run_id }}
+          WEBHOOK: >-
+            ${{ github.event_name == 'schedule' && secrets.T3_MONTHLY_HEALTH_URL ||
+                github.event_name == 'workflow_run' && secrets.T3_WEEKLY_HEALTH_URL || '' }}
+        run: |
+          if [[ -z "$WEBHOOK" ]]; then
+            echo "::error::Missing $REPORT webhook in ci-alerts"
+            exit 1
+          fi
+          # The private HTTP endpoint must only be reached through Tailscale.
+          # T3 deduplicates deliveries by run ID, including retries.
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --interface tailscale0 --noproxy '*' --proto '=http' \
+            --max-time 20 --retry 3 --retry-max-time 90 \
+            --json "{\"report\":\"$REPORT\",\"run_id\":\"$RUN_ID\"}" "$WEBHOOK") || {
+            # Keep private endpoint details out of the log.
+            code=$?
+            case "$code" in
+              6) reason="could not resolve host" ;;
+              7) reason="could not connect" ;;
+              28) reason="request timed out" ;;
+              45) reason="could not use the Tailscale interface" ;;
+              *) reason="request failed" ;;
+            esac
+            echo "::error::T3 $REPORT delivery failed, $reason (curl exit $code)"
+            exit "$code"
+          }
+          if [[ "$status" != 2?? ]]; then
+            echo "::error::T3 rejected the $REPORT review (HTTP $status)"
+            exit 1
+          fi
