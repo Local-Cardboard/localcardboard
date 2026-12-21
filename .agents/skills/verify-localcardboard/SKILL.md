@@ -9,9 +9,9 @@ Choose a recipe in [Player journeys](../../../docs/agents/journeys.md). Follow i
 
 ## Launch
 
-Use Bash at the checkout root with [dependencies installed](../../../docs/agents/git.md#worktree-setup-and-shared-hooks), Node 24, jq and Postgres with PostGIS. The daemon needs `cargo` and the site needs Linux `ss` from iproute2.
+Use Bash at the checkout root with [dependencies installed](../../../docs/agents/git.md#worktree-setup-and-shared-hooks), Node 24, jq and Postgres with PostGIS. The daemon needs `cargo` and the API server needs Linux `ss` from iproute2.
 
-The launcher runs commands in `apps/api`. Paths passed to `$V run` are relative to that directory. Use absolute paths for input files you create.
+The launcher runs commands in `apps/api`. Its `web` commands, `dev site` and `prod site` labels and `web.log` all refer to the API server. The player [site](../../../GLOSSARY.md#product-and-people) runs separately in `apps/web`. Paths passed to `$V run` are relative to that directory. Use absolute paths for input files you create.
 
 Launch normally clones `localcardboard` on `/var/run/postgresql`, port 5432. For a private server, first export its socket directory as `PGHOST` and port as `PGPORT`. Keep both and `LCB_VERIFY_HOME` unchanged through cleanup.
 
@@ -20,15 +20,15 @@ V=apps/api/src/tools/lcb-verify.sh
 $V doctor
 ```
 
-Check the run folder and database. `MISSING` (exit 1) is normal before first launch. The full checkout path identifies the run. Agents in one checkout share it. Leave another agent's run alone. Never drive the source database, the shared site on port 3000 or a daemon this run didn't start.
+Check the run folder and database. `MISSING` (exit 1) is normal before first launch. The full checkout path identifies the run. Agents in one checkout share it. Leave another agent's run alone. Never drive the source database, the shared API on port 3000 or a daemon this run didn't start.
 
 ```sh
 $V launch --daemon --web
 ```
 
-Start each recipe from this baseline unless its preconditions say otherwise. Launch ends with doctor. Require exit 0. Check migrations, commit changes, card file date and row counts. Use real cards and made-up stock at Tulsa shops.
+Start each recipe from this baseline unless its preconditions say otherwise. Launch ends with doctor. Require exit 0. Check migrations, commit changes, card file date and row counts. Use real cards and made-up stock at pilot shops.
 
-Check `search` for the PID and socket of this run's daemon. It should say `answered a stats probe`. Confirm `dev site` says `search configured for daemon`. That records the site's settings at startup. [Prove the search path](#prove-the-search-path) separately.
+Check `search` for the PID and socket of this run's daemon. It should say `answered a stats probe`. Confirm `dev site` says `search configured for daemon`. That records the API server's settings at startup. [Prove the search path](#prove-the-search-path) separately.
 
 - For shops without cards, use `$V launch --empty`. Leave off `--daemon` until there is card data.
   The [first migration](../../../apps/api/drizzle/20261028034101_enable_extensions/migration.sql) runs `CREATE EXTENSION IF NOT EXISTS` for `postgis` and `pg_trgm`. Both must be available on the server. The launch role needs permission to install any extension the new copy didn't inherit from `template1`. `CREATEDB` alone may be insufficient, especially for PostGIS. If `migrate.log` shows an extension permission error, have the administrator install that extension in the verified copy and rerun `$V launch --empty`.
@@ -48,18 +48,18 @@ Run `$V doctor` after a failure. Relaunch keeps a verified copy, uses the flags 
 - Run recipe commands on the copy. Keep quotes and flags intact. Replace placeholders like `<port>` from doctor. Use one Bash shell for steps that share variables. Single-quote literal searches. See `$V help` for syntax.
 - Names and counts can change daily. Read exact values from the copy with `$V sql`. After writes, follow the recipe's restore steps or [clean up](#cleanup) and relaunch before another recipe.
 - Run [tests](../../../docs/agents/testing.md) outside the copy and its environment. They reset tables.
-- Use `curl -q` to ignore local settings. Never follow a shop redirect or retry a counted visit. Use synthetic decks and saved fixtures. Agents must never contact Moxfield or pass a deck link to any command.
+- Use `curl -q` to ignore local settings. Never follow a shop redirect or retry a shop link. Use synthetic decks and saved fixtures. Agents must never contact Moxfield or pass a deck link to any command.
 - Check the [external request rules](../../../docs/agents/data-sources.md) before card, price or tag imports, `scryfall:get`, `scryfall:search` or `side-by-side` without `--ours`. These can contact Scryfall or MTGJSON. Shop and stock imports read local files.
 - Run imports through `$V run`. Check [publication](../../../docs/agents/database.md#refresh-search-after-an-import) and search before rebuilding. Exit 1 can follow a commit. Replay a failed stock refresh if generations still match. A held full build needs [explicit publication](../../../docs/agents/database.md#publish-pending-imports) or `LCB_SEARCH_FULL_BUILD=allow` for one import.
 - After direct SQL changes or `dev-stock`, refresh a running daemon before searching. Use `$V daemon snapshot --stock-only` for shops or stock alone and `$V daemon snapshot` for other search data. Preserve intentional stale states until the recipe checks them.
 
-### Site
+### API server
 
-Build with `$V web prod` and rebuild on `STALE`. Use this local production site for all timings and for HTTP checks unless the recipe specifies dev. Read `BASE` from doctor's `prod site` line and `RUN` from `run folder` for the journey examples.
+Build with `$V web prod` and rebuild on `STALE`. Use this local production build of the API for all timings and for HTTP checks unless the recipe specifies dev. Read `BASE` from doctor's `prod site` line and `RUN` from `run folder` for the journey examples.
 
 The suggestion benchmark also overwrites `apps/api/.next`. Run `$V web stop` before `$V run bench -- npm run bench:suggest`, then rebuild.
 
-If the site started before the daemon, restart with `$V web start` for dev or `$V web start prod` for production. Each start clears `web.log` and can change ports. Save needed log evidence first and read the new URL from doctor.
+If the API server started before the daemon, restart with `$V web start` for dev or `$V web start prod` for production. Each start clears `web.log` and can change ports. Save needed log evidence first and read the new URL from doctor.
 
 Use only nonsecret `NAME=value` overrides with `web start`. They last one start. State and status list names, but process arguments can expose values. With overrides, even HTTP 500 can pass readiness. Check the actual response.
 
@@ -67,11 +67,11 @@ Use only nonsecret `NAME=value` overrides with `web start`. They last one start.
 
 Use a quiet copy and a fresh request that needs a lookup, such as `bolt` or a `lightn` suggestion. Check the expected cards or names. A refusal, timeout, cached answer or Postgres-only route cannot prove daemon use.
 
-- **Daemon.** Confirm the run's socket is configured. Use `LCB_SEARCH_FALLBACK=off $V search bolt` or prefix the recipe's suggestion command the same way. For HTTP, start the site with `$V web start prod LCB_SEARCH_FALLBACK=off` (omit `prod` for dev). Prefixing curl cannot change the server. Require a successful result and daemon activity. Without a socket, even `off` leaves searches to Postgres.
-- **Postgres alone.** Clear the socket for the lookup with `$V run pg -- env LCB_SEARCH_SOCKET= npm run -s search -- bolt` or for the site with `$V web start prod LCB_SEARCH_SOCKET=`. Compare results on unchanged data.
+- **Daemon.** Confirm the run's socket is configured. Use `LCB_SEARCH_FALLBACK=off $V search bolt` or prefix the recipe's suggestion command the same way. For HTTP, start the API server with `$V web start prod LCB_SEARCH_FALLBACK=off` (omit `prod` for dev). Prefixing curl cannot change the server. Require a successful result and daemon activity. Without a socket, even `off` leaves searches to Postgres.
+- **Postgres alone.** Clear the socket for the lookup with `$V run pg -- env LCB_SEARCH_SOCKET= npm run -s search -- bolt` or for the API server with `$V web start prod LCB_SEARCH_SOCKET=`. Compare results on unchanged data.
 - **Fallback.** Keep the socket configured and follow the [daemon recipe](features/search-daemon.md). With the daemon stopped, expect the same result with default fallback and a daemon error with fallback off.
 
-Record the settings, result, `search daemon:` line and any fallback warning from stderr or `web.log`. Restart any daemon you stopped and clear site overrides with a plain restart.
+Record the settings, result, `search daemon:` line and any fallback warning from stderr or `web.log`. Restart any daemon you stopped and clear API server overrides with a plain restart.
 
 Counts include unrelated traffic, busy replies and errors. `stats probe failed` means a reading was unavailable. `Reply count unverified` means the daemon PID changed or the counters couldn't be compared. Neither means zero replies. Check the command result or HTTP response for success or failure.
 

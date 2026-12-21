@@ -2,7 +2,7 @@
 
 ## 1. Context and scope
 
-Local Cardboard helps Magic players find the right printing nearby, compare shop prices and buy at the shop. The Tulsa pilot is in development. Ronny decides product rules and visual direction.
+Local Cardboard helps Magic players find the right printing nearby, compare shop prices and buy at the shop. The local pilot is in development. The maintainer decides product rules and visual direction.
 
 Search is free and account-free. We sell no cards and run no ads. Never favor a shop for payment, clicks or exclusivity. Respect the player's filters and sort choices. Keep the order of shops and results deterministic and explainable.
 
@@ -10,7 +10,7 @@ The [player API](api/README.md) owns inventory, pricing, matching and deck alloc
 
 ### Launch scope still to verify
 
-Multi-shop deck assembly and trip optimization remain in launch scope. Ronny still needs to decide whether the Tulsa pilot requires both. Today's [deck check](../apps/api/src/lib/deck/cover.ts) scores each shop separately. Adding those totals can count the same request twice.
+Multi-shop deck assembly and trip optimization remain in launch scope. The maintainer still needs to decide whether the local pilot requires both. Today's [deck check](../apps/api/src/lib/deck/cover.ts) scores each shop separately. Adding those totals can count the same request twice.
 
 The API must maximize coverage across shops within the player's budget, stop and travel limits. Honor shop, printing, finish, condition and language choices. Never allocate a copy twice or claim the best plan from incomplete stock. Test small cases against every possible allocation.
 
@@ -60,9 +60,9 @@ If publication stays pending or the daemon is unavailable, [search](../apps/api/
 
 The [file importer](../apps/api/src/lib/stock-file.ts) expects exact Scryfall printing IDs. No live feed is connected. All routes should feed one [stock model](../GLOSSARY.md#stock) so search, card details and deck checks agree. Label [made-up stock](api/README.md#made-up-stock-in-development) everywhere in development and keep it out of production.
 
-- **Freshness** depends on the shop's route. A line's last update is the list's arrival time, even for unchanged copies. For files, preserve the [modified time](agents/database.md#shops-and-stock). Importing, publishing or reading a list later cannot make it fresher. Card and deck lines show this date. Search prices omit it.
+- **Freshness** depends on the shop's route. A listing's last update is the list's arrival time, even for unchanged copies. For files, preserve the [modified time](agents/database.md#shops-and-stock). Importing, publishing or reading a list later cannot make it fresher. Card and deck replies show this date for each listing. Search prices omit it.
 - **[Coverage](api/README.md#page-through-results)** counts listed shops in the area that ever sent an accepted list, even an empty or old one. Distinguish no shops, missing reports and no reported copies. A client once showed zero copies for unchecked shops. When [`shopsLeftOut`](../apps/api/test/deck-endpoint.test.ts) is positive, show how many shops the deck check missed.
-- **Availability** comes from the latest listing of each line. A newer complete list withdraws omitted lines that source still owns. An empty list withdraws all of them. Never add counts across sources or revive older listings on withdrawal.
+- **Availability** comes from the latest report for each listing. A newer complete list withdraws omitted listings that source still owns. An empty list withdraws all of them. Never add counts across sources or restore an earlier report on withdrawal.
 
 An in-stock flag without a count means at least one copy. [Deck checks](../GLOSSARY.md#decks) count one and flag possible undercounts. Unpriced copies help cover a deck but stay out of the subtotal. Never treat an unknown price as zero.
 
@@ -72,9 +72,9 @@ An in-stock flag without a count means at least one copy. [Deck checks](../GLOSS
 
 Use only a route the shop agrees to. Store access requires a shop-issued read-only API key kept on the server. Never scrape any storefront, even with permission.
 
-Keep private contacts in the shop tracker. Hours and weekly events come from shops or web-search drafts Ronny confirms, never from shop websites, Google Maps or Facebook.
+Keep private contacts in the shop tracker. Hours and weekly events come from shops or web-search drafts the maintainer confirms, never from shop websites, Google Maps or Facebook.
 
-Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cover multiple printings. Test unmatched lines and unexpectedly empty exports before they can withdraw real stock. Check [search results and shop links together](agents/journeys.md#publish-stock). Before the first shop goes live, prove [delivery alerts](agents/server.md#rehearse-a-missed-stock-delivery) reach Ronny and set up escalation. Rehearsal alerts stay local.
+Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cover multiple printings. Test unmatched lines and unexpectedly empty exports before they can withdraw real stock. Check [search results and shop links together](agents/journeys.md#publish-stock). Before the first shop goes live, prove [delivery alerts](agents/server.md#rehearse-a-missed-stock-delivery) reach the maintainer and set up escalation. Rehearsal alerts stay local.
 
 ## 5. Licensing and data terms
 
@@ -98,7 +98,7 @@ No tracking pixels, fingerprinting or session replay. Keep real player data out 
 
 **Decks.** POST lists and links only on explicit browser submission. Only players retry links. The browser may resend a paste once, only after the short wait requested in a [busy reply](api/README.md#wait-and-resend). A lost reply requires a new submission for either.
 
-Browsers can silently repeat a POST. One process can [share a check](../GLOSSARY.md#decks) across players for byte-identical submissions. It can hold a salted digest and reply in memory for up to two seconds after completion. Keep submissions, digests and replies off disk and out of logs. Postgres coordinates [Moxfield request timing](agents/data-sources.md#moxfield) across processes without storing decks.
+Browsers can silently repeat a POST. One process can [share a check](../apps/api/src/lib/deck/same-submission.ts) across players for byte-identical submissions. It can hold a salted digest and reply in memory for up to two seconds after completion. Keep submissions, digests and replies off disk and out of logs. Postgres coordinates [Moxfield request timing](agents/data-sources.md#moxfield) across processes without storing decks.
 
 **Clicks.** Only the player follows a [shop link](api/README.md#follow-a-shop-link). Never prefetch, automate or replay it. Count eligible clicks, including repeats. Totals measure neither unique players nor visits. Store the shop, time and optional page and printing. Omit IP addresses, user agents and other visitor identifiers. Before collecting any new click field, review whether it could tie clicks to a person. A failed click write preserves the redirect and sets `clickLost` in the [request log](../apps/api/src/lib/request-log.ts).
 
@@ -106,11 +106,11 @@ Browsers can silently repeat a POST. One process can [share a check](../GLOSSARY
 
 Vultr is our preferred hosting provider. The production plan, server size, capacity and recovery targets remain undecided. About $30 a month is a planning goal. The [local rehearsal box](agents/server.md) caps workloads at 2 CPUs and 4 GB without swap to expose contention and exercise recovery. These local limits set no production requirement. Timings do not reliably predict production performance. On a shared host, imports can starve requests and a host failure can stop the API, database, search and imports together.
 
-Before choosing a host, agree on tolerable downtime, data loss and recovery time. Measure concurrent traffic, imports, snapshot builds and SQL fallback with representative shop counts. Include routing and the client in the cost estimate. Time a restore and measure peak memory and disk space. Before expanding beyond Tulsa, measure shop list sizes and decide how to keep shop details current. Resolve multi-location shops before directing players to specific branches for stock or events.
+Before choosing a host, agree on tolerable downtime, data loss and recovery time. Measure concurrent traffic, imports, snapshot builds and SQL fallback with representative shop counts. Include routing and the client in the cost estimate. Time a restore and measure peak memory and disk space. Before expanding beyond the pilot area, measure shop list sizes and decide how to keep shop details current. Resolve multi-location shops before directing players to specific branches for stock or events.
 
 ### Before opening traffic
 
-- **Release.** Promote the exact build tested in isolated staging. Verify [player journeys](agents/journeys.md) against proposed and deployed replies, including their meaning. Block release until clients work through rollout and rollback. Only Ronny approves new spending, irreversible changes and production releases.
+- **Release.** Promote the exact build tested in isolated staging. Verify [player journeys](agents/journeys.md) against proposed and deployed replies, including their meaning. Block release until clients work through rollout and rollback. Only the maintainer approves new spending, irreversible changes and production releases.
 - **Access.** Use key-only SSH, a firewall and automatic updates. Keep Postgres off the public internet. Check proxy logs. Leave [per-client deck limits](agents/server.md#per-client-deck-check-limit) off unless the trusted proxy is the only way in and supplies the verified client address.
 - **Monitoring.** Schedule production imports and required full builds. Monitor uptime, failed imports, missed deliveries and publication separately. Health can return HTTP 200 even when search is unavailable. A healthy reader can still serve old stock or prices.
-- **Recovery.** Verify automatic backups, nightly off-server exports, rollback and a production restore. [Rehearse recovery](agents/server.md#rehearse-a-restore) from a trusted export into a fresh database. Compare saved records, rebuild and publish search, then verify the price, redirect and recorded click on an isolated copy. Keep traffic off on failure. Ronny reviews backup age, changes since export and time to the first correct visit before approving production.
+- **Recovery.** Verify automatic backups, nightly off-server exports, rollback and a production restore. [Rehearse recovery](agents/server.md#rehearse-a-restore) from a trusted export into a fresh database. Compare saved records, rebuild and publish search, then verify the price, redirect and recorded click on an isolated copy. Keep traffic off on failure. The maintainer reviews backup age, changes since export and time to the first correct visit before approving production.

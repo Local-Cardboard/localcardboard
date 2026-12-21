@@ -96,7 +96,7 @@ function flag(field: string): SQL {
 // Its own part in a meld: meld_part or meld_result, the component of the entry in its
 // related cards that has its name; null when it isn't one. A reprint's related cards
 // list the first printing's IDs (sld 1336b lists emn 15b's), so its name finds its
-// entry and its ID wouldn't (Ronny).
+// entry and its ID wouldn't.
 const ownMeldEntry = sql.raw(
   `'$.all_parts[*] ? (@.name == $name && (@.component == "meld_part" || @.component == "meld_result")).component'`,
 );

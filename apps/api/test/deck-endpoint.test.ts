@@ -34,7 +34,7 @@ import {
   type MoxfieldStandIn,
 } from "./moxfield-stand-in";
 import {
-  downtownTulsa,
+  testPoint,
   editedLine,
   loadPrintings,
   loadStock,
@@ -42,7 +42,7 @@ import {
   searchLine,
   searchLines,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 
 let database: TestDatabase;
@@ -157,7 +157,7 @@ async function withNoDatabase(work: (db: Db) => Promise<void>) {
 
 describe("POST /api/deck", () => {
   it("answers each entry, how its card was found, and the counted shops with the stock lines taken", async () => {
-    const answer = await post(json({ list: LIST, area: tulsaArea }));
+    const answer = await post(json({ list: LIST, area: testArea }));
     expect(answer).toMatchObject({ late: false, status: 200, caching: "no-store" });
     const nearMint = {
       finish: "nonfoil",
@@ -293,7 +293,7 @@ describe("POST /api/deck", () => {
     const japaneseShockId = (JSON.parse(japaneseShock) as { id: string }).id;
     await loadPrintings(database, [japaneseShock]);
 
-    const hitByFlavor = await post(json({ list: "1 国士無双", area: tulsaArea }));
+    const hitByFlavor = await post(json({ list: "1 国士無双", area: testArea }));
     expect(hitByFlavor).toMatchObject({ status: 200, caching: "no-store" });
     expect(hitByFlavor.body.entries).toEqual([
       {
@@ -308,7 +308,7 @@ describe("POST /api/deck", () => {
       },
     ]);
 
-    const hitByPrinting = await post(json({ list: "1 国士無双 (RFIN) J1", area: tulsaArea }));
+    const hitByPrinting = await post(json({ list: "1 国士無双 (RFIN) J1", area: testArea }));
     expect(hitByPrinting.body.entries[0].card).toEqual({
       found: "card",
       by: "set-and-number",
@@ -317,7 +317,7 @@ describe("POST /api/deck", () => {
       printing: { scryfallId: japaneseShockId, setCode: "rfin", collectorNumber: "J1" },
     });
 
-    const miss = await post(json({ list: "1 ぶどう弾", area: tulsaArea }));
+    const miss = await post(json({ list: "1 ぶどう弾", area: testArea }));
     expect(miss).toMatchObject({ status: 200, caching: "no-store" });
     expect(miss.body.entries).toEqual([
       {
@@ -326,9 +326,9 @@ describe("POST /api/deck", () => {
       },
     ]);
 
-    const ordinary = await post(json({ list: "1 Lightning Bolt", area: tulsaArea }));
+    const ordinary = await post(json({ list: "1 Lightning Bolt", area: testArea }));
     const mixed = await post(
-      json({ list: "1 Lightning Bolt\n1 国士無双\n1 ぶどう弾\n", area: tulsaArea }),
+      json({ list: "1 Lightning Bolt\n1 国士無双\n1 ぶどう弾\n", area: testArea }),
     );
     expect(mixed).toMatchObject({ status: 200, caching: "no-store" });
     expect(mixed.body.entries).toEqual([
@@ -521,14 +521,14 @@ describe("POST /api/deck", () => {
     ["include as text", json({ list: LIST, include: "maybe" })],
     [
       "a place off the earth",
-      json({ list: LIST, area: { ...tulsaArea, place: { lat: 91, lng: 0 } } }),
+      json({ list: LIST, area: { ...testArea, place: { lat: 91, lng: 0 } } }),
     ],
-    ["a place with no longitude", json({ list: LIST, area: { ...tulsaArea, place: { lat: 36 } } })],
-    ["a place as text", json({ list: LIST, area: { ...tulsaArea, place: "36.154,-95.9928" } })],
-    ["0 miles", json({ list: LIST, area: { ...tulsaArea, miles: 0 } })],
-    ["miles as text", json({ list: LIST, area: { ...tulsaArea, miles: "10" } })],
-    ["miles past what metres hold", json({ list: LIST, area: { ...tulsaArea, miles: 1e308 } })],
-    ["no miles", json({ list: LIST, area: { place: downtownTulsa } })],
+    ["a place with no longitude", json({ list: LIST, area: { ...testArea, place: { lat: 36 } } })],
+    ["a place as text", json({ list: LIST, area: { ...testArea, place: "36.154,-95.9928" } })],
+    ["0 miles", json({ list: LIST, area: { ...testArea, miles: 0 } })],
+    ["miles as text", json({ list: LIST, area: { ...testArea, miles: "10" } })],
+    ["miles past what metres hold", json({ list: LIST, area: { ...testArea, miles: 1e308 } })],
+    ["no miles", json({ list: LIST, area: { place: testPoint } })],
   ])("refuses a body with %s with 400, asking the database nothing", async (_, body) => {
     await withNoDatabase(async (nowhere) => {
       expect(await post(body, { db: nowhere })).toEqual({
@@ -567,7 +567,7 @@ describe("POST /api/deck", () => {
 
   it("refuses an address with a query string with 400, so no place travels in it", async () => {
     await withNoDatabase(async (nowhere) => {
-      const search = `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=10`;
+      const search = `?place=${testPoint.lat},${testPoint.lng}&miles=10`;
       expect(await post(json({ list: LIST }), { db: nowhere, search })).toEqual({
         late: false,
         status: 400,
@@ -743,7 +743,7 @@ describe("repeated deck submissions", () => {
   it("shares only the in-flight read when two submissions check the same link in different areas", async () => {
     const [all, nearby] = await Promise.all([
       send(link),
-      send(json({ link: DECK_LINK, area: tulsaArea })),
+      send(json({ link: DECK_LINK, area: testArea })),
     ]);
     expect(all.body.shops).toHaveLength(3);
     expect(nearby.body.shops).toHaveLength(2);
@@ -758,7 +758,7 @@ describe("repeated deck submissions", () => {
   it("checks each change of area, mode, include or one space", async () => {
     const first = await send(paste);
     expect(first.body.shops).toHaveLength(3);
-    expect((await send(json({ list: LIST, area: tulsaArea }))).body.shops).toHaveLength(2);
+    expect((await send(json({ list: LIST, area: testArea }))).body.shops).toHaveLength(2);
     expect((await send(json({ list: LIST, mode: "exact" }))).body.exactShortfall).toBeGreaterThan(
       0,
     );
@@ -946,10 +946,10 @@ describe("POST /api/deck with a Moxfield link", () => {
 
   it("answers a link with the shops and totals of that deck's list, asking Moxfield once", async () => {
     standIn.answer(200, linkedDeck);
-    const linked = await post(json({ link: DECK_LINK, area: tulsaArea }));
+    const linked = await post(json({ link: DECK_LINK, area: testArea }));
     expect(linked).toMatchObject({ late: false, status: 200, caching: "no-store" });
     expect(standIn.asked).toEqual([ASKED_DECK]);
-    const listed = await post(json({ list: LINKED_LIST, area: tulsaArea }));
+    const listed = await post(json({ list: LINKED_LIST, area: testArea }));
     expect(coverOf(linked)).toEqual(coverOf(listed));
     expect(coverOf(linked)[0]).toEqual({
       shop: "test-downtown",
@@ -962,7 +962,7 @@ describe("POST /api/deck with a Moxfield link", () => {
   const oneDeck = "The deck check's body holds either a list or a link";
   it.each([
     ["a list and a link", { list: LINKED_LIST, link: DECK_LINK }, oneDeck],
-    ["neither a list nor a link", { area: tulsaArea }, oneDeck],
+    ["neither a list nor a link", { area: testArea }, oneDeck],
   ])(
     "refuses a body with %s with 400, asking Moxfield and the database nothing",
     async (_, body, message) => {
@@ -1085,7 +1085,7 @@ describe("POST /api/deck with a Moxfield link", () => {
 
   it("after Moxfield's trouble, answers a different submission 503 with Retry-After in seconds, asking Moxfield nothing", async () => {
     standIn.answer(500, {});
-    const body = json({ link: DECK_LINK, area: tulsaArea });
+    const body = json({ link: DECK_LINK, area: testArea });
     const trouble = await post(body);
     expect(trouble.status).toBe(502);
     expect(await post(body)).toEqual(trouble);
@@ -1139,7 +1139,7 @@ describe("POST /api/deck with a Moxfield link", () => {
 });
 
 describe("POST /api/deck through the request log", () => {
-  const PLACE = String(downtownTulsa.lat);
+  const PLACE = String(testPoint.lat);
 
   async function postLogged(asked: (Request | Request[])[], db: Db = database.db) {
     const written: string[] = [];
@@ -1171,8 +1171,8 @@ describe("POST /api/deck through the request log", () => {
   }
 
   const asked = () => [
-    request(json({ list: LIST, area: tulsaArea })),
-    request(json({ link: DECK_LINK, area: tulsaArea })),
+    request(json({ list: LIST, area: testArea })),
+    request(json({ link: DECK_LINK, area: testArea })),
     request(json({ list: LIST, mode: "close" })),
     request(json({ list: LIST }), `${ADDRESS}?place=${PLACE},-95.9928&miles=10`),
     request(json({ list: LIST }).padEnd(200_001)),
@@ -1266,7 +1266,7 @@ describe("POST /api/deck through the request log", () => {
   });
 
   it("marks only the repeated post and logs no submission data", async () => {
-    const body = json({ link: DECK_LINK, area: tulsaArea });
+    const body = json({ link: DECK_LINK, area: testArea });
     const { written } = await postLogged([[request(body), request(body)], request(body)]);
     const line = {
       time: expect.any(String),

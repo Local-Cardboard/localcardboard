@@ -1,6 +1,6 @@
 # Local Cardboard
 
-Local Cardboard helps Magic players find cards in stock nearby, compare shop prices and buy at the shop. The Tulsa pilot is in development. Live stock feeds are planned.
+Local Cardboard helps Magic players find cards in stock nearby, compare shop prices and buy at the shop. The local pilot is in development. Live stock feeds are planned.
 
 ## License and contributions
 

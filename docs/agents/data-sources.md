@@ -4,9 +4,9 @@
 
 - Use only the inventory route the shop agreed to. Store access needs a shop-issued read-only key. Never scrape TCGplayer, Shopify or any storefront.
 - `apps/api/data/shops.json` holds public shop details only. Change it through a PR and load it with `npm run import:shops`. Keep outreach notes and private contacts in the shop tracker.
-- Use shop-supplied hours and recurring Magic events or search drafts Ronny confirms. Never take them from shop sites, Google Maps or Facebook. One-off dates go stale between file reviews.
+- Use shop-supplied hours and recurring Magic events or search drafts the maintainer confirms. Never take them from shop sites, Google Maps or Facebook. One-off dates go stale between file reviews.
 - Keep verified shop coordinates through address edits and automatic geocoding. Street estimates missed pilot shops by 22 to 600 metres. Verify a new point if the shop moves.
-- After running `import:shops` by hand, read its warnings. It loads the whole file even when a shop loses its hours, weekly events or listing. Reload the last good file to restore lost details. It cannot hide a newly added shop by omission.
+- After running `import:shops` by hand, read its warnings. The full file loads even when a shop loses hours or weekly events. The [warning](../../apps/api/src/lib/shop-import.ts) “lost its listing” means the shop became hidden. Its stock is unchanged. Reload the last good file to restore lost details. It cannot hide a newly added shop by omission.
 - After a shop or stock change, including a restore, [refresh the running daemon](database.md#refresh-search-after-an-import). Check the [shop link and search result](journeys.md#publish-stock) together.
 - Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them.
 - Keep shop API keys and the database URL in server environment variables, never in the repository.
@@ -19,7 +19,7 @@ The latest price puts a shop's offer in context. We keep no history to avoid tra
 
 ## Scryfall and MTGJSON
 
-Follow the [source terms and credits](../architecture.md#5-licensing-and-data-terms). Keep card data free. Local stock adds value. Scryfall forbids using its service to sell, offer, advertise or trade goods or services. Ask Ronny to resolve any doubt about a proposed use before proceeding. Disable a bad tag by stable ID in `apps/api/data/hidden-tags.json` through a PR.
+Follow the [source terms and credits](../architecture.md#5-licensing-and-data-terms). Keep card data free. Local stock adds value. Scryfall forbids using its service to sell, offer, advertise or trade goods or services. Ask the maintainer to resolve any doubt about a proposed use before proceeding. Disable a bad tag by stable ID in `apps/api/data/hidden-tags.json` through a PR.
 
 - For local comparison use `npm run side-by-side -- --ours`. Plain `side-by-side` and `npm run scryfall:search` can contact Scryfall on a [saved answer](../../apps/api/src/lib/scryfall/saved-answers.ts) miss. `--only` just filters comparisons. `--ask-again` bypasses saved answers.
 - For manual Scryfall requests use `npm run scryfall:get` (direct) or `npm run scryfall:search`, never curl. Use the [HTTP client](../../apps/api/src/lib/http-client/index.ts) with an accurate User-Agent and Accept header. Respect `REFUSE_SCRYFALL`. Use fixtures or local stand-ins for tests.
@@ -31,7 +31,7 @@ On HTTP 429 pause together for at least 30 seconds. Honor longer `Retry-After` v
 
 ## Moxfield
 
-**Agents must never contact Moxfield or handle a deck link.** Give no command a link, even a dummy one. Use the saved deck and local stand-ins in the [deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md). Only Ronny runs its real link step.
+**Agents must never contact Moxfield or handle a deck link.** Give no command a link, even a dummy one. Use the saved deck and local stand-ins in the [deck recipe](../../.agents/skills/verify-localcardboard/features/deck.md). Only the maintainer may run the real link step by hand.
 
 The [approval record](../../apps/api/data/source-terms.json) covers reading one deck on explicit player submission. Only a player can submit or retry a link. Never automate either action. Keep Moxfield data free for every player. Never ask Moxfield for API help. Keep the issued user-agent secret on the server. All players share one request per second. Exceeding it risks an IP ban and loss of access.
 
@@ -41,18 +41,18 @@ The [gate](../../apps/api/src/lib/moxfield/gate.ts) shares a queued or in-flight
 
 Byte-for-byte identical request bodies can also [share a Local Cardboard check](../../apps/api/src/lib/deck/same-submission.ts) across players in one process. To avoid duplicate work, the process can keep a salted request digest and a derived reply containing deck entries and shop results in memory. Reuse ends two seconds after completion. Repeats never extend it. The process keeps at most 64 completed replies with at most 16 MiB of reply bodies in total. It never keeps a 503 for reuse. Keep links, submissions, digests and replies off disk and out of logs.
 
-**Ronny's decision (LCB-407).** Keep this two-second protection against duplicate submissions. Ronny confirmed that the access request disclosed caching. Moxfield granted access without adding caching restrictions. Cross-player reuse was not discussed separately or explicitly approved.
+**Duplicate submissions (LCB-407).** Keep this two-second protection against duplicate submissions. The maintainer confirmed that the access request disclosed caching. Moxfield granted access without adding caching restrictions. Cross-player reuse was not discussed separately or explicitly approved.
 
 ## Terms re-reads
 
 - Re-read each source's terms each quarter and update the [source record](../../apps/api/data/source-terms.json) through a PR.
-- Never contact TCGplayer or Moxfield. For their public terms, use only text Ronny pastes for this review. Read the other sources' public pages.
+- Never contact TCGplayer or Moxfield. For their public terms, use only text the maintainer pastes for this review. Read the other sources' public pages.
 - Include Scryfall's [Tags](https://scryfall.com/docs/api/tags) and [Bulk Data](https://scryfall.com/docs/api/bulk-data) pages. The Oct 29, 2026 investigation found no separate tag licence. A contributor's grant to Scryfall doesn't establish permission for our reuse. Recheck our assumptions before changes to sales, paid access or redistribution.
-- The MTGJSON and Moxfield approvals are emails to Ronny. Read them only with his authorization and only through his own mail connector.
+- The maintainer received the MTGJSON and Moxfield approvals by email. Read them only with the recipient's authorization and only through the recipient's own mail connector.
 - Never copy anything from the Moxfield thread beyond its four terms. It also holds the user-agent, which is a server secret.
 - Name each approver by role, never by name. Keep their contact out of the repository.
-- If review takes more than 7 days, repeat the public terms check before Ronny approves. Ask him for fresh text for TCGplayer and Moxfield.
-- If the public text is missing or you cannot check a required approval, leave that source's review pending. Keep `lastRead` null for Ronny to set in review. Record "Nothing" only after a complete review finds no changes.
+- If review takes more than 7 days, repeat the public terms check before maintainer approval. Ask the maintainer for fresh TCGplayer and Moxfield text.
+- If the public text is missing or you cannot check a required approval, leave that source's review pending. Keep `lastRead` null for the maintainer to set during review. Record "Nothing" only after a complete review finds no changes.
 
 ## Historical Scryfall notes
 

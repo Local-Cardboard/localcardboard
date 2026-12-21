@@ -34,7 +34,7 @@ Run `$V run suggest-prefix -- npm run -s suggest -- lightn`. Use that form for t
 | `suggest-or-name` | `'fact or f'` | Only Fact or Fiction, prefix and confident. |
 | `suggest-syntax` | `t:goblin` and `'bolt or shock'` separately | Search syntax, no names. |
 
-### Use the site
+### Use the API
 
 ```sh
 BASE=$($V doctor | awk '/^prod site / {print $3}')
@@ -65,5 +65,5 @@ On unchanged full card data require exit 0. Compare entry and held-out counts, t
 ## Gotchas
 
 - `--write-cards` rewrites golden test fixtures. Leave it off for verification.
-- `bench:suggest` overwrites `apps/api/.next`. Follow the [site steps](../SKILL.md#site) to stop the site before the benchmark and rebuild it afterward.
+- `bench:suggest` overwrites `apps/api/.next`. Follow the [API server steps](../SKILL.md#api-server) to stop the server before the benchmark and rebuild it afterward.
 - Run the [typing probe](../../../../deploy/check/suggest-load.mjs) for eight players on the [rehearsal box](../../../../docs/agents/server.md#check-the-rush-with-both-readers-frozen) with both readers running, then paused with fallback on. Require zero `non200` and `late`, compare `foundAt6to8Letters` and resume both readers.

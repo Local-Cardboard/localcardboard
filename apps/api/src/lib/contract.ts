@@ -78,18 +78,18 @@ const shopLine = named(
     ...copyKind,
     inStock: z.literal(true),
     quantity: count.nullable().describe("Null when the shop reported stock without a count."),
-    shopPrice: money.nullable().describe("The shop's price per copy. Null when it quoted none."),
+    shopPrice: money.nullable().describe("Shop price per copy. Null when the price is unknown."),
     lastUpdated: timestamp,
     madeUp,
   }),
   "StockLine",
-  "Copies of one printing at one shop. The shop, printing, finish, condition and language together identify the copy.",
+  "One listing, identified by shop, printing, finish, condition and language. A listing can include several copies.",
 );
 
 const offerMatch = named(
   z.strictObject({ ...shopLine.shape, ...printingRef, shopPrice: money, goPath }),
   "OfferMatch",
-  "A stock line tied at the current lowest shop price. Its goPath names this printing.",
+  "A matching listing at the current lowest shop price. Its goPath names this printing.",
 );
 
 const searchWarning = named(
@@ -131,6 +131,7 @@ const shopOffer = named(
     }),
   ]),
   "ShopOffer",
+  "The result of a price check. Compare the original quote (previousPrice) with currentPrice. If no priced listing matches, the offer is unavailable.",
 );
 
 const printingSummary = named(
@@ -151,6 +152,7 @@ const stockCoverage = named(
     shopsWithArrivals: count,
   }),
   "StockCoverage",
+  "How many counted shops have ever reported stock. Empty and old reports count.",
 );
 
 const printingPage = {
@@ -158,7 +160,7 @@ const printingPage = {
   printings: z
     .array(printingSummary)
     .describe(
-      "Printings a counted shop has in stock come first. On the first page, the first entry is the printing the card opens when the request names none.",
+      "Printings in stock at counted shops come first. The first entry on the first page is the default printing.",
     ),
   nextCursor: scryfallId.nullable(),
 };
@@ -364,7 +366,7 @@ const searchShop = named(
     lowestShopPrice: money
       .nullable()
       .describe(
-        "The lowest price among this shop's fitting copies. It can belong to another printing than the one pictured.",
+        "The shop's quote for this result, or null if no matching copy has a known price. The lowest shop price can be for a different printing than the pictured printing.",
       ),
     goPath,
   }),
@@ -398,7 +400,7 @@ const searchFound = named(
     coverage: stockCoverage,
     total: count,
     leftOut: count.describe(
-      "Matches excluded from total because no matching copies were reported. Read coverage before describing them. Zero with include:unstocked.",
+      "Matches excluded from total because no matching copies were reported. Check stock coverage before describing them. Zero with include:unstocked.",
     ),
     page: z.int().min(1),
     pageSize: z.int().min(1),
@@ -449,7 +451,7 @@ const listedShop = named(
     madeUpStock: z
       .literal(true)
       .optional()
-      .describe("Present only when this shop holds made-up development stock lines."),
+      .describe("Present only when this shop holds made-up development listings."),
     goPath,
   }),
   "ListedShop",
@@ -490,14 +492,17 @@ const deckLine = named(
   z.strictObject({
     ...printingRef,
     ...copyKind,
-    copies: z.int().min(1).describe("Copies this cover takes from the line."),
+    copies: z
+      .int()
+      .min(1)
+      .describe("Number of copies from this listing counted toward deck coverage."),
     shopPrice: money.nullable(),
     lastUpdated: timestamp,
     madeUp,
     goPath,
   }),
   "DeckLine",
-  "A stock line a shop's cover takes copies from. Its goPath names this printing.",
+  "A listing that supplies copies for this deck. Its goPath names this printing.",
 );
 
 const deckChecked = named(
@@ -516,9 +521,11 @@ const deckChecked = named(
     shops: z.array(
       z.strictObject({
         shop: z.strictObject({ ...foundShop, noStockYet: z.boolean() }),
-        covered: count,
+        covered: count.describe("Deck coverage in copies at this shop, including unpriced copies."),
         mayHaveMore: z.boolean(),
-        pricedSubtotal: money.describe("The sum of copies times shopPrice over priced lines."),
+        pricedSubtotal: money.describe(
+          "The sum of copies times shopPrice across priced listings used for this deck.",
+        ),
         unpricedCopies: count,
         goPath,
         needs: z.array(

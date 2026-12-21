@@ -15,7 +15,7 @@ import {
   setIdOf,
   setListLines,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
@@ -189,9 +189,9 @@ describe("the representative printing of an in-stock card", () => {
       { shop: "test-midtown", scryfallId: lea },
     ]);
     expect(await stockedBolt("")).toEqual([["m11 149", true]]);
-    expect(await stockedBolt("", tulsaArea)).toEqual([["lea 161", true]]);
+    expect(await stockedBolt("", testArea)).toEqual([["lea 161", true]]);
     // In the area, the only foil copy is outside it: picked from the matching printings.
-    expect(await stockedBolt("is:foil", tulsaArea)).toEqual([["m11 149", false]]);
+    expect(await stockedBolt("is:foil", testArea)).toEqual([["m11 149", false]]);
   });
 
   it("with prefer:, is still a printing a shop has (#136)", async () => {

@@ -89,7 +89,7 @@ describe("has:resource", () => {
   // Scryfall's search knows about twice the resource IDs its card data publishes (research
   // note §2, "ID numbers and pictures"). So we can't match it.
   it.each(["is:resource", "has:resource", "not:resource", "-has:resource"])(
-    "%s is ignored with a warning that we can't answer it (Ronny, Oct 31)",
+    "%s is ignored with a warning that we can't answer it",
     (text) => expectIgnored(text, expect.stringMatching(/^we can't answer it/), "no-data"),
   );
 });

@@ -25,7 +25,7 @@ import {
   suggestCardLines,
   suggestSetLines,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 
 const MISSING_BINARY =
@@ -34,7 +34,7 @@ const MISSING_BINARY =
 const sol = idIn(suggestCardLines, "Sol Ring");
 export const counterspell = idIn(suggestCardLines, "Counterspell");
 export const SOL_RING_STOCK = { scryfallId: sol, quantity: 2, shopPrice: "2.50" };
-export const SOL_RING_HERE = { text: "sol ring", area: tulsaArea };
+export const SOL_RING_HERE = { text: "sol ring", area: testArea };
 
 export interface RunningDaemon {
   binary: string;

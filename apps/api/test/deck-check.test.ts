@@ -42,7 +42,7 @@ import {
   searchLine,
   searchLines,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 
 let database: TestDatabase;
@@ -242,8 +242,8 @@ describe("checking a deck", () => {
       { shop: "test-midtown", scryfallId: printingId("Shock"), quantity: 2 },
       { shop: "test-midtown", scryfallId: printingId("Lightning Bolt", "m11") },
     ]);
-    expect(await shopsCovering({ area: tulsaArea })).toEqual(["test-midtown 3", "test-downtown 2"]);
-    const check = await checked({ area: { ...tulsaArea, miles: 300 } });
+    expect(await shopsCovering({ area: testArea })).toEqual(["test-midtown 3", "test-downtown 2"]);
+    const check = await checked({ area: { ...testArea, miles: 300 } });
     expect(check.cover.shops[0]!.shop).toEqual({
       slug: "test-midtown",
       name: "Test Midtown Cards",
@@ -253,11 +253,11 @@ describe("checking a deck", () => {
   });
 
   it.each([
-    ["off-earth latitude", { ...tulsaArea, place: { ...tulsaArea.place, lat: 200 } }],
-    ["off-earth longitude", { ...tulsaArea, place: { ...tulsaArea.place, lng: 180.5 } }],
-    ["infinite latitude", { ...tulsaArea, place: { ...tulsaArea.place, lat: Infinity } }],
-    ["NaN longitude", { ...tulsaArea, place: { ...tulsaArea.place, lng: NaN } }],
-    ["distance that overflows in metres", { ...tulsaArea, miles: Number.MAX_VALUE }],
+    ["off-earth latitude", { ...testArea, place: { ...testArea.place, lat: 200 } }],
+    ["off-earth longitude", { ...testArea, place: { ...testArea.place, lng: 180.5 } }],
+    ["infinite latitude", { ...testArea, place: { ...testArea.place, lat: Infinity } }],
+    ["NaN longitude", { ...testArea, place: { ...testArea.place, lng: NaN } }],
+    ["distance that overflows in metres", { ...testArea, miles: Number.MAX_VALUE }],
   ])("refuses a search area with %s before any database access", async (_case, area) => {
     const transaction = vi.spyOn(database.db, "transaction");
     const execute = vi.spyOn(database.db, "execute");

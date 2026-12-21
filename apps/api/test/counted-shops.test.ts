@@ -3,12 +3,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { countedShops, listCountedShops, loadShops } from "@/db/shops";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { testShop } from "./fixtures";
-import { testShops, tulsaArea } from "./search-fixtures";
+import { testShops, testArea } from "./search-fixtures";
 
 // Which shops count (glossary, "counted shop"): listed shops,
 // inside the search area when there is one, nearest first with an area or else by
 // slug, with a distance only with an area. Made-up shops: search's four (Test Downtown
-// Games and Test Midtown Cards inside the Tulsa area, Test OKC Collectibles outside it,
+// Games and Test Midtown Cards inside the test area, Test OKC Collectibles outside it,
 // Test Unlisted Hobby downtown but not listed), and one in Dallas whose slug sorts
 // first, so slug order and distance order differ.
 
@@ -47,7 +47,7 @@ describe("counted shops", () => {
   });
 
   it("are only the shops inside an area, nearest first, each with its distance", async () => {
-    const found = await listCountedShops(database.db, { area: tulsaArea });
+    const found = await listCountedShops(database.db, { area: testArea });
     expect(found.map(({ slug, name }) => [slug, name])).toEqual([
       ["test-downtown", "Test Downtown Games"],
       ["test-midtown", "Test Midtown Cards"],
@@ -55,8 +55,8 @@ describe("counted shops", () => {
     expect(found[0]!.distanceMiles).toBeCloseTo(0.67, 1);
     expect(found[1]!.distanceMiles).toBeCloseTo(5.5, 0);
 
-    // Oklahoma City is about 98 miles from downtown Tulsa and Dallas about 237.
-    const wide = await listCountedShops(database.db, { area: { ...tulsaArea, miles: 300 } });
+    // Oklahoma City is about 98 miles from the test point and Dallas about 237.
+    const wide = await listCountedShops(database.db, { area: { ...testArea, miles: 300 } });
     expect(wide.map((shop) => shop.slug)).toEqual([
       "test-downtown",
       "test-midtown",
@@ -68,7 +68,7 @@ describe("counted shops", () => {
   });
 
   it("stop at the distance asked for, wherever the area is", async () => {
-    expect(await slugs({ area: { ...tulsaArea, miles: 5 } })).toEqual(["test-downtown"]);
+    expect(await slugs({ area: { ...testArea, miles: 5 } })).toEqual(["test-downtown"]);
     expect(await slugs({ area: { place: oklahomaCity, miles: 5 } })).toEqual([
       "test-oklahoma-city",
     ]);
@@ -76,16 +76,16 @@ describe("counted shops", () => {
   });
 
   it("never include a hidden shop, even next door", async () => {
-    // Test Unlisted Hobby is in the middle of the Tulsa area.
+    // Test Unlisted Hobby is in the middle of the test area.
     expect(await slugs({})).not.toContain("test-unlisted");
-    expect(await slugs({ area: { ...tulsaArea, miles: 1 } })).toEqual(["test-downtown"]);
+    expect(await slugs({ area: { ...testArea, miles: 1 } })).toEqual(["test-downtown"]);
     expect(await slugs({ name: "unlisted" })).toEqual([]);
-    expect(await slugs({ name: "test-unlisted", area: tulsaArea })).toEqual([]);
+    expect(await slugs({ name: "test-unlisted", area: testArea })).toEqual([]);
   });
 
   it("come as a subquery for search: the same shops, with their IDs", async () => {
     const counted = await database.rows<{ id: number; slug: string; distance_miles: number }>(
-      sql`SELECT id, slug, distance_miles FROM ${countedShops({ area: tulsaArea, name: "test" })} AS counted
+      sql`SELECT id, slug, distance_miles FROM ${countedShops({ area: testArea, name: "test" })} AS counted
         ORDER BY distance_miles`,
     );
     expect(counted.map(({ slug }) => slug)).toEqual(["test-downtown", "test-midtown"]);
@@ -126,13 +126,13 @@ describe("counted shops with a name", () => {
   });
 
   it("are only those inside an area, nearest first, with their distance", async () => {
-    const found = await listCountedShops(database.db, { name: "test", area: tulsaArea });
+    const found = await listCountedShops(database.db, { name: "test", area: testArea });
     expect(found.map(({ slug, name }) => [slug, name])).toEqual([
       ["test-downtown", "Test Downtown Games"],
       ["test-midtown", "Test Midtown Cards"],
     ]);
     expect(found[0]!.distanceMiles).toBeCloseTo(0.67, 1);
-    expect(await slugs({ name: "okc", area: tulsaArea })).toEqual([]);
+    expect(await slugs({ name: "okc", area: testArea })).toEqual([]);
   });
 
   it("give no distance without an area", async () => {

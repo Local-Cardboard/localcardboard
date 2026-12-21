@@ -594,7 +594,7 @@ describe("search words", () => {
       expect(only(text).treatment, text).toEqual({ kind: "unknown", reason });
     }
     // mv!=even reads as "not even", as Scryfall's guide reads !=, where its search finds
-    // nothing (Ronny, Nov 24, 2026; #625).
+    // nothing (Nov 24, 2026, #625).
     expect(only("mv!=even").treatment).toEqual({ kind: "searched" });
     expect(only('mv!="even"').treatment).toEqual({ kind: "searched" });
   });

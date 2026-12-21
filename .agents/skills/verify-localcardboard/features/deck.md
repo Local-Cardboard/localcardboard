@@ -10,7 +10,7 @@ A player compares nearby shops by copies covered and cost, then opens a shop lin
 - `deck-include` adds optional boards.
 - `deck-exact` counts only the named printings.
 - `deck-area` limits shops by distance and breaks coverage ties by distance, then slug.
-- `deck-lines` shows the stock lines taken and when each arrived.
+- `deck-lines` shows which listings supplied copies and when each arrived.
 - `deck-not-found` keeps unmatched cards visible.
 - `deck-no-stock-yet` separates a missing stock report from covering none.
 - `deck-refused` exits 1 for invalid flags.
@@ -33,7 +33,7 @@ Run `npm run deck -- --paste <file>` (use `-` for stdin) or `npm run deck -- --s
 Preconditions:
 
 - Run [tests](../../../../docs/agents/testing.md) outside `$V`. They reset tables.
-- Use `$V launch --web`, then `$V web prod`. The dev site logs addresses. Expect `$V doctor` to exit 0 with cards, Tulsa shops and made-up stock. Deck checks use Postgres directly (zero daemon replies).
+- Use `$V launch --web`, then `$V web prod`. The dev site logs addresses. Expect `$V doctor` to exit 0 with cards, pilot shops and made-up stock. Deck checks use Postgres directly (zero daemon replies).
 
 ### Agent checks
 
@@ -145,7 +145,7 @@ Repeat the paste after each `nearby`, before the next change. Without an area, `
 
 Run [`$V cleanup`](../SKILL.md#cleanup), then `$V launch` from the unchanged source and `$V web prod`. Read `BASE` again from doctor. Repeat `nearby`, the paste and the `bolt-lines` query. Match the original shop list, search coverage, deck lines, prices and arrival times.
 
-### Moxfield link, for Ronny only
+### Moxfield link, for the maintainer only
 
 Run once by hand in a private Bash shell with tracing and automatic export off (`set +x +a`). Anyone who can inspect the launcher or site environment can read the secret.
 

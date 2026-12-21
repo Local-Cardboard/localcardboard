@@ -38,7 +38,7 @@ export interface SearchFound {
   cards: SearchCard[];
   coverage: StockCoverage;
   total: number;
-  /** Matches excluded from total because no matching copies were reported. Read coverage before describing them. Zero with include:unstocked. */
+  /** Matches excluded from total because no matching copies were reported. Check stock coverage before describing them. Zero with include:unstocked. */
   leftOut: number;
   page: number;
   pageSize: number;
@@ -91,7 +91,7 @@ export interface SearchShop {
   name: string;
   /** Present only when the request gave an area. */
   distanceMiles?: number;
-  /** The lowest price among this shop's fitting copies. It can belong to another printing than the one pictured. */
+  /** The shop's quote for this result, or null if no matching copy has a known price. The lowest shop price can be for a different printing than the pictured printing. */
   lowestShopPrice: Money | null;
   goPath: GoPath;
 }
@@ -230,7 +230,7 @@ export interface CardFound {
   })[];
   shops: PrintingShop[];
   coverage: StockCoverage;
-  /** Printings a counted shop has in stock come first. On the first page, the first entry is the printing the card opens when the request names none. */
+  /** Printings in stock at counted shops come first. The first entry on the first page is the default printing. */
   printings: PrintingSummary[];
   nextCursor: ScryfallId | null;
   offer?: ShopOffer;
@@ -250,7 +250,7 @@ export interface PrintingShop {
 
 export type OpenNow = "open" | "closed" | "unknown";
 
-/** Copies of one printing at one shop. The shop, printing, finish, condition and language together identify the copy. */
+/** One listing, identified by shop, printing, finish, condition and language. A listing can include several copies. */
 export interface StockLine {
   finish: Finish;
   condition: Condition;
@@ -259,7 +259,7 @@ export interface StockLine {
   inStock: true;
   /** Null when the shop reported stock without a count. */
   quantity: number | null;
-  /** The shop's price per copy. Null when it quoted none. */
+  /** Shop price per copy. Null when the price is unknown. */
   shopPrice: Money | null;
   lastUpdated: Timestamp;
   /** Present only on made-up development stock. Never present on a shop's real stock. */
@@ -271,6 +271,7 @@ export type Condition = "near_mint" | "lightly_played" | "moderately_played" | "
 /** A moment in UTC as ISO 8601 text. */
 export type Timestamp = string;
 
+/** How many counted shops have ever reported stock. Empty and old reports count. */
 export interface StockCoverage {
   status: "no-shops" | "unknown" | "partial" | "all-reported";
   countedShops: number;
@@ -289,6 +290,7 @@ export interface PrintingSummary {
   shopCount: number;
 }
 
+/** The result of a price check. Compare the original quote (previousPrice) with currentPrice. If no priced listing matches, the offer is unavailable. */
 export type ShopOffer = {
   shop: string;
   previousPrice: Money;
@@ -305,7 +307,7 @@ export type ShopOffer = {
   matches: [];
 };
 
-/** A stock line tied at the current lowest shop price. Its goPath names this printing. */
+/** A matching listing at the current lowest shop price. Its goPath names this printing. */
 export interface OfferMatch {
   finish: Finish;
   condition: Condition;
@@ -352,7 +354,7 @@ export interface PrintingUnavailable {
   name: string;
   requestedPrintingId: ScryfallId;
   coverage: StockCoverage;
-  /** Printings a counted shop has in stock come first. On the first page, the first entry is the printing the card opens when the request names none. */
+  /** Printings in stock at counted shops come first. The first entry on the first page is the default printing. */
   printings: PrintingSummary[];
   nextCursor: ScryfallId | null;
 }
@@ -420,7 +422,7 @@ export interface ListedShop {
   })[];
   openNow: OpenNow;
   noStockYet: boolean;
-  /** Present only when this shop holds made-up development stock lines. */
+  /** Present only when this shop holds made-up development listings. */
   madeUpStock?: true;
   goPath: GoPath;
 }
@@ -474,9 +476,10 @@ export interface DeckChecked {
       distanceMiles?: number;
       noStockYet: boolean;
     };
+    /** Deck coverage in copies at this shop, including unpriced copies. */
     covered: number;
     mayHaveMore: boolean;
-    /** The sum of copies times shopPrice over priced lines. */
+    /** The sum of copies times shopPrice across priced listings used for this deck. */
     pricedSubtotal: Money;
     unpricedCopies: number;
     goPath: GoPath;
@@ -525,7 +528,7 @@ export type WrittenCard = {
   found: "not-shown" | "digital-only" | "none";
 };
 
-/** A stock line a shop's cover takes copies from. Its goPath names this printing. */
+/** A listing that supplies copies for this deck. Its goPath names this printing. */
 export interface DeckLine {
   scryfallId: ScryfallId;
   setCode: string;
@@ -534,7 +537,7 @@ export interface DeckLine {
   condition: Condition;
   /** A Scryfall language code, such as en or ja. */
   language: string;
-  /** Copies this cover takes from the line. */
+  /** Number of copies from this listing counted toward deck coverage. */
   copies: number;
   shopPrice: Money | null;
   lastUpdated: Timestamp;

@@ -29,7 +29,7 @@ import {
 // copy words, under the fitting copy rule (search-copies.test.ts): on a copy, `usd`
 // tests the printing's market price in the copy's finish; for a card with no fitting
 // copy, Scryfall's one price for the printing: nonfoil, else foil, else etched
-// (measured Nov 1, 2026; Ronny, Nov 1: match Scryfall; research note §2, "Prices").
+// (measured Nov 1, 2026, research note §2, "Prices").
 
 let database: TestDatabase;
 let writes: WatchedDatabase;
@@ -185,7 +185,7 @@ describe("shopprice", () => {
     ]);
     expect(await shown("shock shopprice<1")).toEqual([["Shock", true, ["test-downtown"]]]);
     expect(await shown("shock shopprice>=1")).toEqual([["Shock", true, ["test-midtown"]]]);
-    // Ronny, Nov 1, 2026: -shopprice<1 keeps the copy with no shop price.
+    // `-shopprice<1` keeps the copy with no shop price (Nov 1, 2026).
     expect(await shown("shock -shopprice<1")).toEqual([
       ["Shock", true, ["test-midtown", "test-oklahoma-city"]],
     ]);

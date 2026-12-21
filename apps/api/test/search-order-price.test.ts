@@ -8,7 +8,7 @@ import {
   printingId,
   searchLines,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 
 // order:usd and order:shopprice (#145; research note §2, "order:usd and
@@ -132,9 +132,9 @@ describe("order:shopprice", () => {
     await loadStock(database, STOCK);
   };
 
-  // In the test search area, ten miles around downtown Tulsa, unless `everywhere`.
+  // In the test search area, ten miles around the test point, unless `everywhere`.
   const ordered = async (text: string, everywhere = false) => {
-    const result = await search(database.db, { text, area: everywhere ? undefined : tulsaArea });
+    const result = await search(database.db, { text, area: everywhere ? undefined : testArea });
     if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
     return cardNames(result);
   };
@@ -173,7 +173,7 @@ describe("order:shopprice", () => {
     await stock();
     const result = await search(database.db, {
       text: "t:instant unique:prints order:shopprice",
-      area: tulsaArea,
+      area: testArea,
     });
     if (!result.ok) throw new Error(result.message);
     expect(result.cards.map((card) => `${card.name} ${card.printing.setCode}`)).toEqual([

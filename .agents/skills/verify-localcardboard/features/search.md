@@ -26,7 +26,7 @@ Run `npm run search -- '<search>'`. Add `--page <n>`, `--page all`, `--ids` or `
 
 Preconditions:
 
-Require `$V doctor` exit 0, over 100,000 printings and made-up stock. Check for Lightning Bolt at two shops within ten miles of downtown Tulsa and Sol Ring at Dragonslayer. Use `$V web prod` for HTTP. Either reader works for basic checks. Use a published daemon for timings and coverage changes. Follow [search path proof](../SKILL.md#prove-the-search-path) and keep [evidence](../SKILL.md#evidence).
+Require `$V doctor` exit 0, over 100,000 printings and made-up stock. Check for Lightning Bolt at two shops within ten miles of the test point (36.154, -95.9928) and Sol Ring at Dragonslayer. Use `$V web prod` for HTTP. Either reader works for basic checks. Use a published daemon for timings and coverage changes. Follow [search path proof](../SKILL.md#prove-the-search-path) and keep [evidence](../SKILL.md#evidence).
 
 ### Find a card
 
@@ -99,7 +99,7 @@ Check the [status rule](../../../../docs/api/README.md#read-a-reply). Require `o
 
 ### Time broad searches
 
-Each query needs 175 results within 30 miles of Tulsa. Use the current production build. Read the new URL after each start.
+Each query needs 175 results within 30 miles of the same test point. Use the current production build. Read the new URL after each start.
 
 ```sh
 $V web start prod LCB_SEARCH_FALLBACK=off

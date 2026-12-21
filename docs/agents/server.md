@@ -90,7 +90,7 @@ Use the [same setup and rush block](#check-the-search-standby). Start the site w
 
 ## Time broad searches
 
-Use a quiet [box site](#load-probes) with the full catalog and enough offers within 30 miles of Tulsa to fill page one (175 cards) for every [query](../../apps/api/src/tools/bench/broad-searches.txt).
+Use a quiet [box site](#load-probes) with the full catalog and enough offers within 30 miles of the benchmark point (36.154, -95.9928) to fill page one (175 cards) for every [query](../../apps/api/src/tools/bench/broad-searches.txt).
 
 1. Use one published daemon with `LCB_SEARCH_FALLBACK=off`. Run `$B probe deploy/check/broad-search.mjs "$URL" daemon`.
 2. Restart the same site with both socket settings empty. Run `$B probe deploy/check/broad-search.mjs "$URL" postgres`. Restore the original settings and restart.
@@ -117,11 +117,11 @@ For `unavailable`, check the server log for the setting or header name. **If ver
 
 Check stock separately. `/api/health` can stay green through a missed delivery. Even HTTP 200 can mean search fell back or is unavailable. Read `ok` and `searches`.
 
-Use a migrated [box database](#the-rehearsal-box) with `rehearsal-tulsa` listed. The `rehearsal` account needs import and [publication rights](database.md#publish-pending-imports), a verified daemon and snapshot it owns, and read access to the stock file.
+Use a migrated [box database](#the-rehearsal-box) with `rehearsal-shop` listed. The `rehearsal` account needs import and [publication rights](database.md#publish-pending-imports), a verified daemon and snapshot it owns, and read access to the stock file.
 
 Create `/srv/stock/target` inside the box as a root-only systemd environment file with this copy's `DATABASE_URL`, `LCB_SEARCH_SOCKET` and absolute `LCB_SEARCH_SNAPSHOT`. The [timers](../../deploy/check/schedule-stock.sh) discard `LCB_SEARCH_FULL_BUILD`.
 
-Start with no file or import history for this synthetic shop. Set `FIRST` to the first due date in Tulsa. Yesterday gives an immediate missed deadline. Save the date for reboots.
+Start with no file or import history for this synthetic shop. Set `FIRST` to the first due date in the shop’s time zone (America/Chicago). Yesterday gives an immediate missed deadline. Save the date for reboots.
 
 ```bash
 FIRST=$(TZ=America/Chicago date -d yesterday +%F)
@@ -134,9 +134,9 @@ Both timers start now. The import runs daily at 6 am America/Chicago. The [check
 Run this check now and after every retry. Initially expect `missed` and one local alert. Read the latest journal entry for the current cause. The capture starts at the first alert and records one alert and one recovery per incident, even across restarts.
 
 ```bash
-$B exec 'systemctl start lcb-check-rehearsal-tulsa.service'
-$B exec 'journalctl -q -u lcb-check-rehearsal-tulsa.service -o cat -n 5'
-$B exec 'capture=/var/lib/lcb-stock/rehearsal-tulsa.jsonl
+$B exec 'systemctl start lcb-check-rehearsal-shop.service'
+$B exec 'journalctl -q -u lcb-check-rehearsal-shop.service -o cat -n 5'
+$B exec 'capture=/var/lib/lcb-stock/rehearsal-shop.jsonl
 if test -f "$capture"; then tail -2 "$capture"; fi'
 ```
 
@@ -149,7 +149,7 @@ Read the source and UTC times together.
 | `savedAt` | When the importer saved that delivery |
 | `publishedAt` | Latest publication confirmation, possibly for an older save |
 
-A rejected file takes precedence over a missed delivery. Only a current delivery without a later rejection can get time to publish. For pending publication inspect `$B exec 'systemctl show lcb-import-rehearsal-tulsa.service -p ActiveState -p Result'`.
+A rejected file takes precedence over a missed delivery. Only a current delivery without a later rejection can get time to publish. For pending publication inspect `$B exec 'systemctl show lcb-import-rehearsal-shop.service -p ActiveState -p Result'`.
 
 | Issue | Action |
 | --- | --- |
@@ -163,17 +163,17 @@ Unit state alone cannot identify the revision. For a stopped or failed unit the 
 
 For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection started after the save finished takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
 
-Inside the box, copy a current fixture to `/srv/stock/rehearsal-tulsa.json` with `cp -p` to preserve arrival time. Retry **through the service**. A direct run can leave a stale `failed` state and a false `failed-refresh`. Starting an active unit won't launch another import. An unchanged file preserves `receivedAt` and `savedAt` but can finish pending publication.
+Inside the box, copy a current fixture to `/srv/stock/rehearsal-shop.json` with `cp -p` to preserve arrival time. Retry **through the service**. A direct run can leave a stale `failed` state and a false `failed-refresh`. Starting an active unit won't launch another import. An unchanged file preserves `receivedAt` and `savedAt` but can finish pending publication.
 
 ```bash
-$B exec 'systemctl start lcb-import-rehearsal-tulsa.service'
+$B exec 'systemctl start lcb-import-rehearsal-shop.service'
 ```
 
 Repeat the check above. Require `issue: null` and a recovery after the alert. [Find a delivered card](journeys.md#find-a-card), confirm its price and [verify one click](journeys.md#follow-a-shop-link). Stop at the redirect. After an empty list verify withdrawal of this source's copies.
 
-Stop both timers with `$B exec 'systemctl stop lcb-import-rehearsal-tulsa.timer lcb-check-rehearsal-tulsa.timer'`. Reboot drops the timers. Reschedule with the same date. Save the capture before teardown.
+Stop both timers with `$B exec 'systemctl stop lcb-import-rehearsal-shop.timer lcb-check-rehearsal-shop.timer'`. Reboot drops the timers. Reschedule with the same date. Save the capture before teardown.
 
-**Alerts stay in the box.** Before the first live shop, [verify that notices reach Ronny directly and set up escalation](https://linear.app/local-cardboard/issue/LCB-369).
+**Alerts stay in the box.** Before the first live shop, [verify that notices reach the maintainer directly and set up escalation](https://linear.app/local-cardboard/issue/LCB-369).
 
 ## Rehearse a restore
 
@@ -183,7 +183,7 @@ Only the rootless box owner runs [recovery](../../deploy/check/recover.sh), as r
 
 Start a fresh [box](#the-rehearsal-box) with PostgreSQL 18, ICU, PostGIS and matching client tools. Run a fresh cluster at `/srv/pgdata` with peer authentication on `/run/postgresql`, port 5432. Allow space for two databases, the backup, write-ahead log and two snapshots.
 
-On the host, have `jq` and set `SEED` to a custom-format dump of a migrated offline catalog with synthetic shops and stock. List `rehearsal-1` within 30 miles of Tulsa. Put two copies of Lightning Bolt on its single cheapest line.
+On the host, have `jq` and set `SEED` to a custom-format dump of a migrated offline catalog with synthetic shops and stock. List `rehearsal-1` within 30 miles of the benchmark point (36.154, -95.9928). Put two copies of Lightning Bolt on its single cheapest line.
 
 ```bash
 $B put "$SEED" /srv/seed.dump
@@ -287,7 +287,7 @@ $B exec '/checkout/deploy/check/recover.sh restore morning recover_first' &&
   echo "$(( $(date +%s) - start )) seconds from export through the click check"
 ```
 
-Expect a backup age in seconds. Recovery verifies checksums and migration hashes before creating the database. It then compares restored migrations, counts and [record digests](../../deploy/check/recovery.sql) for shops, printings, stock lines, arrivals and clicks. Require a rebuilt, published snapshot with a verified generation and a complete health reply from the recovered loopback site with fallback off.
+Expect a backup age in seconds. Recovery verifies checksums and migration hashes before creating the database. It then compares restored migrations, counts and [record digests](../../deploy/check/recovery.sql) for shops, printings, listings, arrivals and clicks. Require a rebuilt, published snapshot with a verified generation and a complete health reply from the recovered loopback site with fallback off.
 
 ### Check the recovered site
 
@@ -306,4 +306,4 @@ Save the backup age, later changes, visits, sampled disk peak and elapsed time i
 
 For [failure and retry tests](../../deploy/check/test-recovery.sh), load the same seed in a fresh box. Leave the source site off. Define only the function above. Skip the source visit and journal check. Run `$B exec /checkout/deploy/check/test-recovery.sh`. After success, run `check_card_visit recover_retry`.
 
-[Save evidence and tear down](#the-rehearsal-box) each box, including failed runs. This sets no production recovery target. **Ronny must review the results and approve any traffic switch.**
+[Save evidence and tear down](#the-rehearsal-box) each box, including failed runs. This sets no production recovery target. **The maintainer must review the results and approve any traffic switch.**

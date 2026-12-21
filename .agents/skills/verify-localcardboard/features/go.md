@@ -23,8 +23,8 @@ Use the returned `goPath` unchanged for `GET /api/go`. Shop lists and deck shops
 
 Preconditions:
 
-- Use a quiet disposable copy with synthetic stock and decks only. Run `$V launch`, then `$V web prod`. Require a passing [doctor](../SKILL.md#site) with Postgres only and no site overrides. Read `BASE` and `RUN` there.
-- Send each synthetic visit once to that loopback site. Never follow a redirect, contact a shop or retry a counted visit, even after a lost reply.
+- Use a quiet disposable copy with synthetic stock and decks only. Run `$V launch`, then `$V web prod`. Require a passing [doctor](../SKILL.md#api-server) with Postgres only and no API server overrides. Read `BASE` and `RUN` there.
+- Request each synthetic shop link once from that local API. Never follow a redirect, contact a shop or retry a shop link, even after a lost reply.
 
 **Take a baseline.** Choose a listed shop. Stop unless its path is `/api/go?shop=<slug>&from=shop`. Compare each 302 `Location` with `new URL(website).href`. Expect an empty body and `Cache-Control: no-store`. Check that header on errors too.
 
@@ -41,7 +41,7 @@ counts() {
 counts
 ```
 
-The blank slug gives the total. Compare each result with the previous counts. For a counted visit require **both** the total and the expected group to rise by one. A missing group starts at zero.
+The blank slug gives the total. Compare each result with the previous counts. For a recorded click require **both** the total and the expected group to rise by one. A missing group starts at zero.
 
 **Check exceptions.** Expect no change for the prefetch (302) and missing slug (404, `ok: false`, `not-found`, no Location). The last request gives a 302 and adds one for `SHOP` with both page and printing null.
 
@@ -63,7 +63,7 @@ $V run go-during-search -- env -C ../.. node deploy/check/blocked-search.mjs "$B
 counts
 ```
 
-Require the same two blocked search PIDs before and after a 302 in under a second. Check its destination against Board Wipe's website. Both `clicks` and `matching` must rise by one for the printed slug, search page and printing. All four searches must return Lightning Bolt after release.
+Require the same two blocked search PIDs before and after a 302 in under a second. Check its destination against Board Wipe's website. Both `clicks` and `matching` must rise by one for the printed slug, results page (`search`) and printing. All four searches must return Lightning Bolt after release.
 
 **Block the lookup, then the write.** Check both HTTP replies even if psql exits successfully. Each lock ends at rollback.
 
@@ -84,7 +84,7 @@ counts
 
 Expect 503 with `timed-out` and no Location, then 302 to the stored website. Neither adds a row. In the log below look for `late: true` then `clickLost: true`.
 
-**Prove recovery.** Make a new visit from the shop list. Expect 302 and one additional row for `SHOP`, page `shop`, null printing.
+**Prove recovery.** Request a new shop link from the shop list. Expect 302 and one additional row for `SHOP`, page `shop`, null printing.
 
 ```sh
 $V run go-forward -- curl -q -sSi -A "$FIREFOX" "$BASE$GO"
@@ -94,7 +94,7 @@ $V run go-log -- grep '"route":"/api/go"' "$RUN/web.log"
 
 Match one status per request. Only the blocked write should show `clickLost`. Reject query strings, slugs and printing IDs in the log.
 
-**Under load.** Only in an isolated [rehearsal box](../../../../docs/agents/server.md#the-rehearsal-box), run `deploy/check/mixed-load.sh <synthetic-deck-file>` with the daemon up and again with it stopped. Use the production site on box port 3000. Keep the same synthetic deck and stock, including priced Forest and Lightning Bolt at Board Wipe. The probe prints the deck. Use 1,000 distinct card names, one `1 <name>` per line.
+**Under load.** Only in an isolated [rehearsal box](../../../../docs/agents/server.md#the-rehearsal-box), run `deploy/check/mixed-load.sh <synthetic-deck-file>` with the daemon up and again with it stopped. Use the production build of the API on box port 3000. Keep the same synthetic deck and stock, including priced Forest and Lightning Bolt at Board Wipe. The probe prints the deck. Use 1,000 distinct card names, one `1 <name>` per line.
 
 Compare deck and search replies with idle results. Check tied offers against Postgres. Over 20 seconds expect 40 correct redirects under one second, deltas of 40 total and 40 matching card clicks, and zero losses. Expect 50 opens per card and a p95 of at most 500 ms for each card's successful opens. Require no wrong offers or deck timeouts. Report busy replies and timeouts separately. Flag throughput drops over 10% against the same run on main.
 

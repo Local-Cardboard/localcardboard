@@ -128,7 +128,7 @@ jobs:
     # !cancelled() is what lets it run after a Tree check that was skipped or
     # failed.
     if: "!cancelled() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
-    # The 4-CPU runner, which Ronny chose on Dec 5, 2026. Test files run four
+    # We chose the 4-CPU runner on Dec 5, 2026. Test files run four
     # at a time here, one per CPU. Six trial rounds on Dec 4, 2026, on a copy
     # of the suite with five more checks, gave a median answer of 144 s here
     # (126 to 202), 228 s on 2 CPUs and 106 s on 8. A job bills each minute it

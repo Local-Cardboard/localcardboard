@@ -268,14 +268,13 @@ export function printingId(name: string, set?: string): string {
   return (JSON.parse(searchLine(name, set)) as { id: string }).id;
 }
 
-// The middle of the test search area: near the BOK Center, downtown Tulsa.
-export const downtownTulsa = { lat: 36.154, lng: -95.9928 };
+// The origin for distance and radius checks.
+export const testPoint = { lat: 36.154, lng: -95.9928 };
 
-// The test search area, ten miles around downtown Tulsa: takes in the downtown and
-// midtown test shops, not the Oklahoma City one.
-export const tulsaArea = { place: downtownTulsa, miles: 10 };
+// The ten-mile radius includes the downtown and midtown shops and excludes Oklahoma City.
+export const testArea = { place: testPoint, miles: 10 };
 
-// Test shops, by how far each is from downtown Tulsa in a straight line.
+// Test shops, by how far each is from the test point in a straight line.
 export const testShops = [
   // About 0.7 miles.
   testShop("test-downtown", {
@@ -297,7 +296,7 @@ export const testShops = [
   testShop("test-unlisted", {
     name: "Test Unlisted Hobby",
     listed: false,
-    location: { ...downtownTulsa, source: "manual" },
+    location: { ...testPoint, source: "manual" },
   }),
 ];
 

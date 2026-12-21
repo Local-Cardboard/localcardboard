@@ -26,7 +26,7 @@ import {
   loadStock,
   markMissing,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 import { artTagLines, changedTagLine, fakeScryfallTags, tagIds } from "./tag-fixtures";
 
@@ -221,7 +221,7 @@ it("uses the search preference to order price ties without dropping any", async 
     ["prefer:usd-high", printing],
   ] as const) {
     const q = `bolt ${option}`;
-    const result = await search(database.db, { text: q, area: tulsaArea });
+    const result = await search(database.db, { text: q, area: testArea });
     expect(result.ok && result.cards[0]?.printing.scryfallId).toBe(first);
     const offer = (await open({ ...selection, q, printing: first })).offer;
     expect(offer?.matches.map((line) => line.scryfallId)).toEqual(
@@ -238,7 +238,7 @@ it("keeps the selected printing or artwork and never crosses a card sharing that
     { ...cheap, scryfallId: otherCard, shopPrice: "0.10" },
   ]);
   const q = "bolt unique:art prefer:newest";
-  const grouped = await search(database.db, { text: q, area: tulsaArea });
+  const grouped = await search(database.db, { text: q, area: testArea });
   const shown = grouped.ok && grouped.cards.find((c) => c.printing.scryfallId === printing);
   expect(shown && shown.shops.find((s) => s.slug === shop)?.lowestShopPrice).toBe("0.10");
   const price = { ...selection, q, price: "0.10" };
@@ -285,7 +285,7 @@ it("returns search warnings and refusals instead of broadening the offer", async
     "bolt\0",
     "x".repeat(10000),
   ]) {
-    const refused = await search(database.db, { text: q, area: tulsaArea });
+    const refused = await search(database.db, { text: q, area: testArea });
     expect(refused.ok).toBe(false);
     const request = new Request(
       `http://localhost/?${new URLSearchParams({ ...selection, ...area, q })}`,
@@ -295,7 +295,7 @@ it("returns search warnings and refusals instead of broadening the offer", async
     expect(await response.json()).toEqual(refused);
   }
   const q = "bolt kw:nonexistent o:/(/ -shop:okc prefer:oldest prefer:newest";
-  const result = await search(database.db, { text: q, area: tulsaArea });
+  const result = await search(database.db, { text: q, area: testArea });
   expect(result.warnings.length).toBeGreaterThan(0);
   expect((await open({ ...selection, q })).offer?.warnings).toEqual(result.warnings);
 });
@@ -487,7 +487,7 @@ it("keeps tag names and child links current for search and price checks across t
       "art:sun-dial",
       "art:doppelganger art:hexhaven",
     ]) {
-      const found = await search(database.db, { text: q, area: tulsaArea });
+      const found = await search(database.db, { text: q, area: testArea });
       expect(found.ok && found.cards.map((c) => c.printing.scryfallId), q).toEqual([otherArt]);
       const body = await open({ ...selection, q });
       expect(body.offer, q).toMatchObject({
@@ -517,7 +517,7 @@ it("keeps tag names and child links current for search and price checks across t
     const second = await importTagFile({ kind: "art", db: database.db, client });
     expect(second.status).toBe("succeeded");
 
-    const oldAliasSearch = await search(database.db, { text: "art:hexhaven", area: tulsaArea });
+    const oldAliasSearch = await search(database.db, { text: "art:hexhaven", area: testArea });
     expect(oldAliasSearch).toMatchObject({
       ok: false,
       refusal: "all-ignored",
@@ -534,7 +534,7 @@ it("keeps tag names and child links current for search and price checks across t
     });
 
     for (const q of ["art:strix-campus", 'art:"Strix Campus"', "art:zircon"]) {
-      const found = await search(database.db, { text: q, area: tulsaArea });
+      const found = await search(database.db, { text: q, area: testArea });
       expect(found.ok && found.cards.map((c) => c.printing.scryfallId), q).toEqual([otherArt]);
       expect((await open({ ...selection, q })).offer, q).toMatchObject({
         status: "unchanged",
@@ -543,7 +543,7 @@ it("keeps tag names and child links current for search and price checks across t
       });
     }
 
-    const oldParentSearch = await search(database.db, { text: "art:echoverse", area: tulsaArea });
+    const oldParentSearch = await search(database.db, { text: "art:echoverse", area: testArea });
     expect(oldParentSearch.ok && oldParentSearch.cards).toEqual([]);
     expect((await open({ ...selection, q: "art:echoverse" })).offer?.status).toBe("unavailable");
   } finally {
@@ -598,13 +598,13 @@ it("honours hidden tags in price checks, including hidden parents and shared nam
   const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
   const checkOffer = async (q: string, hiddenTags: string[]) => {
     const read = readsBefore(database.db, performance.now() + 5_000);
-    const prepared = await prepareSqlSearch(read, q, { area: tulsaArea, hiddenTags });
+    const prepared = await prepareSqlSearch(read, q, { area: testArea, hiddenTags });
     if (!prepared.ok) return prepared;
     return readCardPage(
       database.db,
       { cardKey, printingId: printing },
       {
-        area: tulsaArea,
+        area: testArea,
         cursor: null,
         pageSize: 24,
         now: new Date(),

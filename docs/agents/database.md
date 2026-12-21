@@ -10,6 +10,10 @@ Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
 - [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build.
 
+Only [reversible cards](../../apps/api/src/lib/scryfall/shapes.ts) may lack a top-level oracle ID. In that case the [printing](../../apps/api/src/db/schema.ts) takes the ID shared by both faces if they agree. Keep missing printings and those with content warnings so stock can still refer to them.
+
+Identify [hidden tags](../../apps/api/src/lib/hidden-tag-file.ts) by stable ID because names can change.
+
 Inspect `import_run.counts` for odd records, partial counts on failure and `brakeStopped`. A malformed printing or tag without a usable ID can look like a removal. Invalid file formats can fail immediately.
 
 `--force` skips only the comparison with the newest successful file date. Use `--allow-missing` only after a person verifies every loss. It overrides the [brakes](../../apps/api/src/lib/safety-brake.ts) below. Validation and odd record limits still apply.
@@ -22,14 +26,14 @@ Inspect `import_run.counts` for odd records, partial counts on failure and `brak
 
 ## Shops and stock
 
-To hide a shop, set `listed` to `false`. Omitting the shop leaves it alone. Read the [shop import warnings](data-sources.md#shops-and-images).
+Hide a shop by setting `listed` to `false`. Never delete it. Omitting the shop leaves it alone. Read the [shop import warnings](data-sources.md#shops-and-images).
 
-Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, printing matches and completeness. Preserve the genuine arrival time with `cp -p`. A plain copy or a timestamp change can make old stock look fresh and displace another source. The file's modified time, truncated to milliseconds, dates the arrival and every winning line, even at the same quantity and price.
+Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, printing matches and completeness. Preserve the genuine arrival time with `cp -p`. A plain copy or a timestamp change can make old stock look fresh and displace another source. The file's modified time, truncated to milliseconds, dates the arrival and each listing for which this file wins, even at the same quantity and price.
 
-- Each delivery replaces one shop's list from one source. All files for a slug use `import-stock`, regardless of filename. `stock:<slug>` identifies the import log and date check.
-- For the same printing, finish, condition and language at that shop, the latest listing wins. Ties go to the first source in byte order. Never add counts. A valid delivery can win fewer lines than it supplies.
-- Omitting a line withdraws it only if this source still owns it. Withdrawal never restores a losing offer. A [late listing](../../apps/api/test/stock.test.ts) competes against the last listing time, even after withdrawal. An accepted `[]` withdraws all remaining lines of that source. A first empty list counts as a report.
-- The [file parser](../../apps/api/src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../apps/api/src/db/stock.ts) checks stored printing IDs, duplicate lines, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
+- Each delivery replaces one shop's list from one source. The same source can repeat a list at the same arrival time only if its listings are unchanged. All files for a slug use `import-stock`, regardless of filename. `stock:<slug>` identifies the import log and date check.
+- If sources report the same [listing](../../GLOSSARY.md#stock), the latest report wins. Ties go to the first source in byte order. Never add counts. A valid delivery can update fewer listings than it contains.
+- Omitting a listing withdraws it only if that source still owns it. Withdrawal never restores an earlier report. Compare a [late report](../../apps/api/test/stock.test.ts) with the last time a source reported that listing, even after withdrawal. An accepted `[]` withdraws all remaining listings from that source. A first empty list counts as a report.
+- The [file parser](../../apps/api/src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../apps/api/src/db/stock.ts) checks stored printing IDs, duplicate listings, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
 
 ## Refresh search after an import
 
@@ -38,8 +42,8 @@ A [run](../../apps/api/src/db/import-run.ts) commits its data, log and any searc
 A publication error exits 1 after commit. A stop after commit can also leave work pending. Look for a non-null `import_run.search_revision` with no `published_at`.
 
 - **Postgres alone** — Leave `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset. Postgres sees commits directly. Revisions can stay unpublished even on exit 0.
-- **Daemon** — Use the site's database and primary socket. Give importers both settings above, with the absolute path to the permanent snapshot. Setting only one fails publication after commit. Use the daemon owner's operating system account, a built `lcb-search` and `flock`. Only the owner can reload a reader.
-- **[Standby](server.md#check-the-search-standby)** — Give the site, importers and publisher the same primary and `LCB_SEARCH_STANDBY_SOCKET` settings. Both readers use one permanent file. Run one publisher with only sockets it owns. Keep `--socket` on the primary even when down. The standby can take over publication only when it and the checked file match the recorded generation.
+- **Daemon** — Use the API server's database and primary socket. Give importers both settings above, with the absolute path to the permanent snapshot. Setting only one fails publication after commit. Use the daemon owner's operating system account, a built `lcb-search` and `flock`. Only the owner can reload a reader.
+- **[Standby](server.md#check-the-search-standby)** — Give the API server, importers and publisher the same primary and `LCB_SEARCH_STANDBY_SOCKET` settings. Both readers use one permanent file. Run one publisher with only sockets it owns. Keep `--socket` on the primary even when down. The standby can take over publication only when it and the checked file match the recorded generation.
 
 Changes to shops or stock alone publish automatically when the reader and file match the confirmed generation. After a failure, fix the paths or start the reader. If the generations still match, replay the file without `--force`. Even an unchanged run can publish pending stock.
 
@@ -49,7 +53,7 @@ The first publication and any unverified snapshot need a full build. So do pendi
 
 ### Publish pending imports
 
-Stop older publishers and migrate before starting the new site. An old publisher advancing only the revision clears the generation and leaves search stale. Check grants after migration.
+Stop older publishers and migrate before starting the new API server. An old publisher advancing only the revision clears the generation and leaves search stale. Check grants after migration.
 
 - Column-level `INSERT` on `import_run` must include `search_revision` and `published_at`, even to log failures. Table-level `INSERT` covers both.
 - The publishing role needs to read both columns and update `published_at`. The [trigger](../../apps/api/drizzle/20261212050803_import_publication/migration.sql) dates each covered import once. If it fails, restore access and retry. The revision stays pending.
@@ -74,7 +78,7 @@ $V sql revisions 'SELECT revision, full_revision, published_revision, generation
 - `idle` means the revisions match and the file and selected reader match the recorded generation.
 - With two readers, check both in `/api/health` after five seconds. A second reader failing to confirm within half a second can produce a warning without undoing publication. Check health before restarting a slow reader. Start a missing reader and publish again. Even an idle run can move a stale reader from a deleted build file back to the permanent file.
 
-If `db:migrate` rebuilt the card-name index, check suggestions even after `idle`. The rebuild alone doesn't advance the revision. With the site's `DATABASE_URL` and `LCB_SEARCH_SOCKET` exported, try the affected prefix on the daemon, then on Postgres.
+If `db:migrate` rebuilt the card-name index, check suggestions even after `idle`. The rebuild alone doesn't advance the revision. With the API server's `DATABASE_URL` and `LCB_SEARCH_SOCKET` exported, try the affected prefix on the daemon, then on Postgres.
 
 ```sh
 LCB_SEARCH_FALLBACK=off npm run -s suggest -- lightn
@@ -85,17 +89,17 @@ If the results differ, [build a full snapshot, restart every reader and publish]
 
 Leave the destination lock file in place. When building again, the publisher uses it to identify and remove interrupted build directories marked with a hard link. An empty unmarked directory can remain without blocking recovery.
 
-[Check a real player search and the shop link](journeys.md#publish-stock). A [daemon lookup](../../apps/api/src/db/search/daemon-client.ts) needs matching revisions and a confirmed generation. Otherwise Postgres can answer or the site can return 503 with `LCB_SEARCH_FALLBACK=off`. [Prove the search path](../../.agents/skills/verify-localcardboard/SKILL.md#prove-the-search-path) with the socket configured and fallback off.
+[Check a real player search and the shop link](journeys.md#publish-stock). A [daemon lookup](../../apps/api/src/db/search/daemon-client.ts) needs matching revisions and a confirmed generation. Otherwise Postgres can answer or the API can return 503 with `LCB_SEARCH_FALLBACK=off`. [Prove the search path](../../.agents/skills/verify-localcardboard/SKILL.md#prove-the-search-path) with the socket configured and fallback off.
 
 ### Build a snapshot directly
 
 Use a full build for first setup, after a restore and when changing snapshot formats. Keep traffic off after a restore until publication and search pass.
 
-1. Match the site, build command and daemon binary. Run `npm run searchd:build` for first setup or upgrade from `LCBNAT05` or earlier. Stock coverage requires `LCBNAT06`. For rollback restore the old site and binary together. The old binary cannot read `LCBNAT06` and the new one needs the `arrived` column missing from the old stock plan.
+1. Match the API server, build command and daemon binary. Run `npm run searchd:build` for first setup or upgrade from `LCBNAT05` or earlier. Stock coverage requires `LCBNAT06`. For rollback restore the old API server and binary together. The old binary cannot read `LCBNAT06` and the new one needs the `arrived` column missing from the old stock plan.
 2. Run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. A stock refresh requires the current format.
 3. Start or restart every reader on that file with the matching binary. [Publish](#publish-pending-imports) and verify search. Expect another full build. A direct build cannot confirm the revision it read.
 
-During upgrade, health can still say `ok` for the old reader because it checks the generation without reading the tables. The updated site's searches can fall back to Postgres or return 503 with fallback off. After restart and before publication, expect `stale` and name suggestions to leave the daemon too.
+During upgrade, health can still say `ok` for the old reader because it checks the generation without reading the tables. The updated API's searches can fall back to Postgres or return 503 with fallback off. After restart and before publication, expect `stale` and name suggestions to leave the daemon too.
 
 Direct SQL edits bypass import tracking. On a verification copy the helper marks a revision pending and publishes once. A stock request preserves any pending full build.
 

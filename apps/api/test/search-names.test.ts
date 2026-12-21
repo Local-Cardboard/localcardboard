@@ -25,7 +25,7 @@ import {
   searchLine,
   searchLines,
   suggestCardLines,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
@@ -340,7 +340,7 @@ describe("did you mean", () => {
       const result = await search(database.db, { text: display!.search });
       expect(result.ok && cardNames(result)).toContain("Lightning Bolt");
       expect(await corrected("(lightening bolt) -t:creature")).toBeUndefined();
-      expect((await corrected("lightening bolt", { area: tulsaArea }))?.search).toBe(
+      expect((await corrected("lightening bolt", { area: testArea }))?.search).toBe(
         "lightning bolt",
       );
       expect(await corrected(`lightnig bolt -o:"${"z".repeat(981)}"`)).toBeUndefined();

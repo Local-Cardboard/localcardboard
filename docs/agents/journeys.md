@@ -2,7 +2,7 @@
 
 Choose the recipe linked from the player's action. Run the endpoint tests first. Follow the [verification skill](../../.agents/skills/verify-localcardboard/SKILL.md) through cleanup, even on failure.
 
-To check connected actions below, start with a fresh baseline and [build the production site](../../.agents/skills/verify-localcardboard/SKILL.md#site). Keep the same search area throughout. The examples omit it.
+To check connected actions below, start with a fresh baseline and [build the API in production mode](../../.agents/skills/verify-localcardboard/SKILL.md#api-server). Keep the same search area throughout. The examples omit it.
 
 ## Find a card
 
@@ -14,13 +14,13 @@ Try the [suggestions recipe](../../.agents/skills/verify-localcardboard/features
 
 [Pick a printing](../../.agents/skills/verify-localcardboard/features/cards.md) from `printings`. Open its `scryfallId` by both routes. Compare the printing, faces and [resolved pictures](../api/README.md#show-a-picture). Compare `shopCount` with the number of shops on the selected printing. Check the [alternatives for a missing selection](../../apps/api/test/card-endpoint.test.ts).
 
-[Open the search picture and the shop price](../api/cards.md#open-a-picture-or-a-shop-price) separately. Keep the pictured ID on both requests. Compare `offer.matches` with the [stock lines](../../apps/api/test/card-offer.test.ts), including the `unique:art` case. After the player confirms any price change, open their chosen match by Scryfall ID. For a [visit](#follow-a-shop-link), use `offer.shop` and that match's `goPath`.
+[Open the search picture and the shop price](../api/cards.md#open-a-picture-or-a-shop-price) separately. Keep the pictured ID on both requests. Compare `offer.matches` with the [listings](../../apps/api/test/card-offer.test.ts), including the `unique:art` case. After the player confirms any price change, open their chosen match by Scryfall ID. For the [shop link](#follow-a-shop-link), use `offer.shop` and that match's `goPath`.
 
-On a fresh copy, [reopen the original shop price](../../.agents/skills/verify-localcardboard/features/card-trip.md#reopen-the-original-price) after a price change and again after withdrawal. Check both prices on `changed` and no matches or offer link on `unavailable`. The [example client](../../apps/api/test/card-trip.test.ts) stops before a visit in both cases.
+On a fresh copy, [reopen the original shop price](../../.agents/skills/verify-localcardboard/features/card-trip.md#reopen-the-original-price) after a price change and again after withdrawal. Check both prices on `changed` and no matches or offer link on `unavailable`. The [example client](../../apps/api/test/card-trip.test.ts) stops before following the shop link in both cases.
 
 Check [stock coverage](../api/cards.md#find-copies-of-the-selected-printing) against the [shop list recipe](../../.agents/skills/verify-localcardboard/features/shops.md). Compare `shopsWithArrivals` with the count of shops with `noStockYet: false`. Distinguish [missing reports from empty lists](../../apps/api/test/card-stock.test.ts).
 
-Add `shop:<slug> unique:prints` to the search. Open a stocked printing. Check the stock lines and compare `openNow` with the shop's hours in its time zone. [Check the shop links](#follow-a-shop-link) from search and the open printing.
+Add `shop:<slug> unique:prints` to the search. Open a stocked printing. Check the listings and compare `openNow` with the shop's hours in its time zone. [Check the shop links](#follow-a-shop-link) from search and the open printing.
 
 Check [suggestions](../../apps/api/test/suggest-endpoint.test.ts), [search replies](../../apps/api/test/search-endpoint.test.ts), [picture choice](../../apps/api/test/search-representative.test.ts) and [copy filters](../../apps/api/test/search-copies.test.ts).
 
@@ -37,13 +37,13 @@ read -r SHOP PRINTING GO < <(jq -er 'first(.shops[] | select(.covered > 0) |
   [.shop.slug, .needs[0].lines[0].scryfallId, .needs[0].lines[0].goPath] | @tsv)' <<<"$deck")
 ```
 
-If there is no covered copy, choose another card from search. Use the same name below. [Check the shop link](#follow-a-shop-link) from the covered line.
+If there is no covered copy, choose another card from search. Use the same name below. [Check the shop link](#follow-a-shop-link) from the listing that supplied the copy.
 
 ## Follow a shop link
 
 For each [action](../api/README.md#follow-a-shop-link), set `SHOP` to the chosen slug and use its `goPath` unchanged as `GO`. Check `shop`, `from` and `printing` (or its absence) against the table and source reply. If the shop is missing from the [shop list](../../apps/api/src/db/shops-endpoint.ts), refresh the results.
 
-Set `FIREFOX` as in the [shop link recipe](../../.agents/skills/verify-localcardboard/features/go.md). Never follow the redirect off the copy or retry a counted visit.
+Set `FIREFOX` as in the [shop link recipe](../../.agents/skills/verify-localcardboard/features/go.md). Never follow the redirect off the copy or retry a shop link.
 
 ```sh
 (
@@ -62,7 +62,7 @@ Compare the 302 `Location` with `new URL(website).href`. Expect one new row with
 
 ## Publish stock
 
-Distinguish a first empty delivery from unknown stock. Check [arrivals](../../apps/api/test/stock.test.ts), [shop imports](../../apps/api/test/import-shops.test.ts) and [shop listings](../../apps/api/test/shops-endpoint.test.ts).
+Distinguish a first empty delivery from unknown stock. Check [arrivals](../../apps/api/test/stock.test.ts), [shop imports](../../apps/api/test/import-shops.test.ts) and [the shop list](../../apps/api/test/shops-endpoint.test.ts).
 
 Use the [stock recipe](../../.agents/skills/verify-localcardboard/features/stock-import.md) for deliveries. Keep `SHOP`, `PRINTING` and `GO` from the [deck line](#check-a-deck). Find `PRINTING` in `shop:<slug> name:/^Lightning Bolt$/ unique:prints include:extras`. Then hide that shop on the copy.
 
@@ -77,4 +77,4 @@ After each hide and restore, repeat the search immediately. Check [health](../..
 
 While hidden, expect the shop to disappear from search, the shop list and the deck. The saved `GO` must return 404 without a click. Restore with `$V run restore -- npm run -s import:shops -- data/shops.json`. Check that the shop returns in all three replies. Check `GO` with `Sec-Purpose: prefetch` for a 302 to its website and no new click.
 
-Repeat with `$V daemon stop` and the socket still configured. Expect a [publication error](database.md#refresh-search-after-an-import) after commit. With `LCB_SEARCH_FALLBACK=postgres` (the default), check that search reflects each change before recovery. With `LCB_SEARCH_FALLBACK=off` on the site, expect HTTP 503 and `refusal: "unavailable"` from search. Run `$V daemon start` and [verify the restored listing through the daemon](../../.agents/skills/verify-localcardboard/features/search-daemon.md#stop-the-daemon-and-recover).
+Repeat with `$V daemon stop` and the socket still configured. Expect a [publication error](database.md#refresh-search-after-an-import) after commit. With `LCB_SEARCH_FALLBACK=postgres` (the default), check that search reflects each change before recovery. With `LCB_SEARCH_FALLBACK=off` on the API server, expect HTTP 503 and `refusal: "unavailable"` from search. Run `$V daemon start` and [verify the shop is visible again through the daemon](../../.agents/skills/verify-localcardboard/features/search-daemon.md#stop-the-daemon-and-recover).

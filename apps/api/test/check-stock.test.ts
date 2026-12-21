@@ -60,7 +60,7 @@ const publish = (digit: string) =>
 it.each([
   ["2026-03-08", "2026-03-08T11:00:00Z"],
   ["2026-11-01", "2026-11-01T12:00:00Z"],
-])("checks the first 6 am Tulsa deadline on %s", async (firstDay, deadline) => {
+])("checks the first 6 am Central time deadline on %s", async (firstDay, deadline) => {
   const at = (offset: number) =>
     checkStock(database.db, {
       ...settings(),

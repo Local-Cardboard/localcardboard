@@ -6,14 +6,14 @@ A player chooses a city or ZIP, checks nearby shops and uses the same area to fi
 
 - `places` offers up to eight choices, exact matches before prefixes.
 - `shops-list` lists all listed shops by slug without an area.
-- `shops-go-path` gives each shop a [visit link](go.md).
+- `shops-go-path` gives each shop a [shop link](go.md).
 - `shops-area` sorts counted shops by distance, then slug.
 - `shops-bad-area` refuses an invalid or incomplete area before querying.
 - `shops-unlisted` hides a shop on the next request.
 - `shops-missing` distinguishes unknown details from empty schedules.
 - `shops-open-now` uses local hours, including overnight periods.
 - `shops-events-this-week` dates events for seven local days.
-- `shops-made-up` marks shops with made-up stock lines.
+- `shops-made-up` marks shops with made-up listings.
 - `shops-no-stock-yet` identifies shops without a stock arrival.
 - `shops-no-store` prevents caching, including refusals.
 
@@ -25,7 +25,7 @@ List shops at `GET /api/shops`. [Choose an area](../../../../docs/api/README.md#
 
 Preconditions:
 
-- Use a disposable Postgres-only copy with all stock made up. Include Lightning Bolt near the test ZIP. Run `$V launch`, then `$V web prod`. Read `BASE` and `RUN` from a passing [doctor](../SKILL.md#site).
+- Use a disposable Postgres-only copy with all stock made up. Include Lightning Bolt near the test ZIP. Run `$V launch`, then `$V web prod`. Read `BASE` and `RUN` from a passing [doctor](../SKILL.md#api-server).
 - Use only synthetic inputs and pasted decks. Never submit a deck link. Keep place queries and replies out of storage. Use the production build because dev can log URLs.
 
 **List and schedule.** Compare the reply with the rows below. Require 200, `ok: true` and `Cache-Control: no-store`. Check that header on refusals too.
@@ -54,13 +54,13 @@ places() {
   curl -q -sS -w '\n' -D /dev/stderr "$BASE/api/places" -H 'Content-Type: application/json' \
     --data "$(jq -nc --arg q "$1" '{q:$q}')"
 }
-places Tuls
+places Owas
 places Springfield
 mo=$(places 'Springfield, MO')
 jq . <<<"$mo"
-places 'Tulsa, TX'
+places 'Owasso, TX'
 places '???'
-places 'Tulsa, OK'
+places 'Owasso, OK'
 places 00601
 zip=$(places 74104)
 jq . <<<"$zip"
@@ -68,8 +68,8 @@ jq . <<<"$zip"
 
 Expect 200 and `no-store`. Compare choices with [local places](../../../../apps/api/data/places.tsv).
 
-- Tuls offers Tulsa (`kind: "city"`, state OK). For Springfield, check the eight-choice cap and narrow to MO. Never pick the first ambiguous result automatically.
-- Tulsa, TX gives `ok: true, places: []`. Unusable text gives `ok: false` and `unreadable-place`. Neither selects an area. See [place tests](../../../../apps/api/test/places-endpoint.test.ts) for malformed bodies.
+- Owas offers Owasso (`kind: "city"`, state OK). For Springfield, check the eight-choice cap and narrow to MO. Never pick the first ambiguous result automatically.
+- Owasso, TX gives `ok: true, places: []`. Unusable text gives `ok: false` and `unreadable-place`. Neither selects an area. See [place tests](../../../../apps/api/test/places-endpoint.test.ts) for malformed bodies.
 - ZIPs have `kind: "zip"`, null state and a text name including any leading zeros.
 
 **Use the chosen ZIP.** Send the selected latitude, longitude and positive radius separately from the card query.

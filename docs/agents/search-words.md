@@ -49,7 +49,7 @@ diff -u scryfall.sorted ours.sorted
 diff -u scryfall.ids ours.ids
 ```
 
-Check ID counts against the totals. If only the second diff changes, the same printings moved. A sorted difference means a printing or its frequency changed. For results grouped by card, compare [card keys](../../GLOSSARY.md#cards) for the differing IDs. The same cards can match with different representative printings.
+Check ID counts against the totals. If only the second diff changes, the same printings moved. A sorted difference means a printing or its frequency changed. For results grouped by card, compare [card keys](../../GLOSSARY.md#cards) for the differing IDs. The same cards can match with different [pictured printings](../../GLOSSARY.md#search-results).
 
 Keep routine measurements and experiments in the PR and Git history. Record consequential decisions and their reasons beside the affected test or implementation. Include the evidence and when to reconsider if the code alone can't explain the choice.
 

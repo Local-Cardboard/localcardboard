@@ -75,7 +75,7 @@ describe("include with an unsupported comparison", () => {
 describe("display options inside brackets", () => {
   it("refuse the whole search, naming the word as typed, as on Scryfall", async () => {
     // Scryfall answers each with no cards and "Display options may not be specified
-    // inside parentheses." (Ronny: copy Scryfall).
+    // inside parentheses."
     const refused = {
       "(t:goblin include:unstocked)": "include:",
       '!"Lightning Bolt" (SORT:name)': "sort:",

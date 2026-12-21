@@ -11,7 +11,7 @@ export interface DisplayOptions {
   unstockedShown: boolean;
   // Whether extras are shown: by include:extras, wherever it sits, or by
   // unique:art, as Scryfall's are (Nov 2, 2026, #139), even one a later unique:
-  // replaces (Ronny, Nov 2: t:pest unique:art unique:prints gives 23 there). Scryfall
+  // replaces (`t:pest unique:art unique:prints` gave 23 results that day). Scryfall
   // reads -include:extras as include:extras, with no warning (Oct 30, 2026).
   extrasShown: boolean;
   replaced: readonly Term[];

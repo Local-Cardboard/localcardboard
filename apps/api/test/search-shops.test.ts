@@ -17,13 +17,13 @@ import {
   printingId,
   searchLines,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 
 // Our own shop: word (#110), a copy word under the fitting copy
 // rule (search-copies.test.ts). The shop lookup behind it, counted shops with a name,
 // is tested in counted-shops.test.ts. The test shops: Test Downtown Games and Test Midtown Cards inside
-// the Tulsa area, Test OKC Collectibles outside it, Test Unlisted Hobby not listed.
+// the test area, Test OKC Collectibles outside it, Test Unlisted Hobby not listed.
 
 let database: TestDatabase;
 let writes: WatchedDatabase;
@@ -162,7 +162,7 @@ describe("a shop: that matches nothing", () => {
   });
 
   it("names a shop outside the search area: finds nothing, with its distance", async () => {
-    const result = await find("wasteland shop:okc", { area: tulsaArea });
+    const result = await find("wasteland shop:okc", { area: testArea });
     expect(result).toMatchObject({ total: 0, leftOut: 0 });
     expect(result.warnings).toEqual([
       {
@@ -177,7 +177,7 @@ describe("a shop: that matches nothing", () => {
   });
 
   it("warns only when no shop it names is inside the area", async () => {
-    expect(await find("shop:test", { area: tulsaArea })).toMatchObject({
+    expect(await find("shop:test", { area: testArea })).toMatchObject({
       cards: [expect.objectContaining({ name: "Shock" })],
       warnings: [],
     });

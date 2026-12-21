@@ -178,7 +178,7 @@ export const SHORTHANDS: ReadonlyMap<string, { readonly word: string; readonly v
 
 // A space: what `\s` matches, and a zero-width space (U+200B), which Scryfall reads as
 // a space: bo U+200B lt finds the 60 cards of bo lt (LOC-31). Not U+0085, which Scryfall
-// reads as one too (Ronny, Nov 24, 2026; #633, not followed).
+// reads as one too (Nov 24, 2026, #633, not followed).
 export const SPACE = /[\s\u200b]/;
 // What ends a plain value: a space or a bracket.
 const PLAIN_END = /[\s\u200b()]/;
@@ -195,7 +195,7 @@ function endsBareTerm(char: string): boolean {
 // name and a quoted phrase at an opening bracket, but not a name word, which runs on to
 // the next space or closing bracket: dra(gon and dragon( are dragon, and dragon(t:legendary)
 // is refused, the ) after the name word closing nothing (LOC-32). An em dash right before
-// the bracket, typed or as two hyphens, still ends it there (Ronny, Nov 24, 2026; #610,
+// the bracket, typed or as two hyphens, still ends it there (Nov 24, 2026, #610,
 // not followed).
 function nameWordEnd(text: string, from: number, splitSlash = false): number {
   let end = from;

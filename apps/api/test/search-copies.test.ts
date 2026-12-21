@@ -12,7 +12,7 @@ import {
 import { cardNames } from "./search-data";
 import {
   copyLines,
-  downtownTulsa,
+  testArea,
   idIn,
   loadPrintings,
   loadStock,
@@ -66,9 +66,6 @@ const shown = async (text: string) =>
 const at = (shop: string, name = "Shock") => [[name, true, [shop]]];
 const SHOCK_UNSTOCKED = [["Shock", false, []]];
 
-// Ten miles around downtown Tulsa: the downtown and midtown test shops, not Oklahoma City's.
-const tulsa = { place: downtownTulsa, miles: 10 };
-
 // Shock (m21 159) comes in nonfoil and foil; Wasteland (tmp 330) in nonfoil alone.
 const shock = printingId("Shock");
 const swords = idIn(copyLines, "Swords to Plowshares");
@@ -92,7 +89,7 @@ describe("the finish words", () => {
       { shop: "test-oklahoma-city", scryfallId: shock, finish: "foil" },
     ]);
     expect(await shown("shock is:foil")).toEqual(at("test-oklahoma-city"));
-    expect(await find("shock is:foil", { area: tulsa })).toMatchObject({ total: 0, leftOut: 1 });
+    expect(await find("shock is:foil", { area: testArea })).toMatchObject({ total: 0, leftOut: 1 });
   });
 
   it("is:etched, or is:etch, finds the etched copy of a printing in all three finishes", async () => {
