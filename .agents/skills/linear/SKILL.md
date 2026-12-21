@@ -30,7 +30,8 @@ never file them.
 - A list filtered to backlog, todo or active work leaves out Triage, where new
   findings are. Search with no status filter to include it.
 - Linear archives closed issues after about a month. Turn on archived results to
-  find them.
+  find them. Those also include deleted issues for 30 days: one that's archived
+  but still has an open status was deleted, so ignore it.
 - A misspelled team, label or status in a list filter returns an empty list, not
   an error. Confirm the filter values before concluding nothing exists.
 

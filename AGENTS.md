@@ -12,7 +12,7 @@ Use the shared [glossary](GLOSSARY.md) across both apps when discussing the prod
 
 Flag conflicting meanings and agree on new product terms with the maintainer. Use [domain-modeling](.agents/skills/domain-modeling/SKILL.md) to record agreed terms as you go. Keep implementation details in the technical guides.
 
-Follow [Git and CI](docs/agents/git.md). Report side findings to the person requesting the work. Get explicit approval from the project maintainer before merging. Use the [linear](.agents/skills/linear/SKILL.md) skill when you find a problem you won't fix, or need to read or change anything in Linear.
+Follow [Git and CI](docs/agents/git.md). Report side findings to the person requesting the work. Get explicit approval from the project maintainer before merging. When you confirm a problem you won't fix, file it in Linear without asking, even if you were only asked to look into it. Use the [linear](.agents/skills/linear/SKILL.md) skill to file it, and whenever you read or change anything in Linear.
 
 Use “local pilot” when describing the rollout. Preserve shop names, locations and permanent slugs. Refer to people by role in public guidance, code comments and test descriptions. Keep personal instructions out of tracked files.
 
