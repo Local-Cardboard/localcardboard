@@ -9,7 +9,7 @@ Choose a recipe in [Player journeys](../../../docs/agents/journeys.md). Follow i
 
 ## Launch
 
-Use Bash at the checkout root with Node 24, jq and Postgres with PostGIS. Install dependencies with `bun install --frozen-lockfile`. The daemon needs `cargo` and the site needs Linux `ss` from iproute2.
+Use Bash at the checkout root with [dependencies installed](../../../docs/agents/git.md#worktree-setup-and-shared-hooks), Node 24, jq and Postgres with PostGIS. The daemon needs `cargo` and the site needs Linux `ss` from iproute2.
 
 The launcher runs commands in `apps/api`. Paths passed to `$V run` are relative to that directory. Use absolute paths for input files you create.
 

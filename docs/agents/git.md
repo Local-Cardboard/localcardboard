@@ -2,17 +2,22 @@
 
 Use Conventional Commits for commit subjects and PR titles. Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descriptions.
 
-## Shared hooks across worktrees
+## Worktree setup and shared hooks
 
-Linked worktrees share both hooks. A frozen install in a checkout older than [the shared hook config](../../tools/simple-git-hooks.mjs) overwrites them and can let an unchecked push through from `apps/api`.
+T3 runs **Install Dependencies** when it creates a worktree. A successful run covers dependencies, [Git hooks](../../tools/simple-git-hooks.mjs) via the root `prepare` script and route types for both apps. Use the [manual install](../../README.md) only if dependencies are missing or out of date.
 
-1. Update older worktrees before installing. If one must stay old, use `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 bun install --frozen-lockfile` there or give it a separate clone. This setting only skips installation. The hooks still run.
-2. Run `bun install --frozen-lockfile` in an updated worktree. Repeat after any old install that replaced the hooks. Check that both `git rev-parse --git-path hooks/pre-commit` and `git rev-parse --git-path hooks/pre-push` point to executable files that recognize both layouts.
-3. Keep hook installation, tool binaries, staged checks, the guide command and repository-wide checks at the root. Keep TypeScript projects at the root and in each app. For hook changes, try a commit and push from each layout in a disposable clone.
+Routes can change after setup. `pre-commit` regenerates types before checking staged files. [`pre-push`](../../apps/api/src/tools/pre-push.ts) does the same before checking the root and both apps on pushes that change any non-Markdown file.
+
+Linked worktrees share hooks. An old install can replace `pre-push` with a version that looks only for `src/tools/pre-push.ts` and lets monorepo pushes through unchecked.
+
+- **Working on a revision with root-only hooks.** Use a separate clone if setup runs automatically. For a manual install in an old linked worktree, use `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 bun install --frozen-lockfile`. Existing hooks still run.
+- **Missing or overwritten hooks.** With dependencies installed, run `npm run prepare` at the root of an up-to-date worktree. Check that `git rev-parse --git-path hooks/pre-commit` and `git rev-parse --git-path hooks/pre-push` point to executable files that recognize the API in both `apps/api` and the repository root.
+- **Changing hooks.** Keep installation, tool binaries, staged checks, the guide command and repository-wide checks at the root. Keep TypeScript projects at the root and in each app. Test a commit and push from each layout in a disposable clone.
 
 ## Pushing and merging
 
-- Merge through a PR whose current head includes current `main` and has green CI. For an already-pushed branch, merge `origin/main` into it so the update pushes without force. There is no merge queue.
+- GitHub requires a PR, a passing `CI` check and a squash merge. There is no merge queue.
+- Make sure the PR head includes current `main`. GitHub doesn't enforce this. For an already-pushed branch, fetch and merge `origin/main` into it so the update pushes without force.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
 - Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage.
 - For changes to pricing, stock, privacy, migrations or deployment, test failure cases and show evidence of recovery where applicable.
@@ -29,19 +34,25 @@ PR CI shows a snapshot of `main` when the job starts. The agent merging the PR m
 
 ## CI
 
-The [CI job](../../.github/workflows/ci.yml) selects checks from both names of each changed file. Changes under `apps/web/` alone run the [web commands](../../README.md#player-frontend) without starting Postgres. Backend changes keep the existing Rust path checks. Changes to the contract source, generator, generated types, contracts workspace, shared configuration or lockfile check both apps. Unknown paths, missing diffs and nightly runs select everything. Known prose alone skips both apps. The secret scan, guide check, tested-tree receipt and main audits still apply.
+The [CI job](../../.github/workflows/ci.yml) skips draft PRs. When selecting checks, it considers both paths of a rename.
 
-When selected, Web lint, Web typecheck, Web test and Web build must all pass for the required `CI` job to pass. Local Git hooks still check staged files and run repository-wide checks on code pushes.
+- Changes confined to `apps/web/` run the [web checks](../../README.md#player-frontend) without starting Postgres. Whenever selected, web lint, typecheck, tests and build must all pass.
+- Backend checks start Postgres. A separate list of paths selects the Rust daemon checks, which currently warn on failure.
+- Changes to the contract source, generator, generated types, `packages/contracts/`, shared configuration or `bun.lock` check both apps. Unknown paths, empty or unavailable diffs and nightly runs select everything.
+- Changes confined to listed prose paths skip both apps and the dependency install. This guide qualifies. `docs/api/README.md` triggers backend tests because contract tests read it. The secret scan and guide check still run as warnings on prose changes, and CI records the tested tree.
+
+On pushes to `main`, Tree check can reuse passing PR results for the same tree and base commit. In that case the separate Audit job runs instead of `CI`.
+
+### Changing CI
 
 - Ready PRs target under 4 minutes at p90 from workflow creation to the last job's completion. Include queue time and checks selected by the changed files. Measure a CI change by its runs' times.
 - The `CI` job's execution timeout is 5 minutes on PRs and 10 minutes on `main` and nightly runs. Queue time does not count toward this timeout.
 - The $15 a month limit is on hold. Ronny chose the 4-CPU runner on Dec 5, 2026, knowing it can bill more than the 2-CPU one. A new limit comes with a week of its real numbers.
 - A new check starts as a warning that can't block a merge, and blocks only once proven.
 - Keep the secret scan at warning level until it has two clean weeks. Install gitleaks with `sudo agent-pkg-install gitleaks`. Explain each false positive in the allowlist in `.gitleaks.toml`.
-- Keep lint, typecheck, tests and the build in one job. Each job bills a whole minute, so splitting them costs more than the 30 s it saves.
+- Keep lint, typecheck, tests and the build in one job. With billing rounded up to whole minutes per job, splitting them costs more than the estimated 30 seconds it saves.
 - When `bun audit` fails on `main` or in the nightly run, run `bun audit fix` in a PR of its own.
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
-- When choosing checks for a renamed file, consider both its old and new paths.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
 
 ## Weekly health
