@@ -52,7 +52,7 @@ it("searches the configured API and shows its shops and warnings", async () => {
   const html = await render({ q: "Fire & Ice" });
   expect(request.mock.calls[0]?.[0].href).toBe("https://example.test/api/search?q=Fire+%26+Ice");
   expect(html).toContain("APC #128");
-  expect(html).toContain("Fire+%26+Ice+include%3Aunstocked");
+  expect(html).toContain("include%3Aunstocked+Fire+%26+Ice");
   expect(html).toContain("Test Shop — $2.50");
   expect(html).toContain("Skipped term");
 });

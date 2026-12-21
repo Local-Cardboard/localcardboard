@@ -41,8 +41,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
       )}
       {leftOut ? (
         <p>
-          <a href={`/?${new URLSearchParams({ mode: "live", q: query + " include:unstocked" })}`}>
-            Show {leftOut} {leftOut === 1 ? "match" : "matches"} with no copies reported
+          <a href={`/?${new URLSearchParams({ mode: "live", q: "include:unstocked " + query })}`}>
+            Show {leftOut} {leftOut === 1 ? "match" : "matches"} with no matching copies reported
           </a>
         </p>
       ) : (
@@ -59,7 +59,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
           <h2>{card.name}</h2>
           {card.printing && (
             <p>
-              Displayed printing · {card.printing.setCode.toUpperCase()} #
+              Pictured printing · {card.printing.setCode.toUpperCase()} #
               {card.printing.collectorNumber}
             </p>
           )}
