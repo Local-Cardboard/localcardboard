@@ -128,6 +128,10 @@ Once the updater serves a release with [search.sh](search.sh), install both file
   umask 077
   conf="$HOME/.config/systemd/user"
   root="$HOME/.local/share/localcardboard"
+  if grep -qE '^\s*LCB_SEARCH_' "$conf/lcb-player-api.env"; then
+    echo 'Remove LCB_SEARCH_ settings from lcb-player-api.env. They would override search.conf.' >&2
+    exit 1
+  fi
   exec 9>>"$root/dev/sync.lock"
   flock -w 300 9
   install -d -m 700 "$root/search" "$conf/lcb-player-api.service.d"
