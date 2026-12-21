@@ -72,7 +72,7 @@ An in-stock flag without a count means at least one copy. [Deck checks](../GLOSS
 
 Use only a route the shop agrees to. Store access requires a shop-issued read-only API key kept on the server. Never scrape any storefront, even with permission.
 
-Keep private contacts in the [shop tracker](https://docs.google.com/spreadsheets/d/1c-D6mdN0dKSTujfvXgBUCg5Zgyxf5a3vSnxLmgZ8GkE/edit). Hours and weekly events come from shops or web-search drafts Ronny confirms, never from shop websites, Google Maps or Facebook.
+Keep private contacts in the shop tracker. Hours and weekly events come from shops or web-search drafts Ronny confirms, never from shop websites, Google Maps or Facebook.
 
 Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cover multiple printings. Test unmatched lines and unexpectedly empty exports before they can withdraw real stock. Check [search results and shop links together](agents/journeys.md#publish-stock). Before the first shop goes live, prove [delivery alerts](agents/server.md#rehearse-a-missed-stock-delivery) reach Ronny and set up escalation. Rehearsal alerts stay local.
 
