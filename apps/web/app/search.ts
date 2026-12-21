@@ -1,6 +1,6 @@
 import type { Reply, SearchCard } from "@localcardboard/contracts";
 
-type Result = Pick<SearchCard, "name" | "cardKey" | "shops">;
+type Result = Pick<SearchCard, "name" | "cardKey" | "shops"> & { printing?: undefined };
 
 const samples: Result[] = [
   {
@@ -36,7 +36,8 @@ export async function search(query: string, origin?: string) {
       return { message: reply.message, warnings: "warnings" in reply ? reply.warnings : [] };
     }
     if (response.ok && reply.ok === true && Array.isArray(reply.cards)) {
-      return { cards: reply.cards, total: reply.total, warnings: reply.warnings };
+      const { cards, total, warnings, coverage, leftOut } = reply;
+      return { cards, total, warnings, coverage, leftOut };
     }
   } catch {
     // Keep the query and the mode switch available when the API is offline.
