@@ -12,7 +12,7 @@ Every lint rule available to this repository, what it found here, and why it is 
 | Enforced | 29 built-in, 9 local | Its seeded violation is reported and the type checker accepts the same code. A local rule guards an invariant its message names. |
 | On trial | 40 | Wrong however it was meant, accepted by the type checker, and silent on today's tree. Reported by a step that can't block. |
 | Dropped | 1 | `typescript/prefer-namespace-keyword`: `typescript/no-namespace` reports the same code in every linted file. |
-| Off | 802 | See the census. 489 report nothing with every rule on, 103 were read and labelled, 131 are preferences nobody read, 27 are covered by the type checker or an enforced rule. |
+| Off | 802 | See the census. 489 report nothing with every rule on, 103 were read and labelled, 131 are preferences nobody read, 28 are Jest twins of Vitest rules, 27 are covered by the type checker or an enforced rule and 24 report nothing here and seed only as redundant or unusual code. |
 
 No rule was dead. The move into `apps/api` left every path, exception and selector working.
 
@@ -22,9 +22,9 @@ No finding was a defect. Of 839 Oxlint findings and 209 Clippy findings read, 26
 
 ### Liveness
 
-- All 69 `files`, `excludeFiles`, `allowed` and `under` paths match a tracked file.
-- The fixture suite seeds 125 violations across the 38 enforced rules, 104 clean forms, 86 placements in an excepted or out-of-scope file, 135 banned imports and 40 violations of rules on trial. All behave as the config says.
-- The suite fails on nine config faults seeded one at a time: pre-move paths, a swapped override order, a dropped ban, a ban or rule with no seed, a stale path in a message, a selector typo, a rule switched off and a narrowed type-aware scope.
+- All 59 `files`, `excludeFiles`, `allowed` and `under` paths match a tracked file. One message named a file without its folder (`scryfall-transport.ts`); it now gives the full path, and the suite fails on the old wording.
+- The fixture suite seeds 126 violations across the 38 enforced rules, 104 clean forms, 87 placements in an excepted or out-of-scope file, 135 banned imports and 40 violations of rules on trial. All behave as the config says.
+- The suite fails on 14 faults seeded one at a time: pre-move paths, a swapped override order, a dropped ban, a ban or rule with no seed, a selector typo, a rule switched off, a narrowed type-aware scope, a message naming a missing file, a pre-move path or a bare file name, a column added to an SQL pattern with no seed, and a table or column's SQL seed removed (two cases).
 - The suite deleted in #909 was run once from history: 641 of 642 probes pass. The one failure is a newer boundary reporting a fifth finding.
 
 ### Shadow run
@@ -133,7 +133,7 @@ npm run lint:candidates                         # the rules on trial, on the tre
 cd apps/api && DATABASE_URL= TEST_DATABASE=pglite npx vitest run test/lint-rules.test.ts
 ```
 
-Promote a rule on trial by moving its name from `CANDIDATES` to the enforced list and its seed from `CANDIDATE_FIXTURES` to `FIXTURES`. The [weekly health report](../../.github/weekly_health.py) counts suppressions added and lint-step failures by rule.
+Promote a rule on trial by moving its name from `CANDIDATES` to the enforced list and its seed from `CANDIDATE_FIXTURES` to `FIXTURES`. The [weekly health report](../../.github/weekly_health.py) counts, by rule, suppressions added and the failed lint jobs that reported it. It reads rule names from the annotations Oxlint writes in CI. Clippy writes none, so a failed Clippy step is counted as a step and its `allow` attributes as suppressions.
 
 ## Unverified
 
@@ -141,6 +141,7 @@ Promote a rule on trial by moving its name from `CANDIDATES` to the enforced lis
 - Samples for loud pedantic and restriction rules were 6 to 12 findings, not 20.
 - Review comments were counted by keyword, not read one by one.
 - Type-aware results on old commits used today's dependencies, which inflates `no-unsafe-*` counts there.
-- The weekly report reads a failed job's log through GitHub's API. No lint step has failed since Oxlint arrived, so that path has run only on fixtures.
+- The weekly report reads a failed job's annotations through GitHub's API. That call was run against a past failed job and returned its annotations. No lint step has failed since Oxlint arrived, so reading a rule name from a real one has run only on fixtures. GitHub keeps ten annotations of each level for a step, so a step with more findings can leave a rule uncounted.
+- The weekly report names no Clippy lint for a failed step: `gh api` refuses to print a job log, and Clippy writes no annotations.
 - `unicorn/prefer-set-size`, `import/default` and `import/namespace` have no working seed.
 - No Clippy lint was checked against the daemon's fix commits.
