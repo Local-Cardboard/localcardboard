@@ -38,13 +38,12 @@ EVIDENCE = (
     ("Search dependencies", "apps/api/searchd/Cargo.lock"),
 )
 RESULTS = ("success", "failure", "timed_out", "cancelled", "skipped", "other")
-# The steps that run a linter, and the commands that open each one's part of a job log.
-LINT_STEPS = ("Lint", "Web lint", "Lint candidates (warning)", "Search daemon (warning)")
-LINT_COMMAND = re.compile(r"npm run (?:lint|web:lint|lint:candidates)\b|cargo clippy\b")
-FINDING = re.compile(
-    r"\b(typescript-eslint|eslint-plugin-[a-z0-9-]+|eslint|typescript|oxc|local|import|unicorn)"
-    r"\(([a-z0-9-]+)\)|\b(clippy::[a-z0-9_]+)"
-)
+# The steps that run Oxlint. In Actions it reports a finding as an annotation whose title
+# is its rule, eslint(no-unused-vars); the job log keeps only the message. GitHub keeps ten
+# annotations of each level for a step, so a step with more findings can leave a rule out.
+# Clippy writes no annotations: its step's failures are counted with the steps, not by lint.
+LINT_STEPS = ("Lint", "Web lint", "Lint candidates (warning)")
+OXLINT_RULE = re.compile(r"^([a-z0-9-]+)\(([a-z0-9-]+)\)$")
 # A comment or attribute that silences a rule, in the files the linters read. The seeds and
 # the rules' own source spell these out without silencing anything.
 SUPPRESSION = re.compile(
@@ -76,12 +75,12 @@ def gh_api(path):
     return json.loads(result.stdout)
 
 
-def gh_log(job):
+def gh_annotations(job):
     result = subprocess.run(
-        ["gh", "api", "--method", "GET", f"repos/{REPO}/actions/jobs/{job}/logs"],
-        capture_output=True, check=True, timeout=30, stdin=subprocess.DEVNULL,
+        ["gh", "api", "--method", "GET", f"repos/{REPO}/check-runs/{job}/annotations?per_page=100"],
+        capture_output=True, check=True, timeout=20, stdin=subprocess.DEVNULL,
     )
-    return result.stdout.decode("utf-8", "replace")
+    return json.loads(result.stdout)
 
 
 def git_text(*args):
@@ -204,26 +203,24 @@ def silenced(line):
     return names
 
 
-def failing_rules(text):
-    # A job log holds every step. A step's part starts at the line that echoes its command.
+def failing_rules(annotations):
     rules = set()
-    for part in text.split("##[group]Run ")[1:]:
-        if not LINT_COMMAND.search(part.split("##[endgroup]")[0]):
-            continue
-        for plugin, rule, clippy in FINDING.findall(part):
-            plugin = plugin.removeprefix("eslint-plugin-").replace("typescript-eslint", "typescript")
-            rules.add(clippy or (rule if plugin == "eslint" else f"{plugin}/{rule}"))
-    return rules or {"(no rule named: format, Knip, a build or a test)"}
+    for annotation in annotations:
+        named = OXLINT_RULE.match(annotation.get("title") or "")
+        if named:
+            plugin = named[1].removeprefix("eslint-plugin-").replace("typescript-eslint", "typescript")
+            rules.add(named[2] if plugin == "eslint" else f"{plugin}/{named[2]}")
+    return rules
 
 
-def lint_rules(failed, start, end, log, git):
+def lint_rules(failed, start, end, annotations, git):
     yield "## Lint rules"
     yield ""
     failures, unread = Counter(), 0
     for job in failed[:20]:
         try:
-            failures.update(failing_rules(log(job)))
-        except (OSError, subprocess.SubprocessError, TypeError):
+            failures.update(failing_rules(annotations(job)))
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
             unread += 1
     unread += len(failed[20:])
     try:
@@ -237,8 +234,9 @@ def lint_rules(failed, start, end, log, git):
                        for name in silenced(line))
     except (OSError, subprocess.SubprocessError, TypeError):
         added = kept = None
-    yield (f"Job attempts with a failed lint step: {len(failed)}. Logs left unread: {unread}. "
-           "A failure counts each rule the step's log names, once per job attempt. "
+    yield (f"Job attempts with a failed lint step: {len(failed)}. Left unread: {unread}. "
+           "A rule counts once for each of those attempts that reported it. The tables above count "
+           "the failed steps themselves, including Knip's and Clippy's, which name no rule here. "
            "A suppression is an `oxlint-disable` comment, a `@ts-` comment or a Rust `allow`.")
     yield ""
     if added is None:
@@ -246,9 +244,9 @@ def lint_rules(failed, start, end, log, git):
         added = kept = Counter()
     rules = sorted({*failures, *added, *kept})
     if not rules:
-        yield "No lint step named a rule, and no file silences one."
+        yield "No failed lint step named a rule, and no file silences one."
     else:
-        yield "| Rule | Failed lint steps | Suppressions added | Suppressions in the tree |"
+        yield "| Rule | Job attempts reporting it | Suppressions added | Suppressions in the tree |"
         yield "| --- | --- | --- | --- |"
         for rule in rules:
             yield f"| `{rule}` | {failures[rule]} | {added[rule]} | {kept[rule]} |"
@@ -270,7 +268,7 @@ def snapshot(revision):
         yield f"| {area} | [`{path}`]({BASE}/blob/{revision}/{path}) | {day} |"
 
 
-def report(now, revision, api=gh_api, log=None, git=None):
+def report(now, revision, api=gh_api, annotations=None, git=None):
     today = now.astimezone(timezone.utc).date()
     start, end = str(today - timedelta(days=7)), str(today - timedelta(days=1))
     failed = []
@@ -283,7 +281,7 @@ def report(now, revision, api=gh_api, log=None, git=None):
         "Skipped checks can be intentional. No data means no result was observed. "
         "Warning steps can report success despite findings.",
         "",
-        *checks, *lint_rules(failed, start, end, log, git), *snapshot(revision), GAPS,
+        *checks, *lint_rules(failed, start, end, annotations, git), *snapshot(revision), GAPS,
     ])
 
 
@@ -298,7 +296,7 @@ def append_summary(target, markdown):
 
 if __name__ == "__main__":
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    markdown = report(datetime.now(timezone.utc), revision, log=gh_log, git=git_text)
+    markdown = report(datetime.now(timezone.utc), revision, annotations=gh_annotations, git=git_text)
     if target := os.getenv("GITHUB_STEP_SUMMARY"):
         print(f"::notice title=Summary SHA-256::{append_summary(Path(target), markdown)}")
     else:

@@ -52,20 +52,23 @@ class WeeklyHealth(unittest.TestCase):
         self.assertIn("latest attempt: [2]", text)
 
     def test_lint_rules(self):
-        lint = job(1, "failure")
-        lint["steps"].append(dict(name="Lint", conclusion="failure"))
-        knip = job(2, "failure")
-        knip["steps"].append(dict(name="Web lint", conclusion="failure"))
-        unread = job(3, "failure")
-        unread["steps"].append(dict(name="Search daemon (warning)", conclusion="failure"))
-        logs = {
-            1: "##[group]Run npm run lint\n##[endgroup]\n"
-               "src/a.ts:3:3: error typescript(no-floating-promises): Promises must be awaited\n"
-               f"  x typescript-eslint(no-floating-promises): again {UNTRUSTED}\n"
-               "src/b.ts:1:7: warning eslint(no-unused-vars): unused\n"
-               "##[group]Run npm test\n##[endgroup]\nexpected local(no-bare-pipe) to be reported\n",
-            2: "##[group]Run npm run web:lint\n##[endgroup]\nUnused files (1)\n",
+        def failing(number, step):
+            failed = job(number, "failure")
+            failed["steps"].append(dict(name=step, conclusion="failure"))
+            return failed
+
+        # Titles as Oxlint writes them in Actions, among other annotations.
+        titles = {
+            1: [dict(title="typescript(no-floating-promises)", message=UNTRUSTED),
+                dict(title="typescript-eslint(no-floating-promises)"), dict(title="eslint(no-unused-vars)"),
+                dict(title="vitest(valid-expect)"), dict(title=UNTRUSTED), dict(title=None)],
+            2: [dict(title="Process completed with exit code 1.")],
         }
+
+        def annotations(number):
+            if number not in titles:
+                raise OSError(UNTRUSTED)
+            return titles[number]
 
         def git(*args):
             self.assertIn(":!apps/api/test/lint-fixtures.ts", args)
@@ -75,31 +78,27 @@ class WeeklyHealth(unittest.TestCase):
                         f"+  // @ts-expect-error: {UNTRUSTED}\n-  // @ts-ignore\n+#[allow(clippy::too_many_lines)]\n")
             return "// @ts-expect-error: kept\n/* oxlint-disable */\n"
 
-        def log(number):
-            if number not in logs:
-                raise OSError(UNTRUSTED)
-            return logs[number]
-
-        api = fixture([run(1, "failure")], {1: [lint, knip, unread]})
-        text = health.report(NOW, "a" * 40, api, log, git)
-        self.assertIn("Job attempts with a failed lint step: 3. Logs left unread: 1.", text)
-        self.assertIn("| Lint candidates (warning) | no data", text)
+        jobs = [failing(1, "Lint"), failing(2, "Web lint"), failing(3, "Search daemon (warning)"),
+                failing(4, "Lint candidates (warning)"), failing(5, "Test")]
+        text = health.report(NOW, "a" * 40, fixture([run(1, "failure")], {1: jobs}), annotations, git)
+        self.assertIn("Job attempts with a failed lint step: 3. Left unread: 1.", text)
+        self.assertIn("| Lint candidates (warning) | 0 | 1 | 0 | 0 | 0 | 0 |", text)
         for row in (
             "| `typescript/no-floating-promises` | 1 | 0 | 0 |",
             "| `no-unused-vars` | 1 | 1 | 0 |",
+            "| `vitest/valid-expect` | 1 | 0 | 0 |",
             "| `local/no-bare-pipe` | 0 | 1 | 0 |",
             "| `@ts-expect-error` | 0 | 1 | 1 |",
             "| `clippy::too_many_lines` | 0 | 1 | 0 |",
             "| `(every rule)` | 0 | 0 | 1 |",
-            "| `(no rule named: format, Knip, a build or a test)` | 1 | 0 | 0 |",
         ):
             self.assertIn(row, text)
-        self.assertNotIn("@ts-ignore", text)
+        self.assertEqual(text.count("| `"), 7)
         self.assertNotIn(UNTRUSTED, text)
 
         text = health.report(NOW, "a" * 40, fixture([run(1)], {1: [job(1)]}), git=lambda *args: "")
-        self.assertIn("Job attempts with a failed lint step: 0. Logs left unread: 0.", text)
-        self.assertIn("No lint step named a rule, and no file silences one.", text)
+        self.assertIn("Job attempts with a failed lint step: 0. Left unread: 0.", text)
+        self.assertIn("No failed lint step named a rule, and no file silences one.", text)
         self.assertIn("Missing suppression counts", health.report(NOW, "a" * 40, fixture([], {})))
 
     def test_window_and_attempts(self):
