@@ -1,6 +1,13 @@
 # Git and CI
 
-Use Conventional Commits for commit subjects and PR titles. Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descriptions.
+## Commit subjects and PR titles
+
+Every commit subject and PR title must use Conventional Commits with a scope in the form `type(scope): description`. Choose a scope that names the area changed, such as `api`, `web`, `agents` or `repo`. Unscoped prefixes like `docs:` and `fix:` are invalid.
+
+- `docs(agents): require scopes in commit subjects and PR titles`
+- `fix(api): preserve slashes in card names`
+
+Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descriptions.
 
 ## Worktree setup and shared hooks
 
