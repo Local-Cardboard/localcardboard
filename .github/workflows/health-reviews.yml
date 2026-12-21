@@ -8,6 +8,8 @@ on:
   schedule:
     # First of each month, after midnight in Chicago.
     - cron: "17 14 1 * *"
+  # Run the previous month's review on demand.
+  workflow_dispatch:
 
 permissions: {}
 
@@ -16,10 +18,12 @@ jobs:
     # Include failed reports. Never check out code from the triggering run.
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
        github.event.workflow_run.path == '.github/workflows/weekly-health.yml')
     runs-on: ubuntu-24.04
     environment: ci-alerts
+    env:
+      REPORT: ${{ github.event_name == 'workflow_run' && 'weekly' || 'monthly' }}
     permissions:
       id-token: write
     timeout-minutes: 5
@@ -34,11 +38,10 @@ jobs:
           use-cache: "false"
       - name: Request the T3 review
         env:
-          REPORT: ${{ github.event_name == 'schedule' && 'monthly' || 'weekly' }}
           RUN_ID: ${{ github.event.workflow_run.id || github.run_id }}
           WEBHOOK: >-
-            ${{ github.event_name == 'schedule' && secrets.T3_MONTHLY_HEALTH_URL ||
-                github.event_name == 'workflow_run' && secrets.T3_WEEKLY_HEALTH_URL || '' }}
+            ${{ env.REPORT == 'monthly' && secrets.T3_MONTHLY_HEALTH_URL ||
+                env.REPORT == 'weekly' && secrets.T3_WEEKLY_HEALTH_URL || '' }}
         run: |
           if [[ -z "$WEBHOOK" ]]; then
             echo "::error::Missing $REPORT webhook in ci-alerts"
