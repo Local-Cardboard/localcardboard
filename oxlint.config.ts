@@ -71,7 +71,7 @@ const FETCH_MESSAGE =
   "Fetch through createHttpClient (apps/api/src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
 
 const NETWORK_MESSAGE =
-  "Send through createHttpClient (apps/api/src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (apps/api/src/lib/moxfield/deck.ts): Node's network modules stay in the transports, apps/api/src/lib/http-client/moxfield.ts and scryfall-transport.ts.";
+  "Send through createHttpClient (apps/api/src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (apps/api/src/lib/moxfield/deck.ts): Node's network modules stay in the transports, apps/api/src/lib/http-client/moxfield.ts and apps/api/src/lib/http-client/scryfall-transport.ts.";
 const NETWORK_IMPORTS = {
   paths: ["http", "https", "http2", "tls", "net", "undici"]
     .flatMap((name) => [name, `node:${name}`])

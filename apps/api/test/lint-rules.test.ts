@@ -13,6 +13,7 @@ type Boundary = {
   under?: string[];
   symbols?: string[];
   properties?: { object: string; property: string }[];
+  sqlPattern?: string;
   message: string;
 };
 
@@ -171,14 +172,31 @@ describe("oxlint.config.ts", () => {
     const seeded = new Set(FIXTURES.map((fixture) => fixture.ban));
     expect([...new Set(bans)].filter((ban) => !seeded.has(ban))).toEqual([]);
 
-    // A selector and a boundary's SQL pattern have no name to seed by: each one's message
-    // is reported for some seed.
-    const messages = [
-      ...boundaries.map(({ message }) => message),
-      ...optionsOf<{ message: string }>("local/restricted-syntax").map(({ message }) => message),
-    ];
+    // A selector has no name to seed by: its message is reported for some seed. So is a
+    // boundary's SQL pattern: its message is reported for a seed that is SQL text, which no
+    // symbol or property of the same boundary can stand in for.
+    const selectors = optionsOf<{ message: string }>("local/restricted-syntax");
     const reported = new Set(findings.flat().map(({ message }) => message));
-    expect([...new Set(messages)].filter((message) => !reported.has(message))).toEqual([]);
+    expect(selectors.filter(({ message }) => !reported.has(message))).toEqual([]);
+    const reportedInSql = new Set(
+      findings.flatMap((found, index) =>
+        planned[index]?.code.includes("sql`") ? found.map(({ message }) => message) : [],
+      ),
+    );
+    const unseeded = boundaries.filter(({ sqlPattern, message }) =>
+      sqlPattern === undefined ? !reported.has(message) : !reportedInSql.has(message),
+    );
+    expect(unseeded.map(({ message }) => message)).toEqual([]);
+    // Nor can one table or column of a pattern stand in for another: each has an SQL seed
+    // under its own name. A name in a lookbehind is an exception, not a ban.
+    const sqlSeeds = new Set(
+      FIXTURES.filter(({ bad }) => bad.includes("sql`")).map(({ ban }) => ban),
+    );
+    const sqlNames = boundaries.flatMap(
+      ({ sqlPattern = "" }) =>
+        sqlPattern.replaceAll(/\(\?<!.*?\)|\\./g, " ").match(/[a-z]+(?:_[a-z]+)+/g) ?? [],
+    );
+    expect(sqlNames.filter((name) => !sqlSeeds.has(name))).toEqual([]);
   });
 
   it("names only files and folders the repository has", () => {
@@ -200,7 +218,9 @@ describe("oxlint.config.ts", () => {
       [],
     );
 
-    // A message sends its reader to a file: the config's messages and the local rules' own.
+    // A message sends its reader to a source file or guide, by its path from the
+    // repository's root: the config's messages and the local rules' own. A path from before
+    // the move into apps/api (src/db/prices.ts) or a bare file name is one they can't open.
     const text = [
       JSON.stringify(config.rules),
       JSON.stringify(config.overrides),
@@ -208,7 +228,7 @@ describe("oxlint.config.ts", () => {
     ].join("\n");
     const named = [
       ...boundaries.flatMap(({ allowed = [] }) => allowed),
-      ...(text.match(/\b(?:apps|tools|docs|packages)\/[\w./-]+\.[a-z]+\b/g) ?? []),
+      ...(text.match(/(?<![\w@.*{}/-])(?:[\w.-]+\/)*[\w-][\w.-]*\.(?:ts|tsx|mts|mjs|md)\b/g) ?? []),
     ];
     expect([...new Set(named)].filter((path) => !existsSync(join(root, path)))).toEqual([]);
   });

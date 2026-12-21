@@ -532,6 +532,7 @@ const dbBoundaries: Fixture[] = [
     ["missing_since", "SELECT id FROM card_printing WHERE missing_since IS NULL", SEARCH],
     ["listed", "SELECT id FROM shop WHERE listed", "apps/api/src/app/seed.ts"],
     ["icon_svg_uri", "SELECT icon_svg_uri FROM card_set", "apps/api/src/app/seed.ts"],
+    ["svg_uri", "SELECT svg_uri FROM card_symbol", "apps/api/src/app/seed.ts"],
     ["oracle_id", "SELECT oracle_id FROM card_printing", SEARCH],
   ].map(([column = "", text = "", path = ""]) => ({
     rule: "local/db-boundaries",
