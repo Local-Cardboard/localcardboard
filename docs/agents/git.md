@@ -17,7 +17,7 @@ Linked worktrees share hooks. An old install can replace `pre-push` with a versi
 ## Pushing and merging
 
 - GitHub requires a PR, a passing `CI` check and a squash merge. There is no merge queue.
-- Make sure the PR head includes current `main`. GitHub doesn't enforce this. For an already-pushed branch, fetch and merge `origin/main` into it so the update pushes without force.
+- The `protect-main` ruleset requires the PR branch to be up to date with `main` before merging. If the branch falls behind, fetch and merge `origin/main` into it, push without force and wait for `CI` to pass again.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
 - Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage.
 - For changes to pricing, stock, privacy, migrations or deployment, test failure cases and show evidence of recovery where applicable.
@@ -25,7 +25,7 @@ Linked worktrees share hooks. An old install can replace `pre-push` with a versi
 
 ## Recheck main before merging
 
-PR CI shows a snapshot of `main` when the job starts. The agent merging the PR must recheck live `main` immediately before merging.
+GitHub checks that the PR branch is current. The latest push to `main` has its own workflow, which can still fail. The agent merging the PR must check that run immediately before merging.
 
 1. Read the current `main` SHA on GitHub. Check the latest `ci.yml` push run on `main` for that exact SHA. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail.
 2. If the run is pending, wait and recheck. If the result is unavailable, retry or verify it in Actions. Never count an unknown result or an older pass as green.
