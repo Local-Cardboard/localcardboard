@@ -155,6 +155,8 @@ Place each visual next to the short text it supports. Keep only the calls, files
 
 You may use one of these, you may use several, it is unlikely you will use all of them. Use your judgement and don't overwhelm the user.
 
+If the PR is for a Linear issue, end with `Fixes LCB-n` if merging finishes it, or `Refs LCB-n` if work remains.
+
 ### Evidence
 
 Concrete evidence that the change works. Show a before and after.

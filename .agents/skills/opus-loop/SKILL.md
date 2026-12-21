@@ -36,7 +36,7 @@ only). Run the relevant checks before sending for review.
 Send this brief in round 1:
 
 ```
-Review only. Do not edit, commit, push, comment on PRs, or start subagents.
+Review only. Do not edit, commit, push, comment on PRs, write to Linear, or start subagents.
 Repo: <abs path>
 Base: <sha> (diff with `git diff <base> [-- <paths>]`, plus untracked files in `git status --short`)
 Intent: <1-2 sentences>
