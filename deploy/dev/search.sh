@@ -29,6 +29,7 @@ rebuild() {
   CARGO_TARGET_DIR="$dir/target" cargo build --release --locked --manifest-path searchd/Cargo.toml
   tool src/tools/searchd-snapshot.ts --binary "$dir/target/release/lcb-search" --out "$dir/next.bin"
   install -m 700 "$dir/target/release/lcb-search" "$dir/lcb-search.next"
+  rm -f "$dir/built" # It describes the files replaced below, which going back must rebuild.
   systemctl --user stop "$unit"
   mv -Tf "$dir/lcb-search.next" "$dir/lcb-search"
   mv -Tf "$dir/next.bin" "$snapshot"

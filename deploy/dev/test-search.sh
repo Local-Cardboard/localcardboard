@@ -104,12 +104,16 @@ expect 1 build
 [[ $(cat "$dir/lcb-search") == newer ]]
 rm fail-build
 expect 0 "$full"
-# A daemon that stays behind fails, and only success records the build.
+# A daemon that stays behind fails and is rebuilt until it works, even after going back to
+# the last release that did.
 echo again >plan
-printf 'x\nx\nx\n' >busy
 echo stale >status
-expect 1 "$full start publish start publish"
-grep -q 'still stale' out
+for _ in 1 2; do
+  printf 'x\nx\nx\n' >busy
+  expect 1 "$full start publish start publish"
+  grep -q 'still stale' out
+done
+echo newer >plan
 expect 0 "$full"
 # Leave the daemon alone when the API doesn't use it or doesn't answer.
 echo unused >status
