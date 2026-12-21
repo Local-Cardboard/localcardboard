@@ -18,6 +18,8 @@ ln -s /usr/bin/true "$root/guard.sh"
 cd "$HOME"
 git config --global user.email dev@example.invalid
 git config --global user.name Test
+# A commit starts maintenance in the background. Its lock can vanish while cp reads the repository.
+git config --global maintenance.auto false
 git init -qb main api
 git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard.git
 commit() { git -C api add . && git -C api commit -qm "$1"; }
