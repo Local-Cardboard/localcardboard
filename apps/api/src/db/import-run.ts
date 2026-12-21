@@ -211,7 +211,7 @@ export async function searchPublicationStatus(db: Db) {
 }
 
 // The row lock lasts through commit, so each revision includes the changes before it.
-async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<bigint> {
+export async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promise<bigint> {
   const next = sql`${searchPublication.revision} + 1`;
   const [change] = await rows<{ revision: string }>(
     tx,

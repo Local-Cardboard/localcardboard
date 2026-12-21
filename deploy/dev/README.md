@@ -12,6 +12,7 @@ Run these checks from the repository root. The [upgrade tests](test-upgrade.sh) 
 The [failure tests](test-sync.sh) use one local repository and stand-ins for CI, builds and services.
 They check both layouts, documentation and web skips, missed backend changes, CI, receipts, holds, contract and migration checks, failed builds, moving branches, rollback and interruption.
 The [alert tests](test-tell.sh) use a fake journal, Git and GitHub to check dispatch, retries and recovery offline.
+The [search tests](test-search.sh) use stand-ins for the build, database, API and daemon. They check rebuilds, publication, retries and failed builds.
 The [route tests](../../apps/api/test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh
@@ -19,6 +20,7 @@ shellcheck deploy/dev/*.sh
 deploy/dev/test-upgrade.sh
 deploy/dev/test-sync.sh
 deploy/dev/test-tell.sh
+deploy/dev/test-search.sh
 DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sync-alert.test.ts
 ```
 
@@ -114,6 +116,46 @@ Run the following in Bash from a clean, separate checkout of the latest API `mai
 
 To remove the override, pause the timer, verify the original checkout and remove only the two installed `checkout.conf` files. Reload systemd and restart both services.
 See [operation and rollback](../../docs/agents/local-dev.md#update-the-dev-api).
+
+## Search daemon
+
+The dev API can search through the [Rust daemon](../../docs/architecture.md#3-system-overview) instead of Postgres alone. It needs `cargo` and `flock` in `/usr/bin` or `/usr/local/bin`.
+Once the updater serves a release with [search.sh](search.sh), install both files once from a clean checkout of `main`. Restart the API while no update is running.
+
+```bash
+(
+  set -eu
+  umask 077
+  conf="$HOME/.config/systemd/user"
+  root="$HOME/.local/share/localcardboard"
+  if grep -qE '^\s*LCB_SEARCH_' "$conf/lcb-player-api.env"; then
+    echo 'Remove LCB_SEARCH_ settings from lcb-player-api.env. They would override search.conf.' >&2
+    exit 1
+  fi
+  exec 9>>"$root/dev/sync.lock"
+  flock -w 300 9
+  install -d -m 700 "$root/search" "$conf/lcb-player-api.service.d"
+  install -m 600 deploy/dev/lcb-searchd.service "$conf/"
+  install -m 600 deploy/dev/search.conf "$conf/lcb-player-api.service.d/"
+  systemctl --user daemon-reload
+  systemctl --user enable lcb-searchd.service
+  systemctl --user restart lcb-player-api.service
+  flock -u 9
+  systemctl --user start lcb-dev-sync.service
+)
+curl -fsS http://127.0.0.1:3000/api/health
+```
+
+The sync builds the daemon and its first snapshot. Expect `searches: "daemon"`. The API restart also tries to start the daemon, which fails until those files exist.
+
+Every normal sync then runs [search.sh](search.sh) from the release it serves, even while an update waits or is held. A new release runs its own copy again after the switch.
+
+- **Saved data.** Imports and `dev-stock` record a search revision. The next sync publishes it, usually within five minutes. Until then Postgres answers with the new data. Health reports `stale` and `ok: false`.
+- **Daemon changes.** The sync rebuilds the daemon and snapshot when `searchd`, `drizzle` or the snapshot queries change. Postgres answers from the start of a rebuild until its data is published. `built` in `~/.local/share/localcardboard/search` records the last inputs that served correctly.
+- **Direct SQL.** Edits to shops, stock or cards leave no revision, so the daemon keeps the old data. Remove `built` from that folder and start `lcb-dev-sync.service` to rebuild.
+- **Failures.** A failed refresh never holds back an API update. The sync finishes its other work, then stops with `the search daemon refresh failed` and [alerts](#troubleshoot-the-linear-alert). Look for `Search refresh stopped` in its journal.
+
+To go back to Postgres alone, delete the installed `search.conf`, reload systemd, restart the API, then run `systemctl --user disable --now lcb-searchd.service`.
 
 ## Troubleshoot the Linear alert
 

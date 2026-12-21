@@ -97,6 +97,7 @@ cat >bin/systemctl <<'SH'
 set -e
 case $* in
   '--user is-active --quiet lcb-dev-upgrade.path') exit 0 ;;
+  '--user is-enabled --quiet lcb-searchd.service') [[ -f $HOME/search-on ]] ;;
   *MainPID*) echo 123 ;;
   *WorkingDirectory*) echo "$HOME/.local/share/localcardboard/dev/current" ;;
   *restart*)
@@ -143,7 +144,8 @@ fi
 SH
 cat >bin/node <<'SH'
 #!/bin/bash
-[[ -z ${DATABASE_URL:-} && -z ${LCB_SEARCH_SOCKET:-} && $1 == --env-file=* &&
+# The socket is set but empty, or Node would read an old value from the private file.
+[[ -z ${DATABASE_URL:-} && ${LCB_SEARCH_SOCKET-file} == '' && $1 == --env-file=* &&
    ${*:2} == '--import tsx src/tools/dev-drift.ts --no-fetch' && -f .next/lcb-dev-build ]]
 SH
 cat >bin/bun <<'SH'
@@ -657,6 +659,48 @@ commit style
 refuse 'holding a failed release'
 rm "$root/failed"
 deploy_once
+
+# Refresh the search daemon from the release being served, on every normal run.
+mkdir -p api/deploy/dev
+cat >api/deploy/dev/search.sh <<'SH'
+#!/bin/bash
+revision=$(git -C "$(dirname "$0")" rev-parse HEAD)
+echo "$revision" >>"$HOME/refreshes"
+[[ ! -f $HOME/fail-search || $(cat "$HOME/fail-search") != "$revision" ]]
+SH
+chmod +x api/deploy/dev/search.sh
+commit search
+: >refreshes
+deploy_once
+[[ ! -s refreshes ]]
+touch search-on
+bin/sync.sh | grep 'Already serving'
+bin/sync.sh --check
+served=$(git -C api rev-parse HEAD)
+[[ $(cat refreshes) == "$served" ]]
+# Saved data still reaches the daemon while an update waits. The next full run reports a failure.
+echo waiting >"$endpoint"
+commit waiting
+CI_STATUS=in_progress refuse 'no successful main CI'
+[[ $(wc -l <refreshes) == 2 ]]
+echo "$served" >fail-search
+CI_STATUS=in_progress refuse 'no successful main CI'
+check_alert wait
+# A failing refresh cannot hold back the release that fixes it.
+: >refreshes
+deploy_once
+[[ $(xargs <refreshes) == "$served $(git -C api rev-parse HEAD)" ]]
+git -C api rev-parse HEAD >fail-search
+refuse 'the search daemon refresh failed'
+check_alert failure
+echo black-tie >"$web/style.css"
+commit style
+refuse 'the search daemon refresh failed'
+[[ $(cat "$root/observed") == "$(git -C api rev-parse HEAD) $(cat fail-search) built" ]]
+refuse 'the search daemon refresh failed'
+grep -q 'Already checked main' log
+rm fail-search search-on
+
 # Hand off a real automatic upgrade only from a normal, CI-approved run.
 rm "$root/guard.sh"
 cp "$here/guard.sh" "$root/"
@@ -672,4 +716,4 @@ check_alert wait
 cmp api/deploy/dev/sync.sh "$root/updater-pending/sync.sh"
 refuse 'updater installation pending'
 check_alert wait
-echo 'Passed both layouts, web and documentation skips, immediate alerts, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'
+echo 'Passed both layouts, web and documentation skips, search refreshes, immediate alerts, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'
