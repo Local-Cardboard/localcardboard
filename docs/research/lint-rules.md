@@ -24,7 +24,7 @@ No finding was a defect. Of 839 Oxlint findings and 209 Clippy findings read, 26
 
 - All 59 `files`, `excludeFiles`, `allowed` and `under` paths match a tracked file. One message named a file without its folder (`scryfall-transport.ts`); it now gives the full path, and the suite fails on the old wording.
 - The fixture suite seeds 126 violations across the 38 enforced rules, 104 clean forms, 87 placements in an excepted or out-of-scope file, 135 banned imports and 40 violations of rules on trial. All behave as the config says.
-- The suite fails on 14 faults seeded one at a time: pre-move paths, a swapped override order, a dropped ban, a ban or rule with no seed, a selector typo, a rule switched off, a narrowed type-aware scope, a message naming a missing file, a pre-move path or a bare file name, a column added to an SQL pattern with no seed, and a table or column's SQL seed removed (two cases).
+- The suite fails on 15 faults seeded one at a time: pre-move paths, a swapped override order, a dropped ban, a ban or rule with no seed, a selector typo, a rule switched off, a narrowed type-aware scope, a message naming a missing file, a pre-move path or a bare file name, a column added to an SQL pattern with no seed, and a table or column's SQL seed removed (three cases).
 - The suite deleted in #909 was run once from history: 641 of 642 probes pass. The one failure is a newer boundary reporting a fifth finding.
 
 ### Shadow run
