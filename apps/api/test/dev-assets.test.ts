@@ -868,6 +868,7 @@ describe("dev card asset server", () => {
     const delver = "Delver of Secrets // Insectile Aberration";
     expect(await lookup("Delver of Secrets//Insectile Aberration")).toBe(delver);
     expect(await lookup("Delver of Secrets / Insectile Aberration")).toBe(delver);
+    expect(await lookup("Delver of Secrets\t  /  \tInsectile Aberration")).toBe(delver);
     expect(await lookup("Erase (Not the Urza’s Legacy One)")).toBe(
       "Erase (Not the Urza's Legacy One)",
     );
@@ -1412,6 +1413,7 @@ describe("dev card asset server", () => {
         return offHost;
       })(),
     ];
+    const loopUrl = "https://api.scryfall.com/cards/loop/rulings";
     const requested: string[] = [];
     const handle = makeHandler(async (input) => {
       requested.push(requestedUrl(input));
@@ -1420,7 +1422,7 @@ describe("dev card asset server", () => {
         Response.json({
           object: "list",
           has_more: true,
-          next_page: "https://api.scryfall.com/cards/loop/rulings",
+          next_page: loopUrl,
           data: [],
         })
       );
@@ -1451,11 +1453,11 @@ describe("dev card asset server", () => {
     expect({
       status: loopRes.status,
       requests: requested.slice(beforeLoop),
-      namesRepeatedPage: loopError.includes("https://api.scryfall.com/cards/loop/rulings"),
+      error: loopError,
     }).toEqual({
       status: 502,
-      requests: [expect.stringContaining(SHOCK_ID), "https://api.scryfall.com/cards/loop/rulings"],
-      namesRepeatedPage: true,
+      requests: [expect.stringContaining(SHOCK_ID), loopUrl],
+      error: `${loopUrl}: rulings pages loop back to this page`,
     });
 
     const chained: string[] = [];

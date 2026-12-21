@@ -241,6 +241,20 @@ describe("when neither reader answers", () => {
     );
   });
 
+  it("ignores inherited answers on the silent daemon", async () => {
+    const suggest = vi.fn(() => ({ syntax: false, names: [], confident: false, readKeys: [] }));
+    const answers = Object.create({ suggest }) as Record<string, object>;
+    await withSilentDaemon(
+      undefined,
+      async (received) => {
+        await suggestFromDaemon(database.db, "sol", performance.now() + 280);
+        expect(received).toEqual(["suggest"]);
+        expect(suggest).not.toHaveBeenCalled();
+      },
+      answers,
+    );
+  });
+
   it("spends no time checking a silent reader on a short request", async () => {
     await withSilentDaemon(undefined, async (received) => {
       expect(await suggestFromDaemon(database.db, "sol", performance.now() + 280)).toBeUndefined();
@@ -263,29 +277,24 @@ describe("when neither reader answers", () => {
   });
 
   it("tries the readers again and respects a change to daemon only", async () => {
-    const answers: Record<string, object> = {};
-    await withSilentDaemon(
-      undefined,
-      async (received) => {
-        const read = () => suggestFromDaemon(database.db, "sol", performance.now() + 1_200);
-        expect(await read()).toBeUndefined();
-        const sent = received.length;
-        answers.suggest = { syntax: false, names: [], confident: false, readKeys: [] };
-        answers.stats = { generation: TABLES_REPLY.generation };
-        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+    await withSilentDaemon(undefined, async (received, replies) => {
+      const read = () => suggestFromDaemon(database.db, "sol", performance.now() + 1_200);
+      expect(await read()).toBeUndefined();
+      const sent = received.length;
+      replies.set("suggest", { syntax: false, names: [], confident: false, readKeys: [] });
+      replies.set("stats", { generation: TABLES_REPLY.generation });
+      vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+      await expect(read()).resolves.toMatchObject({ names: [] });
+      expect(received.length).toBeGreaterThan(sent);
+      vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+      const now = performance.now.bind(performance);
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_000);
+      try {
         await expect(read()).resolves.toMatchObject({ names: [] });
-        expect(received.length).toBeGreaterThan(sent);
-        vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
-        const now = performance.now.bind(performance);
-        const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_000);
-        try {
-          await expect(read()).resolves.toMatchObject({ names: [] });
-        } finally {
-          clock.mockRestore();
-        }
-      },
-      answers,
-    );
+      } finally {
+        clock.mockRestore();
+      }
+    });
   });
 
   it("lets just one request check a silent reader for recovery", async () => {
