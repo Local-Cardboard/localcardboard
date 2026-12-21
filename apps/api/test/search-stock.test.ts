@@ -7,8 +7,10 @@ import {
   databaseFactsProblem,
   developmentDatabaseProblem,
   readDatabaseFacts,
+  writeMadeUpStock,
 } from "@/db/search/dev-stock";
 import { search, type SearchRequest } from "@/db/search/engine";
+import { type Db, rows } from "@/db/query";
 import { listCountedShops, loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import {
@@ -373,6 +375,26 @@ describe("made-up stock", () => {
       } finally {
         await label(before);
       }
+    });
+
+    it("tells the search daemon its stock is behind, without asking for a full build", async () => {
+      const read = (db: Db) =>
+        rows<{ revision: string; full: string; published: string }>(
+          db,
+          sql`SELECT revision::text, full_revision::text AS full,
+            published_revision::text AS published FROM search_publication`,
+        );
+      const undo = new Error("undo");
+      const written = database.db.transaction(async (tx) => {
+        await tx.execute(sql`DELETE FROM search_publication`);
+        await tx.execute(
+          sql`INSERT INTO search_publication VALUES (1, 7, 5, 7, ${"ab".repeat(32)})`,
+        );
+        await writeMadeUpStock(tx);
+        expect(await read(tx)).toEqual([{ revision: "8", full: "5", published: "7" }]);
+        throw undo;
+      });
+      await expect(written).rejects.toBe(undo);
     });
 
     it("takes only a database labelled as a development one, over the local socket", () => {

@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { recordSearchChange } from "@/db/import-run";
 import { type Db, rows } from "@/db/query";
 import { marketPrice } from "@/db/prices";
 import { cardPrinting, type Finish, finishes, shop } from "@/db/schema";
@@ -80,6 +81,29 @@ async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
   return byShop;
 }
 
+// Records the change as an import does, so searches leave a daemon that hasn't read it.
+export async function writeMadeUpStock(tx: Db): Promise<number> {
+  const picks = await pickMadeUpStock(tx);
+  const shops = await rows<{ slug: string }>(tx, sql`SELECT ${shop.slug} AS slug FROM ${shop}`);
+  const arrivedAt = new Date();
+  let total = 0;
+  for (const { slug } of shops) {
+    const lines = picks.get(slug) ?? [];
+    const written = await writeShopStock(tx, {
+      shop: slug,
+      source: MADE_UP_SOURCE,
+      arrivedAt,
+      lines,
+    });
+    if (written.kind !== "written") {
+      throw new Error(`${slug}'s made-up stock wasn't written: it is ${written.kind}`);
+    }
+    total += written.lines;
+  }
+  await recordSearchChange(tx, "stock");
+  return total;
+}
+
 async function main() {
   parseArgs({ options: {} });
   const db = getDb();
@@ -89,24 +113,7 @@ async function main() {
     const written = await db.transaction(async (tx) => {
       const connected = databaseFactsProblem(await readDatabaseFacts(tx));
       if (connected) throw new Error(connected);
-      const picks = await pickMadeUpStock(tx);
-      const shops = await rows<{ slug: string }>(tx, sql`SELECT ${shop.slug} AS slug FROM ${shop}`);
-      const arrivedAt = new Date();
-      let total = 0;
-      for (const { slug } of shops) {
-        const lines = picks.get(slug) ?? [];
-        const written = await writeShopStock(tx, {
-          shop: slug,
-          source: MADE_UP_SOURCE,
-          arrivedAt,
-          lines,
-        });
-        if (written.kind !== "written") {
-          throw new Error(`${slug}'s made-up stock wasn't written: it is ${written.kind}`);
-        }
-        total += written.lines;
-      }
-      return total;
+      return writeMadeUpStock(tx);
     });
     console.log(`dev-stock: ${written} made-up stock lines written`);
   } finally {
