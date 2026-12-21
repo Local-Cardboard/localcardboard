@@ -54,6 +54,9 @@ search="$HOME/.local/share/localcardboard/search"
 [[ -z ${DATABASE_URL:-} && $USER == "$(id -un)" && $LCB_SEARCH_SOCKET == "$search/search.sock" ]] || exit 1
 case $4 in
   src/db/search/closed-sql.ts) cat "$HOME/plan" ;;
+  src/db/search-edits.ts)
+    cmp -s "$HOME/data" - <<<"$5" || echo stale >"$HOME/status"
+    cat "$HOME/data" ;;
   src/tools/searchd-snapshot.ts)
     [[ ${*:5} == "--binary $search/lcb-search --out $search/next.bin" ]] || exit 1
     echo snapshot >>"$HOME/log"
@@ -68,7 +71,7 @@ esac
 SH
 chmod +x bin/*
 echo plan >plan
-python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$dir/search.sock"
+echo unedited >data
 : >busy
 # Compare the steps taken, in order.
 expect() {
@@ -91,6 +94,15 @@ echo stale >status
 expect 0 'start publish start publish start publish'
 echo failed >status
 expect 0 'start publish'
+# So does a direct SQL edit, though health was ok. A failed publish leaves it unseen.
+echo ok >status
+echo edited >data
+printf 'x\nx\nx\n' >busy
+expect 1 'start publish start publish start publish'
+cmp <(echo unedited) "$dir/seen"
+expect 0 'start publish'
+cmp data "$dir/seen"
+expect 0 ''
 # The binary, the tables and the queries each need a new build. Other code doesn't.
 echo newer >api/apps/api/searchd/main.rs
 commit daemon

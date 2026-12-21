@@ -152,8 +152,8 @@ Every normal sync then runs [search.sh](search.sh) from the release it serves, e
 
 - **Saved data.** Imports and `dev-stock` record a search revision. The next sync publishes it, usually within five minutes. Until then Postgres answers with the new data. Health reports `stale` and `ok: false`.
 - **Daemon changes.** The sync rebuilds the daemon and snapshot when `searchd`, `drizzle` or the snapshot queries change. Postgres answers from the start of a rebuild until its data is published. `built` in `~/.local/share/localcardboard/search` records the last inputs that served correctly.
-- **Direct SQL.** Edits to shops, stock or cards leave no revision, so the daemon keeps the old data. Remove `built` from that folder and start `lcb-dev-sync.service` to rebuild.
-- **Failures.** A failed refresh never holds back an API update. The sync finishes its other work, then stops with `the search daemon refresh failed` and [alerts](#troubleshoot-the-linear-alert). Look for `Search refresh stopped` in its journal.
+- **Direct SQL.** Edits leave no revision, so the sync compares Postgres's own change counts with the last ones it served, saved in `seen`. If a table that search reads changed, it records a revision and publishes. Until then the daemon serves the old data and health still says `ok`. Start `lcb-dev-sync.service` to publish at once.
+- **Failures.** A failed refresh never holds back an API update. The sync finishes its other work, then stops with `the search daemon refresh failed` and [alerts](#troubleshoot-the-linear-alert). The cause is just above that line in `journalctl --user -t sync.sh`. Filtering by unit with `-u` can miss it.
 
 To go back to Postgres alone, delete the installed `search.conf`, reload systemd, restart the API, then run `systemctl --user disable --now lcb-searchd.service`.
 

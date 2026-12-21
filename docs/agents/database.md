@@ -101,7 +101,7 @@ Use a full build for first setup, after a restore and when changing snapshot for
 
 During upgrade, health can still say `ok` for the old reader because it checks the generation without reading the tables. The updated API's searches can fall back to Postgres or return 503 with fallback off. After restart and before publication, expect `stale` and name suggestions to leave the daemon too.
 
-Direct SQL edits bypass import tracking. On a verification copy the helper marks a revision pending and publishes once. A stock request preserves any pending full build.
+Direct SQL edits bypass import tracking. The [dev updater](../../deploy/dev/README.md#search-daemon) notices them on its machine. On a verification copy the helper marks a revision pending and publishes once. A stock request preserves any pending full build.
 
 | What changed | On a [verification copy](../../.agents/skills/verify-localcardboard/SKILL.md) with a daemon |
 | --- | --- |
