@@ -163,7 +163,7 @@ If saving `previous` then fails, recovery can restore the old build with approva
 
 ## Detect and correct drift
 
-Run `bun install --frozen-lockfile` at the repository root in a development checkout. Keep managed releases read-only.
+Use a development checkout with [dependencies installed](git.md#worktree-setup-and-shared-hooks). Keep managed releases read-only.
 Run `dev:drift` from the root or `apps/api`. For `--checkout`, pass the absolute path to the target API directory.
 Set `DATABASE_URL` privately in your shell and use the site's search settings.
 Omit `--checkout` to inspect the checkout you run from.
