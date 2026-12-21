@@ -106,9 +106,10 @@ live_check() {
   running_from "$(realpath -e current)"
 }
 
+# Leave out waiting search data. The refresh reports it, and the update may be its fix.
 check_drift() (
   cd "$1"
-  env -i HOME="$HOME" PATH="$PATH" node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" \
+  env -i HOME="$HOME" PATH="$PATH" LCB_SEARCH_SOCKET='' node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" \
     --import tsx src/tools/dev-drift.ts --no-fetch
 )
 

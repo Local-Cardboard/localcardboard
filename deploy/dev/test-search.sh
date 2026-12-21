@@ -43,6 +43,8 @@ cat >bin/node <<'SH'
 #!/bin/bash
 search="$HOME/.local/share/localcardboard/search"
 [[ $1 == "--env-file=$HOME/.config/systemd/user/lcb-player-api.env" && "$2 $3" == '--import tsx' ]] || exit 1
+# Set but empty, or Node would read an old value from the private file.
+[[ ${LCB_SEARCH_SNAPSHOT-file}${LCB_SEARCH_STANDBY_SOCKET-file} == '' ]] || exit 1
 [[ -z ${DATABASE_URL:-} && $USER == "$(id -un)" && $LCB_SEARCH_SOCKET == "$search/search.sock" ]] || exit 1
 case $4 in
   src/db/search/closed-sql.ts) cat "$HOME/plan" ;;
@@ -115,6 +117,15 @@ for _ in 1 2; do
 done
 echo newer >plan
 expect 0 "$full"
+# A publisher that is still writing finishes before a rebuild replaces its snapshot.
+echo later >plan
+exec 8>>"$dir/search.lcb-snap.bin.lock"
+flock 8
+{ sleep 0.5; echo stock >"$dir/search.lcb-snap.bin"; } &
+exec 8>&-
+expect 0 "$full"
+wait
+[[ $(cat "$dir/search.lcb-snap.bin") == 'built by broken' ]]
 # Leave the daemon alone when the API doesn't use it or doesn't answer.
 echo unused >status
 echo other >plan

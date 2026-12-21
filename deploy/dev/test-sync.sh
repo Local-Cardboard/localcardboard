@@ -144,7 +144,8 @@ fi
 SH
 cat >bin/node <<'SH'
 #!/bin/bash
-[[ -z ${DATABASE_URL:-} && -z ${LCB_SEARCH_SOCKET:-} && $1 == --env-file=* &&
+# The socket is set but empty, or Node would read an old value from the private file.
+[[ -z ${DATABASE_URL:-} && ${LCB_SEARCH_SOCKET-file} == '' && $1 == --env-file=* &&
    ${*:2} == '--import tsx src/tools/dev-drift.ts --no-fetch' && -f .next/lcb-dev-build ]]
 SH
 cat >bin/bun <<'SH'

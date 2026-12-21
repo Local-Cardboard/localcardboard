@@ -14,8 +14,10 @@ stop() { echo "Search refresh stopped: $*" >&2; exit 1; }
 
 # Read the database address from the API's private file. Never print it.
 # An address without a user name connects as USER, as it does for the API.
+# Empty settings override old ones in that file, which search.conf keeps from the API.
 tool() {
   env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" LCB_SEARCH_SOCKET="$socket" \
+    LCB_SEARCH_SNAPSHOT='' LCB_SEARCH_STANDBY_SOCKET='' \
     node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" --import tsx "$@"
 }
 
@@ -29,10 +31,14 @@ rebuild() {
   CARGO_TARGET_DIR="$dir/target" cargo build --release --locked --manifest-path searchd/Cargo.toml
   tool src/tools/searchd-snapshot.ts --binary "$dir/target/release/lcb-search" --out "$dir/next.bin"
   install -m 700 "$dir/target/release/lcb-search" "$dir/lcb-search.next"
+  # Wait for a publisher that is still writing. It would put the old snapshot back.
+  exec 8>>"$snapshot.lock"
+  flock 8
   rm -f "$dir/built" # It describes the files replaced below, which going back must rebuild.
   systemctl --user stop "$unit"
   mv -Tf "$dir/lcb-search.next" "$dir/lcb-search"
   mv -Tf "$dir/next.bin" "$snapshot"
+  exec 8>&-
 }
 
 status=$(daemon_status) || stop 'the API did not report its search daemon'
