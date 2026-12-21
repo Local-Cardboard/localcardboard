@@ -188,7 +188,8 @@ describe("oxlint.config.ts", () => {
     );
     expect(unseeded.map(({ message }) => message)).toEqual([]);
     // Nor can one table or column of a pattern stand in for another: each has an SQL seed
-    // under its own name. A name in a lookbehind is an exception, not a ban.
+    // under its own name. A name in a lookbehind is an exception, not a ban. A one-word name
+    // (listed) is not read here, so one added beside others in a pattern goes unseen.
     const sqlSeeds = new Set(
       FIXTURES.filter(({ bad }) => bad.includes("sql`")).map(({ ban }) => ban),
     );

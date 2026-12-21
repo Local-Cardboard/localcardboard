@@ -12,7 +12,7 @@ oxlint	eslint/default-case	restriction		off			8	8	0	0	0	8	0.00	leave off	8 findi
 oxlint	eslint/default-case-last	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/default-param-last	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/eqeqeq	pedantic		off			13	12	0	0	12	0	0.00	leave off	13 findings in 3 files; of 12 read: 0 defect, 0 risk, 12 style, 0 noise	
-oxlint	eslint/for-direction	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/for-direction	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/func-name-matching	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/func-names	style		off			3							leave off	3 findings in 2 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	eslint/func-style	style		off			1481							leave off	1481 findings in 282 files; Oxlint files it under style (a preference, not a defect class); not read	
@@ -40,46 +40,46 @@ oxlint	eslint/no-bitwise	restriction		off			72							leave off	72 findings in 11
 oxlint	eslint/no-caller	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
 oxlint	eslint/no-case-declarations	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-class-assign	correctness		off		the type checker (TS2629)	0							leave off	covered by the type checker (TS2629)	
-oxlint	eslint/no-compare-neg-zero	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
-oxlint	eslint/no-cond-assign	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-compare-neg-zero	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
+oxlint	eslint/no-cond-assign	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
 oxlint	eslint/no-console	restriction		off			181							leave off	181 findings in 43 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	eslint/no-const-assign	correctness		off		the type checker (TS2588)	0							leave off	covered by the type checker (TS2588)	
 oxlint	eslint/no-constant-binary-expression	correctness		off		the type checker (TS2869,TS2839)	0							leave off	covered by the type checker (TS2869,TS2839)	
-oxlint	eslint/no-constant-condition	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-constant-condition	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-constructor-return	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-continue	style		off			120							leave off	120 findings in 43 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	eslint/no-control-regex	correctness		off			2	2	0	0	0	2	0.00	leave off	2 findings in 2 files; of 2 read: 0 defect, 0 risk, 0 style, 2 noise	
-oxlint	eslint/no-debugger	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-debugger	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
 oxlint	eslint/no-delete-var	correctness		off		the type checker (TS1102,TS2703)	0							leave off	covered by the type checker (TS1102,TS2703)	
 oxlint	eslint/no-div-regex	restriction		off			1	1	0	0	1	0	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 1 style, 0 noise	
 oxlint	eslint/no-dupe-class-members	correctness		off		the type checker (TS2393)	0							leave off	covered by the type checker (TS2393)	
-oxlint	eslint/no-dupe-else-if	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-dupe-else-if	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-dupe-keys	correctness		off		the type checker (TS1117)	0							leave off	covered by the type checker (TS1117)	
-oxlint	eslint/no-duplicate-case	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-duplicate-case	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-duplicate-imports	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-else-return	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-empty	restriction		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	eslint/no-empty-character-class	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-empty-character-class	correctness		off			0							leave off	0 findings in the tree; it reports code that works as written (probe), not only a defect	
 oxlint	eslint/no-empty-function	restriction		off			71	8	0	0	8	0	0.00	leave off	71 findings in 33 files; of 8 read: 0 defect, 0 risk, 8 style, 0 noise	
-oxlint	eslint/no-empty-pattern	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-empty-pattern	correctness		off			0							leave off	0 findings in the tree; it reports code that works as written (probe), not only a defect	
 oxlint	eslint/no-empty-static-block	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
 oxlint	eslint/no-eq-null	restriction		off			13	8	0	0	8	0	0.00	leave off	13 findings in 3 files; of 8 read: 0 defect, 0 risk, 8 style, 0 noise	
-oxlint	eslint/no-eval	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
-oxlint	eslint/no-ex-assign	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-eval	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
+oxlint	eslint/no-ex-assign	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
 oxlint	eslint/no-extend-native	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-extra-bind	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-extra-boolean-cast	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
 oxlint	eslint/no-extra-label	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-fallthrough	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-func-assign	correctness		off		the type checker (TS2630)	0							leave off	covered by the type checker (TS2630)	
-oxlint	eslint/no-global-assign	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-global-assign	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-implicit-coercion	style		off			8							leave off	8 findings in 4 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	eslint/no-implicit-globals	restriction		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-implied-eval	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-import-assign	correctness		off		the type checker (TS2632)	0							leave off	covered by the type checker (TS2632)	
 oxlint	eslint/no-inline-comments	pedantic		off			116	6	0	0	6	0	0.00	leave off	116 findings in 11 files; of 6 read: 0 defect, 0 risk, 6 style, 0 noise	
 oxlint	eslint/no-inner-declarations	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	eslint/no-invalid-regexp	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-invalid-regexp	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-irregular-whitespace	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
 oxlint	eslint/no-iterator	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
 oxlint	eslint/no-label-var	style		off			0							leave off	0 findings in 372 files with every rule on	
@@ -87,9 +87,9 @@ oxlint	eslint/no-labels	style		off			0							leave off	0 findings in 372 files w
 oxlint	eslint/no-lone-blocks	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-lonely-if	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-loop-func	pedantic		off			4	4	0	0	4	0	0.00	leave off	4 findings in 3 files; of 4 read: 0 defect, 0 risk, 4 style, 0 noise	
-oxlint	eslint/no-loss-of-precision	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-loss-of-precision	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-magic-numbers	style		off			5343							leave off	5343 findings in 283 files; Oxlint files it under style (a preference, not a defect class); not read	
-oxlint	eslint/no-misleading-character-class	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-misleading-character-class	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-multi-assign	style		off			7							leave off	7 findings in 6 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	eslint/no-multi-str	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-negated-condition	pedantic		off			16	6	0	0	6	0	0.00	leave off	16 findings in 11 files; of 6 read: 0 defect, 0 risk, 6 style, 0 noise	
@@ -114,36 +114,36 @@ oxlint	eslint/no-restricted-imports	restriction		enforced (error)	apps/web/**; a
 oxlint	eslint/no-restricted-properties	restriction		enforced (error)	apps/api/src/imports/** (not 1 excepted files)		0							keep	seeded violation is reported; the type checker accepts the same code	
 oxlint	eslint/no-return-assign	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-script-url	style		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	eslint/no-self-assign	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-self-assign	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-self-compare	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-sequences	restriction		off			1	1	0	0	1	0	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 1 style, 0 noise	
 oxlint	eslint/no-setter-return	correctness		off		the type checker (TS2408)	0							leave off	covered by the type checker (TS2408)	
 oxlint	eslint/no-shadow	suspicious		off			90	20	0	0	20	0	0.00	leave off	90 findings in 46 files; of 20 read: 0 defect, 0 risk, 20 style, 0 noise	
 oxlint	eslint/no-shadow-restricted-names	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
-oxlint	eslint/no-sparse-arrays	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-sparse-arrays	correctness		off			0							leave off	0 findings in the tree; it reports code that works as written (probe), not only a defect	
 oxlint	eslint/no-template-curly-in-string	style		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-ternary	style		off			881							leave off	881 findings in 206 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	eslint/no-this-before-super	correctness		off		the type checker (TS17009)	0							leave off	covered by the type checker (TS17009)	
 oxlint	eslint/no-throw-literal	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	eslint/no-unassigned-vars	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-unassigned-vars	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
 oxlint	eslint/no-undef	nursery		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-undefined	restriction		off			473							leave off	473 findings in 129 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	eslint/no-underscore-dangle	suspicious		off			2	2	0	0	2	0	0.00	leave off	2 findings in 1 files; of 2 read: 0 defect, 0 risk, 2 style, 0 noise	
 oxlint	eslint/no-unexpected-multiline	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-unmodified-loop-condition	suspicious		off			5	5	0	0	0	5	0.00	leave off	5 findings in 4 files; of 5 read: 0 defect, 0 risk, 0 style, 5 noise	
 oxlint	eslint/no-unneeded-ternary	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	eslint/no-unreachable	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-unreachable	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-unreachable-loop	nursery		off			1	1	0	0	0	1	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 0 style, 1 noise	
-oxlint	eslint/no-unsafe-finally	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-unsafe-finally	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
 oxlint	eslint/no-unsafe-negation	correctness		off		the type checker (TS2322)	0							leave off	covered by the type checker (TS2322)	
 oxlint	eslint/no-unsafe-optional-chaining	correctness		off		the type checker (TS2722)	4	4	0	0	4	0	0.00	leave off	covered by the type checker (TS2722)	
 oxlint	eslint/no-unused-expressions	correctness		enforced (warn)	every file		0							keep	seeded violation is reported; the type checker accepts the same code	
-oxlint	eslint/no-unused-labels	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
-oxlint	eslint/no-unused-private-class-members	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-unused-labels	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
+oxlint	eslint/no-unused-private-class-members	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-unused-vars	correctness		enforced (warn)	every file		0							keep	seeded violation is reported; the type checker accepts the same code	
 oxlint	eslint/no-use-before-define	restriction		off			747							leave off	747 findings in 105 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	eslint/no-useless-assignment	nursery		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	eslint/no-useless-backreference	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/no-useless-backreference	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	eslint/no-useless-call	perf		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	eslint/no-useless-catch	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
 oxlint	eslint/no-useless-computed-key	style		off			0							leave off	0 findings in 372 files with every rule on	
@@ -176,7 +176,7 @@ oxlint	eslint/preserve-caught-error	suspicious		off			3	3	0	3	0	0	1.00	leave off
 oxlint	eslint/radix	pedantic		off			1	1	0	0	1	0	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 1 style, 0 noise	
 oxlint	eslint/require-await	pedantic		off			99	12	0	0	12	0	0.00	leave off	99 findings in 41 files; of 12 read: 0 defect, 0 risk, 12 style, 0 noise	
 oxlint	eslint/require-unicode-regexp	pedantic		off			544	10	0	0	10	0	0.00	leave off	544 findings in 139 files; of 10 read: 0 defect, 0 risk, 10 style, 0 noise	
-oxlint	eslint/require-yield	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	eslint/require-yield	correctness		off			0							leave off	0 findings in the tree; it reports code that works as written (probe), not only a defect	
 oxlint	eslint/sort-imports	style		off			1306							leave off	1306 findings in 293 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	eslint/sort-keys	style		off			3281							leave off	3281 findings in 301 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	eslint/sort-vars	pedantic		off			1	1	0	0	1	0	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 1 style, 0 noise	
@@ -373,18 +373,18 @@ oxlint	node/no-top-level-await	restriction		off			62							leave off	62 findings
 oxlint	oxc/approx-constant	suspicious		off			1	1	0	0	1	0	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 1 style, 0 noise	
 oxlint	oxc/bad-array-method-on-arguments	correctness		off		the type checker (TS2339)	0							leave off	covered by the type checker (TS2339)	
 oxlint	oxc/bad-bitwise-operator	restriction		off			1	1	0	0	0	1	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 0 style, 1 noise	
-oxlint	oxc/bad-char-at-comparison	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	oxc/bad-char-at-comparison	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	oxc/bad-comparison-sequence	correctness		off		the type checker (TS2365)	0							leave off	covered by the type checker (TS2365)	
-oxlint	oxc/bad-match-all-arg	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
-oxlint	oxc/bad-min-max-func	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	oxc/bad-match-all-arg	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
+oxlint	oxc/bad-min-max-func	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	oxc/bad-object-literal-comparison	correctness		off		the type checker (TS2839)	0							leave off	covered by the type checker (TS2839)	
-oxlint	oxc/bad-replace-all-arg	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	oxc/bad-replace-all-arg	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	oxc/branches-sharing-code	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	oxc/const-comparisons	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	oxc/const-comparisons	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	oxc/double-comparisons	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
-oxlint	oxc/erasing-op	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	oxc/erasing-op	correctness		off			0							leave off	0 findings in the tree; it reports code that works as written (probe), not only a defect	
 oxlint	oxc/misrefactored-assign-op	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	oxc/missing-throw	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	oxc/missing-throw	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	oxc/no-accumulating-spread	perf		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	oxc/no-async-await	restriction		off			2734							leave off	2734 findings in 232 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	oxc/no-async-endpoint-handlers	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
@@ -394,9 +394,9 @@ oxlint	oxc/no-map-spread	perf		off			29	20	0	0	20	0	0.00	leave off	29 findings i
 oxlint	oxc/no-optional-chaining	restriction		off			416							leave off	416 findings in 130 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	oxc/no-rest-spread-properties	restriction		off			938							leave off	938 findings in 167 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	oxc/no-this-in-exported-function	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	oxc/number-arg-out-of-range	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	oxc/number-arg-out-of-range	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	oxc/only-used-in-recursion	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
-oxlint	oxc/uninvoked-array-callback	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	oxc/uninvoked-array-callback	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	promise/always-return	suspicious		off			3	3	0	0	3	0	0.00	leave off	3 findings in 3 files; of 3 read: 0 defect, 0 risk, 3 style, 0 noise	
 oxlint	promise/avoid-new	style		off			75							leave off	75 findings in 32 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	promise/catch-or-return	restriction		off			4	4	0	0	0	4	0.00	leave off	4 findings in 4 files; of 4 read: 0 defect, 0 risk, 0 style, 4 noise	
@@ -521,7 +521,7 @@ oxlint	typescript/explicit-function-return-type	restriction		off			1191							le
 oxlint	typescript/explicit-member-accessibility	restriction		off			74							leave off	74 findings in 13 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	typescript/explicit-module-boundary-types	restriction		off			92							leave off	92 findings in 50 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	typescript/method-signature-style	style		off			34							leave off	34 findings in 13 files; Oxlint files it under style (a preference, not a defect class); not read	
-oxlint	typescript/no-array-delete	correctness	yes	on trial (warning step)	**/*.{ts,tsx,mts}		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	typescript/no-array-delete	correctness	yes	on trial (warning step)	**/*.{ts,tsx,mts}		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
 oxlint	typescript/no-base-to-string	correctness	yes	off			11	11	0	0	11	0	0.00	leave off	11 findings in 7 files; of 11 read: 0 defect, 0 risk, 11 style, 0 noise	
 oxlint	typescript/no-confusing-non-null-assertion	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	typescript/no-confusing-void-expression	pedantic	yes	off			112	12	0	0	12	0	0.00	leave off	112 findings in 50 files; of 12 read: 0 defect, 0 risk, 12 style, 0 noise	
@@ -535,9 +535,9 @@ oxlint	typescript/no-explicit-any	restriction		enforced (error)	every file		0			
 oxlint	typescript/no-extra-non-null-assertion	correctness		enforced (error)	every file		0							keep	seeded violation is reported; the type checker accepts the same code	
 oxlint	typescript/no-extraneous-class	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	typescript/no-floating-promises	correctness	yes	enforced (error)	**/*.{ts,tsx,mts}		0							keep	seeded violation is reported; the type checker accepts the same code	
-oxlint	typescript/no-for-in-array	correctness	yes	on trial (warning step)	**/*.{ts,tsx,mts}		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	typescript/no-for-in-array	correctness	yes	on trial (warning step)	**/*.{ts,tsx,mts}		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
 oxlint	typescript/no-generated-empty-object-type	suspicious	yes	off			1	1	0	0	0	1	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 0 style, 1 noise	
-oxlint	typescript/no-implied-eval	correctness	yes	on trial (warning step)	**/*.{ts,tsx,mts}		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	typescript/no-implied-eval	correctness	yes	on trial (warning step)	**/*.{ts,tsx,mts}		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree; it also reports code that works as written (probe), so the maintainer chooses whether it stays	
 oxlint	typescript/no-import-type-side-effects	restriction		off			1							leave off	1 findings in 1 files; Oxlint files it under restriction (a preference, not a defect class); not read	
 oxlint	typescript/no-inferrable-types	style		off			1							leave off	1 findings in 1 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	typescript/no-invalid-void-type	restriction		off			0							leave off	0 findings in 372 files with every rule on	
@@ -574,7 +574,7 @@ oxlint	typescript/no-unsafe-function-type	pedantic		enforced (error)	every file	
 oxlint	typescript/no-unsafe-member-access	pedantic	yes	off			752	10	0	0	1	9	0.00	leave off	752 findings in 32 files; of 10 read: 0 defect, 0 risk, 1 style, 9 noise	
 oxlint	typescript/no-unsafe-return	pedantic	yes	off			107	10	0	0	2	8	0.00	leave off	107 findings in 25 files; of 10 read: 0 defect, 0 risk, 2 style, 8 noise	
 oxlint	typescript/no-unsafe-type-assertion	suspicious	yes	off			282	20	0	1	19	0	0.05	leave off	282 findings in 96 files; of 20 read: 0 defect, 1 risk, 19 style, 0 noise	
-oxlint	typescript/no-unsafe-unary-minus	correctness	yes	on trial (warning step)	**/*.{ts,tsx,mts}		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	typescript/no-unsafe-unary-minus	correctness	yes	off			0							leave off	0 findings in the tree; it reports code that works as written (probe), not only a defect	
 oxlint	typescript/no-useless-default-assignment	correctness	yes	off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
 oxlint	typescript/no-useless-empty-export	correctness		off			0							leave off	0 findings in the tree; its seed is redundant or unusual code, not a defect	
 oxlint	typescript/no-var-requires	restriction		off			0							leave off	0 findings in 372 files with every rule on	
@@ -651,8 +651,8 @@ oxlint	unicorn/no-hex-escape	pedantic		off			29	6	0	0	6	0	0.00	leave off	29 find
 oxlint	unicorn/no-immediate-mutation	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	unicorn/no-instanceof-array	pedantic		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	unicorn/no-instanceof-builtins	suspicious		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	unicorn/no-invalid-fetch-options	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
-oxlint	unicorn/no-invalid-remove-event-listener	correctness		on trial (warning step)	every file		0							add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	unicorn/no-invalid-fetch-options	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
+oxlint	unicorn/no-invalid-remove-event-listener	correctness		on trial (warning step)	every file		0							add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	unicorn/no-length-as-slice-end	restriction		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	unicorn/no-lonely-if	pedantic		off			1	1	0	0	1	0	0.00	leave off	1 findings in 1 files; of 1 read: 0 defect, 0 risk, 1 style, 0 noise	
 oxlint	unicorn/no-magic-array-flat-depth	restriction		off			0							leave off	0 findings in 372 files with every rule on	
@@ -821,7 +821,7 @@ oxlint	vitest/require-test-timeout	restriction		off			2103							leave off	2103 
 oxlint	vitest/require-to-throw-message	correctness		off		partly: npm run audit:tests scores a file with two bare toThrow calls	12	12	0	12	0	0	1.00	leave off	12 findings in 9 files; of 12 read: 0 defect, 12 risk, 0 style, 0 noise	adopt? 12 hand edits in 9 test files
 oxlint	vitest/require-top-level-describe	style		off			320							leave off	320 findings in 77 files; Oxlint files it under style (a preference, not a defect class); not read	
 oxlint	vitest/valid-describe-callback	correctness		off			0							leave off	0 findings in 372 files with every rule on	
-oxlint	vitest/valid-expect	correctness		on trial (warning step)	every file		408	20	0	0	0	20	0.00	add on trial	wrong however it was meant; the type checker accepts it; 0 findings in the tree	
+oxlint	vitest/valid-expect	correctness		on trial (warning step)	every file		408	20	0	0	0	20	0.00	add on trial	its seeded violation is a mistake the type checker accepts; 0 findings in the tree	
 oxlint	vitest/valid-expect-in-promise	correctness		off			0							leave off	0 findings in 372 files with every rule on	
 oxlint	vitest/valid-title	correctness		off			2	2	0	0	0	2	0.00	leave off	2 findings in 2 files; of 2 read: 0 defect, 0 risk, 0 style, 2 noise	
 oxlint	vitest/warn-todo	correctness		off			0							leave off	0 findings in 372 files with every rule on	

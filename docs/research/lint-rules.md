@@ -10,9 +10,9 @@ Every lint rule available to this repository, what it found here, and why it is 
 | State | Oxlint rules | What decides it |
 | --- | --- | --- |
 | Enforced | 29 built-in, 9 local | Its seeded violation is reported and the type checker accepts the same code. A local rule guards an invariant its message names. |
-| On trial | 40 | Wrong however it was meant, accepted by the type checker, and silent on today's tree. Reported by a step that can't block. |
+| On trial | 34 | Its seeded violation is a mistake the type checker accepts, and it is silent on today's tree. Reported by a step that can't block. |
 | Dropped | 1 | `typescript/prefer-namespace-keyword`: `typescript/no-namespace` reports the same code in every linted file. |
-| Off | 802 | See the census. 489 report nothing with every rule on, 103 were read and labelled, 131 are preferences nobody read, 28 are Jest twins of Vitest rules, 27 are covered by the type checker or an enforced rule and 24 report nothing here and seed only as redundant or unusual code. |
+| Off | 808 | See the census. 489 report nothing with every rule on, 103 were read and labelled, 131 are preferences nobody read, 28 are Jest twins of Vitest rules, 27 are covered by the type checker or an enforced rule 24 report nothing here and seed only as redundant or unusual code, and 6 report nothing here and also report code that works. |
 
 No rule was dead. The move into `apps/api` left every path, exception and selector working.
 
@@ -23,8 +23,8 @@ No finding was a defect. Of 839 Oxlint findings and 209 Clippy findings read, 26
 ### Liveness
 
 - All 59 `files`, `excludeFiles`, `allowed` and `under` paths match a tracked file. One message named a file without its folder (`scryfall-transport.ts`); it now gives the full path, and the suite fails on the old wording.
-- The fixture suite seeds 126 violations across the 38 enforced rules, 104 clean forms, 87 placements in an excepted or out-of-scope file, 135 banned imports and 40 violations of rules on trial. All behave as the config says.
-- The suite fails on 15 faults seeded one at a time: pre-move paths, a swapped override order, a dropped ban, a ban or rule with no seed, a selector typo, a rule switched off, a narrowed type-aware scope, a message naming a missing file, a pre-move path or a bare file name, a column added to an SQL pattern with no seed, and a table or column's SQL seed removed (three cases).
+- The fixture suite seeds 126 violations across the 38 enforced rules, 104 clean forms, 87 placements in an excepted or out-of-scope file, 135 banned imports and 34 violations of rules on trial. All behave as the config says.
+- The suite fails on 15 faults seeded one at a time: pre-move paths, a swapped override order, a dropped ban, a ban or rule with no seed, a selector typo, a rule switched off, a narrowed type-aware scope, a message naming a missing file, a pre-move path or a bare file name, a column added to an SQL pattern with no seed, and a table or column's SQL seed removed (three cases). It passes on two it can't see: a one-word column added beside others in an SQL pattern, and a new selector that reuses another selector's message.
 - The suite deleted in #909 was run once from history: 641 of 642 probes pass. The one failure is a newer boundary reporting a fifth finding.
 
 ### Shadow run
@@ -66,7 +66,9 @@ A fresh agent labelled 86 findings without seeing the first labels: all 26 hazar
 
 ### Type checker cover
 
-A minimal violation was written for each of the 90 correctness rules that were off and silent. 85 are reported by their rule. The type checker rejects 24 of them, so those stay off. Of the 65 only lint reports, 39 are wrong however they were meant and are on trial, 2 are reported by an enforced type-aware rule, and 24 are redundant or unusual code.
+A minimal violation was written for each of the 90 correctness rules that were off and silent. 85 are reported by their rule. The type checker rejects 24 of them, so those stay off. Of the 65 only lint reports, 33 are on trial, 2 are reported by an enforced type-aware rule, 24 are redundant or unusual code, and 6 stay off because they also report code that works.
+
+A later review wrote deliberate code for 16 of the rules then on trial: code that passes the type checker under `--strict` and runs as written. 15 of the 16 rules report it; `no-constant-condition` leaves `while (true)` alone. Six came off trial: `no-sparse-arrays` (a hole left on purpose), `require-yield` (a generator with no rows), `no-empty-pattern` (a parameter taken and ignored), `no-empty-character-class` (a pattern that matches nothing), `oxc/erasing-op` (a product that keeps the sign of zero) and `typescript/no-unsafe-unary-minus` (a negated numeric string). Nine stay on trial as an open choice. The other 24 on trial were not tested this way.
 
 The 11 `.mjs` files get no type check, so the 24 rules the type checker covers are uncovered there.
 
@@ -122,6 +124,7 @@ Each is the maintainer's.
 2. **Accessibility on the player website.** All 36 `jsx-a11y` and 21 `nextjs` rules report nothing on the six files of `apps/web`, and a seeded file trips six of them. Turning them on for `apps/web` costs nothing today.
 3. **The warning level.** `--max-warnings 0` makes `warn` block like `error`. Either name every enforced rule `error`, or keep `warn` as an editor hint. Rules on trial already have a step that can't block.
 4. **One-time churn.** `vitest/require-to-throw-message` needs 12 hand edits in 9 test files. `typescript/no-unnecessary-condition` has 20 findings: 3 hazards, all `!` assertions in `apps/api/src/lib/search/suggest-rank.ts`, and 8 where following it would break the code.
+5. **Rules on trial that report working code.** `no-cond-assign`, `no-ex-assign`, `no-unsafe-finally`, `no-debugger`, `no-eval`, `no-unassigned-vars`, `typescript/no-for-in-array`, `typescript/no-array-delete` and `typescript/no-implied-eval` report deliberate code that runs as written. Keep them as hints that can't block, or take them off trial like the six above.
 
 ## Run it again
 
@@ -133,7 +136,7 @@ npm run lint:candidates                         # the rules on trial, on the tre
 cd apps/api && DATABASE_URL= TEST_DATABASE=pglite npx vitest run test/lint-rules.test.ts
 ```
 
-Promote a rule on trial by moving its name from `CANDIDATES` to the enforced list and its seed from `CANDIDATE_FIXTURES` to `FIXTURES`. The [weekly health report](../../.github/weekly_health.py) counts, by rule, suppressions added and the failed lint jobs that reported it. It reads rule names from the annotations Oxlint writes in CI. Clippy writes none, so a failed Clippy step is counted as a step and its `allow` attributes as suppressions.
+Promote a rule on trial, once a finding of its own was read and was a mistake, by moving its name from `CANDIDATES` to the enforced list and its seed from `CANDIDATE_FIXTURES` to `FIXTURES`. The [weekly health report](../../.github/weekly_health.py) counts, by rule, suppressions added and the failed lint jobs that reported it. It reads rule names from the annotations Oxlint writes in CI. Clippy writes none, so a failed Clippy step is counted as a step and its `allow` attributes as suppressions.
 
 ## Unverified
 
@@ -143,5 +146,6 @@ Promote a rule on trial by moving its name from `CANDIDATES` to the enforced lis
 - Type-aware results on old commits used today's dependencies, which inflates `no-unsafe-*` counts there.
 - The weekly report reads a failed job's annotations through GitHub's API. That call was run against a past failed job and returned its annotations. No lint step has failed since Oxlint arrived, so reading a rule name from a real one has run only on fixtures. GitHub keeps ten annotations of each level for a step, so a step with more findings can leave a rule uncounted.
 - The weekly report names no Clippy lint for a failed step: `gh api` refuses to print a job log, and Clippy writes no annotations.
+- The weekly report counts a suppression by its text, so a string that spells one counts too.
 - `unicorn/prefer-set-size`, `import/default` and `import/namespace` have no working seed.
 - No Clippy lint was checked against the daemon's fix commits.
