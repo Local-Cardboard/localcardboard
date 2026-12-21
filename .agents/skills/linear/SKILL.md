@@ -49,11 +49,12 @@ real is left unfixed:
 3. **Check for a parent:** "Could the bigger issue honestly be called done while
    this is still broken?" No: file it as a sub-issue of that issue, in the
    parent's project. Yes: file it on its own.
-4. **File it** with the Agent Finding template, in Triage, with one Type and one
-   project. Leave priority unset. Write it as if it's public, because Linear
-   posts the whole description on public PRs, folded Agent notes included: leave
-   out names, personal information, home folder paths, passwords, private shop
-   details and unfixed security holes.
+4. **File it** in Triage, with one Type and one project. Read the Agent Finding
+   template and fill it in as the description: Linear drops the template when
+   you send your own text. Leave priority unset. Write it as if it's public,
+   because Linear posts the whole description on public PRs, folded Agent notes
+   included: leave out names, personal information, home folder paths, passwords,
+   private shop details and unfixed security holes.
 5. **Tell the maintainer** what you filed, with its LCB number.
 
 ## Working on an issue
