@@ -7,16 +7,10 @@ description: Monitor a pull request through review and CI. Use when the user ask
 
 ## Waiting
 
-Never write your own polling or `sleep` loop. Use one watcher per PR:
-
-- **In T3 Code:** Handle current checks and comments first, then call
-  `watch_pull_request` and end your turn. Call `unwatch_pull_request` before
-  handing off, blocking, or asking the user a question.
-- **Outside T3 Code:** Check existing feedback first. From the skill directory,
-  run `scripts/pr-wait <PR-URL> --until ready` with authenticated GitHub CLI.
-  On exit 1, inspect the blocker and address it before restarting. On exit 2,
-  check the arguments and existing watcher. On success, confirm the PR is
-  still open and recheck feedback and the base branch before reporting ready.
+Use one T3 Code watcher per PR. Never write your own polling or `sleep` loop.
+Handle current checks and comments first, then call `watch_pull_request` and
+end your turn. Call `unwatch_pull_request` before handing off, blocking, or
+asking the user a question.
 
 If a wake needs no action, end your turn silently (never post "still waiting").
 If watching fails on GitHub rate limits, check
@@ -26,7 +20,9 @@ when GraphQL is low.
 
 ## Reviews and CI
 
-- Use checks from the current head. Revisit all unresolved threads and
+- Greptile reviews once when the PR opens. After a push, verify fixes
+  against the original review without waiting for another Greptile run.
+- Use CI checks from the current head. Revisit all unresolved threads and
   unaddressed comments after every push, regardless of age. Verify every bot
   finding against the code before changing anything, and separate real breaks
   from CI flakes.
@@ -46,5 +42,5 @@ when GraphQL is low.
   for the final check of main.
 - If another PR makes this one obsolete, unwatch, report it, and ask before
   closing unless closure was authorized.
-- Merge the PR only with explicit maintainer approval. Otherwise unwatch and report that the PR
-  is ready.
+- Squash-merge the PR only with explicit maintainer approval. Otherwise
+  unwatch and report that the PR is ready.
