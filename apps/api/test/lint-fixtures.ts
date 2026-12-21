@@ -590,8 +590,6 @@ export const CANDIDATE_FIXTURES: Fixture[] = [
     "no-duplicate-case",
     "export function pick(a: number) {\n  switch (a) {\n    case 1:\n      return 1;\n    case 1:\n      return 2;\n    default:\n      return 3;\n  }\n}\n",
   ],
-  ["no-empty-character-class", "export const pattern = /abc[]/;\n"],
-  ["no-empty-pattern", "export function one({}: { count: number }) {\n  return 1;\n}\n"],
   ["no-eval", "export const run = (code: string): unknown => eval(code);\n"],
   [
     "no-ex-assign",
@@ -605,7 +603,6 @@ export const CANDIDATE_FIXTURES: Fixture[] = [
     "no-self-assign",
     "export function same(count: number) {\n  count = count;\n  return count;\n}\n",
   ],
-  ["no-sparse-arrays", "export const list = [1, , 2];\n"],
   ["no-unassigned-vars", "let count: number | undefined;\nexport const read = () => count;\n"],
   ["no-unreachable", 'export function one() {\n  return 1;\n  console.log("after");\n}\n'],
   [
@@ -615,7 +612,6 @@ export const CANDIDATE_FIXTURES: Fixture[] = [
   ["no-unused-labels", "export function once() {\n  outer: for (;;) {\n    break;\n  }\n}\n"],
   ["no-unused-private-class-members", "export class Counter {\n  #count = 1;\n}\n"],
   ["no-useless-backreference", "export const pattern = /(a)|\\1b/;\n"],
-  ["require-yield", "export function* numbers() {\n  return 1;\n}\n"],
   [
     "unicorn/no-invalid-fetch-options",
     'export const page = () => fetch("https://example.com", { method: "GET", body: "a" });\n',
@@ -638,7 +634,6 @@ export const CANDIDATE_FIXTURES: Fixture[] = [
     'export const swapped = (text: string) => text.replaceAll(/a/, "b");\n',
   ],
   ["oxc/const-comparisons", "export const between = (count: number) => count > 5 && count < 3;\n"],
-  ["oxc/erasing-op", "export const none = (count: number) => count * 0;\n"],
   ["oxc/missing-throw", 'export function fail() {\n  new Error("failed");\n}\n'],
   ["oxc/number-arg-out-of-range", "export const text = (count: number) => count.toString(1);\n"],
   ["oxc/uninvoked-array-callback", "export const ones = new Array(3).map(() => 1);\n"],
@@ -651,7 +646,6 @@ export const CANDIDATE_FIXTURES: Fixture[] = [
     "export const show = (list: number[]) => {\n  for (const index in list) console.log(index);\n};\n",
   ],
   ["typescript/no-implied-eval", 'setTimeout("stop()", 10);\nexport {};\n'],
-  ["typescript/no-unsafe-unary-minus", "export const negative = (text: string) => -text;\n"],
 ]
   .map(candidate)
   .concat({

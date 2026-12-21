@@ -10,27 +10,25 @@ const at = (level: "error" | "warn", rules: string) =>
   );
 
 // Rules on trial: `npm run lint:candidates` and CI's Lint candidates step report them, and
-// neither can block a merge. Each reports code that is wrong however it was meant and
-// that the type checker accepts, and none reports anything in the repository as it is
-// (docs/research/lint-rules.md). A rule moves to the rules below once the step has two
-// clean weeks (docs/agents/git.md), with its seed in apps/api/test/lint-fixtures.ts.
+// neither can block a merge. Each reports a seeded mistake the type checker accepts, and
+// none reports anything in the repository as it is (docs/research/lint-rules.md). A rule
+// moves to the rules below once a finding of its own was read and was a mistake
+// (docs/agents/git.md), with its seed in apps/api/test/lint-fixtures.ts.
 const ON_TRIAL = process.env.LINT_CANDIDATES === "1";
 const trial = (rules: string) => (ON_TRIAL ? at("warn", rules) : {});
 const CANDIDATES = `
   for-direction no-compare-neg-zero no-cond-assign no-constant-condition no-debugger
-  no-dupe-else-if no-duplicate-case no-empty-character-class no-empty-pattern no-eval
-  no-ex-assign no-global-assign no-invalid-regexp no-loss-of-precision
-  no-misleading-character-class no-self-assign no-sparse-arrays no-unassigned-vars
+  no-dupe-else-if no-duplicate-case no-eval no-ex-assign no-global-assign no-invalid-regexp
+  no-loss-of-precision no-misleading-character-class no-self-assign no-unassigned-vars
   no-unreachable no-unsafe-finally no-unused-labels no-unused-private-class-members
-  no-useless-backreference require-yield
+  no-useless-backreference
   unicorn/no-invalid-fetch-options unicorn/no-invalid-remove-event-listener
   oxc/bad-char-at-comparison oxc/bad-match-all-arg oxc/bad-min-max-func
-  oxc/bad-replace-all-arg oxc/const-comparisons oxc/erasing-op oxc/missing-throw
+  oxc/bad-replace-all-arg oxc/const-comparisons oxc/missing-throw
   oxc/number-arg-out-of-range oxc/uninvoked-array-callback`;
 // The candidates that read TypeScript's types.
 const TYPED_CANDIDATES = `
-  typescript/no-array-delete typescript/no-for-in-array typescript/no-implied-eval
-  typescript/no-unsafe-unary-minus`;
+  typescript/no-array-delete typescript/no-for-in-array typescript/no-implied-eval`;
 
 const nestedSql = {
   selector:
