@@ -72,11 +72,10 @@ class WeeklyHealth(unittest.TestCase):
 
         def git(*args):
             self.assertIn(":!apps/api/test/lint-fixtures.ts", args)
-            if args[0] == "log":
-                self.assertEqual(args[1:3], ("--since=2026-12-07T00:00:00Z", "--until=2026-12-13T23:59:59Z"))
-                return ("+++ b/src/a.ts\n+  // oxlint-disable-next-line no-unused-vars, local/no-bare-pipe -- why\n"
-                        f"+  // @ts-expect-error: {UNTRUSTED}\n-  // @ts-ignore\n+#[allow(clippy::too_many_lines)]\n")
-            return "// @ts-expect-error: kept\n/* oxlint-disable */\n"
+            self.assertEqual(args[:3], ("log", "--since=2026-12-07T00:00:00Z", "--until=2026-12-13T23:59:59Z"))
+            return ("+++ b/src/a.ts\n+  // oxlint-disable-next-line no-unused-vars, local/no-bare-pipe -- why\n"
+                    f"+  // @ts-expect-error: {UNTRUSTED}\n-  // @ts-ignore\n+#[allow(clippy::too_many_lines)]\n"
+                    "+/* oxlint-disable */\n")
 
         jobs = [failing(1, "Lint"), failing(2, "Web lint"), failing(3, "Search daemon (warning)"),
                 failing(4, "Lint candidates (warning)"), failing(5, "Test")]
@@ -84,13 +83,13 @@ class WeeklyHealth(unittest.TestCase):
         self.assertIn("Job attempts with a failed lint step: 3. Left unread: 1.", text)
         self.assertIn("| Lint candidates (warning) | 0 | 1 | 0 | 0 | 0 | 0 |", text)
         for row in (
-            "| `typescript/no-floating-promises` | 1 | 0 | 0 |",
-            "| `no-unused-vars` | 1 | 1 | 0 |",
-            "| `vitest/valid-expect` | 1 | 0 | 0 |",
-            "| `local/no-bare-pipe` | 0 | 1 | 0 |",
-            "| `@ts-expect-error` | 0 | 1 | 1 |",
-            "| `clippy::too_many_lines` | 0 | 1 | 0 |",
-            "| `(every rule)` | 0 | 0 | 1 |",
+            "| `typescript/no-floating-promises` | 1 | 0 |",
+            "| `no-unused-vars` | 1 | 1 |",
+            "| `vitest/valid-expect` | 1 | 0 |",
+            "| `local/no-bare-pipe` | 0 | 1 |",
+            "| `@ts-expect-error` | 0 | 1 |",
+            "| `clippy::too_many_lines` | 0 | 1 |",
+            "| `(every rule)` | 0 | 1 |",
         ):
             self.assertIn(row, text)
         self.assertEqual(text.count("| `"), 7)
@@ -98,8 +97,11 @@ class WeeklyHealth(unittest.TestCase):
 
         text = health.report(NOW, "a" * 40, fixture([run(1)], {1: [job(1)]}), git=lambda *args: "")
         self.assertIn("Job attempts with a failed lint step: 0. Left unread: 0.", text)
-        self.assertIn("No failed lint step named a rule, and no file silences one.", text)
+        self.assertIn("No failed lint step named a rule, and no suppression was added.", text)
         self.assertIn("Missing suppression counts", health.report(NOW, "a" * 40, fixture([], {})))
+        # Past the deadline no annotation is read: the summary must still be written in time.
+        late = "\n".join(health.lint_rules([1, 2], "2026-12-07", "2026-12-13", self.fail, git, 5, lambda: 5))
+        self.assertIn("Job attempts with a failed lint step: 2. Left unread: 2.", late)
 
     def test_window_and_attempts(self):
         runs = [

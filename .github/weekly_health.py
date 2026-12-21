@@ -51,7 +51,6 @@ SUPPRESSION = re.compile(
     r"|@ts-(?P<ts>ignore|expect-error|nocheck)"
     r"|#!?\[(?:allow|expect)\((?P<lints>[^)\]]*)\)"
 )
-SUPPRESSION_GREP = r"(oxlint|eslint)-disable|@ts-(ignore|expect-error|nocheck)|#!?\[(allow|expect)\("
 LINTED = ("--", "*.ts", "*.tsx", "*.mts", "*.mjs", "*.rs", ":!apps/api/test/lint-fixtures.ts", ":!tools/lint/")
 RULE_NAME = re.compile(r"^[@A-Za-z][\w:/@-]*$")
 GAPS = """
@@ -67,27 +66,20 @@ GAPS = """
 """
 
 
-def gh_api(path):
+def gh_api(path, area="actions"):
     result = subprocess.run(
-        ["gh", "api", "--method", "GET", f"repos/{REPO}/actions/{path}"],
+        ["gh", "api", "--method", "GET", f"repos/{REPO}/{area}/{path}"],
         capture_output=True, check=True, timeout=20, stdin=subprocess.DEVNULL,
     )
     return json.loads(result.stdout)
 
 
 def gh_annotations(job):
-    result = subprocess.run(
-        ["gh", "api", "--method", "GET", f"repos/{REPO}/check-runs/{job}/annotations?per_page=100"],
-        capture_output=True, check=True, timeout=20, stdin=subprocess.DEVNULL,
-    )
-    return json.loads(result.stdout)
+    return gh_api(f"{job}/annotations?per_page=100", "check-runs")
 
 
 def git_text(*args):
-    result = subprocess.run(["git", *args], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
-    # git grep exits 1 when nothing matches.
-    if result.returncode not in (0, 1):
-        raise OSError(result.returncode)
+    result = subprocess.run(["git", *args], capture_output=True, check=True, timeout=60, stdin=subprocess.DEVNULL)
     return result.stdout.decode("utf-8", "replace")
 
 
@@ -213,11 +205,14 @@ def failing_rules(annotations):
     return rules
 
 
-def lint_rules(failed, start, end, annotations, git):
+def lint_rules(failed, start, end, annotations, git, deadline=float("inf"), clock=time.monotonic):
     yield "## Lint rules"
     yield ""
     failures, unread = Counter(), 0
     for job in failed[:20]:
+        if clock() >= deadline:
+            unread += 1
+            continue
         try:
             failures.update(failing_rules(annotations(job)))
         except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
@@ -230,10 +225,8 @@ def lint_rules(failed, start, end, annotations, git):
             name for line in patch.splitlines()
             if line.startswith("+") and not line.startswith("+++") for name in silenced(line)
         )
-        kept = Counter(name for line in git("grep", "-h", "-I", "-E", SUPPRESSION_GREP, *LINTED).splitlines()
-                       for name in silenced(line))
     except (OSError, subprocess.SubprocessError, TypeError):
-        added = kept = None
+        added = None
     yield (f"Job attempts with a failed lint step: {len(failed)}. Left unread: {unread}. "
            "A rule counts once for each of those attempts that reported it. The tables above count "
            "the failed steps themselves, including Knip's and Clippy's, which name no rule here. "
@@ -241,15 +234,15 @@ def lint_rules(failed, start, end, annotations, git):
     yield ""
     if added is None:
         yield "**Missing suppression counts.** Git could not be read."
-        added = kept = Counter()
-    rules = sorted({*failures, *added, *kept})
+        added = Counter()
+    rules = sorted({*failures, *added})
     if not rules:
-        yield "No failed lint step named a rule, and no file silences one."
+        yield "No failed lint step named a rule, and no suppression was added."
     else:
-        yield "| Rule | Job attempts reporting it | Suppressions added | Suppressions in the tree |"
-        yield "| --- | --- | --- | --- |"
+        yield "| Rule | Job attempts reporting it | Suppressions added |"
+        yield "| --- | --- | --- |"
         for rule in rules:
-            yield f"| `{rule}` | {failures[rule]} | {added[rule]} | {kept[rule]} |"
+            yield f"| `{rule}` | {failures[rule]} | {added[rule]} |"
     yield ""
 
 
@@ -272,6 +265,9 @@ def report(now, revision, api=gh_api, annotations=None, git=None):
     today = now.astimezone(timezone.utc).date()
     start, end = str(today - timedelta(days=7)), str(today - timedelta(days=1))
     failed = []
+    # The job has 15 minutes. Annotation reads stop at 11, which leaves the last read, the
+    # Git log and the summary their time however slowly GitHub answered until then.
+    deadline = time.monotonic() + 660
     checks = [*actions(api, start, end, failed=failed)]
     return "\n".join([
         "# Weekly Local Cardboard health", "",
@@ -281,7 +277,7 @@ def report(now, revision, api=gh_api, annotations=None, git=None):
         "Skipped checks can be intentional. No data means no result was observed. "
         "Warning steps can report success despite findings.",
         "",
-        *checks, *lint_rules(failed, start, end, annotations, git), *snapshot(revision), GAPS,
+        *checks, *lint_rules(failed, start, end, annotations, git, deadline), *snapshot(revision), GAPS,
     ])
 
 
