@@ -25,7 +25,11 @@ Run repository checks, Git hooks and deployment scripts from the root. Both apps
 
 ## Player frontend
 
-The [placeholder page](apps/web/app/page.tsx) uses made-up shops and prices. All web commands work without PostgreSQL or an API server.
+The [search page](apps/web/app/page.tsx) defaults to mock data. Try `lightning` to see both sample cards. All web commands work without PostgreSQL or an API server.
+
+To use a running player API, set `API_BASE_URL` in the ignored `apps/web/.env.local` and restart the frontend. Use the API origin, for example `API_BASE_URL=http://127.0.0.1:3000` for a local API. The frontend server fetches the first page of results. Leave database credentials on the API host.
+
+With an origin configured, the homepage opens in live mode. Use **Switch to mock data** to work offline or **Switch to live API** to reconnect. The URL keeps the selected mode and search text. A failed live request shows an error and keeps the switch available.
 
 | From the repository root | What it does |
 | --- | --- |
