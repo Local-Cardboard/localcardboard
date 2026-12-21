@@ -25,7 +25,7 @@ import { loadStock, testShops } from "./search-fixtures";
 const daemon = daemonTestGate("test/search-coverage.test.ts");
 const solRing = "6ad8011d-3471-4369-9d68-b264cc027487";
 const downtown = "place=36.154,-95.9928&miles=1";
-const tulsa = "place=36.154,-95.9928&miles=10";
+const tenMiles = "place=36.154,-95.9928&miles=10";
 
 describe.skipIf(daemon.skip)("search coverage", () => {
   let database: TestDatabase;
@@ -70,7 +70,7 @@ describe.skipIf(daemon.skip)("search coverage", () => {
   it.each([
     ["no-shops", "place=36.154,-95.9928&miles=0.1", 0, 0],
     ["unknown", downtown, 1, 0],
-    ["partial", tulsa, 2, 1],
+    ["partial", tenMiles, 2, 1],
     ["all-reported", "place=36.0742,-95.9839&miles=1", 1, 1],
     ["partial", "", 3, 2],
   ] as const)(
@@ -104,19 +104,19 @@ describe.skipIf(daemon.skip)("search coverage", () => {
         "q=nonexistent",
         "q=sol+ring+include:unstocked&page=2",
       ]) {
-        expect(await search(tulsa, query), query).toMatchObject({
+        expect(await search(tenMiles, query), query).toMatchObject({
           ok: true,
           coverage: { status: "partial", countedShops: 2, shopsWithArrivals: 1 },
         });
       }
-      const refusal = await search(tulsa, "q=");
+      const refusal = await search(tenMiles, "q=");
       expect(refusal).toMatchObject({ ok: false, refusal: "empty" });
       expect(refusal).not.toHaveProperty("coverage");
     }
   });
 
   it("publishes the stock command's delivery before the next search", async ({ signal }) => {
-    expect(await search(tulsa)).toMatchObject({ ok: true, total: 0 });
+    expect(await search(tenMiles)).toMatchObject({ ok: true, total: 0 });
     const file = join(running.folder, "stock.json");
     const line = { ...SOL_RING_STOCK, finish: "nonfoil", condition: "near_mint", lang: "en" };
     writeFileSync(file, JSON.stringify([line]));
@@ -144,14 +144,14 @@ describe.skipIf(daemon.skip)("search coverage", () => {
       { cwd: running.folder, signal },
     );
 
-    const published = await search(tulsa);
+    const published = await search(tenMiles);
     expect(published).toMatchObject({
       ok: true,
       total: 1,
       cards: [{ shops: [{ slug: "test-midtown" }] }],
     });
     vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    expect(published).toEqual(await search(tulsa));
+    expect(published).toEqual(await search(tenMiles));
   });
 
   it("publishes a first empty arrival with a stock-only refresh", async () => {

@@ -9,9 +9,9 @@ import {
 } from "@/lib/schedule";
 
 // The schedule module's rules (spec #187, "The schedule module"), with no database.
-// Moments are written in UTC; the comments give the time in Tulsa.
+// Moments are written in UTC; the comments give Central time.
 
-const tulsa: Schedule = {
+const centralSchedule: Schedule = {
   timeZone: "America/Chicago",
   hours: {
     mon: [["13:30", "22:00"]],
@@ -27,24 +27,24 @@ const tulsa: Schedule = {
 describe("open at a moment", () => {
   it("is open between a day's opening and closing times, and closed outside them", () => {
     // Wednesday Nov 4, 2026.
-    expect(openAt(tulsa, new Date("2026-11-04T21:00:00Z"))).toBe("open"); // 15:00
-    expect(openAt(tulsa, new Date("2026-11-04T19:30:00Z"))).toBe("open"); // 13:30, opening
-    expect(openAt(tulsa, new Date("2026-11-04T18:00:00Z"))).toBe("closed"); // 12:00
-    expect(openAt(tulsa, new Date("2026-11-05T04:00:00Z"))).toBe("closed"); // 22:00, closing
+    expect(openAt(centralSchedule, new Date("2026-11-04T21:00:00Z"))).toBe("open"); // 15:00
+    expect(openAt(centralSchedule, new Date("2026-11-04T19:30:00Z"))).toBe("open"); // 13:30, opening
+    expect(openAt(centralSchedule, new Date("2026-11-04T18:00:00Z"))).toBe("closed"); // 12:00
+    expect(openAt(centralSchedule, new Date("2026-11-05T04:00:00Z"))).toBe("closed"); // 22:00, closing
   });
 
   it("runs a closing time earlier than the opening time past midnight into the next day", () => {
     // Friday Nov 6, 12:00–01:00, then Saturday from 11:00.
-    expect(openAt(tulsa, new Date("2026-11-07T05:00:00Z"))).toBe("open"); // Fri 23:00
-    expect(openAt(tulsa, new Date("2026-11-07T06:30:00Z"))).toBe("open"); // Sat 00:30
-    expect(openAt(tulsa, new Date("2026-11-07T07:00:00Z"))).toBe("closed"); // Sat 01:00
-    expect(openAt(tulsa, new Date("2026-11-07T15:00:00Z"))).toBe("closed"); // Sat 09:00
+    expect(openAt(centralSchedule, new Date("2026-11-07T05:00:00Z"))).toBe("open"); // Fri 23:00
+    expect(openAt(centralSchedule, new Date("2026-11-07T06:30:00Z"))).toBe("open"); // Sat 00:30
+    expect(openAt(centralSchedule, new Date("2026-11-07T07:00:00Z"))).toBe("closed"); // Sat 01:00
+    expect(openAt(centralSchedule, new Date("2026-11-07T15:00:00Z"))).toBe("closed"); // Sat 09:00
   });
 
   it("is closed all of a day with an empty list", () => {
     // Sunday Nov 8.
-    expect(openAt(tulsa, new Date("2026-11-08T06:30:00Z"))).toBe("closed"); // 00:30
-    expect(openAt(tulsa, new Date("2026-11-08T21:00:00Z"))).toBe("closed"); // 15:00
+    expect(openAt(centralSchedule, new Date("2026-11-08T06:30:00Z"))).toBe("closed"); // 00:30
+    expect(openAt(centralSchedule, new Date("2026-11-08T21:00:00Z"))).toBe("closed"); // 15:00
   });
 
   it("reads the shop's local time through a daylight-saving night", () => {
@@ -80,7 +80,7 @@ describe("this week's events", () => {
   };
 
   it("dates each weekly event once, from the shop's today through six days on, in order", () => {
-    // Thursday Oct 29, 2026, 16:00 in Tulsa: the week runs to Wednesday Nov 4.
+    // Thursday Oct 29, 2026, 16:00 Central time: the week runs to Wednesday Nov 4.
     expect(eventsThisWeek(evenings, new Date("2026-10-29T21:00:00Z"))).toEqual([
       {
         date: "2026-10-30",
@@ -109,7 +109,7 @@ describe("this week's events", () => {
   });
 
   it("takes today from the shop's time zone", () => {
-    // Thursday Nov 5 in UTC, but still Wednesday Nov 4, 21:00, in Tulsa.
+    // Thursday Nov 5 in UTC, but still Wednesday Nov 4, 21:00, Central time.
     const dates = eventsThisWeek(evenings, new Date("2026-11-05T03:00:00Z")).map(
       (event) => `${event.date} ${event.startsAt}`,
     );
@@ -132,7 +132,7 @@ describe("the stored form", () => {
   it("numbers days from Monday as 1, gives times seconds, and leaves out nothing as null", () => {
     const stored = toStoredSchedule({
       timeZone: "America/Chicago",
-      hours: tulsa.hours,
+      hours: centralSchedule.hours,
       weeklyEvents: [
         { day: "sun", startsAt: "13:00", format: "sealed" },
         { day: "mon", startsAt: "18:30", format: "pauper", name: "Pauper Night", feeCents: 500 },
@@ -140,7 +140,7 @@ describe("the stored form", () => {
     });
     expect(stored).toEqual({
       timeZone: "America/Chicago",
-      hours: tulsa.hours,
+      hours: centralSchedule.hours,
       weeklyEvents: [
         {
           dayOfWeek: 7,
@@ -165,7 +165,7 @@ describe("the stored form", () => {
   it("reads back as it went in", () => {
     const full: Schedule = {
       timeZone: "America/Chicago",
-      hours: tulsa.hours,
+      hours: centralSchedule.hours,
       weeklyEvents: [
         {
           day: "tue",

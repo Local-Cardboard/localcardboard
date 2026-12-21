@@ -20,13 +20,13 @@ import {
   type WatchedDatabase,
 } from "./db";
 import {
-  downtownTulsa,
+  testPoint,
   loadPrintings,
   loadStock,
   printingId,
   searchLines,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 
 let database: TestDatabase;
@@ -61,8 +61,6 @@ async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
 const names = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
   (await find(text, options)).cards.map((card) => card.name);
 
-const tulsa = tulsaArea;
-
 const BOLTS = [
   "Boltwing Marauder",
   "Emeritus of Conflict // Lightning Bolt",
@@ -93,7 +91,7 @@ describe("search, by default", () => {
 });
 
 describe("coverage on Postgres alone", () => {
-  const within = (miles: number) => ({ area: { place: downtownTulsa, miles } });
+  const within = (miles: number) => ({ area: { place: testPoint, miles } });
 
   it("tells no shops, no reports, some reports and all reports apart", async () => {
     const none = { total: 0, leftOut: 1 };
@@ -202,12 +200,12 @@ describe("the search area", () => {
       { shop: "test-downtown", scryfallId: printingId("Shock") },
       { shop: "test-oklahoma-city", scryfallId: printingId("Firebolt") },
     ]);
-    expect(await find("shock or firebolt", { area: tulsa })).toMatchObject({
+    expect(await find("shock or firebolt", { area: testArea })).toMatchObject({
       total: 1,
       leftOut: 1,
       cards: [{ name: "Shock" }],
     });
-    const unstocked = await find("shock or firebolt include:unstocked", { area: tulsa });
+    const unstocked = await find("shock or firebolt include:unstocked", { area: testArea });
     expect(unstocked.cards.map((card) => [card.name, card.inStock])).toEqual([
       ["Firebolt", false],
       ["Shock", true],
@@ -231,7 +229,7 @@ describe("the search area", () => {
       { shop: "test-midtown", scryfallId: printingId("Shock"), shopPrice: "0.40" },
       { shop: "test-downtown", scryfallId: printingId("Shock") },
     ]);
-    for (const area of [undefined, tulsa]) {
+    for (const area of [undefined, testArea]) {
       const [shock] = (await find("shock", { area })).cards;
       const [downtown, midtown] = await listCountedShops(database.db, { area });
       expect(shock?.shops).toEqual([
@@ -243,10 +241,10 @@ describe("the search area", () => {
 
   it("is never written into the search text", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
-    const result = await find("shock", { area: tulsa });
+    const result = await find("shock", { area: testArea });
     const shown = JSON.stringify(result);
-    expect(shown).not.toContain(String(downtownTulsa.lat));
-    expect(shown).not.toContain(String(downtownTulsa.lng));
+    expect(shown).not.toContain(String(testPoint.lat));
+    expect(shown).not.toContain(String(testPoint.lng));
   });
 
   it("is refused before any query when its place is off the earth or its distance isn't one", async () => {
@@ -256,21 +254,21 @@ describe("the search area", () => {
         `a search area around ${place.lat},${place.lng} isn't on the earth`,
       ] as const;
     const notDistance = (miles: number) =>
-      [{ place: downtownTulsa, miles }, `a search area of ${miles} miles isn't an area`] as const;
+      [{ place: testPoint, miles }, `a search area of ${miles} miles isn't an area`] as const;
     const queries = [vi.spyOn(database.db, "transaction"), vi.spyOn(database.db, "execute")];
     try {
       for (const [area, message] of [
         // PostGIS would search at latitude -20 instead.
-        offEarth({ ...downtownTulsa, lat: 200 }),
-        offEarth({ ...downtownTulsa, lat: -90.5 }),
-        offEarth({ ...downtownTulsa, lng: 180.5 }),
-        offEarth({ ...downtownTulsa, lat: Number.POSITIVE_INFINITY }),
+        offEarth({ ...testPoint, lat: 200 }),
+        offEarth({ ...testPoint, lat: -90.5 }),
+        offEarth({ ...testPoint, lng: 180.5 }),
+        offEarth({ ...testPoint, lat: Number.POSITIVE_INFINITY }),
         // PostGIS would find no shop in it.
-        offEarth({ ...downtownTulsa, lng: Number.NaN }),
+        offEarth({ ...testPoint, lng: Number.NaN }),
         // @ts-expect-error JavaScript callers can supply numeric strings.
-        offEarth({ ...downtownTulsa, lat: "36" }),
+        offEarth({ ...testPoint, lat: "36" }),
         // @ts-expect-error A boolean longitude would coerce to zero.
-        offEarth({ ...downtownTulsa, lng: false }),
+        offEarth({ ...testPoint, lng: false }),
         // @ts-expect-error JavaScript callers can supply numeric strings.
         notDistance("10"),
         // @ts-expect-error A boolean distance would coerce to one mile.
@@ -298,7 +296,7 @@ describe("the search area", () => {
       const [shock] = (await find("shock", { area: { place, miles } })).cards;
       return shock?.shops.map((shop) => shop.distanceMiles);
     };
-    const [fromDowntown] = (await milesAway(downtownTulsa, tulsa.miles)) ?? [];
+    const [fromDowntown] = (await milesAway(testPoint, testArea.miles)) ?? [];
     expect(fromDowntown).toBeCloseTo(0.7, 1);
     // Every longitude at a pole is the pole, and 180 and -180 are one meridian.
     const [fromNorthPole] = (await milesAway({ lat: 90, lng: 180 })) ?? [];

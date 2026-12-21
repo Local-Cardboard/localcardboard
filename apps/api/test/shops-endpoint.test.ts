@@ -13,14 +13,14 @@ import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { inContract } from "./contract-check";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { readShopFile, testShop } from "./fixtures";
-import { downtownTulsa, testShops } from "./search-fixtures";
+import { testPoint, testShops } from "./search-fixtures";
 
 const fileShops = parseShopFile(readShopFile());
 
 const popUp = testShop("test-pop-up", {
   name: "Test Pop-up Cards",
   phone: undefined,
-  location: { lat: downtownTulsa.lat + 0.005, lng: downtownTulsa.lng, source: "manual" },
+  location: { lat: testPoint.lat + 0.005, lng: testPoint.lng, source: "manual" },
   inventoryRoute: "spreadsheet_export",
 });
 
@@ -29,7 +29,7 @@ const routed = testShop("test-routed", {
   inventoryRoute: "store_access",
 });
 
-// Open Friday noon to 1 am, and Saturday 11 am to 11 pm, in Tulsa time. Its weekly
+// Open Friday noon to 1 am, and Saturday 11 am to 11 pm, Central time. Its weekly
 // events are out of order on purpose. In Oklahoma City, outside every test search area.
 const lateNight = testShop("test-late-night", {
   location: { lat: 35.4676, lng: -97.5164, source: "manual" },
@@ -53,7 +53,7 @@ const lateNight = testShop("test-late-night", {
 });
 
 // Open Wednesday noon to 6 pm in Phoenix time, with a Wednesday 7 pm event. In November
-// Phoenix is an hour behind Tulsa. Far outside every test search area.
+// Phoenix is an hour behind Central Standard Time. Far outside every test search area.
 const phoenix = testShop("test-phoenix", {
   location: { lat: 33.4484, lng: -112.074, source: "manual" },
   timeZone: "America/Phoenix",
@@ -86,7 +86,7 @@ afterEach(() => {
 
 const request = (search: string) => new Request(`http://127.0.0.1/api/shops${search}`);
 
-// Wednesday Nov 4, 2026, 15:00 in Tulsa: the moment each request is asked at, unless a
+// Wednesday Nov 4, 2026, 15:00 Central time: the moment each request is asked at, unless a
 // test gives another.
 const wednesdayAfternoon = new Date("2026-11-04T21:00:00Z");
 
@@ -112,7 +112,7 @@ async function shopAt(slug: string, moment: string): Promise<AnsweredShop> {
   return body.shops!.find((shop) => shop.slug === slug)!;
 }
 
-const area = (miles: number) => `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=${miles}`;
+const area = (miles: number) => `?place=${testPoint.lat},${testPoint.lng}&miles=${miles}`;
 
 // A shop as the answer gives it at wednesdayAfternoon. Open now and events this week
 // follow the schedule module's rules, which test/schedule.test.ts checks.
@@ -218,26 +218,26 @@ describe("GET /api/shops", () => {
   });
 
   it("says a shop is open or closed at the moment asked, by its hours in its time zone", async () => {
-    // Saturday Nov 7, 2026 in Tulsa: open 11:00 to 23:00.
+    // Saturday Nov 7, 2026 Central time: open 11:00 to 23:00.
     expect((await shopAt("test-late-night", "2026-11-07T21:00:00Z")).openNow).toBe("open"); // 15:00
     expect((await shopAt("test-late-night", "2026-11-07T15:00:00Z")).openNow).toBe("closed"); // 09:00
-    // Sunday Nov 8 in UTC, but still Saturday 22:30 in Tulsa.
+    // Sunday Nov 8 in UTC, but still Saturday 22:30 Central time.
     expect((await shopAt("test-late-night", "2026-11-08T04:30:00Z")).openNow).toBe("open");
-    // Sunday Nov 8, 15:00 in Tulsa: closed all day.
+    // Sunday Nov 8, 15:00 Central time: closed all day.
     expect((await shopAt("test-late-night", "2026-11-08T21:00:00Z")).openNow).toBe("closed");
   });
 
   it("runs hours that close after midnight on into the next morning", async () => {
-    // Friday Nov 6, 12:00 to Saturday Nov 7, 01:00 in Tulsa.
+    // Friday Nov 6, 12:00 to Saturday Nov 7, 01:00 Central time.
     expect((await shopAt("test-late-night", "2026-11-07T05:00:00Z")).openNow).toBe("open"); // Fri 23:00
     expect((await shopAt("test-late-night", "2026-11-07T06:30:00Z")).openNow).toBe("open"); // Sat 00:30
     expect((await shopAt("test-late-night", "2026-11-07T07:00:00Z")).openNow).toBe("closed"); // Sat 01:00
   });
 
-  it("judges each shop by the clock in its own time zone, not Tulsa's", async () => {
-    // Wednesday Nov 4, 17:30 in Phoenix, but 18:30 in Tulsa, after the shop closes.
+  it("uses each shop's own time zone", async () => {
+    // Wednesday Nov 4, 17:30 in Phoenix, but 18:30 Central time, after the shop closes.
     expect((await shopAt("test-phoenix", "2026-11-05T00:30:00Z")).openNow).toBe("open");
-    // Still Wednesday Nov 4, 23:30 in Phoenix, but Thursday in Tulsa.
+    // Still Wednesday Nov 4, 23:30 in Phoenix, but Thursday in the Central time zone.
     expect((await shopAt("test-phoenix", "2026-11-05T06:30:00Z")).eventsThisWeek).toEqual([
       { date: "2026-11-04", day: "wed", startsAt: "19:00", format: "commander" },
     ]);
@@ -281,7 +281,7 @@ describe("GET /api/shops", () => {
   });
 
   it("dates events this week from today in the shop's time zone, soonest first", async () => {
-    // Sunday Nov 1 in UTC, but still Saturday Oct 31, 20:00 in Tulsa. The seven days run
+    // Sunday Nov 1 in UTC, but still Saturday Oct 31, 20:00 Central time. The seven days run
     // to Friday Nov 6, over a new week and a new month. Saturday's event has started and
     // still counts.
     const shop = await shopAt("test-late-night", "2026-11-01T01:00:00Z");
@@ -329,14 +329,14 @@ describe("GET /api/shops", () => {
   });
 
   it.each([
-    ["a place with no miles", `?place=${downtownTulsa.lat},${downtownTulsa.lng}`],
+    ["a place with no miles", `?place=${testPoint.lat},${testPoint.lng}`],
     ["empty miles", "?place=0,0&miles="],
     ["zero miles followed by a valid distance", `${area(0)}&miles=8`],
     ["miles that overflow in metres", "?place=0,0&miles=1e308"],
     ["0 miles", area(0)],
     ["fewer than 0 miles", area(-1)],
     ["miles that aren't a number", `${area(1)}mi`],
-    ["miles too many to measure", `?place=${downtownTulsa.lat},${downtownTulsa.lng}&miles=1e400`],
+    ["miles too many to measure", `?place=${testPoint.lat},${testPoint.lng}&miles=1e400`],
   ])("refuses %s with 400, never kept, without the database", async (_, search) => {
     await expectRefused(search, "miles takes a distance above 0, such as 8");
   });

@@ -27,10 +27,10 @@ async function labels(q: string) {
 }
 
 it("accepts a city with or without a state and offers prefixes", async () => {
-  const tulsa = { name: "Tulsa", state: "OK", kind: "city", lat: 36.127949, lng: -95.902316 };
-  for (const text of ["Tulsa", "  tulsa  ok ", "Tulsa, OK", "Tulsa,OK"])
-    expect(await find(text)).toEqual([tulsa]);
-  expect(await find("Tuls")).toContainEqual(tulsa);
+  const owasso = { name: "Owasso", state: "OK", kind: "city", lat: 36.287217, lng: -95.835365 };
+  for (const text of ["Owasso", "  owasso  ok ", "Owasso, OK", "Owasso,OK"])
+    expect(await find(text)).toEqual([owasso]);
+  expect(await find("Owas")).toContainEqual(owasso);
   expect(await find("Oklahoma City, OK")).toMatchObject([{ name: "Oklahoma City" }]);
 });
 
@@ -57,7 +57,7 @@ it("caps exact matches in state order and lets the player narrow beyond the cap"
 
 it("keeps a typed state and keeps the city while its state is half typed", async () => {
   for (const q of ["West, OK", "Miami, LA"]) expect(await find(q)).toEqual([]);
-  for (const q of ["Tulsa,", "Tulsa, O"]) expect(await labels(q)).toEqual(["Tulsa, OK"]);
+  for (const q of ["Owasso,", "Owasso, O"]) expect(await labels(q)).toEqual(["Owasso, OK"]);
   expect(await labels("Oklahoma City, O")).toEqual(["Oklahoma City, OK"]);
   expect(await labels("Springfield, M")).toEqual([
     "Springfield, MA",
@@ -112,7 +112,7 @@ it("finds cities by the name players type, not the Census name", async () => {
 });
 
 it("returns no places for a missing ZIP, city or state match", async () => {
-  for (const q of ["00000", "Unlistedville", "Tulsa, TX", "T"]) expect(await find(q)).toEqual([]);
+  for (const q of ["00000", "Unlistedville", "Owasso, TX", "T"]) expect(await find(q)).toEqual([]);
 });
 
 it("refuses unusable text without logging or echoing it", async () => {
@@ -128,10 +128,10 @@ it("refuses unusable text without logging or echoing it", async () => {
 });
 
 it("rejects malformed requests and limits the body separately from the text", async () => {
-  for (const body of ["{", "{}", '{"q":74104}', '{"q":"Tulsa","extra":true}']) {
+  for (const body of ["{", "{}", '{"q":74104}', '{"q":"Owasso","extra":true}']) {
     expect(await send(body, 400)).toMatchObject({ ok: false, refusal: "bad-request" });
   }
-  expect(await send('{"q":"Tulsa"}', 400, "?other=x")).toMatchObject({ refusal: "bad-request" });
+  expect(await send('{"q":"Owasso"}', 400, "?other=x")).toMatchObject({ refusal: "bad-request" });
   expect(await send(" ".repeat(4097), 413)).toMatchObject({ refusal: "too-large" });
 });
 
@@ -144,7 +144,7 @@ it("keeps the connection after an oversized body it read to the end", async () =
         duplex: "half",
       } as RequestInit),
     );
-  for (const body of [" ".repeat(150_000), "{", '{"q":"Tulsa"}'])
+  for (const body of [" ".repeat(150_000), "{", '{"q":"Owasso"}'])
     expect((await post(body)).headers.get("Connection")).toBeNull();
   const endless = new ReadableStream<Uint8Array>({
     pull: (controller) => controller.enqueue(new Uint8Array(65_536)),

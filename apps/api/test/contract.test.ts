@@ -136,7 +136,7 @@ describe("real replies on development stock", () => {
   const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";
   const [first, second] = [syntheticId(1), syntheticId(2)];
   const area = { place: { lat: 36.154, lng: -95.9928 }, miles: 10 };
-  const TULSA = `place=${area.place.lat},${area.place.lng}&miles=${area.miles}`;
+  const AREA_QUERY = `place=${area.place.lat},${area.place.lng}&miles=${area.miles}`;
   const MADE_UP = "test-downtown";
   const REAL = "test-midtown";
   let database: TestDatabase;
@@ -193,11 +193,11 @@ describe("real replies on development stock", () => {
   const replies = async () => ({
     shops: await reply<{ shops: Shop<never>[] }>(
       "GET /api/shops",
-      await answerShops(database.db, get(`shops?${TULSA}`), new Date()),
+      await answerShops(database.db, get(`shops?${AREA_QUERY}`), new Date()),
     ),
     search: await reply<{ cards: { printing: { scryfallId: string }; shops: Shop<never>[] }[] }>(
       "GET /api/search",
-      await answerSearch(database.db, get(`search?${TULSA}&q=${encodeURIComponent(q)}`)),
+      await answerSearch(database.db, get(`search?${AREA_QUERY}&q=${encodeURIComponent(q)}`)),
     ),
     card: await reply<{
       printing: { scryfallId: string };
@@ -206,7 +206,7 @@ describe("real replies on development stock", () => {
       offer: { matches: (Linked & { scryfallId: string })[] };
     }>(
       "GET /api/cards/{cardKey}",
-      await answerCard(database.db, get(`cards/${cardKey}?${TULSA}&${quote}`), { cardKey }),
+      await answerCard(database.db, get(`cards/${cardKey}?${AREA_QUERY}&${quote}`), { cardKey }),
     ),
     deck: await reply<{
       shops: {

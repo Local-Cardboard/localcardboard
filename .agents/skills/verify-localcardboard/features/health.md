@@ -69,7 +69,7 @@ Require 50 HTTP 200s and 50 new log lines. This proves availability only. Run `n
 
 ### Publication and standby
 
-- Follow [pending publication and replay](search-daemon.md#check-a-pending-publication). Before replay require 200, `ok: false` and `stale`. Check both fallback settings without restarting the daemon. After replay and expiry require baseline health and the restored listing.
+- Follow [pending publication and replay](search-daemon.md#check-a-pending-publication). Before replay require 200, `ok: false` and `stale`. Check both fallback settings without restarting the daemon. After replay and expiry require baseline health and confirm the shop is visible again.
 - In an isolated [standby rehearsal](../../../../docs/agents/server.md#check-the-search-standby), freeze the primary. Require 200, `ok: false`, `daemon` failed, `standby` ok and `searches: "daemon"`. Always resume the primary and verify both readers return to `ok`.
 
 ## Gotchas

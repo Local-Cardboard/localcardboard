@@ -6,7 +6,7 @@ import { checkDeck } from "@/lib/deck/check";
 import type { DeckList } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
-import { readJit, timesSummary, TULSA, wholeNumber } from "./search-bench";
+import { readJit, timesSummary, BENCH_AREA, wholeNumber } from "./search-bench";
 
 const DECKS = ["deck-16.txt", "deck-65.txt", "deck-300.txt"];
 
@@ -59,7 +59,7 @@ async function timeChecks(db: Db, deck: DeckList, pace: Pace): Promise<Timed> {
       begun++;
       const checkStarted = performance.now();
       try {
-        const check = await checkDeck(db, deck, { area: TULSA });
+        const check = await checkDeck(db, deck, { area: BENCH_AREA });
         timed.times.push(performance.now() - checkStarted);
         if (!check.ok) {
           timed.timedOut++;
@@ -87,10 +87,10 @@ async function main(): Promise<number> {
       "runs" in pace
         ? `${pace.runs} checks of each deck, one at a time`
         : `${pace.atOnce} checks at once for ${pace.seconds} s on each deck`;
-    console.log(`${paced}, in the search area around Tulsa`);
+    console.log(`${paced}, within ${BENCH_AREA.miles} miles of the benchmark point`);
     let errors = 0;
     for (const deck of decks) {
-      await checkDeck(db, deck, { area: TULSA });
+      await checkDeck(db, deck, { area: BENCH_AREA });
       const timed = await timeChecks(db, deck, pace);
       errors += timed.errors.length;
       const answered = timed.times.length;

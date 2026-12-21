@@ -58,7 +58,7 @@ On pushes to `main`, Tree check can reuse passing PR results for the same tree a
 
 - Ready PRs target under 4 minutes at p90 from workflow creation to the last job's completion. Include queue time and checks selected by the changed files. Measure a CI change by its runs' times.
 - The `CI` job's execution timeout is 5 minutes on PRs and 10 minutes on `main` and nightly runs. Queue time does not count toward this timeout.
-- The $15 a month limit is on hold. Ronny chose the 4-CPU runner on Dec 5, 2026, knowing it can bill more than the 2-CPU one. A new limit comes with a week of its real numbers.
+- The $15 a month limit is on hold. We chose the 4-CPU runner on Dec 5, 2026, knowing it can cost more than the 2-CPU one. A new limit comes with a week of its real numbers.
 - A new check starts as a warning that can't block a merge, and blocks only once proven.
 - Keep the secret scan at warning level until it has two clean weeks. Install gitleaks with `sudo agent-pkg-install gitleaks`. Explain each false positive in the allowlist in `.gitleaks.toml`.
 - Keep lint, typecheck, tests and the build in one job. With billing rounded up to whole minutes per job, splitting them costs more than the estimated 30 seconds it saves.

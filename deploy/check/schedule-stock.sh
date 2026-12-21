@@ -5,7 +5,7 @@ if [[ $# != 1 || ! $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
   echo 'Usage: schedule-stock.sh <first due date YYYY-MM-DD>' >&2
   exit 1
 fi
-slug=rehearsal-tulsa
+slug=rehearsal-shop
 test -r /srv/stock/target
 [[ $(date -d "$1" +%F) = "$1" ]]
 options=(--uid=rehearsal --working-directory=/checkout/apps/api --timer-property=AccuracySec=1s

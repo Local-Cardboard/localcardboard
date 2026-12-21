@@ -1,14 +1,20 @@
 # Local Cardboard monorepo
 
-Local Cardboard helps Magic players find cards at local shops, starting in Tulsa.
+Local Cardboard helps Magic players find cards at local shops.
 
 - `apps/api` holds the player API, Postgres schema, imports and Rust search daemon. See [backend commands](README.md#backend) and [verification](#verification).
 - `apps/web` holds the player website. Use the [frontend commands and checks](README.md#player-frontend).
 - `packages/contracts` re-exports [shared API types](docs/api/README.md#use-the-contract). Change schemas in `apps/api` and check both apps.
 
-Use plain language and the [glossary](GLOSSARY.md). Challenge assumptions and justify recommendations with evidence. Give Ronny short choices for trade-offs.
+Use plain language. Challenge assumptions and justify recommendations with evidence. Give short choices for trade-offs.
 
-Follow [Git and CI](docs/agents/git.md). Report side findings to Ronny. Get his explicit approval to write to Linear or merge.
+Use the shared [glossary](GLOSSARY.md) across both apps when discussing the product, naming features or writing player-facing text. “Card” can mean a Magic card or a UI component. Use context and name the specific part in your reply. If “make the cards smaller” could mean the [result tiles or just the card images](GLOSSARY.md#search-results), ask which before editing.
+
+Flag conflicting meanings and agree on new product terms with the maintainer. Use [domain-modeling](.agents/skills/domain-modeling/SKILL.md) to record agreed terms as you go. Keep implementation details in the technical guides.
+
+Follow [Git and CI](docs/agents/git.md). Report side findings to the person requesting the work. Get explicit approval from the project maintainer before writing to Linear or merging.
+
+Use “local pilot” when describing the rollout. Preserve shop names, locations and permanent slugs. Refer to people by role in public guidance, code comments and test descriptions. Keep personal instructions out of tracked files.
 
 ## Worktrees
 

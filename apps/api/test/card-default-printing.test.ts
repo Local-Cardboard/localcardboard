@@ -18,7 +18,7 @@ const [newest, newer, older, oldest] = [1, 2, 3, 4].map(syntheticId) as [
   string,
 ];
 // Downtown and Midtown are inside this area. Oklahoma City is outside it.
-const TULSA = "place=36.154,-95.9928&miles=10";
+const AREA_QUERY = "place=36.154,-95.9928&miles=10";
 let database: TestDatabase;
 
 async function importPrintings(extra: string[] = []) {
@@ -45,7 +45,7 @@ beforeEach(async () => {
 afterAll(() => database.close());
 
 async function open(
-  query = TULSA,
+  query = AREA_QUERY,
   path: { cardKey: string } | { printingId: string } = { cardKey },
 ) {
   const request = new Request(`http://localhost/?${query}`);
@@ -62,7 +62,7 @@ async function open(
   };
 }
 
-async function pictured(q: string, area = TULSA) {
+async function pictured(q: string, area = AREA_QUERY) {
   const request = new Request(`http://localhost/api/search?${area}&q=${encodeURIComponent(q)}`);
   const { response } = await answerSearch(database.db, request);
   const body = inContract(
@@ -149,7 +149,7 @@ it("keeps a filtered search's picture apart from the card's own choice", async (
   ]);
   expect(await pictured(`${EXACT} is:foil`)).toBe(oldest);
   expect((await open()).printing).toBe(newer);
-  expect(await open(`${TULSA}&printing=${oldest}`)).toMatchObject({
+  expect(await open(`${AREA_QUERY}&printing=${oldest}`)).toMatchObject({
     printing: oldest,
     shops: ["test-midtown"],
   });
@@ -160,16 +160,19 @@ it("keeps an explicit printing, in stock or not, even off the page of printings"
   for (const chosen of [oldest, newest]) {
     const page = { listed: [newer], nextCursor: newer };
     const picked = { printing: chosen, shops: [], ...page };
-    expect(await open(`${TULSA}&pageSize=1&printing=${chosen}`)).toMatchObject(picked);
-    expect(await open(`${TULSA}&pageSize=1`, { printingId: chosen })).toMatchObject(picked);
+    expect(await open(`${AREA_QUERY}&pageSize=1&printing=${chosen}`)).toMatchObject(picked);
+    expect(await open(`${AREA_QUERY}&pageSize=1`, { printingId: chosen })).toMatchObject(picked);
   }
-  expect(await open(`${TULSA}&pageSize=1`)).toMatchObject({ printing: newer, listed: [newer] });
+  expect(await open(`${AREA_QUERY}&pageSize=1`)).toMatchObject({
+    printing: newer,
+    listed: [newer],
+  });
 });
 
 it("continues a list of printings after stock changes, and restarts when its cursor is gone", async () => {
   const shown = { printingId: newest };
   const page = (cursor?: string) =>
-    open(`${TULSA}&pageSize=2${cursor ? `&cursor=${cursor}` : ""}`, shown);
+    open(`${AREA_QUERY}&pageSize=2${cursor ? `&cursor=${cursor}` : ""}`, shown);
   expect(await page()).toMatchObject({
     printing: newest,
     listed: [newest, newer],
@@ -188,9 +191,11 @@ it("continues a list of printings after stock changes, and restarts when its cur
 
   // The card route chooses afresh on each request, so a list continued there can change picture.
   await loadStock(database, [{ shop: "test-downtown", scryfallId: older }]);
-  expect(await open(`${TULSA}&pageSize=2&cursor=${newest}`)).toMatchObject({ printing: older });
+  expect(await open(`${AREA_QUERY}&pageSize=2&cursor=${newest}`)).toMatchObject({
+    printing: older,
+  });
 
-  const gone = new Request(`http://localhost/?${TULSA}&cursor=${syntheticId(99)}`);
+  const gone = new Request(`http://localhost/?${AREA_QUERY}&cursor=${syntheticId(99)}`);
   const { response } = await answerCard(database.db, gone, shown);
   expect(
     inContract("GET /api/printings/{printingId}", response.status, await response.json()),

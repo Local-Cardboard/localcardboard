@@ -16,7 +16,7 @@ import {
 } from "./suggest-bench";
 
 const JIT_READ_MS = 10_000;
-export const TULSA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
+export const BENCH_AREA = { place: { lat: 36.154, lng: -95.9928 }, miles: 30 };
 
 interface List {
   label: string;
@@ -87,7 +87,7 @@ async function timeList(db: Db, texts: string[], runs: number): Promise<Timed> {
     for (const [place, text] of texts.entries()) {
       const started = performance.now();
       try {
-        const result = await search(db, { text, area: TULSA, page: 1 });
+        const result = await search(db, { text, area: BENCH_AREA, page: 1 });
         perText[place]!.push(performance.now() - started);
         if (!result.ok && result.refusal === "timed-out") timedOut++;
         else if (run === 0 && !result.ok) refused++;
@@ -135,9 +135,9 @@ async function main(): Promise<number> {
       );
     }
     console.log(
-      `times are each search's median over ${runs === 1 ? "1 run" : `${runs} runs`}, in the search area around Tulsa`,
+      `times are each search's median over ${runs === 1 ? "1 run" : `${runs} runs`}, within ${BENCH_AREA.miles} miles of the benchmark point`,
     );
-    await search(db, { text: "lightning bolt", area: TULSA });
+    await search(db, { text: "lightning bolt", area: BENCH_AREA });
     let errors = 0;
     for (const { label, texts } of lists) {
       const timed = await timeList(db, texts, runs);

@@ -14,7 +14,7 @@ Players should find the same cards, shops, prices, warnings and suggestions when
 - `daemon-site-fallback` keeps both routes working during an outage.
 - `daemon-reconnect` restores dev site lookups without a site restart.
 - `daemon-pending` bypasses a stale snapshot and returns 503 with fallback off.
-- `daemon-reload` publishes a listing change and retries a failed refresh on replay.
+- `daemon-reload` publishes a change to shop visibility and retries a failed refresh on replay.
 
 ## How to get to it (user POV)
 

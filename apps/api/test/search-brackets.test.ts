@@ -118,7 +118,7 @@ describe("brackets that pair", () => {
 
   // Scryfall refuses game:paper t:pest —(blex) and --(blex), and o:"flying), the " being part
   // of its word there and the ) closing nothing. Here the em dash ends the name word before the
-  // bracket (Ronny, Nov 24, 2026; #610, not followed), and the " runs to the end of the text,
+  // bracket (Nov 24, 2026, #610, not followed), and the " runs to the end of the text,
   // the ) with it (#165, not followed), so each pairs.
   it("still search where a reading not followed pairs them", async () => {
     await expectNames(["t:instant —(shock)", "t:instant --(shock)"], ["Shock"]);

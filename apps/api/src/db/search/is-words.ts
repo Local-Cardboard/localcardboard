@@ -258,7 +258,7 @@ const commanderRoles: IsWords = {
 };
 
 // Old cards typed "Summon" count as creature spells and permanents, as on Scryfall, though
-// its t:creature doesn't find them (Ronny: copy Scryfall).
+// its t:creature doesn't find them.
 const SPELL_TYPES = [
   "Creature",
   "Instant",

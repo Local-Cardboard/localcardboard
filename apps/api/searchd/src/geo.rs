@@ -49,17 +49,17 @@ mod tests {
 
     #[test]
     fn measures_as_postgis_does() {
-        let tulsa = Place {
+        let origin = Place {
             lat: 36.154,
             lng: -95.9928,
         };
-        assert_eq!(metres(tulsa, tulsa), 0.0);
+        assert_eq!(metres(origin, origin), 0.0);
         // Each against ST_Distance on geography (PostGIS 3.6, PROJ 9.7).
         let okc = Place {
             lat: 35.4676,
             lng: -97.5164,
         };
-        assert_eq!(rounded(tulsa, okc), 157_355.850_293_82);
+        assert_eq!(rounded(origin, okc), 157_355.850_293_82);
         assert_eq!(
             rounded(
                 Place { lat: 0.0, lng: 0.0 },
@@ -75,9 +75,9 @@ mod tests {
             lat: 36.264_515,
             lng: -95.854_46,
         };
-        assert_eq!(rounded(tulsa, shop), 17_468.295_932_21);
+        assert_eq!(rounded(origin, shop), 17_468.295_932_21);
         assert_eq!(
-            miles_of(metres(tulsa, shop)),
+            miles_of(metres(origin, shop)),
             17_468.295_932_21 / METRES_PER_MILE
         );
     }

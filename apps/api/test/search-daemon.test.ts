@@ -62,7 +62,7 @@ import {
   loadStock,
   manaSearches,
   suggestCardLines,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 import { ids, line, syntheticId } from "./scryfall-fixtures";
 
@@ -75,7 +75,7 @@ const unreachable = postgres("postgresql:///lcb_unreachable", {
 });
 const noPostgres = drizzle({ client: unreachable });
 
-const COUNTERSPELLS_HERE = { text: "counterspell", area: tulsaArea };
+const COUNTERSPELLS_HERE = { text: "counterspell", area: testArea };
 const GENERATION = /^[0-9a-f]{64}$/;
 
 let database: TestDatabase;
@@ -172,7 +172,7 @@ describe("with a socket no daemon listens on", () => {
   it("answers from Postgres by default, warning once a minute", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const request = { text: "t:artifact mv=1", area: tulsaArea };
+      const request = { text: "t:artifact mv=1", area: testArea };
       const searched = await fromPostgres(() => search(database.db, request));
       expect(await search(database.db, request)).toEqual(searched);
       const suggested = await fromPostgres(() => suggest(database.db, "counterspel"));
@@ -534,7 +534,7 @@ const SEARCHES: SearchRequest[] = [
   ...[
     ...["sol ring", "is:foil", "shop:downtown", "shop:okc", "shopprice<3 lang:en"],
     ...["shopprice=2.50000000000000001", "shopprice<2.50000000000000001", "shopprice=2.50"],
-  ].map((text) => ({ text, area: tulsaArea })),
+  ].map((text) => ({ text, area: testArea })),
   { text: "t:creature mv>=6", page: 2, pageSize: 5 },
   { text: "mv<=9 order:name direction:desc", page: 1, pageSize: 2 },
   { text: "mv<=9 order:name direction:desc", page: 2, pageSize: 2 },
@@ -651,7 +651,7 @@ describe.skipIf(daemonAvailability.skip)(
       "sol ring (is:foil or shop:downtown) unique:prints prefer:oldest",
       "sol ring prints>0 kw:nonexistent",
     ])("opens the matching copy from either search for %s", async (text) => {
-      const request = { text, area: tulsaArea };
+      const request = { text, area: testArea };
       const found = await search(database.db, request);
       expect(found).toEqual(await fromPostgres(() => search(database.db, request)));
       if (!found.ok) throw new Error(found.refusal);

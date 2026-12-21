@@ -16,13 +16,13 @@ import {
   suggestCardLines,
   suggestSetLines,
   testShops,
-  tulsaArea,
+  testArea,
 } from "./search-fixtures";
 
 const sol = idIn(suggestCardLines, "Sol Ring");
 const bolt = idIn(suggestCardLines, "Lightning Bolt");
 const downtownSol = { shop: "test-downtown", scryfallId: sol, shopPrice: "2.50" };
-const TULSA = { place: "36.154,-95.9928", miles: "10" };
+const AREA_PARAMS = { place: "36.154,-95.9928", miles: "10" };
 
 let database: TestDatabase;
 
@@ -104,7 +104,7 @@ describe("GET /api/search", () => {
   });
 
   it("adds each shop's distance for a search area, nearest first", async () => {
-    const { body } = await get({ q: "sol ring", ...TULSA });
+    const { body } = await get({ q: "sol ring", ...AREA_PARAMS });
     expect(body.cards[0].shops).toEqual([
       expect.objectContaining({ slug: "test-downtown", distanceMiles: expect.closeTo(0.7, 1) }),
       expect.objectContaining({ slug: "test-midtown", distanceMiles: expect.closeTo(5.5, 1) }),
@@ -112,7 +112,7 @@ describe("GET /api/search", () => {
   });
 
   it("uses the first place and miles when either is repeated", async () => {
-    const { body } = await get(`q=sol+ring&place=${TULSA.place}&miles=1&place=nope&miles=0`);
+    const { body } = await get(`q=sol+ring&place=${AREA_PARAMS.place}&miles=1&place=nope&miles=0`);
     expect(body.cards[0].shops).toEqual([
       expect.objectContaining({ slug: "test-downtown", distanceMiles: expect.closeTo(0.7, 1) }),
     ]);
@@ -136,7 +136,12 @@ describe("GET /api/search", () => {
   });
 
   it("reports the new last page when a shop runs out and the old page is empty", async () => {
-    const link = { q: "lightning order:name direction:desc", ...TULSA, page: "3", pageSize: "2" };
+    const link = {
+      q: "lightning order:name direction:desc",
+      ...AREA_PARAMS,
+      page: "3",
+      pageSize: "2",
+    };
     const remaining = [
       "Lightning Strike",
       "Lightning Helix",
@@ -205,8 +210,8 @@ describe("GET /api/search", () => {
 
   it.each([
     [
-      { q: "sol ring", ...TULSA },
-      { text: "sol ring", area: tulsaArea },
+      { q: "sol ring", ...AREA_PARAMS },
+      { text: "sol ring", area: testArea },
     ],
     [{ q: "lightnig bolt" }, { text: "lightnig bolt" }],
     [{ q: "cube:vintage sol ring" }, { text: "cube:vintage sol ring" }],
@@ -287,7 +292,7 @@ describe("GET /api/search without the database", () => {
     [{ page: "1.5" }, "page takes a whole number from 1, not 1.5"],
     [{ page: "" }, "page takes a whole number from 1, not "],
     [{ page: "0", place: "bad" }, "page takes a whole number from 1, not 0"],
-    [{ place: TULSA.place }, "place needs miles"],
+    [{ place: AREA_PARAMS.place }, "place needs miles"],
     [{ miles: "10" }, "miles needs place"],
   ])("refuses %j with 400, kept by no one, and sends no query", async (params, error) => {
     await expectRefused(params, error);
@@ -308,12 +313,12 @@ describe("GET /api/search without the database", () => {
   });
 
   it.each(["", "0", "-1", "NaN", "Infinity", "1e308"])("refuses %j miles", async (miles) => {
-    await expectRefused({ ...TULSA, miles }, `miles takes a distance above 0, not ${miles}`);
+    await expectRefused({ ...AREA_PARAMS, miles }, `miles takes a distance above 0, not ${miles}`);
   });
 
   it("refuses a bad first value even when a valid one follows", async () => {
     await expectRefused(
-      `place=${TULSA.place}&miles=0&miles=10`,
+      `place=${AREA_PARAMS.place}&miles=0&miles=10`,
       "miles takes a distance above 0, not 0",
     );
   });
@@ -341,7 +346,7 @@ describe("a single search that loses its connection", () => {
   const lost = Object.assign(new Error("lost read"), { code: "ECONNRESET" });
 
   it("still gives the player the full page, including current shop prices", async () => {
-    const asked = { q: "sol ring", ...TULSA };
+    const asked = { q: "sol ring", ...AREA_PARAMS };
     const expected = await get(asked);
     const read = vi.spyOn(engine, "searchWithTimeLimit").mockRejectedValueOnce(lost);
     try {

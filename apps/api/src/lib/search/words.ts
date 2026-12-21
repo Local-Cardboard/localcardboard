@@ -281,8 +281,8 @@ const isValues: Record<string, ValueSpec> = {
      illustration`,
     { built: true },
   ),
-  // Ronny, Oct 31: ignored, as Scryfall's search knows about twice the resource IDs its
-  // card data publishes (research note §2, "ID numbers and pictures").
+  // Ignore this because Scryfall's search knows about twice as many resource IDs as its
+  // card data publishes (Oct 31, 2026, research note §2, "ID numbers and pictures").
   resource: {
     noData: "we can't answer it: our card data lacks about half the resource IDs Scryfall knows",
   },
@@ -371,7 +371,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     valueProblem: valueProblemOf(readManaValue),
     // Scryfall reads even and odd in quotes too (mv:"odd" is mv:odd). It reads mv>even
     // as the name word mveven (LOC-69), and mv!=even reads as "not even" here, where it
-    // finds nothing there (Ronny, Nov 24, 2026; #625).
+    // finds nothing there (Nov 24, 2026, #625).
     readsAsText: (value, comparison) =>
       (comparison === ":" || comparison === "=" || comparison === "!=") &&
       /^(even|odd)$/i.test(value),
@@ -513,8 +513,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     dropsFromName: true,
     dropsFromValue: DOTS_DASHES_QUOTE_MARKS_AND_SPACES,
   },
-  // `not:x` is a negated `is:x`. Scryfall reads is=partner as is:partner (#130; Ronny,
-  // Nov 2, 2026: match it).
+  // `not:x` is a negated `is:x`. Scryfall reads is=partner as is:partner (#130, Nov 2, 2026).
   is: {
     aliases: ["has", "not"],
     values: isValues,

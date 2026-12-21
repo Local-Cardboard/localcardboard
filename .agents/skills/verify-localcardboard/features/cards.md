@@ -98,7 +98,7 @@ $V run coverage -- curl -qfsS "$CARD?$AREA" | jq .coverage
 $V run outside -- curl -qfsS "$CARD?place=0,0&miles=1" | jq '.coverage, .shops'
 ```
 
-Compare the two counts with `countedShops` and `shopsWithArrivals`. Require at least two shops and `all-reported` for the next check. Outside Tulsa, expect `no-shops`, two zeroes and an empty list.
+Compare the two counts with `countedShops` and `shopsWithArrivals`. Require at least two shops and `all-reported` for the next check. For the request at 0,0, expect `no-shops`, two zeroes and an empty list.
 
 ### Compare a missing report with an empty one
 
@@ -132,7 +132,7 @@ $V run reported -- curl -qfsS "$CARD?$NEAR" | jq '.coverage, .shops'
 $V run empty-report -- curl -qfsS "$BASE/api/shops?$NEAR" | jq '.shops[].noStockYet'
 ```
 
-Expect `partial` across Tulsa, with one fewer arrival. In the small area expect `unknown` and `noStockYet: true`. The accepted empty list adds one arrival. Expect `all-reported` and `noStockYet: false` there. Both small-area card requests must show no shops with copies. Even on failure, remove the input file and [clean up](../SKILL.md#cleanup).
+Expect `partial` across the wider search area, with one fewer arrival. In the small area expect `unknown` and `noStockYet: true`. The accepted empty list adds one arrival. Expect `all-reported` and `noStockYet: false` there. Both small-area card requests must show no shops with copies. Even on failure, remove the input file and [clean up](../SKILL.md#cleanup).
 
 ## Gotchas
 

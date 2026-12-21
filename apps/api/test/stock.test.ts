@@ -35,7 +35,7 @@ import {
   searchLines,
   testShops,
   TWO_CARD_REVERSIBLE_ID,
-  tulsaArea,
+  testArea,
   twoCardReversibleLine,
 } from "./search-fixtures";
 
@@ -818,7 +818,7 @@ describe("a card's stock, nearest first", () => {
       { slug: "test-midtown", name: "Test Midtown Cards" },
       { slug: "test-oklahoma-city", name: "Test OKC Collectibles" },
     ]);
-    const near = await shops({ ...tulsaArea, miles: 300 });
+    const near = await shops({ ...testArea, miles: 300 });
     expect(near.map((shop) => shop.slug)).toEqual([
       "test-downtown",
       "test-midtown",
@@ -918,7 +918,7 @@ describe("a set of cards' stock, for checking a deck", () => {
     for (const shop of ["test-oklahoma-city", "test-midtown", "test-downtown"]) {
       await write([shock()], { shop });
     }
-    const area = { ...tulsaArea, miles: 300 };
+    const area = { ...testArea, miles: 300 };
     const { copies } = await cardsStock(database.db, keys, { area, most: 2 });
     expect(copies.map((line) => line.shop)).toEqual(["test-downtown", "test-midtown"]);
   });
@@ -1090,7 +1090,7 @@ describe.each(reads)("the stock lines that count, in %s", (_, read) => {
     for (const shop of ["test-downtown", "test-midtown", "test-oklahoma-city", "test-unlisted"]) {
       await write([shock()], { shop });
     }
-    expect(await read(tulsaArea)).toEqual([
+    expect(await read(testArea)).toEqual([
       "test-downtown Shock m21 nonfoil",
       "test-midtown Shock m21 nonfoil",
     ]);
