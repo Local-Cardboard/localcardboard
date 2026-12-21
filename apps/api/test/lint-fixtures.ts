@@ -576,10 +576,6 @@ const candidate = ([rule = "", bad = ""]: string[]): Fixture => ({ rule, path: C
 export const CANDIDATE_FIXTURES: Fixture[] = [
   ["for-direction", "for (let i = 0; i < 10; i--) console.log(i);\nexport {};\n"],
   ["no-compare-neg-zero", "export const isZero = (count: number) => count === -0;\n"],
-  [
-    "no-cond-assign",
-    "export function pick(a: number, b: number) {\n  if (a = b) return 1;\n  return 2;\n}\n",
-  ],
   ["no-constant-condition", "export function pick() {\n  if (1) return 1;\n  return 2;\n}\n"],
   ["no-debugger", "export function stop() {\n  debugger;\n}\n"],
   [
@@ -591,10 +587,6 @@ export const CANDIDATE_FIXTURES: Fixture[] = [
     "export function pick(a: number) {\n  switch (a) {\n    case 1:\n      return 1;\n    case 1:\n      return 2;\n    default:\n      return 3;\n  }\n}\n",
   ],
   ["no-eval", "export const run = (code: string): unknown => eval(code);\n"],
-  [
-    "no-ex-assign",
-    "export function attempt(run: () => void) {\n  try {\n    run();\n  } catch (error) {\n    error = 1;\n    console.log(error);\n  }\n}\n",
-  ],
   ["no-global-assign", "Object = null as never;\nexport {};\n"],
   ["no-invalid-regexp", 'export const pattern = new RegExp("[");\n'],
   ["no-loss-of-precision", "export const count = 9007199254740993;\n"],
@@ -605,10 +597,6 @@ export const CANDIDATE_FIXTURES: Fixture[] = [
   ],
   ["no-unassigned-vars", "let count: number | undefined;\nexport const read = () => count;\n"],
   ["no-unreachable", 'export function one() {\n  return 1;\n  console.log("after");\n}\n'],
-  [
-    "no-unsafe-finally",
-    "export function one() {\n  try {\n    return 1;\n  } finally {\n    return 2;\n  }\n}\n",
-  ],
   ["no-unused-labels", "export function once() {\n  outer: for (;;) {\n    break;\n  }\n}\n"],
   ["no-unused-private-class-members", "export class Counter {\n  #count = 1;\n}\n"],
   ["no-useless-backreference", "export const pattern = /(a)|\\1b/;\n"],
@@ -637,14 +625,6 @@ export const CANDIDATE_FIXTURES: Fixture[] = [
   ["oxc/missing-throw", 'export function fail() {\n  new Error("failed");\n}\n'],
   ["oxc/number-arg-out-of-range", "export const text = (count: number) => count.toString(1);\n"],
   ["oxc/uninvoked-array-callback", "export const ones = new Array(3).map(() => 1);\n"],
-  [
-    "typescript/no-array-delete",
-    "export const drop = (list: number[]) => {\n  delete list[0];\n};\n",
-  ],
-  [
-    "typescript/no-for-in-array",
-    "export const show = (list: number[]) => {\n  for (const index in list) console.log(index);\n};\n",
-  ],
   ["typescript/no-implied-eval", 'setTimeout("stop()", 10);\nexport {};\n'],
 ]
   .map(candidate)
