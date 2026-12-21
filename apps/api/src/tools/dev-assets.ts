@@ -143,7 +143,7 @@ async function findPrintingsByName(
   { name: input, folded, limit }: NameQuery,
 ): Promise<{ total: number; ids: string[] }> {
   const name = straightQuoteMarks(input.normalize("NFC")).replace(/\s+/g, " ");
-  const asFaces = name.replace(/\s*\/{1,2}\s*/g, " // ");
+  const asFaces = name.replace(/ ?\/{1,2} ?/g, " // ");
   const contains = (text: string) =>
     sql`${cardPrinting.name} ILIKE ${`%${text.replace(/[\\%_]/g, "\\$&")}%`} ESCAPE '\\'`;
   const matches =
