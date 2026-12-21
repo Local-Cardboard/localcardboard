@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Keep the dev search daemon on this release and the latest saved data.
+# sync.sh runs the copy in the release it serves while it holds the update lock.
+# Every step can be repeated. A run stopped at any line leaves the next one to finish.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../apps/api"
+dir="$HOME/.local/share/localcardboard/search"
+snapshot=$dir/search.lcb-snap.bin
+socket=$dir/search.sock
+unit=lcb-searchd.service
+
+stop() { echo "Search refresh stopped: $*" >&2; exit 1; }
+
+# Read the database address from the API's private file. Never print it.
+# An address without a user name connects as USER, as it does for the API.
+tool() {
+  env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" LCB_SEARCH_SOCKET="$socket" \
+    node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" --import tsx "$@"
+}
+
+daemon_status() {
+  curl -qfsS --max-time 8 --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 \
+    http://127.0.0.1:3000/api/health | jq -er '.checks[] | select(.name == "daemon").status'
+}
+
+# Build beside the serving files, so searches leave the daemon only for the restart.
+rebuild() {
+  CARGO_TARGET_DIR="$dir/target" cargo build --release --locked --manifest-path searchd/Cargo.toml
+  tool src/tools/searchd-snapshot.ts --binary "$dir/target/release/lcb-search" --out "$dir/next.bin"
+  install -m 700 "$dir/target/release/lcb-search" "$dir/lcb-search.next"
+  systemctl --user stop "$unit"
+  mv -Tf "$dir/lcb-search.next" "$dir/lcb-search"
+  mv -Tf "$dir/next.bin" "$snapshot"
+}
+
+status=$(daemon_status) || stop 'the API did not report its search daemon'
+if [[ $status == unused ]]; then
+  echo 'The API searches Postgres alone. Left the search daemon alone.'
+  exit 0
+fi
+
+# The daemon's code, the queries that fill its snapshot and the tables they read.
+# A change to any of them can alter answers without a new search revision.
+plan=$(tool src/db/search/closed-sql.ts)
+plan=$(git hash-object --stdin <<<"$plan")
+inputs="$(git rev-parse HEAD:./searchd) $(git rev-parse HEAD:./drizzle) $plan"
+if [[ ! -f $dir/built || $(cat "$dir/built") != "$inputs" ]]; then
+  echo 'Rebuilding the search daemon for this release.'
+  rebuild
+elif [[ $status == ok ]]; then
+  echo 'The search daemon is up to date.'
+  exit 0
+fi
+
+# An import can hold the publication lock or save again while we publish.
+for _ in 1 2 3; do
+  systemctl --user start "$unit"
+  for _ in {1..50}; do
+    [[ ! -S $socket ]] || break
+    sleep 0.1
+  done
+  tool src/db/publish-search.ts --binary "$dir/lcb-search" --out "$snapshot" --socket "$socket" || true
+  sleep "${SEARCH_HEALTH_WAIT:-6}" # The API keeps each health answer for 5 seconds.
+  status=$(daemon_status) || status=unknown
+  if [[ $status == ok ]]; then
+    echo "$inputs" >"$dir/built.next"
+    mv -Tf "$dir/built.next" "$dir/built"
+    echo 'The search daemon serves the latest data.'
+    exit 0
+  fi
+done
+stop "the search daemon is still $status after publishing"

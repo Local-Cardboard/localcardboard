@@ -25,13 +25,18 @@ it("alerts on the first failed update and at most once a day until recovery", as
   await run("../../deploy/dev/test-tell.sh");
 });
 
+it("keeps the search daemon on the running release and the saved data", async () => {
+  await run("../../deploy/dev/test-search.sh");
+});
+
 it("requires usable places and shops, HTTP 200 and no-store before promotion", async () => {
   const database = await openTestDatabase();
   let fault = "";
+  let health = '{"ok":true}';
   async function replyTo(request: IncomingMessage, response: ServerResponse) {
     const url = "http://127.0.0.1" + request.url;
     if (request.url === "/api/health") {
-      response.end('{"ok":true}');
+      response.end(health);
       return;
     }
     const lookup = request.url === "/api/places";
@@ -65,6 +70,12 @@ it("requires usable places and shops, HTTP 200 and no-store before promotion", a
     for (fault of ["status", "cache", "zip", "point", "message", "shops", "order"]) {
       await expect(check(), fault).rejects.toMatchObject({ code: 1 });
     }
+    // Postgres can answer while the daemon waits for new data. No search at all stops an update.
+    fault = "";
+    health = '{"ok":false,"searches":"postgres"}';
+    await check();
+    health = '{"ok":false,"searches":"unavailable"}';
+    await expect(check()).rejects.toMatchObject({ code: 1 });
   } finally {
     server.close();
     await database.close();

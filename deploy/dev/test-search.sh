@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Real Git and files, with stand-ins for the API, builds, database and user services.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+sandbox=$(mktemp -d)
+trap 'rm -rf -- "$sandbox"' EXIT
+export HOME="$sandbox" PATH="$sandbox/bin:$PATH" GIT_CONFIG_NOSYSTEM=1 SEARCH_HEALTH_WAIT=0
+export GIT_CONFIG_GLOBAL="$sandbox/.gitconfig"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+dir="$HOME/.local/share/localcardboard/search"
+mkdir -p "$dir" "$HOME/bin" "$HOME/api/deploy/dev" "$HOME/api/apps/api/"{searchd,drizzle}
+cp "$here/search.sh" "$HOME/api/deploy/dev/"
+cd "$HOME"
+git config --global user.email dev@example.invalid
+git config --global user.name Test
+git config --global maintenance.auto false
+git init -qb main api
+echo code >api/apps/api/searchd/main.rs
+echo schema >api/apps/api/drizzle/schema
+commit() { git -C api add . && git -C api commit -qm "$1"; }
+commit base
+
+# Files hold the state. status is what health reports, and publishing sets it to ok.
+cat >bin/curl <<'SH'
+#!/bin/bash
+[[ ${!#} == http://127.0.0.1:3000/api/health && ! -f $HOME/api-down ]] || exit 7
+printf '{"checks":[{"name":"postgres","status":"ok"},{"name":"daemon","status":"%s"}]}' "$(cat "$HOME/status")"
+SH
+cat >bin/systemctl <<'SH'
+#!/bin/bash
+[[ $* == '--user start lcb-searchd.service' || $* == '--user stop lcb-searchd.service' ]] || exit 1
+echo "$2" >>"$HOME/log"
+SH
+cat >bin/cargo <<'SH'
+#!/bin/bash
+[[ $* == 'build --release --locked --manifest-path searchd/Cargo.toml' ]] || exit 1
+echo build >>"$HOME/log"
+[[ ! -f $HOME/fail-build ]] || exit 1
+mkdir -p "$CARGO_TARGET_DIR/release"
+cp searchd/main.rs "$CARGO_TARGET_DIR/release/lcb-search"
+SH
+cat >bin/node <<'SH'
+#!/bin/bash
+search="$HOME/.local/share/localcardboard/search"
+[[ $1 == "--env-file=$HOME/.config/systemd/user/lcb-player-api.env" && "$2 $3" == '--import tsx' ]] || exit 1
+[[ -z ${DATABASE_URL:-} && $USER == "$(id -un)" && $LCB_SEARCH_SOCKET == "$search/search.sock" ]] || exit 1
+case $4 in
+  src/db/search/closed-sql.ts) cat "$HOME/plan" ;;
+  src/tools/searchd-snapshot.ts)
+    [[ ${*:5} == "--binary $search/target/release/lcb-search --out $search/next.bin" ]] || exit 1
+    echo snapshot >>"$HOME/log"
+    echo "built by $(cat "$6")" >"$search/next.bin" ;;
+  src/db/publish-search.ts)
+    [[ ${*:5} == "--binary $search/lcb-search --out $search/search.lcb-snap.bin --socket $search/search.sock" ]] || exit 1
+    echo publish >>"$HOME/log"
+    if [[ -s $HOME/busy ]]; then sed -i 1d "$HOME/busy"; exit 1; fi
+    echo ok >"$HOME/status" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x bin/*
+echo plan >plan
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$dir/search.sock"
+: >busy
+# Compare the steps taken, in order.
+expect() {
+  local result=0
+  : >log
+  api/deploy/dev/search.sh >out 2>&1 || result=$?
+  [[ $result == "$1" && $(xargs <log) == "$2" ]] || { echo "Expected $1 [$2], got $result [$(xargs <log)]"; cat out; exit 1; }
+}
+full='build snapshot stop start publish'
+
+echo ok >status
+expect 0 "$full"
+[[ $(cat "$dir/lcb-search") == code && $(cat "$dir/search.lcb-snap.bin") == 'built by code' ]]
+expect 0 ''
+# Saved data only needs publishing. A busy or repeated import gets another try.
+echo stale >status
+expect 0 'start publish'
+printf 'x\nx\n' >busy
+echo stale >status
+expect 0 'start publish start publish start publish'
+echo failed >status
+expect 0 'start publish'
+# The binary, the tables and the queries each need a new build. Other code doesn't.
+echo newer >api/apps/api/searchd/main.rs
+commit daemon
+expect 0 "$full"
+[[ $(cat "$dir/lcb-search") == newer ]]
+echo newer >api/apps/api/drizzle/schema
+commit schema
+expect 0 "$full"
+echo newer >plan
+expect 0 "$full"
+echo note >api/README.md
+commit note
+expect 0 ''
+# A failed build leaves the serving daemon alone and tries again next time.
+echo broken >api/apps/api/searchd/main.rs
+commit broken
+touch fail-build
+expect 1 build
+[[ $(cat "$dir/lcb-search") == newer ]]
+rm fail-build
+expect 0 "$full"
+# A daemon that stays behind fails, and only success records the build.
+echo again >plan
+printf 'x\nx\nx\n' >busy
+echo stale >status
+expect 1 "$full start publish start publish"
+grep -q 'still stale' out
+expect 0 "$full"
+# Leave the daemon alone when the API doesn't use it or doesn't answer.
+echo unused >status
+echo other >plan
+expect 0 ''
+touch api-down
+expect 1 ''
+grep -q 'did not report' out
+echo 'Search refresh tests passed.'

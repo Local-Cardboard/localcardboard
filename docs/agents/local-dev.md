@@ -13,7 +13,8 @@ The [updater](../../deploy/dev/sync.sh) watches only `Local-Cardboard/localcardb
 Before and after verification it requires a successful `ci.yml` push run for the exact commit and checks that `main` still points to it.
 The updater compares each API directory's `drizzle` tree. Moving it intact is safe. Changes to its contents need a separate rollout. Changes to the published API contract need [a recorded check](#check-a-changed-contract).
 For a backend update, the updater builds and tests a candidate against a disposable database. It checks the dev database for drift without migrating it.
-After switching both services, it checks API health, place lookup, nearby shops and asset health.
+After switching both services, it checks API health, place lookup, nearby shops and asset health. Health passes if Postgres answers searches while the daemon is behind.
+Every normal run also [refreshes the search daemon](../../deploy/dev/README.md#search-daemon) if installed.
 
 **Documentation and web changes.** With a verified managed build and no failed switch on hold, the updater compares the running commit with the full proposed tree, even after missed updates.
 The [updater’s list](../../deploy/dev/sync.sh) covers the prose paths in [CI](../../.github/workflows/ci.yml) and selected web source, tests and assets under `apps/web/{app,components,test,public}`.
@@ -184,7 +185,7 @@ Repairs stop at the first unsafe or failed step.
 - **Checkout and dependencies.** Use a clean `main` with no local commits. Save tracked edits and move untracked files that block the fast-forward. A missing dependency, wrong version or workspace link to the wrong checkout triggers a frozen install.
 - **Migrations.** Only `STALE` history triggers `npm run db:migrate`. Move untracked migrations aside first. If migration fails, rerun that command in the target checkout and follow its recovery instructions. Maintenance can fail after the migrations commit, even when the next drift check shows current history. For `CHANGED`, `DIVERGED` or `AHEAD`, use a matching checkout or separate dev database.
 - **Build.** Let `--fix` rebuild and stamp a stale or unrecorded build. The stamp cannot tell you what a process loaded. On machines without the updater, `--fix --restart` first checks both units' configured working directories against the checkout. It restarts both at the build step even for a current build. On the managed machine use the updater.
-- **Search.** Without `LCB_SEARCH_SOCKET`, Postgres answers searches. With a daemon, the check reads publication records only. Repairs never publish. [Publish pending changes explicitly](database.md#publish-pending-imports) in a quiet window, rerun the check and confirm the serving generation in [health](../../.agents/skills/verify-localcardboard/features/health.md) before testing a [player search](journeys.md#find-a-card) on a copy.
+- **Search.** Without `LCB_SEARCH_SOCKET`, Postgres answers searches. With a daemon, the check reads publication records only. Repairs never publish. On the managed machine [the updater publishes](../../deploy/dev/README.md#search-daemon). Elsewhere [publish pending changes explicitly](database.md#publish-pending-imports) in a quiet window, rerun the check and confirm the serving generation in [health](../../.agents/skills/verify-localcardboard/features/health.md) before testing a [player search](journeys.md#find-a-card) on a copy.
 
 ## Persistent services
 
@@ -193,6 +194,7 @@ The player API and preview asset server run from `~/.local/share/localcardboard/
 | Service | What it serves | Local address | Tailnet port |
 | --- | --- | --- | --- |
 | `lcb-player-api.service` | The production build in `.next` (`npm run start`) | `http://127.0.0.1:3000` | 3010 |
+| `lcb-searchd.service` | The [search daemon](../../deploy/dev/README.md#search-daemon) for the player API | Unix socket in `~/.local/share/localcardboard/search` | None |
 | `lcb-dev-assets.service` | The [development asset server](dev-assets.md) from source (`npm run dev:assets`) | `http://127.0.0.1:3011` | 3011 |
 
 `tailscale serve status` shows the two tailnet ports. Reach them at the machine's tailnet HTTPS name. The asset server is for previews only. Keep its address out of production settings.

@@ -168,6 +168,23 @@ discard_release() {
   rm -rf -- "$dir"
 }
 
+# Searches fall back to Postgres while the daemon is behind, so a failed refresh never
+# blocks an API update that could fix it. Report it once the API is up to date.
+search_failed=false
+refresh_search() {
+  local script
+  systemctl --user is-enabled --quiet lcb-searchd.service || return 0
+  script=$(git -C "$(realpath -e current)" rev-parse --show-toplevel)/deploy/dev/search.sh
+  [[ -x $script ]] || return 0
+  search_failed=false
+  timeout -k 5 180 "$script" || search_failed=true
+}
+finish() {
+  [[ $search_failed == false ]] ||
+    stop 'the search daemon refresh failed, so Postgres may be answering searches. Check the journal'
+  exit 0
+}
+
 expired=
 cleanup() {
   if [[ -L pending ]]; then recover; fi
@@ -188,6 +205,7 @@ if [[ -L pending || -L staged ]]; then
   [[ $# == 0 ]] || stop 'interrupted update needs a normal run'
   cleanup
 fi
+if [[ $# == 0 ]]; then refresh_search; fi
 old=$(realpath -e current)
 old_checkout=$(git -C "$old" rev-parse --show-toplevel)
 [[ $(api_directory "$old_checkout") == "$old" ]] || stop 'current does not point to the API directory'
@@ -214,7 +232,7 @@ if [[ $managed == true && $served == "$api" ]]; then
   # Recheck a legacy or missing receipt in place, including after a late failure.
   if [[ $# == 0 && $failed_api != "$api" ]] && matches_record verified "$api $id"; then
     echo 'Already serving the checked API build.'
-    exit 0
+    finish
   fi
   check_main
 else
@@ -227,7 +245,7 @@ else
     can_skip=true
     if [[ $# == 0 ]] && matches_record observed "$api $served $id"; then
       echo "Already checked main $api against API $served build $id."
-      exit 0
+      finish
     fi
   fi
   check_main
@@ -289,7 +307,7 @@ else
         mv -Tf observed.next observed
       fi
       echo "Only web or documentation changes at main $api. Still serving API $served build $id."
-      exit 0
+      finish
     fi
   fi
 
@@ -344,3 +362,5 @@ fi
 mv -Tf verified.next verified
 if [[ $candidate != "$old" || $failed_api == "$api" ]]; then rm -f failed; fi
 echo "Serving API $api build $build"
+refresh_search
+finish
