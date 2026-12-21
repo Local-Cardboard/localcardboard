@@ -2,6 +2,16 @@
 
 Local Cardboard helps Magic players find cards in stock nearby, compare shop prices and buy at the shop. The Tulsa pilot is in development. Live stock feeds are planned.
 
+## License and contributions
+
+Copyright © 2026 Local Cardboard LLC. All rights reserved.
+
+Local Cardboard is proprietary software. The source is public for viewing. No open-source license is granted. See the [license notice](LICENSE).
+
+We do not accept external contributions, pull requests or feature requests. Please [report security vulnerabilities privately](SECURITY.md).
+
+## Development setup
+
 Use Node 24 and Bun 1.4.4. For manual setup, run `bun install --frozen-lockfile` at the root. Commit the single root lockfile when dependencies change.
 Deployment hosts also need the full install for `tsx` and `drizzle-kit`.
 
