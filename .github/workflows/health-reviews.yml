@@ -20,8 +20,18 @@ jobs:
        github.event.workflow_run.path == '.github/workflows/weekly-health.yml')
     runs-on: ubuntu-24.04
     environment: ci-alerts
-    timeout-minutes: 3
+    permissions:
+      id-token: write
+    timeout-minutes: 5
     steps:
+      - name: Join the tailnet for this review
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.T3_HEALTH_TS_CLIENT_ID }}
+          audience: ${{ secrets.T3_HEALTH_TS_AUDIENCE }}
+          tags: tag:lcb-health
+          args: --accept-dns=false --shields-up
+          use-cache: "false"
       - name: Request the T3 review
         env:
           REPORT: ${{ github.event_name == 'schedule' && 'monthly' || 'weekly' }}
@@ -32,9 +42,11 @@ jobs:
             echo "::error::Missing $REPORT webhook in ci-alerts"
             exit 1
           fi
+          # The private HTTP endpoint must only be reached through Tailscale.
           # T3 deduplicates deliveries by run ID, including retries.
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
-            --proto '=https' --max-time 20 --retry 3 --retry-max-time 90 \
+            --interface tailscale0 --noproxy '*' --proto '=http' \
+            --max-time 20 --retry 3 --retry-max-time 90 \
             --json "{\"report\":\"$REPORT\",\"run_id\":\"$RUN_ID\"}" "$WEBHOOK")
           if [[ "$status" != 2?? ]]; then
             echo "::error::T3 rejected the $REPORT review (HTTP $status)"
