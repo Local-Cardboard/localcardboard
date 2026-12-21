@@ -49,7 +49,19 @@ jobs:
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
             --interface tailscale0 --noproxy '*' --proto '=http' \
             --max-time 20 --retry 3 --retry-max-time 90 \
-            --json "{\"report\":\"$REPORT\",\"run_id\":\"$RUN_ID\"}" "$WEBHOOK")
+            --json "{\"report\":\"$REPORT\",\"run_id\":\"$RUN_ID\"}" "$WEBHOOK") || {
+            # Keep private endpoint details out of the log.
+            code=$?
+            case "$code" in
+              6) reason="could not resolve host" ;;
+              7) reason="could not connect" ;;
+              28) reason="request timed out" ;;
+              45) reason="could not use the Tailscale interface" ;;
+              *) reason="request failed" ;;
+            esac
+            echo "::error::T3 $REPORT delivery failed, $reason (curl exit $code)"
+            exit "$code"
+          }
           if [[ "$status" != 2?? ]]; then
             echo "::error::T3 rejected the $REPORT review (HTTP $status)"
             exit 1
