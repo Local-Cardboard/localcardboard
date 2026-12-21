@@ -1,0 +1,25 @@
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - name: Check for a scoped Conventional Commit title
+        # Remove continue-on-error before making PR title a required check.
+        continue-on-error: true
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^[a-z]+\([a-z0-9]+(-[a-z0-9]+)*\)!?: [^[:space:]]'
+          if [[ ! "$PR_TITLE" =~ $pattern ]]; then
+            echo "::warning title=PR title::Use type(scope): description, for example fix(api): preserve slashes in card names"
+            exit 1
+          fi
