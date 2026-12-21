@@ -51,6 +51,57 @@ class WeeklyHealth(unittest.TestCase):
         self.assertIn("| **File it in Linear** | 0 | 1 | 0 | 0 | 0 | 0 |", text)
         self.assertIn("latest attempt: [2]", text)
 
+    def test_lint_rules(self):
+        lint = job(1, "failure")
+        lint["steps"].append(dict(name="Lint", conclusion="failure"))
+        knip = job(2, "failure")
+        knip["steps"].append(dict(name="Web lint", conclusion="failure"))
+        unread = job(3, "failure")
+        unread["steps"].append(dict(name="Search daemon (warning)", conclusion="failure"))
+        logs = {
+            1: "##[group]Run npm run lint\n##[endgroup]\n"
+               "src/a.ts:3:3: error typescript(no-floating-promises): Promises must be awaited\n"
+               f"  x typescript-eslint(no-floating-promises): again {UNTRUSTED}\n"
+               "src/b.ts:1:7: warning eslint(no-unused-vars): unused\n"
+               "##[group]Run npm test\n##[endgroup]\nexpected local(no-bare-pipe) to be reported\n",
+            2: "##[group]Run npm run web:lint\n##[endgroup]\nUnused files (1)\n",
+        }
+
+        def git(*args):
+            self.assertIn(":!apps/api/test/lint-fixtures.ts", args)
+            if args[0] == "log":
+                self.assertEqual(args[1:3], ("--since=2026-12-07T00:00:00Z", "--until=2026-12-13T23:59:59Z"))
+                return ("+++ b/src/a.ts\n+  // oxlint-disable-next-line no-unused-vars, local/no-bare-pipe -- why\n"
+                        f"+  // @ts-expect-error: {UNTRUSTED}\n-  // @ts-ignore\n+#[allow(clippy::too_many_lines)]\n")
+            return "// @ts-expect-error: kept\n/* oxlint-disable */\n"
+
+        def log(number):
+            if number not in logs:
+                raise OSError(UNTRUSTED)
+            return logs[number]
+
+        api = fixture([run(1, "failure")], {1: [lint, knip, unread]})
+        text = health.report(NOW, "a" * 40, api, log, git)
+        self.assertIn("Job attempts with a failed lint step: 3. Logs left unread: 1.", text)
+        self.assertIn("| Lint candidates (warning) | no data", text)
+        for row in (
+            "| `typescript/no-floating-promises` | 1 | 0 | 0 |",
+            "| `no-unused-vars` | 1 | 1 | 0 |",
+            "| `local/no-bare-pipe` | 0 | 1 | 0 |",
+            "| `@ts-expect-error` | 0 | 1 | 1 |",
+            "| `clippy::too_many_lines` | 0 | 1 | 0 |",
+            "| `(every rule)` | 0 | 0 | 1 |",
+            "| `(no rule named: format, Knip, a build or a test)` | 1 | 0 | 0 |",
+        ):
+            self.assertIn(row, text)
+        self.assertNotIn("@ts-ignore", text)
+        self.assertNotIn(UNTRUSTED, text)
+
+        text = health.report(NOW, "a" * 40, fixture([run(1)], {1: [job(1)]}), git=lambda *args: "")
+        self.assertIn("Job attempts with a failed lint step: 0. Logs left unread: 0.", text)
+        self.assertIn("No lint step named a rule, and no file silences one.", text)
+        self.assertIn("Missing suppression counts", health.report(NOW, "a" * 40, fixture([], {})))
+
     def test_window_and_attempts(self):
         runs = [
             run(1, attempt=2, created="2026-12-07T00:00:00Z"),

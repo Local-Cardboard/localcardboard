@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 from collections import Counter
@@ -13,7 +14,7 @@ AUDITS = ("Audit dependencies", "Rust advisories (warning)")
 WEB_STEPS = ("Web lint", "Web typecheck", "Web test", "Web build")
 LEGACY_WEB_STEPS = tuple(f"{name} (warning)" for name in WEB_STEPS)
 CI_STEPS = (
-    "Lint", "Typecheck", "Test", "Build", "Guide references (warning)",
+    "Lint", "Lint candidates (warning)", "Typecheck", "Test", "Build", "Guide references (warning)",
     "Secret scan (warning)", "Dev updater ShellCheck (warning)",
     *WEB_STEPS, *LEGACY_WEB_STEPS,
     "Search daemon (warning)", *AUDITS,
@@ -37,6 +38,23 @@ EVIDENCE = (
     ("Search dependencies", "apps/api/searchd/Cargo.lock"),
 )
 RESULTS = ("success", "failure", "timed_out", "cancelled", "skipped", "other")
+# The steps that run a linter, and the commands that open each one's part of a job log.
+LINT_STEPS = ("Lint", "Web lint", "Lint candidates (warning)", "Search daemon (warning)")
+LINT_COMMAND = re.compile(r"npm run (?:lint|web:lint|lint:candidates)\b|cargo clippy\b")
+FINDING = re.compile(
+    r"\b(typescript-eslint|eslint-plugin-[a-z0-9-]+|eslint|typescript|oxc|local|import|unicorn)"
+    r"\(([a-z0-9-]+)\)|\b(clippy::[a-z0-9_]+)"
+)
+# A comment or attribute that silences a rule, in the files the linters read. The seeds and
+# the rules' own source spell these out without silencing anything.
+SUPPRESSION = re.compile(
+    r"(?:oxlint|eslint)-disable(?:-next-line|-line)?(?P<rules>[^*\n]*)"
+    r"|@ts-(?P<ts>ignore|expect-error|nocheck)"
+    r"|#!?\[(?:allow|expect)\((?P<lints>[^)\]]*)\)"
+)
+SUPPRESSION_GREP = r"(oxlint|eslint)-disable|@ts-(ignore|expect-error|nocheck)|#!?\[(allow|expect)\("
+LINTED = ("--", "*.ts", "*.tsx", "*.mts", "*.mjs", "*.rs", ":!apps/api/test/lint-fixtures.ts", ":!tools/lint/")
+RULE_NAME = re.compile(r"^[@A-Za-z][\w:/@-]*$")
 GAPS = """
 ## What still needs review
 
@@ -56,6 +74,22 @@ def gh_api(path):
         capture_output=True, check=True, timeout=20, stdin=subprocess.DEVNULL,
     )
     return json.loads(result.stdout)
+
+
+def gh_log(job):
+    result = subprocess.run(
+        ["gh", "api", "--method", "GET", f"repos/{REPO}/actions/jobs/{job}/logs"],
+        capture_output=True, check=True, timeout=30, stdin=subprocess.DEVNULL,
+    )
+    return result.stdout.decode("utf-8", "replace")
+
+
+def git_text(*args):
+    result = subprocess.run(["git", *args], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+    # git grep exits 1 when nothing matches.
+    if result.returncode not in (0, 1):
+        raise OSError(result.returncode)
+    return result.stdout.decode("utf-8", "replace")
 
 
 def records(api, path, key, pages):
@@ -102,7 +136,7 @@ def links(ids):
     return " ".join(shown)
 
 
-def actions(api, start, end, clock=time.monotonic):
+def actions(api, start, end, clock=time.monotonic, failed=None):
     deadline = clock() + 480
     remaining = 500
     for workflow, checks in CHECKS.items():
@@ -129,6 +163,11 @@ def actions(api, start, end, clock=time.monotonic):
                 continue
             jobs.extend(batch)
 
+        if failed is not None:
+            failed.extend(
+                job["id"] for job in jobs
+                if any(s["name"] in LINT_STEPS and s.get("conclusion") == "failure" for s in job.get("steps") or [])
+            )
         if not complete:
             yield "**Partial run list.** A page failed or GitHub truncated the results."
         if missing or limited:
@@ -153,6 +192,69 @@ def actions(api, start, end, clock=time.monotonic):
         yield ""
 
 
+def silenced(line):
+    names = []
+    for match in SUPPRESSION.finditer(line):
+        if match["ts"]:
+            names.append(f"@ts-{match['ts']}")
+            continue
+        listed = match["lints"] if match["lints"] is not None else match["rules"].split("--")[0]
+        found = [name for name in re.split(r"[\s,]+", listed.strip()) if RULE_NAME.match(name)]
+        names.extend(found or ["(every rule)"])
+    return names
+
+
+def failing_rules(text):
+    # A job log holds every step. A step's part starts at the line that echoes its command.
+    rules = set()
+    for part in text.split("##[group]Run ")[1:]:
+        if not LINT_COMMAND.search(part.split("##[endgroup]")[0]):
+            continue
+        for plugin, rule, clippy in FINDING.findall(part):
+            plugin = plugin.removeprefix("eslint-plugin-").replace("typescript-eslint", "typescript")
+            rules.add(clippy or (rule if plugin == "eslint" else f"{plugin}/{rule}"))
+    return rules or {"(no rule named: format, Knip, a build or a test)"}
+
+
+def lint_rules(failed, start, end, log, git):
+    yield "## Lint rules"
+    yield ""
+    failures, unread = Counter(), 0
+    for job in failed[:20]:
+        try:
+            failures.update(failing_rules(log(job)))
+        except (OSError, subprocess.SubprocessError, TypeError):
+            unread += 1
+    unread += len(failed[20:])
+    try:
+        window = (f"--since={start}T00:00:00Z", f"--until={end}T23:59:59Z")
+        patch = git("log", *window, "--no-merges", "-p", "--unified=0", "--format=", *LINTED)
+        added = Counter(
+            name for line in patch.splitlines()
+            if line.startswith("+") and not line.startswith("+++") for name in silenced(line)
+        )
+        kept = Counter(name for line in git("grep", "-h", "-I", "-E", SUPPRESSION_GREP, *LINTED).splitlines()
+                       for name in silenced(line))
+    except (OSError, subprocess.SubprocessError, TypeError):
+        added = kept = None
+    yield (f"Job attempts with a failed lint step: {len(failed)}. Logs left unread: {unread}. "
+           "A failure counts each rule the step's log names, once per job attempt. "
+           "A suppression is an `oxlint-disable` comment, a `@ts-` comment or a Rust `allow`.")
+    yield ""
+    if added is None:
+        yield "**Missing suppression counts.** Git could not be read."
+        added = kept = Counter()
+    rules = sorted({*failures, *added, *kept})
+    if not rules:
+        yield "No lint step named a rule, and no file silences one."
+    else:
+        yield "| Rule | Failed lint steps | Suppressions added | Suppressions in the tree |"
+        yield "| --- | --- | --- | --- |"
+        for rule in rules:
+            yield f"| `{rule}` | {failures[rule]} | {added[rule]} | {kept[rule]} |"
+    yield ""
+
+
 def snapshot(revision):
     yield "## Repository snapshot"
     yield ""
@@ -168,9 +270,11 @@ def snapshot(revision):
         yield f"| {area} | [`{path}`]({BASE}/blob/{revision}/{path}) | {day} |"
 
 
-def report(now, revision, api=gh_api):
+def report(now, revision, api=gh_api, log=None, git=None):
     today = now.astimezone(timezone.utc).date()
     start, end = str(today - timedelta(days=7)), str(today - timedelta(days=1))
+    failed = []
+    checks = [*actions(api, start, end, failed=failed)]
     return "\n".join([
         "# Weekly Local Cardboard health", "",
         f"Runs created **{start} through {end} UTC**, inclusive. [Revision {revision[:12]}]({BASE}/commit/{revision}).",
@@ -179,7 +283,7 @@ def report(now, revision, api=gh_api):
         "Skipped checks can be intentional. No data means no result was observed. "
         "Warning steps can report success despite findings.",
         "",
-        *actions(api, start, end), *snapshot(revision), GAPS,
+        *checks, *lint_rules(failed, start, end, log, git), *snapshot(revision), GAPS,
     ])
 
 
@@ -194,7 +298,7 @@ def append_summary(target, markdown):
 
 if __name__ == "__main__":
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    markdown = report(datetime.now(timezone.utc), revision)
+    markdown = report(datetime.now(timezone.utc), revision, log=gh_log, git=git_text)
     if target := os.getenv("GITHUB_STEP_SUMMARY"):
         print(f"::notice title=Summary SHA-256::{append_summary(Path(target), markdown)}")
     else:
