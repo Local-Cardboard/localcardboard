@@ -43,6 +43,8 @@ flowchart LR
     UI -->|API redirect| Website[Shop website]
 ```
 
+Keep the player API on `next start` for the local pilot. In the [local benchmark](https://linear.app/local-cardboard/issue/LCB-350), a plain Node prototype handled more name searches under load but reduced median latency by only 0.33 ms with one request at a time. Revisit this choice if measurements on the pilot host show players waiting on the API process while Postgres and the search daemon still have capacity.
+
 Bulk imports let search match Scryfall cards and tags against local stock. A Scryfall outage can interrupt [image loading](api/README.md#show-a-picture) while search keeps working.
 
 Postgres is the source of truth. The optional Rust daemon scans a memory-mapped snapshot to speed up broad searches. [Both paths must agree](agents/search-words.md#check-both-search-paths) on printings, order, shops, prices and warnings. Separate [connection pools](../apps/api/src/db/client.ts) keep heavy searches and deck checks from taking the connections needed for shop links.

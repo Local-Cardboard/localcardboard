@@ -1,6 +1,6 @@
 ---
 name: linear
-description: This team's rules for Linear issues. Use when you find a problem you won't fix, or need to read or change anything in Linear.
+description: Use when reading or changing Linear, finding a problem you won't fix, or making a backend decision that affects players.
 ---
 
 # Linear
@@ -18,10 +18,11 @@ make.
 | Tooling                            | CI, tests, hooks, guides and the dev machine       |
 | Define the Local Cardboard website | The maintainer's design work                       |
 
-Agents file in Web, Backend and Tooling. Only the maintainer adds to the design
-project, with one exception: add a sub-issue for broken code you find while
-working on one of their issues there. Mention design issues to the maintainer;
-never file them.
+Agents file in Web, Backend and Tooling. The maintainer owns the design project.
+Flag missing or outdated feature briefs to the maintainer. Create or edit a
+brief only at their request. Never file design issues. The only issue an agent
+may file in that project is a sub-issue for broken code found while working on
+one of the maintainer's design issues.
 
 ## Reading and searching
 
@@ -47,9 +48,9 @@ real is left unfixed:
    prove it.
 2. **Search** for the same problem, archived issues included. If it's already
    filed, comment your new evidence there instead of filing.
-3. **Check for a parent:** "Could the bigger issue honestly be called done while
-   this is still broken?" No: file it as a sub-issue of that issue, in the
-   parent's project. Yes: file it on its own.
+3. **Check for a parent** in the same project. If the bigger issue needs this
+   work to be complete, file a sub-issue. Otherwise file it on its own.
+   Use related issues for work that belongs in different projects.
 4. **File it** in Triage, with one Type and one project. Read the Agent Finding
    template and fill it in as the description: Linear drops the template when
    you send your own text. Leave priority unset. Write it as if it's public,
@@ -67,7 +68,8 @@ Start only when the maintainer brings you the issue.
    closing it.
 3. **Settle open decisions.** If it has the Needs decision label, ask the
    maintainer first. Once they decide, remove the label and write the decision
-   on the issue.
+   on the issue. For backend decisions that change what players see or can do,
+   [check across projects](#player-facing-backend-decisions).
 4. **Move it to In Progress.**
 5. **Link the PR.** Put `Fixes LCB-n` in the PR description if merging finishes
    the issue, or `Refs LCB-n` if work remains. Anywhere else in the PR, avoid
@@ -78,6 +80,19 @@ Start only when the maintainer brings you the issue.
 
 If work stops without a merge, write on the issue where it stands and move it
 back to Todo, unless another PR for it is still open.
+
+## Player-facing backend decisions
+
+1. Compare the decision with the feature brief in **Define the Local Cardboard
+   website**. Check what the site already does. Search Web for the issue that
+   tracks any missing implementation, even if a testing issue exists.
+2. Reuse existing issues and tests. Follow the [filing rules](#filing-an-issue)
+   for confirmed gaps. Link the brief from the issue you're working on. Use
+   Linear's related issues to connect Backend, Web and any separate testing
+   issue. Follow the [approval rules](#maintainer-approval) for edits elsewhere.
+3. In **Done when**, describe how to verify success, failure and recovery
+   through the site and API, and where to record the results. Read back the
+   links and report any gaps. Keep the issue open until its checks pass.
 
 ## Maintainer approval
 
