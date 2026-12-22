@@ -247,20 +247,20 @@ kernels! {
 
 #[inline(always)]
 fn rows_within<V: Copy + Into<i64>>(values: &[V], from: i64, to: i64) -> Vec<u64> {
-    let word = |values: &[V]| {
+    let mut rows = vec![0; values.len().div_ceil(64)];
+    for (row, values) in rows.iter_mut().zip(values.chunks(64)) {
         let mut held = [0; 64];
         for (held, &value) in held.iter_mut().zip(values) {
             let value = value.into();
             *held = u8::from((value >= from) & (value < to));
         }
-        let (eights, _) = held.as_chunks();
-        (eights.iter().enumerate()).fold(0, |word, (at, &eight)| {
+        for (at, &eight) in held.as_chunks().0.iter().enumerate() {
             // Multiplying gathers the eight bytes' low bits in the highest byte.
             let bits = u64::from_le_bytes(eight).wrapping_mul(0x0102_0408_1020_4080) >> 56;
-            word | bits << (8 * at)
-        })
-    };
-    values.chunks(64).map(word).collect()
+            *row |= bits << (8 * at);
+        }
+    }
+    rows
 }
 
 struct Packed {
