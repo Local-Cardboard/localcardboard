@@ -403,6 +403,8 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
   });
 
   it("forwards and counts a click while three shop lists wait for stock arrivals", async () => {
+    // Sending a batch to Postgres at once can tie up Node formatting all the replies.
+    expect(getDb("shops").$client.options.max_pipeline).toBe(1);
     const shops = () => listShops(new Request("http://127.0.0.1/api/shops"));
     await whileBlocked(
       "stock_arrival",

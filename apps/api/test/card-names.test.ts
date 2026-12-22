@@ -1,6 +1,12 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { CARD_NAME_INDEX_VERSION, cardName, refreshCardNames } from "@/db/card-names";
+import {
+  CARD_NAME_INDEX_VERSION,
+  cardName,
+  rebuildCardNameIndex,
+  refreshCardNames,
+} from "@/db/card-names";
+import { connectForImport } from "@/db/client";
 import {
   cardNameIndex,
   cardNameMwkey,
@@ -11,7 +17,7 @@ import {
 import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { KEY_KIND, ROW_KIND, suggestKey, type KeyKind } from "@/lib/search/suggest-keys";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { editedLine, suggestCardLines, suggestSetLines } from "./search-fixtures";
 import { fakeScryfall, syntheticId } from "./scryfall-fixtures";
 
@@ -305,6 +311,22 @@ describe("card_name", () => {
 });
 
 describe("card_name_index", () => {
+  it.runIf(hasRealPostgres)(
+    "lets suggestions read the old index while the new one is uncommitted",
+    async () => {
+      await database.db.transaction(async (tx) => {
+        await rebuildCardNameIndex(tx);
+        // Take the locks a reader needs, without waiting on the import.
+        await connectForImport().withSession((reader) =>
+          reader.transaction((read) =>
+            read.execute(sql`LOCK TABLE card_name_index, card_name_vocab, card_name_vkey, card_name_mwkey
+          IN ACCESS SHARE MODE NOWAIT`),
+          ),
+        );
+      });
+    },
+  );
+
   it("holds each card_name row, then each card's other printed names", async () => {
     await load([...printings, godzillaBolt, rickRing, solRingAgain, japaneseRing]);
     const index = await indexed();
