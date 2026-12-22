@@ -472,6 +472,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     }
     check_order(&card)?;
     check_leaf_indexes(&card, n, words)?;
+    check_line_indexes(&stock, counts.lines as usize, line_words)?;
     check_suggest(&card)?;
     if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
         bail!("stock lines aren't in printing order");
@@ -754,6 +755,118 @@ fn check_leaf_indexes(card: &CardView, n: usize, words: usize) -> Result<()> {
         card.idx_oracle_post_items,
     )?;
     zero_tail("idx.oracle.bits", card.idx_oracle_bits, o_dense_rows, n)?;
+    Ok(())
+}
+
+fn check_line_indexes(stock: &StockView, lines: usize, line_words: usize) -> Result<()> {
+    let priced = stock.idx_line_price_cents.len();
+    if stock.idx_line_price_lines.len() != priced {
+        bail!(
+            "idx.line.price_lines holds {} items, not {priced}",
+            stock.idx_line_price_lines.len()
+        );
+    }
+    if priced > lines {
+        bail!("idx.line.price_cents holds {priced} items, more than {lines} lines");
+    }
+    if stock.idx_line_price_cents.iter().any(|&c| c < 0)
+        || stock.idx_line_price_cents.windows(2).any(|w| w[0] > w[1])
+    {
+        bail!("idx.line.price_cents isn't ascending non-negative");
+    }
+    below(
+        "idx.line.price_lines",
+        stock.idx_line_price_lines,
+        lines as u64,
+        false,
+    )?;
+    if priced == 0 {
+        if !stock.idx_line_price_cp.is_empty() || !stock.idx_line_price_prefix.is_empty() {
+            bail!("idx.line.price checkpoints present with 0 priced lines");
+        }
+    } else if !stock.idx_line_price_cp.is_empty() {
+        ascending("idx.line.price_cp", stock.idx_line_price_cp)?;
+        if stock.idx_line_price_cp[0] == 0
+            || *stock.idx_line_price_cp.last().unwrap() != priced as u32
+        {
+            bail!("idx.line.price_cp endpoints don't match {priced} priced lines");
+        }
+        let rows = stock.idx_line_price_cp.len();
+        if stock.idx_line_price_prefix.len() != rows * line_words {
+            bail!(
+                "section idx.line.price_prefix holds {} items, not {}",
+                stock.idx_line_price_prefix.len(),
+                rows * line_words
+            );
+        }
+        zero_tail(
+            "idx.line.price_prefix",
+            stock.idx_line_price_prefix,
+            rows,
+            lines,
+        )?;
+    }
+
+    if !stock.idx_line_finish.is_empty() {
+        if stock.idx_line_finish.len() != 3 * line_words {
+            bail!(
+                "section idx.line.finish holds {} items, not {}",
+                stock.idx_line_finish.len(),
+                3 * line_words
+            );
+        }
+        zero_tail("idx.line.finish", stock.idx_line_finish, 3, lines)?;
+    }
+
+    let langs = stock.stock_langs_off.len().saturating_sub(1);
+    offsets(
+        "idx.line.lang_post",
+        stock.idx_line_lang_post_off,
+        stock.idx_line_lang_post_items.len(),
+    )?;
+    if !stock.idx_line_lang_dense.is_empty() {
+        if stock.idx_line_lang_dense.len() != langs {
+            bail!(
+                "section idx.line.lang_dense holds {} items, not {langs}",
+                stock.idx_line_lang_dense.len()
+            );
+        }
+        let sparse_runs = stock.idx_line_lang_post_off.len() - 1;
+        let dense_rows = if line_words == 0 {
+            0
+        } else {
+            if !stock.idx_line_lang_bits.len().is_multiple_of(line_words) {
+                bail!("idx.line.lang_bits length isn't a multiple of {line_words}");
+            }
+            stock.idx_line_lang_bits.len() / line_words
+        };
+        for &slot in stock.idx_line_lang_dense {
+            if slot >= 0 {
+                if slot as usize >= dense_rows {
+                    bail!("idx.line.lang_dense slot {slot} >= {dense_rows}");
+                }
+            } else if (!slot) as usize >= sparse_runs {
+                bail!("idx.line.lang_dense sparse slot {} >= {sparse_runs}", !slot);
+            }
+        }
+        below(
+            "idx.line.lang_post_items",
+            stock.idx_line_lang_post_items,
+            lines as u64,
+            false,
+        )?;
+        rising_runs(
+            "idx.line.lang_post_items",
+            stock.idx_line_lang_post_off,
+            stock.idx_line_lang_post_items,
+        )?;
+        zero_tail(
+            "idx.line.lang_bits",
+            stock.idx_line_lang_bits,
+            dense_rows,
+            lines,
+        )?;
+    }
     Ok(())
 }
 

@@ -340,6 +340,19 @@ sections! {
         stock_shop_bits: u64 = "stock.shop_bits",
         /// The printings each shop stocks.
         stock_shop_printings: u64 = "stock.shop_printings",
+
+        /// Priced stock lines (`stock.price_cents >= 0`) sorted by `(cents, line)`,
+        /// cumulative prefix line bitsets at `idx.line.price_cp` (last checkpoint = all
+        /// priced lines), plus finish and language line indexes.
+        idx_line_price_cents: i64 = "idx.line.price_cents",
+        idx_line_price_lines: u32 = "idx.line.price_lines",
+        idx_line_price_cp: u32 = "idx.line.price_cp",
+        idx_line_price_prefix: u64 = "idx.line.price_prefix",
+        idx_line_finish: u64 = "idx.line.finish",
+        idx_line_lang_dense: i32 = "idx.line.lang_dense",
+        idx_line_lang_bits: u64 = "idx.line.lang_bits",
+        idx_line_lang_post_off: u32 = "idx.line.lang_post_off",
+        idx_line_lang_post_items: u32 = "idx.line.lang_post_items",
     }
 }
 

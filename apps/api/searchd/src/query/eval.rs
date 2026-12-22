@@ -1476,51 +1476,305 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
     })
 }
 
+fn eval_shop_price_indexed<'a>(
+    q: &Q<'a>,
+    by: &By,
+    ldom: &[u64],
+    want: bool,
+) -> Option<Cow<'a, [u64]>> {
+    let Against::Number(num) = by.against else {
+        return None;
+    };
+    let s = q.s;
+    let wl = q.wl;
+    if s.stock_printing.is_empty() {
+        return Some(Cow::Owned(Vec::new()));
+    }
+    let cents = s.idx_line_price_cents;
+    let cp = s.idx_line_price_cp;
+    if cp.is_empty() {
+        if s.stock_price_cents.iter().any(|&c| c >= 0) {
+            return None;
+        }
+        return Some(Cow::Owned(if want {
+            q.line_zeros()
+        } else {
+            ldom.to_vec()
+        }));
+    }
+    if num.cmp_cents(0).is_none() {
+        return Some(Cow::Owned(if want {
+            q.line_zeros()
+        } else {
+            ldom.to_vec()
+        }));
+    }
+    let lines_idx = s.idx_line_price_lines;
+    let prefix_tbl = s.idx_line_price_prefix;
+    let m = cents.len();
+    let all_priced = &prefix_tbl[(cp.len() - 1) * wl..cp.len() * wl];
+    let lo = cents.partition_point(|&c| num.cmp_cents(c) == Some(Ordering::Less));
+    let hi = cents.partition_point(|&c| num.cmp_cents(c) != Some(Ordering::Greater));
+
+    let prefix_bits = |pos: usize| -> Cow<'a, [u64]> {
+        if pos == 0 {
+            return Cow::Owned(vec![0u64; wl]);
+        }
+        let idx = cp.partition_point(|&c| (c as usize) < pos);
+        let hi_b = cp[idx] as usize;
+        if hi_b == pos {
+            return Cow::Borrowed(&prefix_tbl[idx * wl..(idx + 1) * wl]);
+        }
+        let lo_b = if idx == 0 { 0 } else { cp[idx - 1] as usize };
+        if pos - lo_b <= hi_b - pos {
+            let mut out = if idx == 0 {
+                vec![0u64; wl]
+            } else {
+                prefix_tbl[(idx - 1) * wl..idx * wl].to_vec()
+            };
+            for &l in &lines_idx[lo_b..pos] {
+                set(&mut out, l as usize);
+            }
+            Cow::Owned(out)
+        } else {
+            let mut out = prefix_tbl[idx * wl..(idx + 1) * wl].to_vec();
+            for &l in &lines_idx[pos..hi_b] {
+                let l = l as usize;
+                out[l >> 6] &= !(1u64 << (l & 63));
+            }
+            Cow::Owned(out)
+        }
+    };
+
+    let suffix_bits = |pos: usize| -> Cow<'a, [u64]> {
+        if pos == 0 {
+            return Cow::Borrowed(all_priced);
+        }
+        if pos >= m {
+            return Cow::Owned(vec![0u64; wl]);
+        }
+        if m - pos <= 1024 {
+            let mut out = vec![0u64; wl];
+            for &l in &lines_idx[pos..m] {
+                set(&mut out, l as usize);
+            }
+            return Cow::Owned(out);
+        }
+        let p = prefix_bits(pos);
+        let mut out = all_priced.to_vec();
+        bits::and_not(&mut out, &p);
+        Cow::Owned(out)
+    };
+
+    let t = match by.cmp {
+        Cmp::Lt => prefix_bits(lo),
+        Cmp::Le => prefix_bits(hi),
+        Cmp::Ge => suffix_bits(lo),
+        Cmp::Gt => suffix_bits(hi),
+        Cmp::Eq => {
+            if lo == hi {
+                Cow::Owned(vec![0u64; wl])
+            } else if hi - lo <= 2048 {
+                if !want {
+                    let mut out = ldom.to_vec();
+                    for &l in &lines_idx[lo..hi] {
+                        let l = l as usize;
+                        out[l >> 6] &= !(1u64 << (l & 63));
+                    }
+                    return Some(Cow::Owned(out));
+                }
+                let mut out = vec![0u64; wl];
+                for &l in &lines_idx[lo..hi] {
+                    set(&mut out, l as usize);
+                }
+                Cow::Owned(out)
+            } else {
+                let mut out = prefix_bits(hi).into_owned();
+                let p = prefix_bits(lo);
+                bits::and_not(&mut out, &p);
+                Cow::Owned(out)
+            }
+        }
+        Cmp::Ne => {
+            if lo == hi {
+                Cow::Borrowed(all_priced)
+            } else if hi - lo <= 2048 {
+                let mut out = all_priced.to_vec();
+                for &l in &lines_idx[lo..hi] {
+                    let l = l as usize;
+                    out[l >> 6] &= !(1u64 << (l & 63));
+                }
+                Cow::Owned(out)
+            } else {
+                let mut out = prefix_bits(lo).into_owned();
+                let r = suffix_bits(hi);
+                bits::or(&mut out, &r);
+                Cow::Owned(out)
+            }
+        }
+    };
+
+    Some(if want {
+        t
+    } else {
+        let mut out = ldom.to_vec();
+        bits::and_not(&mut out, &t);
+        Cow::Owned(out)
+    })
+}
+
+pub(crate) fn eval_pair_op_scan(q: &mut Q, op: &Op<'_>, ldom: &[u64], want: bool) -> Res<Bits> {
+    let (c, s) = (q.c, q.s);
+    let price = |by: &By, i: usize, cents: i64| compare_cents(q, by, i, cents);
+    each(q.wl, q.clock.deadline(), ldom, want, |l| {
+        Ok(match op {
+            Op::PFinish(bit) => tri(s.stock_finish[l] == *bit),
+            Op::PLang(LangFilter::Any) => T,
+            Op::PLang(want_lang) => tri(*want_lang == LangFilter::Known(s.stock_lang[l] as i32)),
+            Op::PShop(shops) => tri(shops[s.stock_shop[l] as usize]),
+            Op::PShopPrice(by) => price(by, s.stock_printing[l] as usize, s.stock_price_cents[l]),
+            Op::PUsd(by) => {
+                let i = s.stock_printing[l] as usize;
+                let cents = match s.stock_finish[l] {
+                    FINISH_NONFOIL => c.p_price_nonfoil[i],
+                    FINISH_FOIL => c.p_price_foil[i],
+                    FINISH_ETCHED => c.p_price_etched[i],
+                    _ => -1,
+                };
+                price(by, i, cents)
+            }
+            _ => return fail("a printing op on the pair side"),
+        })
+    })
+}
+
 pub fn eval_pair_op<'a>(
     q: &mut Q<'a>,
     op: &Op<'_>,
     ldom: &[u64],
     want: bool,
 ) -> Res<Cow<'a, [u64]>> {
-    if matches!(op, Op::PLang(LangFilter::Any)) {
-        return Ok(Cow::Owned(if want {
-            ldom.to_vec()
-        } else {
-            q.line_zeros()
-        }));
+    let s = q.s;
+    let wl = q.wl;
+    match op {
+        Op::PLang(LangFilter::Any) => {
+            return Ok(Cow::Owned(if want {
+                ldom.to_vec()
+            } else {
+                q.line_zeros()
+            }));
+        }
+        Op::PLang(LangFilter::Unknown) => {
+            return Ok(Cow::Owned(if want {
+                q.line_zeros()
+            } else {
+                ldom.to_vec()
+            }));
+        }
+        Op::PLang(LangFilter::Known(id)) if !s.idx_line_lang_dense.is_empty() => {
+            let slot = usize::try_from(*id)
+                .ok()
+                .and_then(|k| s.idx_line_lang_dense.get(k).copied());
+            let Some(slot) = slot else {
+                return Ok(Cow::Owned(if want {
+                    q.line_zeros()
+                } else {
+                    ldom.to_vec()
+                }));
+            };
+            if slot >= 0 {
+                let d = slot as usize;
+                let slice = &s.idx_line_lang_bits[d * wl..(d + 1) * wl];
+                return Ok(if want {
+                    Cow::Borrowed(slice)
+                } else {
+                    let mut out = ldom.to_vec();
+                    bits::and_not(&mut out, slice);
+                    Cow::Owned(out)
+                });
+            }
+            let r = (!slot) as usize;
+            let items = &s.idx_line_lang_post_items
+                [s.idx_line_lang_post_off[r] as usize..s.idx_line_lang_post_off[r + 1] as usize];
+            return Ok(Cow::Owned(if want {
+                let mut out = vec![0u64; wl];
+                for &l in items {
+                    set(&mut out, l as usize);
+                }
+                out
+            } else {
+                let mut out = ldom.to_vec();
+                for &l in items {
+                    let l = l as usize;
+                    out[l >> 6] &= !(1u64 << (l & 63));
+                }
+                out
+            }));
+        }
+        Op::PFinish(bit) if !s.idx_line_finish.is_empty() => {
+            let row = match *bit {
+                FINISH_NONFOIL => Some(0),
+                FINISH_FOIL => Some(1),
+                FINISH_ETCHED => Some(2),
+                _ => None,
+            };
+            if let Some(row) = row {
+                let slice = &s.idx_line_finish[row * wl..(row + 1) * wl];
+                return Ok(if want {
+                    Cow::Borrowed(slice)
+                } else {
+                    let mut out = ldom.to_vec();
+                    bits::and_not(&mut out, slice);
+                    Cow::Owned(out)
+                });
+            }
+        }
+        Op::PShop(shops) if !s.stock_shop_bits.is_empty() => {
+            let mut chosen = Vec::new();
+            for (k, &on) in shops.iter().enumerate() {
+                if on {
+                    chosen.push(k);
+                }
+            }
+            if chosen.is_empty() {
+                return Ok(Cow::Owned(if want {
+                    q.line_zeros()
+                } else {
+                    ldom.to_vec()
+                }));
+            }
+            if chosen.len() == 1 {
+                let k = chosen[0];
+                let slice = &s.stock_shop_bits[k * wl..(k + 1) * wl];
+                return Ok(if want {
+                    Cow::Borrowed(slice)
+                } else {
+                    let mut out = ldom.to_vec();
+                    bits::and_not(&mut out, slice);
+                    Cow::Owned(out)
+                });
+            }
+            let first = chosen[0];
+            let mut acc = s.stock_shop_bits[first * wl..(first + 1) * wl].to_vec();
+            for &k in &chosen[1..] {
+                bits::or(&mut acc, &s.stock_shop_bits[k * wl..(k + 1) * wl]);
+            }
+            return Ok(Cow::Owned(if want {
+                acc
+            } else {
+                let mut out = ldom.to_vec();
+                bits::and_not(&mut out, &acc);
+                out
+            }));
+        }
+        Op::PShopPrice(by) => {
+            if let Some(bits) = eval_shop_price_indexed(q, by, ldom, want) {
+                return Ok(bits);
+            }
+        }
+        _ => {}
     }
-    let (c, s) = (q.c, q.s);
-    let price = |by: &By, i: usize, cents: i64| compare_cents(q, by, i, cents);
-    Ok(Cow::Owned(each(
-        q.wl,
-        q.clock.deadline(),
-        ldom,
-        want,
-        |l| {
-            Ok(match op {
-                Op::PFinish(bit) => tri(s.stock_finish[l] == *bit),
-                Op::PLang(LangFilter::Any) => T,
-                Op::PLang(want_lang) => {
-                    tri(*want_lang == LangFilter::Known(s.stock_lang[l] as i32))
-                }
-                Op::PShop(shops) => tri(shops[s.stock_shop[l] as usize]),
-                Op::PShopPrice(by) => {
-                    price(by, s.stock_printing[l] as usize, s.stock_price_cents[l])
-                }
-                Op::PUsd(by) => {
-                    let i = s.stock_printing[l] as usize;
-                    let cents = match s.stock_finish[l] {
-                        FINISH_NONFOIL => c.p_price_nonfoil[i],
-                        FINISH_FOIL => c.p_price_foil[i],
-                        FINISH_ETCHED => c.p_price_etched[i],
-                        _ => -1,
-                    };
-                    price(by, i, cents)
-                }
-                _ => return fail("a printing op on the pair side"),
-            })
-        },
-    )?))
+    Ok(Cow::Owned(eval_pair_op_scan(q, op, ldom, want)?))
 }
 
 #[cfg(test)]

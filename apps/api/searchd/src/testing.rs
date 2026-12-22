@@ -114,6 +114,7 @@ pub fn empty_sections() -> (CardSections, StockSections) {
         shop_name_off: one(),
         stock_langs_off: one(),
         stock_line_start: one(),
+        idx_line_lang_post_off: one(),
         ..StockSections::default()
     };
     (card, stock)
