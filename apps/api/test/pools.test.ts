@@ -521,21 +521,18 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
   it("lists shops again within a second of its return", async () => {
     const url = getDatabaseUrl();
     const { path, host, port } = getDb().$client.options;
+    let away = true;
     const relay = createServer((player) => {
+      if (away) return player.destroy();
       const server = path ? connect(path) : connect(port[0]!, host[0]!);
       player.on("error", () => server.destroy()).pipe(server);
       server.on("error", () => player.destroy()).pipe(player);
     });
-    const listen = async (at: number) => {
-      relay.listen(at, "127.0.0.1");
-      await once(relay, "listening");
-      return (relay.address() as AddressInfo).port;
-    };
-    const free = await listen(0);
-    relay.close();
-    await once(relay, "close");
+    relay.listen(0, "127.0.0.1");
+    await once(relay, "listening");
     await closeDbs();
-    const relayed = `${url.includes("?") ? "&" : "?"}host=127.0.0.1&port=${free}`;
+    const relayPort = (relay.address() as AddressInfo).port;
+    const relayed = `${url.includes("?") ? "&" : "?"}host=127.0.0.1&port=${relayPort}`;
     vi.stubEnv("DATABASE_URL", url + relayed);
     // By default the driver waits a random half to all of each step. Take the longest.
     vi.spyOn(Math, "random").mockReturnValue(0.999);
@@ -544,12 +541,12 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
       if (response.status !== 200) throw new Error(`The shop list answered ${response.status}`);
     };
     try {
-      const away = performance.now() + 4_500;
-      while (performance.now() < away) {
+      const back = performance.now() + 4_500;
+      while (performance.now() < back) {
         await expect(ask()).rejects.toThrow();
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      await listen(free);
+      away = false;
       await vi.waitFor(ask, { timeout: 1_000, interval: 50 });
     } finally {
       await closeDbs();
