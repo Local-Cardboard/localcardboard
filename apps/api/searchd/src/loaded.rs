@@ -35,6 +35,7 @@ pub struct LoadedSnapshot {
     /// When the stock was last read from Postgres, in ms. None for a snapshot without it.
     pub stock_at_ms: Option<i64>,
     card_places: Vec<Place>,
+    stock_places: Vec<Place>,
 }
 
 pub struct Marks {
@@ -54,6 +55,8 @@ impl LoadedSnapshot {
         let counts = &directory.counts;
         let card_places = CardView::places(&snapshot)?;
         let card = CardView::at(&snapshot, &card_places)?;
+        let stock_places = StockView::places(&snapshot)?;
+        let stock = StockView::at(&snapshot, &stock_places)?;
         let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
         let mut hidden = Vec::new();
         for id in meta["hiddenTags"].as_array().into_iter().flatten() {
@@ -86,11 +89,12 @@ impl LoadedSnapshot {
             first_flavors: OnceLock::new(),
             name_index: OnceLock::new(),
             cards: Cards::of(&card),
-            lines_by_printing: Lines::of(&StockView::load(&snapshot)?),
+            lines_by_printing: Lines::of(&stock),
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),
             stock_at_ms: meta["stockAtMs"].as_i64(),
             card_places,
+            stock_places,
             snapshot,
         })
     }
@@ -104,7 +108,7 @@ impl LoadedSnapshot {
     }
 
     pub fn stock(&self) -> Result<StockView<'_>> {
-        StockView::load(&self.snapshot)
+        StockView::at(&self.snapshot, &self.stock_places)
     }
 
     pub fn meta_json(&self) -> Result<&str> {

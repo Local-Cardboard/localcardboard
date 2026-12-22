@@ -26,7 +26,7 @@ fn fold_ascii_ks(text: &str) -> String {
     out
 }
 
-fn str_of<'a>(c: &'a CardSections, id: i32) -> &'a str {
+fn str_of(c: &CardSections, id: i32) -> &str {
     let id = id as usize;
     let bytes = &c.str_bytes[c.str_off[id] as usize..c.str_off[id + 1] as usize];
     std::str::from_utf8(bytes).unwrap_or_default()
@@ -90,7 +90,7 @@ fn fill_types(c: &mut CardSections) -> Result<()> {
         }
         if tt >= 0 && get(&c.bits_also_a, i) {
             given_types(c, tt, &mut given_buf);
-            seen_for_p.extend(given_buf.drain(..));
+            seen_for_p.append(&mut given_buf);
         }
         if seen_for_p.is_empty() {
             continue;
@@ -601,6 +601,8 @@ mod tests {
         c.tup_items = tup_items;
 
         fill(&mut c).unwrap();
+        c.row_off = vec![0; n + 1];
+        c.image_off = vec![0; n + 1];
 
         s.stock_line_start = vec![0; n + 1];
         s.stock_with_lines = vec![0; words];
@@ -847,6 +849,8 @@ mod tests {
         c.ntup_off = ntup_off;
         c.ntup_items = nbits.into_iter().map(f64::from_bits).collect();
         fill(&mut c).unwrap();
+        c.row_off = vec![0; n + 1];
+        c.image_off = vec![0; n + 1];
 
         s.stock_line_start = vec![0; n + 1];
         s.stock_with_lines = vec![0; words];
@@ -982,8 +986,8 @@ mod tests {
                         } else {
                             card.p_f_pow
                         };
-                        for i in 0..n {
-                            let hit = q.ntuple(col[i]).iter().any(|&v| {
+                        for (i, &tuple) in col.iter().enumerate() {
+                            let hit = q.ntuple(tuple).iter().any(|&v| {
                                 !v.is_nan() && num.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o))
                             });
                             if hit == want {
@@ -1003,8 +1007,8 @@ mod tests {
                 for want in [true, false] {
                     let got = eval_op(&mut q, &op, &dom, want).unwrap();
                     let mut expect = vec![0u64; words];
-                    for i in 0..n {
-                        let hit = q.ntuple(card.p_f_mv[i]).iter().any(|&mv| {
+                    for (i, &tuple) in card.p_f_mv.iter().enumerate() {
+                        let hit = q.ntuple(tuple).iter().any(|&mv| {
                             let r = mv - 2.0 * (mv / 2.0).trunc();
                             !mv.is_nan()
                                 && if neg {

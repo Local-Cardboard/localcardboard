@@ -13,13 +13,17 @@ pub fn span(off: &[u32], i: usize) -> std::ops::Range<usize> {
 
 /// The lowest price of one result at each shop in the area, nearest first.
 pub struct Prices {
-    shops: Vec<usize>,
-    /// Each shop's place in `shops`.
-    place: Vec<usize>,
+    /// Each shop's place among those in the area. `OUTSIDE` for the others.
+    place: Vec<u32>,
+    /// Each place's shop as a price starts with it.
+    starts: Vec<Text>,
     /// The lowest price in cents at each place.
     lowest: Vec<u64>,
+    /// The places with a price in `lowest`.
+    seen: Vec<u64>,
 }
 
+const OUTSIDE: u32 = u32::MAX;
 /// No copy at a shop. A copy with no price is one below, so it loses to any price.
 const NO_COPY: u64 = u64::MAX;
 const NO_PRICE: u64 = NO_COPY - 1;
@@ -27,84 +31,104 @@ const NO_PRICE: u64 = NO_COPY - 1;
 impl Prices {
     pub fn new(area: &Area, s: &StockView) -> Prices {
         let shops = area.nearest_first(s);
-        let mut place = vec![usize::MAX; s.shop_id.len()];
+        let mut place = vec![OUTSIDE; s.shop_id.len()];
         for (at, &shop) in shops.iter().enumerate() {
-            place[shop] = at;
+            place[shop] = at as u32;
         }
         Prices {
-            lowest: vec![NO_COPY; shops.len()],
-            shops,
             place,
+            starts: shops.iter().map(|&shop| Text::start(shop)).collect(),
+            lowest: vec![NO_COPY; shops.len()],
+            seen: vec![0; shops.len().div_ceil(64)],
         }
     }
 
-    /// Writes each shop with one of `lines`, and its lowest price among them.
+    /// Writes each shop in the area with one of `lines`, and its lowest price among them.
+    #[inline]
     pub fn write(&mut self, s: &StockView, lines: impl Iterator<Item = usize>, out: &mut Vec<u8>) {
         for l in lines {
-            let lowest = &mut self.lowest[self.place[s.stock_shop[l] as usize]];
-            let cents = u64::try_from(s.stock_price_cents[l]).unwrap_or(NO_PRICE);
-            *lowest = cents.min(*lowest);
+            let at = self.place[s.stock_shop[l] as usize] as usize;
+            if let Some(lowest) = self.lowest.get_mut(at) {
+                // A line with no price holds -1.
+                *lowest = (s.stock_price_cents[l] as u64).min(NO_PRICE).min(*lowest);
+                self.seen[at >> 6] |= 1 << (at & 63);
+            }
         }
-        for (&shop, lowest) in self.shops.iter().zip(&mut self.lowest) {
-            match std::mem::replace(lowest, NO_COPY) {
-                NO_COPY => {}
-                NO_PRICE => {
-                    let mut text = Backwards::default();
-                    text.put(b",null");
-                    text.integer(shop as u64);
-                    text.put(b",");
-                    out.extend_from_slice(text.written());
-                }
-                cents => {
-                    let mut text = Backwards::default();
-                    let part = (cents % 100) as u8;
-                    text.put(&[b'.', b'0' + part / 10, b'0' + part % 10, b'"']);
-                    text.integer(cents / 100);
-                    text.put(b",\"");
-                    text.integer(shop as u64);
-                    text.put(b",");
-                    out.extend_from_slice(text.written());
+        for (first, seen) in (0..).step_by(64).zip(&mut self.seen) {
+            let mut left = std::mem::take(seen);
+            while left != 0 {
+                let at = first + left.trailing_zeros() as usize;
+                left &= left - 1;
+                self.starts[at].put(out);
+                match std::mem::replace(&mut self.lowest[at], NO_COPY) {
+                    NO_PRICE => out.extend_from_slice(b"null"),
+                    cents => Text::price(cents).put(out),
                 }
             }
         }
     }
 }
 
-/// Text written from its end, as digits come. Holds two integers and their punctuation.
-struct Backwards {
-    bytes: [u8; 64],
-    at: usize,
+/// A short text, copied whole so its length needn't be known to copy it fast.
+#[derive(Clone, Copy)]
+struct Text {
+    bytes: [u8; 32],
+    len: usize,
 }
 
-impl Default for Backwards {
-    fn default() -> Backwards {
-        Backwards {
-            bytes: [0; 64],
-            at: 64,
+impl Text {
+    fn start(shop: usize) -> Text {
+        Text::of(&format!(",{shop},"))
+    }
+
+    fn of(text: &str) -> Text {
+        let mut bytes = [0; 32];
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        Text {
+            bytes,
+            len: text.len(),
         }
     }
-}
-
-impl Backwards {
-    #[inline]
-    fn put<const N: usize>(&mut self, text: &[u8; N]) {
-        self.bytes[self.at - N..self.at].copy_from_slice(text);
-        self.at -= N;
-    }
 
     #[inline]
-    fn integer(&mut self, mut n: u64) {
-        loop {
-            self.put(&[b'0' + (n % 10) as u8]);
-            n /= 10;
-            if n == 0 {
-                break;
+    fn price(cents: u64) -> Text {
+        let (whole, part) = (cents / 100, cents % 100);
+        let digit = |n: u64| b'0' + (n % 10) as u8;
+        let mut bytes = [0; 32];
+        let len = match whole {
+            0..10 => {
+                bytes[..6].copy_from_slice(&[
+                    b'"',
+                    digit(whole),
+                    b'.',
+                    digit(part / 10),
+                    digit(part),
+                    b'"',
+                ]);
+                6
             }
-        }
+            10..100 => {
+                bytes[..7].copy_from_slice(&[
+                    b'"',
+                    digit(whole / 10),
+                    digit(whole),
+                    b'.',
+                    digit(part / 10),
+                    digit(part),
+                    b'"',
+                ]);
+                7
+            }
+            _ => return Text::of(&format!("\"{whole}.{part:02}\"")),
+        };
+        Text { bytes, len }
     }
 
-    fn written(&self) -> &[u8] {
-        &self.bytes[self.at..]
+    #[inline]
+    fn put(&self, out: &mut Vec<u8>) {
+        let end = out.len() + self.len;
+        out.extend_from_slice(&self.bytes);
+        out.truncate(end);
     }
 }
 

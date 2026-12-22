@@ -14,7 +14,6 @@ pub mod tree;
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -150,28 +149,6 @@ pub fn ones(bits: &[u64]) -> impl Iterator<Item = usize> + '_ {
             Some(w << 6 | b)
         })
     })
-}
-
-#[derive(Clone)]
-pub struct Tri {
-    pub t: Rc<Bits>,
-    pub f: Rc<Bits>,
-}
-
-impl Tri {
-    pub fn new(t: Bits, f: Bits) -> Tri {
-        Tri {
-            t: Rc::new(t),
-            f: Rc::new(f),
-        }
-    }
-
-    pub fn negated(self) -> Tri {
-        Tri {
-            t: self.f,
-            f: self.t,
-        }
-    }
 }
 
 pub struct Memo {
