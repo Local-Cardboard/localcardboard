@@ -1,6 +1,7 @@
 import { getDb } from "@/db/client";
 import type { Db } from "@/db/query";
-import { daemonGeneration, publishedGeneration } from "@/db/search/daemon-client";
+import { daemonAt, publishedGeneration } from "@/db/search/daemon-client";
+import { testSearch } from "@/db/search/daemon-search";
 import { getSearchDaemon } from "@/lib/env";
 import { HEALTH_LIMIT_MS, type HealthCheck } from "./index";
 
@@ -17,10 +18,14 @@ export function daemonCheck(
       const settings = getSearchDaemon();
       const socket = name === "daemon" ? settings?.socket : settings?.standby;
       if (!socket) return name === "daemon" ? [{ name, status: "unused" }] : [];
-      const live = await daemonGeneration(socket, HEALTH_LIMIT_MS);
+      const reader = daemonAt(socket);
+      const live = await reader.generation(HEALTH_LIMIT_MS);
       setPendingStatus("stale");
       const published = await publishedGeneration(db(), deadline);
-      return [{ name, status: live === published ? "ok" : "stale" }];
+      if (live !== published) return [{ name, status: "stale" }];
+      setPendingStatus("failed");
+      await testSearch(reader, deadline, published);
+      return [{ name, status: "ok" }];
     },
   };
 }

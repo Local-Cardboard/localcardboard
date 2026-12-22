@@ -159,6 +159,8 @@ from the same load of `State.current`.
   A pending or unverified final read sends no lookup to either reader. A request already authorized before an import may still finish.
 - Even with fallback off, a paired lookup may try the other reader with the same generation. This is independent of publisher
   promotion. Only Postgres fallback lets the client temporarily skip a silent reader. A stats probe cannot authorize an answer.
+- The [health check](../../../apps/api/src/lib/health/daemon.ts) searches each reader directly with the published generation. It shares the cached
+  tables but bypasses reader choice and fallback, and its result never reaches a player.
 
 ### Can calls mix snapshots?
 

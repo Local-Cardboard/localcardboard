@@ -375,7 +375,11 @@ Only a real click by a player should request a shop link. Never prefetch, automa
 }
 ```
 
-`searches` says how searches are being answered: `daemon`, `postgres` or `unavailable`. Each check's `status` is `ok`, `failed`, `stale` or `unused`. The HTTP status is 503 when the database check fails and 200 otherwise, so read `searches` and `ok` as well. Results can be up to five seconds old.
+`searches` says how searches are being answered: `daemon`, `postgres` or `unavailable`. Each check's `status` is `ok`, `failed`, `stale` or `unused`.
+
+Each search daemon, including a standby (`standby`), gets its own small test search. It is `ok` only if it has the latest published data and the API can use its reply. It is `stale` if its data isn't confirmed as the latest, and `failed` if it can't be reached or its reply can't be used. One failed daemon makes `ok` false even while `searches` stays `daemon`.
+
+The HTTP status is 503 when the database check fails and 200 otherwise, so read `searches` and `ok` as well. Results can be up to five seconds old.
 
 ## Made-up stock in development
 

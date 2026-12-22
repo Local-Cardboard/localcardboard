@@ -52,6 +52,8 @@ import {
   SOL_RING_HERE,
   SOL_RING_STOCK,
   startSearchDaemon,
+  TABLES,
+  TABLES_REPLY,
   verified,
   waitingOnStockLine,
   withSilentDaemon,
@@ -221,6 +223,26 @@ describe("when neither reader answers", () => {
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@no-spare-${process.pid}`);
   });
 
+  it("answers from Postgres and says once a minute that the daemon ran out of time", async () => {
+    const healthy = await fromPostgres(() => suggest(database.db, "sol rin"));
+    await withSilentDaemon(
+      undefined,
+      async () => {
+        for (let call = 0; call < 2; call++) {
+          const answer = await answerSuggest(database.db, suggestRequest("sol rin"));
+          expect(await readAnswer(answer)).toEqual({
+            caching: "public, max-age=3600",
+            body: { ok: true, ...healthy },
+          });
+        }
+        expect(vi.mocked(console.warn).mock.calls).toEqual([
+          ["the search daemon ran out of time. Trying Postgres instead (said once a minute)"],
+        ]);
+      },
+      { suggest: { ok: false, timedOut: true } },
+    );
+  });
+
   it("leaves most of the 200 ms for Postgres when both readers miss a suggestion", async () => {
     const limits: number[] = [];
     const reply = (_path: unknown, timeLimitMs: number) => {
@@ -238,18 +260,6 @@ describe("when neither reader answers", () => {
         expect(limits[1]).toBeGreaterThan(90);
       },
       { suggest: reply },
-    );
-  });
-
-  it("uses the rest of a suggestion's time after a reader runs out of its share", async () => {
-    await withSilentDaemon(
-      undefined,
-      async () => {
-        const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
-        expect(answer.caching).toBe("public, max-age=3600");
-        expect(answer.body.names[0]).toMatchObject({ name: "Sol Ring" });
-      },
-      { suggest: { ok: false, timedOut: true } },
     );
   });
 
@@ -1222,22 +1232,6 @@ describe.skipIf(daemonAvailability.skip)(
     }, 30_000);
   },
 );
-
-const TABLES = {
-  timeZone: "America/Chicago",
-  sets: { code: [], squashed: [], type: [], released: [], blockCode: [], parent: [], current: [] },
-  keywords: [],
-  cardTypes: [],
-  shops: { slug: [], name: [], lat: [], lng: [], listed: [], arrived: [] },
-  closedKeys: [],
-  printingSetCodes: [],
-  extraSetCodes: [],
-};
-
-const TABLES_REPLY = {
-  generation: "ab".repeat(32),
-  meta: { ...TABLES, generation: "ab".repeat(32) },
-};
 
 // Postgres's clock now, in ms, as the daemon's read times are taken.
 async function postgresClock(session: Session): Promise<number> {

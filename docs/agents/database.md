@@ -100,7 +100,7 @@ Use a full build for first setup, after a restore and when changing snapshot for
 2. Run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. A stock refresh requires the current format.
 3. Start or restart every reader on that file with the matching binary. [Publish](#publish-pending-imports) and verify search. Expect another full build. A direct build cannot confirm the revision it read.
 
-During upgrade, health can still say `ok` for the old reader because it checks the generation without reading the tables. The updated API's searches can fall back to Postgres or return 503 with fallback off. After restart and before publication, expect `stale` and name suggestions to leave the daemon too.
+During upgrade, check the updated API's `/api/health` after five seconds. It runs a small search on each reader and reports `failed` for an old reader whose tables or search replies it can't use. If no reader works, searches fall back to Postgres or return 503 with fallback off. After restart and before publication, expect `stale` and name suggestions to leave the daemon too.
 
 Direct SQL edits bypass import tracking. The [dev updater](../../deploy/dev/README.md#search-daemon) notices them on its machine. On a verification copy the helper marks a revision pending and publishes once. A stock request preserves any pending full build.
 
