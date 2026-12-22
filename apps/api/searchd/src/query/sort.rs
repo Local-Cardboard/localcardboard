@@ -93,7 +93,7 @@ pub fn by_name(
     let words = (total > most).then(|| bits::words_with(firsts, most));
     let past = words.flatten().map_or(usize::MAX, |words| words * 64);
     let mut moved = Vec::new();
-    for card in cards.renamed.iter().take_while(|card| card.earliest < past) {
+    for card in cards.renamed.iter().take_while(|card| card.first < past) {
         let run = card.first..card.first + card.places.len();
         let Some(first) = super::first_in(firsts, run) else {
             continue;

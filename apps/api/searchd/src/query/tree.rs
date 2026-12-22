@@ -224,8 +224,13 @@ pub fn matching_lines<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+
     use super::*;
-    use crate::query::{F, NUL, T, and3, or3};
+    use crate::query::{Clock, F, NUL, T, and3, or3};
+    use crate::testing::{blank_sections, open};
 
     fn not3(v: u8) -> u8 {
         match v {
@@ -253,96 +258,35 @@ mod tests {
         if neg { not3(v) } else { v }
     }
 
-    fn eval_demorgan(n: &Node, vals: &[u8], want: bool) -> bool {
-        match n {
-            Node::Leaf { index, neg } => {
-                let target = if want ^ *neg { T } else { F };
-                vals[*index] == target
-            }
-            Node::Group { and, neg, kids } => {
-                let eff = want ^ *neg;
-                if *and == eff {
-                    kids.iter().all(|k| eval_demorgan(k, vals, eff))
-                } else {
-                    kids.iter().any(|k| eval_demorgan(k, vals, eff))
-                }
-            }
-        }
-    }
-
     #[test]
-    fn demorgan_matches_kleene_three_valued_logic() {
+    fn groups_follow_three_valued_logic() {
+        let (card, stock) = blank_sections(1);
+        let (_dir, loaded) = open(card, stock);
+        let (card, stock) = (loaded.card_view().unwrap(), loaded.stock().unwrap());
+        let clock = Clock::new(Duration::from_secs(60));
+        let mut q = Q::new(&loaded, &card, &stock, &json!({ "today": 0 }), clock).unwrap();
         let trees = [
-            Node::Group {
-                and: true,
-                neg: true,
-                kids: vec![
-                    Node::Leaf {
-                        index: 0,
-                        neg: false,
-                    },
-                    Node::Leaf {
-                        index: 1,
-                        neg: true,
-                    },
-                ],
-            },
-            Node::Group {
-                and: false,
-                neg: true,
-                kids: vec![
-                    Node::Leaf {
-                        index: 0,
-                        neg: false,
-                    },
-                    Node::Group {
-                        and: true,
-                        neg: true,
-                        kids: vec![
-                            Node::Leaf {
-                                index: 1,
-                                neg: false,
-                            },
-                            Node::Leaf {
-                                index: 2,
-                                neg: true,
-                            },
-                        ],
-                    },
-                ],
-            },
-            Node::Group {
-                and: true,
-                neg: false,
-                kids: vec![Node::Group {
-                    and: false,
-                    neg: true,
-                    kids: vec![
-                        Node::Leaf {
-                            index: 0,
-                            neg: true,
-                        },
-                        Node::Leaf {
-                            index: 1,
-                            neg: false,
-                        },
-                        Node::Leaf {
-                            index: 2,
-                            neg: false,
-                        },
-                    ],
-                }],
-            },
+            json!({ "j": "and", "n": true, "c": [{ "l": 0 }, { "l": 1, "n": true }] }),
+            json!({ "j": "or", "n": true, "c": [
+                { "l": 0 },
+                { "j": "and", "n": true, "c": [{ "l": 1 }, { "l": 2, "n": true }] },
+            ] }),
+            json!({ "j": "and", "c": [
+                { "j": "or", "n": true, "c": [{ "l": 0, "n": true }, { "l": 1 }, { "l": 2 }] },
+            ] }),
         ];
-        for tree in &trees {
-            for a in [F, T, NUL] {
-                for b in [F, T, NUL] {
-                    for c in [F, T, NUL] {
-                        let vals = [a, b, c];
-                        let truth = eval_truth(tree, &vals);
-                        assert_eq!(eval_demorgan(tree, &vals, true), truth == T);
-                        assert_eq!(eval_demorgan(tree, &vals, false), truth == F);
-                    }
+        for tree in trees.map(|tree| Node::read(&tree, 3).unwrap()) {
+            for case in 0..27 {
+                let vals = [1, 3, 9].map(|place| [F, T, NUL][case / place % 3]);
+                let truth = eval_truth(&tree, &vals);
+                let leaves = vals.map(|val| Leaf {
+                    p: Op::Const(val),
+                    q: None,
+                });
+                for (want, value) in [(true, T), (false, F)] {
+                    q.memo.clear();
+                    let found = matches(&mut q, &tree, &leaves, &[1], want).unwrap();
+                    assert_eq!(found[0] & 1 == 1, truth == value, "{vals:?} {want}");
                 }
             }
         }

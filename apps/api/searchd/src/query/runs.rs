@@ -65,16 +65,15 @@ impl Runs {
 /// The printings of each card, and the cards that don't sort by one name.
 pub struct Cards {
     pub runs: Runs,
-    /// Cards whose printings go by more than one name, by `earliest`.
+    /// Cards whose printings go by more than one name, in name order.
     pub renamed: Vec<Renamed>,
 }
 
 pub struct Renamed {
     pub first: usize,
-    /// The first row of any place the card can take.
-    pub earliest: usize,
     /// Where the card belongs when it goes by a printing's name: before the card whose
-    /// run starts there. None for the name the card is filed under.
+    /// run starts there, which is never before its own. None for the name the card is
+    /// filed under.
     pub places: Vec<Option<usize>>,
 }
 
@@ -98,7 +97,7 @@ impl Cards {
             let after = same.start + before.count();
             starts.get(after).copied().unwrap_or(n)
         };
-        let mut renamed: Vec<Renamed> = (0..starts.len())
+        let renamed: Vec<Renamed> = (0..starts.len())
             .filter(|&k| c.p_name_rank[run(k)].iter().any(|&r| r != names[k]))
             .map(|k| {
                 let places: Vec<Option<usize>> = (c.p_name_rank[run(k)].iter())
@@ -106,12 +105,10 @@ impl Cards {
                     .collect();
                 Renamed {
                     first: starts[k],
-                    earliest: places.iter().flatten().copied().fold(starts[k], usize::min),
                     places,
                 }
             })
             .collect();
-        renamed.sort_unstable_by_key(|card| card.earliest);
         Cards {
             runs: Runs::new(starts.iter().skip(1).copied().chain([n]), n),
             renamed,

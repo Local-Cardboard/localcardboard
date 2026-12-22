@@ -266,8 +266,10 @@ sections! {
         oracle_off: u32 = "oracle.off",
         oracle_bytes: u8 = "oracle.bytes",
         oracle_trigram_keys: u32 = "oracle.trigram.keys",
-        oracle_trigram_off: u32 = "oracle.trigram.off",
         oracle_trigram_items: u32 = "oracle.trigram.items",
+        /// Last because it's never empty. A stock refresh would leave out an empty section
+        /// at the card part's end.
+        oracle_trigram_off: u32 = "oracle.trigram.off",
     }
 }
 

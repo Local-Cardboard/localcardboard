@@ -5,7 +5,7 @@ use crate::layout::{
     COLOUR_MASKS, CardView, FINISH_ETCHED, META_JSON, PRICE_STEPS, StockView, is_printing_column,
 };
 use crate::postings::{LISTED, Postings};
-use crate::query::rows::TOO_LONG;
+use crate::query::{get, rows::TOO_LONG};
 use crate::suggest::index;
 use crate::{Result, bail};
 
@@ -200,13 +200,17 @@ fn check_order(card: &CardView) -> Result<()> {
     let mut sids = card.p_sid.to_vec();
     sids.sort_unstable();
     ascending("p.sid, once sorted,", &sids)?;
-    let mut before = None;
+    let (mut before, mut seen) = (None, vec![false; card.card_rank.len()]);
     for run in card.p_card.chunk_by(|a, b| a == b).scan(0, |at, run| {
         *at += run.len();
         Some(*at - run.len()..*at)
     }) {
+        let id = card.p_card[run.start] as usize;
+        if std::mem::replace(&mut seen[id], true) {
+            bail!("card {id}'s printings aren't together");
+        }
         let name = card.p_name_rank[run.clone()].iter().min();
-        let key = (name, card.card_rank[card.p_card[run.start] as usize]);
+        let key = (name, card.card_rank[id]);
         if before.is_some_and(|before| before >= key) {
             bail!("printing {} isn't in name order", run.start);
         }
@@ -480,14 +484,13 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     check_order(&card)?;
     check_terms(&card, &stock, n)?;
     check_suggest(&card)?;
-    below(
-        "stock.price_rank",
-        stock.stock_price_rank,
-        counts.lines,
-        false,
-    )?;
-    if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
-        bail!("stock lines aren't in printing order");
+    for (i, ends) in stock.stock_line_start.windows(2).enumerate() {
+        let lines = &stock.stock_printing[ends[0] as usize..ends[1] as usize];
+        if lines.iter().any(|&printing| printing as usize != i)
+            || get(stock.stock_with_lines, i) == lines.is_empty()
+        {
+            bail!("printing {i}'s listings aren't where stock.line_start says");
+        }
     }
     let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
     let sets = meta["sets"]["code"].as_array().map_or(0, Vec::len);
@@ -598,6 +601,17 @@ fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<(
     let cheapest = priced.first().map_or(0, |l| price(l).0);
     if cheapest < 0 || !priced.is_sorted_by(|a, b| price(a) < price(b)) {
         bail!("priced.lines aren't lines with a price, cheapest first");
+    }
+    let mut unpriced = priced.len() as u32..;
+    for (l, &rank) in stock.stock_price_rank.iter().enumerate() {
+        let is_place = if stock.stock_price_cents[l] < 0 {
+            unpriced.next() == Some(rank)
+        } else {
+            priced.get(rank as usize) == Some(&(l as u32))
+        };
+        if !is_place {
+            bail!("stock.price_rank holds {rank} for listing {l}, which isn't its place");
+        }
     }
     if (stock.stock_text[priced.len()..].iter()).any(|text| text[15] >= TOO_LONG) {
         bail!("stock.text leaves out the text of a listing with no price");

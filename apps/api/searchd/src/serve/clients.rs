@@ -418,7 +418,7 @@ impl Clients {
                     self.state.threads,
                     self.state.served.load(Ordering::Relaxed),
                     self.state.started.elapsed().as_millis(),
-                    loaded.snapshot.len(),
+                    loaded.bytes(),
                 )
                 .unwrap();
                 json_out::str(&mut out, loaded.generation().as_str().as_bytes());

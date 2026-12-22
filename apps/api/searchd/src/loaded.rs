@@ -14,7 +14,7 @@ use crate::{Error, Result, bail, check};
 
 pub struct LoadedSnapshot {
     pub path: PathBuf,
-    pub snapshot: Snapshot,
+    snapshot: Snapshot,
     pub printings: usize,
     pub words: usize,
     pub lines: usize,
@@ -104,6 +104,10 @@ impl LoadedSnapshot {
             stock: unsafe { std::mem::transmute::<StockView<'_>, StockView<'static>>(stock) },
             snapshot,
         })
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.snapshot.len()
     }
 
     pub fn generation(&self) -> &Generation {
