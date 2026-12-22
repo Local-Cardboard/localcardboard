@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ import { logged } from "@/lib/request-log";
 import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { inContract } from "./contract-check";
-import { openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { hasRealPostgres, openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { readShopFile, testShop } from "./fixtures";
 import { testPoint, testShops } from "./search-fixtures";
 
@@ -356,6 +357,49 @@ describe("GET /api/shops", () => {
       await client.end();
     }
   }
+
+  it.runIf(hasRealPostgres).each(["shop", "stock_line", "stock_arrival"])(
+    "answers 503 within its time limit while another session holds %s",
+    async (table) => {
+      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      try {
+        await other.begin(async (session) => {
+          await session`LOCK TABLE ${session(table)} IN ACCESS EXCLUSIVE MODE`;
+          const start = performance.now();
+          const asked = answerShops(database.db, request(""), wednesdayAfternoon, {
+            timeLimitMs: 200,
+          });
+          // Without a limit the read would wait for this lock, and the lock for the read.
+          const { response, late } = await Promise.race([
+            asked,
+            delay(2_000).then(() => Promise.reject(new Error("still waiting for the lock"))),
+          ]);
+          expect(performance.now() - start).toBeLessThan(1_000);
+          expect({
+            late,
+            status: response.status,
+            caching: response.headers.get("Cache-Control"),
+            retryAfter: response.headers.get("Retry-After"),
+            body: inContract("GET /api/shops", response.status, await response.json()) as unknown,
+          }).toEqual({
+            late: true,
+            status: 503,
+            caching: "no-store",
+            retryAfter: "1",
+            body: {
+              ok: false,
+              refusal: "timed-out",
+              message: "The shop list took too long to load. Try again in a second.",
+              retryAfterSeconds: 1,
+            },
+          });
+        });
+      } finally {
+        await other.end();
+      }
+      expect((await get("")).status).toBe(200);
+    },
+  );
 
   it("writes one log line per request through the log wrapper, with no place in it", async () => {
     const written: string[] = [];

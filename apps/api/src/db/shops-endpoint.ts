@@ -1,16 +1,17 @@
 import { sql } from "drizzle-orm";
 import { goPath } from "@/db/go-endpoint";
-import { rows, type Db } from "@/db/query";
+import { isTimedOut, readsBefore, rows, type Db } from "@/db/query";
 import { countedShopDetailsJson, readShopDetails, type ShopDetails } from "@/db/shops";
 import { madeUpShops, stockArrivals, type NoStockYet } from "@/db/stock";
 import type { ListedShop } from "@/lib/contract";
 import { moneyFromCents } from "@/lib/money";
-import { refuse } from "@/lib/refusal";
+import { BUSY_SECONDS, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { readUrlArea } from "@/lib/search-area";
 import type { WeeklyEventEntry } from "@/lib/shop-file";
 
+const TIME_LIMIT_MS = 1_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
 
 const BAD_AREA = {
@@ -23,16 +24,33 @@ type Marked = ShopDetails & NoStockYet & { madeUpStock?: true };
 
 // `now` is the moment of the request. Each shop is judged open or closed at it, and its
 // weekly events are dated from it, both in the shop's own time zone.
-export async function answerShops(db: Db, request: Request, now: Date): Promise<Answer> {
+export async function answerShops(
+  db: Db,
+  request: Request,
+  now: Date,
+  { timeLimitMs = TIME_LIMIT_MS }: { timeLimitMs?: number } = {},
+): Promise<Answer> {
   const asked = readUrlArea(new URL(request.url).searchParams);
   if ("invalid" in asked) {
     return refuse({ refusal: "bad-request", message: BAD_AREA[asked.invalid] });
   }
-  const [found] = await rows<{ shops: string; arrivals: string; madeUp: string }>(
-    db,
-    sql`SELECT ${countedShopDetailsJson(asked)} AS shops, ${stockArrivals.json} AS arrivals,
-      ${madeUpShops.json} AS "madeUp"`,
-  );
+  const query = sql`SELECT ${countedShopDetailsJson(asked)} AS shops,
+    ${stockArrivals.json} AS arrivals, ${madeUpShops.json} AS "madeUp"`;
+  let found: { shops: string; arrivals: string; madeUp: string } | undefined;
+  try {
+    const read = readsBefore(db, performance.now() + timeLimitMs);
+    [found] = await read((tx) => rows<NonNullable<typeof found>>(tx, query));
+  } catch (error) {
+    if (!isTimedOut(error)) throw error;
+    return refuse(
+      {
+        refusal: "timed-out",
+        message: "The shop list took too long to load. Try again in a second.",
+        retryAfterSeconds: BUSY_SECONDS,
+      },
+      true,
+    );
+  }
   const reported = stockArrivals.mark(found!.arrivals, readShopDetails(found!.shops));
   const shops = madeUpShops.mark(found!.madeUp, reported);
   const body = { ok: true, shops: shops.map((details) => answered(details, now)) };

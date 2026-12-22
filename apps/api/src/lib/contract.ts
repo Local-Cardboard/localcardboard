@@ -325,7 +325,7 @@ const cardReplies = {
   400: named(z.union([badRequest, invalidCursor]), "CardBadRequest"),
   404: notFound,
   409: printingUnavailable,
-  503: named(z.union([busy, timedOut]), "CardNotNow", NOT_NOW),
+  503: named(z.union([busy, timedOut, unavailable]), "CardNotNow", NOT_NOW),
 };
 // The printing route takes no shop price and finds its card through the printing, so it
 // never refuses a search and never names a card whose printing is gone.
@@ -606,6 +606,7 @@ export const RESPONSES = {
   "GET /api/shops": {
     200: named(z.strictObject({ ok: z.literal(true), shops: z.array(listedShop) }), "ShopsListed"),
     400: badRequest,
+    503: named(z.union([timedOut, unavailable]), "ShopsNotNow", NOT_NOW),
   },
   "POST /api/places": {
     200: named(
@@ -620,7 +621,11 @@ export const RESPONSES = {
   },
   "GET /api/go": {
     404: notFound,
-    503: timedOut,
+    503: named(
+      z.union([timedOut, unavailable]),
+      "GoNotNow",
+      "The shop link didn't open. Never resend it by yourself. Show the message and let the player try the link again.",
+    ),
   },
   "POST /api/deck": {
     200: named(z.union([deckChecked, deckRefused]), "DeckAnswer"),
