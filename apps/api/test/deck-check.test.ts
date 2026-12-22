@@ -478,7 +478,11 @@ describe("basic lands in a deck check", () => {
         pricedSubtotalCents: 200n,
         unpricedCopies: 0,
       };
-      expect(Object.fromEntries(shops)).toEqual({ "test-downtown": same, "test-midtown": same });
+      // The nearer shop goes first, as for any tie.
+      expect(shops).toEqual([
+        ["test-downtown", same],
+        ["test-midtown", same],
+      ]);
       expect(check.cover.exactShortfall).toBe(0);
       expect(check.entries.map(({ entry }) => entry.name)).toEqual(["Shock"]);
       expect(
