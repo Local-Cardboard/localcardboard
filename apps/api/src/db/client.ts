@@ -12,6 +12,9 @@ type Db = PostgresJsDatabase & { $client: Sql };
 const IDLE_TIMEOUT_SECONDS = 20;
 // Fail a read that can't get a new connection in this time, instead of waiting 30 s.
 const CONNECT_TIMEOUT_SECONDS = 5;
+// After two failed connections in a row the driver refuses every request until its next try,
+// and its wait grows to 20 s. Cap it, so pages come back as soon as Postgres does.
+const MAX_RECONNECT_WAIT_SECONDS = 0.25;
 
 // Give each heavy workload a small pool so it can't take the connections other
 // requests need, especially shop links and clicks. Two busy connections can
@@ -45,6 +48,7 @@ function openPool(name: PoolName): Db {
     // growth and gives the cards connection a fresh set of offer plans.
     onclose: name === "cards" ? () => forgetOfferPlans(db) : undefined,
     connect_timeout: CONNECT_TIMEOUT_SECONDS,
+    backoff: (tries) => Math.min(3 ** tries / 100, MAX_RECONNECT_WAIT_SECONDS),
     // Names each connection in pg_stat_activity, so an operator can see which pool holds it.
     connection: { application_name: `localcardboard-${name}` },
   });
