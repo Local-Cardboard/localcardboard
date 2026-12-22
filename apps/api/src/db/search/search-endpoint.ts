@@ -59,10 +59,11 @@ export async function answerSearch(
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return refuse({ refusal: "bad-request", message: asked.error });
   const started = performance.now();
+  const caller = { deadline: started + timeLimitMs, signal: request.signal };
   for (;;) {
     const result = slots.line.take(activeLimit())
-      ? await lookUp(db, asked, started + timeLimitMs, request.signal)
-      : await waitForSearch(db, asked, request.signal, started, timeLimitMs);
+      ? await lookUp(db, asked, caller.deadline, [caller])
+      : await waitForSearch(db, asked, caller, started, timeLimitMs);
     if (result === "full") continue;
     if (result === "busy") return busyAnswer();
     if (result.ok) {
@@ -75,10 +76,12 @@ export async function answerSearch(
   }
 }
 
-async function lookUp(db: Db, asked: SearchRequest, deadline: number, soleCaller?: AbortSignal) {
+type Caller = { deadline: number; signal: AbortSignal };
+
+async function lookUp(db: Db, asked: SearchRequest, deadline: number, callers: Caller[]) {
   let postgres = false;
-  const read = () =>
-    searchWithTimeLimit(db, asked, deadline - performance.now(), () => {
+  const read = (ms: number) =>
+    searchWithTimeLimit(db, asked, ms, () => {
       if (postgres) return undefined;
       if (slots.postgres >= POSTGRES_SLOTS) return "full" as const;
       slots.postgres++;
@@ -86,10 +89,14 @@ async function lookUp(db: Db, asked: SearchRequest, deadline: number, soleCaller
       return undefined;
     });
   try {
-    return await read();
+    return await read(deadline - performance.now());
   } catch (error) {
-    if (soleCaller?.aborted || !lostConnection(error) || performance.now() >= deadline) throw error;
-    return await read();
+    if (!lostConnection(error)) throw error;
+    // A player who left can no longer extend the group's time or cause a retry.
+    const retryBy = Math.max(...callers.map((c) => (c.signal.aborted ? 0 : c.deadline)));
+    const remaining = retryBy - performance.now();
+    if (remaining <= 0) throw error;
+    return await read(remaining);
   } finally {
     slots.line.release(activeLimit());
     if (postgres) slots.postgres--;
@@ -118,7 +125,7 @@ async function answerBy(read: SharedRead, deadline: number) {
 
 interface WaitingSearch {
   started: AbortController;
-  waiting: Set<{ deadline: number }>;
+  waiting: Set<Caller>;
   read?: SharedRead;
 }
 
@@ -127,7 +134,7 @@ const waiting = new WeakMap<Db, Map<string, WaitingSearch>>();
 async function waitForSearch(
   db: Db,
   asked: SearchRequest,
-  signal: AbortSignal,
+  caller: Caller,
   started: number,
   timeLimitMs: number,
 ): Promise<SearchResult | "full" | "busy"> {
@@ -135,7 +142,7 @@ async function waitForSearch(
   let searches = waiting.get(db);
   if (!searches) waiting.set(db, (searches = new Map()));
   const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
-  const caller = { deadline: started + timeLimitMs };
+  const { signal } = caller;
   const key = JSON.stringify([asked, timeLimitMs]);
   const batch: WaitingSearch = searches.get(key) ?? {
     started: new AbortController(),
@@ -155,12 +162,9 @@ async function waitForSearch(
     return "busy";
   } else {
     searches.delete(key);
-    const deadline = Math.max(
-      caller.deadline,
-      ...Array.from(batch.waiting, (other) => other.deadline),
-    );
-    const soleCaller = batch.waiting.size === 0 ? signal : undefined;
-    batch.read = { deadline, result: lookUp(db, asked, deadline, soleCaller) };
+    const callers = [caller, ...batch.waiting];
+    const deadline = Math.max(...callers.map((other) => other.deadline));
+    batch.read = { deadline, result: lookUp(db, asked, deadline, callers) };
     batch.started.abort();
   }
   return answerBy(batch.read, caller.deadline);

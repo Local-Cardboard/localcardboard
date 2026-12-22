@@ -96,7 +96,7 @@ Leave the destination lock file in place. When building again, the publisher use
 
 Use a full build for first setup, after a restore and when changing snapshot formats. Keep traffic off after a restore until publication and search pass.
 
-1. Match the API server, build command and daemon binary. Run `npm run searchd:build` for first setup or upgrade from `LCBNAT05` or earlier. Stock coverage requires `LCBNAT06`. For rollback restore the old API server and binary together. The old binary cannot read `LCBNAT06` and the new one needs the `arrived` column missing from the old stock plan.
+1. Match the API server, build command and daemon binary. Run `npm run searchd:build` for first setup or upgrade from `LCBNAT06` or earlier. For rollback restore the old binary and build a full snapshot with it, because each binary reads only its own format. Going back to `LCBNAT05` or earlier also needs the old API server, whose stock plan has no `arrived` column.
 2. Run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. A stock refresh requires the current format.
 3. Start or restart every reader on that file with the matching binary. [Publish](#publish-pending-imports) and verify search. Expect another full build. A direct build cannot confirm the revision it read.
 

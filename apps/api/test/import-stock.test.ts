@@ -124,6 +124,8 @@ const FOUR_STORED: [string, string, string][] = [
 describe("a shop's arrival file", () => {
   it("stores its lines, dated by the file's modified time, in one succeeded run", async () => {
     const path = await arrival("first.json", four, first);
+    // The file arrived just short of the next millisecond. Only whole milliseconds count.
+    await utimes(path, first, first.getTime() / 1_000 + 1 / 1_024);
     const outcome = await load(path);
     expect(outcome).toMatchObject({
       status: "succeeded",

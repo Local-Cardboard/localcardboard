@@ -28,6 +28,10 @@ const NOT_WORD: &str = r"[^\p{Alphabetic}\p{Nd}_]";
 const WORD_BODY: &str = r"\p{Alphabetic}\p{Nd}_";
 const SPACE_BODY: &str =
     r"\t\n\x0B\x0C\r \x{1680}\x{2000}-\x{2006}\x{2008}-\x{200A}\x{2028}\x{2029}\x{205F}\x{3000}";
+/// Whether a character is in `SPACE_BODY`.
+pub fn is_space(c: char) -> bool {
+    c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}')
+}
 const CASED: &str = r"\p{Lu}\p{Ll}\p{Lt}";
 const WORD_START: &str = r"\b{start}";
 const WORD_END: &str = r"\b{end}";

@@ -1,4 +1,6 @@
-mod assemble;
+pub(crate) mod assemble;
+pub mod index;
+pub mod order;
 mod printings;
 mod queue;
 mod tables;
@@ -175,11 +177,12 @@ pub fn build(options: &Options) -> Result<Report> {
     drop(client);
     lap(&mut phases, "taggings_and_names");
 
-    let stock = *gathered
+    let stock = gathered
         .stock
         .take()
         .ok_or_else(|| Error("the stock wasn't read".into()))?;
     let assembled = assemble(printings, &sets, &mut gathered, tags)?;
+    let stock = stock.placed(&assembled.place)?;
     let mut meta = json!({
         "builtAtMs": built,
         "stockAtMs": built,

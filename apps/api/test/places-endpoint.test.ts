@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/places/route";
+import * as client from "@/db/client";
 import type { PlacesResponse } from "@/lib/contract";
 import { inContract } from "./contract-check";
 
@@ -111,8 +112,10 @@ it("finds cities by the name players type, not the Census name", async () => {
   expect(await labels("Boise")).toEqual(["Boise, ID", "Boise City, OK"]);
 });
 
-it("returns no places for a missing ZIP, city or state match", async () => {
+it("keeps unmatched ZIPs, cities and states out of the database", async () => {
+  const getDb = vi.spyOn(client, "getDb");
   for (const q of ["00000", "Unlistedville", "Owasso, TX", "T"]) expect(await find(q)).toEqual([]);
+  expect(getDb).not.toHaveBeenCalled();
 });
 
 it("refuses unusable text without logging or echoing it", async () => {
