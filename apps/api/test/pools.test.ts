@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -513,4 +515,42 @@ describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () =>
       })),
     );
   });
+});
+
+describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
+  it("lists shops again within a second of its return", async () => {
+    const url = getDatabaseUrl();
+    const { path, host, port } = getDb().$client.options;
+    let away = true;
+    const relay = createServer((player) => {
+      if (away) return player.destroy();
+      const server = path ? connect(path) : connect(port[0]!, host[0]!);
+      player.on("error", () => server.destroy()).pipe(server);
+      server.on("error", () => player.destroy()).pipe(player);
+    });
+    relay.listen(0, "127.0.0.1");
+    await once(relay, "listening");
+    await closeDbs();
+    const relayPort = (relay.address() as AddressInfo).port;
+    const relayed = `${url.includes("?") ? "&" : "?"}host=127.0.0.1&port=${relayPort}`;
+    vi.stubEnv("DATABASE_URL", url + relayed);
+    // By default the driver waits a random half to all of each step. Take the longest.
+    vi.spyOn(Math, "random").mockReturnValue(0.999);
+    const ask = async () => {
+      const response = await listShops(new Request("http://127.0.0.1/api/shops"));
+      if (response.status !== 200) throw new Error(`The shop list answered ${response.status}`);
+    };
+    try {
+      const back = performance.now() + 4_500;
+      while (performance.now() < back) {
+        await expect(ask()).rejects.toThrow();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      away = false;
+      await vi.waitFor(ask, { timeout: 1_000, interval: 50 });
+    } finally {
+      await closeDbs();
+      relay.close();
+    }
+  }, 20_000);
 });
