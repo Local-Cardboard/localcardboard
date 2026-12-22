@@ -33,7 +33,10 @@ pub fn update(
     let _lock = format::lock(path)?;
     let snapshot = Snapshot::open(path)?;
     let directory = snapshot.directory().clone();
-    let sids: &[[u8; 16]] = snapshot.section("p.sid")?;
+    let by_name: &[[u8; 16]] = snapshot.section("p.sid")?;
+    let mut place: Vec<u32> = (0..by_name.len() as u32).collect();
+    place.sort_unstable_by_key(|&i| by_name[i as usize]);
+    let sids: Vec<[u8; 16]> = place.iter().map(|&i| by_name[i as usize]).collect();
     let mut meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
     let queries: StockQueries = match stock_sql {
         Some(plan) => StockPlan::read(plan)?.queries,
@@ -48,12 +51,7 @@ pub fn update(
     let mut client = db::connect(url)?;
     let mut transaction = db::read_only(&mut client)?;
     let now = db::read_time(&mut transaction)?;
-    let stock = stock::read(
-        &mut transaction,
-        &queries,
-        sids,
-        directory.counts.words as usize,
-    )?;
+    let stock = stock::read(&mut transaction, &queries, &sids)?.placed(&place)?;
     transaction.commit()?;
     drop(client);
 

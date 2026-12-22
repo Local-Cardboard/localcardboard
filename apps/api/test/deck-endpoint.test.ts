@@ -679,6 +679,20 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(2);
   });
 
+  it("leaves no timer holding a submission beyond the repeat window", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const bytes = new TextEncoder().encode("1 Shock");
+      const work = async () => ({ response: Response.json({ ok: true }), late: false });
+      await answerOnce(bytes, new AbortController().signal, work, {});
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(keptDeckSubmissions()).toEqual({ answers: 0, bytes: 0 });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts the work again for a copy that joined just as the last copy left", async () => {
     const bytes = new TextEncoder().encode("the same body");
     let runs = 0;

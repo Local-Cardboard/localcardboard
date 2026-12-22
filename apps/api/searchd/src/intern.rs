@@ -115,6 +115,17 @@ impl Strings {
     }
 }
 
+/// Texts end to end, and where each starts, then where the last one ends.
+pub fn pool<T: AsRef<str>>(texts: impl IntoIterator<Item = T>) -> (Vec<u32>, Vec<u8>) {
+    let mut off = vec![0];
+    let mut bytes = Vec::new();
+    for text in texts {
+        bytes.extend_from_slice(text.as_ref().as_bytes());
+        off.push(bytes.len() as u32);
+    }
+    (off, bytes)
+}
+
 pub fn remap(ids: &mut [i32], new_id: &[u32]) {
     for id in ids.iter_mut().filter(|id| **id >= 0) {
         *id = new_id[*id as usize] as i32;

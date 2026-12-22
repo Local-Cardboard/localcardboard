@@ -1,7 +1,11 @@
 use serde_json::Value;
 
 use crate::format::Snapshot;
-use crate::layout::{CardView, META_JSON, StockView};
+use crate::layout::{
+    COLOUR_MASKS, CardView, FINISH_ETCHED, META_JSON, PRICE_STEPS, StockView, is_printing_column,
+};
+use crate::postings::{LISTED, Postings};
+use crate::query::{get, rows::TOO_LONG};
 use crate::suggest::index;
 use crate::{Result, bail};
 
@@ -31,6 +35,13 @@ fn ascending<T: Ord>(name: &str, items: &[T]) -> Result<()> {
         bail!("{name} isn't strictly ascending");
     }
     Ok(())
+}
+
+/// The texts of a string pool.
+fn pooled<'a>(off: &[u32], bytes: &'a [u8]) -> Vec<&'a [u8]> {
+    off.windows(2)
+        .map(|w| &bytes[w[0] as usize..w[1] as usize])
+        .collect()
 }
 
 fn zero_tail(name: &str, bits: &[u64], rows: usize, items: usize) -> Result<()> {
@@ -184,6 +195,31 @@ fn check_suggest(card: &CardView) -> Result<()> {
     Ok(())
 }
 
+/// Checks that each printing is listed once and lies where builder::order puts it.
+fn check_order(card: &CardView) -> Result<()> {
+    let mut sids = card.p_sid.to_vec();
+    sids.sort_unstable();
+    ascending("p.sid, once sorted,", &sids)?;
+    let (mut before, mut seen) = (None, vec![false; card.card_rank.len()]);
+    for run in card.p_card.chunk_by(|a, b| a == b).scan(0, |at, run| {
+        *at += run.len();
+        Some(*at - run.len()..*at)
+    }) {
+        let id = card.p_card[run.start] as usize;
+        if std::mem::replace(&mut seen[id], true) {
+            bail!("card {id}'s printings aren't together");
+        }
+        let name = card.p_name_rank[run.clone()].iter().min();
+        let key = (name, card.card_rank[id]);
+        if before.is_some_and(|before| before >= key) {
+            bail!("printing {} isn't in name order", run.start);
+        }
+        before = Some(key);
+        ascending("a card's rank.tail", &card.rank_tail[run])?;
+    }
+    Ok(())
+}
+
 pub fn check(snapshot: &Snapshot) -> Result<()> {
     snapshot.verify_checksums()?;
     let counts = &snapshot.directory().counts;
@@ -197,8 +233,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     for (name, len) in card.lengths().into_iter().chain(stock.lengths()) {
         let want = match name {
             "p.illus_off" | "stock.line_start" => Some(n + 1),
-            "p.illus_items" => None,
-            _ if name.starts_with("p.") || name.starts_with("rank.") => Some(n),
+            _ if is_printing_column(name) => Some(n),
             _ if name.starts_with("bits.") => Some(words),
             "card.key" | "card.rank" | "card.prints" | "card.paper_prints" | "card.sets"
             | "card.paper_sets" | "card.illustrations" => Some(counts.cards as usize),
@@ -208,6 +243,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             "closed.null" => Some(counts.closed_with_nulls as usize * words),
             "str.flags" => Some(counts.strings as usize),
             "stock.shop_bits" => Some(line_words * counts.shops as usize),
+            "stock.shop_printings" => Some(words * counts.shops as usize),
             _ if name.starts_with("name.") => Some(counts.names as usize),
             _ if name.starts_with("shop.")
                 && !name.contains(".off")
@@ -231,7 +267,8 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ("tup", card.tup_off, card.tup_items.len()),
         ("ntup", card.ntup_off, card.ntup_items.len()),
         ("p.illus", card.p_illus_off, card.p_illus_items.len()),
-        ("image", card.image_off, card.image_bytes.len()),
+        ("row", card.row_off, card.row_json.len()),
+        ("image", card.image_off, card.image_json.len()),
         (
             "illus.print",
             card.illus_print_off,
@@ -246,6 +283,16 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             "idx.folded_names",
             card.idx_folded_names_off,
             card.idx_folded_names_items.len(),
+        ),
+        ("types", card.types_off, card.types_bytes.len()),
+        ("stats", card.stats_off, card.stats_values.len()),
+        ("names", card.names_off, card.names_bytes.len()),
+        ("flavors", card.flavors_off, card.flavors_bytes.len()),
+        ("oracle", card.oracle_off, card.oracle_bytes.len()),
+        (
+            "oracle.trigram",
+            card.oracle_trigram_off,
+            card.oracle_trigram_items.len(),
         ),
         (
             "shop.slug",
@@ -281,6 +328,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             counts.illustrations as usize,
         ),
         ("cn.off", card.cn_off, card.cn_ids.len()),
+        ("row.off", card.row_off, n),
         ("image.off", card.image_off, n),
         ("tag.name_off", card.tag_name_off, card.tag_name_keys.len()),
         ("tag.child_off", card.tag_child_off, counts.tags as usize),
@@ -298,16 +346,11 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             bail!("{name} holds {} offsets for {rows} rows", off.len());
         }
     }
-    let strings: Vec<&[u8]> = card
-        .str_off
-        .windows(2)
-        .map(|w| &card.str_bytes[w[0] as usize..w[1] as usize])
-        .collect();
+    let strings = pooled(card.str_off, card.str_bytes);
     ascending("str", &strings)?;
     if let Some(bad) = strings.iter().find(|s| std::str::from_utf8(s).is_err()) {
         bail!("string {:?} isn't UTF-8", String::from_utf8_lossy(bad));
     }
-    ascending("p.sid", card.p_sid)?;
     ascending("tag.id", card.tag_id)?;
     ascending("tag.name_keys", card.tag_name_keys)?;
     ascending("idx.folded_names.keys", card.idx_folded_names_keys)?;
@@ -429,12 +472,25 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             counts.shops as usize,
             counts.lines as usize,
         ),
+        (
+            "stock.shop_printings",
+            stock.stock_shop_printings,
+            counts.shops as usize,
+            n,
+        ),
     ] {
         zero_tail(name, bits, rows, items)?;
     }
+    check_order(&card)?;
+    check_terms(&card, &stock, n)?;
     check_suggest(&card)?;
-    if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
-        bail!("stock lines aren't in printing order");
+    for (i, ends) in stock.stock_line_start.windows(2).enumerate() {
+        let lines = &stock.stock_printing[ends[0] as usize..ends[1] as usize];
+        if lines.iter().any(|&printing| printing as usize != i)
+            || get(stock.stock_with_lines, i) == lines.is_empty()
+        {
+            bail!("printing {i}'s listings aren't where stock.line_start says");
+        }
     }
     let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
     let sets = meta["sets"]["code"].as_array().map_or(0, Vec::len);
@@ -453,6 +509,119 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     Ok(())
 }
 
+/// Checks that postings give each index as many terms as `terms` does, and that they
+/// hold no row past `rows`.
+fn check_postings(name: &str, postings: &Postings, rows: usize, terms: &[usize]) -> Result<()> {
+    let part = |part: &str| format!("{name}.{part}");
+    let mut starts = vec![0];
+    for count in terms {
+        starts.push(starts[starts.len() - 1] + *count as u32);
+    }
+    if postings.first != starts {
+        bail!("{} is {:?}, not {starts:?}", part("first"), postings.first);
+    }
+    let total: usize = terms.iter().sum();
+    if postings.place.len() != total || postings.off.len() != total + 1 {
+        bail!("{name} doesn't have a place and a list for each of its {total} terms");
+    }
+    let mut bitsets = 0;
+    for &place in postings.place.iter().filter(|&&place| place != LISTED) {
+        if place != bitsets {
+            bail!("{} holds {place}, not {bitsets}", part("place"));
+        }
+        bitsets += 1;
+    }
+    if postings.bits.len() != bitsets as usize * postings.words {
+        bail!("{} doesn't hold {bitsets} bitsets", part("bits"));
+    }
+    zero_tail(&part("bits"), postings.bits, bitsets as usize, rows)?;
+    offsets(name, postings.off, postings.items.len())?;
+    below(&part("items"), postings.items, rows as u64, false)?;
+    rising_runs(&part("items"), postings.off, postings.items)
+}
+
+/// Checks what searches look terms up in.
+fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<()> {
+    let texts = |off: &[u32]| off.len() - 1;
+    let colours = 1 + 32 + COLOUR_MASKS.len();
+    let (values, oracle_words) = (card.stats_values.len(), texts(card.oracle_off));
+    let terms = [
+        1 + texts(card.types_off),
+        colours,
+        colours,
+        1 + 64,
+        3 * values,
+        4,
+        36,
+        2,
+        card.idx_folded_name_ids.len(),
+        2 * texts(card.flavors_off),
+        oracle_words,
+    ];
+    if texts(card.names_off) != card.idx_folded_name_ids.len() {
+        bail!("names.off doesn't give each folded name its text");
+    }
+    check_postings("terms", &card.postings(), printings, &terms)?;
+    ascending("types", &pooled(card.types_off, card.types_bytes))?;
+    if card.stats_off.len() != 5 {
+        bail!("stats.off holds {} offsets, not 5", card.stats_off.len());
+    }
+    for w in card.stats_off.windows(2) {
+        let values = &card.stats_values[w[0] as usize..w[1] as usize];
+        if values.iter().any(|v| v.is_nan()) || !values.is_sorted_by(|a, b| a < b) {
+            bail!("stats.values aren't numbers in order");
+        }
+    }
+    for (name, off, bytes) in [
+        ("names", card.names_off, card.names_bytes),
+        ("flavors", card.flavors_off, card.flavors_bytes),
+        ("oracle", card.oracle_off, card.oracle_bytes),
+    ] {
+        let nuls = memchr::memchr_iter(0, bytes).map(|at| at as u32 + 1);
+        if !nuls.eq(off[1..].iter().copied()) {
+            bail!("{name}'s texts don't each end at their only NUL");
+        }
+    }
+    ascending("oracle.trigram.keys", card.oracle_trigram_keys)?;
+    if card.oracle_trigram_off.len() != card.oracle_trigram_keys.len() + 1 {
+        bail!("oracle.trigram.off doesn't give each key its words");
+    }
+    let (off, items) = (card.oracle_trigram_off, card.oracle_trigram_items);
+    below("oracle.trigram.items", items, oracle_words as u64, false)?;
+    rising_runs("oracle.trigram.items", off, items)?;
+
+    let lines = stock.stock_printing.len();
+    let langs = pooled(stock.stock_langs_off, stock.stock_langs_bytes);
+    ascending("stock.langs", &langs)?;
+    let terms = [usize::from(FINISH_ETCHED) + 1, langs.len()];
+    check_postings("line_terms", &stock.postings(), lines, &terms)?;
+    let priced = stock.priced_lines;
+    below("priced.lines", priced, lines as u64, false)?;
+    let price = |&l: &u32| (stock.stock_price_cents[l as usize], l);
+    let cheapest = priced.first().map_or(0, |l| price(l).0);
+    if cheapest < 0 || !priced.is_sorted_by(|a, b| price(a) < price(b)) {
+        bail!("priced.lines aren't lines with a price, cheapest first");
+    }
+    let mut unpriced = priced.len() as u32..;
+    for (l, &rank) in stock.stock_price_rank.iter().enumerate() {
+        let is_place = if stock.stock_price_cents[l] < 0 {
+            unpriced.next() == Some(rank)
+        } else {
+            priced.get(rank as usize) == Some(&(l as u32))
+        };
+        if !is_place {
+            bail!("stock.price_rank holds {rank} for listing {l}, which isn't its place");
+        }
+    }
+    if (stock.stock_text[priced.len()..].iter()).any(|text| text[15] >= TOO_LONG) {
+        bail!("stock.text leaves out the text of a listing with no price");
+    }
+    if stock.priced_bits.len() != PRICE_STEPS * lines.div_ceil(64) {
+        bail!("priced.bits doesn't hold {PRICE_STEPS} bitsets");
+    }
+    zero_tail("priced.bits", stock.priced_bits, PRICE_STEPS, lines)
+}
+
 fn has_arrival_flags(meta: &Value, shops: usize) -> bool {
     meta["shops"]["arrived"]
         .as_array()
@@ -468,6 +637,7 @@ mod tests {
     use super::*;
     use crate::format::{self, Counts, Generation};
     use crate::layout::CardSections;
+    use crate::postings::Builder;
     use crate::testing::{TempDir, empty_sections};
 
     fn checked(damage: impl FnOnce(&mut CardSections)) -> Result<()> {
@@ -593,6 +763,79 @@ mod tests {
             dangling.unwrap_err().0,
             "tag.child_items holds 1, which indexes none of its 1 rows"
         );
+    }
+
+    #[test]
+    fn refuses_damaged_postings() {
+        let mut terms = Builder::new(130);
+        terms.start(0);
+        terms.add(&[0, 64, 128, 129]);
+        terms.add(&[5, 129]);
+        let (first, place, bits, off, items) = terms.finish().unwrap();
+        let whole = Postings {
+            words: 3,
+            first: &first,
+            place: &place,
+            bits: &bits,
+            off: &off,
+            items: &items,
+        };
+        let refused = |postings: &Postings| check_postings("terms", postings, 130, &[2]).is_err();
+        assert!(!refused(&whole));
+        let damaged = [
+            (
+                "too few terms",
+                Postings {
+                    first: &[0, 1],
+                    ..whole
+                },
+            ),
+            (
+                "no such bitset",
+                Postings {
+                    place: &[1, LISTED],
+                    ..whole
+                },
+            ),
+            (
+                "half a bitset",
+                Postings {
+                    bits: &bits[1..],
+                    ..whole
+                },
+            ),
+            (
+                "a row past the last",
+                Postings {
+                    bits: &[1, 1, 1 << 2],
+                    ..whole
+                },
+            ),
+            (
+                "a list past the last",
+                Postings {
+                    off: &[0, 0, 3],
+                    ..whole
+                },
+            ),
+            (
+                "a listed row past the last",
+                Postings {
+                    items: &[5, 130],
+                    ..whole
+                },
+            ),
+            (
+                "a row twice",
+                Postings {
+                    items: &[5, 5],
+                    ..whole
+                },
+            ),
+        ];
+        for (what, postings) in damaged {
+            assert!(refused(&postings), "{what}");
+        }
     }
 
     #[test]

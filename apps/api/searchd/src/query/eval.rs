@@ -1,15 +1,23 @@
+use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::time::{Duration, Instant};
 
 use memchr::memmem;
 
+use super::bits;
 use super::decimal::ExactNumber;
 use super::matcher::{Matcher, matches, matches_raw};
-use super::ops::{Against, By, Cmp, LangFilter, MANA_CAP, NumCol, Op, Side, colour_bit};
-use super::{
-    Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, Tri, and3, fail, get, ones, or3, set, tri,
+use super::ops::{
+    Against, By, Cmp, LangFilter, MANA_CAP, NumCol, ORACLE_TEXT, Op, Side, colour_bit,
 };
-use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
-use crate::loaded::Marks;
+use super::results::shop_rows;
+use super::texts::{Texts, Trigrams};
+use super::{Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, and3, fail, get, ones, or3, set, tri};
+use crate::layout::{
+    COLOUR_MASKS, CardIndex, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, LineIndex, PRICE_STEPS,
+    StockView,
+};
+use crate::loaded::{self, Marks};
 
 const WORDS_A_LOOK: usize = 64;
 
@@ -17,28 +25,27 @@ pub(super) fn each(
     words: usize,
     deadline: Instant,
     dom: &[u64],
+    want: bool,
     mut f: impl FnMut(usize) -> Res<u8>,
-) -> Res<Tri> {
-    let (mut t, mut fb) = (vec![0u64; words], vec![0u64; words]);
+) -> Res<Bits> {
+    let target = if want { T } else { F };
+    let mut out = vec![0u64; words];
     for (w, &word) in dom.iter().enumerate() {
         if w % WORDS_A_LOOK == WORDS_A_LOOK - 1 && Instant::now() > deadline {
             return Err(Stop::TimedOut);
         }
-        let (mut m, mut ta, mut fa) = (word, 0u64, 0u64);
+        let (mut m, mut acc) = (word, 0u64);
         while m != 0 {
             let low = m.isolate_lowest_one();
             let i = w << 6 | m.trailing_zeros() as usize;
             m ^= low;
-            match f(i)? {
-                T => ta |= low,
-                F => fa |= low,
-                _ => {}
+            if f(i)? == target {
+                acc |= low;
             }
         }
-        t[w] = ta;
-        fb[w] = fa;
+        out[w] = acc;
     }
-    Ok(Tri::new(t, fb))
+    Ok(out)
 }
 
 fn of_id(id: i32, f: impl FnOnce(usize) -> bool) -> u8 {
@@ -54,7 +61,7 @@ fn mark_into(need: &mut [u64], col: &[i32], dom: &[u64]) {
 }
 
 fn broad(q: &Q, dom: &[u64]) -> bool {
-    2 * dom.iter().map(|x| x.count_ones() as usize).sum::<usize>() > q.n
+    2 * bits::count(dom) > q.n
 }
 
 fn marked(col: &[i32], dom: &[u64], n: usize) -> Bits {
@@ -347,98 +354,408 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     seen
 }
 
-pub(super) fn name_plain_scan(
+/// Whether `hay` holds `needle`. Quicker for one short text than building a Finder.
+#[inline]
+fn holds_bytes(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    let Some(limit) = hay.len().checked_sub(needle.len()) else {
+        return false;
+    };
+    let end = limit + 1;
+    let mut at = 0;
+    while let Some(pos) = memchr::memchr(first, &hay[at..end]) {
+        let start = at + pos + 1;
+        if hay[start..start + rest.len()] == *rest {
+            return true;
+        }
+        at = start;
+    }
+    false
+}
+
+/// What `name_plain_word` looks for, and the last names it looked at with their answers. A
+/// card's printings share a name and lie together.
+struct PlainScan<'a> {
+    folded: &'a [u8],
+    matched: &'a [u8],
+    trigram: bool,
+    more: bool,
+    target: u8,
+    last_folded: (i32, bool),
+    last_matched: (i32, bool),
+}
+
+/// The printings of one word of the domain that answer `scan.target`. Kept out of line so
+/// that skipping empty words stays quick.
+#[inline(never)]
+fn name_plain_word(q: &mut Q, w: usize, mut m: u64, scan: &mut PlainScan<'_>) -> Res<u64> {
+    let c = q.c;
+    let cached = |id: i32, needle: &[u8], last: &mut (i32, bool)| {
+        if id < 0 {
+            return NUL;
+        }
+        if id == last.0 {
+            return tri(last.1);
+        }
+        let hit = holds_bytes(loaded::text(c, id as usize), needle);
+        *last = (id, hit);
+        tri(hit)
+    };
+    let mut acc = 0u64;
+    while m != 0 {
+        q.clock.tick()?;
+        let low = m.isolate_lowest_one();
+        let i = w << 6 | m.trailing_zeros() as usize;
+        m ^= low;
+        let in_name = cached(c.p_folded_name[i], scan.folded, &mut scan.last_folded);
+        let name_more = if scan.more && in_name != F {
+            cached(c.p_name_matched[i], scan.matched, &mut scan.last_matched)
+        } else {
+            T
+        };
+        let shown = c.p_flavor_present[i];
+        let (in_flavor, flavor_more) = if shown == F {
+            (F, T)
+        } else {
+            let fl = of_id(c.p_flavor_folded[i], |id| {
+                holds_bytes(loaded::text(c, id), scan.folded)
+            });
+            let fm = if scan.more && fl != F {
+                of_id(c.p_flavor_whole_matched[i], |id| {
+                    holds_bytes(loaded::text(c, id), scan.matched)
+                })
+            } else {
+                T
+            };
+            (fl, fm)
+        };
+        if super::name_index::plain_tri(
+            shown,
+            scan.trigram,
+            in_name,
+            in_flavor,
+            name_more,
+            flavor_more,
+        ) == scan.target
+        {
+            acc |= low;
+        }
+    }
+    Ok(acc)
+}
+
+pub(crate) fn name_plain_scan(
     q: &mut Q,
     folded: &[u8],
     matched: &[u8],
     trigram: bool,
     more: bool,
     dom: &[u64],
-) -> Res<Tri> {
-    let c = q.c;
-    let s = q.strings();
-    let mut nf = vec![0; s.div_ceil(64)];
-    mark_into(&mut nf, c.p_folded_name, dom);
-    mark_into(&mut nf, c.p_flavor_folded, dom);
-    let vf = holding(q, &nf, folded)?;
-    let vm = if more {
-        let mut nm = vec![0; s.div_ceil(64)];
-        mark_into(&mut nm, c.p_name_matched, dom);
-        mark_into(&mut nm, c.p_flavor_whole_matched, dom);
-        holding(q, &nm, matched)?
-    } else {
-        Vec::new()
+    want: bool,
+) -> Res<Bits> {
+    q.clock.check()?;
+    let mut out = vec![0u64; q.w];
+    let mut scan = PlainScan {
+        folded,
+        matched,
+        trigram,
+        more,
+        target: if want { T } else { F },
+        last_folded: (-1, false),
+        last_matched: (-1, false),
     };
-    each(q.w, q.clock.deadline(), dom, |i| {
-        let in_name = of_id(c.p_folded_name[i], |id| get(&vf, id));
-        let in_flavor = of_id(c.p_flavor_folded[i], |id| get(&vf, id));
-        let (name_more, flavor_more) = if more {
-            (
-                of_id(c.p_name_matched[i], |id| get(&vm, id)),
-                of_id(c.p_flavor_whole_matched[i], |id| get(&vm, id)),
-            )
-        } else {
-            (T, T)
-        };
-        Ok(super::name_index::plain_tri(
-            c.p_flavor_present[i],
-            trigram,
-            in_name,
-            in_flavor,
-            name_more,
-            flavor_more,
-        ))
-    })
+    for (chunk, words) in dom.chunks(4).enumerate() {
+        if words.iter().fold(0, |any, word| any | word) == 0 {
+            continue;
+        }
+        for (at, &word) in words.iter().enumerate().filter(|&(_, &word)| word != 0) {
+            let w = chunk * 4 + at;
+            out[w] = name_plain_word(q, w, word, &mut scan)?;
+        }
+    }
+    Ok(out)
 }
 
-pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
+/// The type words both patterns look for, or None if either looks for anything else. A
+/// word with other punctuation than a type can have needs the patterns themselves.
+fn parse_type_known_words(line: &Matcher, given: &Matcher) -> Option<Vec<String>> {
+    let (line, true, false) = line.re_parts()? else {
+        return None;
+    };
+    let (given, true, false) = given.re_parts()? else {
+        return None;
+    };
+    let words = line.strip_prefix(r"(^|\s)(")?.strip_suffix(r")(\s|$)")?;
+    let same = given
+        .strip_prefix(r"(^|\n)~ is also an? ([^.\n]*[ ,])?(")?
+        .strip_suffix(r")([ ,.\n]|$)")?;
+    let in_type = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'\'');
+    let is_type = |word: &str| !word.is_empty() && word.bytes().all(in_type);
+    (words == same && words.split('|').all(is_type))
+        .then(|| words.split('|').map(str::to_ascii_lowercase).collect())
+}
+
+/// Answers a leaf from `terms` of the printings' postings. `unknown` is the term of those
+/// it can't tell about.
+fn printings<'a>(
+    q: &Q<'a>,
+    terms: impl IntoIterator<Item = usize>,
+    unknown: Option<usize>,
+    dom: &[u64],
+    want: bool,
+) -> Cow<'a, [u64]> {
+    let postings = q.c.postings();
+    if want {
+        postings.any(terms)
+    } else {
+        postings.none(terms.into_iter().chain(unknown), dom).into()
+    }
+}
+
+fn type_words<'a>(q: &Q<'a>, words: &[String], dom: &[u64], want: bool) -> Cow<'a, [u64]> {
+    let c = q.c;
+    let unknown = c.postings().terms(CardIndex::Types as usize).start;
+    let found = words
+        .iter()
+        .filter_map(|word| loaded::pool_find(c.types_off, c.types_bytes, word.as_bytes()))
+        .map(|word| unknown + 1 + word as usize);
+    printings(q, found, Some(unknown), dom, want)
+}
+
+pub(crate) fn eval_type_known_scan(
+    q: &mut Q,
+    line: &Matcher,
+    given: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Res<Bits> {
     let c = q.c;
     let w = q.w;
     let end = q.clock.deadline();
+    let lines = matching(q, &marked(c.p_type_line, dom, q.strings()), line)?;
+    let mut memo = Memo::new(q.tuples());
+    let mut joined = Vec::new();
+    let also_a = memmem::Finder::new(b"~ is also a");
+    let mut clock = std::mem::replace(&mut q.clock, Clock::new(Duration::ZERO));
+    let qr = &*q;
+    let r = each(w, end, dom, want, |i| {
+        let a = of_id(c.p_type_line[i], |id| get(&lines, id));
+        let tt = c.p_f_tilde[i];
+        let b = if tt < 0 {
+            NUL
+        } else if !get(c.bits_also_a, i) {
+            F
+        } else {
+            let t = tt as usize;
+            let v = match memo.get(t) {
+                Some(v) => v,
+                None => {
+                    tuple_joined(qr, t, &mut joined);
+                    let v =
+                        also_a.find(&joined).is_some() && matches_raw(&mut clock, given, &joined)?;
+                    memo.put(t, v);
+                    v
+                }
+            };
+            tri(v)
+        };
+        Ok(or3(a, b))
+    });
+    q.clock = clock;
+    r
+}
+
+/// The printings with a colour value `table` allows.
+fn colours<'a>(
+    q: &Q<'a>,
+    index: CardIndex,
+    table: &[bool; 256],
+    dom: &[u64],
+    want: bool,
+) -> Cow<'a, [u64]> {
+    let unknown = q.c.postings().terms(index as usize).start;
+    let values = if index == CardIndex::Mana { 64 } else { 32 };
+    let allowed = (0..values)
+        .filter(|&v| table[v])
+        .fold(0u64, |allowed, v| allowed | 1 << v);
+    let common = |mask: &u32| index != CardIndex::Mana && u64::from(*mask) == allowed;
+    if let Some(at) = COLOUR_MASKS.iter().position(common) {
+        let term = unknown + 1 + values + at;
+        return printings(q, [term], Some(unknown), dom, want);
+    }
+    // A printing has one identity and makes one group of colours, so the fewer values
+    // answer.
+    let one_each = index != CardIndex::FaceColours;
+    let (some, want) = if one_each && allowed.count_ones() as usize > values / 2 {
+        (!allowed & (!0 >> (64 - values)), !want)
+    } else {
+        (allowed, want)
+    };
+    let terms = ones(std::slice::from_ref(&some)).map(|v| unknown + 1 + v);
+    printings(q, terms, Some(unknown), dom, want)
+}
+
+/// The printings with a stat that compares so with a number, or None against another stat.
+fn stat<'a>(q: &Q<'a>, side: Side, by: &By, dom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
+    let Against::Number(number) = by.against else {
+        return None;
+    };
+    let column = match side {
+        Side::Mv => 0,
+        Side::Pow => 1,
+        Side::Tou => 2,
+        Side::Loy => 3,
+        Side::Pt => return None,
+    };
+    let c = q.c;
+    let from = c.stats_off[column] as usize;
+    let values = &c.stats_values[from..c.stats_off[column + 1] as usize];
+    let first = c.postings().terms(CardIndex::Stats as usize).start + 3 * from;
+    let below = values.partition_point(|&v| number.cmp_f64(v) == Some(Ordering::Less));
+    let up_to = values.partition_point(|&v| number.cmp_f64(v) != Some(Ordering::Greater));
+    let at_least = |k: usize| (k < values.len()).then_some(first + 3 * k);
+    let before = |k: usize| k.checked_sub(1).map(|k| first + 3 * k + 1);
+    let is_number = number.cmp_f64(0.0).is_some();
+    let terms = match by.cmp {
+        _ if !is_number => [None, None],
+        Cmp::Ge => [at_least(below), None],
+        Cmp::Gt => [at_least(up_to), None],
+        Cmp::Le => [before(up_to), None],
+        Cmp::Lt => [before(below), None],
+        Cmp::Eq => [(below < up_to).then_some(first + 3 * below + 2), None],
+        Cmp::Ne => [before(below), at_least(up_to)],
+    };
+    Some(printings(q, terms.into_iter().flatten(), None, dom, want))
+}
+
+/// The printings whose oracle text holds what `m` finds, or None unless that's within a
+/// word.
+fn oracle_word<'a>(q: &Q<'a>, m: &Matcher, dom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
+    let part = m.word_part()?;
+    let c = q.c;
+    let words = Texts {
+        off: c.oracle_off,
+        bytes: c.oracle_bytes,
+    };
+    let finder = memmem::Finder::new(&part);
+    let first = c.postings().terms(CardIndex::Oracle as usize).start;
+    let found: Vec<usize> = if part.len() < 3 {
+        words.holding(&finder).collect()
+    } else {
+        let trigrams = Trigrams {
+            keys: c.oracle_trigram_keys,
+            off: c.oracle_trigram_off,
+            items: c.oracle_trigram_items,
+        };
+        let held = trigrams
+            .holding(&part)
+            .into_iter()
+            .map(|word| word as usize);
+        held.filter(|&word| part.len() == 3 || finder.find(words.get(word)).is_some())
+            .collect()
+    };
+    let terms = found.into_iter().map(|word| first + word);
+    Some(printings(q, terms, None, dom, want))
+}
+
+pub(crate) fn eval_faces_scan(
+    q: &mut Q,
+    col: &[i32],
+    at: usize,
+    m: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Res<Bits> {
+    let loaded = q.loaded;
+    let val_t = if broad(q, dom) {
+        let marks = loaded.face_marks[at].get_or_init(|| {
+            let tuples = marked(col, &q.all(), q.tuples());
+            Marks {
+                strings: tuple_strings(q, &tuples),
+                tuples,
+            }
+        });
+        let val = matching(q, &marks.strings, m)?;
+        tuples_holding(q, &marks.tuples, &val)
+    } else {
+        let need_t = marked(col, dom, q.tuples());
+        let val = matching(q, &tuple_strings(q, &need_t), m)?;
+        tuples_holding(q, &need_t, &val)
+    };
+    each(q.w, q.clock.deadline(), dom, want, |i| {
+        Ok(tri(col[i] >= 0 && get(&val_t, col[i] as usize)))
+    })
+}
+
+pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<Cow<'a, [u64]>> {
+    let c = q.c;
+    let w = q.w;
+    let end = q.clock.deadline();
+    let target = if want { T } else { F };
     Ok(match op {
-        Op::Const(v) => {
-            let all = q.all();
-            match *v {
-                T => Tri::new(all, q.zeros()),
-                F => Tri::new(q.zeros(), all),
-                _ => Tri::new(q.zeros(), q.zeros()),
+        Op::Const(v) => Cow::Owned(if *v == target {
+            dom.to_vec()
+        } else {
+            q.zeros()
+        }),
+        Op::Closed(k) => {
+            let t = &c.closed_true[k * w..(k + 1) * w];
+            if want {
+                Cow::Borrowed(t)
+            } else {
+                let null = c.closed_null_index[*k];
+                let f = if null >= 0 {
+                    let nb = &c.closed_null[null as usize * w..(null as usize + 1) * w];
+                    (0..w).map(|x| dom[x] & !t[x] & !nb[x]).collect()
+                } else {
+                    (0..w).map(|x| dom[x] & !t[x]).collect()
+                };
+                Cow::Owned(f)
             }
         }
-        Op::Closed(k) => {
-            let t = c.closed_true[k * w..(k + 1) * w].to_vec();
-            let all = q.all();
-            let null = c.closed_null_index[*k];
-            let f = (0..w)
-                .map(|x| {
-                    let n = if null >= 0 {
-                        c.closed_null[null as usize * w + x]
-                    } else {
-                        0
-                    };
-                    all[x] & !t[x] & !n
-                })
-                .collect();
-            Tri::new(t, f)
+        Op::NameExact { matched, folded } => {
+            // Neighbouring printings mostly share their names.
+            let (mut names, mut is_name) = (-1, NUL);
+            Cow::Owned(each(w, end, dom, want, |i| {
+                let t = c.p_exact_names[i];
+                if t != names {
+                    names = t;
+                    is_name = of_id(t, |t| q.tuple(t).iter().any(|&id| Some(id) == *matched));
+                }
+                if c.p_flavor_present[i] == F {
+                    return Ok(is_name);
+                }
+                let in_flavor = and3(
+                    and3(
+                        c.p_flavor_present[i],
+                        of_id(c.p_flavor_folded[i], |id| *folded == Some(id as i32)),
+                    ),
+                    of_id(c.p_flavor_whole_matched[i], |id| {
+                        *matched == Some(id as i32)
+                    }),
+                );
+                Ok(or3(is_name, in_flavor))
+            })?)
         }
-        Op::NameExact { matched, folded } => each(w, end, dom, |i| {
-            let t = c.p_exact_names[i];
-            let is_name = of_id(t, |t| q.tuple(t).iter().any(|&id| Some(id) == *matched));
-            let in_flavor = and3(
-                and3(
-                    c.p_flavor_present[i],
-                    of_id(c.p_flavor_folded[i], |id| *folded == Some(id as i32)),
-                ),
-                of_id(c.p_flavor_whole_matched[i], |id| {
-                    *matched == Some(id as i32)
-                }),
-            );
-            Ok(or3(is_name, in_flavor))
-        })?,
         Op::NameQuoted {
             folded,
             typed,
             trigram,
         } => {
+            // A printing matches only if its folded name holds `folded`, which the postings know.
+            let (mut dom, mut failed) = (Cow::Borrowed(dom), None);
+            if super::name_index::fits(folded, *trigram, false, &dom) {
+                let held = super::name_index::plain(q, folded, *trigram, &dom, want)?;
+                if want {
+                    dom = bits::both(&dom, &held).into();
+                } else {
+                    dom = without(&dom, &held).into();
+                    failed = Some(held);
+                }
+            }
+            let dom = &*dom;
             let s = q.strings();
             let (mut nf, mut nt) = (vec![0; s.div_ceil(64)], vec![0; s.div_ceil(64)]);
             mark_into(&mut nf, c.p_folded_name, dom);
@@ -447,7 +764,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             mark_into(&mut nt, c.p_flavor_front_phrase, dom);
             let vf = holding(q, &nf, folded)?;
             let vt = holding(q, &nt, typed)?;
-            each(w, end, dom, |i| {
+            let mut found = each(w, end, dom, want, |i| {
                 let in_name = and3(
                     of_id(c.p_folded_name[i], |id| get(&vf, id)),
                     of_id(c.p_name_phrase[i], |id| get(&vt, id)),
@@ -469,22 +786,28 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                     in_flavor = F;
                 }
                 Ok(or3(in_name, in_flavor))
-            })?
+            })?;
+            if let Some(failed) = failed {
+                bits::or(&mut found, &failed);
+            }
+            Cow::Owned(found)
         }
         Op::NamePlain {
             folded,
             trigram,
             more,
             ..
-        } if super::name_index::fits(q, folded, *more, dom) => {
-            super::name_index::plain(q, folded, *trigram, dom)?
+        } if super::name_index::fits(folded, *trigram, *more, dom) => {
+            super::name_index::plain(q, folded, *trigram, dom, want)?
         }
         Op::NamePlain {
             folded,
             matched,
             trigram,
             more,
-        } => name_plain_scan(q, folded, matched, *trigram, *more, dom)?,
+        } => Cow::Owned(name_plain_scan(
+            q, folded, matched, *trigram, *more, dom, want,
+        )?),
         Op::StrCol { col, at, m } => {
             let loaded = q.loaded;
             let val = if broad(q, dom) {
@@ -494,28 +817,20 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             } else {
                 matching(q, &marked(col, dom, q.strings()), m)?
             };
-            each(w, end, dom, |i| Ok(of_id(col[i], |id| get(&val, id))))?
+            Cow::Owned(each(w, end, dom, want, |i| {
+                Ok(of_id(col[i], |id| get(&val, id)))
+            })?)
         }
         Op::Faces { col, at, m } => {
-            let loaded = q.loaded;
-            let val_t = if broad(q, dom) {
-                let marks = loaded.face_marks[*at].get_or_init(|| {
-                    let tuples = marked(col, &q.all(), q.tuples());
-                    Marks {
-                        strings: tuple_strings(q, &tuples),
-                        tuples,
-                    }
-                });
-                let val = matching(q, &marks.strings, m)?;
-                tuples_holding(q, &marks.tuples, &val)
+            let word = if *at == ORACLE_TEXT {
+                oracle_word(q, m, dom, want)
             } else {
-                let need_t = marked(col, dom, q.tuples());
-                let val = matching(q, &tuple_strings(q, &need_t), m)?;
-                tuples_holding(q, &need_t, &val)
+                None
             };
-            each(w, end, dom, |i| {
-                Ok(tri(col[i] >= 0 && get(&val_t, col[i] as usize)))
-            })?
+            match word {
+                Some(printings) => printings,
+                None => Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?),
+            }
         }
         Op::FlavorRe(m) => {
             let normal = q.loaded.normal;
@@ -548,7 +863,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 }
             }
             let v_front = matching(q, &n_front, m)?;
-            each(w, end, dom, |i| {
+            Cow::Owned(each(w, end, dom, want, |i| {
                 let first = first_flavor(i);
                 Ok(if first < 0 || !get(&v_first, first as usize) {
                     F
@@ -558,53 +873,18 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                     let front = c.p_front_flavor[i];
                     tri(front >= 0 && get(&v_front, front as usize))
                 })
-            })?
+            })?)
         }
-        Op::TypeKnown { line, given } => {
-            let lines = matching(q, &marked(c.p_type_line, dom, q.strings()), line)?;
-            let mut memo = Memo::new(q.tuples());
-            let mut joined = Vec::new();
-            let also_a = memmem::Finder::new(b"~ is also a");
-            let mut clock = std::mem::replace(&mut q.clock, Clock::new(Duration::ZERO));
-            let qr = &*q;
-            let r = each(w, end, dom, |i| {
-                let a = of_id(c.p_type_line[i], |id| get(&lines, id));
-                let tt = c.p_f_tilde[i];
-                let b = if tt < 0 {
-                    NUL
-                } else if !get(c.bits_also_a, i) {
-                    F
-                } else {
-                    let t = tt as usize;
-                    let v = match memo.get(t) {
-                        Some(v) => v,
-                        None => {
-                            tuple_joined(qr, t, &mut joined);
-                            let v = also_a.find(&joined).is_some()
-                                && matches_raw(&mut clock, given, &joined)?;
-                            memo.put(t, v);
-                            v
-                        }
-                    };
-                    tri(v)
-                };
-                Ok(or3(a, b))
-            });
-            q.clock = clock;
-            r?
-        }
-        Op::TupleHas { col, id } => each(w, end, dom, |i| {
+        Op::TypeKnown { line, given } => match parse_type_known_words(line, given) {
+            Some(words) => type_words(q, &words, dom, want),
+            None => Cow::Owned(eval_type_known_scan(q, line, given, dom, want)?),
+        },
+        Op::TupleHas { col, id } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(of_id(col[i], |t| {
                 id.is_some_and(|id| q.tuple(t).contains(&id))
             }))
-        })?,
-        Op::ColourByte(col, table) => each(w, end, dom, |i| Ok(of_id(col[i], |v| table[v & 255])))?,
-        Op::ColourFaces(table) => each(w, end, dom, |i| {
-            Ok(tri(q
-                .ntuple(c.p_face_colors[i])
-                .iter()
-                .any(|&b| !b.is_nan() && table[(b as i64 & 255) as usize])))
-        })?,
+        })?),
+        Op::Colours(index, table) => colours(q, *index, table, dom, want),
         Op::Mana {
             cmp,
             generic,
@@ -613,7 +893,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             let mut memo = Memo::new(q.tuples());
             let mut scratch = std::mem::take(&mut q.scratch);
             let qr = &*q;
-            let r = each(w, end, dom, |i| {
+            let r = each(w, end, dom, want, |i| {
                 let t = c.p_f_cost[i];
                 if t < 0 {
                     return Ok(F);
@@ -639,11 +919,11 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                 Ok(tri(v))
             });
             q.scratch = scratch;
-            r?
+            Cow::Owned(r?)
         }
         Op::Devotion { cmp, mask, count } => {
             let mut memo = Memo::new(q.tuples());
-            each(w, end, dom, |i| {
+            Cow::Owned(each(w, end, dom, want, |i| {
                 let t = c.p_f_perm_cost[i];
                 if t < 0 {
                     return Ok(F);
@@ -662,69 +942,88 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                     }
                 };
                 Ok(tri(v))
-            })?
+            })?)
         }
-        Op::Side { side, by } => each(w, end, dom, |i| {
-            let hit = side_values(q, *side, i).as_slice().iter().any(|&v| {
-                !v.is_nan()
-                    && match by.against {
-                        Against::Number(n) => n.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o)),
-                        Against::Stat(stat) => some_vs_stat(q, by.cmp, stat, i, v),
-                    }
+        Op::Side { side, by } => {
+            if let Some(printings) = stat(q, *side, by, dom, want) {
+                printings
+            } else {
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    let hit = side_values(q, *side, i).as_slice().iter().any(|&v| {
+                        !v.is_nan()
+                            && match by.against {
+                                Against::Number(n) => {
+                                    n.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o))
+                                }
+                                Against::Stat(stat) => some_vs_stat(q, by.cmp, stat, i, v),
+                            }
+                    });
+                    Ok(tri(hit))
+                })?)
+            }
+        }
+        Op::MvParity { odd, neg } => {
+            let first = c.postings().terms(CardIndex::Parity as usize).start;
+            let term = first + usize::from(*odd) + 2 * usize::from(*neg);
+            printings(q, [term], None, dom, want)
+        }
+        Op::Num {
+            col: col @ (NumCol::Year | NumCol::Edhrec),
+            by:
+                By {
+                    cmp,
+                    against: Against::Number(number),
+                },
+        } => {
+            // An unranked card matches no edhrec: comparison, so -edhrec<1 finds it.
+            let (values, least) = match col {
+                NumCol::Edhrec => (c.p_edhrec, 0),
+                _ => (c.p_year, i64::MIN),
+            };
+            let turns = turns(least, |v| number.cmp_f64(v as f64));
+            let found = comparing(*cmp, least, turns, |from, to| {
+                bits::small_within(values, from, to)
             });
-            Ok(tri(hit))
-        })?,
-        Op::MvParity { rem, neg } => each(w, end, dom, |i| {
-            let hit = q.ntuple(c.p_f_mv[i]).iter().any(|&mv| {
-                let r = mv - 2.0 * (mv / 2.0).trunc();
-                !mv.is_nan() && if *neg { r != *rem } else { r == *rem }
-            });
-            Ok(tri(hit))
-        })?,
-        Op::Num { col, by } => each(w, end, dom, |i| {
+            Cow::Owned(rows_that(found, dom, want))
+        }
+        Op::Num { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(match num_col(q, *col, i) {
-                // An unranked card matches no edhrec: comparison, so -edhrec<1 finds it.
                 None if *col == NumCol::Edhrec => F,
                 v => compare(q, by, i, v),
             })
-        })?,
+        })?),
         Op::Date { cmp, first, last } => {
-            let bound = if matches!(cmp, Cmp::Lt | Cmp::Ge) {
-                *first
-            } else {
-                *last
-            };
-            each(w, end, dom, |i| {
-                let d = c.p_released[i];
-                let inside = d >= *first && d <= *last;
-                Ok(tri(match cmp {
-                    Cmp::Eq => inside,
-                    Cmp::Ne => !inside,
-                    _ => cmp.test(f64::from(d), f64::from(bound)),
-                }))
-            })?
+            // A day from the first to the last counts as equal.
+            let turns = (i64::from(*first), i64::from(*last) + 1);
+            let found = comparing(*cmp, i64::MIN, Some(turns), |from, to| {
+                bits::small_within(c.p_released, from, to)
+            });
+            Cow::Owned(rows_that(found, dom, want))
         }
-        Op::SetIn(codes) => each(w, end, dom, |i| Ok(tri(codes.contains(&c.p_set_code[i]))))?,
+        Op::SetIn(codes) => Cow::Owned(each(w, end, dom, want, |i| {
+            Ok(tri(codes.contains(&c.p_set_code[i])))
+        })?),
         Op::CardsWhose(sub) => {
-            let shown = c.bits_shown.to_vec();
-            let r = eval_op(q, sub, &shown)?;
+            let r = eval_op(q, sub, c.bits_shown, true)?;
             let mut passes = vec![false; c.card_key.len()];
-            for i in ones(&r.t) {
-                if get(&shown, i) {
+            for i in ones(&r) {
+                if get(c.bits_shown, i) {
                     passes[c.p_card[i] as usize] = true;
                 }
             }
-            each(w, end, dom, |i| Ok(tri(passes[c.p_card[i] as usize])))?
+            Cow::Owned(each(w, end, dom, want, |i| {
+                Ok(tri(passes[c.p_card[i] as usize]))
+            })?)
         }
-        Op::OwnSetIn(sets) => each(w, end, dom, |i| {
+        Op::OwnSetIn(sets) => Cow::Owned(each(w, end, dom, want, |i| {
             let set = c.p_own_set[i];
             Ok(tri(set >= 0 && sets.get(set as usize) == Some(&true)))
-        })?,
+        })?),
         Op::RarityIn {
             rarity,
             sld,
             left_out,
-        } => each(w, end, dom, |i| {
+        } => Cow::Owned(each(w, end, dom, want, |i| {
             let r = c.p_rarity[i];
             if *rarity != Some(r) {
                 return Ok(if r < 0 { NUL } else { F });
@@ -733,7 +1032,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
             let out = *sld == Some(c.p_set_code[i])
                 || (set >= 0 && left_out.get(set as usize) == Some(&true));
             Ok(tri(!out))
-        })?,
+        })?),
         Op::Tag { art, key } => {
             let named = named_tags(q, key);
             if *art {
@@ -750,7 +1049,7 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                         }
                     }
                 }
-                each(w, end, dom, |i| Ok(tri(get(&hit, i))))?
+                Cow::Owned(rows_that(hit, dom, want))
             } else {
                 let mut cards = vec![false; c.card_key.len()];
                 for (t, _) in named.iter().enumerate().filter(|(_, n)| **n) {
@@ -760,55 +1059,233 @@ pub fn eval_op(q: &mut Q, op: &Op, dom: &[u64]) -> Res<Tri> {
                         cards[card as usize] = true;
                     }
                 }
-                each(w, end, dom, |i| {
+                Cow::Owned(each(w, end, dom, want, |i| {
                     Ok(tri(c.p_oracle_null[i] == 0 && cards[c.p_card[i] as usize]))
-                })?
+                })?)
             }
         }
-        Op::Price { col, by } => each(w, end, dom, |i| Ok(compare_cents(q, by, i, col[i])))?,
-        Op::OracleId(want) => each(w, end, dom, |i| {
+        Op::Price {
+            col,
+            by:
+                By {
+                    cmp,
+                    against: Against::Number(number),
+                },
+        } => {
+            let turns = turns(0, |cents| number.cmp_cents(cents));
+            let found = comparing(*cmp, 0, turns, |from, to| bits::within(col, from, to));
+            Cow::Owned(rows_that(found, dom, want))
+        }
+        Op::Price { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
+            Ok(compare_cents(q, by, i, col[i]))
+        })?),
+        Op::OracleId(want_id) => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(tri(c.p_oracle_null[i] == 0
-                && want.is_some_and(|u| {
+                && want_id.is_some_and(|u| {
                     c.card_key[c.p_card[i] as usize] == u
                 })))
-        })?,
-        Op::Lang(want) => each(w, end, dom, |i| {
-            Ok(of_id(c.p_lang[i], |l| *want == LangFilter::Known(l as i32)))
-        })?,
+        })?),
+        Op::Lang(want_lang) => Cow::Owned(each(w, end, dom, want, |i| {
+            Ok(of_id(c.p_lang[i], |l| {
+                *want_lang == LangFilter::Known(l as i32)
+            }))
+        })?),
         Op::PFinish(_) | Op::PLang(_) | Op::PUsd(_) | Op::PShopPrice(_) | Op::PShop(_) => {
             return fail("a pair op on the printing side");
         }
     })
 }
 
-pub fn eval_pair_op(q: &mut Q, op: &Op, ldom: &[u64]) -> Res<Tri> {
-    let (c, s) = (q.c, q.s);
-    let price = |by: &By, i: usize, cents: i64| compare_cents(q, by, i, cents);
-    each(q.wl, q.clock.deadline(), ldom, |l| {
-        Ok(match op {
-            Op::PFinish(bit) => tri(s.stock_finish[l] == *bit),
-            Op::PLang(LangFilter::Any) => T,
-            Op::PLang(want) => tri(*want == LangFilter::Known(s.stock_lang[l] as i32)),
-            Op::PShop(shops) => tri(shops[s.stock_shop[l] as usize]),
-            Op::PShopPrice(by) => price(by, s.stock_printing[l] as usize, s.stock_price_cents[l]),
-            Op::PUsd(by) => {
-                let i = s.stock_printing[l] as usize;
-                let cents = match s.stock_finish[l] {
-                    FINISH_NONFOIL => c.p_price_nonfoil[i],
-                    FINISH_FOIL => c.p_price_foil[i],
-                    FINISH_ETCHED => c.p_price_etched[i],
-                    _ => -1,
-                };
-                price(by, i, cents)
-            }
-            _ => return fail("a printing op on the pair side"),
+/// The first `count` of the listings that have a price, from the lowest up.
+fn cheapest<'a>(s: &StockView<'a>, count: usize) -> Cow<'a, [u64]> {
+    let lines = s.priced_lines;
+    let words = s.stock_printing.len().div_ceil(64);
+    let ends = |step: usize| step * lines.len() / PRICE_STEPS;
+    let step = (1..=PRICE_STEPS).find(|&step| ends(step) >= count);
+    let step = step.unwrap_or(PRICE_STEPS);
+    let mut rows = Cow::Borrowed(&s.priced_bits[(step - 1) * words..step * words]);
+    if ends(step) > count {
+        let rows = rows.to_mut();
+        for &l in &lines[count..ends(step)] {
+            rows[l as usize / 64] &= !(1 << (l % 64));
+        }
+    }
+    rows
+}
+
+/// The listings with a price that compares so with a number, or None against a stat.
+fn shop_price<'a>(q: &Q<'a>, by: &By, ldom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
+    let Against::Number(number) = by.against else {
+        return None;
+    };
+    let s = q.s;
+    let count = s.priced_lines.len();
+    let up_to = |past: Ordering| {
+        (s.priced_lines).partition_point(|&l| {
+            let price = number.cmp_cents(s.stock_price_cents[l as usize]);
+            price.is_some_and(|price| price < past)
         })
+    };
+    let (below, up_to) = (up_to(Ordering::Equal), up_to(Ordering::Greater));
+    let is_number = number.cmp_cents(0).is_some();
+    let (from, to) = match by.cmp {
+        _ if !is_number => (0, 0),
+        Cmp::Lt => (0, below),
+        Cmp::Le => (0, up_to),
+        Cmp::Ge => (below, count),
+        Cmp::Gt => (up_to, count),
+        Cmp::Eq | Cmp::Ne => (below, up_to),
+    };
+    let mut lines = cheapest(s, to);
+    if from > 0 {
+        bits::and_not(lines.to_mut(), &cheapest(s, from));
+    }
+    if by.cmp == Cmp::Ne && is_number {
+        lines = without(&cheapest(s, count), &lines).into();
+    }
+    Some(if want {
+        lines
+    } else {
+        without(ldom, &lines).into()
     })
+}
+
+/// The first values, from `least` up, that equal and that pass what `order` compares them
+/// with, or None if they don't compare.
+fn turns(least: i64, order: impl Fn(i64) -> Option<Ordering>) -> Option<(i64, i64)> {
+    order(least)?;
+    let first = |past: Ordering| {
+        let (mut from, mut to) = (least, i64::MAX);
+        while from < to {
+            let middle = from + (from.abs_diff(to) / 2) as i64;
+            if order(middle).is_some_and(|order| order < past) {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        from
+    };
+    Some((first(Ordering::Equal), first(Ordering::Greater)))
+}
+
+/// The rows whose value, `least` or more, compares so with a number that `turns` was given.
+/// `within` finds the rows from one value up to another.
+fn comparing(
+    cmp: Cmp,
+    least: i64,
+    turns: Option<(i64, i64)>,
+    within: impl Fn(i64, i64) -> Bits,
+) -> Bits {
+    let Some((equal, greater)) = turns else {
+        return within(least, least);
+    };
+    match cmp {
+        Cmp::Eq => within(equal, greater),
+        Cmp::Ne => without(&within(least, i64::MAX), &within(equal, greater)),
+        Cmp::Lt => within(least, equal),
+        Cmp::Le => within(least, greater),
+        Cmp::Gt => within(greater, i64::MAX),
+        Cmp::Ge => within(equal, i64::MAX),
+    }
+}
+
+/// The rows of `dom` in `found`, or those that aren't.
+fn rows_that(mut found: Bits, dom: &[u64], want: bool) -> Bits {
+    if want {
+        bits::and(&mut found, dom);
+        found
+    } else {
+        without(dom, &found)
+    }
+}
+
+fn without(rows: &[u64], others: &[u64]) -> Bits {
+    let mut rows = rows.to_vec();
+    bits::and_not(&mut rows, others);
+    rows
+}
+
+/// Evaluates a leaf over the listings of `ldom`, as `eval_op` does over printings.
+pub fn eval_pair_op<'a>(
+    q: &mut Q<'a>,
+    op: &Op<'_>,
+    ldom: &[u64],
+    want: bool,
+) -> Res<Cow<'a, [u64]>> {
+    let (c, s) = (q.c, q.s);
+    let term = |index: LineIndex, at: usize| {
+        let postings = s.postings();
+        let term = postings.terms(index as usize).nth(at);
+        if want {
+            postings.any(term)
+        } else {
+            postings.none(term, ldom).into()
+        }
+    };
+    let by = match op {
+        Op::PLang(LangFilter::Any) if want => return Ok(ldom.to_vec().into()),
+        Op::PLang(LangFilter::Any) => return Ok(q.line_zeros().into()),
+        Op::PLang(LangFilter::Unknown) => return Ok(term(LineIndex::Langs, usize::MAX)),
+        Op::PLang(LangFilter::Known(lang)) => return Ok(term(LineIndex::Langs, *lang as usize)),
+        Op::PFinish(bit) => return Ok(term(LineIndex::Finishes, usize::from(*bit))),
+        Op::PShop(shops) => {
+            let lines = shop_rows(s.stock_shop_bits, q.wl, shops);
+            return Ok(if want {
+                lines
+            } else {
+                without(ldom, &lines).into()
+            });
+        }
+        Op::PShopPrice(by) => match shop_price(q, by, ldom, want) {
+            Some(lines) => return Ok(lines),
+            None => by,
+        },
+        Op::PUsd(By {
+            cmp,
+            against: Against::Number(number),
+        }) => {
+            let turns = turns(0, |cents| number.cmp_cents(cents));
+            let holding =
+                |price: &[i64]| comparing(*cmp, 0, turns, |from, to| bits::within(price, from, to));
+            let nonfoil = holding(c.p_price_nonfoil);
+            let (foil, etched) = (holding(c.p_price_foil), holding(c.p_price_etched));
+            let lines = each(q.wl, q.clock.deadline(), ldom, want, |l| {
+                let found = match s.stock_finish[l] {
+                    FINISH_NONFOIL => &nonfoil,
+                    FINISH_FOIL => &foil,
+                    FINISH_ETCHED => &etched,
+                    _ => return Ok(F),
+                };
+                Ok(tri(get(found, s.stock_printing[l] as usize)))
+            });
+            return lines.map(Cow::Owned);
+        }
+        Op::PUsd(by) => by,
+        _ => return fail("a printing op on the pair side"),
+    };
+    let lines = each(q.wl, q.clock.deadline(), ldom, want, |l| {
+        let i = s.stock_printing[l] as usize;
+        let cents = match (op, s.stock_finish[l]) {
+            (Op::PShopPrice(_), _) => s.stock_price_cents[l],
+            (_, FINISH_NONFOIL) => c.p_price_nonfoil[i],
+            (_, FINISH_FOIL) => c.p_price_foil[i],
+            (_, FINISH_ETCHED) => c.p_price_etched[i],
+            _ => -1,
+        };
+        Ok(compare_cents(q, by, i, cents))
+    });
+    lines.map(Cow::Owned)
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::intern::{Strings, remap};
+    use crate::query::name_index::plain_tri;
+    use crate::testing::{blank_sections, open, put_strings};
 
     #[test]
     fn counts_devotion_as_postgres_does() {
@@ -832,17 +1309,176 @@ mod tests {
         let dom = vec![u64::MAX; 4 * WORDS_A_LOOK];
         let past = Instant::now() - Duration::from_millis(1);
         let mut seen = 0;
-        let stopped = each(dom.len(), past, &dom, |_| {
+        let stopped = each(dom.len(), past, &dom, true, |_| {
             seen += 1;
             Ok(T)
         });
         assert_eq!(stopped.err(), Some(Stop::TimedOut));
         assert_eq!(seen, 64 * (WORDS_A_LOOK - 1));
         let later = Instant::now() + Duration::from_secs(60);
-        let done = each(dom.len(), later, &dom, |i| {
+        let done = each(dom.len(), later, &dom, true, |i| {
             Ok(if i % 2 == 0 { T } else { F })
         })
         .unwrap();
-        assert_eq!(ones(&done.t).count(), 32 * dom.len());
+        assert_eq!(ones(&done).count(), 32 * dom.len());
+        let done_f = each(dom.len(), later, &dom, false, |i| {
+            Ok(if i % 2 == 0 { T } else { F })
+        })
+        .unwrap();
+        assert_eq!(ones(&done_f).count(), 32 * dom.len());
+    }
+
+    #[test]
+    fn compares_a_whole_column_as_one_value_at_a_time() {
+        let days = [-9, -3, -2, -1, 0, 1, 2, 3, 9];
+        let column: Vec<i64> = (0..200).map(|i| days[i % days.len()]).collect();
+        let small: Vec<i32> = column.iter().map(|&v| v as i32).collect();
+        let every = vec![!0; 200_usize.div_ceil(64)];
+        let each_that = |holds: &dyn Fn(i64) -> bool| {
+            let mut rows = vec![0; every.len()];
+            (0..200)
+                .filter(|&i| holds(column[i]))
+                .for_each(|i| set(&mut rows, i));
+            rows
+        };
+        for cmp in [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge] {
+            for number in [
+                "-3",
+                "-2.5",
+                "0",
+                "0.02",
+                "0.021",
+                "2",
+                "Infinity",
+                "-Infinity",
+                "NaN",
+            ] {
+                let number = ExactNumber::read(Some(&json!(number))).unwrap();
+                let holds = |order: Option<Ordering>| order.is_some_and(|o| cmp.test_ord(o));
+                let found = comparing(cmp, 0, turns(0, |v| number.cmp_cents(v)), |from, to| {
+                    bits::within(&column, from, to)
+                });
+                assert_eq!(found, each_that(&|v| v >= 0 && holds(number.cmp_cents(v))));
+                let order = |v: i64| number.cmp_f64(v as f64);
+                let found = comparing(cmp, i64::MIN, turns(i64::MIN, order), |from, to| {
+                    bits::small_within(&small, from, to)
+                });
+                assert_eq!(found, each_that(&|v| holds(order(v))));
+                let others = rows_that(found.clone(), &every, false);
+                assert_eq!(rows_that(others, &every, false), found);
+            }
+        }
+    }
+
+    #[test]
+    fn scans_names_as_each_printings_texts_say() {
+        // Each printing's folded name and flavor name, then both as typed.
+        let texts = [
+            [Some("urzas saga"), None, Some("urza's saga"), None],
+            [Some("urzas saga"), None, Some("urza's saga"), None],
+            [Some("urzas saga"), None, Some("urzas saga"), None],
+            [Some("urzas saga"), None, None, None],
+            [None, None, Some("urza's saga"), None],
+            [
+                Some("zilortha"),
+                Some("godzilla king"),
+                Some("zilortha"),
+                Some("godzilla, king"),
+            ],
+            [
+                Some("zilortha"),
+                Some("godzilla king"),
+                Some("zilortha"),
+                Some("godzilla king"),
+            ],
+            [None, Some("godzilla king"), None, None],
+            [None, None, None, Some("godzilla, king")],
+            [None; 4],
+        ];
+        let rows: Vec<_> = (texts.iter())
+            .flat_map(|text| [T, F, NUL].map(|shown| (shown, text)))
+            .collect();
+        let (mut card, stock) = blank_sections(rows.len());
+        let mut strings = Strings::default();
+        for (i, &(shown, text)) in rows.iter().enumerate() {
+            card.p_flavor_present[i] = shown;
+            let [name, flavor, name_typed, flavor_typed] = text.map(|text| strings.opt(text));
+            card.p_folded_name[i] = name;
+            card.p_flavor_folded[i] = flavor;
+            card.p_name_matched[i] = name_typed;
+            card.p_flavor_whole_matched[i] = flavor_typed;
+        }
+        let new_id = put_strings(&mut card, strings);
+        for column in [
+            &mut card.p_folded_name,
+            &mut card.p_flavor_folded,
+            &mut card.p_name_matched,
+            &mut card.p_flavor_whole_matched,
+        ] {
+            remap(column, &new_id);
+        }
+        let (_dir, loaded) = open(card, stock);
+        let (card, stock) = (loaded.card_view(), loaded.stock());
+        let query = |time| {
+            Q::new(
+                &loaded,
+                &card,
+                &stock,
+                &json!({ "today": 0 }),
+                Clock::new(time),
+            )
+        };
+        let mut q = query(Duration::from_secs(60)).unwrap();
+
+        let every_third = (0..rows.len()).filter(|i| i % 3 == 0);
+        let mut some = q.zeros();
+        every_third.for_each(|i| set(&mut some, i));
+        for (folded, typed) in [
+            ("urzas", "urza's"),
+            ("godzilla", "godzilla,"),
+            ("zilortha", "zilortha"),
+            ("missing", "missing"),
+            ("", ""),
+        ] {
+            for case in 0..8 {
+                let [trigram, more, want] = [1, 2, 4].map(|bit| case & bit != 0);
+                let holds = |text: Option<&str>, part| text.map_or(NUL, |t| tri(t.contains(part)));
+                let answers = |i: usize| {
+                    let (shown, text) = rows[i];
+                    let more = |text| if more { holds(text, typed) } else { T };
+                    let answer = plain_tri(
+                        shown,
+                        trigram,
+                        holds(text[0], folded),
+                        holds(text[1], folded),
+                        more(text[2]),
+                        more(text[3]),
+                    );
+                    answer == if want { T } else { F }
+                };
+                for dom in [q.zeros(), some.clone(), q.all()] {
+                    let (part, whole) = (folded.as_bytes(), typed.as_bytes());
+                    let found = name_plain_scan(&mut q, part, whole, trigram, more, &dom, want);
+                    let found: Vec<usize> = ones(&found.unwrap()).collect();
+                    let expected = ones(&dom).filter(|&i| answers(i));
+                    assert_eq!(found, expected.collect::<Vec<_>>(), "{typed} {case}");
+                }
+            }
+        }
+
+        let mut late = query(Duration::ZERO).unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+        let dom = late.all();
+        let stopped = name_plain_scan(&mut late, b"urzas", b"urzas", true, false, &dom, true);
+        assert_eq!(stopped.err(), Some(Stop::TimedOut));
+    }
+
+    #[test]
+    fn finds_a_text_within_another() {
+        let texts = ["", "a", "aa", "aaab", "aab", "baab", "abab"];
+        for (hay, needle) in texts.iter().flat_map(|a| texts.map(|b| (a, b))) {
+            let holds = holds_bytes(hay.as_bytes(), needle.as_bytes());
+            assert_eq!(holds, hay.contains(needle), "{hay} {needle}");
+        }
     }
 }
