@@ -9,6 +9,7 @@ import { loadShops } from "@/db/shops";
 import { logged } from "@/lib/request-log";
 import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { privateLatitude, privatePlace } from "./fixtures";
 import {
   idIn,
   importSnapshot,
@@ -45,11 +46,16 @@ afterAll(async () => {
 
 type Params = Record<string, string>;
 
-const searchRequest = (params: Params | string) =>
-  new Request(`http://127.0.0.1/api/search?${new URLSearchParams(params)}`);
+const searchRequest = (params: Params | string, signal?: AbortSignal) =>
+  new Request(`http://127.0.0.1/api/search?${new URLSearchParams(params)}`, { signal });
 
-async function get(params: Params | string, db: Db = database.db, timeLimitMs?: number) {
-  const { response, late } = await answerSearch(db, searchRequest(params), timeLimitMs);
+async function get(
+  params: Params | string,
+  db: Db = database.db,
+  timeLimitMs?: number,
+  signal?: AbortSignal,
+) {
+  const { response, late } = await answerSearch(db, searchRequest(params, signal), timeLimitMs);
   return {
     status: response.status,
     caching: response.headers.get("Cache-Control"),
@@ -248,7 +254,7 @@ describe("GET /api/search", () => {
     try {
       const GET = logged("/api/search", (request) => answerSearch(database.db, request));
       const late = logged("/api/search", (request) => answerSearch(database.db, request, 0));
-      await GET(searchRequest({ q: "lightning bolt", place: "36.154,-95.9928", miles: "30" }));
+      await GET(searchRequest({ q: "lightning bolt", place: privatePlace, miles: "30" }));
       await GET(searchRequest({ q: "lightning bolt", pageSize: "5000" }));
       await late(searchRequest({ q: "lightning bolt" }));
     } finally {
@@ -267,7 +273,7 @@ describe("GET /api/search", () => {
       line(400, false),
       line(200, true),
     ]);
-    for (const part of ["q=", "lightning", "bolt", "36.154", "95.9928", "miles", "5000"])
+    for (const part of ["q=", "lightning", "bolt", privateLatitude, "95.9928", "miles", "5000"])
       expect(written.join("")).not.toContain(part);
   });
 });
@@ -369,7 +375,7 @@ describe("a single search that loses its connection", () => {
 
   it("does not start another read for a player who left", async () => {
     const cancel = new AbortController();
-    const request = new Request(searchRequest({ q: "sol ring" }), { signal: cancel.signal });
+    const request = searchRequest({ q: "sol ring" }, cancel.signal);
     const read = vi.spyOn(engine, "searchWithTimeLimit").mockImplementationOnce(async () => {
       cancel.abort();
       throw lost;
@@ -396,7 +402,11 @@ describe("players waiting for the same search", () => {
   };
   const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-  async function together(read: (ms: number) => Promise<engine.SearchResult>) {
+  async function together(
+    read: (ms: number) => Promise<engine.SearchResult>,
+    firstSignal?: AbortSignal,
+    secondSignal?: AbortSignal,
+  ) {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
@@ -410,25 +420,19 @@ describe("players waiting for the same search", () => {
         return empty;
       });
     try {
-      const ask = (q: string) =>
-        get({ q }, database.db, 1_000).then(({ body, late }) => ({
+      const ask = (q: string, signal?: AbortSignal) =>
+        get({ q }, database.db, 1_000, signal).then(({ body, late }) => ({
           body,
           late,
           at: performance.now(),
         }));
       const held = Array.from({ length: 4 }, () => ask("held"));
-      const first = ask("bolt");
+      const first = ask("bolt", firstSignal);
       await vi.advanceTimersByTimeAsync(300);
-      const next = ask("bolt");
-      const replies = Promise.allSettled([first, next]);
+      const replies = Promise.allSettled([first, ask("bolt", secondSignal)]);
       await vi.advanceTimersByTimeAsync(50);
-      const leaving = searchRequest({ q: "bolt" });
       const cancel = new AbortController();
-      const gone = answerSearch(
-        database.db,
-        new Request(leaving, { signal: cancel.signal }),
-        1_000,
-      );
+      const gone = answerSearch(database.db, searchRequest({ q: "bolt" }, cancel.signal), 1_000);
       cancel.abort();
       expect((await gone).response.status).toBe(503);
       await vi.advanceTimersByTimeAsync(1_050);
@@ -467,6 +471,47 @@ describe("players waiting for the same search", () => {
     expect(read).toHaveBeenLastCalledWith(700);
     for (const answer of answers)
       expect(answer).toMatchObject({ status: "fulfilled", value: { body: { ok: true } } });
+  });
+
+  it.each(["both leave", "first stays", "second stays"])(
+    "retries a lost read only for players still waiting (%s)",
+    async (group) => {
+      const first = new AbortController();
+      const second = new AbortController();
+      const lost = Object.assign(new Error("lost connection"), { code: "EPIPE" });
+      const read = vi
+        .fn(async () => empty)
+        .mockImplementationOnce(async () => {
+          await delay(100);
+          if (group !== "first stays") first.abort();
+          if (group !== "second stays") second.abort();
+          throw lost;
+        });
+      const answers = await together(read, first.signal, second.signal);
+      if (group === "both leave") {
+        expect(read).toHaveBeenCalledOnce();
+        for (const answer of answers) expect(answer).toEqual({ status: "rejected", reason: lost });
+        return;
+      }
+      const firstStays = group === "first stays";
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenLastCalledWith(firstStays ? 500 : 800);
+      expect(answers[firstStays ? 0 : 1]).toMatchObject({
+        status: "fulfilled",
+        value: { body: { ok: true } },
+      });
+    },
+  );
+
+  it("gives up when the connection drops at the last player's time limit", async () => {
+    const lost = Object.assign(new Error("lost connection"), { code: "ECONNRESET" });
+    const read = vi.fn(async (ms: number) => {
+      await delay(ms);
+      throw lost;
+    });
+    const answers = await together(read);
+    expect(read).toHaveBeenCalledOnce();
+    expect(answers[1]).toEqual({ status: "rejected", reason: lost });
   });
 
   it.each([

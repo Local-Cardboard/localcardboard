@@ -364,6 +364,13 @@ describe("o: (rules text)", () => {
     expect(await names('o:"bat creature"')).toEqual([BLOODCASTER]);
   });
 
+  it("matches a typed hyphen to the minus sign in a loyalty cost", async () => {
+    expect(await names('o:"-12]: take an extra turn"')).toEqual(["Ichormoon Gauntlet"]);
+    expect(await names('o:"−12]: take an extra turn"')).toEqual([]);
+    expect(await names('fo:"−12]: take an extra turn"')).toEqual(["Ichormoon Gauntlet"]);
+    expect(await names('fo:"-12]: take an extra turn"')).toEqual([]);
+  });
+
   it("finds text on the last face without joining adjacent faces", async () => {
     const five = [
       "Haste",

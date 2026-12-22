@@ -13,7 +13,7 @@ import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { inContract } from "./contract-check";
 import { hasRealPostgres, openTestDatabase, resetShops, type TestDatabase } from "./db";
-import { readShopFile, testShop } from "./fixtures";
+import { privateLatitude, privatePlace, readShopFile, testShop } from "./fixtures";
 import { testPoint, testShops } from "./search-fixtures";
 
 const fileShops = parseShopFile(readShopFile());
@@ -411,7 +411,7 @@ describe("GET /api/shops", () => {
       answerShops(database.db, asked, wednesdayAfternoon),
     );
 
-    for (const search of ["", area(8), "?place=nope&miles=8"]) {
+    for (const search of ["", `?place=${privatePlace}&miles=8`, "?place=nope&miles=8"]) {
       expect((await handle(request(search))).headers.get("Cache-Control")).toBe("no-store");
     }
 
@@ -425,7 +425,7 @@ describe("GET /api/shops", () => {
       { route: "/api/shops", status: 200, late: false },
       { route: "/api/shops", status: 400, late: false },
     ]);
-    for (const part of ["place", "miles", "36.154", "nope", "?"])
+    for (const part of ["place", "miles", privateLatitude, "nope", "?"])
       expect(written.join("")).not.toContain(part);
   });
 });
