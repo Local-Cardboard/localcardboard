@@ -240,7 +240,7 @@ describe("GET /api/go", () => {
   });
 
   it("doesn't wait for the disk to save the click, and leaves a caller's transaction to wait as it did", async () => {
-    await database.rows(sql`CREATE TABLE click_commit (waits_for_disk text)`);
+    await database.rows(sql`CREATE TABLE click_commit (synchronous_commit text)`);
     await database.rows(sql`CREATE FUNCTION note_commit() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN INSERT INTO click_commit VALUES (current_setting('synchronous_commit')); RETURN NEW; END $$`);
     await database.rows(sql`CREATE TRIGGER note_commit BEFORE INSERT ON shop_click
@@ -252,17 +252,17 @@ describe("GET /api/go", () => {
         { synchronous_commit: "on" },
       ]);
       await database.db.transaction(async (tx) => {
-        await tx.execute(sql`SET LOCAL synchronous_commit = on`);
+        await tx.execute(sql`SET LOCAL synchronous_commit = local`);
         expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual(
           forwarded("test-downtown"),
         );
         expect(await rows(tx, sql`SHOW synchronous_commit`)).toEqual([
-          { synchronous_commit: "on" },
+          { synchronous_commit: "local" },
         ]);
       });
       expect(await database.rows(sql`SELECT * FROM click_commit`)).toEqual([
-        { waits_for_disk: "off" },
-        { waits_for_disk: "on" },
+        { synchronous_commit: "off" },
+        { synchronous_commit: "local" },
       ]);
     } finally {
       await database.rows(sql`DROP FUNCTION note_commit() CASCADE`);
