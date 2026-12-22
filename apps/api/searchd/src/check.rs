@@ -612,6 +612,55 @@ fn check_leaf_indexes(card: &CardView, n: usize, words: usize) -> Result<()> {
     if !card.idx_mv_parity.is_empty() {
         check_bitset_rows("idx.mv.parity", card.idx_mv_parity, 4)?;
     }
+    if !card.idx_name_char_bits.is_empty() {
+        check_bitset_rows("idx.name.char_bits", card.idx_name_char_bits, 36)?;
+    }
+    if !card.idx_name_base_f.is_empty() {
+        check_bitset_rows("idx.name.base_f", card.idx_name_base_f, 2)?;
+    }
+    offsets(
+        "idx.name.post",
+        card.idx_name_post_off,
+        card.idx_name_post_items.len(),
+    )?;
+    if card.idx_name_post_off.len() > 1
+        && card.idx_name_post_off.len() != card.idx_folded_name_ids.len() + 1
+    {
+        bail!(
+            "section idx.name.post_off holds {} offsets for {} folded names",
+            card.idx_name_post_off.len(),
+            card.idx_folded_name_ids.len()
+        );
+    }
+    below(
+        "idx.name.post_items",
+        card.idx_name_post_items,
+        n as u64,
+        false,
+    )?;
+    offsets(
+        "idx.name.flavor_starts",
+        card.idx_name_flavor_starts,
+        card.idx_name_flavor_hay.len(),
+    )?;
+    offsets(
+        "idx.name.flavor_post",
+        card.idx_name_flavor_post_off,
+        card.idx_name_flavor_post_items.len(),
+    )?;
+    if card.idx_name_flavor_starts.len() != card.idx_name_flavor_post_off.len() {
+        bail!(
+            "idx.name.flavor_starts ({}) and idx.name.flavor_post_off ({}) differ",
+            card.idx_name_flavor_starts.len(),
+            card.idx_name_flavor_post_off.len()
+        );
+    }
+    below(
+        "idx.name.flavor_post_items",
+        card.idx_name_flavor_post_items,
+        n as u64,
+        false,
+    )?;
     Ok(())
 }
 

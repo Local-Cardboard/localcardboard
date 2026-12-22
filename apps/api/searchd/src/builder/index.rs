@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::layout::CardSections;
+use crate::layout::{CardSections, TRI_FALSE, TRI_NULL, TRI_TRUE};
+use crate::query::name_index::plain_tri;
 use crate::query::{bits, get, set};
 use crate::{Result, bail};
 
@@ -410,11 +411,152 @@ fn fill_stats(c: &mut CardSections) {
     c.idx_mv_parity = parity;
 }
 
+fn fill_names(c: &mut CardSections) -> Result<()> {
+    let n = c.p_sid.len();
+    let words = n.div_ceil(64);
+    if n == 0 {
+        c.idx_name_char_bits = Vec::new();
+        c.idx_name_base_f = Vec::new();
+        c.idx_name_post_off = vec![0];
+        c.idx_name_post_items = Vec::new();
+        c.idx_name_flavor_hay = Vec::new();
+        c.idx_name_flavor_starts = vec![0];
+        c.idx_name_flavor_post_off = vec![0];
+        c.idx_name_flavor_post_items = Vec::new();
+        return Ok(());
+    }
+
+    let text_bytes = |id: i32| -> &[u8] {
+        let id = id as usize;
+        &c.str_bytes[c.str_off[id] as usize..c.str_off[id + 1] as usize]
+    };
+
+    // 36 single-character bitsets (0-9 -> 0..10, a-z -> 10..36) for `!trigram` NamePlain.
+    let mut char_bits = vec![0u64; 36 * words];
+    let mut base_f = vec![0u64; 2 * words];
+    for i in 0..n {
+        let fn_id = c.p_folded_name[i];
+        let fl_id = c.p_flavor_folded[i];
+        let present = c.p_flavor_present[i];
+        let absent = |id: i32| if id >= 0 { TRI_FALSE } else { TRI_NULL };
+        for (row, trigram) in [(0, false), (1, true)] {
+            if plain_tri(
+                present,
+                trigram,
+                absent(fn_id),
+                absent(fl_id),
+                TRI_TRUE,
+                TRI_TRUE,
+            ) == TRI_FALSE
+            {
+                set(&mut base_f[row * words..], i);
+            }
+        }
+        let mut mask = 0u64;
+        if fn_id >= 0 {
+            for &b in text_bytes(fn_id) {
+                if let Some(slot) = crate::query::name_index::char_slot(b) {
+                    mask |= 1u64 << slot;
+                }
+            }
+        }
+        if present == TRI_TRUE && fl_id >= 0 {
+            for &b in text_bytes(fl_id) {
+                if let Some(slot) = crate::query::name_index::char_slot(b) {
+                    mask |= 1u64 << slot;
+                }
+            }
+        }
+        while mask != 0 {
+            let slot = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            set(&mut char_bits[slot * words..], i);
+        }
+    }
+
+    // Printing postings aligned with `idx.folded_name_ids` (only when every folded name is listed).
+    let mut post_off = vec![0u32];
+    let mut post_items = Vec::new();
+    if !c.idx_folded_name_ids.is_empty() && c.idx_folded_name_ids.windows(2).all(|w| w[0] < w[1]) {
+        let k_count = c.idx_folded_name_ids.len();
+        let mut counts = vec![0u32; k_count + 1];
+        let mut all_present = true;
+        for &id in &c.p_folded_name {
+            if id < 0 {
+                continue;
+            }
+            match c.idx_folded_name_ids.binary_search(&(id as u32)) {
+                Ok(k) => counts[k + 1] += 1,
+                Err(_) => {
+                    all_present = false;
+                    break;
+                }
+            }
+        }
+        if all_present {
+            for k in 0..k_count {
+                counts[k + 1] += counts[k];
+            }
+            let mut next = counts.clone();
+            let mut items = vec![0u32; counts[k_count] as usize];
+            for (i, &id) in c.p_folded_name.iter().enumerate() {
+                if id >= 0 {
+                    let k = c.idx_folded_name_ids.binary_search(&(id as u32)).unwrap();
+                    items[next[k] as usize] = i as u32;
+                    next[k] += 1;
+                }
+            }
+            post_off = counts;
+            post_items = items;
+        }
+    }
+
+    // Compact haystack and postings for the ~618 unique flavor names on printings with
+    // `p_flavor_present != F` (both T and NUL, so 3-valued negation stays exact).
+    let mut fl_map: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for i in 0..n {
+        if c.p_flavor_present[i] != TRI_FALSE && c.p_flavor_folded[i] >= 0 {
+            fl_map
+                .entry(c.p_flavor_folded[i] as u32)
+                .or_default()
+                .push(i as u32);
+        }
+    }
+    let mut fl_hay = Vec::new();
+    let mut fl_starts = vec![0u32];
+    let mut fl_post_off = vec![0u32];
+    let mut fl_post_items = Vec::new();
+    for (sid, list) in fl_map {
+        fl_hay.extend_from_slice(text_bytes(sid as i32));
+        fl_hay.push(0);
+        let Ok(end) = u32::try_from(fl_hay.len()) else {
+            bail!("flavor haystack exceeds u32");
+        };
+        fl_starts.push(end);
+        fl_post_items.extend_from_slice(&list);
+        let Ok(pend) = u32::try_from(fl_post_items.len()) else {
+            bail!("flavor postings exceed u32");
+        };
+        fl_post_off.push(pend);
+    }
+
+    c.idx_name_char_bits = char_bits;
+    c.idx_name_base_f = base_f;
+    c.idx_name_post_off = post_off;
+    c.idx_name_post_items = post_items;
+    c.idx_name_flavor_hay = fl_hay;
+    c.idx_name_flavor_starts = fl_starts;
+    c.idx_name_flavor_post_off = fl_post_off;
+    c.idx_name_flavor_post_items = fl_post_items;
+    Ok(())
+}
+
 /// Fills every snapshot-backed leaf index section after printings are in final name order.
 pub fn fill(c: &mut CardSections) -> Result<()> {
     fill_types(c)?;
     fill_colours(c);
     fill_stats(c);
+    fill_names(c)?;
     Ok(())
 }
 
@@ -484,6 +626,7 @@ mod tests {
         c.p_card = vec![0; n];
         c.p_oracle_null = vec![0; n];
         c.p_name = vec![-1; n];
+        c.row_off = vec![0; n + 1];
         c.image_off = vec![0; n + 1];
         c.p_name_rank = vec![0; n];
         c.p_set_code = vec![-1; n];
@@ -766,6 +909,7 @@ mod tests {
         c.p_card = vec![0; n];
         c.p_oracle_null = vec![0; n];
         c.p_name = vec![-1; n];
+        c.row_off = vec![0; n + 1];
         c.image_off = vec![0; n + 1];
         c.p_name_rank = vec![0; n];
         c.p_set_code = vec![-1; n];
@@ -1023,6 +1167,236 @@ mod tests {
                     }
                     let masked: Vec<u64> = got.iter().zip(&dom).map(|(a, b)| a & b).collect();
                     assert_eq!(masked, expect, "mvParity rem={rem} neg={neg} want={want}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn name_index_sections_match_scan() {
+        use crate::query::eval::name_plain_scan;
+        use crate::trigram;
+
+        let dir = TempDir::new();
+        let path = dir.join("names_idx.bin");
+        let (mut c, mut s) = empty_sections();
+        let mut strings = Strings::default();
+
+        // Cover normal names, flavor names (T/F/NUL), missing folded_name, repeated trigrams,
+        // and enough rows (>= FEWEST_FOR_INDEX) to exercise both plain_char and plain_trigram.
+        let mut rows: Vec<(Option<&str>, u8, Option<&str>)> = vec![
+            (Some("lightning bolt"), TRI_FALSE, None),
+            (Some("bolt bend"), TRI_FALSE, None),
+            (Some("bola colt"), TRI_FALSE, None),
+            (Some("aaa"), TRI_FALSE, None),
+            (Some("aaaa"), TRI_FALSE, None),
+            (Some("goblin guide"), TRI_TRUE, Some("bolt of doom")),
+            (Some("godzilla king"), TRI_TRUE, Some("godzilla king")),
+            (Some("hidden flavor"), TRI_FALSE, Some("bolt hidden")),
+            (Some("null present"), TRI_NULL, Some("bolt maybe")),
+            (Some("null present none"), TRI_NULL, None),
+            (Some("present null flavor"), TRI_TRUE, None),
+            (None, TRI_TRUE, Some("bolt only flavor")),
+            (None, TRI_NULL, Some("bolt null both")),
+            (None, TRI_FALSE, None),
+            (Some("12345"), TRI_FALSE, None),
+        ];
+        while rows.len() < 1100 {
+            rows.push((Some("grizzly bears"), TRI_FALSE, None));
+        }
+        let n = rows.len();
+        let words = n.div_ceil(64);
+        c.p_sid = (0..n)
+            .map(|i| {
+                let mut id = [0u8; 16];
+                id[12..16].copy_from_slice(&(i as u32).to_be_bytes());
+                id
+            })
+            .collect();
+        c.p_card = vec![0; n];
+        c.p_oracle_null = vec![0; n];
+        c.p_name = vec![-1; n];
+        c.row_off = vec![0; n + 1];
+        c.image_off = vec![0; n + 1];
+        c.p_name_rank = vec![0; n];
+        c.p_set_code = vec![-1; n];
+        c.p_own_set = vec![-1; n];
+        c.p_collector_number = vec![-1; n];
+        c.p_collector_value = vec![0.0; n];
+        c.p_setnum_rank = vec![0; n];
+        c.p_released = vec![0; n];
+        c.p_spoiled = vec![0; n];
+        c.p_year = vec![0; n];
+        c.p_lang = vec![-1; n];
+        c.p_promo = vec![0; n];
+        c.p_rarity = vec![-1; n];
+        c.p_edhrec = vec![-1; n];
+        c.p_penny = vec![-1; n];
+        c.p_rarity_place = vec![-1; n];
+        c.p_artist_rank = vec![-1; n];
+        c.p_is_default = vec![1; n];
+        c.p_ub = vec![0; n];
+        c.p_price = vec![-1; n];
+        c.p_price_nonfoil = vec![-1; n];
+        c.p_price_foil = vec![-1; n];
+        c.p_price_etched = vec![-1; n];
+        c.p_mv1 = vec![f64::NAN; n];
+        c.p_power = vec![f64::NAN; n];
+        c.p_toughness = vec![f64::NAN; n];
+        c.p_colour_place = vec![-1; n];
+        c.p_art_key = vec![-1; n];
+        c.p_type_line = vec![-1; n];
+        c.p_f_oracle = vec![-1; n];
+        c.p_f_full = vec![-1; n];
+        c.p_f_tilde = vec![-1; n];
+        c.p_f_tilde_full = vec![-1; n];
+        c.p_f_flavor = vec![-1; n];
+        c.p_front_flavor = vec![-1; n];
+        c.p_layout = vec![-1; n];
+        c.p_folded_keywords = vec![-1; n];
+        c.p_folded_artist = vec![-1; n];
+        c.p_artist_count = vec![-1; n];
+        c.p_watermarks = vec![-1; n];
+        c.p_border = vec![-1; n];
+        c.p_face_colors = vec![-1; n];
+        c.p_color_identity = vec![-1; n];
+        c.p_produced_mana = vec![-1; n];
+        c.p_f_mv = vec![-1; n];
+        c.p_f_pow = vec![-1; n];
+        c.p_f_tou = vec![-1; n];
+        c.p_f_loy = vec![-1; n];
+        c.p_f_cost = vec![-1; n];
+        c.p_f_perm_cost = vec![-1; n];
+        c.p_games = vec![-1; n];
+        c.p_exact_names = vec![-1; n];
+        c.p_name_matched = vec![-1; n];
+        c.p_flavor_whole_matched = vec![-1; n];
+        c.p_name_phrase = vec![-1; n];
+        c.p_flavor_front_phrase = vec![-1; n];
+        c.p_illus_off = vec![0; n + 1];
+        c.bits_shown = vec![0; words];
+        for i in 0..n {
+            set(&mut c.bits_shown, i);
+        }
+        c.bits_extra = vec![0; words];
+        c.bits_also_a = vec![0; words];
+        c.rank_tail = (0..n as u32).collect();
+        c.rank_oldest = vec![0; n];
+        c.rank_newest = vec![0; n];
+        c.rank_promo = vec![0; n];
+        c.rank_atypical = vec![0; n];
+        c.card_key = vec![[1; 16]];
+        c.card_rank = vec![0];
+        c.card_prints = vec![n as i32];
+        c.card_paper_prints = vec![n as i32];
+        c.card_sets = vec![1];
+        c.card_paper_sets = vec![1];
+        c.card_illustrations = vec![1];
+
+        for (folded, present, flavor) in &rows {
+            c.p_folded_name.push(strings.opt(*folded));
+            c.p_flavor_present.push(*present);
+            c.p_flavor_folded.push(strings.opt(*flavor));
+        }
+        let (str_bytes, str_off, new_id) = strings.sorted();
+        let str_count = str_off.len() - 1;
+        remap(&mut c.p_folded_name, &new_id);
+        remap(&mut c.p_flavor_folded, &new_id);
+        c.str_flags = vec![0; str_count];
+        c.str_bytes = str_bytes;
+        c.str_off = str_off;
+
+        let mut folded_ids: Vec<u32> = c
+            .p_folded_name
+            .iter()
+            .filter(|&&id| id >= 0)
+            .map(|&id| id as u32)
+            .collect();
+        folded_ids.sort_unstable();
+        folded_ids.dedup();
+        let tri = trigram::index(folded_ids.iter().map(|&id| {
+            let id = id as usize;
+            &c.str_bytes[c.str_off[id] as usize..c.str_off[id + 1] as usize]
+        }))
+        .unwrap();
+        c.idx_folded_name_ids = folded_ids;
+        c.idx_folded_names_keys = tri.keys;
+        c.idx_folded_names_off = tri.off;
+        c.idx_folded_names_items = tri.items;
+
+        fill(&mut c).unwrap();
+
+        s.stock_line_start = vec![0; n + 1];
+        s.stock_with_lines = vec![0; words];
+        let generation = Generation::named(101);
+        let counts = Counts {
+            printings: n as u64,
+            words: words as u64,
+            cards: 1,
+            strings: str_count as u64,
+            ..Counts::default()
+        };
+        format::write_atomically(&path, |w| {
+            c.write(w)?;
+            w.end_card_part()?;
+            s.write(w)?;
+            let meta = serde_json::to_vec(&json!({
+                "generation": generation,
+                "hiddenTags": [],
+                "closedKeys": [],
+                "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [], "arrived": [] },
+            }))?;
+            w.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
+            Ok((generation, counts))
+        })
+        .unwrap();
+
+        let loaded = LoadedSnapshot::open(&path).unwrap();
+        let card = loaded.card_view().unwrap();
+        let stock = loaded.stock().unwrap();
+        let req = json!({ "today": 20_000 });
+        let mut q = Q::new(
+            &loaded,
+            &card,
+            &stock,
+            &req,
+            Clock::new(Duration::from_secs(10)),
+        )
+        .unwrap();
+        let dom = q.all();
+
+        for needle in [
+            "a", "b", "z", "1", "bo", "bol", "bolt", "aaa", "aaaa", "godzilla", "missing",
+        ] {
+            for trigram_flag in [false, true] {
+                let op = Op::read(
+                    &q,
+                    &json!({
+                        "op": "namePlain",
+                        "folded": needle,
+                        "matched": needle,
+                        "more": false,
+                        "trigram": trigram_flag,
+                    }),
+                )
+                .unwrap();
+                for want in [true, false] {
+                    let got = eval_op(&mut q, &op, &dom, want).unwrap();
+                    let expect = name_plain_scan(
+                        &mut q,
+                        needle.as_bytes(),
+                        needle.as_bytes(),
+                        trigram_flag,
+                        false,
+                        &dom,
+                        want,
+                    )
+                    .unwrap();
+                    let masked: Vec<u64> = got.iter().zip(&dom).map(|(a, b)| a & b).collect();
+                    assert_eq!(
+                        masked, expect,
+                        "name_index mismatch needle={needle} trigram={trigram_flag} want={want}"
+                    );
                 }
             }
         }

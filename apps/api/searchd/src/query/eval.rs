@@ -347,7 +347,7 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     seen
 }
 
-pub(super) fn name_plain_scan(
+pub(crate) fn name_plain_scan(
     q: &mut Q,
     folded: &[u8],
     matched: &[u8],
@@ -938,6 +938,23 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 }
                 Ok(or3(in_name, in_flavor))
             })?)
+        }
+        Op::NamePlain {
+            folded,
+            matched,
+            trigram,
+            more,
+        } if !*more && !*trigram && folded.len() == 1 => {
+            if let Some(bits) = super::name_index::plain_char(q, folded, *trigram, *more, dom, want)
+            {
+                bits
+            } else if super::name_index::fits(q, folded, *more, dom) {
+                Cow::Owned(super::name_index::plain(q, folded, *trigram, dom, want)?)
+            } else {
+                Cow::Owned(name_plain_scan(
+                    q, folded, matched, *trigram, *more, dom, want,
+                )?)
+            }
         }
         Op::NamePlain {
             folded,

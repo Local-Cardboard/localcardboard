@@ -1,10 +1,221 @@
+use std::borrow::Cow;
 use std::num::NonZeroU32;
 
 use memchr::memmem;
 
-use super::{Bits, F, NUL, Q, Res, T, and3, get, or3, set, tri};
+use super::{Bits, F, NUL, Q, Res, T, and3, bits, get, or3, set, tri};
 use crate::layout::CardView;
 use crate::loaded;
+
+/// Maps an ASCII digit or lowercase letter to `0..36`, matching `idx.name.char_bits`.
+#[inline]
+pub fn char_slot(b: u8) -> Option<usize> {
+    match b {
+        b'0'..=b'9' => Some((b - b'0') as usize),
+        b'a'..=b'z' => Some(10 + (b - b'a') as usize),
+        _ => None,
+    }
+}
+
+/// Fast single-character `NamePlain` lookup from snapshot-backed `idx.name.char_bits`.
+pub fn plain_char<'a>(
+    q: &Q<'a>,
+    folded: &[u8],
+    trigram: bool,
+    more: bool,
+    dom: &[u64],
+    want: bool,
+) -> Option<Cow<'a, [u64]>> {
+    if more || trigram || folded.len() != 1 || q.n == 0 {
+        return None;
+    }
+    let c = q.c;
+    if c.idx_name_char_bits.is_empty() || c.idx_name_base_f.is_empty() {
+        return None;
+    }
+    let slot = char_slot(folded[0])?;
+    let w = q.w;
+    let slice = &c.idx_name_char_bits[slot * w..(slot + 1) * w];
+    Some(if want {
+        Cow::Borrowed(slice)
+    } else {
+        let mut out = dom.to_vec();
+        bits::and(&mut out, &c.idx_name_base_f[..w]);
+        bits::and_not(&mut out, slice);
+        Cow::Owned(out)
+    })
+}
+
+fn intersect_sorted(a: &[u32], b: &[u32], out: &mut Vec<u32>) {
+    out.clear();
+    if a.is_empty() || b.is_empty() {
+        return;
+    }
+    let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if large.len() > small.len().saturating_mul(8) {
+        // Galloping binary search when one posting list is much shorter.
+        let mut lo = 0usize;
+        for &x in small {
+            let mut step = 1usize;
+            while lo + step < large.len() && large[lo + step] < x {
+                lo += step;
+                step *= 2;
+            }
+            let hi = (lo + step + 1).min(large.len());
+            lo += large[lo..hi].partition_point(|&v| v < x);
+            if lo >= large.len() {
+                break;
+            }
+            if large[lo] == x {
+                out.push(x);
+                lo += 1;
+            }
+        }
+    } else {
+        let (mut i, mut j) = (0, 0);
+        while i < small.len() && j < large.len() {
+            match small[i].cmp(&large[j]) {
+                std::cmp::Ordering::Equal => {
+                    out.push(small[i]);
+                    i += 1;
+                    j += 1;
+                }
+                std::cmp::Ordering::Less => i += 1,
+                std::cmp::Ordering::Greater => j += 1,
+            }
+        }
+    }
+}
+
+/// Fast trigram-indexed `NamePlain` lookup using `idx.folded_names` and `idx.name.*`.
+fn plain_trigram(
+    q: &mut Q,
+    folded: &[u8],
+    trigram: bool,
+    dom: &[u64],
+    want: bool,
+) -> Option<Res<Bits>> {
+    let c = q.c;
+    let w = q.w;
+    if folded.len() < 3
+        || !folded.iter().all(|&b| char_slot(b).is_some())
+        || c.idx_name_post_off.len() != c.idx_folded_name_ids.len() + 1
+        || c.idx_name_post_off.len() <= 1
+        || c.idx_name_base_f.len() < 2 * w
+        || c.idx_name_flavor_starts.is_empty()
+    {
+        return None;
+    }
+
+    // Look up posting lists for each internal trigram.
+    let mut lists: Vec<&[u32]> = Vec::with_capacity(folded.len() - 2);
+    let mut any_missing = false;
+    for win in folded.windows(3) {
+        let key = u32::from(win[0]) << 16 | u32::from(win[1]) << 8 | u32::from(win[2]);
+        match c.idx_folded_names_keys.binary_search(&key) {
+            Ok(at) => {
+                let s = &c.idx_folded_names_items
+                    [c.idx_folded_names_off[at] as usize..c.idx_folded_names_off[at + 1] as usize];
+                lists.push(s);
+            }
+            Err(_) => {
+                any_missing = true;
+                break;
+            }
+        }
+    }
+
+    let mut out = if want {
+        vec![0u64; w]
+    } else {
+        let base = &c.idx_name_base_f[usize::from(trigram) * w..(usize::from(trigram) + 1) * w];
+        let mut buf = dom.to_vec();
+        bits::and(&mut buf, base);
+        buf
+    };
+
+    let apply_name_row = |out: &mut [u64], row: usize| {
+        let (from, to) = (
+            c.idx_name_post_off[row] as usize,
+            c.idx_name_post_off[row + 1] as usize,
+        );
+        if want {
+            for &p in &c.idx_name_post_items[from..to] {
+                set(out, p as usize);
+            }
+        } else {
+            for &p in &c.idx_name_post_items[from..to] {
+                let p = p as usize;
+                out[p >> 6] &= !(1u64 << (p & 63));
+            }
+        }
+    };
+
+    let finder = memmem::Finder::new(folded);
+    if !any_missing {
+        lists.sort_unstable_by_key(|l| l.len());
+        if lists.len() == 1 {
+            // Length-3 ASCII needle with no spaces: every posting already contains it.
+            for &row in lists[0] {
+                apply_name_row(&mut out, row as usize);
+            }
+        } else {
+            let mut cur = Vec::new();
+            let mut next = Vec::new();
+            intersect_sorted(lists[0], lists[1], &mut cur);
+            for &list in &lists[2..] {
+                if cur.is_empty() {
+                    break;
+                }
+                intersect_sorted(&cur, list, &mut next);
+                std::mem::swap(&mut cur, &mut next);
+            }
+            for &row in &cur {
+                let sid = c.idx_folded_name_ids[row as usize] as usize;
+                if finder.find(loaded::text(c, sid)).is_some() {
+                    apply_name_row(&mut out, row as usize);
+                }
+            }
+        }
+    }
+
+    // Scan the tiny flavor-name haystack (~12 KB for ~618 names).
+    let fl_count = c.idx_name_flavor_starts.len() - 1;
+    let (mut at, mut k) = (0usize, 0usize);
+    while k < fl_count
+        && let Some(found) = finder.find(&c.idx_name_flavor_hay[at..])
+    {
+        let pos = (at + found) as u32;
+        let (mut lo, mut step) = (k, 1usize);
+        while k + step < fl_count && c.idx_name_flavor_starts[k + step] <= pos {
+            lo = k + step;
+            step *= 2;
+        }
+        let hi = (k + step).min(fl_count);
+        k = lo + c.idx_name_flavor_starts[lo..hi].partition_point(|&s| s <= pos) - 1;
+        let (from, to) = (
+            c.idx_name_flavor_post_off[k] as usize,
+            c.idx_name_flavor_post_off[k + 1] as usize,
+        );
+        for &p in &c.idx_name_flavor_post_items[from..to] {
+            let p = p as usize;
+            let pres = c.p_flavor_present[p];
+            if want {
+                if pres == T {
+                    set(&mut out, p);
+                }
+            } else if pres == T || (pres == NUL && trigram) {
+                out[p >> 6] &= !(1u64 << (p & 63));
+            }
+        }
+        at = c.idx_name_flavor_starts[k + 1] as usize;
+        k += 1;
+    }
+    if let Err(e) = q.clock.check() {
+        return Some(Err(e));
+    }
+    Some(Ok(out))
+}
 
 /// Domains with fewer printings than this scan directly instead of scanning every name.
 pub(super) const FEWEST_FOR_INDEX: usize = 1024;
@@ -148,6 +359,9 @@ pub fn fits(q: &Q, folded: &[u8], more: bool, dom: &[u64]) -> bool {
 }
 
 pub fn plain(q: &mut Q, folded: &[u8], trigram: bool, dom: &[u64], want: bool) -> Res<Bits> {
+    if let Some(res) = plain_trigram(q, folded, trigram, dom, want) {
+        return res;
+    }
     let index = q
         .loaded
         .name_index

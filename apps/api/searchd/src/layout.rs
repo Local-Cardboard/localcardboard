@@ -288,6 +288,18 @@ sections! {
         idx_stat_le: u64 = "idx.stat.le",
         idx_stat_eq: u64 = "idx.stat.eq",
         idx_mv_parity: u64 = "idx.mv.parity",
+
+        /// Plain-name index: 36 single-char bitsets (`0-9`, `a-z`), 2 `base_f` bitsets
+        /// (`trigram = false/true`), printing postings for `idx.folded_name_ids`, and a
+        /// compact flavor-name haystack with its printing postings.
+        idx_name_char_bits: u64 = "idx.name.char_bits",
+        idx_name_base_f: u64 = "idx.name.base_f",
+        idx_name_post_off: u32 = "idx.name.post_off",
+        idx_name_post_items: u32 = "idx.name.post_items",
+        idx_name_flavor_hay: u8 = "idx.name.flavor_hay",
+        idx_name_flavor_starts: u32 = "idx.name.flavor_starts",
+        idx_name_flavor_post_off: u32 = "idx.name.flavor_post_off",
+        idx_name_flavor_post_items: u32 = "idx.name.flavor_post_items",
     }
 }
 
