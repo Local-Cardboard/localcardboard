@@ -3,7 +3,8 @@ import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/sync";
 import { z } from "zod";
 import { apiBin } from "./api-paths.ts";
 
@@ -134,10 +135,10 @@ const DB_IDENTIFIERS = new Set([
   "hasRealPostgres",
 ]);
 
-function analyzeStatic(file: string): StaticMetrics {
+function analyzeStatic(parser: API, file: string): StaticMetrics {
   const text = readFileSync(join(ROOT, file), "utf8");
   const lines = text.split("\n").length;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  using parsed = parser.createSourceFile(file, text);
 
   const imports: string[] = [];
   let usesDb = false;
@@ -245,10 +246,10 @@ function analyzeStatic(file: string): StaticMetrics {
       if (value > customTimeoutMaxMs) customTimeoutMaxMs = value;
     }
 
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   }
 
-  visit(source);
+  visit(parsed.sourceFile);
 
   const productImports = imports.filter(
     (spec) =>
@@ -549,8 +550,12 @@ try {
     slowTests: [],
   };
 
+  // Starts the compiler as a child process. Leaving this block, even by an error, stops it.
+  using parser = new API();
   const entries = testFiles
-    .map((file) => scoreEntry(file, analyzeStatic(file), runtimeByFile.get(file) ?? emptyRuntime))
+    .map((file) =>
+      scoreEntry(file, analyzeStatic(parser, file), runtimeByFile.get(file) ?? emptyRuntime),
+    )
     .sort((a, b) => b.score - a.score || b.runtime.durationMs - a.runtime.durationMs);
 
   const totalTests = vitestReport?.numTotalTests ?? 0;
