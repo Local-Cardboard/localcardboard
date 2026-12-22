@@ -360,6 +360,19 @@ describe("with a daemon that takes requests and never answers", () => {
     });
   });
 
+  it("goes to Postgres before one silent daemon can hold up the line", async () => {
+    const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
+    await withSilentDaemon(TABLES_REPLY, async (received) => {
+      const start = performance.now();
+      const answers = await Promise.all(
+        Array.from({ length: 6 }, () => search(database.db, SOL_RING_HERE)),
+      );
+      expect(answers).toEqual(Array(6).fill(expected));
+      expect(performance.now() - start).toBeLessThan(1_500);
+      expect(received).toContain("search");
+    });
+  });
+
   it("falls back to Postgres for a suggestion in its 200 ms", async () => {
     await withSilentDaemon(TABLES_REPLY, async () => {
       const answer = await readAnswer(await answerSuggest(database.db, suggestRequest("sol")));
