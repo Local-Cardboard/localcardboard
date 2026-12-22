@@ -183,7 +183,8 @@ impl<'a> Page<'a> {
             let printings = &self.s.stock_printing[all.clone()];
             let shops = &self.s.stock_shop[all.clone()];
             let ranks = &self.s.stock_price_rank[all.clone()];
-            for first in (0..self.places.max(1)).step_by(64) {
+            let mut first = 0;
+            loop {
                 let mut seen = 0;
                 for at in 0..printings.len() {
                     if counts(printings[at] as usize, all.start + at) {
@@ -191,6 +192,10 @@ impl<'a> Page<'a> {
                     }
                 }
                 self.keep(seen);
+                first += 64;
+                if first >= self.places {
+                    break;
+                }
             }
             self.end_row(row);
         }
