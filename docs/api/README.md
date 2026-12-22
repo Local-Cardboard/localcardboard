@@ -324,6 +324,8 @@ curl -X POST http://127.0.0.1:3000/api/deck \
 
 The body can be up to 200,000 bytes. Don't add query parameters.
 
+A card named entirely with underscores, such as `_____ (UNH) 23`, is found only by its exact name, set and collector number.
+
 When you show results:
 
 - If `entries` is empty, skip the shop comparison. `shops` still lists every shop, each with `covered: 0`. If `leftOut`, `notCounted` and `basicLandsLeftOut` are empty too, the list had no cards.

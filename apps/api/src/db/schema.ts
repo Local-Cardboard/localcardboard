@@ -307,13 +307,17 @@ export function hasOnlyWholeName(name: SQL): SQL {
 // A face can itself contain " // " on a printing with more than one face.
 // Read the face JSON only for names with at least two separators, so scans for
 // negated exact names usually need only the stored name.
-export function exactNamesOf(printing: { name: SQLWrapper; data?: SQLWrapper }): SQL {
+export function exactNamesOf(
+  printing: { name: SQLWrapper; data?: SQLWrapper },
+  faceField: "name" | "flavor_name" = "name",
+): SQL {
   const { name, data } = printing;
+  const field = sql.raw(`'${faceField}'`);
   const parts = sql`replace(${name}, ${FACE_SEPARATOR}, ${FACE_BREAK})`;
   const recordedFaces = data
     ? Array.from({ length: MOST_FACES }, (_, number) => {
         const face = sql.raw(String(number));
-        return sql`COALESCE(${FACE_BREAK} || (${data}->'card_faces'->${face}->>'name'), '')`;
+        return sql`COALESCE(${FACE_BREAK} || (${data}->'card_faces'->${face}->>${field}), '')`;
       })
     : [];
   const faces = data
