@@ -96,7 +96,7 @@ const arrived = new Date("2026-11-03T08:00:00Z");
 
 // What a write gives: the lines it wrote, that a later stock from its source came first,
 // or that the same stock was written before.
-const written = (lines: number) => ({ kind: "written", lines });
+const written = (lines: number) => ({ kind: "written", lines, notShown: 0 });
 const stale = (latest: string) => ({ kind: "stale", latestArrivedAt: new Date(latest) });
 const UNCHANGED = { kind: "unchanged" };
 

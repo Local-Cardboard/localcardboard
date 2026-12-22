@@ -41,7 +41,7 @@ export interface ShopStock {
 }
 
 export type StockWrite =
-  | { kind: "written"; lines: number }
+  | { kind: "written"; lines: number; notShown: number }
   | { kind: "unchanged" }
   | { kind: "stale"; latestArrivedAt: Date };
 
@@ -195,7 +195,7 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
         SELECT * FROM dropped`,
     );
     const droppedWon = isLineOf(droppedStockLine, WINNING);
-    const [written] = await rows<{ lines: number }>(
+    const [written] = await rows<{ lines: number; notShown: number }>(
       tx,
       sql`WITH ${stockLines}, ${winning}, written AS (
           INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
@@ -207,12 +207,13 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
             quantity = excluded.quantity, in_stock = excluded.in_stock,
             shop_price = excluded.shop_price, source = excluded.source,
             updated_at = excluded.updated_at
-          RETURNING 1
+          RETURNING scryfall_id
         ), relisted AS (
           DELETE FROM ${droppedStockLine} USING winning
           WHERE ${droppedStockLine.shopId} = ${found.id} AND ${droppedWon}
         )
-        SELECT count(*)::int AS lines FROM written`,
+        SELECT count(*)::int AS lines, count(*) FILTER (WHERE NOT (${isShown}))::int AS "notShown"
+        FROM written JOIN ${cardPrinting} USING (scryfall_id)`,
     );
     await tx.execute(
       sql`INSERT INTO ${stockArrival} (shop_id, source, arrived_at, lines_digest)
@@ -220,7 +221,7 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
         ON CONFLICT (shop_id, source) DO UPDATE SET
           arrived_at = excluded.arrived_at, lines_digest = excluded.lines_digest`,
     );
-    return { kind: "written", lines: written!.lines };
+    return { kind: "written", ...written! };
   });
 }
 
