@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
@@ -27,6 +27,7 @@ import {
   testShops,
   testArea,
 } from "./search-fixtures";
+import { withSocketServer } from "./socket-server";
 
 const MISSING_BINARY =
   "No release or debug lcb-search binary in apps/api/searchd/target. Run `npm run searchd:build`.";
@@ -166,12 +167,9 @@ export async function withSilentDaemon(
   work: (received: readonly string[], replies: Map<string, object>) => Promise<void>,
   answers: Record<string, object> = {},
 ) {
-  const socket = `@lcb-search-test-silent-${process.pid}-${randomUUID().slice(0, 8)}`;
-  const connections = new Set<Socket>();
   const byOperation = new Map(Object.entries(answers));
   const received: string[] = [];
-  const server = createServer((connection) => {
-    connections.add(connection);
+  const take = (connection: Socket) => {
     let held = Buffer.alloc(0);
     connection.on("data", (chunk: Buffer) => {
       held = Buffer.concat([held, chunk]);
@@ -195,18 +193,17 @@ export async function withSilentDaemon(
         }
       }
     });
+  };
+  await withSocketServer(take, async (socket) => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", socket);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await work(received, byOperation);
+    } finally {
+      warn.mockRestore();
+      closeSearchDaemons();
+    }
   });
-  await new Promise<void>((resolve) => server.listen(`\0${socket.slice(1)}`, resolve));
-  vi.stubEnv("LCB_SEARCH_SOCKET", socket);
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    await work(received, byOperation);
-  } finally {
-    warn.mockRestore();
-    closeSearchDaemons();
-    for (const connection of connections) connection.destroy();
-    await new Promise((resolve) => server.close(resolve));
-  }
 }
 
 function checkedGeneration(binary: string, path: string): string {

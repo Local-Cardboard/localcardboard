@@ -290,7 +290,7 @@ jobs:
             apps/api/src/lib/scryfall/{languages,printings,shapes,tags}.ts apps/api/src/lib/search-area.ts \
             apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts \
             apps/api/data/hidden-tags.json apps/api/src/lib/hidden-tag-file.ts apps/api/data/land-lists.json apps/api/src/lib/land-list-file.ts \
-            apps/api/test/search-coverage.test.ts apps/api/test/search-daemon.test.ts apps/api/test/search-publication.test.ts apps/api/test/search-daemon-fixture.ts \
+            apps/api/test/search-coverage.test.ts apps/api/test/search-daemon.test.ts apps/api/test/search-publication.test.ts apps/api/test/search-daemon-fixture.ts apps/api/test/socket-server.ts \
             apps/api/test/db.ts apps/api/test/search-fixtures.ts apps/api/test/scryfall-fixtures.ts \
             apps/api/test/fixtures/search/printings.jsonl apps/api/test/fixtures/search/mana.jsonl \
             apps/api/test/fixtures/search/type-rules.jsonl apps/api/test/fixtures/search/stat-mana-rules.jsonl \

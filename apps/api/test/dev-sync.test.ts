@@ -9,23 +9,37 @@ import { answerShops } from "@/db/shops-endpoint";
 import { loadShops } from "@/db/shops";
 import { answerPlaces } from "@/lib/places-endpoint";
 import { openTestDatabase, resetShops } from "./db";
+import { onLinux } from "./linux-only";
 import { testShops } from "./search-fixtures";
 
 const run = promisify(execFile);
 
-it("checks the upgrade source before pausing and preserves a pause through retries", async () => {
-  await run("../../deploy/dev/test-upgrade.sh");
-}, 30_000);
+const linux = onLinux("dev-sync.test.ts", "the dev machine's updater");
 
-it("keeps the last good release through failed and interrupted updates", async () => {
-  await run("../../deploy/dev/test-sync.sh");
-}, 60_000);
+it.runIf(linux)(
+  "checks the upgrade source before pausing and preserves a pause through retries",
+  async () => {
+    await run("../../deploy/dev/test-upgrade.sh");
+  },
+  30_000,
+);
 
-it("alerts on the first failed update and at most once a day until recovery", async () => {
-  await run("../../deploy/dev/test-tell.sh");
-});
+it.runIf(linux)(
+  "keeps the last good release through failed and interrupted updates",
+  async () => {
+    await run("../../deploy/dev/test-sync.sh");
+  },
+  60_000,
+);
 
-it("keeps the search daemon on the running release and the saved data", async () => {
+it.runIf(linux)(
+  "alerts on the first failed update and at most once a day until recovery",
+  async () => {
+    await run("../../deploy/dev/test-tell.sh");
+  },
+);
+
+it.runIf(linux)("keeps the search daemon on the running release and the saved data", async () => {
   await run("../../deploy/dev/test-search.sh");
 });
 

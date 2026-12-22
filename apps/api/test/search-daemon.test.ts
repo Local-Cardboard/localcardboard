@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   copyFileSync,
@@ -9,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -162,8 +164,18 @@ describe("with no LCB_SEARCH_SOCKET", () => {
 });
 
 describe("with a socket no daemon listens on", () => {
-  const nobody = `@lcb-search-test-nobody-${process.pid}`;
+  const nobody = `/tmp/lcb-search-test-nobody-${process.pid}.sock`;
   const cantReach = new RegExp(`^can't reach the search daemon at ${nobody} \\(ECONNREFUSED\\)`);
+
+  // A server deletes its socket file as it closes, so move the file first, as if it crashed.
+  beforeAll(async () => {
+    const server = createServer().listen(`${nobody}.open`);
+    await once(server, "listening");
+    renameSync(`${nobody}.open`, nobody);
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  afterAll(() => rmSync(nobody, { force: true }));
 
   beforeEach(() => {
     vi.stubEnv("LCB_SEARCH_SOCKET", nobody);

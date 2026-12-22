@@ -14,6 +14,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
+import { onLinux } from "./linux-only";
+
+const linux = onLinux("box-isolation.test.ts", "box.sh");
 
 let root: string;
 let state: string;
@@ -89,7 +92,7 @@ function checkout(path: string) {
 const containers = () => readdirSync(join(state, "containers")).sort();
 const networks = () => readdirSync(join(state, "networks")).sort();
 
-describe("box.sh's box for each checkout", () => {
+describe.runIf(linux)("box.sh's box for each checkout", () => {
   it("runs its own build if a sibling changes the tag before the box starts", () => {
     const own = checkout("retagged");
     own.passes(["up"], { env: { FAKE_PODMAN_RETAG: "1" } });
