@@ -325,7 +325,7 @@ const cardReplies = {
   400: named(z.union([badRequest, invalidCursor]), "CardBadRequest"),
   404: notFound,
   409: printingUnavailable,
-  503: named(z.union([busy, timedOut]), "CardNotNow", NOT_NOW),
+  503: named(z.union([busy, timedOut, unavailable]), "CardNotNow", NOT_NOW),
 };
 // The printing route takes no shop price and finds its card through the printing, so it
 // never refuses a search and never names a card whose printing is gone.
@@ -505,10 +505,16 @@ const deckLine = named(
   "A listing that supplies copies for this deck. Its goPath names this printing.",
 );
 
+const checkedEntry = z.strictObject({ entry: deckEntry, card: writtenCard });
 const deckChecked = named(
   z.strictObject({
     ok: z.literal(true),
-    entries: z.array(z.strictObject({ entry: deckEntry, card: writtenCard })),
+    entries: z.array(checkedEntry),
+    basicLandsLeftOut: z
+      .array(checkedEntry)
+      .describe(
+        "Entries for Plains, Island, Swamp, Mountain and Forest, which no shop is compared on. Tell the player. Snow-covered basics and Wastes are in entries.",
+      ),
     notCounted: z.array(deckEntry),
     leftOut: z.array(
       z.strictObject({
@@ -606,6 +612,7 @@ export const RESPONSES = {
   "GET /api/shops": {
     200: named(z.strictObject({ ok: z.literal(true), shops: z.array(listedShop) }), "ShopsListed"),
     400: badRequest,
+    503: named(z.union([timedOut, unavailable]), "ShopsNotNow", NOT_NOW),
   },
   "POST /api/places": {
     200: named(
@@ -620,7 +627,11 @@ export const RESPONSES = {
   },
   "GET /api/go": {
     404: notFound,
-    503: timedOut,
+    503: named(
+      z.union([timedOut, unavailable]),
+      "GoNotNow",
+      "The shop link didn't open. Never resend it by yourself. Show the message and let the player try the link again.",
+    ),
   },
   "POST /api/deck": {
     200: named(z.union([deckChecked, deckRefused]), "DeckAnswer"),

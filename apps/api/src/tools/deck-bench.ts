@@ -66,7 +66,10 @@ async function timeChecks(db: Db, deck: DeckList, pace: Pace): Promise<Timed> {
           continue;
         }
         const found = check.entries.filter(({ card }) => card.found === "card").length;
-        timed.found = `${found} of ${check.entries.length} entries`;
+        const lands = check.basicLands.length;
+        timed.found =
+          `${found} of ${check.entries.length} entries` +
+          (lands > 0 ? `, ${lands} for basic lands left out` : "");
       } catch (error) {
         timed.errors.push(errorMessage(error));
       }

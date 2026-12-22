@@ -90,7 +90,7 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
   return db.transaction(async (tx) => {
     const [found] = await rows<{ id: number }>(
       tx,
-      sql`SELECT ${shop.id} AS id FROM ${shop} WHERE ${shop.slug} = ${stock.shop} FOR UPDATE`,
+      sql`SELECT ${shop.id} AS id FROM ${shop} WHERE ${shop.slug} = ${stock.shop} FOR NO KEY UPDATE`,
     );
     if (!found) throw new Error(`no shop with the slug ${stock.shop}`);
     const [row] = await rows<{

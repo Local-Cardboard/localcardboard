@@ -360,7 +360,7 @@ export interface PrintingUnavailable {
 }
 
 /** The server did not finish. Resend by yourself only after a retryAfterSeconds of a few seconds, and only once. Otherwise keep the player's input, show the message and let them try again. */
-export type CardNotNow = Busy | TimedOut;
+export type CardNotNow = Busy | TimedOut | Unavailable;
 
 /** The server ran out of time. Nothing is wrong with the request. */
 export interface TimedOut {
@@ -427,6 +427,9 @@ export interface ListedShop {
   goPath: GoPath;
 }
 
+/** The server did not finish. Resend by yourself only after a retryAfterSeconds of a few seconds, and only once. Otherwise keep the player's input, show the message and let them try again. */
+export type ShopsNotNow = TimedOut | Unavailable;
+
 export type PlacesAnswer = {
   ok: true;
   places: Place[];
@@ -453,11 +456,19 @@ export interface TooLarge {
   message: string;
 }
 
+/** The shop link didn't open. Never resend it by yourself. Show the message and let the player try the link again. */
+export type GoNotNow = TimedOut | Unavailable;
+
 export type DeckAnswer = DeckChecked | DeckRefused;
 
 export interface DeckChecked {
   ok: true;
   entries: {
+    entry: DeckEntry;
+    card: WrittenCard;
+  }[];
+  /** Entries for Plains, Island, Swamp, Mountain and Forest, which no shop is compared on. Tell the player. Snow-covered basics and Wastes are in entries. */
+  basicLandsLeftOut: {
     entry: DeckEntry;
     card: WrittenCard;
   }[];
@@ -632,6 +643,7 @@ export interface Responses {
   "GET /api/shops": {
     200: ShopsListed;
     400: BadRequest;
+    503: ShopsNotNow;
   };
   "POST /api/places": {
     200: PlacesAnswer;
@@ -640,7 +652,7 @@ export interface Responses {
   };
   "GET /api/go": {
     404: NotFound;
-    503: TimedOut;
+    503: GoNotNow;
   };
   "POST /api/deck": {
     200: DeckAnswer;

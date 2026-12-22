@@ -9,6 +9,18 @@ import { includedSections, type DeckEntry, type DeckList, type OptionalSection }
 
 const TIME_LIMIT_MS = 5_000;
 
+// Plains, Island, Swamp, Mountain and Forest, by the oracle ID all of a card's printings
+// share. A name would miss the reversible printings, such as "Forest // Forest". Some shops
+// may not list basic lands, so counting these would rank a shop by whether it does.
+// Snow-covered basics and Wastes count, as players usually have to buy those.
+const BASIC_LANDS: ReadonlySet<string> = new Set([
+  "bc71ebf6-2056-41f7-be35-b2e5c34afa99",
+  "b2c6aa39-2d2a-459c-a555-fb48ba993373",
+  "56719f6a-1a6c-4c0a-8d21-18f7d7350b68",
+  "a3fb7228-e76b-4e96-a40e-20b5fed75685",
+  "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
+]);
+
 export interface DeckCheckOptions {
   include?: ReadonlySet<OptionalSection>;
   mode?: PrintingMode;
@@ -26,6 +38,7 @@ export type DeckCheck =
   | {
       ok: true;
       entries: CheckedEntry[];
+      basicLands: CheckedEntry[];
       cover: DeckCover<FoundShop & NoStockYet>;
       shopsLeftOut: number;
     }
@@ -58,8 +71,9 @@ export async function checkDeck(
   // committed state: a statement reads one snapshot whatever the caller's isolation, and
   // sees its own writes.
   const written = writtenCards(counted);
+  const basicLands = [...BASIC_LANDS].join(",");
   const cardKeys = sql`ARRAY(SELECT DISTINCT card_key::uuid FROM written
-    WHERE card_key IS NOT NULL)`;
+    WHERE card_key IS NOT NULL AND card_key <> ALL(string_to_array(${basicLands}, ',')))`;
   const stockJson = cardsStockJson(cardKeys, { area, most: mostStockLines });
   const shopsJson = countedShopsJson({ area });
   const answer = sql`(WITH written AS MATERIALIZED (${written})
@@ -80,7 +94,9 @@ export async function checkDeck(
         .execute(),
     );
     const cards = readWrittenCards(found!.cards);
-    const entries = counted.map((entry, place) => ({ entry, card: cards[place]! }));
+    const looked = counted.map((entry, place) => ({ entry, card: cards[place]! }));
+    const setAside = looked.filter(isBasicLand);
+    const entries = looked.filter((checked) => !isBasicLand(checked));
     const needs = entries.flatMap(({ entry, card }): Need[] =>
       card.found === "card"
         ? [{ entry, cardKey: card.cardKey, printing: card.printing?.scryfallId ?? null }]
@@ -91,12 +107,16 @@ export async function checkDeck(
     const reached = stockArrivals.mark(found!.arrivals, shopsBefore(shops, stock.firstShopLeftOut));
     const cover = coverDeck(needs, stock.copies, reached, mode);
     if (performance.now() >= deadline) return { ok: false, refusal: "timed-out" };
-    return { ok: true, entries, cover, shopsLeftOut: shops.length - reached.length };
+    const shopsLeftOut = shops.length - reached.length;
+    return { ok: true, entries, basicLands: setAside, cover, shopsLeftOut };
   } catch (error) {
     if (isTimedOut(error)) return { ok: false, refusal: "timed-out" };
     throw error;
   }
 }
+
+const isBasicLand = ({ card }: CheckedEntry) =>
+  card.found === "card" && BASIC_LANDS.has(card.cardKey);
 
 function shopsBefore(shops: FoundShop[], leftOut: string | null): FoundShop[] {
   if (leftOut === null) return shops;

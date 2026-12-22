@@ -1,9 +1,11 @@
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerGo } from "@/db/go-endpoint";
 import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
+import { writeShopStock } from "@/db/stock";
 import { getDatabaseUrl } from "@/lib/env";
 import { logged } from "@/lib/request-log";
 import {
@@ -239,6 +241,38 @@ describe("GET /api/go", () => {
     expect(await clicks()).toHaveLength(1);
   });
 
+  it("doesn't wait for the disk to save the click, and leaves a caller's transaction to wait as it did", async () => {
+    await database.rows(sql`CREATE TABLE click_commit (synchronous_commit text)`);
+    await database.rows(sql`CREATE FUNCTION note_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN INSERT INTO click_commit VALUES (current_setting('synchronous_commit')); RETURN NEW; END $$`);
+    await database.rows(sql`CREATE TRIGGER note_commit BEFORE INSERT ON shop_click
+      FOR EACH ROW EXECUTE FUNCTION note_commit()`);
+    try {
+      expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+      // The connection goes back to waiting for its next write.
+      expect(await database.rows(sql`SHOW synchronous_commit`)).toEqual([
+        { synchronous_commit: "on" },
+      ]);
+      await database.db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL synchronous_commit = local`);
+        expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual(
+          forwarded("test-downtown"),
+        );
+        expect(await rows(tx, sql`SHOW synchronous_commit`)).toEqual([
+          { synchronous_commit: "local" },
+        ]);
+      });
+      expect(await database.rows(sql`SELECT * FROM click_commit`)).toEqual([
+        { synchronous_commit: "off" },
+        { synchronous_commit: "local" },
+      ]);
+    } finally {
+      await database.rows(sql`DROP FUNCTION note_commit() CASCADE`);
+      await database.rows(sql`DROP TABLE click_commit`);
+    }
+    expect(await clicks()).toHaveLength(2);
+  });
+
   it.runIf(hasRealPostgres)(
     "forwards the player and reports a lost click if the shop leaves the list after lookup",
     async () => {
@@ -265,6 +299,42 @@ describe("GET /api/go", () => {
         await other.end();
         await database.rows(sql`UPDATE shop SET listed = true WHERE slug = 'test-downtown'`);
       }
+    },
+  );
+
+  it.runIf(hasRealPostgres)(
+    "counts a click on a shop whose stock delivery is still being saved",
+    async () => {
+      const importer = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+      const undo = new Error("rolls back the delivery");
+      let reply, saved;
+      try {
+        const delivery = drizzle({ client: importer }).transaction(async (tx) => {
+          await writeShopStock(tx, {
+            shop: "test-downtown",
+            source: "import-stock",
+            arrivedAt: new Date("2026-11-03T08:00:00Z"),
+            lines: [
+              {
+                scryfallId: printingId("Shock"),
+                finish: "nonfoil",
+                condition: "near_mint",
+                lang: "en",
+                quantity: 1,
+                shopPrice: "1.00",
+              },
+            ],
+          });
+          reply = await go("?shop=test-downtown&from=search");
+          saved = await clicks();
+          throw undo;
+        });
+        await expect(delivery).rejects.toBe(undo);
+      } finally {
+        await importer.end();
+      }
+      expect(reply).toEqual(forwarded("test-downtown"));
+      expect(saved).toHaveLength(1);
     },
   );
 
