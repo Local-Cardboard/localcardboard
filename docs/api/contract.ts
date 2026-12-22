@@ -586,7 +586,7 @@ export interface DeckChecked {
     label: string;
     detail: string;
   })[];
-  /** In exact mode, copies of found cards with no specific printing. Always 0 in any mode. */
+  /** In exact mode, copies of found cards with no specific printing. Always 0 when mode is any. */
   exactShortfall: number;
   /** Every shop in the area that was checked, best coverage first, then nearest. */
   shops: {

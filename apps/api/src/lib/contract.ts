@@ -606,7 +606,7 @@ const deckChecked = named(
       )
       .describe("Parts of the deck that could not be read."),
     exactShortfall: count.describe(
-      "In exact mode, copies of found cards with no specific printing. Always 0 in any mode.",
+      "In exact mode, copies of found cards with no specific printing. Always 0 when mode is any.",
     ),
     shops: z
       .array(
