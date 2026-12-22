@@ -1,6 +1,12 @@
-# Testing
+# Testing and verification
 
-Start with the endpoint tests in [Player journeys](journeys.md). Run the linked recipe on a disposable copy. Keep tests outside that copy. They reset the tables they touch.
+## Choose the checks
+
+- **Any change.** Run the tests it affects.
+- **Behavior, data or migrations.** Then follow the [player journey](journeys.md) it touches with [verify-localcardboard](../../.agents/skills/verify-localcardboard/SKILL.md) on your own disposable copy. Keep tests outside that copy. They reset the tables they touch.
+- **Read-only work.** Leave the repository and shared data unchanged. You can still run tests and use a disposable copy, for example to confirm a problem before filing it.
+
+Report evidence, failures and blocked player actions.
 
 ## Running tests
 
@@ -18,6 +24,7 @@ DATABASE_URL= TEST_DATABASE=pglite npm test
 
 ## Writing and debugging tests
 
+- **The testing bar.** Keep a permanent test only if it would catch a realistic regression that existing checks miss.
 - Reproduce PostgreSQL or PostGIS compatibility issues with [CI's database image](../../.github/workflows/ci.yml) (the `Start PostgreSQL` step).
 - Gate a test that needs several Postgres sessions or streaming `COPY` on `hasRealPostgres` from `apps/api/test/db.ts`.
 - If a file fails only in some orders, rerun with the printed seed. Fix the file that leaked state, and leave retry counts and timeouts alone.

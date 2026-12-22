@@ -27,6 +27,7 @@ Linked worktrees share hooks. An old install can replace `pre-push` with a versi
 
 ## Pushing and merging
 
+- Get explicit approval from the maintainer before merging.
 - GitHub requires a PR, a passing `CI` check and a squash merge. There is no merge queue.
 - The `protect-main` ruleset requires the PR branch to be up to date with `main` before merging. If the branch falls behind, fetch and merge `origin/main` into it, push without force and wait for `CI` to pass again.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
