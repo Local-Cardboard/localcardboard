@@ -117,7 +117,7 @@ describe("check:guides", () => {
     ["AGENTS.md", "[Guide](docs/agents/shops.md#gone)", "#gone"],
     ["CLAUDE.md", "@AGENTS.md\nMore rules", "@AGENTS.md"],
     ["CLAUDE.md", "## Claude only\n\n- More rules\n", "@AGENTS.md"],
-    ["CLAUDE.md", "@AGENTS.md\n\n## Shared rules\n\n- More rules\n", "## Claude only"],
+    ["CLAUDE.md", "@AGENTS.md\n\n## Claude only\n\n- One rule\n\n ## Shared\n", "## Claude only"],
     ["src/AGENTS.override.md", "Other rules", "AGENTS.override.md"],
     ["test/CLAUDE.md", "Other rules", "CLAUDE.md"],
   ])("reports the source and bad reference in %s for %s", (file, text, reference) => {

@@ -10,7 +10,7 @@ const SECTIONS = [
   "Gotchas",
 ];
 const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override)?\.md$/;
-const CLAUDE_ENTRY = /^@AGENTS\.md\n(?:\n## Claude only\n\n(?:(?!#).*\n)+)?$/;
+const CLAUDE_ENTRY = /^@AGENTS\.md\n(?:\n## Claude only\n\n(?:(?! {0,3}#).*\n)+)?$/;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
 const LINK = /\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:[ \t]+(\S+)/gm;

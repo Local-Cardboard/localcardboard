@@ -18,7 +18,7 @@ Install with Bun (`bun install --frozen-lockfile`). Run scripts from the root wi
 
 - **Run tests or verify a change:** [Testing and verification](docs/agents/testing.md). A set `DATABASE_URL` can send tests to the wrong database.
 - **Change the API, search, imports or database:** [Working on the API](docs/agents/api.md)
-- **Change the website:** [Player frontend](README.md#player-frontend)
+- **Change the website:** [Player frontend](README.md#player-frontend) and the [architecture and privacy rules](docs/architecture.md)
 - **Touch stock, prices or card images, or contact any outside service:** [Data sources](docs/agents/data-sources.md)
 - **Commit, push, merge or change CI:** [Git and CI](docs/agents/git.md)
 - **Write player-facing text, guides or comments, or settle a lasting decision:** [Writing](docs/agents/writing.md)
