@@ -307,23 +307,32 @@ export function hasOnlyWholeName(name: SQL): SQL {
 // A face can itself contain " // " on a printing with more than one face.
 // Read the face JSON only for names with at least two separators, so scans for
 // negated exact names usually need only the stored name.
+//
+// A card name's index holds the pieces between separators too. A flavour name is split
+// only between faces: not at all on a card without them, and into the faces' own names
+// when those make up the whole. Otherwise only its separators can show its faces.
 export function exactNamesOf(
-  printing: { name: SQLWrapper; data?: SQLWrapper },
+  printing: { name: SQLWrapper; data: SQLWrapper },
   faceField: "name" | "flavor_name" = "name",
 ): SQL {
   const { name, data } = printing;
   const field = sql.raw(`'${faceField}'`);
   const parts = sql`replace(${name}, ${FACE_SEPARATOR}, ${FACE_BREAK})`;
-  const recordedFaces = data
-    ? Array.from({ length: MOST_FACES }, (_, number) => {
-        const face = sql.raw(String(number));
-        return sql`COALESCE(${FACE_BREAK} || (${data}->'card_faces'->${face}->>${field}), '')`;
-      })
-    : [];
-  const faces = data
-    ? sql`${parts} || CASE WHEN ${name} LIKE '% // % // %'
-        THEN ${sql.join(recordedFaces, sql` || `)} ELSE '' END`
-    : parts;
+  const recordedFaces = sql.join(
+    Array.from({ length: MOST_FACES }, (_, number) => {
+      const face = sql.raw(String(number));
+      return sql`COALESCE(${FACE_BREAK} || (${data}->'card_faces'->${face}->>${field}), '')`;
+    }),
+    sql` || `,
+  );
+  let faces = sql`${parts} || CASE WHEN ${name} LIKE '% // % // %'
+        THEN ${recordedFaces} ELSE '' END`;
+  if (faceField === "flavor_name") {
+    const recorded = sql`substr(${recordedFaces}, 2)`;
+    faces = sql`CASE WHEN NOT ${data} ? 'card_faces' THEN ${name}
+      WHEN replace(${recorded}, ${FACE_BREAK}, ${FACE_SEPARATOR}) = ${name} THEN ${recorded}
+      ELSE ${faces} END`;
+  }
   return sql`(string_to_array(${nameAsMatched(faces)}, ${FACE_BREAK}) || ${nameAsMatched(sql`${printing.name}`)})`;
 }
 

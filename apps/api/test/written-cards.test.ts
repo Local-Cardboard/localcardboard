@@ -282,13 +282,34 @@ describe("an entry's name", () => {
         card(cardName, "set-and-number", line, printing),
       );
     }
-    for (const name of [`${marked}s`, `${split}x`, "Straße // Ǿ"]) {
+    const inShortFace = { setCode: "mmq", collectorNumber: "352" };
+    for (const name of ["Straße", `Straße // ${split}`]) {
+      expect(await found({ name })).toEqual(card(voldaren, "flavor-name", shortFace, null));
+      expect(await found({ name, ...inShortFace })).toEqual(
+        card(voldaren, "set-and-number", shortFace, inShortFace),
+      );
+    }
+
+    const wholeName = editedLine(shock, 354, {
+      flavor_name: split,
+      set: "mmq",
+      collector_number: "354",
+    });
+    await loadPrintings(database, [wholeName]);
+    expect(await found({ name: split })).toEqual(card("Shock", "flavor-name", wholeName, null));
+    for (const name of [`${marked}s`, `${split}x`, "Straße // Ǿ", "Ǿ", "Ǽ", "Ash"]) {
+      for (const collectorNumber of ["352", "353", "354"]) {
+        expect(await found({ name, setCode: "mmq", collectorNumber })).toEqual({ found: "none" });
+      }
       expect(await found({ name })).toEqual({ found: "none" });
     }
 
-    const wholeName = editedLine(shock, 354, { flavor_name: split });
-    await loadPrintings(database, [wholeName]);
-    expect(await found({ name: split })).toEqual(card("Shock", "flavor-name", wholeName, null));
+    // A split card whose flavour name is only on the card, so its halves come from it.
+    const halves = editedLine(searchLine("Fire // Ice"), 357, { flavor_name: "Ember // Ǣ" });
+    await loadPrintings(database, [halves]);
+    for (const name of ["Ember", "Ǣ", "Ember // Ǣ"]) {
+      expect(await found({ name })).toEqual(card("Fire // Ice", "flavor-name", halves, null));
+    }
   });
 
   it("finds a name of underscores only when written exactly with its set and number", async () => {
