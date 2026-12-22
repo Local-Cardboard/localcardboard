@@ -328,7 +328,7 @@ Compare a **deck list** with each **counted shop**'s stock to see its **deck cov
 _Avoid_: deck import
 
 **Deck coverage**:
-How many requested **copies** one **shop** can supply from its reported stock. A **listing** without a count covers one copy if **in stock**, and unpriced copies count toward coverage but stay out of the priced subtotal.
+How many requested **copies** one **shop** can supply from its reported stock. A **listing** without a count covers one copy if **in stock**, and unpriced copies count toward coverage but stay out of the priced subtotal. Plains, Island, Swamp, Mountain and Forest never count, though snow-covered basics and Wastes do.
 _Avoid_: coverage alone, stock coverage
 
 ### Shops

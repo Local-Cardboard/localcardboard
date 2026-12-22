@@ -505,10 +505,16 @@ const deckLine = named(
   "A listing that supplies copies for this deck. Its goPath names this printing.",
 );
 
+const checkedEntry = z.strictObject({ entry: deckEntry, card: writtenCard });
 const deckChecked = named(
   z.strictObject({
     ok: z.literal(true),
-    entries: z.array(z.strictObject({ entry: deckEntry, card: writtenCard })),
+    entries: z.array(checkedEntry),
+    basicLandsLeftOut: z
+      .array(checkedEntry)
+      .describe(
+        "Entries for Plains, Island, Swamp, Mountain and Forest, which no shop is compared on. Tell the player. Snow-covered basics and Wastes are in entries.",
+      ),
     notCounted: z.array(deckEntry),
     leftOut: z.array(
       z.strictObject({

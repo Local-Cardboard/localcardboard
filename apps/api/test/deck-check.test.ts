@@ -35,15 +35,21 @@ import {
   type MoxfieldStandIn,
 } from "./moxfield-stand-in";
 import {
+  defaultLines,
   editedLine,
+  layoutLines,
   loadPrintings,
   loadStock,
+  lookLines,
+  pictureLines,
   printingId,
   searchLine,
   searchLines,
+  setsLines,
   testShops,
   testArea,
 } from "./search-fixtures";
+import { syntheticId } from "./scryfall-fixtures";
 
 let database: TestDatabase;
 let writes: WatchedDatabase;
@@ -409,6 +415,128 @@ describe("checking a deck", () => {
   });
 });
 
+describe("basic lands in a deck check", () => {
+  type Card = { id: string; name: string; oracle_id: string; card_faces: object[] };
+  const read = (line: string) => JSON.parse(line) as Card;
+  const lineNamed = (name: string) =>
+    [...setsLines, ...lookLines, ...pictureLines, ...defaultLines, ...layoutLines].find(
+      (line) => read(line).name === name,
+    )!;
+  const NAMES = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+  const forest = lineNamed("Forest");
+  const reversible = lineNamed("Mechtitan // Mechtitan");
+  const [SNOW, WASTES, REVERSIBLE] = [syntheticId(601), syntheticId(602), syntheticId(603)];
+  const lands = [
+    ...NAMES.map(lineNamed),
+    editedLine(forest, 601, {
+      name: "Snow-Covered Forest",
+      oracle_id: "5f0d3be8-e63e-4ade-ae58-6b0c14f2ce6d",
+    }),
+    editedLine(forest, 602, { name: "Wastes", oracle_id: "05d24b0c-904a-46b6-b42a-96a4d91a0dd4" }),
+    // Both sides are Forest, as rex 25's are, so the printing's name is "Forest // Forest".
+    editedLine(reversible, 603, {
+      name: "Forest // Forest",
+      card_faces: read(reversible).card_faces.map((face) => ({
+        ...face,
+        name: "Forest",
+        oracle_id: read(forest).oracle_id,
+      })),
+    }),
+  ];
+  const everyLandAt = (shop: string) =>
+    lands.map((line) => ({ shop, scryfallId: read(line).id, quantity: 20 }));
+
+  beforeEach(() => loadPrintings(database, lands));
+
+  const list = `2 Shock
+12 Forest
+1 Forest (ZEN) 246
+1 Forest // Forest (SLD) s603
+8 Island
+1 Plains
+1 Swamp
+1 Mountain`;
+
+  it.each(["any", "exact"] as const)(
+    "ranks two shops that differ only in basic lands as equals, with %s printings",
+    async (mode) => {
+      const shock = { scryfallId: printingId("Shock"), quantity: 2 };
+      await loadStock(database, [
+        { shop: "test-downtown", ...shock },
+        { shop: "test-midtown", ...shock },
+        ...everyLandAt("test-midtown"),
+      ]);
+      const deck = pasted(list.replace("2 Shock", "2 Shock (M21) 159"));
+      const check = await checked({ mode, area: testArea }, database.db, deck);
+      const shops = check.cover.shops.map(({ shop, needs: _needs, ...cover }) => [
+        shop.slug,
+        cover,
+      ]);
+      const same = {
+        covered: 2,
+        mayHaveMore: false,
+        pricedSubtotalCents: 200n,
+        unpricedCopies: 0,
+      };
+      expect(Object.fromEntries(shops)).toEqual({ "test-downtown": same, "test-midtown": same });
+      expect(check.cover.exactShortfall).toBe(0);
+      expect(check.entries.map(({ entry }) => entry.name)).toEqual(["Shock"]);
+      expect(
+        check.basicLands.map(({ entry, card }) => [
+          entry.quantity,
+          card.found === "card" && card.name,
+        ]),
+      ).toEqual([
+        [12, "Forest"],
+        [1, "Forest"],
+        [1, "Forest // Forest"],
+        [8, "Island"],
+        [1, "Plains"],
+        [1, "Swamp"],
+        [1, "Mountain"],
+      ]);
+    },
+  );
+
+  it("counts snow-covered basics and Wastes", async () => {
+    await loadStock(database, everyLandAt("test-midtown"));
+    const deck = pasted("3 Snow-Covered Forest\n2 Wastes\n4 Forest");
+    const check = await checked({}, database.db, deck);
+    expect(covering(check)[0]).toBe("test-midtown 5");
+    const taken = check.cover.shops[0]!.needs.flatMap(({ lines }) => lines);
+    expect(taken.map(({ scryfallId, copies }) => [scryfallId, copies])).toEqual([
+      [SNOW, 3],
+      [WASTES, 2],
+    ]);
+  });
+
+  it("reads no basic land listing, so none uses up the most it reads", async () => {
+    await loadStock(database, everyLandAt("test-downtown"));
+    await loadStock(database, [
+      { shop: "test-midtown", scryfallId: printingId("Shock"), quantity: 2 },
+    ]);
+    const check = await checked({ mostStockLines: 2 }, database.db, pasted(list));
+    expect(check.shopsLeftOut).toBe(0);
+    expect(covering(check)[0]).toBe("test-midtown 2");
+  });
+
+  it("compares no shop on a list of basic lands alone", async () => {
+    await loadStock(database, everyLandAt("test-midtown"));
+    const deck = pasted("24 Forest\n1 Forest // Forest (SLD) s603");
+    const check = await checked({}, database.db, deck);
+    expect(check.entries).toEqual([]);
+    expect(check.basicLands.map(({ card }) => card)).toMatchObject([
+      { found: "card", by: "name", printing: null },
+      { found: "card", by: "set-and-number", printing: { scryfallId: REVERSIBLE } },
+    ]);
+    expect(check.cover.shops.map(({ covered, needs }) => [covered, needs])).toEqual([
+      [0, []],
+      [0, []],
+      [0, []],
+    ]);
+  });
+});
+
 // An advisory lock the check's statement that reads stock lines takes once it has its
 // snapshot, before reading anything: holding it holds that statement there.
 const GATE = 788_127;
@@ -588,6 +716,38 @@ describe("npm run deck", { timeout: 30_000 }, () => {
     const arrival = { shop: "test-broken-arrow", source: "test", arrivedAt: new Date(), lines: [] };
     await writeShopStock(database.db, arrival);
     expect(await shopLines()).toEqual([...covering, "  2 more counted shops cover none"]);
+  });
+
+  it("lists basic lands apart from the entries it counts", async () => {
+    const forest = pictureLines.find((line) => JSON.parse(line).name === "Forest")!;
+    await loadPrintings(database, [forest]);
+    const printed = await deckPrints(["--paste", "-"], "2 Shock\n12 Forest\n1 Forest (ZEN) 246\n");
+    expect(printed).toEqual([
+      "Counted: 2 copies in 1 entry",
+      "main: 2 copies in 1 entry",
+      "  2 Shock: by name",
+      "Basic lands, never counted: 13 copies in 2 entries",
+      "  12 Forest: by name",
+      `  1 Forest (ZEN 246): by set and number, as zen 246 ${JSON.parse(forest).id}`,
+      "Found: 2 of 2 copies",
+      "Any printing counts, cheapest copies first.",
+      "Shops, most copies covered first:",
+      "  test-oklahoma-city: 2 of 2 copies, $2.00",
+      "  test-downtown: 1 of 2 copies, $1.00",
+      "    short: 1 of 2 Shock",
+      "  1 more counted shop covers none",
+    ]);
+  });
+
+  it("compares no shops on a list of basic lands alone", async () => {
+    const forest = pictureLines.find((line) => JSON.parse(line).name === "Forest")!;
+    await loadPrintings(database, [forest]);
+    expect(await deckPrints(["--paste", "-"], "12 Forest\n")).toEqual([
+      "Counted: 0 copies in 0 entries",
+      "Basic lands, never counted: 12 copies in 1 entry",
+      "  12 Forest: by name",
+      "No cards to compare shops on.",
+    ]);
   });
 
   it("prints each shop's subtotal to the cent, past what a number holds", async () => {

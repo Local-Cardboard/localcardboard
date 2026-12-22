@@ -69,17 +69,25 @@ function describe(
   deck: DeckList,
   sections: ReadonlySet<DeckSection>,
   noteOf: (entry: DeckEntry) => string = () => "",
+  basicLands: ReadonlySet<DeckEntry> = new Set(),
 ): string[] {
   const lines: string[] = [];
   if (deck.source.kind === "moxfield") {
     const { name, format, visibility } = deck.source;
     lines.push(`${name} (${format}, ${visibility})`);
   }
-  const counted = deck.entries.filter(({ section }) => sections.has(section));
+  const counted = deck.entries.filter(
+    (entry) => sections.has(entry.section) && !basicLands.has(entry),
+  );
   lines.push(`Counted: ${copies(counted)} in ${entries(counted)}`);
   for (const [section, sectionEntries] of bySection(counted)) {
     lines.push(`${section}: ${copies(sectionEntries)} in ${entries(sectionEntries)}`);
     for (const entry of sectionEntries) lines.push(`  ${describeEntry(entry)}${noteOf(entry)}`);
+  }
+  if (basicLands.size > 0) {
+    const lands = [...basicLands];
+    lines.push(`Basic lands, never counted: ${copies(lands)} in ${entries(lands)}`);
+    for (const entry of lands) lines.push(`  ${describeEntry(entry)}${noteOf(entry)}`);
   }
   const notCounted = deck.entries.filter(({ section }) => !sections.has(section));
   for (const [section, sectionEntries] of bySection(notCounted)) {
@@ -228,8 +236,15 @@ export async function runDeckCommand(
     }
     const check = await checkDeck(db, deck, { include, mode, area });
     if (!check.ok) throw new Error("the check took longer than its time limit");
-    const found = new Map(check.entries.map(({ entry, card }) => [entry, card]));
-    const lines = describe(deck, sections, (entry) => describeFound(found.get(entry)!, entry));
+    const looked = [...check.entries, ...check.basicLands];
+    const found = new Map(looked.map(({ entry, card }) => [entry, card]));
+    const noteOf = (entry: DeckEntry) => describeFound(found.get(entry)!, entry);
+    const basicLands = new Set(check.basicLands.map(({ entry }) => entry));
+    const lines = describe(deck, sections, noteOf, basicLands);
+    if (check.entries.length === 0) {
+      print([...lines, "No cards to compare shops on."].join("\n"));
+      return;
+    }
     const counted = check.entries.reduce((sum, { entry }) => sum + entry.quantity, 0);
     const missed = check.entries.filter(({ card }) => card.found !== "card");
     const missedCopies = missed.reduce((sum, { entry }) => sum + entry.quantity, 0);

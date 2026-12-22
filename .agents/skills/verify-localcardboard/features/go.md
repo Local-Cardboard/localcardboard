@@ -94,7 +94,7 @@ $V run go-log -- grep '"route":"/api/go"' "$RUN/web.log"
 
 Match one status per request. Only the blocked write should show `clickLost`. Reject query strings, slugs and printing IDs in the log.
 
-**Under load.** Only in an isolated [rehearsal box](../../../../docs/agents/server.md#the-rehearsal-box), run `deploy/check/mixed-load.sh <synthetic-deck-file>` with the daemon up and again with it stopped. Use the production build of the API on box port 3000. Keep the same synthetic deck and stock, including priced Forest and Lightning Bolt at Board Wipe. The probe prints the deck. Use 1,000 distinct card names, one `1 <name>` per line.
+**Under load.** Only in an isolated [rehearsal box](../../../../docs/agents/server.md#the-rehearsal-box), run `deploy/check/mixed-load.sh <synthetic-deck-file>` with the daemon up and again with it stopped. Use the production build of the API on box port 3000. Keep the same synthetic deck and stock, including priced Forest and Lightning Bolt at Board Wipe. The probe prints the deck. Use 1,000 distinct card names, one `1 <name>` per line. Leave out Plains, Island, Swamp, Mountain and Forest, which a deck check never counts.
 
 Compare deck and search replies with idle results. Check tied offers against Postgres. Over 20 seconds expect 40 correct redirects under one second, deltas of 40 total and 40 matching card clicks, and zero losses. Expect 50 opens per card and a p95 of at most 500 ms for each card's successful opens. Require no wrong offers or deck timeouts. Report busy replies and timeouts separately. Flag throughput drops over 10% against the same run on main.
 

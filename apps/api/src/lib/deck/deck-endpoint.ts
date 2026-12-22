@@ -120,10 +120,16 @@ const written = ({ lang, ...entry }: DeckEntry) =>
 
 export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true }>): DeckChecked {
   const entryIndex = new Map(check.entries.map(({ entry }, index) => [entry, index]));
+  const checked = new Set([...check.entries, ...check.basicLands].map(({ entry }) => entry));
+  const answered = ({ entry, card }: (typeof check.entries)[number]) => ({
+    entry: written(entry),
+    card,
+  });
   return {
     ok: true,
-    entries: check.entries.map(({ entry, card }) => ({ entry: written(entry), card })),
-    notCounted: deck.entries.filter((entry) => !entryIndex.has(entry)).map(written),
+    entries: check.entries.map(answered),
+    basicLandsLeftOut: check.basicLands.map(answered),
+    notCounted: deck.entries.filter((entry) => !checked.has(entry)).map(written),
     leftOut: deck.leftOut,
     exactShortfall: check.cover.exactShortfall,
     shops: check.cover.shops.map(({ pricedSubtotalCents, needs, ...cover }) => ({

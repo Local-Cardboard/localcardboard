@@ -9,6 +9,7 @@ A player compares nearby shops by copies covered and cost, then opens a shop lin
 - `deck-link` reads a public or unlisted deck on explicit submission.
 - `deck-include` adds optional boards.
 - `deck-exact` counts only the named printings.
+- `deck-basics` leaves out Plains, Island, Swamp, Mountain and Forest and lists them apart.
 - `deck-area` limits shops by distance and breaks coverage ties by distance, then slug.
 - `deck-lines` shows which listings supplied copies and when each arrived.
 - `deck-not-found` keeps unmatched cards visible.
@@ -86,12 +87,17 @@ deck_paste deck-exact --mode exact
 $V run deck-saved -- npm run -s deck -- --saved test/fixtures/moxfield-deck.json --include maybe
 $V run deck-route-refused -- curl -qsSi -H 'Content-Type: application/json' --data '{"list":"1 Shock\u0000"}' "$BASE/api/deck"
 deck_paste deck-refused --include nope
+LIST=$'4 Lightning Bolt\n12 Forest\n1 Forest (ZEN) 246\n2 Snow-Covered Forest'
+deck_paste deck-basics
+$V run deck-route-basics -- curl -qsSi -H 'Content-Type: application/json' \
+  --data-binary "$(jq -Rs '{list: .}' <<<"$LIST")" "$BASE/api/deck"
 ```
 
 - Exact mode leaves five matched copies without a printing (Bolt and Pyroblast).
-- Expect all 19 fixture copies found with the maybeboard (18 by default).
+- Expect all 13 counted fixture copies found with the maybeboard (12 by default) and 6 copies under `Basic lands, never counted`.
 - A NUL rejects the whole list with 200, `ok: false` and `unreadable-list`.
 - The invalid board exits 1 with one `deck:` error.
+- `deck-basics` counts 6 copies in 2 entries. The 13 Forests appear only under `Basic lands, never counted`. The route puts them in `basicLandsLeftOut` and names no Forest listing, even at a shop that stocks Forest.
 
 Check `$RUN/web.log` before restarting. Expect one line per post and no deck text, coordinates or digest.
 
@@ -185,4 +191,4 @@ $V cleanup
 ## Gotchas
 
 - Paste `(DMR) 45`. The reader treats `(dmr 45)` as part of the name.
-- `--parse-only` skips stock checks. With `--paste` or `--saved` it skips the database too. `--link` still opens the database for pacing and can call Moxfield.
+- `--parse-only` counts basic lands because it looks up no cards. It skips stock checks. With `--paste` or `--saved` it skips the database too. `--link` still opens the database for pacing and can call Moxfield.
