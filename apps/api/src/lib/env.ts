@@ -71,7 +71,11 @@ export function getPhotonUrl(
 ): string | undefined {
   const url = env.LCB_PHOTON_URL;
   if (!url) return undefined;
-  if (!URL.canParse(url) || new URL(url).protocol !== "http:")
-    throw new InvalidSetting("LCB_PHOTON_URL must be an http:// address");
+  // Typed places must stay on this server.
+  if (
+    !URL.canParse(url) ||
+    !/^http:\/\/(?:127\.0\.0\.1|localhost)(?::|$)/.test(new URL(url).origin)
+  )
+    throw new InvalidSetting("LCB_PHOTON_URL must be an http:// address on this machine");
   return url;
 }

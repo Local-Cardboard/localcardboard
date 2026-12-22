@@ -33,7 +33,11 @@ export async function findPlaces(photon: string, text: string): Promise<Place[]>
     countrycode: "US",
     lang: "en",
   }).toString();
-  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(LIMIT_MS) });
+  const response = await fetch(url, {
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(LIMIT_MS),
+  });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const { features } = reply.parse(await response.json());
   const label = ({ properties: { name, extra } }: (typeof features)[number]) =>

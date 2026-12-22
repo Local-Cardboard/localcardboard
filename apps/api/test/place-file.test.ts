@@ -113,6 +113,7 @@ it("adds the Census places GeoNames lacks, with their county", async () => {
       ),
       census("OK", "4011500", "Caney CDP", "35.8", "-94.81"),
       census("OK", "4062450", "Redbird town", "35.88", "-95.59"),
+      census("OK", "4062451", "Red Bird Farms CDP", "35.9", "-95.6"),
     ],
     censusCounties: [["OK", "40", "021", "Cherokee County", "11500"]],
   });
@@ -121,6 +122,7 @@ it("adds the Census places GeoNames lacks, with their county", async () => {
     { name: "Red Bird", alt_name: "Redbird" },
     { name: "Caney Ridge" },
     { name: "Caney" },
+    { name: "Red Bird Farms" },
   ]);
   expect(places[3]!.address).toMatchObject({ county: "Cherokee County" });
 });

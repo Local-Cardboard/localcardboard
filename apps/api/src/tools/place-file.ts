@@ -80,6 +80,7 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
   const inCounty = (name: string, { state, county }: Spot) =>
     byName.get(name)?.find((town) => county && town.state === state && town.county === county);
   const file = (name: string, town: Town) => {
+    if (!name) return; // Written in another script.
     const others = byName.get(name);
     if (others) others.push(town);
     else byName.set(name, [town]);
@@ -97,8 +98,9 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
     if (town.people < 100_000) town.otherNames = [];
   }
 
-  // Add the Census places GeoNames lacks. Census calls Nashville "Nashville-Davidson", so a
-  // nearby town whose name starts the Census name is the same place. It keeps both names.
+  // Add the Census places GeoNames lacks. Census writes Nashville as "Nashville-Davidson", Ventura
+  // as "San Buenaventura (Ventura)" and Boise as "Boise City". A nearby town with such a shorter
+  // name is the same place and keeps both names. Jupiter Farms is not Jupiter.
   const censusCounties = new Map<string, string>();
   for await (const [, state, code, county, place] of sources.censusCounties) {
     const id = `${state}${place}`;
@@ -113,12 +115,15 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
       lat: Number(row[10]),
       lng: Number(row[11]),
     };
-    const parts = words(name);
+    const whole = words(name).join(" ");
     const same =
-      inCounty(parts.join(" "), town) ??
-      parts.map((_, end) => near(parts.slice(0, end + 1).join(" "), town, 8)).findLast(Boolean);
+      inCounty(whole, town) ??
+      [name, name.split(/[-/,(]/)[0]!, /\((.+)\)/.exec(name)?.[1] ?? name]
+        .flatMap((part) => [part, part.trim().replace(/ (?:City|Town|Village)$/, "")])
+        .map((part) => near(words(part).join(" "), town, 8))
+        .find(Boolean);
     if (!same) towns.push({ ...town, otherNames: [], people: 0 });
-    else if (words(same.name).join(" ") !== parts.join(" ")) same.otherNames.push(name);
+    else if (words(same.name).join(" ") !== whole) same.otherNames.push(name);
   }
   return towns;
 }

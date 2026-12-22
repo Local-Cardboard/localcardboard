@@ -103,8 +103,8 @@ it("answers 503 without logging the text when Photon can't answer", async () => 
   await photon.stop();
   vi.stubEnv("LCB_PHOTON_URL", `http://localhost:${port}`);
   await refused("ECONNREFUSED");
-  vi.stubEnv("LCB_PHOTON_URL", "https://photon.example");
-  await refused("LCB_PHOTON_URL must be an http:// address");
+  vi.stubEnv("LCB_PHOTON_URL", "http://photon.example");
+  await refused("LCB_PHOTON_URL must be an http:// address on this machine");
   vi.stubEnv("LCB_PHOTON_URL", "");
   await refused("LCB_PHOTON_URL is missing");
   expect(JSON.stringify([log.mock.calls, errors.mock.calls])).not.toContain("PrivateTown");
