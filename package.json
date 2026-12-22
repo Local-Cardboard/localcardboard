@@ -9,7 +9,7 @@
   ],
   "type": "module",
   "engines": {
-    "node": ">=24 <25"
+    "node": ">=26 <27"
   },
   "scripts": {
     "dev": "npm --prefix apps/api run dev --",
@@ -58,7 +58,7 @@
     "web:start": "npm --prefix apps/web run start --"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "26.6.12",
     "knip": "6.45.1",
     "lint-staged": "17.6.0",
     "next": "16.5.3",

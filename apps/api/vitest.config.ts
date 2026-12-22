@@ -5,7 +5,7 @@ import { workerBudgetFor } from "./test/local-postgres-workers.js";
 import { chooseTestDatabase, LOCAL_SOCKET } from "./test/test-database.js";
 
 const configDir = fileURLToPath(new URL(".", import.meta.url));
-const REFUSE_SCRYFALL_LOOKUPS = new URL("./test/refuse-scryfall-lookups.ts", import.meta.url).href;
+const REFUSE_SCRYFALL_LOOKUPS = new URL("./test/refuse-scryfall-preload.mjs", import.meta.url).href;
 const testDatabase = chooseTestDatabase(process.env, configDir, existsSync(LOCAL_SOCKET));
 
 export default defineConfig(async () => {

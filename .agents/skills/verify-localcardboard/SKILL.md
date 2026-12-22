@@ -9,7 +9,7 @@ Choose a recipe in [Player journeys](../../../docs/agents/journeys.md). Follow i
 
 ## Launch
 
-Use Bash at the checkout root with [dependencies installed](../../../docs/agents/git.md#worktree-setup-and-shared-hooks), Node 24, jq and Postgres with PostGIS. The daemon needs `cargo` and the API server needs Linux `ss` from iproute2.
+Use Bash at the checkout root with [dependencies installed](../../../docs/agents/git.md#worktree-setup-and-shared-hooks), Node 26, jq and Postgres with PostGIS. The daemon needs `cargo` and the API server needs Linux `ss` from iproute2.
 
 The launcher runs commands in `apps/api`. Its `web` commands, `dev site` and `prod site` labels and `web.log` all refer to the API server. The player [site](../../../GLOSSARY.md#product-and-people) runs separately in `apps/web`. Paths passed to `$V run` are relative to that directory. Use absolute paths for input files you create.
 
