@@ -1,12 +1,12 @@
 //! What a search found, and which printing stands for each result.
 
 use std::cmp::Ordering;
-use std::ops::RangeInclusive;
+use std::ops::Range;
 
 use serde_json::Value;
 
 use super::runs::Cards;
-use super::{Bits, F, NUL, Q, Res, T, bits, get, need_num, ones};
+use super::{Bits, F, NUL, Q, Res, T, bits, first_in, get, need_num, ones};
 use crate::geo;
 use crate::layout::{CardView, StockView};
 
@@ -109,11 +109,11 @@ pub struct Found {
 }
 
 impl Found {
-    /// Whether a line counts towards a match's prices, if its shop is in the area.
+    /// Whether a printing's line counts towards a match's prices, if its shop is in the
+    /// area.
     #[inline]
-    pub fn counts(&self, s: &StockView, line: usize) -> bool {
-        get(&self.in_stock, s.stock_printing[line] as usize)
-            && self.fitting.as_ref().is_none_or(|fits| get(fits, line))
+    pub fn counts(&self, printing: usize, line: usize) -> bool {
+        get(&self.in_stock, printing) && self.fitting.as_ref().is_none_or(|fits| get(fits, line))
     }
 
     /// The stock lines in `lines` that count towards a match's prices.
@@ -123,7 +123,9 @@ impl Found {
         area: &'a Area,
         lines: impl Iterator<Item = usize> + 'a,
     ) -> impl Iterator<Item = usize> + 'a {
-        lines.filter(move |&l| area.inside[s.stock_shop[l] as usize] && self.counts(s, l))
+        lines.filter(move |&l| {
+            area.inside[s.stock_shop[l] as usize] && self.counts(s.stock_printing[l] as usize, l)
+        })
     }
 }
 
@@ -169,22 +171,44 @@ impl Pick<'_> {
 
     /// The printing shown for a card, given its first in `listed`. One in stock comes
     /// before one that isn't.
+    #[inline]
     pub fn card(&self, cards: &Cards, listed: &[u64], in_stock: &[u64], first: usize) -> usize {
-        // A card's printings lie in the order a plain search prefers them.
         if self.prefer == Prefer::Best && get(in_stock, first) && !self.future(first) {
             return first;
         }
-        (first..=cards.runs.end(first))
-            .filter(|&i| get(listed, i))
+        self.best_of_card(cards, listed, in_stock, first)
+    }
+
+    #[inline(never)]
+    fn best_of_card(&self, cards: &Cards, listed: &[u64], in_stock: &[u64], first: usize) -> usize {
+        let run = first..cards.runs.end(first) + 1;
+        if self.prefer == Prefer::Best {
+            // A card's printings lie in the order a plain search prefers them, but for
+            // those not out yet, which come last. Each in stock is listed too.
+            return [in_stock, listed]
+                .into_iter()
+                .find_map(|held| {
+                    let mut left = run.clone();
+                    let soonest = first_in(held, left.clone())?;
+                    while let Some(i) = first_in(held, left.clone()) {
+                        if !self.future(i) {
+                            return Some(i);
+                        }
+                        left.start = i + 1;
+                    }
+                    Some(soonest)
+                })
+                .unwrap_or(first);
+        }
+        run.filter(|&i| get(listed, i))
             .min_by_key(|&i| (!get(in_stock, i), self.rank(i)))
             .unwrap_or(first)
     }
 }
 
-/// The stock lines of a run of printings.
-pub fn lines_of(s: &StockView, printings: RangeInclusive<usize>) -> std::ops::Range<usize> {
-    s.stock_line_start[*printings.start()] as usize
-        ..s.stock_line_start[printings.end() + 1] as usize
+/// The stock lines of a printing.
+pub fn lines_of(s: &StockView, printing: usize) -> Range<usize> {
+    s.stock_line_start[printing] as usize..s.stock_line_start[printing + 1] as usize
 }
 
 /// Which picture a printing shows. None when nothing else shares it.
@@ -265,8 +289,55 @@ pub fn lines_by_art(q: &Q, found: &Found, area: &Area, rows: &[usize]) -> Vec<Ve
     }
     for (x, &i) in rows.iter().enumerate() {
         if art_of(c, i).is_none() {
-            lines[x].extend(found.lines(s, area, lines_of(s, i..=i)));
+            lines[x].extend(found.lines(s, area, lines_of(s, i)));
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query::set;
+    use crate::testing::empty_sections;
+
+    #[test]
+    fn picks_the_best_printing_of_a_card() {
+        let mut seed = 5_u64;
+        let mut below = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % n
+        };
+        for _ in 0..300 {
+            let n = 1 + below(200) as usize;
+            let (mut card, _) = empty_sections();
+            card.p_card = vec![0; n];
+            card.p_name_rank = vec![0; n];
+            card.card_rank = vec![0];
+            card.rank_tail = (0..n as u32).collect();
+            card.p_released = (0..n).map(|_| below(3) as i32).collect();
+            let (mut listed, mut in_stock) = (vec![0; 4], vec![0; 4]);
+            let some = 1 + below(40);
+            for i in 0..n {
+                if below(some) == 0 {
+                    set(&mut listed, i);
+                    if below(some) == 0 {
+                        set(&mut in_stock, i);
+                    }
+                }
+            }
+            let c = &card.view();
+            let today = below(3) as i32;
+            let pick = Pick {
+                c,
+                prefer: Prefer::Best,
+                today,
+            };
+            let best = ones(&listed).min_by_key(|&i| (!get(&in_stock, i), pick.rank(i)));
+            if let Some(first) = first_in(&listed, 0..n) {
+                let shown = pick.card(&Cards::of(c), &listed, &in_stock, first);
+                assert_eq!(Some(shown), best);
+            }
+        }
+    }
 }

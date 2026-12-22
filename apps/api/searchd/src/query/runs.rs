@@ -1,6 +1,8 @@
 //! Runs of neighbouring rows that belong together: a card's printings, or a printing's
 //! stock lines. Whole-word arithmetic finds the runs a bitset touches.
 
+use std::ops::Range;
+
 use super::{bits, set};
 use crate::layout::{CardView, StockView};
 
@@ -116,16 +118,35 @@ impl Cards {
 /// The stock lines of each printing.
 pub struct Lines {
     runs: Runs,
+    /// Where the lines of each printing's card start and end.
+    by_card: Vec<(u32, u32)>,
 }
 
 impl Lines {
-    pub fn of(s: &StockView) -> Lines {
+    pub fn of(s: &StockView, c: &CardView) -> Lines {
+        let mut by_card = Vec::with_capacity(c.p_card.len());
+        for run in c.p_card.chunk_by(|a, b| a == b) {
+            let start = by_card.len();
+            let lines = (
+                s.stock_line_start[start],
+                s.stock_line_start[start + run.len()],
+            );
+            by_card.resize(start + run.len(), lines);
+        }
         Lines {
+            by_card,
             runs: Runs::new(
                 s.stock_line_start.iter().map(|&end| end as usize),
                 s.stock_printing.len(),
             ),
         }
+    }
+
+    /// The lines of the card a printing is of.
+    #[inline]
+    pub fn of_card(&self, printing: usize) -> Range<usize> {
+        let (start, end) = self.by_card[printing];
+        start as usize..end as usize
     }
 
     /// The printings with a line in `lines`.
@@ -199,7 +220,8 @@ mod tests {
         for most in [1, 4, 200] {
             for _ in 0..50 {
                 let printings = 700 + next() as usize % 100;
-                let (mut stock, words) = (empty_sections().1, printings.div_ceil(64));
+                let ((mut card, mut stock), words) = (empty_sections(), printings.div_ceil(64));
+                card.p_card = (0..printings as u32).map(|i| i / 3).collect();
                 stock.shop_id = vec![1];
                 for i in 0..printings {
                     let lines = (next() as usize % 2) * (next() as usize % most + 1);
@@ -208,9 +230,13 @@ mod tests {
                 stock.stock_shop = vec![0; stock.stock_printing.len()];
                 index_lines(&mut stock, printings);
                 let s = stock.view();
-                let by_printing = Lines::of(&s);
+                let by_printing = Lines::of(&s, &card.view());
 
                 let of = &stock.stock_printing;
+                for i in 0..printings {
+                    let before = |card| of.partition_point(|&other| (other as usize / 3) < card);
+                    assert_eq!(by_printing.of_card(i), before(i / 3)..before(i / 3 + 1));
+                }
                 let picked: Vec<u64> = (0..of.len().div_ceil(64))
                     .map(|_| next() & next())
                     .collect();

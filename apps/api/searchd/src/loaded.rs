@@ -89,7 +89,7 @@ impl LoadedSnapshot {
             first_flavors: OnceLock::new(),
             name_index: OnceLock::new(),
             cards: Cards::of(&card),
-            lines_by_printing: Lines::of(&stock),
+            lines_by_printing: Lines::of(&stock, &card),
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),
             stock_at_ms: meta["stockAtMs"].as_i64(),

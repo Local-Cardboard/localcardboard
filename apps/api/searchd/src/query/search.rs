@@ -8,7 +8,7 @@ use super::results::{
     Area, Found, Pick, Prefer, count_arts, lines_by_art, lines_of, lowest_by_art, one_of_each_art,
     ones_of,
 };
-use super::rows::{PRICES_BYTES, Prices, span};
+use super::rows::{Prices, ROW_BYTES, span};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
 use super::sort::{Order, Sort, by_name};
 use super::tree::{Leaf, Node, leaf_matches, matches, matching_lines};
@@ -182,12 +182,9 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     q.clock.tick()?;
 
     // The stock lines a result other than a picture takes its prices from.
-    let lines_with = |i: usize| {
-        let printings = match unique {
-            Unique::Cards => cards.runs.start(i)..=cards.runs.end(i),
-            _ => i..=i,
-        };
-        lines_of(s, printings)
+    let lines_with = |i: usize| match unique {
+        Unique::Cards => q.loaded.lines_by_printing.of_card(i),
+        _ => lines_of(s, i),
     };
     let page = page.saturating_sub(1).saturating_mul(page_size);
     let page = page..page.saturating_add(page_size).min(total);
@@ -221,11 +218,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
 
     let row = |i: usize| &c.row_json[span(c.row_off, i)];
     let images = |i: usize| &c.image_json[span(c.image_off, i)];
-    out.reserve(
-        rows.iter()
-            .map(|&i| row(i).len() + PRICES_BYTES + images(i).len())
-            .sum(),
-    );
+    out.reserve(rows.len() * ROW_BYTES);
     put!(
         out,
         "\"ok\":true,\"total\":{total},\"leftOut\":{left_out},\"rows\":["
@@ -234,9 +227,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Art => lines_by_art(q, &found, &area, &rows),
         _ => Vec::new(),
     };
-    // `Prices` leaves out the shops outside the area.
-    let lines = |i: usize| lines_with(i).filter(|&l| found.counts(s, l));
-    let mut prices = Prices::new(&area, s);
+    let mut prices = Prices::new(&area, &found, s);
     for (x, &i) in rows.iter().enumerate() {
         if x > 0 {
             out.push(b',');
@@ -244,8 +235,8 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         out.extend_from_slice(row(i));
         out.push(if get(in_stock, i) { b'1' } else { b'0' });
         match art_lines.get(x) {
-            Some(lines) => prices.write(s, lines.iter().copied(), out),
-            None => prices.write(s, lines(i), out),
+            Some(lines) => prices.write_all(lines, out),
+            None => prices.write(lines_with(i), out),
         }
         out.push(b']');
     }

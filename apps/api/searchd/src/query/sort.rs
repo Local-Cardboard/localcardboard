@@ -117,16 +117,22 @@ pub fn by_name(
             if w == to / 64 {
                 word &= (1 << (to % 64)) - 1;
             }
-            let count = word.count_ones() as usize;
-            if skip >= count {
-                skip -= count;
-                continue;
+            if skip > 0 {
+                let count = word.count_ones() as usize;
+                if skip >= count {
+                    skip -= count;
+                    continue;
+                }
+                for _ in 0..std::mem::take(&mut skip) {
+                    word &= word - 1;
+                }
             }
-            for bit in super::ones(&[word]).skip(std::mem::take(&mut skip)) {
-                rows.push(shown_for(w * 64 + bit));
+            while word != 0 {
+                rows.push(shown_for(w * 64 + word.trailing_zeros() as usize));
                 if rows.len() == page.len() {
                     return rows;
                 }
+                word &= word - 1;
             }
         }
         from = to;

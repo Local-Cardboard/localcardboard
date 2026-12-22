@@ -1,10 +1,12 @@
 //! Writes a page of results: a row per printing with its lowest price at each shop.
 
-use super::results::Area;
+use std::ops::Range;
+
+use super::results::{Area, Found};
 use crate::layout::StockView;
 
-/// About how much a row adds to what the snapshot holds of it.
-pub const PRICES_BYTES: usize = 128;
+/// More than most rows take with their prices and images.
+pub const ROW_BYTES: usize = 640;
 
 /// Where a snapshot's offsets put item `i`.
 pub fn span(off: &[u32], i: usize) -> std::ops::Range<usize> {
@@ -35,63 +37,100 @@ fn written(shop: u32, cents: i64) -> String {
 }
 
 /// The lowest price of one result at each shop in the area, nearest first.
-pub struct Prices {
+pub struct Prices<'a> {
+    s: &'a StockView<'a>,
+    found: &'a Found,
     /// Each shop's place among those in the area. `OUTSIDE` for the others.
-    place: Vec<u32>,
-    /// The lowest price at each place, and its line.
-    lowest: Vec<(u64, usize)>,
-    /// The places with a price in `lowest`.
-    seen: Vec<u64>,
+    place: Vec<usize>,
+    places: usize,
+    /// The lowest price at each of 64 places, and its line.
+    lowest: [(u64, usize); 64],
 }
 
-const OUTSIDE: u32 = u32::MAX;
+const OUTSIDE: usize = usize::MAX;
+/// Above every price. A line with no price holds -1, which is as high.
+const NO_LINE: u64 = u64::MAX;
 
-impl Prices {
-    pub fn new(area: &Area, s: &StockView) -> Prices {
+impl<'a> Prices<'a> {
+    pub fn new(area: &Area, found: &'a Found, s: &'a StockView<'a>) -> Prices<'a> {
         let shops = area.nearest_first(s);
         let mut place = vec![OUTSIDE; s.shop_id.len()];
         for (at, &shop) in shops.iter().enumerate() {
-            place[shop] = at as u32;
+            place[shop] = at;
         }
         Prices {
+            s,
+            found,
             place,
-            lowest: vec![(0, 0); shops.len()],
-            seen: vec![0; shops.len().div_ceil(64)],
+            places: shops.len(),
+            lowest: [(NO_LINE, 0); 64],
         }
     }
 
-    /// Writes each shop in the area with one of `lines`, and its lowest price among them.
+    /// Writes each shop in the area with one of `lines` that counts, and its lowest price
+    /// among them.
     #[inline]
-    pub fn write(&mut self, s: &StockView, lines: impl Iterator<Item = usize>, out: &mut Vec<u8>) {
-        for l in lines {
-            let at = self.place[s.stock_shop[l] as usize] as usize;
-            let Some(lowest) = self.lowest.get_mut(at) else {
-                continue;
-            };
-            // A line with no price holds -1, which comes after every price here.
-            let cents = s.stock_price_cents[l] as u64;
-            let (seen, bit) = (&mut self.seen[at / 64], 1 << (at % 64));
-            if *seen & bit == 0 || cents < lowest.0 {
-                *lowest = (cents, l);
-            }
-            *seen |= bit;
-        }
-        for (first, seen) in (0..).step_by(64).zip(&mut self.seen) {
-            let mut left = std::mem::take(seen);
-            while left != 0 {
-                let line = self.lowest[first + left.trailing_zeros() as usize].1;
-                left &= left - 1;
-                let text = &s.stock_text[line];
-                if text[15] >= TOO_LONG {
-                    let text = written(s.stock_shop[line], s.stock_price_cents[line]);
-                    out.extend_from_slice(text.as_bytes());
-                    continue;
+    pub fn write(&mut self, lines: Range<usize>, out: &mut Vec<u8>) {
+        for first in (0..self.places).step_by(64) {
+            let s = self.s;
+            let each = (s.stock_shop[lines.clone()].iter())
+                .zip(&s.stock_price_cents[lines.clone()])
+                .zip(&s.stock_printing[lines.clone()])
+                .zip(lines.clone());
+            let mut seen = 0_u64;
+            for (((&shop, &cents), &printing), line) in each {
+                if self.found.counts(printing as usize, line) {
+                    seen |= self.see(first, shop, cents, line);
                 }
-                // Copying the whole array is faster than copying only its text.
-                let end = out.len() + usize::from(text[15]);
-                out.extend_from_slice(text);
-                out.truncate(end);
             }
+            self.write_seen(seen, out);
+        }
+    }
+
+    /// As `write`, for `lines` that all count.
+    pub fn write_all(&mut self, lines: &[usize], out: &mut Vec<u8>) {
+        for first in (0..self.places).step_by(64) {
+            let mut seen = 0;
+            for &line in lines {
+                let (shop, cents) = (self.s.stock_shop[line], self.s.stock_price_cents[line]);
+                seen |= self.see(first, shop, cents, line);
+            }
+            self.write_seen(seen, out);
+        }
+    }
+
+    /// Takes in a line, and gives its place's bit if that is one of 64 from `first`.
+    #[inline(always)]
+    fn see(&mut self, first: usize, shop: u32, cents: i64, line: usize) -> u64 {
+        let at = self.place[shop as usize].wrapping_sub(first);
+        let Some(lowest) = self.lowest.get_mut(at) else {
+            return 0;
+        };
+        if cents as u64 <= lowest.0 {
+            *lowest = (cents as u64, line);
+        }
+        1 << at
+    }
+
+    /// Writes the lowest price at each place `seen` holds, and forgets them.
+    #[inline(always)]
+    fn write_seen(&mut self, mut seen: u64, out: &mut Vec<u8>) {
+        while seen != 0 {
+            let lowest = &mut self.lowest[seen.trailing_zeros() as usize];
+            let line = lowest.1;
+            lowest.0 = NO_LINE;
+            seen &= seen - 1;
+            let text = &self.s.stock_text[line];
+            let len = usize::from(text[15]);
+            if len >= usize::from(TOO_LONG) {
+                let text = written(self.s.stock_shop[line], self.s.stock_price_cents[line]);
+                out.extend_from_slice(text.as_bytes());
+                continue;
+            }
+            // Copying the whole array is faster than copying only its text.
+            let end = out.len() + len;
+            out.extend_from_slice(text);
+            out.truncate(end);
         }
     }
 }
@@ -117,10 +156,21 @@ mod tests {
         area.miles[11] = 1.5;
         index_lines(&mut stock, 1);
         let s = &stock.view();
-        let mut prices = Prices::new(&area, s);
+        let found = Found {
+            matching: vec![1],
+            in_stock: vec![1],
+            fitting: Some(vec![0b101_1111]),
+        };
+        let mut prices = Prices::new(&area, &found, s);
+        let mut out = Vec::new();
+        prices.write(0..7, &mut out);
+        assert_eq!(
+            out,
+            br#",11,null,0,"0.07",2,"2.50",3,"92233720368547758.07""#
+        );
         let mut written = |lines: &[usize]| {
             let mut out = Vec::new();
-            prices.write(s, lines.iter().copied(), &mut out);
+            prices.write_all(lines, &mut out);
             String::from_utf8(out).unwrap()
         };
         assert_eq!(
