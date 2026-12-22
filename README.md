@@ -12,7 +12,7 @@ We do not accept external contributions, pull requests or feature requests. Plea
 
 ## Development setup
 
-Use Node 26 and Bun 1.4.4. For manual setup, run `bun install --frozen-lockfile` at the root. Commit the single root lockfile when dependencies change.
+Use Node 26 and Bun 1.5.0. For manual setup, run `bun install --frozen-lockfile` at the root. Commit the single root lockfile when dependencies change.
 Deployment hosts also need the full install for `tsx` and `drizzle-kit`.
 
 | Workspace | What belongs here |
