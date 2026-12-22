@@ -8,7 +8,7 @@ Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#
 
 - [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
-- [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build.
+- [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build. When a printing loses a finish, keep its stored price but leave it out of every market price a player sees, filters by or sorts by until the finish returns. Shop prices don't change ([LCB-360](https://linear.app/local-cardboard/issue/LCB-360)).
 
 Only [reversible cards](../../apps/api/src/lib/scryfall/shapes.ts) may lack a top-level oracle ID. In that case the [printing](../../apps/api/src/db/schema.ts) takes the ID shared by both faces if they agree. Keep missing printings and those with content warnings so stock can still refer to them.
 

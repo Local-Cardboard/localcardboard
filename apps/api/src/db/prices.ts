@@ -184,6 +184,13 @@ export function mtgjsonDate(date: string): Date {
   return new Date(`${date}T00:00:00Z`);
 }
 
+// Whether a card_price row's finish is one the printing still comes in. A removed finish
+// keeps its row, so its last price returns with it, but no price a player sees, filters
+// or sorts by may read it (LCB-360).
+const FINISH_LISTED = sql`EXISTS (SELECT FROM card_printing AS priced_printing
+    WHERE priced_printing.scryfall_id = card_price.scryfall_id
+      AND priced_printing.finishes ? card_price.finish)`;
+
 export function marketPricesForSearch(printings: SQL): SQL {
   return sql`card_price AS NOT MATERIALIZED (
     SELECT * FROM card_price WHERE scryfall_id = ANY(ARRAY(${printings}))
@@ -192,7 +199,8 @@ export function marketPricesForSearch(printings: SQL): SQL {
 
 export function marketPrice(scryfallId: SQLWrapper, finish: SQLWrapper): SQL {
   return sql`(SELECT price FROM card_price
-    WHERE scryfall_id = ${scryfallId} AND provider = ${PROVIDER} AND finish = ${finish})`;
+    WHERE scryfall_id = ${scryfallId} AND provider = ${PROVIDER} AND finish = ${finish}
+      AND ${FINISH_LISTED})`;
 }
 
 // The order Scryfall's `usd` reads a printing's prices in: the nonfoil price, else the
@@ -220,7 +228,7 @@ export function marketPriceMeets(
 ): SQL {
   const meets = test(sql`price`);
   return sql`((${scryfallId}, ${finish}) IN (SELECT scryfall_id, finish FROM card_price
-    WHERE provider = ${PROVIDER} AND ${meets})) IS TRUE`;
+    WHERE provider = ${PROVIDER} AND ${meets} AND ${FINISH_LISTED})) IS TRUE`;
 }
 
 export function printingMarketPriceMeets(scryfallId: SQLWrapper, test: (price: SQL) => SQL): SQL {
@@ -253,6 +261,7 @@ export function marketPricesByFinish(finishes: readonly Finish[], among?: SQL): 
     SELECT scryfall_id, COALESCE(${prices}) AS price
     FROM card_price
     WHERE provider = ${PROVIDER} AND finish IN (${finishList})${listed}
+      AND ${FINISH_LISTED}
     GROUP BY scryfall_id
   )`;
 }
@@ -296,7 +305,7 @@ export async function printingMarketPrices(
     sql`
       SELECT scryfall_id::text, finish, price::text, price_date::text
       FROM card_price
-      WHERE provider = ${PROVIDER} AND scryfall_id IN (${idList})
+      WHERE provider = ${PROVIDER} AND scryfall_id IN (${idList}) AND ${FINISH_LISTED}
     `,
   );
   for (const row of found) {

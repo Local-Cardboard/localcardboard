@@ -63,6 +63,7 @@ import {
 import {
   daemonManaLines,
   editedLine,
+  loadPrices,
   loadStock,
   manaSearches,
   suggestCardLines,
@@ -628,6 +629,39 @@ describe.skipIf(daemonAvailability.skip)(
     it.each(SEARCHES)("searches $text as Postgres does", async (request) => {
       const searched = await fromPostgres(() => search(database.db, request));
       expect(await search(database.db, request)).toEqual(searched);
+    });
+
+    it("leaves out the market price of a finish that's gone, as Postgres does (LCB-360)", async () => {
+      const texts = ["usdfoil=5", "usd=5", "usd=5 include:unstocked", "cheapest:usd"];
+      const listFinishes = (finishes: string) =>
+        database.db.execute(sql`UPDATE card_printing
+          SET data = jsonb_set(data, '{finishes}', ${finishes}::text::jsonb)
+          WHERE scryfall_id = ${counterspell}`);
+      const found = async () => {
+        expect(rebuild()).toBe(0);
+        await verified(database, running.checkedGeneration());
+        const totals: number[] = [];
+        for (const text of texts) {
+          const request = { text: `counterspell unique:prints ${text}` };
+          const result = await search(database.db, request);
+          expect(result).toEqual(await fromPostgres(() => search(database.db, request)));
+          totals.push(result.ok ? result.total : -1);
+        }
+        return totals;
+      };
+      try {
+        await listFinishes('["nonfoil", "foil"]');
+        await loadPrices(database, [{ scryfallId: counterspell, finish: "foil", price: "5.00" }]);
+        const listed = await found();
+        expect(listed).toEqual([1, 1, 1, 1]);
+        await listFinishes('["nonfoil"]');
+        expect(await found()).toEqual([0, 0, 0, 0]);
+        await listFinishes('["nonfoil", "foil"]');
+        expect(await found()).toEqual(listed);
+      } finally {
+        await importDaemonCards(database);
+        rebuild();
+      }
     });
 
     describe("produced mana, face costs and devotion", () => {
