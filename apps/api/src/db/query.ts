@@ -79,6 +79,10 @@ export function readsBefore(
 
 // A write charged to the same deadline. Rolling its timeout back in the caller's
 // transaction would roll back the write too, so it sets the caller's timeout back instead.
+// A write of its own doesn't wait for the disk, which can stall for seconds. If Postgres or
+// the machine crashes, about the last 0.6 s of these writes can be lost, or everything since a
+// stall began. So this suits only writes worth less than the player's wait, as a click is.
+// A caller's transaction commits its own way.
 export function writeBefore<T>(
   db: Db,
   deadline: number,
@@ -92,7 +96,8 @@ export function writeBefore<T>(
           sql`SELECT current_setting('statement_timeout') AS timeout`,
         )
       : [];
-    await tx.execute(sql`SELECT ${timeoutBefore(deadline)}`);
+    const commit = nested ? sql`` : sql`, set_config('synchronous_commit', 'off', true)`;
+    await tx.execute(sql`SELECT ${timeoutBefore(deadline)}${commit}`);
     const written = await write(tx);
     if (caller)
       await tx.execute(sql`SELECT set_config('statement_timeout', ${caller.timeout}, true)`);

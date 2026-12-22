@@ -1,17 +1,82 @@
+import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as card } from "@/app/api/cards/[cardKey]/route";
 import { answerOrRefuse } from "@/app/api/daemon-failure";
+import { POST as deck } from "@/app/api/deck/route";
+import { GET as go } from "@/app/api/go/route";
+import { GET as printing } from "@/app/api/printings/[printingId]/route";
 import { GET as search } from "@/app/api/search/route";
+import { GET as shops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
 import { closeDbs } from "@/db/client";
 import { causeWithCode, DeadlineExceeded } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
+import { inContract } from "./contract-check";
 import { hasRealPostgres } from "./db";
 
-const routes = [
-  { route: "/api/search", GET: search, answered: { ok: true, page: 1 } },
-  { route: "/api/suggest", GET: suggest, answered: { mode: "name", query: "bolt" } },
-] as const;
-type Route = (typeof routes)[number];
+const ID = "4457ed35-7c10-48c8-9776-456485fdf070";
+const at = (path: string, init?: RequestInit) => new Request(`http://127.0.0.1${path}`, init);
+
+interface Route {
+  route: string;
+  contract: Parameters<typeof inContract>[0];
+  what: string;
+  send: () => Promise<Response>;
+}
+
+const searches = [
+  {
+    route: "/api/search",
+    contract: "GET /api/search",
+    what: "Search is unavailable",
+    send: () => search(at("/api/search?q=bolt")),
+    answered: { ok: true, page: 1 },
+  },
+  {
+    route: "/api/suggest",
+    contract: "GET /api/suggest",
+    what: "Search is unavailable",
+    send: () => suggest(at("/api/suggest?q=bolt")),
+    answered: { mode: "name", query: "bolt" },
+  },
+] satisfies (Route & { answered: object })[];
+
+const routes: Route[] = [
+  ...searches,
+  {
+    route: "/api/cards",
+    contract: "GET /api/cards/{cardKey}",
+    what: "Card details are unavailable",
+    send: () => card(at(`/api/cards/${ID}`), { params: Promise.resolve({ cardKey: ID }) }),
+  },
+  {
+    route: "/api/printings",
+    contract: "GET /api/printings/{printingId}",
+    what: "Card details are unavailable",
+    send: () =>
+      printing(at(`/api/printings/${ID}`), { params: Promise.resolve({ printingId: ID }) }),
+  },
+  {
+    route: "/api/shops",
+    contract: "GET /api/shops",
+    what: "The shop list is unavailable",
+    send: () => shops(at("/api/shops?place=36.154,-95.9928&miles=8")),
+  },
+  {
+    route: "/api/go",
+    contract: "GET /api/go",
+    what: "Shop links are unavailable",
+    send: () => go(at("/api/go?shop=bolt-shop&from=search")),
+  },
+  {
+    route: "/api/deck",
+    contract: "POST /api/deck",
+    what: "Deck checks are unavailable",
+    send: () =>
+      deck(at("/api/deck", { method: "POST", body: JSON.stringify({ list: "1 Lightning bolt" }) })),
+  },
+];
 
 const NO_DAEMON = `@lcb-outage-test-${process.pid}`;
 
@@ -53,12 +118,12 @@ function stub(settings: Record<string, string | undefined>) {
   for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
 }
 
-async function ask({ route, GET }: Route) {
-  const response = await GET(new Request(`http://127.0.0.1${route}?q=bolt`));
+async function ask({ contract, send }: Route) {
+  const response = await send();
   return {
     status: response.status,
     caching: response.headers.get("Cache-Control"),
-    body: (await response.json()) as unknown,
+    body: inContract(contract, response.status, (await response.json()) as unknown),
   };
 }
 
@@ -91,27 +156,53 @@ const unavailable = (what: string) => ({
   refusal: "unavailable",
   message: `${what} right now. Try again later.`,
 });
-const REFUSED = { status: 503, caching: "no-store", body: unavailable("Search is unavailable") };
+const refused = ({ what }: Route) => ({
+  status: 503,
+  caching: "no-store",
+  body: unavailable(what),
+});
+
+// Postgres answers each new connection with this error and closes it.
+async function whilePostgresRefuses(
+  { code, message }: { code: string; message: string },
+  work: (url: string) => Promise<void>,
+) {
+  const fields = Buffer.from(`SFATAL\0VFATAL\0C${code}\0M${message}\0\0`);
+  const head = Buffer.from("E\0\0\0\0");
+  head.writeInt32BE(fields.length + 4, 1);
+  const refusal = Buffer.concat([head, fields]);
+  const postgres = createServer((client) => {
+    client.on("error", () => {}).once("data", () => client.end(refusal));
+  });
+  postgres.listen(0, "127.0.0.1");
+  await once(postgres, "listening");
+  const { port } = postgres.address() as AddressInfo;
+  try {
+    await work(`postgresql://lcb:s3cret@127.0.0.1:${port}/lcb_private`);
+  } finally {
+    postgres.close();
+  }
+}
 
 async function expectRefused(route: Route, reason: string | RegExp) {
   const answer = await ask(route);
-  expect(answer).toEqual(REFUSED);
+  expect(answer).toEqual(refused(route));
   expect(requestLog()).toEqual([logLine(route.route, 503)]);
   expect(errors).toEqual([
-    typeof reason === "string" ? `search unavailable: ${reason}` : expect.stringMatching(reason),
+    typeof reason === "string" ? `${route.what}: ${reason}` : expect.stringMatching(reason),
   ]);
   const seen = [JSON.stringify(answer.body), ...written, ...errors, ...warnings].join("\n");
-  for (const secret of [...SECRETS, "bolt"]) expect(seen).not.toContain(secret);
+  for (const secret of [...SECRETS, "bolt", ID, "36.154"]) expect(seen).not.toContain(secret);
   expect(seen).not.toContain("Postgres answers instead");
 }
 
-describe.each(routes)("GET $route with no way to reach Postgres", (route) => {
+describe.each(routes)("$contract with no way to reach Postgres", (route) => {
   it.each([
     ["unset, with a socket", { DATABASE_URL: undefined, LCB_SEARCH_SOCKET: NO_DAEMON }],
     ["empty, without a socket", { DATABASE_URL: "", LCB_SEARCH_SOCKET: "" }],
   ])("answers 503 when DATABASE_URL is %s", async (_, settings) => {
     stub(settings);
-    await expectRefused(route, /^search unavailable: DATABASE_URL is missing/);
+    await expectRefused(route, /unavailable: DATABASE_URL is missing/);
   });
 
   it("keeps a malformed database address out of the response and logs", async () => {
@@ -119,7 +210,9 @@ describe.each(routes)("GET $route with no way to reach Postgres", (route) => {
     await expectRefused(route, "DATABASE_URL must start with postgres:// or postgresql://");
   });
 
-  describe.each(["", NO_DAEMON])("with LCB_SEARCH_SOCKET=%j", (socket) => {
+  // Only search and suggestions ask the daemon.
+  const sockets = searches.some((search) => search.route === route.route) ? ["", NO_DAEMON] : [""];
+  describe.each(sockets)("with LCB_SEARCH_SOCKET=%j", (socket) => {
     it("answers 503 when Postgres's socket is missing", async () => {
       stub({
         DATABASE_URL: "postgresql://lcb:s3cret@localhost/lcb_private?host=/nonexistent",
@@ -137,17 +230,46 @@ describe.each(routes)("GET $route with no way to reach Postgres", (route) => {
     });
   });
 
+  it("answers 503 while Postgres is starting up", async () => {
+    const startingUp = { code: "57P03", message: "the database system is starting up" };
+    await whilePostgresRefuses(startingUp, async (url) => {
+      stub({ DATABASE_URL: url, LCB_SEARCH_SOCKET: "" });
+      await expectRefused(route, "Postgres can't be reached (57P03)");
+    });
+  });
+
+  it.runIf(hasRealPostgres)(
+    "answers 503 when DATABASE_URL names a database that doesn't exist",
+    async () => {
+      stub({ DATABASE_URL: missingDatabase(), LCB_SEARCH_SOCKET: NO_DAEMON });
+      await expectRefused(route, "Postgres can't be reached (3D000)");
+    },
+  );
+
+  it.runIf(hasRealPostgres)("still fails a Postgres error that isn't an outage", async () => {
+    stub({
+      DATABASE_URL: workerUrl((url) => url.searchParams.set("search_path", "lcb_no_schema")),
+      LCB_SEARCH_SOCKET: "",
+    });
+    const failure: unknown = await ask(route).catch((error: unknown) => error);
+    expect(causeWithCode(failure, "42P01")).toBeInstanceOf(Error);
+    expect(requestLog()).toEqual([logLine(route.route, 500)]);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe.each(searches)("GET $route with a bad fallback and no Postgres", (route) => {
   it("answers 503 when the fallback is invalid and Postgres can't be reached", async () => {
     stub({
       DATABASE_URL: "postgresql://lcb:s3cret@127.0.0.1:1/lcb_private",
       LCB_SEARCH_SOCKET: NO_DAEMON,
       LCB_SEARCH_FALLBACK: "OFF",
     });
-    await expectRefused(route, /^search unavailable: /);
+    await expectRefused(route, /^Search is unavailable: /);
   });
 });
 
-describe.runIf(hasRealPostgres).each(routes)("GET $route with a bad search setting", (route) => {
+describe.runIf(hasRealPostgres).each(searches)("GET $route with a bad search setting", (route) => {
   it.each(["of", "OFF"])(
     "answers 503 when LCB_SEARCH_FALLBACK=%j and a socket is set",
     async (fallback) => {
@@ -156,18 +278,13 @@ describe.runIf(hasRealPostgres).each(routes)("GET $route with a bad search setti
     },
   );
 
-  it("answers 503 when DATABASE_URL names a database that doesn't exist", async () => {
-    stub({ DATABASE_URL: missingDatabase(), LCB_SEARCH_SOCKET: NO_DAEMON });
-    await expectRefused(route, "Postgres can't be reached (3D000)");
-  });
-
   it("answers 503 when the fallback is invalid and the database doesn't exist", async () => {
     stub({
       DATABASE_URL: missingDatabase(),
       LCB_SEARCH_SOCKET: NO_DAEMON,
       LCB_SEARCH_FALLBACK: "OFF",
     });
-    await expectRefused(route, /^search unavailable: /);
+    await expectRefused(route, /^Search is unavailable: /);
   });
 
   it("keeps the daemon's own 503 when fallback is off and no daemon answers", async () => {
@@ -181,30 +298,19 @@ describe.runIf(hasRealPostgres).each(routes)("GET $route with a bad search setti
     expect(errors).toEqual([]);
   });
 
-  it("still fails a Postgres error that isn't an outage", async () => {
-    stub({
-      DATABASE_URL: workerUrl((url) => url.searchParams.set("search_path", "lcb_no_schema")),
-      LCB_SEARCH_SOCKET: "",
-    });
-    const failure: unknown = await ask(route).catch((error: unknown) => error);
-    expect(causeWithCode(failure, "42P01")).toBeInstanceOf(Error);
-    expect(requestLog()).toEqual([logLine(route.route, 500)]);
-    expect(errors).toEqual([]);
-  });
-
   const answered = { status: 200, body: route.answered };
 
   it("answers again once DATABASE_URL is set", async () => {
     const url = process.env.DATABASE_URL;
     stub({ DATABASE_URL: "", LCB_SEARCH_SOCKET: "" });
-    expect(await ask(route)).toEqual(REFUSED);
+    expect(await ask(route)).toEqual(refused(route));
     stub({ DATABASE_URL: url });
     expect(await ask(route)).toMatchObject(answered);
   });
 
   it("answers from Postgres once the fallback is fixed", async () => {
     stub({ LCB_SEARCH_SOCKET: NO_DAEMON, LCB_SEARCH_FALLBACK: "of" });
-    expect(await ask(route)).toEqual(REFUSED);
+    expect(await ask(route)).toEqual(refused(route));
     stub({ LCB_SEARCH_FALLBACK: "postgres" });
     expect(await ask(route)).toMatchObject(answered);
   });
@@ -212,11 +318,41 @@ describe.runIf(hasRealPostgres).each(routes)("GET $route with a bad search setti
   it("answers again after a restart with the right database", async () => {
     const url = process.env.DATABASE_URL;
     stub({ DATABASE_URL: missingDatabase(), LCB_SEARCH_SOCKET: "" });
-    expect(await ask(route)).toEqual(REFUSED);
+    expect(await ask(route)).toEqual(refused(route));
     stub({ DATABASE_URL: url });
     await closeDbs();
     expect(await ask(route)).toMatchObject(answered);
   });
+});
+
+// The driver keeps trying for five seconds before it gives up on a full server, so this
+// failure comes without one.
+it("answers 503 when other programs hold every Postgres connection", async () => {
+  const full = Object.assign(new Error("sorry, too many clients already"), { code: "53300" });
+  const failed = new Error("Failed query", { cause: full });
+  const what = "The shop list is unavailable";
+  const { response, late } = await answerOrRefuse(() => Promise.reject(failed), what);
+  expect({ late, status: response.status, body: (await response.json()) as unknown }).toEqual({
+    late: false,
+    status: 503,
+    body: unavailable(what),
+  });
+  expect(errors).toEqual([`${what}: Postgres can't be reached (53300)`]);
+});
+
+it("answers 503 when a host with two addresses refuses both", async () => {
+  const refusal = (address: string) =>
+    Object.assign(new Error(`connect ECONNREFUSED ${address}:5432`), {
+      code: "ECONNREFUSED",
+      syscall: "connect",
+    });
+  const both = Object.assign(new AggregateError([refusal("::1"), refusal("127.0.0.1")]), {
+    code: "ECONNREFUSED",
+  });
+  const failed = new Error("Failed query", { cause: both });
+  const { response } = await answerOrRefuse(() => Promise.reject(failed));
+  expect(response.status).toBe(503);
+  expect(errors).toEqual(["Search is unavailable: Postgres can't be reached (ECONNREFUSED)"]);
 });
 
 describe("a failure that isn't an outage", () => {

@@ -49,16 +49,16 @@ If JSON parsing fails or `ok` isn't a boolean, handle it like `unavailable` and 
 | 413 | `too-large` | Places, deck | Send a smaller body. More than 8 MiB past the limit, the server closes the connection and the sender may miss the reply. |
 | 502 | `mismatch`, `shape`, `upstream-too-large`, `aborted`, `trouble` | Deck | The Moxfield reply couldn't be used. Offer a paste. |
 | 503 | `busy` | Search, cards, printings, deck | [Wait and resend once](#wait-and-resend) for search, cards, printings or a pasted list. Leave deck links to the player. |
-| 503 | `timed-out` | Cards, printings, shop link, deck | For cards and printings, [check the wait](#wait-and-resend). For a shop link or deck, leave the next attempt to the player. |
+| 503 | `timed-out` | Cards, printings, shops, shop link, deck | For cards, printings and shops, [check the wait](#wait-and-resend). For a shop link or deck, leave the next attempt to the player. |
 | 503 | `paused`, `upstream-busy` | Deck | Moxfield reads are on hold. Offer a paste. |
-| 503 | `unavailable` | Suggestions, search, deck | Keep the input and let the player try later. |
+| 503 | `unavailable` | Suggestions, search, cards, printings, shops, shop link, deck | Keep the input and let the player try later. |
 | 503 | `unconfigured` | Deck | This server can't read Moxfield links. Offer a paste. |
 
 ### Wait and resend
 
 Allow **one automatic extra attempt per request**. Keep the request identical, including any quote. A dropped connection and a short wait share that one attempt. If it fails, stop and keep the player's input.
 
-- **After a refusal.** For search, cards and printings, resend only if `retryAfterSeconds` asks for a few seconds. For a pasted list, this also requires `busy`. Wait the full delay first. The [example](card-trip.ts) uses a five-second cutoff.
+- **After a refusal.** For search, cards, printings and shops, resend only if `retryAfterSeconds` asks for a few seconds. For a pasted list, this also requires `busy`. Wait the full delay first. The [example](card-trip.ts) uses a five-second cutoff.
 - **Lost reply.** If the connection breaks before a read finishes, you may repeat that GET once, except for a shop link. Never repeat a POST after a lost reply. Require a new player submission for both deck links and lists.
 - **Deck links.** Only the player can retry a deck link, even after a busy reply.
 - **Shop links.** Never retry a shop link. The click may already have counted even if the reply was lost.

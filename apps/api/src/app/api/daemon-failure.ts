@@ -4,15 +4,18 @@ import { InvalidSetting } from "@/lib/env";
 import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 
-export async function answerOrRefuse(answer: () => Promise<Answer>): Promise<Answer> {
+export async function answerOrRefuse(
+  answer: () => Promise<Answer>,
+  what = "Search is unavailable",
+): Promise<Answer> {
   try {
     return await answer();
   } catch (error) {
     if (error instanceof DaemonUnavailable) return unavailable("The search daemon is unavailable");
     const reason = error instanceof InvalidSetting ? error.message : connectionFailure(error);
     if (reason === undefined) throw error;
-    console.error(`search unavailable: ${reason}`);
-    return unavailable("Search is unavailable");
+    console.error(`${what}: ${reason}`);
+    return unavailable(what);
   }
 }
 
@@ -21,10 +24,18 @@ const unavailable = (what: string) =>
 
 // The driver's message can name the database or its address. Log only the code.
 function connectionFailure(error: unknown): string | undefined {
-  if (causeWithCode(error, "3D000")) return "Postgres can't be reached (3D000)";
+  // Postgres refused a new connection: the database doesn't exist, the server is starting,
+  // stopping or recovering from a crash, or other programs hold every connection.
+  for (const code of ["3D000", "57P03", "53300"]) {
+    if (causeWithCode(error, code)) return `Postgres can't be reached (${code})`;
+  }
   for (const code of ["ENOENT", "ECONNREFUSED"]) {
     const cause = causeWithCode(error, code);
-    if (cause && "syscall" in cause && cause.syscall === "connect") {
+    // For a host with two addresses, such as localhost, Node wraps one error for each.
+    const tried: unknown[] = cause instanceof AggregateError ? cause.errors : [cause];
+    if (
+      tried.some((each) => each instanceof Error && "syscall" in each && each.syscall === "connect")
+    ) {
       return `Postgres can't be reached (${code})`;
     }
   }
