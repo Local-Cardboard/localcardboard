@@ -254,11 +254,11 @@ export async function throughDaemon<T extends object>(
     const attempt = (reader: SearchDaemon) =>
       ask(reader, settings.fallback === "postgres", generation, until);
     const primary = daemonAt(settings.socket);
-    if (!settings.standby) return await attempt(primary);
     const read =
       settings.fallback === "off"
         ? attempt
         : (reader: SearchDaemon) => whileResponsive(reader, attempt, until);
+    if (!settings.standby) return await read(primary);
     return await readPair(primary, daemonAt(settings.standby), read, until);
   } catch (error) {
     if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error;
