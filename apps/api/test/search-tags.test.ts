@@ -1,6 +1,8 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { type TagKind } from "@/lib/scryfall/shapes";
+import { hasRealPostgres } from "./db";
 import {
   cardNames,
   database,
@@ -18,6 +20,39 @@ import { searchLines, testTags } from "./search-fixtures";
 // (#117). The test tag tree is testTags.
 
 searchData({ printings: searchLines, tags: testTags, control: "Wasteland" });
+
+it.runIf(hasRealPostgres)(
+  "finishes art and function searches without tag statistics",
+  { timeout: 15_000 },
+  async () => {
+    await database.db.transaction(async (tx) => {
+      // Keep the tag indexes but start without statistics. With less work_mem the old
+      // query scans the taggings for each printing even on this smaller set (LCB-343).
+      await tx.execute(sql`SET LOCAL work_mem = '64kB'`);
+      await tx.execute(
+        sql`CREATE TEMP TABLE tag (LIKE public.tag INCLUDING INDEXES) ON COMMIT DROP`,
+      );
+      await tx.execute(sql`INSERT INTO tag TABLE public.tag`);
+      await tx.execute(
+        sql`CREATE TEMP TABLE tagging (LIKE public.tagging INCLUDING INDEXES) ON COMMIT DROP`,
+      );
+      // Both tags named burn get more IDs. None belongs to a printing in this set.
+      await tx.execute(sql`INSERT INTO tagging TABLE public.tagging
+      UNION ALL SELECT id, CASE WHEN kind = 'function' THEN gen_random_uuid() END,
+        CASE WHEN kind = 'art' THEN gen_random_uuid() END
+      FROM tag CROSS JOIN generate_series(1, 8000) WHERE slug = 'burn'`);
+      await tx.execute(
+        sql`CREATE TEMP TABLE card_printing ON COMMIT DROP AS TABLE public.card_printing`,
+      );
+      await tx.execute(sql`INSERT INTO card_printing (content_warning, oracle_id, illustration_ids)
+      SELECT false, gen_random_uuid(), ARRAY[gen_random_uuid()] FROM generate_series(1, 32000)`);
+      for (const [text, total] of Object.entries({ "art:burn": 1, "function:burn": 4 })) {
+        const result = await search(tx, { text, includeUnstocked: true });
+        expect.soft(result.ok ? result.total : result.refusal, text).toBe(total);
+      }
+    });
+  },
+);
 
 describe("otag", () => {
   it("finds the cards a function tag tags, on every printing", async () => {
