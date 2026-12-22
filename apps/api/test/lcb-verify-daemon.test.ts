@@ -14,7 +14,10 @@ import { connect, createServer, type Server } from "node:net";
 import { dirname, join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { onLinux } from "./linux-only";
 import { verificationCheckout } from "./verify-checkout";
+
+const linux = onLinux("lcb-verify-daemon.test.ts", "lcb-verify.sh");
 
 const DAEMON = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -154,7 +157,7 @@ afterEach(() => {
   copy.cleanup();
 });
 
-describe("lcb-verify's search daemon socket", () => {
+describe.runIf(linux)("lcb-verify's search daemon socket", () => {
   it("reports a reachable daemon's reply count without crediting it for a lookup", () => {
     for (const path of ["searchd/src", "src/db/search"]) {
       mkdirSync(join(copy.checkout, path), { recursive: true });
@@ -424,7 +427,7 @@ function handedOver(source: Record<string, string | undefined>) {
   return received;
 }
 
-describe("lcb-verify env", () => {
+describe.runIf(linux)("lcb-verify env", () => {
   it.each(["down", "running"])(
     "hands another shell the run's port and paths while the run's daemon is %s",
     (status) => {

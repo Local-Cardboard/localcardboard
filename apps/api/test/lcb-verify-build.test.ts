@@ -1,7 +1,10 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { onLinux } from "./linux-only";
 import { verificationCheckout } from "./verify-checkout";
+
+const linux = onLinux("lcb-verify-build.test.ts", "lcb-verify.sh");
 
 const FAKES: Record<string, string> = {
   psql: '#!/bin/sh\ncase "$*" in *to_regclass*) echo t ;; *__drizzle_migrations*) ;; *) echo 1 ;; esac\n',
@@ -50,7 +53,7 @@ afterAll(() => {
   copy.cleanup();
 });
 
-describe("lcb-verify's production site", () => {
+describe.runIf(linux)("lcb-verify's production site", () => {
   it("reports the site's startup settings even when the daemon is down", () => {
     copy.writeState("MODE=clone\nHEAD=abcdef\nSEARCH_VIA=daemon\n");
     passes("web", "start", "LCB_SEARCH_FALLBACK=off");

@@ -9,7 +9,10 @@ import {
 import { join } from "node:path";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { onLinux } from "./linux-only";
 import { verificationCheckout } from "./verify-checkout";
+
+const linux = onLinux("lcb-verify-migrations.test.ts", "lcb-verify.sh");
 
 const NAMES = ["20260101000000_first", "20260102000000_second", "20260103000000_third"] as const;
 
@@ -98,7 +101,7 @@ function refuses(reason: string) {
   expect(calls()).toBe("");
 }
 
-describe("lcb-verify's migration check", () => {
+describe.runIf(linux)("lcb-verify's migration check", () => {
   it("passes a copy that applied this checkout's migrations", () => {
     copyApplied(journal());
     const doctor = copy.verify("doctor");

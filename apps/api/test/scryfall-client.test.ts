@@ -250,7 +250,7 @@ describe("Scryfall client", () => {
     const lookup: LookupFunction = (_host, _options, callback) =>
       callback(null, [
         { address: "127.0.0.1", family: 4 },
-        { address: "127.0.0.2", family: 4 },
+        { address: "0.0.0.0", family: 4 },
       ]);
     const socket = connect({ host: "api.scryfall.com", port, lookup, autoSelectFamily: true });
     const [refused] = await once(socket, "error");
@@ -260,7 +260,7 @@ describe("Scryfall client", () => {
     await expect(createHttpClient({ fetch, maxRetries: 0 }).getJson(url)).rejects.toHaveProperty(
       "message",
       `${url}: gave up after 1 try (fetch failed: ` +
-        `connect ECONNREFUSED 127.0.0.1:${port}; connect ECONNREFUSED 127.0.0.2:${port})`,
+        `connect ECONNREFUSED 127.0.0.1:${port}; connect ECONNREFUSED 0.0.0.0:${port})`,
     );
   });
 

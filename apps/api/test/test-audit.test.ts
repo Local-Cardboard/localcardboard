@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,7 +48,7 @@ let reportPath: string;
 let auditPath: string;
 
 beforeAll(() => {
-  checkout = mkdtempSync(join(tmpdir(), "lcb-test-audit-"));
+  checkout = realpathSync(mkdtempSync(join(tmpdir(), "lcb-test-audit-")));
   reportPath = join(checkout, "report.json");
   auditPath = join(checkout, "audit.json");
   mkdirSync(join(checkout, "test"));

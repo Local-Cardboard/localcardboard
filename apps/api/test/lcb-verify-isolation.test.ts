@@ -15,7 +15,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
+import { onLinux } from "./linux-only";
 import { copyVerificationTools } from "./verify-checkout";
+
+const linux = onLinux("lcb-verify-isolation.test.ts", "lcb-verify.sh");
 
 const FAKES: Record<string, string> = {
   psql: `#!/bin/sh
@@ -146,7 +149,7 @@ function databases() {
   return readdirSync(pg).sort();
 }
 
-describe("lcb-verify's run for each checkout", () => {
+describe.runIf(linux)("lcb-verify's run for each checkout", () => {
   it("keeps the run identity but migrates and runs commands in the moved API", () => {
     const copy = checkout("moved");
     const name = copy.database();

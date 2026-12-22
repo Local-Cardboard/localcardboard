@@ -1,6 +1,7 @@
-import { createServer, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { DaemonConnection } from "@/db/search/daemon-connection";
+import { withSocketServer } from "./socket-server";
 
 interface StandIn {
   address: string;
@@ -10,18 +11,13 @@ interface StandIn {
   answerHeld(): void;
 }
 
-let standIns = 0;
-
 // A stand-in for the daemon. Like the real one, it answers a request it can't read at once,
 // with no id, and answers the rest later from its workers.
 async function withStandIn(work: (daemon: StandIn) => Promise<void>) {
-  const address = `@lcb-daemon-connection-test-${process.pid}-${(standIns += 1)}`;
-  const connections = new Set<Socket>();
   const held: { connection: Socket; id: number }[] = [];
   const readers: (() => void)[] = [];
   let read = 0;
-  const server = createServer((connection) => {
-    connections.add(connection);
+  const take = (connection: Socket) => {
     let unread = Buffer.alloc(0);
     connection.on("data", (chunk: Buffer) => {
       unread = Buffer.concat([unread, chunk]);
@@ -38,10 +34,9 @@ async function withStandIn(work: (daemon: StandIn) => Promise<void>) {
         for (const reader of readers.splice(0)) reader();
       }
     });
-  });
-  await new Promise<void>((resolve) => server.listen(`\0${address.slice(1)}`, resolve));
-  try {
-    await work({
+  };
+  await withSocketServer(take, (address) =>
+    work({
       address,
       read: (count) =>
         new Promise((resolve) => {
@@ -51,11 +46,8 @@ async function withStandIn(work: (daemon: StandIn) => Promise<void>) {
       answerHeld: () => {
         for (const { connection, id } of held.splice(0)) reply(connection, { id, ok: true });
       },
-    });
-  } finally {
-    for (const connection of connections) connection.destroy();
-    await new Promise((resolve) => server.close(resolve));
-  }
+    }),
+  );
 }
 
 // What serde_json, which reads requests in the daemon, refuses: JSON nested 128 levels deep,

@@ -1,7 +1,10 @@
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { onLinux } from "./linux-only";
 import { verificationCheckout } from "./verify-checkout";
+
+const it = test.runIf(onLinux("blocked-search.test.ts", "lcb-verify.sh"));
 
 // Let the real launcher choose the name and port and check the listener. Keep a
 // request log even when the probe loses the reply or exits with an assertion.

@@ -1,7 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { onLinux } from "./linux-only";
 import { verificationCheckout } from "./verify-checkout";
+
+const linux = onLinux("lcb-verify-ports.test.ts", "lcb-verify.sh");
 
 const NPX = `#!/usr/bin/env node
 const { spawn } = require("node:child_process");
@@ -67,7 +70,7 @@ afterAll(() => {
   copy.cleanup();
 });
 
-describe("lcb-verify's site port", () => {
+describe.runIf(linux)("lcb-verify's site port", () => {
   it("moves past a port even when the process that took it has already left", () => {
     const site = verificationCheckout({
       psql: "#!/bin/sh\necho 1\n",

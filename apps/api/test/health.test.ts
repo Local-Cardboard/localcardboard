@@ -1,4 +1,4 @@
-import { createServer, type Socket } from "node:net";
+import type { Socket } from "node:net";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -13,6 +13,7 @@ import { answerHealth } from "@/lib/health/health-endpoint";
 import { createHealth, type HealthCheck, type Wait } from "@/lib/health/index";
 import { postgresCheck } from "@/lib/health/postgres";
 import { openTestDatabase, type TestDatabase } from "./db";
+import { withSocketServer } from "./socket-server";
 
 let database: TestDatabase;
 
@@ -56,11 +57,6 @@ async function read(health: Parameters<typeof answerHealth>[0]) {
   };
 }
 
-const daemonSocket = (() => {
-  let made = 0;
-  return () => `@lcb-health-test-${process.pid}-${(made += 1)}`;
-})();
-
 // A stand-in daemon inside the test. It answers stats when `answers` is true, and
 // otherwise takes each request and never answers. `taken` settles once it has taken a
 // request. No binary is started.
@@ -68,12 +64,9 @@ async function withStandInDaemon(
   answers: boolean,
   work: (socket: string, taken: Promise<void>) => Promise<void>,
 ) {
-  const socket = daemonSocket();
-  const connections = new Set<Socket>();
   let take!: () => void;
   const taken = new Promise<void>((resolve) => (take = resolve));
-  const server = createServer((connection) => {
-    connections.add(connection);
+  const answer = (connection: Socket) => {
     let held = Buffer.alloc(0);
     connection.on("data", (chunk: Buffer) => {
       held = Buffer.concat([held, chunk]);
@@ -90,16 +83,15 @@ async function withStandInDaemon(
         connection.write(Buffer.concat([head, reply]));
       }
     });
+  };
+  await withSocketServer(answer, async (socket) => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", socket);
+    try {
+      await work(socket, taken);
+    } finally {
+      closeSearchDaemons();
+    }
   });
-  await new Promise<void>((resolve) => server.listen(`\0${socket.slice(1)}`, resolve));
-  vi.stubEnv("LCB_SEARCH_SOCKET", socket);
-  try {
-    await work(socket, taken);
-  } finally {
-    closeSearchDaemons();
-    for (const connection of connections) connection.destroy();
-    await new Promise((resolve) => server.close(resolve));
-  }
 }
 
 // A pool that points at no server.
@@ -135,7 +127,7 @@ const postgresOk = {
 describe("GET /api/health", () => {
   it("reports the broken primary even when the standby can serve the latest searches", async () => {
     await withStandInDaemon(true, async (standby) => {
-      vi.stubEnv("LCB_SEARCH_SOCKET", daemonSocket());
+      vi.stubEnv("LCB_SEARCH_SOCKET", "/nonexistent/search.sock");
       vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby);
       vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
       const check = () =>

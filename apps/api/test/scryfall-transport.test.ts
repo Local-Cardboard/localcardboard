@@ -443,11 +443,10 @@ describe("Scryfall's transport", () => {
       json({ ok: true })(request, response);
     });
     // The server closes the first connection once it is open, and the first turn comes
-    // once the client has seen it close. The server's side opens after the client's, so
-    // the turn waits for the connection under it, which comes first.
-    let firstClosed!: Promise<unknown>;
-    server.once("connection", (socket: Socket) => {
-      firstClosed = once(socket, "close");
+    // once the client has seen it close. The client can be ready for its turn before the
+    // server has accepted the connection.
+    const firstClosed = new Promise<unknown>((close) => {
+      server.once("connection", (socket: Socket) => socket.once("close", close));
     });
     server.once("secureConnection", (socket: TLSSocket) => socket.destroy());
     const connections = { opened: 0 };
@@ -485,12 +484,13 @@ describe("Scryfall's transport", () => {
   it("sends nothing on a connection answered before its turn, and tries again", async () => {
     const arrivals: string[] = [];
     const sockets = new Set<Socket>();
-    let firstClosed!: Promise<unknown>;
+    let close!: (value: unknown) => void;
+    const firstClosed = new Promise<unknown>((resolve) => (close = resolve));
     const server = createTcpServer((socket) => {
       sockets.add(socket);
       socket.on("error", () => {});
       if (sockets.size === 1) {
-        firstClosed = once(socket, "close");
+        socket.once("close", close);
         const idle =
           "HTTP/1.1 408 Request Timeout\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
         setTimeout(() => socket.end(idle), 50);
@@ -534,12 +534,13 @@ describe("Scryfall's transport", () => {
   it("closes the connection of a request the pace fails to give a turn", async () => {
     const sockets = new Set<Socket>();
     let requests = 0;
-    let closed!: Promise<unknown>;
+    let close!: (value: unknown) => void;
+    const closed = new Promise<unknown>((resolve) => (close = resolve));
     const server = createTcpServer((socket) => {
       sockets.add(socket);
       socket.on("error", () => {});
       socket.on("data", () => requests++);
-      closed = once(socket, "close");
+      socket.once("close", close);
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
