@@ -239,6 +239,34 @@ describe("GET /api/go", () => {
     expect(await clicks()).toHaveLength(1);
   });
 
+  it("doesn't wait for the disk to save the click, and leaves a caller's transaction to wait as it did", async () => {
+    await database.rows(sql`CREATE TABLE click_commit (waits_for_disk text)`);
+    await database.rows(sql`CREATE FUNCTION note_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN INSERT INTO click_commit VALUES (current_setting('synchronous_commit')); RETURN NEW; END $$`);
+    await database.rows(sql`CREATE TRIGGER note_commit BEFORE INSERT ON shop_click
+      FOR EACH ROW EXECUTE FUNCTION note_commit()`);
+    try {
+      expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+      await database.db.transaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL synchronous_commit = on`);
+        expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual(
+          forwarded("test-downtown"),
+        );
+        expect(await rows(tx, sql`SHOW synchronous_commit`)).toEqual([
+          { synchronous_commit: "on" },
+        ]);
+      });
+      expect(await database.rows(sql`SELECT * FROM click_commit`)).toEqual([
+        { waits_for_disk: "off" },
+        { waits_for_disk: "on" },
+      ]);
+    } finally {
+      await database.rows(sql`DROP FUNCTION note_commit() CASCADE`);
+      await database.rows(sql`DROP TABLE click_commit`);
+    }
+    expect(await clicks()).toHaveLength(2);
+  });
+
   it.runIf(hasRealPostgres)(
     "forwards the player and reports a lost click if the shop leaves the list after lookup",
     async () => {
