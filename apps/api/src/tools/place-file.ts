@@ -100,29 +100,36 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
 
   // Add the Census places GeoNames lacks. Census writes Nashville as "Nashville-Davidson", Ventura
   // as "San Buenaventura (Ventura)" and Boise as "Boise City". A nearby town with such a shorter
-  // name is the same place and keeps both names. Jupiter Farms is not Jupiter.
+  // name is the same place and keeps both names. Jupiter Farms is not Jupiter, and Tonawanda Town
+  // is not Tonawanda, because Census lists both.
   const censusCounties = new Map<string, string>();
-  for await (const [, state, code, county, place] of sources.censusCounties) {
-    const id = `${state}${place}`;
-    if (code && county && !censusCounties.has(id)) censusCounties.set(id, county);
+  for await (const [, state, , county, place] of sources.censusCounties) {
+    const code = `${state}${place}`;
+    if (county && !censusCounties.has(code)) censusCounties.set(code, county);
   }
-  for await (const row of sources.censusPlaces) {
-    const name = row[3]!.replace(CENSUS_ENDING, "");
-    const town = {
-      name,
+  const places: Omit<Town, "otherNames" | "people">[] = [];
+  for await (const row of sources.censusPlaces)
+    places.push({
+      name: row[3]!.replace(CENSUS_ENDING, ""),
       state: row[0]!,
       county: censusCounties.get(row[1]!),
       lat: Number(row[10]),
       lng: Number(row[11]),
-    };
+    });
+  const id = (name: string, { state, county }: Spot) => [...words(name), state, county].join(" ");
+  const listed = new Set(places.map((place) => id(place.name, place)));
+  for (const place of places) {
+    const { name } = place;
     const whole = words(name).join(" ");
     const same =
-      inCounty(whole, town) ??
+      inCounty(whole, place) ??
+      near(whole, place, 8) ??
       [name, name.split(/[-/,(]/)[0]!, /\((.+)\)/.exec(name)?.[1] ?? name]
         .flatMap((part) => [part, part.trim().replace(/ (?:City|Town|Village)$/, "")])
-        .map((part) => near(words(part).join(" "), town, 8))
+        .filter((part) => !listed.has(id(part, place)))
+        .map((part) => near(words(part).join(" "), place, 8))
         .find(Boolean);
-    if (!same) towns.push({ ...town, otherNames: [], people: 0 });
+    if (!same) towns.push({ ...place, otherNames: [], people: 0 });
     else if (words(same.name).join(" ") !== whole) same.otherNames.push(name);
   }
   return towns;
