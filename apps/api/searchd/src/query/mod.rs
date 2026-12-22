@@ -12,6 +12,7 @@ pub mod similarity;
 pub mod sort;
 pub mod tree;
 
+use std::borrow::Cow;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -46,7 +47,7 @@ pub fn tri(b: bool) -> u8 {
     if b { T } else { F }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
     Fail(String),
     TimedOut,
@@ -185,6 +186,12 @@ impl Memo {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct LeafMemo<'a> {
+    pub t: Option<(Option<Bits>, Cow<'a, [u64]>)>,
+    pub f: Option<(Option<Bits>, Cow<'a, [u64]>)>,
+}
+
 pub struct Q<'a> {
     pub loaded: &'a LoadedSnapshot,
     pub c: &'a CardView<'a>,
@@ -196,7 +203,7 @@ pub struct Q<'a> {
     pub hidden: Vec<bool>,
     pub clock: Clock,
     pub scratch: Vec<u8>,
-    pub memo: Vec<Option<(Rc<Bits>, Tri)>>,
+    pub memo: Vec<Option<LeafMemo<'a>>>,
 }
 
 impl<'a> Q<'a> {

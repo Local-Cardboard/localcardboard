@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 
 use memchr::memmem;
 
-use super::{F, NUL, Q, Res, T, Tri, and3, get, or3, set, tri};
+use super::{Bits, F, NUL, Q, Res, T, and3, get, or3, set, tri};
 use crate::layout::CardView;
 use crate::loaded;
 
@@ -147,7 +147,7 @@ pub fn fits(q: &Q, folded: &[u8], more: bool, dom: &[u64]) -> bool {
     false
 }
 
-pub fn plain(q: &mut Q, folded: &[u8], trigram: bool, dom: &[u64]) -> Res<Tri> {
+pub fn plain(q: &mut Q, folded: &[u8], trigram: bool, dom: &[u64], want: bool) -> Res<Bits> {
     let index = q
         .loaded
         .name_index
@@ -193,14 +193,17 @@ pub fn plain(q: &mut Q, folded: &[u8], trigram: bool, dom: &[u64]) -> Res<Tri> {
         )
     };
     if touched * 8 >= q.n {
-        return super::eval::each(q.w, q.clock.deadline(), dom, |i| Ok(value(i)));
+        return super::eval::each(q.w, q.clock.deadline(), dom, want, |i| Ok(value(i)));
     }
-    let mut t = vec![0u64; q.w];
-    let mut f: Vec<u64> = dom
-        .iter()
-        .zip(&index.base_f[usize::from(trigram)])
-        .map(|(d, b)| d & b)
-        .collect();
+    let target = if want { T } else { F };
+    let mut out = if want {
+        vec![0u64; q.w]
+    } else {
+        dom.iter()
+            .zip(&index.base_f[usize::from(trigram)])
+            .map(|(d, b)| d & b)
+            .collect()
+    };
     for &k in &hits {
         q.clock.tick()?;
         let (from, to) = (index.post_off[k as usize], index.post_off[k as usize + 1]);
@@ -210,22 +213,19 @@ pub fn plain(q: &mut Q, folded: &[u8], trigram: bool, dom: &[u64]) -> Res<Tri> {
                 continue;
             }
             let (word, bit) = (i >> 6, 1u64 << (i & 63));
-            t[word] &= !bit;
-            f[word] &= !bit;
-            match value(i) {
-                T => t[word] |= bit,
-                F => f[word] |= bit,
-                _ => {}
+            if value(i) == target {
+                out[word] |= bit;
+            } else {
+                out[word] &= !bit;
             }
         }
     }
-    Ok(Tri::new(t, f))
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::rc::Rc;
     use std::time::Duration;
 
     use serde_json::json;
@@ -237,7 +237,7 @@ mod tests {
     use crate::loaded::LoadedSnapshot;
     use crate::query::eval::{eval_op, name_plain_scan};
     use crate::query::ops::Op;
-    use crate::query::tree::{Leaf, Node, eval_part};
+    use crate::query::tree::{Leaf, Node, matches};
     use crate::query::{Bits, Clock, Stop, ones};
     use crate::testing::{TempDir, empty_sections};
 
@@ -764,18 +764,21 @@ mod tests {
             let bytes = word.as_bytes();
             for trigram in [false, true] {
                 for dom in &domains {
-                    let scan = name_plain_scan(&mut q, bytes, bytes, trigram, false, dom).unwrap();
-                    let indexed = plain(&mut q, bytes, trigram, dom).unwrap();
+                    let scan_t =
+                        name_plain_scan(&mut q, bytes, bytes, trigram, false, dom, true).unwrap();
+                    let scan_f =
+                        name_plain_scan(&mut q, bytes, bytes, trigram, false, dom, false).unwrap();
+                    let idx_t = plain(&mut q, bytes, trigram, dom, true).unwrap();
+                    let idx_f = plain(&mut q, bytes, trigram, dom, false).unwrap();
                     assert_eq!(
-                        indexed.t, scan.t,
+                        idx_t, scan_t,
                         "t mismatch for word={word:?} trigram={trigram}"
                     );
                     assert_eq!(
-                        indexed.f, scan.f,
+                        idx_f, scan_f,
                         "f mismatch for word={word:?} trigram={trigram}"
                     );
 
-                    let dom_rc = Rc::new(dom.clone());
                     let leaves = [Leaf {
                         p: Op::NamePlain {
                             folded: bytes.to_vec(),
@@ -786,34 +789,34 @@ mod tests {
                         q: None,
                     }];
                     q.memo = vec![None];
-                    let plain_part = eval_part(
+                    let plain_t = matches(
                         &mut q,
                         &Node::Leaf {
                             index: 0,
                             neg: false,
                         },
                         &leaves,
-                        &dom_rc,
+                        dom,
+                        true,
                     )
                     .unwrap();
-                    assert_eq!(plain_part.t, scan.t);
-                    assert_eq!(plain_part.f, scan.f);
+                    assert_eq!(&*plain_t, &scan_t);
 
                     q.memo = vec![None];
-                    let neg_part = eval_part(
+                    let neg_t = matches(
                         &mut q,
                         &Node::Leaf {
                             index: 0,
                             neg: true,
                         },
                         &leaves,
-                        &dom_rc,
+                        dom,
+                        true,
                     )
                     .unwrap();
-                    assert_eq!(neg_part.t, scan.f);
-                    assert_eq!(neg_part.f, scan.t);
+                    assert_eq!(&*neg_t, &scan_f);
 
-                    let hits = ones(&indexed.t).count();
+                    let hits = ones(&idx_t).count();
                     if hits == 0 {
                         saw_zero = true;
                     } else if hits * 8 < q.n {
@@ -851,12 +854,9 @@ mod tests {
             trigram: true,
             more: true,
         };
-        let r = eval_op(&mut q, &punct, &wide).unwrap();
-        assert!(get(&r.t, 0), "urza's saga must match");
-        assert!(
-            !get(&r.t, 1),
-            "urzas saga without apostrophe must not match"
-        );
+        let r = eval_op(&mut q, &punct, &wide, true).unwrap();
+        assert!(get(&r, 0), "urza's saga must match");
+        assert!(!get(&r, 1), "urzas saga without apostrophe must not match");
         assert!(loaded.name_index.get().is_none());
 
         assert!(!fits(&q, b"", false, &wide));
@@ -866,9 +866,11 @@ mod tests {
             trigram: false,
             more: false,
         };
-        let r = eval_op(&mut q, &empty, &wide).unwrap();
-        let expected = name_plain_scan(&mut q, b"", b"", false, false, &wide).unwrap();
-        assert_eq!((r.t, r.f), (expected.t, expected.f));
+        let rt = eval_op(&mut q, &empty, &wide, true).unwrap();
+        let rf = eval_op(&mut q, &empty, &wide, false).unwrap();
+        let et = name_plain_scan(&mut q, b"", b"", false, false, &wide, true).unwrap();
+        let ef = name_plain_scan(&mut q, b"", b"", false, false, &wide, false).unwrap();
+        assert_eq!((&*rt, &*rf), (et.as_slice(), ef.as_slice()));
         assert!(loaded.name_index.get().is_none());
 
         assert!(!fits(&q, b"a\0b", false, &wide));
@@ -878,8 +880,8 @@ mod tests {
             trigram: false,
             more: false,
         };
-        let r = eval_op(&mut q, &nul, &wide).unwrap();
-        assert_eq!(ones(&r.t).count(), 0);
+        let r = eval_op(&mut q, &nul, &wide, true).unwrap();
+        assert_eq!(ones(&r).count(), 0);
         assert!(loaded.name_index.get().is_none());
 
         for dom in [
@@ -894,9 +896,11 @@ mod tests {
                 trigram: true,
                 more: false,
             };
-            let r = eval_op(&mut q, &op, &dom).unwrap();
-            let expected = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &dom).unwrap();
-            assert_eq!((r.t, r.f), (expected.t, expected.f));
+            let rt = eval_op(&mut q, &op, &dom, true).unwrap();
+            let rf = eval_op(&mut q, &op, &dom, false).unwrap();
+            let et = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &dom, true).unwrap();
+            let ef = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &dom, false).unwrap();
+            assert_eq!((&*rt, &*rf), (et.as_slice(), ef.as_slice()));
             assert!(loaded.name_index.get().is_none());
         }
 
@@ -908,9 +912,11 @@ mod tests {
             trigram: true,
             more: false,
         };
-        let r = eval_op(&mut q, &op, &at_bar).unwrap();
-        let expected = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &at_bar).unwrap();
-        assert_eq!((r.t, r.f), (expected.t, expected.f));
+        let rt = eval_op(&mut q, &op, &at_bar, true).unwrap();
+        let rf = eval_op(&mut q, &op, &at_bar, false).unwrap();
+        let et = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &at_bar, true).unwrap();
+        let ef = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &at_bar, false).unwrap();
+        assert_eq!((&*rt, &*rf), (et.as_slice(), ef.as_slice()));
         assert!(loaded.name_index.get().is_some());
     }
 
@@ -953,9 +959,12 @@ mod tests {
         let dom = q.all();
         assert!(fits(&q, b"bolt", false, &dom));
         for trigram in [false, true] {
-            let scan = name_plain_scan(&mut q, b"bolt", b"bolt", trigram, false, &dom).unwrap();
-            let indexed = plain(&mut q, b"bolt", trigram, &dom).unwrap();
-            assert_eq!((indexed.t, indexed.f), (scan.t, scan.f));
+            let st = name_plain_scan(&mut q, b"bolt", b"bolt", trigram, false, &dom, true).unwrap();
+            let sf =
+                name_plain_scan(&mut q, b"bolt", b"bolt", trigram, false, &dom, false).unwrap();
+            let it = plain(&mut q, b"bolt", trigram, &dom, true).unwrap();
+            let if_ = plain(&mut q, b"bolt", trigram, &dom, false).unwrap();
+            assert_eq!((it, if_), (st, sf));
         }
     }
 
@@ -971,7 +980,7 @@ mod tests {
         let mut q = Q::new(&loaded, &card, &stock, &req, clock).unwrap();
         let dom = q.all();
         assert_eq!(
-            plain(&mut q, b"bolt", true, &dom).err(),
+            plain(&mut q, b"bolt", true, &dom, true).err(),
             Some(Stop::TimedOut)
         );
     }
