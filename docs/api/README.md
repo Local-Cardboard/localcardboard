@@ -1,172 +1,372 @@
-# Player API contract
+# Local Cardboard player API
 
-Use [contract.ts](contract.ts) for fields and types, this guide for shared behavior and [cards.md](cards.md) for printing choices and shop offers.
+The player API helps you find Magic cards at local shops. You can search for cards, see which shops have them, compare shop prices, check a deck against shop stock and send players to a shop's website.
 
-| Route | Player action |
+Requests and responses use JSON over HTTP, except the [shop link](#follow-a-shop-link), which redirects. No API key or account is needed. Examples here use `http://127.0.0.1:3000`, a server running on your own machine.
+
+This guide covers how the API behaves. [contract.ts](contract.ts) lists every field and type, and [cards.md](cards.md) covers card details and shop offers.
+
+## Quick start
+
+Search for a card.
+
+```sh
+curl 'http://127.0.0.1:3000/api/search?q=lightning+bolt'
+```
+
+A shortened response:
+
+```json
+{
+  "ok": true,
+  "cards": [
+    {
+      "cardKey": "00000000-0000-4000-8000-000000000001",
+      "oracleId": "00000000-0000-4000-8000-000000000001",
+      "name": "Lightning Bolt",
+      "printing": {
+        "scryfallId": "00000000-0000-4000-8000-000000000002",
+        "setCode": "m11",
+        "collectorNumber": "149",
+        "releasedAt": "2010-07-16",
+        "images": []
+      },
+      "inStock": true,
+      "shops": [
+        {
+          "slug": "test-midtown",
+          "name": "Test Midtown",
+          "lowestShopPrice": "1.25",
+          "goPath": "/api/go?shop=test-midtown&from=search&printing=00000000-0000-4000-8000-000000000002"
+        }
+      ]
+    }
+  ],
+  "coverage": { "status": "all-reported", "countedShops": 1, "shopsWithArrivals": 1 },
+  "total": 1,
+  "leftOut": 0,
+  "page": 1,
+  "pageSize": 175,
+  "lastPage": 1,
+  "warnings": []
+}
+```
+
+Then open the card with its `cardKey`.
+
+```sh
+curl 'http://127.0.0.1:3000/api/cards/00000000-0000-4000-8000-000000000001'
+```
+
+## Endpoints
+
+| Endpoint | What it does |
 | --- | --- |
-| `GET /api/suggest` | [Type a name](#suggestions-answer-in-time-or-with-no-names) |
-| `GET /api/search` | [Find cards](#name-order) and [page through results](#page-through-results) |
+| `GET /api/suggest` | [Suggest card names](#suggest-card-names) as the player types |
+| `GET /api/search` | [Search for cards](#search-for-cards) |
 | `GET /api/cards/{cardKey}` | [Open a card](#choose-the-printing-to-open) or [check a shop price](cards.md#open-a-picture-or-a-shop-price) |
-| `GET /api/printings/{printingId}` | [Open a specific printing](cards.md#switch-printings) |
-| `POST /api/places` | [Choose a city or ZIP code](#choose-a-search-area) |
-| `GET /api/shops` | [List shops in the area](#choose-a-search-area) |
-| `POST /api/deck` | [Check a pasted list or Moxfield link](#check-a-pasted-deck-list) |
-| `GET /api/go` | [Follow a shop link](#follow-a-shop-link) |
+| `GET /api/printings/{printingId}` | [Open one printing](cards.md#switch-printings) |
+| `POST /api/places` | [Look up a city or ZIP code](#choose-a-search-area) |
+| `GET /api/shops` | [List shops](#list-shops) |
+| `POST /api/deck` | [Check a deck](#check-a-pasted-deck-list) |
+| `GET /api/go` | [Send a player to a shop](#follow-a-shop-link) |
+| `GET /api/health` | [Check the server](#check-server-health) |
 
 ## Use the contract
 
-In this repository, declare `"@localcardboard/contracts": "workspace:*"` in the consumer's `devDependencies`. Run `bun install` at the repository root and commit the root lockfile. The [private workspace](../../packages/contracts/index.ts) re-exports only types from [contract.ts](contract.ts). The backend owns the schemas, runtime validation and business logic.
+[contract.ts](contract.ts) has no imports, so you can copy it into your project as it is. It contains TypeScript types only and does not validate data at runtime.
 
 ```ts
-import type { Reply, Responses } from "@localcardboard/contracts";
+import type { Reply, Responses } from "./contract";
+
+// Every response the search endpoint can return.
+type SearchReply = Reply<"GET /api/search">;
+
+// Only the 200 responses.
+type SearchOk = Responses["GET /api/search"][200];
 ```
 
-For a standalone client, copy [contract.ts](contract.ts) unchanged. It has no imports. See the [standalone client](card-trip.ts) and [safe run instructions](cards.md#try-the-client).
+Use `PlacesRequest` and `DeckRequest` for POST bodies. For a complete example, see the [sample client](card-trip.ts).
 
-`Responses` lists JSON replies by route and status. `Reply<"GET /api/search">` covers all search replies. Use `PlacesRequest` and `DeckRequest` for POST bodies.
-
-After changing the [schemas](../../apps/api/src/lib/contract.ts), run `npm run contract:types`. The [contract tests](../../apps/api/test/contract.test.ts) check generation, typecheck the client in isolation and validate sample replies by route and status. TypeScript alone doesn't validate incoming JSON.
+Inside this repository, add `"@localcardboard/contracts": "workspace:*"` to your package's `devDependencies`, run `bun install` at the root and import from `@localcardboard/contracts`. After changing the [schemas](../../apps/api/src/lib/contract.ts), run `npm run contract:types`.
 
 ## Read a reply
 
-Check the body's `ok` even on HTTP 200. On `true`, use the answer and show any warnings. On `false`, show `message` and follow `refusal` below. For example, `/api/search?q=` returns 200 `empty` so the player can edit. With `?q=bolt&page=0`, the client must fix the page number (400).
+Every JSON response from the endpoints in `contract.ts` has an `ok` field. Always check it, even when the HTTP status is 200.
 
-If JSON parsing fails or `ok` isn't a boolean, handle it like `unavailable` and keep the input. The example client throws in these cases. It checks selected values along the way, without validating the full schema. A successful [shop redirect](#follow-a-shop-link) has no JSON body.
+- `ok: true` means you have an answer. Show any `warnings` with it.
+- `ok: false` is a refusal. `refusal` is a stable code your app can branch on. `message` is a sentence you can show to the player. Its wording can change.
+
+```json
+{ "ok": false, "refusal": "empty", "message": "Type something to search for.", "warnings": [] }
+```
+
+The status code tells you who needs to act.
+
+| Status | Meaning |
+| --- | --- |
+| 200 | The server answered. A refusal here means the player's input needs to change. |
+| 400, 404, 409, 413 | Your request needs to change. |
+| 502, 503 | The server could not finish. |
+
+If a response is not JSON or has no boolean `ok`, treat it as `unavailable` and keep what the player typed.
 
 ### Refusals
 
-| Status | Refusal | Routes | Next action |
+| Status | Refusal | Routes | What to do |
 | --- | --- | --- | --- |
-| 200 | `empty`, `too-long`, `nul-character`, `all-ignored`, `option-in-brackets`, `unpaired-bracket` | Search, cards | Show warnings and let the player edit `q`. On cards this applies only to a [price check](cards.md#open-a-picture-or-a-shop-price). |
-| 200 | `too-slow` | Search | Show warnings and ask the player to narrow the search. Never resend automatically, even if the same search might succeed later. |
+| 200 | `empty`, `too-long`, `nul-character`, `all-ignored`, `option-in-brackets`, `unpaired-bracket` | Search, cards | Show the warnings and let the player edit the search. On cards this only happens during a [price check](cards.md#open-a-picture-or-a-shop-price). |
+| 200 | `too-slow` | Search | Ask the player to narrow the search. Don't resend it automatically. |
 | 200 | `unreadable-place` | Places | Let the player edit the city or ZIP code. |
 | 200 | `unreadable-list`, `unreadable-link` | Deck | Let the player edit the list or link. |
-| 400 | `bad-request` | Search, cards, printings, shops, places, deck | Fix the parameters or body before resending. |
-| 400 | `invalid-cursor` | Cards, printings | [Restart without a cursor](cards.md#switch-printings). |
-| 404 | `not-found` | Cards, printings, shop link | Refresh the search, suggestions or shop list that supplied the ID. |
-| 404 | `not-found-or-private`, `private` | Deck | Ask for a public or unlisted Moxfield link or a pasted list. |
-| 409 | `printing-unavailable` | Cards | Keep the card open and [offer the returned alternatives](cards.md#recover-from-an-error). |
-| 413 | `too-large` | Places, deck | Send a smaller body. More than 8 MiB past the limit, the server closes the connection and the sender may miss the reply. |
-| 502 | `mismatch`, `shape`, `upstream-too-large`, `aborted`, `trouble` | Deck | The Moxfield reply couldn't be used. Offer a paste. |
-| 503 | `busy` | Search, cards, printings, deck | [Wait and resend once](#wait-and-resend) for search, cards, printings or a pasted list. Leave deck links to the player. |
-| 503 | `timed-out` | Cards, printings, shops, shop link, deck | For cards, printings and shops, [check the wait](#wait-and-resend). For a shop link or deck, leave the next attempt to the player. |
-| 503 | `paused`, `upstream-busy` | Deck | Moxfield reads are on hold. Offer a paste. |
+| 400 | `bad-request` | Search, cards, printings, shops, places, deck | Fix the parameters or body. |
+| 400 | `invalid-cursor` | Cards, printings | [Start again without a cursor](cards.md#switch-printings). |
+| 404 | `not-found` | Cards, printings, shop link | Refresh the search, suggestions or shop list that gave you the ID. |
+| 404 | `not-found-or-private`, `private` | Deck | Ask for a public or unlisted Moxfield link, or a pasted list. |
+| 409 | `printing-unavailable` | Cards | Keep the card open and [offer the other printings](cards.md#recover-from-an-error). |
+| 413 | `too-large` | Places, deck | Send a smaller body. The server may close the connection on a very large one. |
+| 502 | `mismatch`, `shape`, `upstream-too-large`, `aborted`, `trouble` | Deck | The Moxfield deck could not be used. Offer a pasted list. |
+| 503 | `busy` | Search, cards, printings, deck | [Wait and retry once](#wait-and-resend). Leave deck links to the player. |
+| 503 | `timed-out` | Cards, printings, shops, shop link, deck | [Wait and retry once](#wait-and-resend) for cards, printings and shops. Leave shop links and decks to the player. |
+| 503 | `paused`, `upstream-busy` | Deck | Moxfield links are on hold. Offer a pasted list. |
 | 503 | `unavailable` | Suggestions, search, cards, printings, shops, shop link, deck | Keep the input and let the player try later. |
-| 503 | `unconfigured` | Deck | This server can't read Moxfield links. Offer a paste. |
+| 503 | `unconfigured` | Deck | This server can't read Moxfield links. Offer a pasted list. |
 
 ### Wait and resend
 
-Allow **one automatic extra attempt per request**. Keep the request identical, including any quote. A dropped connection and a short wait share that one attempt. If it fails, stop and keep the player's input.
+Retry a request automatically **at most once**, and send it exactly as before. If the second attempt fails, stop and keep the player's input.
 
-- **After a refusal.** For search, cards, printings and shops, resend only if `retryAfterSeconds` asks for a few seconds. For a pasted list, this also requires `busy`. Wait the full delay first. The [example](card-trip.ts) uses a five-second cutoff.
-- **Lost reply.** If the connection breaks before a read finishes, you may repeat that GET once, except for a shop link. Never repeat a POST after a lost reply. Require a new player submission for both deck links and lists.
+- **After a refusal.** For search, cards, printings and shops, retry only if `retryAfterSeconds` asks for a few seconds. For a pasted deck list, the refusal must also be `busy`. Wait the full delay first. The [sample client](card-trip.ts) gives up if asked to wait more than five seconds.
+- **After a lost connection.** You may repeat a GET once, except a shop link. Never repeat a POST. Ask the player to submit again.
 - **Deck links.** Only the player can retry a deck link, even after a busy reply.
-- **Shop links.** Never retry a shop link. The click may already have counted even if the reply was lost.
+- **Shop links.** Never retry one automatically. The click may already have been counted.
 
-`busy` asks for one second. `timed-out` and `paused` can also carry `retryAfterSeconds`. It matches `Retry-After`. Respect it even for manual retries. For a long delay or a refusal without a delay, never resend automatically. Follow the [refusal table](#refusals).
+`retryAfterSeconds` matches the `Retry-After` header. If it asks for a long wait, or a refusal has none, don't retry automatically.
 
-[Byte-for-byte identical deck submissions](../architecture.md#6-privacy-and-shop-clicks) can share a check within one process, even across players. For up to two seconds after completion, a repeat can reuse the Local Cardboard reply without another stock check or Moxfield read. Repeats don't extend this window. The server never keeps 503s, oversized replies or aborted checks for later reuse. The same retry rules apply.
+If the server receives two identical deck requests close together, it may answer both from a single check.
 
-### Suggestions answer in time or with no names
+## Suggest card names
 
-Send the typed text as `q`. Read `names` only in `mode: "name"`. At the 200 ms limit, suggestions return 200 with `ok: true`, an empty name list and `Cache-Control: no-store`. Timely answers can be cached for an hour. Let the player keep typing or search even when [autocomplete](../../GLOSSARY.md#finding-a-card) has no suggestions.
+`GET /api/suggest?q={text}` returns up to 10 card names while the player types.
 
-## Choose a search area
+```json
+{
+  "ok": true,
+  "mode": "name",
+  "query": "lightnig bolt",
+  "names": [
+    {
+      "name": "Lightning Bolt",
+      "face": "Lightning Bolt",
+      "cardKey": "00000000-0000-4000-8000-000000000001",
+      "tier": "fuzzy"
+    }
+  ],
+  "confident": true
+}
+```
 
-Send `POST /api/places` with only a string field `q` in the JSON body, for example `{"q":"Owasso, OK"}`. Use no query parameters. Keep typed places and replies out of storage. Keep locations, deck contents and deck links out of page URLs, shared searches, logs and analytics. Even development servers can log API URLs.
+- `mode: "syntax"` means the text looks like a search expression, such as `t:creature`. There are no names to show.
+- Suggestions have a 200 ms time limit. If it runs out, you get `ok: true`, an empty list and `Cache-Control: no-store`.
+- Other `ok: true` responses can be cached for an hour.
+- Always let the player submit a search, even with no suggestions.
 
-- Accept a city with optional two-letter state or a five-digit ZIP as text, preserving leading zeros. Start suggestions after two characters, pause briefly and discard stale replies. A comma ends the city name, so `Owasso, O` can suggest Owasso, OK. Curly apostrophes and spaces for hyphens work.
-- Show up to eight choices, exact matches before prefixes, ordered by name then state within each group. Offer a state to narrow common names or a ZIP for duplicate city and state pairs. Census places cover the US and Puerto Rico. Some ZIPs have no Census area.
-- An unknown place returns `{"ok":true,"places":[]}`. Say so only on submission. Blank or unusable text, NUL or over 100 UTF-16 units gives `unreadable-place`. The body limit is 4,096 bytes. Replies use `no-store`.
+Open a chosen suggestion with its `cardKey`.
 
-Use the chosen point and a positive radius. Distances run from that point to each listed shop.
+## Search for cards
 
-- For search, cards, printings and shops, send `place=36.287217,-95.835365&miles=10` separately from `q`. The first value of each parameter counts. An invalid or incomplete pair gives 400.
-- For a deck, put `"area":{"place":{"lat":36.287217,"lng":-95.835365},"miles":10}` in the body.
-- Omit the area to count all listed shops. Then `distanceMiles` is absent. Zero means the shop is at the chosen point.
+`GET /api/search` finds cards and the shops that have them.
 
-`GET /api/shops` lists counted shops nearest first, breaking ties by slug. Without an area it sorts by slug. `openNow` uses each shop's local hours at the same instant. Missing hours mean `unknown`. [Events this week](../../GLOSSARY.md#shops) include today and the next six local days.
+| Parameter | Required | Description |
+| --- | --- | --- |
+| `q` | Yes | A card name or search expression, up to 1,000 characters. |
+| `page` | No | Page number, starting at 1. |
+| `pageSize` | No | Results per page, from 1 to 175. The default is 175. |
+| `place`, `miles` | No | A [search area](#choose-a-search-area). Send both or neither. |
 
-## Name order
+Search expressions follow a subset of [Scryfall's syntax](https://scryfall.com/docs/syntax), with a few local additions.
 
-Send up to 1,000 characters in `q`. Search defaults to A–Z unless the player specifies a sort. “Emeritus of Conflict // Lightning Bolt” comes before “Lightning Bolt”. `!"Lightning Bolt"` matches both because it can match a face. Use `name:/^Lightning Bolt$/` for the whole name.
+| Example | Finds or does |
+| --- | --- |
+| `t:creature usd<5` | Creatures with a market price under $5 |
+| `is:foil shopprice<10` | Foil copies that a shop sells for under $10 |
+| `shop:test-midtown` | Cards at one shop |
+| `include:unstocked` | Also lists matches that no shop has reported |
+| `unique:prints` | One result per printing instead of one per card |
+| `order:shopprice` | Sorts by shop price |
 
-Suggestions rank an exact name first. Open the chosen `cardKey` directly.
+One copy must meet all of the conditions about copies. A cheap nonfoil and an expensive foil can't combine to match `is:foil shopprice<10`.
 
-## Page through results
+A part of a search that isn't supported is skipped and listed in `warnings`. A spelling suggestion may arrive as `didYouMean` when nothing matches.
 
-Search starts at `page=1`. Use positive whole numbers and a `pageSize` of 1–175 (default 175). The server calculates `lastPage` from `total` and `pageSize`, excluding `leftOut`. Matches can move between requests. [Recover a saved page](cards.md#open-a-saved-search) if it disappears. [Printing lists](cards.md#switch-printings) use cursors instead.
+### Name order
 
-**Read stock coverage before describing zero results or missing stock.** Search, cards and printings report `coverage` on success. The card route also includes it with 409 alternatives. `countedShops` counts listed shops in the area. `shopsWithArrivals` counts those that ever sent an accepted list.
+Results are sorted A to Z unless the search asks for another order. `!"Lightning Bolt"` matches any card with a face of that name, including “Emeritus of Conflict // Lightning Bolt”. To match the whole name only, use `name:/^Lightning Bolt$/`.
+
+### Page through results
+
+`total` is the number of results and `lastPage` is the final page. Results can move between pages as stock changes. If a saved page no longer exists, [offer the last page](cards.md#open-a-saved-search). The list of printings on a card uses [cursors](cards.md#switch-printings) instead.
+
+Matches with no matching copies reported are left out of `cards` and `total`, and counted in `leftOut`. You could offer “Show 4 more matching cards with no copies reported” and add `include:unstocked` to `q`. Filters about copies, such as `shop:`, still need a matching copy.
+
+**Check `coverage` before you say that something is out of stock.** Search, card and printing responses include it. It reports how many shops in the area have ever sent a stock report.
 
 | `coverage.status` | What to tell the player |
 | --- | --- |
-| `no-shops` | No listed shops in the area. Offer a wider area. |
-| `unknown` | Shops are in the area, but none has reported stock. |
-| `partial` | Show how many shops reported. Stock at the others is unknown. |
-| `all-reported` | Every counted shop has reported at least once. |
+| `no-shops` | There are no shops in this area. Offer a wider one. |
+| `unknown` | No shop here has reported stock yet. |
+| `partial` | Some shops have reported. Stock at the others is unknown. |
+| `all-reported` | Every shop here has reported at least once. |
 
-An empty or old list counts. A refused first list doesn't. Stock coverage says nothing about freshness. Never infer zero copies from a missing report. A search that runs out of time returns `too-slow`. No search refusal carries coverage.
+An empty or old report still counts, so coverage says nothing about how recent the stock is. It always covers the whole area, even when the search names one shop. Use `noStockYet` from the [shop list](#list-shops) to check a single shop.
 
-Stock coverage spans the whole area even with `shop:`, grouping, `include:unstocked` or a page past the end. Check `noStockYet` in `GET /api/shops` for one shop.
+## Choose a search area
 
-By default, `leftOut` counts matches omitted from `cards` and `total` because no [matching copies](../../GLOSSARY.md#search) were reported. Both counts use cards (`unique:cards`), printings (`unique:prints`) or artworks (`unique:art`). For `leftOut: 4` on a plain search, offer “Show four more matching cards with no copies reported.” Add `include:unstocked` to the same `q` to count those matches in `total` and set `leftOut` to zero. Copy filters such as `shop:` still require a matching copy.
+An area is a point and a distance in miles. Without one, every listed shop is included.
+
+Turn a city or ZIP code into a point with `POST /api/places`.
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/places \
+  -H 'Content-Type: application/json' \
+  -d '{"q":"Owasso, OK"}'
+```
+
+```json
+{
+  "ok": true,
+  "places": [{ "name": "Owasso", "state": "OK", "kind": "city", "lat": 36.287217, "lng": -95.835365 }]
+}
+```
+
+- `q` accepts a city, optionally with a two-letter state, or a ZIP code, up to 100 characters. Keep leading zeros.
+- Send `q` in the body only. The body can be up to 4,096 bytes.
+- You get up to eight places, exact matches first. An empty list means nothing was found.
+- For search-as-you-type, start after two characters, pause briefly between requests and ignore outdated responses.
+
+Then add the point to your requests.
+
+- For search, cards, printings and shops, add `place=36.287217,-95.835365&miles=10` to the query string. An incomplete or invalid pair is a `bad-request`.
+- For a deck check, add `"area": {"place": {"lat": 36.287217, "lng": -95.835365}, "miles": 10}` to the body.
+
+With an area, each shop has a `distanceMiles` from the point.
+
+**Protect the player's location and decks.** Don't store typed places or results. Keep locations, deck lists and deck links out of your page URLs, shared links, logs and analytics. API URLs can contain coordinates, so check what your own server logs.
+
+### List shops
+
+`GET /api/shops` lists the shops in an area, nearest first. Without an area they are sorted by `slug`. Each shop includes its address, hours, weekly events and whether it was open when you asked.
+
+`openNow` is `unknown` when we don't have the shop's hours. `eventsThisWeek` covers today and the next six days in the shop's time zone.
 
 ## Choose the printing to open
 
-Open a suggestion with `GET /api/cards/{cardKey}`. Without `printing`, the card considers every [shown printing](../../GLOSSARY.md#cards), including extras. It opens the first in [printing order](cards.md#switch-printings), favoring stock at counted shops. With no reported copies, the usual order applies.
+`GET /api/cards/{cardKey}` returns a card with one printing selected. By default it picks a printing that a shop in the area has. [cards.md](cards.md) explains how to choose another printing and check a shop's price.
 
-Plain search skips [extras](../../GLOSSARY.md#search). If a stocked extra is the default, search in the same area can picture another printing or omit the card when only extras are stocked. `include:extras` and `unique:art` both admit extras. Filters such as `set:sta` can also change the picture.
-
-Stock can change the default. Save `printing.scryfallId` to [open the pictured printing or check a price](cards.md#open-a-picture-or-a-shop-price). The shop's lowest price may belong to a different printing.
+The default can differ from the picture in search results. Search usually skips extras such as tokens and art cards, and filters such as `set:sta` change the picture. To open the printing the player saw, pass the result's `printing.scryfallId` as `printing`. A shop's lowest price may still belong to a different printing.
 
 ## Show a picture
 
-Search results and card pages list each distinct picture once in `printing.images`, in face order even for a back-name match. Use the original zero-based `face` number. An earlier face may lack a picture. Offer a flip only for two pictures. Split and Adventure cards can share one picture across both faces. Use placeholders for missing images.
+`printing.images` lists each different picture once, in face order. Offer a flip button only when there are two. Some cards with two faces, such as split cards, have a single picture. Show a placeholder when there is none.
 
-Resolve references with `new URL(image.urls.grid, response.url)` and keep the cache stamp. Allow `https://cards.scryfall.io` for player images. Relative paths from the [development asset server](../agents/dev-assets.md) resolve against its own reply URL. Keep its address out of production builds. Show images unaltered with artist and copyright visible.
+Image URLs can be relative. Resolve them against the response URL with `new URL(image.urls.grid, response.url)`, and keep the query string. In production, images come from `https://cards.scryfall.io`.
+
+Show images unaltered, with the artist and copyright visible.
 
 ## Identify a listing
 
-Each `StockLine` in a shop's `lines` represents one [listing](../../GLOSSARY.md#stock). Match it by **shop slug, printing Scryfall ID, finish, condition and language**. Several physical copies can share a listing. Replies use `language`. [Stock files](../agents/database.md#shops-and-stock) for `import:stock` use `lang`. `import:shops` loads shop details and schedules.
+A listing is one shop's stock of one printing in one finish, condition and language. Identify it by those five values: shop `slug`, `scryfallId`, `finish`, `condition` and `language`.
 
-Use the selected printing and shop for listings on the card page, `offer.shop` and the match's ID for offers, and `shops[].shop.slug` and the listing's printing ID for decks. `inStock: true` with `quantity: null` means at least one copy, count unknown. `lastUpdated` dates the stock arrival in UTC even if nothing changed. Reading a listing today doesn't make it fresh.
+`quantity: null` means the shop has at least one copy but did not say how many. `lastUpdated` is when the shop's stock report arrived, not when you asked for it.
 
 ## Money
 
-`Money` is USD text with two decimals. Compare the canonical strings directly for equality. For ordering and arithmetic, convert each amount to whole cents with `BigInt(text.replace(".", ""))`. A [deck subtotal](../../apps/api/test/deck-endpoint.test.ts) can exceed the safe integer range in cents.
+Prices are US dollars in strings with two decimals, such as `"0.98"`. You can compare two strings for equality. To sort or add prices, convert them to whole cents first.
 
-`shopPrice` is per copy. A null price means the shop price is unknown. Never replace it with zero or a [market price](cards.md#display-the-selected-printing).
+```ts
+const cents = BigInt(price.replace(".", ""));
+```
+
+Use `BigInt` because a large deck total can exceed the safe integer range of a JavaScript number.
+
+`shopPrice` is for one copy. `null` means the price is unknown. Don't show it as zero or replace it with a [market price](cards.md#display-the-selected-printing).
 
 ## Check a pasted deck list
 
-Send `POST /api/deck` only on explicit submission. Use a JSON body of at most 200,000 bytes with exactly one of `list` and `link`. No query parameters. See `DeckRequest` for options and [retry rules](#wait-and-resend) before resending.
+`POST /api/deck` reports how much of a deck each shop can supply. Send it only when the player submits.
 
-- `{"list":"1 Shock\n???"}` checks one Shock and puts line 2 in `leftOut`. Show unreadable lines and unknown boards for editing. Even `{"list":"???"}` succeeds. A NUL in the paste refuses the whole list with `unreadable-list`.
-- If `entries` is empty, skip the shop comparison. Every counted shop still appears with `covered: 0`, `needs: []` and `pricedSubtotal: "0.00"`. Explain `notCounted` sections and let the player include them next time, for example with `"include":["maybe"]`. If `leftOut`, `notCounted` and `basicLandsLeftOut` are empty too, the paste held no cards.
-- Plains, Island, Swamp, Mountain and Forest never count toward coverage, the subtotal, `exactShortfall` or the order of shops, in either mode, because some shops may not list them. The check decides by the card it found, so a set and number or another name changes nothing. Show `basicLandsLeftOut` so the player knows the check skipped them. Snow-covered basics and Wastes count like any other card.
-- Keep unresolved entries visible. The default `any` mode allows other printings of the card. `exact` requires the resolved printing. Check the actual [listing](#identify-a-listing) before applying a quote.
-- `shopsLeftOut` counts shops the check didn't reach. Check `shop.noStockYet` before describing a shortfall. An unknown quantity covers one copy per listing and `mayHaveMore` flags possible undercounts. Unpriced copies count toward [deck coverage](../../GLOSSARY.md#decks) but stay out of `pricedSubtotal`. Show `unpricedCopies` with it.
+```sh
+curl -X POST http://127.0.0.1:3000/api/deck \
+  -H 'Content-Type: application/json' \
+  -d '{"list":"4 Shock\n1 Sol Ring"}'
+```
+
+| Field | Description |
+| --- | --- |
+| `list` | A pasted deck list, one card per line. |
+| `link` | A public or unlisted Moxfield deck link. Send either `list` or `link`. |
+| `mode` | `any` (default) accepts any printing. `exact` requires the printing in the list. |
+| `include` | Extra sections to compare: `maybe`, `tokens`, `planes` or `schemes`. |
+| `area` | A [search area](#choose-a-search-area). |
+
+The body can be up to 200,000 bytes. Don't add query parameters.
+
+When you show results:
+
+- If `entries` is empty, skip the shop comparison. `shops` still lists every shop, each with `covered: 0`. If `leftOut`, `notCounted` and `basicLandsLeftOut` are empty too, the list had no cards.
+- Show the lines in `leftOut` so the player can fix them. A list can succeed even if no line could be read.
+- Keep entries whose card was not found visible. Their `card.found` is not `card`.
+- Tell the player about `basicLandsLeftOut`. Plains, Island, Swamp, Mountain and Forest are never compared, because some shops don't list them. Snow-covered basics and Wastes are compared.
+- `notCounted` holds sections you did not ask for. Offer to include them.
+- Unpriced copies count toward `covered` but not toward `pricedSubtotal`. Show `unpricedCopies` next to the total.
+- A listing with an unknown quantity counts as one copy. `mayHaveMore` means the shop may cover more than `covered`.
+- Check `noStockYet` before you describe what a shop is missing.
+- `shopsLeftOut` counts shops the check could not include.
 
 ## Follow a shop link
 
-Use the `goPath` from the action the player chose, even when several links name the same shop. Resolve it against the API reply URL and use the result unchanged as a normal link's `href`, for example `new URL(match.goPath, response.url).href`.
+Responses include a `goPath` wherever a player can visit a shop. Resolve it against the response URL and use the result, unchanged, as a normal link.
 
-| Action | `shop` comes from | `from` | `printing` |
+```ts
+const href = new URL(shop.goPath, response.url).href;
+```
+
+`GET /api/go` responds with a 302 redirect to the shop's website and counts the click. Each `goPath` records where the player clicked, so use the one that belongs to the action they chose.
+
+| The player clicks | Use `goPath` from | `from` | `printing` |
 | --- | --- | --- | --- |
-| Search result's shop | Result shop's slug | `search` | Pictured printing |
-| Open printing's shop | Selected printing's shop slug | `card` | Open printing |
-| Shop price match | `offer.shop` | `card` | Chosen match's printing |
-| Listing used for a deck | `shop.slug` on the shop comparison | `deck` | Listing's printing |
-| Deck shop | `shop.slug` on the shop comparison | `deck` | Absent |
-| Shop list | Listed shop's slug | `shop` | Absent |
+| A shop on a search result | The result's `shops` | `search` | Pictured printing |
+| A shop on a card page | The card response's `shops` | `card` | Selected printing |
+| A price match | The match in `offer.matches` | `card` | Match's printing |
+| A listing used for a deck | The line in `needs[].lines` | `deck` | Listing's printing |
+| A shop in deck results | The entry in `shops` | `deck` | Absent |
+| A shop in the shop list | The shop | `shop` | Absent |
 
-Only the player follows a [shop link](../../GLOSSARY.md#shops). Never prefetch, automate or replay it. A 302 has no body. Its `Location` points to the listed shop's current `website`. A redirect can succeed even if recording the click fails. On 404, refresh the list or page that supplied the link.
+The `from` and `printing` columns show what each link already contains. Don't build links yourself.
+
+Only a real click by a player should request a shop link. Never prefetch, automate or replay it. A redirect still works if the click could not be recorded.
+
+## Check server health
+
+`GET /api/health` is for monitoring. It reports the database and the search daemon, and is not part of `contract.ts`.
+
+```json
+{
+  "ok": true,
+  "searches": "daemon",
+  "checks": [
+    { "name": "postgres", "status": "ok" },
+    { "name": "daemon", "status": "ok" }
+  ]
+}
+```
+
+`searches` says how searches are being answered: `daemon`, `postgres` or `unavailable`. Each check's `status` is `ok`, `failed`, `stale` or `unused`. The HTTP status is 503 when the database check fails and 200 otherwise, so read `searches` and `ok` as well. Results can be up to five seconds old.
 
 ## Made-up stock in development
 
-Label test inventory wherever it appears. Keep it out of production.
+Test servers can contain made-up stock. Label it wherever you show it, and never use it in production.
 
-- `madeUp: true` marks listings, offer matches and deck lines from the `made-up` source used by `dev-stock`.
-- `import:stock` records the source as `import-stock` even for a synthetic file. When that file replaces a `made-up` listing, the marker disappears. **An absent marker does not prove the stock is real.**
-- `GET /api/shops` shows `madeUpStock: true` while the shop has any `made-up` listings. Search prices have no marker. Check the matching listings in the offer for a specific quote. Verify where the inventory came from before treating it as real.
+- Listings, price matches and deck lines carry `madeUp: true`. Shops carry `madeUpStock: true`.
+- Search prices have no marker. Run a [price check](cards.md#open-a-picture-or-a-shop-price) and check the listings in `offer.matches`.
+- **A missing marker does not prove that stock is real.** Test data loaded from a file is not marked. Check where the data came from.

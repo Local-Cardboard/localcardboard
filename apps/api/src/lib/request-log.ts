@@ -1,3 +1,4 @@
+/** A route handler's response, plus what the request log records about it. */
 export interface Answer {
   response: Response;
   late: boolean;
@@ -7,6 +8,7 @@ export interface Answer {
   repeat?: true;
 }
 
+/** Wraps a route handler so that each request writes one JSON line to stdout. */
 export function logged<Context extends unknown[]>(
   route: `/api/${string}`,
   handle: (request: Request, ...context: Context) => Promise<Answer>,

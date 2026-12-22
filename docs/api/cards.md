@@ -1,94 +1,107 @@
 # Card and printing details
 
-Use the `cardKey` from suggestions or search. Both routes return [`CardFound`](contract.ts) on success, even without reported stock. Their [refusals differ](#recover-from-an-error). Both use `Cache-Control: no-store`.
+Open a card with the `cardKey` from suggestions or search. Both endpoints below return [`CardFound`](contract.ts), even when no shop has reported stock. Their [refusals differ](#recover-from-an-error). Neither response can be cached.
 
-| GET request | What opens |
+| Request | What it opens |
 | --- | --- |
 | `/api/cards/{cardKey}` | The card's [current default](README.md#choose-the-printing-to-open) |
 | `/api/cards/{cardKey}?printing={scryfallId}` | That printing of this card |
 | `/api/printings/{printingId}` | The printing with this Scryfall ID and its card |
 
-Use the returned UUIDs. A card key is the oracle ID when available, otherwise the printing ID. Only [shown printings](../../GLOSSARY.md#cards) qualify. Keep the same [area](README.md#choose-a-search-area) when opening, switching, paging or checking a price.
+| Parameter | Description |
+| --- | --- |
+| `printing` | The printing to select. Card endpoint only. |
+| `pageSize` | Printings per page, from 1 to 48. The default is 24. |
+| `cursor` | The `nextCursor` from the last page. |
+| `place`, `miles` | A [search area](README.md#choose-a-search-area). |
+| `q`, `shop`, `price` | A [price check](#open-a-picture-or-a-shop-price). Card endpoint only. |
+
+Use the IDs the API returns. Some printings are never shown, such as those with a content warning. Use the same area when you open, switch, page or check a price.
 
 ## Open a saved search
 
-A saved page can disappear when stock changes. This [search reply excerpt](../../apps/api/test/search-endpoint.test.ts) shows what happens when five matches shrink to four.
+A saved search page can disappear when stock changes. Here five matches have shrunk to four, shown two per page.
 
 ```json
 { "page": 3, "pageSize": 2, "lastPage": 2, "total": 4, "cards": [] }
 ```
 
-If `page > lastPage` and `total > 0`, offer the last page. Change only `page`, keeping the words, sort, area and page size. With zero results, `lastPage` is 1. Show warnings, any spelling suggestion and [stock coverage](README.md#page-through-results). There's no page to open.
+If `page > lastPage` and `total > 0`, offer the last page. Change only `page` and keep everything else. When there are no results, `lastPage` is 1 and there is no page to offer. Show any warnings, spelling suggestion and [stock coverage](README.md#page-through-results) instead.
 
 ## Switch printings
 
-Open a summary by `scryfallId`. Different art or languages can share a set and collector number. A selected printing stays open even off the current page or out of stock. It appears in `printings` only at its normal position.
+`printings` lists the card's printings. Open one by its `scryfallId`. Set code and collector number are not enough, because different art or languages can share them. The selected printing stays selected even when it is out of stock or on another page.
 
-Stocked printings at counted shops come first. Within each group, the [order](../../apps/api/src/db/search/representative.ts) favors released printings, then English, traditional treatment and latest release. Set code, collector number and Scryfall ID break ties. Without `printing` or `cursor`, the card opens `printings[0]`.
+Printings in stock in the area come first. Within each group, released printings come before unreleased ones, then English, then regular versions (not full art, borderless or another special treatment), then the newest. Without `printing` or `cursor`, the card selects `printings[0]`.
 
-1. Use `pageSize` from 1 to 48 (default 24), in digits without a leading zero. Send it once.
-2. Continue on `/api/printings/{printingId}` with the open ID. Without `printing`, the card route chooses a default on every request. Send `nextCursor` as `cursor` and stop at `null`.
-3. Deduplicate by Scryfall ID. [Stock changes](../../apps/api/test/card-default-printing.test.ts) can move a printing across the cursor in either direction. Restart without a cursor to pick up skipped printings or after `invalid-cursor`. A cursor must be a single shown ID on this card with a following page.
+To load more printings:
+
+1. Send `nextCursor` as `cursor` to `/api/printings/{printingId}` with the selected ID. The card endpoint without `printing` may choose a new default each time.
+2. Stop when `nextCursor` is `null`.
+3. Remove duplicates by `scryfallId`. Stock changes can move a printing between pages, so one can repeat or be skipped. To pick up skipped printings, start again without a cursor.
+4. After `invalid-cursor`, start again without a cursor.
 
 ## Display the selected printing
 
-Use the selected printing for art, finishes, legalities and dated market prices. Read `faces` in order for text, stats and [pictures](README.md#show-a-picture). With no separate faces, use the card and printing fields. Allow missing face images and thumbnails.
+Use `printing` for art, finishes, legalities and market prices. When `faces` is not empty, read text, stats and [pictures](README.md#show-a-picture) from each face in order. Otherwise use the `card` and `printing` fields. Images and thumbnails can be missing.
 
-`marketPrices` holds TCGplayer prices by finish via MTGJSON. Missing finishes have no entry. A treatment such as `galaxyfoil` uses the foil price. Show the date and [credit both sources](../architecture.md#5-licensing-and-data-terms).
+`marketPrices` holds TCGplayer market prices from MTGJSON by finish. A finish without a price has no entry. Special foils such as galaxy foil use the `foil` price. Show each price with its date, and credit both TCGplayer and MTGJSON.
 
 ## Find copies of the selected printing
 
-Each summary's `shopCount` counts distinct shops reporting that printing in stock. Read [stock coverage](README.md#page-through-results) before explaining a zero, including on 409 alternatives.
+`shopCount` on each entry in `printings` is the number of shops that have that printing. Read [stock coverage](README.md#page-through-results) before you explain a zero.
 
-`shops` lists only counted shops reporting copies of the selected printing, nearest first then by slug. Listings with zero copies or an out-of-stock flag are omitted. Show [unknown quantities](README.md#identify-a-listing), [unquoted prices](README.md#money) and [made-up stock](README.md#made-up-stock-in-development) explicitly. For the shop link from this printing, use [that shop's `goPath`](README.md#follow-a-shop-link).
+`shops` lists the shops in the area that have the selected printing, nearest first. Clearly show [unknown quantities](README.md#identify-a-listing), [unknown prices](README.md#money) and [made-up stock](README.md#made-up-stock-in-development). To visit a shop, use [its `goPath`](README.md#follow-a-shop-link).
 
 ## Open a picture or a shop price
 
-**Picture.** Open the card with `printing` set to the search result's `printing.scryfallId`. Keep the search area on both requests.
+**Picture.** Open the card with `printing` set to the search result's `printing.scryfallId`.
 
-**Shop price.** To check the [quote](../../GLOSSARY.md#prices), start with the same card request. Add the following values with `URLSearchParams`. Only the card route accepts a price check. Send `printing`, `q`, `shop` and `price` together, each once.
+**Shop price.** Prices can change between a search and a click, so check the price again. Use the same card request and add `q`, `shop` and `price`. Send all three with `printing`, each once. `URLSearchParams` handles the encoding.
 
 | Parameter | Value from search |
 | --- | --- |
-| `q` | Original text including filters and display options |
-| `shop` | Chosen shop's exact slug |
-| `price` | That shop's `lowestShopPrice`, decimal USD text from `0.01` to `99999999.99` with two decimals and no extra leading zeros |
+| `q` | The original search, unchanged |
+| `shop` | The chosen shop's `slug` |
+| `price` | That shop's `lowestShopPrice`, such as `18.55`, from `0.01` to `99999999.99` |
 
-If the price is `null`, show stock without a price link. Keep the original quote on a [retry](README.md#wait-and-resend).
+If `lowestShopPrice` is `null`, there is no price to check. Send the original price again if you [retry](README.md#wait-and-resend).
 
-On success, `printing` and `shops` still describe the pictured printing. Read `offer` separately and show its warnings. The server checks current stock at the chosen shop against the search filters. A single copy must meet all AND conditions. A cheap nonfoil and a costly foil can't satisfy `is:foil shopprice<10`.
+`printing` and `shops` still describe the printing you asked for. The result of the check is in `offer`, which has its own warnings. The server looks at the shop's current stock using your search. One copy must meet every condition, so a cheap nonfoil and an expensive foil can't combine to match `is:foil shopprice<10`.
+
+The `unique:` option in the search decides which printings count.
 
 - **`unique:cards` (default)** allows another matching printing of the card.
 - **`unique:prints`** requires the pictured printing.
-- **`unique:art`** groups by artwork across cards. The [grouping rule](../../apps/api/src/db/search/engine.ts) considers illustration IDs and whether the back repeats the front. Printings without illustration IDs form one group. Search can quote another card in the group. The card route checks only the requested card within that group, so the offer can be `changed` or `unavailable` even with unchanged stock.
+- **`unique:art`** groups results by artwork, which different cards can share. A search price can come from another card with the same art, but the check only looks at this card. The offer can then be `changed` or `unavailable` even though no stock changed.
 
-Compare the original quote with the current offer. A cheaper listing can win. Equal prices don't establish that the same copy is still available.
+`offer.status` tells you how the current price compares. An `unchanged` price does not guarantee that it is the same physical copy.
 
-| `offer.status` | Player action |
+| `offer.status` | What to do |
 | --- | --- |
-| `unchanged` | Show all matches tied at the current lowest price. Let the player choose. |
-| `changed` | Show both prices. Require explicit confirmation of the new amount, even a decrease, before choosing a copy or continuing to the shop. |
-| `unavailable` | No priced copy qualifies. Remove the offer link and refresh search. The shop may have withdrawn stock, stopped quoting a price or left the area. |
+| `unchanged` | Show every match at the lowest price and let the player choose. |
+| `changed` | Show both prices. Ask the player to confirm the new one, even if it is lower. |
+| `unavailable` | No priced copy matches. Remove the offer link and refresh the search. |
 
-Ties follow the search's printing preference, then Scryfall ID, finish, condition and language. Open `/api/printings/{match.scryfallId}` and check the [chosen listing](README.md#identify-a-listing) and price at `offer.shop`. If they no longer agree, refresh and let the player choose again. For the shop link, use [that match's own `goPath`](README.md#follow-a-shop-link).
+Matches can be different printings. After the player chooses one, open `/api/printings/{match.scryfallId}` and confirm that the [listing](README.md#identify-a-listing) and price are still there at `offer.shop`. If not, refresh and let the player choose again. To visit the shop, use [the match's own `goPath`](README.md#follow-a-shop-link).
 
 ## Recover from an error
 
-- **409 `printing-unavailable` on the card route.** The requested printing disappeared, is hidden or belongs to another card. Keep the card open, explain what happened and let the player choose from `printings`. Drop any cursor to see the default first. The reply has no offer. Search again before quoting a replacement.
-- **404 on either route.** The card has no shown printing or the printing path names an unknown or hidden printing. Refresh the source list.
-- **Price check refused at 200.** Show the search message and warnings. Let the player edit the search before checking another quote.
+- **409 `printing-unavailable`** (card endpoint). The printing is gone, hidden or belongs to another card. Keep the card open, explain what happened and let the player choose from `printings`. The response has no offer, so search again before you check a price for another printing.
+- **404 `not-found`**. There is nothing to show for this ID. Refresh the list it came from.
+- **A refusal with status 200** during a price check. The search itself can't run. Show the message and warnings and let the player edit it.
 
-For malformed requests, busy replies and timeouts, follow the [shared refusal table](README.md#refusals). Keep the selection when retrying.
+For other errors, see [refusals](README.md#refusals).
 
 ## Response sizes
 
-`pageSize` limits printing summaries only. The reply still includes the selected printing's listings and, for a price check, every tied match.
+`pageSize` only limits `printings`. A response always includes every listing for the selected printing and every match in a price check.
 
-## Examples from a local copy
+## Price check examples
 
 ### One picture and a different printing at the shop
 
-In this [fixture](../../apps/api/test/card-trip.test.ts), search shows Lightning Bolt M11 #1. Test Midtown quotes $2.01 for LEA #2. In this **partial card reply**, the match's shop link names LEA #2.
+Search pictures Lightning Bolt M11 #1, but Test Midtown's $2.01 price is for LEA #2. The match and its shop link point to LEA #2. This is part of the card response.
 
 ```json
 {
@@ -110,7 +123,7 @@ In this [fixture](../../apps/api/test/card-trip.test.ts), search shows Lightning
 }
 ```
 
-Reopen the same quote after a rise to $3.00. The offer returns `changed` with `previousPrice: "2.01"` and `currentPrice: "3.00"`. If the shop withdraws the last priced match, the card still opens. This is the **complete `offer` field only**.
+If the price then rises to $3.00, the same check returns `changed` with a `currentPrice` of `"3.00"`. If the shop no longer has a priced match, the card still opens and `offer` looks like this.
 
 ```json
 {
@@ -125,7 +138,7 @@ Reopen the same quote after a rise to $3.00. The offer returns `changed` with `p
 
 ## Try the client
 
-**The [example client](card-trip.ts) can record one local shop click.** Use Node 24 on a fresh [verification copy](../../.agents/skills/verify-localcardboard/features/card-trip.md) with made-up stock only. Bun can retry a shop link after a connection loss. Never use a shared development API or a live database.
+The [sample client](card-trip.ts) walks through a full visit: suggest, search, open a card, check a price, check a deck and request a shop link. **It records one shop click**, so run it only on a disposable local [verification copy](../../.agents/skills/verify-localcardboard/features/card-trip.md) with made-up stock. Never use a shared or live server. Use Node 24, because Bun can retry a shop link after a lost connection.
 
 1. Build and start the copy's API in production mode as in the recipe. Set `BASE` to its HTTP loopback `prod site` URL. Run from that copy's checkout. The client requires a 200 for the build manifest and rejects `development`. The build ID can't verify database isolation. Never run a second API server from this checkout's `apps/api/.next`.
 2. Count `shop_click` rows on the copy. Run once.
