@@ -133,6 +133,16 @@ kernels! {
         }
     }
 
+    /// The rows whose value is from `from` up to, but not including, `to`.
+    pub fn within<C>(values: &[i64], from: i64, to: i64) -> Vec<u64> {
+        rows_within(values, from, to)
+    }
+
+    /// `within` for a column of smaller numbers.
+    pub fn small_within<C>(values: &[i32], from: i64, to: i64) -> Vec<u64> {
+        rows_within(values, from, to)
+    }
+
     /// Adds the bits of `with` to `bits`.
     pub fn or<C>(bits: &mut [u64], with: &[u64]) {
         for (word, with) in bits.iter_mut().zip(with) {
@@ -233,6 +243,24 @@ kernels! {
         }
         packed.bits
     }
+}
+
+#[inline(always)]
+fn rows_within<V: Copy + Into<i64>>(values: &[V], from: i64, to: i64) -> Vec<u64> {
+    let word = |values: &[V]| {
+        let mut held = [0; 64];
+        for (held, &value) in held.iter_mut().zip(values) {
+            let value = value.into();
+            *held = u8::from((value >= from) & (value < to));
+        }
+        let (eights, _) = held.as_chunks();
+        (eights.iter().enumerate()).fold(0, |word, (at, &eight)| {
+            // Multiplying gathers the eight bytes' low bits in the highest byte.
+            let bits = u64::from_le_bytes(eight).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+            word | bits << (8 * at)
+        })
+    };
+    values.chunks(64).map(word).collect()
 }
 
 struct Packed {

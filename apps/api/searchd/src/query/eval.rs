@@ -715,25 +715,47 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 Cow::Owned(f)
             }
         }
-        Op::NameExact { matched, folded } => Cow::Owned(each(w, end, dom, want, |i| {
-            let t = c.p_exact_names[i];
-            let is_name = of_id(t, |t| q.tuple(t).iter().any(|&id| Some(id) == *matched));
-            let in_flavor = and3(
-                and3(
-                    c.p_flavor_present[i],
-                    of_id(c.p_flavor_folded[i], |id| *folded == Some(id as i32)),
-                ),
-                of_id(c.p_flavor_whole_matched[i], |id| {
-                    *matched == Some(id as i32)
-                }),
-            );
-            Ok(or3(is_name, in_flavor))
-        })?),
+        Op::NameExact { matched, folded } => {
+            // Neighbouring printings mostly share their names.
+            let (mut names, mut is_name) = (-1, NUL);
+            Cow::Owned(each(w, end, dom, want, |i| {
+                let t = c.p_exact_names[i];
+                if t != names {
+                    names = t;
+                    is_name = of_id(t, |t| q.tuple(t).iter().any(|&id| Some(id) == *matched));
+                }
+                if c.p_flavor_present[i] == F {
+                    return Ok(is_name);
+                }
+                let in_flavor = and3(
+                    and3(
+                        c.p_flavor_present[i],
+                        of_id(c.p_flavor_folded[i], |id| *folded == Some(id as i32)),
+                    ),
+                    of_id(c.p_flavor_whole_matched[i], |id| {
+                        *matched == Some(id as i32)
+                    }),
+                );
+                Ok(or3(is_name, in_flavor))
+            })?)
+        }
         Op::NameQuoted {
             folded,
             typed,
             trigram,
         } => {
+            // A printing matches only if its folded name holds `folded`, which the postings know.
+            let (mut dom, mut failed) = (Cow::Borrowed(dom), None);
+            if super::name_index::fits(folded, *trigram, false, &dom) {
+                let held = super::name_index::plain(q, folded, *trigram, &dom, want)?;
+                if want {
+                    dom = bits::both(&dom, &held).into();
+                } else {
+                    dom = without(&dom, &held).into();
+                    failed = Some(held);
+                }
+            }
+            let dom = &*dom;
             let s = q.strings();
             let (mut nf, mut nt) = (vec![0; s.div_ceil(64)], vec![0; s.div_ceil(64)]);
             mark_into(&mut nf, c.p_folded_name, dom);
@@ -742,7 +764,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             mark_into(&mut nt, c.p_flavor_front_phrase, dom);
             let vf = holding(q, &nf, folded)?;
             let vt = holding(q, &nt, typed)?;
-            Cow::Owned(each(w, end, dom, want, |i| {
+            let mut found = each(w, end, dom, want, |i| {
                 let in_name = and3(
                     of_id(c.p_folded_name[i], |id| get(&vf, id)),
                     of_id(c.p_name_phrase[i], |id| get(&vt, id)),
@@ -764,7 +786,11 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     in_flavor = F;
                 }
                 Ok(or3(in_name, in_flavor))
-            })?)
+            })?;
+            if let Some(failed) = failed {
+                bits::or(&mut found, &failed);
+            }
+            Cow::Owned(found)
         }
         Op::NamePlain {
             folded,
@@ -941,28 +967,38 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             let term = first + usize::from(*odd) + 2 * usize::from(*neg);
             printings(q, [term], None, dom, want)
         }
+        Op::Num {
+            col: col @ (NumCol::Year | NumCol::Edhrec),
+            by:
+                By {
+                    cmp,
+                    against: Against::Number(number),
+                },
+        } => {
+            // An unranked card matches no edhrec: comparison, so -edhrec<1 finds it.
+            let (values, least) = match col {
+                NumCol::Edhrec => (c.p_edhrec, 0),
+                _ => (c.p_year, i64::MIN),
+            };
+            let turns = turns(least, |v| number.cmp_f64(v as f64));
+            let found = comparing(*cmp, least, turns, |from, to| {
+                bits::small_within(values, from, to)
+            });
+            Cow::Owned(rows_that(found, dom, want))
+        }
         Op::Num { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(match num_col(q, *col, i) {
-                // An unranked card matches no edhrec: comparison, so -edhrec<1 finds it.
                 None if *col == NumCol::Edhrec => F,
                 v => compare(q, by, i, v),
             })
         })?),
         Op::Date { cmp, first, last } => {
-            let bound = if matches!(cmp, Cmp::Lt | Cmp::Ge) {
-                *first
-            } else {
-                *last
-            };
-            Cow::Owned(each(w, end, dom, want, |i| {
-                let d = c.p_released[i];
-                let inside = d >= *first && d <= *last;
-                Ok(tri(match cmp {
-                    Cmp::Eq => inside,
-                    Cmp::Ne => !inside,
-                    _ => cmp.test(f64::from(d), f64::from(bound)),
-                }))
-            })?)
+            // A day from the first to the last counts as equal.
+            let turns = (i64::from(*first), i64::from(*last) + 1);
+            let found = comparing(*cmp, i64::MIN, Some(turns), |from, to| {
+                bits::small_within(c.p_released, from, to)
+            });
+            Cow::Owned(rows_that(found, dom, want))
         }
         Op::SetIn(codes) => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(tri(codes.contains(&c.p_set_code[i])))
@@ -1013,7 +1049,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                         }
                     }
                 }
-                Cow::Owned(each(w, end, dom, want, |i| Ok(tri(get(&hit, i))))?)
+                Cow::Owned(rows_that(hit, dom, want))
             } else {
                 let mut cards = vec![false; c.card_key.len()];
                 for (t, _) in named.iter().enumerate().filter(|(_, n)| **n) {
@@ -1027,6 +1063,18 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     Ok(tri(c.p_oracle_null[i] == 0 && cards[c.p_card[i] as usize]))
                 })?)
             }
+        }
+        Op::Price {
+            col,
+            by:
+                By {
+                    cmp,
+                    against: Against::Number(number),
+                },
+        } => {
+            let turns = turns(0, |cents| number.cmp_cents(cents));
+            let found = comparing(*cmp, 0, turns, |from, to| bits::within(col, from, to));
+            Cow::Owned(rows_that(found, dom, want))
         }
         Op::Price { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(compare_cents(q, by, i, col[i]))
@@ -1102,6 +1150,56 @@ fn shop_price<'a>(q: &Q<'a>, by: &By, ldom: &[u64], want: bool) -> Option<Cow<'a
     })
 }
 
+/// The first values, from `least` up, that equal and that pass what `order` compares them
+/// with, or None if they don't compare.
+fn turns(least: i64, order: impl Fn(i64) -> Option<Ordering>) -> Option<(i64, i64)> {
+    order(least)?;
+    let first = |past: Ordering| {
+        let (mut from, mut to) = (least, i64::MAX);
+        while from < to {
+            let middle = from + (from.abs_diff(to) / 2) as i64;
+            if order(middle).is_some_and(|order| order < past) {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        from
+    };
+    Some((first(Ordering::Equal), first(Ordering::Greater)))
+}
+
+/// The rows whose value, `least` or more, compares so with a number that `turns` was given.
+/// `within` finds the rows from one value up to another.
+fn comparing(
+    cmp: Cmp,
+    least: i64,
+    turns: Option<(i64, i64)>,
+    within: impl Fn(i64, i64) -> Bits,
+) -> Bits {
+    let Some((equal, greater)) = turns else {
+        return within(least, least);
+    };
+    match cmp {
+        Cmp::Eq => within(equal, greater),
+        Cmp::Ne => without(&within(least, i64::MAX), &within(equal, greater)),
+        Cmp::Lt => within(least, equal),
+        Cmp::Le => within(least, greater),
+        Cmp::Gt => within(greater, i64::MAX),
+        Cmp::Ge => within(equal, i64::MAX),
+    }
+}
+
+/// The rows of `dom` in `found`, or those that aren't.
+fn rows_that(mut found: Bits, dom: &[u64], want: bool) -> Bits {
+    if want {
+        bits::and(&mut found, dom);
+        found
+    } else {
+        without(dom, &found)
+    }
+}
+
 fn without(rows: &[u64], others: &[u64]) -> Bits {
     let mut rows = rows.to_vec();
     bits::and_not(&mut rows, others);
@@ -1143,6 +1241,26 @@ pub fn eval_pair_op<'a>(
             Some(lines) => return Ok(lines),
             None => by,
         },
+        Op::PUsd(By {
+            cmp,
+            against: Against::Number(number),
+        }) => {
+            let turns = turns(0, |cents| number.cmp_cents(cents));
+            let holding =
+                |price: &[i64]| comparing(*cmp, 0, turns, |from, to| bits::within(price, from, to));
+            let nonfoil = holding(c.p_price_nonfoil);
+            let (foil, etched) = (holding(c.p_price_foil), holding(c.p_price_etched));
+            let lines = each(q.wl, q.clock.deadline(), ldom, want, |l| {
+                let found = match s.stock_finish[l] {
+                    FINISH_NONFOIL => &nonfoil,
+                    FINISH_FOIL => &foil,
+                    FINISH_ETCHED => &etched,
+                    _ => return Ok(F),
+                };
+                Ok(tri(get(found, s.stock_printing[l] as usize)))
+            });
+            return lines.map(Cow::Owned);
+        }
         Op::PUsd(by) => by,
         _ => return fail("a printing op on the pair side"),
     };
@@ -1208,6 +1326,48 @@ mod tests {
         })
         .unwrap();
         assert_eq!(ones(&done_f).count(), 32 * dom.len());
+    }
+
+    #[test]
+    fn compares_a_whole_column_as_one_value_at_a_time() {
+        let days = [-9, -3, -2, -1, 0, 1, 2, 3, 9];
+        let column: Vec<i64> = (0..200).map(|i| days[i % days.len()]).collect();
+        let small: Vec<i32> = column.iter().map(|&v| v as i32).collect();
+        let every = vec![!0; 200_usize.div_ceil(64)];
+        let each_that = |holds: &dyn Fn(i64) -> bool| {
+            let mut rows = vec![0; every.len()];
+            (0..200)
+                .filter(|&i| holds(column[i]))
+                .for_each(|i| set(&mut rows, i));
+            rows
+        };
+        for cmp in [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge] {
+            for number in [
+                "-3",
+                "-2.5",
+                "0",
+                "0.02",
+                "0.021",
+                "2",
+                "Infinity",
+                "-Infinity",
+                "NaN",
+            ] {
+                let number = ExactNumber::read(Some(&json!(number))).unwrap();
+                let holds = |order: Option<Ordering>| order.is_some_and(|o| cmp.test_ord(o));
+                let found = comparing(cmp, 0, turns(0, |v| number.cmp_cents(v)), |from, to| {
+                    bits::within(&column, from, to)
+                });
+                assert_eq!(found, each_that(&|v| v >= 0 && holds(number.cmp_cents(v))));
+                let order = |v: i64| number.cmp_f64(v as f64);
+                let found = comparing(cmp, i64::MIN, turns(i64::MIN, order), |from, to| {
+                    bits::small_within(&small, from, to)
+                });
+                assert_eq!(found, each_that(&|v| holds(order(v))));
+                let others = rows_that(found.clone(), &every, false);
+                assert_eq!(rows_that(others, &every, false), found);
+            }
+        }
     }
 
     #[test]
