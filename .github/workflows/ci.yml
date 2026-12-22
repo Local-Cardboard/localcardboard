@@ -23,8 +23,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Each push checks its own diff. Only newer runs of the same PR can supersede one another.
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # A draft push can arrive after ready_for_review. Only ready runs share the PR's group.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -121,7 +121,8 @@ jobs:
           receipt miss "tested tree differs, $pr"
 
   ci:
-    name: CI
+    # A skipped check counts as passing. Reserve the required name for runs that can test the PR.
+    name: ${{ github.event.pull_request.draft && 'Draft CI' || 'CI' }}
     needs: tree-check
     # Runs unless Tree check passed with a hit: when it was skipped, gave a miss,
     # failed or ran out of time, even if it had written a hit by then.
