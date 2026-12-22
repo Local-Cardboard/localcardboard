@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::format::{Generation, Snapshot};
+use crate::geo::PreparedShops;
 use crate::layout::{CardView, META_JSON, StockView};
 use crate::query::name_index::NameIndex;
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
@@ -31,6 +32,7 @@ pub struct LoadedSnapshot {
     pub name_index: OnceLock<NameIndex>,
     pub cards: Cards,
     pub lines_by_printing: Lines,
+    pub shop_geo: PreparedShops,
     pub suggest_prefixes: Prefixes,
     /// When the build's read of Postgres began, in ms. None for a snapshot without it.
     pub built_at_ms: Option<i64>,
@@ -95,6 +97,7 @@ impl LoadedSnapshot {
             name_index: OnceLock::new(),
             cards: Cards::of(&card),
             lines_by_printing: Lines::of(&stock, &card),
+            shop_geo: PreparedShops::new(stock.shop_lat, stock.shop_lng),
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),
             stock_at_ms: meta["stockAtMs"].as_i64(),

@@ -45,19 +45,14 @@ impl Area {
                 lng: need_num(a, "lng")?,
             };
             let miles = need_num(a, "miles")?;
-            for k in (0..shops).filter(|&k| s.shop_listed[k] != 0) {
-                let metres = geo::metres(
-                    place,
-                    geo::Place {
-                        lat: s.shop_lat[k],
-                        lng: s.shop_lng[k],
-                    },
-                );
-                if metres <= miles * geo::METRES_PER_MILE {
-                    area.inside[k] = true;
-                    area.miles[k] = geo::miles_of(metres);
-                }
-            }
+            geo::distances_within(
+                place,
+                &q.loaded.shop_geo,
+                s.shop_listed,
+                miles * geo::METRES_PER_MILE,
+                &mut area.inside,
+                &mut area.miles,
+            );
         } else {
             for k in 0..shops {
                 area.inside[k] = s.shop_listed[k] != 0;
