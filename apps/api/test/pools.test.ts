@@ -519,7 +519,8 @@ describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () =>
 
 describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
   it("lists shops again within a second of its return", async () => {
-    const { path, host, port, database: name, user, pass } = getDb().$client.options;
+    const url = getDatabaseUrl();
+    const { path, host, port } = getDb().$client.options;
     const relay = createServer((player) => {
       const server = path ? connect(path) : connect(port[0]!, host[0]!);
       player.on("error", () => server.destroy()).pipe(server);
@@ -534,7 +535,8 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
     relay.close();
     await once(relay, "close");
     await closeDbs();
-    vi.stubEnv("DATABASE_URL", `postgres://${user}:${pass ?? ""}@127.0.0.1:${free}/${name}`);
+    const relayed = `${url.includes("?") ? "&" : "?"}host=127.0.0.1&port=${free}`;
+    vi.stubEnv("DATABASE_URL", url + relayed);
     // By default the driver waits a random half to all of each step. Take the longest.
     vi.spyOn(Math, "random").mockReturnValue(0.999);
     const ask = async () => {
