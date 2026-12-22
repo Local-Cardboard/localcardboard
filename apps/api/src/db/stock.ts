@@ -41,7 +41,7 @@ export interface ShopStock {
 }
 
 export type StockWrite =
-  | { kind: "written"; lines: number }
+  | { kind: "written"; lines: number; notShown: number }
   | { kind: "unchanged" }
   | { kind: "stale"; latestArrivedAt: Date };
 
@@ -154,15 +154,14 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
     );
     const linesHeld = isLineOf(stockLine);
     const linesDropped = isLineOf(droppedStockLine);
+    // Check each primary key directly. With no statistics for this shop, an anti-join
+    // can scan all its newer lines for every incoming line. Only a matching row can block it.
     const winning = sql`winning AS (
       SELECT * FROM line
-      WHERE NOT EXISTS (
-          SELECT FROM ${stockLine}
-          WHERE ${stockLine.shopId} = ${found.id} AND ${linesHeld} AND NOT ${takesHeld})
-        AND NOT EXISTS (
-          SELECT FROM ${droppedStockLine}
-          WHERE ${droppedStockLine.shopId} = ${found.id} AND ${linesDropped}
-            AND NOT ${takesDropped})
+      WHERE (SELECT ${takesHeld} FROM ${stockLine}
+          WHERE ${stockLine.shopId} = ${found.id} AND ${linesHeld}) IS NOT FALSE
+        AND (SELECT ${takesDropped} FROM ${droppedStockLine}
+          WHERE ${droppedStockLine.shopId} = ${found.id} AND ${linesDropped}) IS NOT FALSE
     )`;
     if (latest.arrival === "earlier") {
       const heldWon = isLineOf(stockLine, WINNING);
@@ -180,11 +179,15 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
       );
       return { kind: "stale", latestArrivedAt: new Date(latest.latest_arrived_at!) };
     }
+    // For a new source Postgres can expect one stored row and scan the whole delivery for
+    // each one. NOT IN lets it hash the incoming keys once. The primary key and the checks
+    // above keep all four columns non-null on both sides.
     await tx.execute(
       sql`WITH ${stockLines}, dropped AS (
           DELETE FROM ${stockLine}
           WHERE ${stockLine.shopId} = ${found.id} AND ${stockLine.source} = ${source}
-            AND NOT EXISTS (SELECT FROM line WHERE ${linesHeld})
+            AND (${stockLine.scryfallId}, ${stockLine.finish}, ${stockLine.condition}, ${stockLine.lang})
+              NOT IN (SELECT scryfall_id, finish, condition, lang FROM line)
           RETURNING shop_id, scryfall_id, finish, condition, lang, source, updated_at
         )
         INSERT INTO ${droppedStockLine}
@@ -192,7 +195,7 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
         SELECT * FROM dropped`,
     );
     const droppedWon = isLineOf(droppedStockLine, WINNING);
-    const [written] = await rows<{ lines: number }>(
+    const [written] = await rows<{ lines: number; notShown: number }>(
       tx,
       sql`WITH ${stockLines}, ${winning}, written AS (
           INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
@@ -204,12 +207,13 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
             quantity = excluded.quantity, in_stock = excluded.in_stock,
             shop_price = excluded.shop_price, source = excluded.source,
             updated_at = excluded.updated_at
-          RETURNING 1
+          RETURNING scryfall_id
         ), relisted AS (
           DELETE FROM ${droppedStockLine} USING winning
           WHERE ${droppedStockLine.shopId} = ${found.id} AND ${droppedWon}
         )
-        SELECT count(*)::int AS lines FROM written`,
+        SELECT count(*)::int AS lines, count(*) FILTER (WHERE NOT (${isShown}))::int AS "notShown"
+        FROM written JOIN ${cardPrinting} USING (scryfall_id)`,
     );
     await tx.execute(
       sql`INSERT INTO ${stockArrival} (shop_id, source, arrived_at, lines_digest)
@@ -217,7 +221,7 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
         ON CONFLICT (shop_id, source) DO UPDATE SET
           arrived_at = excluded.arrived_at, lines_digest = excluded.lines_digest`,
     );
-    return { kind: "written", lines: written!.lines };
+    return { kind: "written", ...written! };
   });
 }
 

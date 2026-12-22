@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { connectForImport } from "@/db/client";
-import { runImport, type ImportSource, type SourceFile } from "@/db/import-run";
+import { importRunLock, runImport, type ImportSource, type SourceFile } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import type { ImportDb } from "@/db/staging";
 import { hasRealPostgres } from "./db";
@@ -247,6 +247,95 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
       await Promise.all([first, second]);
     }
     expect(await second).toMatchObject({ status: "succeeded", fileUri: "second" });
+  });
+
+  function loseCommitReply(nextSource?: string, pending?: ImportDb): ImportDb {
+    const connection = pending ?? connectForImport();
+    let first = true;
+    return {
+      withSession(work) {
+        if (!first) {
+          if (pending) return observer.db.withSession(work);
+          if (!nextSource) throw new Error("database unavailable");
+          // The next import got the source's lock before the importer reconnected.
+          return observer.db.transaction(async (tx) => {
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(${importRunLock(nextSource)})`);
+            return connection.withSession(work);
+          });
+        }
+        first = false;
+        return connection.withSession((db, stage) => {
+          const transaction = db.transaction.bind(db);
+          db.transaction = async (save) => {
+            await transaction(save);
+            // The importer never receives the transaction's result.
+            throw new Error("connection lost");
+          };
+          return work(db, stage);
+        });
+      },
+    };
+  }
+
+  it("reports the committed save once when the reply is lost", async () => {
+    const source = snapshot("lost-answer", "file", new Date("2026-10-27"));
+    const outcome = await runImport(loseCommitReply(source.name), source);
+    expect(outcome).toMatchObject({ status: "succeeded", fileUri: "file", counts: { saved: 1 } });
+    expect(await saved()).toEqual([{ file: "file" }]);
+    expect(await logged(source.name)).toEqual([{ file_uri: "file", status: "succeeded" }]);
+    expect(await runImport(loseCommitReply(source.name), source)).toMatchObject({
+      status: "unchanged",
+    });
+    expect(await logged(source.name)).toHaveLength(2);
+  });
+
+  it.each(["before", "after"])(
+    "records one save when commit finishes %s the lock wait expires",
+    async (when) => {
+      const source = snapshot(`late-${when}`, "file");
+      let report!: ReturnType<typeof runImport>;
+      await connectForImport().withSession((db, stage) =>
+        db.transaction(async (tx) => {
+          // The save finishes in a savepoint. Hold the commit until recovery is waiting.
+          const pending: ImportDb = { withSession: (work) => work(tx, stage) };
+          const blocked = sql`SELECT pid FROM pg_locks
+            WHERE NOT granted AND ${await backendPid(tx)} = ANY(pg_blocking_pids(pid))`;
+          report = runImport(loseCommitReply(undefined, pending), source);
+          await expect.poll(() => observer.rows(blocked)).toHaveLength(1);
+          if (when === "after") {
+            expect(await report).toMatchObject({
+              status: "failed",
+              error: expect.stringMatching(/may have been saved.*lock timeout/s),
+            });
+          }
+        }),
+      );
+      if (when === "before") expect(await report).toMatchObject({ status: "succeeded" });
+      expect(await logged(source.name)).toEqual([{ file_uri: "file", status: "succeeded" }]);
+    },
+    10_000,
+  );
+
+  it("warns that the file may be saved when the run can't be checked", async () => {
+    const source = snapshot("lost-twice", "uncertain");
+    expect(await runImport(loseCommitReply(), source)).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/connection lost.*may have been saved.*database unavailable/s),
+    });
+    expect(await logged(source.name)).toEqual([{ file_uri: "uncertain", status: "succeeded" }]);
+  });
+
+  it("keeps the reason a run failed when the failure can't be logged", async () => {
+    const outcome = await runImport(loseCommitReply(), {
+      ...snapshot("unlogged-failure", "file"),
+      read: async () => {
+        throw new Error("line 3: printing isn't stored");
+      },
+    });
+    expect(outcome).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/line 3: printing isn't stored.*database unavailable/s),
+    });
   });
 
   it("logs a duplicate-key COPY failure and releases a waiting run of that source", async () => {

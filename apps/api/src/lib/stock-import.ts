@@ -20,6 +20,8 @@ export type StockFileCounts = {
   lines: number;
   // Stock lines written. 0 when the same stock was loaded before.
   written: number;
+  // Written lines on missing printings or printings with a content warning.
+  notShown: number;
 };
 
 interface ArrivalFile {
@@ -65,7 +67,11 @@ function stockFileSource(slug: string, path: string): ImportSource<ArrivalFile, 
       }
       const arrivalWritten = write.kind === "written";
       return {
-        counts: { lines: lines!.length, written: arrivalWritten ? write.lines : 0 },
+        counts: {
+          lines: lines!.length,
+          written: arrivalWritten ? write.lines : 0,
+          notShown: arrivalWritten ? write.notShown : 0,
+        },
         refresh: arrivalWritten ? "stock" : null,
       };
     },

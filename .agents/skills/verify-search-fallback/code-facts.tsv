@@ -51,7 +51,7 @@ CallsPerSearch: search	apps/api/src/db/search/daemon-search.ts	const reply = awa
 InstallsCandidate: preserve the loaded file and its generation	apps/api/src/db/publish-search.ts	renameSync(candidate, out);
 InstallsCandidate: share the destination lock with Rust	apps/api/src/db/publish-search.ts	const lock = openSync(`${configured.out}.lock`, "a");
 SaveImport: commit the change and run together	apps/api/src/db/import-run.ts	db.transaction(async (tx) => { const { counts: saved, refresh } = await save(tx);
-SaveImport: only when a refresh is needed	apps/api/src/db/import-run.ts	const searchRevision = refresh ? await recordSearchChange(tx, refresh) : undefined; await logRun(tx, { ...run(), status, counts, searchRevision });
+SaveImport: only when a refresh is needed	apps/api/src/db/import-run.ts	const searchRevision = refresh ? await recordSearchChange(tx, refresh) : undefined; const id = await logRun(tx, { ...run(), status: outcome.status, counts, searchRevision });
 SaveImport: next revision	apps/api/src/db/import-run.ts	const next = sql`${searchPublication.revision} + 1`;
 SaveImport: remember the latest full change	apps/api/src/db/import-run.ts	revision = ${next}, full_revision = ${refresh === "full" ? next : searchPublication.fullRevision} RETURNING revision::text
 SaveImport: record the revision	apps/api/src/db/import-run.ts	searchRevision: run.searchRevision,

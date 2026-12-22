@@ -32,6 +32,7 @@ Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, p
 
 - Each delivery replaces one shop's list from one source. The same source can repeat a list at the same arrival time only if its listings are unchanged. All files for a slug use `import-stock`, regardless of filename. `stock:<slug>` identifies the import log and date check.
 - If sources report the same [listing](../../GLOSSARY.md#stock), the latest report wins. Ties go to the first source in byte order. Never add counts. A valid delivery can update fewer listings than it contains.
+- The import keeps listings for missing printings and those with a content warning. It warns when it writes any of them and records the count in `import_run.counts.notShown`. Players see none of those listings while the printings are hidden.
 - Omitting a listing withdraws it only if that source still owns it. Withdrawal never restores an earlier report. Compare a [late report](../../apps/api/test/stock.test.ts) with the last time a source reported that listing, even after withdrawal. An accepted `[]` withdraws all remaining listings from that source. A first empty list counts as a report.
 - The [file parser](../../apps/api/src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../apps/api/src/db/stock.ts) checks stored printing IDs, duplicate listings, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
 
@@ -39,7 +40,7 @@ Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, p
 
 A [run](../../apps/api/src/db/import-run.ts) commits its data, log and any search revision together. If any run succeeds or reports `unchanged`, the command attempts [publication](../../apps/api/src/db/publish-search.ts) when configured.
 
-A publication error exits 1 after commit. A stop after commit can also leave work pending. Look for a non-null `import_run.search_revision` with no `published_at`.
+If the connection ends during commit, the importer checks the run's ID on a new connection. If it says the file may have been saved, check `import_run` before retrying. A publication error exits 1 after commit. A stop after commit can also leave work pending. Look for a non-null `import_run.search_revision` with no `published_at`.
 
 - **Postgres alone** — Leave `LCB_SEARCH_SOCKET` and `LCB_SEARCH_SNAPSHOT` unset. Postgres sees commits directly. Revisions can stay unpublished even on exit 0.
 - **Daemon** — Use the API server's database and primary socket. Give importers both settings above, with the absolute path to the permanent snapshot. Setting only one fails publication after commit. Use the daemon owner's operating system account, a built `lcb-search` and `flock`. Only the owner can reload a reader.
@@ -55,7 +56,7 @@ The first publication and any unverified snapshot need a full build. So do pendi
 
 Stop older publishers and migrate before starting the new API server. An old publisher advancing only the revision clears the generation and leaves search stale. Check grants after migration.
 
-- Column-level `INSERT` on `import_run` must include `search_revision` and `published_at`, even to log failures. Table-level `INSERT` covers both.
+- Column-level `INSERT` on `import_run` must include `search_revision` and `published_at`, even to log failures. Table-level `INSERT` covers both. Importers also need `SELECT` on `id` to identify each run.
 - The publishing role needs to read both columns and update `published_at`. The [trigger](../../apps/api/drizzle/20261212050803_import_publication/migration.sql) dates each covered import once. If it fails, restore access and retry. The revision stays pending.
 
 Publish once in a quiet window to confirm the generation. `--socket` must match `LCB_SEARCH_SOCKET`. If set, `LCB_SEARCH_SNAPSHOT` must match `--out`. Automatic publication waits for another publisher. A competing manual publisher fails.

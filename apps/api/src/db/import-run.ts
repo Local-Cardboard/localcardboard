@@ -120,17 +120,22 @@ export async function runImport<
   });
   const saveFlags = { allowMissing: flags.allowMissing ?? false };
   const lockKey = importRunLock(source.name);
+  type Outcome = RunOutcome<Counts, UnchangedCounts>;
+  let pending: { id: number; outcome: Outcome } | undefined;
   const saveWithRow = <Saved extends object>(
     db: Db,
-    status: "succeeded" | "unchanged",
     save: (tx: Db) => Promise<ImportSave<Saved>>,
-  ): Promise<Logged<Saved>> =>
+    report: (counts: Logged<Saved>) => Outcome,
+  ): Promise<Outcome> =>
     db.transaction(async (tx) => {
       const { counts: saved, refresh } = await save(tx);
       const counts = withPeakMemory(saved);
+      const outcome = report(counts);
       const searchRevision = refresh ? await recordSearchChange(tx, refresh) : undefined;
-      await logRun(tx, { ...run(), status, counts, searchRevision });
-      return counts;
+      const id = await logRun(tx, { ...run(), status: outcome.status, counts, searchRevision });
+      // From here on the connection can fail after Postgres has committed.
+      pending = { id, outcome };
+      return outcome;
     });
 
   async function load(db: Db, stage: Stager): Promise<RunOutcome<Counts, UnchangedCounts>> {
@@ -148,18 +153,23 @@ export async function runImport<
     if (updatedAt && newest && updatedAt.getTime() <= newest.getTime()) {
       const { saveUnchanged } = source;
       if (saveUnchanged) await createStaging(db, source.staging);
-      const counts = await saveWithRow(db, "unchanged", async (tx) =>
-        saveUnchanged
-          ? saveUnchanged(tx, found, saveFlags)
-          : { counts: {} as UnchangedCounts, refresh: null },
+      return saveWithRow(
+        db,
+        async (tx) =>
+          saveUnchanged
+            ? saveUnchanged(tx, found, saveFlags)
+            : { counts: {} as UnchangedCounts, refresh: null },
+        (counts) => ({ status: "unchanged", fileUri: found.uri, counts }),
       );
-      return { status: "unchanged", fileUri: found.uri, counts };
     }
 
     await createStaging(db, source.staging);
     await source.read(found, stage);
-    const counts = await saveWithRow(db, "succeeded", (tx) => source.save(tx, found, saveFlags));
-    return { status: "succeeded", fileUri: found.uri, counts };
+    return saveWithRow(
+      db,
+      (tx) => source.save(tx, found, saveFlags),
+      (counts) => ({ status: "succeeded", fileUri: found.uri, counts }),
+    );
   }
 
   const previous = lastRunFinishedByHandle.get(connection);
@@ -182,10 +192,28 @@ export async function runImport<
     const message = errorMessage(error).replace(/[\0\p{Surrogate}]/gu, (char) =>
       JSON.stringify(char).slice(1, -1),
     );
-    await connection.withSession((db) =>
-      logRun(db, { ...run(), status: "failed", counts, error: message }),
-    );
-    return { status: "failed", fileUri: file?.uri, error: message, counts };
+    const failure = { status: "failed" as const, fileUri: file?.uri, error: message, counts };
+    try {
+      return await connection.withSession(async (db) => {
+        if (pending) {
+          // A later import can already hold the lock. A visible row proves the commit.
+          await db.execute(sql`SET lock_timeout = '5s'`);
+          const saved = sql`SELECT FROM ${importRun} WHERE id = ${pending.id}`;
+          if ((await rows(db, saved)).length) return pending.outcome;
+          // A missing row proves nothing until the original session has finished.
+          await db.execute(sql`SELECT pg_advisory_lock(${lockKey})`);
+          if ((await rows(db, saved)).length) return pending.outcome;
+          pending = undefined;
+        }
+        await logRun(db, { ...run(), ...failure });
+        return failure;
+      });
+    } catch (logError) {
+      const reason = pending
+        ? "The file may have been saved. Check the run log before retrying."
+        : "Could not record the failure.";
+      return { ...failure, error: `${message}\n${reason} ${errorMessage(logError)}` };
+    }
   } finally {
     release();
   }
@@ -226,16 +254,20 @@ export async function recordSearchChange(tx: Db, refresh: SearchRefresh): Promis
   return BigInt(change!.revision);
 }
 
-async function logRun(db: Db, run: RunRecord): Promise<void> {
-  await db.insert(importRun).values({
-    source: run.source,
-    status: run.status,
-    startedAt: sql`${run.startedAt}::timestamptz`,
-    finishedAt: sql`clock_timestamp()`,
-    fileUri: run.fileUri ?? null,
-    fileUpdatedAt: run.fileUpdatedAt ?? null,
-    searchRevision: run.searchRevision,
-    counts: run.counts,
-    error: run.error ?? null,
-  });
+async function logRun(db: Db, run: RunRecord): Promise<number> {
+  const [logged] = await db
+    .insert(importRun)
+    .values({
+      source: run.source,
+      status: run.status,
+      startedAt: sql`${run.startedAt}::timestamptz`,
+      finishedAt: sql`clock_timestamp()`,
+      fileUri: run.fileUri ?? null,
+      fileUpdatedAt: run.fileUpdatedAt ?? null,
+      searchRevision: run.searchRevision,
+      counts: run.counts,
+      error: run.error ?? null,
+    })
+    .returning({ id: importRun.id });
+  return logged!.id;
 }
