@@ -244,18 +244,25 @@ describe("the stock lines a shop's cover takes", () => {
 });
 
 // Every other request waits while a cover is worked out, so keep the work on each line small.
-it.each(PRINTING_MODES)("reads each stock line a few times for a 1,000-card deck, %s", (mode) => {
-  let reads = 0;
-  const get = (line: CopiesAtShop, field: string | symbol) => {
-    reads++;
-    return Reflect.get(line, field);
-  };
-  const names = Array.from({ length: 1_000 }, (_, n) => `card-${n}`);
-  const lines = names.map((name) => copies("downtown", name, 1, 100, { cardKey: name }));
-  const needs = names.map((name) => need(name, 1, name));
-  const counted = lines.map((line) => new Proxy(line, { get }));
-  expect(coverAt(needs, counted, mode).covered).toBe(1_000);
-  expect(reads / lines.length).toBeLessThan(200);
+describe.each(PRINTING_MODES)("a deck of 1,000 entries, %s", (mode) => {
+  it.each([
+    { named: "cards", cardOf: (n: number) => `card-${n}` },
+    { named: "printings of one card", cardOf: () => BOLT },
+  ])("reads each stock line a few times when it names 1,000 $named", ({ cardOf }) => {
+    let reads = 0;
+    const get = (line: CopiesAtShop, field: string | symbol) => {
+      reads++;
+      return Reflect.get(line, field);
+    };
+    const numbers = Array.from({ length: 1_000 }, (_, n) => n);
+    const lines = numbers.map((n) =>
+      copies("downtown", `printing-${n}`, 1, 100, { cardKey: cardOf(n) }),
+    );
+    const needs = numbers.map((n) => need(cardOf(n), 1, `printing-${n}`));
+    const counted = lines.map((line) => new Proxy(line, { get }));
+    expect(coverAt(needs, counted, mode).covered).toBe(1_000);
+    expect(reads / lines.length).toBeLessThan(200);
+  });
 });
 
 describe("exact printings", () => {
