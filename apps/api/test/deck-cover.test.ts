@@ -300,16 +300,19 @@ describe("the counted shops", () => {
       { slug: "far", distanceMiles: 30 },
       { slug: "near-b", distanceMiles: 2 },
       { slug: "near-a", distanceMiles: 2 },
+      { slug: "west", distanceMiles: 1.5 },
       { slug: "nearest", distanceMiles: 1 },
     ];
     const lines = [
       copies("far", M11, 2, 100),
       copies("near-a", M11, 1, 100),
       copies("near-b", M11, 1, 100),
+      copies("west", M11, 1, 100),
     ];
     const ranked = coverDeck([need(BOLT, 2)], lines, shops, "any").shops;
     expect(ranked.map(({ shop, covered }) => `${shop.slug} ${covered}`)).toEqual([
       "far 2",
+      "west 1",
       "near-a 1",
       "near-b 1",
       "nearest 0",

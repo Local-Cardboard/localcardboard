@@ -660,6 +660,13 @@ describe("one tag file", () => {
     }
   });
 
+  it("requests a full search refresh when only the cards a tag covers change", async () => {
+    const fake = await loaded();
+    const lines = withChanged({ [tagIds.triggerOnceEachTurn]: { taggings: [] } });
+    expect(await loadNext(fake, lines)).toMatchObject({ tagsChanged: 0, taggingsRemoved: 1 });
+    await expectPublication(database, 2n, 2n);
+  });
+
   it("counts a change to a slug, label, description, parents or children, but not lists in a new order", async () => {
     const fake = await loaded();
     let lines = functionTagLines;

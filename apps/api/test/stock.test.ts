@@ -149,6 +149,20 @@ describe("a shop's stock from one source", () => {
     ]);
   });
 
+  it("keeps the earlier stock when recording the replacement's arrival fails", async ({
+    onTestFinished,
+  }) => {
+    await write([shock()]);
+    await database.rows(sql`ALTER TABLE stock_arrival ADD CONSTRAINT refuse_arrival
+      CHECK (source <> 'test') NOT VALID`);
+    onTestFinished(async () => {
+      await database.rows(sql`ALTER TABLE stock_arrival DROP CONSTRAINT refuse_arrival`);
+    });
+    expect(await write([firebolt()]).catch(errorMessage)).toContain("refuse_arrival");
+    expect(await summary()).toEqual(["test-downtown Shock nonfoil test"]);
+    expect(await database.rows(sql`SELECT * FROM dropped_stock_line`)).toEqual([]);
+  });
+
   it("leaves the shop's lines from other sources, and other shops' lines, alone", async () => {
     await write([shock()], { source: "a-file" });
     await write([shock()], { shop: "test-midtown" });
@@ -266,9 +280,12 @@ describe("which of a source's stocks is its latest", () => {
     ]);
   });
 
-  it("keeps an empty stock's arrival, so an older stock brings back nothing, new lines included", async () => {
+  it("keeps an empty stock's arrival even after a shop is hidden and listed again", async () => {
     await write([shock()], day("2026-11-01"));
     expect(await write([], day("2026-11-03"))).toEqual(written(0));
+    const downtown = testShops.find((shop) => shop.slug === "test-downtown")!;
+    await loadShops(database.db, [{ ...downtown, listed: false }]);
+    await loadShops(database.db, [downtown]);
     expect(await write([shock({ quantity: 3 }), firebolt()], day("2026-11-02"))).toEqual(
       stale("2026-11-03"),
     );

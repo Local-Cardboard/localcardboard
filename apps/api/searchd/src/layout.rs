@@ -1,5 +1,15 @@
-use crate::format::{Place, Snapshot, Writer};
-use crate::{Error, Result};
+use crate::Result;
+use crate::format::{Snapshot, Writer};
+use crate::postings::Postings;
+
+/// True for a section holding one row per printing.
+pub fn is_printing_column(name: &str) -> bool {
+    (name.starts_with("p.") && !name.starts_with("p.illus_")) || name.starts_with("rank.")
+}
+
+fn permute<T: Copy>(rows: &mut Vec<T>, order: &[u32]) {
+    *rows = order.iter().map(|&i| rows[i as usize]).collect();
+}
 
 macro_rules! sections {
     (
@@ -14,6 +24,7 @@ macro_rules! sections {
         }
 
         $(#[$doc])*
+        #[derive(Clone, Copy)]
         pub struct $view<'a> {
             $($(#[$field_doc])* pub $field: &'a [$ty],)*
         }
@@ -23,23 +34,30 @@ macro_rules! sections {
                 $(writer.put($name, &self.$field)?;)*
                 Ok(())
             }
+
+            pub fn view(&self) -> $view<'_> {
+                $view { $($field: &self.$field,)* }
+            }
+
+            /// Gives every empty section `chosen` names `rows` rows of nothing.
+            #[cfg(test)]
+            pub fn fill_empty(&mut self, chosen: impl Fn(&str) -> bool, rows: usize) {
+                $(if chosen($name) && self.$field.is_empty() {
+                    self.$field = vec![crate::testing::Nothing::NOTHING; rows];
+                })*
+            }
+
+            /// Moves row `order[at]` to `at` in every section `chosen` names.
+            pub fn permute_rows(&mut self, chosen: impl Fn(&str) -> bool, order: &[u32]) {
+                $(if chosen($name) {
+                    permute(&mut self.$field, order);
+                })*
+            }
         }
 
         impl<'a> $view<'a> {
             pub fn load(snapshot: &'a Snapshot) -> Result<Self> {
-                Self::at(snapshot, &Self::places(snapshot)?)
-            }
-
-            /// Each section's place, in field order, for `at`.
-            pub fn places(snapshot: &Snapshot) -> Result<Vec<Place>> {
-                Ok(vec![$(snapshot.place::<$ty>($name)?,)*])
-            }
-
-            /// The view at the places `places` found in this snapshot.
-            pub fn at(snapshot: &'a Snapshot, places: &[Place]) -> Result<Self> {
-                let mut places = places.iter().copied();
-                let mut next = || places.next().ok_or_else(|| Error("too few section places".to_owned()));
-                Ok(Self { $($field: snapshot.at(next()?)?,)* })
+                Ok(Self { $($field: snapshot.section($name)?,)* })
             }
 
             pub fn lengths(&self) -> Vec<(&'static str, usize)> {
@@ -50,6 +68,7 @@ macro_rules! sections {
 }
 
 sections! {
+    /// Printings are in name order, a card's together (see builder::order).
     CardSections / CardView {
         str_off: u32 = "str.off",
         str_bytes: u8 = "str.bytes",
@@ -63,8 +82,12 @@ sections! {
         p_card: u32 = "p.card",
         p_oracle_null: u8 = "p.oracle_null",
         p_name: i32 = "p.name",
+        /// Each printing's row as a reply holds it, up to whether it's in stock.
+        row_off: u32 = "row.off",
+        row_json: u8 = "row.json",
+        /// Each printing's images as a reply holds them: a quoted, escaped string, or null.
         image_off: u32 = "image.off",
-        image_bytes: u8 = "image.bytes",
+        image_json: u8 = "image.json",
         p_name_rank: u32 = "p.name_rank",
         p_set_code: i32 = "p.set_code",
         p_own_set: i32 = "p.own_set",
@@ -218,6 +241,35 @@ sections! {
         idx_folded_names_keys: u32 = "idx.folded_names.keys",
         idx_folded_names_off: u32 = "idx.folded_names.off",
         idx_folded_names_items: u32 = "idx.folded_names.items",
+
+        /// Which printings hold each of the terms searches look up (see CardIndex).
+        terms_first: u32 = "terms.first",
+        terms_place: u32 = "terms.place",
+        terms_bits: u64 = "terms.bits",
+        terms_off: u32 = "terms.off",
+        terms_items: u32 = "terms.items",
+        /// The words of CardIndex::Types, in order.
+        types_off: u32 = "types.off",
+        types_bytes: u8 = "types.bytes",
+        /// The values of CardIndex::Stats, in order: mana values, then powers,
+        /// toughnesses and loyalties.
+        stats_off: u32 = "stats.off",
+        stats_values: f64 = "stats.values",
+        /// The names of CardIndex::Names, each with a NUL after it.
+        names_off: u32 = "names.off",
+        names_bytes: u8 = "names.bytes",
+        /// The flavor names of CardIndex::Flavors, each with a NUL after it.
+        flavors_off: u32 = "flavors.off",
+        flavors_bytes: u8 = "flavors.bytes",
+        /// The words of CardIndex::Oracle in order, each with a NUL after it, and the words
+        /// that hold each three characters.
+        oracle_off: u32 = "oracle.off",
+        oracle_bytes: u8 = "oracle.bytes",
+        oracle_trigram_keys: u32 = "oracle.trigram.keys",
+        oracle_trigram_items: u32 = "oracle.trigram.items",
+        /// Last because it's never empty. A stock refresh would leave out an empty section
+        /// at the card part's end.
+        oracle_trigram_off: u32 = "oracle.trigram.off",
     }
 }
 
@@ -237,13 +289,129 @@ sections! {
         stock_finish: u8 = "stock.finish",
         stock_lang: u32 = "stock.lang",
         stock_price_cents: i64 = "stock.price_cents",
+        /// Each listing's place from the lowest price up, then in listing order. Listings
+        /// with no price come last.
+        stock_price_rank: u32 = "stock.price_rank",
+        /// The shop and price of the listing at each of those places, as a row holds them
+        /// (see query::rows).
+        stock_text: [u8; 16] = "stock.text",
         stock_langs_off: u32 = "stock.langs.off",
         stock_langs_bytes: u8 = "stock.langs.bytes",
         stock_line_start: u32 = "stock.line_start",
         stock_with_lines: u64 = "bits.with_lines",
         stock_shop_bits: u64 = "stock.shop_bits",
+        /// The printings each shop stocks.
+        stock_shop_printings: u64 = "stock.shop_printings",
+
+        /// The listings with a price, from the lowest up, then in listing order.
+        priced_lines: u32 = "priced.lines",
+        /// `PRICE_STEPS` bitsets, each of the first listings of `priced_lines`: its first
+        /// 1/`PRICE_STEPS`, then 2, up to all of them.
+        priced_bits: u64 = "priced.bits",
+        /// Which listings hold each of the terms searches look up (see LineIndex).
+        line_terms_first: u32 = "line_terms.first",
+        line_terms_place: u32 = "line_terms.place",
+        line_terms_bits: u64 = "line_terms.bits",
+        line_terms_off: u32 = "line_terms.off",
+        line_terms_items: u32 = "line_terms.items",
     }
 }
+
+/// The indexes of printings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CardIndex {
+    /// The printings whose types aren't known, then those with each type word.
+    Types,
+    /// For each kind of colour: the printings without a value, those with each value, then
+    /// (except for mana) those with a value in each of `COLOUR_MASKS`.
+    FaceColours,
+    Identity,
+    Mana,
+    /// Three terms for each value: the printings with a face at least it, at most it, and
+    /// exactly it.
+    Stats,
+    /// Printings with a face of even mana value, odd, not even and not odd.
+    Parity,
+    /// The printings whose name holds each digit, then each letter.
+    NameCharacters,
+    /// The printings that fail a search for a name no card has, by whether the search
+    /// uses trigrams.
+    OtherNames,
+    /// The printings with each of `idx_folded_name_ids`.
+    Names,
+    /// Two terms for each flavor name: the printings that show it, and those that may.
+    Flavors,
+    /// The printings whose oracle text holds each word.
+    Oracle,
+}
+
+/// The indexes of listings.
+#[derive(Clone, Copy)]
+pub enum LineIndex {
+    /// The listings with each finish bit up to `FINISH_ETCHED`.
+    Finishes,
+    /// The listings in each of `stock_langs`.
+    Langs,
+}
+
+impl<'a> CardView<'a> {
+    pub fn postings(&self) -> Postings<'a> {
+        Postings {
+            words: self.bits_shown.len(),
+            first: self.terms_first,
+            place: self.terms_place,
+            bits: self.terms_bits,
+            off: self.terms_off,
+            items: self.terms_items,
+        }
+    }
+}
+
+impl<'a> StockView<'a> {
+    pub fn postings(&self) -> Postings<'a> {
+        Postings {
+            words: self.stock_printing.len().div_ceil(64),
+            first: self.line_terms_first,
+            place: self.line_terms_place,
+            bits: self.line_terms_bits,
+            off: self.line_terms_off,
+            items: self.line_terms_items,
+        }
+    }
+}
+
+pub const PRICE_STEPS: usize = 64;
+
+/// The groups of colour values common searches ask for, a bit for each value: with a colour
+/// (`c:r`), with no other colour (`id:r`), with at most one, exactly one and several.
+/// Changing them changes the format.
+pub const COLOUR_MASKS: [u32; 13] = {
+    let mut masks = [0; 13];
+    let mut value = 0u32;
+    while value < 32 {
+        let bit = 1 << value;
+        let mut colour = 0;
+        while colour < 5 {
+            if value & 1 << colour != 0 {
+                masks[colour] |= bit;
+            }
+            if value & !(1 << colour) == 0 {
+                masks[5 + colour] |= bit;
+            }
+            colour += 1;
+        }
+        match value.count_ones() {
+            0 => masks[10] |= bit,
+            1 => {
+                masks[10] |= bit;
+                masks[11] |= bit;
+            }
+            _ => masks[12] |= bit,
+        }
+        value += 1;
+    }
+    masks
+};
 
 pub const META_JSON: &str = "meta_json";
 

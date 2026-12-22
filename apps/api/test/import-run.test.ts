@@ -316,6 +316,23 @@ describe("runImport", () => {
         sql`SELECT relname FROM pg_class WHERE relname = 'stand_in_staging' AND relpersistence = 't'`,
       );
 
+    it("rolls back the saved lines and revision if the success row can't be written", async ({
+      onTestFinished,
+    }) => {
+      await database.rows(sql`ALTER TABLE import_run ADD CONSTRAINT refuse_success
+        CHECK (status <> 'succeeded') NOT VALID`);
+      onTestFinished(async () => {
+        await database.rows(sql`ALTER TABLE import_run DROP CONSTRAINT refuse_success`);
+      });
+      expect(await runImport(database.db, standIn(file()).source)).toMatchObject({
+        status: "failed",
+        error: expect.stringContaining("refuse_success"),
+      });
+      expect(await saved()).toEqual([]);
+      expect(await database.rows(sql`SELECT * FROM search_publication`)).toEqual([]);
+      expect(await runs()).toMatchObject([{ status: "failed" }]);
+    });
+
     it("rolls back the revision and the data when commit fails after saving", async ({
       onTestFinished,
     }) => {

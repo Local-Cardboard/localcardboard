@@ -49,12 +49,15 @@ describe("the dev sync alert", () => {
     vi.restoreAllMocks();
   });
 
-  it("files one issue under the fixed title, naming the reason, both commits and the start", async () => {
+  it("files one Tooling issue with the fixed title, reason, both commits and start time", async () => {
     const { send, created } = linear();
     expect(await fileStreak(STREAK, send)).toBe("Filed LCB-9: https://linear.app/LCB-9");
     expect(created).toHaveLength(1);
     const [issue] = created;
-    expect(issue!.title).toBe(TITLE);
+    expect(issue).toMatchObject({
+      title: TITLE,
+      projectId: "8372f281-7ab5-44e2-9fd1-82e3134d1b8e",
+    });
     const text = issue!.description;
     expect(text).not.toMatch(/hour|every run/i);
     expect(text).toMatch(/^\*\*What's wrong:\*\* /);

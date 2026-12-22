@@ -15,7 +15,7 @@ export async function rows<T>(db: Db, query: SQL): Promise<T[]> {
 
 export type TimedRead = <T>(
   query: (tx: Db) => Promise<T>,
-  options?: { maxMs?: number; setting: { name: string; value: string } },
+  options?: { maxMs?: number; setting?: { name: string; value: string }; recoverable?: boolean },
 ) => Promise<T>;
 
 export class DeadlineExceeded extends Error {}
@@ -75,6 +75,31 @@ export function readsBefore(
     if (performance.now() >= until) throw new DeadlineExceeded();
     return result;
   };
+}
+
+// Share one snapshot and JIT setting across several statements. Only a read with
+// its own settings or a recoverable error needs a savepoint.
+export function readSnapshot<T>(
+  db: Db,
+  deadline: number,
+  work: (read: TimedRead) => Promise<T>,
+): Promise<T> {
+  const snapshot = readsBefore(db, deadline, "repeatable read");
+  return snapshot((tx) => {
+    let first = true;
+    return work(async (query, options) => {
+      if (performance.now() >= deadline) throw new DeadlineExceeded();
+      const refresh = !first;
+      first = false;
+      if (options?.setting || options?.maxMs !== undefined) {
+        return readsBefore(tx, deadline)(query, options);
+      }
+      if (refresh) await tx.execute(sql`SELECT ${timeoutBefore(deadline)}`);
+      const result = options?.recoverable ? await tx.transaction(query) : await query(tx);
+      if (performance.now() >= deadline) throw new DeadlineExceeded();
+      return result;
+    });
+  });
 }
 
 // A write charged to the same deadline. Rolling its timeout back in the caller's
