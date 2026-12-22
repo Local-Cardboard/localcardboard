@@ -65,12 +65,14 @@ impl Runs {
 /// The printings of each card, and the cards that don't sort by one name.
 pub struct Cards {
     pub runs: Runs,
-    /// Cards whose printings go by more than one name.
+    /// Cards whose printings go by more than one name, by `earliest`.
     pub renamed: Vec<Renamed>,
 }
 
 pub struct Renamed {
     pub first: usize,
+    /// The first row of any place the card can take.
+    pub earliest: usize,
     /// Where the card belongs when it goes by a printing's name: before the card whose
     /// run starts there. None for the name the card is filed under.
     pub places: Vec<Option<usize>>,
@@ -89,25 +91,27 @@ impl Cards {
         let name = |k: usize| c.p_name_rank[run(k)].iter().copied().min().unwrap_or(0);
         let rank = |k: usize| c.card_rank[c.p_card[starts[k]] as usize];
         let names: Vec<u32> = (0..starts.len()).map(name).collect();
-        let renamed = (0..starts.len())
+        let place = |k: usize, r: u32| {
+            let same = names.partition_point(|&other| other < r)
+                ..names.partition_point(|&other| other <= r);
+            let before = same.clone().take_while(|&other| rank(other) < rank(k));
+            let after = same.start + before.count();
+            starts.get(after).copied().unwrap_or(n)
+        };
+        let mut renamed: Vec<Renamed> = (0..starts.len())
             .filter(|&k| c.p_name_rank[run(k)].iter().any(|&r| r != names[k]))
-            .map(|k| Renamed {
-                first: starts[k],
-                places: c.p_name_rank[run(k)]
-                    .iter()
-                    .map(|&r| {
-                        (r != names[k]).then(|| {
-                            let after = names.partition_point(|&other| other < r)
-                                + (names.partition_point(|&other| other < r)
-                                    ..names.partition_point(|&other| other <= r))
-                                    .take_while(|&other| rank(other) < rank(k))
-                                    .count();
-                            starts.get(after).copied().unwrap_or(n)
-                        })
-                    })
-                    .collect(),
+            .map(|k| {
+                let places: Vec<Option<usize>> = (c.p_name_rank[run(k)].iter())
+                    .map(|&r| (r != names[k]).then(|| place(k, r)))
+                    .collect();
+                Renamed {
+                    first: starts[k],
+                    earliest: places.iter().flatten().copied().fold(starts[k], usize::min),
+                    places,
+                }
             })
             .collect();
+        renamed.sort_unstable_by_key(|card| card.earliest);
         Cards {
             runs: Runs::new(starts.iter().skip(1).copied().chain([n]), n),
             renamed,

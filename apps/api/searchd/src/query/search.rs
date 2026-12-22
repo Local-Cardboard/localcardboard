@@ -8,12 +8,12 @@ use super::results::{
     Area, Found, Pick, Prefer, count_arts, lines_by_art, lines_of, lowest_by_art, one_of_each_art,
     ones_of,
 };
-use super::rows::{Prices, ROW_BYTES, span};
+use super::rows::{self, Lowest};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
 use super::sort::{Order, Sort, by_name};
 use super::tree::{Leaf, Node, leaf_matches, matches, matching_lines};
 use super::{
-    Memo, Q, Res, Stop, bits, fail, flag, get, need, need_arr, need_str, number, ones, ones_below,
+    Memo, Q, Res, Stop, bits, fail, flag, need, need_arr, need_str, number, ones, ones_below,
 };
 use crate::json_out;
 
@@ -157,7 +157,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         prefer,
         today: q.today,
     };
-    let (matching, in_stock) = (&found.matching, &found.in_stock);
+    let (matching, in_stock) = (&found.matching[..], &found.in_stock[..]);
     let listed = if unstocked { matching } else { in_stock };
     let (mut firsts, mut arts) = (Vec::new(), Vec::new());
     let total;
@@ -188,7 +188,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     let page = page.saturating_sub(1).saturating_mul(page_size);
     let page = page..page.saturating_add(page_size).min(total);
-    let shown_for = |first: usize| pick.card(cards, listed, in_stock, first);
+    let shown_for = move |first: usize| pick.card(cards, listed, in_stock, first);
     let sort = Sort {
         c,
         today: q.today,
@@ -206,7 +206,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let rows = match unique {
         _ if page.is_empty() => Vec::new(),
         Unique::Cards if order == Order::Name && !desc => {
-            by_name(c, cards, &mut firsts, page, shown_for)
+            by_name(c, cards, (&mut firsts, total), page, shown_for)
         }
         Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
         Unique::Prints => sort.page(ones(listed), page, lowest),
@@ -216,38 +216,21 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Art => sort.page(arts.into_iter(), page, |_| None),
     };
 
-    let row = |i: usize| &c.row_json[span(c.row_off, i)];
-    let images = |i: usize| &c.image_json[span(c.image_off, i)];
-    out.reserve(rows.len() * ROW_BYTES);
     put!(
         out,
         "\"ok\":true,\"total\":{total},\"leftOut\":{left_out},\"rows\":["
     );
-    let art_lines = match unique {
-        Unique::Art => lines_by_art(q, &found, &area, &rows),
-        _ => Vec::new(),
-    };
-    let mut prices = Prices::new(&area, &found, s);
-    for (x, &i) in rows.iter().enumerate() {
-        if x > 0 {
-            out.push(b',');
+    let mut lowest = Lowest::new(&area, s, rows.len());
+    if unique == Unique::Art {
+        let lines = lines_by_art(q, &found, &area, &rows);
+        for (&i, lines) in rows.iter().zip(&lines) {
+            lowest.add_row(i, lines);
         }
-        out.extend_from_slice(row(i));
-        out.push(if get(in_stock, i) { b'1' } else { b'0' });
-        match art_lines.get(x) {
-            Some(lines) => prices.write_all(lines, out),
-            None => prices.write(lines_with(i), out),
-        }
-        out.push(b']');
+    } else {
+        lowest.add_rows(&rows, lines_with, in_stock, found.fitting.as_deref());
     }
-    out.push(b']');
-    out.extend_from_slice(b",\"images\":[");
-    for (x, &i) in rows.iter().enumerate() {
-        if x > 0 {
-            out.push(b',');
-        }
-        out.extend_from_slice(images(i));
-    }
+    let between = b"],\"images\":[";
+    rows::write(out, c, s, in_stock, &lowest.rows, &lowest.lines, between);
     out.extend_from_slice(b"],\"areaShops\":[");
     for (z, k) in ones_of(&area.inside).enumerate() {
         if z > 0 {

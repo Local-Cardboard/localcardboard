@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::format::{Generation, Place, Snapshot};
+use crate::format::{Generation, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
 use crate::query::name_index::NameIndex;
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
@@ -34,8 +34,10 @@ pub struct LoadedSnapshot {
     pub built_at_ms: Option<i64>,
     /// When the stock was last read from Postgres, in ms. None for a snapshot without it.
     pub stock_at_ms: Option<i64>,
-    card_places: Vec<Place>,
-    stock_places: Vec<Place>,
+    /// Views of `snapshot`'s map. Only `card_view` and `stock` may hand them out, for as
+    /// long as this is borrowed.
+    card: CardView<'static>,
+    stock: StockView<'static>,
 }
 
 pub struct Marks {
@@ -53,10 +55,8 @@ impl LoadedSnapshot {
         let snapshot = Snapshot::from_file(&file)?;
         let directory = snapshot.directory();
         let counts = &directory.counts;
-        let card_places = CardView::places(&snapshot)?;
-        let card = CardView::at(&snapshot, &card_places)?;
-        let stock_places = StockView::places(&snapshot)?;
-        let stock = StockView::at(&snapshot, &stock_places)?;
+        let card = CardView::load(&snapshot)?;
+        let stock = StockView::load(&snapshot)?;
         let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
         let mut hidden = Vec::new();
         for id in meta["hiddenTags"].as_array().into_iter().flatten() {
@@ -93,8 +93,10 @@ impl LoadedSnapshot {
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),
             stock_at_ms: meta["stockAtMs"].as_i64(),
-            card_places,
-            stock_places,
+            // SAFETY: both borrow the map, which keeps its address when `snapshot` moves and
+            // lives as long as the `LoadedSnapshot` that holds it with them.
+            card: unsafe { std::mem::transmute::<CardView<'_>, CardView<'static>>(card) },
+            stock: unsafe { std::mem::transmute::<StockView<'_>, StockView<'static>>(stock) },
             snapshot,
         })
     }
@@ -104,11 +106,11 @@ impl LoadedSnapshot {
     }
 
     pub fn card_view(&self) -> Result<CardView<'_>> {
-        CardView::at(&self.snapshot, &self.card_places)
+        Ok(self.card)
     }
 
     pub fn stock(&self) -> Result<StockView<'_>> {
-        StockView::at(&self.snapshot, &self.stock_places)
+        Ok(self.stock)
     }
 
     pub fn meta_json(&self) -> Result<&str> {

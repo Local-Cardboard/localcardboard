@@ -83,12 +83,24 @@ fn keyed(v: f64, null: bool, desc: bool, nulls_first: bool) -> f64 {
 pub fn by_name(
     c: &CardView,
     cards: &Cards,
-    firsts: &mut [u64],
+    (firsts, total): (&mut [u64], usize),
     page: Range<usize>,
     shown_for: impl Fn(usize) -> usize,
 ) -> Vec<usize> {
+    // A card shown by another name only matters if it leaves or lands before the page's
+    // end, however many of them leave.
+    let (mut held, most) = (0, page.end + cards.renamed.len());
+    let past = if total > most {
+        let word = firsts.iter().position(|word| {
+            held += word.count_ones() as usize;
+            held >= most
+        });
+        word.map_or(usize::MAX, |w| (w + 1) * 64)
+    } else {
+        usize::MAX
+    };
     let mut moved = Vec::new();
-    for card in &cards.renamed {
+    for card in cards.renamed.iter().take_while(|card| card.earliest < past) {
         let run = card.first..card.first + card.places.len();
         let Some(first) = super::first_in(firsts, run) else {
             continue;
@@ -260,7 +272,7 @@ mod tests {
         let c = &card.view();
         let cards = Cards::of(c);
         let renamed: Vec<(usize, &[Option<usize>])> = (cards.renamed.iter())
-            .map(|Renamed { first, places }| (*first, places.as_slice()))
+            .map(|Renamed { first, places, .. }| (*first, places.as_slice()))
             .collect();
         assert_eq!(
             renamed,
@@ -275,14 +287,14 @@ mod tests {
                 let (mut firsts, count) = cards.runs.firsts(&every);
                 assert_eq!(count, whole.len());
                 assert_eq!(
-                    by_name(c, &cards, &mut firsts, start..end, second),
+                    by_name(c, &cards, (&mut firsts, count), start..end, second),
                     whole[start..end]
                 );
             }
         }
         let (mut firsts, _) = cards.runs.firsts(&every);
         assert_eq!(
-            by_name(c, &cards, &mut firsts, 0..6, |first| first),
+            by_name(c, &cards, (&mut firsts, 6), 0..6, |first| first),
             [0, 2, 4, 6, 8, 10]
         );
     }

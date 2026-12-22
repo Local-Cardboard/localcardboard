@@ -1,5 +1,5 @@
-use crate::format::{Place, Snapshot, Writer};
-use crate::{Error, Result};
+use crate::Result;
+use crate::format::{Snapshot, Writer};
 
 /// True for a section holding one row per printing.
 pub fn is_printing_column(name: &str) -> bool {
@@ -23,6 +23,7 @@ macro_rules! sections {
         }
 
         $(#[$doc])*
+        #[derive(Clone, Copy)]
         pub struct $view<'a> {
             $($(#[$field_doc])* pub $field: &'a [$ty],)*
         }
@@ -55,19 +56,7 @@ macro_rules! sections {
 
         impl<'a> $view<'a> {
             pub fn load(snapshot: &'a Snapshot) -> Result<Self> {
-                Self::at(snapshot, &Self::places(snapshot)?)
-            }
-
-            /// Each section's place, in field order, for `at`.
-            pub fn places(snapshot: &Snapshot) -> Result<Vec<Place>> {
-                Ok(vec![$(snapshot.place::<$ty>($name)?,)*])
-            }
-
-            /// The view at the places `places` found in this snapshot.
-            pub fn at(snapshot: &'a Snapshot, places: &[Place]) -> Result<Self> {
-                let mut places = places.iter().copied();
-                let mut next = || places.next().ok_or_else(|| Error("too few section places".to_owned()));
-                Ok(Self { $($field: snapshot.at(next()?)?,)* })
+                Ok(Self { $($field: snapshot.section($name)?,)* })
             }
 
             pub fn lengths(&self) -> Vec<(&'static str, usize)> {

@@ -55,13 +55,28 @@ pub fn integer(out: &mut Vec<u8>, n: u64) {
 fn digits(out: &mut Vec<u8>, mut n: u64, width: usize) {
     let mut text = [b'0'; 20];
     let mut at = text.len();
-    while n != 0 {
+    while n >= 10 {
+        at -= 2;
+        text[at..at + 2].copy_from_slice(&PAIRS[(n % 100) as usize]);
+        n /= 100;
+    }
+    if n > 0 {
         at -= 1;
-        text[at] = b'0' + (n % 10) as u8;
-        n /= 10;
+        text[at] = b'0' + n as u8;
     }
     out.extend_from_slice(&text[at.min(text.len() - width)..]);
 }
+
+/// The two digits of each number below 100.
+const PAIRS: [[u8; 2]; 100] = {
+    let mut pairs = [[0; 2]; 100];
+    let mut n = 0;
+    while n < 100 {
+        pairs[n] = [b'0' + n as u8 / 10, b'0' + n as u8 % 10];
+        n += 1;
+    }
+    pairs
+};
 
 /// Writes a float in the shortest form that reads back the same, or null.
 pub fn float(out: &mut Vec<u8>, f: f64) {

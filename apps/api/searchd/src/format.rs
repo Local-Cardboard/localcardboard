@@ -119,13 +119,6 @@ impl fmt::Display for Generation {
     }
 }
 
-/// A checked section's bytes in the mapping, so a view skips the lookup by name.
-#[derive(Clone, Copy, Debug)]
-pub struct Place {
-    offset: usize,
-    len: usize,
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Directory {
     pub version: u32,
@@ -363,25 +356,6 @@ impl Snapshot {
     pub fn raw(&self, name: &str) -> Result<&[u8]> {
         let section = self.entry(name)?;
         Ok(&self.map[section.offset as usize..(section.offset + section.len) as usize])
-    }
-
-    /// Where a section lies, once its kind and count are checked.
-    pub fn place<T: Elem>(&self, name: &str) -> Result<Place> {
-        self.section::<T>(name)?;
-        let section = self.entry(name)?;
-        Ok(Place {
-            offset: section.offset as usize,
-            len: section.len as usize,
-        })
-    }
-
-    /// A section's items at a place this snapshot's `place` found.
-    pub fn at<T: Elem>(&self, place: Place) -> Result<&[T]> {
-        let bytes = self
-            .map
-            .get(place.offset..place.offset + place.len)
-            .ok_or_else(|| Error("a section place lies outside the snapshot".to_owned()))?;
-        bytemuck::try_cast_slice(bytes).map_err(|e| Error(format!("section place: {e}")))
     }
 
     pub fn section<T: Elem>(&self, name: &str) -> Result<&[T]> {
