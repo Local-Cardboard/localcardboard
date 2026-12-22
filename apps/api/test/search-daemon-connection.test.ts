@@ -85,6 +85,28 @@ function nestedRequest(levels: number): Record<string, unknown> {
 const tooDeep = /^the search daemon can't read a request nested over 127 levels$/;
 
 describe("a DaemonConnection", () => {
+  it("ignores a late reply when the next player is waiting on the same socket", async () => {
+    await withStandIn(async (daemon) => {
+      const connection = new DaemonConnection(daemon.address, vi.fn());
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const first = expect(connection.call({ op: "search" }, 30_000)).rejects.toThrow(
+          "didn't answer",
+        );
+        await daemon.read(1);
+        await vi.advanceTimersByTimeAsync(30_000);
+        await first;
+        const next = connection.call({ op: "search" }, 30_000);
+        await daemon.read(2);
+        daemon.answerHeld();
+        expect(await next).toEqual({ id: 2, ok: true });
+      } finally {
+        vi.useRealTimers();
+        connection.close();
+      }
+    });
+  });
+
   it("stops writing while the socket is full and resumes on the same connection", async () => {
     await withStandIn(async (daemon) => {
       const onClose = vi.fn();

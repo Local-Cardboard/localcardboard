@@ -4,16 +4,17 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::format::{Generation, Place, Snapshot};
+use crate::format::{Generation, Snapshot};
+use crate::geo::PreparedShops;
 use crate::layout::{CardView, META_JSON, StockView};
-use crate::query::name_index::NameIndex;
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
+use crate::query::runs::{Cards, Lines};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
 pub struct LoadedSnapshot {
     pub path: PathBuf,
-    pub snapshot: Snapshot,
+    snapshot: Snapshot,
     pub printings: usize,
     pub words: usize,
     pub lines: usize,
@@ -21,17 +22,24 @@ pub struct LoadedSnapshot {
     pub normal: Option<i32>,
     pub sld: Option<i32>,
     pub hidden: Vec<u32>,
+    /// The printings a search shows unless it asks for extras.
+    pub shown_by_default: Vec<u64>,
     pub art_keys: usize,
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
-    pub name_index: OnceLock<NameIndex>,
+    pub cards: Cards,
+    pub lines_by_printing: Lines,
+    pub shop_geo: PreparedShops,
     pub suggest_prefixes: Prefixes,
     /// When the build's read of Postgres began, in ms. None for a snapshot without it.
     pub built_at_ms: Option<i64>,
     /// When the stock was last read from Postgres, in ms. None for a snapshot without it.
     pub stock_at_ms: Option<i64>,
-    card_places: Vec<Place>,
+    /// Views of `snapshot`'s map. Only `card_view` and `stock` may hand them out, for as
+    /// long as this is borrowed.
+    card: CardView<'static>,
+    stock: StockView<'static>,
 }
 
 pub struct Marks {
@@ -49,8 +57,8 @@ impl LoadedSnapshot {
         let snapshot = Snapshot::from_file(&file)?;
         let directory = snapshot.directory();
         let counts = &directory.counts;
-        let card_places = CardView::places(&snapshot)?;
-        let card = CardView::at(&snapshot, &card_places)?;
+        let card = CardView::load(&snapshot)?;
+        let stock = StockView::load(&snapshot)?;
         let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
         let mut hidden = Vec::new();
         for id in meta["hiddenTags"].as_array().into_iter().flatten() {
@@ -77,29 +85,41 @@ impl LoadedSnapshot {
             normal: str_id(&card, b"normal"),
             sld: str_id(&card, b"sld"),
             hidden,
+            shown_by_default: (card.bits_shown.iter().zip(card.bits_extra))
+                .map(|(shown, extra)| shown & !extra)
+                .collect(),
             art_keys,
             str_marks: Default::default(),
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
-            name_index: OnceLock::new(),
+            cards: Cards::of(&card),
+            lines_by_printing: Lines::of(&stock, &card),
+            shop_geo: PreparedShops::new(stock.shop_lat, stock.shop_lng),
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),
             stock_at_ms: meta["stockAtMs"].as_i64(),
-            card_places,
+            // SAFETY: both borrow the map, which keeps its address when `snapshot` moves and
+            // lives as long as the `LoadedSnapshot` that holds it with them.
+            card: unsafe { std::mem::transmute::<CardView<'_>, CardView<'static>>(card) },
+            stock: unsafe { std::mem::transmute::<StockView<'_>, StockView<'static>>(stock) },
             snapshot,
         })
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.snapshot.len()
     }
 
     pub fn generation(&self) -> &Generation {
         &self.snapshot.directory().generation
     }
 
-    pub fn cards(&self) -> Result<CardView<'_>> {
-        CardView::at(&self.snapshot, &self.card_places)
+    pub fn card_view(&self) -> CardView<'_> {
+        self.card
     }
 
-    pub fn stock(&self) -> Result<StockView<'_>> {
-        StockView::load(&self.snapshot)
+    pub fn stock(&self) -> StockView<'_> {
+        self.stock
     }
 
     pub fn meta_json(&self) -> Result<&str> {

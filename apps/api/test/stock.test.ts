@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
 import { type Db, rows } from "@/db/query";
+import { conditions, finishes } from "@/db/schema";
 import { loadShops } from "@/db/shops";
 import {
   cardsStock,
@@ -18,6 +19,7 @@ import {
 } from "@/db/stock";
 import { isShown } from "@/db/shown-printings";
 import { errorMessage } from "@/lib/error-message";
+import { scryfallLanguages } from "@/lib/scryfall/languages";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -28,6 +30,7 @@ import {
   type WatchedDatabase,
 } from "./db";
 import {
+  editedLine,
   loadPrintings,
   markMissing,
   printingId,
@@ -93,7 +96,7 @@ const arrived = new Date("2026-11-03T08:00:00Z");
 
 // What a write gives: the lines it wrote, that a later stock from its source came first,
 // or that the same stock was written before.
-const written = (lines: number) => ({ kind: "written", lines });
+const written = (lines: number) => ({ kind: "written", lines, notShown: 0 });
 const stale = (latest: string) => ({ kind: "stale", latestArrivedAt: new Date(latest) });
 const UNCHANGED = { kind: "unchanged" };
 
@@ -144,6 +147,20 @@ describe("a shop's stock from one source", () => {
       "test-downtown Firebolt nonfoil test",
       "test-downtown Shock foil test",
     ]);
+  });
+
+  it("keeps the earlier stock when recording the replacement's arrival fails", async ({
+    onTestFinished,
+  }) => {
+    await write([shock()]);
+    await database.rows(sql`ALTER TABLE stock_arrival ADD CONSTRAINT refuse_arrival
+      CHECK (source <> 'test') NOT VALID`);
+    onTestFinished(async () => {
+      await database.rows(sql`ALTER TABLE stock_arrival DROP CONSTRAINT refuse_arrival`);
+    });
+    expect(await write([firebolt()]).catch(errorMessage)).toContain("refuse_arrival");
+    expect(await summary()).toEqual(["test-downtown Shock nonfoil test"]);
+    expect(await database.rows(sql`SELECT * FROM dropped_stock_line`)).toEqual([]);
   });
 
   it("leaves the shop's lines from other sources, and other shops' lines, alone", async () => {
@@ -263,9 +280,12 @@ describe("which of a source's stocks is its latest", () => {
     ]);
   });
 
-  it("keeps an empty stock's arrival, so an older stock brings back nothing, new lines included", async () => {
+  it("keeps an empty stock's arrival even after a shop is hidden and listed again", async () => {
     await write([shock()], day("2026-11-01"));
     expect(await write([], day("2026-11-03"))).toEqual(written(0));
+    const downtown = testShops.find((shop) => shop.slug === "test-downtown")!;
+    await loadShops(database.db, [{ ...downtown, listed: false }]);
+    await loadShops(database.db, [downtown]);
     expect(await write([shock({ quantity: 3 }), firebolt()], day("2026-11-02"))).toEqual(
       stale("2026-11-03"),
     );
@@ -609,6 +629,36 @@ describe("which of a source's stocks is its latest", () => {
   );
 });
 
+it.runIf(hasRealPostgres)(
+  "replaces 16,000 lines before Postgres has statistics for the new source",
+  async () => {
+    const base = searchLine("Shock");
+    const printings = Array.from({ length: 60 }, (_, i) => editedLine(base, 1_000 + i, {}));
+    await loadPrintings(database, printings);
+    const template = shock();
+    const lines: ShopStockLine[] = [];
+    for (const printing of printings) {
+      const { id: scryfallId } = JSON.parse(printing) as { id: string };
+      for (const finish of finishes)
+        for (const condition of conditions)
+          for (const lang of scryfallLanguages)
+            lines.push({ ...template, scryfallId, finish, condition, lang });
+    }
+    const stock = { shop: "test-downtown", source: "new", lines: lines.slice(0, 16_000) };
+    await write(lines.slice(0, 2_000), { shop: "test-midtown", source: "made-up" });
+    await database.rows(sql`ANALYZE stock_line`);
+
+    // Keep both deliveries in one transaction so autoanalyze can't hide a slow second write.
+    await database.db.transaction(async (tx) => {
+      expect(await writeShopStock(tx, { ...stock, arrivedAt: arrived })).toEqual(written(16_000));
+      await tx.execute(sql`SET LOCAL statement_timeout = '5s'`);
+      const later = new Date(arrived.getTime() + 60_000);
+      expect(await writeShopStock(tx, { ...stock, arrivedAt: later })).toEqual(written(16_000));
+    });
+  },
+  60_000,
+);
+
 describe("last updated", () => {
   it("is the stock's arrival time on every line written, changed or not", async () => {
     await write([shock(), firebolt()], { arrivedAt: new Date("2026-11-01T08:00:00Z") });
@@ -700,6 +750,7 @@ describe("the stock table's rules, on a write", () => {
     await write([firebolt()]);
     const stale = { arrivedAt: new Date(arrived.getTime() - 60_000) };
     const invalidLines: [ShopStockLine, RegExp][] = [
+      [shock({ scryfallId: null as never }), /printing/i],
       [shock({ finish: "gilded" as "foil" }), /finish/i],
       [shock({ quantity: -1 }), /quantity|count/i],
       [shock({ quantity: Number.NaN }), /whole number|count/i],

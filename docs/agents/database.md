@@ -32,6 +32,7 @@ Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, p
 
 - Each delivery replaces one shop's list from one source. The same source can repeat a list at the same arrival time only if its listings are unchanged. All files for a slug use `import-stock`, regardless of filename. `stock:<slug>` identifies the import log and date check.
 - If sources report the same [listing](../../GLOSSARY.md#stock), the latest report wins. Ties go to the first source in byte order. Never add counts. A valid delivery can update fewer listings than it contains.
+- The import keeps listings for missing printings and those with a content warning. It warns when it writes any of them and records the count in `import_run.counts.notShown`. Players see none of those listings while the printings are hidden.
 - Omitting a listing withdraws it only if that source still owns it. Withdrawal never restores an earlier report. Compare a [late report](../../apps/api/test/stock.test.ts) with the last time a source reported that listing, even after withdrawal. An accepted `[]` withdraws all remaining listings from that source. A first empty list counts as a report.
 - The [file parser](../../apps/api/src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../apps/api/src/db/stock.ts) checks stored printing IDs, duplicate listings, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
 
@@ -95,7 +96,7 @@ Leave the destination lock file in place. When building again, the publisher use
 
 Use a full build for first setup, after a restore and when changing snapshot formats. Keep traffic off after a restore until publication and search pass.
 
-1. Match the API server, build command and daemon binary. Run `npm run searchd:build` for first setup or upgrade from `LCBNAT05` or earlier. Stock coverage requires `LCBNAT06`. For rollback restore the old API server and binary together. The old binary cannot read `LCBNAT06` and the new one needs the `arrived` column missing from the old stock plan.
+1. Match the API server, build command and daemon binary. Run `npm run searchd:build` for first setup or upgrade from `LCBNAT06` or earlier. For rollback restore the old binary and build a full snapshot with it, because each binary reads only its own format. Going back to `LCBNAT05` or earlier also needs the old API server, whose stock plan has no `arrived` column.
 2. Run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. A stock refresh requires the current format.
 3. Start or restart every reader on that file with the matching binary. [Publish](#publish-pending-imports) and verify search. Expect another full build. A direct build cannot confirm the revision it read.
 

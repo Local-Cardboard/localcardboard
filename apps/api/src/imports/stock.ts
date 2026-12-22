@@ -21,7 +21,10 @@ await runImportCommand("import:stock", {
       );
       return;
     }
-    const { lines, written } = outcome.counts;
+    const { lines, written, notShown } = outcome.counts;
     console.log(`import:stock: ${written} of ${lines} stock lines written from ${outcome.fileUri}`);
+    if (notShown > 0) {
+      console.warn(`import:stock: written lines on printings that aren't shown: ${notShown}`);
+    }
   },
 });

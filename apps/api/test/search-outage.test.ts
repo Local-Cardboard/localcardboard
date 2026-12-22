@@ -14,6 +14,7 @@ import { causeWithCode, DeadlineExceeded } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { inContract } from "./contract-check";
 import { hasRealPostgres } from "./db";
+import { privateLatitude, privatePlace } from "./fixtures";
 
 const ID = "4457ed35-7c10-48c8-9776-456485fdf070";
 const at = (path: string, init?: RequestInit) => new Request(`http://127.0.0.1${path}`, init);
@@ -61,7 +62,7 @@ const routes: Route[] = [
     route: "/api/shops",
     contract: "GET /api/shops",
     what: "The shop list is unavailable",
-    send: () => shops(at("/api/shops?place=36.154,-95.9928&miles=8")),
+    send: () => shops(at(`/api/shops?place=${privatePlace}&miles=8`)),
   },
   {
     route: "/api/go",
@@ -192,7 +193,8 @@ async function expectRefused(route: Route, reason: string | RegExp) {
     typeof reason === "string" ? `${route.what}: ${reason}` : expect.stringMatching(reason),
   ]);
   const seen = [JSON.stringify(answer.body), ...written, ...errors, ...warnings].join("\n");
-  for (const secret of [...SECRETS, "bolt", ID, "36.154"]) expect(seen).not.toContain(secret);
+  for (const secret of [...SECRETS, "bolt", ID, privateLatitude])
+    expect(seen).not.toContain(secret);
   expect(seen).not.toContain("Postgres answers instead");
 }
 

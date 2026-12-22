@@ -1,7 +1,15 @@
 import { sql, type SQL } from "drizzle-orm";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
 import { joinedMarketPrice, joinPrintingMarketPrices, printingMarketPrice } from "@/db/prices";
-import { causeWithCode, isTimedOut, readsBefore, rows, type Db, type TimedRead } from "@/db/query";
+import {
+  causeWithCode,
+  isTimedOut,
+  readsBefore,
+  readSnapshot,
+  rows,
+  type Db,
+  type TimedRead,
+} from "@/db/query";
 import { cardPrinting } from "@/db/schema";
 import {
   cardKey,
@@ -136,10 +144,13 @@ export async function searchWithTimeLimit<Refused = never>(
   const refused = beforePostgres?.();
   if (refused !== undefined) return refused;
 
-  const prepared = await prepareSqlSearch(read, text, context);
-  if (!prepared.ok) return prepared;
-  const { printing, pair, preference, order, displayOptions, reading, extras, warnings } = prepared;
-  try {
+  const typed = readText(text);
+  if (!("reading" in typed)) return typed;
+  const kept: SearchWarning[] = [];
+  const lookUp = async (step: TimedRead) => {
+    const prepared = await prepareSearch(step, typed, context, kept);
+    if (!prepared.ok) return { prepared, found: undefined };
+    const { printing, pair, preference, order, displayOptions, extras } = prepared;
     const fitting = {
       printing: sql`${printing} AND ${extras}`,
       pair: pair && sql`${pair} AND ${extras}`,
@@ -147,7 +158,7 @@ export async function searchWithTimeLimit<Refused = never>(
       result: prepared.result,
       orderColumns: order.printingColumns,
     };
-    const found = await findCards(read, {
+    const found = await findCards(step, {
       fitting,
       unique: displayOptions.unique,
       includeUnstocked: Boolean(includeUnstocked) || displayOptions.unstockedShown,
@@ -156,21 +167,51 @@ export async function searchWithTimeLimit<Refused = never>(
       page,
       pageSize,
     });
+    return { prepared, found };
+  };
+  try {
+    // A shop or tag can change between the checks and the cards. Keep those reads on
+    // one snapshot. Searches with no catalogue checks still need only one statement.
+    const checksTables = typed.reading.terms.some((term) => {
+      if (term.treatment.kind !== "searched") return false;
+      return (
+        groupKeptWarnings[term.word] ||
+        (term.form !== "regex" && termChecks(term, context).length > 0)
+      );
+    });
+    const { prepared, found } = checksTables
+      ? await readSnapshot(db, deadline, lookUp)
+      : await lookUp(read);
+    if (!found) return prepared;
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(read, reading.root!, extras, text)
+      ? await suggestionIfInTime(read, prepared.reading.root!, prepared.extras, text)
       : undefined;
-    return { ok: true, ...found, page, pageSize, warnings, ...(didYouMean && { didYouMean }) };
+    return {
+      ok: true,
+      ...found,
+      page,
+      pageSize,
+      warnings: prepared.warnings,
+      ...(didYouMean && { didYouMean }),
+    };
   } catch (error) {
     if (!isTimedOut(error)) throw error;
-    return timedOut(warnings);
+    return timedOut(warningsFor(typed.reading, kept));
   }
 }
 
-export async function prepareSqlSearch(read: TimedRead, text: string, context: SearchContext) {
-  const typed = readText(text);
+export function prepareSqlSearch(read: TimedRead, text: string, context: SearchContext) {
+  return prepareSearch(read, readText(text), context);
+}
+
+async function prepareSearch(
+  read: TimedRead,
+  typed: ReturnType<typeof readText>,
+  context: SearchContext,
+  kept: SearchWarning[] = [],
+) {
   if (!("reading" in typed)) return typed;
   const { reading, displayOptions } = typed;
-  const kept: SearchWarning[] = [];
   try {
     await markIgnoredTerms(read, reading, context);
     await collectKeptWarnings(read, reading, context, kept);
@@ -222,6 +263,11 @@ async function suggestionIfInTime(
   }
 }
 
+function termChecks(term: Term, context: SearchContext) {
+  const searched = asNameWord(term) ?? term;
+  return [groupChecks[searched.word]?.(searched, context) ?? []].flat();
+}
+
 // The checks only the database can make, each ignoring its term with a warning, as on
 // Scryfall: a pattern PostgreSQL can't read, in PostgreSQL's own words, and a value the
 // database doesn't know (a word group's checks), such as a kw: keyword no printing lists.
@@ -236,9 +282,7 @@ async function markIgnoredTerms(
       const problem = await patternProblem(read, termPattern(term));
       if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
     } else {
-      const searched = asNameWord(term) ?? term;
-      const checks = [groupChecks[searched.word]?.(searched, context) ?? []].flat();
-      for (const check of checks) {
+      for (const check of termChecks(term, context)) {
         if (await read((tx) => isKnown(tx, check.known))) continue;
         term.treatment = { kind: "unknown", reason: check.reason };
         break;
@@ -256,7 +300,7 @@ async function isKnown(db: Db, known: SQL): Promise<boolean> {
 // own (a savepoint inside another), so the error can't spoil a caller's.
 async function patternProblem(read: TimedRead, pattern: string): Promise<string | undefined> {
   try {
-    await read((tx) => tx.execute(sql`SELECT '' ~ ${pattern}`));
+    await read((tx) => tx.execute(sql`SELECT '' ~ ${pattern}`), { recoverable: true });
     return undefined;
   } catch (error) {
     const invalid = causeWithCode(error, INVALID_REGULAR_EXPRESSION);

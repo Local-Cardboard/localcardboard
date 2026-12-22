@@ -46,7 +46,11 @@ GitHub checks that the PR branch is current. The latest push to `main` has its o
 
 ## CI
 
-The [CI job](../../.github/workflows/ci.yml) skips draft PRs. When selecting checks, it considers both paths of a rename.
+The [CI job](../../.github/workflows/ci.yml) skips draft PRs. Each draft run has its own concurrency group and a different check name. A late draft event can neither cancel the ready PR's run nor satisfy its required `CI` check.
+
+If GitHub handles `ready_for_review` on the previous commit, the new head still needs `CI`. Once the PR shows the new head, return it to draft and mark it ready again to run the check.
+
+When selecting checks, CI considers both paths of a rename.
 
 - Changes confined to `apps/web/` run the [web checks](../../README.md#player-frontend) without starting Postgres. Whenever selected, web lint, typecheck, tests and build must all pass.
 - Backend checks start Postgres. A separate list of paths selects the Rust daemon checks, which currently warn on failure.
@@ -66,4 +70,5 @@ On pushes to `main`, Tree check can reuse passing PR results for the same tree a
 - When `bun audit` fails on `main` or in the nightly run, run `bun audit fix` in a PR of its own.
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
+- To test draft handling, push to a draft and immediately mark it ready. In Actions, compare the head and job names on `synchronize` and `ready_for_review`. A skipped draft must leave the ready run alone and never post a check named `CI`. Require a real `CI` pass on the latest head before merging.
 - When changing the [Weekly health report](../../.github/weekly_health.py), run the offline fixtures from the repository root with `python3 -B -m unittest discover -s .github -p test_weekly_health.py`.
