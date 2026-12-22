@@ -252,6 +252,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ("tup", card.tup_off, card.tup_items.len()),
         ("ntup", card.ntup_off, card.ntup_items.len()),
         ("p.illus", card.p_illus_off, card.p_illus_items.len()),
+        ("row", card.row_off, card.row_json.len()),
         ("image", card.image_off, card.image_json.len()),
         (
             "illus.print",
@@ -302,6 +303,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             counts.illustrations as usize,
         ),
         ("cn.off", card.cn_off, card.cn_ids.len()),
+        ("row.off", card.row_off, n),
         ("image.off", card.image_off, n),
         ("tag.name_off", card.tag_name_off, card.tag_name_keys.len()),
         ("tag.child_off", card.tag_child_off, counts.tags as usize),

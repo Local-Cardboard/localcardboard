@@ -4,6 +4,7 @@
 
 use crate::layout::{CardSections, is_printing_column};
 use crate::query::{ones, set};
+use crate::{Result, bail, json_out};
 
 /// Reorders every section that holds or names printings, and gives each printing's new
 /// place by its old one.
@@ -55,6 +56,44 @@ pub fn by_name(c: &mut CardSections) -> Vec<u32> {
     }
     (c.image_off, c.image_json) = regroup(&c.image_off, &c.image_json, &order);
     place
+}
+
+/// Writes the part of each printing's row that every search gives alike.
+pub fn render_rows(c: &mut CardSections) -> Result<()> {
+    let (mut off, mut json) = (vec![0], Vec::new());
+    for i in 0..c.p_sid.len() {
+        write_row(c, i, &mut json);
+        let Ok(end) = u32::try_from(json.len()) else {
+            bail!("printing rows exceed the 32-bit snapshot offset");
+        };
+        off.push(end);
+    }
+    (c.row_off, c.row_json) = (off, json);
+    Ok(())
+}
+
+fn write_row(c: &CardSections, i: usize, out: &mut Vec<u8>) {
+    let text = |id: i32| {
+        let id = usize::try_from(id).ok()?;
+        Some(&c.str_bytes[c.str_off[id] as usize..c.str_off[id + 1] as usize])
+    };
+    out.push(b'[');
+    json_out::uuid(out, &c.card_key[c.p_card[i] as usize]);
+    out.extend_from_slice(if c.p_oracle_null[i] != 0 {
+        b",0,"
+    } else {
+        b",1,"
+    });
+    json_out::str_or_null(out, text(c.p_name[i]));
+    out.push(b',');
+    json_out::uuid(out, &c.p_sid[i]);
+    out.push(b',');
+    json_out::str_or_null(out, text(c.p_set_code[i]));
+    out.push(b',');
+    json_out::str_or_null(out, text(c.p_collector_number[i]));
+    out.push(b',');
+    json_out::iso_day(out, c.p_released[i]);
+    out.push(b',');
 }
 
 fn regroup<T: Copy>(off: &[u32], items: &[T], order: &[u32]) -> (Vec<u32>, Vec<T>) {

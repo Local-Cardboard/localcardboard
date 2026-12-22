@@ -13,6 +13,7 @@ pub mod sort;
 pub mod tree;
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -114,6 +115,18 @@ pub fn get(bits: &[u64], i: usize) -> bool {
 #[inline]
 pub fn set(bits: &mut [u64], i: usize) {
     bits[i >> 6] |= 1 << (i & 63);
+}
+
+/// The first of `rows` that `bits` holds.
+pub fn first_in(bits: &[u64], rows: Range<usize>) -> Option<usize> {
+    let mut w = rows.start / 64;
+    let mut word = bits.get(w)? & (!0 << (rows.start % 64));
+    while word == 0 && (w + 1) * 64 < rows.end {
+        w += 1;
+        word = bits[w];
+    }
+    let row = w * 64 + word.trailing_zeros() as usize;
+    (row < rows.end).then_some(row)
 }
 
 /// Rows `0..n`.

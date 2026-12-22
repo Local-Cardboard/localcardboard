@@ -7,7 +7,9 @@ use super::queue::{ClosedBatch, Gathered, Ranks};
 use super::tables::Tags;
 use crate::format::Counts;
 use crate::intern::remap;
-use crate::layout::{CardSections, TRI_FALSE, TRI_TRUE, string_flags};
+use crate::layout::{
+    CardSections, STR_HOLDS_KS, STR_HOLDS_MINUS, STR_NOT_ASCII, TRI_FALSE, TRI_TRUE,
+};
 use crate::loaded::pool_find;
 use crate::{Result, bail, trigram};
 
@@ -77,8 +79,21 @@ pub fn assemble(
     let text = |id: i32| -> &[u8] {
         &str_bytes[str_off[id as usize] as usize..str_off[id as usize + 1] as usize]
     };
-    c.str_flags = (0..string_count as i32)
-        .map(|id| string_flags(std::str::from_utf8(text(id)).unwrap_or_default()))
+    c.str_flags = (0..string_count)
+        .map(|id| {
+            let s = std::str::from_utf8(text(id as i32)).unwrap_or_default();
+            let mut flags = 0;
+            if !s.is_ascii() {
+                flags |= STR_NOT_ASCII;
+            }
+            if s.contains(['\u{212a}', '\u{17f}']) {
+                flags |= STR_HOLDS_KS;
+            }
+            if s.contains('\u{2212}') {
+                flags |= STR_HOLDS_MINUS;
+            }
+            flags
+        })
         .collect();
 
     let Some(Ranks {
@@ -357,6 +372,7 @@ pub fn assemble(
     c.ntup_off = ntup_off;
     c.ntup_items = number_bits.into_iter().map(f64::from_bits).collect();
     let place = order::by_name(&mut c);
+    order::render_rows(&mut c)?;
     Ok(Assembled {
         sections: c,
         counts,

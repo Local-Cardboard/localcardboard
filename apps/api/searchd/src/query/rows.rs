@@ -1,47 +1,14 @@
 //! Writes a page of results: a row per printing with its lowest price at each shop.
 
 use super::results::Area;
-use super::{Q, get};
-use crate::json_out;
-use crate::layout::{STR_NEEDS_ESCAPES, StockView};
+use crate::layout::StockView;
 
-/// About how long a row is without its images.
-pub const ROW_BYTES: usize = 256;
+/// About how much a row adds to what the snapshot holds of it.
+pub const PRICES_BYTES: usize = 128;
 
-fn string(q: &Q, id: i32, out: &mut Vec<u8>) {
-    let Ok(id) = usize::try_from(id) else {
-        out.extend_from_slice(b"null");
-        return;
-    };
-    if q.c.str_flags[id] & STR_NEEDS_ESCAPES != 0 {
-        json_out::str(out, q.text(id));
-        return;
-    }
-    out.push(b'"');
-    out.extend_from_slice(q.text(id));
-    out.push(b'"');
-}
-
-/// Writes the part of a row every search gives alike, leaving the row open.
-pub fn write_printing(q: &Q, i: usize, in_stock: &[u64], out: &mut Vec<u8>) {
-    let c = q.c;
-    out.push(b'[');
-    json_out::uuid(out, &c.card_key[c.p_card[i] as usize]);
-    out.extend_from_slice(if c.p_oracle_null[i] != 0 {
-        b",0,"
-    } else {
-        b",1,"
-    });
-    string(q, c.p_name[i], out);
-    out.push(b',');
-    json_out::uuid(out, &c.p_sid[i]);
-    out.push(b',');
-    string(q, c.p_set_code[i], out);
-    out.push(b',');
-    string(q, c.p_collector_number[i], out);
-    out.push(b',');
-    json_out::iso_day(out, c.p_released[i]);
-    out.extend_from_slice(if get(in_stock, i) { b",1" } else { b",0" });
+/// Where a snapshot's offsets put item `i`.
+pub fn span(off: &[u32], i: usize) -> std::ops::Range<usize> {
+    off[i] as usize..off[i + 1] as usize
 }
 
 /// The lowest price of one result at each shop in the area, nearest first.
@@ -49,9 +16,13 @@ pub struct Prices {
     shops: Vec<usize>,
     /// Each shop's place in `shops`.
     place: Vec<usize>,
-    /// The lowest price in cents at each place. Below 0 for a copy with no price.
-    cents: Vec<Option<i64>>,
+    /// The lowest price in cents at each place.
+    lowest: Vec<u64>,
 }
+
+/// No copy at a shop. A copy with no price is one below, so it loses to any price.
+const NO_COPY: u64 = u64::MAX;
+const NO_PRICE: u64 = NO_COPY - 1;
 
 impl Prices {
     pub fn new(area: &Area, s: &StockView) -> Prices {
@@ -61,7 +32,7 @@ impl Prices {
             place[shop] = at;
         }
         Prices {
-            cents: vec![None; shops.len()],
+            lowest: vec![NO_COPY; shops.len()],
             shops,
             place,
         }
@@ -69,23 +40,103 @@ impl Prices {
 
     /// Writes each shop with one of `lines`, and its lowest price among them.
     pub fn write(&mut self, s: &StockView, lines: impl Iterator<Item = usize>, out: &mut Vec<u8>) {
-        self.cents.fill(None);
         for l in lines {
-            let (cents, lowest) = (
-                s.stock_price_cents[l],
-                &mut self.cents[self.place[s.stock_shop[l] as usize]],
-            );
-            if lowest.is_none_or(|low| cents >= 0 && (low < 0 || cents < low)) {
-                *lowest = Some(cents);
+            let lowest = &mut self.lowest[self.place[s.stock_shop[l] as usize]];
+            let cents = u64::try_from(s.stock_price_cents[l]).unwrap_or(NO_PRICE);
+            *lowest = cents.min(*lowest);
+        }
+        for (&shop, lowest) in self.shops.iter().zip(&mut self.lowest) {
+            match std::mem::replace(lowest, NO_COPY) {
+                NO_COPY => {}
+                NO_PRICE => {
+                    let mut text = Backwards::default();
+                    text.put(b",null");
+                    text.integer(shop as u64);
+                    text.put(b",");
+                    out.extend_from_slice(text.written());
+                }
+                cents => {
+                    let mut text = Backwards::default();
+                    let part = (cents % 100) as u8;
+                    text.put(&[b'.', b'0' + part / 10, b'0' + part % 10, b'"']);
+                    text.integer(cents / 100);
+                    text.put(b",\"");
+                    text.integer(shop as u64);
+                    text.put(b",");
+                    out.extend_from_slice(text.written());
+                }
             }
         }
-        for (shop, cents) in self.shops.iter().zip(&self.cents) {
-            if let Some(cents) = *cents {
-                out.push(b',');
-                json_out::integer(out, *shop as u64);
-                out.push(b',');
-                json_out::price(out, cents);
+    }
+}
+
+/// Text written from its end, as digits come. Holds two integers and their punctuation.
+struct Backwards {
+    bytes: [u8; 64],
+    at: usize,
+}
+
+impl Default for Backwards {
+    fn default() -> Backwards {
+        Backwards {
+            bytes: [0; 64],
+            at: 64,
+        }
+    }
+}
+
+impl Backwards {
+    #[inline]
+    fn put<const N: usize>(&mut self, text: &[u8; N]) {
+        self.bytes[self.at - N..self.at].copy_from_slice(text);
+        self.at -= N;
+    }
+
+    #[inline]
+    fn integer(&mut self, mut n: u64) {
+        loop {
+            self.put(&[b'0' + (n % 10) as u8]);
+            n /= 10;
+            if n == 0 {
+                break;
             }
         }
+    }
+
+    fn written(&self) -> &[u8] {
+        &self.bytes[self.at..]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::empty_sections;
+
+    #[test]
+    fn writes_each_shops_lowest_price_nearest_first() {
+        let mut stock = empty_sections().1;
+        stock.shop_id = vec![1; 12];
+        stock.shop_slug_rank = (0..12).collect();
+        stock.stock_shop = vec![0, 0, 11, 2, 2, 5, 3];
+        stock.stock_price_cents = vec![1205, 7, -1, -1, 250, 99, i64::MAX];
+        let mut area = Area {
+            inside: vec![true; 12],
+            miles: vec![9.0; 12],
+        };
+        area.miles[11] = 1.5;
+        let s = &stock.view();
+        let mut prices = Prices::new(&area, s);
+        let mut written = |lines: &[usize]| {
+            let mut out = Vec::new();
+            prices.write(s, lines.iter().copied(), &mut out);
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(
+            written(&[0, 1, 2, 3, 4, 5]),
+            r#",11,null,0,"0.07",2,"2.50",5,"0.99""#
+        );
+        assert_eq!(written(&[0, 6]), r#",0,"12.05",3,"92233720368547758.07""#);
+        assert_eq!(written(&[]), "");
     }
 }

@@ -1,5 +1,5 @@
 use crate::format::{Place, Snapshot, Writer};
-use crate::{Error, Result, json_out};
+use crate::{Error, Result};
 
 /// True for a section holding one row per printing.
 pub fn is_printing_column(name: &str) -> bool {
@@ -33,7 +33,6 @@ macro_rules! sections {
                 Ok(())
             }
 
-            #[cfg(test)]
             pub fn view(&self) -> $view<'_> {
                 $view { $($field: &self.$field,)* }
             }
@@ -93,6 +92,9 @@ sections! {
         p_card: u32 = "p.card",
         p_oracle_null: u8 = "p.oracle_null",
         p_name: i32 = "p.name",
+        /// Each printing's row as a reply holds it, up to whether it's in stock.
+        row_off: u32 = "row.off",
+        row_json: u8 = "row.json",
         /// Each printing's images as a reply holds them: a quoted, escaped string, or null.
         image_off: u32 = "image.off",
         image_json: u8 = "image.json",
@@ -283,16 +285,6 @@ pub const META_JSON: &str = "meta_json";
 pub const STR_NOT_ASCII: u8 = 1;
 pub const STR_HOLDS_KS: u8 = 2;
 pub const STR_HOLDS_MINUS: u8 = 4;
-pub const STR_NEEDS_ESCAPES: u8 = 8;
-
-/// What a search needs to know about a string without reading it.
-pub fn string_flags(s: &str) -> u8 {
-    let flag = |holds: bool, flag: u8| if holds { flag } else { 0 };
-    flag(!s.is_ascii(), STR_NOT_ASCII)
-        | flag(s.contains(['\u{212a}', '\u{17f}']), STR_HOLDS_KS)
-        | flag(s.contains('\u{2212}'), STR_HOLDS_MINUS)
-        | flag(s.bytes().any(json_out::is_escaped), STR_NEEDS_ESCAPES)
-}
 
 pub const FINISH_NONFOIL: u8 = 1;
 pub const FINISH_FOIL: u8 = 2;

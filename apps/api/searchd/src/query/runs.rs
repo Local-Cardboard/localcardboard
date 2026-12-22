@@ -144,7 +144,7 @@ impl Lines {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::{get, ones};
+    use crate::query::{first_in, get, ones};
     use crate::stock::index_lines;
     use crate::testing::empty_sections;
 
@@ -180,7 +180,9 @@ mod tests {
                 let mut want = Vec::new();
                 let mut start = 0;
                 for &end in &ends {
-                    want.extend((start..end).find(|&i| get(&rows, i)));
+                    let first = (start..end).find(|&i| get(&rows, i));
+                    assert_eq!(first_in(&rows, start..end), first);
+                    want.extend(first);
                     assert!((start..end).all(|i| (runs.start(i), runs.end(i)) == (start, end - 1)));
                     start = end;
                 }

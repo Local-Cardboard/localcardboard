@@ -90,7 +90,7 @@ pub fn by_name(
     let mut moved = Vec::new();
     for card in &cards.renamed {
         let run = card.first..card.first + card.places.len();
-        let Some(first) = run.into_iter().find(|&i| super::get(firsts, i)) else {
+        let Some(first) = super::first_in(firsts, run) else {
             continue;
         };
         let shown = shown_for(first);

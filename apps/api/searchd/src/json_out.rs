@@ -1,10 +1,5 @@
 use std::io::Write;
 
-/// True for a byte `str` writes as an escape.
-pub fn is_escaped(b: u8) -> bool {
-    b < 0x20 || b == b'"' || b == b'\\'
-}
-
 pub fn str(out: &mut Vec<u8>, s: &[u8]) {
     out.push(b'"');
     let mut from = 0;
@@ -84,31 +79,6 @@ pub fn iso_day(out: &mut Vec<u8>, day: i32) {
     out.extend_from_slice(&text);
 }
 
-pub fn integer(out: &mut Vec<u8>, mut n: u64) {
-    let mut digits = [0; 20];
-    let mut at = digits.len();
-    loop {
-        at -= 1;
-        digits[at] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    out.extend_from_slice(&digits[at..]);
-}
-
-pub fn price(out: &mut Vec<u8>, cents: i64) {
-    if cents < 0 {
-        out.extend_from_slice(b"null");
-        return;
-    }
-    let (whole, part) = (cents / 100, (cents % 100) as u8);
-    out.push(b'"');
-    integer(out, whole as u64);
-    out.extend_from_slice(&[b'.', b'0' + part / 10, b'0' + part % 10, b'"']);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,11 +95,6 @@ mod tests {
             text(|o| str(o, "a\"b\\c\nd\u{1}é".as_bytes())),
             r#""a\"b\\c\nd\u0001é""#
         );
-        for b in 0..=u8::MAX {
-            let mut written = Vec::new();
-            str(&mut written, &[b]);
-            assert_eq!(is_escaped(b), written != [b'"', b, b'"'], "{b}");
-        }
         assert_eq!(
             text(|o| uuid(
                 o,
@@ -148,10 +113,5 @@ mod tests {
         assert_eq!(text(|o| iso_day(o, 2_932_896)), r#""9999-12-31""#);
         assert_eq!(text(|o| iso_day(o, 2_932_897)), r#""10000-01-01""#);
         assert_eq!(text(|o| iso_day(o, -719_529)), r#""-001-12-31""#);
-        assert_eq!(text(|o| integer(o, 0)), "0");
-        assert_eq!(text(|o| integer(o, u64::MAX)), u64::MAX.to_string());
-        assert_eq!(text(|o| price(o, 1205)), r#""12.05""#);
-        assert_eq!(text(|o| price(o, 7)), r#""0.07""#);
-        assert_eq!(text(|o| price(o, -1)), "null");
     }
 }

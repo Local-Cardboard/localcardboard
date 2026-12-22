@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -9,12 +8,12 @@ use super::results::{
     Area, Found, Pick, Prefer, count_arts, lines_by_art, lines_of, lowest_by_art, one_of_each_art,
     ones_of,
 };
-use super::rows::{Prices, ROW_BYTES, write_printing};
+use super::rows::{PRICES_BYTES, Prices, span};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
 use super::sort::{Order, Sort, by_name};
-use super::tree::{Leaf, Node, eval_pair, eval_part, leaf_tri};
+use super::tree::{Leaf, Node, leaf_matches, matches, matching_lines};
 use super::{
-    Bits, Memo, Q, Res, Stop, bits, fail, flag, need, need_arr, need_str, number, ones, ones_below,
+    Memo, Q, Res, Stop, bits, fail, flag, get, need, need_arr, need_str, number, ones, ones_below,
 };
 use crate::json_out;
 
@@ -127,12 +126,11 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     if !extras_all {
         bits::and_not(&mut allowed, c.bits_extra);
     }
-    let allowed = Rc::new(allowed);
-    let mut matching = eval_part(q, &tree, &leaves, &allowed)?.t.to_vec();
+    let mut matching = matches(q, &tree, &leaves, &allowed, true)?.into_owned();
     bits::and(&mut matching, &allowed);
     let found = if flag(req, "copy") {
-        let in_area = Rc::new(area.union(s.stock_shop_bits, || ones_below(q.loaded.lines)));
-        let mut fitting = eval_pair(q, &tree, &leaves, &in_area)?.t.to_vec();
+        let in_area = area.union(s.stock_shop_bits, || ones_below(q.loaded.lines));
+        let mut fitting = matching_lines(q, &tree, &leaves, &in_area, true)?.into_owned();
         bits::and(&mut fitting, &in_area);
         let mut in_stock = q.loaded.lines_by_printing.printings(s, &fitting);
         bits::and(&mut in_stock, &allowed);
@@ -220,8 +218,13 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Art => sort.page(arts.into_iter(), page, |_| None),
     };
 
-    let images = |i: usize| c.image_off[i] as usize..c.image_off[i + 1] as usize;
-    out.reserve(rows.iter().map(|&i| ROW_BYTES + images(i).len()).sum());
+    let row = |i: usize| &c.row_json[span(c.row_off, i)];
+    let images = |i: usize| &c.image_json[span(c.image_off, i)];
+    out.reserve(
+        rows.iter()
+            .map(|&i| row(i).len() + PRICES_BYTES + images(i).len())
+            .sum(),
+    );
     put!(
         out,
         "\"ok\":true,\"total\":{total},\"leftOut\":{left_out},\"rows\":["
@@ -235,7 +238,8 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         if x > 0 {
             out.push(b',');
         }
-        write_printing(q, i, in_stock, out);
+        out.extend_from_slice(row(i));
+        out.push(if get(in_stock, i) { b'1' } else { b'0' });
         match art_lines.get(x) {
             Some(lines) => prices.write(s, lines.iter().copied(), out),
             None => prices.write(s, lines(i), out),
@@ -248,7 +252,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         if x > 0 {
             out.push(b',');
         }
-        out.extend_from_slice(&c.image_json[images(i)]);
+        out.extend_from_slice(images(i));
     }
     out.extend_from_slice(b"],\"areaShops\":[");
     for (z, k) in ones_of(&area.inside).enumerate() {
@@ -284,14 +288,14 @@ fn did_you_mean(
     q: &mut Q,
     dym: &Value,
     leaves: &[Leaf],
-    allowed: &Rc<Bits>,
+    allowed: &[u64],
     out: &mut Vec<u8>,
 ) -> Res<()> {
     if q.clock.expired() {
         return Err(Stop::TimedOut);
     }
     let c = q.c;
-    let mut every = allowed.clone();
+    let mut every = allowed.to_vec();
     let mut some_has_all = true;
     for word in need_arr(dym, "words")? {
         if !some_has_all {
@@ -301,10 +305,9 @@ fn did_you_mean(
         if !(0.0..leaves.len() as f64).contains(&leaf) {
             return fail("dym word out of range");
         }
-        let r = leaf_tri(q, leaf as usize, &leaves[leaf as usize].p, &every)?;
-        let next: Bits = every.iter().zip(r.t.iter()).map(|(e, t)| e & t).collect();
-        some_has_all = next.iter().any(|&x| x != 0);
-        every = Rc::new(next);
+        let holds = leaf_matches(q, leaf as usize, &leaves[leaf as usize].p, &every, true)?;
+        bits::and(&mut every, &holds);
+        some_has_all = every.iter().any(|&word| word != 0);
     }
     if some_has_all {
         out.extend_from_slice(b",\"dym\":null");

@@ -1,11 +1,10 @@
 use std::borrow::Cow;
-use std::rc::Rc;
 
 use serde_json::Value;
 
 use super::eval::{eval_op, eval_pair_op};
 use super::ops::Op;
-use super::{Bits, LeafMemo, Q, Res, Tri, fail, flag, get, need_arr, need_str, number, ones, set};
+use super::{Bits, LeafMemo, Q, Res, fail, flag, need_arr, need_str, number};
 
 pub struct Leaf<'a> {
     pub p: Op<'a>,
@@ -205,26 +204,6 @@ fn matches_inner<'a>(
     }
 }
 
-fn lines_to_printings(q: &Q, ldom: &[u64]) -> Bits {
-    let s = q.s;
-    let mut pdom = q.zeros();
-    for l in ones(ldom) {
-        set(&mut pdom, s.stock_printing[l] as usize);
-    }
-    pdom
-}
-
-fn printings_to_lines(q: &Q, ldom: &[u64], pbits: &[u64]) -> Bits {
-    let s = q.s;
-    let mut out = q.line_zeros();
-    for l in ones(ldom) {
-        if get(pbits, s.stock_printing[l] as usize) {
-            set(&mut out, l);
-        }
-    }
-    out
-}
-
 /// Evaluates `n` on stock-line (pair) leaves for polarity `want` (`true` = T, `false` = F).
 /// Bits outside `ldom` may be anything; callers mask with `ldom`.
 pub fn matching_lines<'a>(
@@ -240,9 +219,10 @@ pub fn matching_lines<'a>(
             match &leaves[*leaf].q {
                 Some(pair) => eval_pair_op(q, pair, ldom, pol),
                 None => {
-                    let pdom = lines_to_printings(q, ldom);
+                    let of = &q.loaded.lines_by_printing;
+                    let pdom = of.printings(q.s, ldom);
                     let pr = leaf_matches(q, *leaf, &leaves[*leaf].p, &pdom, pol)?;
-                    Ok(Cow::Owned(printings_to_lines(q, ldom, &pr)))
+                    Ok(Cow::Owned(of.lines(q.s, &pr)))
                 }
             }
         }
@@ -252,22 +232,6 @@ pub fn matching_lines<'a>(
             })
         }
     }
-}
-
-// Temporary compatibility shims until search.rs switches directly to matches / matching_lines / leaf_matches.
-pub fn leaf_tri(q: &mut Q<'_>, leaf: usize, op: &Op<'_>, dom: &Rc<Bits>) -> Res<Tri> {
-    let t = leaf_matches(q, leaf, op, dom, true)?;
-    Ok(Tri::new(t.into_owned(), Vec::new()))
-}
-
-pub fn eval_part(q: &mut Q<'_>, n: &Node, leaves: &[Leaf<'_>], dom: &Rc<Bits>) -> Res<Tri> {
-    let t = matches(q, n, leaves, dom, true)?;
-    Ok(Tri::new(t.into_owned(), Vec::new()))
-}
-
-pub fn eval_pair(q: &mut Q<'_>, n: &Node, leaves: &[Leaf<'_>], ldom: &Rc<Bits>) -> Res<Tri> {
-    let t = matching_lines(q, n, leaves, ldom, true)?;
-    Ok(Tri::new(t.into_owned(), Vec::new()))
 }
 
 #[cfg(test)]
