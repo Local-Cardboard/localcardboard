@@ -1,11 +1,28 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/places/route";
-import * as client from "@/db/client";
 import type { PlacesResponse } from "@/lib/contract";
+import { placesCheck } from "@/lib/health/places";
 import { inContract } from "./contract-check";
+import { OWASSO, startPhoton, TULSA_ZIP } from "./photon-server";
 
-afterEach(() => {
+const butler = { name: "Butler", state: "OK", lat: 35.6381, lng: -99.186 };
+let photon: Awaited<ReturnType<typeof startPhoton>>;
+
+beforeEach(async () => {
+  photon = await startPhoton({
+    Owas: [{ ...OWASSO, county: "Tulsa County" }],
+    "74104": [TULSA_ZIP],
+    Butler: [
+      { ...butler, county: "Custer County" },
+      { ...butler, county: "Delaware County", lat: 36.5, lng: -94.7 },
+      { ...butler, state: "MO", county: "Bates County" },
+    ],
+  });
+});
+
+afterEach(async () => {
   vi.restoreAllMocks();
+  await photon.stop();
 });
 
 async function send(body: string, status = 200, query = "") {
@@ -23,102 +40,36 @@ async function find(q: string) {
   return reply.places;
 }
 
-async function labels(q: string) {
-  return (await find(q)).map((place) => `${place.name}, ${place.state}`);
-}
-
-it("accepts a city with or without a state and offers prefixes", async () => {
-  const owasso = { name: "Owasso", state: "OK", kind: "city", lat: 36.287217, lng: -95.835365 };
-  for (const text of ["Owasso", "  owasso  ok ", "Owasso, OK", "Owasso,OK"])
-    expect(await find(text)).toEqual([owasso]);
-  expect(await find("Owas")).toContainEqual(owasso);
-  expect(await find("Oklahoma City, OK")).toMatchObject([{ name: "Oklahoma City" }]);
-});
-
-it("keeps ZIPs as text, including a leading zero", async () => {
-  const zip = { name: "74104", state: null, kind: "zip", lat: 36.14624, lng: -95.954196 };
-  expect(await find("74104")).toEqual([zip]);
-  expect(await find("7410")).toContainEqual(zip);
-  expect(await find("00601")).toMatchObject([{ name: "00601" }]);
-});
-
-it("caps exact matches in state order and lets the player narrow beyond the cap", async () => {
-  expect((await find("Springfield")).map((place) => place.state)).toEqual([
-    "AR",
-    "CO",
-    "FL",
-    "GA",
-    "IL",
-    "KY",
-    "LA",
-    "MA",
+it("asks Photon for places near the pilot area and says which are cities", async () => {
+  expect(await find("Owas")).toEqual([{ ...OWASSO, kind: "city", city: null, county: null }]);
+  expect(photon.asked).toEqual([
+    {
+      q: "Owas",
+      lat: "36.15",
+      lon: "-95.99",
+      zoom: "8",
+      location_bias_scale: "0.4",
+      limit: "8",
+      countrycode: "US",
+      lang: "en",
+    },
   ]);
-  expect(await find("springfield mo")).toMatchObject([{ name: "Springfield", state: "MO" }]);
+  expect(await find("Unlistedville")).toEqual([]);
 });
 
-it("keeps a typed state and keeps the city while its state is half typed", async () => {
-  for (const q of ["West, OK", "Miami, LA"]) expect(await find(q)).toEqual([]);
-  for (const q of ["Owasso,", "Owasso, O"]) expect(await labels(q)).toEqual(["Owasso, OK"]);
-  expect(await labels("Oklahoma City, O")).toEqual(["Oklahoma City, OK"]);
-  expect(await labels("Springfield, M")).toEqual([
-    "Springfield, MA",
-    "Springfield, MI",
-    "Springfield, MN",
-    "Springfield, MO",
+it("names the city and state of a ZIP code", async () => {
+  expect(await find("74104")).toEqual([{ ...TULSA_ZIP, kind: "zip", county: null }]);
+});
+
+it("names the county only of places that share a name and state", async () => {
+  expect((await find("Butler")).map(({ state, county }) => [state, county])).toEqual([
+    ["OK", "Custer County"],
+    ["OK", "Delaware County"],
+    ["MO", null],
   ]);
 });
 
-it("offers longer names after the exact matches", async () => {
-  expect(await labels("Oklahoma")).toEqual(["Oklahoma, PA", "Oklahoma, PA", "Oklahoma City, OK"]);
-  expect(await labels("Kansas")).toEqual([
-    "Kansas, AL",
-    "Kansas, IL",
-    "Kansas, OH",
-    "Kansas, OK",
-    "Kansas City, KS",
-    "Kansas City, MO",
-  ]);
-});
-
-it("reads a curly apostrophe or a space for a hyphen as the plain spelling", async () => {
-  for (const q of ["O'Fallon", "O’Fallon"])
-    expect(await labels(q)).toEqual(["O'Fallon, IL", "O'Fallon, MO"]);
-  for (const q of ["Coeur d'Alene", "Coeur d’Alene", "coeur d‘alene, id"])
-    expect(await labels(q)).toEqual(["Coeur d'Alene, ID"]);
-  for (const q of ["Winston-Salem", "Winston Salem", "winston salem nc"])
-    expect(await labels(q)).toEqual(["Winston-Salem, NC"]);
-});
-
-it("keeps suggesting when the second character is an apostrophe or a hyphen", async () => {
-  for (const q of ["O'", "O’"]) expect(await labels(q)).toContain("O'Fallon, MO");
-  expect(await labels("D'")).toEqual(["D'Hanis, TX", "D'Iberville, MS", "D'Lo, MS"]);
-  expect(await labels("C-")).toEqual(["C-Road, CA"]);
-});
-
-it("finds cities by the name players type, not the Census name", async () => {
-  const honolulu = { name: "Honolulu", state: "HI", kind: "city", lat: 21.324347, lng: -157.84764 };
-  for (const q of ["Honolulu", "Honolulu, HI"]) expect(await find(q)).toEqual([honolulu]);
-  for (const city of [
-    "Nashville, TN",
-    "Lexington, KY",
-    "Augusta, GA",
-    "Ventura, CA",
-    "Butte, MT",
-    "Islamorada, FL",
-    "Braintree, MA",
-    "Agawam, MA",
-  ])
-    expect(await labels(city)).toEqual([city]);
-  expect(await labels("Boise")).toEqual(["Boise, ID", "Boise City, OK"]);
-});
-
-it("keeps unmatched ZIPs, cities and states out of the database", async () => {
-  const getDb = vi.spyOn(client, "getDb");
-  for (const q of ["00000", "Unlistedville", "Owasso, TX", "T"]) expect(await find(q)).toEqual([]);
-  expect(getDb).not.toHaveBeenCalled();
-});
-
-it("refuses unusable text without logging or echoing it", async () => {
+it("refuses unusable text without asking Photon, logging it or echoing it", async () => {
   const log = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   await find("PrivateTown");
   for (const q of [" ", "???", "123456", "PrivateTown\0", "a".repeat(101)]) {
@@ -126,8 +77,46 @@ it("refuses unusable text without logging or echoing it", async () => {
     expect(reply).toMatchObject({ ok: false, refusal: "unreadable-place" });
     expect(JSON.stringify(reply)).not.toContain("PrivateTown");
   }
+  expect(photon.asked).toHaveLength(1);
   expect(log.mock.calls).toHaveLength(6);
   expect(JSON.stringify(log.mock.calls)).not.toContain("PrivateTown");
+});
+
+it("answers 503 without logging the text when Photon can't answer", async () => {
+  const log = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  const errors = vi.spyOn(console, "error").mockReturnValue();
+  const refused = async (reason: string) => {
+    expect(await send('{"q":"PrivateTown"}', 503)).toMatchObject({ refusal: "unavailable" });
+    expect(errors.mock.lastCall).toEqual([`Place lookup is unavailable: ${reason}`]);
+  };
+  photon.body = '{"features":[{"properties":{"name":"PrivateTown"}}]}';
+  await refused("ZodError");
+  photon.body = "PrivateTown";
+  await refused("SyntaxError");
+  photon.status = 500;
+  await refused("HTTP 500");
+  const timeout = AbortSignal.abort(new DOMException("PrivateTown", "TimeoutError"));
+  vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout);
+  await refused("TimeoutError");
+  expect(log.mock.lastCall![0]).toContain('"late":true');
+  const { port } = new URL(process.env.LCB_PHOTON_URL!);
+  await photon.stop();
+  vi.stubEnv("LCB_PHOTON_URL", `http://localhost:${port}`);
+  await refused("ECONNREFUSED");
+  vi.stubEnv("LCB_PHOTON_URL", "http://photon.example");
+  await refused("LCB_PHOTON_URL must be an http:// address on this machine");
+  vi.stubEnv("LCB_PHOTON_URL", "");
+  await refused("LCB_PHOTON_URL is missing");
+  expect(JSON.stringify([log.mock.calls, errors.mock.calls])).not.toContain("PrivateTown");
+});
+
+it("reports Photon in the health check, or that lookups are turned off", async () => {
+  const status = async () => (await placesCheck().run(() => {}))[0]!.status;
+  expect(await status()).toBe("ok");
+  photon.body = '{"status":"Red"}';
+  expect(await status()).toBe("failed");
+  vi.stubEnv("LCB_PHOTON_URL", "");
+  expect(await status()).toBe("unused");
 });
 
 it("rejects malformed requests and limits the body separately from the text", async () => {

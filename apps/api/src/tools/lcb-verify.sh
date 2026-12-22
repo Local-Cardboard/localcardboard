@@ -145,7 +145,7 @@ app_env() {
   else
     APP_ENV=(DATABASE_URL="$URL" LCB_SEARCH_SOCKET="" LCB_SEARCH_SNAPSHOT="")
   fi
-  APP_ENV+=(LCB_SEARCH_STANDBY_SOCKET="" LCB_DB_IDLE_CONNECTIONS="")
+  APP_ENV+=(LCB_SEARCH_STANDBY_SOCKET="" LCB_DB_IDLE_CONNECTIONS="" LCB_PHOTON_URL="")
 }
 
 daemon_ask() {
@@ -356,7 +356,7 @@ start_site() {
 build_inputs() {
   local input inputs=(src)
   if [[ $ROOT != "$CHECKOUT" ]]; then inputs+=("$CHECKOUT/package.json" "$CHECKOUT/bun.lock"); fi
-  for input in data/hidden-tags.json data/land-lists.json data/places.tsv next.config.ts tsconfig.json package.json bun.lock; do
+  for input in data/hidden-tags.json data/land-lists.json next.config.ts tsconfig.json package.json bun.lock; do
     [ ! -e "$ROOT/$input" ] || inputs+=("$input")
   done
   (cd "$ROOT" && find "${inputs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum) |

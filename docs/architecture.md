@@ -30,12 +30,13 @@ flowchart LR
     subgraph Backend
         API[Next.js API] -->|search and suggestions when enabled| Daemon[Rust search daemon]
         API -->|details, deck checks, links and SQL search| DB[(Postgres and PostGIS)]
-        API --> Places[Local Census file]
+        API -->|city and ZIP entry| Places[Photon place lookup]
         Import[Import commands] --> DB
         DB -->|publish after commit| Snapshot[Snapshot file]
         Snapshot -->|start or reload| Daemon
     end
     Sources[Scryfall and MTGJSON] --> Import
+    Geo[GeoNames and Census files] -->|places:index, by hand| Places
     Files[Shop and stock files] --> Import
     API -->|one deck by ID| Moxfield
     UI -->|image URLs from API| Images[Scryfall images]
@@ -45,6 +46,8 @@ flowchart LR
 Bulk imports let search match Scryfall cards and tags against local stock. A Scryfall outage can interrupt [image loading](api/README.md#show-a-picture) while search keeps working.
 
 Postgres is the source of truth. The optional Rust daemon scans a memory-mapped snapshot to speed up broad searches. [Both paths must agree](agents/search-words.md#check-both-search-paths) on printings, order, shops, prices and warnings. Separate [connection pools](../apps/api/src/db/client.ts) keep heavy searches and deck checks from taking the connections needed for shop links.
+
+[Photon](https://github.com/komoot/photon) looks up cities and ZIP codes on our own server. We chose it over a hosted service so typed places never leave our server. [Our index](../apps/api/src/tools/place-file.ts) holds only US towns and ZIP codes, about 60 MB. If Photon stops, place entry returns 503 while everything else keeps working.
 
 ### When search can use a snapshot
 
@@ -80,7 +83,8 @@ Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cov
 
 The [source record](../apps/api/data/source-terms.json) tracks terms and approvals. The [data guide](agents/data-sources.md) covers request limits and reviews.
 
-- **US Census Bureau.** The national Gazetteer files supply [place names and representative points](../apps/api/src/tools/gazetteer.ts) for cities and ZIP Code Tabulation Areas.
+- **GeoNames.** Its files supply [towns, ZIP codes and counties](../apps/api/src/tools/places-index.ts) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Next to the place entry box, show “Place data from GeoNames” with a link to [GeoNames](https://www.geonames.org/).
+- **US Census Bureau.** The Gazetteer and county files supply the towns GeoNames lacks and the middle of each ZIP Code Tabulation Area.
 - **Scryfall.** Keep card data free. Local stock supplies the added value Scryfall asks for. Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". Keep artist and copyright visible. Never crop, alter, blur or watermark images. Send an accurate User-Agent on every request and an Accept header on API calls. Our [shared limit](agents/data-sources.md#scryfall-and-mtgjson) also covers downloads. Hide bad community tags by stable ID.
 - **MTGJSON and TCGplayer.** We get TCGplayer's Market Price only from MTGJSON files, with no requests to TCGplayer. MTGJSON's approval requires visible credit to both MTGJSON and TCGplayer. Keep [brand assets](https://mtgjson.com/brand-assets/) unaltered and imply no endorsement.
 - **Moxfield.** Approval covers reading one deck from a player-submitted link. Never ask Moxfield for help with its undocumented API. Keep Moxfield data free for everyone. Share a limit of one request per second across all players and keep the issued user-agent secret on the server. Offer pasted lists if link reading fails or the deck is elsewhere.
@@ -94,7 +98,7 @@ Funding remains open. Check any proposed shop fee against the Fan Content Policy
 
 No tracking pixels, fingerprinting or session replay. Keep real player data out of test fixtures.
 
-**Location.** Use device location only when the player chooses it. Always offer [city or ZIP entry](api/README.md#choose-a-search-area). Keep the search area separate from shareable search text. Send typed places in POST bodies and never persist them. Search, card, printing and shop API URLs can carry coordinates. Keep locations and decks out of page URLs and shared links. Exclude them, raw queries and URLs from logs and telemetry at every hop.
+**Location.** Use device location only when the player chooses it. Always offer [city or ZIP entry](api/README.md#choose-a-search-area). Keep the search area separate from shareable search text. Send typed places in POST bodies, look them up on our own server and never persist them. Search, card, printing and shop API URLs can carry coordinates. Keep locations and decks out of page URLs and shared links. Exclude them, raw queries and URLs from logs and telemetry at every hop.
 
 **Decks.** POST lists and links only on explicit browser submission. Only players retry links. The browser may resend a paste once, only after the short wait requested in a [busy reply](api/README.md#wait-and-resend). A lost reply requires a new submission for either.
 

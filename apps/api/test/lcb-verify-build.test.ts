@@ -46,7 +46,6 @@ afterEach(() => {
   rmSync(join(copy.checkout, "src/page.ts"), { force: true });
   rmSync(join(copy.checkout, "src/added.ts"), { force: true });
   rmSync(join(copy.checkout, "data/hidden-tags.json"), { force: true });
-  rmSync(join(copy.checkout, "data/places.tsv"), { force: true });
 });
 
 afterAll(() => {
@@ -109,10 +108,6 @@ describe.runIf(linux)("lcb-verify's production site", () => {
     writeFileSync(tags, "[{}]");
     saysStale("doctor");
     saysStale("web", "status");
-    passes("web", "prod");
-    passes("doctor");
-    writeFileSync(join(copy.checkout, "data/places.tsv"), "places");
-    saysStale("doctor");
   });
 
   it("starts the same build again, and keeps a pair's value out of the state", () => {

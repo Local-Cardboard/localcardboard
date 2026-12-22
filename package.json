@@ -44,6 +44,7 @@
     "searchd:serve": "npm --prefix apps/api run searchd:serve --",
     "scryfall:search": "npm --prefix apps/api run scryfall:search --",
     "scryfall:get": "npm --prefix apps/api run scryfall:get --",
+    "places:index": "npm --prefix apps/api run places:index --",
     "side-by-side": "npm --prefix apps/api run side-by-side --",
     "eval:suggest": "npm --prefix apps/api run eval:suggest --",
     "bench:suggest": "npm --prefix apps/api run bench:suggest --",

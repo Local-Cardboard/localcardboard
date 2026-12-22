@@ -7,7 +7,8 @@ if [[ $base == --candidate ]]; then
   base=http://127.0.0.1:3099
   next=node_modules/next/dist/bin/next
   if [[ ! -f $next ]]; then next="$(git rev-parse --show-toplevel)/$next"; fi
-  node "$next" start -H 127.0.0.1 -p 3099 &
+  # A candidate runs without the service's settings. Look places up where the service does.
+  LCB_PHOTON_URL=http://127.0.0.1:2322 node "$next" start -H 127.0.0.1 -p 3099 &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 fi

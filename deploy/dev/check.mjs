@@ -27,20 +27,21 @@ async function lookup(q) {
   return RESPONSES["POST /api/places"][200].parse(reply);
 }
 
-async function point(q, name, state, kind) {
+// The updater also checks older releases, whose lookup gave slightly different points and no
+// state for a ZIP code. Check the first place only.
+async function point(q, name, kind, lat, lng) {
   const reply = await lookup(q);
-  assert(reply.ok && reply.places.length === 1);
+  assert(reply.ok && reply.places.length > 0, `Expected a place for ${q}`);
   const place = reply.places[0];
   assert.equal(place.name, name);
-  assert.equal(place.state, state);
   assert.equal(place.kind, kind);
+  assert(Math.hypot(place.lat - lat, place.lng - lng) < 0.1, `Expected ${q} near its real point`);
   return `${place.lat},${place.lng}`;
 }
 
-const city = await point("Owasso, OK", "Owasso", "OK", "city");
-assert.equal(city, "36.287217,-95.835365");
-assert.equal(await point("00601", "00601", null, "zip"), "18.180555,-66.749961");
-assert.deepEqual(await lookup("Zzyzx"), { ok: true, places: [] });
+const city = await point("Owasso, OK", "Owasso", "city", 36.29, -95.84);
+await point("00601", "00601", "zip", 18.18, -66.75);
+assert.deepEqual(await lookup("Unlistedville"), { ok: true, places: [] });
 const refusal = await lookup("???");
 assert(!refusal.ok && refusal.refusal === "unreadable-place" && refusal.message.trim());
 

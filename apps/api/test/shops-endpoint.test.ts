@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { answerShops } from "@/db/shops-endpoint";
 import { loadShops } from "@/db/shops";
@@ -14,6 +14,7 @@ import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { inContract } from "./contract-check";
 import { hasRealPostgres, openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { privateLatitude, privatePlace, readShopFile, testShop } from "./fixtures";
+import { OKLAHOMA_CITY, startPhoton, TULSA_ZIP } from "./photon-server";
 import { testPoint, testShops } from "./search-fixtures";
 
 const fileShops = parseShopFile(readShopFile());
@@ -431,6 +432,8 @@ describe("GET /api/shops", () => {
 });
 
 it("counts shops near the ZIP the player chose and drops them when the place changes", async () => {
+  const photon = await startPhoton({ "74104": [TULSA_ZIP], "Oklahoma City, OK": [OKLAHOMA_CITY] });
+  onTestFinished(() => photon.stop());
   async function nearby(q: string) {
     const { response } = await answerPlaces(
       new Request("http://localhost/api/places", { method: "POST", body: JSON.stringify({ q }) }),

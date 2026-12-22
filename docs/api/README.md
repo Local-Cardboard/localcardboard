@@ -129,7 +129,7 @@ If a response is not JSON or has no boolean `ok`, treat it as `unavailable` and 
 | 503 | `busy` | Search, cards, printings, deck | [Wait and retry once](#wait-and-resend). Leave deck links to the player. |
 | 503 | `timed-out` | Cards, printings, shops, shop link, deck | [Wait and retry once](#wait-and-resend) for cards, printings and shops. Leave shop links and decks to the player. |
 | 503 | `paused`, `upstream-busy` | Deck | Moxfield links are on hold. Offer a pasted list. |
-| 503 | `unavailable` | Suggestions, search, cards, printings, shops, shop link, deck | Keep the input and let the player try later. |
+| 503 | `unavailable` | Suggestions, search, cards, printings, shops, places, shop link, deck | Keep the input and let the player try later. |
 | 503 | `unconfigured` | Deck | This server can't read Moxfield links. Offer a pasted list. |
 
 ### Wait and resend
@@ -235,19 +235,32 @@ curl -X POST http://127.0.0.1:3000/api/places \
 ```json
 {
   "ok": true,
-  "places": [{ "name": "Owasso", "state": "OK", "kind": "city", "lat": 36.287217, "lng": -95.835365 }]
+  "places": [
+    {
+      "name": "Owasso",
+      "state": "OK",
+      "kind": "city",
+      "city": null,
+      "county": null,
+      "lat": 36.26954,
+      "lng": -95.85471
+    }
+  ]
 }
 ```
 
-- `q` accepts a city, optionally with a two-letter state, or a ZIP code, up to 100 characters. Keep leading zeros.
+- `q` accepts a city, optionally with its state, or a ZIP code, up to 100 characters. Keep leading zeros. Small typos still find the city.
 - Send `q` in the body only. The body can be up to 4,096 bytes.
-- You get up to eight places, exact matches first. An empty list means nothing was found.
+- You get up to eight places, best match first. An empty list means nothing was found. Always let the player choose, because a misspelled or unknown city can return similar names.
+- A ZIP code comes with its `city`. Show it as `74104, Tulsa, OK`.
+- `county` is set only when places in the list share a name and state. Show it to tell them apart, as in `Butler, OK (Custer County)`.
+- On `unavailable`, let the player try again or use their device location.
 - For search-as-you-type, start after two characters, pause briefly between requests and ignore outdated responses.
 
 Then add the point to your requests.
 
-- For search, cards, printings and shops, add `place=36.287217,-95.835365&miles=10` to the query string. An incomplete or invalid pair is a `bad-request`.
-- For a deck check, add `"area": {"place": {"lat": 36.287217, "lng": -95.835365}, "miles": 10}` to the body.
+- For search, cards, printings and shops, add `place=36.26954,-95.85471&miles=10` to the query string. An incomplete or invalid pair is a `bad-request`.
+- For a deck check, add `"area": {"place": {"lat": 36.26954, "lng": -95.85471}, "miles": 10}` to the body.
 
 With an area, each shop has a `distanceMiles` from the point.
 
@@ -348,7 +361,7 @@ Only a real click by a player should request a shop link. Never prefetch, automa
 
 ## Check server health
 
-`GET /api/health` is for monitoring. It reports the database and the search daemon, and is not part of `contract.ts`.
+`GET /api/health` is for monitoring. It reports the database, the search daemon and place lookup, and is not part of `contract.ts`.
 
 ```json
 {
@@ -356,7 +369,8 @@ Only a real click by a player should request a shop link. Never prefetch, automa
   "searches": "daemon",
   "checks": [
     { "name": "postgres", "status": "ok" },
-    { "name": "daemon", "status": "ok" }
+    { "name": "daemon", "status": "ok" },
+    { "name": "places", "status": "ok" }
   ]
 }
 ```
