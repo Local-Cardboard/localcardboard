@@ -3,7 +3,7 @@ import { CURRENCY, PROVIDER, type MtgjsonTally, type SkippedPrice } from "@/lib/
 import { fileName, type OddRecordList } from "@/lib/odd-records";
 import type { BrakeShare } from "@/lib/safety-brake";
 import { count, countChanged, rows, type Db } from "./query";
-import type { Finish } from "./schema";
+import { cardPrinting, type Finish } from "./schema";
 import type { StagingTable } from "./staging";
 
 export const MTGJSON_SOURCE = "mtgjson";
@@ -184,12 +184,19 @@ export function mtgjsonDate(date: string): Date {
   return new Date(`${date}T00:00:00Z`);
 }
 
-// Whether a card_price row's finish is one the printing still comes in. A removed finish
-// keeps its row, so its last price returns with it, but no price a player sees, filters
-// or sorts by may read it (LCB-360).
-const FINISH_LISTED = sql`EXISTS (SELECT FROM card_printing AS priced_printing
-    WHERE priced_printing.scryfall_id = card_price.scryfall_id
-      AND priced_printing.finishes ? card_price.finish)`;
+// A printing already in scope, by its ID and the finishes Scryfall lists for it now.
+interface PrintingFinishes {
+  scryfallId: SQLWrapper;
+  finishes: SQLWrapper;
+}
+
+// Whether a printing still comes in a finish. A removed finish keeps its card_price row, so
+// its last price returns with it, but no price a player sees, filters or sorts by may read
+// it (LCB-360). Read from the printing in scope: looking card_printing up again for each
+// price slowed every price search.
+function finishListed(printing: PrintingFinishes, finish: SQLWrapper): SQL {
+  return sql`${printing.finishes} ? ${finish}`;
+}
 
 export function marketPricesForSearch(printings: SQL): SQL {
   return sql`card_price AS NOT MATERIALIZED (
@@ -197,73 +204,89 @@ export function marketPricesForSearch(printings: SQL): SQL {
   )`;
 }
 
-export function marketPrice(scryfallId: SQLWrapper, finish: SQLWrapper): SQL {
-  return sql`(SELECT price FROM card_price
-    WHERE scryfall_id = ${scryfallId} AND provider = ${PROVIDER} AND finish = ${finish}
-      AND ${FINISH_LISTED})`;
+export function marketPrice(printing: PrintingFinishes, finish: SQLWrapper): SQL {
+  return sql`(CASE WHEN ${finishListed(printing, finish)} THEN (SELECT price FROM card_price
+    WHERE scryfall_id = ${printing.scryfallId} AND provider = ${PROVIDER} AND finish = ${finish}) END)`;
 }
 
 // The order Scryfall's `usd` reads a printing's prices in: the nonfoil price, else the
 // foil, else the etched (research note §2, "Prices").
-const PRINTING_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil", "etched"];
+const PRINTING_PRICE_ORDER = ["nonfoil", "foil", "etched"] as const;
 
-export function printingMarketPrice(scryfallId: SQLWrapper): SQL {
-  const inOrder = PRINTING_PRICE_ORDER.map((finish) => marketPrice(scryfallId, sql`${finish}`));
-  const prices = sql.join(inOrder, sql`, `);
-  return sql`COALESCE(${prices})`;
+export function printingMarketPrice(
+  printing: PrintingFinishes,
+  finishes: readonly Finish[] = PRINTING_PRICE_ORDER,
+): SQL {
+  const inOrder = finishes.map((finish) => marketPrice(printing, sql`${finish}`));
+  return sql`COALESCE(${sql.join(inOrder, sql`, `)})`;
 }
 
 // Whether a market price meets a test, for a search word that asks it of every printing
-// and every copy (`usd`): `test` is the comparison, given the price. Each is one IN over
-// the prices that meet it, which Postgres reads and hashes once, not one index lookup for
-// each printing and each copy. Never
-// null, and false where there is no price, as coalesce(test(the price), false) is. IS
-// TRUE keeps each a test, as search/copies.ts's shownShops does: as a plain condition Postgres
-// may run it as a join, one index lookup for each copy again.
+// and every copy (`usd`): `test` is the comparison, given the price. Each reads the prices
+// that meet it into a hashed list once, not one index lookup for each printing and each
+// copy. Never null, and false where there is no price, as coalesce(test(the price), false)
+// is.
 
+// The price of one finish. IS TRUE keeps the IN a test, as search/copies.ts's shownShops
+// does: as a plain condition Postgres may run it as a join, one index lookup for each copy
+// again.
 export function marketPriceMeets(
-  scryfallId: SQLWrapper,
+  printing: PrintingFinishes,
   finish: SQLWrapper,
   test: (price: SQL) => SQL,
 ): SQL {
   const meets = test(sql`price`);
-  return sql`((${scryfallId}, ${finish}) IN (SELECT scryfall_id, finish FROM card_price
-    WHERE provider = ${PROVIDER} AND ${meets} AND ${FINISH_LISTED})) IS TRUE`;
+  return sql`(${finishListed(printing, finish)}
+    AND ((${printing.scryfallId}, ${finish}) IN (SELECT scryfall_id, finish FROM card_price
+      WHERE provider = ${PROVIDER} AND ${meets})) IS TRUE)`;
 }
 
-export function printingMarketPriceMeets(scryfallId: SQLWrapper, test: (price: SQL) => SQL): SQL {
-  const onePrice = marketPricesByFinish(PRINTING_PRICE_ORDER);
-  const meets = test(sql`one_price.price`);
-  return sql`(${scryfallId} IN (SELECT one_price.scryfall_id FROM ${onePrice} AS one_price
-    WHERE ${meets})) IS TRUE`;
+// The one price printingMarketPrice reads. Most printings have a nonfoil price, so those
+// that meet the test and those that miss it are each a hashed list. Only a printing in
+// neither looks up its foil and etched prices.
+export function printingMarketPriceMeets(
+  printing: PrintingFinishes,
+  test: (price: SQL) => SQL,
+): SQL {
+  const [first, ...rest] = PRINTING_PRICE_ORDER;
+  const listed = finishListed(printing, sql`${first}`);
+  const meets = test(sql`price`);
+  const misses = sql`NOT (${meets})`;
+  const other = test(printingMarketPrice(printing, rest));
+  const firstPrice = (is: SQL) => sql`${listed}
+      AND ${printing.scryfallId} IN (SELECT scryfall_id FROM card_price
+        WHERE provider = ${PROVIDER} AND finish = ${first} AND ${is})`;
+  return sql`(CASE
+    WHEN ${firstPrice(meets)} THEN true
+    WHEN ${firstPrice(misses)} THEN false
+    ELSE coalesce(${other}, false)
+  END)`;
 }
 
-// Each printing's one market price, as printingMarketPrice reads it, for the printings
-// `among` lists, joined to the printing `scryfallId` as joinedMarketPrice. Postgres reads
-// every price once for a long list and looks each printing up for a short one, far less
-// than printingMarketPrice on each printing reads.
-export function joinPrintingMarketPrices(scryfallId: SQL, among: SQL): SQL {
-  const prices = marketPricesByFinish(PRINTING_PRICE_ORDER, among);
-  return sql`LEFT JOIN ${prices} AS market ON market.scryfall_id = ${scryfallId}`;
-}
-
-export const joinedMarketPrice: SQL = sql`market.price`;
-
-export function marketPricesByFinish(finishes: readonly Finish[], among?: SQL): SQL {
-  const finishList = sql.join(
-    finishes.map((finish) => sql`${finish}`),
-    sql`, `,
+// The same one price for many printings, to join as `JOIN ${prices}`: Postgres reads every
+// price once for a long list and looks each printing up for a short one, far less than
+// printingMarketPrice on each printing reads. `among` lists the printings, when not all.
+export function joinableMarketPrice(
+  printing: PrintingFinishes,
+  { finishes = PRINTING_PRICE_ORDER, among }: { finishes?: readonly Finish[]; among?: SQL },
+): { prices: SQL; price: SQL } {
+  const byFinish = finishes.map(
+    (finish) => sql`min(price) FILTER (WHERE finish = ${finish}) AS ${sql.identifier(finish)}`,
   );
-  const inOrder = finishes.map((finish) => sql`min(price) FILTER (WHERE finish = ${finish})`);
-  const prices = sql.join(inOrder, sql`, `);
+  const inOrder = finishes.map(
+    (finish) =>
+      sql`CASE WHEN ${finishListed(printing, sql`${finish}`)} THEN market.${sql.identifier(finish)} END`,
+  );
   const listed = among ? sql` AND scryfall_id IN (${among})` : sql``;
-  return sql`(
-    SELECT scryfall_id, COALESCE(${prices}) AS price
-    FROM card_price
-    WHERE provider = ${PROVIDER} AND finish IN (${finishList})${listed}
-      AND ${FINISH_LISTED}
-    GROUP BY scryfall_id
-  )`;
+  return {
+    prices: sql`(
+      SELECT scryfall_id, ${sql.join(byFinish, sql`, `)}
+      FROM card_price
+      WHERE provider = ${PROVIDER}${listed}
+      GROUP BY scryfall_id
+    ) AS market ON market.scryfall_id = ${printing.scryfallId}`,
+    price: sql`COALESCE(${sql.join(inOrder, sql`, `)})`,
+  };
 }
 
 export interface PrintingMarketPrice {
@@ -273,13 +296,14 @@ export interface PrintingMarketPrice {
 
 export type PrintingMarketPrices = Partial<Record<Finish, PrintingMarketPrice>>;
 
-export function currentMarketPrices(printingId: SQLWrapper, finishes: SQLWrapper): SQL {
+export function currentMarketPrices(printing: PrintingFinishes): SQL {
   return sql`(
     SELECT COALESCE(json_object_agg(finish, json_build_object(
       'price', price::text, 'priceDate', price_date
     )), '{}'::json)
     FROM card_price
-    WHERE scryfall_id = ${printingId} AND provider = ${PROVIDER} AND ${finishes} ? finish
+    WHERE scryfall_id = ${printing.scryfallId} AND provider = ${PROVIDER}
+      AND ${finishListed(printing, sql`finish`)}
   )`;
 }
 
@@ -303,9 +327,12 @@ export async function printingMarketPrices(
   const found = await rows<PriceRow>(
     db,
     sql`
-      SELECT scryfall_id::text, finish, price::text, price_date::text
+      SELECT card_price.scryfall_id::text, card_price.finish, card_price.price::text,
+        card_price.price_date::text
       FROM card_price
-      WHERE provider = ${PROVIDER} AND scryfall_id IN (${idList}) AND ${FINISH_LISTED}
+      JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = card_price.scryfall_id
+      WHERE card_price.provider = ${PROVIDER} AND card_price.scryfall_id IN (${idList})
+        AND ${finishListed(cardPrinting, sql`card_price.finish`)}
     `,
   );
   for (const row of found) {

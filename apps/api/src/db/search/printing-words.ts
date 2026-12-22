@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { foldAeLigature, foldName, holdsControlCharacter } from "@/db/fold";
-import { marketPricesByFinish } from "@/db/prices";
+import { joinableMarketPrice } from "@/db/prices";
 import { cardPrinting, cardSet, type Finish } from "@/db/schema";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { readDate } from "@/lib/search/dates";
@@ -301,7 +301,7 @@ function countIs(count: SQL, printings: typeof shown, term: Term): SQL {
 // It reads the nonfoil market price, else the foil, never the etched, unlike usd.
 const CHEAPEST_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil"];
 
-const priced = marketPricesByFinish(CHEAPEST_PRICE_ORDER);
+const priced = joinableMarketPrice(cardPrinting, { finishes: CHEAPEST_PRICE_ORDER });
 
 // A card's lowest market price leaves out its printings in memorabilia sets, as
 // Scryfall's does, though a memorabilia printing at that price is found. So a card priced
@@ -313,10 +313,10 @@ const notMemorabilia = sql`NOT ${memorabilia}`;
 // cardsWhose, so Postgres hashes the list.
 const cheapestPrinting: SQL = sql`(${cardPrinting.scryfallId} IN (
   SELECT scryfall_id FROM (
-    SELECT ${cardPrinting.scryfallId} AS scryfall_id, priced.price,
-      min(priced.price) FILTER (WHERE ${notMemorabilia}) OVER (PARTITION BY ${cardKey}) AS lowest
+    SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${priced.price} AS price,
+      min(${priced.price}) FILTER (WHERE ${notMemorabilia}) OVER (PARTITION BY ${cardKey}) AS lowest
     FROM ${cardPrinting}
-    JOIN ${priced} AS priced ON priced.scryfall_id = ${cardPrinting.scryfallId}
+    JOIN ${priced.prices}
     WHERE ${isShown}
   ) AS each_printing
   WHERE price = lowest)) IS TRUE`;

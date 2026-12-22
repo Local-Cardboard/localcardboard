@@ -40,7 +40,7 @@ export function databaseFactsProblem(facts: { localSocket: boolean; label: strin
 async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
   const finish = sql`(${cardPrinting.data}->'finishes'->>0)`;
   const pick = sql`hashtext(${shop.slug} || ${cardPrinting.scryfallId}::text)`;
-  const price = marketPrice(cardPrinting.scryfallId, finish);
+  const price = marketPrice(cardPrinting, finish);
   const finishList = sql.join(
     finishes.map((name) => sql`${name}`),
     sql`, `,

@@ -230,6 +230,26 @@ it("uses the search preference to order price ties without dropping any", async 
   }
 });
 
+it("leaves a removed finish's market price out of the offer (LCB-360)", async () => {
+  await loadStock(database, [cheap, { ...cheap, scryfallId: printing }]);
+  const matches = async (q: string) =>
+    (await open({ ...selection, q })).offer?.matches.map((line) => line.scryfallId);
+  const listFinishes = (finishes: string) =>
+    database.db.execute(sql`UPDATE card_printing
+      SET data = jsonb_set(data, '{finishes}', ${finishes}::text::jsonb)
+      WHERE scryfall_id = ${older}`);
+  expect(await matches("bolt usd=2")).toEqual([older]);
+  expect(await matches("bolt prefer:usd-low")).toEqual([older, printing]);
+  try {
+    await listFinishes('["foil"]');
+    expect(await matches("bolt usd=2")).toEqual([]);
+    // Its foil's $20.00 counts now, above the other printing's $5.00.
+    expect(await matches("bolt prefer:usd-low")).toEqual([printing, older]);
+  } finally {
+    await listFinishes('["nonfoil", "foil"]');
+  }
+});
+
 it("keeps the selected printing or artwork and never crosses a card sharing that art", async () => {
   await loadStock(database, [
     cheap,

@@ -154,18 +154,26 @@ describe("a finish the printing no longer comes in", () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, shopPrice: "8.00" }]);
     const answers = async () => ({
       copy: await names("shock usd=9"),
+      notCopy: await names("shock -usd=9"),
       printing: await names("shock usd=9 include:unstocked"),
+      nextFinish: await names("shock usd=3 include:unstocked"),
       stat: await names("shock usdfoil>mv include:unstocked"),
       foil: await names("shock usdfoil=3 include:unstocked"),
+      cheapest: await names("shock cheapest:usd include:unstocked"),
       order: await names("(shock or tutor) order:usd include:unstocked"),
+      orderNewest: await names("(shock or tutor) order:usd prefer:newest include:unstocked"),
       shopPrice: await names("shock shopprice=8"),
     });
     const both = {
       copy: ["Shock"],
+      notCopy: [],
       printing: ["Shock"],
+      nextFinish: [],
       stat: ["Shock"],
       foil: ["Shock"],
+      cheapest: ["Shock"],
       order: ["Shock", "Sylvan Tutor"],
+      orderNewest: ["Shock", "Sylvan Tutor"],
       shopPrice: ["Shock"],
     };
     expect(await answers()).toEqual(both);
@@ -173,11 +181,26 @@ describe("a finish the printing no longer comes in", () => {
     expect(await answers()).toEqual({
       ...both,
       copy: [],
+      notCopy: ["Shock"],
       printing: [],
+      nextFinish: ["Shock"],
       order: ["Sylvan Tutor", "Shock"],
+      orderNewest: ["Sylvan Tutor", "Shock"],
     });
     await listFinishes(shock, ["nonfoil"]);
     expect(await answers()).toEqual({ ...both, stat: [], foil: [] });
+    await listFinishes(shock, ["etched"]);
+    expect(await answers()).toEqual({
+      ...both,
+      copy: [],
+      notCopy: ["Shock"],
+      printing: [],
+      stat: [],
+      foil: [],
+      cheapest: [],
+      order: ["Sylvan Tutor", "Shock"],
+      orderNewest: ["Sylvan Tutor", "Shock"],
+    });
     await listFinishes(shock, ["nonfoil", "foil"]);
     expect(await answers()).toEqual(both);
   });

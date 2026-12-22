@@ -39,7 +39,7 @@ export function pricedPrintingJson(id: SQL): SQL {
   return sql`(
     SELECT row_to_json(chosen) FROM (
       SELECT ${printingFields},
-        ${currentMarketPrices(cardPrinting.scryfallId, cardPrinting.finishes)} AS market_prices
+        ${currentMarketPrices(cardPrinting)} AS market_prices
       FROM ${cardPrinting} WHERE ${cardPrinting.scryfallId} = ${id}
     ) chosen
   )`;
