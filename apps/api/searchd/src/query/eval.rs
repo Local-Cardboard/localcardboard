@@ -1418,7 +1418,7 @@ mod tests {
             remap(column, &new_id);
         }
         let (_dir, loaded) = open(card, stock);
-        let (card, stock) = (loaded.card_view().unwrap(), loaded.stock().unwrap());
+        let (card, stock) = (loaded.card_view(), loaded.stock());
         let query = |time| {
             Q::new(
                 &loaded,

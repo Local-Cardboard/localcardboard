@@ -510,8 +510,8 @@ mod tests {
     fn name_index_matches_scan_on_generated_words() {
         let rows = test_rows();
         let (_dir, loaded) = build_snapshot(&rows);
-        let card = loaded.card_view().unwrap();
-        let stock = loaded.stock().unwrap();
+        let card = loaded.card_view();
+        let stock = loaded.stock();
         let req = json!({ "today": 20_000 });
         let mut q = Q::new(
             &loaded,
@@ -615,8 +615,8 @@ mod tests {
     fn unhandled_words_and_narrow_domains_use_scan_path() {
         let rows = test_rows();
         let (_dir, loaded) = build_snapshot(&rows);
-        let card = loaded.card_view().unwrap();
-        let stock = loaded.stock().unwrap();
+        let card = loaded.card_view();
+        let stock = loaded.stock();
         let req = json!({ "today": 20_000 });
         let mut q = Q::new(
             &loaded,
@@ -702,8 +702,8 @@ mod tests {
     #[test]
     fn empty_and_all_null_snapshots_do_not_panic() {
         let (_dir, empty) = build_snapshot(&[]);
-        let card = empty.card_view().unwrap();
-        let stock = empty.stock().unwrap();
+        let card = empty.card_view();
+        let stock = empty.stock();
         let req = json!({ "today": 20_000 });
         let q = Q::new(
             &empty,
@@ -725,8 +725,8 @@ mod tests {
             })
             .collect();
         let (_dir2, nulls) = build_snapshot(&all_null);
-        let card = nulls.card_view().unwrap();
-        let stock = nulls.stock().unwrap();
+        let card = nulls.card_view();
+        let stock = nulls.stock();
         let mut q = Q::new(
             &nulls,
             &card,
@@ -751,8 +751,8 @@ mod tests {
     fn stops_when_clock_has_expired() {
         let rows = test_rows();
         let (_dir, loaded) = build_snapshot(&rows);
-        let card = loaded.card_view().unwrap();
-        let stock = loaded.stock().unwrap();
+        let card = loaded.card_view();
+        let stock = loaded.stock();
         let req = json!({ "today": 20_000 });
         let clock = Clock::new(Duration::ZERO);
         std::thread::sleep(Duration::from_millis(2));

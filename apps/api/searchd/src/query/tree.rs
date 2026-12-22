@@ -262,7 +262,7 @@ mod tests {
     fn groups_follow_three_valued_logic() {
         let (card, stock) = blank_sections(1);
         let (_dir, loaded) = open(card, stock);
-        let (card, stock) = (loaded.card_view().unwrap(), loaded.stock().unwrap());
+        let (card, stock) = (loaded.card_view(), loaded.stock());
         let clock = Clock::new(Duration::from_secs(60));
         let mut q = Q::new(&loaded, &card, &stock, &json!({ "today": 0 }), clock).unwrap();
         let trees = [

@@ -309,7 +309,7 @@ mod tests {
         ops: impl IntoIterator<Item = Value>,
         want: impl Fn(&mut Q, &Op, bool) -> Bits,
     ) {
-        let (card, stock) = (loaded.card_view().unwrap(), loaded.stock().unwrap());
+        let (card, stock) = (loaded.card_view(), loaded.stock());
         let clock = Clock::new(Duration::from_secs(60));
         let mut q = Q::new(loaded, &card, &stock, &json!({ "today": 0 }), clock).unwrap();
         let every = q.all();

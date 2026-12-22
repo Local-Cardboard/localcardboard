@@ -114,12 +114,12 @@ impl LoadedSnapshot {
         &self.snapshot.directory().generation
     }
 
-    pub fn card_view(&self) -> Result<CardView<'_>> {
-        Ok(self.card)
+    pub fn card_view(&self) -> CardView<'_> {
+        self.card
     }
 
-    pub fn stock(&self) -> Result<StockView<'_>> {
-        Ok(self.stock)
+    pub fn stock(&self) -> StockView<'_> {
+        self.stock
     }
 
     pub fn meta_json(&self) -> Result<&str> {

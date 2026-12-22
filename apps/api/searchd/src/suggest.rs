@@ -144,7 +144,7 @@ mod tests {
         })
         .unwrap();
         let loaded = LoadedSnapshot::open(&snapshot).unwrap();
-        let card = loaded.card_view().unwrap();
+        let card = loaded.card_view();
         let req = json!({
             "typedFolded": "brainstrom",
             "typedSpaced": "brainstrom",

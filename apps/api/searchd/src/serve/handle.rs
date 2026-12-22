@@ -56,10 +56,6 @@ pub fn error_reply(id: Option<&Value>, message: &str, extra: &str) -> Vec<u8> {
     finish(out, began)
 }
 
-fn stop_of(error: crate::Error) -> Stop {
-    Stop::Fail(error.0)
-}
-
 fn check_generation(loaded: &LoadedSnapshot, req: &Value) -> Res<()> {
     match req.get("gen") {
         None => Ok(()),
@@ -109,17 +105,17 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
     let limit = time_left(req, queued)?;
     match op {
         "search" => {
-            let card = loaded.card_view().map_err(stop_of)?;
-            let stock = loaded.stock().map_err(stop_of)?;
+            let card = loaded.card_view();
+            let stock = loaded.stock();
             let mut q = Q::new(loaded, &card, &stock, req, Clock::new(limit))?;
             search::search(&mut q, req, out)
         }
         "suggest" => {
-            let card = loaded.card_view().map_err(stop_of)?;
+            let card = loaded.card_view();
             let prefixes = &loaded.suggest_prefixes;
             suggest::suggest(&card, prefixes, &mut Clock::new(limit), req, out)
         }
-        "tags" => tags(loaded, &loaded.card_view().map_err(stop_of)?, req, out),
+        "tags" => tags(loaded, &loaded.card_view(), req, out),
         "regex_check" => {
             out.extend_from_slice(b"\"ok\":true,\"problems\":[");
             for (k, pattern) in need_arr(req, "patterns")?.iter().enumerate() {
@@ -142,7 +138,7 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
                 lat: need_num(req, "lat")?,
                 lng: need_num(req, "lng")?,
             };
-            let stock = loaded.stock().map_err(stop_of)?;
+            let stock = loaded.stock();
             out.extend_from_slice(b"\"ok\":true,\"metres\":[");
             for k in 0..stock.shop_id.len() {
                 if k > 0 {

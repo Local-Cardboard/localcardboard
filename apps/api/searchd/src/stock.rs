@@ -298,7 +298,7 @@ mod tests {
                 .push(price.unwrap_or(l as i64 * 37 % 5000));
         }
         let (_dir, loaded) = open(card, stock);
-        let (card, s) = (loaded.card_view().unwrap(), loaded.stock().unwrap());
+        let (card, s) = (loaded.card_view(), loaded.stock());
         let clock = Clock::new(Duration::from_secs(60));
         let mut q = Q::new(&loaded, &card, &s, &json!({ "today": 0 }), clock).unwrap();
         let every = ones_below(1350);
