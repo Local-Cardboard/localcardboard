@@ -265,17 +265,22 @@ sections! {
         idx_ci_mask_bits: u64 = "idx.ci.mask_bits",
         idx_ci_null: u64 = "idx.ci.null",
 
-        /// Produced-mana index (`produces:`): 64 value rows (0..63) and null mask.
-        idx_pm_val_bits: u64 = "idx.pm.val_bits",
+        /// Produced-mana index (`produces:`): 64-entry hybrid dense/sparse index (0..63)
+        /// and null mask.
+        idx_pm_dense: i32 = "idx.pm.dense",
+        idx_pm_bits: u64 = "idx.pm.bits",
+        idx_pm_post_off: u32 = "idx.pm.post_off",
+        idx_pm_post_items: u32 = "idx.pm.post_items",
         idx_pm_null: u64 = "idx.pm.null",
 
-        /// Face-stat indexes for `[mv, pow, tou, loy]`: 5 offsets into sorted distinct
-        /// values and matching `>=`, `<=`, `==` printing bitsets, plus 4 `mvParity` rows.
+        /// Face-stat indexes for `[mv, pow, tou, loy]`: 5 offsets into `K` sorted distinct
+        /// values, `3 * K` hybrid dense/sparse rows (`[ge, le, eq]`), plus 4 `mvParity` rows.
         idx_stat_off: u32 = "idx.stat.off",
         idx_stat_vals: f64 = "idx.stat.vals",
-        idx_stat_ge: u64 = "idx.stat.ge",
-        idx_stat_le: u64 = "idx.stat.le",
-        idx_stat_eq: u64 = "idx.stat.eq",
+        idx_stat_dense: i32 = "idx.stat.dense",
+        idx_stat_bits: u64 = "idx.stat.bits",
+        idx_stat_post_off: u32 = "idx.stat.post_off",
+        idx_stat_post_items: u32 = "idx.stat.post_items",
         idx_mv_parity: u64 = "idx.mv.parity",
 
         /// Plain-name index: 36 single-char bitsets (`0-9`, `a-z`), 2 `base_f` bitsets

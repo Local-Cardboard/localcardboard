@@ -699,7 +699,7 @@ fn eval_colour_byte_indexed<'a>(
         }
         return Some(Cow::Owned(if want ^ use_comp { acc } else { negate(&acc) }));
     }
-    if std::ptr::eq(col.as_ptr(), c.p_produced_mana.as_ptr()) && !c.idx_pm_val_bits.is_empty() {
+    if std::ptr::eq(col.as_ptr(), c.p_produced_mana.as_ptr()) && !c.idx_pm_dense.is_empty() {
         let null = c.idx_pm_null;
         let mut tmask = 0u64;
         for (v, &hit) in table[..64].iter().enumerate() {
@@ -724,12 +724,36 @@ fn eval_colour_byte_indexed<'a>(
         }
         if tmask.count_ones() == 1 {
             let v = tmask.trailing_zeros() as usize;
-            let slice = &c.idx_pm_val_bits[v * w..(v + 1) * w];
-            return Some(if want {
-                Cow::Borrowed(slice)
+            let slot = c.idx_pm_dense[v];
+            if slot >= 0 {
+                let d = slot as usize;
+                let slice = &c.idx_pm_bits[d * w..(d + 1) * w];
+                return Some(if want {
+                    Cow::Borrowed(slice)
+                } else {
+                    Cow::Owned(negate(slice))
+                });
+            }
+            let r = (!slot) as usize;
+            let items = &c.idx_pm_post_items
+                [c.idx_pm_post_off[r] as usize..c.idx_pm_post_off[r + 1] as usize];
+            return Some(Cow::Owned(if want {
+                let mut out = vec![0u64; w];
+                for &p in items {
+                    set(&mut out, p as usize);
+                }
+                out
             } else {
-                Cow::Owned(negate(slice))
-            });
+                let mut out = dom.to_vec();
+                if !null.is_empty() {
+                    bits::and_not(&mut out, null);
+                }
+                for &p in items {
+                    let p = p as usize;
+                    out[p >> 6] &= !(1u64 << (p & 63));
+                }
+                out
+            }));
         }
         let use_comp = tmask.count_ones() > 32;
         let mut m = if use_comp { !tmask } else { tmask };
@@ -737,7 +761,18 @@ fn eval_colour_byte_indexed<'a>(
         while m != 0 {
             let v = m.trailing_zeros() as usize;
             m &= m - 1;
-            bits::or(&mut acc, &c.idx_pm_val_bits[v * w..(v + 1) * w]);
+            let slot = c.idx_pm_dense[v];
+            if slot >= 0 {
+                let d = slot as usize;
+                bits::or(&mut acc, &c.idx_pm_bits[d * w..(d + 1) * w]);
+            } else {
+                let r = (!slot) as usize;
+                for &p in &c.idx_pm_post_items
+                    [c.idx_pm_post_off[r] as usize..c.idx_pm_post_off[r + 1] as usize]
+                {
+                    set(&mut acc, p as usize);
+                }
+            }
         }
         return Some(Cow::Owned(if want ^ use_comp { acc } else { negate(&acc) }));
     }
@@ -787,34 +822,71 @@ fn eval_side_indexed<'a>(
         return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
     }
     let vals = &c.idx_stat_vals[start..end];
+    let k_total = c.idx_stat_vals.len();
     let lo = vals.partition_point(|&v| num.cmp_f64(v) == Some(Ordering::Less));
     let hi = vals.partition_point(|&v| num.cmp_f64(v) != Some(Ordering::Greater));
-    let row = |table: &'a [u64], idx: usize| &table[(start + idx) * w..(start + idx + 1) * w];
-    let finish = |slice: Option<&'a [u64]>| -> Cow<'a, [u64]> {
-        match (slice, want) {
-            (Some(s), true) => Cow::Borrowed(s),
-            (Some(s), false) => {
-                let mut out = dom.to_vec();
-                bits::and_not(&mut out, s);
-                Cow::Owned(out)
+    // `kind`: 0 = ge, 1 = le, 2 = eq.
+    let row_slot = |kind: usize, idx: usize| c.idx_stat_dense[kind * k_total + start + idx];
+    let finish = |entry: Option<i32>| -> Cow<'a, [u64]> {
+        match entry {
+            Some(s) if s >= 0 => {
+                let d = s as usize;
+                let slice = &c.idx_stat_bits[d * w..(d + 1) * w];
+                if want {
+                    Cow::Borrowed(slice)
+                } else {
+                    let mut out = dom.to_vec();
+                    bits::and_not(&mut out, slice);
+                    Cow::Owned(out)
+                }
             }
-            (None, true) => Cow::Owned(q.zeros()),
-            (None, false) => Cow::Owned(dom.to_vec()),
+            Some(s) => {
+                let r = (!s) as usize;
+                let items = &c.idx_stat_post_items
+                    [c.idx_stat_post_off[r] as usize..c.idx_stat_post_off[r + 1] as usize];
+                Cow::Owned(if want {
+                    let mut out = vec![0u64; w];
+                    for &p in items {
+                        set(&mut out, p as usize);
+                    }
+                    out
+                } else {
+                    let mut out = dom.to_vec();
+                    for &p in items {
+                        let p = p as usize;
+                        out[p >> 6] &= !(1u64 << (p & 63));
+                    }
+                    out
+                })
+            }
+            None => Cow::Owned(if want { q.zeros() } else { dom.to_vec() }),
         }
     };
     Some(match by.cmp {
-        Cmp::Ge => finish((lo < vals.len()).then(|| row(c.idx_stat_ge, lo))),
-        Cmp::Gt => finish((hi < vals.len()).then(|| row(c.idx_stat_ge, hi))),
-        Cmp::Le => finish((hi > 0).then(|| row(c.idx_stat_le, hi - 1))),
-        Cmp::Lt => finish((lo > 0).then(|| row(c.idx_stat_le, lo - 1))),
-        Cmp::Eq => finish((lo < hi).then(|| row(c.idx_stat_eq, lo))),
+        Cmp::Ge => finish((lo < vals.len()).then(|| row_slot(0, lo))),
+        Cmp::Gt => finish((hi < vals.len()).then(|| row_slot(0, hi))),
+        Cmp::Le => finish((hi > 0).then(|| row_slot(1, hi - 1))),
+        Cmp::Lt => finish((lo > 0).then(|| row_slot(1, lo - 1))),
+        Cmp::Eq => finish((lo < hi).then(|| row_slot(2, lo))),
         Cmp::Ne => {
-            let left = (lo > 0).then(|| row(c.idx_stat_le, lo - 1));
-            let right = (hi < vals.len()).then(|| row(c.idx_stat_ge, hi));
+            let left = (lo > 0).then(|| row_slot(1, lo - 1));
+            let right = (hi < vals.len()).then(|| row_slot(0, hi));
             match (left, right) {
                 (Some(l), Some(r)) => {
-                    let mut t = l.to_vec();
-                    bits::or(&mut t, r);
+                    let mut t = vec![0u64; w];
+                    for s in [l, r] {
+                        if s >= 0 {
+                            let d = s as usize;
+                            bits::or(&mut t, &c.idx_stat_bits[d * w..(d + 1) * w]);
+                        } else {
+                            let run = (!s) as usize;
+                            for &p in &c.idx_stat_post_items[c.idx_stat_post_off[run] as usize
+                                ..c.idx_stat_post_off[run + 1] as usize]
+                            {
+                                set(&mut t, p as usize);
+                            }
+                        }
+                    }
                     if want {
                         Cow::Owned(t)
                     } else {

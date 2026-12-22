@@ -157,7 +157,7 @@ fn sections(shops: &[Shop], lines: &[StockLine], printings: usize) -> StockSecti
 }
 
 /// Cumulative prefix checkpoints for `idx.line.price_prefix`.
-const PRICE_CHECKPOINTS: usize = 64;
+const PRICE_CHECKPOINTS: usize = 32;
 /// Stock languages appearing on at least this many lines get a full line bitset.
 const LINE_LANG_DENSE_MIN: usize = 1000;
 

@@ -588,9 +588,59 @@ fn check_leaf_indexes(card: &CardView, n: usize, words: usize) -> Result<()> {
         card.idx_ci_mask_keys.len(),
     )?;
     check_opt_null("idx.ci.null", card.idx_ci_null)?;
-    if !card.idx_pm_val_bits.is_empty() {
-        check_bitset_rows("idx.pm.val_bits", card.idx_pm_val_bits, 64)?;
-    }
+    let check_hybrid = |prefix: &str,
+                        dense: &[i32],
+                        bits: &[u64],
+                        post_off: &[u32],
+                        post_items: &[u32],
+                        expected_slots: Option<usize>|
+     -> Result<()> {
+        offsets(&format!("{prefix}.post"), post_off, post_items.len())?;
+        if let Some(want) = expected_slots
+            && dense.len() != want
+        {
+            bail!(
+                "section {prefix}.dense holds {} items, not {want}",
+                dense.len()
+            );
+        }
+        let sparse_runs = post_off.len() - 1;
+        let dense_rows = if words == 0 {
+            if !bits.is_empty() {
+                bail!("{prefix}.bits is non-empty for 0 printings");
+            }
+            0
+        } else {
+            if !bits.len().is_multiple_of(words) {
+                bail!(
+                    "{prefix}.bits length {} isn't a multiple of {words}",
+                    bits.len()
+                );
+            }
+            bits.len() / words
+        };
+        for &slot in dense {
+            if slot >= 0 {
+                if slot as usize >= dense_rows {
+                    bail!("{prefix}.dense slot {slot} >= {dense_rows}");
+                }
+            } else if (!slot) as usize >= sparse_runs {
+                bail!("{prefix}.dense sparse slot {} >= {sparse_runs}", !slot);
+            }
+        }
+        below(&format!("{prefix}.post_items"), post_items, n as u64, false)?;
+        rising_runs(&format!("{prefix}.post_items"), post_off, post_items)?;
+        zero_tail(&format!("{prefix}.bits"), bits, dense_rows, n)?;
+        Ok(())
+    };
+    check_hybrid(
+        "idx.pm",
+        card.idx_pm_dense,
+        card.idx_pm_bits,
+        card.idx_pm_post_off,
+        card.idx_pm_post_items,
+        (!card.idx_pm_dense.is_empty()).then_some(64),
+    )?;
     check_opt_null("idx.pm.null", card.idx_pm_null)?;
 
     if card.idx_stat_off.len() != 5 {
@@ -607,9 +657,14 @@ fn check_leaf_indexes(card: &CardView, n: usize, words: usize) -> Result<()> {
         }
     }
     let stat_rows = card.idx_stat_vals.len();
-    check_bitset_rows("idx.stat.ge", card.idx_stat_ge, stat_rows)?;
-    check_bitset_rows("idx.stat.le", card.idx_stat_le, stat_rows)?;
-    check_bitset_rows("idx.stat.eq", card.idx_stat_eq, stat_rows)?;
+    check_hybrid(
+        "idx.stat",
+        card.idx_stat_dense,
+        card.idx_stat_bits,
+        card.idx_stat_post_off,
+        card.idx_stat_post_items,
+        Some(stat_rows * 3),
+    )?;
     if !card.idx_mv_parity.is_empty() {
         check_bitset_rows("idx.mv.parity", card.idx_mv_parity, 4)?;
     }

@@ -12,7 +12,8 @@ use crate::{Result, bail};
 /// Words appearing on at least this many printings get a full printing bitset; rarer
 /// words store a sorted list of printing indices.
 const TYPE_DENSE_MIN: usize = 1000;
-const ORACLE_DENSE_MIN: usize = 2500;
+const ORACLE_DENSE_MIN: usize = 3500;
+const HYBRID_DENSE_MIN: usize = 3000;
 
 /// Folds ASCII letters to lowercase plus the two non-ASCII codepoints (`\u{212a}` Kelvin
 /// and `\u{17f}` long s) that Unicode simple case folding maps to ASCII letters.
@@ -150,10 +151,10 @@ fn fill_types(c: &mut CardSections) -> Result<()> {
 
 fn common_colour_masks() -> Vec<u32> {
     let mut masks = Vec::new();
-    // Supersets (`c:r`, `c:rg`, `c>=...`) and subsets (`id:bg`, `c<=...`) for all 5-bit combos.
-    for m in 1u32..32 {
-        let mut sup = 0u32;
-        let mut sub = 0u32;
+    // Single-colour supersets (`c:r`, ...) and subsets (`id:w`, ...).
+    for bit in 0u32..5 {
+        let m = 1u32 << bit;
+        let (mut sup, mut sub) = (0u32, 0u32);
         for v in 0u32..32 {
             if v & m == m {
                 sup |= 1 << v;
@@ -165,28 +166,54 @@ fn common_colour_masks() -> Vec<u32> {
         masks.push(sup);
         masks.push(sub);
     }
-    // Colour counts (`c:m` = >=2, `c=2`, `c<=1`, etc.).
-    for k in 1u32..=5 {
-        let (mut ge, mut eq, mut le) = (0u32, 0u32, 0u32);
-        for v in 0u32..32 {
-            let cnt = v.count_ones();
-            if cnt >= k {
-                ge |= 1 << v;
-            }
-            if cnt == k {
-                eq |= 1 << v;
-            }
-            if cnt <= k {
-                le |= 1 << v;
-            }
+    // Multicolour (`c:m`), monocolour (`c=1`), and at-most-one-colour (`c<=1`).
+    let (mut multi, mut mono, mut le1) = (0u32, 0u32, 0u32);
+    for v in 0u32..32 {
+        let cnt = v.count_ones();
+        if cnt >= 2 {
+            multi |= 1 << v;
         }
-        masks.extend([ge, eq, le]);
+        if cnt == 1 {
+            mono |= 1 << v;
+        }
+        if cnt <= 1 {
+            le1 |= 1 << v;
+        }
     }
+    masks.extend([multi, mono, le1]);
     masks.sort_unstable();
     masks.dedup();
     // Single-bit masks are already served directly from `val_bits[v]`.
     masks.retain(|&m| m.count_ones() > 1);
     masks
+}
+
+fn pack_hybrid_bits(
+    rows: &[Vec<u64>],
+    dense_min: usize,
+) -> (Vec<i32>, Vec<u64>, Vec<u32>, Vec<u32>) {
+    let mut dense = Vec::with_capacity(rows.len());
+    let mut bits = Vec::new();
+    let mut post_off = vec![0u32];
+    let mut post_items = Vec::new();
+    let mut dense_count = 0i32;
+    let mut sparse_count = 0i32;
+    for row in rows {
+        let count: usize = row.iter().map(|w| w.count_ones() as usize).sum();
+        if count >= dense_min && !row.is_empty() {
+            dense.push(dense_count);
+            dense_count += 1;
+            bits.extend_from_slice(row);
+        } else {
+            dense.push(!sparse_count);
+            sparse_count += 1;
+            for p in crate::query::ones(row) {
+                post_items.push(p as u32);
+            }
+            post_off.push(post_items.len() as u32);
+        }
+    }
+    (dense, bits, post_off, post_items)
 }
 
 fn build_mask_bits(val_bits: &[u64], masks: &[u32], words: usize) -> Vec<u64> {
@@ -214,7 +241,10 @@ fn fill_colours(c: &mut CardSections) {
         c.idx_ci_mask_keys = Vec::new();
         c.idx_ci_mask_bits = Vec::new();
         c.idx_ci_null = Vec::new();
-        c.idx_pm_val_bits = Vec::new();
+        c.idx_pm_dense = Vec::new();
+        c.idx_pm_bits = Vec::new();
+        c.idx_pm_post_off = vec![0];
+        c.idx_pm_post_items = Vec::new();
         c.idx_pm_null = Vec::new();
         return;
     }
@@ -284,9 +314,9 @@ fn fill_colours(c: &mut CardSections) {
         c.idx_ci_null = Vec::new();
     }
 
-    // Produced mana (`produces:`): single byte 0..64 per printing.
+    // Produced mana (`produces:`): single byte 0..64 per printing, stored hybrid dense/sparse.
     let mut pm_ok = true;
-    let mut pm_val = vec![0u64; 64 * words];
+    let mut pm_lists: Vec<Vec<u32>> = vec![Vec::new(); 64];
     let mut pm_null = vec![0u64; words];
     let mut pm_any_null = false;
     for (i, &raw) in c.p_produced_mana.iter().enumerate() {
@@ -300,13 +330,41 @@ fn fill_colours(c: &mut CardSections) {
             pm_ok = false;
             break;
         }
-        set(&mut pm_val[v * words..], i);
+        pm_lists[v].push(i as u32);
     }
     if pm_ok {
-        c.idx_pm_val_bits = pm_val;
+        let mut dense = Vec::with_capacity(64);
+        let mut pm_bits = Vec::new();
+        let mut post_off = vec![0u32];
+        let mut post_items = Vec::new();
+        let mut dense_count = 0i32;
+        let mut sparse_count = 0i32;
+        for list in pm_lists {
+            if list.len() >= HYBRID_DENSE_MIN {
+                dense.push(dense_count);
+                dense_count += 1;
+                let base = pm_bits.len();
+                pm_bits.resize(base + words, 0);
+                for &p in &list {
+                    set(&mut pm_bits[base..], p as usize);
+                }
+            } else {
+                dense.push(!sparse_count);
+                sparse_count += 1;
+                post_items.extend_from_slice(&list);
+                post_off.push(post_items.len() as u32);
+            }
+        }
+        c.idx_pm_dense = dense;
+        c.idx_pm_bits = pm_bits;
+        c.idx_pm_post_off = post_off;
+        c.idx_pm_post_items = post_items;
         c.idx_pm_null = if pm_any_null { pm_null } else { Vec::new() };
     } else {
-        c.idx_pm_val_bits = Vec::new();
+        c.idx_pm_dense = Vec::new();
+        c.idx_pm_bits = Vec::new();
+        c.idx_pm_post_off = vec![0];
+        c.idx_pm_post_items = Vec::new();
         c.idx_pm_null = Vec::new();
     }
 }
@@ -316,19 +374,21 @@ fn fill_stats(c: &mut CardSections) {
     let words = n.div_ceil(64);
     let mut stat_off = vec![0u32];
     let mut stat_vals: Vec<f64> = Vec::new();
-    let mut stat_ge: Vec<u64> = Vec::new();
-    let mut stat_le: Vec<u64> = Vec::new();
-    let mut stat_eq: Vec<u64> = Vec::new();
 
     if n == 0 {
         c.idx_stat_off = vec![0; 5];
         c.idx_stat_vals = stat_vals;
-        c.idx_stat_ge = stat_ge;
-        c.idx_stat_le = stat_le;
-        c.idx_stat_eq = stat_eq;
+        c.idx_stat_dense = Vec::new();
+        c.idx_stat_bits = Vec::new();
+        c.idx_stat_post_off = vec![0];
+        c.idx_stat_post_items = Vec::new();
         c.idx_mv_parity = Vec::new();
         return;
     }
+
+    let mut all_ge: Vec<Vec<u64>> = Vec::new();
+    let mut all_le: Vec<Vec<u64>> = Vec::new();
+    let mut all_eq: Vec<Vec<u64>> = Vec::new();
 
     for col in [&c.p_f_mv, &c.p_f_pow, &c.p_f_tou, &c.p_f_loy] {
         let mut vals: Vec<f64> = Vec::new();
@@ -346,7 +406,7 @@ fn fill_stats(c: &mut CardSections) {
         vals.sort_by(f64::total_cmp);
         vals.dedup();
         let k = vals.len();
-        let mut eq = vec![0u64; k * words];
+        let mut eq: Vec<Vec<u64>> = vec![vec![0u64; words]; k];
         for (i, &tid) in col.iter().enumerate() {
             if tid < 0 {
                 continue;
@@ -358,26 +418,33 @@ fn fill_stats(c: &mut CardSections) {
                 }
                 let norm = if v == 0.0 { 0.0 } else { v };
                 let at = vals.binary_search_by(|x| x.total_cmp(&norm)).unwrap();
-                set(&mut eq[at * words..], i);
+                set(&mut eq[at], i);
             }
         }
         // Prefix OR -> `le[r]` (any face <= vals[r]); suffix OR -> `ge[r]` (any face >= vals[r]).
         let mut le = eq.clone();
         for r in 1..k {
-            let (prev, rest) = le.split_at_mut(r * words);
-            bits::or(&mut rest[..words], &prev[(r - 1) * words..]);
+            let (prev, rest) = le.split_at_mut(r);
+            bits::or(&mut rest[0], &prev[r - 1]);
         }
         let mut ge = eq.clone();
         for r in (0..k.saturating_sub(1)).rev() {
-            let (left, right) = ge.split_at_mut((r + 1) * words);
-            bits::or(&mut left[r * words..], &right[..words]);
+            let (left, right) = ge.split_at_mut(r + 1);
+            bits::or(&mut left[r], &right[0]);
         }
         stat_vals.extend_from_slice(&vals);
-        stat_ge.extend_from_slice(&ge);
-        stat_le.extend_from_slice(&le);
-        stat_eq.extend_from_slice(&eq);
+        all_ge.extend(ge);
+        all_le.extend(le);
+        all_eq.extend(eq);
         stat_off.push(stat_vals.len() as u32);
     }
+
+    let mut all_rows = Vec::with_capacity(stat_vals.len() * 3);
+    all_rows.extend(all_ge);
+    all_rows.extend(all_le);
+    all_rows.extend(all_eq);
+    let (stat_dense, stat_bits, stat_post_off, stat_post_items) =
+        pack_hybrid_bits(&all_rows, HYBRID_DENSE_MIN);
 
     // MvParity: [rem=0 neg=false, rem=1 neg=false, rem=0 neg=true, rem=1 neg=true].
     let mut parity = vec![0u64; 4 * words];
@@ -406,9 +473,10 @@ fn fill_stats(c: &mut CardSections) {
 
     c.idx_stat_off = stat_off;
     c.idx_stat_vals = stat_vals;
-    c.idx_stat_ge = stat_ge;
-    c.idx_stat_le = stat_le;
-    c.idx_stat_eq = stat_eq;
+    c.idx_stat_dense = stat_dense;
+    c.idx_stat_bits = stat_bits;
+    c.idx_stat_post_off = stat_post_off;
+    c.idx_stat_post_items = stat_post_items;
     c.idx_mv_parity = parity;
 }
 
