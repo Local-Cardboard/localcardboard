@@ -3,218 +3,76 @@ use std::num::NonZeroU32;
 
 use memchr::memmem;
 
-use super::{Bits, F, NUL, Q, Res, T, and3, bits, get, or3, set, tri};
-use crate::layout::CardView;
+use super::texts::{Texts, Trigrams};
+use super::{F, NUL, Q, Res, T, and3, bits, get, or3, set, tri};
+use crate::layout::{CardIndex, CardView};
 use crate::loaded;
 
-/// Maps an ASCII digit or lowercase letter to `0..36`, matching `idx.name.char_bits`.
-#[inline]
-pub fn char_slot(b: u8) -> Option<usize> {
+/// The place of a digit or lowercase letter in CardIndex::NameCharacters.
+pub fn character(b: u8) -> Option<usize> {
     match b {
-        b'0'..=b'9' => Some((b - b'0') as usize),
-        b'a'..=b'z' => Some(10 + (b - b'a') as usize),
+        b'0'..=b'9' => Some(usize::from(b - b'0')),
+        b'a'..=b'z' => Some(10 + usize::from(b - b'a')),
         _ => None,
     }
 }
 
-/// Fast single-character `NamePlain` lookup from snapshot-backed `idx.name.char_bits`.
-pub fn plain_char<'a>(
+/// Answers a name of digits and letters from the snapshot's postings, or None for one
+/// they don't cover.
+fn from_postings<'a>(
     q: &Q<'a>,
     folded: &[u8],
     trigram: bool,
-    more: bool,
     dom: &[u64],
     want: bool,
 ) -> Option<Cow<'a, [u64]>> {
-    if more || trigram || folded.len() != 1 || q.n == 0 {
+    if !folded.iter().all(|&b| character(b).is_some()) {
         return None;
     }
     let c = q.c;
-    if c.idx_name_char_bits.is_empty() || c.idx_name_base_f.is_empty() {
+    let postings = c.postings();
+    let first = |index: CardIndex| postings.terms(index as usize).start;
+    let mut terms = Vec::new();
+    if let [one] = folded
+        && !trigram
+    {
+        terms.push(first(CardIndex::NameCharacters) + character(*one)?);
+    } else if folded.len() >= 3 {
+        let finder = memmem::Finder::new(folded);
+        let names = Trigrams {
+            keys: c.idx_folded_names_keys,
+            off: c.idx_folded_names_off,
+            items: c.idx_folded_names_items,
+        };
+        let holds = |row: &u32| {
+            let id = c.idx_folded_name_ids[*row as usize] as usize;
+            folded.len() == 3 || finder.find(loaded::text(c, id)).is_some()
+        };
+        let names = names.holding(folded).into_iter().filter(holds);
+        terms.extend(names.map(|row| first(CardIndex::Names) + row as usize));
+        let flavors = Texts {
+            off: c.flavors_off,
+            bytes: c.flavors_bytes,
+        };
+        for flavor in flavors.holding(&finder) {
+            let shown = first(CardIndex::Flavors) + 2 * flavor;
+            terms.push(shown);
+            // A search that uses trigrams can't tell about a flavor name that may show.
+            if !want && trigram {
+                terms.push(shown + 1);
+            }
+        }
+    } else {
         return None;
     }
-    let slot = char_slot(folded[0])?;
-    let w = q.w;
-    let slice = &c.idx_name_char_bits[slot * w..(slot + 1) * w];
     Some(if want {
-        Cow::Borrowed(slice)
+        postings.any(terms)
     } else {
-        let mut out = dom.to_vec();
-        bits::and(&mut out, &c.idx_name_base_f[..w]);
-        bits::and_not(&mut out, slice);
-        Cow::Owned(out)
+        let others = first(CardIndex::OtherNames) + usize::from(trigram);
+        postings
+            .none(terms, &bits::both(dom, &postings.any([others])))
+            .into()
     })
-}
-
-pub(super) fn intersect_sorted(a: &[u32], b: &[u32], out: &mut Vec<u32>) {
-    out.clear();
-    if a.is_empty() || b.is_empty() {
-        return;
-    }
-    let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    if large.len() > small.len().saturating_mul(8) {
-        // Galloping binary search when one posting list is much shorter.
-        let mut lo = 0usize;
-        for &x in small {
-            let mut step = 1usize;
-            while lo + step < large.len() && large[lo + step] < x {
-                lo += step;
-                step *= 2;
-            }
-            let hi = (lo + step + 1).min(large.len());
-            lo += large[lo..hi].partition_point(|&v| v < x);
-            if lo >= large.len() {
-                break;
-            }
-            if large[lo] == x {
-                out.push(x);
-                lo += 1;
-            }
-        }
-    } else {
-        let (mut i, mut j) = (0, 0);
-        while i < small.len() && j < large.len() {
-            match small[i].cmp(&large[j]) {
-                std::cmp::Ordering::Equal => {
-                    out.push(small[i]);
-                    i += 1;
-                    j += 1;
-                }
-                std::cmp::Ordering::Less => i += 1,
-                std::cmp::Ordering::Greater => j += 1,
-            }
-        }
-    }
-}
-
-/// Fast trigram-indexed `NamePlain` lookup using `idx.folded_names` and `idx.name.*`.
-fn plain_trigram(
-    q: &mut Q,
-    folded: &[u8],
-    trigram: bool,
-    dom: &[u64],
-    want: bool,
-) -> Option<Res<Bits>> {
-    let c = q.c;
-    let w = q.w;
-    if folded.len() < 3
-        || !folded.iter().all(|&b| char_slot(b).is_some())
-        || c.idx_name_post_off.len() != c.idx_folded_name_ids.len() + 1
-        || c.idx_name_post_off.len() <= 1
-        || c.idx_name_base_f.len() < 2 * w
-        || c.idx_name_flavor_starts.is_empty()
-    {
-        return None;
-    }
-
-    // Look up posting lists for each internal trigram.
-    let mut lists: Vec<&[u32]> = Vec::with_capacity(folded.len() - 2);
-    let mut any_missing = false;
-    for win in folded.windows(3) {
-        let key = u32::from(win[0]) << 16 | u32::from(win[1]) << 8 | u32::from(win[2]);
-        match c.idx_folded_names_keys.binary_search(&key) {
-            Ok(at) => {
-                let s = &c.idx_folded_names_items
-                    [c.idx_folded_names_off[at] as usize..c.idx_folded_names_off[at + 1] as usize];
-                lists.push(s);
-            }
-            Err(_) => {
-                any_missing = true;
-                break;
-            }
-        }
-    }
-
-    let mut out = if want {
-        vec![0u64; w]
-    } else {
-        let base = &c.idx_name_base_f[usize::from(trigram) * w..(usize::from(trigram) + 1) * w];
-        let mut buf = dom.to_vec();
-        bits::and(&mut buf, base);
-        buf
-    };
-
-    let apply_name_row = |out: &mut [u64], row: usize| {
-        let (from, to) = (
-            c.idx_name_post_off[row] as usize,
-            c.idx_name_post_off[row + 1] as usize,
-        );
-        if want {
-            for &p in &c.idx_name_post_items[from..to] {
-                set(out, p as usize);
-            }
-        } else {
-            for &p in &c.idx_name_post_items[from..to] {
-                let p = p as usize;
-                out[p >> 6] &= !(1u64 << (p & 63));
-            }
-        }
-    };
-
-    let finder = memmem::Finder::new(folded);
-    if !any_missing {
-        lists.sort_unstable_by_key(|l| l.len());
-        if lists.len() == 1 {
-            // Length-3 ASCII needle with no spaces: every posting already contains it.
-            for &row in lists[0] {
-                apply_name_row(&mut out, row as usize);
-            }
-        } else {
-            let mut cur = Vec::new();
-            let mut next = Vec::new();
-            intersect_sorted(lists[0], lists[1], &mut cur);
-            for &list in &lists[2..] {
-                if cur.is_empty() {
-                    break;
-                }
-                intersect_sorted(&cur, list, &mut next);
-                std::mem::swap(&mut cur, &mut next);
-            }
-            for &row in &cur {
-                let sid = c.idx_folded_name_ids[row as usize] as usize;
-                if finder.find(loaded::text(c, sid)).is_some() {
-                    apply_name_row(&mut out, row as usize);
-                }
-            }
-        }
-    }
-
-    // Scan the tiny flavor-name haystack (~12 KB for ~618 names).
-    let fl_count = c.idx_name_flavor_starts.len() - 1;
-    let (mut at, mut k) = (0usize, 0usize);
-    while k < fl_count
-        && let Some(found) = finder.find(&c.idx_name_flavor_hay[at..])
-    {
-        let pos = (at + found) as u32;
-        let (mut lo, mut step) = (k, 1usize);
-        while k + step < fl_count && c.idx_name_flavor_starts[k + step] <= pos {
-            lo = k + step;
-            step *= 2;
-        }
-        let hi = (k + step).min(fl_count);
-        k = lo + c.idx_name_flavor_starts[lo..hi].partition_point(|&s| s <= pos) - 1;
-        let (from, to) = (
-            c.idx_name_flavor_post_off[k] as usize,
-            c.idx_name_flavor_post_off[k + 1] as usize,
-        );
-        for &p in &c.idx_name_flavor_post_items[from..to] {
-            let p = p as usize;
-            let pres = c.p_flavor_present[p];
-            if want {
-                if pres == T {
-                    set(&mut out, p);
-                }
-            } else if pres == T || (pres == NUL && trigram) {
-                out[p >> 6] &= !(1u64 << (p & 63));
-            }
-        }
-        at = c.idx_name_flavor_starts[k + 1] as usize;
-        k += 1;
-    }
-    if let Err(e) = q.clock.check() {
-        return Some(Err(e));
-    }
-    Some(Ok(out))
 }
 
 /// Domains with fewer printings than this scan directly instead of scanning every name.
@@ -358,38 +216,35 @@ pub fn fits(q: &Q, folded: &[u8], more: bool, dom: &[u64]) -> bool {
     false
 }
 
-pub fn plain(q: &mut Q, folded: &[u8], trigram: bool, dom: &[u64], want: bool) -> Res<Bits> {
-    if let Some(res) = plain_trigram(q, folded, trigram, dom, want) {
-        return res;
+pub fn plain<'a>(
+    q: &mut Q<'a>,
+    folded: &[u8],
+    trigram: bool,
+    dom: &[u64],
+    want: bool,
+) -> Res<Cow<'a, [u64]>> {
+    if let Some(answer) = from_postings(q, folded, trigram, dom, want) {
+        q.clock.check()?;
+        return Ok(answer);
     }
     let index = q
         .loaded
         .name_index
         .get_or_init(|| NameIndex::of(q.c, q.n, q.w));
     let c = q.c;
-    let texts = index.starts.len() - 1;
     let finder = memmem::Finder::new(folded);
-    let mut hit = vec![0u64; texts.div_ceil(64)];
+    let texts = Texts {
+        off: &index.starts,
+        bytes: &index.hay,
+    };
+    let mut hit = vec![0u64; index.starts.len().div_ceil(64)];
     let mut hits: Vec<u32> = Vec::new();
     let mut touched = 0usize;
-    let (mut at, mut k) = (0usize, 0usize);
-    while k < texts
-        && let Some(found) = finder.find(&index.hay[at..])
-    {
+    for k in texts.holding(&finder) {
         q.clock.tick()?;
-        let pos = (at + found) as u32;
-        let (mut lo, mut step) = (k, 1usize);
-        while k + step < texts && index.starts[k + step] <= pos {
-            lo = k + step;
-            step *= 2;
-        }
-        let hi = (k + step).min(texts);
-        k = lo + index.starts[lo..hi].partition_point(|&s| s <= pos) - 1;
         set(&mut hit, k);
         hits.push(k as u32);
         touched += (index.post_off[k + 1] - index.post_off[k]) as usize;
-        at = index.starts[k + 1] as usize;
-        k += 1;
     }
     q.clock.check()?;
     let tri_of = |slot: Option<NonZeroU32>| match slot {
@@ -407,7 +262,8 @@ pub fn plain(q: &mut Q, folded: &[u8], trigram: bool, dom: &[u64], want: bool) -
         )
     };
     if touched * 8 >= q.n {
-        return super::eval::each(q.w, q.clock.deadline(), dom, want, |i| Ok(value(i)));
+        return super::eval::each(q.w, q.clock.deadline(), dom, want, |i| Ok(value(i)))
+            .map(Cow::Owned);
     }
     let target = if want { T } else { F };
     let mut out = if want {
@@ -434,7 +290,7 @@ pub fn plain(q: &mut Q, folded: &[u8], trigram: bool, dom: &[u64], want: bool) -
             }
         }
     }
-    Ok(out)
+    Ok(out.into())
 }
 
 #[cfg(test)]
@@ -445,15 +301,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::format::{self, Counts, Generation};
     use crate::intern::{Strings, remap};
-    use crate::layout::META_JSON;
     use crate::loaded::LoadedSnapshot;
     use crate::query::eval::{eval_op, name_plain_scan};
     use crate::query::ops::Op;
     use crate::query::tree::{Leaf, Node, matches};
     use crate::query::{Bits, Clock, Stop, ones};
-    use crate::testing::{TempDir, empty_sections};
+    use crate::testing::{TempDir, blank_sections, open, put_strings};
 
     struct Row {
         folded: Option<&'static str>,
@@ -669,7 +523,18 @@ mod tests {
             "مصر",
         ];
         for name in named {
-            rows.push(Row::plain(name));
+            // Folded names are letters, digits and spaces. A flavor name can be anything.
+            let folded = |b: u8| b == b' ' || character(b).is_some();
+            rows.push(if name.bytes().all(folded) {
+                Row::plain(name)
+            } else {
+                Row {
+                    flavor_present: T,
+                    flavor_folded: Some(name),
+                    flavor_matched: Some(name),
+                    ..Row::plain("grizzly bears")
+                }
+            });
         }
 
         let reprints = [
@@ -699,152 +564,25 @@ mod tests {
     }
 
     fn build_snapshot(rows: &[Row]) -> (TempDir, LoadedSnapshot) {
-        let dir = TempDir::new();
-        let path = dir.join("names.bin");
-        let n = rows.len();
-        let words = n.div_ceil(64);
-        let (mut card, mut stock) = empty_sections();
+        let (mut card, stock) = blank_sections(rows.len());
         let mut strings = Strings::default();
-
-        card.p_sid = (0..n)
-            .map(|i| {
-                let mut id = [0u8; 16];
-                id[12..16].copy_from_slice(&(i as u32).to_be_bytes());
-                id
-            })
-            .collect();
-        card.p_card = vec![0; n];
-        card.p_oracle_null = vec![0; n];
-        card.p_name = vec![-1; n];
-        card.row_off = vec![0; n + 1];
-        card.image_off = vec![0; n + 1];
-        card.p_name_rank = vec![0; n];
-        card.p_set_code = vec![-1; n];
-        card.p_own_set = vec![-1; n];
-        card.p_collector_number = vec![-1; n];
-        card.p_collector_value = vec![0.0; n];
-        card.p_setnum_rank = vec![0; n];
-        card.p_released = vec![0; n];
-        card.p_spoiled = vec![0; n];
-        card.p_year = vec![0; n];
-        card.p_lang = vec![-1; n];
-        card.p_promo = vec![0; n];
-        card.p_rarity = vec![-1; n];
-        card.p_edhrec = vec![-1; n];
-        card.p_penny = vec![-1; n];
-        card.p_rarity_place = vec![-1; n];
-        card.p_artist_rank = vec![-1; n];
-        card.p_is_default = vec![1; n];
-        card.p_ub = vec![F; n];
-        card.p_price = vec![-1; n];
-        card.p_price_nonfoil = vec![-1; n];
-        card.p_price_foil = vec![-1; n];
-        card.p_price_etched = vec![-1; n];
-        card.p_mv1 = vec![f64::NAN; n];
-        card.p_power = vec![f64::NAN; n];
-        card.p_toughness = vec![f64::NAN; n];
-        card.p_colour_place = vec![-1; n];
-        card.p_art_key = vec![-1; n];
-        card.p_type_line = vec![-1; n];
-        card.p_f_oracle = vec![-1; n];
-        card.p_f_full = vec![-1; n];
-        card.p_f_tilde = vec![-1; n];
-        card.p_f_tilde_full = vec![-1; n];
-        card.p_f_flavor = vec![-1; n];
-        card.p_front_flavor = vec![-1; n];
-        card.p_layout = vec![-1; n];
-        card.p_folded_keywords = vec![-1; n];
-        card.p_folded_artist = vec![-1; n];
-        card.p_artist_count = vec![-1; n];
-        card.p_watermarks = vec![-1; n];
-        card.p_border = vec![-1; n];
-        card.p_face_colors = vec![-1; n];
-        card.p_color_identity = vec![-1; n];
-        card.p_produced_mana = vec![-1; n];
-        card.p_f_mv = vec![-1; n];
-        card.p_f_pow = vec![-1; n];
-        card.p_f_tou = vec![-1; n];
-        card.p_f_loy = vec![-1; n];
-        card.p_f_cost = vec![-1; n];
-        card.p_f_perm_cost = vec![-1; n];
-        card.p_games = vec![-1; n];
-        card.p_exact_names = vec![-1; n];
-        card.p_name_phrase = vec![-1; n];
-        card.p_flavor_front_phrase = vec![-1; n];
-        card.p_illus_off = vec![0; n + 1];
-
-        for row in rows {
-            card.p_folded_name.push(strings.opt(row.folded));
-            card.p_name_matched.push(strings.opt(row.matched));
-            card.p_flavor_present.push(row.flavor_present);
-            card.p_flavor_folded.push(strings.opt(row.flavor_folded));
-            card.p_flavor_whole_matched
-                .push(strings.opt(row.flavor_matched));
+        for (i, row) in rows.iter().enumerate() {
+            card.p_folded_name[i] = strings.opt(row.folded);
+            card.p_name_matched[i] = strings.opt(row.matched);
+            card.p_flavor_present[i] = row.flavor_present;
+            card.p_flavor_folded[i] = strings.opt(row.flavor_folded);
+            card.p_flavor_whole_matched[i] = strings.opt(row.flavor_matched);
         }
-
-        let (str_bytes, str_off, new_id) = strings.sorted();
-        let str_count = str_off.len() - 1;
-        card.str_bytes = str_bytes;
-        card.str_off = str_off;
-        card.str_flags = vec![0; str_count];
-        for col in [
+        let new_id = put_strings(&mut card, strings);
+        for column in [
             &mut card.p_folded_name,
             &mut card.p_name_matched,
             &mut card.p_flavor_folded,
             &mut card.p_flavor_whole_matched,
         ] {
-            remap(col, &new_id);
+            remap(column, &new_id);
         }
-
-        let mut shown = vec![0u64; words];
-        for i in 0..n {
-            set(&mut shown, i);
-        }
-        card.bits_shown = shown;
-        card.bits_extra = vec![0; words];
-        card.bits_also_a = vec![0; words];
-        card.rank_tail = (0..n as u32).collect();
-        card.rank_oldest = vec![0; n];
-        card.rank_newest = vec![0; n];
-        card.rank_promo = vec![0; n];
-        card.rank_atypical = vec![0; n];
-
-        let cards = if n > 0 { 1 } else { 0 };
-        card.card_key = vec![[1; 16]; cards];
-        card.card_rank = vec![0; cards];
-        card.card_prints = vec![n as i32; cards];
-        card.card_paper_prints = vec![n as i32; cards];
-        card.card_sets = vec![1; cards];
-        card.card_paper_sets = vec![1; cards];
-        card.card_illustrations = vec![1; cards];
-
-        stock.stock_line_start = vec![0; n + 1];
-        stock.stock_with_lines = vec![0; words];
-
-        let generation = Generation::named(42);
-        let counts = Counts {
-            printings: n as u64,
-            words: words as u64,
-            cards: cards as u64,
-            strings: str_count as u64,
-            ..Counts::default()
-        };
-        format::write_atomically(&path, |writer| {
-            card.write(writer)?;
-            writer.end_card_part()?;
-            stock.write(writer)?;
-            let meta = serde_json::to_vec(&json!({
-                "generation": generation,
-                "hiddenTags": [],
-                "closedKeys": [],
-                "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [], "arrived": [] },
-            }))?;
-            writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-            Ok((generation, counts))
-        })
-        .unwrap();
-        let loaded = LoadedSnapshot::open(&path).unwrap();
-        (dir, loaded)
+        open(card, stock)
     }
 
     fn domain_of(w: usize, indices: impl IntoIterator<Item = usize>) -> Bits {
@@ -985,6 +723,7 @@ mod tests {
                         name_plain_scan(&mut q, bytes, bytes, trigram, false, dom, false).unwrap();
                     let idx_t = plain(&mut q, bytes, trigram, dom, true).unwrap();
                     let idx_f = plain(&mut q, bytes, trigram, dom, false).unwrap();
+                    let (idx_t, idx_f) = (bits::both(&idx_t, dom), bits::both(&idx_f, dom));
                     assert_eq!(
                         idx_t, scan_t,
                         "t mismatch for word={word:?} trigram={trigram}"
@@ -1015,7 +754,7 @@ mod tests {
                         true,
                     )
                     .unwrap();
-                    assert_eq!(&*plain_t, &scan_t);
+                    assert_eq!(bits::both(&plain_t, dom), scan_t);
 
                     q.memo = vec![None];
                     let neg_t = matches(
@@ -1029,7 +768,7 @@ mod tests {
                         true,
                     )
                     .unwrap();
-                    assert_eq!(&*neg_t, &scan_f);
+                    assert_eq!(bits::both(&neg_t, dom), scan_f);
 
                     let hits = ones(&idx_t).count();
                     if hits == 0 {
@@ -1131,7 +870,10 @@ mod tests {
         let rf = eval_op(&mut q, &op, &at_bar, false).unwrap();
         let et = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &at_bar, true).unwrap();
         let ef = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &at_bar, false).unwrap();
-        assert_eq!((&*rt, &*rf), (et.as_slice(), ef.as_slice()));
+        let (rt, rf) = (bits::both(&rt, &at_bar), bits::both(&rf, &at_bar));
+        assert_eq!((rt, rf), (et, ef));
+        let spaced = plain(&mut q, b"sol ring", true, &at_bar, true).unwrap();
+        assert_ne!(ones(&spaced).count(), 0);
         assert!(loaded.name_index.get().is_some());
     }
 
@@ -1179,7 +921,7 @@ mod tests {
                 name_plain_scan(&mut q, b"bolt", b"bolt", trigram, false, &dom, false).unwrap();
             let it = plain(&mut q, b"bolt", trigram, &dom, true).unwrap();
             let if_ = plain(&mut q, b"bolt", trigram, &dom, false).unwrap();
-            assert_eq!((it, if_), (st, sf));
+            assert_eq!((it.into_owned(), if_.into_owned()), (st, sf));
         }
     }
 

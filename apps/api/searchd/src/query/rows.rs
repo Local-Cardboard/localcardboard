@@ -81,7 +81,7 @@ pub fn write(
                 if text[15] < TOO_LONG {
                     room.put_some(text, usize::from(text[15]));
                 } else {
-                    let line = s.idx_line_price_lines[rank as usize] as usize;
+                    let line = s.priced_lines[rank as usize] as usize;
                     let text = written(s.stock_shop[line], s.stock_price_cents[line]);
                     room.put(text.as_bytes());
                 }
@@ -257,7 +257,7 @@ mod tests {
             miles: vec![9.0; 12],
         };
         area.miles[11] = 1.5;
-        index_lines(&mut stock, 1);
+        index_lines(&mut stock, 1).unwrap();
         card.row_off = vec![0, 2, 4];
         card.row_json = b"<a<b".to_vec();
         card.image_off = vec![0, 0, 1];

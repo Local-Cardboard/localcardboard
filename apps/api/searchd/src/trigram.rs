@@ -26,6 +26,11 @@ pub fn byte_units(text: &[u8]) -> impl Iterator<Item = u32> + '_ {
     text.iter().map(|&b| u32::from(b))
 }
 
+/// The key of three bytes.
+pub fn key(run: &[u8]) -> u32 {
+    u32::from(run[0]) << 16 | u32::from(run[1]) << 8 | u32::from(run[2])
+}
+
 #[derive(Default)]
 pub struct Index {
     pub keys: Vec<u32>,

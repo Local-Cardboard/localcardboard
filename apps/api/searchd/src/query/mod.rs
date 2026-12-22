@@ -10,6 +10,7 @@ pub mod runs;
 pub mod search;
 pub mod similarity;
 pub mod sort;
+pub mod texts;
 pub mod tree;
 
 use std::borrow::Cow;

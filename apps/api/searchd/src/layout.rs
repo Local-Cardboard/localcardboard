@@ -1,5 +1,6 @@
 use crate::Result;
 use crate::format::{Snapshot, Writer};
+use crate::postings::Postings;
 
 /// True for a section holding one row per printing.
 pub fn is_printing_column(name: &str) -> bool {
@@ -38,11 +39,11 @@ macro_rules! sections {
                 $view { $($field: &self.$field,)* }
             }
 
-            /// Gives every empty section `chosen` names `rows` rows of zeros.
+            /// Gives every empty section `chosen` names `rows` rows of nothing.
             #[cfg(test)]
             pub fn fill_empty(&mut self, chosen: impl Fn(&str) -> bool, rows: usize) {
                 $(if chosen($name) && self.$field.is_empty() {
-                    self.$field = vec![bytemuck::Zeroable::zeroed(); rows];
+                    self.$field = vec![crate::testing::Nothing::NOTHING; rows];
                 })*
             }
 
@@ -241,71 +242,29 @@ sections! {
         idx_folded_names_off: u32 = "idx.folded_names.off",
         idx_folded_names_items: u32 = "idx.folded_names.items",
 
-        /// Single-word known types (type line plus `~ is also a`), sorted in byte order.
-        idx_type_word_off: u32 = "idx.type.word_off",
-        idx_type_word_bytes: u8 = "idx.type.word_bytes",
-        /// Per type word: `>= 0` indexes a `words`-wide row in `idx.type.bits`; `< 0`
-        /// indexes `(!slot)` in `idx.type.post_off`.
-        idx_type_dense: i32 = "idx.type.dense",
-        idx_type_bits: u64 = "idx.type.bits",
-        idx_type_post_off: u32 = "idx.type.post_off",
-        idx_type_post_items: u32 = "idx.type.post_items",
-        /// Printings whose `p.type_line` or `p.f_tilde` is null (empty when none are).
-        idx_type_null: u64 = "idx.type.null",
-
-        /// Face-colour index (`c:`): 32 rows (one per 5-bit colour byte 0..31) plus
-        /// sorted precomputed 32-bit truth-table masks (`c:r`, `c:rg`, `c<=ub`, `c:m`, ...).
-        idx_fc_val_bits: u64 = "idx.fc.val_bits",
-        idx_fc_mask_keys: u32 = "idx.fc.mask_keys",
-        idx_fc_mask_bits: u64 = "idx.fc.mask_bits",
-
-        /// Colour-identity index (`id:`): 32 value rows, precomputed masks, and null mask.
-        idx_ci_val_bits: u64 = "idx.ci.val_bits",
-        idx_ci_mask_keys: u32 = "idx.ci.mask_keys",
-        idx_ci_mask_bits: u64 = "idx.ci.mask_bits",
-        idx_ci_null: u64 = "idx.ci.null",
-
-        /// Produced-mana index (`produces:`): 64-entry hybrid dense/sparse index (0..63)
-        /// and null mask.
-        idx_pm_dense: i32 = "idx.pm.dense",
-        idx_pm_bits: u64 = "idx.pm.bits",
-        idx_pm_post_off: u32 = "idx.pm.post_off",
-        idx_pm_post_items: u32 = "idx.pm.post_items",
-        idx_pm_null: u64 = "idx.pm.null",
-
-        /// Face-stat indexes for `[mv, pow, tou, loy]`: 5 offsets into `K` sorted distinct
-        /// values, `3 * K` hybrid dense/sparse rows (`[ge, le, eq]`), plus 4 `mvParity` rows.
-        idx_stat_off: u32 = "idx.stat.off",
-        idx_stat_vals: f64 = "idx.stat.vals",
-        idx_stat_dense: i32 = "idx.stat.dense",
-        idx_stat_bits: u64 = "idx.stat.bits",
-        idx_stat_post_off: u32 = "idx.stat.post_off",
-        idx_stat_post_items: u32 = "idx.stat.post_items",
-        idx_mv_parity: u64 = "idx.mv.parity",
-
-        /// Plain-name index: 36 single-char bitsets (`0-9`, `a-z`), 2 `base_f` bitsets
-        /// (`trigram = false/true`), printing postings for `idx.folded_name_ids`, and a
-        /// compact flavor-name haystack with its printing postings.
-        idx_name_char_bits: u64 = "idx.name.char_bits",
-        idx_name_base_f: u64 = "idx.name.base_f",
-        idx_name_post_off: u32 = "idx.name.post_off",
-        idx_name_post_items: u32 = "idx.name.post_items",
-        idx_name_flavor_hay: u8 = "idx.name.flavor_hay",
-        idx_name_flavor_starts: u32 = "idx.name.flavor_starts",
-        idx_name_flavor_post_off: u32 = "idx.name.flavor_post_off",
-        idx_name_flavor_post_items: u32 = "idx.name.flavor_post_items",
-
-        /// Oracle-text ASCII `[a-z0-9]+` word index (`fOracle` `ilike`): NUL-delimited
-        /// sorted words, 3-byte trigram index over the words, and hybrid printing postings.
-        idx_oracle_word_off: u32 = "idx.oracle.word_off",
-        idx_oracle_word_bytes: u8 = "idx.oracle.word_bytes",
-        idx_oracle_tri_keys: u32 = "idx.oracle.tri_keys",
-        idx_oracle_tri_off: u32 = "idx.oracle.tri_off",
-        idx_oracle_tri_items: u32 = "idx.oracle.tri_items",
-        idx_oracle_dense: i32 = "idx.oracle.dense",
-        idx_oracle_bits: u64 = "idx.oracle.bits",
-        idx_oracle_post_off: u32 = "idx.oracle.post_off",
-        idx_oracle_post_items: u32 = "idx.oracle.post_items",
+        /// Which printings hold each of the terms searches look up (see CardIndex).
+        terms_first: u32 = "terms.first",
+        terms_place: u32 = "terms.place",
+        terms_bits: u64 = "terms.bits",
+        terms_off: u32 = "terms.off",
+        terms_items: u32 = "terms.items",
+        /// The words of CardIndex::Types, in order.
+        types_off: u32 = "types.off",
+        types_bytes: u8 = "types.bytes",
+        /// The values of CardIndex::Stats, in order: mana values, then powers,
+        /// toughnesses and loyalties.
+        stats_off: u32 = "stats.off",
+        stats_values: f64 = "stats.values",
+        /// The flavor names of CardIndex::Flavors, each with a NUL after it.
+        flavors_off: u32 = "flavors.off",
+        flavors_bytes: u8 = "flavors.bytes",
+        /// The words of CardIndex::Oracle in order, each with a NUL after it, and the words
+        /// that hold each three characters.
+        oracle_off: u32 = "oracle.off",
+        oracle_bytes: u8 = "oracle.bytes",
+        oracle_trigram_keys: u32 = "oracle.trigram.keys",
+        oracle_trigram_off: u32 = "oracle.trigram.off",
+        oracle_trigram_items: u32 = "oracle.trigram.items",
     }
 }
 
@@ -339,20 +298,115 @@ sections! {
         /// The printings each shop stocks.
         stock_shop_printings: u64 = "stock.shop_printings",
 
-        /// Priced stock lines (`stock.price_cents >= 0`) sorted by `(cents, line)`,
-        /// cumulative prefix line bitsets at `idx.line.price_cp` (last checkpoint = all
-        /// priced lines), plus finish and language line indexes.
-        idx_line_price_cents: i64 = "idx.line.price_cents",
-        idx_line_price_lines: u32 = "idx.line.price_lines",
-        idx_line_price_cp: u32 = "idx.line.price_cp",
-        idx_line_price_prefix: u64 = "idx.line.price_prefix",
-        idx_line_finish: u64 = "idx.line.finish",
-        idx_line_lang_dense: i32 = "idx.line.lang_dense",
-        idx_line_lang_bits: u64 = "idx.line.lang_bits",
-        idx_line_lang_post_off: u32 = "idx.line.lang_post_off",
-        idx_line_lang_post_items: u32 = "idx.line.lang_post_items",
+        /// The lines with a price, from the lowest up, then by line.
+        priced_lines: u32 = "priced.lines",
+        /// `PRICE_STEPS` bitsets, each of the first lines of `priced_lines`: its first
+        /// 1/`PRICE_STEPS`, then 2, up to all of them.
+        priced_bits: u64 = "priced.bits",
+        /// Which lines hold each of the terms searches look up (see LineIndex).
+        line_terms_first: u32 = "line_terms.first",
+        line_terms_place: u32 = "line_terms.place",
+        line_terms_bits: u64 = "line_terms.bits",
+        line_terms_off: u32 = "line_terms.off",
+        line_terms_items: u32 = "line_terms.items",
     }
 }
+
+/// The indexes of printings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CardIndex {
+    /// The printings whose types aren't known, then those with each type word.
+    Types,
+    /// For each kind of colour: the printings without a value, those with each value, then
+    /// (except for mana) those with a value in each of `COLOUR_MASKS`.
+    FaceColours,
+    Identity,
+    Mana,
+    /// Three terms for each value: the printings with a face at least it, at most it, and
+    /// exactly it.
+    Stats,
+    /// Printings with a face of even mana value, odd, not even and not odd.
+    Parity,
+    /// The printings whose name holds each digit, then each letter.
+    NameCharacters,
+    /// The printings that fail a search for a name no card has, by whether the search
+    /// uses trigrams.
+    OtherNames,
+    /// The printings with each of `idx_folded_name_ids`.
+    Names,
+    /// Two terms for each flavor name: the printings that show it, and those that may.
+    Flavors,
+    /// The printings whose oracle text holds each word.
+    Oracle,
+}
+
+/// The indexes of stock lines.
+#[derive(Clone, Copy)]
+pub enum LineIndex {
+    /// The lines with each finish bit up to `FINISH_ETCHED`.
+    Finishes,
+    /// The lines in each of `stock_langs`.
+    Langs,
+}
+
+impl<'a> CardView<'a> {
+    pub fn postings(&self) -> Postings<'a> {
+        Postings {
+            words: self.bits_shown.len(),
+            first: self.terms_first,
+            place: self.terms_place,
+            bits: self.terms_bits,
+            off: self.terms_off,
+            items: self.terms_items,
+        }
+    }
+}
+
+impl<'a> StockView<'a> {
+    pub fn postings(&self) -> Postings<'a> {
+        Postings {
+            words: self.stock_printing.len().div_ceil(64),
+            first: self.line_terms_first,
+            place: self.line_terms_place,
+            bits: self.line_terms_bits,
+            off: self.line_terms_off,
+            items: self.line_terms_items,
+        }
+    }
+}
+
+pub const PRICE_STEPS: usize = 64;
+
+/// The sets of colour values common searches ask for, a bit for each value: with a colour
+/// (`c:r`), with no other colour (`id:r`), with at most one, exactly one and several.
+/// Changing them changes the format.
+pub const COLOUR_MASKS: [u32; 13] = {
+    let mut masks = [0; 13];
+    let mut value = 0u32;
+    while value < 32 {
+        let bit = 1 << value;
+        let mut colour = 0;
+        while colour < 5 {
+            if value & 1 << colour != 0 {
+                masks[colour] |= bit;
+            }
+            if value & !(1 << colour) == 0 {
+                masks[5 + colour] |= bit;
+            }
+            colour += 1;
+        }
+        match value.count_ones() {
+            0 => masks[10] |= bit,
+            1 => {
+                masks[10] |= bit;
+                masks[11] |= bit;
+            }
+            _ => masks[12] |= bit,
+        }
+        value += 1;
+    }
+    masks
+};
 
 pub const META_JSON: &str = "meta_json";
 

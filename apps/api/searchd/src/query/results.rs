@@ -82,19 +82,22 @@ impl Area {
     /// The rows any shop inside has, from a bitset per shop and one of every shop's rows.
     pub fn union<'b>(
         &self,
-        by_shop: &[u64],
+        by_shop: &'b [u64],
         every: impl FnOnce() -> Cow<'b, [u64]>,
     ) -> Cow<'b, [u64]> {
         if self.inside.iter().all(|&inside| inside) {
             return every();
         }
-        let words = by_shop.len() / self.inside.len();
-        let mut any = vec![0; words];
-        for k in ones_of(&self.inside) {
-            bits::or(&mut any, &by_shop[k * words..(k + 1) * words]);
-        }
-        any.into()
+        shop_rows(by_shop, by_shop.len() / self.inside.len(), &self.inside)
     }
+}
+
+/// The rows any of the chosen shops has, from a bitset of `words` words per shop.
+pub fn shop_rows<'a>(by_shop: &'a [u64], words: usize, chosen: &[bool]) -> Cow<'a, [u64]> {
+    let mut shops = ones_of(chosen).map(|k| &by_shop[k * words..(k + 1) * words]);
+    let mut any = shops.next().map_or(vec![0; words].into(), Cow::Borrowed);
+    shops.for_each(|rows| bits::or(any.to_mut(), rows));
+    any
 }
 
 pub fn ones_of(flags: &[bool]) -> impl Iterator<Item = usize> + '_ {

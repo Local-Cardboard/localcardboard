@@ -233,7 +233,7 @@ mod tests {
                 }
                 stock.stock_shop = vec![0; stock.stock_printing.len()];
                 stock.stock_price_cents = vec![100; stock.stock_printing.len()];
-                index_lines(&mut stock, printings);
+                index_lines(&mut stock, printings).unwrap();
                 let s = stock.view();
                 let by_printing = Lines::of(&s, &card.view());
 

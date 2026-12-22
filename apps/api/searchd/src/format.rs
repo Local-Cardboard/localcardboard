@@ -465,7 +465,7 @@ mod tests {
         file.write_all_at(b"LCBNAT06", 0).unwrap();
         let error = Snapshot::open(&out)
             .err()
-            .expect("a version 5 snapshot was read");
+            .expect("a version 6 snapshot was read");
         assert_eq!(error.0, "not an LCBNAT07 snapshot");
     }
 

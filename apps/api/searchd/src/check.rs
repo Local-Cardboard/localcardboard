@@ -1,7 +1,10 @@
 use serde_json::Value;
 
 use crate::format::Snapshot;
-use crate::layout::{CardView, META_JSON, StockView, is_printing_column};
+use crate::layout::{
+    COLOUR_MASKS, CardView, FINISH_ETCHED, META_JSON, PRICE_STEPS, StockView, is_printing_column,
+};
+use crate::postings::{LISTED, Postings};
 use crate::suggest::index;
 use crate::{Result, bail};
 
@@ -269,15 +272,14 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             card.idx_folded_names_off,
             card.idx_folded_names_items.len(),
         ),
+        ("types", card.types_off, card.types_bytes.len()),
+        ("stats", card.stats_off, card.stats_values.len()),
+        ("flavors", card.flavors_off, card.flavors_bytes.len()),
+        ("oracle", card.oracle_off, card.oracle_bytes.len()),
         (
-            "idx.type.word",
-            card.idx_type_word_off,
-            card.idx_type_word_bytes.len(),
-        ),
-        (
-            "idx.type.post",
-            card.idx_type_post_off,
-            card.idx_type_post_items.len(),
+            "oracle.trigram",
+            card.oracle_trigram_off,
+            card.oracle_trigram_items.len(),
         ),
         (
             "shop.slug",
@@ -471,8 +473,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         zero_tail(name, bits, rows, items)?;
     }
     check_order(&card)?;
-    check_leaf_indexes(&card, n, words)?;
-    check_line_indexes(&stock, counts.lines as usize, line_words)?;
+    check_terms(&card, &stock, n)?;
     check_suggest(&card)?;
     below(
         "stock.price_rank",
@@ -500,435 +501,99 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     Ok(())
 }
 
-fn check_leaf_indexes(card: &CardView, n: usize, words: usize) -> Result<()> {
-    let type_words = card.idx_type_word_off.len() - 1;
-    if card.idx_type_dense.len() != type_words {
-        bail!(
-            "section idx.type.dense holds {} items, not {type_words}",
-            card.idx_type_dense.len()
-        );
+/// Checks that postings give each index as many terms as `terms` does, and that they
+/// hold no row past `rows`.
+fn check_postings(name: &str, postings: &Postings, rows: usize, terms: &[usize]) -> Result<()> {
+    let part = |part: &str| format!("{name}.{part}");
+    let mut starts = vec![0];
+    for count in terms {
+        starts.push(starts[starts.len() - 1] + *count as u32);
     }
-    let word_slices: Vec<&[u8]> = card
-        .idx_type_word_off
-        .windows(2)
-        .map(|w| &card.idx_type_word_bytes[w[0] as usize..w[1] as usize])
-        .collect();
-    ascending("idx.type.word", &word_slices)?;
-    let dense_rows = if words == 0 {
-        if !card.idx_type_bits.is_empty() {
-            bail!("idx.type.bits is non-empty for 0 printings");
+    if postings.first != starts {
+        bail!("{} is {:?}, not {starts:?}", part("first"), postings.first);
+    }
+    let total: usize = terms.iter().sum();
+    if postings.place.len() != total || postings.off.len() != total + 1 {
+        bail!("{name} doesn't have a place and a list for each of its {total} terms");
+    }
+    let mut bitsets = 0;
+    for &place in postings.place.iter().filter(|&&place| place != LISTED) {
+        if place != bitsets {
+            bail!("{} holds {place}, not {bitsets}", part("place"));
         }
-        0
-    } else {
-        if !card.idx_type_bits.len().is_multiple_of(words) {
-            bail!("idx.type.bits length isn't a multiple of {words}");
-        }
-        card.idx_type_bits.len() / words
-    };
-    let sparse_rows = card.idx_type_post_off.len() - 1;
-    for &slot in card.idx_type_dense {
-        if slot >= 0 {
-            if slot as usize >= dense_rows {
-                bail!("idx.type.dense slot {slot} exceeds {dense_rows} rows");
-            }
-        } else {
-            let s = (!slot) as usize;
-            if s >= sparse_rows {
-                bail!("idx.type.dense sparse slot {s} exceeds {sparse_rows} rows");
-            }
-        }
+        bitsets += 1;
     }
-    below(
-        "idx.type.post_items",
-        card.idx_type_post_items,
-        n as u64,
-        false,
-    )?;
-    rising_runs(
-        "idx.type.post_items",
-        card.idx_type_post_off,
-        card.idx_type_post_items,
-    )?;
-    zero_tail("idx.type.bits", card.idx_type_bits, dense_rows, n)?;
-    if !card.idx_type_null.is_empty() {
-        if card.idx_type_null.len() != words {
-            bail!(
-                "section idx.type.null holds {} items, not {words}",
-                card.idx_type_null.len()
-            );
-        }
-        zero_tail("idx.type.null", card.idx_type_null, 1, n)?;
+    if postings.bits.len() != bitsets as usize * postings.words {
+        bail!("{} doesn't hold {bitsets} bitsets", part("bits"));
     }
-    let check_bitset_rows = |name: &str, bits: &[u64], rows: usize| -> Result<()> {
-        if bits.len() != rows * words {
-            bail!(
-                "section {name} holds {} items, not {}",
-                bits.len(),
-                rows * words
-            );
-        }
-        zero_tail(name, bits, rows, n)
-    };
-    let check_opt_null = |name: &str, bits: &[u64]| -> Result<()> {
-        if !bits.is_empty() {
-            check_bitset_rows(name, bits, 1)?;
-        }
-        Ok(())
-    };
-    if !card.idx_fc_val_bits.is_empty() {
-        check_bitset_rows("idx.fc.val_bits", card.idx_fc_val_bits, 32)?;
-    }
-    ascending("idx.fc.mask_keys", card.idx_fc_mask_keys)?;
-    check_bitset_rows(
-        "idx.fc.mask_bits",
-        card.idx_fc_mask_bits,
-        card.idx_fc_mask_keys.len(),
-    )?;
-    if !card.idx_ci_val_bits.is_empty() {
-        check_bitset_rows("idx.ci.val_bits", card.idx_ci_val_bits, 32)?;
-    }
-    ascending("idx.ci.mask_keys", card.idx_ci_mask_keys)?;
-    check_bitset_rows(
-        "idx.ci.mask_bits",
-        card.idx_ci_mask_bits,
-        card.idx_ci_mask_keys.len(),
-    )?;
-    check_opt_null("idx.ci.null", card.idx_ci_null)?;
-    let check_hybrid = |prefix: &str,
-                        dense: &[i32],
-                        bits: &[u64],
-                        post_off: &[u32],
-                        post_items: &[u32],
-                        expected_slots: Option<usize>|
-     -> Result<()> {
-        offsets(&format!("{prefix}.post"), post_off, post_items.len())?;
-        if let Some(want) = expected_slots
-            && dense.len() != want
-        {
-            bail!(
-                "section {prefix}.dense holds {} items, not {want}",
-                dense.len()
-            );
-        }
-        let sparse_runs = post_off.len() - 1;
-        let dense_rows = if words == 0 {
-            if !bits.is_empty() {
-                bail!("{prefix}.bits is non-empty for 0 printings");
-            }
-            0
-        } else {
-            if !bits.len().is_multiple_of(words) {
-                bail!(
-                    "{prefix}.bits length {} isn't a multiple of {words}",
-                    bits.len()
-                );
-            }
-            bits.len() / words
-        };
-        for &slot in dense {
-            if slot >= 0 {
-                if slot as usize >= dense_rows {
-                    bail!("{prefix}.dense slot {slot} >= {dense_rows}");
-                }
-            } else if (!slot) as usize >= sparse_runs {
-                bail!("{prefix}.dense sparse slot {} >= {sparse_runs}", !slot);
-            }
-        }
-        below(&format!("{prefix}.post_items"), post_items, n as u64, false)?;
-        rising_runs(&format!("{prefix}.post_items"), post_off, post_items)?;
-        zero_tail(&format!("{prefix}.bits"), bits, dense_rows, n)?;
-        Ok(())
-    };
-    check_hybrid(
-        "idx.pm",
-        card.idx_pm_dense,
-        card.idx_pm_bits,
-        card.idx_pm_post_off,
-        card.idx_pm_post_items,
-        (!card.idx_pm_dense.is_empty()).then_some(64),
-    )?;
-    check_opt_null("idx.pm.null", card.idx_pm_null)?;
-
-    if card.idx_stat_off.len() != 5 {
-        bail!(
-            "section idx.stat.off holds {} items, not 5",
-            card.idx_stat_off.len()
-        );
-    }
-    offsets("idx.stat", card.idx_stat_off, card.idx_stat_vals.len())?;
-    for w_off in card.idx_stat_off.windows(2) {
-        let vals = &card.idx_stat_vals[w_off[0] as usize..w_off[1] as usize];
-        if vals.iter().any(|v| v.is_nan()) || vals.windows(2).any(|p| p[0] >= p[1]) {
-            bail!("idx.stat.vals run isn't strictly ascending non-NaN");
-        }
-    }
-    let stat_rows = card.idx_stat_vals.len();
-    check_hybrid(
-        "idx.stat",
-        card.idx_stat_dense,
-        card.idx_stat_bits,
-        card.idx_stat_post_off,
-        card.idx_stat_post_items,
-        Some(stat_rows * 3),
-    )?;
-    if !card.idx_mv_parity.is_empty() {
-        check_bitset_rows("idx.mv.parity", card.idx_mv_parity, 4)?;
-    }
-    if !card.idx_name_char_bits.is_empty() {
-        check_bitset_rows("idx.name.char_bits", card.idx_name_char_bits, 36)?;
-    }
-    if !card.idx_name_base_f.is_empty() {
-        check_bitset_rows("idx.name.base_f", card.idx_name_base_f, 2)?;
-    }
-    offsets(
-        "idx.name.post",
-        card.idx_name_post_off,
-        card.idx_name_post_items.len(),
-    )?;
-    if card.idx_name_post_off.len() > 1
-        && card.idx_name_post_off.len() != card.idx_folded_name_ids.len() + 1
-    {
-        bail!(
-            "section idx.name.post_off holds {} offsets for {} folded names",
-            card.idx_name_post_off.len(),
-            card.idx_folded_name_ids.len()
-        );
-    }
-    below(
-        "idx.name.post_items",
-        card.idx_name_post_items,
-        n as u64,
-        false,
-    )?;
-    offsets(
-        "idx.name.flavor_starts",
-        card.idx_name_flavor_starts,
-        card.idx_name_flavor_hay.len(),
-    )?;
-    offsets(
-        "idx.name.flavor_post",
-        card.idx_name_flavor_post_off,
-        card.idx_name_flavor_post_items.len(),
-    )?;
-    if card.idx_name_flavor_starts.len() != card.idx_name_flavor_post_off.len() {
-        bail!(
-            "idx.name.flavor_starts ({}) and idx.name.flavor_post_off ({}) differ",
-            card.idx_name_flavor_starts.len(),
-            card.idx_name_flavor_post_off.len()
-        );
-    }
-    below(
-        "idx.name.flavor_post_items",
-        card.idx_name_flavor_post_items,
-        n as u64,
-        false,
-    )?;
-
-    offsets(
-        "idx.oracle.word",
-        card.idx_oracle_word_off,
-        card.idx_oracle_word_bytes.len(),
-    )?;
-    let oracle_words = card.idx_oracle_word_off.len() - 1;
-    let mut prev_oracle: Option<&[u8]> = None;
-    for w_off in card.idx_oracle_word_off.windows(2) {
-        let raw = &card.idx_oracle_word_bytes[w_off[0] as usize..w_off[1] as usize];
-        let Some((&0, word)) = raw.split_last() else {
-            bail!("idx.oracle.word_bytes entry missing NUL terminator");
-        };
-        if word.is_empty()
-            || !word
-                .iter()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        {
-            bail!("idx.oracle.word_bytes entry isn't lowercase ASCII alphanumeric");
-        }
-        if prev_oracle.is_some_and(|p| p >= word) {
-            bail!("idx.oracle.word_bytes isn't strictly ascending");
-        }
-        prev_oracle = Some(word);
-    }
-    ascending("idx.oracle.tri_keys", card.idx_oracle_tri_keys)?;
-    offsets(
-        "idx.oracle.tri",
-        card.idx_oracle_tri_off,
-        card.idx_oracle_tri_items.len(),
-    )?;
-    if card.idx_oracle_tri_off.len() != card.idx_oracle_tri_keys.len() + 1 {
-        bail!(
-            "section idx.oracle.tri_off holds {} offsets for {} keys",
-            card.idx_oracle_tri_off.len(),
-            card.idx_oracle_tri_keys.len()
-        );
-    }
-    below(
-        "idx.oracle.tri_items",
-        card.idx_oracle_tri_items,
-        oracle_words as u64,
-        false,
-    )?;
-    rising_runs(
-        "idx.oracle.tri_items",
-        card.idx_oracle_tri_off,
-        card.idx_oracle_tri_items,
-    )?;
-    if card.idx_oracle_dense.len() != oracle_words {
-        bail!(
-            "section idx.oracle.dense holds {} items, not {oracle_words}",
-            card.idx_oracle_dense.len()
-        );
-    }
-    offsets(
-        "idx.oracle.post",
-        card.idx_oracle_post_off,
-        card.idx_oracle_post_items.len(),
-    )?;
-    let o_sparse_runs = card.idx_oracle_post_off.len() - 1;
-    let o_dense_rows = if words == 0 {
-        0
-    } else {
-        if !card.idx_oracle_bits.len().is_multiple_of(words) {
-            bail!(
-                "section idx.oracle.bits length {} isn't a multiple of {words}",
-                card.idx_oracle_bits.len()
-            );
-        }
-        card.idx_oracle_bits.len() / words
-    };
-    for &slot in card.idx_oracle_dense {
-        if slot >= 0 {
-            if slot as usize >= o_dense_rows {
-                bail!("idx.oracle.dense slot {slot} >= {o_dense_rows}");
-            }
-        } else if (!slot) as usize >= o_sparse_runs {
-            bail!("idx.oracle.dense sparse slot {} >= {o_sparse_runs}", !slot);
-        }
-    }
-    below(
-        "idx.oracle.post_items",
-        card.idx_oracle_post_items,
-        n as u64,
-        false,
-    )?;
-    rising_runs(
-        "idx.oracle.post_items",
-        card.idx_oracle_post_off,
-        card.idx_oracle_post_items,
-    )?;
-    zero_tail("idx.oracle.bits", card.idx_oracle_bits, o_dense_rows, n)?;
-    Ok(())
+    zero_tail(&part("bits"), postings.bits, bitsets as usize, rows)?;
+    offsets(name, postings.off, postings.items.len())?;
+    below(&part("items"), postings.items, rows as u64, false)?;
+    rising_runs(&part("items"), postings.off, postings.items)
 }
 
-fn check_line_indexes(stock: &StockView, lines: usize, line_words: usize) -> Result<()> {
-    let priced = stock.idx_line_price_cents.len();
-    if stock.idx_line_price_lines.len() != priced {
-        bail!(
-            "idx.line.price_lines holds {} items, not {priced}",
-            stock.idx_line_price_lines.len()
-        );
+/// Checks what searches look terms up in.
+fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<()> {
+    let texts = |off: &[u32]| off.len() - 1;
+    let colours = 1 + 32 + COLOUR_MASKS.len();
+    let (values, oracle_words) = (card.stats_values.len(), texts(card.oracle_off));
+    let terms = [
+        1 + texts(card.types_off),
+        colours,
+        colours,
+        1 + 64,
+        3 * values,
+        4,
+        36,
+        2,
+        card.idx_folded_name_ids.len(),
+        2 * texts(card.flavors_off),
+        oracle_words,
+    ];
+    check_postings("terms", &card.postings(), printings, &terms)?;
+    let words: Vec<&[u8]> = (card.types_off.windows(2))
+        .map(|w| &card.types_bytes[w[0] as usize..w[1] as usize])
+        .collect();
+    ascending("types", &words)?;
+    if card.stats_off.len() != 5 {
+        bail!("stats.off holds {} offsets, not 5", card.stats_off.len());
     }
-    if priced > lines {
-        bail!("idx.line.price_cents holds {priced} items, more than {lines} lines");
-    }
-    if stock.idx_line_price_cents.iter().any(|&c| c < 0)
-        || stock.idx_line_price_cents.windows(2).any(|w| w[0] > w[1])
-    {
-        bail!("idx.line.price_cents isn't ascending non-negative");
-    }
-    below(
-        "idx.line.price_lines",
-        stock.idx_line_price_lines,
-        lines as u64,
-        false,
-    )?;
-    if priced == 0 {
-        if !stock.idx_line_price_cp.is_empty() || !stock.idx_line_price_prefix.is_empty() {
-            bail!("idx.line.price checkpoints present with 0 priced lines");
+    for w in card.stats_off.windows(2) {
+        let values = &card.stats_values[w[0] as usize..w[1] as usize];
+        if !values.is_sorted_by(|a, b| a < b) {
+            bail!("stats.values aren't in order");
         }
-    } else if !stock.idx_line_price_cp.is_empty() {
-        ascending("idx.line.price_cp", stock.idx_line_price_cp)?;
-        if stock.idx_line_price_cp[0] == 0
-            || *stock.idx_line_price_cp.last().unwrap() != priced as u32
-        {
-            bail!("idx.line.price_cp endpoints don't match {priced} priced lines");
-        }
-        let rows = stock.idx_line_price_cp.len();
-        if stock.idx_line_price_prefix.len() != rows * line_words {
-            bail!(
-                "section idx.line.price_prefix holds {} items, not {}",
-                stock.idx_line_price_prefix.len(),
-                rows * line_words
-            );
-        }
-        zero_tail(
-            "idx.line.price_prefix",
-            stock.idx_line_price_prefix,
-            rows,
-            lines,
-        )?;
     }
+    for (name, off, bytes) in [
+        ("flavors", card.flavors_off, card.flavors_bytes),
+        ("oracle", card.oracle_off, card.oracle_bytes),
+    ] {
+        let nuls = memchr::memchr_iter(0, bytes).map(|at| at as u32 + 1);
+        if !nuls.eq(off[1..].iter().copied()) {
+            bail!("{name}'s texts don't each end at their only NUL");
+        }
+    }
+    ascending("oracle.trigram.keys", card.oracle_trigram_keys)?;
+    if card.oracle_trigram_off.len() != card.oracle_trigram_keys.len() + 1 {
+        bail!("oracle.trigram.off doesn't give each key its words");
+    }
+    let (off, items) = (card.oracle_trigram_off, card.oracle_trigram_items);
+    below("oracle.trigram.items", items, oracle_words as u64, false)?;
+    rising_runs("oracle.trigram.items", off, items)?;
 
-    if !stock.idx_line_finish.is_empty() {
-        if stock.idx_line_finish.len() != 3 * line_words {
-            bail!(
-                "section idx.line.finish holds {} items, not {}",
-                stock.idx_line_finish.len(),
-                3 * line_words
-            );
-        }
-        zero_tail("idx.line.finish", stock.idx_line_finish, 3, lines)?;
+    let lines = stock.stock_printing.len();
+    let terms = [usize::from(FINISH_ETCHED) + 1, texts(stock.stock_langs_off)];
+    check_postings("line_terms", &stock.postings(), lines, &terms)?;
+    let priced = stock.priced_lines;
+    below("priced.lines", priced, lines as u64, false)?;
+    let price = |&l: &u32| (stock.stock_price_cents[l as usize], l);
+    if !priced.is_sorted_by(|a, b| price(a) < price(b)) {
+        bail!("priced.lines aren't in price order");
     }
-
-    let langs = stock.stock_langs_off.len().saturating_sub(1);
-    offsets(
-        "idx.line.lang_post",
-        stock.idx_line_lang_post_off,
-        stock.idx_line_lang_post_items.len(),
-    )?;
-    if !stock.idx_line_lang_dense.is_empty() {
-        if stock.idx_line_lang_dense.len() != langs {
-            bail!(
-                "section idx.line.lang_dense holds {} items, not {langs}",
-                stock.idx_line_lang_dense.len()
-            );
-        }
-        let sparse_runs = stock.idx_line_lang_post_off.len() - 1;
-        let dense_rows = if line_words == 0 {
-            0
-        } else {
-            if !stock.idx_line_lang_bits.len().is_multiple_of(line_words) {
-                bail!("idx.line.lang_bits length isn't a multiple of {line_words}");
-            }
-            stock.idx_line_lang_bits.len() / line_words
-        };
-        for &slot in stock.idx_line_lang_dense {
-            if slot >= 0 {
-                if slot as usize >= dense_rows {
-                    bail!("idx.line.lang_dense slot {slot} >= {dense_rows}");
-                }
-            } else if (!slot) as usize >= sparse_runs {
-                bail!("idx.line.lang_dense sparse slot {} >= {sparse_runs}", !slot);
-            }
-        }
-        below(
-            "idx.line.lang_post_items",
-            stock.idx_line_lang_post_items,
-            lines as u64,
-            false,
-        )?;
-        rising_runs(
-            "idx.line.lang_post_items",
-            stock.idx_line_lang_post_off,
-            stock.idx_line_lang_post_items,
-        )?;
-        zero_tail(
-            "idx.line.lang_bits",
-            stock.idx_line_lang_bits,
-            dense_rows,
-            lines,
-        )?;
+    if stock.priced_bits.len() != PRICE_STEPS * lines.div_ceil(64) {
+        bail!("priced.bits doesn't hold {PRICE_STEPS} bitsets");
     }
-    Ok(())
+    zero_tail("priced.bits", stock.priced_bits, PRICE_STEPS, lines)
 }
 
 fn has_arrival_flags(meta: &Value, shops: usize) -> bool {

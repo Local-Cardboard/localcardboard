@@ -1,4 +1,4 @@
-mod assemble;
+pub(crate) mod assemble;
 pub mod index;
 pub mod order;
 mod printings;
@@ -200,7 +200,7 @@ pub fn build(options: &Options) -> Result<Report> {
         "stockQueries": plan.queries.stock,
     });
     meta["shops"] = stock.shops_json();
-    let stock = stock.sections(&assembled.place);
+    let stock = stock.sections(&assembled.place)?;
     let mut counts = assembled.counts;
     counts.shops = stock.shop_id.len() as u64;
     counts.lines = stock.stock_printing.len() as u64;

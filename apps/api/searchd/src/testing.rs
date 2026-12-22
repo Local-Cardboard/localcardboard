@@ -9,8 +9,17 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use crate::layout::{CardSections, StockSections};
-use crate::suggest::index;
+use serde_json::json;
+
+use crate::builder::assemble::string_flags;
+use crate::builder::index;
+use crate::format::{self, Counts, Generation};
+use crate::intern::Strings;
+use crate::layout::{CardSections, META_JSON, StockSections, is_printing_column};
+use crate::loaded::LoadedSnapshot;
+use crate::query::ones_below;
+use crate::stock::index_lines;
+use crate::suggest::index as suggest_index;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -77,10 +86,34 @@ pub fn with_full_queue<T: Send>(address: SocketAddr, op: impl FnOnce() -> T + Se
     })
 }
 
+/// What a column holds for a row that has nothing there.
+pub trait Nothing: Copy {
+    const NOTHING: Self;
+}
+
+macro_rules! nothing {
+    ($($ty:ty = $nothing:expr),*) => {
+        $(impl Nothing for $ty {
+            const NOTHING: Self = $nothing;
+        })*
+    };
+}
+
+nothing!(
+    u8 = 0,
+    u16 = 0,
+    u32 = 0,
+    u64 = 0,
+    i32 = -1,
+    i64 = -1,
+    f64 = f64::NAN,
+    [u8; 16] = [0; 16]
+);
+
 /// Card and stock sections with no rows: each offsets section holds a single 0.
 pub fn empty_sections() -> (CardSections, StockSections) {
     let one = || vec![0u32];
-    let card = CardSections {
+    let mut card = CardSections {
         str_off: one(),
         tup_off: one(),
         ntup_off: one(),
@@ -94,30 +127,86 @@ pub fn empty_sections() -> (CardSections, StockSections) {
         tag_card_off: one(),
         tag_illus_off: one(),
         idx_folded_names_off: one(),
-        idx_type_word_off: one(),
-        idx_type_post_off: one(),
-        idx_pm_post_off: one(),
-        idx_stat_off: vec![0; 5],
-        idx_stat_post_off: one(),
-        idx_name_post_off: one(),
-        idx_name_flavor_starts: one(),
-        idx_name_flavor_post_off: one(),
-        idx_oracle_word_off: one(),
-        idx_oracle_tri_off: one(),
-        idx_oracle_post_off: one(),
         sug_word_off: one(),
-        sug_word_key_off: vec![0; index::buckets(&index::WORD_KEY_BITS) + 1],
-        sug_name_key_off: vec![0; index::buckets(&index::NAME_KEY_BITS) + 1],
+        sug_word_key_off: vec![0; suggest_index::buckets(&suggest_index::WORD_KEY_BITS) + 1],
+        sug_name_key_off: vec![0; suggest_index::buckets(&suggest_index::NAME_KEY_BITS) + 1],
         sug_run_off: one(),
         ..CardSections::default()
     };
-    let stock = StockSections {
+    let mut stock = StockSections {
         shop_slug_off: one(),
         shop_name_off: one(),
         stock_langs_off: one(),
         stock_line_start: one(),
-        idx_line_lang_post_off: one(),
         ..StockSections::default()
     };
+    index::fill(&mut card).unwrap();
+    index_lines(&mut stock, 0).unwrap();
     (card, stock)
+}
+
+/// Sections for `printings` printings of one card that have nothing in any column, and no
+/// stock.
+pub fn blank_sections(printings: usize) -> (CardSections, StockSections) {
+    let (mut card, stock) = empty_sections();
+    card.p_sid = (0..printings as u128).map(u128::to_be_bytes).collect();
+    card.rank_tail = (0..printings as u32).collect();
+    card.fill_empty(is_printing_column, printings);
+    for off in [
+        &mut card.p_illus_off,
+        &mut card.row_off,
+        &mut card.image_off,
+    ] {
+        *off = vec![0; printings + 1];
+    }
+    card.bits_shown = ones_below(printings);
+    card.fill_empty(|name| name.starts_with("bits."), printings.div_ceil(64));
+    card.card_key = vec![[1; 16]];
+    card.fill_empty(|name| name.starts_with("card."), 1);
+    (card, stock)
+}
+
+/// Gives a card part its strings, and says which ID each goes by now.
+pub fn put_strings(card: &mut CardSections, strings: Strings) -> Vec<u32> {
+    let (bytes, off, new_id) = strings.sorted();
+    card.str_flags = string_flags(&bytes, &off);
+    (card.str_bytes, card.str_off) = (bytes, off);
+    new_id
+}
+
+/// Works out the indexes of the sections, writes them and opens them.
+pub fn open(mut card: CardSections, mut stock: StockSections) -> (TempDir, LoadedSnapshot) {
+    index::fill(&mut card).unwrap();
+    index_lines(&mut stock, card.p_sid.len()).unwrap();
+    let counts = Counts {
+        printings: card.p_sid.len() as u64,
+        words: card.bits_shown.len() as u64,
+        cards: card.card_key.len() as u64,
+        strings: card.str_off.len() as u64 - 1,
+        tuples: card.tup_off.len() as u64 - 1,
+        number_tuples: card.ntup_off.len() as u64 - 1,
+        shops: stock.shop_id.len() as u64,
+        lines: stock.stock_printing.len() as u64,
+        ..Counts::default()
+    };
+    let shops = vec![true; stock.shop_id.len()];
+    let generation = Generation::named(1);
+    let meta = json!({
+        "generation": generation,
+        "closedKeys": [],
+        "shops": { "slug": shops, "arrived": shops },
+    });
+    let dir = TempDir::new();
+    let path = dir.join("snapshot.bin");
+    format::write_atomically(&path, |writer| {
+        card.write(writer)?;
+        writer.end_card_part()?;
+        stock.write(writer)?;
+        let meta = serde_json::to_vec(&meta)?;
+        writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
+        Ok((generation, counts))
+    })
+    .unwrap();
+    let loaded = LoadedSnapshot::open(&path).unwrap();
+    (dir, loaded)
 }

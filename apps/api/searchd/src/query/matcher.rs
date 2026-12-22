@@ -106,11 +106,14 @@ impl Matcher {
         }
     }
 
-    pub fn ilike_parts(&self) -> Option<(&str, bool, bool, bool)> {
-        match self {
-            Matcher::Ilike(like) => Some((&like.needle, like.minus, like.ascii, like.ks)),
-            _ => None,
-        }
+    /// The lowercase text this finds in any case, if it's letters and digits alone, so
+    /// that it's always part of one word.
+    pub fn word_part(&self) -> Option<Vec<u8>> {
+        let Matcher::Ilike(like) = self else {
+            return None;
+        };
+        let part = like.needle.to_ascii_lowercase().into_bytes();
+        (!part.is_empty() && part.iter().all(u8::is_ascii_alphanumeric)).then_some(part)
     }
 }
 

@@ -57,7 +57,7 @@ pub fn update(
 
     let generation = Generation::mint()?;
     meta["shops"] = stock.shops_json();
-    let stock = stock.sections(&place);
+    let stock = stock.sections(&place)?;
     meta["stockQueries"] = json!(queries);
     meta["generation"] = json!(&generation);
     meta["stockAtMs"] = json!(now);

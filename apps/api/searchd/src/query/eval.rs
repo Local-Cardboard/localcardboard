@@ -7,9 +7,16 @@ use memchr::memmem;
 use super::bits;
 use super::decimal::ExactNumber;
 use super::matcher::{Matcher, matches, matches_raw};
-use super::ops::{Against, By, Cmp, LangFilter, MANA_CAP, NumCol, Op, Side, colour_bit};
+use super::ops::{
+    Against, By, Cmp, LangFilter, MANA_CAP, NumCol, ORACLE_TEXT, Op, Side, colour_bit,
+};
+use super::results::shop_rows;
+use super::texts::{Texts, Trigrams};
 use super::{Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, and3, fail, get, ones, or3, set, tri};
-use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
+use crate::layout::{
+    COLOUR_MASKS, CardIndex, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, LineIndex, PRICE_STEPS,
+    StockView,
+};
 use crate::loaded::{self, Marks};
 
 const WORDS_A_LOOK: usize = 64;
@@ -454,89 +461,31 @@ fn parse_type_known_words(line: &Matcher, given: &Matcher) -> Option<Vec<String>
     Some(words)
 }
 
-fn eval_type_known_indexed<'a>(
+/// Answers a leaf from `terms` of the printings' postings. `unknown` is the term of those
+/// it can't tell about.
+fn printings<'a>(
     q: &Q<'a>,
-    words_list: &[String],
+    terms: impl IntoIterator<Item = usize>,
+    unknown: Option<usize>,
     dom: &[u64],
     want: bool,
-) -> Option<Cow<'a, [u64]>> {
-    let c = q.c;
-    let w = q.w;
-    if q.n > 0 && c.idx_type_word_off.len() <= 1 && c.idx_type_null.is_empty() {
-        return None;
+) -> Cow<'a, [u64]> {
+    let postings = q.c.postings();
+    if want {
+        postings.any(terms)
+    } else {
+        postings.none(terms.into_iter().chain(unknown), dom).into()
     }
-    let null = c.idx_type_null;
-    let dom_non_null = |dom: &[u64]| -> Bits {
-        let mut out = dom.to_vec();
-        if !null.is_empty() {
-            bits::and_not(&mut out, null);
-        }
-        out
-    };
-    let negate_bits = |src: &[u64]| -> Bits {
-        let mut out = dom.to_vec();
-        bits::and_not(&mut out, src);
-        if !null.is_empty() {
-            bits::and_not(&mut out, null);
-        }
-        out
-    };
+}
 
-    let mut slots: Vec<i32> = Vec::with_capacity(words_list.len());
-    for word in words_list {
-        if let Some(id) =
-            loaded::pool_find(c.idx_type_word_off, c.idx_type_word_bytes, word.as_bytes())
-        {
-            slots.push(c.idx_type_dense[id as usize]);
-        }
-    }
-    if slots.is_empty() {
-        return Some(Cow::Owned(if want { q.zeros() } else { dom_non_null(dom) }));
-    }
-    if slots.len() == 1 {
-        let slot = slots[0];
-        if slot >= 0 {
-            let d = slot as usize;
-            let bits = &c.idx_type_bits[d * w..(d + 1) * w];
-            return Some(if want {
-                Cow::Borrowed(bits)
-            } else {
-                Cow::Owned(negate_bits(bits))
-            });
-        }
-        let s = (!slot) as usize;
-        let items = &c.idx_type_post_items
-            [c.idx_type_post_off[s] as usize..c.idx_type_post_off[s + 1] as usize];
-        return Some(Cow::Owned(if want {
-            let mut out = vec![0u64; w];
-            for &p in items {
-                set(&mut out, p as usize);
-            }
-            out
-        } else {
-            let mut out = dom_non_null(dom);
-            for &p in items {
-                let p = p as usize;
-                out[p >> 6] &= !(1u64 << (p & 63));
-            }
-            out
-        }));
-    }
-    let mut t = vec![0u64; w];
-    for slot in slots {
-        if slot >= 0 {
-            let d = slot as usize;
-            bits::or(&mut t, &c.idx_type_bits[d * w..(d + 1) * w]);
-        } else {
-            let s = (!slot) as usize;
-            let items = &c.idx_type_post_items
-                [c.idx_type_post_off[s] as usize..c.idx_type_post_off[s + 1] as usize];
-            for &p in items {
-                set(&mut t, p as usize);
-            }
-        }
-    }
-    Some(Cow::Owned(if want { t } else { negate_bits(&t) }))
+fn type_words<'a>(q: &Q<'a>, words: &[String], dom: &[u64], want: bool) -> Cow<'a, [u64]> {
+    let c = q.c;
+    let unknown = c.postings().terms(CardIndex::Types as usize).start;
+    let found = words
+        .iter()
+        .filter_map(|word| loaded::pool_find(c.types_off, c.types_bytes, word.as_bytes()))
+        .map(|word| unknown + 1 + word as usize);
+    printings(q, found, Some(unknown), dom, want)
 }
 
 pub(crate) fn eval_type_known_scan(
@@ -582,214 +531,41 @@ pub(crate) fn eval_type_known_scan(
     r
 }
 
-fn eval_colour_faces_indexed<'a>(
+/// The printings with a colour value `table` allows.
+fn colours<'a>(
     q: &Q<'a>,
+    index: CardIndex,
     table: &[bool; 256],
     dom: &[u64],
     want: bool,
-) -> Option<Cow<'a, [u64]>> {
-    let c = q.c;
-    let w = q.w;
-    if q.n == 0 {
-        return Some(Cow::Owned(Vec::new()));
+) -> Cow<'a, [u64]> {
+    let unknown = q.c.postings().terms(index as usize).start;
+    let values = if index == CardIndex::Mana { 64 } else { 32 };
+    let allowed = (0..values)
+        .filter(|&v| table[v])
+        .fold(0u64, |allowed, v| allowed | 1 << v);
+    let common = |mask: &u32| index != CardIndex::Mana && u64::from(*mask) == allowed;
+    if let Some(at) = COLOUR_MASKS.iter().position(common) {
+        let term = unknown + 1 + values + at;
+        return printings(q, [term], Some(unknown), dom, want);
     }
-    if c.idx_fc_val_bits.is_empty() {
-        return None;
-    }
-    let mut tmask = 0u32;
-    for (v, &hit) in table[..32].iter().enumerate() {
-        if hit {
-            tmask |= 1u32 << v;
-        }
-    }
-    if tmask == 0 {
-        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
-    }
-    let borrowed: Option<&'a [u64]> = if tmask.count_ones() == 1 {
-        let v = tmask.trailing_zeros() as usize;
-        Some(&c.idx_fc_val_bits[v * w..(v + 1) * w])
-    } else if let Ok(k) = c.idx_fc_mask_keys.binary_search(&tmask) {
-        Some(&c.idx_fc_mask_bits[k * w..(k + 1) * w])
+    // A printing has one identity and makes one set of mana, so the fewer values answer.
+    let one_each = index != CardIndex::FaceColours;
+    let (some, want) = if one_each && allowed.count_ones() as usize > values / 2 {
+        (!allowed & (!0 >> (64 - values)), !want)
     } else {
-        None
+        (allowed, want)
     };
-    if let Some(slice) = borrowed {
-        return Some(if want {
-            Cow::Borrowed(slice)
-        } else {
-            let mut out = dom.to_vec();
-            bits::and_not(&mut out, slice);
-            Cow::Owned(out)
-        });
-    }
-    let mut t = vec![0u64; w];
-    let mut m = tmask;
-    while m != 0 {
-        let v = m.trailing_zeros() as usize;
-        m &= m - 1;
-        bits::or(&mut t, &c.idx_fc_val_bits[v * w..(v + 1) * w]);
-    }
-    Some(Cow::Owned(if want {
-        t
-    } else {
-        let mut out = dom.to_vec();
-        bits::and_not(&mut out, &t);
-        out
-    }))
+    let terms = ones(std::slice::from_ref(&some)).map(|v| unknown + 1 + v);
+    printings(q, terms, Some(unknown), dom, want)
 }
 
-fn eval_colour_byte_indexed<'a>(
-    q: &Q<'a>,
-    col: &[i32],
-    table: &[bool; 256],
-    dom: &[u64],
-    want: bool,
-) -> Option<Cow<'a, [u64]>> {
-    let c = q.c;
-    let w = q.w;
-    if q.n == 0 {
-        return Some(Cow::Owned(Vec::new()));
-    }
-    if std::ptr::eq(col.as_ptr(), c.p_color_identity.as_ptr()) && !c.idx_ci_val_bits.is_empty() {
-        let null = c.idx_ci_null;
-        let mut tmask = 0u32;
-        for (v, &hit) in table[..32].iter().enumerate() {
-            if hit {
-                tmask |= 1u32 << v;
-            }
-        }
-        let negate = |src: &[u64]| -> Bits {
-            let mut out = dom.to_vec();
-            bits::and_not(&mut out, src);
-            if !null.is_empty() {
-                bits::and_not(&mut out, null);
-            }
-            out
-        };
-        if tmask == 0 {
-            let mut out = if want { q.zeros() } else { dom.to_vec() };
-            if !want && !null.is_empty() {
-                bits::and_not(&mut out, null);
-            }
-            return Some(Cow::Owned(out));
-        }
-        let borrowed = if tmask.count_ones() == 1 {
-            let v = tmask.trailing_zeros() as usize;
-            Some(&c.idx_ci_val_bits[v * w..(v + 1) * w])
-        } else if let Ok(k) = c.idx_ci_mask_keys.binary_search(&tmask) {
-            Some(&c.idx_ci_mask_bits[k * w..(k + 1) * w])
-        } else {
-            None
-        };
-        if let Some(slice) = borrowed {
-            return Some(if want {
-                Cow::Borrowed(slice)
-            } else {
-                Cow::Owned(negate(slice))
-            });
-        }
-        // Single byte per printing: complement when fewer than half the values are excluded.
-        let use_comp = tmask.count_ones() > 16;
-        let mut m = if use_comp { !tmask } else { tmask };
-        let mut acc = vec![0u64; w];
-        while m != 0 {
-            let v = m.trailing_zeros() as usize;
-            m &= m - 1;
-            bits::or(&mut acc, &c.idx_ci_val_bits[v * w..(v + 1) * w]);
-        }
-        return Some(Cow::Owned(if want ^ use_comp { acc } else { negate(&acc) }));
-    }
-    if std::ptr::eq(col.as_ptr(), c.p_produced_mana.as_ptr()) && !c.idx_pm_dense.is_empty() {
-        let null = c.idx_pm_null;
-        let mut tmask = 0u64;
-        for (v, &hit) in table[..64].iter().enumerate() {
-            if hit {
-                tmask |= 1u64 << v;
-            }
-        }
-        let negate = |src: &[u64]| -> Bits {
-            let mut out = dom.to_vec();
-            bits::and_not(&mut out, src);
-            if !null.is_empty() {
-                bits::and_not(&mut out, null);
-            }
-            out
-        };
-        if tmask == 0 {
-            let mut out = if want { q.zeros() } else { dom.to_vec() };
-            if !want && !null.is_empty() {
-                bits::and_not(&mut out, null);
-            }
-            return Some(Cow::Owned(out));
-        }
-        if tmask.count_ones() == 1 {
-            let v = tmask.trailing_zeros() as usize;
-            let slot = c.idx_pm_dense[v];
-            if slot >= 0 {
-                let d = slot as usize;
-                let slice = &c.idx_pm_bits[d * w..(d + 1) * w];
-                return Some(if want {
-                    Cow::Borrowed(slice)
-                } else {
-                    Cow::Owned(negate(slice))
-                });
-            }
-            let r = (!slot) as usize;
-            let items = &c.idx_pm_post_items
-                [c.idx_pm_post_off[r] as usize..c.idx_pm_post_off[r + 1] as usize];
-            return Some(Cow::Owned(if want {
-                let mut out = vec![0u64; w];
-                for &p in items {
-                    set(&mut out, p as usize);
-                }
-                out
-            } else {
-                let mut out = dom.to_vec();
-                if !null.is_empty() {
-                    bits::and_not(&mut out, null);
-                }
-                for &p in items {
-                    let p = p as usize;
-                    out[p >> 6] &= !(1u64 << (p & 63));
-                }
-                out
-            }));
-        }
-        let use_comp = tmask.count_ones() > 32;
-        let mut m = if use_comp { !tmask } else { tmask };
-        let mut acc = vec![0u64; w];
-        while m != 0 {
-            let v = m.trailing_zeros() as usize;
-            m &= m - 1;
-            let slot = c.idx_pm_dense[v];
-            if slot >= 0 {
-                let d = slot as usize;
-                bits::or(&mut acc, &c.idx_pm_bits[d * w..(d + 1) * w]);
-            } else {
-                let r = (!slot) as usize;
-                for &p in &c.idx_pm_post_items
-                    [c.idx_pm_post_off[r] as usize..c.idx_pm_post_off[r + 1] as usize]
-                {
-                    set(&mut acc, p as usize);
-                }
-            }
-        }
-        return Some(Cow::Owned(if want ^ use_comp { acc } else { negate(&acc) }));
-    }
-    None
-}
-
-fn eval_side_indexed<'a>(
-    q: &Q<'a>,
-    side: Side,
-    by: &By,
-    dom: &[u64],
-    want: bool,
-) -> Option<Cow<'a, [u64]>> {
-    let Against::Number(num) = by.against else {
+/// The printings with a stat that compares so with a number, or None against another stat.
+fn stat<'a>(q: &Q<'a>, side: Side, by: &By, dom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
+    let Against::Number(number) = by.against else {
         return None;
     };
-    let slot = match side {
+    let column = match side {
         Side::Mv => 0,
         Side::Pow => 1,
         Side::Tou => 2,
@@ -797,287 +573,54 @@ fn eval_side_indexed<'a>(
         Side::Pt => return None,
     };
     let c = q.c;
-    let w = q.w;
-    if q.n == 0 {
-        return Some(Cow::Owned(Vec::new()));
-    }
-    let (start, end) = (
-        c.idx_stat_off[slot] as usize,
-        c.idx_stat_off[slot + 1] as usize,
-    );
-    if start == end {
-        // Might be an unindexed synthetic snapshot; only skip when the column actually has values.
-        let col = match slot {
-            0 => c.p_f_mv,
-            1 => c.p_f_pow,
-            2 => c.p_f_tou,
-            _ => c.p_f_loy,
-        };
-        if col.iter().any(|&tid| tid >= 0) {
-            return None;
-        }
-        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
-    }
-    if num.cmp_f64(0.0).is_none() {
-        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
-    }
-    let vals = &c.idx_stat_vals[start..end];
-    let k_total = c.idx_stat_vals.len();
-    let lo = vals.partition_point(|&v| num.cmp_f64(v) == Some(Ordering::Less));
-    let hi = vals.partition_point(|&v| num.cmp_f64(v) != Some(Ordering::Greater));
-    // `kind`: 0 = ge, 1 = le, 2 = eq.
-    let row_slot = |kind: usize, idx: usize| c.idx_stat_dense[kind * k_total + start + idx];
-    let finish = |entry: Option<i32>| -> Cow<'a, [u64]> {
-        match entry {
-            Some(s) if s >= 0 => {
-                let d = s as usize;
-                let slice = &c.idx_stat_bits[d * w..(d + 1) * w];
-                if want {
-                    Cow::Borrowed(slice)
-                } else {
-                    let mut out = dom.to_vec();
-                    bits::and_not(&mut out, slice);
-                    Cow::Owned(out)
-                }
-            }
-            Some(s) => {
-                let r = (!s) as usize;
-                let items = &c.idx_stat_post_items
-                    [c.idx_stat_post_off[r] as usize..c.idx_stat_post_off[r + 1] as usize];
-                Cow::Owned(if want {
-                    let mut out = vec![0u64; w];
-                    for &p in items {
-                        set(&mut out, p as usize);
-                    }
-                    out
-                } else {
-                    let mut out = dom.to_vec();
-                    for &p in items {
-                        let p = p as usize;
-                        out[p >> 6] &= !(1u64 << (p & 63));
-                    }
-                    out
-                })
-            }
-            None => Cow::Owned(if want { q.zeros() } else { dom.to_vec() }),
-        }
+    let from = c.stats_off[column] as usize;
+    let values = &c.stats_values[from..c.stats_off[column + 1] as usize];
+    let first = c.postings().terms(CardIndex::Stats as usize).start + 3 * from;
+    let below = values.partition_point(|&v| number.cmp_f64(v) == Some(Ordering::Less));
+    let up_to = values.partition_point(|&v| number.cmp_f64(v) != Some(Ordering::Greater));
+    let at_least = |k: usize| (k < values.len()).then_some(first + 3 * k);
+    let before = |k: usize| k.checked_sub(1).map(|k| first + 3 * k + 1);
+    let is_number = number.cmp_f64(0.0).is_some();
+    let terms = match by.cmp {
+        _ if !is_number => [None, None],
+        Cmp::Ge => [at_least(below), None],
+        Cmp::Gt => [at_least(up_to), None],
+        Cmp::Le => [before(up_to), None],
+        Cmp::Lt => [before(below), None],
+        Cmp::Eq => [(below < up_to).then_some(first + 3 * below + 2), None],
+        Cmp::Ne => [before(below), at_least(up_to)],
     };
-    Some(match by.cmp {
-        Cmp::Ge => finish((lo < vals.len()).then(|| row_slot(0, lo))),
-        Cmp::Gt => finish((hi < vals.len()).then(|| row_slot(0, hi))),
-        Cmp::Le => finish((hi > 0).then(|| row_slot(1, hi - 1))),
-        Cmp::Lt => finish((lo > 0).then(|| row_slot(1, lo - 1))),
-        Cmp::Eq => finish((lo < hi).then(|| row_slot(2, lo))),
-        Cmp::Ne => {
-            let left = (lo > 0).then(|| row_slot(1, lo - 1));
-            let right = (hi < vals.len()).then(|| row_slot(0, hi));
-            match (left, right) {
-                (Some(l), Some(r)) => {
-                    let mut t = vec![0u64; w];
-                    for s in [l, r] {
-                        if s >= 0 {
-                            let d = s as usize;
-                            bits::or(&mut t, &c.idx_stat_bits[d * w..(d + 1) * w]);
-                        } else {
-                            let run = (!s) as usize;
-                            for &p in &c.idx_stat_post_items[c.idx_stat_post_off[run] as usize
-                                ..c.idx_stat_post_off[run + 1] as usize]
-                            {
-                                set(&mut t, p as usize);
-                            }
-                        }
-                    }
-                    if want {
-                        Cow::Owned(t)
-                    } else {
-                        let mut out = dom.to_vec();
-                        bits::and_not(&mut out, &t);
-                        Cow::Owned(out)
-                    }
-                }
-                (Some(s), None) | (None, Some(s)) => finish(Some(s)),
-                (None, None) => finish(None),
-            }
-        }
-    })
+    Some(printings(q, terms.into_iter().flatten(), None, dom, want))
 }
 
-fn eval_oracle_ilike_indexed<'a>(
-    q: &Q<'a>,
-    m: &Matcher,
-    dom: &[u64],
-    want: bool,
-) -> Option<Cow<'a, [u64]>> {
-    let (raw, _minus, true, _ks) = m.ilike_parts()? else {
-        return None;
-    };
-    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return None;
-    }
+/// The printings whose oracle text holds what `m` finds, or None unless that's within a
+/// word.
+fn oracle_word<'a>(q: &Q<'a>, m: &Matcher, dom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
+    let part = m.word_part()?;
     let c = q.c;
-    let w = q.w;
-    if q.n == 0 {
-        return Some(Cow::Owned(Vec::new()));
-    }
-    let word_count = c.idx_oracle_word_off.len().saturating_sub(1);
-    if word_count == 0 {
-        if c.p_f_oracle.iter().any(|&tid| tid >= 0) {
-            return None;
-        }
-        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
-    }
-    let mut stack = [0u8; 64];
-    let mut owned = Vec::new();
-    let needle: &[u8] = if raw.len() <= stack.len() {
-        for (dst, &b) in stack.iter_mut().zip(raw.as_bytes()) {
-            *dst = b.to_ascii_lowercase();
-        }
-        &stack[..raw.len()]
-    } else {
-        owned.extend(raw.bytes().map(|b| b.to_ascii_lowercase()));
-        &owned
+    let words = Texts {
+        off: c.oracle_off,
+        bytes: c.oracle_bytes,
     };
-
-    let hay = c.idx_oracle_word_bytes;
-    let offs = c.idx_oracle_word_off;
-    let mut matched_words: Vec<u32> = Vec::new();
-    if needle.len() >= 3 {
-        let mut lists: Vec<&[u32]> = Vec::with_capacity(needle.len() - 2);
-        for win in needle.windows(3) {
-            let key = u32::from(win[0]) << 16 | u32::from(win[1]) << 8 | u32::from(win[2]);
-            let Ok(at) = c.idx_oracle_tri_keys.binary_search(&key) else {
-                return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
-            };
-            lists.push(
-                &c.idx_oracle_tri_items
-                    [c.idx_oracle_tri_off[at] as usize..c.idx_oracle_tri_off[at + 1] as usize],
-            );
-        }
-        lists.sort_unstable_by_key(|l| l.len());
-        if lists.len() == 1 {
-            matched_words.extend_from_slice(lists[0]);
-        } else {
-            let mut cur = Vec::new();
-            let mut next = Vec::new();
-            super::name_index::intersect_sorted(lists[0], lists[1], &mut cur);
-            for &list in &lists[2..] {
-                if cur.is_empty() {
-                    break;
-                }
-                super::name_index::intersect_sorted(&cur, list, &mut next);
-                std::mem::swap(&mut cur, &mut next);
-            }
-            let finder = memmem::Finder::new(needle);
-            for wid in cur {
-                let idx = wid as usize;
-                let word = &hay[offs[idx] as usize..offs[idx + 1] as usize - 1];
-                if finder.find(word).is_some() {
-                    matched_words.push(wid);
-                }
-            }
-        }
+    let finder = memmem::Finder::new(&part);
+    let first = c.postings().terms(CardIndex::Oracle as usize).start;
+    let found: Vec<usize> = if part.len() < 3 {
+        words.holding(&finder).collect()
     } else {
-        let finder = memmem::Finder::new(needle);
-        let (mut at, mut k) = (0usize, 0usize);
-        while k < word_count
-            && let Some(found) = finder.find(&hay[at..])
-        {
-            let pos = (at + found) as u32;
-            let (mut lo, mut step) = (k, 1usize);
-            while k + step < word_count && offs[k + step] <= pos {
-                lo = k + step;
-                step *= 2;
-            }
-            let hi = (k + step).min(word_count);
-            k = lo + offs[lo..hi].partition_point(|&s| s <= pos) - 1;
-            matched_words.push(k as u32);
-            at = offs[k + 1] as usize;
-            k += 1;
-        }
-    }
-
-    if matched_words.is_empty() {
-        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
-    }
-    if matched_words.len() == 1 {
-        let slot = c.idx_oracle_dense[matched_words[0] as usize];
-        if slot >= 0 {
-            let d = slot as usize;
-            let slice = &c.idx_oracle_bits[d * w..(d + 1) * w];
-            return Some(if want {
-                Cow::Borrowed(slice)
-            } else {
-                let mut out = dom.to_vec();
-                bits::and_not(&mut out, slice);
-                Cow::Owned(out)
-            });
-        }
-        let s = (!slot) as usize;
-        let items = &c.idx_oracle_post_items
-            [c.idx_oracle_post_off[s] as usize..c.idx_oracle_post_off[s + 1] as usize];
-        return Some(Cow::Owned(if want {
-            let mut out = vec![0u64; w];
-            for &p in items {
-                set(&mut out, p as usize);
-            }
-            out
-        } else {
-            let mut out = dom.to_vec();
-            for &p in items {
-                let p = p as usize;
-                out[p >> 6] &= !(1u64 << (p & 63));
-            }
-            out
-        }));
-    }
-
-    let first_dense = matched_words
-        .iter()
-        .position(|&wid| c.idx_oracle_dense[wid as usize] >= 0);
-    if first_dense.is_none() && !want {
-        let mut out = dom.to_vec();
-        for &wid in &matched_words {
-            let s = (!c.idx_oracle_dense[wid as usize]) as usize;
-            for &p in &c.idx_oracle_post_items
-                [c.idx_oracle_post_off[s] as usize..c.idx_oracle_post_off[s + 1] as usize]
-            {
-                let p = p as usize;
-                out[p >> 6] &= !(1u64 << (p & 63));
-            }
-        }
-        return Some(Cow::Owned(out));
-    }
-
-    let mut t = if let Some(pos) = first_dense {
-        let d = c.idx_oracle_dense[matched_words[pos] as usize] as usize;
-        c.idx_oracle_bits[d * w..(d + 1) * w].to_vec()
-    } else {
-        vec![0u64; w]
+        let trigrams = Trigrams {
+            keys: c.oracle_trigram_keys,
+            off: c.oracle_trigram_off,
+            items: c.oracle_trigram_items,
+        };
+        let held = trigrams
+            .holding(&part)
+            .into_iter()
+            .map(|word| word as usize);
+        held.filter(|&word| part.len() == 3 || finder.find(words.get(word)).is_some())
+            .collect()
     };
-    for (idx, &wid) in matched_words.iter().enumerate() {
-        if Some(idx) == first_dense {
-            continue;
-        }
-        let slot = c.idx_oracle_dense[wid as usize];
-        if slot >= 0 {
-            let d = slot as usize;
-            bits::or(&mut t, &c.idx_oracle_bits[d * w..(d + 1) * w]);
-        } else {
-            let s = (!slot) as usize;
-            for &p in &c.idx_oracle_post_items
-                [c.idx_oracle_post_off[s] as usize..c.idx_oracle_post_off[s + 1] as usize]
-            {
-                set(&mut t, p as usize);
-            }
-        }
-    }
-    Some(Cow::Owned(if want {
-        t
-    } else {
-        let mut out = dom.to_vec();
-        bits::and_not(&mut out, &t);
-        out
-    }))
+    let terms = found.into_iter().map(|word| first + word);
+    Some(printings(q, terms, None, dom, want))
 }
 
 pub(crate) fn eval_faces_scan(
@@ -1106,38 +649,6 @@ pub(crate) fn eval_faces_scan(
     };
     each(q.w, q.clock.deadline(), dom, want, |i| {
         Ok(tri(col[i] >= 0 && get(&val_t, col[i] as usize)))
-    })
-}
-
-fn eval_mv_parity_indexed<'a>(
-    q: &Q<'a>,
-    rem: f64,
-    neg: bool,
-    dom: &[u64],
-    want: bool,
-) -> Option<Cow<'a, [u64]>> {
-    let c = q.c;
-    let w = q.w;
-    if q.n == 0 {
-        return Some(Cow::Owned(Vec::new()));
-    }
-    if c.idx_mv_parity.is_empty() {
-        return None;
-    }
-    let idx = if rem == 0.0 {
-        0
-    } else if rem == 1.0 {
-        1
-    } else {
-        return None;
-    } + if neg { 2 } else { 0 };
-    let slice = &c.idx_mv_parity[idx * w..(idx + 1) * w];
-    Some(if want {
-        Cow::Borrowed(slice)
-    } else {
-        let mut out = dom.to_vec();
-        bits::and_not(&mut out, slice);
-        Cow::Owned(out)
     })
 }
 
@@ -1220,28 +731,13 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
         }
         Op::NamePlain {
             folded,
-            matched,
-            trigram,
-            more,
-        } if !*more && !*trigram && folded.len() == 1 => {
-            if let Some(bits) = super::name_index::plain_char(q, folded, *trigram, *more, dom, want)
-            {
-                bits
-            } else if super::name_index::fits(q, folded, *more, dom) {
-                Cow::Owned(super::name_index::plain(q, folded, *trigram, dom, want)?)
-            } else {
-                Cow::Owned(name_plain_scan(
-                    q, folded, matched, *trigram, *more, dom, want,
-                )?)
-            }
-        }
-        Op::NamePlain {
-            folded,
             trigram,
             more,
             ..
-        } if super::name_index::fits(q, folded, *more, dom) => {
-            Cow::Owned(super::name_index::plain(q, folded, *trigram, dom, want)?)
+        } if !*more && !*trigram && folded.len() == 1
+            || super::name_index::fits(q, folded, *more, dom) =>
+        {
+            super::name_index::plain(q, folded, *trigram, dom, want)?
         }
         Op::NamePlain {
             folded,
@@ -1265,12 +761,14 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             })?)
         }
         Op::Faces { col, at, m } => {
-            if std::ptr::eq(col.as_ptr(), c.p_f_oracle.as_ptr())
-                && let Some(bits) = eval_oracle_ilike_indexed(q, m, dom, want)
-            {
-                bits
+            let word = if *at == ORACLE_TEXT {
+                oracle_word(q, m, dom, want)
             } else {
-                Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?)
+                None
+            };
+            match word {
+                Some(printings) => printings,
+                None => Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?),
             }
         }
         Op::FlavorRe(m) => {
@@ -1316,41 +814,16 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 })
             })?)
         }
-        Op::TypeKnown { line, given } => {
-            if let Some(words_list) = parse_type_known_words(line, given)
-                && let Some(bits) = eval_type_known_indexed(q, &words_list, dom, want)
-            {
-                bits
-            } else {
-                Cow::Owned(eval_type_known_scan(q, line, given, dom, want)?)
-            }
-        }
+        Op::TypeKnown { line, given } => match parse_type_known_words(line, given) {
+            Some(words) => type_words(q, &words, dom, want),
+            None => Cow::Owned(eval_type_known_scan(q, line, given, dom, want)?),
+        },
         Op::TupleHas { col, id } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(of_id(col[i], |t| {
                 id.is_some_and(|id| q.tuple(t).contains(&id))
             }))
         })?),
-        Op::ColourByte(col, table) => {
-            if let Some(bits) = eval_colour_byte_indexed(q, col, table, dom, want) {
-                bits
-            } else {
-                Cow::Owned(each(w, end, dom, want, |i| {
-                    Ok(of_id(col[i], |v| table[v & 255]))
-                })?)
-            }
-        }
-        Op::ColourFaces(table) => {
-            if let Some(bits) = eval_colour_faces_indexed(q, table, dom, want) {
-                bits
-            } else {
-                Cow::Owned(each(w, end, dom, want, |i| {
-                    Ok(tri(q
-                        .ntuple(c.p_face_colors[i])
-                        .iter()
-                        .any(|&b| !b.is_nan() && table[(b as i64 & 255) as usize])))
-                })?)
-            }
-        }
+        Op::Colours(index, table) => colours(q, *index, table, dom, want),
         Op::Mana {
             cmp,
             generic,
@@ -1411,8 +884,8 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             })?)
         }
         Op::Side { side, by } => {
-            if let Some(bits) = eval_side_indexed(q, *side, by, dom, want) {
-                bits
+            if let Some(printings) = stat(q, *side, by, dom, want) {
+                printings
             } else {
                 Cow::Owned(each(w, end, dom, want, |i| {
                     let hit = side_values(q, *side, i).as_slice().iter().any(|&v| {
@@ -1428,18 +901,10 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 })?)
             }
         }
-        Op::MvParity { rem, neg } => {
-            if let Some(bits) = eval_mv_parity_indexed(q, *rem, *neg, dom, want) {
-                bits
-            } else {
-                Cow::Owned(each(w, end, dom, want, |i| {
-                    let hit = q.ntuple(c.p_f_mv[i]).iter().any(|&mv| {
-                        let r = mv - 2.0 * (mv / 2.0).trunc();
-                        !mv.is_nan() && if *neg { r != *rem } else { r == *rem }
-                    });
-                    Ok(tri(hit))
-                })?)
-            }
+        Op::MvParity { odd, neg } => {
+            let first = c.postings().terms(CardIndex::Parity as usize).start;
+            let term = first + usize::from(*odd) + 2 * usize::from(*neg);
+            printings(q, [term], None, dom, want)
         }
         Op::Num { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(match num_col(q, *col, i) {
@@ -1548,305 +1013,116 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
     })
 }
 
-fn eval_shop_price_indexed<'a>(
-    q: &Q<'a>,
-    by: &By,
-    ldom: &[u64],
-    want: bool,
-) -> Option<Cow<'a, [u64]>> {
-    let Against::Number(num) = by.against else {
+/// The first `count` of the lines that have a price, from the lowest up.
+fn cheapest<'a>(s: &StockView<'a>, count: usize) -> Cow<'a, [u64]> {
+    let lines = s.priced_lines;
+    let words = s.stock_printing.len().div_ceil(64);
+    let ends = |step: usize| step * lines.len() / PRICE_STEPS;
+    let step = (1..=PRICE_STEPS).find(|&step| ends(step) >= count);
+    let step = step.unwrap_or(PRICE_STEPS);
+    let mut rows = Cow::Borrowed(&s.priced_bits[(step - 1) * words..step * words]);
+    if ends(step) > count {
+        let rows = rows.to_mut();
+        for &l in &lines[count..ends(step)] {
+            rows[l as usize / 64] &= !(1 << (l % 64));
+        }
+    }
+    rows
+}
+
+/// The lines with a price that compares so with a number, or None against a stat.
+fn shop_price<'a>(q: &Q<'a>, by: &By, ldom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
+    let Against::Number(number) = by.against else {
         return None;
     };
     let s = q.s;
-    let wl = q.wl;
-    if s.stock_printing.is_empty() {
-        return Some(Cow::Owned(Vec::new()));
-    }
-    let cents = s.idx_line_price_cents;
-    let cp = s.idx_line_price_cp;
-    if cp.is_empty() {
-        if s.stock_price_cents.iter().any(|&c| c >= 0) {
-            return None;
-        }
-        return Some(Cow::Owned(if want {
-            q.line_zeros()
-        } else {
-            ldom.to_vec()
-        }));
-    }
-    if num.cmp_cents(0).is_none() {
-        return Some(Cow::Owned(if want {
-            q.line_zeros()
-        } else {
-            ldom.to_vec()
-        }));
-    }
-    let lines_idx = s.idx_line_price_lines;
-    let prefix_tbl = s.idx_line_price_prefix;
-    let m = cents.len();
-    let all_priced = &prefix_tbl[(cp.len() - 1) * wl..cp.len() * wl];
-    let lo = cents.partition_point(|&c| num.cmp_cents(c) == Some(Ordering::Less));
-    let hi = cents.partition_point(|&c| num.cmp_cents(c) != Some(Ordering::Greater));
-
-    let prefix_bits = |pos: usize| -> Cow<'a, [u64]> {
-        if pos == 0 {
-            return Cow::Owned(vec![0u64; wl]);
-        }
-        let idx = cp.partition_point(|&c| (c as usize) < pos);
-        let hi_b = cp[idx] as usize;
-        if hi_b == pos {
-            return Cow::Borrowed(&prefix_tbl[idx * wl..(idx + 1) * wl]);
-        }
-        let lo_b = if idx == 0 { 0 } else { cp[idx - 1] as usize };
-        if pos - lo_b <= hi_b - pos {
-            let mut out = if idx == 0 {
-                vec![0u64; wl]
-            } else {
-                prefix_tbl[(idx - 1) * wl..idx * wl].to_vec()
-            };
-            for &l in &lines_idx[lo_b..pos] {
-                set(&mut out, l as usize);
-            }
-            Cow::Owned(out)
-        } else {
-            let mut out = prefix_tbl[idx * wl..(idx + 1) * wl].to_vec();
-            for &l in &lines_idx[pos..hi_b] {
-                let l = l as usize;
-                out[l >> 6] &= !(1u64 << (l & 63));
-            }
-            Cow::Owned(out)
-        }
-    };
-
-    let suffix_bits = |pos: usize| -> Cow<'a, [u64]> {
-        if pos == 0 {
-            return Cow::Borrowed(all_priced);
-        }
-        if pos >= m {
-            return Cow::Owned(vec![0u64; wl]);
-        }
-        if m - pos <= 1024 {
-            let mut out = vec![0u64; wl];
-            for &l in &lines_idx[pos..m] {
-                set(&mut out, l as usize);
-            }
-            return Cow::Owned(out);
-        }
-        let p = prefix_bits(pos);
-        let mut out = all_priced.to_vec();
-        bits::and_not(&mut out, &p);
-        Cow::Owned(out)
-    };
-
-    let t = match by.cmp {
-        Cmp::Lt => prefix_bits(lo),
-        Cmp::Le => prefix_bits(hi),
-        Cmp::Ge => suffix_bits(lo),
-        Cmp::Gt => suffix_bits(hi),
-        Cmp::Eq => {
-            if lo == hi {
-                Cow::Owned(vec![0u64; wl])
-            } else if hi - lo <= 2048 {
-                if !want {
-                    let mut out = ldom.to_vec();
-                    for &l in &lines_idx[lo..hi] {
-                        let l = l as usize;
-                        out[l >> 6] &= !(1u64 << (l & 63));
-                    }
-                    return Some(Cow::Owned(out));
-                }
-                let mut out = vec![0u64; wl];
-                for &l in &lines_idx[lo..hi] {
-                    set(&mut out, l as usize);
-                }
-                Cow::Owned(out)
-            } else {
-                let mut out = prefix_bits(hi).into_owned();
-                let p = prefix_bits(lo);
-                bits::and_not(&mut out, &p);
-                Cow::Owned(out)
-            }
-        }
-        Cmp::Ne => {
-            if lo == hi {
-                Cow::Borrowed(all_priced)
-            } else if hi - lo <= 2048 {
-                let mut out = all_priced.to_vec();
-                for &l in &lines_idx[lo..hi] {
-                    let l = l as usize;
-                    out[l >> 6] &= !(1u64 << (l & 63));
-                }
-                Cow::Owned(out)
-            } else {
-                let mut out = prefix_bits(lo).into_owned();
-                let r = suffix_bits(hi);
-                bits::or(&mut out, &r);
-                Cow::Owned(out)
-            }
-        }
-    };
-
-    Some(if want {
-        t
-    } else {
-        let mut out = ldom.to_vec();
-        bits::and_not(&mut out, &t);
-        Cow::Owned(out)
-    })
-}
-
-pub(crate) fn eval_pair_op_scan(q: &mut Q, op: &Op<'_>, ldom: &[u64], want: bool) -> Res<Bits> {
-    let (c, s) = (q.c, q.s);
-    let price = |by: &By, i: usize, cents: i64| compare_cents(q, by, i, cents);
-    each(q.wl, q.clock.deadline(), ldom, want, |l| {
-        Ok(match op {
-            Op::PFinish(bit) => tri(s.stock_finish[l] == *bit),
-            Op::PLang(LangFilter::Any) => T,
-            Op::PLang(want_lang) => tri(*want_lang == LangFilter::Known(s.stock_lang[l] as i32)),
-            Op::PShop(shops) => tri(shops[s.stock_shop[l] as usize]),
-            Op::PShopPrice(by) => price(by, s.stock_printing[l] as usize, s.stock_price_cents[l]),
-            Op::PUsd(by) => {
-                let i = s.stock_printing[l] as usize;
-                let cents = match s.stock_finish[l] {
-                    FINISH_NONFOIL => c.p_price_nonfoil[i],
-                    FINISH_FOIL => c.p_price_foil[i],
-                    FINISH_ETCHED => c.p_price_etched[i],
-                    _ => -1,
-                };
-                price(by, i, cents)
-            }
-            _ => return fail("a printing op on the pair side"),
+    let count = s.priced_lines.len();
+    let up_to = |past: Ordering| {
+        (s.priced_lines).partition_point(|&l| {
+            let price = number.cmp_cents(s.stock_price_cents[l as usize]);
+            price.is_some_and(|price| price < past)
         })
+    };
+    let (below, up_to) = (up_to(Ordering::Equal), up_to(Ordering::Greater));
+    let is_number = number.cmp_cents(0).is_some();
+    let (from, to) = match by.cmp {
+        _ if !is_number => (0, 0),
+        Cmp::Lt => (0, below),
+        Cmp::Le => (0, up_to),
+        Cmp::Ge => (below, count),
+        Cmp::Gt => (up_to, count),
+        Cmp::Eq | Cmp::Ne => (below, up_to),
+    };
+    let mut lines = cheapest(s, to);
+    if from > 0 {
+        bits::and_not(lines.to_mut(), &cheapest(s, from));
+    }
+    if by.cmp == Cmp::Ne && is_number {
+        lines = without(&cheapest(s, count), &lines).into();
+    }
+    Some(if want {
+        lines
+    } else {
+        without(ldom, &lines).into()
     })
 }
 
+fn without(rows: &[u64], others: &[u64]) -> Bits {
+    let mut rows = rows.to_vec();
+    bits::and_not(&mut rows, others);
+    rows
+}
+
+/// Evaluates a leaf over the stock lines of `ldom`, as `eval_op` does over printings.
 pub fn eval_pair_op<'a>(
     q: &mut Q<'a>,
     op: &Op<'_>,
     ldom: &[u64],
     want: bool,
 ) -> Res<Cow<'a, [u64]>> {
-    let s = q.s;
-    let wl = q.wl;
-    match op {
-        Op::PLang(LangFilter::Any) => {
-            return Ok(Cow::Owned(if want {
-                ldom.to_vec()
+    let (c, s) = (q.c, q.s);
+    let term = |index: LineIndex, at: usize| {
+        let postings = s.postings();
+        let term = postings.terms(index as usize).nth(at);
+        if want {
+            postings.any(term)
+        } else {
+            postings.none(term, ldom).into()
+        }
+    };
+    let by = match op {
+        Op::PLang(LangFilter::Any) if want => return Ok(ldom.to_vec().into()),
+        Op::PLang(LangFilter::Any) => return Ok(q.line_zeros().into()),
+        Op::PLang(LangFilter::Unknown) => return Ok(term(LineIndex::Langs, usize::MAX)),
+        Op::PLang(LangFilter::Known(lang)) => return Ok(term(LineIndex::Langs, *lang as usize)),
+        Op::PFinish(bit) => return Ok(term(LineIndex::Finishes, usize::from(*bit))),
+        Op::PShop(shops) => {
+            let lines = shop_rows(s.stock_shop_bits, q.wl, shops);
+            return Ok(if want {
+                lines
             } else {
-                q.line_zeros()
-            }));
+                without(ldom, &lines).into()
+            });
         }
-        Op::PLang(LangFilter::Unknown) => {
-            return Ok(Cow::Owned(if want {
-                q.line_zeros()
-            } else {
-                ldom.to_vec()
-            }));
-        }
-        Op::PLang(LangFilter::Known(id)) if !s.idx_line_lang_dense.is_empty() => {
-            let slot = usize::try_from(*id)
-                .ok()
-                .and_then(|k| s.idx_line_lang_dense.get(k).copied());
-            let Some(slot) = slot else {
-                return Ok(Cow::Owned(if want {
-                    q.line_zeros()
-                } else {
-                    ldom.to_vec()
-                }));
-            };
-            if slot >= 0 {
-                let d = slot as usize;
-                let slice = &s.idx_line_lang_bits[d * wl..(d + 1) * wl];
-                return Ok(if want {
-                    Cow::Borrowed(slice)
-                } else {
-                    let mut out = ldom.to_vec();
-                    bits::and_not(&mut out, slice);
-                    Cow::Owned(out)
-                });
-            }
-            let r = (!slot) as usize;
-            let items = &s.idx_line_lang_post_items
-                [s.idx_line_lang_post_off[r] as usize..s.idx_line_lang_post_off[r + 1] as usize];
-            return Ok(Cow::Owned(if want {
-                let mut out = vec![0u64; wl];
-                for &l in items {
-                    set(&mut out, l as usize);
-                }
-                out
-            } else {
-                let mut out = ldom.to_vec();
-                for &l in items {
-                    let l = l as usize;
-                    out[l >> 6] &= !(1u64 << (l & 63));
-                }
-                out
-            }));
-        }
-        Op::PFinish(bit) if !s.idx_line_finish.is_empty() => {
-            let row = match *bit {
-                FINISH_NONFOIL => Some(0),
-                FINISH_FOIL => Some(1),
-                FINISH_ETCHED => Some(2),
-                _ => None,
-            };
-            if let Some(row) = row {
-                let slice = &s.idx_line_finish[row * wl..(row + 1) * wl];
-                return Ok(if want {
-                    Cow::Borrowed(slice)
-                } else {
-                    let mut out = ldom.to_vec();
-                    bits::and_not(&mut out, slice);
-                    Cow::Owned(out)
-                });
-            }
-        }
-        Op::PShop(shops) if !s.stock_shop_bits.is_empty() => {
-            let mut chosen = Vec::new();
-            for (k, &on) in shops.iter().enumerate() {
-                if on {
-                    chosen.push(k);
-                }
-            }
-            if chosen.is_empty() {
-                return Ok(Cow::Owned(if want {
-                    q.line_zeros()
-                } else {
-                    ldom.to_vec()
-                }));
-            }
-            if chosen.len() == 1 {
-                let k = chosen[0];
-                let slice = &s.stock_shop_bits[k * wl..(k + 1) * wl];
-                return Ok(if want {
-                    Cow::Borrowed(slice)
-                } else {
-                    let mut out = ldom.to_vec();
-                    bits::and_not(&mut out, slice);
-                    Cow::Owned(out)
-                });
-            }
-            let first = chosen[0];
-            let mut acc = s.stock_shop_bits[first * wl..(first + 1) * wl].to_vec();
-            for &k in &chosen[1..] {
-                bits::or(&mut acc, &s.stock_shop_bits[k * wl..(k + 1) * wl]);
-            }
-            return Ok(Cow::Owned(if want {
-                acc
-            } else {
-                let mut out = ldom.to_vec();
-                bits::and_not(&mut out, &acc);
-                out
-            }));
-        }
-        Op::PShopPrice(by) => {
-            if let Some(bits) = eval_shop_price_indexed(q, by, ldom, want) {
-                return Ok(bits);
-            }
-        }
-        _ => {}
-    }
-    Ok(Cow::Owned(eval_pair_op_scan(q, op, ldom, want)?))
+        Op::PShopPrice(by) => match shop_price(q, by, ldom, want) {
+            Some(lines) => return Ok(lines),
+            None => by,
+        },
+        Op::PUsd(by) => by,
+        _ => return fail("a printing op on the pair side"),
+    };
+    let lines = each(q.wl, q.clock.deadline(), ldom, want, |l| {
+        let i = s.stock_printing[l] as usize;
+        let cents = match (op, s.stock_finish[l]) {
+            (Op::PShopPrice(_), _) => s.stock_price_cents[l],
+            (_, FINISH_NONFOIL) => c.p_price_nonfoil[i],
+            (_, FINISH_FOIL) => c.p_price_foil[i],
+            (_, FINISH_ETCHED) => c.p_price_etched[i],
+            _ => -1,
+        };
+        Ok(compare_cents(q, by, i, cents))
+    });
+    lines.map(Cow::Owned)
 }
 
 #[cfg(test)]
