@@ -182,12 +182,12 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     q.clock.tick()?;
 
     // The stock lines a result other than a picture takes its prices from.
-    let lines = |i: usize| {
+    let lines_with = |i: usize| {
         let printings = match unique {
             Unique::Cards => cards.runs.start(i)..=cards.runs.end(i),
             _ => i..=i,
         };
-        found.lines(s, &area, lines_of(s, printings))
+        lines_of(s, printings)
     };
     let page = page.saturating_sub(1).saturating_mul(page_size);
     let page = page..page.saturating_add(page_size).min(total);
@@ -200,7 +200,8 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         in_stock,
     };
     let lowest = |i: usize| {
-        lines(i)
+        found
+            .lines(s, &area, lines_with(i))
             .map(|l| s.stock_price_cents[l])
             .filter(|&p| p >= 0)
             .min()
@@ -233,6 +234,8 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Art => lines_by_art(q, &found, &area, &rows),
         _ => Vec::new(),
     };
+    // `Prices` leaves out the shops outside the area.
+    let lines = |i: usize| lines_with(i).filter(|&l| found.counts(s, l));
     let mut prices = Prices::new(&area, s);
     for (x, &i) in rows.iter().enumerate() {
         if x > 0 {
@@ -259,7 +262,9 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         if z > 0 {
             out.push(b',');
         }
-        put!(out, "[{k},");
+        out.push(b'[');
+        json_out::integer(out, k as u64);
+        out.push(b',');
         json_out::float(out, area.miles[k]);
         out.push(b']');
     }

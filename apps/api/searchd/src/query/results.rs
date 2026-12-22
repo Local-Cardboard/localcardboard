@@ -109,6 +109,13 @@ pub struct Found {
 }
 
 impl Found {
+    /// Whether a line counts towards a match's prices, if its shop is in the area.
+    #[inline]
+    pub fn counts(&self, s: &StockView, line: usize) -> bool {
+        get(&self.in_stock, s.stock_printing[line] as usize)
+            && self.fitting.as_ref().is_none_or(|fits| get(fits, line))
+    }
+
     /// The stock lines in `lines` that count towards a match's prices.
     pub fn lines<'a>(
         &'a self,
@@ -116,13 +123,7 @@ impl Found {
         area: &'a Area,
         lines: impl Iterator<Item = usize> + 'a,
     ) -> impl Iterator<Item = usize> + 'a {
-        lines.filter(move |&l| {
-            get(&self.in_stock, s.stock_printing[l] as usize)
-                && match &self.fitting {
-                    Some(fitting) => get(fitting, l),
-                    None => area.inside[s.stock_shop[l] as usize],
-                }
-        })
+        lines.filter(move |&l| area.inside[s.stock_shop[l] as usize] && self.counts(s, l))
     }
 }
 

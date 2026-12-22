@@ -307,6 +307,8 @@ sections! {
         stock_finish: u8 = "stock.finish",
         stock_lang: u32 = "stock.lang",
         stock_price_cents: i64 = "stock.price_cents",
+        /// Each line's shop and price as a row holds them (see query::rows).
+        stock_text: [u8; 16] = "stock.text",
         stock_langs_off: u32 = "stock.langs.off",
         stock_langs_bytes: u8 = "stock.langs.bytes",
         stock_line_start: u32 = "stock.line_start",

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::db::{self, Uuid};
 use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, StockSections};
 use crate::plan::StockQueries;
-use crate::query::set;
+use crate::query::{rows, set};
 use crate::{Result, bail};
 
 struct Shop {
@@ -156,8 +156,8 @@ fn sections(shops: &[Shop], lines: &[StockLine], printings: usize) -> StockSecti
     sections
 }
 
-/// Fills the sections that say which lines a printing has, and which printings and lines
-/// a shop has.
+/// Fills the sections worked out from the lines: their text, which lines a printing has,
+/// and which printings and lines a shop has.
 pub fn index_lines(stock: &mut StockSections, printings: usize) {
     let (words, line_words) = (
         printings.div_ceil(64),
@@ -183,6 +183,12 @@ pub fn index_lines(stock: &mut StockSections, printings: usize) {
     for i in 0..printings {
         line_start[i + 1] += line_start[i];
     }
+    stock.stock_text = stock
+        .stock_shop
+        .iter()
+        .zip(&stock.stock_price_cents)
+        .map(|(&shop, &cents)| rows::line_text(shop, cents))
+        .collect();
     stock.stock_line_start = line_start;
     stock.stock_with_lines = with_lines;
     stock.stock_shop_bits = shop_bits;
