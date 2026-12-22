@@ -661,6 +661,99 @@ fn check_leaf_indexes(card: &CardView, n: usize, words: usize) -> Result<()> {
         n as u64,
         false,
     )?;
+
+    offsets(
+        "idx.oracle.word",
+        card.idx_oracle_word_off,
+        card.idx_oracle_word_bytes.len(),
+    )?;
+    let oracle_words = card.idx_oracle_word_off.len() - 1;
+    let mut prev_oracle: Option<&[u8]> = None;
+    for w_off in card.idx_oracle_word_off.windows(2) {
+        let raw = &card.idx_oracle_word_bytes[w_off[0] as usize..w_off[1] as usize];
+        let Some((&0, word)) = raw.split_last() else {
+            bail!("idx.oracle.word_bytes entry missing NUL terminator");
+        };
+        if word.is_empty()
+            || !word
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        {
+            bail!("idx.oracle.word_bytes entry isn't lowercase ASCII alphanumeric");
+        }
+        if prev_oracle.is_some_and(|p| p >= word) {
+            bail!("idx.oracle.word_bytes isn't strictly ascending");
+        }
+        prev_oracle = Some(word);
+    }
+    ascending("idx.oracle.tri_keys", card.idx_oracle_tri_keys)?;
+    offsets(
+        "idx.oracle.tri",
+        card.idx_oracle_tri_off,
+        card.idx_oracle_tri_items.len(),
+    )?;
+    if card.idx_oracle_tri_off.len() != card.idx_oracle_tri_keys.len() + 1 {
+        bail!(
+            "section idx.oracle.tri_off holds {} offsets for {} keys",
+            card.idx_oracle_tri_off.len(),
+            card.idx_oracle_tri_keys.len()
+        );
+    }
+    below(
+        "idx.oracle.tri_items",
+        card.idx_oracle_tri_items,
+        oracle_words as u64,
+        false,
+    )?;
+    rising_runs(
+        "idx.oracle.tri_items",
+        card.idx_oracle_tri_off,
+        card.idx_oracle_tri_items,
+    )?;
+    if card.idx_oracle_dense.len() != oracle_words {
+        bail!(
+            "section idx.oracle.dense holds {} items, not {oracle_words}",
+            card.idx_oracle_dense.len()
+        );
+    }
+    offsets(
+        "idx.oracle.post",
+        card.idx_oracle_post_off,
+        card.idx_oracle_post_items.len(),
+    )?;
+    let o_sparse_runs = card.idx_oracle_post_off.len() - 1;
+    let o_dense_rows = if words == 0 {
+        0
+    } else {
+        if !card.idx_oracle_bits.len().is_multiple_of(words) {
+            bail!(
+                "section idx.oracle.bits length {} isn't a multiple of {words}",
+                card.idx_oracle_bits.len()
+            );
+        }
+        card.idx_oracle_bits.len() / words
+    };
+    for &slot in card.idx_oracle_dense {
+        if slot >= 0 {
+            if slot as usize >= o_dense_rows {
+                bail!("idx.oracle.dense slot {slot} >= {o_dense_rows}");
+            }
+        } else if (!slot) as usize >= o_sparse_runs {
+            bail!("idx.oracle.dense sparse slot {} >= {o_sparse_runs}", !slot);
+        }
+    }
+    below(
+        "idx.oracle.post_items",
+        card.idx_oracle_post_items,
+        n as u64,
+        false,
+    )?;
+    rising_runs(
+        "idx.oracle.post_items",
+        card.idx_oracle_post_off,
+        card.idx_oracle_post_items,
+    )?;
+    zero_tail("idx.oracle.bits", card.idx_oracle_bits, o_dense_rows, n)?;
     Ok(())
 }
 

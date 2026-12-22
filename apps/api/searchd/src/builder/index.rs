@@ -12,6 +12,7 @@ use crate::{Result, bail};
 /// Words appearing on at least this many printings get a full printing bitset; rarer
 /// words store a sorted list of printing indices.
 const TYPE_DENSE_MIN: usize = 1000;
+const ORACLE_DENSE_MIN: usize = 2500;
 
 /// Folds ASCII letters to lowercase plus the two non-ASCII codepoints (`\u{212a}` Kelvin
 /// and `\u{17f}` long s) that Unicode simple case folding maps to ASCII letters.
@@ -551,12 +552,192 @@ fn fill_names(c: &mut CardSections) -> Result<()> {
     Ok(())
 }
 
+fn oracle_words(text: &str, out: &mut Vec<String>) {
+    out.clear();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        let mapped = match ch {
+            c if c.is_ascii_alphanumeric() => Some(c.to_ascii_lowercase()),
+            '\u{212a}' => Some('k'),
+            '\u{17f}' => Some('s'),
+            _ => None,
+        };
+        if let Some(c) = mapped {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+}
+
+fn fill_oracle(c: &mut CardSections) -> Result<()> {
+    use std::collections::HashMap;
+
+    let n = c.p_sid.len();
+    let words = n.div_ceil(64);
+    let num_tuples = c.tup_off.len().saturating_sub(1);
+    let num_strings = c.str_off.len().saturating_sub(1);
+
+    let mut used_tup = vec![false; num_tuples];
+    for &tid in &c.p_f_oracle {
+        if tid >= 0 {
+            used_tup[tid as usize] = true;
+        }
+    }
+    let mut used_str = vec![false; num_strings];
+    for (t, &used) in used_tup.iter().enumerate() {
+        if !used {
+            continue;
+        }
+        for &sid in &c.tup_items[c.tup_off[t] as usize..c.tup_off[t + 1] as usize] {
+            if sid >= 0 {
+                used_str[sid as usize] = true;
+            }
+        }
+    }
+
+    // Extract unique ASCII [a-z0-9]+ words per used oracle face string.
+    let mut raw_vocab: HashMap<String, u32> = HashMap::new();
+    let mut raw_str_words: Vec<Vec<u32>> = vec![Vec::new(); num_strings];
+    let mut tok_buf = Vec::new();
+    for (sid, &used) in used_str.iter().enumerate() {
+        if !used {
+            continue;
+        }
+        oracle_words(str_of(c, sid as i32), &mut tok_buf);
+        if tok_buf.is_empty() {
+            continue;
+        }
+        let ids = &mut raw_str_words[sid];
+        ids.reserve(tok_buf.len());
+        for tok in tok_buf.drain(..) {
+            let next = raw_vocab.len() as u32;
+            let id = *raw_vocab.entry(tok).or_insert(next);
+            ids.push(id);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+    }
+
+    if raw_vocab.is_empty() || n == 0 {
+        c.idx_oracle_word_off = vec![0];
+        c.idx_oracle_word_bytes = Vec::new();
+        c.idx_oracle_tri_keys = Vec::new();
+        c.idx_oracle_tri_off = vec![0];
+        c.idx_oracle_tri_items = Vec::new();
+        c.idx_oracle_dense = Vec::new();
+        c.idx_oracle_bits = Vec::new();
+        c.idx_oracle_post_off = vec![0];
+        c.idx_oracle_post_items = Vec::new();
+        return Ok(());
+    }
+
+    let mut vocab: Vec<(String, u32)> = raw_vocab.into_iter().collect();
+    vocab.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut remap_wid = vec![0u32; vocab.len()];
+    for (new_id, &(_, old_id)) in vocab.iter().enumerate() {
+        remap_wid[old_id as usize] = new_id as u32;
+    }
+    for ids in &mut raw_str_words {
+        for id in ids.iter_mut() {
+            *id = remap_wid[*id as usize];
+        }
+    }
+
+    // Build printing postings in ascending printing order (deduped via `last()`).
+    let mut postings: Vec<Vec<u32>> = vec![Vec::new(); vocab.len()];
+    for (p, &tid) in c.p_f_oracle.iter().enumerate() {
+        if tid < 0 {
+            continue;
+        }
+        let p_u32 = p as u32;
+        let t = tid as usize;
+        for &sid in &c.tup_items[c.tup_off[t] as usize..c.tup_off[t + 1] as usize] {
+            if sid < 0 {
+                continue;
+            }
+            for &wid in &raw_str_words[sid as usize] {
+                let list = &mut postings[wid as usize];
+                if list.last() != Some(&p_u32) {
+                    list.push(p_u32);
+                }
+            }
+        }
+    }
+
+    let mut word_off = Vec::with_capacity(vocab.len() + 1);
+    word_off.push(0u32);
+    let mut word_bytes = Vec::new();
+    let mut tri_pairs: Vec<(u32, u32)> = Vec::new();
+    let mut tri_buf: Vec<u32> = Vec::new();
+    let mut dense_slot: Vec<i32> = Vec::with_capacity(vocab.len());
+    let mut bits: Vec<u64> = Vec::new();
+    let mut post_off = vec![0u32];
+    let mut post_items: Vec<u32> = Vec::new();
+    let mut dense_count = 0i32;
+    let mut sparse_count = 0i32;
+
+    for (wid, ((word, _), list)) in vocab.into_iter().zip(postings).enumerate() {
+        let bytes = word.as_bytes();
+        word_bytes.extend_from_slice(bytes);
+        word_bytes.push(0);
+        let Ok(end) = u32::try_from(word_bytes.len()) else {
+            bail!("oracle word bytes exceed u32");
+        };
+        word_off.push(end);
+
+        tri_buf.clear();
+        for win in bytes.windows(3) {
+            tri_buf.push(u32::from(win[0]) << 16 | u32::from(win[1]) << 8 | u32::from(win[2]));
+        }
+        tri_buf.sort_unstable();
+        tri_buf.dedup();
+        tri_pairs.extend(tri_buf.iter().map(|&k| (k, wid as u32)));
+
+        if list.len() >= ORACLE_DENSE_MIN {
+            dense_slot.push(dense_count);
+            dense_count += 1;
+            let base = bits.len();
+            bits.resize(base + words, 0);
+            for &p in &list {
+                set(&mut bits[base..], p as usize);
+            }
+        } else {
+            dense_slot.push(!sparse_count);
+            sparse_count += 1;
+            post_items.extend_from_slice(&list);
+            let Ok(pend) = u32::try_from(post_items.len()) else {
+                bail!("oracle posting items exceed u32");
+            };
+            post_off.push(pend);
+        }
+    }
+
+    tri_pairs.sort_unstable();
+    let tri = crate::trigram::group(&tri_pairs);
+
+    c.idx_oracle_word_off = word_off;
+    c.idx_oracle_word_bytes = word_bytes;
+    c.idx_oracle_tri_keys = tri.keys;
+    c.idx_oracle_tri_off = tri.off;
+    c.idx_oracle_tri_items = tri.items;
+    c.idx_oracle_dense = dense_slot;
+    c.idx_oracle_bits = bits;
+    c.idx_oracle_post_off = post_off;
+    c.idx_oracle_post_items = post_items;
+    Ok(())
+}
+
 /// Fills every snapshot-backed leaf index section after printings are in final name order.
 pub fn fill(c: &mut CardSections) -> Result<()> {
     fill_types(c)?;
     fill_colours(c);
     fill_stats(c);
     fill_names(c)?;
+    fill_oracle(c)?;
     Ok(())
 }
 
@@ -1398,6 +1579,250 @@ mod tests {
                         "name_index mismatch needle={needle} trigram={trigram_flag} want={want}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn oracle_word_index_matches_faces_scan() {
+        use crate::query::eval::eval_faces_scan;
+
+        let dir = TempDir::new();
+        let path = dir.join("oracle_idx.bin");
+        let (mut c, mut s) = empty_sections();
+        let mut strings = Strings::default();
+        let mut tuples = Interner::<i32>::default();
+
+        let mut rows: Vec<Option<Vec<&str>>> = vec![
+            Some(vec!["Draw a card."]),
+            Some(vec!["Whenever a player draws a card, you gain 1 life."]),
+            Some(vec!["Target player puts the drawn card on top."]),
+            Some(vec!["Drawing cards is fun; draw another."]),
+            Some(vec!["You may withdraw from combat."]),
+            Some(vec!["{T}: Add {G}.", "Transform: Flying, trample."]),
+            Some(vec![
+                "Target creature gets \u{2212}1/\u{2212}1 until end of turn.",
+            ]),
+            Some(vec!["\u{212a}night with \u{17f}torm."]),
+            Some(vec!["aaa aaaa abcd"]),
+            Some(vec!["dr aw"]),
+            Some(vec![""]),
+            Some(vec![]),
+            None,
+        ];
+        // Add enough rows to exercise both dense (>= 2500) and sparse (< 2500) postings.
+        while rows.len() < 2600 {
+            rows.push(Some(vec!["Draw two cards, then discard a card."]));
+        }
+        let n = rows.len();
+        let words = n.div_ceil(64);
+        c.p_sid = (0..n)
+            .map(|i| {
+                let mut id = [0u8; 16];
+                id[12..16].copy_from_slice(&(i as u32).to_be_bytes());
+                id
+            })
+            .collect();
+        c.p_card = vec![0; n];
+        c.p_oracle_null = vec![0; n];
+        c.p_name = vec![-1; n];
+        c.row_off = vec![0; n + 1];
+        c.image_off = vec![0; n + 1];
+        c.p_name_rank = vec![0; n];
+        c.p_set_code = vec![-1; n];
+        c.p_own_set = vec![-1; n];
+        c.p_collector_number = vec![-1; n];
+        c.p_collector_value = vec![0.0; n];
+        c.p_setnum_rank = vec![0; n];
+        c.p_released = vec![0; n];
+        c.p_spoiled = vec![0; n];
+        c.p_year = vec![0; n];
+        c.p_lang = vec![-1; n];
+        c.p_promo = vec![0; n];
+        c.p_rarity = vec![-1; n];
+        c.p_edhrec = vec![-1; n];
+        c.p_penny = vec![-1; n];
+        c.p_rarity_place = vec![-1; n];
+        c.p_artist_rank = vec![-1; n];
+        c.p_is_default = vec![1; n];
+        c.p_ub = vec![0; n];
+        c.p_price = vec![-1; n];
+        c.p_price_nonfoil = vec![-1; n];
+        c.p_price_foil = vec![-1; n];
+        c.p_price_etched = vec![-1; n];
+        c.p_mv1 = vec![f64::NAN; n];
+        c.p_power = vec![f64::NAN; n];
+        c.p_toughness = vec![f64::NAN; n];
+        c.p_colour_place = vec![-1; n];
+        c.p_art_key = vec![-1; n];
+        c.p_type_line = vec![-1; n];
+        c.p_f_full = vec![-1; n];
+        c.p_f_tilde = vec![-1; n];
+        c.p_f_tilde_full = vec![-1; n];
+        c.p_f_flavor = vec![-1; n];
+        c.p_front_flavor = vec![-1; n];
+        c.p_layout = vec![-1; n];
+        c.p_folded_keywords = vec![-1; n];
+        c.p_folded_artist = vec![-1; n];
+        c.p_artist_count = vec![-1; n];
+        c.p_watermarks = vec![-1; n];
+        c.p_border = vec![-1; n];
+        c.p_face_colors = vec![-1; n];
+        c.p_color_identity = vec![-1; n];
+        c.p_produced_mana = vec![-1; n];
+        c.p_f_mv = vec![-1; n];
+        c.p_f_pow = vec![-1; n];
+        c.p_f_tou = vec![-1; n];
+        c.p_f_loy = vec![-1; n];
+        c.p_f_cost = vec![-1; n];
+        c.p_f_perm_cost = vec![-1; n];
+        c.p_games = vec![-1; n];
+        c.p_exact_names = vec![-1; n];
+        c.p_flavor_present = vec![0; n];
+        c.p_flavor_folded = vec![-1; n];
+        c.p_name_matched = vec![-1; n];
+        c.p_flavor_whole_matched = vec![-1; n];
+        c.p_name_phrase = vec![-1; n];
+        c.p_flavor_front_phrase = vec![-1; n];
+        c.p_folded_name = vec![-1; n];
+        c.p_illus_off = vec![0; n + 1];
+        c.bits_shown = vec![0; words];
+        for i in 0..n {
+            set(&mut c.bits_shown, i);
+        }
+        c.bits_extra = vec![0; words];
+        c.bits_also_a = vec![0; words];
+        c.rank_tail = (0..n as u32).collect();
+        c.rank_oldest = vec![0; n];
+        c.rank_newest = vec![0; n];
+        c.rank_promo = vec![0; n];
+        c.rank_atypical = vec![0; n];
+        c.card_key = vec![[1; 16]];
+        c.card_rank = vec![0];
+        c.card_prints = vec![n as i32];
+        c.card_paper_prints = vec![n as i32];
+        c.card_sets = vec![1];
+        c.card_paper_sets = vec![1];
+        c.card_illustrations = vec![1];
+
+        for faces in &rows {
+            match faces {
+                None => c.p_f_oracle.push(-1),
+                Some(list) => {
+                    let ids: Vec<i32> = list.iter().map(|&f| strings.intern(f)).collect();
+                    c.p_f_oracle.push(tuples.intern(&ids) as i32);
+                }
+            }
+        }
+        let (str_bytes, str_off, new_id) = strings.sorted();
+        let str_count = str_off.len() - 1;
+        let (mut tup_items, tup_off) = tuples.into_parts();
+        remap(&mut tup_items, &new_id);
+        c.str_flags = (0..str_count)
+            .map(|id| {
+                let txt =
+                    std::str::from_utf8(&str_bytes[str_off[id] as usize..str_off[id + 1] as usize])
+                        .unwrap();
+                let mut f = 0;
+                if !txt.is_ascii() {
+                    f |= crate::layout::STR_NOT_ASCII;
+                }
+                if txt.contains(['\u{212a}', '\u{17f}']) {
+                    f |= crate::layout::STR_HOLDS_KS;
+                }
+                if txt.contains('\u{2212}') {
+                    f |= crate::layout::STR_HOLDS_MINUS;
+                }
+                f
+            })
+            .collect();
+        c.str_bytes = str_bytes;
+        c.str_off = str_off;
+        c.tup_off = tup_off;
+        c.tup_items = tup_items;
+
+        fill(&mut c).unwrap();
+
+        s.stock_line_start = vec![0; n + 1];
+        s.stock_with_lines = vec![0; words];
+        let generation = Generation::named(102);
+        let counts = Counts {
+            printings: n as u64,
+            words: words as u64,
+            cards: 1,
+            strings: str_count as u64,
+            tuples: (c.tup_off.len() - 1) as u64,
+            ..Counts::default()
+        };
+        format::write_atomically(&path, |w| {
+            c.write(w)?;
+            w.end_card_part()?;
+            s.write(w)?;
+            let meta = serde_json::to_vec(&json!({
+                "generation": generation,
+                "hiddenTags": [],
+                "closedKeys": [],
+                "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [], "arrived": [] },
+            }))?;
+            w.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
+            Ok((generation, counts))
+        })
+        .unwrap();
+
+        let loaded = LoadedSnapshot::open(&path).unwrap();
+        let card = loaded.card_view().unwrap();
+        let stock = loaded.stock().unwrap();
+        let req = json!({ "today": 20_000 });
+        let mut q = Q::new(
+            &loaded,
+            &card,
+            &stock,
+            &req,
+            Clock::new(Duration::from_secs(10)),
+        )
+        .unwrap();
+        let dom = q.all();
+
+        for (needle, minus) in [
+            ("draw", false),
+            ("DRAW", false),
+            ("dra", false),
+            ("dr", false),
+            ("d", false),
+            ("1", true),
+            ("1", false),
+            ("knight", false),
+            ("storm", false),
+            ("k", false),
+            ("s", false),
+            ("flying", false),
+            ("aaa", false),
+            ("aaaa", false),
+            ("missing", false),
+            ("draw a", false),
+            ("-1/-1", true),
+            ("", false),
+        ] {
+            let op = Op::read(
+                &q,
+                &json!({
+                    "op": "faces",
+                    "col": "fOracle",
+                    "m": { "k": "ilike", "s": needle, "minus": minus },
+                }),
+            )
+            .unwrap();
+            let Op::Faces { col, at, ref m } = op else {
+                unreachable!();
+            };
+            for want in [true, false] {
+                let got = eval_op(&mut q, &op, &dom, want).unwrap();
+                let expect = eval_faces_scan(&mut q, col, at, m, &dom, want).unwrap();
+                let masked: Vec<u64> = got.iter().zip(&dom).map(|(a, b)| a & b).collect();
+                assert_eq!(
+                    masked, expect,
+                    "oracle_index mismatch needle={needle:?} minus={minus} want={want}"
+                );
             }
         }
     }

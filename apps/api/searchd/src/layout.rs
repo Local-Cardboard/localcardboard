@@ -300,6 +300,18 @@ sections! {
         idx_name_flavor_starts: u32 = "idx.name.flavor_starts",
         idx_name_flavor_post_off: u32 = "idx.name.flavor_post_off",
         idx_name_flavor_post_items: u32 = "idx.name.flavor_post_items",
+
+        /// Oracle-text ASCII `[a-z0-9]+` word index (`fOracle` `ilike`): NUL-delimited
+        /// sorted words, 3-byte trigram index over the words, and hybrid printing postings.
+        idx_oracle_word_off: u32 = "idx.oracle.word_off",
+        idx_oracle_word_bytes: u8 = "idx.oracle.word_bytes",
+        idx_oracle_tri_keys: u32 = "idx.oracle.tri_keys",
+        idx_oracle_tri_off: u32 = "idx.oracle.tri_off",
+        idx_oracle_tri_items: u32 = "idx.oracle.tri_items",
+        idx_oracle_dense: i32 = "idx.oracle.dense",
+        idx_oracle_bits: u64 = "idx.oracle.bits",
+        idx_oracle_post_off: u32 = "idx.oracle.post_off",
+        idx_oracle_post_items: u32 = "idx.oracle.post_items",
     }
 }
 

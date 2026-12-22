@@ -830,6 +830,213 @@ fn eval_side_indexed<'a>(
     })
 }
 
+fn eval_oracle_ilike_indexed<'a>(
+    q: &Q<'a>,
+    m: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Option<Cow<'a, [u64]>> {
+    let (raw, _minus, true, _ks) = m.ilike_parts()? else {
+        return None;
+    };
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let c = q.c;
+    let w = q.w;
+    if q.n == 0 {
+        return Some(Cow::Owned(Vec::new()));
+    }
+    let word_count = c.idx_oracle_word_off.len().saturating_sub(1);
+    if word_count == 0 {
+        if c.p_f_oracle.iter().any(|&tid| tid >= 0) {
+            return None;
+        }
+        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+    }
+    let mut stack = [0u8; 64];
+    let mut owned = Vec::new();
+    let needle: &[u8] = if raw.len() <= stack.len() {
+        for (dst, &b) in stack.iter_mut().zip(raw.as_bytes()) {
+            *dst = b.to_ascii_lowercase();
+        }
+        &stack[..raw.len()]
+    } else {
+        owned.extend(raw.bytes().map(|b| b.to_ascii_lowercase()));
+        &owned
+    };
+
+    let hay = c.idx_oracle_word_bytes;
+    let offs = c.idx_oracle_word_off;
+    let mut matched_words: Vec<u32> = Vec::new();
+    if needle.len() >= 3 {
+        let mut lists: Vec<&[u32]> = Vec::with_capacity(needle.len() - 2);
+        for win in needle.windows(3) {
+            let key = u32::from(win[0]) << 16 | u32::from(win[1]) << 8 | u32::from(win[2]);
+            let Ok(at) = c.idx_oracle_tri_keys.binary_search(&key) else {
+                return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+            };
+            lists.push(
+                &c.idx_oracle_tri_items
+                    [c.idx_oracle_tri_off[at] as usize..c.idx_oracle_tri_off[at + 1] as usize],
+            );
+        }
+        lists.sort_unstable_by_key(|l| l.len());
+        if lists.len() == 1 {
+            matched_words.extend_from_slice(lists[0]);
+        } else {
+            let mut cur = Vec::new();
+            let mut next = Vec::new();
+            super::name_index::intersect_sorted(lists[0], lists[1], &mut cur);
+            for &list in &lists[2..] {
+                if cur.is_empty() {
+                    break;
+                }
+                super::name_index::intersect_sorted(&cur, list, &mut next);
+                std::mem::swap(&mut cur, &mut next);
+            }
+            let finder = memmem::Finder::new(needle);
+            for wid in cur {
+                let idx = wid as usize;
+                let word = &hay[offs[idx] as usize..offs[idx + 1] as usize - 1];
+                if finder.find(word).is_some() {
+                    matched_words.push(wid);
+                }
+            }
+        }
+    } else {
+        let finder = memmem::Finder::new(needle);
+        let (mut at, mut k) = (0usize, 0usize);
+        while k < word_count
+            && let Some(found) = finder.find(&hay[at..])
+        {
+            let pos = (at + found) as u32;
+            let (mut lo, mut step) = (k, 1usize);
+            while k + step < word_count && offs[k + step] <= pos {
+                lo = k + step;
+                step *= 2;
+            }
+            let hi = (k + step).min(word_count);
+            k = lo + offs[lo..hi].partition_point(|&s| s <= pos) - 1;
+            matched_words.push(k as u32);
+            at = offs[k + 1] as usize;
+            k += 1;
+        }
+    }
+
+    if matched_words.is_empty() {
+        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+    }
+    if matched_words.len() == 1 {
+        let slot = c.idx_oracle_dense[matched_words[0] as usize];
+        if slot >= 0 {
+            let d = slot as usize;
+            let slice = &c.idx_oracle_bits[d * w..(d + 1) * w];
+            return Some(if want {
+                Cow::Borrowed(slice)
+            } else {
+                let mut out = dom.to_vec();
+                bits::and_not(&mut out, slice);
+                Cow::Owned(out)
+            });
+        }
+        let s = (!slot) as usize;
+        let items = &c.idx_oracle_post_items
+            [c.idx_oracle_post_off[s] as usize..c.idx_oracle_post_off[s + 1] as usize];
+        return Some(Cow::Owned(if want {
+            let mut out = vec![0u64; w];
+            for &p in items {
+                set(&mut out, p as usize);
+            }
+            out
+        } else {
+            let mut out = dom.to_vec();
+            for &p in items {
+                let p = p as usize;
+                out[p >> 6] &= !(1u64 << (p & 63));
+            }
+            out
+        }));
+    }
+
+    let first_dense = matched_words
+        .iter()
+        .position(|&wid| c.idx_oracle_dense[wid as usize] >= 0);
+    if first_dense.is_none() && !want {
+        let mut out = dom.to_vec();
+        for &wid in &matched_words {
+            let s = (!c.idx_oracle_dense[wid as usize]) as usize;
+            for &p in &c.idx_oracle_post_items
+                [c.idx_oracle_post_off[s] as usize..c.idx_oracle_post_off[s + 1] as usize]
+            {
+                let p = p as usize;
+                out[p >> 6] &= !(1u64 << (p & 63));
+            }
+        }
+        return Some(Cow::Owned(out));
+    }
+
+    let mut t = if let Some(pos) = first_dense {
+        let d = c.idx_oracle_dense[matched_words[pos] as usize] as usize;
+        c.idx_oracle_bits[d * w..(d + 1) * w].to_vec()
+    } else {
+        vec![0u64; w]
+    };
+    for (idx, &wid) in matched_words.iter().enumerate() {
+        if Some(idx) == first_dense {
+            continue;
+        }
+        let slot = c.idx_oracle_dense[wid as usize];
+        if slot >= 0 {
+            let d = slot as usize;
+            bits::or(&mut t, &c.idx_oracle_bits[d * w..(d + 1) * w]);
+        } else {
+            let s = (!slot) as usize;
+            for &p in &c.idx_oracle_post_items
+                [c.idx_oracle_post_off[s] as usize..c.idx_oracle_post_off[s + 1] as usize]
+            {
+                set(&mut t, p as usize);
+            }
+        }
+    }
+    Some(Cow::Owned(if want {
+        t
+    } else {
+        let mut out = dom.to_vec();
+        bits::and_not(&mut out, &t);
+        out
+    }))
+}
+
+pub(crate) fn eval_faces_scan(
+    q: &mut Q,
+    col: &[i32],
+    at: usize,
+    m: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Res<Bits> {
+    let loaded = q.loaded;
+    let val_t = if broad(q, dom) {
+        let marks = loaded.face_marks[at].get_or_init(|| {
+            let tuples = marked(col, &q.all(), q.tuples());
+            Marks {
+                strings: tuple_strings(q, &tuples),
+                tuples,
+            }
+        });
+        let val = matching(q, &marks.strings, m)?;
+        tuples_holding(q, &marks.tuples, &val)
+    } else {
+        let need_t = marked(col, dom, q.tuples());
+        let val = matching(q, &tuple_strings(q, &need_t), m)?;
+        tuples_holding(q, &need_t, &val)
+    };
+    each(q.w, q.clock.deadline(), dom, want, |i| {
+        Ok(tri(col[i] >= 0 && get(&val_t, col[i] as usize)))
+    })
+}
+
 fn eval_mv_parity_indexed<'a>(
     q: &Q<'a>,
     rem: f64,
@@ -986,25 +1193,13 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             })?)
         }
         Op::Faces { col, at, m } => {
-            let loaded = q.loaded;
-            let val_t = if broad(q, dom) {
-                let marks = loaded.face_marks[*at].get_or_init(|| {
-                    let tuples = marked(col, &q.all(), q.tuples());
-                    Marks {
-                        strings: tuple_strings(q, &tuples),
-                        tuples,
-                    }
-                });
-                let val = matching(q, &marks.strings, m)?;
-                tuples_holding(q, &marks.tuples, &val)
+            if std::ptr::eq(col.as_ptr(), c.p_f_oracle.as_ptr())
+                && let Some(bits) = eval_oracle_ilike_indexed(q, m, dom, want)
+            {
+                bits
             } else {
-                let need_t = marked(col, dom, q.tuples());
-                let val = matching(q, &tuple_strings(q, &need_t), m)?;
-                tuples_holding(q, &need_t, &val)
-            };
-            Cow::Owned(each(w, end, dom, want, |i| {
-                Ok(tri(col[i] >= 0 && get(&val_t, col[i] as usize)))
-            })?)
+                Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?)
+            }
         }
         Op::FlavorRe(m) => {
             let normal = q.loaded.normal;

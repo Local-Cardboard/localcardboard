@@ -46,7 +46,7 @@ pub fn plain_char<'a>(
     })
 }
 
-fn intersect_sorted(a: &[u32], b: &[u32], out: &mut Vec<u32>) {
+pub(super) fn intersect_sorted(a: &[u32], b: &[u32], out: &mut Vec<u32>) {
     out.clear();
     if a.is_empty() || b.is_empty() {
         return;
