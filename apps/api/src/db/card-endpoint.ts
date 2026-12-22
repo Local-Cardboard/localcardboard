@@ -7,7 +7,7 @@ import { isScryfallId } from "@/lib/scryfall/shapes";
 import { shopSlug } from "@/lib/shop-file";
 import { readCardPage, type CardSubject } from "./card-page";
 import { offerPlansFor } from "./offer-plans";
-import { isTimedOut, readsBefore, type Db } from "./query";
+import { isTimedOut, lostConnection, readsBefore, type Db } from "./query";
 import { RequestLine } from "./request-line";
 import { prepareSqlSearch } from "./search/engine";
 
@@ -110,9 +110,9 @@ export async function answerCard(
     const deadline = start + timeLimitMs;
     const read = readsBefore(db, deadline, quote && "repeatable read");
     const options = { ...asked, cursor, pageSize: Number(size), now: new Date() };
-    if (!quote) return answer(await read((tx) => readCardPage(tx, subject, options)));
-    return answer(
-      await read(async (tx): Promise<CardResponse> => {
+    const lookUp = () =>
+      read(async (tx): Promise<CardResponse> => {
+        if (!quote) return readCardPage(tx, subject, options);
         const nested = readsBefore(tx, deadline);
         const prepared = await prepareSqlSearch(nested, quote.text, {
           area: asked.area,
@@ -135,6 +135,11 @@ export async function answerCard(
           warnings,
         };
         return nested((db) => readCardPage(db, subject, { ...options, offer }));
+      });
+    return answer(
+      await lookUp().catch((error: unknown) => {
+        if (!lostConnection(error) || request.signal.aborted) throw error;
+        return lookUp();
       }),
     );
   } catch (error) {
