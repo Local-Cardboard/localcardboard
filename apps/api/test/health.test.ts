@@ -10,9 +10,10 @@ import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { daemonCheck } from "@/lib/health/daemon";
 import { answerHealth } from "@/lib/health/health-endpoint";
-import { createHealth, type HealthCheck, type Wait } from "@/lib/health/index";
+import { createHealth, type HealthCheck, type HealthReport, type Wait } from "@/lib/health/index";
 import { postgresCheck } from "@/lib/health/postgres";
 import { openTestDatabase, type TestDatabase } from "./db";
+import { TABLES, TABLES_REPLY } from "./search-daemon-fixture";
 import { withSocketServer } from "./socket-server";
 
 let database: TestDatabase;
@@ -57,13 +58,20 @@ async function read(health: Parameters<typeof answerHealth>[0]) {
   };
 }
 
-// A stand-in daemon inside the test. It answers stats when `answers` is true, and
-// otherwise takes each request and never answers. `taken` settles once it has taken a
-// request. No binary is started.
+const PAGE = { areaShops: [], rows: [], images: [], total: 0, leftOut: 0 };
+const WORKING: Record<string, object> = {
+  stats: { pid: 4242, threads: 2, generation: TABLES_REPLY.generation },
+  meta: TABLES_REPLY,
+  search: PAGE,
+};
+
+// A stand-in daemon inside the test. It answers the operations in `replies` and takes
+// others without answering. `taken` settles once it has taken a request. No binary is started.
 async function withStandInDaemon(
-  answers: boolean,
-  work: (socket: string, taken: Promise<void>) => Promise<void>,
+  replies: Record<string, object>,
+  work: (socket: string, taken: Promise<void>, received: string[]) => Promise<void>,
 ) {
+  const received: string[] = [];
   let take!: () => void;
   const taken = new Promise<void>((resolve) => (take = resolve));
   const answer = (connection: Socket) => {
@@ -74,10 +82,10 @@ async function withStandInDaemon(
         const end = 4 + held.readUInt32LE(0);
         const { id, op } = JSON.parse(held.toString("utf8", 4, end)) as { id: number; op: string };
         held = held.subarray(end);
+        received.push(op);
         take();
-        if (!answers || op !== "stats") continue;
-        const stats = { id, ok: true, pid: 4242, threads: 2, generation: "ab".repeat(32) };
-        const reply = Buffer.from(JSON.stringify(stats));
+        if (!replies[op]) continue;
+        const reply = Buffer.from(JSON.stringify({ id, ok: true, ...replies[op] }));
         const head = Buffer.alloc(4);
         head.writeUInt32LE(reply.length, 0);
         connection.write(Buffer.concat([head, reply]));
@@ -87,7 +95,7 @@ async function withStandInDaemon(
   await withSocketServer(answer, async (socket) => {
     vi.stubEnv("LCB_SEARCH_SOCKET", socket);
     try {
-      await work(socket, taken);
+      await work(socket, taken, received);
     } finally {
       closeSearchDaemons();
     }
@@ -126,7 +134,7 @@ const postgresOk = {
 
 describe("GET /api/health", () => {
   it("reports the broken primary even when the standby can serve the latest searches", async () => {
-    await withStandInDaemon(true, async (standby) => {
+    await withStandInDaemon(WORKING, async (standby) => {
       vi.stubEnv("LCB_SEARCH_SOCKET", "/nonexistent/search.sock");
       vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby);
       vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
@@ -168,7 +176,7 @@ describe("GET /api/health", () => {
   });
 
   it("answers 200, no-store and every check ok when Postgres and the daemon answer", async () => {
-    await withStandInDaemon(true, async () => {
+    await withStandInDaemon(WORKING, async () => {
       const health = createHealth({
         checks: [postgresCheck(() => database.db), daemonCheck(() => database.db)],
         wait: never,
@@ -189,9 +197,68 @@ describe("GET /api/health", () => {
     });
   });
 
+  const { images: _images, ...pageWithoutImages } = PAGE;
+  const { arrived: _arrived, ...shopsWithoutFlags } = TABLES.shops;
+  it.each([
+    [
+      "tables without stock arrival flags",
+      { meta: { ...TABLES_REPLY, meta: { ...TABLES_REPLY.meta, shops: shopsWithoutFlags } } },
+    ],
+    [
+      "tables from another generation",
+      { meta: { ...TABLES_REPLY, meta: { ...TABLES, generation: "cd".repeat(32) } } },
+    ],
+    ["a page without images", { search: pageWithoutImages }],
+    ["a search that times out", { search: { ok: false, timedOut: true } }],
+  ])("fails each reader that sends %s until it recovers", async (_, broken) => {
+    const primary = { ...WORKING, ...broken };
+    const standby = { ...WORKING };
+    const check = async () => {
+      const checks = [
+        postgresOk,
+        daemonCheck(() => database.db),
+        daemonCheck(() => database.db, "standby"),
+      ];
+      const { body } = await read(createHealth({ checks, wait: never }));
+      const { ok, searches, checks: entries } = body as HealthReport;
+      return [ok, searches, ...entries.slice(1).map(({ status }) => status)];
+    };
+    await withStandInDaemon(standby, async (standbySocket) => {
+      await withStandInDaemon(primary, async () => {
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standbySocket);
+        expect(await check()).toEqual([false, "daemon", "failed", "ok"]);
+        // Replacing a reader closes its connection, which clears its cached tables.
+        closeSearchDaemons();
+        Object.assign(standby, broken);
+        expect(await check()).toEqual([false, "postgres", "failed", "failed"]);
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        expect(await check()).toEqual([false, "unavailable", "failed", "failed"]);
+        Object.assign(primary, WORKING);
+        expect(await check()).toEqual([false, "daemon", "ok", "failed"]);
+        Object.assign(standby, WORKING);
+        expect(await check()).toEqual([true, "daemon", "ok", "ok"]);
+      });
+    });
+  });
+
+  it("fails a reader whose test search is still waiting at the limit", async () => {
+    const { search: _search, ...silentSearch } = WORKING;
+    await withStandInDaemon(silentSearch, async (_socket, _taken, received) => {
+      const limit = heldLimit();
+      const checks = [postgresOk, daemonCheck(() => database.db)];
+      const answering = read(createHealth({ checks, wait: limit.wait }));
+      await vi.waitFor(() => expect(received).toContain("search"));
+      limit.reach();
+      expect(await answering).toMatchObject({
+        body: { ok: false, checks: [{}, { name: "daemon", status: "failed" }] },
+        late: true,
+      });
+    });
+  });
+
   it.each(["postgres", "off"])("reports stale data with fallback %s", async (fallback) => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", fallback);
-    await withStandInDaemon(true, async () => {
+    await withStandInDaemon(WORKING, async () => {
       const health = () =>
         createHealth({
           checks: [postgresCheck(() => database.db), daemonCheck(() => database.db)],
@@ -227,7 +294,7 @@ describe("GET /api/health", () => {
     "reports searches unavailable when search and suggestions fail on LCB_SEARCH_FALLBACK=%j",
     async (fallback) => {
       vi.stubEnv("LCB_SEARCH_FALLBACK", fallback);
-      await withStandInDaemon(true, async () => {
+      await withStandInDaemon(WORKING, async () => {
         const health = createHealth({
           checks: [postgresCheck(() => database.db), daemonCheck(() => database.db)],
           wait: never,
@@ -288,7 +355,7 @@ describe("GET /api/health", () => {
   );
 
   it("reports a reachable daemon as stale while the publication read is blocked", async () => {
-    await withStandInDaemon(true, async () => {
+    await withStandInDaemon(WORKING, async () => {
       const pool = heldPool();
       const limit = heldLimit();
       const health = createHealth({
@@ -359,20 +426,22 @@ describe("GET /api/health", () => {
     });
   });
 
-  it("answers 50 requests at once with 200, and reads Postgres once for them", async () => {
-    vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    let reads = 0;
-    const counted = () => {
-      reads++;
-      return database.db;
-    };
-    const health = createHealth({
-      checks: [postgresCheck(counted), daemonCheck()],
-      wait: never,
+  it("shares one Postgres read and one test search between 50 requests at once", async () => {
+    await withStandInDaemon(WORKING, async (_socket, _taken, received) => {
+      let reads = 0;
+      const counted = () => {
+        reads++;
+        return database.db;
+      };
+      const health = createHealth({
+        checks: [postgresCheck(counted), daemonCheck(() => database.db)],
+        wait: never,
+      });
+      const answers = await Promise.all(Array.from({ length: 50 }, () => read(health)));
+      expect(answers.map((answer) => answer.status)).toEqual(Array(50).fill(200));
+      expect(reads).toBe(1);
+      expect(received).toEqual(["stats", "meta", "search"]);
     });
-    const answers = await Promise.all(Array.from({ length: 50 }, () => read(health)));
-    expect(answers.map((answer) => answer.status)).toEqual(Array(50).fill(200));
-    expect(reads).toBe(1);
   });
 
   it("keeps an answer for 5 s and works it out again after", async () => {
@@ -390,7 +459,7 @@ describe("GET /api/health", () => {
   });
 
   it("answers 200 with the daemon failed and searches on Postgres when the daemon is silent", async () => {
-    await withStandInDaemon(false, async (_, taken) => {
+    await withStandInDaemon({}, async (_, taken) => {
       const limit = heldLimit();
       const health = createHealth({
         checks: [postgresOk, daemonCheck()],
@@ -463,7 +532,7 @@ describe("GET /api/health", () => {
   it("holds no path, pid or error text in its body", async () => {
     const nowhere = withNowherePool();
     try {
-      await withStandInDaemon(true, async (socket) => {
+      await withStandInDaemon(WORKING, async (socket) => {
         const health = createHealth({
           checks: [postgresCheck(() => nowhere.db), daemonCheck(() => nowhere.db)],
           wait: never,

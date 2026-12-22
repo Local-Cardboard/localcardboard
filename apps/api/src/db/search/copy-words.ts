@@ -60,12 +60,13 @@ function languageCondition(term: Term): CopyCondition {
 // finish; on a printing, its one price, nonfoil, else foil, else etched, as Scryfall reads
 // it. A missing price meets no comparison, so a minus sign finds it.
 function usdCondition(term: Term): CopyCondition {
+  const copyPrinting = { scryfallId: copy.scryfallId, finishes: cardPrinting.finishes };
   return {
-    pair: priceIs(term, marketPrice(copy.scryfallId, copy.finish), (test) =>
-      marketPriceMeets(copy.scryfallId, copy.finish, test),
+    pair: priceIs(term, marketPrice(copyPrinting, copy.finish), (test) =>
+      marketPriceMeets(copyPrinting, copy.finish, test),
     ),
-    printing: priceIs(term, printingMarketPrice(cardPrinting.scryfallId), (test) =>
-      printingMarketPriceMeets(cardPrinting.scryfallId, test),
+    printing: priceIs(term, printingMarketPrice(cardPrinting), (test) =>
+      printingMarketPriceMeets(cardPrinting, test),
     ),
   };
 }
@@ -81,8 +82,8 @@ const FOIL: Finish = "foil";
 // copy of it fits, nonfoil too.
 function usdFoilCondition(term: Term): SQL {
   const foil = sql`${FOIL}`;
-  return priceIs(term, marketPrice(cardPrinting.scryfallId, foil), (test) =>
-    marketPriceMeets(cardPrinting.scryfallId, foil, test),
+  return priceIs(term, marketPrice(cardPrinting, foil), (test) =>
+    marketPriceMeets(cardPrinting, foil, test),
   );
 }
 

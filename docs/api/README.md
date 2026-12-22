@@ -324,6 +324,8 @@ curl -X POST http://127.0.0.1:3000/api/deck \
 
 The body can be up to 200,000 bytes. Don't add query parameters.
 
+A card named entirely with underscores, such as `_____ (UNH) 23`, is found only by its exact name, set and collector number.
+
 When you show results:
 
 - If `entries` is empty, skip the shop comparison. `shops` still lists every shop, each with `covered: 0`. If `leftOut`, `notCounted` and `basicLandsLeftOut` are empty too, the list had no cards.
@@ -375,7 +377,11 @@ Only a real click by a player should request a shop link. Never prefetch, automa
 }
 ```
 
-`searches` says how searches are being answered: `daemon`, `postgres` or `unavailable`. Each check's `status` is `ok`, `failed`, `stale` or `unused`. The HTTP status is 503 when the database check fails and 200 otherwise, so read `searches` and `ok` as well. Results can be up to five seconds old.
+`searches` says how searches are being answered: `daemon`, `postgres` or `unavailable`. Each check's `status` is `ok`, `failed`, `stale` or `unused`.
+
+Each search daemon, including a standby (`standby`), gets its own small test search. It is `ok` only if it has the latest published data and the API can use its reply. It is `stale` if its data isn't confirmed as the latest, and `failed` if it can't be reached or its reply can't be used. One failed daemon makes `ok` false even while `searches` stays `daemon`.
+
+The HTTP status is 503 when the database check fails and 200 otherwise, so read `searches` and `ok` as well. Results can be up to five seconds old.
 
 ## Made-up stock in development
 

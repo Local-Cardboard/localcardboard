@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
-import { joinedMarketPrice, joinPrintingMarketPrices, printingMarketPrice } from "@/db/prices";
+import { joinableMarketPrice, printingMarketPrice } from "@/db/prices";
 import {
   causeWithCode,
   isTimedOut,
@@ -452,7 +452,6 @@ async function findCards(
   read: TimedRead,
   { fitting, unique, includeUnstocked, preference, order, page, pageSize }: FindOptions,
 ) {
-  const matching = matchingAndFitting(fitting);
   const representative = representativeOrder(preference);
   // The printing's market price (src/db/prices.ts), looked up once for a pick or an order by it:
   // for every matching printing when the pick goes by it, or with unique:prints, where
@@ -460,17 +459,25 @@ async function findCards(
   // result kept, one by one, which beat a join.
   const pricesPick = unique !== "prints" && picksByMarketPrice(preference);
   const pricesMatching = pricesPick || (order.marketPrice && unique === "prints");
-  const matchingPrices = joinPrintingMarketPrices(
-    sql`matching.scryfall_id`,
-    sql`SELECT scryfall_id FROM matching`,
+  const matching = matchingAndFitting(
+    pricesPick || order.marketPrice
+      ? { ...fitting, orderColumns: sql`${fitting.orderColumns}, ${cardPrinting.finishes}` }
+      : fitting,
+  );
+  const matchingPrice = joinableMarketPrice(
+    { scryfallId: sql`matching.scryfall_id`, finishes: sql`matching.finishes` },
+    { among: sql`SELECT scryfall_id FROM matching` },
   );
   const withStock = pricesMatching
-    ? sql`SELECT matching.*, ${hasFittingCopy} AS in_stock, ${joinedMarketPrice} AS market_price
-        FROM matching ${matchingPrices}`
+    ? sql`SELECT matching.*, ${hasFittingCopy} AS in_stock, ${matchingPrice.price} AS market_price
+        FROM matching LEFT JOIN ${matchingPrice.prices}`
     : sql`SELECT *, ${hasFittingCopy} AS in_stock FROM matching`;
   const keptPrice =
     order.marketPrice && !pricesMatching
-      ? sql`, ${printingMarketPrice(sql`results.scryfall_id`)} AS market_price`
+      ? sql`, ${printingMarketPrice({
+          scryfallId: sql`results.scryfall_id`,
+          finishes: sql`results.finishes`,
+        })} AS market_price`
       : sql``;
   // With unique:prints each printing is its own result, so there's none to pick.
   const results =

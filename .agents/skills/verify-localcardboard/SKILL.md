@@ -73,7 +73,7 @@ Use a quiet copy and a fresh request that needs a lookup, such as `bolt` or a `l
 
 Record the settings, result, `search daemon:` line and any fallback warning from stderr or `web.log`. Restart any daemon you stopped and clear API server overrides with a plain restart.
 
-Counts include unrelated traffic, busy replies and errors. `stats probe failed` means a reading was unavailable. `Reply count unverified` means the daemon PID changed or the counters couldn't be compared. Neither means zero replies. Check the command result or HTTP response for success or failure.
+Counts include unrelated traffic, busy replies and errors. Each fresh health check adds a search to every reader. `stats probe failed` means a reading was unavailable. `Reply count unverified` means the daemon PID changed or the counters couldn't be compared. Neither means zero replies. Check the command result or HTTP response for success or failure.
 
 A fallback can be silent because warnings are limited to once a minute. Pending publication can bypass a reachable daemon entirely. Check both stock and full build times in doctor. Use [health](features/health.md) to check publication. None of these diagnostics proves which path served a request. Report uncertain paths as unverified.
 

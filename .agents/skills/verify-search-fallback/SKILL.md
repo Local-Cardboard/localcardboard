@@ -159,6 +159,8 @@ from the same load of `State.current`.
   A pending or unverified final read sends no lookup to either reader. A request already authorized before an import may still finish.
 - Even with fallback off, a paired lookup may try the other reader with the same generation. This is independent of publisher
   promotion. Only Postgres fallback lets the client temporarily skip a silent reader. A stats probe cannot authorize an answer.
+- The [health check](../../../apps/api/src/lib/health/daemon.ts) searches each reader directly with the published generation. It shares the cached
+  tables but bypasses reader choice and fallback, and its result never reaches a player.
 
 ### Can calls mix snapshots?
 
@@ -209,4 +211,4 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 - LCB-302 replaced clock-based generations with random names and limited the ordering in `NoOlderThanServed` to each path.
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 22, 2026. Reviewed the covered files at `ef65f5fb7ba585abc39b9d544c213d9588fb5645`. `SaveImport` still commits the data, search revision and run together. After a lost commit reply, the importer checks the run ID. A confirmed save can publish as usual. An uncertain outcome can leave the revision pending. Full builds and stock refreshes keep printings in name order and include arrival flags. `lcb-search check` rejects an `LCBNAT07` snapshot with damaged indexes, incorrect ordering or missing flags. Generation, locking, reload and publication rules are unchanged. With fallback off, the shared refusal handler returns 503 with caching disabled. The model covers the choice to use Postgres. The route can still report a connection failure.
+- Synced: Dec 22, 2026. Reviewed the covered files at `0de3aaa735e01ae89ea7396ce7b49a38959c0323`, plus the new `faceField` argument of `exactNamesOf` in `schema.ts`. Health now runs a small search on each reader through the same `withTables`, with the published generation and no fallback. It can fill or clear the cached tables like any other search, so two searches sharing one promise already cover it. Its answer never reaches a player, so it adds nothing to what `NoOlderThanServed` tracks. A daemon timeout now has a named reason in the fallback warning, with the same choice of fallback. The place lookup setting in `env.ts` and the `exactNamesOf` argument, whose default SQL is unchanged, don't affect publication or snapshots. The models needed no edits.

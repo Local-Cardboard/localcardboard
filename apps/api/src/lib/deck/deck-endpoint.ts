@@ -19,8 +19,8 @@ import { answerOnce, type RepeatLimits } from "./same-submission";
 const MOST_BODY_BYTES = 200_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
 const CLIENT_LEFT = 499;
-// Two connections run checks. One more pair can wait within the five-second limit
-// even during a full snapshot build on the rehearsal server.
+// Two connections run checks. One more pair could wait within the five-second limit
+// even during a full snapshot build on the older 2-CPU, 4 GB rehearsal box.
 const SLOTS = 4;
 const SLOTS_PER_CLIENT = 2;
 

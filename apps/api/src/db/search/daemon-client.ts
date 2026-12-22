@@ -264,7 +264,9 @@ export async function throughDaemon<T extends object>(
     if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error;
     const reason = readingPublication
       ? "couldn't read the search publication"
-      : errorMessage(error);
+      : isTimedOut(error)
+        ? "the search daemon ran out of time"
+        : errorMessage(error);
     if (settings.fallback === "off") throw new DaemonUnavailable(reason);
     if (performance.now() - warnedAt >= WARN_EVERY_MS) {
       warnedAt = performance.now();
@@ -353,14 +355,10 @@ async function firstAnswer<T>(first: Promise<T>, start: () => Promise<T>, deadli
   }
 }
 
-function daemonAt(socket: string): SearchDaemon {
+export function daemonAt(socket: string): SearchDaemon {
   let daemon = daemons.get(socket);
   if (!daemon) daemons.set(socket, (daemon = new SearchDaemon(socket)));
   return daemon;
-}
-
-export function daemonGeneration(socket: string, waitMs: number) {
-  return daemonAt(socket).generation(waitMs);
 }
 
 // @internal
