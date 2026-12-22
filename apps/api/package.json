@@ -42,7 +42,7 @@
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",
-    "next": "16.4.5",
+    "next": "16.5.3",
     "pg": "8.23.1",
     "pg-copy-streams": "7.0.0",
     "postgres": "4.1.1",
