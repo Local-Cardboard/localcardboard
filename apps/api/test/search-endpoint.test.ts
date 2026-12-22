@@ -9,6 +9,7 @@ import { loadShops } from "@/db/shops";
 import { logged } from "@/lib/request-log";
 import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { privateLatitude, privatePlace } from "./fixtures";
 import {
   idIn,
   importSnapshot,
@@ -253,7 +254,7 @@ describe("GET /api/search", () => {
     try {
       const GET = logged("/api/search", (request) => answerSearch(database.db, request));
       const late = logged("/api/search", (request) => answerSearch(database.db, request, 0));
-      await GET(searchRequest({ q: "lightning bolt", place: "36.154,-95.9928", miles: "30" }));
+      await GET(searchRequest({ q: "lightning bolt", place: privatePlace, miles: "30" }));
       await GET(searchRequest({ q: "lightning bolt", pageSize: "5000" }));
       await late(searchRequest({ q: "lightning bolt" }));
     } finally {
@@ -272,7 +273,7 @@ describe("GET /api/search", () => {
       line(400, false),
       line(200, true),
     ]);
-    for (const part of ["q=", "lightning", "bolt", "36.154", "95.9928", "miles", "5000"])
+    for (const part of ["q=", "lightning", "bolt", privateLatitude, "95.9928", "miles", "5000"])
       expect(written.join("")).not.toContain(part);
   });
 });
