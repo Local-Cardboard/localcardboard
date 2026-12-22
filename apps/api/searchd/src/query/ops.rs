@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::decimal::ExactNumber;
 use super::matcher::Matcher;
 use super::{Q, Res, Stop, fail, flag, need, need_arr, need_num, need_str, number};
+use crate::layout::CardIndex;
 use crate::loaded;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -154,9 +155,8 @@ pub enum Op<'a> {
         col: &'a [i32],
         id: Option<i32>,
     },
-    /// A colour byte per printing (identity or produced mana) looked up in a truth table.
-    ColourByte(&'a [i32], Table),
-    ColourFaces(Table),
+    /// The colour values a truth table allows.
+    Colours(CardIndex, Table),
     Mana {
         cmp: Cmp,
         generic: u128,
@@ -172,7 +172,7 @@ pub enum Op<'a> {
         by: By,
     },
     MvParity {
-        rem: f64,
+        odd: bool,
         neg: bool,
     },
     Num {
@@ -285,6 +285,8 @@ fn mask(items: &[Value], size: usize, what: &str) -> Res<Vec<bool>> {
 
 pub const STR_COLUMNS: usize = 6;
 pub const FACE_COLUMNS: usize = 7;
+/// Where `fOracle` is among the face columns.
+pub const ORACLE_TEXT: usize = 0;
 
 fn column<'a, const N: usize>(
     cols: [(&str, &'a [i32]); N],
@@ -375,9 +377,9 @@ impl<'a> Op<'a> {
                 col: face_col(need_str(j, "col")?)?.0,
                 id: sid("s")?,
             },
-            "colourId" => Op::ColourByte(c.p_color_identity, table(j.get("table"))?),
-            "colourFaces" => Op::ColourFaces(table(j.get("table"))?),
-            "produced" => Op::ColourByte(c.p_produced_mana, table(j.get("table"))?),
+            "colourId" => Op::Colours(CardIndex::Identity, table(j.get("table"))?),
+            "colourFaces" => Op::Colours(CardIndex::FaceColours, table(j.get("table"))?),
+            "produced" => Op::Colours(CardIndex::Mana, table(j.get("table"))?),
             "mana" => {
                 let mut symbols = Vec::new();
                 for pair in need_arr(j, "symbols")? {
@@ -407,7 +409,10 @@ impl<'a> Op<'a> {
                 by: By::read(j)?,
             },
             "mvParity" => Op::MvParity {
-                rem: int(need_num(j, "rem")?) as f64,
+                odd: match int(need_num(j, "rem")?) {
+                    rest @ 0..=1 => rest == 1,
+                    _ => return fail("a mana value is even or odd"),
+                },
                 neg: flag(j, "neg"),
             },
             "num" => Op::Num {

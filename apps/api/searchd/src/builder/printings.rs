@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::{PRINTING_BATCH, set_bit, tri};
 use crate::db::{self, Uuid};
 use crate::intern::{Interner, Strings};
+use crate::json_out;
 use crate::layout::CardSections;
 use crate::plan::Plan;
 use crate::{Result, bail};
@@ -195,10 +196,9 @@ pub fn read_printings(
                 set_bit(&mut c.bits_shown, i);
             }
             c.p_name.push(strings.opt(text(name)?));
-            if let Some(image) = text(printing_images)? {
-                c.image_bytes.extend_from_slice(image.as_bytes());
-            }
-            let Ok(end) = u32::try_from(c.image_bytes.len()) else {
+            let images = text(printing_images)?.map(str::as_bytes);
+            json_out::str_or_null(&mut c.image_json, images.filter(|i| !i.is_empty()));
+            let Ok(end) = u32::try_from(c.image_json.len()) else {
                 bail!("printing images exceed the 32-bit snapshot offset");
             };
             c.image_off.push(end);

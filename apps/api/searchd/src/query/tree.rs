@@ -1,10 +1,11 @@
-use std::rc::Rc;
+use std::borrow::Cow;
 
 use serde_json::Value;
 
+use super::bits;
 use super::eval::{eval_op, eval_pair_op};
 use super::ops::Op;
-use super::{Bits, Q, Res, Tri, fail, flag, get, need_arr, need_str, number, ones, set};
+use super::{Bits, LeafMemo, Q, Res, fail, flag, need_arr, need_str, number};
 
 pub struct Leaf<'a> {
     pub p: Op<'a>,
@@ -47,9 +48,10 @@ impl Node {
         Ok(Node::Group { and, neg, kids })
     }
 
-    fn neg(&self) -> bool {
+    fn count_leaf(&self, target: usize) -> usize {
         match self {
-            Node::Leaf { neg, .. } | Node::Group { neg, .. } => *neg,
+            Node::Leaf { index, .. } => usize::from(*index == target),
+            Node::Group { kids, .. } => kids.iter().map(|k| k.count_leaf(target)).sum(),
         }
     }
 }
@@ -58,101 +60,235 @@ fn subset_of(a: &[u64], b: &[u64]) -> bool {
     a.iter().zip(b).all(|(a, b)| a & !b == 0)
 }
 
-pub fn leaf_tri(q: &mut Q, leaf: usize, op: &Op, dom: &Rc<Bits>) -> Res<Tri> {
-    if let Some(Some((known, tri))) = q.memo.get(leaf)
-        && subset_of(dom, known)
+fn memo_entry<'a, 'b>(
+    slot: &'b Option<LeafMemo<'a>>,
+    want: bool,
+) -> Option<&'b (Option<Bits>, Cow<'a, [u64]>)> {
+    let entry = slot.as_ref()?;
+    if want {
+        entry.t.as_ref()
+    } else {
+        entry.f.as_ref()
+    }
+}
+
+/// Evaluates one printing-side leaf for polarity `want` (`true` = T, `false` = F),
+/// returning bits that are exact inside `dom` (bits outside `dom` may be anything).
+pub fn leaf_matches<'a>(
+    q: &mut Q<'a>,
+    leaf: usize,
+    op: &Op<'_>,
+    dom: &[u64],
+    want: bool,
+) -> Res<Cow<'a, [u64]>> {
+    leaf_matches_inner(q, leaf, op, dom, want, true)
+}
+
+fn leaf_matches_inner<'a>(
+    q: &mut Q<'a>,
+    leaf: usize,
+    op: &Op<'_>,
+    dom: &[u64],
+    want: bool,
+    cache_owned: bool,
+) -> Res<Cow<'a, [u64]>> {
+    if let Some((known, bits)) = q.memo.get(leaf).and_then(|s| memo_entry(s, want))
+        && known.as_ref().is_none_or(|k| subset_of(dom, k))
     {
-        return Ok(tri.clone());
+        return Ok(bits.clone());
     }
-    let tri = eval_op(q, op, dom)?;
-    if q.memo.len() <= leaf {
-        q.memo.resize(leaf + 1, None);
-    }
-    q.memo[leaf] = Some((dom.clone(), tri.clone()));
-    Ok(tri)
-}
-
-pub fn eval_part(q: &mut Q, n: &Node, leaves: &[Leaf], dom: &Rc<Bits>) -> Res<Tri> {
-    let r = match n {
-        Node::Leaf { index, .. } => leaf_tri(q, *index, &leaves[*index].p, dom)?,
-        Node::Group { and, kids, .. } => {
-            let (t, f) = group(q.w, *and, kids, dom, |kid, domain| {
-                eval_part(q, kid, leaves, domain)
-            })?;
-            Tri::new(t, f)
-        }
+    let res = eval_op(q, op, dom, want)?;
+    let store = match &res {
+        Cow::Borrowed(slice) => Some((None, Cow::Borrowed(*slice))),
+        Cow::Owned(bits) if cache_owned => Some((Some(dom.to_vec()), Cow::Owned(bits.clone()))),
+        Cow::Owned(_) => None,
     };
-    Ok(if n.neg() { r.negated() } else { r })
+    if let Some(val) = store {
+        if q.memo.len() <= leaf {
+            q.memo.resize(leaf + 1, None);
+        }
+        let slot = q.memo[leaf].get_or_insert_with(LeafMemo::default);
+        if want {
+            slot.t = Some(val);
+        } else {
+            slot.f = Some(val);
+        }
+    }
+    Ok(res)
 }
 
-fn group(
+fn group_matches<'a>(
     words: usize,
     and: bool,
     kids: &[Node],
-    start: &Rc<Bits>,
-    mut part: impl FnMut(&Node, &Rc<Bits>) -> Res<Tri>,
-) -> Res<(Bits, Bits)> {
-    let mut domain = start.clone();
-    let (mut out_t, mut out_f) = (vec![0u64; words], vec![0u64; words]);
-    if and {
-        out_t.copy_from_slice(start);
-    } else {
-        out_f.copy_from_slice(start);
+    dom: &[u64],
+    want: bool,
+    mut part: impl FnMut(&Node, &[u64], bool) -> Res<Cow<'a, [u64]>>,
+) -> Res<Cow<'a, [u64]>> {
+    if kids.len() == 1 {
+        return part(&kids[0], dom, want);
     }
-    for kid in kids {
-        let r = part(kid, &domain)?;
-        let mut next = vec![0u64; words];
-        let mut any = 0;
-        for w in 0..words {
-            let (d, rt, rf) = (domain[w], r.t[w] & domain[w], r.f[w] & domain[w]);
-            if and {
-                out_t[w] = (out_t[w] & !d) | (out_t[w] & rt);
-                out_f[w] |= rf;
-                next[w] = d & !rf;
-            } else {
-                out_f[w] = (out_f[w] & !d) | (out_f[w] & rf);
-                out_t[w] |= rt;
-                next[w] = d & !rt;
+    if and == want {
+        // Conjunction: AND with want=true, or !(OR) with want=false (De Morgan).
+        let first = part(&kids[0], dom, want)?;
+        let mut acc = dom.to_vec();
+        bits::and(&mut acc, &first);
+        for kid in &kids[1..] {
+            if acc.iter().all(|&w| w == 0) {
+                break;
             }
-            any |= next[w];
+            let r = part(kid, &acc, want)?;
+            bits::and(&mut acc, &r);
         }
-        domain = Rc::new(next);
-        if any == 0 {
-            break;
+        Ok(Cow::Owned(acc))
+    } else {
+        // Disjunction: OR with want=true, or !(AND) with want=false (De Morgan).
+        let mut out = vec![0u64; words];
+        let mut rem = dom.to_vec();
+        for kid in kids {
+            if rem.iter().all(|&w| w == 0) {
+                break;
+            }
+            let r = part(kid, &rem, want)?;
+            let mut hit = rem.clone();
+            bits::and(&mut hit, &r);
+            bits::or(&mut out, &hit);
+            bits::and_not(&mut rem, &hit);
         }
+        Ok(Cow::Owned(out))
     }
-    Ok((out_t, out_f))
 }
 
-pub fn eval_pair(q: &mut Q, n: &Node, leaves: &[Leaf], ldom: &Rc<Bits>) -> Res<Tri> {
-    let s = q.s;
-    let r = match n {
-        Node::Leaf { index: leaf, .. } => match &leaves[*leaf].q {
-            Some(pair) => eval_pair_op(q, pair, ldom)?,
-            None => {
-                let mut pdom = q.zeros();
-                for l in ones(ldom) {
-                    set(&mut pdom, s.stock_printing[l] as usize);
-                }
-                let pr = leaf_tri(q, *leaf, &leaves[*leaf].p, &Rc::new(pdom))?;
-                let (mut t, mut f) = (q.line_zeros(), q.line_zeros());
-                for l in ones(ldom) {
-                    let i = s.stock_printing[l] as usize;
-                    if get(&pr.t, i) {
-                        set(&mut t, l);
-                    } else if get(&pr.f, i) {
-                        set(&mut f, l);
-                    }
-                }
-                Tri::new(t, f)
-            }
-        },
-        Node::Group { and, kids, .. } => {
-            let (t, f) = group(q.wl, *and, kids, ldom, |kid, domain| {
-                eval_pair(q, kid, leaves, domain)
-            })?;
-            Tri::new(t, f)
+/// Evaluates `n` on printing-side leaves for polarity `want` (`true` = T, `false` = F).
+/// Bits outside `dom` may be anything; callers mask with `dom`.
+pub fn matches<'a>(
+    q: &mut Q<'a>,
+    n: &Node,
+    leaves: &[Leaf<'_>],
+    dom: &[u64],
+    want: bool,
+) -> Res<Cow<'a, [u64]>> {
+    let cache_owned = leaves.len() > 1 || n.count_leaf(0) > 1;
+    matches_inner(q, n, leaves, dom, want, cache_owned)
+}
+
+fn matches_inner<'a>(
+    q: &mut Q<'a>,
+    n: &Node,
+    leaves: &[Leaf<'_>],
+    dom: &[u64],
+    want: bool,
+    cache_owned: bool,
+) -> Res<Cow<'a, [u64]>> {
+    match n {
+        Node::Leaf { index, neg } => {
+            leaf_matches_inner(q, *index, &leaves[*index].p, dom, want ^ *neg, cache_owned)
         }
-    };
-    Ok(if n.neg() { r.negated() } else { r })
+        Node::Group { and, neg, kids } => {
+            group_matches(q.w, *and, kids, dom, want ^ *neg, |kid, domain, pol| {
+                matches_inner(q, kid, leaves, domain, pol, cache_owned)
+            })
+        }
+    }
+}
+
+/// Evaluates `n` on listing (pair) leaves for polarity `want` (`true` = T, `false` = F).
+/// Bits outside `ldom` may be anything; callers mask with `ldom`.
+pub fn matching_lines<'a>(
+    q: &mut Q<'a>,
+    n: &Node,
+    leaves: &[Leaf<'_>],
+    ldom: &[u64],
+    want: bool,
+) -> Res<Cow<'a, [u64]>> {
+    match n {
+        Node::Leaf { index: leaf, neg } => {
+            let pol = want ^ *neg;
+            match &leaves[*leaf].q {
+                Some(pair) => eval_pair_op(q, pair, ldom, pol),
+                None => {
+                    let of = &q.loaded.lines_by_printing;
+                    let pdom = of.printings(q.s, ldom);
+                    let pr = leaf_matches(q, *leaf, &leaves[*leaf].p, &pdom, pol)?;
+                    Ok(Cow::Owned(of.lines(q.s, &pr)))
+                }
+            }
+        }
+        Node::Group { and, neg, kids } => {
+            group_matches(q.wl, *and, kids, ldom, want ^ *neg, |kid, domain, pol| {
+                matching_lines(q, kid, leaves, domain, pol)
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::query::{Clock, F, NUL, T, and3, or3};
+    use crate::testing::{blank_sections, open};
+
+    fn not3(v: u8) -> u8 {
+        match v {
+            T => F,
+            F => T,
+            _ => NUL,
+        }
+    }
+
+    fn eval_truth(n: &Node, vals: &[u8]) -> u8 {
+        let v = match n {
+            Node::Leaf { index, .. } => vals[*index],
+            Node::Group { and, kids, .. } => {
+                let mut acc = if *and { T } else { F };
+                for kid in kids {
+                    let k = eval_truth(kid, vals);
+                    acc = if *and { and3(acc, k) } else { or3(acc, k) };
+                }
+                acc
+            }
+        };
+        let neg = match n {
+            Node::Leaf { neg, .. } | Node::Group { neg, .. } => *neg,
+        };
+        if neg { not3(v) } else { v }
+    }
+
+    #[test]
+    fn groups_follow_three_valued_logic() {
+        let (card, stock) = blank_sections(1);
+        let (_dir, loaded) = open(card, stock);
+        let (card, stock) = (loaded.card_view(), loaded.stock());
+        let clock = Clock::new(Duration::from_secs(60));
+        let mut q = Q::new(&loaded, &card, &stock, &json!({ "today": 0 }), clock).unwrap();
+        let trees = [
+            json!({ "j": "and", "n": true, "c": [{ "l": 0 }, { "l": 1, "n": true }] }),
+            json!({ "j": "or", "n": true, "c": [
+                { "l": 0 },
+                { "j": "and", "n": true, "c": [{ "l": 1 }, { "l": 2, "n": true }] },
+            ] }),
+            json!({ "j": "and", "c": [
+                { "j": "or", "n": true, "c": [{ "l": 0, "n": true }, { "l": 1 }, { "l": 2 }] },
+            ] }),
+        ];
+        for tree in trees.map(|tree| Node::read(&tree, 3).unwrap()) {
+            for case in 0..27 {
+                let vals = [1, 3, 9].map(|place| [F, T, NUL][case / place % 3]);
+                let truth = eval_truth(&tree, &vals);
+                let leaves = vals.map(|val| Leaf {
+                    p: Op::Const(val),
+                    q: None,
+                });
+                for (want, value) in [(true, T), (false, F)] {
+                    q.memo.clear();
+                    let found = matches(&mut q, &tree, &leaves, &[1], want).unwrap();
+                    assert_eq!(found[0] & 1 == 1, truth == value, "{vals:?} {want}");
+                }
+            }
+        }
+    }
 }
