@@ -9,12 +9,12 @@ use super::results::{
     Area, Found, Pick, Prefer, count_arts, lines_by_art, lines_of, lowest_by_art, one_of_each_art,
     ones_of,
 };
-use super::rows::{self, Lowest};
+use super::rows::{self, Page};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
 use super::sort::{Order, Sort, by_name};
 use super::tree::{Leaf, Node, leaf_matches, matches, matching_lines};
 use super::{
-    Memo, Q, Res, Stop, bits, fail, flag, need, need_arr, need_str, number, ones, ones_below,
+    Memo, Q, Res, Stop, bits, fail, flag, get, need, need_arr, need_str, number, ones, ones_below,
 };
 use crate::json_out;
 
@@ -220,17 +220,20 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         out,
         "\"ok\":true,\"total\":{total},\"leftOut\":{left_out},\"rows\":["
     );
-    let mut lowest = Lowest::new(&area, s, rows.len());
+    let mut page = Page::new(&area, s, rows.len());
     if unique == Unique::Art {
         let lines = lines_by_art(q, &found, &area, &rows);
         for (&i, lines) in rows.iter().zip(&lines) {
-            lowest.add_row(i, lines);
+            page.add_row(i, lines);
         }
+    } else if let Some(fitting) = &found.fitting {
+        let counts = |i: usize, line: usize| get(in_stock, i) && get(fitting, line);
+        page.add_rows(&rows, lines_with, counts);
     } else {
-        lowest.add_rows(&rows, lines_with, in_stock, found.fitting.as_deref());
+        page.add_rows(&rows, lines_with, |i, _| get(in_stock, i));
     }
     let between = b"],\"images\":[";
-    rows::write(out, c, s, in_stock, &lowest.rows, &lowest.lines, between);
+    rows::write(out, c, s, in_stock, &page.rows, &page.prices, between);
     out.extend_from_slice(b"],\"areaShops\":[");
     for (z, k) in ones_of(&area.inside).enumerate() {
         if z > 0 {

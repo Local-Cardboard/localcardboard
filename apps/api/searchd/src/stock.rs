@@ -187,11 +187,17 @@ pub fn index_lines(stock: &mut StockSections, printings: usize) {
     for i in 0..printings {
         line_start[i + 1] += line_start[i];
     }
-    stock.stock_text = stock
-        .stock_shop
+    let mut by_price: Vec<usize> = (0..lines).collect();
+    // -1, for no price, is the highest number unsigned.
+    by_price.sort_unstable_by_key(|&l| (stock.stock_price_cents[l] as u64, l));
+    let mut price_rank = vec![0; lines];
+    for (rank, &l) in by_price.iter().enumerate() {
+        price_rank[l] = rank as u32;
+    }
+    stock.stock_price_rank = price_rank;
+    stock.stock_text = by_price
         .iter()
-        .zip(&stock.stock_price_cents)
-        .map(|(&shop, &cents)| rows::line_text(shop, cents))
+        .map(|&l| rows::line_text(stock.stock_shop[l], stock.stock_price_cents[l]))
         .collect();
     stock.stock_line_start = line_start;
     stock.stock_with_lines = with_lines;
@@ -201,13 +207,11 @@ pub fn index_lines(stock: &mut StockSections, printings: usize) {
     // Price index: all priced lines (`cents >= 0`) sorted by `(cents, line)` plus
     // cumulative prefix line bitsets at evenly spaced checkpoints.
     if stock.stock_price_cents.len() == lines && lines > 0 {
-        let mut priced: Vec<(i64, u32)> = stock
-            .stock_price_cents
+        let priced: Vec<(i64, u32)> = by_price
             .iter()
-            .enumerate()
-            .filter_map(|(l, &c)| (c >= 0).then_some((c, l as u32)))
+            .map(|&l| (stock.stock_price_cents[l], l as u32))
+            .take_while(|&(cents, _)| cents >= 0)
             .collect();
-        priced.sort_unstable();
         stock.idx_line_price_cents = priced.iter().map(|x| x.0).collect();
         stock.idx_line_price_lines = priced.iter().map(|x| x.1).collect();
         if priced.is_empty() {

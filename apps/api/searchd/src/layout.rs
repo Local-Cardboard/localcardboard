@@ -325,7 +325,11 @@ sections! {
         stock_finish: u8 = "stock.finish",
         stock_lang: u32 = "stock.lang",
         stock_price_cents: i64 = "stock.price_cents",
-        /// Each line's shop and price as a row holds them (see query::rows).
+        /// Each line's place from the lowest price up, then by line. Lines with no price
+        /// come last.
+        stock_price_rank: u32 = "stock.price_rank",
+        /// The shop and price of the line at each of those places, as a row holds them
+        /// (see query::rows).
         stock_text: [u8; 16] = "stock.text",
         stock_langs_off: u32 = "stock.langs.off",
         stock_langs_bytes: u8 = "stock.langs.bytes",

@@ -474,6 +474,12 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     check_leaf_indexes(&card, n, words)?;
     check_line_indexes(&stock, counts.lines as usize, line_words)?;
     check_suggest(&card)?;
+    below(
+        "stock.price_rank",
+        stock.stock_price_rank,
+        counts.lines,
+        false,
+    )?;
     if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
         bail!("stock lines aren't in printing order");
     }
