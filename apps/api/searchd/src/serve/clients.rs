@@ -114,10 +114,9 @@ impl Client {
         }
     }
 
-    fn read(&mut self) {
-        let mut chunk = [0; 16 << 10];
+    fn read(&mut self, chunk: &mut [u8]) {
         while self.inbox.len() < 4 + MAX_FRAME {
-            match (&self.stream).read(&mut chunk) {
+            match (&self.stream).read(chunk) {
                 Ok(0) => {
                     self.ended = true;
                     return;
@@ -188,6 +187,8 @@ struct Clients {
     pool: Pool<Job>,
     replies: Replies,
     clients: HashMap<Token, Client>,
+    /// What a read lands in on its way to a client's inbox.
+    chunk: Box<[u8]>,
     next: usize,
     quiet_since: Instant,
     stopping: bool,
@@ -220,6 +221,7 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
         pool,
         replies,
         clients: HashMap::new(),
+        chunk: vec![0; 16 << 10].into(),
         next: 2,
         quiet_since: Instant::now(),
         stopping: false,
@@ -330,7 +332,7 @@ impl Clients {
                 return;
             }
             let had = client.inbox.len();
-            client.read();
+            client.read(&mut self.chunk);
             if client.inbox.len() == had {
                 return;
             }

@@ -22,6 +22,8 @@ pub struct LoadedSnapshot {
     pub normal: Option<i32>,
     pub sld: Option<i32>,
     pub hidden: Vec<u32>,
+    /// The printings a search shows unless it asks for extras.
+    pub shown_by_default: Vec<u64>,
     pub art_keys: usize,
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
@@ -83,6 +85,9 @@ impl LoadedSnapshot {
             normal: str_id(&card, b"normal"),
             sld: str_id(&card, b"sld"),
             hidden,
+            shown_by_default: (card.bits_shown.iter().zip(card.bits_extra))
+                .map(|(shown, extra)| shown & !extra)
+                .collect(),
             art_keys,
             str_marks: Default::default(),
             face_marks: Default::default(),

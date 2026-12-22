@@ -1,5 +1,6 @@
 //! What a search found, and which printing stands for each result.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Range;
 
@@ -79,7 +80,11 @@ impl Area {
     }
 
     /// The rows any shop inside has, from a bitset per shop and one of every shop's rows.
-    pub fn union(&self, by_shop: &[u64], every: impl FnOnce() -> Bits) -> Bits {
+    pub fn union<'b>(
+        &self,
+        by_shop: &[u64],
+        every: impl FnOnce() -> Cow<'b, [u64]>,
+    ) -> Cow<'b, [u64]> {
         if self.inside.iter().all(|&inside| inside) {
             return every();
         }
@@ -88,7 +93,7 @@ impl Area {
         for k in ones_of(&self.inside) {
             bits::or(&mut any, &by_shop[k * words..(k + 1) * words]);
         }
-        any
+        any.into()
     }
 }
 

@@ -103,6 +103,11 @@ kernels! {
         bits.iter().map(|word| word.count_ones() as usize).sum()
     }
 
+    /// The bits `a` and `b` both have.
+    pub fn both<C>(a: &[u64], b: &[u64]) -> Vec<u64> {
+        a.iter().zip(b).map(|(a, b)| a & b).collect()
+    }
+
     /// Keeps the bits of `bits` that `with` has too.
     pub fn and<C>(bits: &mut [u64], with: &[u64]) {
         for (word, with) in bits.iter_mut().zip(with) {

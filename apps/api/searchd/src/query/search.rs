@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -42,7 +43,7 @@ fn lookup<T: Copy>(v: &str, names: &[(&str, T)], what: &str) -> Res<T> {
 }
 
 pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
-    let (c, s) = (q.c, q.s);
+    let (loaded, c, s) = (q.loaded, q.c, q.s);
     let leaves = need_arr(req, "leaves")?
         .iter()
         .map(|lv| {
@@ -121,19 +122,19 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let (page, page_size) = (page as usize, page_size as usize);
     let area = Area::read(q, req)?;
 
-    let extras_all = flag(req, "extrasAll");
-    let mut allowed = c.bits_shown.to_vec();
-    if !extras_all {
-        bits::and_not(&mut allowed, c.bits_extra);
-    }
-    let mut matching = matches(q, &tree, &leaves, &allowed, true)?.into_owned();
-    bits::and(&mut matching, &allowed);
+    let allowed = if flag(req, "extrasAll") {
+        c.bits_shown
+    } else {
+        &loaded.shown_by_default
+    };
+    let mut matching = bits::both(&matches(q, &tree, &leaves, allowed, true)?, allowed);
     let found = if flag(req, "copy") {
-        let in_area = area.union(s.stock_shop_bits, || ones_below(q.loaded.lines));
-        let mut fitting = matching_lines(q, &tree, &leaves, &in_area, true)?.into_owned();
-        bits::and(&mut fitting, &in_area);
-        let mut in_stock = q.loaded.lines_by_printing.printings(s, &fitting);
-        bits::and(&mut in_stock, &allowed);
+        let every = || Cow::Owned(ones_below(loaded.lines));
+        let in_area = area.union(s.stock_shop_bits, every);
+        let fitting = matching_lines(q, &tree, &leaves, &in_area, true)?;
+        let fitting = bits::both(&fitting, &in_area);
+        let mut in_stock = loaded.lines_by_printing.printings(s, &fitting);
+        bits::and(&mut in_stock, allowed);
         bits::or(&mut matching, &in_stock);
         Found {
             matching,
@@ -141,17 +142,16 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             fitting: Some(fitting),
         }
     } else {
-        let mut in_stock = area.union(s.stock_shop_printings, || s.stock_with_lines.to_vec());
-        bits::and(&mut in_stock, &matching);
+        let stocked = area.union(s.stock_shop_printings, || s.stock_with_lines.into());
         Found {
+            in_stock: bits::both(&stocked, &matching),
             matching,
-            in_stock,
             fitting: None,
         }
     };
     q.clock.tick()?;
 
-    let cards = &q.loaded.cards;
+    let cards = &loaded.cards;
     let pick = Pick {
         c,
         prefer,
@@ -183,7 +183,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
 
     // The stock lines a result other than a picture takes its prices from.
     let lines_with = |i: usize| match unique {
-        Unique::Cards => q.loaded.lines_by_printing.of_card(i),
+        Unique::Cards => loaded.lines_by_printing.of_card(i),
         _ => lines_of(s, i),
     };
     let page = page.saturating_sub(1).saturating_mul(page_size);
@@ -250,7 +250,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         let mark = out.len();
         let capped = q.clock.capped(DYM_TIME_LIMIT);
         let clock = std::mem::replace(&mut q.clock, capped);
-        let suggested = did_you_mean(q, dym, &leaves, &allowed, out);
+        let suggested = did_you_mean(q, dym, &leaves, allowed, out);
         q.clock = clock;
         match suggested {
             Err(Stop::TimedOut) => {
