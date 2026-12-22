@@ -46,7 +46,7 @@ GitHub checks that the PR branch is current. The latest push to `main` has its o
 
 ## CI
 
-The [CI job](../../.github/workflows/ci.yml) skips draft PRs. When selecting checks, it considers both paths of a rename.
+The [CI job](../../.github/workflows/ci.yml) skips draft PRs. Each draft run has its own concurrency group and a different check name. A late draft event can neither cancel the ready PR's run nor satisfy its required `CI` check. When selecting checks, CI considers both paths of a rename.
 
 - Changes confined to `apps/web/` run the [web checks](../../README.md#player-frontend) without starting Postgres. Whenever selected, web lint, typecheck, tests and build must all pass.
 - Backend checks start Postgres. A separate list of paths selects the Rust daemon checks, which currently warn on failure.
