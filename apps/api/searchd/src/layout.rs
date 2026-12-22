@@ -263,6 +263,31 @@ sections! {
         idx_type_post_items: u32 = "idx.type.post_items",
         /// Printings whose `p.type_line` or `p.f_tilde` is null (empty when none are).
         idx_type_null: u64 = "idx.type.null",
+
+        /// Face-colour index (`c:`): 32 rows (one per 5-bit colour byte 0..31) plus
+        /// sorted precomputed 32-bit truth-table masks (`c:r`, `c:rg`, `c<=ub`, `c:m`, ...).
+        idx_fc_val_bits: u64 = "idx.fc.val_bits",
+        idx_fc_mask_keys: u32 = "idx.fc.mask_keys",
+        idx_fc_mask_bits: u64 = "idx.fc.mask_bits",
+
+        /// Colour-identity index (`id:`): 32 value rows, precomputed masks, and null mask.
+        idx_ci_val_bits: u64 = "idx.ci.val_bits",
+        idx_ci_mask_keys: u32 = "idx.ci.mask_keys",
+        idx_ci_mask_bits: u64 = "idx.ci.mask_bits",
+        idx_ci_null: u64 = "idx.ci.null",
+
+        /// Produced-mana index (`produces:`): 64 value rows (0..63) and null mask.
+        idx_pm_val_bits: u64 = "idx.pm.val_bits",
+        idx_pm_null: u64 = "idx.pm.null",
+
+        /// Face-stat indexes for `[mv, pow, tou, loy]`: 5 offsets into sorted distinct
+        /// values and matching `>=`, `<=`, `==` printing bitsets, plus 4 `mvParity` rows.
+        idx_stat_off: u32 = "idx.stat.off",
+        idx_stat_vals: f64 = "idx.stat.vals",
+        idx_stat_ge: u64 = "idx.stat.ge",
+        idx_stat_le: u64 = "idx.stat.le",
+        idx_stat_eq: u64 = "idx.stat.eq",
+        idx_mv_parity: u64 = "idx.mv.parity",
     }
 }
 

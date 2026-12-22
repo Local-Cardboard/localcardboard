@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::time::{Duration, Instant};
 
 use memchr::memmem;
@@ -581,6 +582,286 @@ pub(crate) fn eval_type_known_scan(
     r
 }
 
+fn eval_colour_faces_indexed<'a>(
+    q: &Q<'a>,
+    table: &[bool; 256],
+    dom: &[u64],
+    want: bool,
+) -> Option<Cow<'a, [u64]>> {
+    let c = q.c;
+    let w = q.w;
+    if q.n == 0 {
+        return Some(Cow::Owned(Vec::new()));
+    }
+    if c.idx_fc_val_bits.is_empty() {
+        return None;
+    }
+    let mut tmask = 0u32;
+    for (v, &hit) in table[..32].iter().enumerate() {
+        if hit {
+            tmask |= 1u32 << v;
+        }
+    }
+    if tmask == 0 {
+        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+    }
+    let borrowed: Option<&'a [u64]> = if tmask.count_ones() == 1 {
+        let v = tmask.trailing_zeros() as usize;
+        Some(&c.idx_fc_val_bits[v * w..(v + 1) * w])
+    } else if let Ok(k) = c.idx_fc_mask_keys.binary_search(&tmask) {
+        Some(&c.idx_fc_mask_bits[k * w..(k + 1) * w])
+    } else {
+        None
+    };
+    if let Some(slice) = borrowed {
+        return Some(if want {
+            Cow::Borrowed(slice)
+        } else {
+            let mut out = dom.to_vec();
+            bits::and_not(&mut out, slice);
+            Cow::Owned(out)
+        });
+    }
+    let mut t = vec![0u64; w];
+    let mut m = tmask;
+    while m != 0 {
+        let v = m.trailing_zeros() as usize;
+        m &= m - 1;
+        bits::or(&mut t, &c.idx_fc_val_bits[v * w..(v + 1) * w]);
+    }
+    Some(Cow::Owned(if want {
+        t
+    } else {
+        let mut out = dom.to_vec();
+        bits::and_not(&mut out, &t);
+        out
+    }))
+}
+
+fn eval_colour_byte_indexed<'a>(
+    q: &Q<'a>,
+    col: &[i32],
+    table: &[bool; 256],
+    dom: &[u64],
+    want: bool,
+) -> Option<Cow<'a, [u64]>> {
+    let c = q.c;
+    let w = q.w;
+    if q.n == 0 {
+        return Some(Cow::Owned(Vec::new()));
+    }
+    if std::ptr::eq(col.as_ptr(), c.p_color_identity.as_ptr()) && !c.idx_ci_val_bits.is_empty() {
+        let null = c.idx_ci_null;
+        let mut tmask = 0u32;
+        for (v, &hit) in table[..32].iter().enumerate() {
+            if hit {
+                tmask |= 1u32 << v;
+            }
+        }
+        let negate = |src: &[u64]| -> Bits {
+            let mut out = dom.to_vec();
+            bits::and_not(&mut out, src);
+            if !null.is_empty() {
+                bits::and_not(&mut out, null);
+            }
+            out
+        };
+        if tmask == 0 {
+            let mut out = if want { q.zeros() } else { dom.to_vec() };
+            if !want && !null.is_empty() {
+                bits::and_not(&mut out, null);
+            }
+            return Some(Cow::Owned(out));
+        }
+        let borrowed = if tmask.count_ones() == 1 {
+            let v = tmask.trailing_zeros() as usize;
+            Some(&c.idx_ci_val_bits[v * w..(v + 1) * w])
+        } else if let Ok(k) = c.idx_ci_mask_keys.binary_search(&tmask) {
+            Some(&c.idx_ci_mask_bits[k * w..(k + 1) * w])
+        } else {
+            None
+        };
+        if let Some(slice) = borrowed {
+            return Some(if want {
+                Cow::Borrowed(slice)
+            } else {
+                Cow::Owned(negate(slice))
+            });
+        }
+        // Single byte per printing: complement when fewer than half the values are excluded.
+        let use_comp = tmask.count_ones() > 16;
+        let mut m = if use_comp { !tmask } else { tmask };
+        let mut acc = vec![0u64; w];
+        while m != 0 {
+            let v = m.trailing_zeros() as usize;
+            m &= m - 1;
+            bits::or(&mut acc, &c.idx_ci_val_bits[v * w..(v + 1) * w]);
+        }
+        return Some(Cow::Owned(if want ^ use_comp { acc } else { negate(&acc) }));
+    }
+    if std::ptr::eq(col.as_ptr(), c.p_produced_mana.as_ptr()) && !c.idx_pm_val_bits.is_empty() {
+        let null = c.idx_pm_null;
+        let mut tmask = 0u64;
+        for (v, &hit) in table[..64].iter().enumerate() {
+            if hit {
+                tmask |= 1u64 << v;
+            }
+        }
+        let negate = |src: &[u64]| -> Bits {
+            let mut out = dom.to_vec();
+            bits::and_not(&mut out, src);
+            if !null.is_empty() {
+                bits::and_not(&mut out, null);
+            }
+            out
+        };
+        if tmask == 0 {
+            let mut out = if want { q.zeros() } else { dom.to_vec() };
+            if !want && !null.is_empty() {
+                bits::and_not(&mut out, null);
+            }
+            return Some(Cow::Owned(out));
+        }
+        if tmask.count_ones() == 1 {
+            let v = tmask.trailing_zeros() as usize;
+            let slice = &c.idx_pm_val_bits[v * w..(v + 1) * w];
+            return Some(if want {
+                Cow::Borrowed(slice)
+            } else {
+                Cow::Owned(negate(slice))
+            });
+        }
+        let use_comp = tmask.count_ones() > 32;
+        let mut m = if use_comp { !tmask } else { tmask };
+        let mut acc = vec![0u64; w];
+        while m != 0 {
+            let v = m.trailing_zeros() as usize;
+            m &= m - 1;
+            bits::or(&mut acc, &c.idx_pm_val_bits[v * w..(v + 1) * w]);
+        }
+        return Some(Cow::Owned(if want ^ use_comp { acc } else { negate(&acc) }));
+    }
+    None
+}
+
+fn eval_side_indexed<'a>(
+    q: &Q<'a>,
+    side: Side,
+    by: &By,
+    dom: &[u64],
+    want: bool,
+) -> Option<Cow<'a, [u64]>> {
+    let Against::Number(num) = by.against else {
+        return None;
+    };
+    let slot = match side {
+        Side::Mv => 0,
+        Side::Pow => 1,
+        Side::Tou => 2,
+        Side::Loy => 3,
+        Side::Pt => return None,
+    };
+    let c = q.c;
+    let w = q.w;
+    if q.n == 0 {
+        return Some(Cow::Owned(Vec::new()));
+    }
+    let (start, end) = (
+        c.idx_stat_off[slot] as usize,
+        c.idx_stat_off[slot + 1] as usize,
+    );
+    if start == end {
+        // Might be an unindexed synthetic snapshot; only skip when the column actually has values.
+        let col = match slot {
+            0 => c.p_f_mv,
+            1 => c.p_f_pow,
+            2 => c.p_f_tou,
+            _ => c.p_f_loy,
+        };
+        if col.iter().any(|&tid| tid >= 0) {
+            return None;
+        }
+        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+    }
+    if num.cmp_f64(0.0).is_none() {
+        return Some(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+    }
+    let vals = &c.idx_stat_vals[start..end];
+    let lo = vals.partition_point(|&v| num.cmp_f64(v) == Some(Ordering::Less));
+    let hi = vals.partition_point(|&v| num.cmp_f64(v) != Some(Ordering::Greater));
+    let row = |table: &'a [u64], idx: usize| &table[(start + idx) * w..(start + idx + 1) * w];
+    let finish = |slice: Option<&'a [u64]>| -> Cow<'a, [u64]> {
+        match (slice, want) {
+            (Some(s), true) => Cow::Borrowed(s),
+            (Some(s), false) => {
+                let mut out = dom.to_vec();
+                bits::and_not(&mut out, s);
+                Cow::Owned(out)
+            }
+            (None, true) => Cow::Owned(q.zeros()),
+            (None, false) => Cow::Owned(dom.to_vec()),
+        }
+    };
+    Some(match by.cmp {
+        Cmp::Ge => finish((lo < vals.len()).then(|| row(c.idx_stat_ge, lo))),
+        Cmp::Gt => finish((hi < vals.len()).then(|| row(c.idx_stat_ge, hi))),
+        Cmp::Le => finish((hi > 0).then(|| row(c.idx_stat_le, hi - 1))),
+        Cmp::Lt => finish((lo > 0).then(|| row(c.idx_stat_le, lo - 1))),
+        Cmp::Eq => finish((lo < hi).then(|| row(c.idx_stat_eq, lo))),
+        Cmp::Ne => {
+            let left = (lo > 0).then(|| row(c.idx_stat_le, lo - 1));
+            let right = (hi < vals.len()).then(|| row(c.idx_stat_ge, hi));
+            match (left, right) {
+                (Some(l), Some(r)) => {
+                    let mut t = l.to_vec();
+                    bits::or(&mut t, r);
+                    if want {
+                        Cow::Owned(t)
+                    } else {
+                        let mut out = dom.to_vec();
+                        bits::and_not(&mut out, &t);
+                        Cow::Owned(out)
+                    }
+                }
+                (Some(s), None) | (None, Some(s)) => finish(Some(s)),
+                (None, None) => finish(None),
+            }
+        }
+    })
+}
+
+fn eval_mv_parity_indexed<'a>(
+    q: &Q<'a>,
+    rem: f64,
+    neg: bool,
+    dom: &[u64],
+    want: bool,
+) -> Option<Cow<'a, [u64]>> {
+    let c = q.c;
+    let w = q.w;
+    if q.n == 0 {
+        return Some(Cow::Owned(Vec::new()));
+    }
+    if c.idx_mv_parity.is_empty() {
+        return None;
+    }
+    let idx = if rem == 0.0 {
+        0
+    } else if rem == 1.0 {
+        1
+    } else {
+        return None;
+    } + if neg { 2 } else { 0 };
+    let slice = &c.idx_mv_parity[idx * w..(idx + 1) * w];
+    Some(if want {
+        Cow::Borrowed(slice)
+    } else {
+        let mut out = dom.to_vec();
+        bits::and_not(&mut out, slice);
+        Cow::Owned(out)
+    })
+}
+
 pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<Cow<'a, [u64]>> {
     let c = q.c;
     let w = q.w;
@@ -765,15 +1046,27 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 id.is_some_and(|id| q.tuple(t).contains(&id))
             }))
         })?),
-        Op::ColourByte(col, table) => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(of_id(col[i], |v| table[v & 255]))
-        })?),
-        Op::ColourFaces(table) => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(tri(q
-                .ntuple(c.p_face_colors[i])
-                .iter()
-                .any(|&b| !b.is_nan() && table[(b as i64 & 255) as usize])))
-        })?),
+        Op::ColourByte(col, table) => {
+            if let Some(bits) = eval_colour_byte_indexed(q, col, table, dom, want) {
+                bits
+            } else {
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    Ok(of_id(col[i], |v| table[v & 255]))
+                })?)
+            }
+        }
+        Op::ColourFaces(table) => {
+            if let Some(bits) = eval_colour_faces_indexed(q, table, dom, want) {
+                bits
+            } else {
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    Ok(tri(q
+                        .ntuple(c.p_face_colors[i])
+                        .iter()
+                        .any(|&b| !b.is_nan() && table[(b as i64 & 255) as usize])))
+                })?)
+            }
+        }
         Op::Mana {
             cmp,
             generic,
@@ -833,23 +1126,37 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 Ok(tri(v))
             })?)
         }
-        Op::Side { side, by } => Cow::Owned(each(w, end, dom, want, |i| {
-            let hit = side_values(q, *side, i).as_slice().iter().any(|&v| {
-                !v.is_nan()
-                    && match by.against {
-                        Against::Number(n) => n.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o)),
-                        Against::Stat(stat) => some_vs_stat(q, by.cmp, stat, i, v),
-                    }
-            });
-            Ok(tri(hit))
-        })?),
-        Op::MvParity { rem, neg } => Cow::Owned(each(w, end, dom, want, |i| {
-            let hit = q.ntuple(c.p_f_mv[i]).iter().any(|&mv| {
-                let r = mv - 2.0 * (mv / 2.0).trunc();
-                !mv.is_nan() && if *neg { r != *rem } else { r == *rem }
-            });
-            Ok(tri(hit))
-        })?),
+        Op::Side { side, by } => {
+            if let Some(bits) = eval_side_indexed(q, *side, by, dom, want) {
+                bits
+            } else {
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    let hit = side_values(q, *side, i).as_slice().iter().any(|&v| {
+                        !v.is_nan()
+                            && match by.against {
+                                Against::Number(n) => {
+                                    n.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o))
+                                }
+                                Against::Stat(stat) => some_vs_stat(q, by.cmp, stat, i, v),
+                            }
+                    });
+                    Ok(tri(hit))
+                })?)
+            }
+        }
+        Op::MvParity { rem, neg } => {
+            if let Some(bits) = eval_mv_parity_indexed(q, *rem, *neg, dom, want) {
+                bits
+            } else {
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    let hit = q.ntuple(c.p_f_mv[i]).iter().any(|&mv| {
+                        let r = mv - 2.0 * (mv / 2.0).trunc();
+                        !mv.is_nan() && if *neg { r != *rem } else { r == *rem }
+                    });
+                    Ok(tri(hit))
+                })?)
+            }
+        }
         Op::Num { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(match num_col(q, *col, i) {
                 // An unranked card matches no edhrec: comparison, so -edhrec<1 finds it.

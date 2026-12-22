@@ -96,6 +96,7 @@ pub fn empty_sections() -> (CardSections, StockSections) {
         idx_folded_names_off: one(),
         idx_type_word_off: one(),
         idx_type_post_off: one(),
+        idx_stat_off: vec![0; 5],
         sug_word_off: one(),
         sug_word_key_off: vec![0; index::buckets(&index::WORD_KEY_BITS) + 1],
         sug_name_key_off: vec![0; index::buckets(&index::NAME_KEY_BITS) + 1],

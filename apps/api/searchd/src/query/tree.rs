@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
+use super::bits;
 use super::eval::{eval_op, eval_pair_op};
 use super::ops::Op;
 use super::{Bits, LeafMemo, Q, Res, fail, flag, need_arr, need_str, number};
@@ -130,42 +131,29 @@ fn group_matches<'a>(
     if and == want {
         // Conjunction: AND with want=true, or !(OR) with want=false (De Morgan).
         let first = part(&kids[0], dom, want)?;
-        let mut acc = vec![0u64; words];
-        let mut any = 0u64;
-        for w in 0..words {
-            let v = dom[w] & first[w];
-            acc[w] = v;
-            any |= v;
-        }
+        let mut acc = dom.to_vec();
+        bits::and(&mut acc, &first);
         for kid in &kids[1..] {
-            if any == 0 {
+            if acc.iter().all(|&w| w == 0) {
                 break;
             }
             let r = part(kid, &acc, want)?;
-            any = 0;
-            for w in 0..words {
-                acc[w] &= r[w];
-                any |= acc[w];
-            }
+            bits::and(&mut acc, &r);
         }
         Ok(Cow::Owned(acc))
     } else {
         // Disjunction: OR with want=true, or !(AND) with want=false (De Morgan).
         let mut out = vec![0u64; words];
         let mut rem = dom.to_vec();
-        let mut any = rem.iter().fold(0u64, |a, &b| a | b);
         for kid in kids {
-            if any == 0 {
+            if rem.iter().all(|&w| w == 0) {
                 break;
             }
             let r = part(kid, &rem, want)?;
-            any = 0;
-            for w in 0..words {
-                let hit = rem[w] & r[w];
-                out[w] |= hit;
-                rem[w] &= !hit;
-                any |= rem[w];
-            }
+            let mut hit = rem.clone();
+            bits::and(&mut hit, &r);
+            bits::or(&mut out, &hit);
+            bits::and_not(&mut rem, &hit);
         }
         Ok(Cow::Owned(out))
     }

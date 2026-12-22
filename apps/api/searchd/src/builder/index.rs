@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::layout::CardSections;
-use crate::query::{get, set};
+use crate::query::{bits, get, set};
 use crate::{Result, bail};
 
 /// Words appearing on at least this many printings get a full printing bitset; rarer
@@ -146,9 +146,275 @@ fn fill_types(c: &mut CardSections) -> Result<()> {
     Ok(())
 }
 
+fn common_colour_masks() -> Vec<u32> {
+    let mut masks = Vec::new();
+    // Supersets (`c:r`, `c:rg`, `c>=...`) and subsets (`id:bg`, `c<=...`) for all 5-bit combos.
+    for m in 1u32..32 {
+        let mut sup = 0u32;
+        let mut sub = 0u32;
+        for v in 0u32..32 {
+            if v & m == m {
+                sup |= 1 << v;
+            }
+            if v & !m == 0 {
+                sub |= 1 << v;
+            }
+        }
+        masks.push(sup);
+        masks.push(sub);
+    }
+    // Colour counts (`c:m` = >=2, `c=2`, `c<=1`, etc.).
+    for k in 1u32..=5 {
+        let (mut ge, mut eq, mut le) = (0u32, 0u32, 0u32);
+        for v in 0u32..32 {
+            let cnt = v.count_ones();
+            if cnt >= k {
+                ge |= 1 << v;
+            }
+            if cnt == k {
+                eq |= 1 << v;
+            }
+            if cnt <= k {
+                le |= 1 << v;
+            }
+        }
+        masks.extend([ge, eq, le]);
+    }
+    masks.sort_unstable();
+    masks.dedup();
+    // Single-bit masks are already served directly from `val_bits[v]`.
+    masks.retain(|&m| m.count_ones() > 1);
+    masks
+}
+
+fn build_mask_bits(val_bits: &[u64], masks: &[u32], words: usize) -> Vec<u64> {
+    let mut out = vec![0u64; masks.len() * words];
+    for (idx, &mask) in masks.iter().enumerate() {
+        let dst = &mut out[idx * words..(idx + 1) * words];
+        let mut m = mask;
+        while m != 0 {
+            let v = m.trailing_zeros() as usize;
+            m &= m - 1;
+            bits::or(dst, &val_bits[v * words..(v + 1) * words]);
+        }
+    }
+    out
+}
+
+fn fill_colours(c: &mut CardSections) {
+    let n = c.p_sid.len();
+    let words = n.div_ceil(64);
+    if n == 0 {
+        c.idx_fc_val_bits = Vec::new();
+        c.idx_fc_mask_keys = Vec::new();
+        c.idx_fc_mask_bits = Vec::new();
+        c.idx_ci_val_bits = Vec::new();
+        c.idx_ci_mask_keys = Vec::new();
+        c.idx_ci_mask_bits = Vec::new();
+        c.idx_ci_null = Vec::new();
+        c.idx_pm_val_bits = Vec::new();
+        c.idx_pm_null = Vec::new();
+        return;
+    }
+
+    // Face colours (`c:`): valid whenever every non-NaN face colour fits in 0..32.
+    let mut fc_ok = true;
+    let mut fc_val = vec![0u64; 32 * words];
+    for (i, &tid) in c.p_face_colors.iter().enumerate() {
+        if tid < 0 {
+            continue;
+        }
+        let t = tid as usize;
+        for &b in &c.ntup_items[c.ntup_off[t] as usize..c.ntup_off[t + 1] as usize] {
+            if b.is_nan() {
+                continue;
+            }
+            let v = (b as i64 & 255) as usize;
+            if v >= 32 {
+                fc_ok = false;
+                break;
+            }
+            set(&mut fc_val[v * words..], i);
+        }
+        if !fc_ok {
+            break;
+        }
+    }
+    if fc_ok {
+        let masks = common_colour_masks();
+        c.idx_fc_mask_bits = build_mask_bits(&fc_val, &masks, words);
+        c.idx_fc_mask_keys = masks;
+        c.idx_fc_val_bits = fc_val;
+    } else {
+        c.idx_fc_val_bits = Vec::new();
+        c.idx_fc_mask_keys = Vec::new();
+        c.idx_fc_mask_bits = Vec::new();
+    }
+
+    // Colour identity (`id:`): single byte 0..32 per printing.
+    let mut ci_ok = true;
+    let mut ci_val = vec![0u64; 32 * words];
+    let mut ci_null = vec![0u64; words];
+    let mut ci_any_null = false;
+    for (i, &raw) in c.p_color_identity.iter().enumerate() {
+        if raw < 0 {
+            set(&mut ci_null, i);
+            ci_any_null = true;
+            continue;
+        }
+        let v = (raw & 255) as usize;
+        if v >= 32 {
+            ci_ok = false;
+            break;
+        }
+        set(&mut ci_val[v * words..], i);
+    }
+    if ci_ok {
+        let masks = common_colour_masks();
+        c.idx_ci_mask_bits = build_mask_bits(&ci_val, &masks, words);
+        c.idx_ci_mask_keys = masks;
+        c.idx_ci_val_bits = ci_val;
+        c.idx_ci_null = if ci_any_null { ci_null } else { Vec::new() };
+    } else {
+        c.idx_ci_val_bits = Vec::new();
+        c.idx_ci_mask_keys = Vec::new();
+        c.idx_ci_mask_bits = Vec::new();
+        c.idx_ci_null = Vec::new();
+    }
+
+    // Produced mana (`produces:`): single byte 0..64 per printing.
+    let mut pm_ok = true;
+    let mut pm_val = vec![0u64; 64 * words];
+    let mut pm_null = vec![0u64; words];
+    let mut pm_any_null = false;
+    for (i, &raw) in c.p_produced_mana.iter().enumerate() {
+        if raw < 0 {
+            set(&mut pm_null, i);
+            pm_any_null = true;
+            continue;
+        }
+        let v = (raw & 255) as usize;
+        if v >= 64 {
+            pm_ok = false;
+            break;
+        }
+        set(&mut pm_val[v * words..], i);
+    }
+    if pm_ok {
+        c.idx_pm_val_bits = pm_val;
+        c.idx_pm_null = if pm_any_null { pm_null } else { Vec::new() };
+    } else {
+        c.idx_pm_val_bits = Vec::new();
+        c.idx_pm_null = Vec::new();
+    }
+}
+
+fn fill_stats(c: &mut CardSections) {
+    let n = c.p_sid.len();
+    let words = n.div_ceil(64);
+    let mut stat_off = vec![0u32];
+    let mut stat_vals: Vec<f64> = Vec::new();
+    let mut stat_ge: Vec<u64> = Vec::new();
+    let mut stat_le: Vec<u64> = Vec::new();
+    let mut stat_eq: Vec<u64> = Vec::new();
+
+    if n == 0 {
+        c.idx_stat_off = vec![0; 5];
+        c.idx_stat_vals = stat_vals;
+        c.idx_stat_ge = stat_ge;
+        c.idx_stat_le = stat_le;
+        c.idx_stat_eq = stat_eq;
+        c.idx_mv_parity = Vec::new();
+        return;
+    }
+
+    for col in [&c.p_f_mv, &c.p_f_pow, &c.p_f_tou, &c.p_f_loy] {
+        let mut vals: Vec<f64> = Vec::new();
+        for &tid in col.iter() {
+            if tid < 0 {
+                continue;
+            }
+            let t = tid as usize;
+            for &v in &c.ntup_items[c.ntup_off[t] as usize..c.ntup_off[t + 1] as usize] {
+                if !v.is_nan() {
+                    vals.push(if v == 0.0 { 0.0 } else { v });
+                }
+            }
+        }
+        vals.sort_by(f64::total_cmp);
+        vals.dedup();
+        let k = vals.len();
+        let mut eq = vec![0u64; k * words];
+        for (i, &tid) in col.iter().enumerate() {
+            if tid < 0 {
+                continue;
+            }
+            let t = tid as usize;
+            for &v in &c.ntup_items[c.ntup_off[t] as usize..c.ntup_off[t + 1] as usize] {
+                if v.is_nan() {
+                    continue;
+                }
+                let norm = if v == 0.0 { 0.0 } else { v };
+                let at = vals.binary_search_by(|x| x.total_cmp(&norm)).unwrap();
+                set(&mut eq[at * words..], i);
+            }
+        }
+        // Prefix OR -> `le[r]` (any face <= vals[r]); suffix OR -> `ge[r]` (any face >= vals[r]).
+        let mut le = eq.clone();
+        for r in 1..k {
+            let (prev, rest) = le.split_at_mut(r * words);
+            bits::or(&mut rest[..words], &prev[(r - 1) * words..]);
+        }
+        let mut ge = eq.clone();
+        for r in (0..k.saturating_sub(1)).rev() {
+            let (left, right) = ge.split_at_mut((r + 1) * words);
+            bits::or(&mut left[r * words..], &right[..words]);
+        }
+        stat_vals.extend_from_slice(&vals);
+        stat_ge.extend_from_slice(&ge);
+        stat_le.extend_from_slice(&le);
+        stat_eq.extend_from_slice(&eq);
+        stat_off.push(stat_vals.len() as u32);
+    }
+
+    // MvParity: [rem=0 neg=false, rem=1 neg=false, rem=0 neg=true, rem=1 neg=true].
+    let mut parity = vec![0u64; 4 * words];
+    for (i, &tid) in c.p_f_mv.iter().enumerate() {
+        if tid < 0 {
+            continue;
+        }
+        let t = tid as usize;
+        for &mv in &c.ntup_items[c.ntup_off[t] as usize..c.ntup_off[t + 1] as usize] {
+            if mv.is_nan() {
+                continue;
+            }
+            let r = mv - 2.0 * (mv / 2.0).trunc();
+            if r == 0.0 {
+                set(&mut parity[..words], i);
+            } else {
+                set(&mut parity[2 * words..3 * words], i);
+            }
+            if r == 1.0 {
+                set(&mut parity[words..2 * words], i);
+            } else {
+                set(&mut parity[3 * words..4 * words], i);
+            }
+        }
+    }
+
+    c.idx_stat_off = stat_off;
+    c.idx_stat_vals = stat_vals;
+    c.idx_stat_ge = stat_ge;
+    c.idx_stat_le = stat_le;
+    c.idx_stat_eq = stat_eq;
+    c.idx_mv_parity = parity;
+}
+
 /// Fills every snapshot-backed leaf index section after printings are in final name order.
 pub fn fill(c: &mut CardSections) -> Result<()> {
     fill_types(c)?;
+    fill_colours(c);
+    fill_stats(c);
     Ok(())
 }
 
@@ -412,6 +678,348 @@ mod tests {
                 let expect = eval_type_known_scan(&mut q, line, given, &dom, want).unwrap();
                 let masked: Vec<u64> = got.iter().zip(&dom).map(|(a, b)| a & b).collect();
                 assert_eq!(masked, expect, "mismatch for words={words:?} want={want}");
+            }
+        }
+    }
+
+    #[test]
+    fn colour_and_stat_indexes_match_scan() {
+        let dir = TempDir::new();
+        let path = dir.join("colour_stat.bin");
+        let (mut c, mut s) = empty_sections();
+        let mut numbers = Interner::<u64>::default();
+        let mut intern_f = |vals: &[f64]| -> i32 {
+            let bits: Vec<u64> = vals
+                .iter()
+                .map(|&v| {
+                    if v.is_nan() {
+                        f64::NAN
+                    } else if v == 0.0 {
+                        0.0
+                    } else {
+                        v
+                    }
+                    .to_bits()
+                })
+                .collect();
+            numbers.intern(&bits) as i32
+        };
+
+        type Row = (
+            Option<Vec<f64>>,
+            i32,
+            i32,
+            Option<Vec<f64>>,
+            Option<Vec<f64>>,
+        );
+        let rows: Vec<Row> = vec![
+            (
+                Some(vec![0.0]),
+                0,
+                32,
+                Some(vec![0.0]),
+                Some(vec![f64::NAN]),
+            ),
+            (Some(vec![8.0]), 8, 8, Some(vec![1.0]), Some(vec![1.0])),
+            (
+                Some(vec![8.0, 2.0]),
+                10,
+                10,
+                Some(vec![2.0, 4.0]),
+                Some(vec![2.0, 5.0]),
+            ),
+            (Some(vec![24.0]), 24, 24, Some(vec![3.0]), Some(vec![3.5])),
+            (
+                Some(vec![1.0, 16.0, 31.0]),
+                31,
+                63,
+                Some(vec![0.5, 3.0]),
+                Some(vec![-1.0, 0.0]),
+            ),
+            (
+                Some(vec![f64::NAN]),
+                -1,
+                -1,
+                Some(vec![f64::NAN]),
+                Some(vec![]),
+            ),
+            (None, 4, 0, None, None),
+            (
+                Some(vec![12.0]),
+                12,
+                40,
+                Some(vec![6.0, 7.0]),
+                Some(vec![0.0]),
+            ),
+        ];
+        let n = rows.len();
+        let words = n.div_ceil(64);
+        c.p_sid = (0..n)
+            .map(|i| {
+                let mut id = [0u8; 16];
+                id[12..16].copy_from_slice(&(i as u32).to_be_bytes());
+                id
+            })
+            .collect();
+        c.p_card = vec![0; n];
+        c.p_oracle_null = vec![0; n];
+        c.p_name = vec![-1; n];
+        c.image_off = vec![0; n + 1];
+        c.p_name_rank = vec![0; n];
+        c.p_set_code = vec![-1; n];
+        c.p_own_set = vec![-1; n];
+        c.p_collector_number = vec![-1; n];
+        c.p_collector_value = vec![0.0; n];
+        c.p_setnum_rank = vec![0; n];
+        c.p_released = vec![0; n];
+        c.p_spoiled = vec![0; n];
+        c.p_year = vec![0; n];
+        c.p_lang = vec![-1; n];
+        c.p_promo = vec![0; n];
+        c.p_rarity = vec![-1; n];
+        c.p_edhrec = vec![-1; n];
+        c.p_penny = vec![-1; n];
+        c.p_rarity_place = vec![-1; n];
+        c.p_artist_rank = vec![-1; n];
+        c.p_is_default = vec![1; n];
+        c.p_ub = vec![0; n];
+        c.p_price = vec![-1; n];
+        c.p_price_nonfoil = vec![-1; n];
+        c.p_price_foil = vec![-1; n];
+        c.p_price_etched = vec![-1; n];
+        c.p_mv1 = vec![f64::NAN; n];
+        c.p_power = vec![f64::NAN; n];
+        c.p_toughness = vec![f64::NAN; n];
+        c.p_colour_place = vec![-1; n];
+        c.p_art_key = vec![-1; n];
+        c.p_type_line = vec![-1; n];
+        c.p_f_oracle = vec![-1; n];
+        c.p_f_full = vec![-1; n];
+        c.p_f_tilde = vec![-1; n];
+        c.p_f_tilde_full = vec![-1; n];
+        c.p_f_flavor = vec![-1; n];
+        c.p_front_flavor = vec![-1; n];
+        c.p_layout = vec![-1; n];
+        c.p_folded_keywords = vec![-1; n];
+        c.p_folded_artist = vec![-1; n];
+        c.p_artist_count = vec![-1; n];
+        c.p_watermarks = vec![-1; n];
+        c.p_border = vec![-1; n];
+        c.p_f_tou = vec![-1; n];
+        c.p_f_loy = vec![-1; n];
+        c.p_f_cost = vec![-1; n];
+        c.p_f_perm_cost = vec![-1; n];
+        c.p_games = vec![-1; n];
+        c.p_exact_names = vec![-1; n];
+        c.p_flavor_present = vec![0; n];
+        c.p_flavor_folded = vec![-1; n];
+        c.p_name_matched = vec![-1; n];
+        c.p_flavor_whole_matched = vec![-1; n];
+        c.p_name_phrase = vec![-1; n];
+        c.p_flavor_front_phrase = vec![-1; n];
+        c.p_folded_name = vec![-1; n];
+        c.p_illus_off = vec![0; n + 1];
+        c.bits_shown = vec![(1u64 << n) - 1];
+        c.bits_extra = vec![0; words];
+        c.bits_also_a = vec![0; words];
+        c.rank_tail = (0..n as u32).collect();
+        c.rank_oldest = vec![0; n];
+        c.rank_newest = vec![0; n];
+        c.rank_promo = vec![0; n];
+        c.rank_atypical = vec![0; n];
+        c.card_key = vec![[1; 16]];
+        c.card_rank = vec![0];
+        c.card_prints = vec![n as i32];
+        c.card_paper_prints = vec![n as i32];
+        c.card_sets = vec![1];
+        c.card_paper_sets = vec![1];
+        c.card_illustrations = vec![1];
+
+        for (fc, ci, pm, mv, pow) in &rows {
+            c.p_face_colors
+                .push(fc.as_deref().map_or(-1, &mut intern_f));
+            c.p_color_identity.push(*ci);
+            c.p_produced_mana.push(*pm);
+            c.p_f_mv.push(mv.as_deref().map_or(-1, &mut intern_f));
+            c.p_f_pow.push(pow.as_deref().map_or(-1, &mut intern_f));
+        }
+        let (nbits, ntup_off) = numbers.into_parts();
+        c.ntup_off = ntup_off;
+        c.ntup_items = nbits.into_iter().map(f64::from_bits).collect();
+        fill(&mut c).unwrap();
+
+        s.stock_line_start = vec![0; n + 1];
+        s.stock_with_lines = vec![0; words];
+        let generation = Generation::named(100);
+        let counts = Counts {
+            printings: n as u64,
+            words: words as u64,
+            cards: 1,
+            number_tuples: (c.ntup_off.len() - 1) as u64,
+            ..Counts::default()
+        };
+        format::write_atomically(&path, |w| {
+            c.write(w)?;
+            w.end_card_part()?;
+            s.write(w)?;
+            let meta = serde_json::to_vec(&json!({
+                "generation": generation,
+                "hiddenTags": [],
+                "closedKeys": [],
+                "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [], "arrived": [] },
+            }))?;
+            w.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
+            Ok((generation, counts))
+        })
+        .unwrap();
+
+        let loaded = LoadedSnapshot::open(&path).unwrap();
+        let card = loaded.card_view().unwrap();
+        let stock = loaded.stock().unwrap();
+        let req = json!({ "today": 20_000 });
+        let mut q = Q::new(
+            &loaded,
+            &card,
+            &stock,
+            &req,
+            Clock::new(Duration::from_secs(10)),
+        )
+        .unwrap();
+        let dom = q.all();
+
+        let make_table = |pred: &dyn Fn(usize) -> bool| -> String {
+            (0..256).map(|v| if pred(v) { '1' } else { '0' }).collect()
+        };
+        let preds: Vec<Box<dyn Fn(usize) -> bool>> = vec![
+            Box::new(|_| false),
+            Box::new(|v| v == 0),
+            Box::new(|v| v == 8),
+            Box::new(|v| v & 8 == 8),
+            Box::new(|v| v & !10 == 0),
+            Box::new(|v| (v & 31).count_ones() >= 2),
+            Box::new(|v| v != 8),
+            Box::new(|v| v == 32),
+            Box::new(|v| v & 40 != 0),
+            Box::new(|_| true),
+        ];
+        for pred in &preds {
+            let tbl = make_table(pred.as_ref());
+            for (op_name, col_kind) in [("colourFaces", 0), ("colourId", 1), ("produced", 2)] {
+                let op = Op::read(&q, &json!({ "op": op_name, "table": tbl })).unwrap();
+                for want in [true, false] {
+                    let got = eval_op(&mut q, &op, &dom, want).unwrap();
+                    let mut expect = vec![0u64; words];
+                    for i in 0..n {
+                        let tri_v = match col_kind {
+                            0 => crate::query::tri(
+                                q.ntuple(card.p_face_colors[i])
+                                    .iter()
+                                    .any(|&b| !b.is_nan() && pred((b as i64 & 255) as usize)),
+                            ),
+                            1 => {
+                                let v = card.p_color_identity[i];
+                                if v < 0 {
+                                    crate::query::NUL
+                                } else {
+                                    crate::query::tri(pred((v & 255) as usize))
+                                }
+                            }
+                            _ => {
+                                let v = card.p_produced_mana[i];
+                                if v < 0 {
+                                    crate::query::NUL
+                                } else {
+                                    crate::query::tri(pred((v & 255) as usize))
+                                }
+                            }
+                        };
+                        if tri_v
+                            == if want {
+                                crate::query::T
+                            } else {
+                                crate::query::F
+                            }
+                        {
+                            set(&mut expect, i);
+                        }
+                    }
+                    let masked: Vec<u64> = got.iter().zip(&dom).map(|(a, b)| a & b).collect();
+                    assert_eq!(masked, expect, "{op_name} want={want}");
+                }
+            }
+        }
+
+        for side in ["mv", "pow"] {
+            for cmp in ["=", "!=", "<", "<=", ">", ">="] {
+                for val in [
+                    "-Infinity",
+                    "-1",
+                    "0",
+                    "0.5",
+                    "2.5",
+                    "3",
+                    "3.00000000000000001",
+                    "7",
+                    "Infinity",
+                    "NaN",
+                ] {
+                    let op = Op::read(
+                        &q,
+                        &json!({ "op": "side", "side": side, "cmp": cmp, "n": val }),
+                    )
+                    .unwrap();
+                    let Op::Side { side: s_enum, by } = &op else {
+                        unreachable!();
+                    };
+                    let crate::query::ops::Against::Number(num) = by.against else {
+                        unreachable!();
+                    };
+                    for want in [true, false] {
+                        let got = eval_op(&mut q, &op, &dom, want).unwrap();
+                        let mut expect = vec![0u64; words];
+                        let col = if matches!(s_enum, crate::query::ops::Side::Mv) {
+                            card.p_f_mv
+                        } else {
+                            card.p_f_pow
+                        };
+                        for i in 0..n {
+                            let hit = q.ntuple(col[i]).iter().any(|&v| {
+                                !v.is_nan() && num.cmp_f64(v).is_some_and(|o| by.cmp.test_ord(o))
+                            });
+                            if hit == want {
+                                set(&mut expect, i);
+                            }
+                        }
+                        let masked: Vec<u64> = got.iter().zip(&dom).map(|(a, b)| a & b).collect();
+                        assert_eq!(masked, expect, "{side} {cmp} {val} want={want}");
+                    }
+                }
+            }
+        }
+        for rem in [0, 1] {
+            for neg in [false, true] {
+                let op =
+                    Op::read(&q, &json!({ "op": "mvParity", "rem": rem, "neg": neg })).unwrap();
+                for want in [true, false] {
+                    let got = eval_op(&mut q, &op, &dom, want).unwrap();
+                    let mut expect = vec![0u64; words];
+                    for i in 0..n {
+                        let hit = q.ntuple(card.p_f_mv[i]).iter().any(|&mv| {
+                            let r = mv - 2.0 * (mv / 2.0).trunc();
+                            !mv.is_nan()
+                                && if neg {
+                                    r != rem as f64
+                                } else {
+                                    r == rem as f64
+                                }
+                        });
+                        if hit == want {
+                            set(&mut expect, i);
+                        }
+                    }
+                    let masked: Vec<u64> = got.iter().zip(&dom).map(|(a, b)| a & b).collect();
+                    assert_eq!(masked, expect, "mvParity rem={rem} neg={neg} want={want}");
+                }
             }
         }
     }

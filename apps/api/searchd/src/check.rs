@@ -552,6 +552,66 @@ fn check_leaf_indexes(card: &CardView, n: usize, words: usize) -> Result<()> {
         }
         zero_tail("idx.type.null", card.idx_type_null, 1, n)?;
     }
+    let check_bitset_rows = |name: &str, bits: &[u64], rows: usize| -> Result<()> {
+        if bits.len() != rows * words {
+            bail!(
+                "section {name} holds {} items, not {}",
+                bits.len(),
+                rows * words
+            );
+        }
+        zero_tail(name, bits, rows, n)
+    };
+    let check_opt_null = |name: &str, bits: &[u64]| -> Result<()> {
+        if !bits.is_empty() {
+            check_bitset_rows(name, bits, 1)?;
+        }
+        Ok(())
+    };
+    if !card.idx_fc_val_bits.is_empty() {
+        check_bitset_rows("idx.fc.val_bits", card.idx_fc_val_bits, 32)?;
+    }
+    ascending("idx.fc.mask_keys", card.idx_fc_mask_keys)?;
+    check_bitset_rows(
+        "idx.fc.mask_bits",
+        card.idx_fc_mask_bits,
+        card.idx_fc_mask_keys.len(),
+    )?;
+    if !card.idx_ci_val_bits.is_empty() {
+        check_bitset_rows("idx.ci.val_bits", card.idx_ci_val_bits, 32)?;
+    }
+    ascending("idx.ci.mask_keys", card.idx_ci_mask_keys)?;
+    check_bitset_rows(
+        "idx.ci.mask_bits",
+        card.idx_ci_mask_bits,
+        card.idx_ci_mask_keys.len(),
+    )?;
+    check_opt_null("idx.ci.null", card.idx_ci_null)?;
+    if !card.idx_pm_val_bits.is_empty() {
+        check_bitset_rows("idx.pm.val_bits", card.idx_pm_val_bits, 64)?;
+    }
+    check_opt_null("idx.pm.null", card.idx_pm_null)?;
+
+    if card.idx_stat_off.len() != 5 {
+        bail!(
+            "section idx.stat.off holds {} items, not 5",
+            card.idx_stat_off.len()
+        );
+    }
+    offsets("idx.stat", card.idx_stat_off, card.idx_stat_vals.len())?;
+    for w_off in card.idx_stat_off.windows(2) {
+        let vals = &card.idx_stat_vals[w_off[0] as usize..w_off[1] as usize];
+        if vals.iter().any(|v| v.is_nan()) || vals.windows(2).any(|p| p[0] >= p[1]) {
+            bail!("idx.stat.vals run isn't strictly ascending non-NaN");
+        }
+    }
+    let stat_rows = card.idx_stat_vals.len();
+    check_bitset_rows("idx.stat.ge", card.idx_stat_ge, stat_rows)?;
+    check_bitset_rows("idx.stat.le", card.idx_stat_le, stat_rows)?;
+    check_bitset_rows("idx.stat.eq", card.idx_stat_eq, stat_rows)?;
+    if !card.idx_mv_parity.is_empty() {
+        check_bitset_rows("idx.mv.parity", card.idx_mv_parity, 4)?;
+    }
     Ok(())
 }
 
