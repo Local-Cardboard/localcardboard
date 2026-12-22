@@ -33,7 +33,10 @@ pub fn update(
     let _lock = format::lock(path)?;
     let snapshot = Snapshot::open(path)?;
     let directory = snapshot.directory().clone();
-    let sids: &[[u8; 16]] = snapshot.section("p.sid")?;
+    let by_name: &[[u8; 16]] = snapshot.section("p.sid")?;
+    let mut place: Vec<u32> = (0..by_name.len() as u32).collect();
+    place.sort_unstable_by_key(|&i| by_name[i as usize]);
+    let sids: Vec<[u8; 16]> = place.iter().map(|&i| by_name[i as usize]).collect();
     let mut meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
     let queries: StockQueries = match stock_sql {
         Some(plan) => StockPlan::read(plan)?.queries,
@@ -48,31 +51,27 @@ pub fn update(
     let mut client = db::connect(url)?;
     let mut transaction = db::read_only(&mut client)?;
     let now = db::read_time(&mut transaction)?;
-    let stock = stock::read(
-        &mut transaction,
-        &queries,
-        sids,
-        directory.counts.words as usize,
-    )?;
+    let stock = stock::read(&mut transaction, &queries, &sids)?;
     transaction.commit()?;
     drop(client);
 
     let generation = Generation::mint()?;
-    meta["shops"] = stock.shops_json;
+    meta["shops"] = stock.shops_json();
+    let stock = stock.sections(&place);
     meta["stockQueries"] = json!(queries);
     meta["generation"] = json!(&generation);
     meta["stockAtMs"] = json!(now);
     let meta = serde_json::to_vec(&meta)?;
     let mut counts = directory.counts.clone();
-    counts.shops = stock.sections.shop_id.len() as u64;
-    counts.lines = stock.sections.stock_printing.len() as u64;
+    counts.shops = stock.shop_id.len() as u64;
+    counts.lines = stock.stock_printing.len() as u64;
     let mut source = File::open(path)?;
     if format::read_directory(&source)? != directory {
         bail!("{} changed while the stock was read", path.display());
     }
     let bytes = format::write_atomically(path, |writer| {
         writer.copy_card_part(&mut source, &directory)?;
-        stock.sections.write(writer)?;
+        stock.write(writer)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
         Ok((generation.clone(), counts.clone()))
     })?;

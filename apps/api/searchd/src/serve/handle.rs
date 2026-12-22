@@ -109,17 +109,17 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
     let limit = time_left(req, queued)?;
     match op {
         "search" => {
-            let card = loaded.cards().map_err(stop_of)?;
+            let card = loaded.card_view().map_err(stop_of)?;
             let stock = loaded.stock().map_err(stop_of)?;
             let mut q = Q::new(loaded, &card, &stock, req, Clock::new(limit))?;
             search::search(&mut q, req, out)
         }
         "suggest" => {
-            let card = loaded.cards().map_err(stop_of)?;
+            let card = loaded.card_view().map_err(stop_of)?;
             let prefixes = &loaded.suggest_prefixes;
             suggest::suggest(&card, prefixes, &mut Clock::new(limit), req, out)
         }
-        "tags" => tags(loaded, &loaded.cards().map_err(stop_of)?, req, out),
+        "tags" => tags(loaded, &loaded.card_view().map_err(stop_of)?, req, out),
         "regex_check" => {
             out.extend_from_slice(b"\"ok\":true,\"problems\":[");
             for (k, pattern) in need_arr(req, "patterns")?.iter().enumerate() {

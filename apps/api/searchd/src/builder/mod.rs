@@ -1,4 +1,5 @@
 mod assemble;
+pub mod order;
 mod printings;
 mod queue;
 mod tables;
@@ -175,7 +176,7 @@ pub fn build(options: &Options) -> Result<Report> {
     drop(client);
     lap(&mut phases, "taggings_and_names");
 
-    let stock = *gathered
+    let stock = gathered
         .stock
         .take()
         .ok_or_else(|| Error("the stock wasn't read".into()))?;
@@ -197,10 +198,11 @@ pub fn build(options: &Options) -> Result<Report> {
         "extraSetCodes": assembled.extra_set_codes,
         "stockQueries": plan.queries.stock,
     });
-    meta["shops"] = stock.shops_json;
+    meta["shops"] = stock.shops_json();
+    let stock = stock.sections(&assembled.place);
     let mut counts = assembled.counts;
-    counts.shops = stock.sections.shop_id.len() as u64;
-    counts.lines = stock.sections.stock_printing.len() as u64;
+    counts.shops = stock.shop_id.len() as u64;
+    counts.lines = stock.stock_printing.len() as u64;
     lap(&mut phases, "assemble");
 
     let generation = Generation::mint()?;
@@ -208,7 +210,7 @@ pub fn build(options: &Options) -> Result<Report> {
     let bytes = format::write_atomically(&options.out, |writer| {
         assembled.sections.write(writer)?;
         writer.end_card_part()?;
-        stock.sections.write(writer)?;
+        stock.write(writer)?;
         let meta = serde_json::to_vec(&meta)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
         Ok((generation.clone(), counts.clone()))

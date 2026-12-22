@@ -67,12 +67,29 @@ pub fn iso_day(out: &mut Vec<u8>, day: i32) {
     write!(out, "\"{y:04}-{m:02}-{d:02}\"").unwrap();
 }
 
+pub fn integer(out: &mut Vec<u8>, mut n: u64) {
+    let mut digits = [0; 20];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&digits[at..]);
+}
+
 pub fn price(out: &mut Vec<u8>, cents: i64) {
     if cents < 0 {
         out.extend_from_slice(b"null");
-    } else {
-        write!(out, "\"{}.{:02}\"", cents / 100, cents % 100).unwrap();
+        return;
     }
+    let (whole, part) = (cents / 100, (cents % 100) as u8);
+    out.push(b'"');
+    integer(out, whole as u64);
+    out.extend_from_slice(&[b'.', b'0' + part / 10, b'0' + part % 10, b'"']);
 }
 
 #[cfg(test)]
@@ -106,6 +123,8 @@ mod tests {
         assert_eq!(text(|o| iso_day(o, 0)), r#""1970-01-01""#);
         assert_eq!(text(|o| iso_day(o, 20_429)), r#""2025-12-07""#);
         assert_eq!(text(|o| iso_day(o, -1)), r#""1969-12-31""#);
+        assert_eq!(text(|o| integer(o, 0)), "0");
+        assert_eq!(text(|o| integer(o, u64::MAX)), u64::MAX.to_string());
         assert_eq!(text(|o| price(o, 1205)), r#""12.05""#);
         assert_eq!(text(|o| price(o, 7)), r#""0.07""#);
         assert_eq!(text(|o| price(o, -1)), "null");

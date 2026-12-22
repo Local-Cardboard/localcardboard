@@ -3,8 +3,12 @@ pub mod eval;
 pub mod matcher;
 pub mod name_index;
 pub mod ops;
+pub mod results;
+pub mod rows;
+pub mod runs;
 pub mod search;
 pub mod similarity;
+pub mod sort;
 pub mod tree;
 
 use std::rc::Rc;

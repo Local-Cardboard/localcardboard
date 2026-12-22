@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use crate::db::{self, Uuid};
 use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, StockSections};
 use crate::plan::StockQueries;
+use crate::query::set;
 use crate::{Result, bail};
 
 struct Shop {
@@ -26,8 +27,24 @@ struct StockLine {
 }
 
 pub struct Stock {
-    pub sections: StockSections,
-    pub shops_json: Value,
+    shops: Vec<Shop>,
+    /// Lines whose printing is its place in ID order.
+    lines: Vec<StockLine>,
+}
+
+impl Stock {
+    /// The stock of a snapshot whose printings lie at `place`, by their place in ID order.
+    pub fn sections(mut self, place: &[u32]) -> StockSections {
+        for line in &mut self.lines {
+            line.printing = place[line.printing as usize];
+        }
+        self.lines.sort_unstable();
+        sections(&self.shops, &self.lines, place.len())
+    }
+
+    pub fn shops_json(&self) -> Value {
+        shops_json(&self.shops)
+    }
 }
 
 fn finish_bit(finish: &str) -> u8 {
@@ -43,7 +60,6 @@ pub fn read(
     transaction: &mut Transaction<'_>,
     queries: &StockQueries,
     sids: &[[u8; 16]],
-    words: usize,
 ) -> Result<Stock> {
     let mut shops = Vec::new();
     for row in transaction.query(&queries.shops, &[])? {
@@ -88,11 +104,7 @@ pub fn read(
         });
         Ok(())
     })?;
-    lines.sort_unstable();
-    Ok(Stock {
-        sections: sections(&shops, &lines, sids.len(), words),
-        shops_json: shops_json(&shops),
-    })
+    Ok(Stock { shops, lines })
 }
 
 fn pool<'a>(texts: impl Iterator<Item = &'a str>) -> (Vec<u32>, Vec<u8>) {
@@ -105,7 +117,7 @@ fn pool<'a>(texts: impl Iterator<Item = &'a str>) -> (Vec<u32>, Vec<u8>) {
     (off, bytes)
 }
 
-fn sections(shops: &[Shop], lines: &[StockLine], printings: usize, words: usize) -> StockSections {
+fn sections(shops: &[Shop], lines: &[StockLine], printings: usize) -> StockSections {
     let mut langs: Vec<&str> = lines.iter().map(|l| l.lang.as_str()).collect();
     langs.sort_unstable();
     langs.dedup();
@@ -118,20 +130,7 @@ fn sections(shops: &[Shop], lines: &[StockLine], printings: usize, words: usize)
     for (rank, &shop) in by_slug.iter().enumerate() {
         shop_slug_rank[shop] = rank as u32;
     }
-    let mut stock_line_start = vec![0u32; printings + 1];
-    let mut stock_with_lines = vec![0u64; words];
-    let line_words = lines.len().div_ceil(64);
-    let mut stock_shop_bits = vec![0u64; line_words * shops.len()];
-    for (l, line) in lines.iter().enumerate() {
-        let printing = line.printing as usize;
-        stock_line_start[printing + 1] += 1;
-        stock_with_lines[printing / 64] |= 1 << (printing % 64);
-        stock_shop_bits[line.shop as usize * line_words + l / 64] |= 1 << (l % 64);
-    }
-    for i in 0..printings {
-        stock_line_start[i + 1] += stock_line_start[i];
-    }
-    StockSections {
+    let mut sections = StockSections {
         shop_id: shops.iter().map(|s| s.id).collect(),
         shop_listed: shops.iter().map(|s| u8::from(s.listed)).collect(),
         shop_lat: shops.iter().map(|s| s.lat).collect(),
@@ -151,10 +150,43 @@ fn sections(shops: &[Shop], lines: &[StockLine], printings: usize, words: usize)
         stock_price_cents: lines.iter().map(|l| l.price_cents).collect(),
         stock_langs_off,
         stock_langs_bytes,
-        stock_line_start,
-        stock_with_lines,
-        stock_shop_bits,
+        ..StockSections::default()
+    };
+    index_lines(&mut sections, printings);
+    sections
+}
+
+/// Fills the sections that say which lines a printing has, and which printings and lines
+/// a shop has.
+pub fn index_lines(stock: &mut StockSections, printings: usize) {
+    let (words, line_words) = (
+        printings.div_ceil(64),
+        stock.stock_printing.len().div_ceil(64),
+    );
+    let shops = stock.shop_id.len();
+    let mut line_start = vec![0u32; printings + 1];
+    let mut with_lines = vec![0u64; words];
+    let mut shop_bits = vec![0u64; line_words * shops];
+    let mut shop_printings = vec![0u64; words * shops];
+    for (l, (&printing, &shop)) in stock
+        .stock_printing
+        .iter()
+        .zip(&stock.stock_shop)
+        .enumerate()
+    {
+        let (printing, shop) = (printing as usize, shop as usize);
+        line_start[printing + 1] += 1;
+        set(&mut with_lines, printing);
+        set(&mut shop_bits[shop * line_words..], l);
+        set(&mut shop_printings[shop * words..], printing);
     }
+    for i in 0..printings {
+        line_start[i + 1] += line_start[i];
+    }
+    stock.stock_line_start = line_start;
+    stock.stock_with_lines = with_lines;
+    stock.stock_shop_bits = shop_bits;
+    stock.stock_shop_printings = shop_printings;
 }
 
 fn shops_json(shops: &[Shop]) -> Value {

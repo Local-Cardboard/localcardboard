@@ -685,7 +685,7 @@ fn keeps_an_empty_search_when_did_you_mean_runs_out_of_time() {
     let snapshot = dir.join("s.bin");
     empty_snapshot(&snapshot, 15);
     let loaded = LoadedSnapshot::open(&snapshot).unwrap();
-    let (card, stock) = (loaded.cards().unwrap(), loaded.stock().unwrap());
+    let (card, stock) = (loaded.card_view().unwrap(), loaded.stock().unwrap());
     let run = |words: Value, clock: Clock| {
         let req = json!({
             "today": 20000,

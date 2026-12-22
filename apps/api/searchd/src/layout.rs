@@ -1,6 +1,15 @@
 use crate::format::{Place, Snapshot, Writer};
 use crate::{Error, Result};
 
+/// True for a section holding one row per printing.
+pub fn is_printing_column(name: &str) -> bool {
+    (name.starts_with("p.") && !name.starts_with("p.illus_")) || name.starts_with("rank.")
+}
+
+fn permute<T: Copy>(rows: &mut Vec<T>, order: &[u32]) {
+    *rows = order.iter().map(|&i| rows[i as usize]).collect();
+}
+
 macro_rules! sections {
     (
         $(#[$doc:meta])* $owned:ident / $view:ident {
@@ -22,6 +31,18 @@ macro_rules! sections {
             pub fn write(&self, writer: &mut Writer) -> Result<()> {
                 $(writer.put($name, &self.$field)?;)*
                 Ok(())
+            }
+
+            #[cfg(test)]
+            pub fn view(&self) -> $view<'_> {
+                $view { $($field: &self.$field,)* }
+            }
+
+            /// Moves row `order[at]` to `at` in every section `chosen` names.
+            pub fn permute_rows(&mut self, chosen: impl Fn(&str) -> bool, order: &[u32]) {
+                $(if chosen($name) {
+                    permute(&mut self.$field, order);
+                })*
             }
         }
 
@@ -50,6 +71,7 @@ macro_rules! sections {
 }
 
 sections! {
+    /// Printings are in name order, a card's together (see builder::order).
     CardSections / CardView {
         str_off: u32 = "str.off",
         str_bytes: u8 = "str.bytes",
@@ -63,8 +85,9 @@ sections! {
         p_card: u32 = "p.card",
         p_oracle_null: u8 = "p.oracle_null",
         p_name: i32 = "p.name",
+        /// Each printing's images as a reply holds them: a quoted, escaped string, or null.
         image_off: u32 = "image.off",
-        image_bytes: u8 = "image.bytes",
+        image_json: u8 = "image.json",
         p_name_rank: u32 = "p.name_rank",
         p_set_code: i32 = "p.set_code",
         p_own_set: i32 = "p.own_set",
@@ -242,6 +265,8 @@ sections! {
         stock_line_start: u32 = "stock.line_start",
         stock_with_lines: u64 = "bits.with_lines",
         stock_shop_bits: u64 = "stock.shop_bits",
+        /// The printings each shop stocks.
+        stock_shop_printings: u64 = "stock.shop_printings",
     }
 }
 

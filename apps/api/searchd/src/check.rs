@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::format::Snapshot;
-use crate::layout::{CardView, META_JSON, StockView};
+use crate::layout::{CardView, META_JSON, StockView, is_printing_column};
 use crate::suggest::index;
 use crate::{Result, bail};
 
@@ -184,6 +184,27 @@ fn check_suggest(card: &CardView) -> Result<()> {
     Ok(())
 }
 
+/// Checks that each printing is listed once and lies where builder::order puts it.
+fn check_order(card: &CardView) -> Result<()> {
+    let mut sids = card.p_sid.to_vec();
+    sids.sort_unstable();
+    ascending("p.sid, once sorted,", &sids)?;
+    let mut before = None;
+    for run in card.p_card.chunk_by(|a, b| a == b).scan(0, |at, run| {
+        *at += run.len();
+        Some(*at - run.len()..*at)
+    }) {
+        let name = card.p_name_rank[run.clone()].iter().min();
+        let key = (name, card.card_rank[card.p_card[run.start] as usize]);
+        if before.is_some_and(|before| before >= key) {
+            bail!("printing {} isn't in name order", run.start);
+        }
+        before = Some(key);
+        ascending("a card's rank.tail", &card.rank_tail[run])?;
+    }
+    Ok(())
+}
+
 pub fn check(snapshot: &Snapshot) -> Result<()> {
     snapshot.verify_checksums()?;
     let counts = &snapshot.directory().counts;
@@ -197,8 +218,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     for (name, len) in card.lengths().into_iter().chain(stock.lengths()) {
         let want = match name {
             "p.illus_off" | "stock.line_start" => Some(n + 1),
-            "p.illus_items" => None,
-            _ if name.starts_with("p.") || name.starts_with("rank.") => Some(n),
+            _ if is_printing_column(name) => Some(n),
             _ if name.starts_with("bits.") => Some(words),
             "card.key" | "card.rank" | "card.prints" | "card.paper_prints" | "card.sets"
             | "card.paper_sets" | "card.illustrations" => Some(counts.cards as usize),
@@ -208,6 +228,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             "closed.null" => Some(counts.closed_with_nulls as usize * words),
             "str.flags" => Some(counts.strings as usize),
             "stock.shop_bits" => Some(line_words * counts.shops as usize),
+            "stock.shop_printings" => Some(words * counts.shops as usize),
             _ if name.starts_with("name.") => Some(counts.names as usize),
             _ if name.starts_with("shop.")
                 && !name.contains(".off")
@@ -231,7 +252,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ("tup", card.tup_off, card.tup_items.len()),
         ("ntup", card.ntup_off, card.ntup_items.len()),
         ("p.illus", card.p_illus_off, card.p_illus_items.len()),
-        ("image", card.image_off, card.image_bytes.len()),
+        ("image", card.image_off, card.image_json.len()),
         (
             "illus.print",
             card.illus_print_off,
@@ -307,7 +328,6 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     if let Some(bad) = strings.iter().find(|s| std::str::from_utf8(s).is_err()) {
         bail!("string {:?} isn't UTF-8", String::from_utf8_lossy(bad));
     }
-    ascending("p.sid", card.p_sid)?;
     ascending("tag.id", card.tag_id)?;
     ascending("tag.name_keys", card.tag_name_keys)?;
     ascending("idx.folded_names.keys", card.idx_folded_names_keys)?;
@@ -429,9 +449,16 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             counts.shops as usize,
             counts.lines as usize,
         ),
+        (
+            "stock.shop_printings",
+            stock.stock_shop_printings,
+            counts.shops as usize,
+            n,
+        ),
     ] {
         zero_tail(name, bits, rows, items)?;
     }
+    check_order(&card)?;
     check_suggest(&card)?;
     if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
         bail!("stock lines aren't in printing order");

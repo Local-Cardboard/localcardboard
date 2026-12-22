@@ -588,7 +588,7 @@ mod tests {
         card.bits_shown = shown;
         card.bits_extra = vec![0; words];
         card.bits_also_a = vec![0; words];
-        card.rank_tail = vec![0; n];
+        card.rank_tail = (0..n as u32).collect();
         card.rank_oldest = vec![0; n];
         card.rank_newest = vec![0; n];
         card.rank_promo = vec![0; n];
@@ -730,7 +730,7 @@ mod tests {
     fn name_index_matches_scan_on_generated_words() {
         let rows = test_rows();
         let (_dir, loaded) = build_snapshot(&rows);
-        let card = loaded.cards().unwrap();
+        let card = loaded.card_view().unwrap();
         let stock = loaded.stock().unwrap();
         let req = json!({ "today": 20_000 });
         let mut q = Q::new(
@@ -831,7 +831,7 @@ mod tests {
     fn unhandled_words_and_narrow_domains_use_scan_path() {
         let rows = test_rows();
         let (_dir, loaded) = build_snapshot(&rows);
-        let card = loaded.cards().unwrap();
+        let card = loaded.card_view().unwrap();
         let stock = loaded.stock().unwrap();
         let req = json!({ "today": 20_000 });
         let mut q = Q::new(
@@ -917,7 +917,7 @@ mod tests {
     #[test]
     fn empty_and_all_null_snapshots_do_not_panic() {
         let (_dir, empty) = build_snapshot(&[]);
-        let card = empty.cards().unwrap();
+        let card = empty.card_view().unwrap();
         let stock = empty.stock().unwrap();
         let req = json!({ "today": 20_000 });
         let q = Q::new(
@@ -940,7 +940,7 @@ mod tests {
             })
             .collect();
         let (_dir2, nulls) = build_snapshot(&all_null);
-        let card = nulls.cards().unwrap();
+        let card = nulls.card_view().unwrap();
         let stock = nulls.stock().unwrap();
         let mut q = Q::new(
             &nulls,
@@ -963,7 +963,7 @@ mod tests {
     fn stops_when_clock_has_expired() {
         let rows = test_rows();
         let (_dir, loaded) = build_snapshot(&rows);
-        let card = loaded.cards().unwrap();
+        let card = loaded.card_view().unwrap();
         let stock = loaded.stock().unwrap();
         let req = json!({ "today": 20_000 });
         let clock = Clock::new(Duration::ZERO);

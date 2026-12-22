@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use super::order;
 use super::printings::{Printings, Sets};
 use super::queue::{ClosedBatch, Gathered, Ranks};
 use super::tables::Tags;
@@ -15,6 +16,8 @@ use crate::{Result, bail, trigram};
 pub struct Assembled {
     pub sections: CardSections,
     pub counts: Counts,
+    /// Each printing's place in the snapshot, by its place in ID order.
+    pub place: Vec<u32>,
     pub printing_set_codes: Vec<String>,
     pub extra_set_codes: Vec<String>,
 }
@@ -368,9 +371,11 @@ pub fn assemble(
     (c.tup_off, c.tup_items) = (tup_off, tup_items);
     c.ntup_off = ntup_off;
     c.ntup_items = number_bits.into_iter().map(f64::from_bits).collect();
+    let place = order::by_name(&mut c);
     Ok(Assembled {
         sections: c,
         counts,
+        place,
         printing_set_codes,
         extra_set_codes,
     })

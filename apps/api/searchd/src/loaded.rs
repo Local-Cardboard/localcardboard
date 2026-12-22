@@ -8,6 +8,7 @@ use crate::format::{Generation, Place, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
 use crate::query::name_index::NameIndex;
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
+use crate::query::runs::{Cards, Lines};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
@@ -26,6 +27,8 @@ pub struct LoadedSnapshot {
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
     pub name_index: OnceLock<NameIndex>,
+    pub cards: Cards,
+    pub lines_by_printing: Lines,
     pub suggest_prefixes: Prefixes,
     /// When the build's read of Postgres began, in ms. None for a snapshot without it.
     pub built_at_ms: Option<i64>,
@@ -82,6 +85,8 @@ impl LoadedSnapshot {
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
             name_index: OnceLock::new(),
+            cards: Cards::of(&card),
+            lines_by_printing: Lines::of(&StockView::load(&snapshot)?),
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),
             stock_at_ms: meta["stockAtMs"].as_i64(),
@@ -94,7 +99,7 @@ impl LoadedSnapshot {
         &self.snapshot.directory().generation
     }
 
-    pub fn cards(&self) -> Result<CardView<'_>> {
+    pub fn card_view(&self) -> Result<CardView<'_>> {
         CardView::at(&self.snapshot, &self.card_places)
     }
 
