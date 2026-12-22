@@ -106,7 +106,7 @@ pub fn write(
 }
 
 /// Longer than any text a listing's section holds.
-const TOO_LONG: u8 = 16;
+pub const TOO_LONG: u8 = 16;
 
 /// A listing's shop and price as a row holds them, then how long that text is.
 pub fn line_text(shop: u32, cents: i64) -> [u8; 16] {

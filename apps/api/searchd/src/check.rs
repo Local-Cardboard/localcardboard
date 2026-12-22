@@ -5,6 +5,7 @@ use crate::layout::{
     COLOUR_MASKS, CardView, FINISH_ETCHED, META_JSON, PRICE_STEPS, StockView, is_printing_column,
 };
 use crate::postings::{LISTED, Postings};
+use crate::query::rows::TOO_LONG;
 use crate::suggest::index;
 use crate::{Result, bail};
 
@@ -597,6 +598,9 @@ fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<(
     let cheapest = priced.first().map_or(0, |l| price(l).0);
     if cheapest < 0 || !priced.is_sorted_by(|a, b| price(a) < price(b)) {
         bail!("priced.lines aren't lines with a price, cheapest first");
+    }
+    if (stock.stock_text[priced.len()..].iter()).any(|text| text[15] >= TOO_LONG) {
+        bail!("stock.text leaves out the text of a listing with no price");
     }
     if stock.priced_bits.len() != PRICE_STEPS * lines.div_ceil(64) {
         bail!("priced.bits doesn't hold {PRICE_STEPS} bitsets");
