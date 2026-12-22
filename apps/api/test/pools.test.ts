@@ -535,9 +535,12 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
     await once(relay, "close");
     await closeDbs();
     vi.stubEnv("DATABASE_URL", `postgres://${user}:${pass ?? ""}@127.0.0.1:${free}/${name}`);
-    // The driver adds up to half of its wait at random. Take the longest.
+    // By default the driver waits a random half to all of each step. Take the longest.
     vi.spyOn(Math, "random").mockReturnValue(0.999);
-    const ask = () => listShops(new Request("http://127.0.0.1/api/shops"));
+    const ask = async () => {
+      const response = await listShops(new Request("http://127.0.0.1/api/shops"));
+      if (response.status !== 200) throw new Error(`The shop list answered ${response.status}`);
+    };
     try {
       const away = performance.now() + 4_500;
       while (performance.now() < away) {
@@ -545,10 +548,7 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       await listen(free);
-      await vi.waitFor(async () => expect((await ask()).status).toBe(200), {
-        timeout: 1_000,
-        interval: 50,
-      });
+      await vi.waitFor(ask, { timeout: 1_000, interval: 50 });
     } finally {
       await closeDbs();
       relay.close();

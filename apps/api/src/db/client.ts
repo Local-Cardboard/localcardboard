@@ -12,8 +12,8 @@ type Db = PostgresJsDatabase & { $client: Sql };
 const IDLE_TIMEOUT_SECONDS = 20;
 // Fail a read that can't get a new connection in this time, instead of waiting 30 s.
 const CONNECT_TIMEOUT_SECONDS = 5;
-// After a failed connection the driver refuses every request until its next try, and the
-// wait between tries grows to 20 s. Cap it, so pages come back as soon as Postgres does.
+// After two failed connections in a row the driver refuses every request until its next try,
+// and its wait grows to 20 s. Cap it, so pages come back as soon as Postgres does.
 const MAX_RECONNECT_WAIT_SECONDS = 0.25;
 
 // Give each heavy workload a small pool so it can't take the connections other
