@@ -38,6 +38,7 @@ import {
   editedLine,
   loadPrintings,
   loadStock,
+  pictureLines,
   printingId,
   searchLine,
   searchLines,
@@ -190,6 +191,7 @@ describe("POST /api/deck", () => {
           card: { found: "none" },
         },
       ],
+      basicLandsLeftOut: [],
       notCounted: [{ section: "maybe", quantity: 1, name: "Firebolt" }],
       leftOut: [],
       exactShortfall: 0,
@@ -267,6 +269,50 @@ describe("POST /api/deck", () => {
     expect(body.shops).toMatchObject([
       { shop: { slug: "test-downtown" }, covered: 2 },
       { shop: { slug: "test-midtown", noStockYet: false }, covered: 0 },
+    ]);
+  });
+
+  it("lists basic lands apart, and points each need at its own entry past them", async () => {
+    const land = pictureLines.find((line) => JSON.parse(line).name === "Forest")!;
+    const forest = JSON.parse(land) as { id: string; oracle_id: string };
+    await loadPrintings(database, [land]);
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 2 },
+      { shop: "test-downtown", scryfallId: forest.id, quantity: 30 },
+    ]);
+    const list =
+      "12 Forest\n1 Lightning Bolt\n1 Forest (ZEN) 246\n2 Shock\n\nMaybeboard\n4 Forest\n";
+    const { body } = await post(json({ list, area: { ...testArea, miles: 2 } }));
+    const found = { found: "card", cardKey: forest.oracle_id, name: "Forest" };
+    const printing = { scryfallId: forest.id, setCode: "zen", collectorNumber: "246" };
+    expect(body.basicLandsLeftOut).toEqual([
+      {
+        entry: { section: "main", quantity: 12, name: "Forest" },
+        card: { ...found, by: "name", printing: null },
+      },
+      {
+        entry: {
+          section: "main",
+          quantity: 1,
+          name: "Forest",
+          setCode: "ZEN",
+          collectorNumber: "246",
+        },
+        card: { ...found, by: "set-and-number", printing },
+      },
+    ]);
+    expect(body.notCounted).toEqual([{ section: "maybe", quantity: 4, name: "Forest" }]);
+    const names = body.entries.map(({ entry }: { entry: { name: string } }) => entry.name);
+    expect(names).toEqual(["Lightning Bolt", "Shock"]);
+    expect(body.shops).toMatchObject([
+      {
+        covered: 2,
+        pricedSubtotal: "2.00",
+        needs: [
+          { entry: 0, covered: 0 },
+          { entry: 1, covered: 2 },
+        ],
+      },
     ]);
   });
 

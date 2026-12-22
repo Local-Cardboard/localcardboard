@@ -467,6 +467,11 @@ export interface DeckChecked {
     entry: DeckEntry;
     card: WrittenCard;
   }[];
+  /** Entries for Plains, Island, Swamp, Mountain and Forest, which no shop is compared on. Tell the player. Snow-covered basics and Wastes are in entries. */
+  basicLandsLeftOut: {
+    entry: DeckEntry;
+    card: WrittenCard;
+  }[];
   notCounted: DeckEntry[];
   leftOut: ({
     kind: "unknown-board" | "unparsed-line";
