@@ -181,9 +181,9 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     q.clock.tick()?;
 
-    // The stock lines a result other than a picture takes its prices from.
+    // The listings a result other than an art takes its prices from.
     let lines_with = |i: usize| match unique {
-        Unique::Cards => loaded.lines_by_printing.of_card(i),
+        Unique::Cards => loaded.lines_by_printing.of_card(c.p_card[i]),
         _ => lines_of(s, i),
     };
     let page = page.saturating_sub(1).saturating_mul(page_size);

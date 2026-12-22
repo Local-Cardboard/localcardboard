@@ -51,27 +51,26 @@ pub fn update(
     let mut client = db::connect(url)?;
     let mut transaction = db::read_only(&mut client)?;
     let now = db::read_time(&mut transaction)?;
-    let stock = stock::read(&mut transaction, &queries, &sids)?;
+    let stock = stock::read(&mut transaction, &queries, &sids)?.placed(&place)?;
     transaction.commit()?;
     drop(client);
 
     let generation = Generation::mint()?;
-    meta["shops"] = stock.shops_json();
-    let stock = stock.sections(&place)?;
+    meta["shops"] = stock.shops_json;
     meta["stockQueries"] = json!(queries);
     meta["generation"] = json!(&generation);
     meta["stockAtMs"] = json!(now);
     let meta = serde_json::to_vec(&meta)?;
     let mut counts = directory.counts.clone();
-    counts.shops = stock.shop_id.len() as u64;
-    counts.lines = stock.stock_printing.len() as u64;
+    counts.shops = stock.sections.shop_id.len() as u64;
+    counts.lines = stock.sections.stock_printing.len() as u64;
     let mut source = File::open(path)?;
     if format::read_directory(&source)? != directory {
         bail!("{} changed while the stock was read", path.display());
     }
     let bytes = format::write_atomically(path, |writer| {
         writer.copy_card_part(&mut source, &directory)?;
-        stock.write(writer)?;
+        stock.sections.write(writer)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
         Ok((generation.clone(), counts.clone()))
     })?;

@@ -30,24 +30,29 @@ struct StockLine {
     price_cents: i64,
 }
 
-pub struct Stock {
+/// The stock as Postgres has it, before its printings have places in the snapshot.
+pub struct Lines {
     shops: Vec<Shop>,
-    /// Lines whose printing is its place in ID order.
+    /// Listings whose printing is its place in ID order.
     lines: Vec<StockLine>,
 }
 
-impl Stock {
+pub struct Stock {
+    pub sections: StockSections,
+    pub shops_json: Value,
+}
+
+impl Lines {
     /// The stock of a snapshot whose printings lie at `place`, by their place in ID order.
-    pub fn sections(mut self, place: &[u32]) -> Result<StockSections> {
+    pub fn placed(mut self, place: &[u32]) -> Result<Stock> {
         for line in &mut self.lines {
             line.printing = place[line.printing as usize];
         }
         self.lines.sort_unstable();
-        sections(&self.shops, &self.lines, place.len())
-    }
-
-    pub fn shops_json(&self) -> Value {
-        shops_json(&self.shops)
+        Ok(Stock {
+            sections: sections(&self.shops, &self.lines, place.len())?,
+            shops_json: shops_json(&self.shops),
+        })
     }
 }
 
@@ -64,7 +69,7 @@ pub fn read(
     transaction: &mut Transaction<'_>,
     queries: &StockQueries,
     sids: &[[u8; 16]],
-) -> Result<Stock> {
+) -> Result<Lines> {
     let mut shops = Vec::new();
     for row in transaction.query(&queries.shops, &[])? {
         let [id, slug, name, lat, lng, listed, arrived] = db::columns(
@@ -108,7 +113,7 @@ pub fn read(
         });
         Ok(())
     })?;
-    Ok(Stock { shops, lines })
+    Ok(Lines { shops, lines })
 }
 
 fn sections(shops: &[Shop], lines: &[StockLine], printings: usize) -> Result<StockSections> {
@@ -150,8 +155,8 @@ fn sections(shops: &[Shop], lines: &[StockLine], printings: usize) -> Result<Sto
     Ok(sections)
 }
 
-/// Fills the sections worked out from the lines: their text and prices in order, which
-/// lines a printing has, which printings and lines a shop has, and which lines have each
+/// Fills the sections worked out from the listings: their text and prices in order, which
+/// ones a printing has, which ones and which printings a shop has, and which ones have each
 /// finish and language.
 pub fn index_lines(stock: &mut StockSections, printings: usize) -> Result<()> {
     let lines = stock.stock_printing.len();

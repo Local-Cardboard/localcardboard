@@ -399,66 +399,23 @@ pub(crate) fn name_plain_scan(
     })
 }
 
+/// The type words both patterns look for, or None if either looks for anything else. A
+/// word with other punctuation than a type can have needs the patterns themselves.
 fn parse_type_known_words(line: &Matcher, given: &Matcher) -> Option<Vec<String>> {
-    let (l_src, true, false) = line.re_parts()? else {
+    let (line, true, false) = line.re_parts()? else {
         return None;
     };
-    let (g_src, true, false) = given.re_parts()? else {
+    let (given, true, false) = given.re_parts()? else {
         return None;
     };
-    let alt = l_src.strip_prefix(r"(^|\s)(")?.strip_suffix(r")(\s|$)")?;
-    let g_alt = g_src
+    let words = line.strip_prefix(r"(^|\s)(")?.strip_suffix(r")(\s|$)")?;
+    let same = given
         .strip_prefix(r"(^|\n)~ is also an? ([^.\n]*[ ,])?(")?
         .strip_suffix(r")([ ,.\n]|$)")?;
-    if alt != g_alt || alt.is_empty() {
-        return None;
-    }
-    let mut words = Vec::new();
-    let mut cur = String::new();
-    let mut chars = alt.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => {
-                let next = chars.next()?;
-                if !matches!(
-                    next,
-                    '\\' | '^'
-                        | '$'
-                        | '.'
-                        | '*'
-                        | '+'
-                        | '?'
-                        | '('
-                        | ')'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                        | '|'
-                ) {
-                    return None;
-                }
-                if !next.is_ascii() || next.is_whitespace() {
-                    return None;
-                }
-                cur.push(next.to_ascii_lowercase());
-            }
-            '|' => {
-                if cur.is_empty() {
-                    return None;
-                }
-                words.push(std::mem::take(&mut cur));
-            }
-            '^' | '$' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' => return None,
-            c if !c.is_ascii() || c.is_whitespace() => return None,
-            c => cur.push(c.to_ascii_lowercase()),
-        }
-    }
-    if cur.is_empty() {
-        return None;
-    }
-    words.push(cur);
-    Some(words)
+    let in_type = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'\'');
+    let is_type = |word: &str| !word.is_empty() && word.bytes().all(in_type);
+    (words == same && words.split('|').all(is_type))
+        .then(|| words.split('|').map(str::to_ascii_lowercase).collect())
 }
 
 /// Answers a leaf from `terms` of the printings' postings. `unknown` is the term of those
@@ -734,9 +691,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             trigram,
             more,
             ..
-        } if !*more && !*trigram && folded.len() == 1
-            || super::name_index::fits(q, folded, *more, dom) =>
-        {
+        } if super::name_index::fits(folded, *trigram, *more, dom) => {
             super::name_index::plain(q, folded, *trigram, dom, want)?
         }
         Op::NamePlain {

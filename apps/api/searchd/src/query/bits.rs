@@ -103,6 +103,17 @@ kernels! {
         bits.iter().map(|word| word.count_ones() as usize).sum()
     }
 
+    /// How many words from the first it takes to hold `least` bits, or None if all of them
+    /// hold fewer.
+    pub fn words_with<C>(bits: &[u64], least: usize) -> Option<usize> {
+        let mut held = 0;
+        let last = bits.iter().position(|word| {
+            held += word.count_ones() as usize;
+            held >= least
+        });
+        last.map(|w| w + 1)
+    }
+
     /// The bits `a` and `b` both have.
     pub fn both<C>(a: &[u64], b: &[u64]) -> Vec<u64> {
         a.iter().zip(b).map(|(a, b)| a & b).collect()
@@ -247,10 +258,10 @@ impl Packed {
     }
 }
 
-/// The 64 bits from bit `at` on.
+/// The 64 bits from bit `at` on, of bits with a spare word at the end.
 #[inline(always)]
 fn from(bits: &[u64], at: usize) -> u64 {
     let (word, shift) = (at / 64, at % 64);
-    let word_at = |w: usize| bits.get(w).copied().unwrap_or(0);
-    word_at(word) >> shift | word_at(word + 1) << 1 << (63 - shift)
+    let words = &bits[word..word + 2];
+    words[0] >> shift | words[1] << 1 << (63 - shift)
 }

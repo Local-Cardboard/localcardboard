@@ -235,6 +235,7 @@ fn names(c: &mut CardSections, terms: &mut Builder) -> Result<()> {
     (c.flavors_off, c.flavors_bytes) =
         pool(flavors.into_keys().map(|id| format!("{}\0", text(c, id))));
 
+    (c.names_off, c.names_bytes) = pool(ids.iter().map(|&id| format!("{}\0", text(c, id as i32))));
     let trigrams = trigram::index(ids.iter().map(|&id| text(c, id as i32).as_bytes()))?;
     c.idx_folded_name_ids = ids;
     (

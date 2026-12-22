@@ -182,6 +182,7 @@ pub fn build(options: &Options) -> Result<Report> {
         .take()
         .ok_or_else(|| Error("the stock wasn't read".into()))?;
     let assembled = assemble(printings, &sets, &mut gathered, tags)?;
+    let stock = stock.placed(&assembled.place)?;
     let mut meta = json!({
         "builtAtMs": built,
         "stockAtMs": built,
@@ -199,11 +200,10 @@ pub fn build(options: &Options) -> Result<Report> {
         "extraSetCodes": assembled.extra_set_codes,
         "stockQueries": plan.queries.stock,
     });
-    meta["shops"] = stock.shops_json();
-    let stock = stock.sections(&assembled.place)?;
+    meta["shops"] = stock.shops_json;
     let mut counts = assembled.counts;
-    counts.shops = stock.shop_id.len() as u64;
-    counts.lines = stock.stock_printing.len() as u64;
+    counts.shops = stock.sections.shop_id.len() as u64;
+    counts.lines = stock.sections.stock_printing.len() as u64;
     lap(&mut phases, "assemble");
 
     let generation = Generation::mint()?;
@@ -211,7 +211,7 @@ pub fn build(options: &Options) -> Result<Report> {
     let bytes = format::write_atomically(&options.out, |writer| {
         assembled.sections.write(writer)?;
         writer.end_card_part()?;
-        stock.write(writer)?;
+        stock.sections.write(writer)?;
         let meta = serde_json::to_vec(&meta)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
         Ok((generation.clone(), counts.clone()))

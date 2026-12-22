@@ -1,12 +1,10 @@
 use std::borrow::Cow;
-use std::num::NonZeroU32;
 
 use memchr::memmem;
 
 use super::texts::{Texts, Trigrams};
-use super::{F, NUL, Q, Res, T, and3, bits, get, or3, set, tri};
+use super::{F, NUL, Q, Res, and3, bits, or3};
 use crate::layout::{CardIndex, CardView};
-use crate::loaded;
 
 /// The place of a digit or lowercase letter in CardIndex::NameCharacters.
 pub fn character(b: u8) -> Option<usize> {
@@ -17,76 +15,8 @@ pub fn character(b: u8) -> Option<usize> {
     }
 }
 
-/// Answers a name of digits and letters from the snapshot's postings, or None for one
-/// they don't cover.
-fn from_postings<'a>(
-    q: &Q<'a>,
-    folded: &[u8],
-    trigram: bool,
-    dom: &[u64],
-    want: bool,
-) -> Option<Cow<'a, [u64]>> {
-    if !folded.iter().all(|&b| character(b).is_some()) {
-        return None;
-    }
-    let c = q.c;
-    let postings = c.postings();
-    let first = |index: CardIndex| postings.terms(index as usize).start;
-    let mut terms = Vec::new();
-    if let [one] = folded
-        && !trigram
-    {
-        terms.push(first(CardIndex::NameCharacters) + character(*one)?);
-    } else if folded.len() >= 3 {
-        let finder = memmem::Finder::new(folded);
-        let names = Trigrams {
-            keys: c.idx_folded_names_keys,
-            off: c.idx_folded_names_off,
-            items: c.idx_folded_names_items,
-        };
-        let holds = |row: &u32| {
-            let id = c.idx_folded_name_ids[*row as usize] as usize;
-            folded.len() == 3 || finder.find(loaded::text(c, id)).is_some()
-        };
-        let names = names.holding(folded).into_iter().filter(holds);
-        terms.extend(names.map(|row| first(CardIndex::Names) + row as usize));
-        let flavors = Texts {
-            off: c.flavors_off,
-            bytes: c.flavors_bytes,
-        };
-        for flavor in flavors.holding(&finder) {
-            let shown = first(CardIndex::Flavors) + 2 * flavor;
-            terms.push(shown);
-            // A search that uses trigrams can't tell about a flavor name that may show.
-            if !want && trigram {
-                terms.push(shown + 1);
-            }
-        }
-    } else {
-        return None;
-    }
-    Some(if want {
-        postings.any(terms)
-    } else {
-        let others = first(CardIndex::OtherNames) + usize::from(trigram);
-        postings
-            .none(terms, &bits::both(dom, &postings.any([others])))
-            .into()
-    })
-}
-
-/// Domains with fewer printings than this scan directly instead of scanning every name.
+/// Domains with fewer printings than this scan directly instead of using the postings.
 pub(super) const FEWEST_FOR_INDEX: usize = 1024;
-
-pub struct NameIndex {
-    hay: Vec<u8>,
-    starts: Vec<u32>,
-    name_k: Vec<Option<NonZeroU32>>,
-    flavor_k: Vec<Option<NonZeroU32>>,
-    post_off: Vec<u32>,
-    post: Vec<u32>,
-    base_f: [Vec<u64>; 2],
-}
 
 /// Three-valued answer of `Op::NamePlain` for one printing.
 /// Both the scan path in `eval.rs` and the name index call this so one rule decides both.
@@ -107,115 +37,22 @@ pub fn plain_tri(
     or3(name_matches, flavor)
 }
 
-impl NameIndex {
-    pub fn of(c: &CardView, n: usize, w: usize) -> NameIndex {
-        let mut ids: Vec<u32> = Vec::with_capacity(n);
-        for i in 0..n {
-            for id in [c.p_folded_name[i], c.p_flavor_folded[i]] {
-                if id >= 0 {
-                    ids.push(id as u32);
-                }
-            }
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        let hay_len: usize = ids
-            .iter()
-            .map(|&id| loaded::text(c, id as usize).len() + 1)
-            .sum();
-        let mut hay = Vec::with_capacity(hay_len);
-        let mut starts = Vec::with_capacity(ids.len() + 1);
-        for &id in &ids {
-            starts.push(u32::try_from(hay.len()).expect("folded names exceed 4 GiB"));
-            hay.extend_from_slice(loaded::text(c, id as usize));
-            hay.push(0);
-        }
-        starts.push(u32::try_from(hay.len()).expect("folded names exceed 4 GiB"));
-
-        let k_of = |id: i32| -> Option<NonZeroU32> {
-            if id < 0 {
-                None
-            } else {
-                let idx = ids.binary_search(&(id as u32)).unwrap() as u32;
-                NonZeroU32::new(idx + 1)
-            }
-        };
-        let name_k: Vec<Option<NonZeroU32>> = (0..n).map(|i| k_of(c.p_folded_name[i])).collect();
-        let flavor_k: Vec<Option<NonZeroU32>> =
-            (0..n).map(|i| k_of(c.p_flavor_folded[i])).collect();
-
-        let each_k = |i: usize| {
-            let (a, b) = (name_k[i], flavor_k[i]);
-            [a, b.filter(|&b| Some(b) != a)]
-        };
-        let mut post_off = vec![0u32; ids.len() + 1];
-        for i in 0..n {
-            for k in each_k(i).into_iter().flatten() {
-                let idx = k.get() as usize - 1;
-                post_off[idx + 1] += 1;
-            }
-        }
-        for k in 0..ids.len() {
-            post_off[k + 1] += post_off[k];
-        }
-        let mut next = post_off.clone();
-        let mut post = vec![0u32; post_off[ids.len()] as usize];
-        for i in 0..n {
-            for k in each_k(i).into_iter().flatten() {
-                let idx = k.get() as usize - 1;
-                post[next[idx] as usize] = i as u32;
-                next[idx] += 1;
-            }
-        }
-
-        let absent = |slot: Option<NonZeroU32>| if slot.is_some() { F } else { NUL };
-        let base = |trigram: bool| {
-            let mut f = vec![0u64; w];
-            for i in 0..n {
-                match plain_tri(
-                    c.p_flavor_present[i],
-                    trigram,
-                    absent(name_k[i]),
-                    absent(flavor_k[i]),
-                    T,
-                    T,
-                ) {
-                    F => set(&mut f, i),
-                    T => unreachable!("a word in no name can't match a printing"),
-                    _ => {}
-                }
-            }
-            f
-        };
-
-        let base_f = [base(false), base(true)];
-        NameIndex {
-            hay,
-            starts,
-            name_k,
-            flavor_k,
-            post_off,
-            post,
-            base_f,
-        }
-    }
-}
-
-/// True when the index answers this `Op::NamePlain` over `dom`.
-pub fn fits(q: &Q, folded: &[u8], more: bool, dom: &[u64]) -> bool {
-    if more || folded.is_empty() || folded.contains(&0) || q.n == 0 {
+/// Whether `plain` answers this `Op::NamePlain`, and faster than a scan of `dom` would.
+pub fn fits(folded: &[u8], trigram: bool, more: bool, dom: &[u64]) -> bool {
+    if more || folded.is_empty() || folded.contains(&0) {
         return false;
     }
-    let mut seen = 0usize;
-    for &word in dom {
-        seen += word.count_ones() as usize;
-        if seen >= FEWEST_FOR_INDEX {
-            return true;
-        }
+    if folded.len() == 1 && !trigram {
+        return true;
     }
-    false
+    let mut seen = 0;
+    dom.chunks(256).any(|words| {
+        seen += bits::count(words);
+        seen >= FEWEST_FOR_INDEX
+    })
 }
 
+/// Finds the printings whose name holds `folded`, exact inside `dom`.
 pub fn plain<'a>(
     q: &mut Q<'a>,
     folded: &[u8],
@@ -223,74 +60,64 @@ pub fn plain<'a>(
     dom: &[u64],
     want: bool,
 ) -> Res<Cow<'a, [u64]>> {
-    if let Some(answer) = from_postings(q, folded, trigram, dom, want) {
-        q.clock.check()?;
-        return Ok(answer);
-    }
-    let index = q
-        .loaded
-        .name_index
-        .get_or_init(|| NameIndex::of(q.c, q.n, q.w));
     let c = q.c;
-    let finder = memmem::Finder::new(folded);
-    let texts = Texts {
-        off: &index.starts,
-        bytes: &index.hay,
-    };
-    let mut hit = vec![0u64; index.starts.len().div_ceil(64)];
-    let mut hits: Vec<u32> = Vec::new();
-    let mut touched = 0usize;
-    for k in texts.holding(&finder) {
-        q.clock.tick()?;
-        set(&mut hit, k);
-        hits.push(k as u32);
-        touched += (index.post_off[k + 1] - index.post_off[k]) as usize;
-    }
-    q.clock.check()?;
-    let tri_of = |slot: Option<NonZeroU32>| match slot {
-        None => NUL,
-        Some(k) => tri(get(&hit, k.get() as usize - 1)),
-    };
-    let value = |i: usize| {
-        plain_tri(
-            c.p_flavor_present[i],
-            trigram,
-            tri_of(index.name_k[i]),
-            tri_of(index.flavor_k[i]),
-            T,
-            T,
-        )
-    };
-    if touched * 8 >= q.n {
-        return super::eval::each(q.w, q.clock.deadline(), dom, want, |i| Ok(value(i)))
-            .map(Cow::Owned);
-    }
-    let target = if want { T } else { F };
-    let mut out = if want {
-        vec![0u64; q.w]
+    let postings = c.postings();
+    let first = |index: CardIndex| postings.terms(index as usize).start;
+    let mut terms = Vec::new();
+    if let [one] = folded
+        && !trigram
+        && let Some(character) = character(*one)
+    {
+        terms.push(first(CardIndex::NameCharacters) + character);
     } else {
-        dom.iter()
-            .zip(&index.base_f[usize::from(trigram)])
-            .map(|(d, b)| d & b)
-            .collect()
-    };
-    for &k in &hits {
-        q.clock.tick()?;
-        let (from, to) = (index.post_off[k as usize], index.post_off[k as usize + 1]);
-        for &i in &index.post[from as usize..to as usize] {
-            let i = i as usize;
-            if !get(dom, i) {
-                continue;
-            }
-            let (word, bit) = (i >> 6, 1u64 << (i & 63));
-            if value(i) == target {
-                out[word] |= bit;
-            } else {
-                out[word] &= !bit;
+        let finder = memmem::Finder::new(folded);
+        let names = names_holding(c, folded, &finder).into_iter();
+        terms.extend(names.map(|name| first(CardIndex::Names) + name));
+        let flavors = Texts {
+            off: c.flavors_off,
+            bytes: c.flavors_bytes,
+        };
+        for flavor in flavors.holding(&finder) {
+            let shown = first(CardIndex::Flavors) + 2 * flavor;
+            terms.push(shown);
+            // A search that uses trigrams can't tell about a flavor name that may show.
+            if !want && trigram {
+                terms.push(shown + 1);
             }
         }
     }
-    Ok(out.into())
+    q.clock.check()?;
+    Ok(if want {
+        postings.any(terms)
+    } else {
+        let others = first(CardIndex::OtherNames) + usize::from(trigram);
+        let others = bits::both(dom, &postings.any([others]));
+        postings.none(terms, &others).into()
+    })
+}
+
+/// The names of CardIndex::Names that hold `folded`, which `finder` finds.
+fn names_holding(c: &CardView, folded: &[u8], finder: &memmem::Finder) -> Vec<usize> {
+    let names = Texts {
+        off: c.names_off,
+        bytes: c.names_bytes,
+    };
+    let runs = folded.split(|&b| character(b).is_none());
+    let longest = runs.max_by_key(|run| run.len()).unwrap_or_default();
+    if longest.len() < 3 {
+        return names.holding(finder).collect();
+    }
+    let trigrams = Trigrams {
+        keys: c.idx_folded_names_keys,
+        off: c.idx_folded_names_off,
+        items: c.idx_folded_names_items,
+    };
+    let held = trigrams
+        .holding(longest)
+        .into_iter()
+        .map(|name| name as usize);
+    held.filter(|&name| folded.len() == 3 || finder.find(names.get(name)).is_some())
+        .collect()
 }
 
 #[cfg(test)]
@@ -306,7 +133,7 @@ mod tests {
     use crate::query::eval::{eval_op, name_plain_scan};
     use crate::query::ops::Op;
     use crate::query::tree::{Leaf, Node, matches};
-    use crate::query::{Bits, Clock, Stop, ones};
+    use crate::query::{Bits, Clock, Stop, T, get, ones, set};
     use crate::testing::{TempDir, blank_sections, open, put_strings};
 
     struct Row {
@@ -801,7 +628,7 @@ mod tests {
         .unwrap();
         let wide = q.all();
 
-        assert!(!fits(&q, b"urzas", true, &wide));
+        assert!(!fits(b"urzas", true, true, &wide));
         let punct = Op::NamePlain {
             folded: b"urzas".to_vec(),
             matched: b"urza's".to_vec(),
@@ -811,9 +638,8 @@ mod tests {
         let r = eval_op(&mut q, &punct, &wide, true).unwrap();
         assert!(get(&r, 0), "urza's saga must match");
         assert!(!get(&r, 1), "urzas saga without apostrophe must not match");
-        assert!(loaded.name_index.get().is_none());
 
-        assert!(!fits(&q, b"", false, &wide));
+        assert!(!fits(b"", true, false, &wide));
         let empty = Op::NamePlain {
             folded: Vec::new(),
             matched: Vec::new(),
@@ -825,9 +651,8 @@ mod tests {
         let et = name_plain_scan(&mut q, b"", b"", false, false, &wide, true).unwrap();
         let ef = name_plain_scan(&mut q, b"", b"", false, false, &wide, false).unwrap();
         assert_eq!((&*rt, &*rf), (et.as_slice(), ef.as_slice()));
-        assert!(loaded.name_index.get().is_none());
 
-        assert!(!fits(&q, b"a\0b", false, &wide));
+        assert!(!fits(b"a\0b", true, false, &wide));
         let nul = Op::NamePlain {
             folded: b"a\0b".to_vec(),
             matched: b"a\0b".to_vec(),
@@ -836,14 +661,13 @@ mod tests {
         };
         let r = eval_op(&mut q, &nul, &wide, true).unwrap();
         assert_eq!(ones(&r).count(), 0);
-        assert!(loaded.name_index.get().is_none());
 
         for dom in [
             q.zeros(),
             domain_of(q.w, 0..10),
             domain_of(q.w, 0..(FEWEST_FOR_INDEX - 1)),
         ] {
-            assert!(!fits(&q, b"bolt", false, &dom));
+            assert!(!fits(b"bolt", true, false, &dom));
             let op = Op::NamePlain {
                 folded: b"bolt".to_vec(),
                 matched: b"bolt".to_vec(),
@@ -855,11 +679,10 @@ mod tests {
             let et = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &dom, true).unwrap();
             let ef = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &dom, false).unwrap();
             assert_eq!((&*rt, &*rf), (et.as_slice(), ef.as_slice()));
-            assert!(loaded.name_index.get().is_none());
         }
 
         let at_bar = domain_of(q.w, 0..FEWEST_FOR_INDEX);
-        assert!(fits(&q, b"bolt", false, &at_bar));
+        assert!(fits(b"bolt", true, false, &at_bar));
         let op = Op::NamePlain {
             folded: b"bolt".to_vec(),
             matched: b"bolt".to_vec(),
@@ -874,7 +697,6 @@ mod tests {
         assert_eq!((rt, rf), (et, ef));
         let spaced = plain(&mut q, b"sol ring", true, &at_bar, true).unwrap();
         assert_ne!(ones(&spaced).count(), 0);
-        assert!(loaded.name_index.get().is_some());
     }
 
     #[test]
@@ -891,7 +713,7 @@ mod tests {
             Clock::new(Duration::from_secs(5)),
         )
         .unwrap();
-        assert!(!fits(&q, b"bolt", false, &q.all()));
+        assert!(!fits(b"bolt", true, false, &q.all()));
 
         let all_null: Vec<Row> = (0..FEWEST_FOR_INDEX)
             .map(|_| Row {
@@ -914,7 +736,7 @@ mod tests {
         )
         .unwrap();
         let dom = q.all();
-        assert!(fits(&q, b"bolt", false, &dom));
+        assert!(fits(b"bolt", true, false, &dom));
         for trigram in [false, true] {
             let st = name_plain_scan(&mut q, b"bolt", b"bolt", trigram, false, &dom, true).unwrap();
             let sf =

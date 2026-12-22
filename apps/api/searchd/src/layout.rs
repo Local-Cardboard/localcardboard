@@ -255,6 +255,9 @@ sections! {
         /// toughnesses and loyalties.
         stats_off: u32 = "stats.off",
         stats_values: f64 = "stats.values",
+        /// The names of CardIndex::Names, each with a NUL after it.
+        names_off: u32 = "names.off",
+        names_bytes: u8 = "names.bytes",
         /// The flavor names of CardIndex::Flavors, each with a NUL after it.
         flavors_off: u32 = "flavors.off",
         flavors_bytes: u8 = "flavors.bytes",
@@ -284,10 +287,10 @@ sections! {
         stock_finish: u8 = "stock.finish",
         stock_lang: u32 = "stock.lang",
         stock_price_cents: i64 = "stock.price_cents",
-        /// Each line's place from the lowest price up, then by line. Lines with no price
-        /// come last.
+        /// Each listing's place from the lowest price up, then in listing order. Listings
+        /// with no price come last.
         stock_price_rank: u32 = "stock.price_rank",
-        /// The shop and price of the line at each of those places, as a row holds them
+        /// The shop and price of the listing at each of those places, as a row holds them
         /// (see query::rows).
         stock_text: [u8; 16] = "stock.text",
         stock_langs_off: u32 = "stock.langs.off",
@@ -298,12 +301,12 @@ sections! {
         /// The printings each shop stocks.
         stock_shop_printings: u64 = "stock.shop_printings",
 
-        /// The lines with a price, from the lowest up, then by line.
+        /// The listings with a price, from the lowest up, then in listing order.
         priced_lines: u32 = "priced.lines",
-        /// `PRICE_STEPS` bitsets, each of the first lines of `priced_lines`: its first
+        /// `PRICE_STEPS` bitsets, each of the first listings of `priced_lines`: its first
         /// 1/`PRICE_STEPS`, then 2, up to all of them.
         priced_bits: u64 = "priced.bits",
-        /// Which lines hold each of the terms searches look up (see LineIndex).
+        /// Which listings hold each of the terms searches look up (see LineIndex).
         line_terms_first: u32 = "line_terms.first",
         line_terms_place: u32 = "line_terms.place",
         line_terms_bits: u64 = "line_terms.bits",
@@ -340,12 +343,12 @@ pub enum CardIndex {
     Oracle,
 }
 
-/// The indexes of stock lines.
+/// The indexes of listings.
 #[derive(Clone, Copy)]
 pub enum LineIndex {
-    /// The lines with each finish bit up to `FINISH_ETCHED`.
+    /// The listings with each finish bit up to `FINISH_ETCHED`.
     Finishes,
-    /// The lines in each of `stock_langs`.
+    /// The listings in each of `stock_langs`.
     Langs,
 }
 
@@ -377,7 +380,7 @@ impl<'a> StockView<'a> {
 
 pub const PRICE_STEPS: usize = 64;
 
-/// The sets of colour values common searches ask for, a bit for each value: with a colour
+/// The groups of colour values common searches ask for, a bit for each value: with a colour
 /// (`c:r`), with no other colour (`id:r`), with at most one, exactly one and several.
 /// Changing them changes the format.
 pub const COLOUR_MASKS: [u32; 13] = {

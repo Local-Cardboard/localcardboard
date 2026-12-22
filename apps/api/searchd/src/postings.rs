@@ -1,5 +1,5 @@
 //! Which rows hold each of many terms, worked out when a snapshot is built. A row is a
-//! printing or a stock line. A term's rows lie in a bitset, or in a sorted list if that
+//! printing or a listing. A term's rows lie in a bitset, or in a sorted list if that
 //! takes at most half the room.
 
 use std::borrow::Cow;
@@ -33,8 +33,10 @@ impl<'a> Postings<'a> {
 
     fn bitset(&self, term: usize) -> Option<&'a [u64]> {
         let place = self.place[term];
-        let from = place as usize * self.words;
-        (place != LISTED).then(|| &self.bits[from..from + self.words])
+        (place != LISTED).then(|| {
+            let from = place as usize * self.words;
+            &self.bits[from..from + self.words]
+        })
     }
 
     fn list(&self, term: usize) -> &'a [u32] {

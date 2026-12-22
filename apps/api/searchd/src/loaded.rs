@@ -7,7 +7,6 @@ use serde_json::Value;
 use crate::format::{Generation, Snapshot};
 use crate::geo::PreparedShops;
 use crate::layout::{CardView, META_JSON, StockView};
-use crate::query::name_index::NameIndex;
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::query::runs::{Cards, Lines};
 use crate::suggest::prefixes::Prefixes;
@@ -29,7 +28,6 @@ pub struct LoadedSnapshot {
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
-    pub name_index: OnceLock<NameIndex>,
     pub cards: Cards,
     pub lines_by_printing: Lines,
     pub shop_geo: PreparedShops,
@@ -94,7 +92,6 @@ impl LoadedSnapshot {
             str_marks: Default::default(),
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
-            name_index: OnceLock::new(),
             cards: Cards::of(&card),
             lines_by_printing: Lines::of(&stock, &card),
             shop_geo: PreparedShops::new(stock.shop_lat, stock.shop_lng),

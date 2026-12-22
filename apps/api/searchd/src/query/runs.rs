@@ -1,5 +1,5 @@
 //! Runs of neighbouring rows that belong together: a card's printings, or a printing's
-//! stock lines. Whole-word arithmetic finds the runs a bitset touches.
+//! listings. Whole-word arithmetic finds the runs a bitset touches.
 
 use std::ops::Range;
 
@@ -119,23 +119,21 @@ impl Cards {
     }
 }
 
-/// The stock lines of each printing.
+/// The listings of each printing.
 pub struct Lines {
     runs: Runs,
-    /// Where the lines of each printing's card start and end.
+    /// Where each card's listings start and end.
     by_card: Vec<(u32, u32)>,
 }
 
 impl Lines {
     pub fn of(s: &StockView, c: &CardView) -> Lines {
-        let mut by_card = Vec::with_capacity(c.p_card.len());
+        let mut by_card = vec![(0, 0); c.card_rank.len()];
+        let mut start = 0;
         for run in c.p_card.chunk_by(|a, b| a == b) {
-            let start = by_card.len();
-            let lines = (
-                s.stock_line_start[start],
-                s.stock_line_start[start + run.len()],
-            );
-            by_card.resize(start + run.len(), lines);
+            let end = start + run.len();
+            by_card[run[0] as usize] = (s.stock_line_start[start], s.stock_line_start[end]);
+            start = end;
         }
         Lines {
             by_card,
@@ -146,20 +144,20 @@ impl Lines {
         }
     }
 
-    /// The lines of the card a printing is of.
+    /// The listings of a card.
     #[inline]
-    pub fn of_card(&self, printing: usize) -> Range<usize> {
-        let (start, end) = self.by_card[printing];
+    pub fn of_card(&self, card: u32) -> Range<usize> {
+        let (start, end) = self.by_card[card as usize];
         start as usize..end as usize
     }
 
-    /// The printings with a line in `lines`.
+    /// The printings with a listing in `lines`.
     pub fn printings(&self, s: &StockView, lines: &[u64]) -> Vec<u64> {
         let packed = bits::pack_runs(lines, &self.runs.first, &self.runs.last);
         bits::unpack(&packed, s.stock_with_lines)
     }
 
-    /// Every line of `printings`.
+    /// Every listing of `printings`.
     pub fn lines(&self, s: &StockView, printings: &[u64]) -> Vec<u64> {
         let packed = bits::pack(printings, s.stock_with_lines);
         bits::fill_runs(&packed, &self.runs.first, &self.runs.last)
@@ -226,6 +224,7 @@ mod tests {
                 let printings = 700 + next() as usize % 100;
                 let ((mut card, mut stock), words) = (empty_sections(), printings.div_ceil(64));
                 card.p_card = (0..printings as u32).map(|i| i / 3).collect();
+                card.card_rank = vec![0; printings.div_ceil(3)];
                 stock.shop_id = vec![1];
                 for i in 0..printings {
                     let lines = (next() as usize % 2) * (next() as usize % most + 1);
@@ -238,9 +237,9 @@ mod tests {
                 let by_printing = Lines::of(&s, &card.view());
 
                 let of = &stock.stock_printing;
-                for i in 0..printings {
-                    let before = |card| of.partition_point(|&other| (other as usize / 3) < card);
-                    assert_eq!(by_printing.of_card(i), before(i / 3)..before(i / 3 + 1));
+                for card in 0..printings.div_ceil(3) as u32 {
+                    let before = |card| of.partition_point(|&other| other / 3 < card);
+                    assert_eq!(by_printing.of_card(card), before(card)..before(card + 1));
                 }
                 let picked: Vec<u64> = (0..of.len().div_ceil(64))
                     .map(|_| next() & next())

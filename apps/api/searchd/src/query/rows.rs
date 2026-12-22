@@ -105,10 +105,10 @@ pub fn write(
     }
 }
 
-/// Longer than any text a line's section holds.
+/// Longer than any text a listing's section holds.
 const TOO_LONG: u8 = 16;
 
-/// A stock line's shop and price as a row holds them, then how long that text is.
+/// A listing's shop and price as a row holds them, then how long that text is.
 pub fn line_text(shop: u32, cents: i64) -> [u8; 16] {
     let text = written(shop, cents);
     let mut out = [0; 16];
@@ -136,11 +136,11 @@ pub struct Row {
     pub prices_end: u32,
 }
 
-/// The rows of a page and their prices: for each, the lowest at every shop in the area,
-/// nearest first. A price is its line's `stock_price_rank`.
+/// The rows of a page and their prices: for each, the lowest at every counted shop,
+/// nearest first. A price is its listing's `stock_price_rank`.
 pub struct Page<'a> {
     s: &'a StockView<'a>,
-    /// Each shop's place among those in the area. `OUTSIDE` for the others.
+    /// Each shop's place among the counted ones. `OUTSIDE` for the others.
     place: Vec<usize>,
     places: usize,
     /// The lowest price at each of 64 places.
@@ -169,8 +169,8 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Adds a row for each of `printings`. The lines `lines_of` gives a printing count
-    /// towards its prices if `counts` takes their own printing and line.
+    /// Adds a row for each of `printings`. The listings `lines_of` gives a printing count
+    /// towards its prices if `counts` takes their own printing and listing.
     #[inline(always)]
     pub fn add_rows(
         &mut self,

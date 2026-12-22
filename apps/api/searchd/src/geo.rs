@@ -2,13 +2,10 @@
 //! ellipsoid, with PostGIS's flattening (from its two axes) and points stored in radians
 //! so miles match Postgres to the last digit.
 //!
-//! Why this file carries a second Karney solver: for 16 listed shops, calling
-//! `geographiclib_rs::Geodesic::inverse` per shop costs ~62k user instructions (~25% of
-//! a 244k broad search). Precomputing each shop's reduced latitude once at snapshot load
-//! and running Karney's short-line inverse 4 shops at a time (in exact operation order,
-//! using scalar `libm` calls and no FMA contraction) cuts that to ~22k with bit-for-bit
-//! identical `f64` outputs; any pair outside the 2-iteration short-line domain falls back
-//! to `WGS84.inverse`.
+//! Measuring one shop at a time with geographiclib takes a quarter of a search. So
+//! `distances_within` works out each shop's half of the sum once, when a snapshot opens,
+//! and takes four shops at a time through the library's steps for short lines, in the
+//! library's order, for the same bits. Any pair that takes another path goes to the library.
 
 use std::f64::consts::PI;
 use std::ops::{Add, Div, Mul, Neg, Sub};

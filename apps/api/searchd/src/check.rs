@@ -36,6 +36,13 @@ fn ascending<T: Ord>(name: &str, items: &[T]) -> Result<()> {
     Ok(())
 }
 
+/// The texts of a string pool.
+fn pooled<'a>(off: &[u32], bytes: &'a [u8]) -> Vec<&'a [u8]> {
+    off.windows(2)
+        .map(|w| &bytes[w[0] as usize..w[1] as usize])
+        .collect()
+}
+
 fn zero_tail(name: &str, bits: &[u64], rows: usize, items: usize) -> Result<()> {
     let rem = items % 64;
     if rem == 0 || rows == 0 {
@@ -274,6 +281,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ),
         ("types", card.types_off, card.types_bytes.len()),
         ("stats", card.stats_off, card.stats_values.len()),
+        ("names", card.names_off, card.names_bytes.len()),
         ("flavors", card.flavors_off, card.flavors_bytes.len()),
         ("oracle", card.oracle_off, card.oracle_bytes.len()),
         (
@@ -333,11 +341,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             bail!("{name} holds {} offsets for {rows} rows", off.len());
         }
     }
-    let strings: Vec<&[u8]> = card
-        .str_off
-        .windows(2)
-        .map(|w| &card.str_bytes[w[0] as usize..w[1] as usize])
-        .collect();
+    let strings = pooled(card.str_off, card.str_bytes);
     ascending("str", &strings)?;
     if let Some(bad) = strings.iter().find(|s| std::str::from_utf8(s).is_err()) {
         bail!("string {:?} isn't UTF-8", String::from_utf8_lossy(bad));
@@ -550,21 +554,22 @@ fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<(
         2 * texts(card.flavors_off),
         oracle_words,
     ];
+    if texts(card.names_off) != card.idx_folded_name_ids.len() {
+        bail!("names.off doesn't give each folded name its text");
+    }
     check_postings("terms", &card.postings(), printings, &terms)?;
-    let words: Vec<&[u8]> = (card.types_off.windows(2))
-        .map(|w| &card.types_bytes[w[0] as usize..w[1] as usize])
-        .collect();
-    ascending("types", &words)?;
+    ascending("types", &pooled(card.types_off, card.types_bytes))?;
     if card.stats_off.len() != 5 {
         bail!("stats.off holds {} offsets, not 5", card.stats_off.len());
     }
     for w in card.stats_off.windows(2) {
         let values = &card.stats_values[w[0] as usize..w[1] as usize];
-        if !values.is_sorted_by(|a, b| a < b) {
-            bail!("stats.values aren't in order");
+        if values.iter().any(|v| v.is_nan()) || !values.is_sorted_by(|a, b| a < b) {
+            bail!("stats.values aren't numbers in order");
         }
     }
     for (name, off, bytes) in [
+        ("names", card.names_off, card.names_bytes),
         ("flavors", card.flavors_off, card.flavors_bytes),
         ("oracle", card.oracle_off, card.oracle_bytes),
     ] {
@@ -582,13 +587,16 @@ fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<(
     rising_runs("oracle.trigram.items", off, items)?;
 
     let lines = stock.stock_printing.len();
-    let terms = [usize::from(FINISH_ETCHED) + 1, texts(stock.stock_langs_off)];
+    let langs = pooled(stock.stock_langs_off, stock.stock_langs_bytes);
+    ascending("stock.langs", &langs)?;
+    let terms = [usize::from(FINISH_ETCHED) + 1, langs.len()];
     check_postings("line_terms", &stock.postings(), lines, &terms)?;
     let priced = stock.priced_lines;
     below("priced.lines", priced, lines as u64, false)?;
     let price = |&l: &u32| (stock.stock_price_cents[l as usize], l);
-    if !priced.is_sorted_by(|a, b| price(a) < price(b)) {
-        bail!("priced.lines aren't in price order");
+    let cheapest = priced.first().map_or(0, |l| price(l).0);
+    if cheapest < 0 || !priced.is_sorted_by(|a, b| price(a) < price(b)) {
+        bail!("priced.lines aren't lines with a price, cheapest first");
     }
     if stock.priced_bits.len() != PRICE_STEPS * lines.div_ceil(64) {
         bail!("priced.bits doesn't hold {PRICE_STEPS} bitsets");
@@ -611,6 +619,7 @@ mod tests {
     use super::*;
     use crate::format::{self, Counts, Generation};
     use crate::layout::CardSections;
+    use crate::postings::Builder;
     use crate::testing::{TempDir, empty_sections};
 
     fn checked(damage: impl FnOnce(&mut CardSections)) -> Result<()> {
@@ -736,6 +745,79 @@ mod tests {
             dangling.unwrap_err().0,
             "tag.child_items holds 1, which indexes none of its 1 rows"
         );
+    }
+
+    #[test]
+    fn refuses_damaged_postings() {
+        let mut terms = Builder::new(130);
+        terms.start(0);
+        terms.add(&[0, 64, 128, 129]);
+        terms.add(&[5, 129]);
+        let (first, place, bits, off, items) = terms.finish().unwrap();
+        let whole = Postings {
+            words: 3,
+            first: &first,
+            place: &place,
+            bits: &bits,
+            off: &off,
+            items: &items,
+        };
+        let refused = |postings: &Postings| check_postings("terms", postings, 130, &[2]).is_err();
+        assert!(!refused(&whole));
+        let damaged = [
+            (
+                "too few terms",
+                Postings {
+                    first: &[0, 1],
+                    ..whole
+                },
+            ),
+            (
+                "no such bitset",
+                Postings {
+                    place: &[1, LISTED],
+                    ..whole
+                },
+            ),
+            (
+                "half a bitset",
+                Postings {
+                    bits: &bits[1..],
+                    ..whole
+                },
+            ),
+            (
+                "a row past the last",
+                Postings {
+                    bits: &[1, 1, 1 << 2],
+                    ..whole
+                },
+            ),
+            (
+                "a list past the last",
+                Postings {
+                    off: &[0, 0, 3],
+                    ..whole
+                },
+            ),
+            (
+                "a listed row past the last",
+                Postings {
+                    items: &[5, 130],
+                    ..whole
+                },
+            ),
+            (
+                "a row twice",
+                Postings {
+                    items: &[5, 5],
+                    ..whole
+                },
+            ),
+        ];
+        for (what, postings) in damaged {
+            assert!(refused(&postings), "{what}");
+        }
     }
 
     #[test]

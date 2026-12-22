@@ -5,7 +5,7 @@ use postgres::{Row, Transaction};
 use super::{ROW_BATCH, set_bit};
 use crate::db::{self, Uuid};
 use crate::plan::Plan;
-use crate::stock::{self, Stock};
+use crate::stock;
 use crate::{Error, Result, bail};
 
 pub enum Task {
@@ -39,7 +39,7 @@ pub enum Done {
     Tags(Vec<TagRow>),
     CardTypes(Vec<String>),
     Keywords(Vec<String>),
-    Stock(Stock),
+    Stock(stock::Lines),
 }
 
 pub struct TagRow {
@@ -219,7 +219,7 @@ pub struct Gathered {
     pub tags: Vec<TagRow>,
     pub card_types: Vec<String>,
     pub keywords: Vec<String>,
-    pub stock: Option<Stock>,
+    pub stock: Option<stock::Lines>,
 }
 
 impl Gathered {

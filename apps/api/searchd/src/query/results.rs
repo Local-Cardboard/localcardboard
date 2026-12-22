@@ -1,7 +1,6 @@
-//! What a search found, and which printing stands for each result.
+//! What a search found, and the pictured printing of each result.
 
 use std::borrow::Cow;
-use std::cmp::Ordering;
 use std::ops::Range;
 
 use serde_json::Value;
@@ -64,13 +63,8 @@ impl Area {
     /// The shops inside, nearest first.
     pub fn nearest_first(&self, s: &StockView) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.inside.len()).filter(|&k| self.inside[k]).collect();
-        order.sort_by(|&u, &v| {
-            let (du, dv) = (self.miles[u], self.miles[v]);
-            du.is_nan()
-                .cmp(&dv.is_nan())
-                .then(du.partial_cmp(&dv).unwrap_or(Ordering::Equal))
-                .then(s.shop_slug_rank[u].cmp(&s.shop_slug_rank[v]))
-        });
+        // The bits of a distance sort as it does, since none is negative. NaN comes last.
+        order.sort_unstable_by_key(|&k| (self.miles[k].to_bits(), s.shop_slug_rank[k]));
         order
     }
 
@@ -105,21 +99,22 @@ pub fn ones_of(flags: &[bool]) -> impl Iterator<Item = usize> + '_ {
 /// What a search found, by printing. Each bitset holds only printings the search may show.
 pub struct Found {
     pub matching: Bits,
-    /// Matches an area shop has a fitting copy of.
+    /// Matches a counted shop has a matching copy of.
     pub in_stock: Bits,
-    /// Stock lines a copy search fits. None when every line of a match in the area fits.
+    /// The listings of a copy search's matching copies. None when every listing of a match
+    /// at a counted shop is one.
     pub fitting: Option<Bits>,
 }
 
 impl Found {
-    /// Whether a printing's line counts towards a match's prices, if its shop is in the
-    /// area.
+    /// Whether a printing's listing counts towards a match's prices, if its shop is a
+    /// counted one.
     #[inline]
     pub fn counts(&self, printing: usize, line: usize) -> bool {
         get(&self.in_stock, printing) && self.fitting.as_ref().is_none_or(|fits| get(fits, line))
     }
 
-    /// The stock lines in `lines` that count towards a match's prices.
+    /// The listings in `lines` that count towards a match's prices.
     pub fn lines<'a>(
         &'a self,
         s: &'a StockView,
@@ -132,7 +127,7 @@ impl Found {
     }
 }
 
-/// Which of a card's printings a search shows.
+/// Picks the pictured printing of each result.
 pub struct Pick<'a> {
     pub c: &'a CardView<'a>,
     pub prefer: Prefer,
@@ -172,8 +167,8 @@ impl Pick<'_> {
         }
     }
 
-    /// The printing shown for a card, given its first in `listed`. One in stock comes
-    /// before one that isn't.
+    /// A card's pictured printing, given its first in `listed`. One in stock comes before
+    /// one that isn't.
     #[inline]
     pub fn card(&self, cards: &Cards, listed: &[u64], in_stock: &[u64], first: usize) -> usize {
         if self.prefer == Prefer::Best && get(in_stock, first) && !self.future(first) {
@@ -209,17 +204,17 @@ impl Pick<'_> {
     }
 }
 
-/// The stock lines of a printing.
+/// The listings of a printing.
 pub fn lines_of(s: &StockView, printing: usize) -> Range<usize> {
     s.stock_line_start[printing] as usize..s.stock_line_start[printing + 1] as usize
 }
 
-/// Which picture a printing shows. None when nothing else shares it.
+/// Which art a printing has. None when nothing else shares it.
 fn art_of(c: &CardView, i: usize) -> Option<usize> {
     usize::try_from(c.p_art_key[i]).ok()
 }
 
-/// How many pictures `printings` show.
+/// How many arts `printings` have.
 pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
     let mut seen = vec![false; q.loaded.art_keys];
     ones(printings)
@@ -227,7 +222,7 @@ pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
         .count()
 }
 
-/// The printing shown for each picture among `listed`.
+/// The pictured printing for each art among `listed`.
 pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> Vec<usize> {
     let mut shown: Vec<Option<u32>> = vec![None; q.loaded.art_keys];
     let mut own = Vec::new();
@@ -245,8 +240,7 @@ pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> 
     own
 }
 
-/// The lowest price in cents at a shop in the area for each picture, by one of its
-/// printings.
+/// The lowest price in cents at a counted shop for each art, by one of its printings.
 pub fn lowest_by_art<'a>(
     q: &'a Q,
     found: &Found,
@@ -272,7 +266,7 @@ pub fn lowest_by_art<'a>(
     }
 }
 
-/// The stock lines that count towards the prices of each row on an art page.
+/// The listings that count towards the prices of each row on an art page.
 pub fn lines_by_art(q: &Q, found: &Found, area: &Area, rows: &[usize]) -> Vec<Vec<usize>> {
     let (c, s) = (q.c, q.s);
     let row_of: std::collections::HashMap<usize, usize> = rows

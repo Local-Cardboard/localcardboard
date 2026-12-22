@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::ops::Range;
 
-use super::runs::Cards;
+use super::{bits, runs::Cards};
 use crate::layout::CardView;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -89,16 +89,9 @@ pub fn by_name(
 ) -> Vec<usize> {
     // A card shown by another name only matters if it leaves or lands before the page's
     // end, however many of them leave.
-    let (mut held, most) = (0, page.end + cards.renamed.len());
-    let past = if total > most {
-        let word = firsts.iter().position(|word| {
-            held += word.count_ones() as usize;
-            held >= most
-        });
-        word.map_or(usize::MAX, |w| (w + 1) * 64)
-    } else {
-        usize::MAX
-    };
+    let most = page.end + cards.renamed.len();
+    let words = (total > most).then(|| bits::words_with(firsts, most));
+    let past = words.flatten().map_or(usize::MAX, |words| words * 64);
     let mut moved = Vec::new();
     for card in cards.renamed.iter().take_while(|card| card.earliest < past) {
         let run = card.first..card.first + card.places.len();

@@ -192,7 +192,7 @@ fn matches_inner<'a>(
     }
 }
 
-/// Evaluates `n` on stock-line (pair) leaves for polarity `want` (`true` = T, `false` = F).
+/// Evaluates `n` on listing (pair) leaves for polarity `want` (`true` = T, `false` = F).
 /// Bits outside `ldom` may be anything; callers mask with `ldom`.
 pub fn matching_lines<'a>(
     q: &mut Q<'a>,
