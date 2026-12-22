@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use super::printings::{Printings, Sets};
 use super::queue::{ClosedBatch, Gathered, Ranks};
 use super::tables::Tags;
+use super::{index, order};
 use crate::format::Counts;
 use crate::intern::remap;
 use crate::layout::{
@@ -15,6 +16,8 @@ use crate::{Result, bail, trigram};
 pub struct Assembled {
     pub sections: CardSections,
     pub counts: Counts,
+    /// Each printing's place in the snapshot, by its place in ID order.
+    pub place: Vec<u32>,
     pub printing_set_codes: Vec<String>,
     pub extra_set_codes: Vec<String>,
 }
@@ -27,6 +30,26 @@ pub fn rank_by(n: usize, cmp: impl Fn(usize, usize) -> Ordering) -> Vec<u32> {
         rank[i] = place as u32;
     }
     rank
+}
+
+pub fn string_flags(bytes: &[u8], off: &[u32]) -> Vec<u8> {
+    let texts = off.windows(2).map(|w| &bytes[w[0] as usize..w[1] as usize]);
+    texts
+        .map(|text| {
+            let s = std::str::from_utf8(text).unwrap_or_default();
+            let mut flags = 0;
+            if !s.is_ascii() {
+                flags |= STR_NOT_ASCII;
+            }
+            if s.contains(['\u{212a}', '\u{17f}']) {
+                flags |= STR_HOLDS_KS;
+            }
+            if s.contains('\u{2212}') {
+                flags |= STR_HOLDS_MINUS;
+            }
+            flags
+        })
+        .collect()
 }
 
 pub fn assemble(
@@ -76,22 +99,7 @@ pub fn assemble(
     let text = |id: i32| -> &[u8] {
         &str_bytes[str_off[id as usize] as usize..str_off[id as usize + 1] as usize]
     };
-    c.str_flags = (0..string_count)
-        .map(|id| {
-            let s = std::str::from_utf8(text(id as i32)).unwrap_or_default();
-            let mut flags = 0;
-            if !s.is_ascii() {
-                flags |= STR_NOT_ASCII;
-            }
-            if s.contains(['\u{212a}', '\u{17f}']) {
-                flags |= STR_HOLDS_KS;
-            }
-            if s.contains('\u{2212}') {
-                flags |= STR_HOLDS_MINUS;
-            }
-            flags
-        })
-        .collect();
+    c.str_flags = string_flags(&str_bytes, &str_off);
 
     let Some(Ranks {
         name: name_rank,
@@ -316,22 +324,6 @@ pub fn assemble(
         bail!("card_name_vocab words aren't in byte order");
     }
 
-    let mut folded_ids: Vec<u32> = c
-        .p_folded_name
-        .iter()
-        .filter(|&&id| id >= 0)
-        .map(|&id| id as u32)
-        .collect();
-    folded_ids.sort_unstable();
-    folded_ids.dedup();
-    let folded_index = trigram::index(folded_ids.iter().map(|&id| text(id as i32)))?;
-    c.idx_folded_name_ids = folded_ids;
-    (
-        c.idx_folded_names_keys,
-        c.idx_folded_names_off,
-        c.idx_folded_names_items,
-    ) = (folded_index.keys, folded_index.off, folded_index.items);
-
     let mut printing_set_codes = Vec::new();
     let mut extra_set_codes = Vec::new();
     let (mut seen, mut seen_extra) = (HashSet::new(), HashSet::new());
@@ -368,9 +360,13 @@ pub fn assemble(
     (c.tup_off, c.tup_items) = (tup_off, tup_items);
     c.ntup_off = ntup_off;
     c.ntup_items = number_bits.into_iter().map(f64::from_bits).collect();
+    let place = order::by_name(&mut c);
+    order::render_rows(&mut c)?;
+    index::fill(&mut c)?;
     Ok(Assembled {
         sections: c,
         counts,
+        place,
         printing_set_codes,
         extra_set_codes,
     })

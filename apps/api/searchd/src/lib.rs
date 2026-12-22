@@ -9,6 +9,7 @@ pub mod json_out;
 pub mod layout;
 pub mod loaded;
 pub mod plan;
+pub mod postings;
 pub mod protocol;
 pub mod query;
 pub mod regex_engine;
