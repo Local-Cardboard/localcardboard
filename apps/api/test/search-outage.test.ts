@@ -210,7 +210,9 @@ describe.each(routes)("$contract with no way to reach Postgres", (route) => {
     await expectRefused(route, "DATABASE_URL must start with postgres:// or postgresql://");
   });
 
-  describe.each(["", NO_DAEMON])("with LCB_SEARCH_SOCKET=%j", (socket) => {
+  // Only search and suggestions ask the daemon.
+  const sockets = searches.some((search) => search.route === route.route) ? ["", NO_DAEMON] : [""];
+  describe.each(sockets)("with LCB_SEARCH_SOCKET=%j", (socket) => {
     it("answers 503 when Postgres's socket is missing", async () => {
       stub({
         DATABASE_URL: "postgresql://lcb:s3cret@localhost/lcb_private?host=/nonexistent",
