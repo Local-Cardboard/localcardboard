@@ -1,0 +1,418 @@
+//! Snapshot-backed leaf indexes built once after printings are in name order.
+//! Every index is stored as flat snapshot sections so searches borrow `&[u64]` slices
+//! with zero heap allocation and zero warm-up after a reload.
+
+use std::collections::BTreeMap;
+
+use crate::layout::CardSections;
+use crate::query::{get, set};
+use crate::{Result, bail};
+
+/// Words appearing on at least this many printings get a full printing bitset; rarer
+/// words store a sorted list of printing indices.
+const TYPE_DENSE_MIN: usize = 1000;
+
+/// Folds ASCII letters to lowercase plus the two non-ASCII codepoints (`\u{212a}` Kelvin
+/// and `\u{17f}` long s) that Unicode simple case folding maps to ASCII letters.
+fn fold_ascii_ks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\u{212a}' => out.push('k'),
+            '\u{17f}' => out.push('s'),
+            _ => out.push(c.to_ascii_lowercase()),
+        }
+    }
+    out
+}
+
+fn str_of<'a>(c: &'a CardSections, id: i32) -> &'a str {
+    let id = id as usize;
+    let bytes = &c.str_bytes[c.str_off[id] as usize..c.str_off[id + 1] as usize];
+    std::str::from_utf8(bytes).unwrap_or_default()
+}
+
+fn given_types(c: &CardSections, tuple_id: i32, out: &mut Vec<String>) {
+    out.clear();
+    if tuple_id < 0 {
+        return;
+    }
+    let t = tuple_id as usize;
+    let items = &c.tup_items[c.tup_off[t] as usize..c.tup_off[t + 1] as usize];
+    let mut joined = String::new();
+    for (k, &id) in items.iter().filter(|&&id| id >= 0).enumerate() {
+        if k > 0 {
+            joined.push('\n');
+        }
+        joined.push_str(str_of(c, id));
+    }
+    for line in joined.split('\n') {
+        let folded = fold_ascii_ks(line);
+        let Some(rest) = folded
+            .strip_prefix("~ is also a ")
+            .or_else(|| folded.strip_prefix("~ is also an "))
+        else {
+            continue;
+        };
+        let clause = rest.split('.').next().unwrap_or(rest);
+        for tok in clause.split([' ', ',']) {
+            if !tok.is_empty() && tok.is_ascii() {
+                out.push(tok.to_owned());
+            }
+        }
+    }
+}
+
+fn fill_types(c: &mut CardSections) -> Result<()> {
+    let n = c.p_sid.len();
+    let words = n.div_ceil(64);
+    let mut postings: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    let mut null_bits = vec![0u64; words];
+    let mut any_null = false;
+    let mut given_buf = Vec::new();
+    let mut seen_for_p: Vec<String> = Vec::new();
+
+    for i in 0..n {
+        let tl = c.p_type_line[i];
+        let tt = c.p_f_tilde[i];
+        if tl < 0 || tt < 0 {
+            set(&mut null_bits, i);
+            any_null = true;
+        }
+        seen_for_p.clear();
+        if tl >= 0 {
+            let folded = fold_ascii_ks(str_of(c, tl));
+            for tok in folded.split_whitespace() {
+                if !tok.is_empty() && tok.is_ascii() {
+                    seen_for_p.push(tok.to_owned());
+                }
+            }
+        }
+        if tt >= 0 && get(&c.bits_also_a, i) {
+            given_types(c, tt, &mut given_buf);
+            seen_for_p.extend(given_buf.drain(..));
+        }
+        if seen_for_p.is_empty() {
+            continue;
+        }
+        seen_for_p.sort_unstable();
+        seen_for_p.dedup();
+        for tok in seen_for_p.drain(..) {
+            postings.entry(tok).or_default().push(i as u32);
+        }
+    }
+
+    let mut word_off = vec![0u32];
+    let mut word_bytes = Vec::new();
+    let mut dense_slot: Vec<i32> = Vec::with_capacity(postings.len());
+    let mut bits: Vec<u64> = Vec::new();
+    let mut post_off = vec![0u32];
+    let mut post_items: Vec<u32> = Vec::new();
+    let mut dense_count = 0i32;
+    let mut sparse_count = 0i32;
+
+    for (word, list) in postings {
+        word_bytes.extend_from_slice(word.as_bytes());
+        let Ok(end) = u32::try_from(word_bytes.len()) else {
+            bail!("type word bytes exceed u32");
+        };
+        word_off.push(end);
+        if list.len() >= TYPE_DENSE_MIN {
+            dense_slot.push(dense_count);
+            dense_count += 1;
+            let base = bits.len();
+            bits.resize(base + words, 0);
+            for &p in &list {
+                set(&mut bits[base..], p as usize);
+            }
+        } else {
+            dense_slot.push(!sparse_count);
+            sparse_count += 1;
+            post_items.extend_from_slice(&list);
+            let Ok(pend) = u32::try_from(post_items.len()) else {
+                bail!("type posting items exceed u32");
+            };
+            post_off.push(pend);
+        }
+    }
+
+    c.idx_type_word_off = word_off;
+    c.idx_type_word_bytes = word_bytes;
+    c.idx_type_dense = dense_slot;
+    c.idx_type_bits = bits;
+    c.idx_type_post_off = post_off;
+    c.idx_type_post_items = post_items;
+    c.idx_type_null = if any_null { null_bits } else { Vec::new() };
+    Ok(())
+}
+
+/// Fills every snapshot-backed leaf index section after printings are in final name order.
+pub fn fill(c: &mut CardSections) -> Result<()> {
+    fill_types(c)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::format::{self, Counts, Generation};
+    use crate::intern::{Interner, Strings, remap};
+    use crate::layout::META_JSON;
+    use crate::loaded::LoadedSnapshot;
+    use crate::query::eval::{eval_op, eval_type_known_scan};
+    use crate::query::ops::Op;
+    use crate::query::{Clock, Q, set};
+    use crate::testing::{TempDir, empty_sections};
+
+    #[test]
+    fn type_index_matches_regex_scan_including_also_a_and_nulls() {
+        let dir = TempDir::new();
+        let path = dir.join("types.bin");
+        let (mut c, mut s) = empty_sections();
+        let mut strings = Strings::default();
+        let mut tuples = Interner::<i32>::default();
+
+        let rows: Vec<(Option<&str>, Option<Vec<&str>>)> = vec![
+            (Some("Creature — Elf Warrior"), Some(vec!["Flying"])),
+            (
+                Some("Creature — Elf"),
+                Some(vec!["~ is also a Cleric, Rogue, Warrior, and Wizard."]),
+            ),
+            (
+                Some("Legendary Artifact Creature — Golem"),
+                Some(vec!["If the Mirrans won, ~ is also a Rebel with hexproof."]),
+            ),
+            (
+                Some("Basic Land — Urza's Power-Plant"),
+                Some(vec!["{T}: Add {C}."]),
+            ),
+            (Some("Artifact Creature — Urzan Automaton"), Some(vec![""])),
+            (Some("Instant"), None),
+            (None, Some(vec!["~ is also an Angel."])),
+            (None, None),
+            (
+                Some("Creature — \u{212a}night \u{17f}oldier"),
+                Some(vec!["~ is also a \u{212a}night."]),
+            ),
+        ];
+
+        // Repeat first row enough times to exercise both dense (>= 1000) and sparse paths.
+        let mut all_rows = rows;
+        while all_rows.len() < 1020 {
+            all_rows.push((Some("Creature — Goblin"), Some(vec!["Haste"])));
+        }
+        let n = all_rows.len();
+        let words = n.div_ceil(64);
+
+        c.p_sid = (0..n)
+            .map(|i| {
+                let mut id = [0u8; 16];
+                id[12..16].copy_from_slice(&(i as u32).to_be_bytes());
+                id
+            })
+            .collect();
+        c.p_card = vec![0; n];
+        c.p_oracle_null = vec![0; n];
+        c.p_name = vec![-1; n];
+        c.image_off = vec![0; n + 1];
+        c.p_name_rank = vec![0; n];
+        c.p_set_code = vec![-1; n];
+        c.p_own_set = vec![-1; n];
+        c.p_collector_number = vec![-1; n];
+        c.p_collector_value = vec![0.0; n];
+        c.p_setnum_rank = vec![0; n];
+        c.p_released = vec![0; n];
+        c.p_spoiled = vec![0; n];
+        c.p_year = vec![0; n];
+        c.p_lang = vec![-1; n];
+        c.p_promo = vec![0; n];
+        c.p_rarity = vec![-1; n];
+        c.p_edhrec = vec![-1; n];
+        c.p_penny = vec![-1; n];
+        c.p_rarity_place = vec![-1; n];
+        c.p_artist_rank = vec![-1; n];
+        c.p_is_default = vec![1; n];
+        c.p_ub = vec![0; n];
+        c.p_price = vec![-1; n];
+        c.p_price_nonfoil = vec![-1; n];
+        c.p_price_foil = vec![-1; n];
+        c.p_price_etched = vec![-1; n];
+        c.p_mv1 = vec![f64::NAN; n];
+        c.p_power = vec![f64::NAN; n];
+        c.p_toughness = vec![f64::NAN; n];
+        c.p_colour_place = vec![-1; n];
+        c.p_art_key = vec![-1; n];
+        c.p_f_oracle = vec![-1; n];
+        c.p_f_full = vec![-1; n];
+        c.p_f_tilde_full = vec![-1; n];
+        c.p_f_flavor = vec![-1; n];
+        c.p_front_flavor = vec![-1; n];
+        c.p_layout = vec![-1; n];
+        c.p_folded_keywords = vec![-1; n];
+        c.p_folded_artist = vec![-1; n];
+        c.p_artist_count = vec![-1; n];
+        c.p_watermarks = vec![-1; n];
+        c.p_border = vec![-1; n];
+        c.p_face_colors = vec![-1; n];
+        c.p_color_identity = vec![-1; n];
+        c.p_produced_mana = vec![-1; n];
+        c.p_f_mv = vec![-1; n];
+        c.p_f_pow = vec![-1; n];
+        c.p_f_tou = vec![-1; n];
+        c.p_f_loy = vec![-1; n];
+        c.p_f_cost = vec![-1; n];
+        c.p_f_perm_cost = vec![-1; n];
+        c.p_games = vec![-1; n];
+        c.p_exact_names = vec![-1; n];
+        c.p_flavor_present = vec![0; n];
+        c.p_flavor_folded = vec![-1; n];
+        c.p_name_matched = vec![-1; n];
+        c.p_flavor_whole_matched = vec![-1; n];
+        c.p_name_phrase = vec![-1; n];
+        c.p_flavor_front_phrase = vec![-1; n];
+        c.p_folded_name = vec![-1; n];
+        c.p_illus_off = vec![0; n + 1];
+        c.bits_shown = vec![0; words];
+        c.bits_extra = vec![0; words];
+        c.bits_also_a = vec![0; words];
+        for i in 0..n {
+            set(&mut c.bits_shown, i);
+        }
+        c.rank_tail = (0..n as u32).collect();
+        c.rank_oldest = vec![0; n];
+        c.rank_newest = vec![0; n];
+        c.rank_promo = vec![0; n];
+        c.rank_atypical = vec![0; n];
+        c.card_key = vec![[1; 16]];
+        c.card_rank = vec![0];
+        c.card_prints = vec![n as i32];
+        c.card_paper_prints = vec![n as i32];
+        c.card_sets = vec![1];
+        c.card_paper_sets = vec![1];
+        c.card_illustrations = vec![1];
+
+        for (i, (tl, tilde)) in all_rows.iter().enumerate() {
+            c.p_type_line.push(strings.opt(*tl));
+            match tilde {
+                None => c.p_f_tilde.push(-1),
+                Some(faces) => {
+                    if faces.iter().any(|f| f.contains("~ is also a")) {
+                        set(&mut c.bits_also_a, i);
+                    }
+                    let ids: Vec<i32> = faces.iter().map(|&f| strings.intern(f)).collect();
+                    c.p_f_tilde.push(tuples.intern(&ids) as i32);
+                }
+            }
+        }
+
+        let (str_bytes, str_off, new_id) = strings.sorted();
+        let str_count = str_off.len() - 1;
+        let (mut tup_items, tup_off) = tuples.into_parts();
+        remap(&mut c.p_type_line, &new_id);
+        remap(&mut tup_items, &new_id);
+        c.str_flags = (0..str_count)
+            .map(|id| {
+                let txt =
+                    std::str::from_utf8(&str_bytes[str_off[id] as usize..str_off[id + 1] as usize])
+                        .unwrap();
+                let mut f = 0;
+                if !txt.is_ascii() {
+                    f |= crate::layout::STR_NOT_ASCII;
+                }
+                if txt.contains(['\u{212a}', '\u{17f}']) {
+                    f |= crate::layout::STR_HOLDS_KS;
+                }
+                f
+            })
+            .collect();
+        c.str_bytes = str_bytes;
+        c.str_off = str_off;
+        c.tup_off = tup_off;
+        c.tup_items = tup_items;
+
+        fill(&mut c).unwrap();
+
+        s.stock_line_start = vec![0; n + 1];
+        s.stock_with_lines = vec![0; words];
+        let generation = Generation::named(99);
+        let counts = Counts {
+            printings: n as u64,
+            words: words as u64,
+            cards: 1,
+            strings: str_count as u64,
+            tuples: (c.tup_off.len() - 1) as u64,
+            ..Counts::default()
+        };
+        format::write_atomically(&path, |w| {
+            c.write(w)?;
+            w.end_card_part()?;
+            s.write(w)?;
+            let meta = serde_json::to_vec(&json!({
+                "generation": generation,
+                "hiddenTags": [],
+                "closedKeys": [],
+                "shops": { "id": [], "slug": [], "name": [], "lat": [], "lng": [], "listed": [], "arrived": [] },
+            }))?;
+            w.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
+            Ok((generation, counts))
+        })
+        .unwrap();
+
+        let loaded = LoadedSnapshot::open(&path).unwrap();
+        let card = loaded.card_view().unwrap();
+        let stock = loaded.stock().unwrap();
+        let req = json!({ "today": 20_000 });
+        let mut q = Q::new(
+            &loaded,
+            &card,
+            &stock,
+            &req,
+            Clock::new(Duration::from_secs(10)),
+        )
+        .unwrap();
+        let dom = q.all();
+
+        let cases = [
+            vec!["creature"],
+            vec!["goblin"],
+            vec!["elf"],
+            vec!["cleric"],
+            vec!["warrior"],
+            vec!["rebel"],
+            vec!["angel"],
+            vec!["plant"],
+            vec!["power-plant"],
+            vec!["urza", "urza's", "urzan"],
+            vec!["knight"],
+            vec!["soldier"],
+            vec!["instant"],
+            vec!["notatype"],
+        ];
+        for words in cases {
+            let alt = words.join("|");
+            let op_json = json!({
+                "op": "typeKnown",
+                "line": { "k": "re", "src": format!(r"(^|\s)({alt})(\s|$)"), "icase": true, "minus": false },
+                "given": { "k": "re", "src": format!(r"(^|\n)~ is also an? ([^.\n]*[ ,])?({alt})([ ,.\n]|$)"), "icase": true, "minus": false },
+            });
+            let op = Op::read(&q, &op_json).unwrap();
+            let Op::TypeKnown {
+                ref line,
+                ref given,
+            } = op
+            else {
+                unreachable!();
+            };
+            for want in [true, false] {
+                let got = eval_op(&mut q, &op, &dom, want).unwrap();
+                let expect = eval_type_known_scan(&mut q, line, given, &dom, want).unwrap();
+                let masked: Vec<u64> = got.iter().zip(&dom).map(|(a, b)| a & b).collect();
+                assert_eq!(masked, expect, "mismatch for words={words:?} want={want}");
+            }
+        }
+    }
+}

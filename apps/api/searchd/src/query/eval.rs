@@ -3,12 +3,13 @@ use std::time::{Duration, Instant};
 
 use memchr::memmem;
 
+use super::bits;
 use super::decimal::ExactNumber;
 use super::matcher::{Matcher, matches, matches_raw};
 use super::ops::{Against, By, Cmp, LangFilter, MANA_CAP, NumCol, Op, Side, colour_bit};
 use super::{Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, and3, fail, get, ones, or3, set, tri};
 use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
-use crate::loaded::Marks;
+use crate::loaded::{self, Marks};
 
 const WORDS_A_LOOK: usize = 64;
 
@@ -390,6 +391,196 @@ pub(super) fn name_plain_scan(
     })
 }
 
+fn parse_type_known_words(line: &Matcher, given: &Matcher) -> Option<Vec<String>> {
+    let (l_src, true, false) = line.re_parts()? else {
+        return None;
+    };
+    let (g_src, true, false) = given.re_parts()? else {
+        return None;
+    };
+    let alt = l_src.strip_prefix(r"(^|\s)(")?.strip_suffix(r")(\s|$)")?;
+    let g_alt = g_src
+        .strip_prefix(r"(^|\n)~ is also an? ([^.\n]*[ ,])?(")?
+        .strip_suffix(r")([ ,.\n]|$)")?;
+    if alt != g_alt || alt.is_empty() {
+        return None;
+    }
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let mut chars = alt.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                let next = chars.next()?;
+                if !matches!(
+                    next,
+                    '\\' | '^'
+                        | '$'
+                        | '.'
+                        | '*'
+                        | '+'
+                        | '?'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '|'
+                ) {
+                    return None;
+                }
+                if !next.is_ascii() || next.is_whitespace() {
+                    return None;
+                }
+                cur.push(next.to_ascii_lowercase());
+            }
+            '|' => {
+                if cur.is_empty() {
+                    return None;
+                }
+                words.push(std::mem::take(&mut cur));
+            }
+            '^' | '$' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' => return None,
+            c if !c.is_ascii() || c.is_whitespace() => return None,
+            c => cur.push(c.to_ascii_lowercase()),
+        }
+    }
+    if cur.is_empty() {
+        return None;
+    }
+    words.push(cur);
+    Some(words)
+}
+
+fn eval_type_known_indexed<'a>(
+    q: &Q<'a>,
+    words_list: &[String],
+    dom: &[u64],
+    want: bool,
+) -> Option<Cow<'a, [u64]>> {
+    let c = q.c;
+    let w = q.w;
+    if q.n > 0 && c.idx_type_word_off.len() <= 1 && c.idx_type_null.is_empty() {
+        return None;
+    }
+    let null = c.idx_type_null;
+    let dom_non_null = |dom: &[u64]| -> Bits {
+        let mut out = dom.to_vec();
+        if !null.is_empty() {
+            bits::and_not(&mut out, null);
+        }
+        out
+    };
+    let negate_bits = |src: &[u64]| -> Bits {
+        let mut out = dom.to_vec();
+        bits::and_not(&mut out, src);
+        if !null.is_empty() {
+            bits::and_not(&mut out, null);
+        }
+        out
+    };
+
+    let mut slots: Vec<i32> = Vec::with_capacity(words_list.len());
+    for word in words_list {
+        if let Some(id) =
+            loaded::pool_find(c.idx_type_word_off, c.idx_type_word_bytes, word.as_bytes())
+        {
+            slots.push(c.idx_type_dense[id as usize]);
+        }
+    }
+    if slots.is_empty() {
+        return Some(Cow::Owned(if want { q.zeros() } else { dom_non_null(dom) }));
+    }
+    if slots.len() == 1 {
+        let slot = slots[0];
+        if slot >= 0 {
+            let d = slot as usize;
+            let bits = &c.idx_type_bits[d * w..(d + 1) * w];
+            return Some(if want {
+                Cow::Borrowed(bits)
+            } else {
+                Cow::Owned(negate_bits(bits))
+            });
+        }
+        let s = (!slot) as usize;
+        let items = &c.idx_type_post_items
+            [c.idx_type_post_off[s] as usize..c.idx_type_post_off[s + 1] as usize];
+        return Some(Cow::Owned(if want {
+            let mut out = vec![0u64; w];
+            for &p in items {
+                set(&mut out, p as usize);
+            }
+            out
+        } else {
+            let mut out = dom_non_null(dom);
+            for &p in items {
+                let p = p as usize;
+                out[p >> 6] &= !(1u64 << (p & 63));
+            }
+            out
+        }));
+    }
+    let mut t = vec![0u64; w];
+    for slot in slots {
+        if slot >= 0 {
+            let d = slot as usize;
+            bits::or(&mut t, &c.idx_type_bits[d * w..(d + 1) * w]);
+        } else {
+            let s = (!slot) as usize;
+            let items = &c.idx_type_post_items
+                [c.idx_type_post_off[s] as usize..c.idx_type_post_off[s + 1] as usize];
+            for &p in items {
+                set(&mut t, p as usize);
+            }
+        }
+    }
+    Some(Cow::Owned(if want { t } else { negate_bits(&t) }))
+}
+
+pub(crate) fn eval_type_known_scan(
+    q: &mut Q,
+    line: &Matcher,
+    given: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Res<Bits> {
+    let c = q.c;
+    let w = q.w;
+    let end = q.clock.deadline();
+    let lines = matching(q, &marked(c.p_type_line, dom, q.strings()), line)?;
+    let mut memo = Memo::new(q.tuples());
+    let mut joined = Vec::new();
+    let also_a = memmem::Finder::new(b"~ is also a");
+    let mut clock = std::mem::replace(&mut q.clock, Clock::new(Duration::ZERO));
+    let qr = &*q;
+    let r = each(w, end, dom, want, |i| {
+        let a = of_id(c.p_type_line[i], |id| get(&lines, id));
+        let tt = c.p_f_tilde[i];
+        let b = if tt < 0 {
+            NUL
+        } else if !get(c.bits_also_a, i) {
+            F
+        } else {
+            let t = tt as usize;
+            let v = match memo.get(t) {
+                Some(v) => v,
+                None => {
+                    tuple_joined(qr, t, &mut joined);
+                    let v =
+                        also_a.find(&joined).is_some() && matches_raw(&mut clock, given, &joined)?;
+                    memo.put(t, v);
+                    v
+                }
+            };
+            tri(v)
+        };
+        Ok(or3(a, b))
+    });
+    q.clock = clock;
+    r
+}
+
 pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<Cow<'a, [u64]>> {
     let c = q.c;
     let w = q.w;
@@ -561,37 +752,13 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             })?)
         }
         Op::TypeKnown { line, given } => {
-            let lines = matching(q, &marked(c.p_type_line, dom, q.strings()), line)?;
-            let mut memo = Memo::new(q.tuples());
-            let mut joined = Vec::new();
-            let also_a = memmem::Finder::new(b"~ is also a");
-            let mut clock = std::mem::replace(&mut q.clock, Clock::new(Duration::ZERO));
-            let qr = &*q;
-            let r = each(w, end, dom, want, |i| {
-                let a = of_id(c.p_type_line[i], |id| get(&lines, id));
-                let tt = c.p_f_tilde[i];
-                let b = if tt < 0 {
-                    NUL
-                } else if !get(c.bits_also_a, i) {
-                    F
-                } else {
-                    let t = tt as usize;
-                    let v = match memo.get(t) {
-                        Some(v) => v,
-                        None => {
-                            tuple_joined(qr, t, &mut joined);
-                            let v = also_a.find(&joined).is_some()
-                                && matches_raw(&mut clock, given, &joined)?;
-                            memo.put(t, v);
-                            v
-                        }
-                    };
-                    tri(v)
-                };
-                Ok(or3(a, b))
-            });
-            q.clock = clock;
-            Cow::Owned(r?)
+            if let Some(words_list) = parse_type_known_words(line, given)
+                && let Some(bits) = eval_type_known_indexed(q, &words_list, dom, want)
+            {
+                bits
+            } else {
+                Cow::Owned(eval_type_known_scan(q, line, given, dom, want)?)
+            }
         }
         Op::TupleHas { col, id } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(of_id(col[i], |t| {

@@ -1,10 +1,10 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use super::order;
 use super::printings::{Printings, Sets};
 use super::queue::{ClosedBatch, Gathered, Ranks};
 use super::tables::Tags;
+use super::{index, order};
 use crate::format::Counts;
 use crate::intern::remap;
 use crate::layout::{
@@ -373,6 +373,7 @@ pub fn assemble(
     c.ntup_items = number_bits.into_iter().map(f64::from_bits).collect();
     let place = order::by_name(&mut c);
     order::render_rows(&mut c)?;
+    index::fill(&mut c)?;
     Ok(Assembled {
         sections: c,
         counts,

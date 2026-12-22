@@ -270,6 +270,16 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             card.idx_folded_names_items.len(),
         ),
         (
+            "idx.type.word",
+            card.idx_type_word_off,
+            card.idx_type_word_bytes.len(),
+        ),
+        (
+            "idx.type.post",
+            card.idx_type_post_off,
+            card.idx_type_post_items.len(),
+        ),
+        (
             "shop.slug",
             stock.shop_slug_off,
             stock.shop_slug_bytes.len(),
@@ -461,6 +471,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         zero_tail(name, bits, rows, items)?;
     }
     check_order(&card)?;
+    check_leaf_indexes(&card, n, words)?;
     check_suggest(&card)?;
     if stock.stock_printing.windows(2).any(|w| w[0] > w[1]) {
         bail!("stock lines aren't in printing order");
@@ -478,6 +489,68 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     }
     if meta["generation"].as_str() != Some(snapshot.directory().generation.as_str()) {
         bail!("meta_json's generation isn't the directory's");
+    }
+    Ok(())
+}
+
+fn check_leaf_indexes(card: &CardView, n: usize, words: usize) -> Result<()> {
+    let type_words = card.idx_type_word_off.len() - 1;
+    if card.idx_type_dense.len() != type_words {
+        bail!(
+            "section idx.type.dense holds {} items, not {type_words}",
+            card.idx_type_dense.len()
+        );
+    }
+    let word_slices: Vec<&[u8]> = card
+        .idx_type_word_off
+        .windows(2)
+        .map(|w| &card.idx_type_word_bytes[w[0] as usize..w[1] as usize])
+        .collect();
+    ascending("idx.type.word", &word_slices)?;
+    let dense_rows = if words == 0 {
+        if !card.idx_type_bits.is_empty() {
+            bail!("idx.type.bits is non-empty for 0 printings");
+        }
+        0
+    } else {
+        if !card.idx_type_bits.len().is_multiple_of(words) {
+            bail!("idx.type.bits length isn't a multiple of {words}");
+        }
+        card.idx_type_bits.len() / words
+    };
+    let sparse_rows = card.idx_type_post_off.len() - 1;
+    for &slot in card.idx_type_dense {
+        if slot >= 0 {
+            if slot as usize >= dense_rows {
+                bail!("idx.type.dense slot {slot} exceeds {dense_rows} rows");
+            }
+        } else {
+            let s = (!slot) as usize;
+            if s >= sparse_rows {
+                bail!("idx.type.dense sparse slot {s} exceeds {sparse_rows} rows");
+            }
+        }
+    }
+    below(
+        "idx.type.post_items",
+        card.idx_type_post_items,
+        n as u64,
+        false,
+    )?;
+    rising_runs(
+        "idx.type.post_items",
+        card.idx_type_post_off,
+        card.idx_type_post_items,
+    )?;
+    zero_tail("idx.type.bits", card.idx_type_bits, dense_rows, n)?;
+    if !card.idx_type_null.is_empty() {
+        if card.idx_type_null.len() != words {
+            bail!(
+                "section idx.type.null holds {} items, not {words}",
+                card.idx_type_null.len()
+            );
+        }
+        zero_tail("idx.type.null", card.idx_type_null, 1, n)?;
     }
     Ok(())
 }

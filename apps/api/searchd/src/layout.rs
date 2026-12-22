@@ -251,6 +251,18 @@ sections! {
         idx_folded_names_keys: u32 = "idx.folded_names.keys",
         idx_folded_names_off: u32 = "idx.folded_names.off",
         idx_folded_names_items: u32 = "idx.folded_names.items",
+
+        /// Single-word known types (type line plus `~ is also a`), sorted in byte order.
+        idx_type_word_off: u32 = "idx.type.word_off",
+        idx_type_word_bytes: u8 = "idx.type.word_bytes",
+        /// Per type word: `>= 0` indexes a `words`-wide row in `idx.type.bits`; `< 0`
+        /// indexes `(!slot)` in `idx.type.post_off`.
+        idx_type_dense: i32 = "idx.type.dense",
+        idx_type_bits: u64 = "idx.type.bits",
+        idx_type_post_off: u32 = "idx.type.post_off",
+        idx_type_post_items: u32 = "idx.type.post_items",
+        /// Printings whose `p.type_line` or `p.f_tilde` is null (empty when none are).
+        idx_type_null: u64 = "idx.type.null",
     }
 }
 

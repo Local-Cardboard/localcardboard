@@ -1,4 +1,5 @@
 mod assemble;
+pub mod index;
 pub mod order;
 mod printings;
 mod queue;
