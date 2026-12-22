@@ -249,12 +249,13 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     expect(await second).toMatchObject({ status: "succeeded", fileUri: "second" });
   });
 
-  function loseCommitReply(nextSource?: string): ImportDb {
-    const connection = connectForImport();
+  function loseCommitReply(nextSource?: string, pending?: ImportDb): ImportDb {
+    const connection = pending ?? connectForImport();
     let first = true;
     return {
       withSession(work) {
         if (!first) {
+          if (pending) return observer.db.withSession(work);
           if (!nextSource) throw new Error("database unavailable");
           // The next import got the source's lock before the importer reconnected.
           return observer.db.transaction(async (tx) => {
@@ -287,6 +288,33 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     });
     expect(await logged(source.name)).toHaveLength(2);
   });
+
+  it.each(["before", "after"])(
+    "records one save when commit finishes %s the lock wait expires",
+    async (when) => {
+      const source = snapshot(`late-${when}`, "file");
+      let report!: ReturnType<typeof runImport>;
+      await connectForImport().withSession((db, stage) =>
+        db.transaction(async (tx) => {
+          // The save finishes in a savepoint. Hold the commit until recovery is waiting.
+          const pending: ImportDb = { withSession: (work) => work(tx, stage) };
+          const blocked = sql`SELECT pid FROM pg_locks
+            WHERE NOT granted AND ${await backendPid(tx)} = ANY(pg_blocking_pids(pid))`;
+          report = runImport(loseCommitReply(undefined, pending), source);
+          await expect.poll(() => observer.rows(blocked)).toHaveLength(1);
+          if (when === "after") {
+            expect(await report).toMatchObject({
+              status: "failed",
+              error: expect.stringMatching(/may have been saved.*lock timeout/s),
+            });
+          }
+        }),
+      );
+      if (when === "before") expect(await report).toMatchObject({ status: "succeeded" });
+      expect(await logged(source.name)).toEqual([{ file_uri: "file", status: "succeeded" }]);
+    },
+    10_000,
+  );
 
   it("warns that the file may be saved when the run can't be checked", async () => {
     const source = snapshot("lost-twice", "uncertain");
