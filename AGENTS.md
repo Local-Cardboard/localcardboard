@@ -12,13 +12,13 @@ Use the shared [glossary](GLOSSARY.md) across both apps when discussing the prod
 
 Flag conflicting meanings and agree on new product terms with the maintainer. Use [domain-modeling](.agents/skills/domain-modeling/SKILL.md) to record agreed terms as you go. Keep implementation details in the technical guides.
 
-Follow [Git and CI](docs/agents/git.md). Report side findings to the person requesting the work. Get explicit approval from the project maintainer before merging. When you confirm a problem you won't fix, file it in Linear without asking, even if you were only asked to look into it. Use the [linear](.agents/skills/linear/SKILL.md) skill to file it, and whenever you read or change anything in Linear.
+Follow [Git and CI](docs/agents/git.md). Report side findings to the person requesting the work. Get explicit approval from the project maintainer before merging. When you confirm a problem you won't fix, file it in Linear without asking, even if you were only asked to look into it or the session is read-only, unless you're told not to write to Linear. Use the [linear](.agents/skills/linear/SKILL.md) skill to file it, and whenever you read or change anything in Linear. When briefing another agent, point it to AGENTS.md instead of restating its rules, and include task-specific context, requirements and restrictions.
 
 Use “local pilot” when describing the rollout. Preserve shop names, locations and permanent slugs. Refer to people by role in public guidance, code comments and test descriptions. Keep personal instructions out of tracked files.
 
 ## Worktrees
 
-Check the branch and local changes before editing. Preserve others' edits and commit only yours. Record lasting decisions in the repo.
+Check the branch and local changes before editing. Preserve others' edits and commit only yours. When the maintainer settles a lasting decision during a change, record it in the guide it affects. Otherwise, say which guide needs updating.
 
 Don't edit installed dependencies in place. They can be hard-linked across worktrees.
 
@@ -37,6 +37,6 @@ Don't edit installed dependencies in place. They can be hard-linked across workt
 
 Follow the [player journey](docs/agents/journeys.md). Check replies against stored records. Verify the next action using the original reply, even after data changes or disappears.
 
-For read-only investigations, explain the checks and expected results. When authorized, run affected tests, then verify behavior, data or migration changes with [verify-localcardboard](.agents/skills/verify-localcardboard/SKILL.md) on your own disposable copy.
+For read-only investigations, explain the checks and expected results. When asked to make a change, run affected tests, then verify behavior, data or migration changes with [verify-localcardboard](.agents/skills/verify-localcardboard/SKILL.md) on your own disposable copy.
 
 Report evidence, failures and blocked player actions. Mark skipped or uncertain checks unverified and say why.

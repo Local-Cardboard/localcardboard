@@ -10,6 +10,7 @@ const SECTIONS = [
   "Gotchas",
 ];
 const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override)?\.md$/;
+const CLAUDE_ENTRY = /^@AGENTS\.md\n(?:\n## Claude only\n\n(?:(?!#).*\n)+)?$/;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
 const LINK = /\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:[ \t]+(\S+)/gm;
@@ -130,8 +131,11 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
   for (const required of ["AGENTS.md", "CLAUDE.md"]) {
     if (!docs.has(required)) errors.push(`${required} is missing. Restore the tracked file`);
   }
-  if (files.has("CLAUDE.md") && files.get("CLAUDE.md") !== "@AGENTS.md\n") {
-    errors.push("CLAUDE.md must contain only @AGENTS.md and a newline");
+  const claude = files.get("CLAUDE.md");
+  if (claude !== undefined && !CLAUDE_ENTRY.test(claude)) {
+    errors.push(
+      'CLAUDE.md must start with @AGENTS.md. Put anything else under one "## Claude only" heading',
+    );
   }
   for (const [file, text] of docs) {
     checkLinks(file, text, paths, anchors, errors);

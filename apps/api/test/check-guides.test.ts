@@ -77,6 +77,11 @@ describe("check:guides", () => {
     expect(checkGuides(files)).toContainEqual(expect.stringContaining(`${file} is missing`));
   });
 
+  it("accepts rules for Claude alone below the import", () => {
+    const files = example().set("CLAUDE.md", "@AGENTS.md\n\n## Claude only\n\n- One rule\n");
+    expect(checkGuides(files)).toEqual([]);
+  });
+
   it("resolves repeated headings but ignores headings inside examples", () => {
     const files = example().set(guide, "## Shop links\n## Shop links\n```\n## Shop links\n```");
     expect(checkGuides(files.set("README.md", `[Second](${guide}#shop-links-1)`))).toEqual([]);
@@ -111,6 +116,8 @@ describe("check:guides", () => {
     ["AGENTS.md", "[Guide][guide]\n[guide]: gone.md", "gone.md"],
     ["AGENTS.md", "[Guide](docs/agents/shops.md#gone)", "#gone"],
     ["CLAUDE.md", "@AGENTS.md\nMore rules", "@AGENTS.md"],
+    ["CLAUDE.md", "## Claude only\n\n- More rules\n", "@AGENTS.md"],
+    ["CLAUDE.md", "@AGENTS.md\n\n## Shared rules\n\n- More rules\n", "## Claude only"],
     ["src/AGENTS.override.md", "Other rules", "AGENTS.override.md"],
     ["test/CLAUDE.md", "Other rules", "CLAUDE.md"],
   ])("reports the source and bad reference in %s for %s", (file, text, reference) => {
