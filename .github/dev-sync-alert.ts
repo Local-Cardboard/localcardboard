@@ -6,10 +6,11 @@
 //   node .github/dev-sync-alert.ts --dry-run  prints the GraphQL, sends nothing
 // An open issue under either title suppresses duplicates across the upgrade.
 
-// LCB's IDs, checked by name with Linear's MCP tools on Dec 21, 2026: an ID outlives a
+// LCB's IDs, checked by name with Linear's MCP tools on Dec 22, 2026. An ID outlives a
 // rename, and a deleted one makes Linear refuse the issue, which fails the job.
 const LINEAR = "https://api.linear.app/graphql";
 const TEAM = "84f7db38-ff6d-42a0-a87a-40090dc41845"; // LCB
+const TOOLING = "8372f281-7ab5-44e2-9fd1-82e3134d1b8e";
 const TRIAGE = "b909cdf1-b30b-47aa-ad31-e1c764eebe35"; // Triage
 const LABELS = ["6de5a7a3-fb5a-4334-82e4-b02f08a741b5"]; // Bug (Type)
 const CLOSED = ["completed", "canceled", "duplicate"];
@@ -63,6 +64,7 @@ async function search(send: Send, title: string): Promise<Issue[]> {
 async function fileIssue(streak: Streak, before: Issue | undefined, send: Send): Promise<string> {
   const input = {
     teamId: TEAM,
+    projectId: TOOLING,
     stateId: TRIAGE,
     labelIds: LABELS,
     title: TITLE,

@@ -170,7 +170,7 @@ Anyone with dispatch access can supply the alert text on `main`. The updater sen
 
 The [alert script](../../.github/dev-sync-alert.ts) checks up to 50 exact matches in LCB for each of the current and former alert titles, including archived issues. An open match suppresses even a new streak without adding a comment. Renamed issues and matches outside those results can be missed. If all matches are closed, it files a new issue and links the most recently created match. If linking fails, the issue already exists and retries skip it while open.
 
-The script refuses live runs outside `main`. For authentication errors, check the `LINEAR_API_KEY` secret in GitHub’s `ci-alerts` environment. For invalid IDs, look up the team, status and labels named in the script in Linear. Renames keep IDs. If Linear rejected a deleted ID, compare the current IDs with the constants and update the stale ones in the script.
+The script refuses live runs outside `main`. For authentication errors, check the `LINEAR_API_KEY` secret in GitHub’s `ci-alerts` environment. For invalid IDs, look up the team, project, status and labels named in the script in Linear. Renames keep IDs. If Linear rejected a deleted ID, compare the current IDs with the constants and update the stale ones in the script.
 
 From the repo root, preview the search and creation requests offline with no key. This assumes no match and cannot validate live IDs.
 
