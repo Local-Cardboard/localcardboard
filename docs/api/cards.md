@@ -32,13 +32,13 @@ If `page > lastPage` and `total > 0`, offer the last page. Change only `page` an
 
 `printings` lists the card's printings. Open one by its `scryfallId`. Set code and collector number are not enough, because different art or languages can share them. The selected printing stays selected even when it is out of stock or on another page.
 
-Printings in stock in the area come first. Within each group, released printings come before unreleased ones, then English, then traditional frames, then the newest. Without `printing` or `cursor`, the card selects `printings[0]`.
+Printings in stock in the area come first. Within each group, released printings come before unreleased ones, then English, then regular versions (not full art, borderless or another special treatment), then the newest. Without `printing` or `cursor`, the card selects `printings[0]`.
 
 To load more printings:
 
 1. Send `nextCursor` as `cursor` to `/api/printings/{printingId}` with the selected ID. The card endpoint without `printing` may choose a new default each time.
 2. Stop when `nextCursor` is `null`.
-3. Remove duplicates by `scryfallId`. Stock changes can move a printing between pages, so one can repeat or be skipped.
+3. Remove duplicates by `scryfallId`. Stock changes can move a printing between pages, so one can repeat or be skipped. To pick up skipped printings, start again without a cursor.
 4. After `invalid-cursor`, start again without a cursor.
 
 ## Display the selected printing
