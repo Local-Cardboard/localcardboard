@@ -1,9 +1,11 @@
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerGo } from "@/db/go-endpoint";
 import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
+import { writeShopStock } from "@/db/stock";
 import { getDatabaseUrl } from "@/lib/env";
 import { logged } from "@/lib/request-log";
 import {
@@ -297,6 +299,42 @@ describe("GET /api/go", () => {
         await other.end();
         await database.rows(sql`UPDATE shop SET listed = true WHERE slug = 'test-downtown'`);
       }
+    },
+  );
+
+  it.runIf(hasRealPostgres)(
+    "counts a click on a shop whose stock delivery is still being saved",
+    async () => {
+      const importer = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+      const undo = new Error("rolls back the delivery");
+      let reply, saved;
+      try {
+        const delivery = drizzle({ client: importer }).transaction(async (tx) => {
+          await writeShopStock(tx, {
+            shop: "test-downtown",
+            source: "import-stock",
+            arrivedAt: new Date("2026-11-03T08:00:00Z"),
+            lines: [
+              {
+                scryfallId: printingId("Shock"),
+                finish: "nonfoil",
+                condition: "near_mint",
+                lang: "en",
+                quantity: 1,
+                shopPrice: "1.00",
+              },
+            ],
+          });
+          reply = await go("?shop=test-downtown&from=search");
+          saved = await clicks();
+          throw undo;
+        });
+        await expect(delivery).rejects.toBe(undo);
+      } finally {
+        await importer.end();
+      }
+      expect(reply).toEqual(forwarded("test-downtown"));
+      expect(saved).toHaveLength(1);
     },
   );
 
