@@ -37,6 +37,7 @@ export const REFUSAL_STATUS = {
 
 type Body<R> = R extends unknown ? Omit<R, "ok"> : never;
 
+/** Builds the JSON response for a refusal. `late` marks a request that ran out of time. */
 export function refuse(body: Body<Refusal>, late = false): Answer {
   const headers = new Headers({ "Cache-Control": "no-store" });
   if ("retryAfterSeconds" in body && body.retryAfterSeconds !== undefined) {
@@ -53,4 +54,5 @@ export function refuseTooLarge(message: string, { unread }: { unread: boolean })
   return answer;
 }
 
+/** How long a client is asked to wait after a busy or timed-out refusal. */
 export const BUSY_SECONDS = 1;

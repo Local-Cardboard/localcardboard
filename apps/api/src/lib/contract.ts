@@ -6,69 +6,91 @@ const named = <T extends z.ZodType>(schema: T, id: string, description?: string)
 const money = named(
   z.string().regex(/^(?:0|[1-9]\d*)\.\d{2}$/),
   "Money",
-  'US dollars as decimal text with two decimals, such as "0.98". Equal text is an equal amount. For arithmetic, BigInt(text.replace(".", "")) gives whole cents.',
+  'US dollars as text with two decimals, such as "0.98". Equal text means an equal amount. To do math, convert to whole cents with BigInt(text.replace(".", "")).',
 );
-const scryfallId = named(z.guid(), "ScryfallId", "A Scryfall UUID in lower case.");
+const scryfallId = named(z.guid(), "ScryfallId", "A Scryfall ID: a lowercase UUID.");
 const calendarDate = named(z.iso.date(), "CalendarDate", "A calendar date as YYYY-MM-DD.");
-const timestamp = named(z.iso.datetime(), "Timestamp", "A moment in UTC as ISO 8601 text.");
+const timestamp = named(z.iso.datetime(), "Timestamp", "A UTC time in ISO 8601 format.");
 const urlReference = named(
   z.string().min(1),
   "UrlReference",
-  "An absolute URL or a path. Resolve it against the URL of the reply that carried it: new URL(reference, replyUrl).",
+  "An absolute URL or a path. Resolve it against the URL of the response that contained it: new URL(reference, response.url).",
 );
 const goPath = named(
   z.string().regex(/^\/api\/go\?shop=[a-z0-9-]+/),
   "GoPath",
-  "A complete shop link, as a path on the API's origin. Resolve it against the URL of the reply that carried it, new URL(goPath, replyUrl), and use the result unchanged as a link's href. An eligible click on it is counted.",
+  "A ready-made shop link, as a path on the API server. Resolve it with new URL(goPath, response.url) and use the result, unchanged, as a link's href. Clicks on it are counted.",
 );
 const count = z.int().min(0);
 
-const finish = named(z.enum(["nonfoil", "foil", "etched"]), "Finish");
+const finish = named(
+  z.enum(["nonfoil", "foil", "etched"]),
+  "Finish",
+  "The surface treatment of a copy. Special foils such as surge and textured count as foil.",
+);
 const condition = named(
   z.enum(["near_mint", "lightly_played", "moderately_played", "heavily_played", "damaged"]),
   "Condition",
+  "How worn a copy is.",
 );
 const language = z.string().describe("A Scryfall language code, such as en or ja.");
-const openNow = named(z.enum(["open", "closed", "unknown"]), "OpenNow");
+const openNow = named(
+  z.enum(["open", "closed", "unknown"]),
+  "OpenNow",
+  "Whether the shop was open when the request was made, in the shop's local time. unknown means we don't have its hours.",
+);
 const madeUp = z
   .literal(true)
   .optional()
-  .describe("Present only on made-up development stock. Never present on a shop's real stock.");
+  .describe(
+    "Present and true only on made-up test stock. If it's absent, that does not prove the stock is real.",
+  );
 
 const cardImage = named(
   z.strictObject({
-    face: count.describe("Zero-based index of the first face this picture shows."),
-    name: z.string(),
-    urls: z.strictObject({ thumb: urlReference, grid: urlReference, display: urlReference }),
+    face: count.describe("Index of the first face this picture shows, starting at 0."),
+    name: z.string().describe("Name of the card or face this picture shows."),
+    urls: z
+      .strictObject({ thumb: urlReference, grid: urlReference, display: urlReference })
+      .describe("The picture in three sizes: thumb is smallest and display is largest."),
   }),
   "CardImage",
-  "One distinct WebP picture of a printing, in three sizes. Show it unaltered with the artist and copyright visible.",
+  "One WebP picture of a printing. Show it unaltered, with the artist and copyright visible.",
 );
 
 const characteristics = {
-  manaCost: z.string().nullable(),
+  manaCost: z.string().nullable().describe("Mana cost in symbols, such as {1}{R}."),
   manaValue: z.number().nullable(),
-  colors: z.array(z.string()).nullable(),
-  power: z.string().nullable(),
+  colors: z.array(z.string()).nullable().describe("Color letters: W, U, B, R and G."),
+  power: z.string().nullable().describe("Text, because some cards use values such as *."),
   toughness: z.string().nullable(),
   loyalty: z.string().nullable(),
   defense: z.string().nullable(),
-  oracleText: z.string().nullable(),
+  oracleText: z.string().nullable().describe("The card's current official rules text."),
 };
 
 const artwork = {
-  illustrationId: scryfallId.nullable(),
+  illustrationId: scryfallId.nullable().describe("Scryfall's ID for the artwork."),
   artist: z.string().nullable(),
-  flavorName: z.string().nullable(),
-  printedName: z.string().nullable(),
-  printedText: z.string().nullable(),
+  flavorName: z
+    .string()
+    .nullable()
+    .describe("An alternate name printed on some special versions of a card."),
+  printedName: z
+    .string()
+    .nullable()
+    .describe("The name as printed on the card, when Scryfall records it."),
+  printedText: z
+    .string()
+    .nullable()
+    .describe("The rules text as printed on the card, when Scryfall records it."),
   flavorText: z.string().nullable(),
 };
 
 const printingRef = {
   scryfallId,
-  setCode: z.string(),
-  collectorNumber: z.string(),
+  setCode: z.string().describe("Scryfall's set code in lower case, such as m11."),
+  collectorNumber: z.string().describe("Number within the set. It can contain letters or symbols."),
 };
 
 const copyKind = { finish, condition, language };
@@ -77,24 +99,28 @@ const shopLine = named(
   z.strictObject({
     ...copyKind,
     inStock: z.literal(true),
-    quantity: count.nullable().describe("Null when the shop reported stock without a count."),
-    shopPrice: money.nullable().describe("Shop price per copy. Null when the price is unknown."),
-    lastUpdated: timestamp,
+    quantity: count
+      .nullable()
+      .describe("Number of copies. Null means at least one, but the shop did not say how many."),
+    shopPrice: money
+      .nullable()
+      .describe("The shop's price for one copy. Null means unknown, not free."),
+    lastUpdated: timestamp.describe("When the shop's stock report with this listing arrived."),
     madeUp,
   }),
   "StockLine",
-  "One listing, identified by shop, printing, finish, condition and language. A listing can include several copies.",
+  "One shop's stock of one printing in one finish, condition and language. It can cover several copies.",
 );
 
 const offerMatch = named(
   z.strictObject({ ...shopLine.shape, ...printingRef, shopPrice: money, goPath }),
   "OfferMatch",
-  "A matching listing at the current lowest shop price. Its goPath names this printing.",
+  "A listing that matches the price check at the current lowest price. Its goPath links to this printing.",
 );
 
 const searchWarning = named(
   z.strictObject({
-    text: z.string(),
+    text: z.string().describe("The part of the search this warning is about."),
     kind: z.enum([
       "no-data",
       "unknown",
@@ -104,15 +130,20 @@ const searchWarning = named(
       "no-such-shop",
       "outside-area",
     ]),
-    reason: z.string(),
-    span: z.strictObject({ start: count, end: count }),
+    reason: z.string().describe("A short explanation a player can read."),
+    span: z
+      .strictObject({ start: count, end: count })
+      .describe(
+        "Where text starts and ends in the search, counted like a JavaScript string index.",
+      ),
   }),
   "SearchWarning",
+  "A note about one part of a search. Show it to the player.",
 );
 
 const quote = {
-  shop: z.string(),
-  previousPrice: money,
+  shop: z.string().describe("Slug of the shop that was checked."),
+  previousPrice: money.describe("The price the request sent."),
   warnings: z.array(searchWarning),
 };
 const shopOffer = named(
@@ -120,7 +151,7 @@ const shopOffer = named(
     z.strictObject({
       ...quote,
       status: z.enum(["unchanged", "changed"]),
-      currentPrice: money,
+      currentPrice: money.describe("The shop's lowest matching price now."),
       matches: z.tuple([offerMatch], offerMatch),
     }),
     z.strictObject({
@@ -131,7 +162,7 @@ const shopOffer = named(
     }),
   ]),
   "ShopOffer",
-  "The result of a price check. Compare the original quote (previousPrice) with currentPrice. If no priced listing matches, the offer is unavailable.",
+  "The result of a price check. unchanged or changed compares previousPrice with currentPrice. unavailable means no priced listing matches anymore.",
 );
 
 const printingSummary = named(
@@ -140,19 +171,24 @@ const printingSummary = named(
     releasedAt: calendarDate,
     language,
     thumbnail: urlReference.nullable(),
-    shopCount: count.describe("Counted shops reporting this printing in stock."),
+    shopCount: count.describe("Number of shops in the area that have this printing in stock."),
   }),
   "PrintingSummary",
+  "A short entry for one printing, used to list the printings of a card.",
 );
 
 const stockCoverage = named(
   z.strictObject({
-    status: z.enum(["no-shops", "unknown", "partial", "all-reported"]),
-    countedShops: count,
-    shopsWithArrivals: count,
+    status: z
+      .enum(["no-shops", "unknown", "partial", "all-reported"])
+      .describe(
+        "no-shops: no shops in the area. unknown: no shop has reported stock. partial: some have. all-reported: all have.",
+      ),
+    countedShops: count.describe("Number of shops in the area."),
+    shopsWithArrivals: count.describe("How many of them have ever sent a stock report."),
   }),
   "StockCoverage",
-  "How many counted shops have ever reported stock. Empty and old reports count.",
+  "How complete the stock data is for the area. It does not say how recent the data is. Read it before telling a player that nothing is in stock.",
 );
 
 const printingPage = {
@@ -160,15 +196,20 @@ const printingPage = {
   printings: z
     .array(printingSummary)
     .describe(
-      "Printings in stock at counted shops come first. The first entry on the first page is the default printing.",
+      "The card's printings, one page at a time. Printings in stock in the area come first. The first entry on the first page is the default printing.",
     ),
-  nextCursor: scryfallId.nullable(),
+  nextCursor: scryfallId
+    .nullable()
+    .describe("Send as cursor to get the next page. Null on the last page."),
 };
 
 const foundShop = {
-  slug: z.string(),
+  slug: z.string().describe("The shop's permanent short ID."),
   name: z.string(),
-  distanceMiles: z.number().optional().describe("Present only when the request gave an area."),
+  distanceMiles: z
+    .number()
+    .optional()
+    .describe("Distance from the search point. Present only when the request gave an area."),
 };
 
 const printingShop = named(
@@ -176,9 +217,10 @@ const printingShop = named(
     ...foundShop,
     openNow,
     goPath,
-    lines: z.array(shopLine),
+    lines: z.array(shopLine).describe("The shop's listings for the selected printing."),
   }),
   "PrintingShop",
+  "A shop that has the selected printing in stock.",
 );
 
 const marketPrice = z.strictObject({ price: money, priceDate: calendarDate });
@@ -187,12 +229,14 @@ const cardFound = named(
   z.strictObject({
     ok: z.literal(true),
     card: z.strictObject({
-      cardKey: scryfallId,
+      cardKey: scryfallId.describe(
+        "Our ID for the card across all its printings. It is the oracle ID when there is one.",
+      ),
       oracleId: scryfallId.nullable(),
       name: z.string(),
       typeLine: z.string(),
       keywords: z.array(z.string()),
-      colorIdentity: z.array(z.string()),
+      colorIdentity: z.array(z.string()).describe("Color letters, as used by Commander rules."),
       ...characteristics,
     }),
     printing: z.strictObject({
@@ -208,7 +252,9 @@ const cardFound = named(
       finishes: z.array(z.string()),
       marketPrices: z
         .partialRecord(finish, marketPrice)
-        .describe("TCGplayer market prices via MTGJSON, by finish. Never a shop's price."),
+        .describe(
+          "TCGplayer market prices from MTGJSON, by finish. For reference only, never a shop's price.",
+        ),
       frame: z.string(),
       promoTypes: z.array(z.string()),
       frameEffects: z.array(z.string()),
@@ -217,7 +263,7 @@ const cardFound = named(
       textless: z.boolean().nullable(),
       variation: z.boolean().nullable(),
       ...artwork,
-      images: z.array(cardImage).describe("Each distinct picture once."),
+      images: z.array(cardImage).describe("Each different picture once, in face order."),
     }),
     faces: z.array(
       z.strictObject({
@@ -230,15 +276,18 @@ const cardFound = named(
         image: cardImage
           .nullable()
           .describe(
-            "This face's picture, also listed in printing.images. Faces that share a picture carry equal entries. Null when the face has none.",
+            "This face's picture, also listed in printing.images. Faces that share a picture repeat it. Null when there is none.",
           ),
       }),
     ),
-    shops: z.array(printingShop),
+    shops: z
+      .array(printingShop)
+      .describe("Shops in the area with the selected printing, nearest first."),
     ...printingPage,
     offer: shopOffer.optional(),
   }),
   "CardFound",
+  "A card, one selected printing of it and the shops that have that printing. offer is present only after a price check.",
 );
 
 const refused = <
@@ -250,8 +299,10 @@ const refused = <
 ) =>
   z.strictObject({
     ok: z.literal(false),
-    refusal: z.enum(codes),
-    message: z.string().describe("One plain sentence a player can read."),
+    refusal: z.enum(codes).describe("A stable code your app can branch on."),
+    message: z
+      .string()
+      .describe("An explanation you can show to the player. Its wording can change."),
     ...extra,
   });
 
@@ -261,53 +312,53 @@ const searchRefused = named(
     { warnings: z.array(searchWarning) },
   ),
   "SearchRefused",
-  "The search text can't run as typed. The same text always gets the same refusal. Show the message and warnings and let the player edit.",
+  "The search can't run as written, and sending it again won't help. Show the message and warnings and let the player edit.",
 );
 
 const searchTooSlow = named(
   refused(["too-slow"], { warnings: z.array(searchWarning) }),
   "SearchTooSlow",
-  "The search used up its time. Show the message and let the player narrow the search. Never resend it by yourself.",
+  "The search took too long. Ask the player to narrow it. Don't resend it automatically.",
 );
 
 const badRequest = named(
   refused(["bad-request"]),
   "BadRequest",
-  "The client sent a parameter or body the API can't read. Fix the request. Never resend it unchanged.",
+  "A parameter or body is invalid. Fix the request before sending it again.",
 );
 const invalidCursor = named(
   refused(["invalid-cursor"]),
   "InvalidCursor",
-  "The cursor no longer points into this card's printings. Start again without a cursor.",
+  "The cursor no longer matches this card's printings. Start again without a cursor.",
 );
 const notFound = named(
   refused(["not-found"]),
   "NotFound",
-  "Nothing shown has this ID any more. Refresh the list the ID came from.",
+  "Nothing has this ID. Refresh the list the ID came from.",
 );
 const retryAfterSeconds = z
   .int()
   .min(1)
   .describe(
-    "Wait at least this many seconds before sending the same request again. Equals the Retry-After header. Follow the resend rule for the route.",
+    "Wait at least this many seconds before trying again. Matches the Retry-After header. See the retry rules in the API guide.",
   );
 const busy = named(
   refused(["busy"], { retryAfterSeconds }),
   "Busy",
-  "The server's line was full. Nothing is wrong with the request.",
+  "The server is busy. The request itself is fine.",
 );
 const timedOut = named(
   refused(["timed-out"], { retryAfterSeconds: retryAfterSeconds.optional() }),
   "TimedOut",
-  "The server ran out of time. Nothing is wrong with the request.",
+  "The server took too long. The request itself is fine.",
 );
 const unavailable = named(
   refused(["unavailable"]),
   "Unavailable",
-  "The server can't answer now. Let the player try again later.",
+  "The server can't answer right now. Let the player try again later.",
 );
 const NOT_NOW =
-  "The server did not finish. Resend by yourself only after a retryAfterSeconds of a few seconds, and only once. Otherwise keep the player's input, show the message and let them try again.";
+  "The server could not finish. You may retry once, and only if retryAfterSeconds asks for a few seconds. Otherwise show the message and let the player try again.";
 
 const printingUnavailable = named(
   refused(["printing-unavailable"], {
@@ -317,7 +368,7 @@ const printingUnavailable = named(
     ...printingPage,
   }),
   "PrintingUnavailable",
-  "The card is shown but the requested printing is not one of its shown printings. Let the player choose from printings.",
+  "The card exists, but the requested printing is not one you can show. Let the player choose from printings.",
 );
 
 const cardReplies = {
@@ -338,12 +389,17 @@ const printingReplies = {
 
 const suggestion = named(
   z.strictObject({
-    name: z.string(),
-    face: z.string(),
-    cardKey: scryfallId,
-    tier: z.enum(["exact", "prefix", "word", "infix", "fuzzy"]),
+    name: z.string().describe("The card's full name."),
+    face: z
+      .string()
+      .describe("The name that matched: the card, one of its faces or an alternate name."),
+    cardKey: scryfallId.describe("Open the card with GET /api/cards/{cardKey}."),
+    tier: z
+      .enum(["exact", "prefix", "word", "infix", "fuzzy"])
+      .describe("How closely the name matched, from exact (best) to fuzzy."),
   }),
   "Suggestion",
+  "One card name offered while the player types.",
 );
 
 const suggested = named(
@@ -352,12 +408,15 @@ const suggested = named(
     z.strictObject({
       ok: z.literal(true),
       mode: z.literal("name"),
-      query: z.string(),
-      names: z.array(suggestion),
-      confident: z.boolean(),
+      query: z.string().describe("The text you sent."),
+      names: z.array(suggestion).describe("Up to 10 names, best first."),
+      confident: z
+        .boolean()
+        .describe("True when the first name is very likely the one the player means."),
     }),
   ]),
   "Suggested",
+  "Name suggestions. mode is syntax when the text looks like a search expression, so there are no names to offer.",
 );
 
 const searchShop = named(
@@ -366,16 +425,17 @@ const searchShop = named(
     lowestShopPrice: money
       .nullable()
       .describe(
-        "The shop's quote for this result, or null if no matching copy has a known price. The lowest shop price can be for a different printing than the pictured printing.",
+        "The lowest price this shop has for a matching copy, or null if unknown. It may be for a different printing than the one pictured.",
       ),
     goPath,
   }),
   "SearchShop",
+  "A shop with a matching copy of a search result.",
 );
 
 const searchCard = named(
   z.strictObject({
-    cardKey: scryfallId,
+    cardKey: scryfallId.describe("Open the card with GET /api/cards/{cardKey}."),
     oracleId: scryfallId.nullable(),
     name: z.string(),
     printing: z
@@ -384,39 +444,50 @@ const searchCard = named(
         releasedAt: calendarDate,
         images: z
           .array(cardImage)
-          .describe("Each distinct picture once, in face order. Empty when none is available."),
+          .describe("Each different picture once, in face order. Empty when there is none."),
       })
-      .describe("The pictured printing. Open it with /api/printings/{scryfallId}."),
-    inStock: z.boolean(),
-    shops: z.array(searchShop),
+      .describe("The printing to show for this result."),
+    inStock: z.boolean().describe("Whether any shop in the area has a matching copy."),
+    shops: z.array(searchShop).describe("Shops with a matching copy."),
   }),
   "SearchCard",
+  "One search result. Depending on unique:, it stands for a card, a printing or an artwork.",
 );
 
 const searchFound = named(
   z.strictObject({
     ok: z.literal(true),
-    cards: z.array(searchCard),
+    cards: z.array(searchCard).describe("This page of results."),
     coverage: stockCoverage,
-    total: count,
+    total: count.describe("Number of results across all pages."),
     leftOut: count.describe(
-      "Matches excluded from total because no matching copies were reported. Check stock coverage before describing them. Zero with include:unstocked.",
+      "Matches hidden because no matching copy was reported. Add include:unstocked to the search to include them. Check coverage before telling a player why.",
     ),
     page: z.int().min(1),
     pageSize: z.int().min(1),
-    lastPage: z.int().min(1).describe("When page is greater, offer this page instead."),
+    lastPage: z
+      .int()
+      .min(1)
+      .describe("The final page number. If page is higher and total is above 0, offer this page."),
     warnings: z.array(searchWarning),
-    didYouMean: z.strictObject({ name: z.string(), search: z.string() }).optional(),
+    didYouMean: z
+      .strictObject({
+        name: z.string().describe("The suggested card name."),
+        search: z.string().describe("The search to run if the player accepts."),
+      })
+      .optional()
+      .describe("A spelling suggestion, sometimes present when nothing matched."),
   }),
   "SearchFound",
+  "A page of search results.",
 );
 
 const weeklyEvent = {
   day: z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]),
-  startsAt: z.string(),
-  format: z.string(),
+  startsAt: z.string().describe("Local start time, 24-hour HH:MM."),
+  format: z.string().describe("The Magic format, such as commander or draft."),
   name: z.string().optional(),
-  fee: money.optional(),
+  fee: money.optional().describe("Entry fee."),
   note: z.string().optional(),
 };
 const openingSpans = z.array(z.tuple([z.string(), z.string()]));
@@ -429,10 +500,12 @@ const listedShop = named(
     state: z.string(),
     postalCode: z.string(),
     phone: z.string().nullable(),
-    website: z.string(),
+    website: z.string().describe("For display. To link to the shop, use goPath."),
     location: z.strictObject({ lat: z.number(), lng: z.number() }),
-    scheduleCheckedOn: calendarDate.nullable(),
-    timeZone: z.string(),
+    scheduleCheckedOn: calendarDate
+      .nullable()
+      .describe("When the hours and events were last confirmed."),
+    timeZone: z.string().describe("IANA time zone, such as America/Chicago."),
     hours: z
       .strictObject({
         mon: openingSpans,
@@ -443,23 +516,29 @@ const listedShop = named(
         sat: openingSpans,
         sun: openingSpans,
       })
-      .nullable(),
+      .nullable()
+      .describe(
+        "Opening hours by day as [opens, closes] pairs in local time. An empty day is closed. A close time earlier than the open time runs past midnight. Null when unknown.",
+      ),
     weeklyEvents: z.array(z.strictObject(weeklyEvent)),
-    eventsThisWeek: z.array(z.strictObject({ date: calendarDate, ...weeklyEvent })),
+    eventsThisWeek: z
+      .array(z.strictObject({ date: calendarDate, ...weeklyEvent }))
+      .describe("Events from today through the next six days, in the shop's time zone."),
     openNow,
-    noStockYet: z.boolean(),
+    noStockYet: z.boolean().describe("True if this shop has never sent a stock report."),
     madeUpStock: z
       .literal(true)
       .optional()
-      .describe("Present only when this shop holds made-up development listings."),
+      .describe("Present and true when this shop has made-up test listings."),
     goPath,
   }),
   "ListedShop",
+  "A shop on Local Cardboard.",
 );
 
 const deckEntry = named(
   z.strictObject({
-    section: z.string(),
+    section: z.string().describe("Deck section, such as main, commander or sideboard."),
     quantity: z.int().min(1),
     name: z.string(),
     scryfallId: scryfallId.optional(),
@@ -471,6 +550,7 @@ const deckEntry = named(
     isProxy: z.boolean().optional(),
   }),
   "DeckEntry",
+  "One line of the deck, as read from the list or link.",
 );
 
 const namedCard = { cardKey: scryfallId, name: z.string() };
@@ -486,117 +566,140 @@ const writtenCard = named(
     z.strictObject({ found: z.enum(["not-shown", "digital-only", "none"]) }),
   ]),
   "WrittenCard",
+  "Which card an entry refers to. card: found. several: more than one card fits. none: no match. not-shown and digital-only: found, but not a card we can show in paper.",
 );
 
 const deckLine = named(
   z.strictObject({
     ...printingRef,
     ...copyKind,
-    copies: z
-      .int()
-      .min(1)
-      .describe("Number of copies from this listing counted toward deck coverage."),
-    shopPrice: money.nullable(),
+    copies: z.int().min(1).describe("Copies this listing supplies to the deck."),
+    shopPrice: money.nullable().describe("Price for one copy. Null means unknown."),
     lastUpdated: timestamp,
     madeUp,
     goPath,
   }),
   "DeckLine",
-  "A listing that supplies copies for this deck. Its goPath names this printing.",
+  "A listing that supplies copies for this deck. Its goPath links to this printing.",
 );
 
 const checkedEntry = z.strictObject({ entry: deckEntry, card: writtenCard });
 const deckChecked = named(
   z.strictObject({
     ok: z.literal(true),
-    entries: z.array(checkedEntry),
+    entries: z.array(checkedEntry).describe("The entries compared against shop stock."),
     basicLandsLeftOut: z
       .array(checkedEntry)
       .describe(
-        "Entries for Plains, Island, Swamp, Mountain and Forest, which no shop is compared on. Tell the player. Snow-covered basics and Wastes are in entries.",
+        "Plains, Island, Swamp, Mountain and Forest entries. They are never compared, so tell the player. Snow-covered basics and Wastes are in entries.",
       ),
-    notCounted: z.array(deckEntry),
-    leftOut: z.array(
-      z.strictObject({
-        kind: z.enum(["unknown-board", "unparsed-line"]),
-        label: z.string(),
-        detail: z.string(),
-      }),
+    notCounted: z
+      .array(deckEntry)
+      .describe("Entries in sections that were not requested, such as the maybeboard."),
+    leftOut: z
+      .array(
+        z.strictObject({
+          kind: z.enum(["unknown-board", "unparsed-line"]),
+          label: z.string().describe("The board's name or the line number."),
+          detail: z.string(),
+        }),
+      )
+      .describe("Parts of the deck that could not be read."),
+    exactShortfall: count.describe(
+      "In exact mode, copies of found cards with no specific printing. Always 0 in any mode.",
     ),
-    exactShortfall: count,
-    shops: z.array(
-      z.strictObject({
-        shop: z.strictObject({ ...foundShop, noStockYet: z.boolean() }),
-        covered: count.describe("Deck coverage in copies at this shop, including unpriced copies."),
-        mayHaveMore: z.boolean(),
-        pricedSubtotal: money.describe(
-          "The sum of copies times shopPrice across priced listings used for this deck.",
-        ),
-        unpricedCopies: count,
-        goPath,
-        needs: z.array(
-          z.strictObject({
-            entry: count.describe("Index into entries."),
-            covered: count,
-            mayHaveMore: z.boolean(),
-            hasExactPrinting: z.boolean(),
-            lines: z.array(deckLine),
+    shops: z
+      .array(
+        z.strictObject({
+          shop: z.strictObject({
+            ...foundShop,
+            noStockYet: z.boolean().describe("True if this shop has never sent a stock report."),
           }),
-        ),
-      }),
-    ),
-    shopsLeftOut: count,
+          covered: count.describe(
+            "Number of requested card copies this shop can supply, priced or not.",
+          ),
+          mayHaveMore: z
+            .boolean()
+            .describe("True when an unknown quantity means covered may be too low."),
+          pricedSubtotal: money.describe("Total price of the supplied copies that have a price."),
+          unpricedCopies: count.describe("Supplied copies with no known price."),
+          goPath,
+          needs: z.array(
+            z.strictObject({
+              entry: count.describe("Index into entries."),
+              covered: count,
+              mayHaveMore: z.boolean(),
+              hasExactPrinting: z
+                .boolean()
+                .describe("Whether the shop has the printing the entry names."),
+              lines: z.array(deckLine),
+            }),
+          ),
+        }),
+      )
+      .describe("Every shop in the area that was checked, best coverage first, then nearest."),
+    shopsLeftOut: count.describe("Shops the check could not include. Tell the player."),
   }),
   "DeckChecked",
+  "The result of checking a deck against each shop's stock.",
 );
 
 const deckRefused = named(
   refused(["unreadable-list", "unreadable-link"]),
   "DeckRefused",
-  "The pasted list or deck link can't be used as written. Show the message and let the player edit.",
+  "The pasted list or link can't be read. Show the message and let the player edit.",
 );
 
 export const deckRequest = named(
   z.strictObject({
-    list: z.string().optional(),
-    link: z.string().optional(),
-    mode: z.enum(["any", "exact"]).optional(),
-    include: z.array(z.enum(["maybe", "tokens", "planes", "schemes"])).optional(),
+    list: z.string().optional().describe("A pasted deck list, such as 4 Shock, one card per line."),
+    link: z.string().optional().describe("A link to a public or unlisted Moxfield deck."),
+    mode: z
+      .enum(["any", "exact"])
+      .optional()
+      .describe("any (default) accepts any printing of a card. exact requires the listed one."),
+    include: z
+      .array(z.enum(["maybe", "tokens", "planes", "schemes"]))
+      .optional()
+      .describe("Optional deck sections to compare as well."),
     area: z
       .strictObject({
         place: z.strictObject({ lat: z.number(), lng: z.number() }),
-        miles: z.number(),
+        miles: z.number().describe("Must be greater than 0."),
       })
-      .optional(),
+      .optional()
+      .describe("Only check shops within this distance. Omit to check every shop."),
   }),
   "DeckRequest",
-  "The JSON body of POST /api/deck. Send exactly one of list and link. Both or neither is a bad-request.",
+  "The body of POST /api/deck. Send exactly one of list and link.",
 );
 
 const upstream = ["mismatch", "shape", "upstream-too-large", "aborted", "trouble"] as const;
 
-const tooLarge = named(refused(["too-large"]), "TooLarge");
+const tooLarge = named(refused(["too-large"]), "TooLarge", "The request body is too large.");
 export const placesRequest = named(
-  z.strictObject({ q: z.string() }),
+  z.strictObject({ q: z.string().describe("A city, a city and state, or a ZIP code.") }),
   "PlacesRequest",
-  "The JSON body of POST /api/places.",
+  "The body of POST /api/places.",
 );
 
 const place = named(
   z.strictObject({
-    name: z.string().min(1),
+    name: z.string().min(1).describe("A city name or ZIP code."),
     state: z
       .string()
       .length(2)
       .nullable()
-      .describe("Two-letter code for a city, null for a ZIP area."),
+      .describe("Two-letter state code for a city. Null for a ZIP code."),
     kind: z.enum(["city", "zip"]),
     lat: z.number().min(-90).max(90),
     lng: z.number().min(-180).max(180),
   }),
   "Place",
+  "A location the player can choose. Send its lat and lng as the search point.",
 );
 
+/** Every JSON response schema, keyed by route and then HTTP status. */
 export const RESPONSES = {
   "GET /api/suggest": {
     200: suggested,
@@ -630,7 +733,7 @@ export const RESPONSES = {
     503: named(
       z.union([timedOut, unavailable]),
       "GoNotNow",
-      "The shop link didn't open. Never resend it by yourself. Show the message and let the player try the link again.",
+      "The shop link did not open. Don't retry automatically. Let the player try again.",
     ),
   },
   "POST /api/deck": {
@@ -639,13 +742,13 @@ export const RESPONSES = {
     404: named(
       refused(["not-found-or-private", "private"]),
       "DeckNotFound",
-      "Moxfield has no public or unlisted deck at this link.",
+      "No public or unlisted Moxfield deck is at this link.",
     ),
     413: tooLarge,
     502: named(
       refused([...upstream]),
       "UpstreamFailed",
-      "Moxfield's answer couldn't be used. Offer a pasted list instead.",
+      "Moxfield's response could not be used. Offer a pasted list instead.",
     ),
     503: named(
       z.union([
@@ -655,7 +758,7 @@ export const RESPONSES = {
         refused(["upstream-busy", "unconfigured", "unavailable"]),
       ]),
       "DeckNotNow",
-      "Only the player can retry a deck link, even after a busy reply. You may resend a pasted list once, only if a busy reply asks for a short wait. Wait at least retryAfterSeconds first. Otherwise keep the player's input and show the message. If a reply is lost, require a new player submission for both links and lists.",
+      "The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, only after a busy refusal that asks for a short wait. If a response is lost, have the player submit again.",
     ),
   },
 } as const;

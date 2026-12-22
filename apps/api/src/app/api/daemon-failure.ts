@@ -4,6 +4,10 @@ import { InvalidSetting } from "@/lib/env";
 import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 
+/**
+ * Runs a request handler and turns a lost database or search daemon into an `unavailable`
+ * refusal. Other errors are thrown.
+ */
 export async function answerOrRefuse(
   answer: () => Promise<Answer>,
   what = "Search is unavailable",
