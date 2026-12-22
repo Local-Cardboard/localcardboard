@@ -300,6 +300,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
+          # Without this, any saved copy on the runner that fits .nvmrc is used, however old.
+          check-latest: true
 
       # Looks for key-shaped strings with gitleaks and the rules in .gitleaks.toml. On a PR
       # it scans the commits the PR adds: those in the PR merged into main that main lacks.
