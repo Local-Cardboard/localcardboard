@@ -247,6 +247,10 @@ describe("GET /api/go", () => {
       FOR EACH ROW EXECUTE FUNCTION note_commit()`);
     try {
       expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+      // The connection goes back to waiting for its next write.
+      expect(await database.rows(sql`SHOW synchronous_commit`)).toEqual([
+        { synchronous_commit: "on" },
+      ]);
       await database.db.transaction(async (tx) => {
         await tx.execute(sql`SET LOCAL synchronous_commit = on`);
         expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual(
