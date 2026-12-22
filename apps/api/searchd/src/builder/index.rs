@@ -8,6 +8,7 @@ use crate::layout::{COLOUR_MASKS, CardIndex, CardSections, TRI_FALSE, TRI_NULL, 
 use crate::postings::{Builder, push_once};
 use crate::query::name_index::{character, plain_tri};
 use crate::query::{get, set};
+use crate::regex_engine::is_space;
 use crate::{Result, bail, trigram};
 
 pub fn fill(c: &mut CardSections) -> Result<()> {
@@ -75,7 +76,7 @@ fn types(c: &mut CardSections, terms: &mut Builder) {
             }
         };
         if line >= 0 {
-            fold(text(c, line)).split_whitespace().for_each(&mut add);
+            fold(text(c, line)).split(is_space).for_each(&mut add);
         }
         if get(&c.bits_also_a, i) {
             for face in texts(c, faces) {
@@ -349,6 +350,10 @@ mod tests {
             ),
             (Some("Artifact Creature — Urzan Automaton"), Some(vec![""])),
             (Some("Instant"), None),
+            (
+                Some("Creature\u{a0}— Elf\u{2003}Goblin"),
+                Some(vec!["Haste"]),
+            ),
             (None, Some(vec!["Haste", "Trample\n~ is also an Angel."])),
             (None, None),
             (
