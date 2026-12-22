@@ -83,7 +83,7 @@ Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cov
 
 The [source record](../apps/api/data/source-terms.json) tracks terms and approvals. The [data guide](agents/data-sources.md) covers request limits and reviews.
 
-- **GeoNames.** Its files supply [towns, ZIP codes and counties](../apps/api/src/tools/places-index.ts) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Show a visible credit linking to [GeoNames](https://www.geonames.org/) wherever players choose a place or on a credits page.
+- **GeoNames.** Its files supply [towns, ZIP codes and counties](../apps/api/src/tools/places-index.ts) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Next to the place entry box, show “Place data from GeoNames” with a link to [GeoNames](https://www.geonames.org/).
 - **US Census Bureau.** The Gazetteer and county files supply the towns GeoNames lacks and the middle of each ZIP Code Tabulation Area.
 - **Scryfall.** Keep card data free. Local stock supplies the added value Scryfall asks for. Its terms say "You may not use Scryfall to sell, offer, advertise, or trade any products or services, including Magic cards". Keep artist and copyright visible. Never crop, alter, blur or watermark images. Send an accurate User-Agent on every request and an Accept header on API calls. Our [shared limit](agents/data-sources.md#scryfall-and-mtgjson) also covers downloads. Hide bad community tags by stable ID.
 - **MTGJSON and TCGplayer.** We get TCGplayer's Market Price only from MTGJSON files, with no requests to TCGplayer. MTGJSON's approval requires visible credit to both MTGJSON and TCGplayer. Keep [brand assets](https://mtgjson.com/brand-assets/) unaltered and imply no endorsement.
