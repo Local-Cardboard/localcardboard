@@ -94,7 +94,7 @@ it("answers 503 without logging the text when Photon can't answer", async () => 
   photon.body = "PrivateTown";
   await refused("SyntaxError");
   photon.status = 500;
-  await refused("Error");
+  await refused("HTTP 500");
   const timeout = AbortSignal.abort(new DOMException("PrivateTown", "TimeoutError"));
   vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(timeout);
   await refused("TimeoutError");

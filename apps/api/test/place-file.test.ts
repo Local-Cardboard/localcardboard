@@ -101,6 +101,7 @@ it("adds the Census places GeoNames lacks, with their county", async () => {
     points: [
       point("Nashville", 689_447, [36.16, -86.78], { 10: "TN", 11: "037" }),
       point("Caney Ridge", 0, [35.8, -94.8]),
+      point("Red Bird", 137, [35.88, -95.59], { 3: "Redbird,Rotvogel" }),
     ],
     censusPlaces: [
       census(
@@ -111,11 +112,17 @@ it("adds the Census places GeoNames lacks, with their county", async () => {
         "-86.78",
       ),
       census("OK", "4011500", "Caney CDP", "35.8", "-94.81"),
+      census("OK", "4062450", "Redbird town", "35.88", "-95.59"),
     ],
     censusCounties: [["OK", "40", "021", "Cherokee County", "11500"]],
   });
-  expect(names(places)).toEqual(["Nashville", "Caney Ridge", "Caney"]);
-  expect(places[2]!.address).toMatchObject({ county: "Cherokee County" });
+  expect(places.map((place) => place.name)).toEqual([
+    { name: "Nashville", alt_name: "Nashville-Davidson" },
+    { name: "Red Bird", alt_name: "Redbird" },
+    { name: "Caney Ridge" },
+    { name: "Caney" },
+  ]);
+  expect(places[3]!.address).toMatchObject({ county: "Cherokee County" });
 });
 
 it("lists a big city once when Census puts its middle far from downtown", async () => {

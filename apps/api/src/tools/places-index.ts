@@ -138,10 +138,12 @@ const LOOKUPS: [string, string][] = [
 ];
 const args = ["serve", "-data-dir", ".", "-synonym-file", "synonyms.json"];
 const listen = ["-listen-ip", "127.0.0.1", "-listen-port", String(PORT)];
+const url = `http://127.0.0.1:${PORT}`;
+// Another server here would pass the test lookups in place of the new build.
+if (await photonReady(url).catch(() => false)) throw new Error(`Stop the Photon on port ${PORT}`);
 const photon = spawn("java", [...java, ...args, ...listen], { cwd: build, stdio: "ignore" });
 const exited = once(photon, "exit");
 try {
-  const url = `http://127.0.0.1:${PORT}`;
   for (let tries = 0; !(await photonReady(url).catch(() => false)); tries++) {
     if (tries === 60 || photon.exitCode !== null) throw new Error("The new build didn't start");
     await delay(500);
@@ -160,6 +162,7 @@ try {
 }
 
 function point(link: string, target: string) {
+  rmSync(join(out, `${link}.next`), { force: true }); // A stopped run can leave one.
   symlinkSync(target, join(out, `${link}.next`));
   renameSync(join(out, `${link}.next`), join(out, link));
 }

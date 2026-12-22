@@ -74,15 +74,11 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
   // GeoNames lists some towns twice. Keep the one with more people. A second place in the same
   // county goes too, however far away, because a player couldn't tell the two apart.
   const byName = new Map<string, Town[]>();
-  const near = (name: string, town: Omit<Town, "otherNames" | "people">, within: number) =>
-    byName.get(name)?.some((other) => other.state === town.state && miles(other, town) < within) ??
-    false;
-  const inCounty = (name: string, town: Omit<Town, "otherNames" | "people">) =>
-    town.county !== undefined &&
-    (byName
-      .get(name)
-      ?.some((other) => other.state === town.state && other.county === town.county) ??
-      false);
+  type Spot = Pick<Town, "state" | "county" | "lat" | "lng">;
+  const near = (name: string, spot: Spot, within: number) =>
+    byName.get(name)?.find((town) => town.state === spot.state && miles(town, spot) < within);
+  const inCounty = (name: string, { state, county }: Spot) =>
+    byName.get(name)?.find((town) => county && town.state === state && town.county === county);
   const file = (name: string, town: Town) => {
     const others = byName.get(name);
     if (others) others.push(town);
@@ -95,10 +91,14 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
     file(name, town);
     towns.push(town);
   }
-  for (const town of towns) for (const name of town.otherNames) file(words(name).join(" "), town);
+  for (const town of towns) {
+    for (const name of town.otherNames) file(words(name).join(" "), town);
+    // Other names such as OKC help for big cities. For small towns they mostly add noise.
+    if (town.people < 100_000) town.otherNames = [];
+  }
 
   // Add the Census places GeoNames lacks. Census calls Nashville "Nashville-Davidson", so a
-  // nearby town whose name starts the Census name is the same place.
+  // nearby town whose name starts the Census name is the same place. It keeps both names.
   const censusCounties = new Map<string, string>();
   for await (const [, state, code, county, place] of sources.censusCounties) {
     const id = `${state}${place}`;
@@ -114,9 +114,11 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
       lng: Number(row[11]),
     };
     const parts = words(name);
-    if (inCounty(parts.join(" "), town)) continue;
-    if (parts.some((_, end) => near(parts.slice(0, end + 1).join(" "), town, 8))) continue;
-    towns.push({ ...town, otherNames: [], people: 0 });
+    const same =
+      inCounty(parts.join(" "), town) ??
+      parts.map((_, end) => near(parts.slice(0, end + 1).join(" "), town, 8)).findLast(Boolean);
+    if (!same) towns.push({ ...town, otherNames: [], people: 0 });
+    else if (words(same.name).join(" ") !== parts.join(" ")) same.otherNames.push(name);
   }
   return towns;
 }
@@ -194,10 +196,9 @@ export async function placeLines(sources: PlaceSources) {
   }
 
   for (const town of await readTowns(sources, counties)) {
-    // A short or shared name offers bigger towns first. Other names such as OKC help for big
-    // cities. For small towns they mostly add noise.
+    // A short or shared name offers bigger towns first.
     const importance = Number((0.1 + 0.11 * Math.log10(town.people + 1)).toFixed(4));
-    add("town", importance, { ...town, otherNames: town.people >= 100_000 ? town.otherNames : [] });
+    add("town", importance, town);
   }
   const towns = lines.length - headings;
 

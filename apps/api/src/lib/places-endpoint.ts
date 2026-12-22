@@ -9,6 +9,7 @@ import type { Answer } from "./request-log";
 function reasonFor(error: unknown): string {
   if (error instanceof InvalidSetting) return error.message;
   if (!(error instanceof Error)) return "unknown error";
+  if (/^HTTP \d{3}$/.test(error.message)) return error.message;
   const { cause } = error;
   return cause instanceof Error && "code" in cause ? String(cause.code) : error.name;
 }
