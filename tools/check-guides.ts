@@ -13,9 +13,9 @@ const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override)?\.md$/;
 const CLAUDE_ENTRY = /^@AGENTS\.md\n(?:\n## Claude only\n\n(?:(?! {0,3}#).*\n)+)?$/;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
-const LINK = /\[[^[\]]*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
-const DEFINITION = /^ {0,3}\[([^[\]]+)\]:\s+(\S+)/gm;
-const REFERENCE = /\[([^[\]]*)\]\[([^[\]]*)\]/g;
+const LINK = /\[(?:\\[\s\S]|[^\\[\]])*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
+const DEFINITION = /^ {0,3}\[((?:\\[\s\S]|[^\\[\]])+)\]:\s+(\S+)/gm;
+const REFERENCE = /\[((?:\\[\s\S]|[^\\[\]])*)\]\[((?:\\[\s\S]|[^\\[\]])*)\]/g;
 
 function headings(text: string) {
   const anchors = new Set<string>();
@@ -40,9 +40,12 @@ function linkTargets(file: string, text: string, errors: string[]) {
   const references = new Set<string>();
   const targets = new Set<string>();
   // A label can wrap within a paragraph. Its definition can appear anywhere in the file.
-  const prose = text.replace(/^ {0,3}(?:> ?)+/gm, "");
+  const prose = text
+    .replace(/^ {0,3}(?:> ?)+/gm, "")
+    .replace(/^ {0,3}#{1,6}(?=[ \t]|$).*$/gm, "\n\n$&\n\n");
   for (const block of prose.split(/\r?\n[ \t]*\r?\n/)) {
-    const paragraph = block.replace(/`[^`]*`/g, "");
+    // A code span ends at a run of exactly as many backticks as opened it.
+    const paragraph = block.replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, "");
     for (const [, target] of paragraph.matchAll(LINK)) targets.add(target!);
     for (const [, name, target] of paragraph.matchAll(DEFINITION)) {
       definitions.add(label(name!).toLowerCase());
@@ -131,7 +134,7 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
       );
     }
     if (!file.endsWith(".md")) continue;
-    const prose = text.replace(/^ *(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1 *$/gm, "");
+    const prose = text.replace(/^ *((?:> *)*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1\2[ \t]*$/gm, "");
     if (dirname(file) === RECIPES && file !== `${RECIPES}/README.md`) {
       checkRecipe(file, prose, errors);
     }
