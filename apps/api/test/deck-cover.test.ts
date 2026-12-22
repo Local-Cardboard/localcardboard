@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { CopiesAtShop } from "@/db/stock";
-import { coverDeck, type Need, type PrintingMode, type TakenLine } from "@/lib/deck/cover";
+import {
+  coverDeck,
+  PRINTING_MODES,
+  type Need,
+  type PrintingMode,
+  type TakenLine,
+} from "@/lib/deck/cover";
 
 const BOLT = "bolt-card";
 const SHOCK = "shock-card";
@@ -88,7 +94,11 @@ describe("a shop's cover of a deck list's copies", () => {
   it("takes the printing the entry names first among copies at one shop price", () => {
     const lines = [copies("downtown", LEA, 1, 100), copies("downtown", M11, 1, 100)];
     const named = coverDeck([need(BOLT, 1, M11)], lines, [downtown], "any");
-    expect(named.shops[0]!.needs[0]).toMatchObject({ covered: 1, hasExactPrinting: true });
+    expect(named.shops[0]!.needs[0]).toMatchObject({
+      covered: 1,
+      hasExactPrinting: true,
+      lines: [{ scryfallId: M11 }],
+    });
     // Two needs share the shop's copies of the card: the one naming m11 gets m11 though
     // it comes second, so the one naming nothing gets lea at the same price.
     const shared = coverAt([need(BOLT, 1), need(BOLT, 1, M11)], lines);
@@ -231,6 +241,21 @@ describe("the stock lines a shop's cover takes", () => {
     const lines = [copies("downtown", M11, null, 100), copies("downtown", LEA, null, 200)];
     expect(linesAt([need(BOLT, 4)], lines)).toEqual([[taken(M11, 1, 100), taken(LEA, 1, 200)]]);
   });
+});
+
+// Every other request waits while a cover is worked out, so keep the work on each line small.
+it.each(PRINTING_MODES)("reads each stock line a few times for a 1,000-card deck, %s", (mode) => {
+  let reads = 0;
+  const get = (line: CopiesAtShop, field: string | symbol) => {
+    reads++;
+    return Reflect.get(line, field);
+  };
+  const names = Array.from({ length: 1_000 }, (_, n) => `card-${n}`);
+  const lines = names.map((name) => copies("downtown", name, 1, 100, { cardKey: name }));
+  const needs = names.map((name) => need(name, 1, name));
+  const counted = lines.map((line) => new Proxy(line, { get }));
+  expect(coverAt(needs, counted, mode).covered).toBe(1_000);
+  expect(reads / lines.length).toBeLessThan(200);
 });
 
 describe("exact printings", () => {
