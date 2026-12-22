@@ -13,8 +13,9 @@ const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override)?\.md$/;
 const CLAUDE_ENTRY = /^@AGENTS\.md\n(?:\n## Claude only\n\n(?:(?! {0,3}#).*\n)+)?$/;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
-const LINK = /\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|^ {0,3}\[[^\]]+\]:[ \t]+(\S+)/gm;
-const REFERENCE = /\[([^\]\n]*)\]\[([^\]\n]*)\]/g;
+const LINK = /\[(?:\\[\s\S]|[^\\[\]])*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
+const DEFINITION = /^ {0,3}\[((?:\\[\s\S]|[^\\[\]])+)\]:\s+(\S+)/gm;
+const REFERENCE = /\[((?:\\[\s\S]|[^\\[\]])*)\]\[((?:\\[\s\S]|[^\\[\]])*)\]/g;
 
 function headings(text: string) {
   const anchors = new Set<string>();
@@ -33,20 +34,33 @@ function headings(text: string) {
   return anchors;
 }
 
-function resolveReferences(file: string, text: string, errors: string[]) {
-  const key = (label: string) => label.trim().toLowerCase().replace(/\s+/g, " ");
-  const definitions = new Map<string, string>();
-  for (const [, name, target] of text.matchAll(/^ {0,3}\[([^\]\n]+)\]:[ \t]+(\S+)/gm)) {
-    const label = key(name!);
-    if (!definitions.has(label)) definitions.set(label, target!);
+function linkTargets(file: string, text: string, errors: string[]) {
+  const label = (name: string) => name.trim().replace(/\s+/g, " ");
+  const definitions = new Set<string>();
+  const references = new Set<string>();
+  const targets = new Set<string>();
+  // A label can wrap within a paragraph. Its definition can appear anywhere in the file.
+  const prose = text
+    .replace(/^ {0,3}(?:> ?)+/gm, "")
+    .replace(/^ {0,3}#{1,6}(?=[ \t]|$).*$/gm, "\n\n$&\n\n");
+  for (const block of prose.split(/\r?\n[ \t]*\r?\n/)) {
+    // A code span ends at a run of exactly as many backticks as opened it.
+    const paragraph = block.replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, "");
+    for (const [, target] of paragraph.matchAll(LINK)) targets.add(target!);
+    for (const [, name, target] of paragraph.matchAll(DEFINITION)) {
+      definitions.add(label(name!).toLowerCase());
+      targets.add(target!);
+    }
+    for (const [, title, name] of paragraph.matchAll(REFERENCE)) {
+      references.add(label(name || title!));
+    }
   }
-  return text.replace(REFERENCE, (link, title, name) => {
-    const label = name || title;
-    const target = definitions.get(key(label));
-    if (target) return `[${title}](${target})`;
-    errors.push(`${file} has no definition for [${label}]. Add the link or correct the label`);
-    return link;
-  });
+  for (const name of references) {
+    if (!definitions.has(name.toLowerCase())) {
+      errors.push(`${file} has no definition for [${name}]. Add the link or correct the label`);
+    }
+  }
+  return targets;
 }
 
 function linkedFile(file: string, target: string) {
@@ -57,13 +71,12 @@ function linkedFile(file: string, target: string) {
 
 function checkLinks(
   file: string,
-  text: string,
+  targets: Set<string>,
   paths: Set<string>,
   anchors: Map<string, Set<string>>,
   errors: string[],
 ) {
-  for (const [, inline, definition] of text.matchAll(LINK)) {
-    const target = (inline ?? definition)!;
+  for (const target of targets) {
     if (EXTERNAL.test(target)) continue;
     const [, fragment] = target.split("#");
     const to = linkedFile(file, target);
@@ -110,7 +123,7 @@ function checkRecipe(file: string, text: string, errors: string[]) {
 export function checkGuides(files: ReadonlyMap<string, string>): string[] {
   const errors: string[] = [];
   const paths = new Set<string>();
-  const docs = new Map<string, string>();
+  const docs = new Map<string, Set<string>>();
   const anchors = new Map<string, Set<string>>();
   for (const [file, text] of files) {
     if (OUTSIDE.test(file)) continue;
@@ -121,12 +134,12 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
       );
     }
     if (!file.endsWith(".md")) continue;
-    const prose = text.replace(/^ *(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1 *$/gm, "");
+    const prose = text.replace(/^ *((?:> *)*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1\2[ \t]*$/gm, "");
     if (dirname(file) === RECIPES && file !== `${RECIPES}/README.md`) {
       checkRecipe(file, prose, errors);
     }
     anchors.set(file, headings(prose));
-    docs.set(file, resolveReferences(file, prose.replace(/`[^`\n]*`/g, ""), errors));
+    docs.set(file, linkTargets(file, prose, errors));
   }
   for (const required of ["AGENTS.md", "CLAUDE.md"]) {
     if (!docs.has(required)) errors.push(`${required} is missing. Restore the tracked file`);
@@ -137,8 +150,8 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
       'CLAUDE.md must start with @AGENTS.md. Put anything else under one "## Claude only" heading',
     );
   }
-  for (const [file, text] of docs) {
-    checkLinks(file, text, paths, anchors, errors);
+  for (const [file, targets] of docs) {
+    checkLinks(file, targets, paths, anchors, errors);
   }
   return [...new Set(errors)];
 }
