@@ -10,6 +10,7 @@ import { loadShops } from "@/db/shops";
 import { answerPlaces } from "@/lib/places-endpoint";
 import { openTestDatabase, resetShops } from "./db";
 import { onLinux } from "./linux-only";
+import { ADJUNTAS_ZIP, OWASSO, startPhoton } from "./photon-server";
 import { testShops } from "./search-fixtures";
 
 const run = promisify(execFile);
@@ -45,6 +46,7 @@ it.runIf(linux)("keeps the search daemon on the running release and the saved da
 
 it("requires usable places and shops, HTTP 200 and no-store before promotion", async () => {
   const database = await openTestDatabase();
+  const photon = await startPhoton({ "Owasso, OK": [OWASSO], "00601": [ADJUNTAS_ZIP] });
   let fault = "";
   let health = '{"ok":true}';
   async function replyTo(request: IncomingMessage, response: ServerResponse) {
@@ -92,6 +94,7 @@ it("requires usable places and shops, HTTP 200 and no-store before promotion", a
     await expect(check()).rejects.toMatchObject({ code: 1 });
   } finally {
     server.close();
+    await photon.stop();
     await database.close();
   }
 }, 30_000);

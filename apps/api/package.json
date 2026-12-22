@@ -33,6 +33,7 @@
     "searchd:serve": "searchd/target/release/lcb-search serve",
     "scryfall:search": "tsx src/tools/scryfall-search.ts",
     "scryfall:get": "tsx src/tools/scryfall-get.ts",
+    "places:index": "tsx src/tools/places-index.ts",
     "side-by-side": "tsx src/tools/side-by-side.ts",
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
     "bench:suggest": "tsx src/tools/suggest-bench.ts",

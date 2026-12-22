@@ -4,7 +4,7 @@ A player chooses a city or ZIP, checks nearby shops and uses the same area to fi
 
 ## Sub-features
 
-- `places` offers up to eight choices, exact matches before prefixes.
+- `places` offers up to eight choices, best match first.
 - `shops-list` lists all listed shops by slug without an area.
 - `shops-go-path` gives each shop a [shop link](go.md).
 - `shops-area` sorts counted shops by distance, then slug.
@@ -25,7 +25,7 @@ List shops at `GET /api/shops`. [Choose an area](../../../../docs/api/README.md#
 
 Preconditions:
 
-- Use a disposable Postgres-only copy with all stock made up. Include Lightning Bolt near the test ZIP. Run `$V launch`, then `$V web prod`. Read `BASE` and `RUN` from a passing [doctor](../SKILL.md#api-server).
+- Use a disposable Postgres-only copy with all stock made up. Include Lightning Bolt near the test ZIP. Run `$V launch`, then `$V web prod`, then `$V web start prod LCB_PHOTON_URL=<address>` with your own [Photon](../../../../deploy/dev/README.md#place-lookup). Start it on a spare port from a `places:index --out` build. Without it, only `places` fails. Read `BASE` and `RUN` from a passing [doctor](../SKILL.md#api-server).
 - Use only synthetic inputs and pasted decks. Never submit a deck link. Keep place queries and replies out of storage. Use the production build because dev can log URLs.
 
 **List and schedule.** Compare the reply with the rows below. Require 200, `ok: true` and `Cache-Control: no-store`. Check that header on refusals too.
@@ -59,6 +59,8 @@ places Springfield
 mo=$(places 'Springfield, MO')
 jq . <<<"$mo"
 places 'Owasso, TX'
+places 'Butler, OK'
+places Unlistedville
 places '???'
 places 'Owasso, OK'
 places 00601
@@ -66,11 +68,11 @@ zip=$(places 74104)
 jq . <<<"$zip"
 ```
 
-Expect 200 and `no-store`. Compare choices with [local places](../../../../apps/api/data/places.tsv).
+Expect 200 and `no-store`. Compare choices with a map.
 
 - Owas offers Owasso (`kind: "city"`, state OK). For Springfield, check the eight-choice cap and narrow to MO. Never pick the first ambiguous result automatically.
-- Owasso, TX gives `ok: true, places: []`. Unusable text gives `ok: false` and `unreadable-place`. Neither selects an area. See [place tests](../../../../apps/api/test/places-endpoint.test.ts) for malformed bodies.
-- ZIPs have `kind: "zip"`, null state and a text name including any leading zeros.
+- Owasso, TX offers only similar Texas names, never the Oklahoma city. `Unlistedville` gives `ok: true, places: []`. Butler, OK gives two places with different counties. Unusable text gives `ok: false` and `unreadable-place`. Neither selects an area. See [place tests](../../../../apps/api/test/places-endpoint.test.ts) for malformed bodies.
+- ZIPs have `kind: "zip"`, their city and state, and a text name including any leading zeros.
 
 **Use the chosen ZIP.** Send the selected latitude, longitude and positive radius separately from the card query.
 
