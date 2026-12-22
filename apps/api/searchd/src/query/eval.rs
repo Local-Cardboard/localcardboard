@@ -61,7 +61,7 @@ fn mark_into(need: &mut [u64], col: &[i32], dom: &[u64]) {
 }
 
 fn broad(q: &Q, dom: &[u64]) -> bool {
-    2 * dom.iter().map(|x| x.count_ones() as usize).sum::<usize>() > q.n
+    2 * bits::count(dom) > q.n
 }
 
 fn marked(col: &[i32], dom: &[u64], n: usize) -> Bits {
@@ -354,6 +354,96 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     seen
 }
 
+/// Substring search with no setup cost, for scanning short card names directly.
+#[inline]
+fn holds_bytes(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    let Some(limit) = hay.len().checked_sub(needle.len()) else {
+        return false;
+    };
+    let end = limit + 1;
+    let mut at = 0;
+    while let Some(pos) = memchr::memchr(first, &hay[at..end]) {
+        let start = at + pos + 1;
+        if hay[start..start + rest.len()] == *rest {
+            return true;
+        }
+        at = start;
+    }
+    false
+}
+
+struct PlainScan<'a> {
+    folded: &'a [u8],
+    matched: &'a [u8],
+    trigram: bool,
+    more: bool,
+    target: u8,
+    last_fn: (i32, bool),
+    last_nm: (i32, bool),
+}
+
+/// Evaluates one non-zero word of `dom`; kept out of line so the outer zero-word scan
+/// stays spill-free.
+#[inline(never)]
+fn name_plain_word(q: &mut Q, w: usize, mut m: u64, scan: &mut PlainScan<'_>) -> Res<u64> {
+    let c = q.c;
+    let cached = |id: i32, needle: &[u8], last: &mut (i32, bool)| {
+        if id < 0 {
+            return NUL;
+        }
+        if id == last.0 {
+            return tri(last.1);
+        }
+        let hit = holds_bytes(loaded::text(c, id as usize), needle);
+        *last = (id, hit);
+        tri(hit)
+    };
+    let mut acc = 0u64;
+    while m != 0 {
+        q.clock.tick()?;
+        let low = m.isolate_lowest_one();
+        let i = w << 6 | m.trailing_zeros() as usize;
+        m ^= low;
+        let in_name = cached(c.p_folded_name[i], scan.folded, &mut scan.last_fn);
+        let name_more = if scan.more && in_name != F {
+            cached(c.p_name_matched[i], scan.matched, &mut scan.last_nm)
+        } else {
+            T
+        };
+        let shown = c.p_flavor_present[i];
+        let (in_flavor, flavor_more) = if shown == F {
+            (F, T)
+        } else {
+            let fl = of_id(c.p_flavor_folded[i], |id| {
+                holds_bytes(loaded::text(c, id), scan.folded)
+            });
+            let fm = if scan.more && fl != F {
+                of_id(c.p_flavor_whole_matched[i], |id| {
+                    holds_bytes(loaded::text(c, id), scan.matched)
+                })
+            } else {
+                T
+            };
+            (fl, fm)
+        };
+        if super::name_index::plain_tri(
+            shown,
+            scan.trigram,
+            in_name,
+            in_flavor,
+            name_more,
+            flavor_more,
+        ) == scan.target
+        {
+            acc |= low;
+        }
+    }
+    Ok(acc)
+}
+
 pub(crate) fn name_plain_scan(
     q: &mut Q,
     folded: &[u8],
@@ -363,40 +453,36 @@ pub(crate) fn name_plain_scan(
     dom: &[u64],
     want: bool,
 ) -> Res<Bits> {
-    let c = q.c;
-    let s = q.strings();
-    let mut nf = vec![0; s.div_ceil(64)];
-    mark_into(&mut nf, c.p_folded_name, dom);
-    mark_into(&mut nf, c.p_flavor_folded, dom);
-    let vf = holding(q, &nf, folded)?;
-    let vm = if more {
-        let mut nm = vec![0; s.div_ceil(64)];
-        mark_into(&mut nm, c.p_name_matched, dom);
-        mark_into(&mut nm, c.p_flavor_whole_matched, dom);
-        holding(q, &nm, matched)?
-    } else {
-        Vec::new()
+    q.clock.check()?;
+    let mut out = vec![0u64; q.w];
+    let mut scan = PlainScan {
+        folded,
+        matched,
+        trigram,
+        more,
+        target: if want { T } else { F },
+        last_fn: (-1, false),
+        last_nm: (-1, false),
     };
-    each(q.w, q.clock.deadline(), dom, want, |i| {
-        let in_name = of_id(c.p_folded_name[i], |id| get(&vf, id));
-        let in_flavor = of_id(c.p_flavor_folded[i], |id| get(&vf, id));
-        let (name_more, flavor_more) = if more {
-            (
-                of_id(c.p_name_matched[i], |id| get(&vm, id)),
-                of_id(c.p_flavor_whole_matched[i], |id| get(&vm, id)),
-            )
-        } else {
-            (T, T)
-        };
-        Ok(super::name_index::plain_tri(
-            c.p_flavor_present[i],
-            trigram,
-            in_name,
-            in_flavor,
-            name_more,
-            flavor_more,
-        ))
-    })
+    let (chunks, tail) = dom.as_chunks::<4>();
+    let mut w = 0usize;
+    for chunk in chunks {
+        if chunk[0] | chunk[1] | chunk[2] | chunk[3] != 0 {
+            for (off, &word) in chunk.iter().enumerate() {
+                if word != 0 {
+                    out[w + off] = name_plain_word(q, w + off, word, &mut scan)?;
+                }
+            }
+        }
+        w += 4;
+    }
+    for &word in tail {
+        if word != 0 {
+            out[w] = name_plain_word(q, w, word, &mut scan)?;
+        }
+        w += 1;
+    }
+    Ok(out)
 }
 
 /// The type words both patterns look for, or None if either looks for anything else. A
@@ -1123,5 +1209,192 @@ mod tests {
         })
         .unwrap();
         assert_eq!(ones(&done_f).count(), 32 * dom.len());
+    }
+
+    #[test]
+    fn direct_name_scan_matches_marked_scan_on_all_three_valued_cases() {
+        use serde_json::json;
+
+        use crate::intern::{Strings, remap};
+        use crate::testing::{blank_sections, open, put_strings};
+
+        struct Row(
+            Option<&'static str>,
+            Option<&'static str>,
+            u8,
+            Option<&'static str>,
+            Option<&'static str>,
+        );
+        let rows = [
+            Row(Some("urzas saga"), Some("urza's saga"), F, None, None),
+            Row(Some("urzas saga"), Some("urza's saga"), F, None, None),
+            Row(Some("urzas saga"), Some("urzas saga"), F, None, None),
+            Row(Some("urzas saga"), None, F, None, None),
+            Row(None, Some("urza's saga"), F, None, None),
+            Row(
+                Some("zilortha"),
+                Some("zilortha"),
+                T,
+                Some("godzilla king"),
+                Some("godzilla, king"),
+            ),
+            Row(
+                Some("zilortha"),
+                Some("zilortha"),
+                T,
+                Some("godzilla king"),
+                Some("godzilla king"),
+            ),
+            Row(
+                Some("zilortha"),
+                Some("zilortha"),
+                F,
+                Some("godzilla king"),
+                Some("godzilla, king"),
+            ),
+            Row(
+                Some("unsure"),
+                Some("unsure"),
+                NUL,
+                Some("godzilla king"),
+                Some("godzilla, king"),
+            ),
+            Row(Some("unsure"), Some("unsure"), NUL, None, None),
+            Row(None, None, T, Some("godzilla king"), None),
+            Row(None, None, T, None, Some("godzilla, king")),
+            Row(None, None, NUL, None, None),
+            Row(
+                Some("lightning bolt"),
+                Some("lightning bolt"),
+                F,
+                None,
+                None,
+            ),
+        ];
+        let (mut card, stock) = blank_sections(rows.len());
+        let mut strings = Strings::default();
+        for (i, Row(f, m, p, ff, fm)) in rows.iter().enumerate() {
+            card.p_folded_name[i] = strings.opt(*f);
+            card.p_name_matched[i] = strings.opt(*m);
+            card.p_flavor_present[i] = *p;
+            card.p_flavor_folded[i] = strings.opt(*ff);
+            card.p_flavor_whole_matched[i] = strings.opt(*fm);
+        }
+        let new_id = put_strings(&mut card, strings);
+        for col in [
+            &mut card.p_folded_name,
+            &mut card.p_name_matched,
+            &mut card.p_flavor_folded,
+            &mut card.p_flavor_whole_matched,
+        ] {
+            remap(col, &new_id);
+        }
+        let (_dir, loaded) = open(card, stock);
+        let (card, stock) = (loaded.card_view().unwrap(), loaded.stock().unwrap());
+        let mut q = Q::new(
+            &loaded,
+            &card,
+            &stock,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(60)),
+        )
+        .unwrap();
+
+        let doms = [
+            q.zeros(),
+            vec![0b0000_0000_0000_0111u64],
+            vec![0b0010_1010_1010_1010u64],
+            q.all(),
+        ];
+        let needles: [(&[u8], &[u8]); 5] = [
+            (b"urzas", b"urza's"),
+            (b"godzilla", b"godzilla,"),
+            (b"bolt", b"bolt"),
+            (b"", b""),
+            (b"missing", b"missing"),
+        ];
+        assert!(holds_bytes(b"aaab", b"aab"));
+        assert!(!holds_bytes(b"aa", b"aaa"));
+        assert!(holds_bytes(b"", b""));
+        assert!(holds_bytes(b"a", b"a"));
+
+        let marked = |q: &mut Q,
+                      folded: &[u8],
+                      matched: &[u8],
+                      trigram: bool,
+                      more: bool,
+                      dom: &[u64],
+                      want: bool| {
+            let c = q.c;
+            let s = q.strings();
+            let mut nf = vec![0; s.div_ceil(64)];
+            mark_into(&mut nf, c.p_folded_name, dom);
+            mark_into(&mut nf, c.p_flavor_folded, dom);
+            let vf = holding(q, &nf, folded).unwrap();
+            let vm = if more {
+                let mut nm = vec![0; s.div_ceil(64)];
+                mark_into(&mut nm, c.p_name_matched, dom);
+                mark_into(&mut nm, c.p_flavor_whole_matched, dom);
+                holding(q, &nm, matched).unwrap()
+            } else {
+                Vec::new()
+            };
+            each(q.w, q.clock.deadline(), dom, want, |i| {
+                let in_name = of_id(c.p_folded_name[i], |id| get(&vf, id));
+                let in_flavor = of_id(c.p_flavor_folded[i], |id| get(&vf, id));
+                let (name_more, flavor_more) = if more {
+                    (
+                        of_id(c.p_name_matched[i], |id| get(&vm, id)),
+                        of_id(c.p_flavor_whole_matched[i], |id| get(&vm, id)),
+                    )
+                } else {
+                    (T, T)
+                };
+                Ok(crate::query::name_index::plain_tri(
+                    c.p_flavor_present[i],
+                    trigram,
+                    in_name,
+                    in_flavor,
+                    name_more,
+                    flavor_more,
+                ))
+            })
+            .unwrap()
+        };
+
+        for dom in &doms {
+            for &(folded, matched) in &needles {
+                for trigram in [false, true] {
+                    for more in [false, true] {
+                        for want in [false, true] {
+                            let direct =
+                                name_plain_scan(&mut q, folded, matched, trigram, more, dom, want)
+                                    .unwrap();
+                            let want_bits =
+                                marked(&mut q, folded, matched, trigram, more, dom, want);
+                            assert_eq!(direct, want_bits, "{trigram} {more} {want}");
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut expired = Q::new(
+            &loaded,
+            &card,
+            &stock,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::ZERO),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(
+            name_plain_scan(&mut expired, b"bolt", b"bolt", true, false, &doms[0], true).err(),
+            Some(Stop::TimedOut)
+        );
+        assert_eq!(
+            name_plain_scan(&mut expired, b"bolt", b"bolt", true, false, &doms[1], true).err(),
+            Some(Stop::TimedOut)
+        );
     }
 }
