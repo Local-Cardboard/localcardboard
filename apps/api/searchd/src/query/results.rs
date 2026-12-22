@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 use serde_json::Value;
 
 use super::runs::Cards;
-use super::{Bits, F, NUL, Q, Res, T, get, need_num, ones};
+use super::{Bits, F, NUL, Q, Res, T, bits, get, need_num, ones};
 use crate::geo;
 use crate::layout::{CardView, StockView};
 
@@ -78,13 +78,15 @@ impl Area {
         order
     }
 
-    /// The rows any shop inside has, from a bitset of `words` words per shop.
-    pub fn union(&self, by_shop: &[u64], words: usize) -> Bits {
+    /// The rows any shop inside has, from a bitset per shop and one of every shop's rows.
+    pub fn union(&self, by_shop: &[u64], every: impl FnOnce() -> Bits) -> Bits {
+        if self.inside.iter().all(|&inside| inside) {
+            return every();
+        }
+        let words = by_shop.len() / self.inside.len();
         let mut any = vec![0; words];
         for k in ones_of(&self.inside) {
-            for (any, &word) in any.iter_mut().zip(&by_shop[k * words..(k + 1) * words]) {
-                *any |= word;
-            }
+            bits::or(&mut any, &by_shop[k * words..(k + 1) * words]);
         }
         any
     }

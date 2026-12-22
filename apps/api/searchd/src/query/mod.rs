@@ -1,3 +1,4 @@
+pub mod bits;
 pub mod decimal;
 pub mod eval;
 pub mod matcher;
@@ -114,6 +115,15 @@ pub fn set(bits: &mut [u64], i: usize) {
     bits[i >> 6] |= 1 << (i & 63);
 }
 
+/// Rows `0..n`.
+pub fn ones_below(n: usize) -> Bits {
+    let mut all = vec![!0; n.div_ceil(64)];
+    if !n.is_multiple_of(64) {
+        all[n / 64] = (1 << (n % 64)) - 1;
+    }
+    all
+}
+
 pub fn ones(bits: &[u64]) -> impl Iterator<Item = usize> + '_ {
     bits.iter().enumerate().flat_map(|(w, &word)| {
         let mut m = word;
@@ -221,11 +231,7 @@ impl<'a> Q<'a> {
     }
 
     pub fn all(&self) -> Bits {
-        let mut all = vec![!0u64; self.w];
-        if !self.n.is_multiple_of(64) {
-            all[self.w - 1] = (1 << (self.n % 64)) - 1;
-        }
-        all
+        ones_below(self.n)
     }
 
     pub fn text(&self, id: usize) -> &'a [u8] {

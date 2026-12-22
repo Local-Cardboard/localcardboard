@@ -1,13 +1,15 @@
 //! Runs of neighbouring rows that belong together: a card's printings, or a printing's
 //! stock lines. Whole-word arithmetic finds the runs a bitset touches.
 
-use super::{ones, set};
+use super::{bits, set};
 use crate::layout::{CardView, StockView};
 
 /// Rows `0..n` split into runs, by a bit at each run's first row and one at its last.
 pub struct Runs {
     first: Vec<u64>,
     last: Vec<u64>,
+    /// The words no run ends in.
+    open: Vec<usize>,
 }
 
 impl Runs {
@@ -21,40 +23,18 @@ impl Runs {
             }
             start = end;
         }
-        Runs { first, last }
+        let open = (0..last.len()).filter(|&w| last[w] == 0).collect();
+        Runs { first, last, open }
     }
 
-    /// Calls `each` with every word of the first row `rows` holds in each run.
-    ///
-    /// Adding a bit at a run's start to the rows it doesn't hold carries up to the first
-    /// row it does. A run's last row counts as held, which stops the carry there.
-    #[inline]
-    fn first_words(&self, rows: &[u64], mut each: impl FnMut(usize, u64)) {
-        let mut carry = false;
-        for (w, ((&held, &first), &last)) in
-            rows.iter().zip(&self.first).zip(&self.last).enumerate()
-        {
-            let sum;
-            (sum, carry) = (!(held | last)).carrying_add(first, carry);
-            each(w, sum & held);
-        }
+    /// The first row `rows` holds in each run, and how many runs that is.
+    pub fn firsts(&self, rows: &[u64]) -> (Vec<u64>, usize) {
+        bits::first_of_runs(rows, &self.first, &self.last, &self.open)
     }
 
     /// How many runs `rows` touches.
     pub fn count(&self, rows: &[u64]) -> usize {
-        let mut count = 0;
-        self.first_words(rows, |_, word| count += word.count_ones() as usize);
-        count
-    }
-
-    /// The first row `rows` holds in each run, and how many there are.
-    pub fn firsts(&self, rows: &[u64]) -> (Vec<u64>, usize) {
-        let (mut firsts, mut count) = (Vec::with_capacity(rows.len()), 0);
-        self.first_words(rows, |_, word| {
-            count += word.count_ones() as usize;
-            firsts.push(word);
-        });
-        (firsts, count)
+        self.firsts(rows).1
     }
 
     /// The first row of the run holding `row`.
@@ -149,21 +129,24 @@ impl Lines {
     }
 
     /// The printings with a line in `lines`.
-    pub fn printings(&self, s: &StockView, lines: &[u64], words: usize) -> Vec<u64> {
-        let mut printings = vec![0; words];
-        self.runs.first_words(lines, |w, word| {
-            for l in ones(&[word]) {
-                set(&mut printings, s.stock_printing[w * 64 + l] as usize);
-            }
-        });
-        printings
+    pub fn printings(&self, s: &StockView, lines: &[u64]) -> Vec<u64> {
+        let packed = bits::pack_runs(lines, &self.runs.first, &self.runs.last);
+        bits::unpack(&packed, s.stock_with_lines)
+    }
+
+    /// Every line of `printings`.
+    pub fn lines(&self, s: &StockView, printings: &[u64]) -> Vec<u64> {
+        let packed = bits::pack(printings, s.stock_with_lines);
+        bits::fill_runs(&packed, &self.runs.first, &self.runs.last)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::get;
+    use crate::query::{get, ones};
+    use crate::stock::index_lines;
+    use crate::testing::empty_sections;
 
     /// A repeatable stream of random numbers.
     fn random(mut seed: u64) -> impl FnMut() -> u64 {
@@ -204,6 +187,44 @@ mod tests {
                 let (firsts, count) = runs.firsts(&rows);
                 assert_eq!(ones(&firsts).collect::<Vec<_>>(), want);
                 assert_eq!((count, runs.count(&rows)), (want.len(), want.len()));
+            }
+        }
+    }
+
+    #[test]
+    fn finds_the_printings_of_lines_and_the_lines_of_printings() {
+        let mut next = random(11);
+        for most in [1, 4, 200] {
+            for _ in 0..50 {
+                let printings = 700 + next() as usize % 100;
+                let (mut stock, words) = (empty_sections().1, printings.div_ceil(64));
+                stock.shop_id = vec![1];
+                for i in 0..printings {
+                    let lines = (next() as usize % 2) * (next() as usize % most + 1);
+                    stock.stock_printing.extend(vec![i as u32; lines]);
+                }
+                stock.stock_shop = vec![0; stock.stock_printing.len()];
+                index_lines(&mut stock, printings);
+                let s = stock.view();
+                let by_printing = Lines::of(&s);
+
+                let of = &stock.stock_printing;
+                let picked: Vec<u64> = (0..of.len().div_ceil(64))
+                    .map(|_| next() & next())
+                    .collect();
+                let mut want = vec![0; words];
+                let mut lines = vec![0; picked.len()];
+                for l in (0..of.len()).filter(|&l| get(&picked, l)) {
+                    set(&mut lines, l);
+                    set(&mut want, of[l] as usize);
+                }
+                assert_eq!(by_printing.printings(&s, &lines), want);
+
+                let mut every = vec![0; lines.len()];
+                for l in (0..of.len()).filter(|&l| get(&want, of[l] as usize)) {
+                    set(&mut every, l);
+                }
+                assert_eq!(by_printing.lines(&s, &want), every);
             }
         }
     }

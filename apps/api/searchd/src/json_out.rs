@@ -1,5 +1,10 @@
 use std::io::Write;
 
+/// True for a byte `str` writes as an escape.
+pub fn is_escaped(b: u8) -> bool {
+    b < 0x20 || b == b'"' || b == b'\\'
+}
+
 pub fn str(out: &mut Vec<u8>, s: &[u8]) {
     out.push(b'"');
     let mut from = 0;
@@ -33,16 +38,18 @@ pub fn str_or_null(out: &mut Vec<u8>, s: Option<&[u8]>) {
 }
 
 pub fn uuid(out: &mut Vec<u8>, bytes: &[u8; 16]) {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    out.push(b'"');
-    for (k, &b) in bytes.iter().enumerate() {
-        if matches!(k, 4 | 6 | 8 | 10) {
-            out.push(b'-');
-        }
-        out.push(HEX[usize::from(b >> 4)]);
-        out.push(HEX[usize::from(b & 15)]);
+    let digit = |n: u8| n + if n < 10 { b'0' } else { b'a' - 10 };
+    let mut hex = [0; 32];
+    for (pair, &b) in hex.as_chunks_mut::<2>().0.iter_mut().zip(bytes) {
+        *pair = [digit(b >> 4), digit(b & 15)];
     }
-    out.push(b'"');
+    let mut text = *b"\"........-....-....-....-............\"";
+    text[1..9].copy_from_slice(&hex[..8]);
+    text[10..14].copy_from_slice(&hex[8..12]);
+    text[15..19].copy_from_slice(&hex[12..16]);
+    text[20..24].copy_from_slice(&hex[16..20]);
+    text[25..37].copy_from_slice(&hex[20..]);
+    out.extend_from_slice(&text);
 }
 
 /// Writes a float in the shortest form that reads back at its own width, or null.
@@ -64,7 +71,17 @@ pub fn iso_day(out: &mut Vec<u8>, day: i32) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    write!(out, "\"{y:04}-{m:02}-{d:02}\"").unwrap();
+    if !(0..10_000).contains(&y) {
+        write!(out, "\"{y:04}-{m:02}-{d:02}\"").unwrap();
+        return;
+    }
+    let digit = |n: i64| b'0' + (n % 10) as u8;
+    let mut text = *b"\"yyyy-mm-dd\"";
+    (text[1], text[2], text[3], text[4]) =
+        (digit(y / 1000), digit(y / 100), digit(y / 10), digit(y));
+    (text[6], text[7]) = (digit(m / 10), digit(m));
+    (text[9], text[10]) = (digit(d / 10), digit(d));
+    out.extend_from_slice(&text);
 }
 
 pub fn integer(out: &mut Vec<u8>, mut n: u64) {
@@ -108,6 +125,11 @@ mod tests {
             text(|o| str(o, "a\"b\\c\nd\u{1}é".as_bytes())),
             r#""a\"b\\c\nd\u0001é""#
         );
+        for b in 0..=u8::MAX {
+            let mut written = Vec::new();
+            str(&mut written, &[b]);
+            assert_eq!(is_escaped(b), written != [b'"', b, b'"'], "{b}");
+        }
         assert_eq!(
             text(|o| uuid(
                 o,
@@ -123,6 +145,9 @@ mod tests {
         assert_eq!(text(|o| iso_day(o, 0)), r#""1970-01-01""#);
         assert_eq!(text(|o| iso_day(o, 20_429)), r#""2025-12-07""#);
         assert_eq!(text(|o| iso_day(o, -1)), r#""1969-12-31""#);
+        assert_eq!(text(|o| iso_day(o, 2_932_896)), r#""9999-12-31""#);
+        assert_eq!(text(|o| iso_day(o, 2_932_897)), r#""10000-01-01""#);
+        assert_eq!(text(|o| iso_day(o, -719_529)), r#""-001-12-31""#);
         assert_eq!(text(|o| integer(o, 0)), "0");
         assert_eq!(text(|o| integer(o, u64::MAX)), u64::MAX.to_string());
         assert_eq!(text(|o| price(o, 1205)), r#""12.05""#);

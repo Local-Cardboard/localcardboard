@@ -90,6 +90,7 @@ mod tests {
         c.illus_print_items = vec![0, 2, 2, 4];
         c.image_off = vec![0, 1, 2, 4, 5, 6, 7];
         c.image_json = b"abccdef".to_vec();
+        c.fill_empty(is_printing_column, 6);
 
         let place = by_name(&mut c);
 

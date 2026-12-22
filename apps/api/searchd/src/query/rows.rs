@@ -3,15 +3,28 @@
 use super::results::Area;
 use super::{Q, get};
 use crate::json_out;
-use crate::layout::StockView;
+use crate::layout::{STR_NEEDS_ESCAPES, StockView};
 
 /// About how long a row is without its images.
 pub const ROW_BYTES: usize = 256;
 
+fn string(q: &Q, id: i32, out: &mut Vec<u8>) {
+    let Ok(id) = usize::try_from(id) else {
+        out.extend_from_slice(b"null");
+        return;
+    };
+    if q.c.str_flags[id] & STR_NEEDS_ESCAPES != 0 {
+        json_out::str(out, q.text(id));
+        return;
+    }
+    out.push(b'"');
+    out.extend_from_slice(q.text(id));
+    out.push(b'"');
+}
+
 /// Writes the part of a row every search gives alike, leaving the row open.
 pub fn write_printing(q: &Q, i: usize, in_stock: &[u64], out: &mut Vec<u8>) {
     let c = q.c;
-    let text = |id: i32| (id >= 0).then(|| q.text(id as usize));
     out.push(b'[');
     json_out::uuid(out, &c.card_key[c.p_card[i] as usize]);
     out.extend_from_slice(if c.p_oracle_null[i] != 0 {
@@ -19,13 +32,13 @@ pub fn write_printing(q: &Q, i: usize, in_stock: &[u64], out: &mut Vec<u8>) {
     } else {
         b",1,"
     });
-    json_out::str_or_null(out, text(c.p_name[i]));
+    string(q, c.p_name[i], out);
     out.push(b',');
     json_out::uuid(out, &c.p_sid[i]);
     out.push(b',');
-    json_out::str_or_null(out, text(c.p_set_code[i]));
+    string(q, c.p_set_code[i], out);
     out.push(b',');
-    json_out::str_or_null(out, text(c.p_collector_number[i]));
+    string(q, c.p_collector_number[i], out);
     out.push(b',');
     json_out::iso_day(out, c.p_released[i]);
     out.extend_from_slice(if get(in_stock, i) { b",1" } else { b",0" });

@@ -13,7 +13,9 @@ use super::rows::{Prices, ROW_BYTES, write_printing};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
 use super::sort::{Order, Sort, by_name};
 use super::tree::{Leaf, Node, eval_pair, eval_part, leaf_tri};
-use super::{Bits, Memo, Q, Res, Stop, fail, flag, need, need_arr, need_str, number, ones};
+use super::{
+    Bits, Memo, Q, Res, Stop, bits, fail, flag, need, need_arr, need_str, number, ones, ones_below,
+};
 use crate::json_out;
 
 /// As long as Postgres gives a did-you-mean (SUGGESTION_TIME_LIMIT_MS in names.ts).
@@ -42,7 +44,6 @@ fn lookup<T: Copy>(v: &str, names: &[(&str, T)], what: &str) -> Res<T> {
 
 pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let (c, s) = (q.c, q.s);
-    let (w, wl) = (q.w, q.wl);
     let leaves = need_arr(req, "leaves")?
         .iter()
         .map(|lv| {
@@ -122,37 +123,28 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let area = Area::read(q, req)?;
 
     let extras_all = flag(req, "extrasAll");
-    let allowed: Bits = (c.bits_shown.iter().zip(c.bits_extra))
-        .map(|(&shown, &extra)| if extras_all { shown } else { shown & !extra })
-        .collect();
+    let mut allowed = c.bits_shown.to_vec();
+    if !extras_all {
+        bits::and_not(&mut allowed, c.bits_extra);
+    }
     let allowed = Rc::new(allowed);
-    let printing_side = eval_part(q, &tree, &leaves, &allowed)?;
-    let mut matching: Bits = (printing_side.t.iter().zip(allowed.iter()))
-        .map(|(t, allowed)| t & allowed)
-        .collect();
+    let mut matching = eval_part(q, &tree, &leaves, &allowed)?.t.to_vec();
+    bits::and(&mut matching, &allowed);
     let found = if flag(req, "copy") {
-        let in_area = Rc::new(area.union(s.stock_shop_bits, wl));
-        let pair = eval_pair(q, &tree, &leaves, &in_area)?;
-        let fitting: Bits = (pair.t.iter().zip(in_area.iter()))
-            .map(|(t, inside)| t & inside)
-            .collect();
-        let mut in_stock = q.loaded.lines_by_printing.printings(s, &fitting, w);
-        for ((stocked, matching), allowed) in
-            in_stock.iter_mut().zip(&mut matching).zip(allowed.iter())
-        {
-            *stocked &= allowed;
-            *matching |= *stocked;
-        }
+        let in_area = Rc::new(area.union(s.stock_shop_bits, || ones_below(q.loaded.lines)));
+        let mut fitting = eval_pair(q, &tree, &leaves, &in_area)?.t.to_vec();
+        bits::and(&mut fitting, &in_area);
+        let mut in_stock = q.loaded.lines_by_printing.printings(s, &fitting);
+        bits::and(&mut in_stock, &allowed);
+        bits::or(&mut matching, &in_stock);
         Found {
             matching,
             in_stock,
             fitting: Some(fitting),
         }
     } else {
-        let mut in_stock = area.union(s.stock_shop_printings, w);
-        for (stocked, matching) in in_stock.iter_mut().zip(&matching) {
-            *stocked &= matching;
-        }
+        let mut in_stock = area.union(s.stock_shop_printings, || s.stock_with_lines.to_vec());
+        bits::and(&mut in_stock, &matching);
         Found {
             matching,
             in_stock,
@@ -169,12 +161,11 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     let (matching, in_stock) = (&found.matching, &found.in_stock);
     let listed = if unstocked { matching } else { in_stock };
-    let count = |bits: &[u64]| bits.iter().map(|x| x.count_ones() as usize).sum::<usize>();
     let (mut firsts, mut arts) = (Vec::new(), Vec::new());
     let total;
     match unique {
         Unique::Cards => (firsts, total) = cards.runs.firsts(listed),
-        Unique::Prints => total = count(listed),
+        Unique::Prints => total = bits::count(listed),
         Unique::Art => {
             arts = one_of_each_art(q, &pick, listed, in_stock);
             total = arts.len();
@@ -185,7 +176,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     } else {
         let results = match unique {
             Unique::Cards => cards.runs.count(matching),
-            Unique::Prints => count(matching),
+            Unique::Prints => bits::count(matching),
             Unique::Art => count_arts(q, matching),
         };
         results - total

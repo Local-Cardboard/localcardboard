@@ -1,5 +1,5 @@
 use crate::format::{Place, Snapshot, Writer};
-use crate::{Error, Result};
+use crate::{Error, Result, json_out};
 
 /// True for a section holding one row per printing.
 pub fn is_printing_column(name: &str) -> bool {
@@ -36,6 +36,14 @@ macro_rules! sections {
             #[cfg(test)]
             pub fn view(&self) -> $view<'_> {
                 $view { $($field: &self.$field,)* }
+            }
+
+            /// Gives every empty section `chosen` names `rows` rows of zeros.
+            #[cfg(test)]
+            pub fn fill_empty(&mut self, chosen: impl Fn(&str) -> bool, rows: usize) {
+                $(if chosen($name) && self.$field.is_empty() {
+                    self.$field = vec![bytemuck::Zeroable::zeroed(); rows];
+                })*
             }
 
             /// Moves row `order[at]` to `at` in every section `chosen` names.
@@ -275,6 +283,16 @@ pub const META_JSON: &str = "meta_json";
 pub const STR_NOT_ASCII: u8 = 1;
 pub const STR_HOLDS_KS: u8 = 2;
 pub const STR_HOLDS_MINUS: u8 = 4;
+pub const STR_NEEDS_ESCAPES: u8 = 8;
+
+/// What a search needs to know about a string without reading it.
+pub fn string_flags(s: &str) -> u8 {
+    let flag = |holds: bool, flag: u8| if holds { flag } else { 0 };
+    flag(!s.is_ascii(), STR_NOT_ASCII)
+        | flag(s.contains(['\u{212a}', '\u{17f}']), STR_HOLDS_KS)
+        | flag(s.contains('\u{2212}'), STR_HOLDS_MINUS)
+        | flag(s.bytes().any(json_out::is_escaped), STR_NEEDS_ESCAPES)
+}
 
 pub const FINISH_NONFOIL: u8 = 1;
 pub const FINISH_FOIL: u8 = 2;
