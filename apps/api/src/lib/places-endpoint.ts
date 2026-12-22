@@ -1,53 +1,22 @@
-import { readFileSync } from "node:fs";
-import { placesRequest, type Place, type PlacesResponse } from "./contract";
+import { placesRequest, type PlacesResponse } from "./contract";
+import { getPhotonUrl, InvalidSetting } from "./env";
 import { readJsonBody } from "./json-body";
+import { findPlaces } from "./photon";
 import { refuse, refuseTooLarge } from "./refusal";
 import type { Answer } from "./request-log";
 
-function key(text: string) {
-  return text
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replaceAll(/\p{M}/gu, "")
-    .replaceAll(".", "")
-    .replaceAll(/[‘’]/g, "'")
-    .replaceAll(/[,\p{Pd}]/gu, " ")
-    .replaceAll(/\s+/g, " ");
+// The errors can name the address asked, which holds what the player typed. Log only a code.
+function reasonFor(error: unknown): string {
+  if (error instanceof InvalidSetting) return error.message;
+  if (!(error instanceof Error)) return "unknown error";
+  const { cause } = error;
+  return cause instanceof Error && "code" in cause ? String(cause.code) : error.name;
 }
 
-// Group by the first two characters so a keystroke scans only a small part of the file.
-const groups = new Map<string, { name: string; label: string; place: Place }[]>();
-const data = readFileSync(new URL("../../data/places.tsv", import.meta.url), "utf8");
-for (const line of data.trimEnd().split("\n")) {
-  const [name, state, lat, lng] = line.split("\t");
-  const place: Place = {
-    name: name!,
-    state: state || null,
-    kind: state ? "city" : "zip",
-    lat: Number(lat),
-    lng: Number(lng),
-  };
-  const normalized = key(place.name);
-  const prefix = normalized.slice(0, 2);
-  const group = groups.get(prefix) ?? [];
-  const label = state ? normalized + " " + state.toLowerCase() : normalized;
-  group.push({ name: normalized, label, place });
-  groups.set(prefix, group);
-}
-
-function matches(text: string) {
-  const comma = text.indexOf(",");
-  const wholeName = comma < 0 ? undefined : key(text.slice(0, comma));
-  const query = key(text);
-  const exact: Place[] = [];
-  const partial: Place[] = [];
-  for (const { name, label, place } of groups.get(query.slice(0, 2)) ?? []) {
-    if (wholeName !== undefined && name !== wholeName) continue;
-    if (query === name || query === label) exact.push(place);
-    else if (label.startsWith(query)) partial.push(place);
-  }
-  return [...exact, ...partial].slice(0, 8);
+function unavailable(reason: string, late = false): Answer {
+  console.error(`Place lookup is unavailable: ${reason}`);
+  const message = "Can't look up places right now. Try again later.";
+  return { ...refuse({ refusal: "unavailable", message }), late };
 }
 
 export async function answerPlaces(request: Request): Promise<Answer> {
@@ -68,9 +37,18 @@ export async function answerPlaces(request: Request): Promise<Answer> {
       message: "Enter a city or ZIP code in 100 characters or fewer.",
     });
   }
-  const body: PlacesResponse = { ok: true, places: matches(text) };
-  return {
-    response: Response.json(body, { headers: { "Cache-Control": "no-store" } }),
-    late: false,
-  };
+  try {
+    const photon = getPhotonUrl();
+    if (!photon) return unavailable("LCB_PHOTON_URL is missing");
+    const body: PlacesResponse = { ok: true, places: await findPlaces(photon, text) };
+    return {
+      response: Response.json(body, { headers: { "Cache-Control": "no-store" } }),
+      late: false,
+    };
+  } catch (error) {
+    return unavailable(
+      reasonFor(error),
+      error instanceof DOMException && error.name === "TimeoutError",
+    );
+  }
 }

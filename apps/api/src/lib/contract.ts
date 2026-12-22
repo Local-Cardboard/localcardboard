@@ -686,12 +686,15 @@ export const placesRequest = named(
 const place = named(
   z.strictObject({
     name: z.string().min(1).describe("A city name or ZIP code."),
-    state: z
-      .string()
-      .length(2)
-      .nullable()
-      .describe("Two-letter state code for a city. Null for a ZIP code."),
+    state: z.string().length(2).describe("Two-letter state code."),
     kind: z.enum(["city", "zip"]),
+    city: z.string().nullable().describe("The city a ZIP code belongs to. Null for a city."),
+    county: z
+      .string()
+      .nullable()
+      .describe(
+        "Set only when another place in the reply has the same name and state. Show it to tell them apart.",
+      ),
     lat: z.number().min(-90).max(90),
     lng: z.number().min(-180).max(180),
   }),
@@ -727,6 +730,7 @@ export const RESPONSES = {
     ),
     400: badRequest,
     413: tooLarge,
+    503: unavailable,
   },
   "GET /api/go": {
     404: notFound,

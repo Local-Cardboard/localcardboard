@@ -64,3 +64,14 @@ export function getSearchDaemon(
   }
   return { socket, fallback, standby: standby || undefined };
 }
+
+/** Where our own Photon server answers place lookups, or undefined to turn them off. */
+export function getPhotonUrl(
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const url = env.LCB_PHOTON_URL;
+  if (!url) return undefined;
+  if (!URL.canParse(url) || new URL(url).protocol !== "http:")
+    throw new InvalidSetting("LCB_PHOTON_URL must be an http:// address");
+  return url;
+}

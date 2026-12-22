@@ -354,7 +354,11 @@ export default defineConfig({
     },
     {
       files: ["apps/api/src/**", "tools/**"],
-      excludeFiles: ["apps/api/src/lib/http-client/index.ts"],
+      excludeFiles: [
+        "apps/api/src/lib/http-client/index.ts",
+        // Asks only our own Photon server. The client's errors would name what a player typed.
+        "apps/api/src/lib/photon.ts",
+      ],
       rules: {
         "local/restricted-globals": [
           "error",

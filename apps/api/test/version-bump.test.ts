@@ -19,7 +19,7 @@ describe("checkVersionBump", () => {
           "src/imports/shops.ts",
           "src/lib/http-client/moxfield.ts",
           "src/lib/moxfield/deck.ts",
-          "src/tools/gazetteer.ts",
+          "src/tools/places-index.ts",
           "src/tools/suggest-bench.ts",
           "test/scryfall-transport.test.ts",
           "docs/agents/data-sources.md",

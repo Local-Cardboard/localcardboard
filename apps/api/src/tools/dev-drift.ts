@@ -209,7 +209,6 @@ function buildInputs() {
     "src",
     "data/hidden-tags.json",
     "data/land-lists.json",
-    "data/places.tsv",
     "next.config.ts",
     "tsconfig.json",
     "package.json",

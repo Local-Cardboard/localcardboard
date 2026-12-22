@@ -2,13 +2,23 @@
   "about": "Each data source's terms, with the date they were last read. Re-read them each quarter and change this file through a PR. A null lastRead means the source still needs maintainer review.",
   "sources": [
     {
-      "source": "US Census Bureau, 2024 Gazetteer Places and ZIP Code Tabulation Areas",
+      "source": "US Census Bureau, 2024 Gazetteer Places and ZIP Code Tabulation Areas, 2020 Places by County",
       "terms": [
         "https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.html",
         "https://www.law.cornell.edu/uscode/text/17/105"
       ],
       "lastRead": "2026-12-14",
-      "whatChanged": "First read. US government works are public domain in the US under 17 USC 105. We use Census place names, state codes, ZIP area codes and representative points. We credit the Census Bureau in docs/architecture.md."
+      "whatChanged": "First read. US government works are public domain in the US under 17 USC 105. We use Census place names, state and county names, ZIP area codes and representative points. We credit the Census Bureau in docs/architecture.md."
+    },
+    {
+      "source": "GeoNames",
+      "terms": [
+        "https://www.geonames.org/export/",
+        "https://download.geonames.org/export/dump/readme.txt",
+        "https://download.geonames.org/export/zip/readme.txt"
+      ],
+      "lastRead": "2026-12-22",
+      "whatChanged": "First read. The gazetteer and postal code files are licensed under Creative Commons Attribution 4.0. The export page says \"commercial usage is allowed\" and \"You should give credit to GeoNames when using data or web services with a link or another reference to GeoNames\". The postal code readme says a link on our website to www.geonames.org is enough. The data comes \"as is\". Credit limits cover the web services, which we don't use. No limit is given for file downloads. We use US and Puerto Rico towns, ZIP codes, counties and points."
     },
     {
       "source": "Scryfall",

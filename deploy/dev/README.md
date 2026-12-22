@@ -157,6 +157,37 @@ Every normal sync then runs [search.sh](search.sh) from the release it serves, e
 
 To go back to Postgres alone, delete the installed `search.conf`, reload systemd, restart the API, then run `systemctl --user disable --now lcb-searchd.service`.
 
+## Place lookup
+
+The dev API looks up cities and ZIP codes through [Photon](https://github.com/komoot/photon) on this machine. It needs Java 21 or later at `/usr/bin/java` and `unzip`.
+**Install it before the updater reaches the first release that needs it.** Until then that release fails its checks and the old one keeps running.
+
+From a clean checkout of that release with dependencies installed, build the data and install both files:
+
+```bash
+(
+  set -eu
+  umask 077
+  npm run places:index
+  conf="$HOME/.config/systemd/user"
+  install -d -m 700 "$conf/lcb-player-api.service.d"
+  install -m 600 deploy/dev/lcb-photon.service "$conf/"
+  install -m 600 deploy/dev/places.conf "$conf/lcb-player-api.service.d/"
+  systemctl --user daemon-reload
+  systemctl --user enable --now lcb-photon.service
+)
+curl -fsS --retry 9 --retry-delay 1 --retry-connrefused http://127.0.0.1:2322/status
+```
+
+The API reads the setting when the updater next restarts it. An older release ignores it.
+
+`places:index` downloads about 170 MB and takes about a minute. It keeps the running build until ten test lookups pass on the new one.
+
+- **Refresh the data.** Do this each quarter with the [terms re-read](../../docs/agents/data-sources.md#terms-re-reads). Delete `~/.local/share/localcardboard/photon/downloads`, run `npm run places:index` and restart `lcb-photon.service`.
+- **Go back.** In `~/.local/share/localcardboard/photon` run `mv -T --exchange current previous`, then restart `lcb-photon.service`.
+- **Free disk space.** Each build uses about 60 MB. Delete folders in `builds` that neither `current` nor `previous` names.
+- **Turn lookups off.** Delete the installed `places.conf`, reload systemd and restart the API. Health then reports `places` as `unused`. Updates stop too, because each release must find a city.
+
 ## Troubleshoot the Linear alert
 
 After each service run, [tell.sh](tell.sh) tracks failures in `~/.local/share/localcardboard/dev` without changing the service result. Check file modification times.

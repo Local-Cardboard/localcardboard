@@ -195,6 +195,7 @@ The player API and preview asset server run from `~/.local/share/localcardboard/
 | --- | --- | --- | --- |
 | `lcb-player-api.service` | The production build in `.next` (`npm run start`) | `http://127.0.0.1:3000` | 3010 |
 | `lcb-searchd.service` | The [search daemon](../../deploy/dev/README.md#search-daemon) for the player API | Unix socket in `~/.local/share/localcardboard/search` | None |
+| `lcb-photon.service` | [Place lookup](../../deploy/dev/README.md#place-lookup) for the player API | `http://127.0.0.1:2322` | None |
 | `lcb-dev-assets.service` | The [development asset server](dev-assets.md) from source (`npm run dev:assets`) | `http://127.0.0.1:3011` | 3011 |
 
 `tailscale serve status` shows the two tailnet ports. Reach them at the machine's tailnet HTTPS name. The asset server is for previews only. Keep its address out of production settings.

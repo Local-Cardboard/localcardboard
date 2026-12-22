@@ -225,7 +225,7 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
   it("checks the moved API build against the repository commit, lockfile and both manifests", () => {
     moveApi();
     mkdirSync(join(origin, "apps/api/data"));
-    writeFileSync(join(origin, "apps/api/data/places.tsv"), "places");
+    writeFileSync(join(origin, "apps/api/data/hidden-tags.json"), "[]");
     writeFileSync(
       join(origin, "bun.lock"),
       JSON.stringify({
@@ -251,7 +251,7 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
       "bun.lock",
       "package.json",
       "apps/api/package.json",
-      "apps/api/data/places.tsv",
+      "apps/api/data/hidden-tags.json",
       "apps/api/" + INPUT,
     ]) {
       appendFileSync(join(root, path), "\n");

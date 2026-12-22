@@ -543,9 +543,13 @@ export type PlacesAnswer = {
 export interface Place {
   /** A city name or ZIP code. */
   name: string;
-  /** Two-letter state code for a city. Null for a ZIP code. */
-  state: string | null;
+  /** Two-letter state code. */
+  state: string;
   kind: "city" | "zip";
+  /** The city a ZIP code belongs to. Null for a city. */
+  city: string | null;
+  /** Set only when another place in the reply has the same name and state. Show it to tell them apart. */
+  county: string | null;
   lat: number;
   lng: number;
 }
@@ -791,6 +795,7 @@ export interface Responses {
     200: PlacesAnswer;
     400: BadRequest;
     413: TooLarge;
+    503: Unavailable;
   };
   /** Redirect to a shop's website. Only its refusals have a JSON body. */
   "GET /api/go": {
