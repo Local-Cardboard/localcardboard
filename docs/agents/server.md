@@ -15,7 +15,7 @@ $B up
 
 Help lists commands, the box name and the host evidence folder. Each checkout path has its own box, network and numbered `up` and `reboot` reports. Expect systemd `running`. For a degraded boot or 60-second timeout, inspect `$B exec 'systemctl --failed'`.
 
-The bare box needs Node 24 at `/usr/local/bin/node`, zoneinfo and disposable Postgres for the application. Package installs can start services. Keep real credentials and unrelated `.env` settings out of the checkout.
+The bare box needs Node 26 at `/usr/local/bin/node`, zoneinfo and disposable Postgres for the application. Package installs can start services. Keep real credentials and unrelated `.env` settings out of the checkout.
 
 - Writes to the `/checkout` overlay stay out of the host checkout and disappear on reboot. Host edits may not appear. Send later files with `put`. Probes see the host checkout read-only.
 - Use `/srv` for files that must survive reboot. Unpack there and set `TMPDIR` to a writable directory there for bulk imports. `/tmp` consumes the memory allowance.

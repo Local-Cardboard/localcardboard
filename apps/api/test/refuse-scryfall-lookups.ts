@@ -7,10 +7,10 @@ import { syncBuiltinESMExports } from "node:module";
 //
 // It runs in each worker, through test/refuse-scryfall.ts, and in every Node process a
 // test starts with its environment, before anything else: vitest.config.ts puts it in
-// NODE_OPTIONS, so a script with a fetch of its own, such as `node -e "fetch(…)"`, or a
-// command that sends past the client, is refused too. Node loads it there by itself,
-// before tsx or any other loader, so it imports only Node's own modules by name, and the
-// pace by its file's path.
+// NODE_OPTIONS, through test/refuse-scryfall-preload.mjs, so a script with a fetch of its
+// own, such as `node -e "fetch(…)"`, or a command that sends past the client, is refused
+// too. Node loads it there by itself, before tsx or any other loader, so it imports only
+// Node's own modules by name, and the pace by its file's path.
 const pace: string = "../src/lib/http-client/scryfall-pace.ts";
 const { isScryfall } = (await import(pace)) as typeof import("@/lib/http-client/scryfall-pace");
 

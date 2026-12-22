@@ -13,7 +13,7 @@ NET="$BOX-net"
 LABEL="lcb.box=$BOX"
 HELPER=lcb.box.helper=yes
 IMAGE_TAG=localhost/lcb-box:26.04
-NODE_IMAGE=docker.io/library/node:24
+NODE_IMAGE=docker.io/library/node:26
 CPUS=2
 MEMORY=4g
 MEMORY_BYTES=4294967296

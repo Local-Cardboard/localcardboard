@@ -209,7 +209,7 @@ curl -fsS http://127.0.0.1:3000/api/health
 curl -fsS http://127.0.0.1:3011/health
 ```
 
-From the repository root with Node 24, check the explicit database name in the main process environment.
+From the repository root with Node 26, check the explicit database name in the main process environment.
 Repeat with `lcb-dev-assets.service`. Both should name the same database.
 The [name helper](../../apps/api/test/test-database.ts) uses the last decoded `database` query value when present, otherwise the decoded path.
 
