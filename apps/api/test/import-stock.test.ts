@@ -9,7 +9,7 @@ import type { ShopStockLine } from "@/db/stock";
 import { importStockFile, STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 import { resetScryfall, resetShops } from "./db";
 import { expectPublication, withTestDatabase } from "./import-helpers";
-import { loadPrintings, printingId, searchLines, testShops } from "./search-fixtures";
+import { loadPrintings, markMissing, printingId, searchLines, testShops } from "./search-fixtures";
 
 const database = withTestDatabase(async (opened) => {
   await resetShops(opened);
@@ -140,11 +140,21 @@ describe("a shop's arrival file", () => {
         status: "succeeded",
         file_uri: path,
         file_updated_at: first.toISOString(),
-        counts: { lines: 4, written: 4, peakMemoryMb: expect.any(Number) },
+        counts: { lines: 4, written: 4, notShown: 0, peakMemoryMb: expect.any(Number) },
         error: null,
       },
     ]);
     expect(SOURCE).toBe("stock:test-downtown");
+  });
+
+  it("keeps listings for missing printings and content warnings and reports how many it wrote", async () => {
+    await markMissing(database, [printingId("Shock")]);
+    const path = await arrival("mixed.json", [...four, line("Invoke Prejudice")], first);
+    const counts = { lines: 5, written: 5, notShown: 3 };
+    expect(await load(path)).toMatchObject({ status: "succeeded", counts });
+    expect(await runs()).toMatchObject([{ status: "succeeded", counts }]);
+    expect(await storedLines()).toHaveLength(5);
+    expect(await load(path, true)).toMatchObject({ counts: { written: 0, notShown: 0 } });
   });
 
   it("when newer and leaving a line out, removes that line and re-dates the rest", async () => {
