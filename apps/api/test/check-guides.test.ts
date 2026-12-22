@@ -108,8 +108,30 @@ describe("check:guides", () => {
     expect(checkGuides(files)).toEqual([expect.stringContaining("gone.md")]);
   });
 
+  it("resolves wrapped labels across paragraphs without joining separate brackets", () => {
+    const files = example().set(
+      "README.md",
+      [
+        "[Shops][shop\n guide] and [Shop\nguide][]",
+        "[Shop guide][a list]",
+        "> [Shops][shop\n> guide]",
+        "Example: `[Shop\nguide](gone.md)`",
+        "[shop guide]: docs/agents/shops.md#shop-links",
+        "[A\nlist]: docs/agents/shops.md",
+        "[unfinished\n \t\ntext](gone.md) and [one][two\n\nthree]",
+      ].join("\n\n"),
+    );
+    expect(checkGuides(files)).toEqual([]);
+  });
+
   it.each([
     ["AGENTS.md", "[Guide](docs/gone.md)", "docs/gone.md"],
+    ["AGENTS.md", "[Shop\nguide](docs/gone.md)", "docs/gone.md"],
+    ["AGENTS.md", "[Shop\nguide](docs/agents/shops.md#gone)", "#gone"],
+    ["AGENTS.md", "[Guide](\n  gone.md)", "gone.md"],
+    [guide, "[Go\nhome][missing]", "[missing]"],
+    [guide, "[Home][missing\nlabel]", "[missing label]"],
+    [guide, "[Go\nhome][]", "[Go home]"],
     [guide, "[Home](/gone.md)", "/gone.md"],
     [guide, "[Home][hom]\n[home]: ../../AGENTS.md", "[hom]"],
     [guide, "[Home][]", "[Home]"],
