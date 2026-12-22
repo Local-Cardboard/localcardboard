@@ -17,8 +17,8 @@ const CONNECT_TIMEOUT_SECONDS = 5;
 const MAX_RECONNECT_WAIT_SECONDS = 0.25;
 
 // Give each heavy workload a small pool so it can't take the connections other
-// requests need, especially shop links and clicks. Two busy connections can
-// already use both CPUs on the pilot server.
+// requests need, especially shop links and clicks. We chose these sizes on the older
+// 2-CPU rehearsal box, where two busy connections could use both CPUs.
 const POOL_SIZES = {
   cards: 1,
   deck: 2,
