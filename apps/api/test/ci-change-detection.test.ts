@@ -112,11 +112,14 @@ const imports = daemonTests.flatMap((file) => [
 const catalogs = "apps/api/test/fixtures/scryfall/catalogs";
 const publicationInputs = [
   "apps/api/src/imports/command.ts",
+  "apps/api/src/lib/parse.ts",
+  "apps/api/src/lib/scryfall/api.ts",
   "apps/api/src/lib/scryfall/import.ts",
   "apps/api/src/lib/scryfall/printings.ts",
   "apps/api/src/lib/scryfall/shapes.ts",
   "apps/api/src/lib/scryfall/tags.ts",
   "apps/api/src/lib/search-area.ts",
+  "apps/api/src/lib/shop-file.ts",
   "apps/api/src/lib/stock-file.ts",
   ...readdirSync(join("../..", catalogs)).map((file) => `${catalogs}/${file}`),
   "apps/api/test/fixtures/search/printings.jsonl",
@@ -221,6 +224,7 @@ it.each([
   ["unknown.md", all],
   [".agents/skills/verify-search-fallback/code-facts.tsv", all],
   ["apps/api/src/lib/deck/command.ts", backend],
+  ["apps/api/src/lib/deck/deck-list.ts", backend],
   ["apps/api/test/fixtures/moxfield-deck.json", backend],
   ["apps/api/test/fixtures/suggest-golden.json", backend],
   [".agents/skills/verify-localcardboard/features/suggest.md", ["docs_only"]],
