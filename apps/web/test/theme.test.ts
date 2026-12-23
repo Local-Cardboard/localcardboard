@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { cn } from "../lib/utils";
 import { generateTheme } from "../scripts/ds-theme.ts";
 import { readTokens } from "../scripts/ds-tokens.ts";
 
@@ -37,11 +38,33 @@ it.each(["light", "dark"] as const)("keeps %s text and outlines readable", (mode
     }
     check("border-strong", back, 3);
   }
+  check("content-primary", "surface-raised-hover", 4.5);
   check("content-inverse", "surface-inverse", 4.5);
+  check("content-inverse", "surface-inverse-hover", 4.5);
   check("content-on-shops", "surface-shops", 4.5);
   check("content-on-shops-secondary", "surface-shops", 4.5);
   check("content-on-accent", "accent", 4.5);
   expect(failures).toEqual([]);
+});
+
+it("teaches cn every name in DESIGN.md", () => {
+  const { typography, rounded, shadows, motion } = readTokens(design);
+  const names = {
+    "text-sm": Object.keys(typography),
+    "rounded-md": Object.keys(rounded),
+    "shadow-md": Object.keys(shadows),
+    "ease-linear": Object.keys(motion),
+    "duration-75": Object.keys(motion),
+  };
+  for (const [tailwind, known] of Object.entries(names)) {
+    for (const name of known) {
+      const ours = `${tailwind.split("-")[0]}-${name}`;
+      // A text size stays beside a color, and a later class of the same kind replaces it.
+      expect(cn(ours, "text-content-primary")).toBe(`${ours} text-content-primary`);
+      expect(cn(ours, tailwind)).toBe(tailwind);
+    }
+  }
+  expect(cn("font-sans font-semibold", "font-title")).toBe("font-semibold font-title");
 });
 
 it("shows every token on the kitchen sink", () => {

@@ -45,13 +45,27 @@ export function Color({ colors }: { colors: Colors }) {
           <Fill name="accent" />
           <TextSample className="text-content-on-accent">3 matches</TextSample>
         </div>
+        <div className="grid gap-3 bg-surface-raised-hover p-4">
+          <Fill name="surface-raised-hover" />
+          <TextSample className="text-content-primary">Close</TextSample>
+        </div>
+        <div className="grid gap-3 bg-surface-inverse-hover p-4 text-content-inverse">
+          <Fill name="surface-inverse-hover" />
+          <TextSample className="text-content-inverse">Search</TextSample>
+        </div>
+        <div className="relative bg-surface p-4">
+          <p>Lightning Bolt is in stock at Lantern Games.</p>
+          <p className="absolute inset-0 grid place-items-end bg-backdrop p-1 text-label text-content-on-accent">
+            <span className="bg-accent px-2">backdrop over the page</span>
+          </p>
+        </div>
       </div>
 
       <h3 className="mt-8 text-heading">Nested as on the site</h3>
       <div className="mt-4 border-y border-border py-4">
         <Fill name="Page" />
         <div className="mt-4 grid max-w-2xl gap-4 rounded-panel bg-surface-raised p-4 shadow-modal sm:grid-cols-2">
-          <div className="grid aspect-63/88 place-content-center bg-surface-sunken">
+          <div className="grid aspect-63/88 place-content-center rounded-card-image bg-surface-sunken">
             <Fill name="Card image" />
           </div>
           <div className="grid content-start gap-4">

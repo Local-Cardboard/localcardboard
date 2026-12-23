@@ -3,10 +3,11 @@ import { ShapeSample } from "./readout";
 export function Shape() {
   return (
     <>
-      <div className="grid gap-4 border-t border-border py-6 sm:grid-cols-3">
+      <div className="grid gap-4 border-t border-border py-6 sm:grid-cols-4">
         <ShapeSample className="rounded-inner border border-border-strong" name="inner" />
         <ShapeSample className="rounded-control border border-border-strong" name="control" />
         <ShapeSample className="rounded-panel border border-border-strong" name="panel" />
+        <ShapeSample className="rounded-card-image bg-surface-sunken" name="card-image" />
       </div>
       <div className="grid items-start gap-4 border-t border-border py-6 sm:grid-cols-2">
         <div className="rounded-control border border-border-strong bg-surface-raised p-1">

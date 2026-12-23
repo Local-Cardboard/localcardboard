@@ -1,6 +1,9 @@
 import type { Reply, SearchCard } from "@localcardboard/contracts";
 
-type Result = Pick<SearchCard, "name" | "cardKey" | "shops"> & { printing?: undefined };
+type Result = Pick<SearchCard, "name" | "cardKey" | "shops"> & {
+  printing?: undefined;
+  image?: undefined;
+};
 
 const samples: Result[] = [
   {
@@ -33,10 +36,17 @@ export async function search(query: string, origin?: string) {
     const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
     const reply: Reply<"GET /api/search"> = await response.json();
     if (reply.ok === false && typeof reply.message === "string") {
-      return { message: reply.message, warnings: "warnings" in reply ? reply.warnings : [] };
+      // Only a reply about the search itself carries warnings.
+      return "warnings" in reply
+        ? { refused: reply.message, warnings: reply.warnings }
+        : { message: reply.message };
     }
     if (response.ok && reply.ok === true && Array.isArray(reply.cards)) {
-      const { cards, total, warnings, coverage, leftOut } = reply;
+      const { total, warnings, coverage, leftOut } = reply;
+      const cards = reply.cards.map((card) => {
+        const picture = card.printing.images[0]?.urls.grid;
+        return { ...card, image: picture && new URL(picture, response.url || url).href };
+      });
       return { cards, total, warnings, coverage, leftOut };
     }
   } catch {

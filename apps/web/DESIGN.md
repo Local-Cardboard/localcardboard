@@ -23,15 +23,18 @@ colors:
   cream: "#ffe8c5"
   umber: "#40352e"
   amber: "#fbb040"
+  scrim: "#0c0c0c99"
   red:
     "300": "#f6897c"
     "600": "#af2b25"
   light:
     surface: "{colors.ink.50}"
     surface-raised: "{colors.ink.0}"
+    surface-raised-hover: "{colors.ink.100}"
     surface-sunken: "{colors.ink.100}"
     surface-shops: "{colors.cream}"
     surface-inverse: "{colors.ink.900}"
+    surface-inverse-hover: "{colors.ink.700}"
     content-primary: "{colors.ink.900}"
     content-secondary: "{colors.ink.700}"
     content-tertiary: "{colors.ink.600}"
@@ -42,13 +45,16 @@ colors:
     border: "{colors.ink.200}"
     border-strong: "{colors.ink.900}"
     accent: "{colors.amber}"
+    backdrop: "{colors.scrim}"
     danger: "{colors.red.600}"
   dark:
     surface: "{colors.ink.850}"
     surface-raised: "{colors.ink.800}"
+    surface-raised-hover: "{colors.ink.750}"
     surface-sunken: "{colors.ink.900}"
     surface-shops: "{colors.umber}"
     surface-inverse: "{colors.ink.100}"
+    surface-inverse-hover: "{colors.ink.300}"
     content-primary: "{colors.ink.100}"
     content-secondary: "{colors.ink.300}"
     content-tertiary: "{colors.ink.500}"
@@ -59,6 +65,7 @@ colors:
     border: "{colors.ink.750}"
     border-strong: "{colors.ink.400}"
     accent: "{colors.amber}"
+    backdrop: "{colors.scrim}"
     danger: "{colors.red.300}"
 typography:
   title:
@@ -85,6 +92,7 @@ rounded:
   inner: 4px
   control: 8px
   panel: 12px
+  card-image: 4.75% / 3.4%
 shadows:
   menu: 0 4px 16px rgb(12 12 12 / 0.14)
   modal: 0 8px 24px rgb(12 12 12 / 0.24)
@@ -111,7 +119,7 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 
 ## Colors
 
-`ink`, `cream`, `umber`, `amber` and `red` are primitives. Components use only the roles below. Roles switch between light and dark on their own with the device's setting, so components never need `dark:`.
+`ink`, `cream`, `umber`, `amber`, `red` and `scrim` are primitives. Components use only the roles below. Roles switch between light and dark on their own with the device's setting, so components never need `dark:`.
 
 ### Surfaces
 
@@ -119,12 +127,18 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
   - Use: The page behind everything else.
 - **surface-raised**: Anything that sits above the page or takes typing.
   - Use: Result tiles, fields, menus and the card modal.
-- **surface-sunken**: An empty space waiting for content.
-  - Use: Card image placeholders.
+- **surface-raised-hover**: `surface-raised` under the pointer.
+  - Use: Hovered secondary buttons.
+- **surface-sunken**: An empty space, or a control that can't be used yet.
+  - Use: Card image placeholders and disabled buttons.
 - **surface-shops**: Anything a shop reports. Cream in light mode and a warm gray in dark mode, so it never competes with card images.
   - Use: Shop names, shop prices and stock.
 - **surface-inverse**: The strongest contrast with the page.
   - Use: Main buttons and art panels.
+- **surface-inverse-hover**: `surface-inverse` under the pointer.
+  - Use: Hovered main buttons.
+- **backdrop**: See-through black over the page.
+  - Use: Behind the card modal.
 
 ### Content
 
@@ -135,13 +149,13 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 - **content-secondary**: Supporting text.
   - Use: Explanations.
 - **content-tertiary**: Short labels.
-  - Use: Set codes, result numbers and notes.
-- **content-inverse**: Text on `surface-inverse`.
+  - Use: Set codes, result numbers, notes, placeholder text and disabled button labels.
+- **content-inverse**: Text on `surface-inverse` and `surface-inverse-hover`.
   - Use: Main button labels.
 - **content-on-shops**: Text on `surface-shops`.
   - Use: Shop names and shop prices.
 - **content-on-shops-secondary**: Supporting text on `surface-shops`.
-  - Use: Unknown prices.
+  - Use: Unknown prices and listing details, such as condition.
 - **content-on-accent**: Text on `accent`.
   - Use: Highlighted text and selected text.
 - **danger**: Errors.
@@ -152,7 +166,7 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 - **border**: Decorative outlines.
   - Use: Result tiles and dividers that carry no meaning.
 - **border-strong**: Outlines a player needs to see. It reaches 3:1 on `surface`, `surface-raised` and `surface-sunken`.
-  - Use: Fields, art panels and the focus ring.
+  - Use: Fields, secondary buttons, art panels, the focus ring and a hovered result tile.
 - **accent**: Amber highlight, as a fill only. As text on white it reaches just 1.84:1.
   - Use: Highlights and selection.
 
@@ -192,6 +206,8 @@ Everything is flat except two layers.
   - Use: Fields, buttons and shop areas.
 - **panel**: `rounded-panel`, 12px.
   - Use: Result tiles, art panels and the card modal.
+- **card-image**: `rounded-card-image`, the corner of a printed card at any size. It hides the white corners in some card images.
+  - Use: Card images and their placeholders.
 
 ## Motion
 
@@ -201,3 +217,9 @@ Both tokens start fast and settle gently. Players who ask for reduced motion get
   - Use: Hover, press and focus changes.
 - **modal**: `duration-modal ease-modal`, 250ms.
   - Use: The card modal opening and closing.
+
+## Components
+
+Reusable components live in `components/ui`. Each has a `.meta.ts` file beside it that says when to use something else. Read it before using the component.
+
+Button and the card modal start from shadcn/ui and use Base UI for behavior. After `npx shadcn add`, swap its colors, sizes and `dark:` classes for the roles above. Import `cn` from `lib/utils.ts` instead of the `cn` package. The package doesn't know our names, so it takes `text-title` for a color and drops it. Add new type, radius, shadow and motion names to `lib/utils.ts`.

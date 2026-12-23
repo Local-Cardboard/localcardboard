@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Button } from "../../components/ui/button";
 
 // Every number on the page is measured from the element it describes, never typed.
 
@@ -139,10 +140,17 @@ export function MotionSample({ name, still, moved, className }: Record<string, s
     return `${style.transitionDuration} · ${style.transitionTimingFunction}`;
   });
   return (
-    <button type="button" onClick={() => setOn(!on)} className="grid gap-4 p-4 text-start">
-      <span className="text-body">{name}</span>
-      <span className="text-label text-content-tertiary tabular-nums">Press to play · {text}</span>
-      <span ref={ref} className={`block ${className} ${on ? moved : still}`} />
-    </button>
+    <div className="grid gap-4 p-4">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <p>{name}</p>
+          <p className="text-label text-content-tertiary tabular-nums">{text}</p>
+        </div>
+        <Button variant="secondary" onClick={() => setOn(!on)}>
+          Play
+        </Button>
+      </div>
+      <div ref={ref} className={`${className} ${on ? moved : still}`} />
+    </div>
   );
 }

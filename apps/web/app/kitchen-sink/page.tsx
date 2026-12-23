@@ -3,10 +3,14 @@ import { join } from "node:path";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { readTokens } from "../../scripts/ds-tokens.ts";
+import { Buttons } from "./buttons";
 import { Color } from "./color";
+import { Modals } from "./modals";
 import { Motion } from "./motion";
+import { SearchBars } from "./search-bars";
 import { Shape } from "./shape";
 import { ThemeSwitch } from "./theme-switch";
+import { Tiles } from "./tiles";
 import { Together } from "./together";
 import { Type } from "./type";
 
@@ -40,6 +44,12 @@ export default function KitchenSink() {
       </Section>
       <Section id="motion" title="Motion">
         <Motion />
+      </Section>
+      <Section id="components" title="Components">
+        <Buttons />
+        <SearchBars />
+        <Tiles />
+        <Modals />
       </Section>
       <Section id="together" title="Together: the results page">
         <Together />

@@ -15,9 +15,11 @@
   --transition-duration-*: initial;
   --color-surface: #fafafa;
   --color-surface-raised: #ffffff;
+  --color-surface-raised-hover: #eeeeee;
   --color-surface-sunken: #eeeeee;
   --color-surface-shops: #ffe8c5;
   --color-surface-inverse: #0c0c0c;
+  --color-surface-inverse-hover: #454545;
   --color-content-primary: #0c0c0c;
   --color-content-secondary: #454545;
   --color-content-tertiary: #5f5f5f;
@@ -28,6 +30,7 @@
   --color-border: #dbdbdb;
   --color-border-strong: #0c0c0c;
   --color-accent: #fbb040;
+  --color-backdrop: #0c0c0c99;
   --color-danger: #af2b25;
   --font-sans: var(--font-host-grotesk);
   --font-title: var(--font-barlow-condensed);
@@ -48,6 +51,7 @@
   --radius-inner: 4px;
   --radius-control: 8px;
   --radius-panel: 12px;
+  --radius-card-image: 4.75% / 3.4%;
   --shadow-menu: 0 4px 16px rgb(12 12 12 / 0.14);
   --shadow-modal: 0 8px 24px rgb(12 12 12 / 0.24);
   --transition-duration-feedback: 150ms;
@@ -60,9 +64,11 @@
   :root:not([data-theme="light"]) {
     --color-surface: #121212;
     --color-surface-raised: #252525;
+    --color-surface-raised-hover: #3a3a3a;
     --color-surface-sunken: #0c0c0c;
     --color-surface-shops: #40352e;
     --color-surface-inverse: #eeeeee;
+    --color-surface-inverse-hover: #c4c4c4;
     --color-content-primary: #eeeeee;
     --color-content-secondary: #c4c4c4;
     --color-content-tertiary: #a6a6a6;
@@ -73,6 +79,7 @@
     --color-border: #3a3a3a;
     --color-border-strong: #b1b1b1;
     --color-accent: #fbb040;
+    --color-backdrop: #0c0c0c99;
     --color-danger: #f6897c;
   }
 }
@@ -80,9 +87,11 @@
 :root[data-theme="dark"] {
   --color-surface: #121212;
   --color-surface-raised: #252525;
+  --color-surface-raised-hover: #3a3a3a;
   --color-surface-sunken: #0c0c0c;
   --color-surface-shops: #40352e;
   --color-surface-inverse: #eeeeee;
+  --color-surface-inverse-hover: #c4c4c4;
   --color-content-primary: #eeeeee;
   --color-content-secondary: #c4c4c4;
   --color-content-tertiary: #a6a6a6;
@@ -93,5 +102,6 @@
   --color-border: #3a3a3a;
   --color-border-strong: #b1b1b1;
   --color-accent: #fbb040;
+  --color-backdrop: #0c0c0c99;
   --color-danger: #f6897c;
 }
