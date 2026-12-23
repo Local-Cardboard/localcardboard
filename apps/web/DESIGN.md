@@ -222,4 +222,6 @@ Both tokens start fast and settle gently. Players who ask for reduced motion get
 
 Reusable components live in `components/ui`. Each has a `.meta.ts` file beside it that says when to use something else. Read it before using the component.
 
+Pages can pass a component layout classes only, such as margin and width. `npm run web:lint` checks this, along with raw colors, one-off values, inline styles and classes that do nothing.
+
 Button and the card modal start from shadcn/ui and use Base UI for behavior. After `npx shadcn add`, swap its colors, sizes and `dark:` classes for the roles above. Import `cn` from `lib/utils.ts` instead of the `cn` package. The package doesn't know our names, so it takes `text-title` for a color and drops it. Add new type, radius, shadow and motion names to `lib/utils.ts`.

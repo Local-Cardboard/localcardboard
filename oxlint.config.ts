@@ -225,10 +225,15 @@ const testExports = {
 
 export default defineConfig({
   plugins: ["typescript", "import"],
-  jsPlugins: ["./tools/lint/oxlint-local-rules.mjs"],
+  jsPlugins: ["./tools/lint/oxlint-local-rules.mjs", "@shadcn/lint"],
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
   options: { reportUnusedDisableDirectives: "warn" },
+  settings: {
+    shadcn: {
+      note: "Tailwind's own colors, text sizes, corners and shadows are removed here. Use the names in apps/web/DESIGN.md, and add new ones there. The component's .meta.ts says what to use instead.",
+    },
+  },
   ignorePatterns: [
     ".agents/skills/**",
     ".claude/skills/**",
@@ -312,7 +317,13 @@ export default defineConfig({
       files: ["apps/web/**"],
       rules: {
         "no-restricted-imports": restrictedImports({
-          paths: [],
+          paths: [
+            {
+              name: "cn",
+              message:
+                "Import cn from apps/web/lib/utils.ts. The package doesn't know our token names and drops text-title.",
+            },
+          ],
           patterns: [
             {
               group: [
@@ -333,7 +344,24 @@ export default defineConfig({
             },
           ],
         }),
+        // The design system's rules (apps/web/DESIGN.md).
+        "shadcn/no-restyle": ["error", { allow: ["layout"] }],
+        "shadcn/no-raw-colors": ["error", { allow: [], deny: ["*-white", "*-black"] }],
+        ...at(
+          "error",
+          "shadcn/no-arbitrary-values shadcn/no-unknown-classes shadcn/no-inline-styles",
+        ),
       },
+    },
+    {
+      // Components style themselves.
+      files: ["apps/web/components/ui/**"],
+      rules: { "shadcn/no-restyle": "off", "shadcn/no-arbitrary-values": "off" },
+    },
+    {
+      // Shows raw colors, which have no classes.
+      files: ["apps/web/app/kitchen-sink/color.tsx"],
+      rules: { "shadcn/no-inline-styles": "off" },
     },
     {
       files: ["apps/api/src/**", "tools/**"],

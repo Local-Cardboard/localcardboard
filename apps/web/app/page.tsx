@@ -18,16 +18,18 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
 
   return (
     <main className="grid grid-cols-1 gap-4 px-4 py-6 md:px-6">
-      <div className="grid items-center gap-4 md:grid-cols-[auto_minmax(0,1fr)] md:gap-8">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-8">
         <h1>
           <Logo className="w-48 md:w-64" />
         </h1>
-        <SearchBar
-          action="/"
-          query={query}
-          keep={{ mode: live ? "live" : "mock" }}
-          error={result.refused}
-        />
+        <div className="min-w-0 grow">
+          <SearchBar
+            action="/"
+            query={query}
+            keep={{ mode: live ? "live" : "mock" }}
+            error={result.refused}
+          />
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         {cards && cards.length > 0 && (

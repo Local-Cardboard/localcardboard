@@ -13,9 +13,11 @@ export function Together() {
   const shown = results.find(({ id }) => id === card);
   return (
     <div className="grid grid-cols-1 gap-4">
-      <div className="grid items-center gap-4 md:grid-cols-[auto_minmax(0,1fr)] md:gap-8">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-8">
         <Logo className="w-48 md:w-64" />
-        <SearchBar action="/kitchen-sink" query="lightning" />
+        <div className="min-w-0 grow">
+          <SearchBar action="/kitchen-sink" query="lightning" />
+        </div>
       </div>
       <div className="flex items-center justify-between gap-4">
         <p className="bg-accent px-2 font-semibold text-content-on-accent">

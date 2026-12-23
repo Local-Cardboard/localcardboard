@@ -60,6 +60,7 @@
     "web:start": "npm --prefix apps/web run start --"
   },
   "devDependencies": {
+    "@shadcn/lint": "0.2.5",
     "@types/node": "26.6.12",
     "knip": "6.45.1",
     "lint-staged": "17.6.0",
