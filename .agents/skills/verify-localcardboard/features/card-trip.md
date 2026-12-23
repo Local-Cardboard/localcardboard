@@ -17,7 +17,7 @@ Use the [standalone client](../../../../docs/api/cards.md#try-the-client). It ca
 
 Preconditions:
 
-- Start with a fresh disposable copy, made-up stock and a current daemon. Run `$V web prod`. Use a fresh Bash shell, jq and **Node 26 only**. Bun can repeat a counted visit after connection loss.
+- Start with a fresh disposable copy, made-up stock and a current daemon. Run `$V web prod`. Use a fresh Bash shell, jq and **Node 26 only**. The client refuses Bun, which can repeat a counted visit after connection loss.
 - Use only this run's loopback site. The client requires a 200 for the build manifest first and rejects `development`. A build ID cannot identify the database. Never serve another site from this checkout's `apps/api/.next`.
 - Count clicks before and after every run, even on failure. **Never follow the redirect or replay a visit**, even after a lost reply. Save `web.log` before restarts. Read `BASE` again after each restart and `BUILD` after each build.
 

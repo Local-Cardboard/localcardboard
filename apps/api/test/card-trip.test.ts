@@ -165,6 +165,14 @@ it.each([
   },
 );
 
+it("stops under Bun, which can repeat a counted visit, before asking the site for anything", async () => {
+  vi.stubGlobal("Bun", {});
+  const asked = vi.fn(fetch);
+  vi.stubGlobal("fetch", asked);
+  await expect(cardTrip(site, shop, build)).rejects.toThrow("Use Node 26");
+  expect(asked).not.toHaveBeenCalled();
+});
+
 it("keeps a refusal, an absent shop and a missing price distinct", async () => {
   expect(await cardTrip(site, shop, build, "(")).toMatchObject({
     step: "search",

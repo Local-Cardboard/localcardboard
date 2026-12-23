@@ -59,6 +59,11 @@ function pictures({ printing, faces }: CardFound, replyUrl: string) {
 }
 
 export async function cardTrip(site: string, shop: string, build: string, filters = "") {
+  // Bun can resend a GET when a reused connection closes before the reply. The shop link
+  // may already have counted the first one.
+  if ("Bun" in globalThis) {
+    throw new Error("Use Node 26 instead of Bun, which can count the shop visit twice.");
+  }
   const { origin, hostname, protocol } = new URL(site);
   if (protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
     throw new Error("Use a local copy. The client requests a counted visit.");
