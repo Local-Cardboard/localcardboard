@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const RECIPES = ".agents/skills/verify-localcardboard/features";
+const SKILLS = ".agents/skills/";
+const RECIPES = `${SKILLS}verify-localcardboard/features`;
 const SECTIONS = [
   "Sub-features",
   "How to get to it (user POV)",
@@ -15,6 +16,8 @@ const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
 const LINK = /\[(?:\\[\s\S]|[^\\[\]])*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
 const DEFINITION = /^ {0,3}\[((?:\\[\s\S]|[^\\[\]])+)\]:\s+(\S+)/gm;
+// npm keeps each command's arguments in its logs, so a deck link given to it stays on disk.
+const LINK_COMMAND = /\b(?:npm|npx|bunx?|pnpm|yarn)\b.*--link(?![\w-])/;
 const REFERENCE = /\[((?:\\[\s\S]|[^\\[\]])*)\]\[((?:\\[\s\S]|[^\\[\]])*)\]/g;
 
 function headings(text: string) {
@@ -61,6 +64,20 @@ function linkTargets(file: string, text: string, errors: string[]) {
     }
   }
   return targets;
+}
+
+function checkLinkCommands(file: string, text: string, errors: string[]) {
+  // A command can wrap after a backslash, or anywhere in a code span outside a fence.
+  const unquoted = text.replace(/^ {0,3}(?:> ?)+/gm, "").replace(/\\\r?\n/g, " ");
+  const lines = unquoted.replace(
+    /^ *(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1[ \t]*$|(?<!`)(`+)(?!`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!`)\2(?!`)/gm,
+    (code, fence) => (fence ? code : code.replace(/\s+/g, " ")),
+  );
+  if (LINK_COMMAND.test(lines)) {
+    errors.push(
+      `${file} names a package manager and --link in one command or line. Package managers can log a deck link, so never give them one`,
+    );
+  }
 }
 
 function linkedFile(file: string, target: string) {
@@ -133,6 +150,7 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
         `${file} conflicts with the root instructions. Keep shared guidance in AGENTS.md`,
       );
     }
+    if (file.endsWith(".md") || file.startsWith(SKILLS)) checkLinkCommands(file, text, errors);
     if (!file.endsWith(".md")) continue;
     const prose = text.replace(/^ *((?:> *)*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1\2[ \t]*$/gm, "");
     if (dirname(file) === RECIPES && file !== `${RECIPES}/README.md`) {
@@ -162,7 +180,10 @@ if (import.meta.main) {
   const files = new Map<string, string>();
   for (const file of tracked) {
     if (file && !OUTSIDE.test(file) && existsSync(file)) {
-      files.set(file, file.endsWith(".md") ? readFileSync(file, "utf8") : "");
+      files.set(
+        file,
+        file.endsWith(".md") || file.startsWith(SKILLS) ? readFileSync(file, "utf8") : "",
+      );
     }
   }
   const errors = checkGuides(files);
