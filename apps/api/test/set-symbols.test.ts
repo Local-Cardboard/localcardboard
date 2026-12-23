@@ -120,21 +120,39 @@ describe("set symbols", () => {
 
   it("keeps the symbols it read, reports the rest and asks for them next time", async () => {
     await loadSets(database, [
-      ...setsWith(["good", "gone", "page", "empty"]),
+      ...setsWith(["good", "gone", "page", "empty", "huge"]),
       JSON.stringify({ ...fixtureSet("m21"), icon_svg_uri: "https://example.com/m21.svg" }),
     ]);
+    // Six times what a symbol may hold. A reader that stops in time takes only the start.
+    let sent = 0;
+    const oversized = (type: string) => {
+      let left = 30;
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (left-- === 0) return controller.close();
+            sent += 1;
+            controller.enqueue(new Uint8Array(100_000).fill(0x20));
+          },
+        }),
+        { headers: { "Content-Type": type } },
+      );
+    };
     const { asked, run } = fakeSymbols({
       gone: () => new Response("no", { status: 404 }),
-      page: () => new Response(svg("page"), { headers: { "Content-Type": "text/html" } }),
+      page: () => oversized("text/html"),
       empty: () => new Response("", { headers: { "Content-Type": "image/svg+xml" } }),
+      huge: () => oversized("image/svg+xml"),
     });
     const outcome = await run();
     expect(outcome.status).toBe("succeeded");
     const { problems, ...counts } = outcome.counts as SetSymbolCounts;
-    expect(counts).toMatchObject({ wanted: 5, added: 1, notAsked: 0 });
+    expect(counts).toMatchObject({ wanted: 6, added: 1, notAsked: 0 });
+    expect(sent).toBeLessThan(12);
     expect(problems).toEqual([
       { symbol: "empty", problem: "holds no <svg>" },
       { symbol: "gone", problem: `${BASE}gone.svg?1: HTTP 404` },
+      { symbol: "huge", problem: "larger than 500000 bytes" },
       { symbol: "page", problem: "sent as text/html, not image/svg+xml" },
       { symbol: "https://example.com/m21.svg", problem: "not an address we know how to read" },
     ]);
@@ -143,7 +161,7 @@ describe("set symbols", () => {
     ]);
     asked.length = 0;
     expect(await run()).toMatchObject({ status: "failed" });
-    expect(asked).toEqual(["empty", "gone", "page"]);
+    expect(asked).toEqual(["empty", "gone", "huge", "page"]);
   });
 
   it("stops asking after ten problems and records them", async () => {

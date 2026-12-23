@@ -11,7 +11,7 @@ import type { HttpClient } from "@/lib/http-client";
 import { isStorableText, UNSTORABLE_PROBLEM } from "@/lib/parse";
 
 const SVG = "image/svg+xml";
-const MAX_CHARACTERS = 500_000;
+const MAX_BYTES = 500_000;
 // Each symbol takes a turn at Scryfall's shared pace, so stop once most are failing.
 const MAX_PROBLEMS = 10;
 
@@ -39,12 +39,32 @@ interface SetSymbolImportOptions {
   force?: boolean;
 }
 
+// Stops at the limit, so a reply that is far too large is never held whole.
+async function readText(body: ReadableStream<Uint8Array>): Promise<string> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  for (;;) {
+    const read = await reader.read();
+    if (read.done) return new TextDecoder().decode(Buffer.concat(chunks));
+    bytes += read.value.byteLength;
+    if (bytes > MAX_BYTES) {
+      await reader.cancel();
+      throw new Error(`larger than ${MAX_BYTES} bytes`);
+    }
+    chunks.push(read.value);
+  }
+}
+
 async function fetchSvg(client: HttpClient, uri: string): Promise<string> {
   const response = await client.getResponse(uri, SVG);
   const type = response.headers.get("content-type")?.split(";")[0]!.trim();
-  const text = await response.text();
-  if (type !== SVG) throw new Error(`sent as ${type ?? "no type"}, not ${SVG}`);
-  if (text.length > MAX_CHARACTERS) throw new Error(`longer than ${MAX_CHARACTERS} characters`);
+  // The type is known before the body, so a reply of the wrong kind is never read.
+  if (type !== SVG) {
+    await response.body?.cancel();
+    throw new Error(`sent as ${type ?? "no type"}, not ${SVG}`);
+  }
+  const text = response.body ? await readText(response.body) : "";
   if (!/<svg[\s>]/.test(text)) throw new Error("holds no <svg>");
   if (!isStorableText(text)) throw new Error(UNSTORABLE_PROBLEM);
   return text;
