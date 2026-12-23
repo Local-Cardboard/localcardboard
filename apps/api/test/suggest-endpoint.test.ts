@@ -160,7 +160,13 @@ it("reads a spelling once for players waiting together and again for the next pl
   const reads = vi.spyOn(database.db, "transaction");
   try {
     const names = ["lightnig bolt", "sol ring", "lightnig bolt", "sol ring"];
-    const answers = await Promise.all(names.map((name) => get(typed(name))));
+    // Each player arrives a millisecond later, so a later one joins a lookup with an earlier limit.
+    const answers = await Promise.all(
+      names.map((name) => {
+        vi.advanceTimersByTime(1);
+        return get(typed(name));
+      }),
+    );
     expect(answers.map(({ body }) => body.query)).toEqual(names);
     expect(answers.map(({ body }) => first(body)?.name)).toEqual([
       "Lightning Bolt",

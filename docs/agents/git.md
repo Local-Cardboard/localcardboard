@@ -19,7 +19,7 @@ T3 runs **Install Dependencies** when it creates a worktree. A successful run co
 
 Routes can change after setup. [`pre-commit`](../../tools/git-hooks/pre-commit) regenerates types before checking staged files. [`pre-push`](../../apps/api/src/tools/pre-push.ts) does the same before checking the root and both apps on pushes that change any non-Markdown file.
 
-Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.git`. Each hook there runs the calling checkout's own `tools/git-hooks` script. A checkout from before those scripts existed runs the installed copy, which recognizes the API in both `apps/api` and the repository root. Installing at an older commit writes to `.git/hooks`, which Git no longer runs.
+Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.git`. Each hook there runs the calling checkout's own `tools/git-hooks` script. A checkout from before those scripts existed runs the installed copy, which recognizes the API in both `apps/api` and the repository root. Installing at an older commit writes to `.git/hooks`, which Git no longer runs. A hook of your own there stops too. The install names it, so copy it into `lcb-hooks`.
 
 - **Missing hooks.** Run `npm run prepare` at the root of an up-to-date worktree, also after moving the main checkout. Check that `git rev-parse --git-path hooks/pre-commit` and `git rev-parse --git-path hooks/pre-push` point to executable files in `lcb-hooks`.
 - **Changing hooks.** Edit the scripts in `tools/git-hooks`. Keep the lines that hand over to the checkout's own script, or an older install can change what newer checkouts run. Never set `core.hooksPath` directly. Older installs follow it and overwrite the hooks there.

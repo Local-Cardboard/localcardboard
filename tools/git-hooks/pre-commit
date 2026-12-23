@@ -4,11 +4,13 @@
 own=tools/git-hooks/pre-commit
 if [ "$0" != "$own" ] && [ -f "$own" ]; then exec sh "$own" "$@"; fi
 
-# next typegen runs npm install if TypeScript or either type package is missing.
-for dependency in .bin/next .bin/lint-staged typescript/package.json \
-  @types/react/index.d.ts @types/node/index.d.ts; do
-  if [ ! -e "node_modules/$dependency" ]; then
-    echo "pre-commit: node_modules/$dependency is missing. Run bun install --frozen-lockfile" >&2
+# next typegen runs npm install if TypeScript or either type package is missing, and downloads its
+# compiler into node_modules if no build of it for this machine is installed.
+for dependency in node_modules/.bin/next node_modules/.bin/lint-staged \
+  node_modules/typescript/package.json node_modules/@types/react/index.d.ts \
+  node_modules/@types/node/index.d.ts node_modules/@next/swc-*/package.json; do
+  if [ ! -e "$dependency" ]; then
+    echo "pre-commit: $dependency is missing. Run bun install --frozen-lockfile" >&2
     exit 1
   fi
 done
@@ -24,8 +26,9 @@ fi
 guides=tools/check-guides.ts
 [ -f "$guides" ] || guides="$api/src/tools/check-guides.ts"
 
+# With CI set, next typegen reports a package it finds incomplete and never installs one.
 # npm can ask the registry for its own latest version, so run the guide check without it.
-node_modules/.bin/next typegen "$api" &&
-  { [ ! -f apps/web/package.json ] || node_modules/.bin/next typegen apps/web; } &&
+CI=1 node_modules/.bin/next typegen "$api" &&
+  { [ ! -f apps/web/package.json ] || CI=1 node_modules/.bin/next typegen apps/web; } &&
   node_modules/.bin/lint-staged &&
   { node "$guides" || echo 'Guide check failed. Run npm run check:guides to see the warnings.' >&2; }

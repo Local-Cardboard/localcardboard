@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,8 +19,13 @@ import { gitFixtureEnv, worktreeRoot } from "./git-fixture";
 
 const root = worktreeRoot(join(import.meta.dirname, ".."));
 const DOWNLOADERS = ["npx", "npm", "bunx", "bun"];
-// next typegen itself runs npm install for these.
-const TYPES = ["typescript/package.json", "@types/react/index.d.ts", "@types/node/index.d.ts"];
+// next typegen itself runs npm install for the first three, and downloads the last.
+const TYPES = [
+  "typescript/package.json",
+  "@types/react/index.d.ts",
+  "@types/node/index.d.ts",
+  "@next/swc-linux-x64-gnu/package.json",
+];
 const DEPENDENCIES = [".bin/next", ".bin/lint-staged", ...TYPES];
 
 let dir: string;
@@ -166,6 +172,20 @@ describe("hooks installed by another worktree", () => {
     const result = runHook(hook);
     expect(result.status, result.stderr).toBe(7);
     expect(result.stdout).toBe("own upstream remote with spaces\nrefs from git\n");
+  });
+
+  it("makes an installed hook executable again and names a hook of the user's that stops", () => {
+    const env = gitFixtureEnv();
+    const repo = join(dir, "repo");
+    chmodSync(hookPath("pre-push"), 0o644);
+    execFileSync("npm", ["run", "prepare"], { cwd: repo, env });
+    expect(statSync(hookPath("pre-push")).mode & 0o111).toBe(0o111);
+
+    execFileSync("git", ["config", "--unset-all", "include.path"], { cwd: repo, env });
+    mkdirSync(join(repo, ".git/hooks"), { recursive: true });
+    writeFileSync(join(repo, ".git/hooks/post-checkout"), "#!/bin/sh\n", { mode: 0o755 });
+    const again = spawnSync("npm", ["run", "prepare"], { cwd: repo, env, encoding: "utf8" });
+    expect(again.stderr).toMatch(/copy them there from .*\/\.git\/hooks: post-checkout\n/);
   });
 
   // simple-git-hooks, which older commits install with, writes to this folder or .git/hooks.

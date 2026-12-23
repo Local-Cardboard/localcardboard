@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 // Every worktree shares one hooks folder. Commits from before this file install with
@@ -7,6 +16,7 @@ import { join } from "node:path";
 // names another folder. That lookup skips included files and Git's own does not, so
 // setting the path in an included file keeps those installs away from the hooks Git runs.
 const INCLUDE = "lcb-hooks/config";
+const HOOKS = ["pre-commit", "pre-push"];
 
 function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -14,18 +24,43 @@ function git(...args: string[]): string {
 
 // Another worktree can run a hook or install at the same moment, so never leave half a file.
 function replace(path: string, content: string, mode: number): void {
-  if (existsSync(path) && readFileSync(path, "utf8") === content) return;
+  if (existsSync(path) && readFileSync(path, "utf8") === content) {
+    // Git skips a hook that isn't executable, so a copy that lost its mode would check nothing.
+    chmodSync(path, mode);
+    return;
+  }
   const next = `${path}.${process.pid}`;
   writeFileSync(next, content);
   chmodSync(next, mode);
   renameSync(next, path);
 }
 
+// Git runs one hooks folder. Hooks of your own in the folder it ran until now are about to stop.
+function otherHooks(folder: string): string[] {
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder).filter((name) => {
+    const file = statSync(join(folder, name));
+    return (
+      !HOOKS.includes(name) &&
+      !name.endsWith(".sample") &&
+      file.isFile() &&
+      (file.mode & 0o111) !== 0
+    );
+  });
+}
+
 process.chdir(join(import.meta.dirname, ".."));
 if (existsSync(".git")) {
   const folder = join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "lcb-hooks");
+  const before = git("rev-parse", "--path-format=absolute", "--git-path", "hooks");
+  const stopping = before === folder ? [] : otherHooks(before);
+  if (stopping.length > 0) {
+    console.warn(
+      `Git now runs hooks from ${folder} only. To keep these, copy them there from ${before}: ${stopping.join(", ")}`,
+    );
+  }
   mkdirSync(folder, { recursive: true });
-  for (const hook of ["pre-commit", "pre-push"]) {
+  for (const hook of HOOKS) {
     replace(join(folder, hook), readFileSync(join("tools/git-hooks", hook), "utf8"), 0o755);
   }
   replace(join(folder, "config"), `[core]\n\thooksPath = ${JSON.stringify(folder)}\n`, 0o644);
