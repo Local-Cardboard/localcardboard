@@ -9,6 +9,7 @@ Follow one card through two synthetic deliveries. The first takes over this shop
 - `stock-left-out` withdraws omitted lines that source still owns.
 - `stock-unchanged` skips reading a file no newer than the newest success.
 - `stock-repeat` accepts an identical forced replay without a new revision.
+- `stock-conflict` rejects a forced file with the saved arrival's time and different lines.
 - `stock-invalid` rejects a bad line or an unknown shop.
 - `stock-published` dates each revision at its first confirmed publication.
 - `stock-stale` rejects a forced file older than the saved arrival from this source.
@@ -107,6 +108,31 @@ $V sql lines "$LINES"
 ```
 
 Expect `unchanged`, then `succeeded` with zero written. Neither run gets a revision. Both can retry publication. Expect `idle` on an up-to-date daemon.
+
+**Conflicting file.** Set `OTHER` to a second name from `one-shop`. Copy the last file with that card at $0.01 and the same file time.
+
+```sh
+OTHER='<another name from one-shop>'
+jq --arg card "$CARD" --arg other "$OTHER" 'map(select(.name!=$card)
+  | if .name==$other then .shopPrice="0.01" else . end | del(.name))' "$RUN/named.json" > "$RUN/conflict.json"
+touch -r "$RUN/without.json" "$RUN/conflict.json"
+stat -c '%y %n' "$RUN"/{without,conflict}.json
+cmp "$RUN"/{without,conflict}.json
+saved() {
+  LCB_SEARCH_FALLBACK=off LCB_VERIFY_LABEL="offer-$1" $V search "name:/^$OTHER$/ shop:$SHOP"
+  $V sql "stock-$1" "SELECT count(*), md5(string_agg(l::text, ',' ORDER BY l::text)) FROM stock_line l
+    WHERE l.shop_id=(SELECT id FROM shop WHERE slug='$SHOP')"
+  $V sql "revision-$1" 'SELECT revision, full_revision, published_revision, generation FROM search_publication'
+}
+saved before | tee "$RUN/before.txt"
+$V run conflict -- npm run -s import:stock -- "$SHOP" "$RUN/conflict.json" --force
+saved after | tee "$RUN/after.txt"
+diff "$RUN"/{before,after}.txt && echo 'offer, stock and revision unchanged'
+$V sql runs "$RUNS"
+rm "${RUN:?}"/{conflict.json,before.txt,after.txt}
+```
+
+Require equal times and different contents before the import. It must exit 1 with `was written before with other lines` and log a `failed` run without a revision. Both searches must show the shop at the same price above $0.01. Require exit 0 from every search and query, then the `unchanged` line.
 
 Run the following commands one at a time. Each import should exit 1. Check `$V doctor`, `$V sql runs "$RUNS"` and `$V sql lines "$LINES"` after each refusal. The saved lines, arrival and publication dates must stay put.
 
