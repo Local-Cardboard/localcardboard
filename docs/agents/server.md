@@ -156,7 +156,7 @@ Leave `LCB_DECK_CLIENT_SOURCE` empty in development and anywhere the backend acc
 - Cloudflare Tunnel is the only way in. The backend listens only on loopback on a trusted host. Confirm from outside that the origin is unreachable directly.
 - Cloudflare supplies one visitor IP in `CF-Connecting-IP`. No Worker or rule removes or rewrites it.
 
-Set `LCB_DECK_CLIENT_SOURCE=cloudflare-tunnel` and restart the backend. Before opening traffic, use two browsers on separate networks with different public addresses. Send distinct pasted lists to the same process. While two checks from one address run or wait for Postgres, expect `503 busy` for a third and a result for the other network. Swap roles and repeat. Players behind one address share two places. One player with multiple addresses can fill all four.
+Set `LCB_DECK_CLIENT_SOURCE=cloudflare-tunnel` and restart the backend. Before opening traffic, use two browsers on separate networks with different public addresses. Send distinct pasted lists to the same process. While two checks from one address run or wait in line, expect `503 busy` for a third and a result for the other network. Swap roles and repeat. Players behind one address share two places, including places in the waiting line. One player with enough addresses can still fill the line.
 
 For `unavailable`, check the server log for the setting or header name. **If verification fails or routing changes**, clear `LCB_DECK_CLIENT_SOURCE` and restart to restore the global limit alone.
 

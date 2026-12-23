@@ -74,12 +74,13 @@ afterAll(async () => {
 });
 
 let deckNumber = 0;
-const deckPost = () =>
+const deckPost = (signal?: AbortSignal) =>
   POST(
     new Request("http://127.0.0.1/api/deck", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ list: `${++deckNumber} Shock\n2 Lightning Bolt` }),
+      signal,
     }),
   );
 
@@ -453,7 +454,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
   it("leaves the shop link its connections: 302 within its 1 s limit and one counted click", async () => {
     await whileBlocked(
       "card_set",
-      () => Array.from({ length: LINE }, deckPost),
+      () => Array.from({ length: LINE }, () => deckPost()),
       async () => {
         const busy = await deckPost();
         expect(busy.status).toBe(503);
@@ -463,7 +464,33 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     );
   });
 
-  it("forwards and counts the shop link while slow deck reads fill the deck pool's gate", async () => {
+  it("lets a deck burst through after a short pause and frees abandoned places", async () => {
+    let next!: Promise<Response>;
+    await whileBlocked(
+      "card_set",
+      () => Array.from({ length: LINE }, () => deckPost()),
+      async () => {
+        const cancel = new AbortController();
+        const queued = Array.from({ length: 44 }, () => deckPost(cancel.signal));
+        const full = await deckPost();
+        expect(full.status).toBe(503);
+        expect(full.headers.get("Retry-After")).toBe("1");
+        cancel.abort();
+        next = deckPost();
+        for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
+        await expectForwardedAndCounted();
+      },
+    );
+    const answer = await next;
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({
+      ok: true,
+      shops: [{ shop: { slug: "test-downtown" }, covered: 1 }, {}, {}],
+    });
+  });
+
+  it("forwards and counts the shop link and answers searches while slow deck reads fill the deck pool's gate", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
     const deadline = performance.now() + 1_500;
     const sleeps = Array.from({ length: LINE }, () =>
       readsBefore(getDb("deck"), deadline)((tx) => tx.execute(sql`SELECT pg_sleep(1.2)`)),
@@ -472,6 +499,9 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       timeout: 1_000,
     });
 
+    const found = await search(new Request("http://127.0.0.1/api/search?q=bolt"));
+    expect(found.status).toBe(200);
+    expect(await found.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
     await expectForwardedAndCounted();
 
     const ended = await Promise.allSettled(sleeps);

@@ -19,7 +19,7 @@ A player compares nearby shops by copies covered and cost, then opens a shop lin
 - `deck-route-repeat` can share identical posts in one process.
 - `deck-route-refused` rejects bad requests (400) and bodies over 200,000 bytes (413).
 - `deck-route-left` logs an interrupted upload as 499.
-- `deck-route-busy` returns 503 before reading the body when four checks are running or waiting.
+- `deck-route-busy` admits four checks and lets up to 44 wait briefly while places keep opening; a full or stopped line returns 503 before reading the body.
 - `deck-route-client` limits a tunnel client address to two checks at once.
 - `deck-route-link-refused` gives a [reason](../../../../docs/api/README.md#read-a-reply) and lets the player paste instead.
 
@@ -139,7 +139,7 @@ $V sql after 'SELECT count(*) FROM shop_click'
 grep -c clickLost "$RUN/web.log"
 ```
 
-Expect 302 under 1 s, one new click and zero losses. In `deck-load` (worker, status, seconds), expect only 200 or 503 under 5 s. Worker 0 should get 200 within 1 s or 503 within 50 ms. For 503s check `web.log` for `busy` (`late: false`) versus timeouts (`late: true`). See the [server guide](../../../../docs/agents/server.md#per-client-deck-check-limit) for tunnel checks and rollback.
+Expect 302 under 1 s, one new click and zero losses. In `deck-load` (worker, status, seconds), expect only 200 or 503 under 5 s. The site admits four checks and lets up to 44 wait for up to four seconds of the five-second check limit, giving up after 200 ms if no place opens. Worker 0 should get 200 or 503 within 5 s. For 503s check `web.log` for `busy` (`late: false`) versus timeouts (`late: true`). See the [server guide](../../../../docs/agents/server.md#per-client-deck-check-limit) for tunnel checks and rollback.
 
 **Changed stock.** Follow the [shops recipe](shops.md) in the same shell on a Postgres-only copy. At **Change the records last**, use the `SHOP` selected there. Before the first change, run the `bolt-lines` query for that slug and `deck_paste deck-no-stock-yet --lines`. Confirm the shop covers Lightning Bolt.
 

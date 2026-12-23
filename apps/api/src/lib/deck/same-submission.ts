@@ -144,20 +144,27 @@ export async function answerOnce(
   signal: AbortSignal,
   work: Work,
   limits: RepeatLimits,
+  onReuse?: () => void,
 ): Promise<Answer> {
   const state = submissions();
   const key = createHash("sha256").update(state.salt).update(bytes).digest("hex");
   for (;;) {
     let entry = state.entries.get(key);
     if (entry?.kind === "answered") {
-      if (performance.now() < entry.expires) return respond(entry.reply, true);
+      if (performance.now() < entry.expires) {
+        onReuse?.();
+        return respond(entry.reply, true);
+      }
       remove(state, key, entry);
       entry = undefined;
     }
     const joined = entry !== undefined;
     if (!entry) {
       // A copy that already left starts no work, so it cannot hand a later copy its refusal.
-      if (signal.aborted) return refuse({ refusal: "aborted", message: STOPPED });
+      if (signal.aborted) {
+        onReuse?.();
+        return refuse({ refusal: "aborted", message: STOPPED });
+      }
       const controller = new AbortController();
       entry = {
         kind: "answering",
@@ -167,6 +174,8 @@ export async function answerOnce(
         answer: Promise.resolve().then(() => run(state, key, work, controller.signal, limits)),
       };
       state.entries.set(key, entry);
+    } else {
+      onReuse?.();
     }
     const reply = await follow(entry, signal);
     if (!("aborted" in reply)) return respond(reply, joined);
