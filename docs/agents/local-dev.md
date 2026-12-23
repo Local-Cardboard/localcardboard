@@ -234,7 +234,7 @@ Read the PR for steps that belong between migrating and updating the API, such a
 )
 ```
 
-If it fails after `db:migrate` starts, fix the cause and run the block again. It skips migrations already applied. If the running API fails its checks, keep the timer paused and fix the database or `main`. Rollback can't help, because the same build is still running.
+If it fails after `db:migrate` starts, fix the cause and run the block again. It skips migrations already applied. If the error says to use `--retry-vacuum`, add that to the end of the block's `tool src/db/migrate.ts` line first. If the running API fails its checks, keep the timer paused and fix the database or `main`. Rollback can't help, because the same build is still running.
 
 **Record and release.** Do any steps from the PR first. Inspect any existing record before replacing it.
 
