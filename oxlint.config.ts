@@ -399,6 +399,9 @@ export default defineConfig({
         "apps/api/src/lib/http-client/index.ts",
         // Asks only our own Photon server. The client's errors would name what a player typed.
         "apps/api/src/lib/photon.ts",
+        // Posts to the alert receiver. The client only reads, follows redirects, and names the
+        // address in its errors, and the receiver's address is a secret.
+        "apps/api/src/tools/send-stock-alerts.ts",
       ],
       rules: {
         "local/restricted-globals": [
