@@ -15,15 +15,15 @@ Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descripti
 
 ## Worktree setup and shared hooks
 
-T3 runs **Install Dependencies** when it creates a worktree. A successful run covers dependencies, [Git hooks](../../tools/simple-git-hooks.mjs) via the root `prepare` script and route types for both apps. Use the [manual install](../../README.md) only if dependencies are missing or out of date.
+T3 runs **Install Dependencies** when it creates a worktree. A successful run covers dependencies, [Git hooks](../../tools/install-git-hooks.ts) via the root `prepare` script and route types for both apps. Use the [manual install](../../README.md) only if dependencies are missing or out of date.
 
-Routes can change after setup. `pre-commit` regenerates types before checking staged files. [`pre-push`](../../apps/api/src/tools/pre-push.ts) does the same before checking the root and both apps on pushes that change any non-Markdown file.
+Routes can change after setup. [`pre-commit`](../../tools/git-hooks/pre-commit) regenerates types before checking staged files. [`pre-push`](../../apps/api/src/tools/pre-push.ts) does the same before checking the root and both apps on pushes that change any non-Markdown file.
 
-Linked worktrees share hooks. An old install can replace `pre-push` with a version that looks only for `src/tools/pre-push.ts` and lets monorepo pushes through unchecked.
+Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.git`. Each hook there runs the calling checkout's own `tools/git-hooks` script. A checkout from before those scripts existed runs the installed copy, which recognizes the API in both `apps/api` and the repository root. Installing at an older commit writes to `.git/hooks`, which Git no longer runs.
 
-- **Working on a revision with root-only hooks.** Use a separate clone if setup runs automatically. For a manual install in an old linked worktree, use `SKIP_INSTALL_SIMPLE_GIT_HOOKS=1 bun install --frozen-lockfile`. Existing hooks still run.
-- **Missing or overwritten hooks.** With dependencies installed, run `npm run prepare` at the root of an up-to-date worktree. Check that `git rev-parse --git-path hooks/pre-commit` and `git rev-parse --git-path hooks/pre-push` point to executable files that recognize the API in both `apps/api` and the repository root.
-- **Changing hooks.** Keep installation, tool binaries, staged checks, the guide command and repository-wide checks at the root. Keep TypeScript projects at the root and in each app. Test a commit and push from each layout in a disposable clone.
+- **Missing hooks.** Run `npm run prepare` at the root of an up-to-date worktree, also after moving the main checkout. Check that `git rev-parse --git-path hooks/pre-commit` and `git rev-parse --git-path hooks/pre-push` point to executable files in `lcb-hooks`.
+- **Changing hooks.** Edit the scripts in `tools/git-hooks`. Keep the lines that hand over to the checkout's own script, or an older install can change what newer checkouts run. Never set `core.hooksPath` directly. Older installs follow it and overwrite the hooks there.
+- **Testing hooks.** Test a commit and push from each layout in a disposable clone. Keep installation, tool binaries, staged checks, the guide command and repository-wide checks at the root. Keep TypeScript projects at the root and in each app.
 
 ## Pushing and merging
 

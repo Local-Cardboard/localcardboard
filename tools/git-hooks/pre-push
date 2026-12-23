@@ -1,0 +1,15 @@
+#!/bin/sh
+# Git runs an installed copy of this file from the calling worktree's root. The rest of the
+# copy is only for a checkout from before tools/git-hooks. Keep this handoff in every version.
+own=tools/git-hooks/pre-push
+if [ "$0" != "$own" ] && [ -f "$own" ]; then exec sh "$own" "$@"; fi
+
+if [ -f apps/api/src/tools/pre-push.ts ]; then
+  api=apps/api
+elif [ -f src/tools/pre-push.ts ]; then
+  api=.
+else
+  echo 'Cannot verify this checkout. Missing src/tools/pre-push.ts at the root and in apps/api.' >&2
+  exit 1
+fi
+exec node "$api/src/tools/pre-push.ts" "$@"

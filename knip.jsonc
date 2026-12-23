@@ -2,11 +2,10 @@
   "$schema": "https://unpkg.com/knip@6.45.1/schema.json",
   "workspaces": {
     ".": {
-      "simple-git-hooks": { "config": ["tools/simple-git-hooks.mjs"] },
       "entry": [
         "docs/api/card-trip.ts!",
         ".github/dev-sync-alert.ts!",
-        "tools/check-guides.ts!",
+        "tools/{check-guides,install-git-hooks}.ts!",
         "deploy/dev/check.mjs!",
         "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
       ],
@@ -43,22 +42,13 @@
   // An export only tests call, on purpose or until its caller is built, is tagged
   // @internal beside it with the reason, which production mode skips.
   "ignoreExportsUsedInFile": true,
-  // simple-git-hooks' preserveUnused names git hooks, not commands. openssl is the
-  // system's: the stand-ins' certificates are made with it (apps/api/test/self-signed.ts).
+  // openssl is the system's: the stand-ins' certificates are made with it (apps/api/test/self-signed.ts).
   // java is the system's: places-index runs Photon with it.
   // gitleaks is the system's too: scan:secrets runs it, and CI downloads it.
-  "ignoreBinaries": [
-    "post-commit",
-    "post-checkout",
-    "post-merge",
-    "post-rewrite",
-    "openssl",
-    "java",
-    "flock",
-    "gitleaks",
-  ],
+  "ignoreBinaries": ["openssl", "java", "flock", "gitleaks"],
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs.
-  "ignoreDependencies": ["tsrs"],
+  // Only tools/git-hooks/pre-commit runs lint-staged, and Knip doesn't read shell scripts.
+  "ignoreDependencies": ["tsrs", "lint-staged"],
   "ignoreIssues": {
     // The validator runs Oxlint, which is installed as a dev dependency.
     "apps/web/scripts/ds-validate.ts": ["binaries"],

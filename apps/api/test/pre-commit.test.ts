@@ -1,47 +1,59 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { gitFixtureEnv, worktreeRoot } from "./git-fixture";
 
 const root = worktreeRoot(join(import.meta.dirname, ".."));
 const DOWNLOADERS = ["npx", "npm", "bunx", "bun"];
+const DEPENDENCIES = [".bin/next", ".bin/lint-staged"];
 
 let dir: string;
 let checkout: string;
 let called: string;
 
+function hookPath(hook: string): string {
+  return execFileSync(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-path", `hooks/${hook}`],
+    {
+      cwd: checkout,
+      env: gitFixtureEnv(),
+      encoding: "utf8",
+    },
+  ).trim();
+}
+
 function runHook(hook = "pre-commit") {
-  const stubs = join(dir, "stubs");
-  return spawnSync(join(dir, "repo/.git/hooks", hook), ["upstream", "remote with spaces"], {
+  return spawnSync(hookPath(hook), ["upstream", "remote with spaces"], {
     input: "refs from git\n",
     cwd: checkout,
-    env: {
-      ...gitFixtureEnv(),
-      SIMPLE_GIT_HOOKS_RC: "",
-      SKIP_SIMPLE_GIT_HOOKS: "",
-      PATH: `${stubs}:${process.env.PATH}`,
-    },
+    env: { ...gitFixtureEnv(), PATH: `${join(dir, "stubs")}:${process.env.PATH}` },
     encoding: "utf8",
   });
 }
 
-function install(tool: string): void {
-  const bin = join(checkout, "node_modules/.bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${called}"\n`);
-  chmodSync(join(bin, tool), 0o755);
+function write(path: string, content: string): void {
+  mkdirSync(dirname(join(checkout, path)), { recursive: true });
+  writeFileSync(join(checkout, path), content, { mode: 0o755 });
+}
+
+function install(dependencies = DEPENDENCIES): void {
+  for (const path of dependencies) {
+    write(`node_modules/${path}`, `#!/bin/sh\necho "${path} $*" >> "${called}"\n`);
+  }
 }
 
 beforeEach(() => {
@@ -49,20 +61,16 @@ beforeEach(() => {
   checkout = join(dir, "checkout");
   called = join(dir, "called");
   const repo = join(dir, "repo");
-  const env = { ...gitFixtureEnv(), SKIP_INSTALL_SIMPLE_GIT_HOOKS: "" };
+  const env = gitFixtureEnv();
   const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env });
   mkdirSync(repo);
   git("init", "-q", "--template=");
   git("commit", "--allow-empty", "-qm", "start");
   git("worktree", "add", "-q", "--detach", checkout);
-  const config = "tools/simple-git-hooks.mjs";
-  mkdirSync(join(repo, "tools"));
-  copyFileSync(join(root, "package.json"), join(repo, "package.json"));
-  copyFileSync(join(root, config), join(repo, config));
-  execFileSync("npm", ["run", "prepare"], {
-    cwd: repo,
-    env: { ...env, PATH: `${root}/node_modules/.bin:${process.env.PATH}` },
-  });
+  for (const path of ["package.json", "tools/install-git-hooks.ts", "tools/git-hooks"]) {
+    cpSync(join(root, path), join(repo, path), { recursive: true });
+  }
+  execFileSync("npm", ["run", "prepare"], { cwd: repo, env });
   mkdirSync(join(dir, "stubs"));
   for (const tool of DOWNLOADERS) {
     writeFileSync(
@@ -87,8 +95,8 @@ describe("the pre-commit hook in a checkout without installed dependencies", () 
     expect(readdirSync(checkout)).toEqual([".git"]);
   });
 
-  it.each(["next", "lint-staged"])("stops when only %s is installed", (tool) => {
-    install(tool);
+  it.each(DEPENDENCIES)("stops before running anything when only %s is missing", (missing) => {
+    install(DEPENDENCIES.filter((path) => path !== missing));
 
     const result = runHook();
 
@@ -102,10 +110,8 @@ describe("hooks installed by another worktree", () => {
   it.each([".", "apps/api"])(
     "checks the backend in %s and forwards push input and failure",
     (api) => {
-      const tools = join(checkout, api, "src/tools");
-      mkdirSync(tools, { recursive: true });
-      writeFileSync(
-        join(tools, "pre-push.ts"),
+      write(
+        `${api}/src/tools/pre-push.ts`,
         `import { readFileSync } from "node:fs";
          console.log(JSON.stringify(process.argv.slice(2)));
          process.stdout.write(readFileSync(0));
@@ -115,28 +121,43 @@ describe("hooks installed by another worktree", () => {
       expect(push.status, push.stderr).toBe(7);
       expect(push.stdout).toBe('["upstream","remote with spaces"]\nrefs from git\n');
 
-      install("next");
-      install("lint-staged");
-      mkdirSync(join(checkout, "apps/web"), { recursive: true });
-      writeFileSync(join(checkout, "apps/web/package.json"), "{}");
+      install();
+      write("apps/web/package.json", "{}");
       const commit = runHook();
       expect(commit.status, commit.stderr).toBe(0);
       expect(commit.stderr).toContain("Guide check failed");
       expect(readFileSync(called, "utf8").trim().split(/ *\n/)).toEqual([
-        `next typegen ${api}`,
-        "next typegen apps/web",
-        "lint-staged",
+        `.bin/next typegen ${api}`,
+        ".bin/next typegen apps/web",
+        ".bin/lint-staged",
         "npm run -s check:guides",
       ]);
     },
   );
 
   it.each(["pre-push", "pre-commit"])("stops %s if neither layout is present", (hook) => {
-    install("next");
-    install("lint-staged");
+    install();
     const result = runHook(hook);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("src/tools/pre-push.ts");
     expect(existsSync(called)).toBe(false);
+  });
+
+  it.each(["pre-push", "pre-commit"])("runs the checkout's own %s if it has one", (hook) => {
+    write(`tools/git-hooks/${hook}`, 'echo "own $*"; cat; exit 7');
+    const result = runHook(hook);
+    expect(result.status, result.stderr).toBe(7);
+    expect(result.stdout).toBe("own upstream remote with spaces\nrefs from git\n");
+  });
+
+  // simple-git-hooks, which older commits install with, writes to this folder or .git/hooks.
+  it("keeps the hooks Git runs out of an older commit's reach", () => {
+    const lookup = spawnSync("git", ["config", "--local", "core.hooksPath"], {
+      cwd: checkout,
+      env: gitFixtureEnv(),
+      encoding: "utf8",
+    });
+    expect(lookup.stdout).toBe("");
+    expect(hookPath("pre-push")).toBe(join(realpathSync(dir), "repo/.git/lcb-hooks/pre-push"));
   });
 });

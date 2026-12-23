@@ -1,0 +1,25 @@
+#!/bin/sh
+# Git runs an installed copy of this file from the calling worktree's root. The rest of the
+# copy is only for a checkout from before tools/git-hooks. Keep this handoff in every version.
+own=tools/git-hooks/pre-commit
+if [ "$0" != "$own" ] && [ -f "$own" ]; then exec sh "$own" "$@"; fi
+
+for dependency in .bin/next .bin/lint-staged; do
+  if [ ! -e "node_modules/$dependency" ]; then
+    echo "pre-commit: node_modules/$dependency is missing. Run bun install --frozen-lockfile" >&2
+    exit 1
+  fi
+done
+
+if [ -f apps/api/src/tools/pre-push.ts ]; then
+  api=apps/api
+elif [ -f src/tools/pre-push.ts ]; then
+  api=.
+else
+  echo 'Cannot verify this checkout. Missing src/tools/pre-push.ts at the root and in apps/api.' >&2
+  exit 1
+fi
+node_modules/.bin/next typegen "$api" &&
+  { [ ! -f apps/web/package.json ] || node_modules/.bin/next typegen apps/web; } &&
+  node_modules/.bin/lint-staged &&
+  { npm run -s check:guides || echo 'Guide check failed. Run npm run check:guides to see the warnings.' >&2; }
