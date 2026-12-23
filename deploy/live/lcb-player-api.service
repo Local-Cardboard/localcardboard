@@ -16,6 +16,7 @@ Environment=NODE_ENV=production
 Environment=LCB_DB_IDLE_CONNECTIONS=keep
 Environment=LCB_SEARCH_SOCKET=/run/lcb/search.sock
 Environment=LCB_SEARCH_FALLBACK=postgres
+Environment=LCB_PHOTON_URL=http://127.0.0.1:2322
 # Cloudflare Tunnel reuses an idle connection for up to 90 s. Node would close it after about 5 s,
 # and a deck check sent at that moment would be lost. Stay above the tunnel's keepAliveTimeout.
 ExecStart=/usr/local/bin/node ../../node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 --keepAliveTimeout 120000

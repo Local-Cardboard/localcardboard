@@ -52,9 +52,10 @@ podman network rm "$OLD-net"
 | --- | --- |
 | `lcb-player-api.service` | The site, on loopback port 3000 |
 | `lcb-searchd.service` | The search daemon |
+| `lcb-photon.service` | City and ZIP [lookup](#place-lookup-data), on loopback port 2322 |
 | `lcb-search-publish.timer` | [Publishes pending imports](database.md#publish-pending-imports) at 4:30 am America/Chicago, including full builds that imports held |
 
-They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_PHOTON_URL`, so city and ZIP lookup returns 503, and `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first.
+They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first. [Build the place lookup data](#place-lookup-data) before enabling its service.
 
 ```bash
 install -d -m 700 -o lcb /var/lib/lcb
@@ -63,8 +64,9 @@ systemd-run --wait --pipe --collect -p User=lcb -p EnvironmentFile=/etc/lcb/data
   /usr/local/bin/node --import tsx src/tools/searchd-snapshot.ts --out /var/lib/lcb/search.lcb-snap.bin
 install -m 644 /opt/localcardboard/current/deploy/live/lcb-* /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now lcb-searchd.service lcb-player-api.service lcb-search-publish.timer
+systemctl enable --now lcb-searchd.service lcb-photon.service lcb-player-api.service lcb-search-publish.timer
 timeout 10 bash -c 'until test -S /run/lcb/search.sock; do sleep 0.2; done'
+curl -qfsS --noproxy '*' --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:2322/status
 systemctl start lcb-search-publish.service
 ```
 
@@ -88,6 +90,25 @@ $B probe deploy/check/idle-post.mjs "$URL" 6 30 60 95
 ```
 
 This proves the site keeps the connection. It doesn't exercise a real tunnel.
+
+### Place lookup data
+
+`lcb-photon.service` runs [Photon](../architecture.md) over data we build ourselves. The [build](../../apps/api/src/tools/places-index.ts) needs Java 21 or later at `/usr/bin/java` and `unzip`. It downloads about 170 MB of Photon, GeoNames and Census files, so [check their terms](data-sources.md#terms-re-reads) first. Then, as root:
+
+```bash
+install -d -m 700 -o lcb /var/lib/lcb /var/lib/lcb/photon
+systemd-run --wait --pipe --collect -p User=lcb -p UMask=0077 \
+  -p WorkingDirectory=/opt/localcardboard/current/apps/api \
+  /usr/local/bin/node --import tsx src/tools/places-index.ts --out /var/lib/lcb/photon
+```
+
+`/var/lib/lcb/photon/current` names a build only after ten test lookups pass on it. The running service keeps its old build until it restarts. Lookups are down for about 15 seconds while it starts.
+
+- **Refresh.** Do this each quarter with the terms re-read, in a quiet window. Delete `/var/lib/lcb/photon/downloads`, run the build again and restart `lcb-photon.service`. The site needs no restart.
+- **Go back.** In `/var/lib/lcb/photon` run `mv -T --exchange current previous`, then restart `lcb-photon.service`.
+- **Free disk space.** Delete folders in `builds` that neither `current` nor `previous` names.
+
+Require `places` to be `ok` in `/api/health`, and [look up a city and a ZIP code](../api/README.md#choose-a-search-area). If the service is down, lookups return 503 `unavailable`, health reports `places` as `failed` with `ok: false`, and card search keeps working. What players type must never leave the server, so keep Photon on loopback.
 
 ## Load probes
 
@@ -343,7 +364,7 @@ Start the source site from the [live unit](#the-live-services). Require `ok: tru
 
 ```bash
 $B exec '/checkout/deploy/check/live-unit.sh lcb-player-api lcb-source' <<'UNIT'
-Environment="DATABASE_URL=postgresql:///rehearsal?host=/run/postgresql" LCB_SEARCH_SOCKET=
+Environment="DATABASE_URL=postgresql:///rehearsal?host=/run/postgresql" LCB_SEARCH_SOCKET= LCB_PHOTON_URL=
 UNIT
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```

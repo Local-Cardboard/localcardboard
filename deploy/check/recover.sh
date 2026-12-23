@@ -123,7 +123,7 @@ trap 'systemctl stop "$site" "$search"' EXIT
 "$live_unit" lcb-player-api "$site" <<UNIT
 Environment=DATABASE_URL=$url
 Environment=LCB_SEARCH_SOCKET=$socket
-Environment=LCB_SEARCH_FALLBACK=off
+Environment=LCB_SEARCH_FALLBACK=off LCB_PHOTON_URL=
 StandardOutput=append:$dir/web.log
 StandardError=append:$dir/web.log
 UNIT
