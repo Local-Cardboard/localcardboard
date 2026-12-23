@@ -1,0 +1,10 @@
+# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
+# replaces it.
+DevUpdater.cfg	Checked	no record is asked for	/\ ~Matches THEN Refuse	/\ FALSE THEN Refuse
+DevUpdater.cfg	Checked	the drift check isn't asked	IF db # tree[api] THEN Refuse	IF FALSE THEN Refuse
+DevUpdater.cfg	OwnDatabase	the migration takes no lock	Migrate == pc = "idle" /\ db	Migrate == db
+DevUpdater.cfg	OneSwitchPerRecord	the record is used up after the switch is finished	Go("live", "use")	Go("live", "rotate")
+DevUpdater.cfg	Held	the switch is marked with no hold written	failed' = api	failed' = None
+DevUpdater.cfg	LinksAgree	recovery ends before the restart	Go("restore", "restore2") /\ current	Go("restore", "restore3") /\ current
+DevUpdater.cfg	SwitchesFromRunning	the running build isn't looked at again	\/ current # old \/ running # old	\/ FALSE
+DevUpdater.cfg	ServesWhatItSays	the rollback doesn't look for a run	/\ pending = None /\ staged = None /\ previous # None	/\ previous # None

@@ -1,0 +1,295 @@
+// The real card page and its printings strip in a browser small enough to control: React draws
+// into plain objects, time passes only when a test says so, and the test answers every request.
+import type { CardFound, PrintingSummary, StockLine } from "@localcardboard/contracts";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { createElement, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { onTestFinished, vi } from "vitest";
+import type { CardReply } from "../app/card-details/load";
+import { sampleCard } from "../app/card-details/samples";
+import { OpenCard } from "../app/open-card";
+import { type CardModalProps, CardProvider } from "../components/ui/card-modal/context";
+import { Printings } from "../components/ui/card-modal/printings";
+
+// What the modal was last given. It draws the printings without the dialog around them.
+let shown: CardModalProps;
+let withStrip = false;
+vi.mock("../components/ui/card-modal", () => ({
+  CardModal: (props: CardModalProps) => {
+    shown = props;
+    const { details } = props;
+    if (!withStrip || !details) return null;
+    const children = createElement(Printings, { children: null });
+    return createElement(CardProvider, { ...props, details, children });
+  },
+}));
+
+const SLIDE = 100;
+
+/** Just enough of an element for React, and of a strip whose slides are 100 pixels wide. */
+class Box {
+  childNodes: Box[] = [];
+  parentNode: Box | null = null;
+  style = {};
+  scrollLeft = 0;
+  clientWidth = SLIDE;
+  offsetWidth = SLIDE;
+  namespaceURI = "http://www.w3.org/1999/xhtml";
+  ownerDocument: unknown;
+  nodeName: string;
+  nodeType: number;
+  nodeValue: string;
+  constructor(ownerDocument: unknown, nodeName: string, text?: string) {
+    this.ownerDocument = ownerDocument;
+    this.nodeName = nodeName;
+    this.nodeType = text === undefined ? 1 : 3;
+    this.nodeValue = text ?? "";
+  }
+  get tagName() {
+    return this.nodeName;
+  }
+  get children() {
+    return this.childNodes.filter(({ nodeType }) => nodeType === 1);
+  }
+  get firstChild(): Box | null {
+    return this.childNodes[0] ?? null;
+  }
+  get offsetLeft() {
+    return (this.parentNode?.children.indexOf(this) ?? 0) * SLIDE;
+  }
+  get textContent(): string {
+    return this.nodeValue + this.childNodes.map((one) => one.textContent).join("");
+  }
+  set textContent(text: string) {
+    this.childNodes = text ? [new Box(this.ownerDocument, "#text", text)] : [];
+  }
+  appendChild(child: Box) {
+    return this.insertBefore(child, null);
+  }
+  insertBefore(child: Box, next: Box | null) {
+    child.parentNode?.removeChild(child);
+    this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, child);
+    child.parentNode = this;
+    return child;
+  }
+  removeChild(child: Box) {
+    this.childNodes.splice(this.childNodes.indexOf(child), 1);
+    child.parentNode = null;
+    return child;
+  }
+  setAttribute() {}
+  removeAttribute() {}
+  addEventListener() {}
+  removeEventListener() {}
+  matches() {
+    return false;
+  }
+  querySelector() {
+    return null;
+  }
+  scrollTo({ left }: { left: number }) {
+    this.scrollLeft = left;
+  }
+  /** What React gave this element, such as its handlers. */
+  get props(): Record<string, () => void> {
+    return Object.entries(this).find(([key]) => key.startsWith("__reactProps$"))![1];
+  }
+  all(): Box[] {
+    return this.children.flatMap((one) => [one, ...one.all()]);
+  }
+}
+
+/** Draws with the real React. `wait` lets it and every answered request finish, then `ms` pass. */
+export async function draw(content: ReactNode, globals: Record<string, unknown> = {}) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const document = { nodeType: 9, activeElement: null, addEventListener() {} };
+  const quiet = { addEventListener() {}, removeEventListener() {} };
+  const element = (name: string) => new Box(document, name.toUpperCase());
+  Object.assign(document, {
+    defaultView: globalThis,
+    createElement: element,
+    createElementNS: (_: string, name: string) => element(name),
+    createTextNode: (text: string) => new Box(document, "#text", text),
+  });
+  const browser = {
+    document,
+    window: globalThis,
+    HTMLElement: Box,
+    HTMLIFrameElement: class {},
+    localStorage: { getItem: () => null },
+    matchMedia: () => ({ matches: false, ...quiet }),
+    ResizeObserver: class {
+      observe() {}
+      disconnect() {}
+    },
+    // Everything is always in view, which a browser reports once, as it starts to watch.
+    IntersectionObserver: class {
+      watch: (entries: { isIntersecting: boolean }[]) => void;
+      constructor(watch: (entries: { isIntersecting: boolean }[]) => void) {
+        this.watch = watch;
+      }
+      observe() {
+        this.watch([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+    ...globals,
+  };
+  for (const [name, value] of Object.entries(browser)) vi.stubGlobal(name, value);
+
+  let broken: unknown;
+  const page = element("main");
+  const root = createRoot(page as unknown as Element, {
+    onUncaughtError: (error) => {
+      broken = error;
+    },
+  });
+  const settle = async () => {
+    for (let turn = 0; turn < 4; turn++) await new Promise((next) => setImmediate(next));
+    if (broken) throw broken;
+  };
+  const wait = async (ms = 0) => {
+    await settle();
+    for (let passed = 0; passed < ms; passed += 40) {
+      vi.advanceTimersByTime(40);
+      await settle();
+    }
+  };
+  const close = async () => {
+    root.unmount();
+    await settle();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  };
+  root.render(content);
+  await wait();
+  return { page, wait, close };
+}
+
+export const summaryOf = (id: string): PrintingSummary => ({
+  scryfallId: id,
+  setCode: "set",
+  setName: null,
+  setSymbol: null,
+  collectorNumber: id,
+  releasedAt: "2026-01-01",
+  language: "en",
+  thumbnail: null,
+  shopCount: 1,
+  listings: [],
+});
+
+/** What /card-details answers for one printing. Its only shop is named after it. */
+export function found(
+  id: string,
+  printings: string[],
+  { nextCursor = null, name = "Bolt" }: { nextCursor?: string | null; name?: string } = {},
+) {
+  const sample = sampleCard("strike");
+  if (sample.status !== "found") throw new Error("The sample is missing");
+  const { details } = sample;
+  const line: StockLine = {
+    finish: "nonfoil",
+    condition: "near_mint",
+    language: "en",
+    inStock: true,
+    quantity: 1,
+    shopPrice: "1.00",
+    lastUpdated: "2026-12-01T00:00:00.000Z",
+  };
+  const shop = { slug: id, name: id, openNow: "unknown" as const, goPath: "/go", lines: [line] };
+  const changed: Partial<CardFound> = {
+    card: { ...details.card, name },
+    printing: { ...details.printing, scryfallId: id },
+    shops: [shop],
+    printings: printings.map(summaryOf),
+    nextCursor,
+  };
+  return { status: "found", details: { ...details, ...changed } } satisfies CardReply;
+}
+
+/** The same when the printing is missing. These are the card's others. */
+export const gone = (printings: string[], nextCursor: string | null = null): CardReply => ({
+  status: "gone",
+  name: "Bolt",
+  printings: printings.map(summaryOf),
+  nextCursor,
+});
+
+export interface Asked {
+  printing: string | null;
+  cursor: string | null;
+  /** Answered, dropped or no longer wanted. */
+  over: boolean;
+  answer: (reply: CardReply, ok?: boolean) => void;
+  drop: () => void;
+}
+
+/** Opens the page at an address such as "/?card=bolt&printing=a", with the strip if asked. */
+export async function openCard(address: string, { strip = false, state = null as unknown } = {}) {
+  withStrip = strip;
+  const asked: Asked[] = [];
+  const location = new URL(address, "https://web.test");
+  const entry = { state };
+  const history = {
+    back: vi.fn<() => void>(),
+    replaceState(next: unknown, _: string, url: URL) {
+      entry.state = next;
+      location.href = url.href;
+    },
+    get state() {
+      return entry.state;
+    },
+  };
+  const fetch = (request: string, { signal }: { signal?: AbortSignal } = {}) =>
+    new Promise((resolve, reject) => {
+      const { pathname, searchParams } = new URL(request, location);
+      if (pathname !== "/card-details") return;
+      const one: Asked = {
+        printing: searchParams.get("printing"),
+        cursor: searchParams.get("cursor"),
+        over: false,
+        answer(reply, ok = true) {
+          one.over = true;
+          resolve({ ok, json: () => Promise.resolve(reply) });
+        },
+        drop() {
+          one.over = true;
+          reject(new Error("The connection dropped"));
+        },
+      };
+      signal?.addEventListener("abort", one.drop);
+      asked.push(one);
+    });
+  const replace = vi.fn<(address: string) => void>();
+  const mode = location.searchParams.get("mode") === "mock" ? "mock" : "live";
+  const page = createElement(OpenCard, { cards: [], mode });
+  const drawn = await draw(
+    createElement(
+      AppRouterContext,
+      { value: { replace } as never },
+      createElement(SearchParamsContext, { value: new URL(location).searchParams }, page),
+    ),
+    { location, history, fetch },
+  );
+  return {
+    ...drawn,
+    asked,
+    location,
+    history,
+    replace,
+    /** What the modal shows now. */
+    shown: () => shown,
+    /** The strip, whose children are its slides and then the box that loads more. */
+    strip: () => drawn.page.all().find(({ props }) => props.onScroll)!,
+  };
+}
+
+/** The same for a test that opens one page. It closes when the test ends. */
+export async function openCardOnce(...page: Parameters<typeof openCard>) {
+  const opened = await openCard(...page);
+  onTestFinished(opened.close);
+  await opened.wait(80);
+  return opened;
+}

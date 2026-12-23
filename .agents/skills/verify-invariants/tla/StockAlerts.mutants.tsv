@@ -1,0 +1,8 @@
+# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
+# replaces it.
+StockAlerts.cfg	Alternates	two checks read the same time	check = Idle /\ now # checked	check = Idle
+StockAlerts.cfg	NothingIgnored	the clock is set back between checks	/\ now < Horizon /\ now' = now + 1	/\ now < Horizon /\ now' \in {now + 1, 1}
+StockAlerts.cfg	NothingSkipped	the progress is saved for a refused notice	Save(s, sender[s].through)	Save(s, file[sender[s].record].at)
+StockAlerts.cfg	InOrder	the newest notice goes first	Oldest(S) == CHOOSE i \in S : \A j \in S : i <= j	Oldest(S) == CHOOSE i \in S : \A j \in S : i >= j
+StockAlerts.cfg	RecoveryWaits	no wait after a try	\/ now - progress.tried >= Wait	\/ now >= progress.tried
+StockAlertsTwo.cfg	InOrder	a request may outlast the wait	Limit == 1	Limit == 4
