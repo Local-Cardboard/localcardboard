@@ -88,9 +88,25 @@ export function MarketPrices() {
     return status === "loading" ? <div className="h-16" /> : null;
   }
   const { finishes, marketPrices } = current.printing;
-  const chosen = options.finish.filter((finish) => filters.finish.includes(finish));
-  // A shop can report a finish the printing doesn't list. Its market price is unknown.
-  const prices = (chosen.length > 0 ? chosen : finishes).map((finish) => ({
+  // A shop can report a finish the printing doesn't list. Its market price is unknown, even
+  // while another filter hides that listing.
+  const reported = current.shops.flatMap(({ lines }) => lines.map(({ finish }): string => finish));
+  const shown =
+    filters.finish.length === 0
+      ? finishes
+      : options.finish.filter(
+          (finish) =>
+            filters.finish.includes(finish) &&
+            (finishes.includes(finish) || reported.includes(finish)),
+        );
+  if (shown.length === 0 && finishes.length > 0) {
+    return (
+      <p className="text-content-secondary">
+        This printing doesn’t come in {filters.finish.join(" or ")}.
+      </p>
+    );
+  }
+  const prices = shown.map((finish) => ({
     finish,
     market: finishes.includes(finish) ? marketPrices[finish as Finish] : undefined,
   }));

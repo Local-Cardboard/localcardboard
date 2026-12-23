@@ -90,12 +90,42 @@ it("shows an unknown market price for a shop's finish that the printing doesn't 
   expect(text).toContain("Near Mint, nonfoil");
   expect(text).toContain("$1.50");
 
+  // The shop still has that copy while another filter hides it.
+  const hidden = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil"]);
+  const played = vi.spyOn(NO_FILTERS, "condition", "get").mockReturnValue(["heavily_played"]);
+  const filtered = read(details);
+  hidden.mockRestore();
+  played.mockRestore();
+  expect(filtered).toContain("Your filters hide every listing");
+  expect(filtered).toContain("Market price, nonfoil $— Price unknown");
+  expect(filtered).not.toContain("doesn’t come in");
+
   // Choosing a finish the printing lists as well keeps both.
   const both = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil", "foil"]);
   const together = read(details);
   both.mockRestore();
   expect(together).toContain("Market price, nonfoil $— Price unknown");
   expect(together).toContain("Market price, foil $9.99");
+});
+
+it("says a printing doesn't come in a chosen finish that no shop reports either", () => {
+  const market = { price: "9.99", priceDate: "2026-12-21" };
+  const details = {
+    ...bolt({ finishes: ["foil"], marketPrices: { foil: market } }),
+    shops: [shop("Lantern Games", line({ finish: "foil" }))],
+  };
+  const chosen = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil"]);
+  const text = read(details);
+  chosen.mockRestore();
+  expect(text).toContain("This printing doesn’t come in nonfoil.");
+  expect(text).not.toContain("Market price");
+
+  // A chosen finish that does exist shows alone.
+  const both = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil", "foil"]);
+  const together = read(details);
+  both.mockRestore();
+  expect(together).toContain("Market price, foil $9.99");
+  expect(together).not.toMatch(/nonfoil \$|doesn’t come in/);
 });
 
 it("makes no claim about stock when a printing fails to load", () => {
