@@ -89,12 +89,11 @@ export function MarketPrices() {
   }
   const { finishes, marketPrices } = current.printing;
   const chosen = options.finish.filter((finish) => filters.finish.includes(finish));
-  const listed = finishes.filter((finish) => chosen.length === 0 || chosen.includes(finish));
   // A shop can report a finish the printing doesn't list. Its market price is unknown.
-  const prices =
-    listed.length > 0
-      ? listed.map((finish) => ({ finish, market: marketPrices[finish as Finish] }))
-      : chosen.map((finish) => ({ finish, market: undefined }));
+  const prices = (chosen.length > 0 ? chosen : finishes).map((finish) => ({
+    finish,
+    market: finishes.includes(finish) ? marketPrices[finish as Finish] : undefined,
+  }));
   const dates = [...new Set(prices.flatMap(({ market }) => (market ? [market.priceDate] : [])))];
   return (
     <div className="grid gap-1">

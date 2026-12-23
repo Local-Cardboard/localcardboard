@@ -89,6 +89,13 @@ it("shows an unknown market price for a shop's finish that the printing doesn't 
   expect(text).not.toMatch(/doesn’t come in|9\.99|TCGplayer/);
   expect(text).toContain("Near Mint, nonfoil");
   expect(text).toContain("$1.50");
+
+  // Choosing a finish the printing lists as well keeps both.
+  const both = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil", "foil"]);
+  const together = read(details);
+  both.mockRestore();
+  expect(together).toContain("Market price, nonfoil $— Price unknown");
+  expect(together).toContain("Market price, foil $9.99");
 });
 
 it("makes no claim about stock when a printing fails to load", () => {
