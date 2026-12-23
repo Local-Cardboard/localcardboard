@@ -85,7 +85,7 @@ const deckPost = (signal?: AbortSignal, headers?: Record<string, string>) =>
     }),
   );
 
-async function waiting(on: "Lock" | "Timeout"): Promise<number> {
+async function waiting(on: "Lock"): Promise<number> {
   const [found] = await database.rows<{ n: number }>(
     sql`SELECT count(*)::int AS n FROM pg_stat_activity
       WHERE datname = current_database() AND wait_event_type = ${on}`,
@@ -107,7 +107,7 @@ async function expectForwardedAndCounted(page: "deck" | "search" | "card" = "dec
 }
 
 async function whileBlocked(
-  table: "card_price" | "card_set" | "deck_submission" | "stock_arrival" | "stock_line",
+  table: "card_price" | "card_set" | "deck_submission" | "stock_arrival" | "stock_line" | "tag",
   requests: () => Promise<Response>[],
   check: () => Promise<void>,
   status = 200,
@@ -540,21 +540,27 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
 
   it("forwards and counts the shop link and answers searches while slow deck reads fill the deck pool's gate", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    const deadline = performance.now() + 1_500;
-    const sleeps = Array.from({ length: LINE }, () =>
-      readsBefore(getDb("deck"), deadline)((tx) => tx.execute(sql`SELECT pg_sleep(1.2)`)),
+    // Hold the deck reads on a lock and let them go when the checks are done. A timed sleep
+    // could outlast their limit on a busy machine.
+    const read = async () => {
+      await readsBefore(
+        getDb("deck"),
+        performance.now() + 60_000,
+      )((tx) => tx.execute(sql`SELECT count(*) FROM tag`));
+      return new Response();
+    };
+    await whileBlocked(
+      "tag",
+      () => Array.from({ length: LINE }, read),
+      async () => {
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        const found = await search(new Request("http://127.0.0.1/api/search?q=bolt"));
+        expect(found.status).toBe(200);
+        expect(await found.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
+        await expectForwardedAndCounted();
+        expect(await waiting("Lock")).toBe(2);
+      },
     );
-    await vi.waitFor(async () => expect(await waiting("Timeout")).toBeGreaterThan(0), {
-      timeout: 1_000,
-    });
-
-    const found = await search(new Request("http://127.0.0.1/api/search?q=bolt"));
-    expect(found.status).toBe(200);
-    expect(await found.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
-    await expectForwardedAndCounted();
-
-    const ended = await Promise.allSettled(sleeps);
-    expect(ended.filter(({ status }) => status === "fulfilled").length).toBeGreaterThan(0);
   });
 });
 
