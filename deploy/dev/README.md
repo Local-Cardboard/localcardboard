@@ -13,6 +13,7 @@ The [failure tests](test-sync.sh) use one local repository and stand-ins for CI,
 They check both layouts, documentation and web skips, missed backend changes, CI, receipts, holds, contract and migration checks, failed builds, moving branches, rollback and interruption.
 The [alert tests](test-tell.sh) use a fake journal, Git and GitHub to check dispatch, retries and recovery offline.
 The [search tests](test-search.sh) use stand-ins for the build, database, API and daemon. They check rebuilds, publication, retries and failed builds.
+The upgrade, failure and search scripts can also run one part alone, such as `deploy/dev/test-sync.sh holds`. The API tests run each part as its own test, so a busy machine can't stretch one past its time limit. If you add checks to a part that already takes long, start a new part.
 The [route tests](../../apps/api/test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
 ```sh

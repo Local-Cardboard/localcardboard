@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Real Git and release directories, with no network, database or user services.
+# Name a part (recovery, layouts, skips or holds) to run it alone, as the API tests do. Without one,
+# all four run on the same releases, each where the last left off.
 set -euo pipefail
+part=${1:-all}
+[[ $part =~ ^(all|recovery|layouts|skips|holds)$ ]] || { echo "Unknown part $part"; exit 2; }
+runs() { [[ $part == all || $part == "$1" ]]; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 sandbox=$(mktemp -d)
 trap 'rm -rf -- "$sandbox"' EXIT
@@ -183,6 +188,12 @@ check_alert() {
   fi
 }
 
+# An older hold also names a second commit.
+legacy=$(printf 'a%.0s' {1..40})
+web=api/apps/web/app
+endpoint=api/apps/api/src/endpoint.ts
+
+if runs recovery; then
 # A timer run can overlap a manual dry run.
 (
   flock -n 8
@@ -296,7 +307,6 @@ api=$(git -C api rev-parse HEAD)
 [[ $(cat "$root/failed") == "$api" ]]
 refuse 'holding a failed release'
 # An old two-commit hold must also protect a bootstrap checkout at the offered SHA.
-legacy=$(printf 'a%.0s' {1..40})
 echo "$api $legacy" >"$root/failed"
 bin/sync.sh --check
 [[ $(cat "$root/failed") == "$api $legacy" ]]
@@ -372,7 +382,19 @@ for n in 1 2; do
 done
 [[ $(wc -l <restarts) == 8 && ! -d $first && -d bootstrap ]]
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
+fi
 
+if [[ $part == layouts ]]; then
+  # Start with two checked releases. Later counts include the restarts recovery makes first.
+  printf 'recovery\n%.0s' {1..6} >restarts
+  for n in 1 2; do
+    touch "api/new$n"
+    commit update
+    bin/sync.sh
+  done
+fi
+
+if runs layouts; then
 # Move the API, leaving the published contract in the repository root.
 before=$(realpath "$root/current")
 mkdir -p api/apps/api
@@ -475,7 +497,6 @@ bin/sync.sh
 
 # A checked web change keeps the deployed identity and rollback target. Dry
 # runs, red CI, failed health and a race with main cannot cache a comparison.
-web=api/apps/web/app
 mkdir -p "$web"
 echo red >"$web/style.css"
 commit style
@@ -539,6 +560,19 @@ bin/sync.sh
 [[ $(cat running) == */api/apps/api && $(realpath -e "$root/previous") == "$before" ]]
 [[ $(cat "$root/verified") == "$(git -C api rev-parse HEAD) built" && $(wc -l <restarts) == 19 ]]
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
+fi
+
+if [[ $part == skips || $part == holds ]]; then
+  # Start from a nested build with a root one behind it, and count the earlier restarts.
+  printf 'earlier\n%.0s' {1..18} >restarts
+  before=$(realpath -e "$root/current")
+  mkdir -p "$web" api/docs api/apps/api
+  echo start >"$web/start.tsx"
+  echo start >api/docs/architecture.md
+  git -C api mv src drizzle apps/api/
+  commit move
+  bin/sync.sh
+fi
 
 deploy_once() {
   local old revision builds restarts
@@ -552,6 +586,7 @@ deploy_once() {
   [[ $(cat "$root/verified") == "$revision built" && $(git -C "$root/current" rev-parse HEAD) == "$revision" ]]
 }
 
+if runs skips; then
 # Documentation alone and together with web changes keeps both releases intact.
 active=$(realpath -e "$root/current")
 served=$(git -C "$active" rev-parse HEAD)
@@ -579,7 +614,6 @@ bin/sync.sh
 [[ $(cat "$root/verified") == "$served built" && $(cat running) == "$active" ]]
 [[ $(realpath -e "$root/previous") == "$before" && $(realpath -e "$root/current") == "$active" ]]
 [[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 19 ]]
-endpoint=api/apps/api/src/endpoint.ts
 echo new >"$endpoint"
 commit missed
 echo update >>api/README.md
@@ -621,7 +655,9 @@ deploy_once
 chmod +x "$endpoint"
 commit executable
 deploy_once
+fi
 
+if runs holds; then
 # Failed asset health rolls back. No prose or web edit or revert can
 # promote the same failed backend, even with a legacy hold outside clone depth.
 active=$(realpath -e "$root/current")
@@ -722,4 +758,9 @@ check_alert wait
 cmp api/deploy/dev/sync.sh "$root/updater-pending/sync.sh"
 refuse 'updater installation pending'
 check_alert wait
+fi
+if [[ $part != all ]]; then
+  echo "Passed the $part checks."
+  exit 0
+fi
 echo 'Passed both layouts, web and documentation skips, search refreshes, immediate alerts, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'
