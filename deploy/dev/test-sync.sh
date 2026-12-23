@@ -330,7 +330,11 @@ grep -q 'no successful main CI run for api' log
 bin/sync.sh
 [[ $(cat "$root/verified") == "$api built" ]]
 [[ ! -e $root/contract-checked && $(cat "$root/failed") == "$original $legacy" ]]
+# A record written ahead of time outlives a run with nothing to deploy.
+echo ahead >"$root/contract-checked"
 bin/sync.sh | grep 'Already serving'
+[[ $(cat "$root/contract-checked") == ahead ]]
+rm "$root/contract-checked"
 [[ $(wc -l <restarts) == 5 && $(realpath "$root/current") == "$first" ]]
 
 # Simulate an abrupt stop just after switching, then a run without GitHub access.
