@@ -46,10 +46,11 @@ podman network rm "$OLD-net"
 
 ## The live services
 
-[deploy/live](../../deploy/live/) holds the live server's systemd units. No live server exists yet. The unit files are the list of settings each service runs with, and the [recovery](#rehearse-a-restore) rehearsal runs copies of the same files, so change a setting there and nowhere else.
+[deploy/live](../../deploy/live/) holds the live server's systemd units and Postgres memory settings. No live server exists yet. The unit files are the list of settings each service runs with, and the [recovery](#rehearse-a-restore) rehearsal runs copies of the same files, so change a setting there and nowhere else.
 
-| Unit | Job |
+| File | Job |
 | --- | --- |
+| `postgresql-localcardboard.conf` | [Postgres memory](#postgres-memory) drop-in for `/etc/postgresql/18/main/conf.d/` |
 | `lcb-player-api.service` | The site, on loopback port 3000 |
 | `lcb-searchd.service` | The search daemon |
 | `lcb-photon.service` | City and ZIP [lookup](#place-lookup-data), on loopback port 2322 |
@@ -58,6 +59,10 @@ podman network rm "$OLD-net"
 They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first. [Build the place lookup data](#place-lookup-data) before enabling its service.
 
 ```bash
+install -m 644 -o postgres -g postgres \
+  /opt/localcardboard/current/deploy/live/postgresql-localcardboard.conf \
+  /etc/postgresql/18/main/conf.d/localcardboard.conf
+systemctl restart postgresql@18-main.service
 install -d -m 700 -o lcb /var/lib/lcb
 systemd-run --wait --pipe --collect -p User=lcb -p EnvironmentFile=/etc/lcb/database.env \
   -p WorkingDirectory=/opt/localcardboard/current/apps/api \
@@ -109,6 +114,41 @@ systemd-run --wait --pipe --collect -p User=lcb -p UMask=0077 \
 - **Free disk space.** Delete folders in `builds` that neither `current` nor `previous` names.
 
 Require `places` to be `ok` in `/api/health`, and [look up a city and a ZIP code](../api/README.md#choose-a-search-area). If the service is down, lookups return 503 `unavailable`, health reports `places` as `failed` with `ok: false`, and card search keeps working. What players type must never leave the server, so keep Photon on loopback.
+
+### Postgres memory
+
+[postgresql-localcardboard.conf](../../deploy/live/postgresql-localcardboard.conf) sets Postgres's memory for the 4-CPU, 8 GiB server, installed under `/etc/postgresql/18/main/conf.d/` (which Ubuntu's stock PostgreSQL 18 cluster reads via `include_dir = 'conf.d'`). Changing `shared_buffers` requires restarting `postgresql@18-main.service`.
+
+| Setting | Value | Stock | Reason |
+| --- | --- | --- | --- |
+| `shared_buffers` | `2GB` | `128MB` | `card_printing` alone is 585 MB (214 MB heap, 299 MB TOAST, 66 MB indexes) and the database is 804 MB with 16 shops and 88,914 listings. Stock 128 MB thrashes during varied deck checks; 512 MB still rereads 1.4 GB per full search build. `1GB` measured the same as `2GB` today; `2GB` (25% of 8 GiB) leaves room for catalog growth, bulk imports and a second database during restore. |
+| `work_mem` | `16MB` | `4MB` | Stops disk sorts in full search snapshot builds at today's catalog size (`printingRanks` peaked at 16,379 kB, so future sets may spill again harmlessly) and cuts temp bytes by 83% across broad SQL fallback searches, reducing temp-file churn without the doubled ceiling that `32MB` would bring. |
+| `maintenance_work_mem` | `128MB` | `64MB` | Allows a second parallel worker on `card_printing` and `tagging` index builds (about 0.5 s / 27% faster across three index builds), while capping three concurrent autovacuum workers (`autovacuum_max_workers = 3`) at 384 MB. `256MB` and `512MB` were no faster. |
+
+**Leave everything else at stock.** That includes `effective_cache_size` (stock `4GB`; tested from `1GB` to `6GB` with no plan changes on the 804 MB database), durability settings (`fsync`, `synchronous_commit`, `full_page_writes`, which claims rely on) and statement logging (`log_statement` and `log_min_duration_statement` must stay off so query parameters such as deck submission IDs are never written to Postgres logs).
+
+**Memory budget (8 GiB, no swap).** The site opens at most 12 Postgres connections (`deck` 2, `search` 2, `suggest` 2, `cards` 1, `shops` 1, `main` 1, `health` 1, `moxfield` 1, plus `claims` 1 for single-row statements). Nightly `lcb-search-publish` uses `--jobs 1` with up to 2 parallel workers on `printingRanks`, and each shop runs its own `lcb-stock-check@<slug>` every five minutes (`*:01/5:00`, `AccuracySec=1s`, unstaggered: ~72 MiB and 1 Postgres connection per shop, or ~1.15 GiB for 16 shops firing together).
+
+- **Expected peak:** On the rehearsal box with all four services, a varied deck rush, concurrent searches, suggestions, offers, place lookups, shop visits, a full search build and a 5,461-line stock import running together, whole-box peak memory was 2.11 GiB (with 759 MiB of `shared_buffers` populated), 0 swap and 0 out-of-memory kills. Summed sort and hash memory per query measured ~1.7 MiB per 1,000-entry deck check, ~24 MiB per broad SQL search, ~0.5 MiB per SQL suggestion and ~39 MiB for `printingRanks` (~90 MiB combined across active pools). Combining a full 2,048 MiB `shared_buffers`, the highest peak seen per service across runs (API 387, search daemon 157, Photon 620, publish 461, stock import 140 MiB), ~90 MiB active `work_mem`, and allowances for Postgres backends (~300 MiB), autovacuum (384 MiB) and the OS (~200 MiB) gives ~4.7 GiB — or ~5.8 GiB when 16 unstaggered stock checks fire together (excluding catalog imports).
+- **Theoretical ceiling:** Multiplying every `Sort`, `Hash`, `Memoize` and hashed `Aggregate` node in each API pool's heaviest query plus `printingRanks` by `work_mem` (`hash_mem_multiplier = 2.0`, including parallel workers) gives ~3.9 GiB for `work_mem` alone (816 MiB/deck × 2, 592 MiB/search × 2, 448 MiB/suggest × 2, 176 MiB/cards, 32 MiB/shops, 80 MiB/`printingRanks`), putting a literal node-by-node ceiling around 8.5 GiB+ including one stock import, before other importers and per-shop stock checks. Most of those nodes run over small bounded inputs (16 shops, 1,008 sets or one card per `LATERAL` row) and cannot approach `16MB`, which is why `16MB` fits while `32MB` would double the ceiling unnecessarily.
+
+**Check that the settings are applied** after installing or rebooting. Require every row to show `configuration file`, the drop-in path and `pending_restart = f`.
+
+```bash
+runuser -u postgres -- psql -X -c "
+  SELECT name, setting, unit, source, sourcefile, pending_restart
+  FROM pg_settings
+  WHERE name IN ('shared_buffers', 'work_mem', 'maintenance_work_mem')
+  ORDER BY name;
+"
+```
+
+**Revisit these values when:**
+
+- The database grows past ~1.5 GB (more Magic sets, many more shops and listings, or heavier bulk-import bloat), or `pg_stat_database.blks_read` rises steadily during normal varied deck checks.
+- More shops enable `lcb-stock-check@<slug>.timer` while those timers still fire simultaneously (~72 MiB and 1 Postgres connection per shop).
+- The server moves off 8 GiB RAM (re-budget `shared_buffers` around 25% of RAM after accounting for the API, search daemon, Photon, nightly publish and stock checks) or the database grows toward `effective_cache_size` (`4GB`).
+- Connection pool sizes or concurrent writers increase (recheck both expected and theoretical `work_mem` sums before raising `work_mem` or pool limits).
 
 ## Load probes
 
