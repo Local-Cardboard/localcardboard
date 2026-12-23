@@ -201,7 +201,7 @@ describe("real replies on development stock", () => {
     ),
     card: await reply<{
       printing: { scryfallId: string };
-      printings: Record<string, unknown>[];
+      printings: ({ listings: { shop: string; madeUp?: true }[] } & Record<string, unknown>)[];
       shops: Shop<Linked & { shopPrice: unknown }>[];
       offer: { matches: (Linked & { scryfallId: string })[] };
     }>(
@@ -274,6 +274,12 @@ describe("real replies on development stock", () => {
     expect(bySlug(shops.shops, REAL)).not.toHaveProperty("madeUpStock");
     expect(bySlug(card.shops, MADE_UP).lines.map((line) => line.madeUp)).toEqual([true]);
     expect(bySlug(card.shops, REAL).lines[0]).not.toHaveProperty("madeUp");
+    for (const { listings } of card.printings) {
+      expect(listings.map(({ shop, madeUp }) => [shop, madeUp])).toEqual([
+        [MADE_UP, true],
+        [REAL, undefined],
+      ]);
+    }
     expect(card.offer.matches.map((match) => match.madeUp)).toEqual([true, true]);
     const taken = (slug: string) =>
       deck.shops.find(({ shop }) => shop.slug === slug)!.needs.flatMap((need) => need.lines);

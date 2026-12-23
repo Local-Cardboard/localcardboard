@@ -34,7 +34,27 @@ If `page > lastPage` and `total > 0`, offer the last page. Change only `page` an
 
 Printings in stock in the area come first. Within each group, released printings come before unreleased ones, then English, then regular versions (not full art, borderless or another special treatment), then the newest. Without `printing` or `cursor`, the card selects `printings[0]`.
 
-To load more printings:
+### Filter other printings
+
+Each entry in `printings` has its `setName` and `listings`, with every listing behind its `shopCount`. When the player filters by finish, condition or language, work out each entry again from the listings that still match.
+
+- **Shops.** Count the different `shop` values. A shop can have several listings.
+- **Lowest price.** Take the lowest `shopPrice` that isn't `null`. If every price is `null`, the price is unknown. Keep the printing and its shops visible.
+
+```ts
+const matching = printing.listings.filter((listing) => listing.finish === "foil");
+const shops = new Set(matching.map((listing) => listing.shop)).size;
+const prices = matching.flatMap(({ shopPrice }) => shopPrice ?? []);
+const cents = (price: string) => BigInt(price.replace(".", ""));
+const lowest = prices.reduce<string | null>(
+  (best, price) => (best === null || cents(price) < cents(best) ? price : best),
+  null,
+);
+```
+
+`shop` is the shop's `slug`. Get names and distances from the [shop list](README.md#list-shops) for the same area. These listings leave out quantity and `lastUpdated`. Open the printing to get them.
+
+### Load more printings
 
 1. Send `nextCursor` as `cursor` to `/api/printings/{printingId}` with the selected ID. The card endpoint without `printing` may choose a new default each time.
 2. Stop when `nextCursor` is `null`.
@@ -95,7 +115,7 @@ For other errors, see [refusals](README.md#refusals).
 
 ## Response sizes
 
-`pageSize` only limits `printings`. A response always includes every listing for the selected printing and every match in a price check.
+`pageSize` only limits `printings`. A response always includes every listing for the selected printing and for each printing on the page, and every match in a price check. Ask for compressed replies. In a test with 16 shops and 3,216 listings on a page of 48 printings, compression cut the response from 441 KB to 24 KB.
 
 ## Price check examples
 

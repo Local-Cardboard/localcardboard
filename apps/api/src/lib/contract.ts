@@ -165,13 +165,30 @@ const shopOffer = named(
   "The result of a price check. unchanged or changed compares previousPrice with currentPrice. unavailable means no priced listing matches anymore.",
 );
 
+const printingListing = named(
+  z.strictObject({
+    shop: z.string().describe("The shop's slug. Get its name and distance from GET /api/shops."),
+    ...copyKind,
+    shopPrice: shopLine.shape.shopPrice,
+    madeUp,
+  }),
+  "PrintingListing",
+  "One shop's listing of a printing, with just enough to filter by. Open the printing for the quantity and date.",
+);
+
 const printingSummary = named(
   z.strictObject({
     ...printingRef,
+    setName: z.string().nullable(),
     releasedAt: calendarDate,
     language,
     thumbnail: urlReference.nullable(),
     shopCount: count.describe("Number of shops in the area that have this printing in stock."),
+    listings: z
+      .array(printingListing)
+      .describe(
+        "Every listing behind shopCount, nearest shop first. After a filter, count the different shops left and take their lowest known price.",
+      ),
   }),
   "PrintingSummary",
   "A short entry for one printing, used to list the printings of a card.",
@@ -784,6 +801,7 @@ export type CardImage = z.infer<typeof cardImage>;
 export type OfferMatch = z.infer<typeof offerMatch>;
 export type ShopOffer = z.infer<typeof shopOffer>;
 export type PrintingShop = z.infer<typeof printingShop>;
+export type PrintingListing = z.infer<typeof printingListing>;
 export type PrintingSummary = z.infer<typeof printingSummary>;
 export type StockCoverage = z.infer<typeof stockCoverage>;
 export type ListedShop = z.infer<typeof listedShop>;

@@ -2,9 +2,10 @@ import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { rows } from "@/db/query";
+import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
-import type { CardResponse } from "@/lib/contract";
+import type { CardResponse, PrintingListing, SearchResponse } from "@/lib/contract";
 import { inContract } from "./contract-check";
 import {
   hasRealPostgres,
@@ -97,6 +98,14 @@ it("shows only the chosen printing's lines and counts each shop once, even off t
     [first, 1],
     [printingId, 1],
   ]);
+  const listing = { shop: line.shop, finish: "nonfoil", condition: "near_mint", language: "en" };
+  expect(result.printings.map((p) => p.listings)).toEqual([
+    [{ ...listing, shopPrice: "1.00" }],
+    [
+      { ...listing, language: "ja", shopPrice: "1.23" },
+      { ...listing, finish: "foil", condition: "lightly_played", shopPrice: null },
+    ],
+  ]);
   const lastUpdated = arrived.toISOString();
   expect(result.shops).toEqual([
     {
@@ -142,6 +151,45 @@ it("shows only the chosen printing's lines and counts each shop once, even off t
   expect(all.shops.map((shop) => shop.slug)).toEqual([line.shop, "test-midtown"]);
   for (const shop of all.shops) expect(shop).not.toHaveProperty("distanceMiles");
   expect(all.shops[1]?.openNow).toBe("unknown");
+});
+
+it("lets the page filter other printings to the shops and lowest prices search finds", async () => {
+  await loadShops(database.db, testShops);
+  await loadStock(database, [
+    { ...line, shopPrice: "2.00" },
+    { ...line, finish: "foil", shopPrice: "9.99" },
+    { ...line, shop: "test-midtown", finish: "foil", shopPrice: "10.50" },
+    { ...line, shop: "test-midtown", finish: "foil", condition: "damaged", shopPrice: "4.00" },
+    { ...line, shop: "test-downtown", finish: "foil", shopPrice: null },
+    { ...line, shop: "test-midtown", scryfallId: first, lang: "ja", shopPrice: "0.50" },
+  ]);
+  const { printings } = await open("");
+  for (const [text, keep] of [
+    ["is:foil", (l) => l.finish === "foil"],
+    ["is:nonfoil", (l) => l.finish === "nonfoil"],
+    ["lang:ja", (l) => l.language === "ja"],
+  ] as [string, (listing: PrintingListing) => boolean][]) {
+    const query = new URLSearchParams({ q: `!"Lightning Bolt" unique:prints ${text}` });
+    const request = new Request(`http://localhost/api/search?${query}`);
+    const { response } = await answerSearch(database.db, request);
+    const found = (await response.json()) as SearchResponse;
+    if (!found.ok) throw new Error(found.refusal);
+    const searched = found.cards.map((card) => [
+      card.printing.scryfallId,
+      Object.fromEntries(card.shops.map((shop) => [shop.slug, shop.lowestShopPrice])),
+    ]);
+    const recounted = printings.flatMap(({ scryfallId, listings }) => {
+      const lowest: Record<string, string | null> = {};
+      for (const { shop, shopPrice } of listings.filter(keep)) {
+        const best = lowest[shop] ?? null;
+        const lower = best === null || (shopPrice !== null && Number(shopPrice) < Number(best));
+        lowest[shop] = lower ? shopPrice : best;
+      }
+      return Object.keys(lowest).length ? [[scryfallId, lowest]] : [];
+    });
+    expect(searched.length, text).toBeGreaterThan(0);
+    expect(Object.fromEntries(recounted), text).toEqual(Object.fromEntries(searched));
+  }
 });
 
 it("uses one instant in each shop's time zone, including closing time", async () => {

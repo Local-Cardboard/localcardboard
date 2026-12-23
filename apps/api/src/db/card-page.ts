@@ -1,5 +1,11 @@
 import { sql } from "drizzle-orm";
-import type { CardResponse, PrintingShop, PrintingSummary, StockCoverage } from "@/lib/contract";
+import type {
+  CardResponse,
+  PrintingListing,
+  PrintingShop,
+  PrintingSummary,
+  StockCoverage,
+} from "@/lib/contract";
 import { openAt, type StoredSchedule } from "@/lib/schedule";
 import { cardDetails, pricedPrintingJson, type PricedPrinting } from "./card-details";
 import { offerMatches, readOffer, type MatchRow, type OfferSelection } from "./card-offer";
@@ -13,8 +19,8 @@ import { countedShops, readFoundShop } from "./shops";
 import { cardKey, isCardImage, isOfCard, isShown, isShownImage } from "./shown-printings";
 import {
   cardStockRows,
+  printingListingsJson,
   stockedPrintings,
-  stockedShopCount,
   stockArrivals,
   stockCoverage,
   type CardStockRow,
@@ -38,7 +44,19 @@ interface PageRow {
   card_key: string;
   name: string;
   selected: PricedPrinting | null;
-  printings: PrintingSummary[];
+  printings: SummaryRow[];
+}
+
+type ListingRow = Omit<PrintingListing, "madeUp"> & { madeUp: boolean };
+type SummaryRow = Omit<PrintingSummary, "shopCount" | "listings"> & { listings: ListingRow[] };
+
+function summaryOf({ thumbnail, listings, ...printing }: SummaryRow): PrintingSummary {
+  return {
+    ...printing,
+    thumbnail: isCardImage(thumbnail) ? thumbnail : null,
+    shopCount: new Set(listings.map((listing) => listing.shop)).size,
+    listings: listings.map(({ madeUp, ...listing }) => ({ ...listing, ...(madeUp && { madeUp }) })),
+  };
 }
 
 function coverageOf({ schedules, arrivals }: PageRow): StockCoverage {
@@ -139,8 +157,9 @@ export async function readCardPage(
         )), '[]'::json) FROM listed JOIN ${shop} ON ${shop.id} = listed.id) AS schedules,
         (SELECT COALESCE(json_agg(copies), '[]'::json) FROM (${stock}) copies) AS lines,
         (SELECT COALESCE(json_agg(json_build_object(
-          'shopCount', ${stockedShopCount(sql`p.scryfall_id`, listed)},
-          'scryfallId', p.scryfall_id, 'setCode', p.set_code, 'collectorNumber', p.collector_number,
+          'listings', ${printingListingsJson(sql`p.scryfall_id`, listed)},
+          'scryfallId', p.scryfall_id, 'setCode', p.set_code, 'setName', p.data->>'set_name',
+          'collectorNumber', p.collector_number,
           'releasedAt', p.released_at, 'language', p.lang,
           'thumbnail', COALESCE(p.data #>> '{image_uris,thumb}', p.data #>> '{card_faces,0,image_uris,thumb}')
         ) ORDER BY page.position), '[]'::json)
@@ -164,12 +183,9 @@ export async function readCardPage(
   }
   const more = printings.length > pageSize;
   if (more) printings.pop();
-  for (const summary of printings) {
-    if (!isCardImage(summary.thumbnail)) summary.thumbnail = null;
-  }
   const page = {
     coverage: coverageOf(found),
-    printings,
+    printings: printings.map(summaryOf),
     nextCursor: more ? printings.at(-1)!.scryfallId : null,
   };
   if (!found.selected) {

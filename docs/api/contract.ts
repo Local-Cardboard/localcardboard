@@ -353,12 +353,29 @@ export interface PrintingSummary {
   setCode: string;
   /** Number within the set. It can contain letters or symbols. */
   collectorNumber: string;
+  setName: string | null;
   releasedAt: CalendarDate;
   /** A Scryfall language code, such as en or ja. */
   language: string;
   thumbnail: UrlReference | null;
   /** Number of shops in the area that have this printing in stock. */
   shopCount: number;
+  /** Every listing behind shopCount, nearest shop first. After a filter, count the different shops left and take their lowest known price. */
+  listings: PrintingListing[];
+}
+
+/** One shop's listing of a printing, with just enough to filter by. Open the printing for the quantity and date. */
+export interface PrintingListing {
+  /** The shop's slug. Get its name and distance from GET /api/shops. */
+  shop: string;
+  finish: Finish;
+  condition: Condition;
+  /** A Scryfall language code, such as en or ja. */
+  language: string;
+  /** The shop's price for one copy. Null means unknown, not free. */
+  shopPrice: Money | null;
+  /** Present and true only on made-up test stock. If it's absent, that does not prove the stock is real. */
+  madeUp?: true;
 }
 
 /** The result of a price check. unchanged or changed compares previousPrice with currentPrice. unavailable means no priced listing matches anymore. */

@@ -7,6 +7,7 @@ A player opens a suggestion, checks the picture and switches printings. The list
 - `card-page` keeps the selected printing while the player pages through alternatives.
 - `card-default` prefers stock at counted shops when the player chooses no printing.
 - `card-faces` gives each face its picture: its own, a shared one or `null`.
+- `card-filter` gives other printings the listings to filter by, including unpriced ones.
 - `card-selection` opens the same printing by either route and offers alternatives for a lost selection.
 - `card-coverage` distinguishes missing stock reports from reports with no copies.
 - `card-refusal` lets the player correct a bad request or restart a page.
@@ -68,6 +69,29 @@ while read -r face; do
   $V run faces -- curl -qfsS "$BASE/api/printings/$face?$AREA" | jq '{name:.card.name, grids:[.faces[].image.urls.grid]}'
 done <<<"$ids"
 ```
+
+### Filter other printings
+
+Recount the first page from its `listings` and compare it with search, which filters the same stock itself. Finish and language filters work in search. Condition doesn't, so compare that one with `$V sql`.
+
+```sh
+RUN=$($V doctor | sed -n 's/^run folder //p')
+page=$($V run listings -- curl -qfsS "$CARD?$AREA&pageSize=48")
+jq -e 'all(.printings[]; .setName != null and .shopCount == ([.listings[].shop] | unique | length))' <<<"$page"
+for filter in 'is:foil|.finish=="foil"' 'is:nonfoil|.finish=="nonfoil"' 'lang:en|.language=="en"'; do
+  $V run searched -- curl -qfsS -G "$BASE/api/search" -d "$AREA" \
+    --data-urlencode "q=!\"Lightning Bolt\" unique:prints include:extras ${filter%%|*}" |
+    jq -S '[.cards[] | {key: .printing.scryfallId, value: (.shops | map({key: .slug, value: .lowestShopPrice}) | from_entries)}] | from_entries' > "$RUN/searched.json"
+  jq -S "[.printings[] | {key: .scryfallId, value: (.listings | map(select(${filter#*|})) | group_by(.shop)
+    | map({key: .[0].shop, value: (map(.shopPrice | values) | min_by(tonumber))}) | from_entries)}
+    | select(.value != {})] | from_entries" <<<"$page" > "$RUN/recounted.json"
+  jq -ne --slurpfile s "$RUN/searched.json" --slurpfile r "$RUN/recounted.json" \
+    '($r[0] | length > 0) and all($r[0] | to_entries[]; $s[0][.key] == .value)'
+done
+rm "$RUN/searched.json" "$RUN/recounted.json"
+```
+
+Require at least one listing with `shopPrice: null` before you claim that unpriced listings stay visible.
 
 ### Recover a selection
 
