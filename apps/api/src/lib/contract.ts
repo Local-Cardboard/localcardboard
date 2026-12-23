@@ -247,6 +247,18 @@ const printingShop = named(
   "A shop that has the selected printing in stock.",
 );
 
+const ruling = named(
+  z.strictObject({
+    publishedAt: calendarDate,
+    source: z
+      .enum(["wotc", "scryfall"])
+      .describe("Who wrote it: wotc is Wizards of the Coast, scryfall is a note by Scryfall."),
+    text: z.string().describe("Plain text. It can hold mana symbols such as {R}."),
+  }),
+  "Ruling",
+  "An explanation of how a card works in play.",
+);
+
 const marketPrice = z.strictObject({ price: money, priceDate: calendarDate });
 
 const cardFound = named(
@@ -305,6 +317,9 @@ const cardFound = named(
           ),
       }),
     ),
+    rulings: z
+      .array(ruling)
+      .describe("The card's rulings, oldest first. Empty when it has none, or none are loaded."),
     shops: z
       .array(printingShop)
       .describe("Shops in the area with the selected printing, nearest first."),
@@ -811,6 +826,7 @@ export type ShopOffer = z.infer<typeof shopOffer>;
 export type PrintingShop = z.infer<typeof printingShop>;
 export type PrintingListing = z.infer<typeof printingListing>;
 export type PrintingSummary = z.infer<typeof printingSummary>;
+export type Ruling = z.infer<typeof ruling>;
 export type StockCoverage = z.infer<typeof stockCoverage>;
 export type ListedShop = z.infer<typeof listedShop>;
 export type DeckChecked = z.infer<typeof deckChecked>;

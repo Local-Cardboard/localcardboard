@@ -4,6 +4,7 @@ import type {
   PrintingListing,
   PrintingShop,
   PrintingSummary,
+  Ruling,
   StockCoverage,
 } from "@/lib/contract";
 import { openAt, type StoredSchedule } from "@/lib/schedule";
@@ -13,7 +14,7 @@ import type { Area } from "./geography";
 import { goPath } from "./go-endpoint";
 import type { OfferPlans } from "./offer-plans";
 import type { Db } from "./query";
-import { cardPrinting, shop } from "./schema";
+import { cardPrinting, cardRulings, shop } from "./schema";
 import { defaultPickOrderAt, representativeColumns } from "./search/representative";
 import { setSymbolPath } from "./set-symbols";
 import { countedShops, readFoundShop } from "./shops";
@@ -46,6 +47,7 @@ interface PageRow {
   name: string;
   selected: PricedPrinting | null;
   set_symbol: string | null;
+  rulings: Ruling[] | null;
   printings: SummaryRow[];
 }
 
@@ -154,6 +156,8 @@ export async function readCardPage(
       SELECT first.card_key, first.name, ${pricedPrintingJson(selected)} AS selected,
         ${setSymbolPath(sql`(SELECT ${cardPrinting.setId} FROM ${cardPrinting}
           WHERE ${cardPrinting.scryfallId} = ${selected})`)} AS set_symbol,
+        (SELECT ${cardRulings.rulings} FROM ${cardRulings}
+          WHERE ${cardRulings.oracleId} = first.card_key) AS rulings,
         ${matches}
         ${stockArrivals.json} AS arrivals,
         (SELECT COALESCE(json_agg(json_build_object(
@@ -209,6 +213,7 @@ export async function readCardPage(
     ok: true,
     ...details,
     printing: { ...details.printing, setSymbol: found.set_symbol },
+    rulings: found.rulings ?? [],
     ...page,
     shops: shopsWithCopies(found, now),
     ...(offer && { offer: readOffer(offer, found.matches) }),

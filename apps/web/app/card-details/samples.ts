@@ -225,6 +225,7 @@ export function sampleCard(cardKey: string, wanted?: string): CardReply {
       faces: [],
       shops,
       coverage: { status: "partial", countedShops: 9, shopsWithArrivals: 7 },
+      rulings: [],
       printings,
       nextCursor: null,
     },

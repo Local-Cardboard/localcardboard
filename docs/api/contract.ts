@@ -286,6 +286,8 @@ export interface CardFound {
     /** This face's picture, also listed in printing.images. Faces that share a picture repeat it. Null when there is none. */
     image: CardImage | null;
   })[];
+  /** The card's rulings, oldest first. Empty when it has none, or none are loaded. */
+  rulings: Ruling[];
   /** Shops in the area with the selected printing, nearest first. */
   shops: PrintingShop[];
   coverage: StockCoverage;
@@ -298,6 +300,15 @@ export interface CardFound {
 
 /** The surface treatment of a copy. Special foils such as surge and textured count as foil. */
 export type Finish = "nonfoil" | "foil" | "etched";
+
+/** An explanation of how a card works in play. */
+export interface Ruling {
+  publishedAt: CalendarDate;
+  /** Who wrote it: wotc is Wizards of the Coast, scryfall is a note by Scryfall. */
+  source: "wotc" | "scryfall";
+  /** Plain text. It can hold mana symbols such as {R}. */
+  text: string;
+}
 
 /** A shop that has the selected printing in stock. */
 export interface PrintingShop {

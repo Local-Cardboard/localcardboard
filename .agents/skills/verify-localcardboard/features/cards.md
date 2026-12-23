@@ -9,6 +9,7 @@ A player opens a suggestion, checks the picture and switches printings. The list
 - `card-faces` gives each face its picture: its own, a shared one or `null`.
 - `card-filter` gives other printings the listings to filter by, including unpriced ones.
 - `card-symbols` links each printing to our own copy of its set's symbol, or `null`.
+- `card-rulings` lists a card's rulings oldest first, or an empty list.
 - `card-selection` opens the same printing by either route and offers alternatives for a lost selection.
 - `card-coverage` distinguishes missing stock reports from reports with no copies.
 - `card-refusal` lets the player correct a bad request or restart a page.
@@ -114,6 +115,25 @@ $V run bare -- curl -qfsS "$BASE/api/printings/$bare" | jq -e '.printing | .setN
 ```
 
 Expect `image/svg+xml` with an `immutable` cache on the symbol, and 404 `not-found` for `default.svg`. The reply must hold no `svgs.scryfall.io` address.
+
+### Show rulings
+
+Compare the card with the most rulings with what is stored, then open a card with none. Lightning Bolt has none. A copy has only the rulings its source database had. If it has none, load them with `$V run rulings -- npm run -s import:rulings`, which asks Scryfall twice.
+
+```sh
+$V sql rulings "SELECT count(*), sum(jsonb_array_length(rulings)) FROM card_rulings"
+SHOWN="card_printing p WHERE NOT content_warning AND missing_since IS NULL"
+RULED=$($V sql ruled "COPY (SELECT oracle_id FROM card_rulings r WHERE EXISTS (SELECT FROM $SHOWN AND p.oracle_id = r.oracle_id)
+  ORDER BY jsonb_array_length(rulings) DESC, oracle_id LIMIT 1) TO STDOUT")
+stored=$($V sql stored "COPY (SELECT md5(string_agg(ruling->>'text', '' ORDER BY position)) FROM card_rulings,
+  jsonb_array_elements(rulings) WITH ORDINALITY listed(ruling, position) WHERE oracle_id = '$RULED') TO STDOUT")
+ruled=$($V run rulings -- curl -qfsS "$BASE/api/cards/$RULED?$AREA")
+jq -e '.rulings | length > 1 and . == sort_by(.publishedAt)' <<<"$ruled"
+[ "$(jq -j '.rulings[].text' <<<"$ruled" | md5sum | cut -c1-32)" = "$stored" ] && echo same
+UNRULED=$($V sql unruled "COPY (SELECT oracle_id FROM $SHOWN AND oracle_id IS NOT NULL
+  AND NOT EXISTS (SELECT FROM card_rulings r WHERE r.oracle_id = p.oracle_id) LIMIT 1) TO STDOUT")
+$V run unruled -- curl -qfsS "$BASE/api/cards/$UNRULED?$AREA" | jq -e '.ok and .rulings == []'
+```
 
 ### Recover a selection
 

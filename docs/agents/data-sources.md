@@ -22,9 +22,10 @@ The latest price puts a shop's offer in context. We keep no history to avoid tra
 
 Follow the [source terms and credits](../architecture.md#5-licensing-and-data-terms). Keep card data free. Local stock adds value. Scryfall forbids using its service to sell, offer, advertise or trade goods or services. Ask the maintainer to resolve any doubt about a proposed use before proceeding. Disable a bad tag by stable ID in `apps/api/data/hidden-tags.json` through a PR.
 
+- Take rulings only from Scryfall's bulk rulings file, through [`import:rulings`](../../apps/api/src/imports/rulings.ts). Never ask its API card by card.
 - For local comparison use `npm run side-by-side -- --ours`. Plain `side-by-side` and `npm run scryfall:search` can contact Scryfall on a [saved answer](../../apps/api/src/lib/scryfall/saved-answers.ts) miss. `--only` just filters comparisons. `--ask-again` bypasses saved answers.
 - For manual Scryfall requests use `npm run scryfall:get` (direct) or `npm run scryfall:search`, never curl. Use the [HTTP client](../../apps/api/src/lib/http-client/index.ts) with an accurate User-Agent and Accept header. Respect `REFUSE_SCRYFALL`. Use fixtures or local stand-ins for tests.
-- Card, tag and set symbol imports contact Scryfall. Price imports contact MTGJSON. This includes `--check`. Shop and stock imports read local files.
+- Card, tag, ruling and set symbol imports contact Scryfall. Price imports contact MTGJSON. This includes `--check`. Shop and stock imports read local files.
 
 Behind each public IP, share one Scryfall request per second across imports, tools and agent sessions. Count downloads too. Only Node callers using the [shared pace](../../apps/api/src/lib/http-client/scryfall-pace.ts) with the same writable `~/.cache/localcardboard/scryfall-pace` directory and monotonic clock share turns and pauses. Coordinate separate users, containers and hosts yourself. MTGJSON requests share neither Scryfall turns nor its pause files.
 

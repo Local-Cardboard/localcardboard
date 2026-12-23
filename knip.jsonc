@@ -20,7 +20,7 @@
       // Include commands run by scripts and hooks in production checks too.
       "entry": [
         "src/tools/card-database-tests.mjs!",
-        "src/imports/{scryfall,prices,tags,set-symbols,shops,stock}.ts!",
+        "src/imports/{scryfall,prices,tags,rulings,set-symbols,shops,stock}.ts!",
         "src/db/migrate.ts!",
         "src/db/{publish-search,search-edits}.ts!",
         "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",

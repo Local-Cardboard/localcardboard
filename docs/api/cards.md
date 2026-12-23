@@ -67,6 +67,12 @@ Use `printing` for art, finishes, legalities and market prices. When `faces` is 
 
 `marketPrices` holds TCGplayer market prices from MTGJSON by finish. A finish without a price has no entry. Special foils such as galaxy foil use the `foil` price. Show each price with its date, and credit both TCGplayer and MTGJSON.
 
+## Show rulings
+
+`rulings` explains how the card works in play, oldest first. It is the same for every printing. Show each `text` as it is, with its date. `source` is `wotc` for Wizards of the Coast and `scryfall` for a note by Scryfall, so don't present those as official.
+
+The list is empty when the card has no rulings or the server hasn't loaded any. The API can't tell you which, so hide the section rather than say that there are none.
+
 ## Find copies of the selected printing
 
 `shopCount` on each entry in `printings` is the number of shops that have that printing. Read [stock coverage](README.md#page-through-results) before you explain a zero.
@@ -115,7 +121,7 @@ For other errors, see [refusals](README.md#refusals).
 
 ## Response sizes
 
-`pageSize` only limits `printings`. A response always includes every listing for the selected printing and for each printing on the page, and every match in a price check. Ask for compressed replies. In a test with 16 shops and 3,216 listings on a page of 48 printings, compression cut the response from 441 KB to 24 KB.
+`pageSize` only limits `printings`. A response always includes every listing for the selected printing and for each printing on the page, and every match in a price check. Ask for compressed replies. In a test with 16 shops and 3,216 listings on a page of 48 printings, compression cut the response from 444 KB to 25 KB.
 
 ## Price check examples
 

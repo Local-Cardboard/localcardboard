@@ -8,6 +8,7 @@ Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#
 
 - [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
+- [Rulings](../../apps/api/src/imports/rulings.ts) are stored by oracle ID, including cards with no printing here. Search doesn't read them, so they need no build.
 - [Set symbols](../../apps/api/src/imports/set-symbols.ts) come after cards. Each one we lack is its own request, so the first run takes about six minutes. The import has no `--check` and removes nothing. Search doesn't read symbols, so they need no build.
 - [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build. When a printing loses a finish, keep its stored price but leave it out of every market price a player sees, filters by or sorts by until the finish returns. Shop prices don't change ([LCB-360](https://linear.app/local-cardboard/issue/LCB-360)).
 
@@ -23,6 +24,7 @@ Inspect `import_run.counts` for odd records, partial counts on failure and `brak
 | --- | --- |
 | Cards | At least 5 and over 1% of present printings, sets or symbols would become missing, measured separately |
 | Tags | Over 5% of stored tags or taggings of that kind would go, even if others replace them |
+| Rulings | Over 5% of cards would lose all their rulings, or the file holds over 5% fewer rulings than are stored |
 | Prices | TCGplayer row count drops over 5% from the last success, or at least 10 and over 1% of current rows link to no printing, even on a first load |
 
 ## Shops and stock

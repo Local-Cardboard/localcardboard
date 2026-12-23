@@ -19,6 +19,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { Ruling } from "@/lib/contract";
 import { scryfallLanguages } from "@/lib/scryfall/languages";
 import { MOST_FACES, TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "@/lib/search/colours";
@@ -997,6 +998,15 @@ export const tag = pgTable(
     check("tag_kind", sql`${table.kind} IN (${tagKindList})`),
   ],
 );
+
+// Each card's rulings from Scryfall's rulings file, in the order players read them. The
+// file covers digital-only cards too, so an oracle ID can have no printing.
+export const cardRulings = pgTable("card_rulings", {
+  oracleId: uuid("oracle_id").primaryKey(),
+  rulings: jsonb().$type<Ruling[]>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const tagging = pgTable(
   "tagging",
