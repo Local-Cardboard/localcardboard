@@ -67,12 +67,20 @@ systemctl enable --now lcb-searchd.service lcb-player-api.service
 
 [Publish once](database.md#publish-pending-imports). Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds. To rehearse on a [box](#the-rehearsal-box), link `/opt/localcardboard/current` to `/checkout` and use the [recovery seed](#prepare-the-copy).
 
-**Check the site's connections** after changing its unit. The first command must list `LCB_DB_IDLE_CONNECTIONS=keep`. Thirty seconds after one search, the count must be above 0.
+**Check the site's connections** after changing its unit or the tunnel. The first command must list `LCB_DB_IDLE_CONNECTIONS=keep`. Thirty seconds after one search, the count must be above 0.
 
 ```bash
 systemctl show lcb-player-api -p Environment
 runuser -u postgres -- psql -XAt -c "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE 'localcardboard-%'"
 ```
+
+Cloudflare Tunnel keeps idle connections for 90 seconds unless its `keepAliveTimeout` says otherwise. The site must keep them longer, or a deck check sent as the site closes one is lost as a 502. From the host, send deck checks on connections left idle past both limits. Every line must say `"ok":true`.
+
+```bash
+$B probe deploy/check/idle-post.mjs "$URL" 6 30 60 95
+```
+
+This proves the site keeps the connection. It doesn't exercise a real tunnel.
 
 ## Load probes
 
