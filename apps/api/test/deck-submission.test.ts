@@ -291,6 +291,25 @@ describe("a deck submission ID", () => {
     expect(checks).toBe(2);
   });
 
+  it("gives an ID back when its sender leaves a joined check that never started", async () => {
+    const used = randomUUID();
+    await send(PASTE, used);
+    restart();
+    const claiming = held();
+    const copy = send(PASTE, used, { claims: claiming.db });
+    await claiming.reached(1);
+    const id = randomUUID();
+    const leaving = new AbortController();
+    const left = send(PASTE, id, { signal: leaving.signal });
+    await vi.waitFor(async () => expect(await recorded()).toHaveLength(2));
+    leaving.abort();
+    claiming.release();
+    expect(await copy).toEqual(ALREADY);
+    await left;
+    expect((await send(PASTE, id)).status).toBe(200);
+    expect(checks).toBe(2);
+  });
+
   it("never starts a check again after one failed", async () => {
     const id = randomUUID();
     const down = { transaction: () => Promise.reject(new Error("down")) } as unknown as Db;

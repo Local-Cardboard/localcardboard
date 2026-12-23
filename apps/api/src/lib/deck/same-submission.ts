@@ -244,7 +244,10 @@ export async function answerOnce(
     if (!joined && "refused" in reply) return reply.refused;
     // The last connection left just before this copy joined. A copy still connected looks
     // again. It ends when it finds an answer or starts the work itself.
-    if (!joined || signal.aborted) return refuse({ refusal: "aborted", message: STOPPED });
+    if (!joined || signal.aborted) {
+      await submission?.release();
+      return refuse({ refusal: "aborted", message: STOPPED });
+    }
   }
 }
 
