@@ -7,7 +7,7 @@ import { readWrittenCards, writtenCards, type WrittenCard } from "@/db/written-c
 import { coverDeck, type DeckCover, type Need, type PrintingMode } from "./cover";
 import { includedSections, type DeckEntry, type DeckList, type OptionalSection } from "./deck-list";
 
-const TIME_LIMIT_MS = 5_000;
+export const DECK_TIME_LIMIT_MS = 5_000;
 
 // Plains, Island, Swamp, Mountain and Forest, by the oracle ID all of a card's printings
 // share. A name would miss the reversible printings, such as "Forest // Forest". Some shops
@@ -51,7 +51,7 @@ export async function checkDeck(
     include,
     mode = "any",
     area,
-    timeLimitMs = TIME_LIMIT_MS,
+    timeLimitMs = DECK_TIME_LIMIT_MS,
     mostStockLines,
   }: DeckCheckOptions = {},
 ): Promise<DeckCheck> {

@@ -224,6 +224,8 @@ export interface CardFound {
     language: string;
     setId: ScryfallId | null;
     setName: string | null;
+    /** The set's symbol, one black SVG. Null when the set has no symbol of its own or we have no copy yet. Show the set code instead. */
+    setSymbol: UrlReference | null;
     setType: string | null;
     rarity: string;
     layout: string;
@@ -284,6 +286,8 @@ export interface CardFound {
     /** This face's picture, also listed in printing.images. Faces that share a picture repeat it. Null when there is none. */
     image: CardImage | null;
   })[];
+  /** The card's rulings, oldest first. Empty when it has none, or none are loaded. */
+  rulings: Ruling[];
   /** Shops in the area with the selected printing, nearest first. */
   shops: PrintingShop[];
   coverage: StockCoverage;
@@ -296,6 +300,15 @@ export interface CardFound {
 
 /** The surface treatment of a copy. Special foils such as surge and textured count as foil. */
 export type Finish = "nonfoil" | "foil" | "etched";
+
+/** An explanation of how a card works in play. */
+export interface Ruling {
+  publishedAt: CalendarDate;
+  /** Who wrote it: wotc is Wizards of the Coast, scryfall is a note by Scryfall. */
+  source: "wotc" | "scryfall";
+  /** Plain text. It can hold mana symbols such as {R}. */
+  text: string;
+}
 
 /** A shop that has the selected printing in stock. */
 export interface PrintingShop {
@@ -353,12 +366,31 @@ export interface PrintingSummary {
   setCode: string;
   /** Number within the set. It can contain letters or symbols. */
   collectorNumber: string;
+  setName: string | null;
+  /** The set's symbol, one black SVG. Null when the set has no symbol of its own or we have no copy yet. Show the set code instead. */
+  setSymbol: UrlReference | null;
   releasedAt: CalendarDate;
   /** A Scryfall language code, such as en or ja. */
   language: string;
   thumbnail: UrlReference | null;
   /** Number of shops in the area that have this printing in stock. */
   shopCount: number;
+  /** Every listing behind shopCount, nearest shop first. After a filter, count the different shops left and take their lowest known price. */
+  listings: PrintingListing[];
+}
+
+/** One shop's listing of a printing, with just enough to filter by. Open the printing for the quantity and date. */
+export interface PrintingListing {
+  /** The shop's slug. Get its name and distance from GET /api/shops. */
+  shop: string;
+  finish: Finish;
+  condition: Condition;
+  /** A Scryfall language code, such as en or ja. */
+  language: string;
+  /** The shop's price for one copy. Null means unknown, not free. */
+  shopPrice: Money | null;
+  /** Present and true only on made-up test stock. If it's absent, that does not prove the stock is real. */
+  madeUp?: true;
 }
 
 /** The result of a price check. unchanged or changed compares previousPrice with currentPrice. unavailable means no priced listing matches anymore. */
@@ -703,6 +735,15 @@ export interface DeckNotFound {
   message: string;
 }
 
+/** This attempt under this submission ID already started and its reply is gone. Treat it as a lost reply. */
+export interface DeckAlreadySubmitted {
+  ok: false;
+  /** A stable code your app can branch on. */
+  refusal: "already-submitted";
+  /** An explanation you can show to the player. Its wording can change. */
+  message: string;
+}
+
 /** Moxfield's response could not be used. Offer a pasted list instead. */
 export interface UpstreamFailed {
   ok: false;
@@ -712,7 +753,7 @@ export interface UpstreamFailed {
   message: string;
 }
 
-/** The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, only after a busy refusal that asks for a short wait. If a response is lost, have the player submit again. */
+/** The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, after a busy refusal that asks for a short wait. If a response is lost, you may use that one retry only for a pasted list sent with a submission ID. Otherwise have the player submit again. */
 export type DeckNotNow = Busy | TimedOut | {
   ok: false;
   /** A stable code your app can branch on. */
@@ -748,6 +789,14 @@ export interface DeckRequest {
     /** Must be greater than 0. */
     miles: number;
   };
+}
+
+/** Optional request headers for POST /api/deck. With an ID, repeated copies of one submission can't start the check again. */
+export interface DeckSubmissionHeaders {
+  /** A random ID from crypto.randomUUID(). Make a new one each time the player presses the button. */
+  "Deck-Submission-ID": string;
+  /** original (default) or recovery, for the one automatic retry of a pasted list. A link refuses recovery. */
+  "Deck-Submission-Attempt"?: "original" | "recovery";
 }
 
 /** The body of POST /api/places. */
@@ -807,6 +856,7 @@ export interface Responses {
     200: DeckAnswer;
     400: BadRequest;
     404: DeckNotFound;
+    409: DeckAlreadySubmitted;
     413: TooLarge;
     502: UpstreamFailed;
     503: DeckNotNow;

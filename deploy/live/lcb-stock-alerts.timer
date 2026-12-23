@@ -1,0 +1,10 @@
+[Unit]
+Description=Send Local Cardboard stock alerts every minute
+
+[Timer]
+# The checks are spread over the minutes, so a new alert waits up to a minute here.
+OnCalendar=*-*-* *:*:30
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

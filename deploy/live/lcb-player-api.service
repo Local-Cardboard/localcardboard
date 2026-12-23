@@ -1,0 +1,33 @@
+# The player API on the live server. Install and rehearse it with docs/agents/server.md#the-live-services.
+[Unit]
+Description=Local Cardboard player API
+After=network.target postgresql.service lcb-searchd.service
+# Keep trying after a crash. Nobody may be awake to start it.
+StartLimitIntervalSec=0
+
+[Service]
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+# DATABASE_URL stays out of the repository. Only the deck link check needs the second file.
+EnvironmentFile=/etc/lcb/database.env
+EnvironmentFile=-/etc/lcb/moxfield.env
+Environment=NODE_ENV=production
+# Keep Postgres connections open, so the first click after a quiet spell is as fast as the next.
+Environment=LCB_DB_IDLE_CONNECTIONS=keep
+Environment=LCB_SEARCH_SOCKET=/run/lcb/search.sock
+Environment=LCB_SEARCH_FALLBACK=postgres
+Environment=LCB_PHOTON_URL=http://127.0.0.1:2322
+# Cloudflare Tunnel reuses an idle connection for up to 90 s. Node would close it after about 5 s,
+# and a deck check sent at that moment would be lost. Stay above the tunnel's keepAliveTimeout.
+ExecStart=/usr/local/bin/node ../../node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 --keepAliveTimeout 120000
+# Next.js reports 143 when systemd stops it.
+SuccessExitStatus=143
+# A request in progress at a restart keeps its connection, and so the old process, open for the
+# whole keep-alive time. Give it time to answer, then stop, so the site is not down for longer.
+TimeoutStopSec=15
+Restart=on-failure
+RestartSec=1
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

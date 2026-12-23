@@ -60,6 +60,8 @@ describe("each source's limit", () => {
     // Tags: more than 5% of a file's stored tags or taggings.
     { source: "tags", what: "function tags", outOf: 100, under: 5, over: 6 },
     { source: "tags", what: "art taggings", outOf: 25, under: 1, over: 2 },
+    // Rulings: more than 5% of the stored rulings, or of the cards that have any.
+    { source: "rulings", what: "rulings", outOf: 100, under: 5, over: 6 },
   ];
 
   for (const { source, what, outOf, under, over } of cases) {

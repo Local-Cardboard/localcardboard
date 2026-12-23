@@ -82,23 +82,34 @@ const date = (day: string) =>
 
 /** One price for each finish the player is looking at. Never a judgment about a shop's price. */
 export function MarketPrices() {
-  const { current, filters, status } = useCard();
+  const { current, filters, options, status } = useCard();
   if (!current) {
     // Holds the space while the printing loads. A failure is explained below.
     return status === "loading" ? <div className="h-16" /> : null;
   }
   const { finishes, marketPrices } = current.printing;
-  const shown = finishes.filter(
-    (finish) => filters.finish.length === 0 || filters.finish.includes(finish),
-  );
-  if (shown.length === 0) {
+  // A shop can report a finish the printing doesn't list. Its market price is unknown, even
+  // while another filter hides that listing.
+  const reported = current.shops.flatMap(({ lines }) => lines.map(({ finish }): string => finish));
+  const shown =
+    filters.finish.length === 0
+      ? finishes
+      : options.finish.filter(
+          (finish) =>
+            filters.finish.includes(finish) &&
+            (finishes.includes(finish) || reported.includes(finish)),
+        );
+  if (shown.length === 0 && finishes.length > 0) {
     return (
       <p className="text-content-secondary">
         This printing doesn’t come in {filters.finish.join(" or ")}.
       </p>
     );
   }
-  const prices = shown.map((finish) => ({ finish, market: marketPrices[finish as Finish] }));
+  const prices = shown.map((finish) => ({
+    finish,
+    market: finishes.includes(finish) ? marketPrices[finish as Finish] : undefined,
+  }));
   const dates = [...new Set(prices.flatMap(({ market }) => (market ? [market.priceDate] : [])))];
   return (
     <div className="grid gap-1">

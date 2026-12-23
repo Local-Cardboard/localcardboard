@@ -18,6 +18,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerOrRefuse } from "@/app/api/daemon-failure";
 import { answerCard } from "@/db/card-endpoint";
 import type { Db } from "@/db/query";
 import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
@@ -463,6 +464,65 @@ describe("with a daemon that takes requests and never answers", () => {
       ]);
     });
   }, 15_000);
+
+  describe("for a suggestion with LCB_SEARCH_FALLBACK off", () => {
+    beforeEach(() => vi.stubEnv("LCB_SEARCH_FALLBACK", "off"));
+
+    async function ask() {
+      const start = performance.now();
+      const answer = await answerOrRefuse(() =>
+        answerSuggest(database.db, suggestRequest("sol rin")),
+      );
+      const elapsed = performance.now() - start;
+      return { status: answer.response.status, ...(await readAnswer(answer)), elapsed };
+    }
+
+    async function expectRefusedSoon() {
+      const { elapsed, ...answer } = await ask();
+      expect(answer).toMatchObject({
+        status: 503,
+        caching: "no-store",
+        body: { ok: false, refusal: "unavailable" },
+      });
+      expect(elapsed).toBeGreaterThan(190);
+      expect(elapsed).toBeLessThan(700);
+    }
+
+    it("answers 503 soon after 200 ms, then the names once the daemon answers", async () => {
+      await withSilentDaemon(undefined, async (_, replies) => {
+        await expectRefusedSoon();
+        const names = [{ name: "Sol Ring", face: "Sol Ring", cardKey: "sol", tier: "prefix" }];
+        replies.set("suggest", { syntax: false, names, confident: true, readKeys: [] });
+        expect(await ask()).toMatchObject({ status: 200, body: { ok: true, names } });
+      });
+    });
+
+    it("answers 503 soon after 200 ms when neither daemon of a pair answers", async () => {
+      await withSilentDaemon(undefined, async (standbyReceived) => {
+        vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", process.env.LCB_SEARCH_SOCKET);
+        await withSilentDaemon(undefined, async (received) => {
+          await expectRefusedSoon();
+          expect([received, standbyReceived]).toEqual([["suggest"], ["suggest"]]);
+        });
+      });
+    });
+
+    it("answers with an empty list when a running daemon uses all of its time", async () => {
+      const outOfTime = (_path: unknown, timeLimitMs: number) =>
+        delay(timeLimitMs, { ok: false, timedOut: true, error: "timed out" });
+      await withSilentDaemon(
+        undefined,
+        async () => {
+          expect(await ask()).toMatchObject({
+            status: 200,
+            caching: "no-store",
+            body: { ok: true, mode: "name", names: [] },
+          });
+        },
+        { suggest: outOfTime },
+      );
+    });
+  });
 
   it.each([
     ["a number", { generation: 1, meta: { ...TABLES, generation: 1 } }],

@@ -289,15 +289,29 @@ describe.runIf(hasRealPostgres).each(searches)("GET $route with a bad search set
     await expectRefused(route, /^Search is unavailable: /);
   });
 
-  it("keeps the daemon's own 503 when fallback is off and no daemon answers", async () => {
+  const daemonRefused = {
+    status: 503,
+    caching: "no-store",
+    body: unavailable("The search daemon is unavailable"),
+  };
+
+  it("keeps the daemon's own 503 when fallback is off, and logs why once a minute", async () => {
     stub({ LCB_SEARCH_SOCKET: NO_DAEMON, LCB_SEARCH_FALLBACK: "off" });
-    expect(await ask(route)).toEqual({
-      status: 503,
-      caching: "no-store",
-      body: unavailable("The search daemon is unavailable"),
+    expect(await ask(route)).toEqual(daemonRefused);
+    expect(await ask(route)).toEqual(daemonRefused);
+    expect(requestLog()).toEqual([logLine(route.route, 503), logLine(route.route, 503)]);
+    expect(errors).toEqual([
+      "Search is unavailable: search publication is pending or unverified (said once a minute)",
+    ]);
+  });
+
+  it("logs Postgres's code when fallback is off and Postgres can't be reached", async () => {
+    const startingUp = { code: "57P03", message: "the database system is starting up" };
+    await whilePostgresRefuses(startingUp, async (url) => {
+      stub({ DATABASE_URL: url, LCB_SEARCH_SOCKET: NO_DAEMON, LCB_SEARCH_FALLBACK: "off" });
+      expect(await ask(route)).toEqual(daemonRefused);
+      expect(errors).toEqual(["Search is unavailable: Postgres can't be reached (57P03)"]);
     });
-    expect(requestLog()).toEqual([logLine(route.route, 503)]);
-    expect(errors).toEqual([]);
   });
 
   const answered = { status: 200, body: route.answered };
@@ -357,19 +371,31 @@ it("answers 503 when a host with two addresses refuses both", async () => {
   expect(errors).toEqual(["Search is unavailable: Postgres can't be reached (ECONNREFUSED)"]);
 });
 
+// The driver waits five seconds before it gives up on a connection, so this failure comes
+// without one.
+it("answers 503 when a new Postgres connection times out", async () => {
+  const timedOut = Object.assign(new Error("write CONNECT_TIMEOUT 10.0.0.1:5432"), {
+    code: "CONNECT_TIMEOUT",
+  });
+  for (const error of [timedOut, new Error("Failed query", { cause: timedOut })]) {
+    errors = [];
+    const { response } = await answerOrRefuse(() => Promise.reject(error));
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual(unavailable("Search is unavailable"));
+    expect(errors).toEqual(["Search is unavailable: Postgres can't be reached (CONNECT_TIMEOUT)"]);
+  }
+});
+
 describe("a failure that isn't an outage", () => {
   const fileMissing = Object.assign(new Error("ENOENT: no such file or directory"), {
     code: "ENOENT",
     syscall: "open",
   });
-  const connectTimedOut = Object.assign(new Error("write CONNECT_TIMEOUT 10.0.0.1:5432"), {
-    code: "CONNECT_TIMEOUT",
-  });
 
   it.each([
     ["a missing file", fileMissing],
     ["a missing file under a failed query", new Error("Failed query", { cause: fileMissing })],
-    ["a connection that timed out", connectTimedOut],
     ["a read past its deadline", new DeadlineExceeded()],
     ["a bug", new TypeError("cards is undefined")],
   ])("passes on %s unchanged, thrown or rejected", async (_, error) => {

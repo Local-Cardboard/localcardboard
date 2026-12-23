@@ -1,0 +1,15 @@
+[Unit]
+Description=Check the stock delivery of %i every five minutes
+
+[Timer]
+# One minute past, so a delivery due at 6 am has a full minute to finish loading.
+OnCalendar=*-*-* *:01/5:00 America/Chicago
+# Each shop starts at its own fixed point in the next three minutes, so the checks don't all need
+# memory and a database connection at once. The point comes from the machine and the shop's slug.
+# Any longer would crowd the minute before 6 am. A check that starts just before then could read the
+# clock after it and report a delivery that is still loading as missed.
+RandomizedOffsetSec=3min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -11,6 +11,9 @@ import type { Suggestion } from "@/lib/search/suggest-types";
 import type { Ranker } from "./suggest";
 
 const ANSWER_GRACE_MS = 1_000;
+// A player is waiting on each suggestion, so give up soon after its time limit. A running
+// daemon reports its own timeout a few milliseconds past the limit, and that reply must get in.
+const SUGGEST_GRACE_MS = 50;
 
 const MOST_ATTEMPTS = 3;
 
@@ -129,6 +132,7 @@ export class SearchDaemon {
         deadline,
         reserveFallback,
         generation,
+        SUGGEST_GRACE_MS,
       );
       const { syntax, names, confident, readKeys } = reply;
       // A daemon older than this code sends rows to rank instead. Postgres answers then.
@@ -196,10 +200,11 @@ export class SearchDaemon {
     deadline: number,
     reserveFallback: boolean,
     generation?: string,
+    graceMs = ANSWER_GRACE_MS,
   ) {
     const timeLimitMs = deadline - performance.now();
     if (timeLimitMs <= 0) throw new DeadlineExceeded();
-    const waitMs = reserveFallback ? timeLimitMs / 2 : timeLimitMs + ANSWER_GRACE_MS;
+    const waitMs = reserveFallback ? timeLimitMs / 2 : timeLimitMs + graceMs;
     const daemonLimitMs = reserveFallback
       ? waitMs - Math.min(ANSWER_GRACE_MS, waitMs / 5)
       : timeLimitMs;
@@ -228,6 +233,13 @@ function dateFormatIn(timeZone: string): Intl.DateTimeFormat {
 
 const daemons = new Map<string, SearchDaemon>();
 let warnedAt = -Infinity;
+
+// True at most once a minute, so a rush of players during an outage can't flood the log.
+export function daemonWarningDue(): boolean {
+  if (performance.now() - warnedAt < WARN_EVERY_MS) return false;
+  warnedAt = performance.now();
+  return true;
+}
 
 export async function throughDaemon<T extends object>(
   db: Db,
@@ -267,9 +279,8 @@ export async function throughDaemon<T extends object>(
       : isTimedOut(error)
         ? "the search daemon ran out of time"
         : errorMessage(error);
-    if (settings.fallback === "off") throw new DaemonUnavailable(reason);
-    if (performance.now() - warnedAt >= WARN_EVERY_MS) {
-      warnedAt = performance.now();
+    if (settings.fallback === "off") throw new DaemonUnavailable(reason, { cause: error });
+    if (daemonWarningDue()) {
       console.warn(`${reason}. Trying Postgres instead (said once a minute)`);
     }
     return undefined;

@@ -934,6 +934,54 @@ describe("npm run deck --lines", () => {
   });
 });
 
+describe("npm run deck with made-up stock", () => {
+  it("marks each shop that has some and each made-up line, and nothing else", async () => {
+    const arrivedAt = new Date(stockArrived.getTime() + 1);
+    const madeUpShock = {
+      scryfallId: printingId("Shock"),
+      finish: "nonfoil",
+      condition: "near_mint",
+      lang: "en",
+      quantity: 1,
+      shopPrice: "0.35",
+    } as const;
+    // Downtown keeps its other line, from another source.
+    for (const shop of ["test-downtown", "test-midtown"]) {
+      await writeShopStock(database.db, {
+        shop,
+        source: "made-up",
+        arrivedAt,
+        lines: [madeUpShock],
+      });
+    }
+    let out = "";
+    await runDeckCommand(["--paste", "-", "--lines"], {
+      withDb: (work) => work(database.db),
+      readStdin: async () => "1 Shock\n1 Lightning Bolt (M11) 149\n",
+      print: (text) => (out += text),
+    });
+    const printed = out.split("\n");
+    const madeUpLine = `      1 of m21 159, nonfoil, near_mint, en, $0.35 each, last updated ${arrivedAt.toISOString()}, made-up stock`;
+    const otherLine = (printing: string) =>
+      `      1 of ${printing}, nonfoil, near_mint, en, $1.00 each, last updated ${stockArrived.toISOString()}`;
+    expect(printed.slice(printed.indexOf("Shops, most copies covered first:") + 1)).toEqual([
+      "  test-downtown: 2 of 2 copies, $1.35, includes made-up stock",
+      "    1 Shock",
+      madeUpLine,
+      "    1 Lightning Bolt (M11 149)",
+      otherLine("m11 149"),
+      "  test-midtown: 1 of 2 copies, $0.35, includes made-up stock",
+      "    short: 1 Lightning Bolt (M11 149)",
+      "    1 Shock",
+      madeUpLine,
+      "  test-oklahoma-city: 1 of 2 copies, $1.00",
+      "    short: 1 Lightning Bolt (M11 149)",
+      "    1 Shock",
+      otherLine("m21 159"),
+    ]);
+  });
+});
+
 describe("npm run deck on a saved deck's collector number", { timeout: 30_000 }, () => {
   const folder = mkdtempSync(join(tmpdir(), "deck-saved-"));
   afterAll(() => rmSync(folder, { recursive: true, force: true }));

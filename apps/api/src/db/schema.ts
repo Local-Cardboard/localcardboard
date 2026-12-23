@@ -19,6 +19,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { Ruling } from "@/lib/contract";
 import { scryfallLanguages } from "@/lib/scryfall/languages";
 import { MOST_FACES, TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { COLOUR_BITS, COLOURLESS_MANA_BIT } from "@/lib/search/colours";
@@ -686,6 +687,18 @@ export const cardSymbol = pgTable("card_symbol", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Our copies of the sets' symbols, by the file name in Scryfall's address for them. Many
+// sets share one. Scryfall dates every address at once, so the date can't say which changed.
+export const setSymbol = pgTable("set_symbol", {
+  name: text().primaryKey(),
+  svg: text().notNull(),
+  version: text()
+    .notNull()
+    .generatedAlwaysAs(sql`left(md5(svg), 8)`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Every keyword some printing in Scryfall's card file lists, digital-only printings'
 // included, so kw: can tell a keyword no paper card has (kw:specialize finds nothing)
 // from one Scryfall doesn't know (kw:fly is ignored with a warning). Each run that
@@ -986,6 +999,15 @@ export const tag = pgTable(
   ],
 );
 
+// Each card's rulings from Scryfall's rulings file, in the order players read them. The
+// file covers digital-only cards too, so an oracle ID can have no printing.
+export const cardRulings = pgTable("card_rulings", {
+  oracleId: uuid("oracle_id").primaryKey(),
+  rulings: jsonb().$type<Ruling[]>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const tagging = pgTable(
   "tagging",
   {
@@ -1017,6 +1039,19 @@ export const moxfieldPace = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [check("moxfield_pace_single_row", sql`${table.id} = 1`)],
+);
+
+// The random ID a player's site gives each deck submission, and when each of its attempts
+// started. Store nothing else here: no deck, no digest and no reply. A recovery closes the
+// original attempt too, so claimed_at is always set.
+export const deckSubmission = pgTable(
+  "deck_submission",
+  {
+    id: uuid().primaryKey(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull().defaultNow(),
+    recoveredAt: timestamp("recovered_at", { withTimezone: true }),
+  },
+  (table) => [index("deck_submission_claimed_at_idx").on(table.claimedAt)],
 );
 
 export const clickPages = ["search", "card", "deck", "shop"] as const;

@@ -463,10 +463,15 @@ export function stockedPrintings(printings: SQL, shops: SQL): SQL {
     WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
 }
 
-export function stockedShopCount(printing: SQL, shops: SQL): SQL {
-  return sql`(SELECT count(DISTINCT ${stockLine.shopId})
-    FROM ${stockLine}
-    WHERE ${stockLine.scryfallId} = ${printing} AND ${inStockAt(shops)})`;
+// Every listing of one printing at these shops, for the card page to filter by.
+export function printingListingsJson(printing: SQL, shops: SQL): SQL {
+  return sql`(SELECT COALESCE(json_agg(json_build_object(
+      'shop', counted.slug, 'finish', line.finish, 'condition', line.condition,
+      'language', line.lang, 'shopPrice', line.shop_price::text,
+      'madeUp', line.source = ${MADE_UP_SOURCE}
+    ) ORDER BY ${countedShopOrder}, ${finishOrder}, ${conditionOrder}, line.lang), '[]'::json)
+    FROM ${stockLine} AS line JOIN ${shops} AS counted ON counted.id = line.shop_id
+    WHERE line.scryfall_id = ${printing} AND line.in_stock)`;
 }
 
 // @internal Tests read all printings of a card. The card routes request stock for one printing.
@@ -588,6 +593,10 @@ export const madeUpShops = {
   ): (S & { madeUpStock?: true })[] {
     const madeUp = new Set(JSON.parse(json) as string[]);
     return shops.map((found) => (madeUp.has(found.slug) ? { ...found, madeUpStock: true } : found));
+  },
+  async slugs(db: Db): Promise<ReadonlySet<string>> {
+    const [found] = await rows<{ shops: string }>(db, sql`SELECT ${madeUpShops.json} AS shops`);
+    return new Set(JSON.parse(found!.shops) as string[]);
   },
 };
 

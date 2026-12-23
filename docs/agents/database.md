@@ -8,6 +8,9 @@ Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#
 
 - [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
+- [Rulings](../../apps/api/src/imports/rulings.ts) are stored by oracle ID, including cards with no printing here. Search doesn't read them, so they need no build.
+- [Set symbols](../../apps/api/src/imports/set-symbols.ts) come after cards. Each one we lack is its own request, so the first run takes about six minutes. The import has no `--check` and removes nothing. Search doesn't read symbols, so they need no build.
+- Every card details request reads `card_rulings` and `set_symbol`. If the API's role doesn't own the tables, grant it `SELECT` on both after migrating and before updating the API. Without the grant, card details answer 500. The role that runs the imports needs `SELECT, INSERT, UPDATE, DELETE` on `card_rulings` and `SELECT, INSERT, UPDATE` on `set_symbol`.
 - [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build. When a printing loses a finish, keep its stored price but leave it out of every market price a player sees, filters by or sorts by until the finish returns. Shop prices don't change ([LCB-360](https://linear.app/local-cardboard/issue/LCB-360)).
 
 Only [reversible cards](../../apps/api/src/lib/scryfall/shapes.ts) may lack a top-level oracle ID. In that case the [printing](../../apps/api/src/db/schema.ts) takes the ID shared by both faces if they agree. Keep missing printings and those with content warnings so stock can still refer to them.
@@ -22,6 +25,7 @@ Inspect `import_run.counts` for odd records, partial counts on failure and `brak
 | --- | --- |
 | Cards | At least 5 and over 1% of present printings, sets or symbols would become missing, measured separately |
 | Tags | Over 5% of stored tags or taggings of that kind would go, even if others replace them |
+| Rulings | Over 5% of cards would lose all their rulings, or the file holds over 5% fewer rulings than are stored |
 | Prices | TCGplayer row count drops over 5% from the last success, or at least 10 and over 1% of current rows link to no printing, even on a first load |
 
 ## Shops and stock
@@ -35,6 +39,20 @@ Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, p
 - The import keeps listings for missing printings and those with a content warning. It warns when it writes any of them and records the count in `import_run.counts.notShown`. Players see none of those listings while the printings are hidden.
 - Omitting a listing withdraws it only if that source still owns it. Withdrawal never restores an earlier report. Compare a [late report](../../apps/api/test/stock.test.ts) with the last time a source reported that listing, even after withdrawal. An accepted `[]` withdraws all remaining listings from that source. A first empty list counts as a report.
 - The [file parser](../../apps/api/src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../apps/api/src/db/stock.ts) checks stored printing IDs, duplicate listings, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
+
+## Deck submission IDs
+
+`deck_submission` remembers which [deck submissions](../api/README.md#identify-a-deck-submission) already started. Each row holds a random ID, `claimed_at` and `recovered_at`. Never add a deck, digest, reply or client address.
+
+- **Retention.** An ID counts as used for 24 hours after its first claim. The API deletes expired rows every ten minutes while any row is left, and logs `Expired deck submissions can't be deleted` with Postgres's error code when it can't. A restarted API starts deleting again at its next check with an ID, so on an idle site rows can stay longer.
+- **Copies on disk.** Each claim, recovery and delete is in the write-ahead log until Postgres recycles that segment, normally within a few checkpoints. An archive or replication slot keeps it longer. Backups and dumps hold the rows present when they were made, for as long as you keep the backup. To leave them out of a dump, use `pg_dump --exclude-table-data=deck_submission`. Rows restored after 24 hours count as expired.
+- **Restores.** A restored database has forgotten IDs claimed since the backup. A late copy of one can start again.
+- **Postgres logs.** Queries send IDs as parameters. Statement or slow query logging would write them to the log, so keep both off or set `log_parameter_max_length = 0`.
+- **Durability.** A claim turns `synchronous_commit` on for itself. Keep `fsync` on.
+
+**Rollout.** Migrate, then update every API process, then the website. If the API's role doesn't own the tables, grant it `SELECT, INSERT, UPDATE, DELETE` on `deck_submission` first. Before the migration or without the grant, a new API answers deck checks that carry an ID with 503 `unavailable`. IDs protect across processes only once all of them support IDs.
+
+**Rollback.** Go back in the reverse order. An older API ignores the headers and shares identical posts for two seconds in one process, as before. It leaves the table alone and deletes nothing from it. Once no newer API is running, empty it with `TRUNCATE deck_submission`. Leave the table and its migration in place.
 
 ## Refresh search after an import
 
@@ -50,7 +68,7 @@ Changes to shops or stock alone publish automatically when the reader and file m
 
 The first publication and any unverified snapshot need a full build. So do pending changes to printings, sets, types, keywords, digital print counts, tags or market prices. Imports hold it by default to protect deck checks under load. A hold exits 1 after commit and survives ordinary replay. In a quiet window run the publisher below or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
 
-[Nightly CI](../../.github/workflows/nightly.yml) loads cards for tests. [LCB-361](https://linear.app/local-cardboard/issue/LCB-361) plans quiet-window publication after nightly imports, including held builds. That job isn't in place.
+On the live server a [timer](server.md#the-live-services) publishes at 4:30 am America/Chicago, including builds that imports held. Neither that server nor a nightly import schedule exists yet. [Nightly CI](../../.github/workflows/nightly.yml) only loads cards for tests.
 
 ### Publish pending imports
 

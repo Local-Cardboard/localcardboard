@@ -45,7 +45,7 @@ const keyword = z.string().regex(/^[^|"\\]*$/, "has a bar, quote or backslash");
 export type TagKind = "function" | "art";
 export const TAG_KINDS = ["function", "art"] as const satisfies readonly TagKind[];
 
-export type BulkFileType = "default_cards" | "oracle_tags" | "art_tags";
+export type BulkFileType = "default_cards" | "oracle_tags" | "art_tags" | "rulings";
 
 // Text Postgres can store, for a field stored as text: half of a surrogate pair would be
 // stored as U+FFFD without a word, and U+0000 refused.

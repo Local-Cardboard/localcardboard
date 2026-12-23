@@ -17,6 +17,7 @@ export const BRAKE_LIMITS = {
   prices: { share: 0.05 },
   unlinkedPrices: { share: 0.01, atLeast: 10, found: true },
   tags: { share: 0.05 },
+  rulings: { share: 0.05 },
 } as const satisfies Record<string, BrakeLimit>;
 
 export class BrakeError extends Error {

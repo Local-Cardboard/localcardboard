@@ -31,6 +31,9 @@ const POOL_SIZES = {
   shops: 1,
   // A pause must reach other processes even when both deck connections are busy.
   moxfield: 1,
+  // Recording a deck submission waits for the disk. Its own connection keeps a stalled
+  // disk from holding up searches, shop links and Moxfield pauses.
+  claims: 1,
 };
 
 // On the site only the shop link and its click use "main".

@@ -34,7 +34,27 @@ If `page > lastPage` and `total > 0`, offer the last page. Change only `page` an
 
 Printings in stock in the area come first. Within each group, released printings come before unreleased ones, then English, then regular versions (not full art, borderless or another special treatment), then the newest. Without `printing` or `cursor`, the card selects `printings[0]`.
 
-To load more printings:
+### Filter other printings
+
+Each entry in `printings` has its `setName`, [`setSymbol`](README.md#show-a-set-symbol) and `listings`, with every listing behind its `shopCount`. When the player filters by finish, condition or language, work out each entry again from the listings that still match.
+
+- **Shops.** Count the different `shop` values. A shop can have several listings.
+- **Lowest price.** Take the lowest `shopPrice` that isn't `null`. If every price is `null`, the price is unknown. Keep the printing and its shops visible.
+
+```ts
+const matching = printing.listings.filter((listing) => listing.finish === "foil");
+const shops = new Set(matching.map((listing) => listing.shop)).size;
+const prices = matching.flatMap(({ shopPrice }) => shopPrice ?? []);
+const cents = (price: string) => BigInt(price.replace(".", ""));
+const lowest = prices.reduce<string | null>(
+  (best, price) => (best === null || cents(price) < cents(best) ? price : best),
+  null,
+);
+```
+
+`shop` is the shop's `slug`. Get names and distances from the [shop list](README.md#list-shops) for the same area. These listings leave out quantity and `lastUpdated`. Open the printing to get them.
+
+### Load more printings
 
 1. Send `nextCursor` as `cursor` to `/api/printings/{printingId}` with the selected ID. The card endpoint without `printing` may choose a new default each time.
 2. Stop when `nextCursor` is `null`.
@@ -46,6 +66,12 @@ To load more printings:
 Use `printing` for art, finishes, legalities and market prices. When `faces` is not empty, read text, stats and [pictures](README.md#show-a-picture) from each face in order. Otherwise use the `card` and `printing` fields. Images and thumbnails can be missing.
 
 `marketPrices` holds TCGplayer market prices from MTGJSON by finish. A finish without a price has no entry. Special foils such as galaxy foil use the `foil` price. Show each price with its date, and credit both TCGplayer and MTGJSON.
+
+## Show rulings
+
+`rulings` explains how the card works in play, oldest first. It is the same for every printing. Show each `text` as it is, with its date. `source` is `wotc` for Wizards of the Coast and `scryfall` for a note by Scryfall, so don't present those as official.
+
+The list is empty when the card has no rulings or the server hasn't loaded any. The API can't tell you which, so hide the section rather than say that there are none.
 
 ## Find copies of the selected printing
 
@@ -95,7 +121,7 @@ For other errors, see [refusals](README.md#refusals).
 
 ## Response sizes
 
-`pageSize` only limits `printings`. A response always includes every listing for the selected printing and every match in a price check.
+`pageSize` only limits `printings`. A response always includes every listing for the selected printing and for each printing on the page, and every match in a price check. Ask for compressed replies. In a test with 16 shops and 3,216 listings on a page of 48 printings, compression cut the response from 444 KB to 25 KB.
 
 ## Price check examples
 

@@ -63,6 +63,7 @@ $V search --place 36.154,-95.9928 --miles 1 'shop:"board wipe" bolt'
 ```
 
 - Match the first line of shops and lowest prices to SQL, including extras. A null minimum leaves the price blank.
+- Expect `(includes made-up stock)` after every shop that has a `made-up` line and after no other shop. The HTTP reply has no such mark.
 - Expect distances in miles, nearest first and none over 10.0. Sol Ring must show only Dragonslayer. Board Wipe must give zero cards and a `Matches nothing` reason with distance and radius.
 - Repeat the ten-mile command omitting each area flag and its value in turn. Then try `--place 999,999` and `--miles 0` separately with the other flag valid. Each exits 1 and names the missing flag or valid range.
 

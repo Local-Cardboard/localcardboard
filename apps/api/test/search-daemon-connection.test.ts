@@ -107,6 +107,25 @@ describe("a DaemonConnection", () => {
     });
   });
 
+  it("reads a reply that arrived in time while Node was busy", async () => {
+    await withStandIn(async (daemon) => {
+      const connection = new DaemonConnection(daemon.address, vi.fn());
+      try {
+        const reply = connection.call({ op: "suggest" }, 100);
+        await daemon.read(1);
+        // Timers run right after an immediate, before Node reads its sockets.
+        setImmediate(() => {
+          daemon.answerHeld();
+          const until = performance.now() + 150;
+          while (performance.now() < until);
+        });
+        expect(await reply).toMatchObject({ ok: true });
+      } finally {
+        connection.close();
+      }
+    });
+  });
+
   it("stops writing while the socket is full and resumes on the same connection", async () => {
     await withStandIn(async (daemon) => {
       const onClose = vi.fn();

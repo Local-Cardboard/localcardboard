@@ -9,6 +9,7 @@
 - After running `import:shops` by hand, read its warnings. The full file loads even when a shop loses hours or weekly events. The [warning](../../apps/api/src/lib/shop-import.ts) “lost its listing” means the shop became hidden. Its stock is unchanged. Reload the last good file to restore lost details. It cannot hide a newly added shop by omission.
 - After a shop or stock change, including a restore, [refresh the running daemon](database.md#refresh-search-after-an-import). Check the [shop link and search result](journeys.md#publish-stock) together.
 - Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them. Rounding the corners like a printed card is fine.
+- Serve set symbols from our own copies. Scryfall advises against linking to its files. Never put its symbol address in a reply. [`import:set-symbols`](../../apps/api/src/imports/set-symbols.ts) downloads the ones we lack.
 - Keep shop API keys and the database URL in server environment variables, never in the repository.
 
 ## Prices
@@ -21,9 +22,10 @@ The latest price puts a shop's offer in context. We keep no history to avoid tra
 
 Follow the [source terms and credits](../architecture.md#5-licensing-and-data-terms). Keep card data free. Local stock adds value. Scryfall forbids using its service to sell, offer, advertise or trade goods or services. Ask the maintainer to resolve any doubt about a proposed use before proceeding. Disable a bad tag by stable ID in `apps/api/data/hidden-tags.json` through a PR.
 
+- Take rulings only from Scryfall's bulk rulings file, through [`import:rulings`](../../apps/api/src/imports/rulings.ts). Never ask its API card by card.
 - For local comparison use `npm run side-by-side -- --ours`. Plain `side-by-side` and `npm run scryfall:search` can contact Scryfall on a [saved answer](../../apps/api/src/lib/scryfall/saved-answers.ts) miss. `--only` just filters comparisons. `--ask-again` bypasses saved answers.
 - For manual Scryfall requests use `npm run scryfall:get` (direct) or `npm run scryfall:search`, never curl. Use the [HTTP client](../../apps/api/src/lib/http-client/index.ts) with an accurate User-Agent and Accept header. Respect `REFUSE_SCRYFALL`. Use fixtures or local stand-ins for tests.
-- Card and tag imports contact Scryfall. Price imports contact MTGJSON. This includes `--check`. Shop and stock imports read local files.
+- Card, tag, ruling and set symbol imports contact Scryfall. Price imports contact MTGJSON. This includes `--check`. Shop and stock imports read local files.
 
 Behind each public IP, share one Scryfall request per second across imports, tools and agent sessions. Count downloads too. Only Node callers using the [shared pace](../../apps/api/src/lib/http-client/scryfall-pace.ts) with the same writable `~/.cache/localcardboard/scryfall-pace` directory and monotonic clock share turns and pauses. Coordinate separate users, containers and hosts yourself. MTGJSON requests share neither Scryfall turns nor its pause files.
 
@@ -41,7 +43,13 @@ The [gate](../../apps/api/src/lib/moxfield/gate.ts) shares a queued or in-flight
 
 Byte-for-byte identical request bodies can also [share a Local Cardboard check](../../apps/api/src/lib/deck/same-submission.ts) across players in one process. To avoid duplicate work, the process can keep a salted request digest and a derived reply containing deck entries and shop results in memory. Reuse ends two seconds after completion. Repeats never extend it. The process keeps at most 64 completed replies with at most 16 MiB of reply bodies in total. It never keeps a 503 for reuse. Keep links, submissions, digests and replies off disk and out of logs.
 
+With a [submission ID](../api/README.md#identify-a-deck-submission), a link gets at most one external read in 24 hours, across processes and restarts. The [claim](../../apps/api/src/lib/deck/submission-claims.ts) is saved before the gate and given back only when the gate confirms nothing was sent. The one automatic recovery after a lost reply is for pasted lists only. The API refuses it for a link.
+
 **Duplicate submissions (LCB-407).** Keep this two-second protection against duplicate submissions. The maintainer confirmed that the access request disclosed caching. Moxfield granted access without adding caching restrictions. Cross-player reuse was not discussed separately or explicitly approved.
+
+## The alert receiver
+
+Stock alerts go from the server to one address the maintainer sets, planned as Grafana Cloud. Send only the [fields listed there](server.md#stock-alerts). Never send player data, stock lines, prices or shop contacts. The address is a secret. Agents rehearse against the [stand-in](server.md#rehearse-the-push) and never send to the real one.
 
 ## Terms re-reads
 

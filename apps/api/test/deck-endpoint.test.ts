@@ -101,17 +101,35 @@ const ASKED_DECK = `/v3/decks/all/${DECK_ID}`;
 
 const ADDRESS = "http://127.0.0.1/api/deck";
 
-function request(body: BodyInit, address = ADDRESS, headers?: Headers) {
-  return new Request(address, { method: "POST", headers, body, duplex: "half" } as RequestInit);
+function request(body: BodyInit, address = ADDRESS, headers?: Headers, signal?: AbortSignal) {
+  return new Request(address, {
+    method: "POST",
+    headers,
+    body,
+    signal,
+    duplex: "half",
+  } as RequestInit);
 }
 
 const clientHeaders = (ip: string) => new Headers({ "CF-Connecting-IP": ip });
 
 async function post(
   body: BodyInit,
-  { db = database.db as Db, search = "", timeLimitMs = 5_000, headers = new Headers() } = {},
+  {
+    db = database.db as Db,
+    search = "",
+    timeLimitMs = 5_000,
+    headers = new Headers(),
+    signal,
+  }: {
+    db?: Db;
+    search?: string;
+    timeLimitMs?: number;
+    headers?: Headers;
+    signal?: AbortSignal;
+  } = {},
 ) {
-  const asked = request(body, `${ADDRESS}${search}`, headers);
+  const asked = request(body, `${ADDRESS}${search}`, headers, signal);
   const { response, late } = await answerDeck(() => db, asked, {
     timeLimitMs,
     endpoint: standIn.endpoint,
@@ -1393,6 +1411,7 @@ describe("POST /api/deck with checks in progress", () => {
   }
 
   let heldId = 0;
+  const distinctList = () => `${LIST}${" ".repeat(++heldId)}`;
   async function holdSlots(count: number, headers?: Headers) {
     const pool = heldPool();
     const held = Array.from({ length: count }, () =>
@@ -1405,6 +1424,264 @@ describe("POST /api/deck with checks in progress", () => {
     };
     return { pool, free };
   }
+
+  it("checks a paste when a place opens just after the player sends it", async () => {
+    const { free } = await holdSlots(SLOTS);
+    const asked = request(json({ list: distinctList() }));
+    const next = answerDeck(() => database.db, asked);
+    const readEarly = asked.bodyUsed;
+    await free();
+    expect(readEarly).toBe(false);
+    const { response } = await next;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ shops: [{ covered: 2 }, {}, {}] });
+  });
+
+  it("keeps a burst of different pastes while earlier checks finish, without sharing answers", async () => {
+    const { free } = await holdSlots(SLOTS);
+    let checks = 0;
+    const dbFor = (pool: "deck" | "moxfield" | "claims") => {
+      if (pool === "deck") checks++;
+      return database.db;
+    };
+    const pastes = Array.from({ length: 12 }, () =>
+      answerDeck(dbFor, request(json({ list: distinctList() }))),
+    );
+    await free();
+    for (const { response, repeat } of await Promise.all(pastes)) {
+      expect(response.status).toBe(200);
+      expect(repeat).toBeUndefined();
+      expect(await response.json()).toMatchObject({ shops: [{ covered: 2 }, {}, {}] });
+    }
+    expect(checks).toBe(12);
+  });
+
+  it("keeps a long moving line within each player's time limit", async () => {
+    const { free } = await holdSlots(SLOTS - 1);
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const earlier = {
+      transaction: () =>
+        new Promise<never>((_, fail) => setTimeout(() => fail(new Error("held")), 150)),
+    } as unknown as Db;
+    const done = Promise.allSettled(
+      Array.from({ length: 22 }, () => post(json({ list: distinctList() }), { db: earlier })),
+    );
+    const short = post(json({ list: distinctList() }), { timeLimitMs: 500 });
+    const next = Promise.allSettled([post(json({ list: distinctList() }), { db: earlier })]);
+    try {
+      await vi.advanceTimersByTimeAsync(23 * 150);
+      expect((await short).body.refusal).toBe("busy");
+      expect(await next).toEqual([{ status: "rejected", reason: new Error("held") }]);
+    } finally {
+      vi.useRealTimers();
+      await free();
+      await done;
+    }
+  });
+
+  it("charges the wait before reading a paste to the same clock as the database check", async () => {
+    const { free } = await holdSlots(SLOTS);
+    const pool = heldPool();
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const next = post(json({ list: distinctList() }), { db: pool.db, timeLimitMs: 250 });
+    try {
+      await vi.advanceTimersByTimeAsync(140);
+      await free();
+      await vi.advanceTimersByTimeAsync(109);
+      expect(await Promise.race([next, Promise.resolve("pending")])).toBe("pending");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await Promise.race([next, Promise.resolve("pending")])).toMatchObject({
+        status: 503,
+        late: true,
+        body: { refusal: "timed-out" },
+      });
+    } finally {
+      vi.useRealTimers();
+      pool.failHeld();
+      await Promise.allSettled([next, free()]);
+    }
+  });
+
+  it("rechecks the wait against time already spent reading the list", async () => {
+    let upload!: ReadableStreamDefaultController<Uint8Array>;
+    const slow = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        upload = controller;
+      },
+    });
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const next = post(slow, { timeLimitMs: 250 });
+    let held: Awaited<ReturnType<typeof holdSlots>> | undefined;
+    try {
+      await vi.advanceTimersByTimeAsync(140);
+      held = await holdSlots(SLOTS);
+      upload.enqueue(new TextEncoder().encode(json({ list: distinctList() })));
+      upload.close();
+      await vi.advanceTimersByTimeAsync(109);
+      expect(await Promise.race([next, Promise.resolve("pending")])).toBe("pending");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await Promise.race([next, Promise.resolve("pending")])).toMatchObject({
+        status: 503,
+        late: false,
+        body: BUSY,
+      });
+    } finally {
+      vi.useRealTimers();
+      await held?.free();
+      await Promise.allSettled([next]);
+    }
+  });
+
+  it("does not charge Moxfield wait time to the deck check's local budget", async () => {
+    standIn.answer(200, linkedDeck);
+    const moxfield = standIn.hold();
+    let clockMs = 1_000;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+    try {
+      const linked = post(json({ link: DECK_LINK }));
+      await moxfield.reached;
+      clockMs += 5_500;
+      moxfield.release();
+      expect(await linked).toMatchObject({
+        status: 200,
+        body: { shops: [{ covered: 2 }, {}, {}] },
+      });
+    } finally {
+      moxfield.release();
+      now.mockRestore();
+    }
+  });
+
+  it("gives a slow upload a full check when a place is free", async () => {
+    let upload!: ReadableStreamDefaultController<Uint8Array>;
+    let slow!: ReadableStream<Uint8Array>;
+    const reading = new Promise<void>((resolve) => {
+      slow = new ReadableStream<Uint8Array>(
+        {
+          start: (controller) => {
+            upload = controller;
+          },
+          pull: () => resolve(),
+        },
+        { highWaterMark: 0 },
+      );
+    });
+    let clockMs = 1_000;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+    try {
+      const uploaded = post(slow);
+      await reading;
+      clockMs += 5_500;
+      upload.enqueue(new TextEncoder().encode(json({ list: distinctList() })));
+      upload.close();
+      expect(await uploaded).toMatchObject({
+        status: 200,
+        body: { shops: [{ covered: 2 }, {}, {}] },
+      });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("counts waiting players toward the two checks per client", async () => {
+    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
+    const a = await holdSlots(2, clientHeaders("192.0.2.1"));
+    const b = await holdSlots(2, clientHeaders("192.0.2.2"));
+    const send = (ip: string) =>
+      post(json({ list: distinctList() }), { headers: clientHeaders(ip) });
+    const pending = [send("192.0.2.3"), send("192.0.2.3"), send("192.0.2.4")];
+    try {
+      const extra = request(
+        json({ list: distinctList() }),
+        ADDRESS,
+        clientHeaders("::ffff:192.0.2.3"),
+      );
+      const { response } = await answerDeck(() => database.db, extra);
+      expect(response.status).toBe(503);
+      expect(extra.bodyUsed).toBe(false);
+    } finally {
+      await Promise.all([a.free(), b.free()]);
+    }
+    expect((await Promise.all(pending)).map((answer) => answer.status)).toEqual([200, 200, 200]);
+  });
+
+  it("gives up an abandoned wait without reading the body and frees places immediately", async () => {
+    const { free } = await holdSlots(SLOTS);
+    const cancel = new AbortController();
+    const queue = Array.from({ length: 44 }, () => {
+      const asked = request(json({ list: distinctList() }), ADDRESS, undefined, cancel.signal);
+      return { asked, result: answerDeck(() => database.db, asked) };
+    });
+    const full = post(json({ list: distinctList() }));
+    cancel.abort();
+    const next = post(json({ list: distinctList() }));
+    await free();
+    expect((await full).status).toBe(503);
+    for (const { asked, result } of queue) {
+      expect((await result).response.status).toBe(503);
+      expect(asked.bodyUsed).toBe(false);
+    }
+    expect((await next).status).toBe(200);
+  });
+
+  it("releases a pre-read place if a slow upload stalls after waking, letting later pastes run", async () => {
+    const kept = await holdSlots(SLOTS - 1);
+    const one = await holdSlots(1);
+    let upload!: ReadableStreamDefaultController<Uint8Array>;
+    const slow = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        upload = controller;
+      },
+    });
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const stalledUpload = post(slow);
+    const fast = post(json({ list: distinctList() }));
+    try {
+      await one.free();
+      await vi.advanceTimersByTimeAsync(99);
+      expect(await Promise.race([fast, Promise.resolve("pending")])).toBe("pending");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await fast).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
+      upload.enqueue(new TextEncoder().encode(json({ list: distinctList() })));
+      upload.close();
+      expect(await stalledUpload).toMatchObject({
+        status: 200,
+        body: { shops: [{ covered: 2 }, {}, {}] },
+      });
+    } finally {
+      vi.useRealTimers();
+      await Promise.allSettled([stalledUpload, fast, one.free(), kept.free()]);
+    }
+  });
+
+  it("keeps a shared paste waiting when one follower leaves", async () => {
+    const shared = json({ list: distinctList() });
+    let firstUpload!: ReadableStreamDefaultController<Uint8Array>;
+    let secondUpload!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = (save: (c: ReadableStreamDefaultController<Uint8Array>) => void) =>
+      new ReadableStream<Uint8Array>({ start: save });
+    const leaving = new AbortController();
+    const first = post(
+      stream((c) => (firstUpload = c)),
+      { signal: leaving.signal },
+    );
+    const second = post(stream((c) => (secondUpload = c)));
+    const { free } = await holdSlots(SLOTS);
+    try {
+      const bytes = new TextEncoder().encode(shared);
+      firstUpload.enqueue(bytes);
+      firstUpload.close();
+      secondUpload.enqueue(bytes);
+      secondUpload.close();
+      await delay(10);
+      leaving.abort();
+      await delay(10);
+    } finally {
+      await free();
+    }
+    expect(await second).toMatchObject({ status: 200, body: { shops: [{ covered: 2 }, {}, {}] } });
+    expect((await first).status).toBe(200);
+  });
 
   it.each([undefined, ""])("ignores client and proxy headers with source %j", async (source) => {
     vi.stubEnv("LCB_DECK_CLIENT_SOURCE", source);
@@ -1483,7 +1760,7 @@ describe("POST /api/deck with checks in progress", () => {
     expect((await post(json({ list: LIST }), { headers })).body.ok).toBe(true);
   });
 
-  it("tells the next check busy at once, no-store with Retry-After, and starts no transaction for it", async () => {
+  it("answers busy if no place opens, no-store with Retry-After, and starts no transaction for it", async () => {
     const { pool, free } = await holdSlots(SLOTS);
     try {
       const asked = answerDeck(() => pool.db, request(json({ list: LIST })));

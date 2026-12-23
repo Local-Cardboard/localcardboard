@@ -6,6 +6,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CardModal } from "../components/ui/card-modal";
 import type { ShopContact } from "../components/ui/card-modal/context";
 import { SearchBar } from "../components/ui/search-bar";
+import { listingsOf } from "./card-details/listings";
 import type { CardReply } from "./card-details/load";
 
 type Mode = "live" | "mock";
@@ -24,11 +25,14 @@ async function ask(params: Record<string, string>, signal?: AbortSignal): Promis
 const summarize = ({ printing, shops }: CardFound): PrintingSummary => ({
   scryfallId: printing.scryfallId,
   setCode: printing.setCode,
+  setName: printing.setName,
+  setSymbol: printing.setSymbol,
   collectorNumber: printing.collectorNumber,
   releasedAt: printing.releasedAt,
   language: printing.language,
   thumbnail: printing.images[0]?.urls.thumb ?? null,
   shopCount: shops.length,
+  listings: listingsOf(shops),
 });
 
 /** Adds a page of printings. Stock changes can move one between pages, so some repeat. */

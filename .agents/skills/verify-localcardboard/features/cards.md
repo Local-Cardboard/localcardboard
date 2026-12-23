@@ -7,6 +7,9 @@ A player opens a suggestion, checks the picture and switches printings. The list
 - `card-page` keeps the selected printing while the player pages through alternatives.
 - `card-default` prefers stock at counted shops when the player chooses no printing.
 - `card-faces` gives each face its picture: its own, a shared one or `null`.
+- `card-filter` gives other printings the listings to filter by, including unpriced ones.
+- `card-symbols` links each printing to our own copy of its set's symbol, or `null`.
+- `card-rulings` lists a card's rulings oldest first, or an empty list.
 - `card-selection` opens the same printing by either route and offers alternatives for a lost selection.
 - `card-coverage` distinguishes missing stock reports from reports with no copies.
 - `card-refusal` lets the player correct a bad request or restart a page.
@@ -67,6 +70,69 @@ ids=$($V sql faces "COPY (SELECT DISTINCT ON (name) scryfall_id FROM card_printi
 while read -r face; do
   $V run faces -- curl -qfsS "$BASE/api/printings/$face?$AREA" | jq '{name:.card.name, grids:[.faces[].image.urls.grid]}'
 done <<<"$ids"
+```
+
+### Filter other printings
+
+Recount the first page from its `listings` and compare it with search, which filters the same stock itself. Finish and language filters work in search. Condition doesn't, so compare that one with `$V sql`.
+
+```sh
+RUN=$($V doctor | sed -n 's/^run folder //p')
+page=$($V run listings -- curl -qfsS "$CARD?$AREA&pageSize=48")
+jq -e 'all(.printings[]; .setName != null and .shopCount == ([.listings[].shop] | unique | length))' <<<"$page"
+for filter in 'is:foil|.finish=="foil"' 'is:nonfoil|.finish=="nonfoil"' 'lang:en|.language=="en"'; do
+  $V run searched -- curl -qfsS -G "$BASE/api/search" -d "$AREA" \
+    --data-urlencode "q=!\"Lightning Bolt\" unique:prints include:extras ${filter%%|*}" |
+    jq -S '[.cards[] | {key: .printing.scryfallId, value: (.shops | map({key: .slug, value: .lowestShopPrice}) | from_entries)}] | from_entries' > "$RUN/searched.json"
+  jq -S "[.printings[] | {key: .scryfallId, value: (.listings | map(select(${filter#*|})) | group_by(.shop)
+    | map({key: .[0].shop, value: (map(.shopPrice | values) | min_by(tonumber))}) | from_entries)}
+    | select(.value != {})] | from_entries" <<<"$page" > "$RUN/recounted.json"
+  jq -ne --slurpfile s "$RUN/searched.json" --slurpfile r "$RUN/recounted.json" \
+    '($r[0] | length > 0) and all($r[0] | to_entries[]; $s[0][.key] == .value)'
+done
+rm "$RUN/searched.json" "$RUN/recounted.json"
+```
+
+Require at least one listing with `shopPrice: null` before you claim that unpriced listings stay visible.
+
+### Show set symbols
+
+A copy has only the symbols its source database had. Fill the gaps with made-up ones rather than run `import:set-symbols`, which asks Scryfall once for each. Leave out Scryfall's `default` stand-in, as the import does.
+
+```sh
+$V sql symbols "INSERT INTO set_symbol (name, svg)
+  SELECT DISTINCT name, '<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><!-- made up: ' || name || ' --><path d=\"M0 0h9v9H0z\"/></svg>'
+  FROM (SELECT substring(icon_svg_uri from 'sets/([a-z0-9_]+)[.]svg') AS name FROM card_set) s
+  WHERE name <> 'default' ON CONFLICT DO NOTHING"
+page=$($V run symbols -- curl -qfsS "$CARD?$AREA&pageSize=48")
+jq -e '.printing.setSymbol != null and all(.printings[].setSymbol | values; startswith("/api/set-symbols/"))' <<<"$page"
+SYMBOL=$(jq -er .printing.setSymbol <<<"$page")
+$V run symbol -- curl -qfsSi "$BASE$SYMBOL"
+$V run no-symbol -- curl -qsSi "$BASE/api/set-symbols/default.svg"
+bare=$($V sql bare "COPY (SELECT p.scryfall_id FROM card_printing p JOIN card_set s ON s.scryfall_id = p.set_id
+  WHERE s.icon_svg_uri LIKE '%/default.svg%' AND NOT p.content_warning AND p.missing_since IS NULL LIMIT 1) TO STDOUT")
+$V run bare -- curl -qfsS "$BASE/api/printings/$bare" | jq -e '.printing | .setName != null and .setSymbol == null'
+```
+
+Expect `image/svg+xml` with an `immutable` cache on the symbol, and 404 `not-found` for `default.svg`. The reply must hold no `svgs.scryfall.io` address.
+
+### Show rulings
+
+Compare the card with the most rulings with what is stored, then open a card with none. Lightning Bolt has none. A copy has only the rulings its source database had. If it has none, load them with `$V run rulings -- npm run -s import:rulings`, which asks Scryfall twice.
+
+```sh
+$V sql rulings "SELECT count(*), sum(jsonb_array_length(rulings)) FROM card_rulings"
+SHOWN="card_printing p WHERE NOT content_warning AND missing_since IS NULL"
+RULED=$($V sql ruled "COPY (SELECT oracle_id FROM card_rulings r WHERE EXISTS (SELECT FROM $SHOWN AND p.oracle_id = r.oracle_id)
+  ORDER BY jsonb_array_length(rulings) DESC, oracle_id LIMIT 1) TO STDOUT")
+stored=$($V sql stored "COPY (SELECT md5(string_agg(ruling->>'text', '' ORDER BY position)) FROM card_rulings,
+  jsonb_array_elements(rulings) WITH ORDINALITY listed(ruling, position) WHERE oracle_id = '$RULED') TO STDOUT")
+ruled=$($V run rulings -- curl -qfsS "$BASE/api/cards/$RULED?$AREA")
+jq -e '.rulings | length > 1 and . == sort_by(.publishedAt)' <<<"$ruled"
+[ "$(jq -j '.rulings[].text' <<<"$ruled" | md5sum | cut -c1-32)" = "$stored" ] && echo same
+UNRULED=$($V sql unruled "COPY (SELECT oracle_id FROM $SHOWN AND oracle_id IS NOT NULL
+  AND NOT EXISTS (SELECT FROM card_rulings r WHERE r.oracle_id = p.oracle_id) LIMIT 1) TO STDOUT")
+$V run unruled -- curl -qfsS "$BASE/api/cards/$UNRULED?$AREA" | jq -e '.ok and .rulings == []'
 ```
 
 ### Recover a selection

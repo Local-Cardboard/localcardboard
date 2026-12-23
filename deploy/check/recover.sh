@@ -83,6 +83,7 @@ REVOKE SELECT ON import_run FROM rehearsal;
 GRANT SELECT(search_revision, published_at), UPDATE(published_at) ON import_run TO rehearsal;
 GRANT INSERT, UPDATE(published_revision, generation) ON search_publication TO rehearsal;
 GRANT INSERT ON shop_click TO rehearsal;
+GRANT INSERT, UPDATE, DELETE ON deck_submission TO rehearsal;
 COMMIT;
 ANALYZE;
 SQL
@@ -105,8 +106,11 @@ echo "Building search for $db"
 app node --import tsx src/tools/searchd-snapshot.ts --out "$snapshot"
 search=lcb-search-$db
 site=lcb-site-$db
-systemd-run --quiet --collect --unit="$search" --uid=rehearsal \
-  "$binary" serve --snapshot "$snapshot" --socket "$socket" --threads 2
+live_unit=/checkout/deploy/check/live-unit.sh
+"$live_unit" lcb-searchd "$search" <<UNIT
+Environment=LCB_SEARCH_SOCKET=$socket
+Environment=LCB_SEARCH_SNAPSHOT=$snapshot
+UNIT
 trap 'systemctl stop "$search"' EXIT
 wait_for test -S "$socket" || fail "$search did not create its socket"
 app env LCB_SEARCH_SOCKET="$socket" LCB_SEARCH_SNAPSHOT="$snapshot" \
@@ -116,12 +120,14 @@ file=$(app "$binary" check --snapshot "$snapshot" | node -p "JSON.parse(require(
 [[ $file == "$generation" && $file =~ ^[0-9a-f]{64}$ ]] || fail 'unconfirmed snapshot'
 
 echo "Verified generation $generation"
-next=$(node -p 'require.resolve("next/dist/bin/next")')
-systemd-run --quiet --collect --unit="$site" --uid=rehearsal --working-directory=/checkout/apps/api \
-  -p StandardOutput=append:"$dir/web.log" -p StandardError=append:"$dir/web.log" \
-  -E NODE_ENV=production -E LCB_DB_IDLE_CONNECTIONS=keep -E LCB_SEARCH_FALLBACK=off -E LCB_SEARCH_SOCKET="$socket" -E DATABASE_URL="$url" \
-  /usr/local/bin/node "$next" start -p 3000 -H 127.0.0.1
 trap 'systemctl stop "$site" "$search"' EXIT
+"$live_unit" lcb-player-api "$site" <<UNIT
+Environment=DATABASE_URL=$url
+Environment=LCB_SEARCH_SOCKET=$socket
+Environment=LCB_SEARCH_FALLBACK=off LCB_PHOTON_URL=
+StandardOutput=append:$dir/web.log
+StandardError=append:$dir/web.log
+UNIT
 wait_for curl -qfs --noproxy '*' --max-time 5 -o "$dir/health" http://127.0.0.1:3000/api/health ||
   fail "$site did not complete a health request"
 pid=$(systemctl show "$site" -p MainPID --value)

@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { connectForImport } from "@/db/client";
 import { rows, type Db } from "@/db/query";
+import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
 type ImportService = "running" | "failed" | "unavailable";
@@ -18,11 +19,6 @@ interface StockCheck {
 }
 
 const PUBLICATION_GRACE_MS = 5 * 60_000;
-
-const eventRecord = z.object({
-  event: z.enum(["alert", "recovery"]),
-  checkedAt: z.coerce.date(),
-});
 
 const deliveryRecord = z.object({
   attemptedAt: z.coerce.date().nullable(),
@@ -122,14 +118,13 @@ export async function checkStock(db: Db, window: StockCheck) {
 
     const history = existsSync(file) ? readFileSync(file, "utf8") : "";
     const last = history.trimEnd().split("\n").at(-1);
-    const previous = last ? eventRecord.parse(JSON.parse(last)) : null;
+    const previous = last ? stockAlertRecord.parse(JSON.parse(last)) : null;
     if (previous && previous.checkedAt > now) return status;
     const wasOpen = previous?.event === "alert";
     const incidentChanged = issue !== "publishing" && wasOpen !== (issue !== null);
     if (incidentChanged) {
       const record = JSON.stringify({ event: issue ? "alert" : "recovery", ...status });
-      writeFileSync(file + ".next", history + record + "\n", { mode: 0o600, flush: true });
-      renameSync(file + ".next", file);
+      replaceFile(file, history + record + "\n");
     }
     return status;
   };
@@ -152,19 +147,18 @@ export function systemdImportService(unit: string): ImportService {
 
 if (import.meta.main) {
   try {
-    if (!existsSync("/run/.containerenv")) throw new Error("outside the box");
     const slug = z
       .string()
       .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
       .parse(process.argv[2]);
     const firstDay = z.iso.date().parse(process.argv[3]);
-    const directory = "/var/lib/lcb-stock";
+    const directory = STOCK_ALERT_DIRECTORY;
     const status = await connectForImport().withSession((db) =>
       checkStock(db, { slug, firstDay, directory, service: systemdImportService }),
     );
     console.log(JSON.stringify(status));
   } catch {
-    console.error("Stock check failed. Check the box, arguments, database and capture file.");
+    console.error("Stock check failed. Check the arguments, database and capture file.");
     process.exitCode = 1;
   }
 }

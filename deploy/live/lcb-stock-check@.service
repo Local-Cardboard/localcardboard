@@ -1,0 +1,19 @@
+# Checks one shop's stock delivery. The part after @ is the shop's slug.
+[Unit]
+Description=Check the stock delivery of %i
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+EnvironmentFile=/etc/lcb/database.env
+# Holds FIRST_DAY, the first day a delivery is due from this shop, as YYYY-MM-DD.
+EnvironmentFile=/etc/lcb/stock/%i.env
+# The local record of alerts and recoveries. lcb-stock-alerts.service sends it on.
+StateDirectory=lcb-stock
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/node --import tsx src/tools/check-stock.ts %i ${FIRST_DAY}
+# A stuck check ends before the next one is due.
+TimeoutStartSec=4min
+UMask=0077

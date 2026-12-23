@@ -1,0 +1,16 @@
+# Sends recorded stock alerts and recoveries to the maintainer's alert receiver. It runs apart from
+# the checks, so a receiver that is down or slow can't delay or fail one.
+[Unit]
+Description=Send Local Cardboard stock alerts
+
+[Service]
+Type=oneshot
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+# LCB_ALERT_URL is a secret. Without this file, alerts stay on the server.
+EnvironmentFile=-/etc/lcb/alerts.env
+StateDirectory=lcb-stock
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/node --import tsx src/tools/send-stock-alerts.ts
+TimeoutStartSec=2min
+UMask=0077

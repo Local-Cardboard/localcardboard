@@ -15,6 +15,8 @@ const REQUEST_FILES = new Set([
   "src/imports/scryfall.ts",
   "src/imports/prices.ts",
   "src/imports/tags.ts",
+  "src/imports/rulings.ts",
+  "src/imports/set-symbols.ts",
   "src/tools/scryfall-get.ts",
   "src/tools/scryfall-search.ts",
   "src/tools/dev-assets.ts",

@@ -165,13 +165,37 @@ const shopOffer = named(
   "The result of a price check. unchanged or changed compares previousPrice with currentPrice. unavailable means no priced listing matches anymore.",
 );
 
+const setSymbol = urlReference
+  .nullable()
+  .describe(
+    "The set's symbol, one black SVG. Null when the set has no symbol of its own or we have no copy yet. Show the set code instead.",
+  );
+
+const printingListing = named(
+  z.strictObject({
+    shop: z.string().describe("The shop's slug. Get its name and distance from GET /api/shops."),
+    ...copyKind,
+    shopPrice: shopLine.shape.shopPrice,
+    madeUp,
+  }),
+  "PrintingListing",
+  "One shop's listing of a printing, with just enough to filter by. Open the printing for the quantity and date.",
+);
+
 const printingSummary = named(
   z.strictObject({
     ...printingRef,
+    setName: z.string().nullable(),
+    setSymbol,
     releasedAt: calendarDate,
     language,
     thumbnail: urlReference.nullable(),
     shopCount: count.describe("Number of shops in the area that have this printing in stock."),
+    listings: z
+      .array(printingListing)
+      .describe(
+        "Every listing behind shopCount, nearest shop first. After a filter, count the different shops left and take their lowest known price.",
+      ),
   }),
   "PrintingSummary",
   "A short entry for one printing, used to list the printings of a card.",
@@ -223,6 +247,18 @@ const printingShop = named(
   "A shop that has the selected printing in stock.",
 );
 
+const ruling = named(
+  z.strictObject({
+    publishedAt: calendarDate,
+    source: z
+      .enum(["wotc", "scryfall"])
+      .describe("Who wrote it: wotc is Wizards of the Coast, scryfall is a note by Scryfall."),
+    text: z.string().describe("Plain text. It can hold mana symbols such as {R}."),
+  }),
+  "Ruling",
+  "An explanation of how a card works in play.",
+);
+
 const marketPrice = z.strictObject({ price: money, priceDate: calendarDate });
 
 const cardFound = named(
@@ -245,6 +281,7 @@ const cardFound = named(
       language,
       setId: scryfallId.nullable(),
       setName: z.string().nullable(),
+      setSymbol,
       setType: z.string().nullable(),
       rarity: z.string(),
       layout: z.string(),
@@ -280,6 +317,9 @@ const cardFound = named(
           ),
       }),
     ),
+    rulings: z
+      .array(ruling)
+      .describe("The card's rulings, oldest first. Empty when it has none, or none are loaded."),
     shops: z
       .array(printingShop)
       .describe("Shops in the area with the selected printing, nearest first."),
@@ -674,6 +714,24 @@ export const deckRequest = named(
   "The body of POST /api/deck. Send exactly one of list and link.",
 );
 
+export const deckSubmissionHeaders = named(
+  z.strictObject({
+    "Deck-Submission-ID": z
+      .uuidv4()
+      .describe(
+        "A random ID from crypto.randomUUID(). Make a new one each time the player presses the button.",
+      ),
+    "Deck-Submission-Attempt": z
+      .enum(["original", "recovery"])
+      .optional()
+      .describe(
+        "original (default) or recovery, for the one automatic retry of a pasted list. A link refuses recovery.",
+      ),
+  }),
+  "DeckSubmissionHeaders",
+  "Optional request headers for POST /api/deck. With an ID, repeated copies of one submission can't start the check again.",
+);
+
 const upstream = ["mismatch", "shape", "upstream-too-large", "aborted", "trouble"] as const;
 
 const tooLarge = named(refused(["too-large"]), "TooLarge", "The request body is too large.");
@@ -748,6 +806,11 @@ export const RESPONSES = {
       "DeckNotFound",
       "No public or unlisted Moxfield deck is at this link.",
     ),
+    409: named(
+      refused(["already-submitted"]),
+      "DeckAlreadySubmitted",
+      "This attempt under this submission ID already started and its reply is gone. Treat it as a lost reply.",
+    ),
     413: tooLarge,
     502: named(
       refused([...upstream]),
@@ -762,7 +825,7 @@ export const RESPONSES = {
         refused(["upstream-busy", "unconfigured", "unavailable"]),
       ]),
       "DeckNotNow",
-      "The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, only after a busy refusal that asks for a short wait. If a response is lost, have the player submit again.",
+      "The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, after a busy refusal that asks for a short wait. If a response is lost, you may use that one retry only for a pasted list sent with a submission ID. Otherwise have the player submit again.",
     ),
   },
 } as const;
@@ -784,7 +847,9 @@ export type CardImage = z.infer<typeof cardImage>;
 export type OfferMatch = z.infer<typeof offerMatch>;
 export type ShopOffer = z.infer<typeof shopOffer>;
 export type PrintingShop = z.infer<typeof printingShop>;
+export type PrintingListing = z.infer<typeof printingListing>;
 export type PrintingSummary = z.infer<typeof printingSummary>;
+export type Ruling = z.infer<typeof ruling>;
 export type StockCoverage = z.infer<typeof stockCoverage>;
 export type ListedShop = z.infer<typeof listedShop>;
 export type DeckChecked = z.infer<typeof deckChecked>;

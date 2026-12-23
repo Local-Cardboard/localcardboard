@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { sql } from "drizzle-orm";
@@ -13,7 +14,7 @@ import { GET as suggest } from "@/app/api/suggest/route";
 import { answerCard } from "@/db/card-endpoint";
 import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
-import { readsBefore } from "@/db/query";
+import { readsBefore, rows } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
@@ -53,7 +54,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await database.rows(sql`TRUNCATE shop_click`);
+  await database.rows(sql`TRUNCATE shop_click, deck_submission`);
   loggedLines.length = 0;
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
     loggedLines.push(String(chunk));
@@ -76,16 +77,17 @@ afterAll(async () => {
 });
 
 let deckNumber = 0;
-const deckPost = () =>
+const deckPost = (signal?: AbortSignal, headers?: Record<string, string>) =>
   POST(
     new Request("http://127.0.0.1/api/deck", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify({ list: `${++deckNumber} Shock\n2 Lightning Bolt` }),
+      signal,
     }),
   );
 
-async function waiting(on: "Lock" | "Timeout"): Promise<number> {
+async function waiting(on: "Lock"): Promise<number> {
   const [found] = await database.rows<{ n: number }>(
     sql`SELECT count(*)::int AS n FROM pg_stat_activity
       WHERE datname = current_database() AND wait_event_type = ${on}`,
@@ -107,9 +109,10 @@ async function expectForwardedAndCounted(page: "deck" | "search" | "card" = "dec
 }
 
 async function whileBlocked(
-  table: "card_price" | "card_set" | "stock_arrival" | "stock_line",
+  table: "card_price" | "card_set" | "deck_submission" | "stock_arrival" | "stock_line" | "tag",
   requests: () => Promise<Response>[],
   check: () => Promise<void>,
+  status = 200,
 ) {
   const locker = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
   let pending: Promise<Response>[] = [];
@@ -127,7 +130,7 @@ async function whileBlocked(
     await locker.end();
     answers = await Promise.all(pending);
   }
-  expect(answers.map(({ status }) => status)).toEqual(Array(pending.length).fill(200));
+  expect(answers.map(({ status }) => status)).toEqual(Array(pending.length).fill(status));
   return answers;
 }
 
@@ -465,7 +468,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
   it("leaves the shop link its connections: 302 within its 1 s limit and one counted click", async () => {
     await whileBlocked(
       "card_set",
-      () => Array.from({ length: LINE }, deckPost),
+      () => Array.from({ length: LINE }, () => deckPost()),
       async () => {
         const busy = await deckPost();
         expect(busy.status).toBe(503);
@@ -475,19 +478,101 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     );
   });
 
-  it("forwards and counts the shop link while slow deck reads fill the deck pool's gate", async () => {
-    const deadline = performance.now() + 1_500;
-    const sleeps = Array.from({ length: LINE }, () =>
-      readsBefore(getDb("deck"), deadline)((tx) => tx.execute(sql`SELECT pg_sleep(1.2)`)),
+  it("keeps searches, shop visits and other decks going while no deck submission can be recorded", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const identified = () => deckPost(undefined, { "Deck-Submission-ID": randomUUID() });
+    const refused = await whileBlocked(
+      "deck_submission",
+      () => Array.from({ length: LINE - 1 }, identified),
+      async () => {
+        // Claims share one connection of their own, so one waits in Postgres.
+        expect(await waiting("Lock")).toBe(1);
+        const found = await search(new Request("http://127.0.0.1/api/search?q=bolt"));
+        expect(await found.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
+        expect((await deckPost()).status).toBe(200);
+        await expectForwardedAndCounted();
+        // Each claim gives up after its second, lock or no lock.
+        await vi.waitFor(() => expect(logged).toHaveBeenCalledTimes(LINE - 1), { timeout: 3_000 });
+      },
+      503,
     );
-    await vi.waitFor(async () => expect(await waiting("Timeout")).toBeGreaterThan(0), {
-      timeout: 1_000,
+    for (const reply of refused)
+      expect(await reply.json()).toMatchObject({ refusal: "unavailable" });
+    expect((await identified()).status).toBe(200);
+  });
+
+  it("waits for the disk before a deck submission's check, even where Postgres doesn't by default", async () => {
+    const commits: string[] = [];
+    const claims = getDb("claims");
+    const begin = claims.transaction.bind(claims);
+    vi.spyOn(claims, "transaction").mockImplementation((work, ...options) =>
+      begin(
+        async (tx) => {
+          const result = await work(tx);
+          const [shown] = await rows<{ value: string }>(
+            tx,
+            sql`SELECT current_setting('synchronous_commit') AS value`,
+          );
+          commits.push(shown!.value);
+          return result;
+        },
+        ...options,
+      ),
+    );
+    await claims.execute(sql`SET synchronous_commit = off`);
+    expect((await deckPost(undefined, { "Deck-Submission-ID": randomUUID() })).status).toBe(200);
+    expect(commits).toEqual(["on"]);
+  });
+
+  it("lets a deck burst through after a short pause and frees abandoned places", async () => {
+    let next!: Promise<Response>;
+    await whileBlocked(
+      "card_set",
+      () => Array.from({ length: LINE }, () => deckPost()),
+      async () => {
+        const cancel = new AbortController();
+        const queued = Array.from({ length: 44 }, () => deckPost(cancel.signal));
+        const full = await deckPost();
+        expect(full.status).toBe(503);
+        expect(full.headers.get("Retry-After")).toBe("1");
+        cancel.abort();
+        next = deckPost();
+        for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
+        await expectForwardedAndCounted();
+      },
+    );
+    const answer = await next;
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({
+      ok: true,
+      shops: [{ shop: { slug: "test-downtown" }, covered: 1 }, {}, {}],
     });
+  });
 
-    await expectForwardedAndCounted();
-
-    const ended = await Promise.allSettled(sleeps);
-    expect(ended.filter(({ status }) => status === "fulfilled").length).toBeGreaterThan(0);
+  it("forwards and counts the shop link and answers searches while slow deck reads fill the deck pool's gate", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    // Hold the deck reads on a lock and let them go when the checks are done. A timed sleep
+    // could outlast their limit on a busy machine.
+    const read = async () => {
+      await readsBefore(
+        getDb("deck"),
+        performance.now() + 60_000,
+      )((tx) => tx.execute(sql`SELECT count(*) FROM tag`));
+      return new Response();
+    };
+    await whileBlocked(
+      "tag",
+      () => Array.from({ length: LINE }, read),
+      async () => {
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(2));
+        const found = await search(new Request("http://127.0.0.1/api/search?q=bolt"));
+        expect(found.status).toBe(200);
+        expect(await found.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
+        await expectForwardedAndCounted();
+        expect(await waiting("Lock")).toBe(2);
+      },
+    );
   });
 });
 
@@ -513,6 +598,7 @@ describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () =>
       "health",
       "shops",
       "moxfield",
+      "claims",
     ];
     const seen = [];
     for (const name of names) {

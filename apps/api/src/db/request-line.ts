@@ -9,8 +9,12 @@ export class RequestLine {
     private readonly maxStallMs?: number,
   ) {}
 
+  full(limit: number) {
+    return this.active >= limit;
+  }
+
   take(limit: number) {
-    if (this.active >= limit) return false;
+    if (this.full(limit)) return false;
     this.active++;
     return true;
   }

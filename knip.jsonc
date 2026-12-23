@@ -7,7 +7,7 @@
         ".github/dev-sync-alert.ts!",
         "tools/{check-guides,install-git-hooks}.ts!",
         "deploy/dev/check.mjs!",
-        "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load}.mjs!",
+        "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load,idle-post,alert-receiver}.mjs!",
       ],
       "project": [
         "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
@@ -19,12 +19,12 @@
       // Include commands run by scripts and hooks in production checks too.
       "entry": [
         "src/tools/card-database-tests.mjs!",
-        "src/imports/{scryfall,prices,tags,shops,stock}.ts!",
+        "src/imports/{scryfall,prices,tags,rulings,set-symbols,shops,stock}.ts!",
         "src/db/migrate.ts!",
         "src/db/{publish-search,search-edits}.ts!",
         "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
         "src/lib/deck/command.ts!",
-        "src/tools/{check-stock,contract-types,deck-bench,dev-assets-server,dev-drift,places-index,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
+        "src/tools/{check-stock,contract-types,deck-bench,dev-assets-server,dev-drift,places-index,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,send-stock-alerts,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
       ],
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },

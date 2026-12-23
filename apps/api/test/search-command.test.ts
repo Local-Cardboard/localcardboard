@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { runSearchCommand } from "@/db/search/command";
 import { loadShops } from "@/db/shops";
+import { writeShopStock } from "@/db/stock";
 import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";
 
@@ -152,6 +153,38 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
         "",
       ].join("\n"),
     });
+  });
+
+  it("marks each shop that has made-up stock, and no other shop", async () => {
+    const undo = new Error("undo");
+    let printed = "";
+    const ran = database.db.transaction(async (tx) => {
+      await writeShopStock(tx, {
+        shop: "test-midtown",
+        source: "made-up",
+        arrivedAt: new Date(),
+        lines: [
+          {
+            scryfallId: printingId("Shock"),
+            finish: "nonfoil",
+            condition: "near_mint",
+            lang: "en",
+            quantity: 1,
+            shopPrice: "0.35",
+          },
+        ],
+      });
+      const args = ["--place", "36.154,-95.9928", "--miles", "10", "shock"];
+      await runSearchCommand(args, {
+        withDb: (work) => work(tx),
+        print: (text) => (printed += text),
+      });
+      throw undo;
+    });
+    await expect(ran).rejects.toBe(undo);
+    expect(printed.split("\n").at(-1)).toBe(
+      "  Shock  m21 159      2020-07-03  test-downtown $1.00 0.7 mi, test-midtown $0.35 5.5 mi (includes made-up stock)",
+    );
   });
 
   it("shows coverage even when no shop in the area reports a match", async () => {
