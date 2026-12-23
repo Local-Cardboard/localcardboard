@@ -109,8 +109,8 @@ const limits = {
   },
 };
 
-// @shadcn/lint already reports colors in these.
-const LINTED = /^(?:style|fill|stroke|color|stopColor|floodColor|lightingColor)$/;
+// @shadcn/lint already reports colors in most of these. In href, #add is a link to an id.
+const SKIPPED = /^(?:href|style|fill|stroke|color|stopColor|floodColor|lightingColor)$/;
 
 const tokens = {
   create(context: Context) {
@@ -130,7 +130,7 @@ const tokens = {
       if (!ONLY_COLOR.test(text)) return;
       let parent: ESTree.Node | null = node.parent;
       while (parent && parent.type !== "JSXAttribute") parent = parent.parent;
-      if (parent && LINTED.test(String(parent.name.name))) return;
+      if (parent && SKIPPED.test(String(parent.name.name))) return;
       report(colorAdvice(text));
     };
     return {

@@ -2,7 +2,26 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
+
+// Checks the design system as a whole. Oxlint checks each file (ds-rules.ts and @shadcn/lint).
+// With --hook, reads the edited file from Claude Code, runs Oxlint on it too, and exits 2 to
+// send any errors back.
+
+const repo = fileURLToPath(new URL("../../../", import.meta.url));
+const hook = process.argv.includes("--hook");
+let edited = "";
+if (hook) {
+  const { tool_input: input } = JSON.parse(readFileSync(0, "utf8"));
+  edited = relative(repo, String(input?.file_path ?? ""));
+  if (!/^apps\/web\/(?:DESIGN\.md|.+\.(?:tsx?|css))$/.test(edited)) process.exit();
+  // Claude Code only passes errors back on 2, and a crash exits 1.
+  process.on("uncaughtException", (error) => {
+    console.error(error);
+    process.exit(2);
+  });
+}
+// Loaded here because a mistake in DESIGN.md or a component's notes throws on import.
+const {
   ANY_COLOR,
   colorAdvice,
   files,
@@ -13,13 +32,8 @@ import {
   TOKEN_DECLARED,
   unknownTokens,
   web,
-} from "./ds-system.ts";
+} = await import("./ds-system.ts");
 
-// Checks the design system as a whole. Oxlint checks each file (ds-rules.ts and @shadcn/lint).
-// With --hook, reads the edited file from Claude Code, runs Oxlint on it too, and exits 2 to
-// send any errors back.
-
-const repo = fileURLToPath(new URL("../../", web));
 const errors: string[] = [];
 const report = (file: string, message: string) => errors.push(`apps/web/${file} ${message}`);
 
@@ -59,6 +73,8 @@ function checkSystem() {
   for (const file of readdirSync(new URL("app/", web), { recursive: true, encoding: "utf8" })) {
     if (!file.endsWith(".css") || file === "theme.css") continue;
     read(`app/${file}`)
+      // Blanks selectors, where #add is an id and not a color.
+      .replace(/[^;{}]*\{/g, (selector) => selector.replace(/./g, " "))
       .split("\n")
       .forEach((line, index) => {
         const at = `app/${file}:${index + 1}`;
@@ -81,13 +97,7 @@ function lint(file: string) {
   if (status !== 0) errors.push(`${stdout}${stderr}`.trim());
 }
 
-const hook = process.argv.includes("--hook");
-if (hook) {
-  const { tool_input: input } = JSON.parse(readFileSync(0, "utf8"));
-  const file = relative(repo, String(input?.file_path ?? ""));
-  if (!/^apps\/web\/(?:DESIGN\.md|.+\.(?:tsx?|css))$/.test(file)) process.exit();
-  if (/\.tsx?$/.test(file)) lint(file);
-}
+if (/\.tsx?$/.test(edited)) lint(edited);
 checkSystem();
 if (errors.length > 0) {
   console.error(errors.join("\n"));

@@ -53,6 +53,7 @@ tester.run("tokens", design.rules.tokens, {
     },
     // @shadcn/lint reports these, so each mistake gets one error.
     { filename: page, code: `<p style={{ color: "#fff" }}><svg fill="#fff" /></p>` },
+    { filename: page, code: `<a href="#add">Add</a>` },
   ],
   invalid: [
     {
