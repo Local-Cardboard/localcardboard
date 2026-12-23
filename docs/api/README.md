@@ -351,7 +351,7 @@ const href = new URL(shop.goPath, response.url).href;
 | The player clicks | Use `goPath` from | `from` | `printing` |
 | --- | --- | --- | --- |
 | A shop on a search result | The result's `shops` | `search` | Pictured printing |
-| A shop on a card page | The card response's `shops` | `card` | Selected printing |
+| A shop in the card modal | The card response's `shops` | `card` | Selected printing |
 | A price match | The match in `offer.matches` | `card` | Match's printing |
 | A listing used for a deck | The line in `needs[].lines` | `deck` | Listing's printing |
 | A shop in deck results | The entry in `shops` | `deck` | Absent |

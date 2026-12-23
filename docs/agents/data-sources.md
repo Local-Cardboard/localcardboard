@@ -8,7 +8,7 @@
 - Keep verified shop coordinates through address edits and automatic geocoding. Street estimates missed pilot shops by 22 to 600 metres. Verify a new point if the shop moves.
 - After running `import:shops` by hand, read its warnings. The full file loads even when a shop loses hours or weekly events. The [warning](../../apps/api/src/lib/shop-import.ts) “lost its listing” means the shop became hidden. Its stock is unchanged. Reload the last good file to restore lost details. It cannot hide a newly added shop by omission.
 - After a shop or stock change, including a restore, [refresh the running daemon](database.md#refresh-search-after-an-import). Check the [shop link and search result](journeys.md#publish-stock) together.
-- Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them.
+- Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them. Rounding the corners like a printed card is fine.
 - Keep shop API keys and the database URL in server environment variables, never in the repository.
 
 ## Prices

@@ -1,6 +1,11 @@
+import { Logo } from "../components/ui/logo";
+import { ResultTile } from "../components/ui/result-tile";
+import { SearchBar } from "../components/ui/search-bar";
 import { search } from "./search";
 
 type Params = { q?: string | string[]; mode?: string | string[] };
+
+const link = "text-content-primary underline underline-offset-4";
 
 export default async function Home({ searchParams }: { searchParams: Promise<Params> }) {
   const { q, mode } = await searchParams;
@@ -8,74 +13,92 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
   const origin = process.env.API_BASE_URL?.trim();
   const live = Boolean(origin) && mode !== "mock";
   const result = await search(query, live ? origin : undefined);
-  const { coverage, leftOut } = result;
+  const { coverage, leftOut, cards } = result;
   const switchParams = new URLSearchParams({ mode: live ? "mock" : "live", q: query });
 
   return (
-    <main>
-      <h1>Local Cardboard</h1>
-      <p>
-        {live ? "Live API" : "Mock data · Sample shops and prices only."}{" "}
-        {origin && <a href={`/?${switchParams}`}>Switch to {live ? "mock data" : "live API"}</a>}
-      </p>
-      <form action="/" method="get">
-        <input type="hidden" name="mode" value={live ? "live" : "mock"} />
-        <label>
-          Card search <input key={query} name="q" defaultValue={query} />
-        </label>{" "}
-        <button type="submit">Search</button>
-      </form>
-      {result.warnings?.map((warning) => (
-        <p key={warning.span.start}>
-          {warning.text} — {warning.reason}
-        </p>
-      ))}
-      {result.message && <p role="alert">{result.message}</p>}
-      {coverage?.status === "no-shops" && <p>No listed shops in this area.</p>}
-      {coverage?.status === "unknown" && <p>No shops here have reported stock yet.</p>}
-      {coverage?.status === "partial" && (
-        <p>
-          {coverage.shopsWithArrivals} of {coverage.countedShops} shops have reported stock. Stock
-          at the others is unknown.
-        </p>
-      )}
-      {leftOut ? (
-        <p>
-          <a href={`/?${new URLSearchParams({ mode: "live", q: "include:unstocked " + query })}`}>
-            Show {leftOut} {leftOut === 1 ? "match" : "matches"} with no matching copies reported
-          </a>
-        </p>
-      ) : (
-        result.cards?.length === 0 && <p>No matching cards.</p>
-      )}
-      {result.cards && result.cards.length < result.total && (
-        <p>
-          Showing the first {result.cards.length} of {result.total} matches. Narrow your search to
-          see more specific results.
-        </p>
-      )}
-      {result.cards?.map((card) => (
-        <section key={card.printing?.scryfallId ?? card.cardKey}>
-          <h2>{card.name}</h2>
-          {card.printing && (
-            <p>
-              Pictured printing · {card.printing.setCode.toUpperCase()} #
-              {card.printing.collectorNumber}
-            </p>
+    <main className="grid grid-cols-1 gap-4 px-4 py-6 md:px-6">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-8">
+        <h1>
+          <Logo className="w-48 md:w-64" />
+        </h1>
+        <div className="min-w-0 grow">
+          <SearchBar
+            action="/"
+            query={query}
+            keep={{ mode: live ? "live" : "mock" }}
+            error={result.refused}
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        {cards && cards.length > 0 && (
+          <p className="bg-accent px-2 font-semibold text-content-on-accent">
+            {result.total} {result.total === 1 ? "match" : "matches"}
+          </p>
+        )}
+        <p className="text-label text-content-tertiary">
+          {live ? "Live API" : "Mock data · Sample shops and prices only."}{" "}
+          {origin && (
+            <a href={`/?${switchParams}`} className={link}>
+              Switch to {live ? "mock data" : "live API"}
+            </a>
           )}
-          {card.shops.length === 0 ? (
-            <p>No matching shop offers.</p>
-          ) : (
-            <ul>
-              {card.shops.map(({ slug, name, lowestShopPrice }) => (
-                <li key={slug}>
-                  {name} — {lowestShopPrice === null ? "Price unknown" : `$${lowestShopPrice}`}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ))}
+        </p>
+      </div>
+      <div className="grid gap-1 text-content-secondary empty:hidden">
+        {result.warnings?.map((warning) => (
+          <p key={warning.span.start}>
+            {warning.text} — {warning.reason}
+          </p>
+        ))}
+        {result.message && (
+          <p role="alert" className="text-danger">
+            {result.message}
+          </p>
+        )}
+        {coverage?.status === "no-shops" && <p>No listed shops in this area.</p>}
+        {coverage?.status === "unknown" && <p>No shops here have reported stock yet.</p>}
+        {coverage?.status === "partial" && (
+          <p>
+            {coverage.shopsWithArrivals} of {coverage.countedShops} shops have reported stock. Stock
+            at the others is unknown.
+          </p>
+        )}
+        {leftOut ? (
+          <p>
+            <a
+              href={`/?${new URLSearchParams({ mode: "live", q: "include:unstocked " + query })}`}
+              className={link}
+            >
+              Show {leftOut} {leftOut === 1 ? "match" : "matches"} with no matching copies reported
+            </a>
+          </p>
+        ) : (
+          cards?.length === 0 && <p>No matching cards.</p>
+        )}
+        {cards && cards.length < result.total && (
+          <p>
+            Showing the first {cards.length} of {result.total} matches. Narrow your search to see
+            more specific results.
+          </p>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5">
+        {cards?.map(({ cardKey, name, printing, image, shops }) => (
+          <ResultTile
+            key={printing?.scryfallId ?? cardKey}
+            name={name}
+            printing={printing && `${printing.setCode.toUpperCase()} #${printing.collectorNumber}`}
+            image={image}
+            prices={shops.map((shop) => ({
+              id: shop.slug,
+              shop: shop.name,
+              price: shop.lowestShopPrice,
+            }))}
+          />
+        ))}
+      </div>
     </main>
   );
 }

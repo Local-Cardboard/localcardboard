@@ -47,9 +47,9 @@ _Avoid_: home screen, search page
 The **page** where a **player** browses **search results**.
 _Avoid_: search page
 
-**Card page**:
-The **page** for one **card**, its **printings** and the **copies** reported by **shops**.
-_Avoid_: card view
+**Card modal**:
+The window for one **card**, its **printings** and the **copies** reported by **shops**. It opens over the **page** the **player** is on and has its own link.
+_Avoid_: card page, card view, card window
 
 **Shops page**:
 The **page** where **players** browse **shops**.
@@ -72,7 +72,7 @@ The part of the **site** that offers **suggestions** as a **player** types in th
 _Avoid_: search results
 
 **Suggestion**:
-One **card** name offered by **autocomplete**. Choosing it opens the **card page**.
+One **card** name offered by **autocomplete**. Choosing it opens the **card modal**.
 _Avoid_: search result, spelling suggestion
 
 **Spelling suggestion**:
@@ -105,10 +105,10 @@ The **printing** chosen to supply the **card image** for a **search result**, ev
 _Avoid_: representative printing
 
 **Default printing**:
-The **printing** that opens on the **card page** when no particular printing was requested, for example when opening a **suggestion**.
+The **printing** that opens in the **card modal** when no particular printing was requested, for example when opening a **suggestion**.
 
 **Selected printing**:
-The **printing** currently open on the **card page**. It can be the **default printing**, the **pictured printing** or another one the **player** chose.
+The **printing** currently open in the **card modal**. It can be the **default printing**, the **pictured printing** or another one the **player** chose.
 
 ### Cards
 

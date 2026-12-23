@@ -6,6 +6,9 @@ async function render(params: Record<string, string> = {}) {
   return renderToStaticMarkup(await Home({ searchParams: Promise.resolve(params) }));
 }
 
+// What a player reads, with each element's text set apart.
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -14,8 +17,8 @@ afterEach(() => {
 it("shows sample prices without a configured API even for a live URL", async () => {
   vi.stubEnv("API_BASE_URL", undefined);
   const html = await render({ mode: "live" });
-  expect(html).toContain("Lantern Games — $1.50");
-  expect(html).toContain("Spire Cards — Price unknown");
+  expect(text(html)).toContain("Lantern Games $1.50");
+  expect(text(html)).toContain("Spire Cards Price unknown");
   expect(html).not.toContain("Switch to live API");
 });
 
@@ -41,7 +44,12 @@ it("searches the configured API and shows its shops and warnings", async () => {
         {
           name: "Fire",
           cardKey: "fire",
-          printing: { scryfallId: "print", setCode: "apc", collectorNumber: "128" },
+          printing: {
+            scryfallId: "print",
+            setCode: "apc",
+            collectorNumber: "128",
+            images: [{ face: 0, name: "Fire", urls: { grid: "/images/fire.webp?v=2" } }],
+          },
           shops: [{ slug: "test", name: "Test Shop", lowestShopPrice: "2.50" }],
         },
       ],
@@ -53,7 +61,8 @@ it("searches the configured API and shows its shops and warnings", async () => {
   expect(request.mock.calls[0]?.[0].href).toBe("https://example.test/api/search?q=Fire+%26+Ice");
   expect(html).toContain("APC #128");
   expect(html).toContain("include%3Aunstocked+Fire+%26+Ice");
-  expect(html).toContain("Test Shop — $2.50");
+  expect(text(html)).toContain("Test Shop $2.50");
+  expect(html).toContain('src="https://example.test/images/fire.webp?v=2"');
   expect(html).toContain("Skipped term");
 });
 
@@ -64,4 +73,13 @@ it("keeps failed searches editable without substituting mock prices", async () =
   expect(html).toContain("Live search is unavailable");
   expect(html).toContain('value="Fire"');
   expect(html).not.toContain("Lantern Games");
+});
+
+it("explains a search that can't run beside the search bar", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  const reply = { ok: false, refusal: "unpaired-bracket", message: "Close the bracket" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...reply, warnings: [] })));
+  const html = await render({ q: "(t:elf" });
+  const described = /aria-invalid="true" aria-describedby="([^"]+)"/.exec(html)?.[1];
+  expect(html).toContain(`<p id="${described}" role="alert" class="text-danger">Close the bracket`);
 });
