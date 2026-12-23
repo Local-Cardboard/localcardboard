@@ -32,7 +32,7 @@ export function offerMatches(
   const group = sql`(SELECT ${result} FROM ${cardPrinting}
     WHERE ${cardPrinting.scryfallId} = ${selected})`;
   const market = picksByMarketPrice(preference)
-    ? sql`, ${printingMarketPrice(cardPrinting.scryfallId)} AS market_price`
+    ? sql`, ${printingMarketPrice(cardPrinting)} AS market_price`
     : sql``;
   const lowestForCard = sql`
     WITH ${cardPrinting} AS NOT MATERIALIZED (

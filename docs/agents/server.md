@@ -1,6 +1,8 @@
 # Server
 
-Vultr remains the preferred host. Production size, plan and capacity are undecided. The local box uses **2 CPUs, 4 GB and no swap** to expose contention and test recovery. Its limits neither set production requirements nor predict performance there.
+The planned production server is Vultr Shared CPU Cloud Compute `vc2-4c-8gb` in Dallas, with 4 vCPUs, 8 GB RAM, a 160 GB SSD and 4 TB of transfer a month. **Tune for this size.** It is not running yet and its real capacity is unmeasured.
+
+The local box uses **4 CPUs, 8 GiB and no swap** to expose contention and test recovery at that size. It [cannot predict performance there](#what-the-box-cannot-show). Until December 22, 2026 the box had 2 CPUs and 4 GB. Label results with the box size and compare runs only at the same size.
 
 ## The rehearsal box
 
@@ -23,7 +25,7 @@ The bare box needs Node 26 at `/usr/local/bin/node`, zoneinfo and disposable Pos
 
 ### The cap
 
-Require `up` to pass both Podman and host cgroup checks. On failure, compare its report with `memory.max=4294967296`, `memory.swap.max=0` and `cpu.max=200000 100000`. Check that the user's slice has CPU and memory controllers. In-box `nproc` and `free` can show host resources. `reboot` checks boot only.
+Require `up` to pass both Podman and host cgroup checks. On failure, compare its report with `memory.max=8589934592`, `memory.swap.max=0` and `cpu.max=400000 100000`. Check that the user's slice has CPU and memory controllers. In-box `nproc` and `free` can show host resources. `reboot` checks boot only.
 
 ### Older boxes
 
@@ -95,11 +97,11 @@ Use a quiet [box site](#load-probes) with the full catalog and enough offers wit
 1. Use one published daemon with `LCB_SEARCH_FALLBACK=off`. Run `$B probe deploy/check/broad-search.mjs "$URL" daemon`.
 2. Restart the same site with both socket settings empty. Run `$B probe deploy/check/broad-search.mjs "$URL" postgres`. Restore the original settings and restart.
 
-Compare totals and hashes **by query across runs**. The probe checks health and rejects refusals, short pages and changes from each warmup within a run. Each query must finish in **under 50 ms on the daemon and under 750 ms on Postgres** in at least 19 of 20 timed requests. A pooled p95 can hide a slow query.
+Compare totals and hashes **by query across runs**. The probe checks health and rejects refusals, short pages and changes from each warmup within a run. Each query must finish in **under 50 ms on the daemon and under 750 ms on Postgres** in at least 19 of 20 timed requests. These limits were set on the older 2-CPU, 4 GB box. A pooled p95 can hide a slow query.
 
 ## What the box cannot show
 
-Verify capacity and timing on the actual CPU, disk and network. Check the provider firewall, backups and Cloudflare Tunnel separately.
+The box caps this machine's CPU time and memory. It cannot copy the planned server's shared CPU scheduling, where other customers can slow it down, or its CPU model, disk or network. Verify capacity and timing on the real server. Check the provider firewall, backups and Cloudflare Tunnel separately.
 
 ## Per-client deck check limit
 

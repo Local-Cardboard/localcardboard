@@ -41,7 +41,7 @@ RejectsGeneration: clears the cache	apps/api/src/db/search/daemon-client.ts	if (
 MostAttempts	apps/api/src/db/search/daemon-client.ts	const MOST_ATTEMPTS = 3;
 ClientSocketCloses: clears the cache	apps/api/src/db/search/daemon-client.ts	this.connection = new DaemonConnection(address, () => (this.tables = undefined));
 ClientSocketCloses: fails waiting calls	apps/api/src/db/search/daemon-connection.ts	for (const id of [...this.waiting.keys()]) this.settle(id)?.reject(error); this.onClose();
-FallsBack: Postgres answers	apps/api/src/db/search/daemon-client.ts	if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error; const reason = readingPublication ? "couldn't read the search publication" : errorMessage(error); if (settings.fallback === "off") throw new DaemonUnavailable(reason);
+FallsBack: Postgres answers	apps/api/src/db/search/daemon-client.ts	if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error; const reason = readingPublication ? "couldn't read the search publication" : isTimedOut(error) ? "the search daemon ran out of time" : errorMessage(error); if (settings.fallback === "off") throw new DaemonUnavailable(reason);
 RejectsGeneration: reject unpublished tables	apps/api/src/db/search/daemon-client.ts	if (generation !== expected) throw new StaleGeneration();
 GetsTables: a fresh Query per attempt	apps/api/src/db/search/daemon-search.ts	(tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
 CallsPerSearch: regex_check	apps/api/src/db/search/daemon-search.ts	await this.send({ op: "regex_check",
@@ -73,6 +73,7 @@ ReadPublication: require the latest revision	apps/api/src/db/search/daemon-clien
 ReadPublication: bypass without a daemon or in a transaction	apps/api/src/db/search/daemon-client.ts	if (!settings || is(db, PgAsyncTransaction)) return undefined;
 ReadPublication: require the generation	apps/api/src/db/search/daemon-client.ts	const generation = await publishedGeneration(db, deadline, !!settings.standby); readingPublication = false; if (!generation) throw new Error("search publication is pending or unverified"); if (pairedBudgetMs !== undefined && settings.standby && settings.fallback === "postgres") { until = Math.min(deadline, performance.now() + pairedBudgetMs); } const attempt = (reader: SearchDaemon) => ask(reader, settings.fallback === "postgres", generation, until);
 UseTables: pass the expected generation	apps/api/src/db/search/daemon-search.ts	new Query(tables, send, hiddenTags, request.area).run(request), reserveFallback, generation,
+UseTables: health's test search passes the published generation	apps/api/src/db/search/daemon-search.ts	(tables, send) => new Query(tables, send, [], undefined).run(request), false, generation,
 DaemonCall: carry gen on the wire	apps/api/src/db/search/daemon-client.ts	...(generation !== undefined && { gen: generation })
 DaemonCall: suggest	apps/api/src/db/search/suggest.ts	suggestFrom(daemon.ranker(until, reserveFallback, generation), text), pairedBudgetMs,
 DaemonCall: cardsAnswerReads	apps/api/src/db/search/suggest.ts	answerReadsFrom(daemon.ranker(deadline, reserveFallback, generation), text)

@@ -39,7 +39,7 @@ beforeEach(() => {
   mkdirSync(join(state, "containers"), { recursive: true });
   mkdirSync(join(state, "networks"));
   mkdirSync(join(state, "cgroup"));
-  const cgroup = { "memory.max": "4294967296", "memory.swap.max": "0", "cpu.max": "200000 100000" };
+  const cgroup = { "memory.max": "8589934592", "memory.swap.max": "0", "cpu.max": "400000 100000" };
   for (const [file, value] of Object.entries(cgroup))
     writeFileSync(join(state, "cgroup", file), `${value}\n`);
 });

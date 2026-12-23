@@ -19,18 +19,21 @@ export const tagWords: WordGroup = {
 function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("function", term, hiddenTags);
   return sql`(${cardPrinting.oracleId} IN (SELECT ${tagging.oracleId} FROM ${tagging}
-    WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} IN (${searched}))) IS TRUE`;
+    WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} = ANY(ARRAY(${searched})))) IS TRUE`;
 }
 
 // Each of the printing's pictures is looked up in one hashed list of the tags' pictures,
 // built once: IS TRUE keeps the IN a hashed list (as a join, Postgres walked the tags
 // again for every printing), and IS NOT NULL lets the list read the art taggings'
 // index. Finding the printings by ID instead read card_printing a second time.
+// ARRAY finds the tags' IDs once, before the list. With them as a second IN, a database
+// with no statistics on tag names expected too many pictures to hash and timed out
+// (LCB-343).
 function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
   const searched = searchedTags("art", term, hiddenTags);
   return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
     WHERE (picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
-      WHERE ${tagging.tagId} IN (${searched}) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
+      WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
 }
 
 // The IDs of the tags a term searches: those it names and every tag under them, down

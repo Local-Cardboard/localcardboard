@@ -81,7 +81,7 @@ exec*)
   ;;
 inspect*)
   case $3 in
-  *HostConfig*) echo "4294967296 4294967296 2000000000 /../../..$S/cgroup" ;;
+  *HostConfig*) echo "8589934592 8589934592 4000000000 /../../..$S/cgroup" ;;
   *) echo 10.89.0.2 ;;
   esac
   ;;

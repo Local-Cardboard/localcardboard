@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A rehearsal box: a throwaway Ubuntu 26.04 server on this machine, made on demand.
-# It is a rootless podman container with systemd as PID 1, capped at 2 CPUs and 4 GB
-# with no swap. See docs/agents/server.md.
+# It is a rootless podman container with systemd as PID 1, capped at 4 CPUs and 8 GiB
+# with no swap, the size of the planned server. See docs/agents/server.md.
 set -euo pipefail
 
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
@@ -14,9 +14,9 @@ LABEL="lcb.box=$BOX"
 HELPER=lcb.box.helper=yes
 IMAGE_TAG=localhost/lcb-box:26.04
 NODE_IMAGE=docker.io/library/node:26
-CPUS=2
-MEMORY=4g
-MEMORY_BYTES=4294967296
+CPUS=4
+MEMORY=8g
+MEMORY_BYTES=8589934592
 EVIDENCE="${LCB_BOX_HOME:-$HOME/lcb-box}/$NAME/evidence"
 REPORT=
 
@@ -159,7 +159,7 @@ get() {
   podman cp "$BOX:$1" "$2"
 }
 
-# A load probe runs here, not in the box, so it takes none of the site's 2 CPUs. It shares
+# A load probe runs here, not in the box, so it takes none of the site's CPUs. It shares
 # the box's network, so 127.0.0.1 is the box. It sees the checkout read-only, from its root.
 probe() {
   need_box

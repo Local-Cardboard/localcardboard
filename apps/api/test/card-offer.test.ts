@@ -4,7 +4,7 @@ import { answerCard } from "@/db/card-endpoint";
 import { readCardPage } from "@/db/card-page";
 import { closeDbs, getDb } from "@/db/client";
 import { offerPlansFor } from "@/db/offer-plans";
-import { readsBefore, rows, type Db } from "@/db/query";
+import { lostConnection, readsBefore, rows, type Db } from "@/db/query";
 import { prepareSqlSearch, search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import type { CardResponse } from "@/lib/contract";
@@ -230,6 +230,26 @@ it("uses the search preference to order price ties without dropping any", async 
   }
 });
 
+it("leaves a removed finish's market price out of the offer (LCB-360)", async () => {
+  await loadStock(database, [cheap, { ...cheap, scryfallId: printing }]);
+  const matches = async (q: string) =>
+    (await open({ ...selection, q })).offer?.matches.map((line) => line.scryfallId);
+  const listFinishes = (finishes: string) =>
+    database.db.execute(sql`UPDATE card_printing
+      SET data = jsonb_set(data, '{finishes}', ${finishes}::text::jsonb)
+      WHERE scryfall_id = ${older}`);
+  expect(await matches("bolt usd=2")).toEqual([older]);
+  expect(await matches("bolt prefer:usd-low")).toEqual([older, printing]);
+  try {
+    await listFinishes('["foil"]');
+    expect(await matches("bolt usd=2")).toEqual([]);
+    // Its foil's $20.00 counts now, above the other printing's $5.00.
+    expect(await matches("bolt prefer:usd-low")).toEqual([printing, older]);
+  } finally {
+    await listFinishes('["nonfoil", "foil"]');
+  }
+});
+
 it("keeps the selected printing or artwork and never crosses a card sharing that art", async () => {
   await loadStock(database, [
     cheap,
@@ -377,6 +397,46 @@ it("checks printing facts across this card, including printings outside the chos
   await loadStock(database, [cheap]);
   expect((await open({ ...selection, q: "bolt cheapest:usd" })).offer?.status).toBe("unchanged");
 });
+
+it.runIf(hasRealPostgres)(
+  "reads today's price again after one lost connection and stops after a second",
+  async () => {
+    await loadStock(database, [{ ...cheap, shopPrice: "6.54" }]);
+    const writer = await openTestDatabase();
+    const openWhileLosing = (losses: number) =>
+      writer.db.transaction(async (tx) => {
+        await tx.execute(sql`LOCK TABLE stock_line IN ACCESS EXCLUSIVE MODE`);
+        const pending = open(selection, getDb("cards")).catch((error: unknown) => error);
+        const lost = new Set<number>();
+        while (lost.size < losses) {
+          const pid = await vi.waitFor(async () => {
+            const [reader] = await rows<{ pid: number }>(
+              tx,
+              sql`SELECT pid FROM pg_locks
+                WHERE relation = 'stock_line'::regclass AND NOT granted
+                  AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+            );
+            if (!reader || lost.has(reader.pid)) throw new Error("no new read is waiting");
+            return reader.pid;
+          });
+          lost.add(pid);
+          await tx.execute(sql`SELECT pg_terminate_backend(${pid}::int)`);
+        }
+        return { pending };
+      });
+    try {
+      const once = await openWhileLosing(1);
+      expect(await once.pending).toMatchObject({
+        offer: { status: "changed", currentPrice: "6.54" },
+      });
+      const twice = await openWhileLosing(2);
+      expect(lostConnection(await twice.pending)).toBe(true);
+      expect((await open(selection, getDb("cards"))).offer?.currentPrice).toBe("6.54");
+    } finally {
+      await writer.close();
+    }
+  },
+);
 
 it.runIf(hasRealPostgres)(
   "reads shop warnings, the picture and the price across one listing change",

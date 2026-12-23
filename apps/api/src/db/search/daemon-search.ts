@@ -27,7 +27,7 @@ import {
   setsNamed,
   valueAsRead,
 } from "@/lib/search/words";
-import { throughDaemon, type Send, type Tables } from "./daemon-client";
+import { throughDaemon, type SearchDaemon, type Send, type Tables } from "./daemon-client";
 import {
   aSetNamed,
   blockRelated,
@@ -113,6 +113,18 @@ export async function searchWithDaemon(
     const read = readText(request.text);
     return "reading" in read ? timedOut(warningsFor(read.reading, [])) : read;
   }
+}
+
+/** Runs a small search on this reader alone. Throws unless the site can use its reply. */
+export async function testSearch(reader: SearchDaemon, deadline: number, generation: string) {
+  const request = { text: "sol ring", page: 1, pageSize: 1, includeUnstocked: true };
+  const result = await reader.withTables(
+    deadline,
+    (tables, send) => new Query(tables, send, [], undefined).run(request),
+    false,
+    generation,
+  );
+  if (!result.ok) throw new Error(`the test search was refused as ${result.refusal}`);
 }
 
 interface Leaf {

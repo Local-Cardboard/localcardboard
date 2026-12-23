@@ -8,7 +8,7 @@ Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#
 
 - [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
-- [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build.
+- [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build. When a printing loses a finish, keep its stored price but leave it out of every market price a player sees, filters by or sorts by until the finish returns. Shop prices don't change ([LCB-360](https://linear.app/local-cardboard/issue/LCB-360)).
 
 Only [reversible cards](../../apps/api/src/lib/scryfall/shapes.ts) may lack a top-level oracle ID. In that case the [printing](../../apps/api/src/db/schema.ts) takes the ID shared by both faces if they agree. Keep missing printings and those with content warnings so stock can still refer to them.
 
@@ -100,7 +100,7 @@ Use a full build for first setup, after a restore and when changing snapshot for
 2. Run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. A stock refresh requires the current format.
 3. Start or restart every reader on that file with the matching binary. [Publish](#publish-pending-imports) and verify search. Expect another full build. A direct build cannot confirm the revision it read.
 
-During upgrade, health can still say `ok` for the old reader because it checks the generation without reading the tables. The updated API's searches can fall back to Postgres or return 503 with fallback off. After restart and before publication, expect `stale` and name suggestions to leave the daemon too.
+During upgrade, check the updated API's `/api/health` after five seconds. It runs a small search on each reader and reports `failed` for an old reader whose tables or search replies it can't use. If no reader works, searches fall back to Postgres or return 503 with fallback off. After restart and before publication, expect `stale` and name suggestions to leave the daemon too.
 
 Direct SQL edits bypass import tracking. The [dev updater](../../deploy/dev/README.md#search-daemon) notices them on its machine. On a verification copy the helper marks a revision pending and publishes once. A stock request preserves any pending full build.
 

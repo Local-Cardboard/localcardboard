@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
@@ -135,6 +136,73 @@ describe("usdfoil", () => {
     await expectIgnored("usdfoil:abc", 'usdfoil: "abc" isn\'t a number or a stat');
     await expectIgnored("usdfoil=+1", 'usdfoil: "+1" has a plus sign');
     await expectIgnored("usdfoil:/1/", "usdfoil: takes no pattern");
+  });
+});
+
+describe("a finish the printing no longer comes in", () => {
+  const listFinishes = (scryfallId: string, finishes: string[]) =>
+    database.db.execute(sql`UPDATE card_printing
+      SET data = jsonb_set(data, '{finishes}', ${JSON.stringify(finishes)}::text::jsonb)
+      WHERE scryfall_id = ${scryfallId}`);
+
+  it("has no market price to filter or sort by until it returns (LCB-360)", async () => {
+    await loadPrices(database, [
+      { scryfallId: shock, finish: "nonfoil", price: "9.00" },
+      { scryfallId: shock, finish: "foil", price: "3.00" },
+      { scryfallId: sylvanTutor, finish: "foil", price: "5.00" },
+    ]);
+    await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, shopPrice: "8.00" }]);
+    const answers = async () => ({
+      copy: await names("shock usd=9"),
+      notCopy: await names("shock -usd=9"),
+      printing: await names("shock usd=9 include:unstocked"),
+      nextFinish: await names("shock usd=3 include:unstocked"),
+      stat: await names("shock usdfoil>mv include:unstocked"),
+      foil: await names("shock usdfoil=3 include:unstocked"),
+      cheapest: await names("shock cheapest:usd include:unstocked"),
+      order: await names("(shock or tutor) order:usd include:unstocked"),
+      orderNewest: await names("(shock or tutor) order:usd prefer:newest include:unstocked"),
+      shopPrice: await names("shock shopprice=8"),
+    });
+    const both = {
+      copy: ["Shock"],
+      notCopy: [],
+      printing: ["Shock"],
+      nextFinish: [],
+      stat: ["Shock"],
+      foil: ["Shock"],
+      cheapest: ["Shock"],
+      order: ["Shock", "Sylvan Tutor"],
+      orderNewest: ["Shock", "Sylvan Tutor"],
+      shopPrice: ["Shock"],
+    };
+    expect(await answers()).toEqual(both);
+    await listFinishes(shock, ["foil"]);
+    expect(await answers()).toEqual({
+      ...both,
+      copy: [],
+      notCopy: ["Shock"],
+      printing: [],
+      nextFinish: ["Shock"],
+      order: ["Sylvan Tutor", "Shock"],
+      orderNewest: ["Sylvan Tutor", "Shock"],
+    });
+    await listFinishes(shock, ["nonfoil"]);
+    expect(await answers()).toEqual({ ...both, stat: [], foil: [] });
+    await listFinishes(shock, ["etched"]);
+    expect(await answers()).toEqual({
+      ...both,
+      copy: [],
+      notCopy: ["Shock"],
+      printing: [],
+      stat: [],
+      foil: [],
+      cheapest: [],
+      order: ["Sylvan Tutor", "Shock"],
+      orderNewest: ["Sylvan Tutor", "Shock"],
+    });
+    await listFinishes(shock, ["nonfoil", "foil"]);
+    expect(await answers()).toEqual(both);
   });
 });
 

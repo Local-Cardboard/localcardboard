@@ -88,6 +88,7 @@ interface Lookup {
   set_code: string | null;
   collector_number: string | null;
   name: string | null;
+  unmatched: string | null;
   unrebalanced: string | null;
   extras: boolean;
 }
@@ -98,11 +99,13 @@ interface Lookup {
 function lookupsOf(entries: readonly WrittenEntry[]): (Lookup & { places: number[] })[] {
   const lookups = new Map<string, Lookup & { places: number[] }>();
   entries.forEach((entry, place) => {
+    const name = asMatched(entry.name);
     const lookup: Lookup = {
       scryfall_id: entry.scryfallId ?? null,
       set_code: entry.setCode ?? null,
       collector_number: entry.collectorNumber ?? null,
-      name: asMatched(entry.name),
+      name,
+      unmatched: name === null ? entry.name : null,
       unrebalanced: REBALANCED.test(entry.name) ? asMatched(entry.name.slice(2)) : null,
       extras: SECTIONS_WITH_EXTRAS.has(entry.section),
     };
@@ -125,7 +128,7 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
       by_rebalanced_name.cards::text AS by_rebalanced_name
     FROM jsonb_to_recordset(${written}::text::jsonb) AS entry (
       places integer[], scryfall_id uuid, set_code text, collector_number text, name text,
-      unrebalanced text, extras boolean
+      unmatched text, unrebalanced text, extras boolean
     )
     LEFT JOIN LATERAL (${byId}) AS by_id ON true
     LEFT JOIN LATERAL (${byDigitalId}) AS by_digital ON true
@@ -163,8 +166,10 @@ function readWrittenCard(row: WrittenCardRow): WrittenCard {
   return card;
 }
 
+// Stored names lose every combining mark. nameWordAsMatched keeps one that can't join its
+// letter, as in Ǿ̸rb, so drop it here.
 function asMatched(name: string): string | null {
-  return nameWordAsMatched(marksAsRead(name)) || null;
+  return nameWordAsMatched(marksAsRead(name)).replace(/[\u0300-\u036f]/g, "") || null;
 }
 
 function parsed<T>(json: string | null): T | null {
@@ -217,12 +222,18 @@ const printingFound = sql`${cardKey}::text AS card_key, ${cardPrinting.name} AS 
   ${cardPrinting.scryfallId}::text AS scryfall_id, ${cardPrinting.setCode} AS set_code,
   ${cardPrinting.collectorNumber} AS collector_number`;
 
-const isNamed = sql`${exactNamesOf(cardPrinting)} @> ARRAY[entry.name]`;
+// Matching drops all of _____ (unh 23) and ______ (unk 20250244), leaving '' in the exact
+// names index. Only the exact name with the set and number finds them.
+const isNamed = sql`(${exactNamesOf(cardPrinting)} @> ARRAY[COALESCE(entry.name, '')]
+  AND (entry.unmatched IS NULL OR ${cardPrinting.name} = entry.unmatched))`;
 
 // Some printings have a flavour name only on their faces, as Huntmaster of the Fells'
 // lmar 3 has Colonel John Jameson // Man-Wolf.
 const flavorName = flavorNameOf(cardPrinting);
-const flavorNames = exactNamesOf({ name: flavorName.whole });
+const flavorNames = exactNamesOf(
+  { name: flavorName.whole, data: cardPrinting.data },
+  "flavor_name",
+);
 const matchedLetters = onlyAsciiLettersAndDigits(sql`entry.name`);
 const inFlavorNameIndex = sql`${flavorName.folded} LIKE '%' || ${matchedLetters} || '%'`;
 const isFlavorNamed = sql`(${flavorName.present} AND ${inFlavorNameIndex}
@@ -330,7 +341,8 @@ const byName = cardsNamed(sql`entry.name`, cardNames, unanswered);
 // three lowercase ASCII letters or digits keeps them when matched, so it is never short
 // and is left out before the costly fold.
 const shortFlavors = sql`WITH flavored AS MATERIALIZED (
-    SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${flavorName.whole} AS whole
+    SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${flavorName.whole} AS whole,
+      ${cardPrinting.data} AS data
     FROM ${cardPrinting}
     WHERE ${flavorName.present} AND ${isShown}
   )
@@ -339,7 +351,7 @@ const shortFlavors = sql`WITH flavored AS MATERIALIZED (
   CROSS JOIN LATERAL unnest(
     CASE
       WHEN NOT ${hasOnlyWholeName(sql`flavored.whole`)}
-        THEN ${exactNamesOf({ name: sql`flavored.whole` })}
+        THEN ${exactNamesOf({ name: sql`flavored.whole`, data: sql`flavored.data` }, "flavor_name")}
       WHEN length(${onlyAsciiLettersAndDigits(sql`flavored.whole`)}) < 3
         THEN ARRAY[${nameAsMatched(sql`flavored.whole`)}]
       ELSE ARRAY[]::text[]

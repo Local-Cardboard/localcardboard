@@ -37,6 +37,22 @@ export const counterspell = idIn(suggestCardLines, "Counterspell");
 export const SOL_RING_STOCK = { scryfallId: sol, quantity: 2, shopPrice: "2.50" };
 export const SOL_RING_HERE = { text: "sol ring", area: testArea };
 
+export const TABLES = {
+  timeZone: "America/Chicago",
+  sets: { code: [], squashed: [], type: [], released: [], blockCode: [], parent: [], current: [] },
+  keywords: [],
+  cardTypes: [],
+  shops: { slug: [], name: [], lat: [], lng: [], listed: [], arrived: [] },
+  closedKeys: [],
+  printingSetCodes: [],
+  extraSetCodes: [],
+};
+
+export const TABLES_REPLY = {
+  generation: "ab".repeat(32),
+  meta: { ...TABLES, generation: "ab".repeat(32) },
+};
+
 export interface RunningDaemon {
   binary: string;
   socket: string;

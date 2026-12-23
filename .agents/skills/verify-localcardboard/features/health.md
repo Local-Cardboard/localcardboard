@@ -4,7 +4,7 @@ Check whether a player can still search and get suggestions when a reader or Pos
 
 ## Sub-features
 
-- `health-ok` checks that the reader serves the published generation.
+- `health-ok` checks that the reader serves the published generation and answers a test search.
 - `health-standby` checks each reader during failover.
 - `health-daemon-down` checks fallback and recovery.
 - `health-daemon-stale` catches an unverified revision.
@@ -65,7 +65,7 @@ $V run burst -- sh -c 'seq 50 | xargs -P 50 -I{} curl -q -sS -o /dev/null -w "%{
 grep -c '"route":"/api/health"' "$RUN/web.log"
 ```
 
-Require 50 HTTP 200s and 50 new log lines. This proves availability only. Run `npm test -- test/health.test.ts` [outside the copy](../../../../docs/agents/testing.md) to check one shared read without a socket and expiry at 5 s.
+Require 50 HTTP 200s and 50 new log lines. This proves availability only. Run `npm test -- test/health.test.ts` [outside the copy](../../../../docs/agents/testing.md) to check one shared Postgres read and test search, broken replies from either reader and expiry at 5 s.
 
 ### Publication and standby
 
