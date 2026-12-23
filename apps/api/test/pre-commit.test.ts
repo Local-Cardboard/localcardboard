@@ -25,6 +25,7 @@ const TYPES = [
   "typescript/package.json",
   "@types/react/index.d.ts",
   "@types/node/index.d.ts",
+  "@next/swc-linux-x64-gnu/package.json",
   "@next/swc-linux-x64-gnu/next-swc.linux-x64-gnu.node",
 ];
 const DEPENDENCIES = [".bin/next", ".bin/lint-staged", ...TYPES];

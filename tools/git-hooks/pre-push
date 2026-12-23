@@ -8,7 +8,8 @@ if [ "$0" != "$own" ] && [ -f "$own" ]; then exec sh "$own" "$@"; fi
 # compiler into node_modules if no build of it for this machine is installed. Check here, not in
 # pre-push.ts, so the installed copy also covers a checkout with an older pre-push.ts.
 for dependency in node_modules/typescript/package.json node_modules/@types/react/index.d.ts \
-  node_modules/@types/node/index.d.ts node_modules/@next/swc-*/*.node; do
+  node_modules/@types/node/index.d.ts node_modules/@next/swc-*/package.json \
+  node_modules/@next/swc-*/*.node; do
   if [ ! -e "$dependency" ]; then
     echo "pre-push: $dependency is missing. Run bun install --frozen-lockfile" >&2
     exit 1
