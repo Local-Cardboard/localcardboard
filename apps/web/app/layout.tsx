@@ -3,7 +3,6 @@ import localFont from "next/font/local";
 import type { ReactNode } from "react";
 import "./globals.css";
 
-const anton = localFont({ src: "./fonts/anton.woff2", weight: "400", variable: "--font-anton" });
 const goudy = localFont({
   src: "./fonts/goudy-bookletter-1911.woff2",
   weight: "400",
@@ -20,7 +19,7 @@ export const metadata: Metadata = { title: "Local Cardboard" };
 
 export default function Layout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${anton.variable} ${goudy.variable} ${host.variable}`}>
+    <html lang="en" className={`${goudy.variable} ${host.variable}`}>
       <body>{children}</body>
     </html>
   );

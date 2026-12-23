@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { generateTheme, readTokens } from "../scripts/ds-theme";
+import { generateTheme } from "../scripts/ds-theme.ts";
+import { readTokens } from "../scripts/ds-tokens.ts";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const design = read("DESIGN.md");
@@ -30,13 +31,30 @@ it.each(["light", "dark"] as const)("keeps %s text and outlines readable", (mode
     const ratio = contrast(color(front), color(back));
     if (!(ratio >= minimum)) failures.push(`${front} on ${back}: ${ratio.toFixed(2)}`);
   };
-  for (const back of ["surface", "surface-raised", "surface-sunken", "surface-shops"]) {
+  for (const back of ["surface", "surface-raised", "surface-sunken"]) {
     for (const front of ["content-primary", "content-secondary", "content-tertiary", "danger"]) {
       check(front, back, 4.5);
     }
     check("border-strong", back, 3);
   }
   check("content-inverse", "surface-inverse", 4.5);
+  check("content-on-shops", "surface-shops", 4.5);
+  check("content-on-shops-secondary", "surface-shops", 4.5);
   check("content-on-accent", "accent", 4.5);
   expect(failures).toEqual([]);
+});
+
+it("shows every token on the kitchen sink", () => {
+  const { colors, typography, rounded, shadows, motion } = readTokens(design);
+  const page = readdirSync(new URL("../app/kitchen-sink", import.meta.url))
+    .map((file) => read(`app/kitchen-sink/${file}`))
+    .join("\n");
+  const classes = [
+    ...Object.keys(colors.light).map((role) => `(?:bg|text|border)-${role}`),
+    ...Object.keys(typography).map((size) => `text-${size}`),
+    ...Object.keys(rounded).map((name) => `rounded-${name}`),
+    ...Object.keys(shadows).map((name) => `shadow-${name}`),
+    ...Object.keys(motion).flatMap((name) => [`duration-${name}`, `ease-${name}`]),
+  ];
+  expect(classes.filter((name) => !new RegExp(`\\b${name}(?![\\w-])`).test(page))).toEqual([]);
 });
