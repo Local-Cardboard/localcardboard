@@ -29,8 +29,9 @@ const unavailable = (what: string) =>
 // The driver's message can name the database or its address. Log only the code.
 function connectionFailure(error: unknown): string | undefined {
   // Postgres refused a new connection: the database doesn't exist, the server is starting,
-  // stopping or recovering from a crash, or other programs hold every connection.
-  for (const code of ["3D000", "57P03", "53300"]) {
+  // stopping or recovering from a crash, or other programs hold every connection. With
+  // CONNECT_TIMEOUT it didn't answer the new connection at all.
+  for (const code of ["3D000", "57P03", "53300", "CONNECT_TIMEOUT"]) {
     if (causeWithCode(error, code)) return `Postgres can't be reached (${code})`;
   }
   for (const code of ["ENOENT", "ECONNREFUSED"]) {
