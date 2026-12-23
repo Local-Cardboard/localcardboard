@@ -108,7 +108,7 @@ live_check() {
 
 # Leave out waiting search data. The refresh reports it, and the update may be its fix.
 check_drift() (
-  cd "$1"
+  cd "$1" || exit
   env -i HOME="$HOME" PATH="$PATH" LCB_SEARCH_SOCKET='' node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" \
     --import tsx src/tools/dev-drift.ts --no-fetch
 )
@@ -226,6 +226,7 @@ if [[ -e failed || -L failed ]]; then
   failed_api=${hold%% *}
 fi
 candidate=$old
+migrates=false
 origin=${LCB_DEV_ORIGIN:-http://127.0.0.1:3000}
 managed=false
 if [[ $old_checkout == "$root"/release.*/api ]]; then managed=true; fi
@@ -275,9 +276,16 @@ else
         'See docs/agents/local-dev.md#check-a-changed-contract'
   fi
   # Git resolves :./ relative to each API directory, even across a move.
-  schema=$(git -C "$old" rev-parse --verify "$served:./drizzle")
-  [[ $(git -C "$candidate" rev-parse --verify "$api:./drizzle") == "$schema" ]] ||
-    stop 'database changes need a separate rollout'
+  from=$(git -C "$old" rev-parse --verify "$served:./drizzle")
+  to=$(git -C "$candidate" rev-parse --verify "$api:./drizzle")
+  # An operator's record says the running build works on the migrated database, so rollback
+  # stays safe. It cannot show the migrations were applied. The drift check below does.
+  if [[ $from != "$to" ]]; then
+    matches_record migration-checked "$from $to" ||
+      stop "database changes need a separate rollout, from $from to $to." \
+        'See docs/agents/local-dev.md#release-a-database-change'
+    migrates=true
+  fi
 
   inputs=$(backend_inputs "$checkout" "$api")
   if [[ $# == 0 && -n $failed_api ]]; then
@@ -331,7 +339,12 @@ else
     git remote set-url origin "$url"
   )
 fi
-check_drift "$candidate"
+check_drift "$candidate" || {
+  [[ $migrates == false ]] ||
+    stop 'the drift check failed for a release with database changes. Check that its migrations are' \
+      'applied. See docs/agents/local-dev.md#release-a-database-change'
+  exit 1
+}
 check_main
 check_current
 if [[ ${1:-} == --check ]]; then
@@ -353,9 +366,9 @@ if [[ $candidate != "$old" ]]; then
   systemctl --user restart "${units[@]}"
 fi
 live_check "$origin"
-# Use up the record while pending still marks the switch as unfinished. A run stopped later
-# cannot leave it to release the same pair again after a rollback.
-rm -f contract-checked
+# Use up the records while pending still marks the switch as unfinished. A run stopped later
+# cannot leave them to release the same pair again after a rollback.
+rm -f contract-checked migration-checked
 if [[ -L pending ]]; then
   expired=$(readlink previous || true)
   mv -Tf pending previous

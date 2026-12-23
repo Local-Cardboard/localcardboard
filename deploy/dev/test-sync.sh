@@ -149,6 +149,11 @@ fi
 SH
 cat >bin/node <<'SH'
 #!/bin/bash
+# The dev database has the migrations named in this file. The real check compares each one.
+if [[ -f $HOME/applied && $(git rev-parse HEAD:./drizzle) != "$(cat "$HOME/applied")" ]]; then
+  echo 'Migrations: STALE 1 to apply'
+  exit 1
+fi
 # The socket is set but empty, or Node would read an old value from the private file.
 [[ -z ${DATABASE_URL:-} && ${LCB_SEARCH_SOCKET-file} == '' && $1 == --env-file=* &&
    ${*:2} == '--import tsx src/tools/dev-drift.ts --no-fetch' && -f .next/lcb-dev-build ]]
@@ -464,6 +469,62 @@ bin/sync.sh
 before=$(realpath -e "$root/current")
 [[ $before == */api/apps/api && $before != "$first_nested" ]]
 [[ $(realpath -e "$root/previous") == "$first_nested" && $(wc -l <restarts) == 14 ]]
+
+# A recorded check releases a database change, but only once its migrations are applied.
+from=$(git -C api rev-parse HEAD:apps/api/drizzle)
+# A failed drift check also stops a release without database changes.
+echo other >applied
+git -C api commit -q --allow-empty -m drifted
+refuse 'Migrations: STALE'
+if grep -q 'release with database changes' log; then exit 1; fi
+echo "$from" >applied
+echo added >api/apps/api/drizzle/table
+commit migration
+to=$(git -C api rev-parse HEAD:apps/api/drizzle)
+held="database changes need a separate rollout, from $from to $to. See docs/agents/local-dev.md#release-a-database-change"
+count=$(wc -l <builds)
+refuse "$held"
+check_alert failure
+# Applying the migrations is not enough. The record must name this exact pair.
+echo "$to" >applied
+refuse "$held"
+for contents in "$to $from" "$from $from" "$from $to extra" "$from  $to"; do
+  echo "$contents" >"$root/migration-checked"
+  refuse "$held"
+done
+echo "$from $to" >record
+ln -sfT "$HOME/record" "$root/migration-checked"
+refuse "$held"
+rm "$root/migration-checked" record
+# A contract record cannot stand in for it.
+echo "$from $to" >"$root/contract-checked"
+refuse "$held"
+rm "$root/contract-checked"
+[[ $(wc -l <builds) == "$count" ]]
+echo "$from $to" >"$root/migration-checked"
+echo "$from" >applied
+switches=$(wc -l <restarts)
+refuse 'the drift check failed for a release with database changes.*#release-a-database-change'
+grep -q 'Migrations: STALE' log
+[[ -f $root/migration-checked && ! -e $root/failed && ! -L $root/staged ]]
+echo "$to" >applied
+bin/sync.sh --check
+[[ -f $root/migration-checked && $(wc -l <restarts) == "$switches" ]]
+# A failed switch goes back to the build that was running and keeps the record for the retry.
+echo "$before" >fail-live
+refuse Restoring
+[[ $(cat running) == "$before" && $(realpath -e "$root/previous") == "$first_nested" ]]
+[[ -f $root/migration-checked && $(wc -l <restarts) == $((switches+2)) ]]
+rm fail-live "$root/failed"
+bin/sync.sh
+[[ ! -e $root/migration-checked && $(realpath -e "$root/previous") == "$before" ]]
+[[ $(git -C "$root/current" rev-parse HEAD:./drizzle) == "$to" ]]
+rm applied
+first_nested=$before
+before=$(realpath -e "$root/current")
+# The later counts leave these switches out.
+head -n "$switches" restarts >kept
+mv kept restarts
 
 # An unhealthy asset service rolls both services back. The legacy hold survives a retry.
 git -C api mv apps/api/{src,drizzle} .

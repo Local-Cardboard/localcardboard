@@ -11,7 +11,7 @@ For a held or interrupted updater, [check the upgrade journal and recovery files
 
 The [updater](../../deploy/dev/sync.sh) watches only `Local-Cardboard/localcardboard`.
 Before and after verification it requires a successful `ci.yml` push run for the exact commit and checks that `main` still points to it.
-The updater compares each API directory's `drizzle` tree. Moving it intact is safe. Changes to its contents need a separate rollout. Changes to the published API contract need [a recorded check](#check-a-changed-contract).
+The updater compares each API directory's `drizzle` tree. Moving it intact is safe. Changes to its contents need [a separate rollout](#release-a-database-change). Changes to the published API contract need [a recorded check](#check-a-changed-contract).
 For a backend update, the updater builds and tests a candidate against a disposable database. It checks the dev database for drift without migrating it.
 After switching both services, it checks API health, place lookup, nearby shops and asset health. Health passes if Postgres answers searches while the daemon is behind.
 Every normal run also [refreshes the search daemon](../../deploy/dev/README.md#search-daemon) if installed.
@@ -161,6 +161,105 @@ A dry run (`sync.sh --check`), a skipped build for documentation or web changes,
 A normal run removes it immediately after that check passes, including an in-place recheck.
 If saving `previous` then fails, recovery can restore the old build with approval already gone.
 [Check the active build](#update-the-dev-api) and whether the record remains. Reissue it only for a still-needed, verified transition.
+
+## Release a database change
+
+The updater never migrates the dev database. It holds any release whose `drizzle` folder differs from the running one until you check the change, apply its migrations and record both folders' Git tree IDs.
+Its other checks and rollback still apply. If the release also changes the contract, [check that](#check-a-changed-contract) too. The updater asks for the contract record first.
+
+**Check the running API against the new schema.** It uses the migrated database until the switch, and again after a rollback. Rollback changes the build only, never the database.
+Enter the two IDs from the journal's `database changes need a separate rollout` message in an up-to-date checkout.
+
+```bash
+read -rp 'Running tree (from): ' from
+read -rp 'Proposed tree (to): ' to
+git diff "$from" "$to"
+```
+
+- **Adds only.** New tables and optional columns are usually safe. Still [try the running API on them](#try-the-running-api-on-the-new-schema).
+- **Removes, renames or tightens.** Stop if the running API still uses the old form. First release an API that works with both forms, then release the migration. If data would be lost, also save a `pg_dump` outside the repository before migrating.
+- **Edits or removes an applied migration.** This route can't release it. The dev database keeps the original, so the drift check fails. Restore the file and add a new migration.
+- **Sorts before an applied migration.** This happens when two PRs merge in the opposite order to their timestamps. Applied out of order, the dev database's history never matches a release again. Before migrating, regenerate the late one on `main` so its folder sorts last.
+
+### Try the running API on the new schema
+
+In a separate clean clone of the proposed commit with dependencies installed, copy and migrate the database first. Then switch the clone to the running commit and start that API.
+
+```bash
+V=apps/api/src/tools/lcb-verify.sh
+$V launch
+git switch --detach "$(git -C "$HOME/.local/share/localcardboard/dev/current" rev-parse HEAD)"
+bun install --frozen-lockfile
+$V web prod
+```
+
+`$V doctor` now reports the copy as `AHEAD`, which is the state you want to test. Ignore its advice to use a matching checkout, and don't run `launch` again.
+Follow the [verification rules](../../.agents/skills/verify-localcardboard/SKILL.md) to try the reads and writes that touch the changed tables. Record the results on the PR, then run `$V cleanup`.
+
+### Migrate and release
+
+Read the PR for steps that belong between migrating and updating the API, such as grants.
+
+**Migrate.** [Pause the timer](#update-the-dev-api) and wait for any active sync to finish. This block migrates the dev database from a new clone of `main` after its CI passes, then checks the running API. It stops if either tree has changed since you reviewed it, or if the database's history doesn't fit the release.
+
+```bash
+(
+  set -eu
+  umask 077
+  root="$HOME/.local/share/localcardboard/dev"
+  read -rp 'Reviewed running tree: ' from
+  read -rp 'Reviewed proposed tree: ' to
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  git clone -q --depth 1 --branch main https://github.com/Local-Cardboard/localcardboard.git "$dir/api"
+  cd "$dir/api/apps/api"
+  [[ "$from" == "$(git -C "$root/current" rev-parse HEAD:./drizzle)" ]] || { echo 'The running tree changed' >&2; exit 1; }
+  [[ "$to" == "$(git rev-parse HEAD:./drizzle)" ]] || { echo 'The proposed tree changed' >&2; exit 1; }
+  "$root/bin/sync.sh" --check-main "$(git rev-parse HEAD)"
+  bun install --frozen-lockfile
+  exec 9>>"$root/sync.lock"
+  flock -w 300 9
+  tool() {
+    env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" LCB_SEARCH_SOCKET='' \
+      node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" --import tsx "$@"
+  }
+  # It exits 1 because this clone has no build. Read only its migration line.
+  history=$(tool src/tools/dev-drift.ts --no-fetch | sed -n 's/^Migrations: //p') || true
+  echo "Migrations: $history"
+  [[ "$history" == 'STALE '* || "$history" == 'OK '* ]] || { echo 'Stopped before migrating' >&2; exit 1; }
+  tool src/db/migrate.ts
+  cd "$root/current"
+  "$root/bin/check.sh" http://127.0.0.1:3000
+  echo 'Migrated. The running API still passes its checks.'
+)
+```
+
+If it fails after `db:migrate` starts, fix the cause and run the block again. It skips migrations already applied. If the running API fails its checks, keep the timer paused and fix the database or `main`. Rollback can't help, because the same build is still running.
+
+**Record and release.** Do any steps from the PR first. Inspect any existing record before replacing it.
+
+```bash
+(
+  set -eu
+  root="$HOME/.local/share/localcardboard/dev"
+  read -rp 'Reviewed running tree: ' from
+  read -rp 'Migrated proposed tree: ' to
+  for id in "$from" "$to"; do [[ "$id" =~ ^[0-9a-f]{40}$ ]] || exit 1; done
+  [[ "$from" != "$to" ]] || exit 1
+  [[ "$from" == "$(git -C "$root/current" rev-parse HEAD:./drizzle)" ]] || exit 1
+  record=$(mktemp "$root/approval.XXXXXXXX")
+  trap 'rm -f -- "$record"' EXIT
+  printf '%s %s\n' "$from" "$to" >"$record"
+  mv -Tf "$record" "$root/migration-checked"
+  systemctl --user start lcb-dev-sync.service
+)
+```
+
+The updater checks the dev database against the release's migrations before it switches. If any are missing or different, it stops with `the drift check failed for a release with database changes`, leaves the running build alone and keeps the record.
+`migration-checked` is kept and used up at the same points as [the contract record](#check-a-changed-contract).
+[Verify the running build](#update-the-dev-api), finish any steps the PR lists for after the update, then turn the timer back on.
+
+After a later rollback, leave the migrations in place. `dev:drift` reports `AHEAD` for the older build until a newer one is released.
 
 ## Detect and correct drift
 
