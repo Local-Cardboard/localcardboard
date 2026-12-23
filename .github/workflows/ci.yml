@@ -241,10 +241,10 @@ jobs:
           while IFS= read -r -d '' path; do
             case "$path" in
               README.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|deploy/dev/README.md|\
-              docs/architecture.md|\
-              .agents/skills/verify-localcardboard/SKILL.md|.agents/skills/verify-search-fallback/SKILL.md) continue ;;
+              docs/architecture.md) continue ;;
             esac
             [[ "$path" =~ ^docs/(agents|research)/[a-zA-Z0-9_-]+\.md$ ]] && continue
+            [[ "$path" =~ ^\.agents/skills/[a-z0-9-]+/(SKILL\.md|agents/openai\.yaml)$ ]] && continue
             [[ "$path" =~ ^\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$ ]] && continue
             case "$path" in
               apps/web/*) web=true ;;

@@ -17,7 +17,7 @@ After switching both services, it checks API health, place lookup, nearby shops 
 Every normal run also [refreshes the search daemon](../../deploy/dev/README.md#search-daemon) if installed.
 
 **Documentation and web changes.** With a verified managed build and no failed switch on hold, the updater compares the running commit with the full proposed tree, even after missed updates.
-The [updater’s list](../../deploy/dev/sync.sh) covers the prose paths in [CI](../../.github/workflows/ci.yml) and selected web source, tests and assets under `apps/web/{app,components,test,public}`.
+The [updater’s list](../../deploy/dev/sync.sh) covers the prose paths in [CI](../../.github/workflows/ci.yml) (for skills, only the `SKILL.md` of `verify-localcardboard` and `verify-search-fallback`, and the former’s recipes) and selected web source, tests and assets under `apps/web/{app,components,test,public}`.
 Any combination of those ordinary, non-executable files can skip the build and restarts.
 The updater checks drift and live health, then rechecks CI, `main` and the running build. Both services keep running from the same checkout.
 Changes under `docs/api/`, unknown Markdown paths, symlinks, executable files, manifests, lockfiles, shared contracts and configuration still go through backend verification.
