@@ -4,8 +4,8 @@
 own=tools/git-hooks/pre-push
 if [ "$0" != "$own" ] && [ -f "$own" ]; then exec sh "$own" "$@"; fi
 
-# Git sends one line per pushed ref. Deleting a remote branch has no code to check, so allow it
-# without installed dependencies.
+# Git sends one line per pushed ref. Deleting a remote branch or tag has no code to check, so
+# allow it without installed dependencies.
 refs=$(cat)
 printf '%s\n' "$refs" | grep -qv -e '^$' -e '^(delete) 0* '
 if [ $? -eq 1 ]; then

@@ -130,7 +130,7 @@ it.each(TYPES)(
   },
 );
 
-it("lets a push that only deletes remote branches through without installed dependencies", () => {
+it("lets a push that only deletes remote refs through without installed dependencies", () => {
   const deleted = `(delete) ${"0".repeat(40)} refs/heads/old ${"a".repeat(40)}\n`;
   const pushed = `refs/heads/new ${"b".repeat(40)} refs/heads/new ${"0".repeat(40)}\n`;
 

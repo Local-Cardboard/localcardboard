@@ -59,7 +59,7 @@ if (existsSync(".git")) {
   if (stopping.length > 0) {
     console.warn(
       `Git now runs hooks from ${folder} only. These in ${before} stop: ${stopping.join(", ")}\n` +
-        `To keep one, copy it into lcb-hooks. Every install replaces ${HOOKS.join(" and ")} there, so add your own of those to Git's config instead (git help hook).`,
+        `To keep one, copy it into lcb-hooks. Every install replaces ${HOOKS.join(" and ")} there, so add your own of those to Git's config instead (git help hook). That needs Git 2.54 or newer: an older Git ignores them.`,
     );
   }
   mkdirSync(folder, { recursive: true });
