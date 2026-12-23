@@ -7,8 +7,9 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 
 const folder = process.argv[2];
-const address = new URL(process.env.LCB_ALERT_URL);
-if (address.hostname !== "127.0.0.1") throw new Error("Use a 127.0.0.1 address");
+// Keep an address that can't be read out of the error. At the real receiver its path is a secret.
+const address = URL.parse(process.env.LCB_ALERT_URL ?? "");
+if (address?.hostname !== "127.0.0.1") throw new Error("LCB_ALERT_URL needs a 127.0.0.1 address");
 const modeFile = join(folder, "mode");
 
 createServer(async (request, response) => {
