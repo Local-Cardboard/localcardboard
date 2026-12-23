@@ -201,7 +201,29 @@ describe("hooks installed by another worktree", () => {
     writeFileSync(join(repo, ".git/hooks/post-checkout"), "#!/bin/sh\n", { mode: 0o755 });
     symlinkSync("gone", join(repo, ".git/hooks/pre-rebase"));
     const again = spawnSync("npm", ["run", "prepare"], { cwd: repo, env, encoding: "utf8" });
-    expect(again.stderr).toMatch(/copy them there from .*\/\.git\/hooks: post-checkout\n/);
+    expect(again.stderr).toMatch(/These in .*\/\.git\/hooks stop: post-checkout\n/);
+  });
+
+  it("names the user's own pre-commit, but not a hook an older commit installed", () => {
+    const env = gitFixtureEnv();
+    const repo = join(dir, "repo");
+    const own = join(dir, "own-hooks");
+    mkdirSync(own);
+    writeFileSync(join(own, "pre-commit"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(own, "pre-push"), '#!/bin/sh\nif [ "$SKIP_SIMPLE_GIT_HOOKS" = "1" ]; then', {
+      mode: 0o755,
+    });
+    execFileSync("git", ["config", "--unset-all", "include.path"], { cwd: repo, env });
+    const config = join(dir, "global-config");
+    writeFileSync(config, `[core]\n\thooksPath = ${own}\n`);
+
+    const again = spawnSync("npm", ["run", "prepare"], {
+      cwd: repo,
+      env: { ...env, GIT_CONFIG_GLOBAL: config },
+      encoding: "utf8",
+    });
+
+    expect(again.stderr).toMatch(/own-hooks stop: pre-commit\n/);
   });
 
   it("installs where hooks were turned off by pointing Git at a file", () => {

@@ -37,15 +37,16 @@ function replace(path: string, content: string, mode: number): void {
 
 // Git runs one hooks folder. Hooks of your own in the folder it ran until now are about to stop.
 // That folder can be a file, which is how hooks get turned off, and can hold a broken link.
+// Every hook simple-git-hooks wrote there, for older commits, names its skip variable.
 function otherHooks(folder: string): string[] {
   if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return [];
   return readdirSync(folder).filter((name) => {
     const file = statSync(join(folder, name), { throwIfNoEntry: false });
     return (
-      !HOOKS.includes(name) &&
       !name.endsWith(".sample") &&
       file?.isFile() === true &&
-      (file.mode & 0o111) !== 0
+      (file.mode & 0o111) !== 0 &&
+      !readFileSync(join(folder, name), "utf8").includes("SKIP_SIMPLE_GIT_HOOKS")
     );
   });
 }
@@ -57,7 +58,8 @@ if (existsSync(".git")) {
   const stopping = before === folder ? [] : otherHooks(before);
   if (stopping.length > 0) {
     console.warn(
-      `Git now runs hooks from ${folder} only. To keep these, copy them there from ${before}: ${stopping.join(", ")}`,
+      `Git now runs hooks from ${folder} only. These in ${before} stop: ${stopping.join(", ")}\n` +
+        `To keep one, copy it into lcb-hooks. Every install replaces ${HOOKS.join(" and ")} there, so add your own of those to Git's config instead (git help hook).`,
     );
   }
   mkdirSync(folder, { recursive: true });
