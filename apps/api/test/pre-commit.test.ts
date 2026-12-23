@@ -10,6 +10,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +25,7 @@ const TYPES = [
   "typescript/package.json",
   "@types/react/index.d.ts",
   "@types/node/index.d.ts",
-  "@next/swc-linux-x64-gnu/package.json",
+  "@next/swc-linux-x64-gnu/next-swc.linux-x64-gnu.node",
 ];
 const DEPENDENCIES = [".bin/next", ".bin/lint-staged", ...TYPES];
 
@@ -184,8 +185,21 @@ describe("hooks installed by another worktree", () => {
     execFileSync("git", ["config", "--unset-all", "include.path"], { cwd: repo, env });
     mkdirSync(join(repo, ".git/hooks"), { recursive: true });
     writeFileSync(join(repo, ".git/hooks/post-checkout"), "#!/bin/sh\n", { mode: 0o755 });
+    symlinkSync("gone", join(repo, ".git/hooks/pre-rebase"));
     const again = spawnSync("npm", ["run", "prepare"], { cwd: repo, env, encoding: "utf8" });
     expect(again.stderr).toMatch(/copy them there from .*\/\.git\/hooks: post-checkout\n/);
+  });
+
+  it("installs where hooks were turned off by pointing Git at a file", () => {
+    const env = gitFixtureEnv();
+    const repo = join(dir, "repo");
+    execFileSync("git", ["config", "--unset-all", "include.path"], { cwd: repo, env });
+    execFileSync("git", ["config", "core.hooksPath", "/dev/null"], { cwd: repo, env });
+
+    const again = spawnSync("npm", ["run", "prepare"], { cwd: repo, env, encoding: "utf8" });
+
+    expect(again.status, again.stderr).toBe(0);
+    expect(hookPath("pre-push")).toBe(join(realpathSync(dir), "repo/.git/lcb-hooks/pre-push"));
   });
 
   // simple-git-hooks, which older commits install with, writes to this folder or .git/hooks.

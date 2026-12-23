@@ -36,14 +36,15 @@ function replace(path: string, content: string, mode: number): void {
 }
 
 // Git runs one hooks folder. Hooks of your own in the folder it ran until now are about to stop.
+// That folder can be a file, which is how hooks get turned off, and can hold a broken link.
 function otherHooks(folder: string): string[] {
-  if (!existsSync(folder)) return [];
+  if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return [];
   return readdirSync(folder).filter((name) => {
-    const file = statSync(join(folder, name));
+    const file = statSync(join(folder, name), { throwIfNoEntry: false });
     return (
       !HOOKS.includes(name) &&
       !name.endsWith(".sample") &&
-      file.isFile() &&
+      file?.isFile() === true &&
       (file.mode & 0o111) !== 0
     );
   });
