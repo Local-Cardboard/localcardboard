@@ -1,0 +1,10 @@
+# config, invariant TLC must then report broken, name, exact old text, exact new text
+DeckGate.cfg	GapKept	the gap is not saved for other processes	gap |-> Max(row.gap, gap),	gap |-> row.gap,
+DeckGate.cfg	GapKept	a claim skips the gap	row.reserved = 0 /\ row.gap = 0	row.reserved = 0
+DeckGate.cfg	GapKept	a claim comes back too slowly for the reservation	proc[p].age < SlowClaim	proc[p].age < SlowClaim + 1
+DeckGate.cfg	EveryPauseKept	a finish may fail	/\ LosesFinish	/\ TRUE
+DeckGateFaults.cfg	StartsApart	a claim ignores a reservation	row.reserved = 0 /\ row.gap = 0	row.gap = 0
+DeckGateFaults.cfg	StartsApart	a claim past its deadline still sends	/\ proc[p].waited <= MaxWait	/\ TRUE
+DeckGateFaults.cfg	OwnLease	a finish frees any reservation	reserved |-> IF row.holder = p THEN 0 ELSE row.reserved	reserved |-> 0
+DeckGateFaults.cfg	PauseKept	a claim ignores the pause	/\ row.paused = 0 /\ row.reserved	/\ row.reserved
+DeckGateFaults.cfg	PauseKept	a later finish clears the pause	paused |-> Max(row.paused, pause)]	paused |-> pause]
