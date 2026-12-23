@@ -5,6 +5,7 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { Db } from "@/db/query";
 import type { FoundShop } from "@/db/shops";
+import { madeUpShops } from "@/db/stock";
 import type { WrittenCard } from "@/db/written-cards";
 import { readArea } from "@/lib/command-args";
 import { checkDeck } from "@/lib/deck/check";
@@ -151,7 +152,11 @@ function describeFound(card: WrittenCard, entry: DeckEntry): string {
   }
 }
 
-function describeShop(cover: ShopCover<FoundShop>, counted: number, withLines: boolean): string[] {
+function describeShop(
+  cover: ShopCover<FoundShop>,
+  counted: number,
+  { withLines, madeUp }: { withLines: boolean; madeUp: ReadonlySet<string> },
+): string[] {
   const { shop, covered, pricedSubtotalCents, unpricedCopies, mayHaveMore } = cover;
   const notes = [
     `${covered} of ${copyCount(counted)}`,
@@ -159,6 +164,7 @@ function describeShop(cover: ShopCover<FoundShop>, counted: number, withLines: b
     unpricedCopies > 0 ? `${copyCount(unpricedCopies)} with no shop price` : undefined,
     mayHaveMore ? "may have more" : undefined,
     shop.distanceMiles === undefined ? undefined : `${shop.distanceMiles.toFixed(1)} mi`,
+    madeUp.has(shop.slug) ? "includes made-up stock" : undefined,
   ];
   const noted = notes.filter((note) => note !== undefined);
   const lines = [`  ${shop.slug}: ${noted.join(", ")}`];
@@ -178,7 +184,8 @@ function describeTaken(line: TakenLine): string {
   const price =
     shopPriceCents === null ? "no shop price" : `${dollars(BigInt(shopPriceCents))} each`;
   const updated = `last updated ${line.lastUpdated.toISOString()}`;
-  return `      ${copies} of ${setCode} ${collectorNumber}, ${finish}, ${condition}, ${lang}, ${price}, ${updated}`;
+  const mark = line.madeUp ? ", made-up stock" : "";
+  return `      ${copies} of ${setCode} ${collectorNumber}, ${finish}, ${condition}, ${lang}, ${price}, ${updated}${mark}`;
 }
 
 function describeShort({ need, covered, mayHaveMore }: NeedCover): string {
@@ -256,7 +263,8 @@ export async function runDeckCommand(
     );
     const covering = check.cover.shops.filter(({ covered }) => covered > 0);
     lines.push(`Shops, most copies covered first:`);
-    for (const cover of covering) lines.push(...describeShop(cover, counted, values.lines));
+    const shown = { withLines: values.lines, madeUp: await madeUpShops.slugs(db) };
+    for (const cover of covering) lines.push(...describeShop(cover, counted, shown));
     const notYet = check.cover.shops.filter(
       ({ shop, covered }) => covered === 0 && shop.noStockYet,
     );

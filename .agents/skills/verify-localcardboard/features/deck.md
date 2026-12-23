@@ -69,7 +69,7 @@ Expect 7 of 8 copies found including the sideboard. Counterspell matches by set 
 
 Expect 200, `ok: true` and `no-store`. Compare coverage, priced subtotals and unpriced copies within 10 miles. The command groups shops covering none. Check `shopsLeftOut`, `noStockYet` and `mayHaveMore` before reporting a shortage.
 
-Set `SHOP` to the slug of a shop covering Lightning Bolt. Check `madeUp: true` on the line. Compare copies taken, shop prices and UTC `lastUpdated` against the command and stock rows.
+Set `SHOP` to the slug of a shop covering Lightning Bolt. Check `madeUp: true` on the line. In the command, expect `includes made-up stock` on the shop and `made-up stock` on the line. Compare copies taken, shop prices and UTC `lastUpdated` against the command and stock rows.
 
 ```sh
 $V sql bolt-lines "SELECT p.set_code, p.collector_number, l.finish, l.condition, l.lang,

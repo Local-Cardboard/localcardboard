@@ -589,6 +589,10 @@ export const madeUpShops = {
     const madeUp = new Set(JSON.parse(json) as string[]);
     return shops.map((found) => (madeUp.has(found.slug) ? { ...found, madeUpStock: true } : found));
   },
+  async slugs(db: Db): Promise<ReadonlySet<string>> {
+    const [found] = await rows<{ shops: string }>(db, sql`SELECT ${madeUpShops.json} AS shops`);
+    return new Set(JSON.parse(found!.shops) as string[]);
+  },
 };
 
 // The mark reads only stock arrivals, never the inventory route.

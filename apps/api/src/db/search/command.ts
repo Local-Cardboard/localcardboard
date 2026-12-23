@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import type { Db } from "@/db/query";
+import { madeUpShops } from "@/db/stock";
 import { commandArgs, readArea } from "@/lib/command-args";
 import { tagId } from "@/lib/hidden-tag-file";
 import { idLine } from "@/lib/scryfall/search";
@@ -35,7 +36,7 @@ async function everyPage(db: Db, request: SearchRequest): Promise<SearchResult> 
 
 function describe(
   result: SearchResult,
-  { allPages, ids }: { allPages: boolean; ids: boolean },
+  { allPages, ids, madeUp }: { allPages: boolean; ids: boolean; madeUp: ReadonlySet<string> },
 ): string[] {
   const lines: string[] = [];
   if (result.ok) {
@@ -65,7 +66,7 @@ function describe(
       const { name, printing } = card;
       const shown = `${printing.setCode} ${printing.collectorNumber}`;
       lines.push(
-        `  ${name.padEnd(width)}  ${shown.padEnd(12)} ${printing.releasedAt}  ${describeShops(card)}`,
+        `  ${name.padEnd(width)}  ${shown.padEnd(12)} ${printing.releasedAt}  ${describeShops(card, madeUp)}`,
       );
     }
   } else {
@@ -86,13 +87,14 @@ function keptAndIgnored(warnings: SearchWarning[]): [SearchWarning[], SearchWarn
   return [warnings.filter(isKeptWarning), warnings.filter((warning) => !isKeptWarning(warning))];
 }
 
-function describeShops({ inStock, shops }: SearchCard): string {
+function describeShops({ inStock, shops }: SearchCard, madeUp: ReadonlySet<string>): string {
   if (!inStock) return "no matching copies reported";
   return shops
     .map(({ slug, distanceMiles, lowestShopPrice }) => {
       const shopPrice = lowestShopPrice === null ? "" : ` $${lowestShopPrice}`;
       const distance = distanceMiles === undefined ? "" : ` ${distanceMiles.toFixed(1)} mi`;
-      return `${slug}${shopPrice}${distance}`;
+      const mark = madeUp.has(slug) ? " (includes made-up stock)" : "";
+      return `${slug}${shopPrice}${distance}${mark}`;
     })
     .join(", ");
 }
@@ -192,7 +194,9 @@ export async function runSearchCommand(args: string[], { withDb, print }: Search
       const last = lastPage(result);
       if (page > last) throw new RangeError(`page ${page} isn't a page; the last is page ${last}`);
     }
-    print(describe(result, { allPages, ids: values.ids }).join("\n"));
+    // The search reply leaves this mark off on purpose, so the command looks it up.
+    const madeUp = await madeUpShops.slugs(db);
+    print(describe(result, { allPages, ids: values.ids, madeUp }).join("\n"));
     return result.ok ? 0 : 1;
   });
 }
