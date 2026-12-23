@@ -558,7 +558,8 @@ served=$(git -C "$active" rev-parse HEAD)
 count=$(wc -l <builds)
 for file in README.md AGENTS.md CLAUDE.md GLOSSARY.md deploy/dev/README.md docs/architecture.md \
   docs/agents/local-dev.md docs/research/Notes_1.md .agents/skills/verify-localcardboard/SKILL.md \
-  .agents/skills/verify-search-fallback/SKILL.md .agents/skills/verify-localcardboard/features/search.md; do
+  .agents/skills/verify-search-fallback/SKILL.md .agents/skills/verify-localcardboard/features/search.md \
+  .agents/skills/linear/SKILL.md .agents/skills/linear/agents/openai.yaml; do
   mkdir -p "api/$(dirname "$file")"
   echo prose >"api/$file"
 done
@@ -604,7 +605,8 @@ commit mixed
 deploy_once
 
 for file in bun.lock apps/web/package.json tsconfig.json apps/web/unknown packages/contracts/index.ts \
-  docs/api/README.md docs/api/card-trip.ts docs/agents/nested/unknown.md docs/research/run.sh unknown.md; do
+  docs/api/README.md docs/api/card-trip.ts docs/agents/nested/unknown.md docs/research/run.sh unknown.md \
+  .agents/skills/linear/unknown.md .agents/skills/linear/check.sh; do
   mkdir -p "api/$(dirname "$file")"
   echo changed >"api/$file"
   commit "$file"

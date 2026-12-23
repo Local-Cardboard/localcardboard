@@ -236,6 +236,7 @@ jobs:
           [ -s "$paths" ] || full_checks
 
           # Only prose in known locations. Contract tests read docs/api/README.md.
+          # Keep the same list in backend_inputs in deploy/dev/sync.sh.
           backend=false
           web=false
           while IFS= read -r -d '' path; do
