@@ -42,7 +42,44 @@ async function compare(direct: SuggestResponse, response: Response) {
   );
 }
 
+const ring: Suggestion = {
+  name: "The One Ring",
+  face: "The One Ring",
+  cardKey: syntheticId(4),
+  tier: "fuzzy",
+};
+const torbran: Suggestion = {
+  name: "Torbran, Thane of Red Fell",
+  face: "Torbran, Thane of Red Fell",
+  cardKey: syntheticId(5),
+  tier: "fuzzy",
+};
+const torque: Suggestion = {
+  name: "Liquimetal Torque",
+  face: "Liquimetal Torque",
+  cardKey: syntheticId(6),
+  tier: "fuzzy",
+};
+
 describe("suggestion benchmark", () => {
+  it.each([
+    ["accepts an acronym ahead of a name starting so", [ring, torbran, torque], []],
+    ["reports no name starting so behind an acronym", [ring, torque], ["fuzzy"]],
+    ["reports an acronym alone", [ring], ["fuzzy"]],
+    ["reports another fuzzy name ahead of one starting so", [torque, torbran], ["fuzzy"]],
+  ] as const)("%s", (_, found, tiers) => {
+    const answer: SuggestResponse = { ...names, query: "tor", names: [...found] };
+    const { checks, exitCode } = checkBenchmark(
+      [{ text: "tor", startOf: torbran.name }],
+      [{ kind: "direct", outcomes: [{ answer }] }],
+      new Set(found.map(({ name }) => name)),
+      [],
+      { line: "Postgres alone", unexpectedFallback: false },
+    );
+    expect(checks.badStarts).toEqual(tiers.map((tier) => `"tor" (of ${torbran.name}): ${tier}`));
+    expect(exitCode).toBe(tiers.length);
+  });
+
   it.each([
     ["names", names],
     ["syntax", syntax],

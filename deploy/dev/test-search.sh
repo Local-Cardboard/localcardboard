@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Real Git and files, with stand-ins for the API, builds, database and user services.
+# Name a part (publishing, rebuilds or recovery) to run it alone, as the API tests do.
 set -euo pipefail
+part=${1:-all}
+[[ $part =~ ^(all|publishing|rebuilds|recovery)$ ]] || { echo "Unknown part $part"; exit 2; }
+runs() { [[ $part == all || $part == "$1" ]]; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 sandbox=$(mktemp -d)
 trap 'rm -rf -- "$sandbox"' EXIT
@@ -86,6 +90,7 @@ echo ok >status
 expect 0 "$full"
 [[ $(cat "$dir/lcb-search") == code && $(cat "$dir/search.lcb-snap.bin") == 'built by code' ]]
 expect 0 ''
+if runs publishing; then
 # Saved data only needs publishing. A busy or repeated import gets another try.
 echo stale >status
 expect 0 'start publish'
@@ -103,6 +108,8 @@ cmp <(echo unedited) "$dir/seen"
 expect 0 'start publish'
 cmp data "$dir/seen"
 expect 0 ''
+fi
+if runs rebuilds; then
 # The binary, the tables and the queries each need a new build. Other code doesn't.
 echo newer >api/apps/api/searchd/main.rs
 commit daemon
@@ -124,6 +131,15 @@ expect 1 'stop build'
 [[ ! -e $dir/search.lcb-snap.bin ]] # An API restart cannot bring the old daemon back.
 rm fail-build
 expect 0 "$full"
+fi
+if [[ $part == recovery ]]; then
+  # Start from the last build that rebuilds makes.
+  echo broken >api/apps/api/searchd/main.rs
+  commit broken
+  echo newer >plan
+  expect 0 "$full"
+fi
+if runs recovery; then
 # A daemon that stays behind fails and is rebuilt until it works, even after going back to
 # the last release that did.
 echo again >plan
@@ -151,4 +167,5 @@ expect 0 ''
 touch api-down
 expect 1 ''
 grep -q 'did not report' out
+fi
 echo 'Search refresh tests passed.'

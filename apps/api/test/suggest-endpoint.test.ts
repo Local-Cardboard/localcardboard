@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeadlineExceeded, type Db } from "@/db/query";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
@@ -25,6 +25,16 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await database.close();
+});
+
+// Hold the clock still, or a busy machine can use up the endpoint's 200 ms before the first
+// answer. The time limit test below turns the real clock back on.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 async function get(search: string, db: Db = database.db) {
@@ -150,7 +160,13 @@ it("reads a spelling once for players waiting together and again for the next pl
   const reads = vi.spyOn(database.db, "transaction");
   try {
     const names = ["lightnig bolt", "sol ring", "lightnig bolt", "sol ring"];
-    const answers = await Promise.all(names.map((name) => get(typed(name))));
+    // Each player arrives a millisecond later, so a later one joins a lookup with an earlier limit.
+    const answers = await Promise.all(
+      names.map((name) => {
+        vi.advanceTimersByTime(1);
+        return get(typed(name));
+      }),
+    );
     expect(answers.map(({ body }) => body.query)).toEqual(names);
     expect(answers.map(({ body }) => first(body)?.name)).toEqual([
       "Lightning Bolt",
@@ -252,6 +268,7 @@ describe.runIf(hasRealPostgres)("GET /api/suggest's time limit", () => {
 
   // The suggester reads the card name index, so a lock on it holds every suggestion.
   it("answers late with no names, and asks that the answer not be kept, after 200 ms", async () => {
+    vi.useRealTimers();
     const lock = "LOCK TABLE card_name_index IN ACCESS EXCLUSIVE MODE";
     const { answer, elapsed } = await whileHeld(lock, async () => {
       const start = performance.now();

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Run the documented command in a disposable checkout and user home.
+# Name a part (updates, sources or startups) to run it alone, as the API tests do.
 set -euo pipefail
+part=${1:-all}
+[[ $part =~ ^(all|updates|sources|startups)$ ]] || { echo "Unknown part $part"; exit 2; }
+runs() { [[ $part == all || $part == "$1" ]]; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 sandbox=$(mktemp -d)
 trap 'rm -rf -- "$sandbox"' EXIT
@@ -115,6 +119,7 @@ failed_upgrade() {
   grep -Fq "$1" "$HOME/log" || { cat "$HOME/log"; exit 1; }
 }
 
+if runs updates; then
 # No change to the timer or installed files until the checkout and CI qualify.
 timer active enabled
 if (cd deploy/dev && ./upgrade.sh) >"$HOME/log" 2>&1; then exit 1; fi
@@ -143,6 +148,7 @@ rm "$HOME/move"
 failed_upgrade 'source differs'
 [[ ! -s $HOME/events && ! -e $root/bin/sync.sh ]]
 git pull -q --ff-only
+fi
 
 # Bootstrap directly from the scripts before #1106. In a shallow checkout
 # use a stand-in for the old sync's --check-main interface.
@@ -160,6 +166,7 @@ else
 SH
 fi
 chmod 700 "$root/bin/"*
+if runs updates; then
 cp "$root/bin/sync.sh" "$HOME/legacy"
 touch "$HOME/edit"
 timer inactive disabled
@@ -195,6 +202,10 @@ failed_upgrade 'deployment failed'
 rm "$HOME/fail-deploy"
 cmp deploy/dev/check.sh "$root/bin/check.sh"
 [[ ! -e $root/updater-failed && $(cat "$HOME/active") == active ]]
+else
+  timer active enabled
+  deploy/dev/upgrade.sh
+fi
 
 cd "$HOME/api"
 save() { git add . && git commit -qm change; }
@@ -222,6 +233,7 @@ reject() {
   SERVICE_RESULT=success "$root/bin/tell.sh"
   rm "$HOME/alerts"
 }
+if runs updates; then
 timer active enabled
 offer
 [[ ! -s $HOME/events ]]
@@ -278,10 +290,16 @@ if apply; then exit 1; else [[ $? == 75 ]]; fi
 rm "$HOME/move"
 [[ ! -e $root/updater-failed && ! -e $HOME/alerts ]]
 snapshot | cmp - "$HOME/good"
+else
+  snapshot >"$HOME/good"
+fi
 
 # Invalid source, missing files, startup failure (even a false success),
 # partial install and failed reload all keep the complete previous version.
-for fault in broken-check stay-active syntax missing javascript corrupt fail-verify early-exit no-post wrong-target no-start fail-install fail-reload fail-start hang-start hang-stop fail-timer; do
+faults=()
+if runs sources; then faults+=(broken-check stay-active syntax missing javascript corrupt fail-verify early-exit no-post); fi
+if runs startups; then faults+=(wrong-target no-start fail-install fail-reload fail-start hang-start hang-stop fail-timer); fi
+for fault in "${faults[@]}"; do
   cp "$root/bin/"* deploy/dev/
   chmod 644 deploy/dev/check.mjs
   cp "$conf"/lcb-dev-sync.{service,timer} deploy/dev/
@@ -341,7 +359,14 @@ for fault in broken-check stay-active syntax missing javascript corrupt fail-ver
   if offer; then exit 1; fi
   [[ ! -e $root/updater-pending ]]
 done
-rm "$root/updater-failed"
+if [[ $part == all ]]; then
+  rm "$root/updater-failed"
+elif [[ $part == updates ]]; then
+  # The faults leave a changed timer to install. Without them, change it here.
+  echo '# retry' >>deploy/dev/lcb-dev-sync.timer
+  save
+fi
+if runs updates; then
 # An interruption alone must allow a retry of the very same files.
 queue
 touch "$HOME/term"
@@ -368,4 +393,9 @@ queue
 apply
 [[ $(xargs <"$HOME/events") == 'verify reload probe' ]]
 [[ ! -e $root/updater-failed && $(cat "$HOME/active") == inactive ]]
+fi
+if [[ $part != all ]]; then
+  echo "Passed the $part checks."
+  exit 0
+fi
 echo 'Passed manual and automatic upgrades, holds, rollback, interruption and timer checks.'

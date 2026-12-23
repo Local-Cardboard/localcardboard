@@ -59,5 +59,7 @@ jobs:
           SINCE: ${{ inputs.since }}
           API: ${{ inputs.api }}
           SERVED: ${{ inputs.served }}
+          # The key needs two of Linear's API key permissions: Read, to search LCB's issues,
+          # and Create issues, to file one. The script sends no request that needs Write.
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
         run: node .github/dev-sync-alert.ts

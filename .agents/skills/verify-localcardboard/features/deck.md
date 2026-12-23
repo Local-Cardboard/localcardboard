@@ -17,6 +17,7 @@ A player compares nearby shops by copies covered and cost, then opens a shop lin
 - `deck-refused` exits 1 for invalid flags.
 - `deck-route` checks a JSON post and answers with `Cache-Control: no-store`.
 - `deck-route-repeat` can share identical posts in one process.
+- `deck-too-many` refuses a list over 1,000 entries.
 - `deck-route-refused` rejects bad requests (400) and bodies over 200,000 bytes (413).
 - `deck-route-left` logs an interrupted upload as 499.
 - `deck-route-busy` admits four checks and lets up to 44 wait briefly while places keep opening; a full or stopped line returns 503 before reading the body.
@@ -98,6 +99,24 @@ $V run deck-route-basics -- curl -qsSi -H 'Content-Type: application/json' \
 - A NUL rejects the whole list with 200, `ok: false` and `unreadable-list`.
 - The invalid board exits 1 with one `deck:` error.
 - `deck-basics` counts 6 copies in 2 entries. The 13 Forests appear only under `Basic lands, never counted`. The route puts them in `basicLandsLeftOut` and names no Forest listing, even at a shop that stocks Forest.
+
+**Check the entry limit.** Check 1,000 invented cards, then one more. The subshell keeps `LIST` and `BODY` for later steps.
+
+```sh
+(
+  for n in 1000 1001; do
+    LIST=$(seq -f '1 Made-up Card %g' "$n")
+    BODY=$(jq -Rs '{list: .}' <<<"$LIST")
+    echo "$n entries, ${#BODY} bytes"
+    deck_paste "deck-$n" | tail -n 5
+    $V run "deck-route-$n" -- curl -qsS -D /dev/stderr -H 'Content-Type: application/json' \
+      --data-binary "$BODY" "$BASE/api/deck" |
+      jq 'if .ok then {ok, entries: (.entries | length), found: (.entries | map(select(.card.found!="none")) | length)} else . end'
+  done
+)
+```
+
+Both bodies must stay under 200,000 bytes, so a 413 fails this check. The command and route accept 1,000 entries and find none of them (200, `ok: true`). At 1,001 the command exits 1 and the route answers 200 with `ok: false` and `unreadable-list`. Both must say `it holds more than 1000 entries`.
 
 Check `$RUN/web.log` before restarting. Expect one line per post and no deck text, coordinates or digest.
 

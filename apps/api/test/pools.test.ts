@@ -11,6 +11,7 @@ import { GET as printing } from "@/app/api/printings/[printingId]/route";
 import { GET as search } from "@/app/api/search/route";
 import { GET as listShops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
+import { answerCard } from "@/db/card-endpoint";
 import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore, rows } from "@/db/query";
@@ -62,6 +63,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   resetDeckSubmissions();
   closeSearchDaemons();
   vi.unstubAllEnvs();
@@ -352,22 +354,32 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
       printing(new Request(`http://127.0.0.1/api/printings/${BOLT}`, { signal }), {
         params: Promise.resolve({ printingId: BOLT }),
       });
+    // Give the held requests a minute, so a busy machine can't time them out first.
+    const hold = async () => {
+      const request = new Request(`http://127.0.0.1/api/printings/${BOLT}`);
+      return (await answerCard(getDb("cards"), request, { printingId: BOLT }, 60_000)).response;
+    };
+    let queued!: Promise<Response>[];
     let next!: Promise<Response>;
     await whileBlocked(
       "card_price",
-      () => Array.from({ length: 4 }, () => open()),
+      () => Array.from({ length: 4 }, hold),
       async () => {
+        // The line refuses everyone waiting if no place opens for 200 ms. Pass 150 ms on a
+        // stopped clock, or Postgres could take longer than that to release the lock.
+        vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
         const cancel = new AbortController();
-        const queued = Array.from({ length: 44 }, () => open(cancel.signal));
+        queued = Array.from({ length: 44 }, () => open(cancel.signal));
         const full = await open();
         expect(full.status).toBe(503);
         expect(full.headers.get("Retry-After")).toBe("1");
         cancel.abort();
         next = open();
-        for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
+        await vi.advanceTimersByTimeAsync(150);
       },
     );
     expect(await (await next).json()).toMatchObject({ ok: true, printing: { scryfallId: BOLT } });
+    for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
   });
 
   it("releases the card connection after one second across two successive locks", async () => {

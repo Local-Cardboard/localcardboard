@@ -17,7 +17,7 @@
     "start": "npm --prefix apps/api run start --",
     "lint": "next typegen apps/api && oxlint --type-aware --max-warnings 0 --ignore-pattern apps/web && oxfmt --check . '!apps/web/**' && knip --no-progress --workspace '!apps/web' && knip --production --no-progress --workspace '!apps/web'",
     "format": "oxfmt --write .",
-    "prepare": "simple-git-hooks tools/simple-git-hooks.mjs",
+    "prepare": "node tools/install-git-hooks.ts",
     "typecheck": "npm --prefix apps/api run typecheck && bun check --no-script",
     "test": "npm --prefix apps/api run test --",
     "check:guides": "node tools/check-guides.ts",
@@ -70,7 +70,6 @@
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
     "postgres": "4.1.1",
-    "simple-git-hooks": "2.14.0",
     "tsrs": "7.1.0",
     "typescript": "7.1.2"
   },

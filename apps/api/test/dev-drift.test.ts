@@ -154,24 +154,29 @@ function moveApi() {
   writeFileSync(join(origin, "package.json"), "{}");
 }
 
-it("stops before fixing or checking the wrong directory across an API move", () => {
+// Each drift() starts Node, tsx and several Git commands, which a busy machine slows several
+// times over. Start it once per test here to stay well inside the default limit.
+it("stops before fast-forwarding across an API move", () => {
   const before = git(checkout, "rev-parse", "HEAD");
   moveApi();
   commit(origin);
   expect(drift("--fix").out).toContain("apps/api");
   expect(git(checkout, "rev-parse", "HEAD")).toBe(before);
+  expect(calls()).toEqual([]);
+});
 
+it.each(["--no-fetch", "--fix"])("stops %s in the wrong directory after an API move", (flag) => {
+  moveApi();
+  commit(origin);
   git(checkout, "pull", "-q", "--ff-only");
   const moved = git(checkout, "rev-parse", "HEAD");
   writeFileSync(join(origin, "change"), "");
   commit(origin);
-  for (const flag of ["--no-fetch", "--fix"]) {
-    const { code, out } = drift(flag);
-    expect(code, out).toBe(1);
-    expect(out).toContain("apps/api");
-    expect(out).not.toMatch(/Dependencies:|Migrations:|Build:/);
-    expect(git(checkout, "rev-parse", "HEAD")).toBe(moved);
-  }
+  const { code, out } = drift(flag);
+  expect(code, out).toBe(1);
+  expect(out).toContain("apps/api");
+  expect(out).not.toMatch(/Dependencies:|Migrations:|Build:/);
+  expect(git(checkout, "rev-parse", "HEAD")).toBe(moved);
   expect(calls()).toEqual([]);
 });
 
@@ -195,9 +200,15 @@ it("reports untracked files across the repository from apps/api", () => {
   expect(calls()).toEqual([]);
 });
 
-it("never repairs against a cached or unreachable remote", () => {
+it("never repairs against a cached remote", () => {
+  const { code, out } = drift("--no-fetch", "--fix");
+  expect(code, out).toBe(1);
+  expect(out).toContain("Use --no-fetch only for inspection");
+  expect(calls()).toEqual([]);
+});
+
+it("never repairs against an unreachable remote", () => {
   git(checkout, "remote", "set-url", "origin", join(dir, "missing"));
-  expect(drift("--no-fetch", "--fix").code).toBe(1);
   const { code, out } = drift("--fix");
   expect(code, out).toBe(1);
   expect(out).toContain("git fetch failed");

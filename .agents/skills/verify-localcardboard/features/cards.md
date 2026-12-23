@@ -198,7 +198,40 @@ $V run reported -- curl -qfsS "$CARD?$NEAR" | jq '.coverage, .shops'
 $V run empty-report -- curl -qfsS "$BASE/api/shops?$NEAR" | jq '.shops[].noStockYet'
 ```
 
-Expect `partial` across the wider search area, with one fewer arrival. In the small area expect `unknown` and `noStockYet: true`. The accepted empty list adds one arrival. Expect `all-reported` and `noStockYet: false` there. Both small-area card requests must show no shops with copies. Even on failure, remove the input file and [clean up](../SKILL.md#cleanup).
+Expect `partial` across the wider search area, with one fewer arrival. In the small area expect `unknown` and `noStockYet: true`. The accepted empty list adds one arrival. Expect `all-reported` and `noStockYet: false` there. Both small-area card requests must show no shops with copies.
+
+Then check the sentences on the built [search page](../../../../apps/web/app/page.tsx). It has no search area yet, so `unknown` needs every report removed. Set `WEB_PORT` to a free port and `CHROME` to a local Chrome. The host rule keeps card images from loading from Scryfall.
+
+```sh
+WEB_PORT=3290
+CHROME=google-chrome-stable
+[ -z "$(ss -ltnH "sport = :$WEB_PORT")" ]
+npm run web:build
+API_BASE_URL="$BASE" node_modules/.bin/next start apps/web -H 127.0.0.1 -p "$WEB_PORT" & WEB=$!
+page() {
+  $V daemon snapshot --stock-only
+  $V run "search-$1" -- curl -qfsS "$BASE/api/search?q=lightning+bolt" |
+    jq -ec --arg status "$1" '.coverage | select(.status == $status)'
+  curl -qfsS -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused \
+    "http://127.0.0.1:$WEB_PORT"
+  kill -0 "$WEB"
+  "$CHROME" --headless --no-proxy-server --user-data-dir="$RUN/chrome" \
+    --host-resolver-rules='MAP * ~NOTFOUND, EXCLUDE 127.0.0.1' --screenshot="$RUN/evidence/page-$1.png" \
+    "http://127.0.0.1:$WEB_PORT/?mode=live&q=lightning+bolt"
+}
+page all-reported
+$V sql one-arrival "DELETE FROM stock_arrival WHERE $AT_SHOP"
+page partial
+$V sql every-line 'DELETE FROM stock_line'
+$V sql every-arrival 'DELETE FROM stock_arrival'
+page unknown
+kill "$WEB"
+rm -r "$RUN/chrome"
+```
+
+Open each picture beside its reply. Each must say `Live API`. Expect no coverage sentence for `all-reported`, the reply's two counts for `partial` and "No shops here have reported stock yet." for `unknown`.
+
+Even on failure, stop the website, remove `$RUN/empty.json` and `$RUN/chrome` and [clean up](../SKILL.md#cleanup).
 
 ## Gotchas
 

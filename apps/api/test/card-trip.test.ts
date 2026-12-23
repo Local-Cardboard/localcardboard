@@ -5,6 +5,7 @@ import { answerGo } from "@/db/go-endpoint";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { loadShops } from "@/db/shops";
+import { answerShops } from "@/db/shops-endpoint";
 import { writeShopStock } from "@/db/stock";
 import type { CardResponse } from "@/lib/contract";
 import { answerDeck, type deckAnswer } from "@/lib/deck/deck-endpoint";
@@ -17,7 +18,7 @@ import { importSnapshot, loadStock, setListLines, testShops } from "./search-fix
 
 const site = "http://localhost";
 const shop = "test-midtown";
-const build = "copy-build";
+const marker = "5d0c1f6e-2b7a-4c93-9e58-0a4b6c8d1e2f";
 const picture = syntheticId(1);
 const printing = syntheticId(2);
 const copy = { shop, scryfallId: printing, quantity: 2, shopPrice: "2.01" };
@@ -42,6 +43,9 @@ async function answer(request: Request) {
   const url = new URL(request.url);
   expect(url.origin).toBe(site);
   const [, , route, id] = url.pathname.split("/");
+  if (route === "shops") {
+    return { route: "GET /api/shops", ...(await answerShops(db, request, new Date())) } as const;
+  }
   if (route === "suggest") {
     return { route: "GET /api/suggest", ...(await answerSuggest(db, request)) } as const;
   }
@@ -74,21 +78,17 @@ async function answer(request: Request) {
 }
 
 async function respond(request: Request) {
-  const { pathname } = new URL(request.url);
-  if (pathname.startsWith("/_next/")) {
-    const served = [build, "development"].some(
-      (id) => pathname === `/_next/static/${id}/_buildManifest.js`,
-    );
-    return new Response(null, { status: served ? 200 : 404 });
-  }
   const { route, response } = await answer(request);
   if (response.status !== 302) inContract(route, response.status, await response.clone().json());
   return response;
 }
 
+const mark = (value: string) => database.rows(sql`UPDATE shop SET phone = ${value}`);
+
 beforeEach(async () => {
   await resetShops(database);
   await loadShops(database.db, testShops);
+  await mark(marker);
   await loadStock(database, [
     { shop: "test-downtown", scryfallId: picture, shopPrice: "0.99" },
     copy,
@@ -107,7 +107,7 @@ const clicks = () =>
 `);
 
 it("opens the picture and another printing, checks two copies and counts one visit for the match", async () => {
-  expect(await cardTrip(site, shop, build)).toMatchObject({
+  expect(await cardTrip(site, shop, marker)).toMatchObject({
     name: "Lightning Bolt",
     opened: picture,
     openedAt: ["test-downtown"],
@@ -139,21 +139,28 @@ it("opens the picture and another printing, checks two copies and counts one vis
   expect(await clicks()).toEqual([{ slug: shop, page: "card", scryfall_id: printing }]);
 });
 
+const phone = "(918) 555-0123";
+const older = "0b9a7c35-61de-4f08-8a2c-7e4d5f603192";
+
 it.each([
-  { named: "no build", id: "", asked: [] },
-  { named: "a path", id: "../api/health", asked: [] },
-  { named: "the build every dev site shares", id: "development", asked: [] },
-  { named: "a build the site does not serve", id: "shared-build", asked: ["shared-build"] },
+  { named: "a phone number the site shows", value: phone, shown: phone, asked: [] },
+  {
+    named: "a marker newer than the site's copy of the database",
+    value: marker,
+    shown: older,
+    asked: ["/api/shops"],
+  },
 ])(
-  "asks for nothing more and counts no visit when the caller names $named",
-  async ({ id, asked }) => {
+  "asks for nothing more and counts no visit when the caller passes $named",
+  async ({ value, shown, asked }) => {
+    await mark(shown);
     const send = fetch;
     const paths: string[] = [];
     vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
       paths.push(new URL(url).pathname);
       return send(url, init);
     });
-    const outcome = await cardTrip(site, shop, id).then(
+    const outcome = await cardTrip(site, shop, value).then(
       (result) => ({ result }),
       (error: unknown) => ({ error }),
     );
@@ -161,20 +168,28 @@ it.each([
     expect(outcome).toMatchObject({
       error: { message: expect.stringContaining("verification copy") },
     });
-    expect(paths).toEqual(asked.map((build) => `/_next/static/${build}/_buildManifest.js`));
+    expect(paths).toEqual(asked);
   },
 );
 
+it("stops under Bun, which can repeat a counted visit, before asking the site for anything", async () => {
+  vi.stubGlobal("Bun", {});
+  const asked = vi.fn(fetch);
+  vi.stubGlobal("fetch", asked);
+  await expect(cardTrip(site, shop, marker)).rejects.toThrow("Use Node 26");
+  expect(asked).not.toHaveBeenCalled();
+});
+
 it("keeps a refusal, an absent shop and a missing price distinct", async () => {
-  expect(await cardTrip(site, shop, build, "(")).toMatchObject({
+  expect(await cardTrip(site, shop, marker, "(")).toMatchObject({
     step: "search",
     ok: false,
     refusal: "unpaired-bracket",
     warnings: [{ kind: "skipped", text: "(" }],
   });
-  expect(await cardTrip(site, "test-oklahoma-city", build)).toMatchObject({ step: "no-match" });
+  expect(await cardTrip(site, "test-oklahoma-city", marker)).toMatchObject({ step: "no-match" });
   await loadStock(database, [{ ...copy, quantity: null, shopPrice: null }]);
-  expect(await cardTrip(site, shop, build)).toMatchObject({ step: "unpriced" });
+  expect(await cardTrip(site, shop, marker)).toMatchObject({ step: "unpriced" });
   expect(await clicks()).toEqual([]);
 });
 
@@ -187,7 +202,7 @@ it("stops when the quoted shop price changes before the player opens it", async 
     }
     return response;
   });
-  expect(await cardTrip(site, shop, build)).toMatchObject({
+  expect(await cardTrip(site, shop, marker)).toMatchObject({
     step: "price",
     offer: { status: "changed", previousPrice: "2.01", currentPrice: "3.00" },
   });
@@ -214,7 +229,7 @@ it.each(["", "unique:prints"])(
       return response;
     });
     try {
-      const trip = await cardTrip(site, shop, build, filters);
+      const trip = await cardTrip(site, shop, marker, filters);
       expect(trip).toMatchObject({ gone, step: "replaced" });
       expect(trip).not.toMatchObject({ picture: gone });
     } finally {
@@ -226,11 +241,13 @@ it.each(["", "unique:prints"])(
 
 it("keeps a missing arrival distinct from an empty report and a shop outside the area", async () => {
   await resetShops(database);
-  expect(await cardTrip(site, shop, build)).toMatchObject({ coverage: { status: "no-shops" } });
+  await loadShops(database.db, [testShops[2]!]);
+  await mark(marker);
+  expect(await cardTrip(site, shop, marker)).toMatchObject({ coverage: { status: "no-shops" } });
   await loadShops(database.db, [testShops[1]!]);
-  expect(await cardTrip(site, shop, build)).toMatchObject({ coverage: { status: "unknown" } });
+  expect(await cardTrip(site, shop, marker)).toMatchObject({ coverage: { status: "unknown" } });
   await writeShopStock(database.db, { shop, source: "test", arrivedAt: new Date(), lines: [] });
-  expect(await cardTrip(site, shop, build)).toMatchObject({
+  expect(await cardTrip(site, shop, marker)).toMatchObject({
     step: "no-match",
     coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
   });
@@ -247,13 +264,13 @@ it.each([
       { ...copy, quantity: 1 },
       { ...copy, quantity: 1, ...wanted },
     ]);
-    expect(await cardTrip(site, shop, build, filters)).toMatchObject({
+    expect(await cardTrip(site, shop, marker, filters)).toMatchObject({
       step: "deck",
       cover: { pricedSubtotal: "4.02" },
     });
     expect(await clicks()).toEqual([]);
 
-    expect(await cardTrip(site, shop, build)).toMatchObject({
+    expect(await cardTrip(site, shop, marker)).toMatchObject({
       step: "visit",
       pricedSubtotal: "4.02",
     });
@@ -269,7 +286,7 @@ it("does not visit when only damaged copies remain at the same price", async () 
     }
     return send(url, init);
   });
-  expect(await cardTrip(site, shop, build)).toMatchObject({
+  expect(await cardTrip(site, shop, marker)).toMatchObject({
     step: "deck",
     cover: { pricedSubtotal: "4.02" },
   });
@@ -298,7 +315,7 @@ async function whenBusy(step: string, recover: boolean) {
       { status: 503, headers: { "Retry-After": "1" } },
     );
   });
-  const trip = cardTrip(site, shop, build);
+  const trip = cardTrip(site, shop, marker);
   try {
     await first;
     await vi.advanceTimersByTimeAsync(999);
@@ -343,7 +360,7 @@ it("sends the same search once more after a dropped connection", async () => {
     }
     return send(url, init);
   });
-  expect(await cardTrip(site, shop, build, "t:instant")).toMatchObject({ step: "visit" });
+  expect(await cardTrip(site, shop, marker, "t:instant")).toMatchObject({ step: "visit" });
   expect(searches).toHaveLength(2);
   expect(searches[1]).toBe(searches[0]);
   expect(new URL(searches[0]!).searchParams.get("q")).toContain("t:instant");
@@ -361,7 +378,7 @@ it("checks the original quote if a price changes during a broken read", async ()
     }
     return response;
   });
-  expect(await cardTrip(site, shop, build)).toMatchObject({
+  expect(await cardTrip(site, shop, marker)).toMatchObject({
     step: "price",
     offer: { status: "changed", previousPrice: "2.01", currentPrice: "4.00" },
   });
@@ -377,7 +394,7 @@ it("stops after a second broken connection", async () => {
     suggestions++;
     throw disconnected();
   });
-  await expect(cardTrip(site, shop, build)).rejects.toThrow("fetch failed");
+  await expect(cardTrip(site, shop, marker)).rejects.toThrow("fetch failed");
   expect(suggestions).toBe(2);
   expect(await clicks()).toEqual([]);
 });
@@ -410,7 +427,7 @@ it.each([
     if ((searches % 2 === 1) === dropFirst) throw disconnected();
     return busy();
   });
-  const trip = cardTrip(site, shop, build).then(
+  const trip = cardTrip(site, shop, marker).then(
     (result) => ({ result }),
     (error: unknown) => ({ error }),
   );
@@ -440,7 +457,7 @@ it.each(["go", "deck"])("never repeats %s after losing the reply", async (step) 
     calls++;
     throw disconnected();
   });
-  await expect(cardTrip(site, shop, build)).rejects.toThrow("fetch failed");
+  await expect(cardTrip(site, shop, marker)).rejects.toThrow("fetch failed");
   expect(calls).toBe(1);
   expect(await clicks()).toHaveLength(step === "go" ? 1 : 0);
 });
@@ -456,7 +473,7 @@ it.each([
     calls++;
     return new Response(body, { status });
   });
-  await expect(cardTrip(site, shop, build)).rejects.toThrow(message);
+  await expect(cardTrip(site, shop, marker)).rejects.toThrow(message);
   expect(calls).toBe(1);
   expect(await clicks()).toEqual([]);
 });
@@ -491,7 +508,7 @@ it.each([
     calls++;
     return Response.json(inContract(route, 503, refusal), { status: 503 });
   });
-  expect(await cardTrip(site, shop, build)).toEqual({ step, ...refusal });
+  expect(await cardTrip(site, shop, marker)).toEqual({ step, ...refusal });
   expect(calls).toBe(1);
   expect(await clicks()).toEqual([]);
 });
@@ -503,7 +520,7 @@ it("stops on JSON that is not a reply of the contract", async () => {
       ? Response.json({ error: "search unavailable" }, { status: 503 })
       : send(url, init),
   );
-  await expect(cardTrip(site, shop, build)).rejects.toThrow("Search failed (503)");
+  await expect(cardTrip(site, shop, marker)).rejects.toThrow("Search failed (503)");
   expect(await clicks()).toEqual([]);
 });
 
@@ -516,7 +533,7 @@ it("stops on an incorrect subtotal even when the deck lines match", async () => 
     for (const cover of deck.shops) cover.pricedSubtotal = "4.01";
     return Response.json(deck);
   });
-  expect(await cardTrip(site, shop, build)).toMatchObject({
+  expect(await cardTrip(site, shop, marker)).toMatchObject({
     step: "deck",
     cover: { pricedSubtotal: "4.01" },
   });
@@ -538,7 +555,7 @@ it.each(["matched copy", "offer", "shop stock"])(
       if (source === "shop stock") await loadStock(database, [{ ...copy, shopPrice: "2.02" }]);
       return Response.json(card);
     });
-    expect(await cardTrip(site, shop, build)).toMatchObject({ step: "refresh" });
+    expect(await cardTrip(site, shop, marker)).toMatchObject({ step: "refresh" });
     expect(await clicks()).toEqual([]);
   },
 );
