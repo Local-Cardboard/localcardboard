@@ -201,11 +201,15 @@ export async function withSilentDaemon(
         received.push(op);
         const answer = op === "meta" ? tables : byOperation.get(op);
         if (answer) {
+          const send = (body: object) => {
+            const reply = Buffer.from(JSON.stringify({ id, ok: true, ...body }));
+            const head = Buffer.alloc(4);
+            head.writeUInt32LE(reply.length, 0);
+            connection.write(Buffer.concat([head, reply]));
+          };
           const body = typeof answer === "function" ? answer(path, timeLimitMs) : answer;
-          const reply = Buffer.from(JSON.stringify({ id, ok: true, ...body }));
-          const head = Buffer.alloc(4);
-          head.writeUInt32LE(reply.length, 0);
-          connection.write(Buffer.concat([head, reply]));
+          if (body instanceof Promise) void body.then(send);
+          else send(body);
         }
       }
     });

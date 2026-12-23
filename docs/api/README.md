@@ -167,7 +167,8 @@ If the server receives two identical deck requests close together, it may answer
 ```
 
 - `mode: "syntax"` means the text looks like a search expression, such as `t:creature`. There are no names to show.
-- Suggestions have a 200 ms time limit. If it runs out, you get `ok: true`, an empty list and `Cache-Control: no-store`.
+- Suggestions have a 200 ms time limit. If a running search daemon or the database uses it all, you get `ok: true`, an empty list and `Cache-Control: no-store`.
+- If the server can't look up names at all, you get a 503 [`unavailable`](#refusals) with `Cache-Control: no-store`. When no search daemon answers and the server has database fallback off, it arrives soon after the 200 ms limit.
 - Other `ok: true` responses can be cached for an hour.
 - Always let the player submit a search, even with no suggestions.
 
