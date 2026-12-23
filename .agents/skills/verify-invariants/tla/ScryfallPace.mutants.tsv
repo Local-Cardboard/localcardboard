@@ -1,0 +1,10 @@
+# Each line: the config to check it under, the invariant TLC must then report broken, a name,
+# text in the model and what replaces it.
+ScryfallPace.cfg	Paced	a turn leaves no room for a stop before the request	Turn == Gap + Window + Slack	Turn == Gap + Window
+ScryfallPace.cfg	Paced	a turn made late is kept	ChecksWindowAfterClaim == TRUE	ChecksWindowAfterClaim == FALSE
+ScryfallPace.cfg	Paced	a turn's file is deleted as the turn starts	TurnIsOver(turn, time) == time - turn * Turn >= Window	TurnIsOver(turn, time) == time - turn * Turn >= 0
+ScryfallPace.cfg	Paced	a process that wakes late sends in the turn after its own	LastMoment(p) == (at[p].first + at[p].span - 1) * Turn + Window	LastMoment(p) == (at[p].first + at[p].span) * Turn + Window
+ScryfallPace.cfg	PausesHold	a pause is written past the longest one a reader keeps	PauseEnd(length) == now + (IF length < LongestPause THEN length ELSE LongestPause)	PauseEnd(length) == now + length
+ScryfallPace.cfg	PausesHold	pauses are not looked for after waking	ChecksPauseAfterWaking == TRUE	ChecksPauseAfterWaking == FALSE
+ScryfallPace.cfg	PausesHold	the clock is read before the folder	ReadsClockAfterFolder == TRUE	ReadsClockAfterFolder == FALSE
+ScryfallPace.cfg	Paced	a process stops for longer than the slack	now < at[p].clock + Slack	now < at[p].clock + Slack + Gap

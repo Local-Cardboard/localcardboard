@@ -1,0 +1,3 @@
+SymbolImports.cfg	AsksForNothingStored	list the symbols before taking the lock	ListsUnderLock == TRUE	ListsUnderLock == FALSE
+SymbolImports.cfg	AsksForNothingStored	lose the session while the run reads on	PostgresKeepsSessions == TRUE	PostgresKeepsSessions == FALSE
+SymbolImports.cfg	OnlyTheOwnerSaves	take a lock that another run holds	/\ at[r] = LockStep /\ open[r] /\ owner = Nobody	/\ at[r] = LockStep /\ open[r]
