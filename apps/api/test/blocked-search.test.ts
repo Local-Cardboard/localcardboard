@@ -117,42 +117,42 @@ it("accepts the launcher's hyphenated name and counts one visit during four sear
   expect(result.out.match(/cards after release/g)).toHaveLength(4);
 });
 
-it("rejects other copies, connection overrides and unrelated sites before any request or lock", () => {
-  for (const [target, setting] of [
-    [base, "DATABASE_URL=postgresql:///lcb_verify_other-0123456789abcdef"],
-    [base, "DATABASE_URL=" + url + "?database=localcardboard"],
-    [base, "PGHOST=/socket,localhost"],
-    [base, "PGHOST=/another/socket"],
-    ["http://127.0.0.1:3000"],
-    [base.endsWith("3100") ? "http://127.0.0.1:3101" : "http://127.0.0.1:3100"],
-  ] as const) {
-    const result = probe("", target, ...(setting ? [setting] : []));
-    expect(result.code, result.out).toBe(1);
-    expect(result.requests).toBe("");
-    expect(result.out).not.toContain("took lock");
-  }
+// Each probe runs the real launcher and script, which a busy machine slows several times over.
+// Run one per test to stay well inside the default limit.
+it.each<[string, () => [string, ...string[]]]>([
+  ["another copy", () => [base, "DATABASE_URL=postgresql:///lcb_verify_other-0123456789abcdef"]],
+  ["a database override", () => [base, "DATABASE_URL=" + url + "?database=localcardboard"]],
+  ["two Postgres hosts", () => [base, "PGHOST=/socket,localhost"]],
+  ["another socket", () => [base, "PGHOST=/another/socket"]],
+  ["the dev API", () => ["http://127.0.0.1:3000"]],
+  [
+    "another run's site",
+    () => [base.endsWith("3100") ? "http://127.0.0.1:3101" : "http://127.0.0.1:3100"],
+  ],
+])("rejects %s before any request or lock", (_, pick) => {
+  const [target, ...settings] = pick();
+  const result = probe("", target, ...settings);
+  expect(result.code, result.out).toBe(1);
+  expect(result.requests).toBe("");
+  expect(result.out).not.toContain("took lock");
 });
 
-it("leaves the site and stock alone with stale ownership, build or web settings", () => {
-  const state = readFileSync(copy.state, "utf8");
-  try {
-    for (const field of [
-      "DB_ID=1:4:3",
-      "BUILD_ID=another",
-      "WEB_MODE=dev",
-      "WEB_SETTING_NAMES=DATABASE_URL",
-    ]) {
+it.each(["DB_ID=1:4:3", "BUILD_ID=another", "WEB_MODE=dev", "WEB_SETTING_NAMES=DATABASE_URL"])(
+  "leaves the site and stock alone when the run's state says %s",
+  (field) => {
+    const state = readFileSync(copy.state, "utf8");
+    try {
       const key = field.split("=")[0];
       writeFileSync(copy.state, state.replace(new RegExp("^" + key + "=.*", "m"), field));
       const result = probe();
       expect(result.code, result.out).toBe(1);
       expect(result.requests).toBe("");
       expect(result.out).not.toContain("took lock");
+    } finally {
+      writeFileSync(copy.state, state);
     }
-  } finally {
-    writeFileSync(copy.state, state);
-  }
-});
+  },
+);
 
 it("releases the lock without a visit if the line disappears during acquisition", () => {
   const result = probe("withdrawn");
