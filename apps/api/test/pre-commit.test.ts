@@ -18,7 +18,13 @@ import { gitFixtureEnv, worktreeRoot } from "./git-fixture";
 
 const root = worktreeRoot(join(import.meta.dirname, ".."));
 const DOWNLOADERS = ["npx", "npm", "bunx", "bun"];
-const DEPENDENCIES = [".bin/next", ".bin/lint-staged"];
+const DEPENDENCIES = [
+  ".bin/next",
+  ".bin/lint-staged",
+  "typescript/package.json",
+  "@types/react/index.d.ts",
+  "@types/node/index.d.ts",
+];
 
 let dir: string;
 let checkout: string;
@@ -95,6 +101,7 @@ describe("the pre-commit hook in a checkout without installed dependencies", () 
     expect(readdirSync(checkout)).toEqual([".git"]);
   });
 
+  // next typegen itself runs npm install for the last three.
   it.each(DEPENDENCIES)("stops before running anything when only %s is missing", (missing) => {
     install(DEPENDENCIES.filter((path) => path !== missing));
 

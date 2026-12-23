@@ -4,7 +4,9 @@
 own=tools/git-hooks/pre-commit
 if [ "$0" != "$own" ] && [ -f "$own" ]; then exec sh "$own" "$@"; fi
 
-for dependency in .bin/next .bin/lint-staged; do
+# next typegen runs npm install if TypeScript or either type package is missing.
+for dependency in .bin/next .bin/lint-staged typescript/package.json \
+  @types/react/index.d.ts @types/node/index.d.ts; do
   if [ ! -e "node_modules/$dependency" ]; then
     echo "pre-commit: node_modules/$dependency is missing. Run bun install --frozen-lockfile" >&2
     exit 1
