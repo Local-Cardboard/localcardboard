@@ -19,6 +19,14 @@ Help lists commands, the box name and the host evidence folder. Each checkout pa
 
 The bare box needs Node 26 at `/usr/local/bin/node`, zoneinfo and disposable Postgres for the application. Package installs can start services. Keep real credentials and unrelated `.env` settings out of the checkout.
 
+The official Node 26 binary needs the `libatomic1` package, which the bare box lacks. If the host runs that binary, install the package and copy Node in:
+
+```bash
+$B exec 'apt-get update && apt-get install -y libatomic1'
+$B put "$(node -p process.execPath)" /usr/local/bin/node
+$B exec '/usr/local/bin/node --version'
+```
+
 - Writes to the `/checkout` overlay stay out of the host checkout and disappear on reboot. Host edits may not appear. Send later files with `put`. Probes see the host checkout read-only.
 - Use `/srv` for files that must survive reboot. Unpack there and set `TMPDIR` to a writable directory there for bulk imports. `/tmp` consumes the memory allowance.
 - Before moving the checkout or finishing even a failed rehearsal, save probe output and use `get` for logs and captures. Run `$B down`. It removes this checkout's box, helpers and network, including all in-box data. Host evidence survives.
