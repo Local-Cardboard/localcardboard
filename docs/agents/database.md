@@ -10,6 +10,7 @@ Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
 - [Rulings](../../apps/api/src/imports/rulings.ts) are stored by oracle ID, including cards with no printing here. Search doesn't read them, so they need no build.
 - [Set symbols](../../apps/api/src/imports/set-symbols.ts) come after cards. Each one we lack is its own request, so the first run takes about six minutes. The import has no `--check` and removes nothing. Search doesn't read symbols, so they need no build.
+- Every card details request reads `card_rulings` and `set_symbol`. If the API's role doesn't own the tables, grant it `SELECT` on both after migrating and before updating the API. Without the grant, card details answer 500. The role that runs the imports also needs `INSERT, UPDATE, DELETE` on `card_rulings` and `INSERT, UPDATE` on `set_symbol`.
 - [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build. When a printing loses a finish, keep its stored price but leave it out of every market price a player sees, filters by or sorts by until the finish returns. Shop prices don't change ([LCB-360](https://linear.app/local-cardboard/issue/LCB-360)).
 
 Only [reversible cards](../../apps/api/src/lib/scryfall/shapes.ts) may lack a top-level oracle ID. In that case the [printing](../../apps/api/src/db/schema.ts) takes the ID shared by both faces if they agree. Keep missing printings and those with content warnings so stock can still refer to them.
@@ -43,7 +44,7 @@ Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, p
 
 `deck_submission` remembers which [deck submissions](../api/README.md#identify-a-deck-submission) already started. Each row holds a random ID, `claimed_at` and `recovered_at`. Never add a deck, digest, reply or client address.
 
-- **Retention.** An ID counts as used for 24 hours after its first claim. The API deletes expired rows every ten minutes while any row is left. A restarted API starts deleting again at its next check with an ID, so on an idle site rows can stay longer.
+- **Retention.** An ID counts as used for 24 hours after its first claim. The API deletes expired rows every ten minutes while any row is left, and logs `Expired deck submissions can't be deleted` with Postgres's error code when it can't. A restarted API starts deleting again at its next check with an ID, so on an idle site rows can stay longer.
 - **Copies on disk.** Each claim, recovery and delete is in the write-ahead log until Postgres recycles that segment, normally within a few checkpoints. An archive or replication slot keeps it longer. Backups and dumps hold the rows present when they were made, for as long as you keep the backup. To leave them out of a dump, use `pg_dump --exclude-table-data=deck_submission`. Rows restored after 24 hours count as expired.
 - **Restores.** A restored database has forgotten IDs claimed since the backup. A late copy of one can start again.
 - **Postgres logs.** Queries send IDs as parameters. Statement or slow query logging would write them to the log, so keep both off or set `log_parameter_max_length = 0`.
