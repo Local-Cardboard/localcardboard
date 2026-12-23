@@ -57,8 +57,11 @@ export function coverDeck<S extends Shop>(
     mode === "exact"
       ? needs.reduce((sum, need) => sum + (need.printing === null ? need.entry.quantity : 0), 0)
       : 0;
+  const ordered = needsNamingAPrintingFirst(needs);
   const copiesAt = grouped(copies, (line) => line.shop);
-  const covers = shops.map((shop) => coverAtShop(shop, needs, copiesAt.get(shop.slug) ?? [], mode));
+  const covers = shops.map((shop) =>
+    coverAtShop(shop, needs, ordered, copiesAt.get(shop.slug) ?? [], mode),
+  );
   return { exactShortfall, shops: covers.sort(byCover) };
 }
 
@@ -70,6 +73,7 @@ interface LineLeft {
 function coverAtShop<S extends Shop>(
   shop: S,
   needs: readonly Need[],
+  ordered: readonly number[],
   lines: readonly CopiesAtShop[],
   mode: PrintingMode,
 ): ShopCover<S> {
@@ -84,7 +88,7 @@ function coverAtShop<S extends Shop>(
   const covers: NeedCover[] = Array.from({ length: needs.length });
   let pricedSubtotalCents = 0n;
   let unpricedCopies = 0;
-  for (const place of needsNamingAPrintingFirst(needs)) {
+  for (const place of ordered) {
     const need = needs[place]!;
     const key = mode === "exact" ? need.printing : need.cardKey;
     const pool = key === null ? undefined : pools.get(key);

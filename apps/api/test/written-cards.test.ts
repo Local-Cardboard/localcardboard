@@ -362,6 +362,17 @@ describe("an entry's name", () => {
     );
   });
 
+  it("matches alternate letters around a single colon and keeps a double colon", async () => {
+    const bolt = card("Lightning Bolt", "name", searchLine("Lightning Bolt", "m11"), null);
+    const list = ["Ligĥtniŋ:BøLT", "Ligĥtniŋ::BøLT", "Lightning Bolt"];
+    expect(
+      await findWrittenCards(
+        database.db,
+        list.map((name) => entry({ name })),
+      ),
+    ).toEqual([bolt, { found: "none" }, bolt]);
+  });
+
   it("finds an extra only in the tokens, planes and schemes boards", async () => {
     expect(await found({ name: "All in Good Time" })).toEqual({ found: "none" });
     expect(await found({ name: "All in Good Time", section: "schemes" })).toMatchObject({
@@ -440,6 +451,12 @@ describe("an entry's name", () => {
       attraction,
       { ...attraction, setCode: "zzz" },
       attraction,
+      { name: "Shock", setCode: "EVG", collectorNumber: "1" },
+      { name: "Shock", setCode: "EVG", collectorNumber: "26" },
+      { name: "Shock", setCode: "MM", collectorNumber: "77" },
+      { name: "Shock", setCode: "zzz", collectorNumber: "s304" },
+      { name: "Mechagodzilla, the Weapon", setCode: "IKO", collectorNumber: "387" },
+      { name: "Lightning Bolt" },
     ].map(entry);
     const alone = [];
     for (const written of entries) alone.push(...(await findWrittenCards(database.db, [written])));
@@ -450,6 +467,12 @@ describe("an entry's name", () => {
       "several",
       "card",
       "several",
+      "card",
+      "card",
+      "card",
+      "card",
+      "card",
+      "card",
     ]);
     expect(await findWrittenCards(database.db, entries)).toEqual(alone);
   });

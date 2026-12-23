@@ -117,28 +117,46 @@ function lookupsOf(entries: readonly WrittenEntry[]): (Lookup & { places: number
   return [...lookups.values()];
 }
 
+// Short matched names (fewer than 3 ASCII letters or digits) can't use the trigram index
+// on flavour names, so they need the short_flavor lookup.
+const isShortMatchedName = (name: string) => name.replace(/[^a-z0-9]/g, "").length < 3;
+
 export function writtenCards(entries: readonly WrittenEntry[]): SQL {
-  const written = JSON.stringify(lookupsOf(entries));
+  const lookups = lookupsOf(entries);
+  const written = JSON.stringify(lookups);
+  // Keep only three SQL shapes (names only, names with sets, full) so prepared plans are
+  // reused on each deck connection while skipping unused LATERAL lookups.
+  const needsFull = lookups.some(
+    (entry) =>
+      entry.scryfall_id !== null ||
+      entry.unrebalanced !== null ||
+      (entry.name !== null && isShortMatchedName(entry.name)),
+  );
+  const checkFull = needsFull ? sql`true` : sql`false`;
+  const checkSets =
+    needsFull || lookups.some((entry) => entry.set_code !== null) ? sql`true` : sql`false`;
   return sql`WITH short_flavor AS MATERIALIZED (${shortFlavors}),
     set_alias AS MATERIALIZED (${setAliases}),
     looked_up AS MATERIALIZED (SELECT entry.places, ${countedCardKey} AS card_key,
       to_jsonb(by_id)::text AS by_id, to_jsonb(by_digital)::text AS by_digital,
-      shown_card.name AS shown_name, to_jsonb(by_number)::text AS by_number,
+      shown_card.name AS shown_name,
+      COALESCE(to_jsonb(by_literal_number), to_jsonb(by_number))::text AS by_number,
       by_name.cards::text AS by_name, by_flavor_name.cards::text AS by_flavor_name,
       by_rebalanced_name.cards::text AS by_rebalanced_name
     FROM jsonb_to_recordset(${written}::text::jsonb) AS entry (
       places integer[], scryfall_id uuid, set_code text, collector_number text, name text,
       unmatched text, unrebalanced text, extras boolean
     )
-    LEFT JOIN LATERAL (${byId}) AS by_id ON true
-    LEFT JOIN LATERAL (${byDigitalId}) AS by_digital ON true
-    LEFT JOIN LATERAL (${shownCard}) AS shown_card ON true
-    LEFT JOIN LATERAL (${entrySets}) AS entry_set ON true
-    LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON true
+    LEFT JOIN LATERAL (${byId}) AS by_id ON ${checkFull}
+    LEFT JOIN LATERAL (${byDigitalId}) AS by_digital ON ${checkFull}
+    LEFT JOIN LATERAL (${shownCard}) AS shown_card ON ${checkFull}
+    LEFT JOIN LATERAL (${byLiteralNumber}) AS by_literal_number ON ${checkSets}
+    LEFT JOIN LATERAL (${entrySets}) AS entry_set ON ${checkSets}
+    LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON ${checkSets}
     LEFT JOIN LATERAL (${byName}) AS by_name ON true
-    LEFT JOIN LATERAL (${shortFlavorMatch}) AS short_flavor_match ON true
+    LEFT JOIN LATERAL (${shortFlavorMatch}) AS short_flavor_match ON ${checkFull}
     LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
-    LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON true)
+    LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON ${checkFull})
     SELECT place, card_key, by_id, by_digital, shown_name, by_number, by_name,
       by_flavor_name, by_rebalanced_name
     FROM looked_up CROSS JOIN LATERAL unnest(looked_up.places) AS place
@@ -280,22 +298,34 @@ const setAliases = sql`SELECT ${cardSet.code} AS code, ${cardSet.scryfallId} AS 
 // own code comes first. A code as entered finds every printing that carries it, as s:
 // does; one an alias gives finds that set's own printings.
 const enteredCode = sql`lower(entry.set_code)`;
+const literalCode = sql`${cardPrinting.setCode} = ${enteredCode}`;
+const sameNumber = sql`${cardPrinting.collectorNumber} = entry.collector_number`;
+const currentSetId = sql`(SELECT ${cardSet.scryfallId} FROM ${cardSet} WHERE ${isCurrent(cardSet)}
+  AND ${cardSet.code} = ${enteredCode})`;
+
+// A printing named with its own set code and exact collector number always beats set
+// aliases and case-folded numbers, so try the (set_code, collector_number) index first.
+// When it finds a match, entry_set and by_number stay unused.
+const byLiteralNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
+  WHERE NOT ${answeredById} AND NOT ${answeredByDigitalId}
+    AND entry.set_code IS NOT NULL AND entry.collector_number IS NOT NULL
+    AND ${literalCode} AND ${sameNumber}
+    AND ${isShown} AND (${isNamed} OR ${isFlavorNamed})
+  ORDER BY (${cardPrinting.setId} = ${currentSetId}) DESC NULLS LAST
+  LIMIT 1`;
+const answeredByLiteralNumber = sql`by_literal_number.card_key IS NOT NULL`;
+
 const aliasOrder = sql`ORDER BY (arena_code = ${enteredCode}) DESC NULLS LAST, set_id`;
-const needsSet = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId} AND entry.set_code IS NOT NULL`;
+const needsSet = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId}
+  AND NOT ${answeredByLiteralNumber} AND entry.set_code IS NOT NULL`;
 const entrySets = sql`SELECT array_agg(set_id ${aliasOrder}) AS alias_ids,
     array_agg(CASE WHEN held_alone THEN code END ${aliasOrder}) AS legacy_codes,
-    CASE WHEN ${needsSet} THEN
-      (SELECT ${cardSet.scryfallId} FROM ${cardSet} WHERE ${isCurrent(cardSet)}
-        AND ${cardSet.code} = ${enteredCode})
-    END AS literal_id
+    CASE WHEN ${needsSet} THEN ${currentSetId} END AS literal_id
   FROM set_alias
   WHERE ${needsSet} AND code <> ${enteredCode} AND ${enteredCode} IN (arena_code, mtgo_code)`;
 const inAliasSet = sql`(${cardPrinting.setId} = ANY(entry_set.alias_ids)
   OR (${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = ANY(entry_set.legacy_codes)))`;
-const literalCode = sql`${cardPrinting.setCode} = ${enteredCode}`;
 const inEntrySets = sql`(${literalCode} OR ${inAliasSet})`;
-
-const sameNumber = sql`${cardPrinting.collectorNumber} = entry.collector_number`;
 
 const aliasPosition = sql`CASE
   WHEN ${literalCode} THEN 0
@@ -332,7 +362,7 @@ function cardsNamed(name: SQL, { names, whole }: { names: SQL; whole: SQL }, whe
 
 const cardNames = { names: exactNamesOf(cardPrinting), whole: sql`${cardPrinting.name}` };
 const unanswered = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId}
-  AND by_number.card_key IS NULL`;
+  AND NOT ${answeredByLiteralNumber} AND by_number.card_key IS NULL`;
 const byName = cardsNamed(sql`entry.name`, cardNames, unanswered);
 
 // The folded flavour-name trigram index needs three ASCII letters or digits.
@@ -391,6 +421,7 @@ const countedCardKey = sql`CASE
       THEN by_id.card_key END
     WHEN ${answeredByDigitalId} THEN CASE
       WHEN shown_card.name IS NOT NULL THEN by_digital.card_key END
+    WHEN ${answeredByLiteralNumber} THEN by_literal_number.card_key
     WHEN by_number.card_key IS NOT NULL THEN by_number.card_key
     WHEN jsonb_array_length(${namedCards}) = 1 THEN ${namedCards}->0->>'cardKey'
   END`;
