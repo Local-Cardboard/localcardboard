@@ -2,7 +2,7 @@
 Description=Send Local Cardboard stock alerts every minute
 
 [Timer]
-# Half a minute after the checks start.
+# The checks are spread over the minutes, so a new alert waits up to a minute here.
 OnCalendar=*-*-* *:*:30
 AccuracySec=1s
 
