@@ -8,7 +8,7 @@
         ".github/dev-sync-alert.ts!",
         "tools/check-guides.ts!",
         "deploy/dev/check.mjs!",
-        "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load,idle-post}.mjs!",
+        "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load,idle-post,alert-receiver}.mjs!",
       ],
       "project": [
         "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",

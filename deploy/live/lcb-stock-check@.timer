@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the stock delivery of %i every five minutes
+
+[Timer]
+# One minute past, so the 6 am check has a full minute after the deadline.
+OnCalendar=*-*-* *:01/5:00 America/Chicago
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
