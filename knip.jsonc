@@ -30,7 +30,8 @@
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },
     "apps/web": {
-      "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
+      "entry": ["scripts/ds-theme.ts!"],
+      "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!", "!test/**!"],
     },
   },
   // The entries' exports too. Knip leaves the pages and test files its plugins find

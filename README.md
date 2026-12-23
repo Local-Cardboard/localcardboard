@@ -37,6 +37,7 @@ With an origin configured, the homepage opens in live mode. Use **Switch to mock
 | `npm run web:lint` | Check code, formatting and unused files and dependencies |
 | `npm run web:typecheck` | Check routes, TypeScript and shared contract usage |
 | `npm run web:test` | Run Vitest in the web workspace |
+| `npm run web:theme` | Regenerate the theme after editing [DESIGN.md](apps/web/DESIGN.md) |
 | `npm run web:build` | Build the production frontend |
 | `npm run web:start` | Serve that build at http://127.0.0.1:3001 |
 

@@ -1,0 +1,22 @@
+@import "tailwindcss";
+@import "./theme.css";
+
+@layer base {
+  html {
+    color-scheme: light dark;
+    font-synthesis: none;
+  }
+
+  body {
+    @apply bg-surface text-body text-content-primary antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-border-strong);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    @apply bg-accent text-content-on-accent;
+  }
+}

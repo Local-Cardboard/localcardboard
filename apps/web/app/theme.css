@@ -1,0 +1,79 @@
+/* Generated from DESIGN.md by scripts/ds-theme.ts. Edit DESIGN.md, then run npm run web:theme. */
+
+@theme static {
+  --color-*: initial;
+  --font-*: initial;
+  --font-weight-*: initial;
+  --text-*: initial;
+  --tracking-*: initial;
+  --leading-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --ease-*: initial;
+  --transition-duration-*: initial;
+  --color-surface: #fcfaf7;
+  --color-surface-raised: #ffffff;
+  --color-surface-sunken: #ece7e1;
+  --color-surface-shops: #ffe8c5;
+  --color-surface-inverse: #1c1611;
+  --color-content-primary: #1c1611;
+  --color-content-secondary: #4d433a;
+  --color-content-tertiary: #685d54;
+  --color-content-inverse: #fcfaf7;
+  --color-border: #dfdad2;
+  --color-border-strong: #1c1611;
+  --color-accent: #fbb040;
+  --color-content-on-accent: #1c1611;
+  --color-danger: #af2b25;
+  --font-sans: var(--font-host-grotesk);
+  --font-title: var(--font-goudy-bookletter-1911);
+  --font-display: var(--font-anton);
+  --font-weight-normal: 400;
+  --font-weight-semibold: 600;
+  --text-display: clamp(3.5rem, 1.3333rem + 9.6296vw, 10rem);
+  --text-display--line-height: 1;
+  --text-display--font-weight: 400;
+  --text-display--letter-spacing: -0.01em;
+  --text-title: 2rem;
+  --text-title--line-height: 1.1;
+  --text-title--font-weight: 400;
+  --text-heading: 1.25rem;
+  --text-heading--line-height: 1.35;
+  --text-heading--font-weight: 600;
+  --text-body: 1rem;
+  --text-body--line-height: 1.5;
+  --text-body--font-weight: 400;
+  --text-label: 0.8125rem;
+  --text-label--line-height: 1.4;
+  --text-label--font-weight: 400;
+  --radius-inner: 4px;
+  --radius-control: 6px;
+  --radius-panel: 12px;
+  --shadow-menu: 0 4px 16px rgb(28 22 17 / 0.14);
+  --shadow-modal: 0 24px 64px rgb(28 22 17 / 0.32);
+  --transition-duration-feedback: 150ms;
+  --ease-feedback: cubic-bezier(0.23, 1, 0.32, 1);
+  --transition-duration-modal: 250ms;
+  --ease-modal: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-surface: #16100c;
+    --color-surface-raised: #2b241d;
+    --color-surface-sunken: #0d0805;
+    --color-surface-shops: #3e2212;
+    --color-surface-inverse: #ffe8c5;
+    --color-content-primary: #f5ede4;
+    --color-content-secondary: #cbc3b8;
+    --color-content-tertiary: #aea599;
+    --color-content-inverse: #1c1611;
+    --color-border: #423831;
+    --color-border-strong: #b9b0a3;
+    --color-accent: #fbb040;
+    --color-content-on-accent: #1c1611;
+    --color-danger: #f6897c;
+  }
+}
