@@ -13,7 +13,11 @@ export function withTestDatabase(reset?: (database: TestDatabase) => Promise<voi
     await opened!.db.delete(searchPublication);
     await reset?.(opened!);
   });
-  afterAll(() => opened?.close());
+  // A publication left here would decide what a later file's searches answer from.
+  afterAll(async () => {
+    await opened?.db.delete(searchPublication);
+    await opened?.close();
+  });
   return new Proxy({} as TestDatabase, { get: (_, key) => Reflect.get(opened!, key) });
 }
 

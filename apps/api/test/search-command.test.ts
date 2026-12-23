@@ -5,6 +5,10 @@ import { writeShopStock } from "@/db/stock";
 import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";
 
+// Other files in this Vitest worker may have loaded the command with the real list, or load it next.
+vi.hoisted(() => vi.resetModules());
+afterAll(() => vi.resetModules());
+
 // --every-word runs these three, not its 433 searches, so the test knows what each one finds:
 // 0 cards, 1 card, and refused. search-word-list.test.ts tests the real list.
 vi.mock(import("@/lib/search/words"), async (load) => ({

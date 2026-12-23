@@ -1,0 +1,4 @@
+# Each row: config, the invariant TLC must then report broken, a name, exact text in the model, what replaces it.
+TaggingKinds.cfg	ColumnMatchesKind	two saves at once, with no lock	/\ lock' = k	/\ lock' = None
+TaggingKinds.cfg	ColumnMatchesKind	the other file's tags not skipped	{i \in @ : TagSeen(k, i) # Other(k)}	@
+TaggingKinds.cfg	ColumnMatchesKind	the lock let go once the other file's tags are read	/\ lock' = lock	/\ lock' = None

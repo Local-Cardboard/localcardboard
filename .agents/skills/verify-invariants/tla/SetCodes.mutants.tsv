@@ -1,0 +1,6 @@
+# Each row: config, the invariant TLC must then report broken, a name, exact text in the model, what replaces it.
+SetCodes.cfg	OneCurrentSetACode	codes written without parking them first	[] s = "park codes" -> {x \in Stored \cap Staged : rows[x].code # staged[x]}	[] s = "park codes" -> {}
+SetCodes.cfg	OneCurrentSetACode	dropped sets marked missing last	<<"mark missing", "park codes", "write", "bring back", "add", "done">>	<<"park codes", "write", "bring back", "add", "mark missing", "done">>
+SetCodes.cfg	OneCurrentSetACode	a file that gives two sets one code	\A x, y \in Sets : f[x] # None /\ f[x] = f[y] => x = y	TRUE
+SetCodes.cfg	KeepsFormerCodes	the old code dropped as a new one is written	!.former = @ \cup {rows[x].code}	!.former = @
+SetCodes.cfg	CurrentAsFiled	a set that comes back stays missing	[rows[x] EXCEPT !.current = TRUE]	rows[x]
