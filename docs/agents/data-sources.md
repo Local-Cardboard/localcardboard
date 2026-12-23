@@ -9,6 +9,7 @@
 - After running `import:shops` by hand, read its warnings. The full file loads even when a shop loses hours or weekly events. The [warning](../../apps/api/src/lib/shop-import.ts) “lost its listing” means the shop became hidden. Its stock is unchanged. Reload the last good file to restore lost details. It cannot hide a newly added shop by omission.
 - After a shop or stock change, including a restore, [refresh the running daemon](database.md#refresh-search-after-an-import). Check the [shop link and search result](journeys.md#publish-stock) together.
 - Display Scryfall images as supplied, with the artist and copyright visible. Never crop, alter, blur or watermark them. Rounding the corners like a printed card is fine.
+- Serve set symbols from our own copies. Scryfall advises against linking to its files. Never put its symbol address in a reply. [`import:set-symbols`](../../apps/api/src/imports/set-symbols.ts) downloads the ones we lack.
 - Keep shop API keys and the database URL in server environment variables, never in the repository.
 
 ## Prices
@@ -23,7 +24,7 @@ Follow the [source terms and credits](../architecture.md#5-licensing-and-data-te
 
 - For local comparison use `npm run side-by-side -- --ours`. Plain `side-by-side` and `npm run scryfall:search` can contact Scryfall on a [saved answer](../../apps/api/src/lib/scryfall/saved-answers.ts) miss. `--only` just filters comparisons. `--ask-again` bypasses saved answers.
 - For manual Scryfall requests use `npm run scryfall:get` (direct) or `npm run scryfall:search`, never curl. Use the [HTTP client](../../apps/api/src/lib/http-client/index.ts) with an accurate User-Agent and Accept header. Respect `REFUSE_SCRYFALL`. Use fixtures or local stand-ins for tests.
-- Card and tag imports contact Scryfall. Price imports contact MTGJSON. This includes `--check`. Shop and stock imports read local files.
+- Card, tag and set symbol imports contact Scryfall. Price imports contact MTGJSON. This includes `--check`. Shop and stock imports read local files.
 
 Behind each public IP, share one Scryfall request per second across imports, tools and agent sessions. Count downloads too. Only Node callers using the [shared pace](../../apps/api/src/lib/http-client/scryfall-pace.ts) with the same writable `~/.cache/localcardboard/scryfall-pace` directory and monotonic clock share turns and pauses. Coordinate separate users, containers and hosts yourself. MTGJSON requests share neither Scryfall turns nor its pause files.
 

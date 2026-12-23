@@ -224,6 +224,8 @@ export interface CardFound {
     language: string;
     setId: ScryfallId | null;
     setName: string | null;
+    /** The set's symbol, one black SVG. Null when the set has no symbol of its own or we have no copy yet. Show the set code instead. */
+    setSymbol: UrlReference | null;
     setType: string | null;
     rarity: string;
     layout: string;
@@ -354,6 +356,8 @@ export interface PrintingSummary {
   /** Number within the set. It can contain letters or symbols. */
   collectorNumber: string;
   setName: string | null;
+  /** The set's symbol, one black SVG. Null when the set has no symbol of its own or we have no copy yet. Show the set code instead. */
+  setSymbol: UrlReference | null;
   releasedAt: CalendarDate;
   /** A Scryfall language code, such as en or ja. */
   language: string;

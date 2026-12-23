@@ -26,6 +26,7 @@ const summarize = ({ printing, shops }: CardFound): PrintingSummary => ({
   scryfallId: printing.scryfallId,
   setCode: printing.setCode,
   setName: printing.setName,
+  setSymbol: printing.setSymbol,
   collectorNumber: printing.collectorNumber,
   releasedAt: printing.releasedAt,
   language: printing.language,

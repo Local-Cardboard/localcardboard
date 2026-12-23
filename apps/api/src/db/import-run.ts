@@ -64,7 +64,7 @@ export interface ImportSource<
 > {
   name: string;
   staging: Readonly<Record<string, StagingTable>>;
-  find(note?: (file: SourceFile) => void): Promise<File>;
+  find(note: (file: SourceFile) => void, db: Db): Promise<File>;
   read(file: File, stage: Stager): Promise<void>;
   save(tx: Db, file: File, flags: { allowMissing: boolean }): Promise<ImportSave<Counts>>;
   saveUnchanged?(
@@ -146,7 +146,7 @@ export async function runImport<
     lockedAt = locked!.at;
     const found = await source.find((noted) => {
       file = noted;
-    });
+    }, db);
     file = found;
     const { updatedAt } = found;
     const newest = updatedAt && !flags.force && (await newestLoadedFileDate(db, source.name));

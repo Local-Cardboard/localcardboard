@@ -165,6 +165,12 @@ const shopOffer = named(
   "The result of a price check. unchanged or changed compares previousPrice with currentPrice. unavailable means no priced listing matches anymore.",
 );
 
+const setSymbol = urlReference
+  .nullable()
+  .describe(
+    "The set's symbol, one black SVG. Null when the set has no symbol of its own or we have no copy yet. Show the set code instead.",
+  );
+
 const printingListing = named(
   z.strictObject({
     shop: z.string().describe("The shop's slug. Get its name and distance from GET /api/shops."),
@@ -180,6 +186,7 @@ const printingSummary = named(
   z.strictObject({
     ...printingRef,
     setName: z.string().nullable(),
+    setSymbol,
     releasedAt: calendarDate,
     language,
     thumbnail: urlReference.nullable(),
@@ -262,6 +269,7 @@ const cardFound = named(
       language,
       setId: scryfallId.nullable(),
       setName: z.string().nullable(),
+      setSymbol,
       setType: z.string().nullable(),
       rarity: z.string(),
       layout: z.string(),

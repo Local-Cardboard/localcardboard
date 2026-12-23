@@ -70,6 +70,7 @@ curl 'http://127.0.0.1:3000/api/cards/00000000-0000-4000-8000-000000000001'
 | `GET /api/shops` | [List shops](#list-shops) |
 | `POST /api/deck` | [Check a deck](#check-a-pasted-deck-list) |
 | `GET /api/go` | [Send a player to a shop](#follow-a-shop-link) |
+| `GET /api/set-symbols/{name}.svg` | [Load a set symbol](#show-a-set-symbol) |
 | `GET /api/health` | [Check the server](#check-server-health) |
 
 ## Use the contract
@@ -286,6 +287,14 @@ The default can differ from the picture in search results. Search usually skips 
 Image URLs can be relative. Resolve them against the response URL with `new URL(image.urls.grid, response.url)`, and keep the query string. In production, images come from `https://cards.scryfall.io`.
 
 Show images unaltered, with the artist and copyright visible.
+
+## Show a set symbol
+
+On card replies, `setSymbol` is the path of the set's symbol, for the selected printing and for each entry in `printings`. Resolve it with `new URL(setSymbol, response.url)`, keep the query string and use it as an image's `src`.
+
+The picture is one black SVG, whatever the printing's rarity. Many sets share one, such as a set and its tokens. Browsers can keep it, because a redrawn symbol gets a new address.
+
+`setSymbol` is `null` when the set has no symbol of its own or the server has no copy of it yet. Show the set code instead. The picture's address answers JSON only when it fails, and is not part of `contract.ts`.
 
 ## Identify a listing
 

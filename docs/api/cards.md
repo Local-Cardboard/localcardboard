@@ -36,7 +36,7 @@ Printings in stock in the area come first. Within each group, released printings
 
 ### Filter other printings
 
-Each entry in `printings` has its `setName` and `listings`, with every listing behind its `shopCount`. When the player filters by finish, condition or language, work out each entry again from the listings that still match.
+Each entry in `printings` has its `setName`, [`setSymbol`](README.md#show-a-set-symbol) and `listings`, with every listing behind its `shopCount`. When the player filters by finish, condition or language, work out each entry again from the listings that still match.
 
 - **Shops.** Count the different `shop` values. A shop can have several listings.
 - **Lowest price.** Take the lowest `shopPrice` that isn't `null`. If every price is `null`, the price is unknown. Keep the printing and its shops visible.

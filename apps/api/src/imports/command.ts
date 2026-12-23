@@ -47,9 +47,18 @@ interface ShopFileSteps<O extends Outcome> extends Printed<O> {
   runForShop: (db: ImportDb, file: ShopFile) => Promise<Runs<O>>;
 }
 
+// An import that finds what to read in the database.
+interface StoredSteps<O extends Outcome> extends Printed<O> {
+  runFromStored: (db: ImportDb, flags: { force: boolean }) => Promise<Runs<O>>;
+}
+
 export async function runImportCommand<O extends Outcome>(
   name: string,
   steps: NightlySteps<O>,
+): Promise<void>;
+export async function runImportCommand<O extends Outcome>(
+  name: string,
+  steps: StoredSteps<O>,
 ): Promise<void>;
 export async function runImportCommand<O extends Outcome>(
   name: string,
@@ -61,7 +70,7 @@ export async function runImportCommand<O extends Outcome>(
 ): Promise<void>;
 export async function runImportCommand<O extends Outcome>(
   name: string,
-  steps: NightlySteps<O> | FileSteps<O> | ShopFileSteps<O>,
+  steps: NightlySteps<O> | FileSteps<O> | ShopFileSteps<O> | StoredSteps<O>,
 ): Promise<void> {
   try {
     const runs =
@@ -69,7 +78,9 @@ export async function runImportCommand<O extends Outcome>(
         ? await runShopFile(steps)
         : "defaultFile" in steps
           ? await runFile(steps)
-          : await runNightly(steps);
+          : "runFromStored" in steps
+            ? await runStored(steps)
+            : await runNightly(steps);
     if (!runs) return;
     const committed = Array.isArray(runs)
       ? runs.some(({ outcome }) => outcome.status !== "failed")
@@ -133,13 +144,19 @@ async function runNightly<O extends Outcome>(steps: NightlySteps<O>) {
   return steps.run(connectForImport(), flags);
 }
 
-// A shop's file has a date, so it takes --force. It has no brake and no check yet.
-export const SHOP_FILE_FLAGS = {
+// A shop's file has a date, so it takes --force. It has no brake and no check yet. Set
+// symbols are read by what the database lacks, so --check couldn't say which.
+export const FORCE_FLAG = {
   force: { type: "boolean", default: false },
 } as const;
 
+async function runStored<O extends Outcome>(steps: StoredSteps<O>) {
+  const { values } = parseArgs({ options: FORCE_FLAG });
+  return steps.runFromStored(connectForImport(), { force: values.force });
+}
+
 async function runShopFile<O extends Outcome>(steps: ShopFileSteps<O>) {
-  const { values, positionals } = parseArgs({ options: SHOP_FILE_FLAGS, allowPositionals: true });
+  const { values, positionals } = parseArgs({ options: FORCE_FLAG, allowPositionals: true });
   const [shop, path] = positionals;
   if (positionals.length !== 2 || !shop || !path) {
     const given = positionals.length === 0 ? "nothing" : positionals.join(" ");

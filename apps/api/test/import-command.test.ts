@@ -7,7 +7,7 @@ vi.mock("@/db/client", () => ({ connectForImport }));
 const publishImports = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
 vi.mock("@/db/publish-search", () => ({ publishImports }));
 
-const { NIGHTLY_FLAGS, SHOP_FILE_FLAGS, runImportCommand } = await import("@/imports/command");
+const { NIGHTLY_FLAGS, FORCE_FLAG, runImportCommand } = await import("@/imports/command");
 
 let printed: string[];
 let exitCode: number | undefined;
@@ -138,6 +138,30 @@ describe("a shop's file loaded by hand (a stock arrival)", () => {
   });
 });
 
+describe("an import that finds what to read in the database (the set symbols)", () => {
+  const storedSteps = (runs: unknown[]) => ({
+    runFromStored: async (_db: unknown, flags: unknown) => {
+      runs.push(flags);
+      return succeeded();
+    },
+    print: () => console.log("loaded"),
+  });
+
+  it("hands its run --force, and refuses --check before connecting", async () => {
+    const runs: unknown[] = [];
+    withArgs("--force");
+    await runImportCommand("import:set-symbols", storedSteps(runs));
+    expect(runs).toEqual([{ force: true }]);
+    connectForImport.mockClear();
+    withArgs("--check");
+    await runImportCommand("import:set-symbols", storedSteps(runs));
+    expect(printed.at(-1)).toMatch(/^error import:set-symbols: Unknown option '--check'/);
+    expect(exitCode).toBe(1);
+    expect(runs).toHaveLength(1);
+    expect(connectForImport).not.toHaveBeenCalled();
+  });
+});
+
 describe("a nightly import's outcome", () => {
   const nightly = (
     runs: unknown,
@@ -242,7 +266,8 @@ describe("each import's usage comment", () => {
   // The shop file has no date, so import:shops takes no flags. A shop's stock file has one.
   const takes: Record<string, string[]> = {
     "import:shops": [],
-    "import:stock": flagsOf(SHOP_FILE_FLAGS),
+    "import:set-symbols": flagsOf(FORCE_FLAG),
+    "import:stock": flagsOf(FORCE_FLAG),
   };
   const imports = Object.keys(scripts).filter((script) => script.startsWith("import:"));
 

@@ -28,6 +28,7 @@
     "import:scryfall": "npm --prefix apps/api run import:scryfall --",
     "import:prices": "npm --prefix apps/api run import:prices --",
     "import:tags": "npm --prefix apps/api run import:tags --",
+    "import:set-symbols": "npm --prefix apps/api run import:set-symbols --",
     "import:shops": "npm --prefix apps/api run import:shops --",
     "import:stock": "npm --prefix apps/api run import:stock --",
     "search": "npm --prefix apps/api run search --",

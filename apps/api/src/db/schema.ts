@@ -686,6 +686,18 @@ export const cardSymbol = pgTable("card_symbol", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Our copies of the sets' symbols, by the file name in Scryfall's address for them. Many
+// sets share one. Scryfall dates every address at once, so the date can't say which changed.
+export const setSymbol = pgTable("set_symbol", {
+  name: text().primaryKey(),
+  svg: text().notNull(),
+  version: text()
+    .notNull()
+    .generatedAlwaysAs(sql`left(md5(svg), 8)`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Every keyword some printing in Scryfall's card file lists, digital-only printings'
 // included, so kw: can tell a keyword no paper card has (kw:specialize finds nothing)
 // from one Scryfall doesn't know (kw:fly is ignored with a warning). Each run that

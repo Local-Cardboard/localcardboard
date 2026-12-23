@@ -8,6 +8,7 @@ A player opens a suggestion, checks the picture and switches printings. The list
 - `card-default` prefers stock at counted shops when the player chooses no printing.
 - `card-faces` gives each face its picture: its own, a shared one or `null`.
 - `card-filter` gives other printings the listings to filter by, including unpriced ones.
+- `card-symbols` links each printing to our own copy of its set's symbol, or `null`.
 - `card-selection` opens the same printing by either route and offers alternatives for a lost selection.
 - `card-coverage` distinguishes missing stock reports from reports with no copies.
 - `card-refusal` lets the player correct a bad request or restart a page.
@@ -92,6 +93,27 @@ rm "$RUN/searched.json" "$RUN/recounted.json"
 ```
 
 Require at least one listing with `shopPrice: null` before you claim that unpriced listings stay visible.
+
+### Show set symbols
+
+A copy has only the symbols its source database had. Fill the gaps with made-up ones rather than run `import:set-symbols`, which asks Scryfall once for each. Leave out Scryfall's `default` stand-in, as the import does.
+
+```sh
+$V sql symbols "INSERT INTO set_symbol (name, svg)
+  SELECT DISTINCT name, '<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><!-- made up: ' || name || ' --><path d=\"M0 0h9v9H0z\"/></svg>'
+  FROM (SELECT substring(icon_svg_uri from 'sets/([a-z0-9_]+)[.]svg') AS name FROM card_set) s
+  WHERE name <> 'default' ON CONFLICT DO NOTHING"
+page=$($V run symbols -- curl -qfsS "$CARD?$AREA&pageSize=48")
+jq -e '.printing.setSymbol != null and all(.printings[].setSymbol | values; startswith("/api/set-symbols/"))' <<<"$page"
+SYMBOL=$(jq -er .printing.setSymbol <<<"$page")
+$V run symbol -- curl -qfsSi "$BASE$SYMBOL"
+$V run no-symbol -- curl -qsSi "$BASE/api/set-symbols/default.svg"
+bare=$($V sql bare "COPY (SELECT p.scryfall_id FROM card_printing p JOIN card_set s ON s.scryfall_id = p.set_id
+  WHERE s.icon_svg_uri LIKE '%/default.svg%' AND NOT p.content_warning AND p.missing_since IS NULL LIMIT 1) TO STDOUT")
+$V run bare -- curl -qfsS "$BASE/api/printings/$bare" | jq -e '.printing | .setName != null and .setSymbol == null'
+```
+
+Expect `image/svg+xml` with an `immutable` cache on the symbol, and 404 `not-found` for `default.svg`. The reply must hold no `svgs.scryfall.io` address.
 
 ### Recover a selection
 

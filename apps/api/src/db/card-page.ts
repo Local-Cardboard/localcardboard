@@ -15,6 +15,7 @@ import type { OfferPlans } from "./offer-plans";
 import type { Db } from "./query";
 import { cardPrinting, shop } from "./schema";
 import { defaultPickOrderAt, representativeColumns } from "./search/representative";
+import { setSymbolPath } from "./set-symbols";
 import { countedShops, readFoundShop } from "./shops";
 import { cardKey, isCardImage, isOfCard, isShown, isShownImage } from "./shown-printings";
 import {
@@ -44,6 +45,7 @@ interface PageRow {
   card_key: string;
   name: string;
   selected: PricedPrinting | null;
+  set_symbol: string | null;
   printings: SummaryRow[];
 }
 
@@ -150,6 +152,8 @@ export async function readCardPage(
         WHERE position > ${after} ORDER BY position LIMIT ${pageSize + 1}
       )
       SELECT first.card_key, first.name, ${pricedPrintingJson(selected)} AS selected,
+        ${setSymbolPath(sql`(SELECT ${cardPrinting.setId} FROM ${cardPrinting}
+          WHERE ${cardPrinting.scryfallId} = ${selected})`)} AS set_symbol,
         ${matches}
         ${stockArrivals.json} AS arrivals,
         (SELECT COALESCE(json_agg(json_build_object(
@@ -159,6 +163,7 @@ export async function readCardPage(
         (SELECT COALESCE(json_agg(json_build_object(
           'listings', ${printingListingsJson(sql`p.scryfall_id`, listed)},
           'scryfallId', p.scryfall_id, 'setCode', p.set_code, 'setName', p.data->>'set_name',
+          'setSymbol', ${setSymbolPath(sql`p.set_id`)},
           'collectorNumber', p.collector_number,
           'releasedAt', p.released_at, 'language', p.lang,
           'thumbnail', COALESCE(p.data #>> '{image_uris,thumb}', p.data #>> '{card_faces,0,image_uris,thumb}')
@@ -203,6 +208,7 @@ export async function readCardPage(
   return {
     ok: true,
     ...details,
+    printing: { ...details.printing, setSymbol: found.set_symbol },
     ...page,
     shops: shopsWithCopies(found, now),
     ...(offer && { offer: readOffer(offer, found.matches) }),
