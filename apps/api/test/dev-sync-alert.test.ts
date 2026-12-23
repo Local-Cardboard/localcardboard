@@ -14,13 +14,12 @@ const OLD_TITLE = "The dev API sync has been failing for over an hour";
 function linear(existing: { title: string; state: string; identifier: string }[] = []) {
   const created: { title: string; description: string }[] = [];
   const send = async (query: string, variables: Record<string, unknown>) => {
-    if (!query.includes("issueCreate") && !query.includes("issueRelationCreate")) {
+    if (query.startsWith("query Search(")) {
       return {
         issues: {
           nodes: existing
             .filter((issue) => issue.title === variables.title)
             .map((issue, n) => ({
-              id: `id-${n}`,
               identifier: issue.identifier,
               url: `https://linear.app/${issue.identifier}`,
               createdAt: `2026-12-0${n + 1}T00:00:00Z`,
@@ -29,12 +28,13 @@ function linear(existing: { title: string; state: string; identifier: string }[]
         },
       };
     }
-    if (query.includes("issueRelationCreate")) return { issueRelationCreate: { success: true } };
+    // Linear's answer when the key can create issues but not write anything else.
+    if (!query.includes("issueCreate(")) throw new Error("Invalid scope: write required");
     created.push(variables.input as { title: string; description: string });
     return {
       issueCreate: {
         success: true,
-        issue: { id: "new", identifier: "LCB-9", url: "https://linear.app/LCB-9" },
+        issue: { identifier: "LCB-9", url: "https://linear.app/LCB-9" },
       },
     };
   };
@@ -80,12 +80,23 @@ describe("the dev sync alert", () => {
     expect(created).toEqual([]);
   });
 
-  it("names the closed issue from an earlier streak", async () => {
-    const { send, created } = linear([
-      { title: OLD_TITLE, state: "completed", identifier: "LCB-5" },
-    ]);
-    expect(await fileStreak(STREAK, send)).toMatch(/linked to LCB-5/);
-    expect(created[0]!.description).toContain("filed before as [LCB-5]");
+  it.each([TITLE, OLD_TITLE])("files again and passes when %s is closed", async (title) => {
+    const { send, created } = linear([{ title, state: "completed", identifier: "LCB-5" }]);
+    const post = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const { query, variables } = JSON.parse(init!.body as string);
+      return Response.json({ data: await send(query, variables) });
+    });
+    const env = { NODE_ENV: "test", LINEAR_API_KEY: "key", GITHUB_REF: "refs/heads/main" } as const;
+    expect(await file(env, false)).toBe(0);
+    expect(console.log).toHaveBeenCalledExactlyOnceWith(
+      "::notice::Filed LCB-9: https://linear.app/LCB-9",
+    );
+    expect(created).toHaveLength(1);
+    expect(created[0]!.description).toContain(
+      "filed before as [LCB-5](https://linear.app/LCB-5), now closed",
+    );
+    // Two searches and the new issue, with no request to relate it.
+    expect(post).toHaveBeenCalledTimes(3);
   });
 
   it("refuses to file from a ref other than main", async () => {

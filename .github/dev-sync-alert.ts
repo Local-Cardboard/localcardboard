@@ -17,18 +17,14 @@ const CLOSED = ["completed", "canceled", "duplicate"];
 
 const SEARCH = `query Search($team: ID!, $title: String!) {
   issues(filter: { team: { id: { eq: $team } }, title: { eq: $title } }, includeArchived: true, first: 50) {
-    nodes { id identifier url createdAt state { type } }
+    nodes { identifier url createdAt state { type } }
   }
 }`;
 const CREATE = `mutation Create($input: IssueCreateInput!) {
-  issueCreate(input: $input) { success issue { id identifier url } }
-}`;
-const RELATE = `mutation Relate($input: IssueRelationCreateInput!) {
-  issueRelationCreate(input: $input) { success }
+  issueCreate(input: $input) { success issue { identifier url } }
 }`;
 
 type Issue = {
-  id: string;
   identifier: string;
   url: string;
   createdAt: string;
@@ -73,24 +69,12 @@ async function fileIssue(streak: Streak, before: Issue | undefined, send: Send):
   const { issueCreate } = (await send(CREATE, { input })) as {
     issueCreate: {
       success: boolean;
-      issue: { id: string; identifier: string; url: string } | null;
+      issue: { identifier: string; url: string } | null;
     };
   };
   if (!issueCreate.success || !issueCreate.issue)
     throw new Error("Linear didn't create the issue.");
   const filed = issueCreate.issue;
-  if (before) {
-    const relation = { issueId: filed.id, relatedIssueId: before.id, type: "related" };
-    const { issueRelationCreate } = (await send(RELATE, { input: relation })) as {
-      issueRelationCreate: { success: boolean };
-    };
-    if (!issueRelationCreate.success) {
-      throw new Error(
-        `Filed ${filed.identifier}, but Linear didn't link it to ${before.identifier}.`,
-      );
-    }
-    return `Filed ${filed.identifier}, linked to ${before.identifier}, closed before: ${filed.url}`;
-  }
   return `Filed ${filed.identifier}: ${filed.url}`;
 }
 
@@ -130,7 +114,7 @@ const dryRun: Send = async (query, variables) => {
   console.log(JSON.stringify({ query, variables }, null, 2));
   return query === SEARCH
     ? { issues: { nodes: [] } }
-    : { issueCreate: { success: true, issue: { id: "", identifier: "LCB-?", url: "(dry run)" } } };
+    : { issueCreate: { success: true, issue: { identifier: "LCB-?", url: "(dry run)" } } };
 };
 
 // The shape of Linear's Agent finding template.
