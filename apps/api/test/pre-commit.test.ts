@@ -46,9 +46,9 @@ function hookPath(hook: string): string {
   ).trim();
 }
 
-function runHook(hook = "pre-commit") {
+function runHook(hook = "pre-commit", input = "refs from git\n") {
   return spawnSync(hookPath(hook), ["upstream", "remote with spaces"], {
-    input: "refs from git\n",
+    input,
     cwd: checkout,
     env: { ...gitFixtureEnv(), PATH: `${join(dir, "stubs")}:${process.env.PATH}` },
     encoding: "utf8",
@@ -129,6 +129,19 @@ it.each(TYPES)(
     expect(existsSync(called)).toBe(false);
   },
 );
+
+it("lets a push that only deletes remote branches through without installed dependencies", () => {
+  const deleted = `(delete) ${"0".repeat(40)} refs/heads/old ${"a".repeat(40)}\n`;
+  const pushed = `refs/heads/new ${"b".repeat(40)} refs/heads/new ${"0".repeat(40)}\n`;
+
+  const deletion = runHook("pre-push", deleted);
+  expect(deletion.status, deletion.stderr).toBe(0);
+  expect(deletion.stdout).toBe("pre-push: nothing to check.\n");
+
+  const both = runHook("pre-push", deleted + pushed);
+  expect(both.status).toBe(1);
+  expect(both.stderr).toContain("bun install --frozen-lockfile");
+});
 
 describe("hooks installed by another worktree", () => {
   it.each([".", "apps/api"])(
