@@ -1,6 +1,13 @@
 @import "tailwindcss";
 @import "./theme.css";
 
+/* Only for card text. No other text is italic, so this loads when a card first needs it. */
+@font-face {
+  font-family: "Host Grotesk Italic";
+  src: url("./fonts/host-grotesk-italic.woff2") format("woff2");
+  font-display: swap;
+}
+
 @layer base {
   html {
     color-scheme: light dark;
@@ -22,6 +29,11 @@
   :focus-visible {
     outline: 2px solid var(--color-border-strong);
     outline-offset: 2px;
+  }
+
+  i {
+    font-family: "Host Grotesk Italic", var(--font-sans);
+    font-style: normal;
   }
 
   ::selection {

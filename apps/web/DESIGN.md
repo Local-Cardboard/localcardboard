@@ -183,6 +183,8 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 - **label**: Host Grotesk.
   - Use: Set codes and notes.
 
+Use `<i>` for artist credits and flavor text only. It has its own Host Grotesk Italic file, which loads when a card first needs it.
+
 Weights are `font-normal` (400) and `font-semibold` (600). Only Host Grotesk has both. Barlow Condensed is always 600.
 
 ## Layout
@@ -227,3 +229,22 @@ Pages can pass a component layout classes only, such as margin and width. `npm r
 It also checks this file and the `.meta.ts` files against the site: tokens that don't exist, `dark:`, plain elements a component replaces, component limits, an out-of-date theme and components missing from the kitchen sink. Claude Code runs the same checks after each edit.
 
 Button and the card modal start from shadcn/ui and use Base UI for behavior. After `npx shadcn add`, swap its colors, sizes and `dark:` classes for the roles above. Import `cn` from `lib/utils.ts` instead of the `cn` package. The package doesn't know our names, so it takes `text-title` for a color and drops it. Add new type, radius, shadow and motion names to `lib/utils.ts`.
+
+### Card modal
+
+`CardModal` is a row of large card images to swipe or step through. The middle one is the selected printing, and its shops and prices follow once the row comes to rest.
+
+- **Printing list.** From 80rem, the list sits to the left of the cards. On narrower windows, a **Cards | List** switch puts it in the cards' place, so nothing below moves.
+- **Shops.** From 64rem, they sit to the right of the card and start at the top. On narrower windows, they come below it.
+- **Bar.** The previous and next buttons and the set stay in view while the page scrolls.
+- **One choice.** Swiping, the list, the arrows and the arrow keys all choose the same printing. It changes 120ms after a swipe rests, so shops don't load for every card that passes.
+- **Sizes.** Cards are 124px wide on phones and 150px from 48rem. The selected one grows 1.5, 1.45 and 1.6 times on phones, from 48rem and from 64rem. The window is 760px tall below its header from 64rem, so it doesn't resize between printings.
+
+The maintainer chose this on December 22, 2026 from working prototypes. These were turned down:
+
+- **Prices in a table with the card beside them,** and **a panel at the side of the results.**
+- **Three open pages for card, printings and shops.** The middle one looked empty for cards with few printings.
+- **Details that unfold under the chosen printing's row.** The page moved with every choice.
+- **A strip of small cards above the details.** It was tall, and half the printings had no shops.
+- **A strip of only the printings in shops.** It hid the rest.
+- **The lowest price or the set name under each card.** The bar already names the set, and the player API gives a lowest price only for the selected printing.

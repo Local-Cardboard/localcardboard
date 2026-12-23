@@ -60,6 +60,8 @@ it("searches the configured API and shows its shops and warnings", async () => {
   const html = await render({ q: "Fire & Ice" });
   expect(request.mock.calls[0]?.[0].href).toBe("https://example.test/api/search?q=Fire+%26+Ice");
   expect(html).toContain("APC #128");
+  // The tile opens the pictured printing over the same search.
+  expect(html).toContain("q=Fire+%26+Ice&amp;mode=live&amp;card=fire&amp;printing=print");
   expect(html).toContain("include%3Aunstocked+Fire+%26+Ice");
   expect(text(html)).toContain("Test Shop $2.50");
   expect(html).toContain('src="https://example.test/images/fire.webp?v=2"');

@@ -12,5 +12,5 @@ export const cardModalMeta = {
   aliases: ["dialog", "popup", "card page", "lightbox"],
   replaces: [],
   example:
-    "<CardModal name={name} printing={printing} images={images} prices={prices} onClose={onClose} />",
+    "<CardModal name={name} details={details} printings={printings} printing={printing} status={status} link={link} onPrintingChange={onPrintingChange} onRetry={onRetry} onClose={onClose} />",
 } satisfies ComponentMeta;

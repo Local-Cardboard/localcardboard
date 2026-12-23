@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { CardLink } from "./card-modal/card-link";
 import { type ShopPrice, ShopPrices } from "./shop-prices";
 
 type ResultTileProps = {
@@ -30,18 +30,7 @@ export function ResultTile({ name, printing, image, href, prices }: ResultTilePr
       )}
       <div>
         <h3 className="font-title text-title">
-          {href ? (
-            // The link's ::after covers the tile, so the whole tile opens the card.
-            <Link
-              href={href}
-              scroll={false}
-              className="outline-none after:absolute after:-inset-px after:rounded-panel after:outline-offset-2 after:outline-border-strong focus-visible:after:outline-2"
-            >
-              {name}
-            </Link>
-          ) : (
-            name
-          )}
+          {href ? <CardLink href={href}>{name}</CardLink> : name}
         </h3>
         {printing && <p className="text-label text-content-tertiary">{printing}</p>}
       </div>
