@@ -187,10 +187,14 @@ In a separate clean clone of the proposed commit with dependencies installed, co
 
 ```bash
 V=apps/api/src/tools/lcb-verify.sh
-$V launch
-git switch --detach "$(git -C "$HOME/.local/share/localcardboard/dev/current" rev-parse HEAD)"
-bun install --frozen-lockfile
-$V web prod
+(
+  set -eu
+  running=$(git -C "$HOME/.local/share/localcardboard/dev/current" rev-parse HEAD)
+  $V launch
+  git switch --detach "$running"
+  bun install --frozen-lockfile
+  $V web prod
+)
 ```
 
 `$V doctor` now reports the copy as `AHEAD`, which is the state you want to test. Ignore its advice to use a matching checkout, and don't run `launch` again.
