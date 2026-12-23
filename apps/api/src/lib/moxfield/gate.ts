@@ -23,6 +23,10 @@ export type GateAnswer =
   | { kind: "busy" }
   | { kind: "aborted" };
 
+// Whether the request went out. False only when nothing was sent for this caller. A call
+// that throws leaves it unknown.
+type Gated = GateAnswer & { sent: boolean };
+
 interface Call {
   requests: number;
   sent: boolean;
@@ -72,8 +76,8 @@ export function callMoxfield(
   publicId: string,
   send: () => Promise<MoxfieldAnswer>,
   signal?: AbortSignal,
-): Promise<GateAnswer> {
-  if (signal?.aborted) return Promise.resolve({ kind: "aborted" });
+): Promise<Gated> {
+  if (signal?.aborted) return Promise.resolve({ kind: "aborted", sent: false });
   const gate = theGate();
   let shared = gate.calls.get(publicId);
   if (!shared) {
@@ -92,10 +96,11 @@ function forget(gate: Gate, publicId: string, call: Call): void {
 function follow(
   gate: Gate,
   publicId: string,
-  { call, answer }: Shared,
+  { call, answer: shared }: Shared,
   signal: AbortSignal | undefined,
-): Promise<GateAnswer> {
+): Promise<Gated> {
   call.requests++;
+  const answer = shared.then((answered) => ({ ...answered, sent: call.sent }));
   if (!signal) return answer;
   return new Promise((resolve, reject) => {
     const leave = () => {
@@ -106,7 +111,7 @@ function follow(
         forget(gate, publicId, call);
         call.drop.abort();
       }
-      resolve({ kind: "aborted" });
+      resolve({ kind: "aborted", sent: false });
     };
     signal.addEventListener("abort", leave, { once: true });
     answer.then(

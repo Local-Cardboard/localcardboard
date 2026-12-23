@@ -47,17 +47,21 @@ export type MoxfieldDeckFailure = {
 
 type MoxfieldDeckResult = { ok: true; deck: DeckList } | MoxfieldDeckFailure;
 
+// `sent`: whether a request went to Moxfield for this caller.
+type MoxfieldDeckRead = MoxfieldDeckResult & { sent: boolean };
+
 export async function getMoxfieldDeck(
   db: Db,
   urlOrId: string,
   options: { signal?: AbortSignal; endpoint?: LoopbackEndpoint } = {},
-): Promise<MoxfieldDeckResult> {
+): Promise<MoxfieldDeckRead> {
   const publicId = parseMoxfieldDeckUrl(urlOrId);
   if (!publicId) {
-    return failed("link", "That is not a Moxfield deck's address, such as moxfield.com/decks/…");
+    const message = "That is not a Moxfield deck's address, such as moxfield.com/decks/…";
+    return { ...failed("link", message), sent: false };
   }
   const unconfigured = moxfieldUserAgentProblem();
-  if (unconfigured) return failed("unconfigured", unconfigured);
+  if (unconfigured) return { ...failed("unconfigured", unconfigured), sent: false };
   const { endpoint, signal } = options;
   const answer = await callMoxfield(
     db,
@@ -65,7 +69,9 @@ export async function getMoxfieldDeck(
     () => sendDeckRequest(publicId, { endpoint }),
     signal,
   );
-  return answer.kind === "deck" ? readMoxfieldDeck(answer.body, publicId) : problemOf(answer);
+  const { sent } = answer;
+  if (answer.kind !== "deck") return { ...problemOf(answer), sent };
+  return { ...readMoxfieldDeck(answer.body, publicId), sent };
 }
 
 function problemOf(answer: Exclude<GateAnswer, { kind: "deck" }>): MoxfieldDeckResult {
