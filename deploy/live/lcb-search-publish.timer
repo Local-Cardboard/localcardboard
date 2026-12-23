@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish pending Local Cardboard search changes in the quiet window
+
+[Timer]
+# After the nightly imports and before the 6 am stock deliveries.
+OnCalendar=*-*-* 04:30:00 America/Chicago
+# Leave Persistent off. A server that was down overnight must not start a full build when it
+# comes back during the day.
+
+[Install]
+WantedBy=timers.target

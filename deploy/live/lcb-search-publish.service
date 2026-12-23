@@ -1,0 +1,23 @@
+# Publishes whatever imports left pending, including a full build they held for this window.
+[Unit]
+Description=Publish pending Local Cardboard search changes
+# A stopped daemon is started. If it isn't answering yet, the retry finds it.
+Wants=lcb-searchd.service
+After=lcb-searchd.service postgresql.service
+# At most 5 tries a night. Even if every one hangs, the last ends in about 70 minutes, so a full
+# build never drifts into the day. After fixing the cause, reset-failed allows another try.
+StartLimitIntervalSec=12h
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+User=lcb
+WorkingDirectory=/opt/localcardboard/current/apps/api
+EnvironmentFile=/etc/lcb/database.env
+Environment=LCB_SEARCH_SOCKET=/run/lcb/search.sock
+Environment=LCB_SEARCH_SNAPSHOT=/var/lib/lcb/search.lcb-snap.bin
+ExecStart=/usr/local/bin/node --import tsx src/db/publish-search.ts --out ${LCB_SEARCH_SNAPSHOT} --socket ${LCB_SEARCH_SOCKET}
+TimeoutStartSec=10min
+Restart=on-failure
+RestartSec=5min
+UMask=0077

@@ -52,6 +52,7 @@ podman network rm "$OLD-net"
 | --- | --- |
 | `lcb-player-api.service` | The site, on loopback port 3000 |
 | `lcb-searchd.service` | The search daemon |
+| `lcb-search-publish.timer` | [Publishes pending imports](database.md#publish-pending-imports) at 4:30 am America/Chicago, including full builds that imports held |
 
 They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_PHOTON_URL`, so city and ZIP lookup returns 503, and `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first.
 
@@ -62,10 +63,16 @@ systemd-run --wait --pipe --collect -p User=lcb -p EnvironmentFile=/etc/lcb/data
   /usr/local/bin/node --import tsx src/tools/searchd-snapshot.ts --out /var/lib/lcb/search.lcb-snap.bin
 install -m 644 /opt/localcardboard/current/deploy/live/lcb-* /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now lcb-searchd.service lcb-player-api.service
+systemctl enable --now lcb-searchd.service lcb-player-api.service lcb-search-publish.timer
+timeout 10 bash -c 'until test -S /run/lcb/search.sock; do sleep 0.2; done'
+systemctl start lcb-search-publish.service
 ```
 
-[Publish once](database.md#publish-pending-imports). Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds. To rehearse on a [box](#the-rehearsal-box), link `/opt/localcardboard/current` to `/checkout` and use the [recovery seed](#prepare-the-copy).
+Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds. To rehearse on a [box](#the-rehearsal-box), link `/opt/localcardboard/current` to `/checkout` and use the [recovery seed](#prepare-the-copy).
+
+**Nightly imports.** No schedule exists yet. Make each one a `Type=oneshot` service with `Before=lcb-search-publish.service` and a `TimeoutStartSec`. The publisher then waits for an import that is still running, whether it succeeds or exits 1. Finish them before 4:30 am. Daytime imports still hold a full build.
+
+**If publishing fails**, the service tries again after five minutes, up to five tries a night. Searches stay on Postgres meanwhile. Read `journalctl -u lcb-search-publish`, fix the cause and wait for the next night. To publish sooner, in a quiet window, run `systemctl reset-failed lcb-search-publish` and start the service. Nothing alerts anyone yet.
 
 **Check the site's connections** after changing its unit or the tunnel. The first command must list `LCB_DB_IDLE_CONNECTIONS=keep`. Thirty seconds after one search, the count must be above 0.
 

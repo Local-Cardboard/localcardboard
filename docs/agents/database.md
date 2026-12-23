@@ -53,7 +53,7 @@ Changes to shops or stock alone publish automatically when the reader and file m
 
 The first publication and any unverified snapshot need a full build. So do pending changes to printings, sets, types, keywords, digital print counts, tags or market prices. Imports hold it by default to protect deck checks under load. A hold exits 1 after commit and survives ordinary replay. In a quiet window run the publisher below or set `LCB_SEARCH_FULL_BUILD=allow` for one import.
 
-[Nightly CI](../../.github/workflows/nightly.yml) loads cards for tests. [LCB-361](https://linear.app/local-cardboard/issue/LCB-361) plans quiet-window publication after nightly imports, including held builds. That job isn't in place.
+On the live server a [timer](server.md#the-live-services) publishes at 4:30 am America/Chicago, including builds that imports held. Neither that server nor a nightly import schedule exists yet. [Nightly CI](../../.github/workflows/nightly.yml) only loads cards for tests.
 
 ### Publish pending imports
 
