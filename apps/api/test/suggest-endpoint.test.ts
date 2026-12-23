@@ -236,6 +236,43 @@ it("gives the later player their remaining time if the first wait expires", asyn
   }
 });
 
+// The third player joins the first's read, then the second's. Each ends with time left for the
+// third, whether Postgres cancels it at its limit or stalls past it and loses the connection.
+// The third read is real, so it has most of the 200 ms.
+it.each([
+  ["runs out of time", () => new DeadlineExceeded()],
+  [
+    "is lost too late to read again",
+    () => Object.assign(new Error("closed"), { code: "ECONNRESET" }),
+  ],
+])("gives each player their own 200 ms when a read they joined %s", async (_, error) => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const endsAt = (now: number) => () => {
+    clock.mockReturnValue(now);
+    return Promise.reject(error());
+  };
+  const reads = vi
+    .spyOn(database.db, "transaction")
+    .mockImplementationOnce(endsAt(200))
+    .mockImplementationOnce(endsAt(220));
+  const ask = (at: number) => {
+    clock.mockReturnValue(at);
+    return get(typed("lightnig bolt"));
+  };
+  try {
+    const earlier = Promise.allSettled([ask(0), ask(20)]);
+    const { late, body } = await ask(190);
+    expect(performance.now()).toBeLessThan(390);
+    expect(late).toBe(false);
+    expect(first(body)?.name).toBe("Lightning Bolt");
+    await earlier;
+    expect(reads).toHaveBeenCalledTimes(3);
+  } finally {
+    clock.mockRestore();
+    reads.mockRestore();
+  }
+});
+
 it("replaces one lost read for everyone waiting for the same name", async () => {
   const lost = Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
   const reads = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(lost);

@@ -221,13 +221,11 @@ impl<'q> Plan<'q> {
                 fuzzy.spelling_probes(word, w, 0, words.len(), any_non_stop);
             }
         }
-        british.clear();
-        let folded = if keys::british_normalize(self.typed_folded, &mut british) {
-            british
-        } else {
-            self.typed_folded.to_vec()
-        };
-        fuzzy.name_probes(&folded, words.len());
+        // Names are looked up as printed, most in American spelling and a few in British.
+        if keys::british_normalize(self.typed_folded, &mut british) {
+            fuzzy.name_probes(&british, words.len());
+        }
+        fuzzy.name_probes(self.typed_folded, words.len());
         fuzzy
     }
 }

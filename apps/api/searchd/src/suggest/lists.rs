@@ -12,8 +12,8 @@ use super::keys::{self, kind};
 use super::plan::{self, Fuzzy, Plan, name_probe, postings_taken, probe};
 use super::prefixes::{self, Prefixes};
 use super::rank::{
-    Acronym, Candidates, FirstWord, NameRow, PoolHit, WORD_LIST_ONE, WORD_LIST_OUT_OF_ORDER,
-    WORD_LIST_PART, WORD_LIST_WORD, WordHit,
+    Acronym, Candidates, FirstWord, NameRow, PoolHit, ROW_KIND_FLAVOR_NAME, WORD_LIST_ONE,
+    WORD_LIST_OUT_OF_ORDER, WORD_LIST_PART, WORD_LIST_WORD, WordHit,
 };
 use crate::layout::CardView;
 use crate::loaded;
@@ -402,9 +402,15 @@ fn read<'a>(
     }
     clock.check()?;
     candidates.infix = names.rows(&infix(names, plan, s));
+    // Another name after "The" isn't enough to skip the pool: the ranker may list its card
+    // by a name that only starts with the typed text, and misspellings after it.
+    let own_stripped = candidates
+        .the_stripped
+        .iter()
+        .any(|row| row.row_kind < ROW_KIND_FLAVOR_NAME);
     let runs = every
         || !plan.marked_words.is_empty()
-        || !(!exact.is_empty() || !stripped.is_empty() || spaced_prefix);
+        || !(!exact.is_empty() || own_stripped || spaced_prefix);
     if plan.has_fuzzy() && runs {
         clock.check()?;
         candidates.pool = fuzzy_pool(names, &plan.fuzzy(), s, clock)?;

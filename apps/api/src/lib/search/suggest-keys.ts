@@ -207,8 +207,9 @@ const BRITISH_SPELLINGS: { holds: string[]; spellings: [string, string][] }[] = 
 ];
 
 /**
- * Magic's names use American spelling. Returns null when the text has no British spelling.
- * The index keeps names as printed, and the suggester reads typed text with it.
+ * The text in American spelling, as most of Magic's names are printed. Returns null when it
+ * has no British spelling. The index keeps names as printed. A few are British, such as
+ * Gandalf the Grey, so the suggester tries typed text in both spellings.
  */
 export function britishNormalize(folded: string): string | null {
   if (folded.length < 4 || folded.length > MOST_KEY_LETTERS) return null;
@@ -256,9 +257,11 @@ const OTHER_BASIC_PRIOR = 150;
 const BASIC_LANDS = new Set(["Plains", "Island", "Swamp", "Mountain", "Forest"]);
 
 // EDHREC ranks no basic land, which would put Island behind every ranked card named
-// Island-something.
+// Island-something. A rank below zero is broken data, and the ranker's logarithm never ends
+// on one of -50 or less, so it counts as no rank, as it does in the search daemon.
 export function priorOf(prior: number | null, basicLand: boolean, name: string): number | null {
-  if (prior !== null || !basicLand) return prior;
+  if (prior !== null && prior >= 0) return prior;
+  if (!basicLand) return null;
   return BASIC_LANDS.has(name) ? BASIC_LAND_PRIOR : OTHER_BASIC_PRIOR;
 }
 

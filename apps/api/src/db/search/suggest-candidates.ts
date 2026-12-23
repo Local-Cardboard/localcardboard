@@ -5,7 +5,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { rows, type Db } from "@/db/query";
 import { cardNameIndex, cardNameMwkey, cardNameVkey, cardNameVocab } from "@/db/schema";
-import { KEY_KIND, keyRange, type RowKind } from "@/lib/search/suggest-keys";
+import { KEY_KIND, keyRange, ROW_KIND, type RowKind } from "@/lib/search/suggest-keys";
 import {
   COVERED_WORD_BONUS,
   LAST_WORD_BONUS,
@@ -135,7 +135,7 @@ function candidateQuery(plan: SuggestPlan, every: boolean): SQL {
     sql`p AS (SELECT i.row_id, i.named_rank, i.face, i.folded, i.row_kind FROM ${index}
       WHERE ${prefixed} AND i.folded <> ${text(tf)} AND ${pass}
       ORDER BY i.named_rank LIMIT ${lit(LIST_SIZE.prefix)})`,
-    sql`t AS (SELECT i.row_id, i.named_rank FROM ${index}
+    sql`t AS (SELECT i.row_id, i.named_rank, i.row_kind FROM ${index}
       WHERE i.the_stripped = ${text(tf)} AND ${pass})`,
     sql`spx AS (SELECT EXISTS (SELECT FROM ${index}
       WHERE ${prefixed} AND starts_with(i.spaced, ${text(plan.typedSpaced)})) AS found)`,
@@ -299,12 +299,15 @@ function infix(plan: SuggestPlan, pass: SQL): SQL[] {
 
 // The names a misspelled text may mean, scored by the typed words their words resemble
 // and by the whole text, best first. Skipped when a name is the typed text, or starts with
-// it word for word, since the ranker then lists no misspellings.
+// it word for word, or when a card's own name is the typed text after "The", since the
+// ranker then lists no misspellings. Another name after "The" isn't enough: the ranker may
+// list its card by a name that only starts with the typed text.
 function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
   const runs =
     every || plan.markedWords.length > 0
       ? sql`TRUE`
-      : sql`NOT (EXISTS (SELECT FROM e) OR EXISTS (SELECT FROM t) OR (SELECT found FROM spx))`;
+      : sql`NOT (EXISTS (SELECT FROM e) OR (SELECT found FROM spx)
+          OR EXISTS (SELECT FROM t WHERE row_kind < ${lit(ROW_KIND.flavorName)}))`;
   const probes = fuzzy.probes.map((probe, i) => ({
     i,
     word: probe.word,

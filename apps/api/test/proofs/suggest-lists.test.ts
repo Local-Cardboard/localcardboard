@@ -4,7 +4,8 @@
 // card it read for them, are compared with Postgres's. A normal run has 250 cards.
 // LCB_PROOFS=full has 2,600, enough to pass the 1,500 and 2,000 names where a list is read
 // another way.
-// Covers src/db/search/suggest-candidates.ts and searchd/src/suggest/lists.rs.
+// Covers src/db/search/suggest-candidates.ts and searchd/src/suggest/lists.rs, and both
+// rankers where a list or a spelling changes the answer.
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { suggestCandidates } from "@/db/search/suggest-candidates";
@@ -17,7 +18,7 @@ import {
   type SuggestQuery,
 } from "@/lib/search/suggest-plan";
 import { KEY_KIND, keyRange, ROW_KIND } from "@/lib/search/suggest-keys";
-import { WORD_LIST, type NameRow } from "@/lib/search/suggest-rank";
+import { rank, WORD_LIST, type NameRow } from "@/lib/search/suggest-rank";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import {
   closeDaemonDatabase,
@@ -54,6 +55,14 @@ function picks(seed: number) {
   };
 }
 
+// "dol rin" is the first card's other name without its "The". The card is listed by its own
+// name instead, which only starts with the text, so the second card may follow as a
+// misspelling.
+const OTHER_NAME_AFTER_THE: NamedCard[] = [
+  { name: "Dolrin Gale", rank: 10, otherNames: ["The Dol Rin"] },
+  { name: "Dul Rin", rank: 20 },
+];
+
 function madeUpCards(count: number): NamedCard[] {
   const below = picks(11);
   const word = () => WORDS[below(WORDS.length)]!;
@@ -71,7 +80,7 @@ function madeUpCards(count: number): NamedCard[] {
     rank: below(10) === 0 ? undefined : 1 + below(count),
     otherNames: below(12) === 0 ? [name(n)] : [],
   }));
-  return [...cards, ...SHARED_RANGE.map((name) => ({ name }))];
+  return [...cards, ...OTHER_NAME_AFTER_THE, ...SHARED_RANGE.map((name) => ({ name }))];
 }
 
 interface IndexedName {
@@ -134,6 +143,10 @@ function typedTexts(count: number): string[] {
     // Close to more words than are kept.
     "stola",
     "stoe stoli",
+    "dol rin",
+    // Slips beside a word in British spelling, as a few names are printed.
+    "grey strom",
+    "solr grey",
   ]);
   while (texts.size < count) {
     const { spaced } = names[below(names.length)]!;
@@ -260,7 +273,7 @@ describe("the lists a suggestion reads", () => {
   });
 
   it("leave out names without a marked word, or without the text an OR joins", LIMIT, async () => {
-    for (const text of typedTexts(FULL ? 300 : 15)) {
+    for (const text of typedTexts(FULL ? 300 : 18)) {
       const [first] = text.split(" ");
       for (const more of [{ markedWords: [first!, "s"] }, { joinedByOr: true, readWords: [] }]) {
         const plan = planOf(queryFor(text, more));
@@ -285,6 +298,21 @@ describe("the pool of names a misspelling may mean", () => {
       expect(pooled, typed).toEqual(expect.arrayContaining([...SHARED_RANGE]));
     }
   });
+
+  it(
+    "gives one answer in any order, and is left unread only when it can't change it",
+    LIMIT,
+    async () => {
+      for (const text of typedTexts(FULL ? 1_500 : 60)) {
+        const plan = planOf(queryFor(text));
+        const read = await suggestCandidates(database.db, plan, "once");
+        const { pool } = await suggestCandidates(database.db, plan, "all");
+        const answer = rank(plan, read, false);
+        expect(rank(plan, { ...read, pool }, false), text).toEqual(answer);
+        expect(rank(plan, { ...read, pool: pool.toReversed() }, false), text).toEqual(answer);
+      }
+    },
+  );
 });
 
 const gate = daemonTestGate("suggest-lists.test.ts");
@@ -294,7 +322,7 @@ describe.skipIf(gate.skip)("the daemon", () => {
     const daemon = await startSearchDaemon(gate.requireBinary(), "suggest-lists-");
     try {
       await verified(database, daemon.checkedGeneration());
-      const texts = typedTexts(FULL ? 1_500 : 20);
+      const texts = typedTexts(FULL ? 1_500 : 23);
       const answers = async () => {
         const all = [];
         for (const text of texts) {

@@ -22,14 +22,19 @@ interface WaitingNames {
 
 const waiting = new WeakMap<Db, Map<string, WaitingNames>>();
 
+// A lookup shared with an earlier player ends at that player's deadline, or loses its
+// connection too late to read again. A player with time left joins the next one, or starts
+// their own.
 async function fromPostgres(db: Db, text: string, deadline: number): Promise<SuggestResponse> {
-  const first = joinLookup(db, text, deadline);
-  try {
-    return await first.names;
-  } catch (error) {
-    if (first.deadline === deadline || !isTimedOut(error) || performance.now() >= deadline)
-      throw error;
-    return joinLookup(db, text, deadline).names;
+  for (;;) {
+    const lookup = joinLookup(db, text, deadline);
+    try {
+      return await lookup.names;
+    } catch (error) {
+      const endedEarly =
+        isTimedOut(error) || (lostConnection(error) && performance.now() >= lookup.deadline);
+      if (!endedEarly || lookup.deadline === deadline || performance.now() >= deadline) throw error;
+    }
   }
 }
 

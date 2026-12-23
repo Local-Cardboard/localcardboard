@@ -194,9 +194,7 @@ function fuzzyPlan(tf: string, allWords: string[]): FuzzyPlan {
   const anyNonStop = words.some((word) => !isStopword(word) && word.length >= 3);
   const probes: WordProbe[] = [];
   words.forEach((word, w) => {
-    const british = britishNormalize(word);
-    const spellings = british === null ? [word] : [british, word];
-    spellings.forEach((text, spelling) =>
+    spellingsOf(word).forEach((text, spelling) =>
       probes.push(...spellingProbes(text, w, spelling, words.length, anyNonStop)),
     );
   });
@@ -204,11 +202,18 @@ function fuzzyPlan(tf: string, allWords: string[]): FuzzyPlan {
   return {
     words,
     probes,
-    nameProbes: nameProbes(britishNormalize(tf) ?? tf, words.length),
+    nameProbes: spellingsOf(tf).flatMap((text) => nameProbes(text, words.length)),
     stopwordWords: words.map(isStopword),
     anyNonStop,
     lastWordPrefix: words.length >= 2 && last.length <= 4 ? last : null,
   };
+}
+
+// The American spelling first. Names are looked up as printed, most in that spelling and a
+// few in British.
+function spellingsOf(text: string): string[] {
+  const american = britishNormalize(text);
+  return american === null ? [text] : [american, text];
 }
 
 function spellingProbes(
