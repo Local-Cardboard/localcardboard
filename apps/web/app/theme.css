@@ -30,12 +30,12 @@
   --color-accent: #fbb040;
   --color-danger: #af2b25;
   --font-sans: var(--font-host-grotesk);
-  --font-title: var(--font-goudy-bookletter-1911);
+  --font-title: var(--font-barlow-condensed);
   --font-weight-normal: 400;
   --font-weight-semibold: 600;
-  --text-title: 1.5rem;
-  --text-title--line-height: 1.15;
-  --text-title--font-weight: 400;
+  --text-title: 1.6875rem;
+  --text-title--line-height: 1.1;
+  --text-title--font-weight: 600;
   --text-heading: 1.25rem;
   --text-heading--line-height: 1.35;
   --text-heading--font-weight: 600;

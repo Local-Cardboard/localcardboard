@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: Local Cardboard
-description: A hand-cut wordmark, a delicate serif and thin outlines on neutral gray. Anything from a shop sits on a warm area.
+description: A hand-cut wordmark, sturdy condensed card names and thin outlines on neutral gray. Anything from a shop sits on a warm area.
 omitted:
   - section: spacing
     reason: Tailwind's default spacing scale.
@@ -62,10 +62,10 @@ colors:
     danger: "{colors.red.300}"
 typography:
   title:
-    fontFamily: Goudy Bookletter 1911
-    fontSize: 24px
-    fontWeight: 400
-    lineHeight: 1.15
+    fontFamily: Barlow Condensed
+    fontSize: 27px
+    fontWeight: 600
+    lineHeight: 1.1
   heading:
     fontFamily: Host Grotesk
     fontSize: 20px
@@ -105,7 +105,7 @@ This file is the source of truth for how the site looks. `app/theme.css` is gene
 
 Players use the site to find Magic cards at nearby shops and compare prices, often on a phone. Keep search and navigation calm, and make prices compact and easy to compare.
 
-The look pairs the hand-cut wordmark with a delicate serif for card names. Outlines are thin and most surfaces are flat. Each kind of information keeps its own color area. Card images bring the color, so everything else is neutral gray apart from a warm area for shops and amber for highlights.
+The hand-cut wordmark is the one loud thing on the page. Card names are plain, sturdy and condensed, so long ones fit narrow result tiles. Outlines are thin and most surfaces are flat. Each kind of information keeps its own color area. Card images bring the color, so everything else is neutral gray apart from a warm area for shops and amber for highlights.
 
 The wordmark is `components/ui/logo.tsx`. It takes the color of the text around it.
 
@@ -160,7 +160,7 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 
 `text-title` goes with `font-title`. The other three use `font-sans`, which is already the default.
 
-- **title**: Goudy Bookletter 1911.
+- **title**: Barlow Condensed at weight 600.
   - Use: Card names.
 - **heading**: Host Grotesk at weight 600.
   - Use: Section headings.
@@ -169,7 +169,7 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 - **label**: Host Grotesk.
   - Use: Set codes and notes.
 
-Weights are `font-normal` (400) and `font-semibold` (600). Only Host Grotesk has both.
+Weights are `font-normal` (400) and `font-semibold` (600). Only Host Grotesk has both. Barlow Condensed is always 600.
 
 ## Layout
 
