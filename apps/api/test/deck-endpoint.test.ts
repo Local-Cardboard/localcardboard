@@ -1552,6 +1552,37 @@ describe("POST /api/deck with checks in progress", () => {
     }
   });
 
+  it("gives a slow upload a full check when a place is free", async () => {
+    let upload!: ReadableStreamDefaultController<Uint8Array>;
+    let slow!: ReadableStream<Uint8Array>;
+    const reading = new Promise<void>((resolve) => {
+      slow = new ReadableStream<Uint8Array>(
+        {
+          start: (controller) => {
+            upload = controller;
+          },
+          pull: () => resolve(),
+        },
+        { highWaterMark: 0 },
+      );
+    });
+    let clockMs = 1_000;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+    try {
+      const uploaded = post(slow);
+      await reading;
+      clockMs += 5_500;
+      upload.enqueue(new TextEncoder().encode(json({ list: distinctList() })));
+      upload.close();
+      expect(await uploaded).toMatchObject({
+        status: 200,
+        body: { shops: [{ covered: 2 }, {}, {}] },
+      });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("counts waiting players toward the two checks per client", async () => {
     vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
     const a = await holdSlots(2, clientHeaders("192.0.2.1"));

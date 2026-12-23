@@ -58,13 +58,15 @@ type DeckAdmission =
   | { kind: "busy" }
   | { kind: "aborted" };
 
-// Single decision point for admitting, waiting or refusing a deck check. Tracks the shared
-// check budget across waits and list reading, excluding upstream Moxfield fetch time.
+// Single decision point for admitting, waiting or refusing a deck check. The wait in line
+// and the check share one budget. A Moxfield fetch counts against neither. An upload counts
+// only against the wait, so a slow connection still gets a full check when a place is free.
 function createDeckAdmission(client: string | undefined, budget = DECK_TIME_LIMIT_MS) {
   const { line, byClient } = processWideSlots();
   const started = performance.now();
   const maxWaitMs = Math.min(budget, MAX_WAIT_MS);
   let excludedMs = 0;
+  let uploadMs = 0;
 
   const clientFull = () => client !== undefined && (byClient.get(client) ?? 0) >= SLOTS_PER_CLIENT;
 
@@ -114,11 +116,15 @@ function createDeckAdmission(client: string | undefined, budget = DECK_TIME_LIMI
     excludedMs += durationMs;
   }
 
-  function timeLeftMs() {
-    return started + excludedMs + budget - performance.now();
+  function excludeUpload(durationMs: number) {
+    uploadMs += durationMs;
   }
 
-  return { waitBeforeReading, reservePlace, excludeTime, timeLeftMs };
+  function timeLeftMs() {
+    return started + excludedMs + uploadMs + budget - performance.now();
+  }
+
+  return { waitBeforeReading, reservePlace, excludeTime, excludeUpload, timeLeftMs };
 }
 
 const deckRequest = z.strictObject({
@@ -283,8 +289,10 @@ export async function answerDeck(
   };
   let body: Awaited<ReturnType<typeof readJsonBody>>;
   const readHold = reserved ? setTimeout(releaseReserved, MAX_READ_HOLD_MS) : undefined;
+  const uploadStart = performance.now();
   try {
     body = await readJsonBody(request, MOST_BODY_BYTES);
+    admission.excludeUpload(performance.now() - uploadStart);
   } catch (error) {
     releaseReserved();
     throw error;
