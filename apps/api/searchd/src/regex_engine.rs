@@ -13,11 +13,19 @@
 //! The rewriting checks the pattern as PostgreSQL does and fails with PostgreSQL's own
 //! words ("brackets [] not balanced"), so a search can say why it ignored one.
 //!
-//! Classes follow PostgreSQL on glibc's `en_US.UTF-8`: `\w` is a letter (Unicode
+//! Classes follow PostgreSQL on glibc's `C.UTF-8` and `en_US.UTF-8`: `\w` is a letter (Unicode
 //! Alphabetic), a decimal digit or `_`; `\d` is 0-9; `\s` is glibc's whitespace, which
-//! leaves out the no-break spaces.
+//! leaves out the no-break spaces. A pattern that ignores case has each letter written out in
+//! both cases, because Rust's own folding also takes the Kelvin sign for a k and `ſ` for an s.
+//! One difference is left. In PostgreSQL, what a back reference finds must also match its
+//! group's own pattern, so `(k)\1` doesn't match a k and a Kelvin sign. Here it does.
+//!
+//! PostgreSQL settles what a group holds before it tries what follows, and forgets it when the
+//! group's part of the pattern repeats. `fancy_regex` tries every way and forgets nothing, so
+//! it could find more. A back reference where that may matter is refused as too complex.
 
 use std::fmt::Write;
+use std::sync::LazyLock;
 
 pub const BACKTRACK_LIMIT: usize = 50_000;
 const SIZE_LIMIT: usize = 16 << 20;
@@ -32,18 +40,89 @@ const SPACE_BODY: &str =
 pub fn is_space(c: char) -> bool {
     c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}')
 }
-const CASED: &str = r"\p{Lu}\p{Ll}\p{Lt}";
+/// glibc's letters: a digit of another script is one, though `0` isn't.
+const ALPHA_BODY: &str = r"\p{Alphabetic}[\p{Nd}--0-9]";
+const PRINT_BODY: &str = r"\p{Cc}\p{Cn}\x{2028}\x{2029}";
+/// A class no character is in, for one PostgreSQL reads that isn't Unicode's.
+const NEVER: &str = r"[^\x00-\x{10FFFF}]";
 const WORD_START: &str = r"\b{start}";
 const WORD_END: &str = r"\b{end}";
 /// PostgreSQL's most repetitions in a bound (DUPMAX).
 const MOST_REPEATS: u32 = 255;
 const MAX_PATTERN_BYTES: usize = 4096;
 const MAX_DEPTH: usize = 64;
+/// PostgreSQL's largest character code (CHR_MAX).
+const MOST_CODE: u32 = 0x7fff_fffe;
+
+/// PostgreSQL's names for characters, in order from each first one. A `/` parts two names.
+pub const CHARACTER_NAMES: [(char, &str); 3] = [
+    (
+        '\0',
+        "NUL SOH STX ETX EOT ENQ ACK BEL/alert BS/backspace HT/tab LF/newline VT/vertical-tab \
+         FF/form-feed CR/carriage-return SO SI DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN EM SUB ESC \
+         IS4/FS IS3/GS IS2/RS IS1/US space exclamation-mark quotation-mark number-sign \
+         dollar-sign percent-sign ampersand apostrophe left-parenthesis right-parenthesis \
+         asterisk plus-sign comma hyphen/hyphen-minus period/full-stop slash/solidus zero one \
+         two three four five six seven eight nine colon semicolon less-than-sign equals-sign \
+         greater-than-sign question-mark commercial-at",
+    ),
+    (
+        '[',
+        "left-square-bracket backslash/reverse-solidus right-square-bracket \
+         circumflex/circumflex-accent underscore/low-line grave-accent",
+    ),
+    (
+        '{',
+        "left-brace/left-curly-bracket vertical-line right-brace/right-curly-bracket tilde DEL",
+    ),
+];
+
+fn named_character(name: &str) -> Option<char> {
+    CHARACTER_NAMES.iter().find_map(|&(first, names)| {
+        let mut names = names.split(' ');
+        let at = names.position(|names| names.split('/').any(|each| each == name))?;
+        char::from_u32(first as u32 + at as u32)
+    })
+}
+
+/// A character's lowercase as glibc gives it to PostgreSQL: always one character, so `İ` is
+/// an `i`.
+pub fn lower(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// A character's uppercase as glibc gives it to PostgreSQL: always one character. Rust gives
+/// some letters two or three, of which a few Greek ones have a single one 8 or 9 further on.
+fn upper(c: char) -> char {
+    let mut upper = c.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(one), None) => one,
+        _ => ([8, 9].into_iter())
+            .filter_map(|on| char::from_u32(c as u32 + on))
+            .find(|&capital| lower(capital) == c)
+            .unwrap_or(c),
+    }
+}
+
+/// Every character that isn't its own lowercase and uppercase, in order, with both.
+static CASED: LazyLock<Vec<(char, [char; 2])>> = LazyLock::new(|| {
+    // No letter past this has a case.
+    ('\0'..='\u{1ffff}')
+        .map(|c| (c, [lower(c), upper(c)]))
+        .filter(|&(c, cases)| cases != [c, c])
+        .collect()
+});
+
+/// The characters whose lowercase is `c`.
+pub fn lowering_to(c: char) -> impl Iterator<Item = char> {
+    let itself = (lower(c) == c).then_some(c);
+    let others = (CASED.iter()).filter(move |&&(other, [lower, _])| other != c && lower == c);
+    itself.into_iter().chain(others.map(|&(other, _)| other))
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Translated {
     pub source: String,
-    pub icase: bool,
     pub backtracking: bool,
     pub linear_words: Option<String>,
     pub literal: Option<String>,
@@ -78,8 +157,10 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         backtracking: false,
         hard: false,
         words: Vec::new(),
-        groups_closed: Vec::new(),
-        groups_opened: 0,
+        groups: Vec::new(),
+        back_references: 0,
+        maybe_named: 0,
+        unsure: false,
         around: 0,
         depth: 0,
         literal: Literal::default(),
@@ -103,21 +184,24 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
     }
     if quoted {
         for &c in &chars[parser.at..] {
-            parser.literal.char(c);
-            push_char(&mut parser.out, c);
+            parser.char(c);
         }
     } else {
-        parser.alternation()?;
+        let (width, _) = parser.alternation()?;
         if parser.at < chars.len() {
             return Err(PARENS);
         }
+        // With a back reference, PostgreSQL can miss an empty match at the end of a text.
+        parser.unsure |= parser.back_references > 0 && width.least == 0;
+    }
+    if parser.unsure {
+        return Err(COMPLEX);
     }
     let icase = parser.icase;
     let linear_words = parser.linear_words();
     let (literal, pure) = parser.literal.finish(icase);
     Ok(Translated {
         source: parser.out,
-        icase,
         backtracking: parser.backtracking,
         linear_words,
         literal,
@@ -125,11 +209,76 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
     })
 }
 
-#[derive(PartialEq)]
+/// How many characters an item can match, at least and at most. `u32::MAX` is no limit.
+#[derive(Clone, Copy, PartialEq)]
+struct Width {
+    least: u32,
+    most: u32,
+}
+
+impl Width {
+    const NONE: Width = Width { least: 0, most: 0 };
+    const ONE: Width = Width { least: 1, most: 1 };
+
+    fn is_fixed(self) -> bool {
+        self.least == self.most
+    }
+
+    fn then(self, next: Width) -> Width {
+        Width {
+            least: self.least.saturating_add(next.least),
+            most: self.most.saturating_add(next.most),
+        }
+    }
+
+    fn or(self, other: Width) -> Width {
+        Width {
+            least: self.least.min(other.least),
+            most: self.most.max(other.most),
+        }
+    }
+
+    fn times(self, low: u32, high: u32) -> Width {
+        Width {
+            least: self.least.saturating_mul(low),
+            most: self.most.saturating_mul(high),
+        }
+    }
+}
+
+/// What a closed group holds once the pattern gets past it.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    /// The same text here as in PostgreSQL.
+    Text,
+    /// The same text, or nothing in both, which no back reference matches.
+    MaybeNothing,
+    /// Perhaps text PostgreSQL wouldn't have there.
+    Unsure,
+}
+
+#[derive(Clone, Copy)]
+struct Group {
+    width: Width,
+    holds: Holds,
+}
+
 enum Atom {
-    Quantifiable,
+    /// Something a quantifier may follow, with the number of the group it names if it's a
+    /// back reference.
+    Item {
+        width: Width,
+        names: Option<usize>,
+    },
     Constraint,
-    Nothing,
+}
+
+impl Atom {
+    const CHARACTER: Atom = Atom::item(Width::ONE);
+
+    const fn item(width: Width) -> Atom {
+        Atom::Item { width, names: None }
+    }
 }
 
 #[derive(Default)]
@@ -191,8 +340,13 @@ struct Parser<'p> {
     backtracking: bool,
     hard: bool,
     words: Vec<(std::ops::Range<usize>, &'static str)>,
-    groups_closed: Vec<bool>,
-    groups_opened: usize,
+    /// The groups opened so far, each None until it closes.
+    groups: Vec<Option<Group>>,
+    back_references: usize,
+    /// The latest group a back reference names that may hold nothing, by number.
+    maybe_named: usize,
+    /// Whether a back reference may find other text than PostgreSQL's would.
+    unsure: bool,
     around: usize,
     depth: usize,
     literal: Literal,
@@ -233,90 +387,166 @@ impl Parser<'_> {
         Some(out)
     }
 
-    fn alternation(&mut self) -> Result<(), Problem> {
-        loop {
-            self.branch()?;
-            match self.peek() {
-                Some('|') => {
-                    self.at += 1;
-                    self.out.push('|');
-                    if self.top() {
-                        self.literal.alternated = true;
-                    }
-                }
-                _ => return Ok(()),
+    /// Reads branches up to the end of the group they're in. Gives their width, and whether
+    /// the text they match settles what each of their items matches.
+    fn alternation(&mut self) -> Result<(Width, bool), Problem> {
+        let first = self.groups.len();
+        let (mut width, mut settled) = self.branch()?;
+        while self.peek() == Some('|') {
+            self.at += 1;
+            self.out.push('|');
+            if self.top() {
+                self.literal.alternated = true;
             }
+            // Where a later branch matches, the groups of those before it hold nothing.
+            for group in self.groups[first..].iter_mut().flatten() {
+                if group.holds == Holds::Text {
+                    group.holds = Holds::MaybeNothing;
+                }
+            }
+            width = width.or(self.branch()?.0);
+            settled = false;
         }
+        Ok((width, settled))
     }
 
-    fn branch(&mut self) -> Result<(), Problem> {
+    fn branch(&mut self) -> Result<(Width, bool), Problem> {
+        let mut width = Width::NONE;
+        let mut varied = 0;
         loop {
+            self.skip_comments();
             match self.peek() {
-                None | Some('|') => return Ok(()),
+                None | Some('|') => return Ok((width, varied < 2)),
                 Some(')') => {
                     if self.depth == 0 {
                         return Err(PARENS);
                     }
-                    return Ok(());
+                    return Ok((width, varied < 2));
                 }
                 _ => {}
             }
             if self.quantifier_here() {
                 return Err(QUANTIFIER);
             }
-            let atom = self.atom()?;
+            let start = Start {
+                out: self.out.len(),
+                groups: self.groups.len(),
+                back_references: self.back_references,
+            };
+            let Atom::Item {
+                width: mut item,
+                names,
+            } = self.atom()?
+            else {
+                continue;
+            };
+            self.skip_comments();
+            // A back reference that doesn't repeat is as long as its group, so it leaves no
+            // more ways to split the text.
+            let mut follows_group = names.is_some();
             if self.quantifier_here() {
-                if atom != Atom::Quantifiable {
-                    return Err(QUANTIFIER);
-                }
-                self.quantifier()?;
-                if self.quantifier_here() {
-                    return Err(QUANTIFIER);
-                }
+                item = self.quantifier(item, &start, names)?;
+                follows_group = false;
             }
+            width = width.then(item);
+            varied += usize::from(!item.is_fixed() && !follows_group);
+        }
+    }
+
+    /// Skips comments, which may stand between an item and its quantifier. One that nothing
+    /// closes runs to the end.
+    fn skip_comments(&mut self) {
+        while self.chars[self.at..].starts_with(&['(', '?', '#']) {
+            let rest = &self.chars[self.at..];
+            let close = rest.iter().position(|&c| c == ')');
+            self.at += close.map_or(rest.len(), |close| close + 1);
         }
     }
 
     fn quantifier_here(&self) -> bool {
         match self.peek() {
             Some('*' | '+' | '?') => true,
-            Some('{') => self.bound_here(),
+            Some('{') => self.peek_at(1).is_some_and(|c| c.is_ascii_digit()),
             _ => false,
         }
     }
 
-    fn bound_here(&self) -> bool {
-        match self.peek_at(1) {
-            Some(c) if c.is_ascii_digit() => true,
-            Some(',') => self.peek_at(2).is_some_and(|c| c.is_ascii_digit()),
-            _ => false,
-        }
-    }
-
-    fn quantifier(&mut self) -> Result<(), Problem> {
-        let c = self.peek().unwrap();
-        if c == '{' {
-            let (low, high) = self.bound()?;
-            if self.top() {
-                self.literal.quantified(low >= 1);
-            }
-            match high {
-                Some(high) if high == low => write!(self.out, "{{{low}}}").unwrap(),
-                Some(high) => write!(self.out, "{{{low},{high}}}").unwrap(),
-                None => write!(self.out, "{{{low},}}").unwrap(),
-            }
-        } else {
-            self.at += 1;
-            if self.top() {
-                self.literal.quantified(c == '+');
-            }
-            self.out.push(c);
-        }
+    /// Reads a quantifier and gives the width of the item it repeats, which began at `start`.
+    fn quantifier(
+        &mut self,
+        item: Width,
+        start: &Start,
+        names: Option<usize>,
+    ) -> Result<Width, Problem> {
+        let from = self.at;
+        self.at += 1;
+        let (low, high) = match self.chars[from] {
+            '*' => (0, u32::MAX),
+            '+' => (1, u32::MAX),
+            '?' => (0, 1),
+            _ => self.bound()?,
+        };
         if self.peek() == Some('?') {
             self.at += 1;
-            self.out.push('?');
         }
-        Ok(())
+        if self.top() {
+            self.literal.quantified(low >= 1);
+        }
+        self.settle_groups(item, start, low, high);
+        if item.most > 0 {
+            match high {
+                u32::MAX => write!(self.out, "{{{low},}}").unwrap(),
+                _ => write!(self.out, "{{{low},{high}}}").unwrap(),
+            }
+        } else if low == 0 {
+            // `fancy_regex` can't repeat what only ever matches nothing.
+            self.out.insert_str(start.out, "(?:");
+            self.out.push_str("|)");
+            for (range, _) in &mut self.words {
+                if range.start >= start.out {
+                    *range = range.start + 3..range.end + 3;
+                }
+            }
+        }
+        match names {
+            // PostgreSQL fails a back reference to a group that holds nothing even where it
+            // may repeat no times. This passes only if the group holds something.
+            Some(number) if low == 0 && high > 0 => {
+                write!(self.out, "(?({number}))").unwrap();
+            }
+            Some(_) => {}
+            // It also fails other items with a back reference in them if the last of the
+            // repeats they need would match nothing.
+            None => {
+                let refers = self.back_references > start.back_references;
+                self.unsure |= refers && low > 1 && item.least == 0;
+            }
+        }
+        Ok(item.times(low, high))
+    }
+
+    /// Works out what the groups in an item hold once it has repeated.
+    fn settle_groups(&mut self, item: Width, start: &Start, low: u32, high: u32) {
+        if (low, high) == (1, 1) {
+            return;
+        }
+        if high > 1 && self.maybe_named > start.groups {
+            // The back reference is in the item too, and could find text of an earlier repeat.
+            self.unsure = true;
+        }
+        for group in self.groups[start.groups..].iter_mut().flatten() {
+            let settled = item.least > 0
+                && match high {
+                    0 | 1 => group.holds != Holds::Unsure,
+                    // Only repeats of one width can divide a text in just one way.
+                    _ => group.holds == Holds::Text && item.is_fixed(),
+                };
+            group.holds = match (settled, low) {
+                (false, _) => Holds::Unsure,
+                (true, 0) => Holds::MaybeNothing,
+                (true, _) => Holds::Text,
+            };
+        }
     }
 
     fn number(&mut self) -> Option<u32> {
@@ -331,25 +561,23 @@ impl Parser<'_> {
         (self.at > start).then_some(value)
     }
 
-    fn bound(&mut self) -> Result<(u32, Option<u32>), Problem> {
-        self.at += 1;
-        let low = self.number();
+    fn bound(&mut self) -> Result<(u32, u32), Problem> {
+        let low = self.number().unwrap_or(0);
         let high = if self.peek() == Some(',') {
             self.at += 1;
             self.number()
         } else {
-            Some(low.unwrap_or(0))
+            Some(low)
         };
         match self.peek() {
             Some('}') => self.at += 1,
             None => return Err(BRACES),
             Some(_) => return Err(REPEATS),
         }
-        let low = low.unwrap_or(0);
         if low > MOST_REPEATS || high.is_some_and(|h| h > MOST_REPEATS || h < low) {
             return Err(REPEATS);
         }
-        Ok((low, high))
+        Ok((low, high.unwrap_or(u32::MAX)))
     }
 
     fn atom(&mut self) -> Result<Atom, Problem> {
@@ -361,7 +589,7 @@ impl Parser<'_> {
                 self.end_literal();
                 self.out
                     .push_str(if self.lines { r"[^\n]" } else { r"(?s:.)" });
-                Ok(Atom::Quantifiable)
+                Ok(Atom::CHARACTER)
             }
             '^' => {
                 self.end_literal();
@@ -377,7 +605,7 @@ impl Parser<'_> {
             '\\' => self.escape(),
             c => {
                 self.char(c);
-                Ok(Atom::Quantifiable)
+                Ok(Atom::CHARACTER)
             }
         }
     }
@@ -392,7 +620,12 @@ impl Parser<'_> {
         if self.top() {
             self.literal.char(c);
         }
-        push_char(&mut self.out, c);
+        match [lower(c), upper(c)] {
+            [lower, upper] if self.icase && lower != upper => {
+                write!(self.out, "[{lower}{upper}]").unwrap();
+            }
+            _ => push_char(&mut self.out, c),
+        }
     }
 
     fn group(&mut self) -> Result<Atom, Problem> {
@@ -400,28 +633,17 @@ impl Parser<'_> {
             return Err(COMPLEX);
         }
         self.end_literal();
-        let mut atom = Atom::Quantifiable;
         let mut capture = false;
         let mut lookaround = false;
         if self.peek() == Some('?') {
             let rest: String = self.chars[self.at..].iter().take(3).collect();
-            let opener = [":", "=", "!", "<=", "<!", "#"]
+            let opener = [":", "=", "!", "<=", "<!"]
                 .into_iter()
                 .find(|o| rest[1..].starts_with(o))
                 .ok_or(QUANTIFIER)?;
             self.at += 1 + opener.len();
-            if opener == "#" {
-                while let Some(c) = self.peek() {
-                    self.at += 1;
-                    if c == ')' {
-                        return Ok(Atom::Nothing);
-                    }
-                }
-                return Err(PARENS);
-            }
             if opener != ":" {
                 lookaround = true;
-                atom = Atom::Constraint;
                 self.backtracking = true;
                 self.hard = true;
             }
@@ -433,16 +655,14 @@ impl Parser<'_> {
             capture = true;
             self.out.push('(');
         }
-        let number = if capture {
-            self.groups_opened += 1;
-            self.groups_closed.push(false);
-            Some(self.groups_opened)
-        } else {
-            None
-        };
+        let own = self.groups.len();
+        if capture {
+            self.groups.push(None);
+        }
+        let inner = self.groups.len();
         self.depth += 1;
         self.around += usize::from(lookaround);
-        self.alternation()?;
+        let (width, settled) = self.alternation()?;
         if self.peek() != Some(')') {
             return Err(PARENS);
         }
@@ -450,10 +670,22 @@ impl Parser<'_> {
         self.depth -= 1;
         self.around -= usize::from(lookaround);
         self.out.push(')');
-        if let Some(number) = number {
-            self.groups_closed[number - 1] = true;
+        if !settled {
+            for group in self.groups[inner..].iter_mut().flatten() {
+                group.holds = Holds::Unsure;
+            }
         }
-        Ok(atom)
+        if capture {
+            self.groups[own] = Some(Group {
+                width,
+                holds: Holds::Text,
+            });
+        }
+        Ok(if lookaround {
+            Atom::Constraint
+        } else {
+            Atom::item(width)
+        })
     }
 
     fn escape(&mut self) -> Result<Atom, Problem> {
@@ -464,7 +696,7 @@ impl Parser<'_> {
         let class = |parser: &mut Parser, class: &str| {
             parser.end_literal();
             parser.out.push_str(class);
-            Ok(Atom::Quantifiable)
+            Ok(Atom::CHARACTER)
         };
         let constraint = |parser: &mut Parser, regex: String, ascii: &'static str| {
             parser.end_literal();
@@ -500,88 +732,119 @@ impl Parser<'_> {
                 self.out.push_str(r"\z");
                 Ok(Atom::Constraint)
             }
-            '1'..='9' => self.backref(c),
             _ => {
-                let entry = self.char_entry(c)?;
-                if c.is_ascii_alphanumeric() {
-                    self.end_literal();
-                    push_char(&mut self.out, entry);
-                } else {
-                    self.char(entry);
+                if let Some(number) = self.named_group(c) {
+                    return self.back_reference(number);
                 }
-                Ok(Atom::Quantifiable)
+                match char::from_u32(self.char_entry(c)?) {
+                    Some(c) => self.char(c),
+                    None => {
+                        self.end_literal();
+                        self.out.push_str(NEVER);
+                    }
+                }
+                Ok(Atom::CHARACTER)
             }
         }
     }
 
-    fn backref(&mut self, first: char) -> Result<Atom, Problem> {
-        let mut number = first.to_digit(10).unwrap() as usize;
-        while let Some(d) = self.peek().and_then(|c| c.to_digit(10)) {
-            let longer = number * 10 + d as usize;
-            if longer > self.groups_opened || !self.groups_closed[longer - 1] {
-                break;
-            }
-            number = longer;
-            self.at += 1;
+    /// The group a back reference names, given its first digit, or None if this is another
+    /// escape. As in PostgreSQL, one digit always names a group, and more do if that many
+    /// groups have opened. Otherwise they're a character in octal.
+    fn named_group(&mut self, first: char) -> Option<usize> {
+        if !('1'..='9').contains(&first) {
+            return None;
         }
-        if self.around > 0 || number > self.groups_opened || !self.groups_closed[number - 1] {
+        let after_first = self.at;
+        self.at -= 1;
+        let number = self.digits(10, 1, 255).ok()? as usize;
+        if self.at == after_first || (1..=self.groups.len()).contains(&number) {
+            return Some(number);
+        }
+        self.at = after_first;
+        None
+    }
+
+    fn back_reference(&mut self, number: usize) -> Result<Atom, Problem> {
+        let group = self.groups.get(number - 1).copied().flatten();
+        let Some(group) = group.filter(|_| self.around == 0) else {
             return Err(BACKREF);
-        }
+        };
         self.end_literal();
         self.backtracking = true;
         self.hard = true;
-        write!(self.out, r"(?:\{number})").unwrap();
-        Ok(Atom::Quantifiable)
+        self.back_references += 1;
+        match group.holds {
+            Holds::Text => {}
+            Holds::MaybeNothing => self.maybe_named = self.maybe_named.max(number),
+            Holds::Unsure => self.unsure = true,
+        }
+        let options = if self.icase { "i" } else { "" };
+        write!(self.out, r"(?{options}:\{number})").unwrap();
+        Ok(Atom::Item {
+            width: group.width,
+            names: Some(number),
+        })
     }
 
-    fn char_entry(&mut self, c: char) -> Result<char, Problem> {
-        let hex = |parser: &mut Parser, most: usize, exact: bool| -> Result<char, Problem> {
-            let start = parser.at;
-            while parser.at - start < most && parser.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
-                parser.at += 1;
+    /// Reads digits as PostgreSQL does, which lets a long number wrap around.
+    fn digits(&mut self, base: u32, least: usize, most: usize) -> Result<u32, Problem> {
+        let start = self.at;
+        let mut value = 0u32;
+        while self.at - start < most
+            && let Some(digit) = self.peek().and_then(|c| c.to_digit(base))
+        {
+            value = value.wrapping_mul(base).wrapping_add(digit);
+            self.at += 1;
+        }
+        if self.at - start < least {
+            return Err(ESCAPE);
+        }
+        Ok(value)
+    }
+
+    /// The code of the character an escape stands for, which may be past Unicode's last.
+    fn char_entry(&mut self, c: char) -> Result<u32, Problem> {
+        let hex = |parser: &mut Parser, least: usize, most: usize| {
+            let code = parser.digits(16, least, most)?;
+            if code <= MOST_CODE {
+                Ok(code)
+            } else {
+                Err(ESCAPE)
             }
-            let digits: String = parser.chars[start..parser.at].iter().collect();
-            if digits.is_empty() || (exact && digits.len() != most) {
-                return Err(ESCAPE);
-            }
-            let value = u32::from_str_radix(&digits, 16).unwrap_or(u32::MAX);
-            Ok(char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER))
         };
         Ok(match c {
-            'a' => '\x07',
-            'b' => '\x08',
-            'B' => '\\',
-            'e' => '\x1b',
-            'f' => '\x0c',
-            'n' => '\n',
-            'r' => '\r',
-            't' => '\t',
-            'v' => '\x0b',
+            'a' => 0x07,
+            'b' => 0x08,
+            'B' => u32::from('\\'),
+            'e' => 0x1b,
+            'f' => 0x0c,
+            'n' => u32::from('\n'),
+            'r' => u32::from('\r'),
+            't' => u32::from('\t'),
+            'v' => 0x0b,
             'c' => {
                 let Some(next) = self.peek() else {
                     return Err(ESCAPE);
                 };
                 self.at += 1;
-                char::from_u32(next as u32 & 0x1f).unwrap()
+                u32::from(next) & 0x1f
             }
-            'x' => hex(self, 8, false)?,
-            'u' => hex(self, 4, true)?,
-            'U' => hex(self, 8, true)?,
-            '0' => {
-                let mut value = 0u32;
-                for _ in 0..2 {
-                    match self.peek().and_then(|c| c.to_digit(8)) {
-                        Some(d) => {
-                            value = value * 8 + d;
-                            self.at += 1;
-                        }
-                        None => break,
-                    }
+            'x' => hex(self, 1, 255)?,
+            'u' => hex(self, 4, 4)?,
+            'U' => hex(self, 8, 8)?,
+            '0'..='9' => {
+                self.at -= 1;
+                let code = self.digits(8, 1, 3)?;
+                if code > 0xff {
+                    self.at -= 1;
+                    code >> 3
+                } else {
+                    code
                 }
-                char::from_u32(value).unwrap()
             }
             c if c.is_ascii_alphanumeric() => return Err(ESCAPE),
-            c => c,
+            c => u32::from(c),
         })
     }
 
@@ -606,56 +869,53 @@ impl Parser<'_> {
             self.at += 1;
         }
         let mut body = String::new();
-        let mut first = true;
-        loop {
-            let Some(c) = self.peek() else {
-                return Err(BRACKETS);
-            };
-            if c == ']' && !first {
-                self.at += 1;
-                break;
-            }
-            first = false;
-            let item = self.bracket_item()?;
-            let range_follows =
-                self.peek() == Some('-') && self.peek_at(1).is_some_and(|c| c != ']');
-            match item {
-                Item::Char(start) if range_follows => {
-                    self.at += 1;
-                    let Item::Char(end) = self.bracket_item()? else {
-                        return Err(RANGE);
-                    };
-                    if end < start {
-                        return Err(RANGE);
-                    }
-                    push_char(&mut body, start);
-                    body.push('-');
-                    push_char(&mut body, end);
-                    if self.peek() == Some('-') && self.peek_at(1).is_some_and(|c| c != ']') {
-                        return Err(RANGE);
-                    }
-                }
-                Item::Class(_) if range_follows => return Err(RANGE),
-                Item::Char(c) => push_char(&mut body, c),
+        let first = self.at;
+        while self.peek() != Some(']') || self.at == first {
+            match self.bracket_item(self.at == first)? {
+                Item::Dash => return Err(RANGE),
                 Item::Class(class) => body.push_str(&class),
+                Item::Char(start) => {
+                    let mut end = start;
+                    if self.dash_here() {
+                        self.at += 1;
+                        // A class can't end a range, even one that has a fault of its own.
+                        if self.peek() == Some('[') && matches!(self.peek_at(1), Some(':' | '=')) {
+                            return Err(RANGE);
+                        }
+                        end = match self.bracket_item(false)? {
+                            Item::Char(end) => end,
+                            Item::Dash => u32::from('-'),
+                            Item::Class(_) => return Err(RANGE),
+                        };
+                        if end < start {
+                            return Err(RANGE);
+                        }
+                    }
+                    self.push_range(&mut body, start, end);
+                }
             }
         }
-        if negated && self.lines {
-            body.push_str(r"\n");
-        }
-        if negated {
-            write!(self.out, "[^{body}]").unwrap();
-        } else {
-            write!(self.out, "[{body}]").unwrap();
-        }
-        Ok(Atom::Quantifiable)
+        self.at += 1;
+        let not = if negated { "^" } else { "" };
+        let line = if negated && self.lines { r"\n" } else { "" };
+        write!(self.out, "[{not}{body}{line}]").unwrap();
+        Ok(Atom::CHARACTER)
     }
 
-    fn bracket_item(&mut self) -> Result<Item, Problem> {
+    /// Whether a `-` here is a range's, and not the last character in the brackets.
+    fn dash_here(&self) -> bool {
+        self.peek() == Some('-') && self.peek_at(1) != Some(']')
+    }
+
+    fn bracket_item(&mut self, first: bool) -> Result<Item, Problem> {
+        let dash = self.dash_here() && !first;
         let Some(c) = self.peek() else {
             return Err(BRACKETS);
         };
         self.at += 1;
+        if dash {
+            return Ok(Item::Dash);
+        }
         if c == '[' && matches!(self.peek(), Some(':' | '.' | '=')) {
             let kind = self.peek().unwrap();
             self.at += 1;
@@ -673,52 +933,98 @@ impl Parser<'_> {
                 return self.posix_class(&name).map(Item::Class);
             }
             let mut chars = name.chars();
-            return match (chars.next(), chars.next()) {
-                (Some(c), None) => Ok(Item::Char(c)),
-                _ => Err(COLLATING),
+            let code = match (chars.next(), chars.next()) {
+                (Some(c), None) => u32::from(c),
+                _ => named_character(&name).ok_or(COLLATING)?.into(),
             };
+            if kind == '.' {
+                return Ok(Item::Char(code));
+            }
+            // Unlike a character, an equivalence class can't start or end a range.
+            let mut class = String::new();
+            self.push_range(&mut class, code, code);
+            return Ok(Item::Class(class));
         }
         if c != '\\' {
-            return Ok(Item::Char(c));
+            return Ok(Item::Char(c.into()));
         }
         let Some(next) = self.peek() else {
-            return Err(BRACKETS);
+            return Err(ESCAPE);
         };
         self.at += 1;
         Ok(match next {
             'd' => Item::Class("0-9".into()),
+            'D' => Item::Class("[^0-9]".into()),
             's' => Item::Class(SPACE_BODY.into()),
+            'S' => Item::Class(format!("[^{SPACE_BODY}]")),
             'w' => Item::Class(WORD_BODY.into()),
-            'D' | 'S' | 'W' => return Err(ESCAPE),
+            'W' => Item::Class(NOT_WORD.into()),
+            next if self.named_group(next).is_some() => return Err(ESCAPE),
             next => Item::Char(self.char_entry(next)?),
         })
     }
 
+    /// Adds the characters from one code to another to a class, and their other cases if the
+    /// pattern ignores case.
+    fn push_range(&self, class: &mut String, start: u32, end: u32) {
+        // The codes of surrogates are no characters either.
+        let first = char::from_u32(start).or((start < 0xe000).then_some('\u{e000}'));
+        let last = char::from_u32(end).unwrap_or(if end < 0xe000 { '\u{d7ff}' } else { char::MAX });
+        let Some(first) = first.filter(|&first| first <= last) else {
+            class.push_str(NEVER);
+            return;
+        };
+        push_char(class, first);
+        if first < last {
+            class.push('-');
+            push_char(class, last);
+        }
+        if self.icase {
+            let from = CASED.partition_point(|&(c, _)| c < first);
+            let cased = CASED[from..].iter().take_while(|&&(c, _)| c <= last);
+            for case in cased.flat_map(|&(_, cases)| cases) {
+                if !(first..=last).contains(&case) {
+                    push_char(class, case);
+                }
+            }
+        }
+    }
+
     fn posix_class(&self, name: &str) -> Result<String, Problem> {
         Ok(match name {
-            "alpha" => r"\p{Alphabetic}".into(),
+            "upper" | "lower" if self.icase => ALPHA_BODY.into(),
+            "alpha" => ALPHA_BODY.into(),
             "digit" => "0-9".into(),
             "alnum" => r"\p{Alphabetic}\p{Nd}".into(),
-            "upper" if self.icase => CASED.into(),
-            "upper" => r"\p{Lu}".into(),
-            "lower" if self.icase => CASED.into(),
-            "lower" => r"\p{Ll}".into(),
+            "upper" => r"\p{Uppercase}\p{Lt}".into(),
+            "lower" => r"\p{Lowercase}ǅǈǋǲ".into(),
             "space" => SPACE_BODY.into(),
             "blank" => r" \t".into(),
-            "punct" => r"\p{P}\p{S}".into(),
+            "punct" => format!(r"[^{PRINT_BODY}{SPACE_BODY}\p{{Alphabetic}}\p{{Nd}}]"),
             "xdigit" => "0-9A-Fa-f".into(),
             "cntrl" => r"\p{Cc}".into(),
-            "print" => r"[^\p{C}]".into(),
-            "graph" => format!(r"[^\p{{C}}{SPACE_BODY}]"),
+            "print" => format!("[^{PRINT_BODY}]"),
+            "graph" => format!("[^{PRINT_BODY}{SPACE_BODY}]"),
             "word" => WORD_BODY.into(),
+            "ascii" => r"\x00-\x7F".into(),
             _ => return Err(CLASS),
         })
     }
 }
 
+/// Where an item began, and what came before it.
+struct Start {
+    out: usize,
+    groups: usize,
+    back_references: usize,
+}
+
 enum Item {
-    Char(char),
+    /// A character's code.
+    Char(u32),
     Class(String),
+    /// A `-` with no character before it to start a range.
+    Dash,
 }
 
 fn push_char(out: &mut String, c: char) {
@@ -770,13 +1076,9 @@ pub struct TooSlow;
 
 impl Engine {
     pub fn compile(t: &Translated) -> Result<Engine, CompileError> {
-        let source = if t.icase {
-            format!("(?i){}", t.source)
-        } else {
-            t.source.clone()
-        };
         if t.backtracking {
-            fancy_regex::RegexBuilder::new(&source)
+            fancy_regex::RegexBuilder::new(&t.source)
+                .backref_fold(Some(lower))
                 .backtrack_limit(BACKTRACK_LIMIT)
                 .delegate_size_limit(SIZE_LIMIT)
                 .delegate_dfa_size_limit(DFA_SIZE_LIMIT)
@@ -791,16 +1093,31 @@ impl Engine {
                     e => CompileError::Invalid(e.to_string()),
                 })
         } else {
-            regex::bytes::RegexBuilder::new(&source)
-                .size_limit(SIZE_LIMIT)
-                .dfa_size_limit(DFA_SIZE_LIMIT)
-                .build()
-                .map(Engine::Linear)
-                .map_err(|e| match e {
-                    regex::Error::CompiledTooBig(_) => CompileError::TooBig,
-                    e => CompileError::Invalid(e.to_string()),
-                })
+            Engine::linear(&t.source)
         }
+    }
+
+    fn linear(source: &str) -> Result<Engine, CompileError> {
+        regex::bytes::RegexBuilder::new(source)
+            .size_limit(SIZE_LIMIT)
+            .dfa_size_limit(DFA_SIZE_LIMIT)
+            .build()
+            .map(Engine::Linear)
+            .map_err(|e| match e {
+                regex::Error::CompiledTooBig(_) => CompileError::TooBig,
+                e => CompileError::Invalid(e.to_string()),
+            })
+    }
+
+    /// Finds a text as PostgreSQL's ILIKE does, which compares lowercase with lowercase.
+    pub fn of_text(text: &str) -> Result<Engine, CompileError> {
+        let mut source = String::new();
+        for c in text.chars().map(lower) {
+            source.push('[');
+            lowering_to(c).for_each(|c| push_char(&mut source, c));
+            source.push(']');
+        }
+        Engine::linear(&source)
     }
 
     pub fn is_match(&self, text: &[u8]) -> Result<bool, TooSlow> {

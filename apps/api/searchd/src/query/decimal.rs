@@ -7,10 +7,9 @@ use super::{Res, fail};
 /// Past any `i64` either side of 0, so a clamped price never equals a stored one.
 const CENTS_CAP: i128 = 100_000_000_000_000_000_000;
 
-const LIMB: u64 = 1_000_000_000;
-
 /// A typed number compared exactly, as Postgres compares `numeric`, though the snapshot
-/// holds stats as `f64` and prices as `i64` cents.
+/// holds stats as `f64` and prices as `i64` cents. An `f64` stands for the shortest decimal
+/// that reads back as it, so a stat of 0.1 is 0.1.
 #[derive(Clone, Copy)]
 pub struct ExactNumber {
     /// The nearest `f64`, or the largest finite one when the number is larger still.
@@ -77,7 +76,7 @@ impl ExactNumber {
             let zero = int.is_empty() && frac.is_empty();
             (0.0, if zero { 0 } else { sign })
         } else {
-            let (f_int, f_frac) = exact_digits(nearest);
+            let (f_int, f_frac) = shortest_digits(nearest);
             let magnitude = int
                 .len()
                 .cmp(&f_int.len())
@@ -107,7 +106,7 @@ impl ExactNumber {
         } else if x.fract() == 0.0 && x.abs() < 1e18 {
             (x as i128 * 100, 0)
         } else {
-            let (int, frac) = exact_digits(x);
+            let (int, frac) = shortest_digits(x);
             cents_of(x < 0.0, &int, &frac)
         };
         ExactNumber {
@@ -165,83 +164,13 @@ fn cents_of(neg: bool, int: &[u8], frac: &[u8]) -> (i128, i8) {
     if neg { (-cents, -rest) } else { (cents, rest) }
 }
 
-/// The decimal digits of a finite `f64`'s magnitude, exactly: the whole part without
-/// leading zeros and the fraction without trailing zeros.
-fn exact_digits(x: f64) -> (Vec<u8>, Vec<u8>) {
-    let bits = x.abs().to_bits();
-    let exponent = (bits >> 52) as i32;
-    let fraction = bits & ((1 << 52) - 1);
-    let (mut sig, mut e2) = if exponent == 0 {
-        (fraction, -1074)
-    } else {
-        (fraction | 1 << 52, exponent - 1075)
-    };
-    if sig == 0 {
-        return (Vec::new(), Vec::new());
-    }
-    let zeros = sig.trailing_zeros();
-    sig >>= zeros;
-    e2 += zeros as i32;
-    let mut limbs = vec![
-        (sig % LIMB) as u32,
-        (sig / LIMB % LIMB) as u32,
-        (sig / LIMB / LIMB) as u32,
-    ];
-    let places = if e2 >= 0 {
-        mul_pow(&mut limbs, 2, e2.unsigned_abs());
-        0
-    } else {
-        mul_pow(&mut limbs, 5, e2.unsigned_abs());
-        e2.unsigned_abs() as usize
-    };
-    let mut digits = Vec::new();
-    for (k, limb) in limbs.iter().rev().enumerate() {
-        if k == 0 {
-            digits.extend_from_slice(limb.to_string().as_bytes());
-        } else {
-            digits.extend_from_slice(format!("{limb:09}").as_bytes());
-        }
-    }
-    let digits = strip_leading(&digits);
-    let (int, frac) = if digits.len() > places {
-        digits.split_at(digits.len() - places)
-    } else {
-        (&[][..], digits)
-    };
-    let mut frac_digits = vec![b'0'; places - frac.len()];
-    frac_digits.extend_from_slice(frac);
-    (
-        strip_leading(int).to_vec(),
-        strip_trailing(&frac_digits).to_vec(),
-    )
-}
-
-/// Multiplies little-endian base-10^9 limbs by `base` to the `power`.
-fn mul_pow(limbs: &mut Vec<u32>, base: u64, power: u32) {
-    let (step, chunk) = if base == 2 {
-        (29, 1 << 29)
-    } else {
-        (13, 5u64.pow(13))
-    };
-    let mut left = power;
-    while left > 0 {
-        let take = left.min(step);
-        let by = if take == step { chunk } else { base.pow(take) };
-        let mut carry = 0;
-        for limb in limbs.iter_mut() {
-            let v = u64::from(*limb) * by + carry;
-            *limb = (v % LIMB) as u32;
-            carry = v / LIMB;
-        }
-        while carry > 0 {
-            limbs.push((carry % LIMB) as u32);
-            carry /= LIMB;
-        }
-        left -= take;
-    }
-    while limbs.len() > 1 && limbs.last() == Some(&0) {
-        limbs.pop();
-    }
+/// The digits before and after the point of the shortest decimal that reads back as a finite
+/// `f64`. That's the decimal it was read from, if that had at most 15 digits.
+fn shortest_digits(x: f64) -> (Vec<u8>, Vec<u8>) {
+    let text = x.abs().to_string();
+    let (int, frac) = text.split_once('.').unwrap_or((&text, ""));
+    let int = strip_leading(int.as_bytes());
+    (int.to_vec(), frac.as_bytes().to_vec())
 }
 
 #[cfg(kani)]
@@ -274,9 +203,9 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_exact_digits_of_an_f64() {
+    fn writes_the_shortest_digits_of_an_f64() {
         let text = |x: f64| {
-            let (int, frac) = exact_digits(x);
+            let (int, frac) = shortest_digits(x);
             format!(
                 "{}.{}",
                 String::from_utf8(int).unwrap(),
@@ -286,11 +215,9 @@ mod tests {
         assert_eq!(text(1.0), "1.");
         assert_eq!(text(0.5), ".5");
         assert_eq!(text(1e21), "1000000000000000000000.");
-        assert_eq!(
-            text(0.1),
-            ".1000000000000000055511151231257827021181583404541015625"
-        );
-        assert_eq!(text(f64::from_bits(1)).len(), 1 + 1074);
+        assert_eq!(text(-0.1), ".1");
+        assert_eq!(text(123.456), "123.456");
+        assert_eq!(text(f64::from_bits(1)).len(), 1 + 324);
         assert_eq!(text(f64::MAX).len(), 309 + 1);
     }
 
@@ -305,11 +232,9 @@ mod tests {
         assert_eq!(n("-0.0").cmp_f64(-0.0), Some(Equal));
         assert_eq!(n("-0.000000000000000001").cmp_f64(0.0), Some(Greater));
         assert_eq!(n("-0.000000000000000001").cmp_f64(-1.0), Some(Less));
-        assert_eq!(n("0.1").cmp_f64(0.1), Some(Greater));
-        assert_eq!(
-            n("0.1000000000000000055511151231257827021181583404541015625").cmp_f64(0.1),
-            Some(Equal)
-        );
+        assert_eq!(n("0.1").cmp_f64(0.1), Some(Equal));
+        assert_eq!(n("0.10000000000000001").cmp_f64(0.1), Some(Less));
+        assert_eq!(n("0.09999999999999999999").cmp_f64(0.1), Some(Greater));
         assert_eq!(n("2").cmp_f64(1.5), Some(Less));
         assert_eq!(n("2").cmp_f64(f64::NAN), None);
         assert_eq!(n("NaN").cmp_f64(1.0), None);
@@ -359,7 +284,8 @@ mod tests {
         let stat = ExactNumber::of_f64;
         assert_eq!(stat(2.5).cmp_cents(250), Some(Equal));
         assert_eq!(stat(2.5).cmp_cents(249), Some(Less));
-        assert_eq!(stat(0.1).cmp_cents(10), Some(Less));
+        assert_eq!(stat(0.1).cmp_cents(10), Some(Equal));
+        assert_eq!(stat(1.005).cmp_cents(100), Some(Less));
         assert_eq!(stat(-1.0).cmp_cents(0), Some(Greater));
         assert_eq!(stat(1e300).cmp_cents(i64::MAX), Some(Less));
         assert_eq!(stat(f64::INFINITY).cmp_cents(i64::MAX), Some(Less));

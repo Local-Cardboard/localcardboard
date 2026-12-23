@@ -80,7 +80,7 @@ fn a_text_is_linear_only_if_both_engines_agree_on_its_words() {
 
 /// Every pattern of up to four of these pieces on every text of up to three of these
 /// characters: the search that looks for a literal first, or runs a linear twin, answers
-/// as the pattern itself does. The Kelvin sign and the long s match k and s.
+/// as the pattern itself does. The Kelvin sign and the long s are only like a k and an s.
 #[test]
 fn looking_for_a_literal_first_never_changes_an_answer() {
     const PIECES: [&str; 14] = [

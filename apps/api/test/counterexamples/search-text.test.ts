@@ -6,7 +6,6 @@ import { setNicknameOf } from "@/db/search/set-nicknames";
 import { findWrittenCards } from "@/db/written-cards";
 import { inPaper } from "@/lib/scryfall/search";
 import { readLanguage } from "@/lib/search/languages";
-import { postgresPattern } from "@/lib/search/patterns";
 import { readSearch, readSyntax } from "@/lib/search/reader";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
 import { syntheticId } from "../scryfall-fixtures";
@@ -64,13 +63,6 @@ async function written(name: string, more: { setCode?: string; collectorNumber?:
   return card;
 }
 
-const matches = async (text: string, pattern: string) => {
-  const [row] = await database.rows<{ matches: boolean }>(
-    sql`SELECT ${text}::text ~ ${postgresPattern(pattern)}::text AS matches`,
-  );
-  return row!.matches;
-};
-
 describe("a search word named like a property every JavaScript object has", () => {
   it.fails("gives no warning before !=, as any other unknown word", async () => {
     expect((await find("unknown!=x bolt")).warnings).toEqual([]);
@@ -113,19 +105,6 @@ describe("a warning", () => {
     const [warning] = warningsFor(read.reading, []);
     expect(warning!.span).toEqual({ start: 5, end: 8 });
     expect(warning!.text).toBe(text.slice(5, 8));
-  });
-});
-
-describe("a pattern", () => {
-  // It is sent as \12, which Postgres reads as a line break and the daemon as \1 and a 2.
-  it.fails("reads a digit after \\smr as that digit", async () => {
-    expect(await matches("{W}{W}", "\\smr")).toBe(true);
-    expect(await matches("{W}{W}2", "\\smr2")).toBe(true);
-  });
-
-  it.fails("keeps a typed back-reference on the group the player numbered", async () => {
-    expect(await matches("{W}{W} aa", "(\\w)\\1")).toBe(true);
-    expect(await matches("{W}{W} aa", "\\smr (\\w)\\1")).toBe(true);
   });
 });
 

@@ -416,7 +416,8 @@ pub const COLOUR_MASKS: [u32; 13] = {
 pub const META_JSON: &str = "meta_json";
 
 pub const STR_NOT_ASCII: u8 = 1;
-pub const STR_HOLDS_KS: u8 = 2;
+/// Holds the Kelvin sign or `İ`, the two whose lowercase alone is an ASCII letter.
+pub const STR_LOWERS_TO_ASCII: u8 = 2;
 pub const STR_HOLDS_MINUS: u8 = 4;
 
 pub const FINISH_NONFOIL: u8 = 1;
