@@ -184,6 +184,9 @@ describe("with a socket no daemon listens on", () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", nobody);
   });
 
+  // Resets the once-a-minute warning, so a later test can expect its own.
+  afterEach(closeSearchDaemons);
+
   it("answers from Postgres by default, warning once a minute", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -617,6 +620,12 @@ describe.skipIf(daemonAvailability.skip)(
       await verified(database, running.checkedGeneration());
       vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
       vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+    });
+
+    // Falling back to Postgres warns once a minute. Resets that, so a later test can expect
+    // its own warning. The other tests keep sharing one connection, as API requests do.
+    afterEach(() => {
+      if (process.env.LCB_SEARCH_FALLBACK !== "off") closeSearchDaemons();
     });
 
     // Vitest fails a test at its time limit but can't stop it. What's left of one that changes
