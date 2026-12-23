@@ -175,7 +175,7 @@ export function sampleCard(cardKey: string, wanted?: string): CardReply {
     shopCount: one.shops.length,
   }));
   const selected = sample.printings.find((one) => !wanted || id(cardKey, one) === wanted);
-  if (!selected) return { status: "gone", name: sample.card.name, printings };
+  if (!selected) return { status: "gone", name: sample.card.name, printings, nextCursor: null };
   const { shops, ...printing } = selected;
   return {
     status: "found",

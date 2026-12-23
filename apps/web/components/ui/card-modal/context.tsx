@@ -47,6 +47,22 @@ export type CardModalProps = {
 };
 
 const SORT_KEY = "card-modal-sort";
+/** Browsers that block site storage throw on any use of it. The sort then lasts until the modal closes. */
+function savedSort(): Sort {
+  try {
+    return SORTS.find((one) => one === localStorage.getItem(SORT_KEY)) ?? "shop";
+  } catch {
+    return "shop";
+  }
+}
+function saveSort(sort: Sort) {
+  try {
+    localStorage.setItem(SORT_KEY, sort);
+  } catch {
+    // It still applies while the modal is open.
+  }
+}
+
 type Face = Pick<
   CardFound["faces"][number],
   | "name"
@@ -74,9 +90,7 @@ function useModal(props: CardModalProps & { details: CardFound }) {
   const { details, printing, printings } = props;
   const [filters, setFilters] = useState(NO_FILTERS);
   // Only ever runs in the browser, because the modal renders in a portal.
-  const [sort, setSortState] = useState<Sort>(
-    () => SORTS.find((one) => one === localStorage.getItem(SORT_KEY)) ?? "shop",
-  );
+  const [sort, setSortState] = useState(savedSort);
   const [turned, setTurned] = useState(false);
 
   /** The selected printing's details, or nothing until they load. */
@@ -104,7 +118,7 @@ function useModal(props: CardModalProps & { details: CardFound }) {
     clear: () => setFilters(NO_FILTERS),
     sort,
     setSort: (next: Sort) => {
-      localStorage.setItem(SORT_KEY, next);
+      saveSort(next);
       setSortState(next);
     },
     shops: matchingShops(current?.shops ?? [], filters, sort),

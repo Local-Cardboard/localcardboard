@@ -268,7 +268,14 @@ function ShopList() {
               <Fold
                 title={
                   <>
-                    <span className="min-w-0 grow">{count}</span>
+                    <span className="min-w-0 grow">
+                      {count}
+                      {lines.some(({ madeUp }) => madeUp) && (
+                        <span className="block text-label text-content-on-shops-secondary">
+                          Includes made-up stock
+                        </span>
+                      )}
+                    </span>
                     <span className="text-end tabular-nums">
                       {range ? (
                         <span className="font-semibold">{range}</span>

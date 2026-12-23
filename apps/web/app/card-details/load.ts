@@ -5,7 +5,7 @@ import { sampleCard } from "./samples";
 export type CardReply =
   | { status: "found"; details: CardFound }
   /** The card exists, but the link's printing doesn't. */
-  | { status: "gone"; name: string; printings: PrintingSummary[] }
+  | { status: "gone"; name: string; printings: PrintingSummary[]; nextCursor: string | null }
   | { status: "missing" }
   | { status: "failed"; message?: string };
 
@@ -71,6 +71,7 @@ export async function loadCard(
             status: "gone",
             name: reply.name,
             printings: resolveThumbnails(reply.printings),
+            nextCursor: reply.nextCursor,
           };
         case "invalid-cursor":
           // The printings changed while the player was looking, so start again.

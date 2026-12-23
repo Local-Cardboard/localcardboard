@@ -59,12 +59,19 @@ it("makes the API's pictures and shop links absolute, and keeps the reply out of
 
 it("offers the card's other printings when the link's printing is gone", async () => {
   const { printings } = found();
-  const reply = { ok: false, refusal: "printing-unavailable", name: "Lightning Bolt", printings };
+  const reply = {
+    ok: false,
+    refusal: "printing-unavailable",
+    name: "Lightning Bolt",
+    printings,
+    nextCursor: "next",
+  };
   stubApi(Response.json(reply, { status: 409 }));
   expect(await (await ask("card=bolt&printing=old")).json()).toMatchObject({
     status: "gone",
     name: "Lightning Bolt",
     printings: [{ setCode: "clu" }],
+    nextCursor: "next",
   });
 });
 

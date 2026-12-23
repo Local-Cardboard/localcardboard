@@ -85,7 +85,19 @@ it("makes no claim about stock when a printing fails to load", () => {
   expect(text).not.toMatch(/No shop|Market price|Lantern/);
 });
 
-it("labels made-up stock and says how many shops have reported", () => {
+it("opens when the browser blocks site storage", () => {
+  const blocked = () => {
+    throw new DOMException("Blocked", "SecurityError");
+  };
+  vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked });
+  expect(read(bolt())).toContain("Lantern Games");
+});
+
+it("labels made-up stock, even while a shop's listings are folded, and says how many shops have reported", () => {
+  const madeUp = [line({ madeUp: true }), line({ finish: "foil", madeUp: true })];
+  expect(read({ ...bolt(), shops: [shop("Folded", ...madeUp)] })).toContain(
+    "2 listings · 2 copies Includes made-up stock",
+  );
   const text = read(bolt());
   expect(text).toContain("Made-up stock");
   expect(text).toContain("7 of 9 shops have reported stock. Stock at the others is unknown.");

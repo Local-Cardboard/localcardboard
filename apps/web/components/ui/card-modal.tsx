@@ -69,7 +69,7 @@ function Problem(props: CardModalProps) {
       <Header>
         <Dialog.Title className="text-heading wrap-anywhere">{title}</Dialog.Title>
       </Header>
-      <div className="grid justify-items-start gap-4 p-4 md:p-6">
+      <div className="grid min-h-0 justify-items-start gap-4 overflow-y-auto p-4 md:p-6">
         {status === "failed" ? (
           <>
             <p className="text-content-secondary">

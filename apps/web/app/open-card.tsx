@@ -57,7 +57,11 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     const reply = await ask(listed ? { ...params, size: "1" } : params, signal);
     if (signal.aborted) return;
     if (reply.status !== "found") {
-      if (reply.status === "gone") setPrintings((old) => merge(old, reply.printings));
+      if (reply.status === "gone") {
+        setPrintings((old) => merge(old, reply.printings));
+        // A one-printing page would start the list over.
+        if (!listed) setCursor(reply.nextCursor);
+      }
       setProblem(reply);
       return;
     }
