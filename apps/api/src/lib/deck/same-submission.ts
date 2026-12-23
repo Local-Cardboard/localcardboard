@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
-import type { SubmissionAttempt } from "./submission-claims";
+import type { Claim, SubmissionAttempt } from "./submission-claims";
 
 const MAX_ANSWERS = 64;
 const STOPPED = "The check was stopped";
@@ -23,9 +23,13 @@ interface Snapshot {
 type Stopped = { aborted: true } | { refused: Answer };
 type Work = (signal: AbortSignal) => Promise<Answer | Stopped>;
 
+// The submission IDs sharing one answer. An ID that joined maps to the claim recording it,
+// and its copies wait for that claim too. The ID that starts the work claims within it.
+type Ids = Map<string, Promise<Claim> | undefined>;
+
 interface Answering {
   kind: "answering";
-  ids: Set<string>;
+  ids: Ids;
   connected: number;
   controller: AbortController;
   answer: Promise<Snapshot | Stopped>;
@@ -33,7 +37,7 @@ interface Answering {
 
 interface Answered {
   kind: "answered";
-  ids: Set<string>;
+  ids: Ids;
   reply: Snapshot;
   expires: number;
   timer: NodeJS.Timeout;
@@ -77,8 +81,8 @@ export function isKnownSubmission(id: string): boolean {
   return submissions().ids.has(id);
 }
 
-function forget(state: Submissions, ids: Set<string>) {
-  for (const id of ids) state.ids.delete(id);
+function forget(state: Submissions, ids: Ids) {
+  for (const id of ids.keys()) state.ids.delete(id);
   ids.clear();
 }
 
@@ -93,7 +97,7 @@ function remove(state: Submissions, key: string, entry: Answered) {
 function keep(
   state: Submissions,
   key: string,
-  ids: Set<string>,
+  ids: Ids,
   reply: Snapshot,
   { repeatWindowMs = 2_000, maxReplyBytes = 16 * 1024 * 1024 }: RepeatLimits,
 ) {
@@ -118,7 +122,7 @@ function keep(
 async function run(
   state: Submissions,
   key: string,
-  ids: Set<string>,
+  ids: Ids,
   work: Work,
   signal: AbortSignal,
   limits: RepeatLimits,
@@ -176,6 +180,7 @@ export async function answerOnce(
 ): Promise<Answer> {
   const state = submissions();
   const key = createHash("sha256").update(state.salt).update(bytes).digest("hex");
+  let recorded: Promise<Claim> | undefined;
   for (;;) {
     const sentWith = submission && state.ids.get(submission.id);
     if (sentWith !== undefined && sentWith !== key) {
@@ -190,14 +195,24 @@ export async function answerOnce(
       entry = undefined;
     }
     if (entry) onReuse?.();
-    if (entry && submission && !entry.ids.has(submission.id)) {
+    if (entry && submission) {
       // Record a new ID before it shares another submission's answer, then look again.
       const { ids } = entry;
-      ids.add(submission.id);
-      state.ids.set(submission.id, key);
-      if ((await submission.claim()) !== "uncertain") continue;
-      if (ids.delete(submission.id)) state.ids.delete(submission.id);
-      return unrecorded();
+      const { id } = submission;
+      if (!ids.has(id)) {
+        ids.set(id, submission.claim());
+        state.ids.set(id, key);
+      }
+      const claim = ids.get(id);
+      if (claim && claim !== recorded) {
+        recorded = claim;
+        if ((await claim) !== "uncertain") continue;
+        if (ids.get(id) === claim) {
+          ids.delete(id);
+          state.ids.delete(id);
+        }
+        return unrecorded();
+      }
     }
     if (entry?.kind === "answered") return respond(entry.reply, true);
     const joined = entry !== undefined;
@@ -209,9 +224,9 @@ export async function answerOnce(
         return refuse({ refusal: "aborted", message: STOPPED });
       }
       const controller = new AbortController();
-      const ids = new Set<string>();
+      const ids: Ids = new Map();
       if (submission) {
-        ids.add(submission.id);
+        ids.set(submission.id, undefined);
         state.ids.set(submission.id, key);
       }
       entry = {

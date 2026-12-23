@@ -49,7 +49,7 @@ Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, p
 - **Postgres logs.** Queries send IDs as parameters. Statement or slow query logging would write them to the log, so keep both off or set `log_parameter_max_length = 0`.
 - **Durability.** A claim turns `synchronous_commit` on for itself. Keep `fsync` on.
 
-**Rollout.** Migrate, then update every API process, then the website. Before the migration a new API answers deck checks that carry an ID with 503 `unavailable`. IDs protect across processes only once all of them support IDs.
+**Rollout.** Migrate, then update every API process, then the website. If the API's role doesn't own the tables, grant it `SELECT, INSERT, UPDATE, DELETE` on `deck_submission` first. Before the migration or without the grant, a new API answers deck checks that carry an ID with 503 `unavailable`. IDs protect across processes only once all of them support IDs.
 
 **Rollback.** Go back in the reverse order. An older API ignores the headers and shares identical posts for two seconds in one process, as before. It leaves the table alone and deletes nothing from it. Once no newer API is running, empty it with `TRUNCATE deck_submission`. Leave the table and its migration in place.
 

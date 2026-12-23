@@ -156,7 +156,7 @@ Browsers can send a POST again by themselves when a connection breaks. Give each
 | `Deck-Submission-ID` | A random UUID from `crypto.randomUUID()`. Make a new one each time the player presses the button. |
 | `Deck-Submission-Attempt` | `original` (default) or `recovery`. |
 
-Both are optional. Without an ID, follow the rules above. Keep IDs out of the body, URLs, logs and storage.
+The ID is optional. Send an attempt only with an ID. Without an ID, follow the rules above. Keep IDs out of the body, URLs, logs and storage.
 
 For a **pasted list**, you may use your one automatic retry after a short `busy` refusal or a lost reply. A lost reply means the connection failed, the body was cut off or you got `already-submitted`. Send the same body and ID with `Deck-Submission-Attempt: recovery`. Wait the full `retryAfterSeconds` after `busy`. After a lost reply, send it right away. You get the original result if the server still has it, or one fresh check.
 
@@ -165,7 +165,8 @@ If the recovery fails in any way, stop and let the player submit again with a ne
 For a **deck link**, send an ID but never a recovery. The server refuses it with 400. After any failure, only the player can retry, and that press gets a new ID.
 
 - The server remembers an ID for 24 hours. It keeps a finished reply for at most two seconds.
-- Reusing an ID for a different deck gets 400 `bad-request` or 409 `already-submitted`. Once the first reply is gone, the server can't compare decks, so a recovery checks whatever list you send.
+- An ID that shares another submission's check counts as used, even if that check was refused.
+- Reusing an ID for a different deck gets 400 `bad-request` or 409 `already-submitted`, or a result the server already has for that deck. Once the first reply is gone, the server can't compare decks, so a recovery checks whatever list you send.
 - `unavailable` can mean the server could not record the ID. It checked nothing.
 
 ## Suggest card names

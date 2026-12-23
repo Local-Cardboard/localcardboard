@@ -246,6 +246,36 @@ describe("a deck submission ID", () => {
     expect(checks).toBe(1);
   });
 
+  it.each([
+    ["saved", { status: 200 }, false],
+    ["in doubt", UNAVAILABLE, true],
+  ])(
+    "shares no answer with any copy of a joining ID until its claim is %s",
+    async (_, reply, lost) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      await send(PASTE);
+      const id = randomUUID();
+      const saving = held();
+      const claims = {
+        transaction: async (...work: Parameters<Db["transaction"]>) => {
+          const saved = await saving.db.transaction(...work);
+          if (lost) throw new Error("lost");
+          return saved;
+        },
+      } as unknown as Db;
+      let answered = 0;
+      const copies = [1, 2].map(() => send(PASTE, id, { claims }).finally(() => answered++));
+      await saving.reached(1);
+      // A press with an ID already recorded gets the held answer in the meantime.
+      expect((await send(PASTE, randomUUID())).status).toBe(200);
+      expect(answered).toBe(0);
+      saving.release();
+      for (const copy of await Promise.all(copies)) expect(copy).toMatchObject(reply);
+      await saving.reached(1);
+      expect(checks).toBe(1);
+    },
+  );
+
   it("gives a joined press its own check when the ID it joined had already started elsewhere", async () => {
     const used = randomUUID();
     await send(PASTE, used);
@@ -266,7 +296,9 @@ describe("a deck submission ID", () => {
     const down = { transaction: () => Promise.reject(new Error("down")) } as unknown as Db;
     await expect(send(PASTE, id, { deck: down })).rejects.toThrow("down");
     expect(await send(PASTE, id)).toEqual(ALREADY);
-    expect(await send(PASTE, randomUUID(), { timeLimitMs: 0 })).toMatchObject({ status: 503 });
+    const timedOut = randomUUID();
+    expect(await send(PASTE, timedOut, { timeLimitMs: 0 })).toMatchObject({ status: 503 });
+    expect(await send(PASTE, timedOut)).toEqual(ALREADY);
     expect(checks).toBe(2);
   });
 });
