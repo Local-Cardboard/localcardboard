@@ -123,8 +123,10 @@ describe("set symbols", () => {
       ...setsWith(["good", "gone", "page", "empty", "huge"]),
       JSON.stringify({ ...fixtureSet("m21"), icon_svg_uri: "https://example.com/m21.svg" }),
     ]);
-    // Six times what a symbol may hold. A reader that stops in time takes only the start.
+    // Six times what a symbol may hold. A reader that stops in time takes only the start,
+    // and says so, which frees the connection.
     let sent = 0;
+    let cancelled = 0;
     const oversized = (type: string) => {
       let left = 30;
       return new Response(
@@ -133,6 +135,9 @@ describe("set symbols", () => {
             if (left-- === 0) return controller.close();
             sent += 1;
             controller.enqueue(new Uint8Array(100_000).fill(0x20));
+          },
+          cancel() {
+            cancelled += 1;
           },
         }),
         { headers: { "Content-Type": type } },
@@ -149,6 +154,7 @@ describe("set symbols", () => {
     const { problems, ...counts } = outcome.counts as SetSymbolCounts;
     expect(counts).toMatchObject({ wanted: 6, added: 1, notAsked: 0 });
     expect(sent).toBeLessThan(12);
+    expect(cancelled).toBe(2);
     expect(problems).toEqual([
       { symbol: "empty", problem: "holds no <svg>" },
       { symbol: "gone", problem: `${BASE}gone.svg?1: HTTP 404` },
