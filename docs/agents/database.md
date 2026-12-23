@@ -39,6 +39,20 @@ Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, p
 - Omitting a listing withdraws it only if that source still owns it. Withdrawal never restores an earlier report. Compare a [late report](../../apps/api/test/stock.test.ts) with the last time a source reported that listing, even after withdrawal. An accepted `[]` withdraws all remaining listings from that source. A first empty list counts as a report.
 - The [file parser](../../apps/api/src/lib/stock-file.ts) requires either a quantity or an in-stock flag. The [writer](../../apps/api/src/db/stock.ts) checks stored printing IDs, duplicate listings, finish, condition, language, counts and shop price format and range. One invalid line fails the file. A valid price can still be far above market. Stop and check unexpected drops or empty lists yourself. There is no withdrawal brake.
 
+## Deck submission IDs
+
+`deck_submission` remembers which [deck submissions](../api/README.md#identify-a-deck-submission) already started. Each row holds a random ID, `claimed_at` and `recovered_at`. Never add a deck, digest, reply or client address.
+
+- **Retention.** An ID counts as used for 24 hours after its first claim. The API deletes expired rows every ten minutes while any row is left. A restarted API starts deleting again at its next check with an ID, so on an idle site rows can stay longer.
+- **Copies on disk.** Each claim, recovery and delete is in the write-ahead log until Postgres recycles that segment, normally within a few checkpoints. An archive or replication slot keeps it longer. Backups and dumps hold the rows present when they were made, for as long as you keep the backup. To leave them out of a dump, use `pg_dump --exclude-table-data=deck_submission`. Rows restored after 24 hours count as expired.
+- **Restores.** A restored database has forgotten IDs claimed since the backup. A late copy of one can start again.
+- **Postgres logs.** Queries send IDs as parameters. Statement or slow query logging would write them to the log, so keep both off or set `log_parameter_max_length = 0`.
+- **Durability.** A claim turns `synchronous_commit` on for itself. Keep `fsync` on.
+
+**Rollout.** Migrate, then update every API process, then the website. Before the migration a new API answers deck checks that carry an ID with 503 `unavailable`. IDs protect across processes only once all of them support IDs.
+
+**Rollback.** Go back in the reverse order. An older API ignores the headers and shares identical posts for two seconds in one process, as before. It leaves the table alone and deletes nothing from it. Once no newer API is running, empty it with `TRUNCATE deck_submission`. Leave the table and its migration in place.
+
 ## Refresh search after an import
 
 A [run](../../apps/api/src/db/import-run.ts) commits its data, log and any search revision together. If any run succeeds or reports `unchanged`, the command attempts [publication](../../apps/api/src/db/publish-search.ts) when configured.

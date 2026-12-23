@@ -43,6 +43,8 @@ The [gate](../../apps/api/src/lib/moxfield/gate.ts) shares a queued or in-flight
 
 Byte-for-byte identical request bodies can also [share a Local Cardboard check](../../apps/api/src/lib/deck/same-submission.ts) across players in one process. To avoid duplicate work, the process can keep a salted request digest and a derived reply containing deck entries and shop results in memory. Reuse ends two seconds after completion. Repeats never extend it. The process keeps at most 64 completed replies with at most 16 MiB of reply bodies in total. It never keeps a 503 for reuse. Keep links, submissions, digests and replies off disk and out of logs.
 
+With a [submission ID](../api/README.md#identify-a-deck-submission), a link gets at most one external read in 24 hours, across processes and restarts. The [claim](../../apps/api/src/lib/deck/submission-claims.ts) is saved before the gate and given back only when the gate confirms nothing was sent. The one automatic recovery after a lost reply is for pasted lists only. The API refuses it for a link.
+
 **Duplicate submissions (LCB-407).** Keep this two-second protection against duplicate submissions. The maintainer confirmed that the access request disclosed caching. Moxfield granted access without adding caching restrictions. Cross-player reuse was not discussed separately or explicitly approved.
 
 ## The alert receiver
