@@ -35,6 +35,45 @@ Check `search` for the PID and socket of this run's daemon. It should say `answe
 - Use `--fresh` only if the source is missing. It downloads cards, prices and tags and generates stock. Read the [external request rules](../../../docs/agents/data-sources.md) first. All runs share the machine's Scryfall allowance.
 - For a socket path over 107 bytes, clean up any existing copy you own before exporting a shorter absolute `LCB_VERIFY_HOME`. Changing the folder leaves the database name unchanged.
 
+### Launch two copies together
+
+Use this to check that runs stay apart. Clone two checkouts with the same folder name. Clones keep their own Git hooks and hold only committed work.
+
+```sh
+V=apps/api/src/tools/lcb-verify.sh
+TWO=$(mktemp -d "$HOME/lcb-two.XXXXXX")
+for n in one two; do
+  git clone -q . "$TWO/$n/site"
+  (cd "$TWO/$n/site" && bun install --frozen-lockfile)
+done
+on() { (cd "$TWO/$1/site" && "$V" "${@:2}"); }
+launch() { on "$1" launch --empty --web > "$TWO/$1.log" 2>&1; }
+mark() { on "$1" sql mark "UPDATE shop SET name='Copy $1' WHERE slug='trade-routes-tulsa'"; }
+check() {
+  on "$1" doctor || echo "doctor FAILED for $1"
+  on "$1" sql marker "SELECT current_database(), name FROM shop WHERE slug='trade-routes-tulsa'"
+  local base=$(on "$1" web status | awk '/^dev site / {print $3}')
+  on "$1" run marker -- curl -qfsS "$base/api/shops" | jq -r '.shops[] | select(.slug=="trade-routes-tulsa") | .name'
+}
+launch one & launch two & wait
+mark one; mark two
+check one; check two
+```
+
+Require no `FAILED`. The copies must have different run folders, databases, ports and PIDs. In each copy the database and the HTTP reply must both name that copy (`Copy one` or `Copy two`).
+
+Shut each one down while the other runs.
+
+```sh
+on one cleanup; check two
+launch one; mark one; check one
+on two cleanup; check one
+on two doctor
+on one cleanup
+```
+
+Each `check` must still show its own marker. The last `on two doctor` must say `MISSING`. Evidence stays in both run folders. Once both cleanups succeed, run `rm -rf "${TWO:?}"`.
+
 ### Recover a launch
 
 Run `$V doctor` after a failure. Relaunch keeps a verified copy, uses the flags you pass now and can reuse running services. For a new copy, [clean up](#cleanup) first.

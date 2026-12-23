@@ -17,7 +17,7 @@ const launcher = fileURLToPath(new URL("../../apps/api/src/tools/lcb-verify.sh",
 const [dbId, build] = execFileSync(launcher, ["web", "check-prod", site], { encoding: "utf8" })
   .trim()
   .split(" ");
-// As in card-trip, require the live site to serve this run's production build.
+// Require the live site to serve this run's production build.
 const manifest = await fetch(`${site}/_next/static/${build}/_buildManifest.js`, {
   redirect: "error",
   signal: AbortSignal.timeout(2_000),

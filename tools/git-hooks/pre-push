@@ -1,0 +1,36 @@
+#!/bin/sh
+# Git runs an installed copy of this file from the calling worktree's root. The rest of the
+# copy is only for a checkout from before tools/git-hooks. Keep this handoff in every version.
+own=tools/git-hooks/pre-push
+if [ "$0" != "$own" ] && [ -f "$own" ]; then exec sh "$own" "$@"; fi
+
+# Git sends one line per pushed ref. Deleting a remote branch or tag has no code to check, so
+# allow it without installed dependencies.
+refs=$(cat)
+printf '%s\n' "$refs" | grep -qv -e '^$' -e '^(delete) 0* '
+if [ $? -eq 1 ]; then
+  echo 'pre-push: nothing to check.'
+  exit 0
+fi
+
+# next typegen runs npm install if TypeScript or either type package is missing, and downloads its
+# compiler into node_modules if no build of it for this machine is installed. Check here, not in
+# pre-push.ts, so the installed copy also covers a checkout with an older pre-push.ts.
+for dependency in node_modules/typescript/package.json node_modules/@types/react/index.d.ts \
+  node_modules/@types/node/index.d.ts node_modules/@next/swc-*/package.json \
+  node_modules/@next/swc-*/*.node; do
+  if [ ! -e "$dependency" ]; then
+    echo "pre-push: $dependency is missing. Run bun install --frozen-lockfile" >&2
+    exit 1
+  fi
+done
+
+if [ -f apps/api/src/tools/pre-push.ts ]; then
+  api=apps/api
+elif [ -f src/tools/pre-push.ts ]; then
+  api=.
+else
+  echo 'Cannot verify this checkout. Missing src/tools/pre-push.ts at the root and in apps/api.' >&2
+  exit 1
+fi
+printf '%s\n' "$refs" | node "$api/src/tools/pre-push.ts" "$@"

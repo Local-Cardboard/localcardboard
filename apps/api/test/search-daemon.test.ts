@@ -184,6 +184,9 @@ describe("with a socket no daemon listens on", () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", nobody);
   });
 
+  // Resets the once-a-minute warning, so a later test can expect its own.
+  afterEach(closeSearchDaemons);
+
   it("answers from Postgres by default, warning once a minute", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -619,6 +622,29 @@ describe.skipIf(daemonAvailability.skip)(
       vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     });
 
+    // Falling back to Postgres warns once a minute. Resets that, so a later test can expect
+    // its own warning. The other tests keep sharing one connection, as API requests do.
+    afterEach(() => {
+      if (process.env.LCB_SEARCH_FALLBACK !== "off") closeSearchDaemons();
+    });
+
+    // Vitest fails a test at its time limit but can't stop it. What's left of one that changes
+    // the cards, the snapshot or its publication would change them under later tests, so the
+    // next test waits for it to end.
+    let changing: Promise<void> | undefined;
+
+    function changingSharedData(): Disposable {
+      let ended!: () => void;
+      changing = new Promise((resolve) => (ended = resolve));
+      return { [Symbol.dispose]: ended };
+    }
+
+    afterEach(() => {
+      const pending = changing;
+      changing = undefined;
+      return pending;
+    });
+
     async function expectCounterspellsInBothShops() {
       const after = await search(database.db, COUNTERSPELLS_HERE);
       expect(after).toEqual(await fromPostgres(() => search(database.db, COUNTERSPELLS_HERE)));
@@ -631,37 +657,38 @@ describe.skipIf(daemonAvailability.skip)(
       expect(await search(database.db, request)).toEqual(searched);
     });
 
-    it("leaves out the market price of a finish that's gone, as Postgres does (LCB-360)", async () => {
-      const texts = ["usdfoil=5", "usd=5", "usd=5 include:unstocked", "cheapest:usd"];
+    describe("the market price of a finish that's gone (LCB-360)", { shuffle: false }, () => {
       const listFinishes = (finishes: string) =>
         database.db.execute(sql`UPDATE card_printing
           SET data = jsonb_set(data, '{finishes}', ${finishes}::text::jsonb)
           WHERE scryfall_id = ${counterspell}`);
-      const found = async () => {
+
+      beforeAll(async () => {
+        await listFinishes('["nonfoil", "foil"]');
+        await loadPrices(database, [{ scryfallId: counterspell, finish: "foil", price: "5.00" }]);
+      });
+
+      afterAll(async () => {
+        await importDaemonCards(database);
+        expect(rebuild()).toBe(0);
+      });
+
+      it.each([
+        ["finds it while the finish is listed", '["nonfoil", "foil"]', 1],
+        ["leaves it out once the finish is gone", '["nonfoil"]', 0],
+        ["finds it once the finish is listed again", '["nonfoil", "foil"]', 1],
+      ])("%s, as Postgres does", async (_, finishes, total) => {
+        using _changing = changingSharedData();
+        await listFinishes(finishes);
         expect(rebuild()).toBe(0);
         await verified(database, running.checkedGeneration());
-        const totals: number[] = [];
-        for (const text of texts) {
+        for (const text of ["usdfoil=5", "usd=5", "usd=5 include:unstocked", "cheapest:usd"]) {
           const request = { text: `counterspell unique:prints ${text}` };
           const result = await search(database.db, request);
           expect(result).toEqual(await fromPostgres(() => search(database.db, request)));
-          totals.push(result.ok ? result.total : -1);
+          expect(result).toMatchObject({ ok: true, total });
         }
-        return totals;
-      };
-      try {
-        await listFinishes('["nonfoil", "foil"]');
-        await loadPrices(database, [{ scryfallId: counterspell, finish: "foil", price: "5.00" }]);
-        const listed = await found();
-        expect(listed).toEqual([1, 1, 1, 1]);
-        await listFinishes('["nonfoil"]');
-        expect(await found()).toEqual([0, 0, 0, 0]);
-        await listFinishes('["nonfoil", "foil"]');
-        expect(await found()).toEqual(listed);
-      } finally {
-        await importDaemonCards(database);
-        rebuild();
-      }
+      });
     });
 
     describe("produced mana, face costs and devotion", () => {
@@ -856,6 +883,7 @@ describe.skipIf(daemonAvailability.skip)(
       });
 
       it("keeps searches in the same request while a short stock change is published", async () => {
+        using _changing = changingSharedData();
         const current = running.checkedGeneration();
         const approve = async () => {
           await delay(100);
@@ -902,6 +930,7 @@ describe.skipIf(daemonAvailability.skip)(
       });
 
       it("never uses a warm standby after the publication changes", async () => {
+        using _changing = changingSharedData();
         const before = await search(database.db, SOL_RING_HERE);
         expect(before).toMatchObject({ ok: true, total: 1 });
         await database.db.execute(sql`UPDATE search_publication SET revision = 8`);
@@ -982,6 +1011,7 @@ describe.skipIf(daemonAvailability.skip)(
     it.each(["pending", "unverified", "other generation", "missing"] as const)(
       "rejects %s search data even with warm tables and after reconnecting",
       async (state) => {
+        using _changing = changingSharedData();
         const before = await search(database.db, SOL_RING_HERE);
         expect(before).toMatchObject({ ok: true, total: 1 });
         const offered = await suggest(database.db, "sol ring");
@@ -1006,6 +1036,7 @@ describe.skipIf(daemonAvailability.skip)(
     );
 
     it("keeps both pictures with their snapshot until a full build replaces it", async () => {
+      using _changing = changingSharedData();
       const read = () =>
         search(database.db, { text: "insectile aberration set:isd include:unstocked" });
       const before = await read();
@@ -1043,6 +1074,7 @@ describe.skipIf(daemonAvailability.skip)(
     }, 30_000);
 
     it("sees new stock once update-stock tells it", async () => {
+      using _changing = changingSharedData();
       const update = [
         "--binary",
         running.binary,
@@ -1071,6 +1103,7 @@ describe.skipIf(daemonAvailability.skip)(
     });
 
     it("takes the stock read time before update-stock reads, and keeps the build time", async () => {
+      using _changing = changingSharedData();
       const before = await running.ask({ op: "stats" });
       const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
       let updating: Promise<number | null> | undefined;
@@ -1094,6 +1127,7 @@ describe.skipIf(daemonAvailability.skip)(
     });
 
     it("writes one read time as both times after a full build", async () => {
+      using _changing = changingSharedData();
       const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
       try {
         const started = await postgresClock(other);
@@ -1134,6 +1168,7 @@ describe.skipIf(daemonAvailability.skip)(
     });
 
     it("reads new tables when the daemon moves to a snapshot at another path", async () => {
+      using _changing = changingSharedData();
       const other = join(running.folder, "other.lcb-snap.bin");
       const daemonTables = new SearchDaemon(running.socket);
       const seen: string[] = [];
@@ -1173,6 +1208,7 @@ describe.skipIf(daemonAvailability.skip)(
     });
 
     it("refuses --stock-only on a missing or damaged file until a full build", async () => {
+      using _changing = changingSharedData();
       const update = [
         "--binary",
         running.binary,
@@ -1235,6 +1271,7 @@ describe.skipIf(daemonAvailability.skip)(
     });
 
     it("suggests as Postgres does after it reloads a snapshot with more names", async () => {
+      using _changing = changingSharedData();
       const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
       const wyrms = Array.from({ length: 600 }, (_, n) =>
         editedLine(bolt, 9000 + n, {

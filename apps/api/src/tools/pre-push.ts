@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 type PushedRef = { localRef: string; localSha: string; remoteSha: string };
-type Check = { name: string; command: string; args: string[] };
+type Check = { name: string; command: string; args: string[]; env?: Record<string, string> };
 
 const NO_COMMIT = /^0+$/;
 const TYPESCRIPT = /\.(ts|tsx|mts|cts)$/;
@@ -163,7 +163,10 @@ function run(
 ): Promise<{ check: Check; ok: boolean; output: string; seconds: number }> {
   const started = performance.now();
   return new Promise((resolve) => {
-    const child = spawn(check.command, check.args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(check.command, check.args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, ...check.env },
+    });
     let output = "";
     child.stdout.on("data", (chunk: Buffer) => (output += chunk));
     child.stderr.on("data", (chunk: Buffer) => (output += chunk));
@@ -206,11 +209,12 @@ console.log(`pre-push: ${names} on ${scope}`);
 // Bun and Oxlint's type-aware rules read the route types next typegen writes.
 const results = [];
 if (typegen) {
-  const args = api ? ["typegen", api] : ["typegen"];
-  results.push(await run({ name: "next typegen", command: bin("next"), args }));
-  if (web) {
-    results.push(await run({ name: "web typegen", command: bin("next"), args: ["typegen", web] }));
-  }
+  // With CI set, next typegen reports a package it finds incomplete and never installs one.
+  const next = { command: bin("next"), env: { CI: "1" } };
+  results.push(
+    await run({ ...next, name: "next typegen", args: api ? ["typegen", api] : ["typegen"] }),
+  );
+  if (web) results.push(await run({ ...next, name: "web typegen", args: ["typegen", web] }));
 }
 if (results.every((result) => result.ok)) results.push(...(await Promise.all(checks.map(run))));
 for (const { check, ok, output, seconds } of results) {

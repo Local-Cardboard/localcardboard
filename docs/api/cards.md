@@ -138,13 +138,15 @@ If the price then rises to $3.00, the same check returns `changed` with a `curre
 
 ## Try the client
 
-The [sample client](card-trip.ts) walks through a full visit: suggest, search, open a card, check a price, check a deck and request a shop link. **It records one shop click**, so run it only on a disposable local [verification copy](../../.agents/skills/verify-localcardboard/features/card-trip.md) with made-up stock. Never use a shared or live server. Use Node 26, because Bun can retry a shop link after a lost connection.
+The [sample client](card-trip.ts) walks through a full visit: suggest, search, open a card, check a price, check a deck and request a shop link. **It records one shop click**, so run it only on a disposable local [verification copy](../../.agents/skills/verify-localcardboard/features/card-trip.md) with made-up stock. Never use a shared or live server. Use Node 26. The client stops under Bun, which can repeat a counted visit after a lost connection.
 
-1. Build and start the copy's API in production mode as in the recipe. Set `BASE` to its HTTP loopback `prod site` URL. Run from that copy's checkout. The client requires a 200 for the build manifest and rejects `development`. The build ID can't verify database isolation. Never run a second API server from this checkout's `apps/api/.next`.
-2. Count `shop_click` rows on the copy. Run once.
+1. Build and start the copy's API in production mode as in the recipe. Set `BASE` to its HTTP loopback `prod site` URL. Run from that copy's checkout.
+2. Count `shop_click` rows on the copy. Save a new random marker as the shop's phone in the copy's database, then run the client once. It stops before anything else unless `GET /api/shops` shows that marker, so a site that reads another database never gets the visit.
 
    ```sh
-   node docs/api/card-trip.ts "$BASE" board-wipe-owasso "$(cat apps/api/.next/BUILD_ID)"
+   MARKER=$(cat /proc/sys/kernel/random/uuid)
+   apps/api/src/tools/lcb-verify.sh sql mark "UPDATE shop SET phone='$MARKER' WHERE slug='board-wipe-owasso'"
+   node docs/api/card-trip.ts "$BASE" board-wipe-owasso "$MARKER"
    ```
 
 3. At `step: "visit"` the client stops at the 302. Compare `location` with the shop's website and verify one new click for the shop, page `card` and first match's printing. **Never follow the external redirect or retry the shop link**, even if the reply was lost.

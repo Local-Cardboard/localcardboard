@@ -7,12 +7,14 @@ import { getDb } from "@/db/client";
 import { cardName } from "@/db/card-names";
 import { count, rows, type Db } from "@/db/query";
 import { DaemonConnection } from "@/db/search/daemon-connection";
+import { foldName, nameAsSpaced } from "@/db/search/daemon-ops";
 import { suggest } from "@/db/search/suggest";
 import { RESPONSES } from "@/lib/contract";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
-import type { SuggestResponse } from "@/lib/search/suggest-types";
+import { acronymsOf } from "@/lib/search/suggest-keys";
+import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { API_ROOT, apiBin } from "./api-paths";
 import { loadGoldenList } from "./suggest-eval";
 
@@ -488,6 +490,15 @@ interface Checks {
   emptyGolden: number;
 }
 
+// A popular card's three-letter acronym can go before the names that start with the text, as
+// The One Ring does for tor (acronymFits in suggest-rank.ts). It is fuzzy, and no later name
+// gets a better tier, so compare the next name's letters.
+function startsAfterAcronym(names: readonly Suggestion[], text: string): boolean {
+  const typed = foldName(text);
+  const next = names.findIndex(({ face }) => !acronymsOf(nameAsSpaced(face)).includes(typed));
+  return typed.length === 3 && next > 0 && foldName(names[next]!.face).startsWith(typed);
+}
+
 function check(
   texts: readonly BenchText[],
   runs: readonly Pick<Run, "kind" | "outcomes">[],
@@ -520,7 +531,7 @@ function check(
     }
     const tier = expected.names[0]?.tier;
     if (startOf === null) checks.emptyGolden += tier === undefined ? 1 : 0;
-    else if (tier !== "exact" && tier !== "prefix") {
+    else if (tier !== "exact" && tier !== "prefix" && !startsAfterAcronym(expected.names, text)) {
       checks.badStarts.push(`${JSON.stringify(text)} (of ${startOf}): ${tier ?? "no names"}`);
     }
   });

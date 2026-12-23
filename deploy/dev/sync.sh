@@ -122,7 +122,7 @@ backend_inputs() {
       -e "$file"'apps/web/(app|components|test|public)/.+\.(tsx?|jsx?|css|svg|png|jpe?g|webp|ico|woff2?)$' \
       -e "$file"'(README|AGENTS|CLAUDE|GLOSSARY|deploy/dev/README|docs/architecture)\.md$' \
       -e "$file"'docs/(agents|research)/[a-zA-Z0-9_-]+\.md$' \
-      -e "$file"'\.agents/skills/(verify-localcardboard|verify-search-fallback)/SKILL\.md$' \
+      -e "$file"'\.agents/skills/[a-z0-9-]+/(SKILL\.md|agents/openai\.yaml)$' \
       -e "$file"'\.agents/skills/verify-localcardboard/features/[a-zA-Z0-9_-]+\.md$' |
     git hash-object --stdin || stop "cannot compare backend inputs at $2"
 }

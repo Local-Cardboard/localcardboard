@@ -71,6 +71,29 @@ describe("check:guides", () => {
     expect(checkGuides(files)).toEqual([]);
   });
 
+  it.each([
+    [guide, "Run `npm run deck -- --link made-up-id`."],
+    [guide, "Run `npm run deck` with `--link made-up-id`."],
+    [guide, "Run `npm run deck --\n--link made-up-id`."],
+    [guide, "> Run `npm run deck --\n> --link made-up-id`."],
+    [guide, "```sh\nnpx tsx command.ts \\\n  --link made-up-id\n```"],
+    [guide, "```sh\nbun run deck --link=made-up-id\n```"],
+    [".agents/skills/deck/check.sh", 'pnpm run deck -- "--link" made-up-id'],
+  ])("rejects a package manager command with --link in %s: %j", (file, text) => {
+    expect(checkGuides(example().set(file, `## Shop links\n\n${text}`))).toEqual([
+      expect.stringContaining(`${file} names a package manager and --link`),
+    ]);
+  });
+
+  it.each([
+    "Run `./node_modules/.bin/tsx src/lib/deck/command.ts --link made-up-id`.",
+    "```sh\nnpm run searchd:build\ntsx command.ts --link made-up-id\n```",
+    "Run `npm test`.\nThe `--link` flag can call Moxfield.",
+    "`bun install --linker isolated`",
+  ])("accepts %j", (text) => {
+    expect(checkGuides(example().set(guide, `## Shop links\n\n${text}`))).toEqual([]);
+  });
+
   it.each(["AGENTS.md", "CLAUDE.md"])("requires the tracked entry point %s", (file) => {
     const files = example();
     files.delete(file);
