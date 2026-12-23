@@ -488,7 +488,7 @@ check_alert failure
 # Applying the migrations is not enough. The record must name this exact pair.
 echo "$to" >applied
 refuse "$held"
-for contents in "$to $from" "$from $from" "$from $to extra" "$from  $to"; do
+for contents in "$to $to" "$from $from" "$from $to extra" "$from  $to"; do
   echo "$contents" >"$root/migration-checked"
   refuse "$held"
 done
