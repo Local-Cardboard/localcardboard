@@ -18,13 +18,12 @@ Use the [standalone client](../../../../docs/api/cards.md#try-the-client). It ca
 Preconditions:
 
 - Start with a fresh disposable copy, made-up stock and a current daemon. Run `$V web prod`. Use a fresh Bash shell, jq and **Node 26 only**. The client refuses Bun, which can repeat a counted visit after connection loss.
-- Use only this run's loopback site. The client requires a 200 for the build manifest first and rejects `development`. A build ID cannot identify the database. Never serve another site from this checkout's `apps/api/.next`.
-- Count clicks before and after every run, even on failure. **Never follow the redirect or replay a visit**, even after a lost reply. Save `web.log` before restarts. Read `BASE` again after each restart and `BUILD` after each build.
+- Use only this run's loopback site. `run_trip` saves a new random marker as the shop's phone in the copy. The client stops unless `GET /api/shops` shows it, so a site that reads another database never gets the visit. The phone stays changed until cleanup.
+- Count clicks before and after every run, even on failure. **Never follow the redirect or replay a visit**, even after a lost reply. Save `web.log` before restarts. Read `BASE` again after each restart.
 
 ```sh
 SHOP=board-wipe-owasso
 RUN=$($V doctor | sed -n 's/^run folder //p')
-BUILD=$(cat apps/api/.next/BUILD_ID)
 AREA='place=36.154,-95.9928&miles=30'
 QUERY='q=name%3A%2F%5ELightning%20Bolt%24%2F'
 $V sql sources "SELECT source, arrived_at FROM stock_arrival WHERE shop_id=(SELECT id FROM shop WHERE slug='$SHOP')
@@ -45,8 +44,10 @@ clicks() { $V sql "$1" 'SELECT count(*) FROM shop_click'; }
 run_trip() (
   clicks before >&2 || exit
   trap 'clicks after >&2' EXIT
+  marker=$(</proc/sys/kernel/random/uuid)
+  $V sql mark "UPDATE shop SET phone='$marker' WHERE slug='$SHOP'" >&2 || exit
   $V run "$1" -- env -u DATABASE_URL -u LCB_SEARCH_SOCKET -u LCB_SEARCH_SNAPSHOT \
-    node ../../docs/api/card-trip.ts "$BASE" "$SHOP" "$BUILD"
+    node ../../docs/api/card-trip.ts "$BASE" "$SHOP" "$marker"
 )
 trip=$(run_trip trip)
 jq -e 'select(.step=="visit" and .status==302 and .other!=null and .other!=.picture)' <<<"$trip"
@@ -142,7 +143,6 @@ set -eo pipefail
 trap '$V run last-log -- cat "$RUN/web.log" || true; $V cleanup' EXIT
 $V web start prod LCB_SEARCH_FALLBACK=off
 BASE=$($V doctor | awk '/^prod site / {print $3}')
-BUILD=$(cat apps/api/.next/BUILD_ID)
 check_picture() {
   $V run "$1" -- curl -qfsS "$BASE/api/search?$AREA&$QUERY" |
     jq -e --arg key "$KEY" --arg id "$PICTURE" 'any(.cards[]; .cardKey==$key and .printing.scryfallId==$id)'

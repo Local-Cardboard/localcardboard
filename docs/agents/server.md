@@ -219,17 +219,19 @@ BOX
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```
 
-Define this function on the host. The [client](../api/card-trip.ts) checks the box build ID and stops at the 302. Each call can count a visit. Run each planned check once. Never replay a visit, even after a lost reply.
+Define this function on the host. It saves a new random marker as the shop's phone in the named database. The [client](../api/card-trip.ts) stops unless the site shows that marker, and never follows the 302. Each call can count a visit. Run each planned check once. Never replay a visit, even after a lost reply.
 
 Require `step: "visit"` and one new `rehearsal-1` card click for the first offered printing. Save each reply to compare picture, printing switch, offer, price, warnings, exact two-copy subtotal and redirect location.
 
 ```bash
 check_card_visit() {
-  local before build trip printing last
+  local before marker trip printing last
   [[ $1 =~ ^(rehearsal|recover_[a-z0-9]{1,24})$ ]] || return 1
   before=$($B exec "runuser -u rehearsal -- psql -XAt -d $1 -c 'SELECT count(*) FROM shop_click'") || return 1
-  build=$($B exec 'cat /checkout/apps/api/.next/BUILD_ID') || return 1
-  trip=$($B probe docs/api/card-trip.ts http://127.0.0.1:3000 rehearsal-1 "$build") || return 1
+  marker=$(</proc/sys/kernel/random/uuid)
+  $B exec "runuser -u postgres -- psql -Xq -v ON_ERROR_STOP=1 -d $1" \
+    <<<"UPDATE shop SET phone='$marker' WHERE slug='rehearsal-1'" || return 1
+  trip=$($B probe docs/api/card-trip.ts http://127.0.0.1:3000 rehearsal-1 "$marker") || return 1
   printf '%s\n' "$trip"
   printing=$(jq -er 'select(.step=="visit" and .status==302) | .offer.matches[0].scryfallId' <<<"$trip") || return 1
   last=$($B exec "runuser -u rehearsal -- psql -XAt -d $1" <<'SQL'

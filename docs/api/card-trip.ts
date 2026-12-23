@@ -58,7 +58,7 @@ function pictures({ printing, faces }: CardFound, replyUrl: string) {
   return shown.map((image) => image && new URL(image.urls.grid, replyUrl).href);
 }
 
-export async function cardTrip(site: string, shop: string, build: string, filters = "") {
+export async function cardTrip(site: string, shop: string, marker: string, filters = "") {
   // Bun can resend a GET when a reused connection closes before the reply. The shop link
   // may already have counted the first one.
   if ("Bun" in globalThis) {
@@ -68,17 +68,18 @@ export async function cardTrip(site: string, shop: string, build: string, filter
   if (protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(hostname)) {
     throw new Error("Use a local copy. The client requests a counted visit.");
   }
-  // The shared development site is on loopback too. Each production build gets a new ID, and
-  // a site serves only its own, so the verification copy's ID separates the two. Every
-  // `next dev` site answers to "development", so that ID proves nothing.
-  const named = /^[\w-]+$/.test(build) && build !== "development";
-  const manifest = `${origin}/_next/static/${build}/_buildManifest.js`;
-  if (!named || (await fetch(manifest, { redirect: "error" })).status !== 200) {
-    throw new Error("Use the verification copy. This site does not serve the build you named.");
-  }
-
   const endpoint = (path: string, params: Record<string, string>) =>
     `${origin}/api/${path}?${new URLSearchParams(params)}`;
+  // Other sites run on loopback too, and one started from the copy's build folder serves the
+  // copy's build. Only a site that reads the copy's database can show the random marker the
+  // caller just saved there as a shop's phone. Never send the marker to the site.
+  const wrongSite =
+    "Use the verification copy. This site does not show the marker you saved in it.";
+  if (!/^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test(marker)) throw new Error(wrongSite);
+  const listed = await request<"GET /api/shops">("Shop list", endpoint("shops", {}));
+  if (!listed.ok) return { step: "shops", ...listed };
+  if (!listed.shops.some((s) => s.phone === marker)) throw new Error(wrongSite);
+
   const names = await request<"GET /api/suggest">(
     "Suggestion",
     endpoint("suggest", { q: "lightnig bolt" }),
@@ -228,9 +229,11 @@ export async function cardTrip(site: string, shop: string, build: string, filter
 }
 
 if (import.meta.main) {
-  const [, , site, shop, build] = process.argv;
-  if (!site || !shop || !build) {
-    throw new Error("Pass the verification copy's URL, a shop slug and the copy's build ID");
+  const [, , site, shop, marker] = process.argv;
+  if (!site || !shop || !marker) {
+    throw new Error(
+      "Pass the verification copy's URL, a shop slug and the marker you saved in the copy",
+    );
   }
-  console.log(JSON.stringify(await cardTrip(site, shop, build), null, 2));
+  console.log(JSON.stringify(await cardTrip(site, shop, marker), null, 2));
 }
