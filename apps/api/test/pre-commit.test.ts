@@ -18,13 +18,9 @@ import { gitFixtureEnv, worktreeRoot } from "./git-fixture";
 
 const root = worktreeRoot(join(import.meta.dirname, ".."));
 const DOWNLOADERS = ["npx", "npm", "bunx", "bun"];
-const DEPENDENCIES = [
-  ".bin/next",
-  ".bin/lint-staged",
-  "typescript/package.json",
-  "@types/react/index.d.ts",
-  "@types/node/index.d.ts",
-];
+// next typegen itself runs npm install for these.
+const TYPES = ["typescript/package.json", "@types/react/index.d.ts", "@types/node/index.d.ts"];
+const DEPENDENCIES = [".bin/next", ".bin/lint-staged", ...TYPES];
 
 let dir: string;
 let checkout: string;
@@ -101,7 +97,6 @@ describe("the pre-commit hook in a checkout without installed dependencies", () 
     expect(readdirSync(checkout)).toEqual([".git"]);
   });
 
-  // next typegen itself runs npm install for the last three.
   it.each(DEPENDENCIES)("stops before running anything when only %s is missing", (missing) => {
     install(DEPENDENCIES.filter((path) => path !== missing));
 
@@ -112,6 +107,20 @@ describe("the pre-commit hook in a checkout without installed dependencies", () 
     expect(existsSync(called)).toBe(false);
   });
 });
+
+it.each(TYPES)(
+  "the pre-push hook stops before running anything when only %s is missing",
+  (missing) => {
+    install(DEPENDENCIES.filter((path) => path !== missing));
+    write("src/tools/pre-push.ts", `require("node:fs").writeFileSync("${called}", "")`);
+
+    const result = runHook("pre-push");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("bun install --frozen-lockfile");
+    expect(existsSync(called)).toBe(false);
+  },
+);
 
 describe("hooks installed by another worktree", () => {
   it.each([".", "apps/api"])(
@@ -124,11 +133,11 @@ describe("hooks installed by another worktree", () => {
          process.stdout.write(readFileSync(0));
          process.exit(7);`,
       );
+      install();
       const push = runHook("pre-push");
       expect(push.status, push.stderr).toBe(7);
       expect(push.stdout).toBe('["upstream","remote with spaces"]\nrefs from git\n');
 
-      install();
       write("apps/web/package.json", "{}");
       const guides = api === "." ? "src/tools/check-guides.ts" : "tools/check-guides.ts";
       write(guides, 'console.log("guides checked"); process.exit(1);');
