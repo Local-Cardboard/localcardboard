@@ -310,6 +310,32 @@ describe("a deck submission ID", () => {
     expect(checks).toBe(2);
   });
 
+  it("gives an ID back when its only sender leaves while it is being recorded", async () => {
+    const id = randomUUID();
+    const claiming = held();
+    const leaving = new AbortController();
+    const left = send(PASTE, id, { claims: claiming.db, signal: leaving.signal });
+    await claiming.reached(1);
+    leaving.abort();
+    claiming.release();
+    await left;
+    expect(checks).toBe(0);
+    expect(await recorded()).toEqual([]);
+  });
+
+  it("lets a recovery start its check when the original attempt it joined is refused", async () => {
+    const used = randomUUID();
+    await send(PASTE, used);
+    restart();
+    const [copy, recovery] = await Promise.all([
+      send(PASTE, used),
+      send(PASTE, used, { headers: RECOVERY }),
+    ]);
+    expect(copy).toEqual(ALREADY);
+    expect(recovery.status).toBe(200);
+    expect(checks).toBe(2);
+  });
+
   it("never starts a check again after one failed", async () => {
     const id = randomUUID();
     const down = { transaction: () => Promise.reject(new Error("down")) } as unknown as Db;
@@ -443,6 +469,41 @@ describe("when Postgres can't confirm a submission", () => {
     for (const reply of replies) expect(reply).toMatchObject(UNAVAILABLE);
     expect(checks).toBe(0);
     expect((await send(PASTE)).status).toBe(200);
+  });
+
+  it("asks once for every copy of one submission while a commit hangs", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let tried = 0;
+    const hung = failing(() => {
+      tried++;
+      return new Promise<never>(() => {});
+    });
+    const id = randomUUID();
+    const replies = await Promise.all([1, 2, 3].map(() => send(PASTE, id, { claims: hung })));
+    for (const reply of replies) expect(reply).toMatchObject(UNAVAILABLE);
+    expect([tried, checks]).toEqual([1, 0]);
+  });
+
+  it("still plans the sweep, since the record may have been saved, and says when a sweep fails", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    const lostReply = failing(async (...work) => {
+      await database.db.transaction(...work);
+      throw Object.assign(new Error("lost"), { code: "CONNECTION_CLOSED" });
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect(await send(PASTE, randomUUID(), { claims: lostReply })).toMatchObject(UNAVAILABLE);
+      await database.rows(sql`UPDATE deck_submission SET claimed_at = now() - interval '1 day'`);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await vi.waitFor(async () => expect(await recorded()).toEqual([]));
+    await vi.waitFor(() =>
+      expect(said).toHaveBeenCalledWith(
+        "Expired deck submissions can't be deleted (CONNECTION_CLOSED)",
+      ),
+    );
   });
 });
 

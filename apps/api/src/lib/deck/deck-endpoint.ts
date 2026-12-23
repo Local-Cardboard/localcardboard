@@ -180,15 +180,18 @@ function readSubmission(headers: Headers): { id: string; recovery: boolean } | u
 
 const holdsLink = (body: unknown) => typeof body === "object" && body !== null && "link" in body;
 
-// What to answer when this request may not start its attempt.
-async function notStarted(submission: SubmissionAttempt): Promise<Answer | undefined> {
-  const claim = await submission.claim();
-  if (claim === "claimed") return undefined;
-  if (claim === "uncertain") return unrecorded();
-  return refuse({
+const alreadySubmitted = () =>
+  refuse({
     refusal: "already-submitted",
     message: "This deck check already started and its answer is gone. Submit the deck again.",
   });
+
+// What to answer when this request may not start its attempt. Each copy of the attempt
+// gets an answer of its own.
+async function notStarted(submission: SubmissionAttempt): Promise<(() => Answer) | undefined> {
+  const claim = await submission.claim();
+  if (claim === "claimed") return undefined;
+  return claim === "uncertain" ? unrecorded : alreadySubmitted;
 }
 
 const busyAnswer = () =>
@@ -370,6 +373,9 @@ export async function answerDeck(
       if (submission && !started) {
         const refused = await notStarted(submission);
         if (refused) return { refused };
+        // Everyone who sent the list can leave while its ID is recorded. Nothing has
+        // started, so the ID is given back.
+        if (list !== undefined && signal.aborted) return { aborted: true as const };
         started = true;
       }
       const include = new Set(asked.data.include);

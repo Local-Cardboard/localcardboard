@@ -18,9 +18,9 @@ interface Snapshot {
   late: boolean;
 }
 
-// The work stopped before it started. `refused` answers only the request whose own
-// submission ID could not start it, so copies that joined look again.
-type Stopped = { aborted: true } | { refused: Answer };
+// The work stopped before it started. `refused` answers the request whose own submission
+// ID could not start it, and each copy of that attempt. Other copies that joined look again.
+type Stopped = { aborted: true } | { refused: () => Answer };
 type Work = (signal: AbortSignal) => Promise<Answer | Stopped>;
 
 // The submission IDs sharing one answer. An ID that joined maps to the claim recording it,
@@ -29,6 +29,8 @@ type Ids = Map<string, Promise<Claim> | undefined>;
 
 interface Answering {
   kind: "answering";
+  // The attempt that started the work.
+  starter?: SubmissionAttempt;
   ids: Ids;
   connected: number;
   controller: AbortController;
@@ -165,6 +167,9 @@ function respond({ body, status, headers, late }: Snapshot, repeat: boolean): An
   };
 }
 
+const isCopy = (starter?: SubmissionAttempt, copy?: SubmissionAttempt) =>
+  starter !== undefined && starter.id === copy?.id && starter.recovery === copy.recovery;
+
 interface Arrival {
   submission?: SubmissionAttempt;
   // Called when this request needs no check place of its own.
@@ -231,6 +236,7 @@ export async function answerOnce(
       }
       entry = {
         kind: "answering",
+        starter: submission,
         ids,
         connected: 0,
         controller,
@@ -241,7 +247,11 @@ export async function answerOnce(
     }
     const reply = await follow(entry, signal);
     if ("status" in reply) return respond(reply, joined);
-    if (!joined && "refused" in reply) return reply.refused;
+    // A copy of the refused attempt would be refused the same way, and only after waiting
+    // for Postgres again if the claim went unconfirmed.
+    if ("refused" in reply && (!joined || isCopy(entry.starter, submission))) {
+      return reply.refused();
+    }
     // The last connection left just before this copy joined. A copy still connected looks
     // again. It ends when it finds an answer or starts the work itself.
     if (!joined || signal.aborted) {

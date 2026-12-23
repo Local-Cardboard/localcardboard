@@ -21,6 +21,7 @@ export type Claim = "claimed" | "used" | "uncertain";
 
 export interface SubmissionAttempt {
   id: string;
+  recovery: boolean;
   claim(): Promise<Claim>;
   // Gives back a claim under which nothing started. Does nothing without one.
   release(): Promise<void>;
@@ -34,6 +35,7 @@ export function submissionAttempt(
   let claim: Promise<Claim> | undefined;
   return {
     id,
+    recovery,
     claim: () => (claim ??= takeClaim(db, id, recovery)),
     async release() {
       if (!claim || (await claim) !== "claimed") return;
@@ -61,8 +63,9 @@ async function takeClaim(db: () => Db, id: string, recovery: boolean): Promise<C
   const claimed = await confirmed((deadline) =>
     readsBefore(db(), deadline)((tx) => rows(tx, claiming), { setting }),
   );
-  if (!claimed) return "uncertain";
+  // An unconfirmed claim can still have been saved, so it plans the sweep too.
   scheduleSweep(db);
+  if (!claimed) return "uncertain";
   return claimed.length > 0 ? "claimed" : "used";
 }
 
@@ -106,7 +109,10 @@ export function resetSubmissionSweep(): void {
 function scheduleSweep(db: () => Db): void {
   const holder = globalThis as WithSweep;
   const sweep = async () => {
-    const left = await sweepSubmissions(db).catch(() => true);
+    const left = await sweepSubmissions(db).catch((error: unknown) => {
+      console.error(`Expired deck submissions can't be deleted (${codeOf(error) ?? "failed"})`);
+      return true;
+    });
     delete holder[KEY];
     if (left) scheduleSweep(db);
   };
