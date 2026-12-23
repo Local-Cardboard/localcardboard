@@ -83,6 +83,7 @@ REVOKE SELECT ON import_run FROM rehearsal;
 GRANT SELECT(search_revision, published_at), UPDATE(published_at) ON import_run TO rehearsal;
 GRANT INSERT, UPDATE(published_revision, generation) ON search_publication TO rehearsal;
 GRANT INSERT ON shop_click TO rehearsal;
+GRANT INSERT, UPDATE, DELETE ON deck_submission TO rehearsal;
 COMMIT;
 ANALYZE;
 SQL

@@ -386,12 +386,16 @@ $B put "$SEED" /srv/seed.dump
 $B exec 'bash -se' <<'BOX'
 useradd --create-home rehearsal
 runuser -u postgres -- createuser rehearsal
+# The live services connect as lcb.
+runuser -u postgres -- createuser --member-of=rehearsal lcb
 runuser -u postgres -- createdb -T template0 -E UTF8 --locale=C.UTF-8 rehearsal
 runuser -u postgres -- pg_restore --exit-on-error --no-owner --no-acl -d rehearsal </srv/seed.dump
 rm /srv/seed.dump
 runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -d rehearsal <<'SQL'
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO rehearsal;
 GRANT INSERT ON shop_click, import_run TO rehearsal;
+GRANT UPDATE(published_at) ON import_run TO rehearsal;
+GRANT INSERT, UPDATE, DELETE ON deck_submission TO rehearsal;
 GRANT UPDATE(updated_at) ON shop TO rehearsal;
 GRANT INSERT, UPDATE ON search_publication, stock_arrival TO rehearsal;
 GRANT INSERT, UPDATE, DELETE ON stock_line, dropped_stock_line TO rehearsal;
