@@ -123,14 +123,16 @@ describe("hooks installed by another worktree", () => {
 
       install();
       write("apps/web/package.json", "{}");
+      const guides = api === "." ? "src/tools/check-guides.ts" : "tools/check-guides.ts";
+      write(guides, 'console.log("guides checked"); process.exit(1);');
       const commit = runHook();
       expect(commit.status, commit.stderr).toBe(0);
+      expect(commit.stdout).toBe("guides checked\n");
       expect(commit.stderr).toContain("Guide check failed");
       expect(readFileSync(called, "utf8").trim().split(/ *\n/)).toEqual([
         `.bin/next typegen ${api}`,
         ".bin/next typegen apps/web",
         ".bin/lint-staged",
-        "npm run -s check:guides",
       ]);
     },
   );
