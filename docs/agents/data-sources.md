@@ -45,6 +45,10 @@ Byte-for-byte identical request bodies can also [share a Local Cardboard check](
 
 **Duplicate submissions (LCB-407).** Keep this two-second protection against duplicate submissions. The maintainer confirmed that the access request disclosed caching. Moxfield granted access without adding caching restrictions. Cross-player reuse was not discussed separately or explicitly approved.
 
+## The alert receiver
+
+Stock alerts go from the server to one address the maintainer sets, planned as Grafana Cloud. Send only the [fields listed there](server.md#stock-alerts). Never send player data, stock lines, prices or shop contacts. The address is a secret. Agents rehearse against the [stand-in](server.md#rehearse-the-push) and never send to the real one.
+
 ## Terms re-reads
 
 - Re-read each source's terms each quarter and update the [source record](../../apps/api/data/source-terms.json) through a PR.

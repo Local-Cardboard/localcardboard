@@ -79,7 +79,7 @@ Use only a route the shop agrees to. Store access requires a shop-issued read-on
 
 Keep private contacts in the shop tracker. Hours and weekly events come from shops or web-search drafts the maintainer confirms, never from shop websites, Google Maps or Facebook.
 
-Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cover multiple printings. Test unmatched lines and unexpectedly empty exports before they can withdraw real stock. Check [search results and shop links together](agents/journeys.md#publish-stock). Before the first shop goes live, prove [delivery alerts](agents/server.md#rehearse-a-missed-stock-delivery) reach the maintainer and set up escalation. Rehearsal alerts stay local.
+Verify printing matches. A [TCGplayer product ID](../GLOSSARY.md#prices) can cover multiple printings. Test unmatched lines and unexpectedly empty exports before they can withdraw real stock. Check [search results and shop links together](agents/journeys.md#publish-stock). Before the first shop goes live, prove [delivery alerts](agents/server.md#stock-alerts) reach the maintainer and set up escalation. Rehearsals against a stand-in receiver stay local.
 
 ## 5. Licensing and data terms
 

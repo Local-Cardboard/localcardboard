@@ -162,11 +162,11 @@ For `unavailable`, check the server log for the setting or header name. **If ver
 
 ## Rehearse a missed stock delivery
 
-Check stock separately. `/api/health` can stay green through a missed delivery. Even HTTP 200 can mean search fell back or is unavailable. Read `ok` and `searches`.
+Check stock separately. `/api/health` can stay green through a missed delivery. [Another monitor](#watch-the-health-reply) reads the health reply.
 
 Use a migrated [box database](#the-rehearsal-box) with `rehearsal-shop` listed. The `rehearsal` account needs import and [publication rights](database.md#publish-pending-imports), a verified daemon and snapshot it owns, and read access to the stock file.
 
-Create `/srv/stock/target` inside the box as a root-only systemd environment file with this copy's `DATABASE_URL`, `LCB_SEARCH_SOCKET` and absolute `LCB_SEARCH_SNAPSHOT`. The [timers](../../deploy/check/schedule-stock.sh) discard `LCB_SEARCH_FULL_BUILD`.
+Create `/srv/stock/target` inside the box as a root-only systemd environment file with this copy's `DATABASE_URL`, `LCB_SEARCH_SOCKET` and absolute `LCB_SEARCH_SNAPSHOT`. The [import timer](../../deploy/check/schedule-stock.sh) discards `LCB_SEARCH_FULL_BUILD`. The check and the sender are copies of the [live units](#stock-alerts).
 
 Start with no file or import history for this synthetic shop. Set `FIRST` to the first due date in the shop’s time zone (America/Chicago). Yesterday gives an immediate missed deadline. Save the date for reboots.
 
@@ -176,13 +176,13 @@ $B exec "/checkout/deploy/check/schedule-stock.sh $FIRST"
 $B exec "systemctl list-timers 'lcb-*'"
 ```
 
-Both timers start now. The import runs daily at 6 am America/Chicago. The [check](../../apps/api/src/tools/check-stock.ts) runs at minute 01 and every five minutes after. By 6 am each day from `FIRST`, require an accepted file dated since local midnight. A late file counts for its own day. An empty list counts. Rejection or unconfirmed publication can alert before the first deadline.
+The check and the sender run once now, then all three timers start. The import runs daily at 6 am America/Chicago. The [check](../../apps/api/src/tools/check-stock.ts) runs at minute 01 and every five minutes after. By 6 am each day from `FIRST`, require an accepted file dated since local midnight. A late file counts for its own day. An empty list counts. Rejection or unconfirmed publication can alert before the first deadline.
 
 Run this check now and after every retry. Initially expect `missed` and one local alert. Read the latest journal entry for the current cause. The capture starts at the first alert and records one alert and one recovery per incident, even across restarts.
 
 ```bash
-$B exec 'systemctl start lcb-check-rehearsal-shop.service'
-$B exec 'journalctl -q -u lcb-check-rehearsal-shop.service -o cat -n 5'
+$B exec 'systemctl start lcb-stock-check@rehearsal-shop.service'
+$B exec 'journalctl -q -u lcb-stock-check@rehearsal-shop.service -o cat -n 5'
 $B exec 'capture=/var/lib/lcb-stock/rehearsal-shop.jsonl
 if test -f "$capture"; then tail -2 "$capture"; fi'
 ```
@@ -218,9 +218,97 @@ $B exec 'systemctl start lcb-import-rehearsal-shop.service'
 
 Repeat the check above. Require `issue: null` and a recovery after the alert. [Find a delivered card](journeys.md#find-a-card), confirm its price and [verify one click](journeys.md#follow-a-shop-link). Stop at the redirect. After an empty list verify withdrawal of this source's copies.
 
-Stop both timers with `$B exec 'systemctl stop lcb-import-rehearsal-shop.timer lcb-check-rehearsal-shop.timer'`. Reboot drops the timers. Reschedule with the same date. Save the capture before teardown.
+Stop the timers with `$B exec 'systemctl stop lcb-import-rehearsal-shop.timer lcb-stock-check@rehearsal-shop.timer lcb-stock-alerts.timer'`. Reboot drops the timers. Reschedule with the same date. Save the capture before teardown.
 
-**Alerts stay in the box.** Before the first live shop, [verify that notices reach the maintainer directly and set up escalation](https://linear.app/local-cardboard/issue/LCB-369).
+Without a receiver address, alerts stay in the box. To send them to a stand-in, [rehearse the push](#rehearse-the-push).
+
+## Stock alerts
+
+A missed or failed stock delivery reaches the maintainer in two steps, so a bad receiver can't lose an alert or hold up a check.
+
+1. `lcb-stock-check@<slug>` checks one shop every five minutes. It records each alert and recovery in `/var/lib/lcb-stock/<slug>.jsonl`.
+2. `lcb-stock-alerts` [sends](../../apps/api/src/tools/send-stock-alerts.ts) what the receiver hasn't accepted yet, once a minute. `<slug>.sent.json` holds its progress.
+
+| Setting | File on the server, readable only by root |
+| --- | --- |
+| `LCB_ALERT_URL`, the receiver's address | `/etc/lcb/alerts.env` |
+| `FIRST_DAY`, the first day a delivery is due, as `YYYY-MM-DD` | `/etc/lcb/stock/<slug>.env` |
+| `DATABASE_URL` | `/etc/lcb/database.env` |
+
+**The address is a secret.** Anyone who has it can send alerts. Never put it in the repository, a unit file, a command line, a log, an issue or a chat. The sender logs a status or an error code, never the address.
+
+**What leaves the server** is the shop's slug, the day the delivery was due, the kind of problem and when the check opened and cleared it. Send no more than that.
+
+After the [live services](#the-live-services) are installed, start one check per shop and one sender. Name each shop's import `lcb-import-<slug>.service`, because the check reads its state.
+
+```bash
+systemctl enable --now lcb-stock-check@<slug>.timer lcb-stock-alerts.timer
+journalctl -u lcb-stock-alerts
+```
+
+- **Not configured.** The sender says once that alerts are staying on the server. Once an address is set, it sends everything recorded so far, oldest first.
+- **Receiver down, slow or refusing.** Each request ends after 10 seconds. The sender tries again after 1, 2 and 4 minutes, then every 5 until the receiver accepts. It never gives up or skips a notice. Only a 2xx reply counts as accepted.
+- **Order.** One run sends at most one notice per shop, so a recovery follows its alert by about a minute. Each incident keeps one `alert_uid`, so a repeated notice updates the same alert.
+- **A failed `lcb-stock-alerts` unit** means someone must fix the address or a file. An unreachable receiver doesn't fail it, so read the journal.
+
+Nothing reports a check or sender that stops running. Check both timers after any server change.
+
+### Connect Grafana
+
+The receiver is planned as a **Formatted Webhook** in Grafana Cloud's IRM. The fields come from [its guide](https://grafana.com/docs/grafana-cloud/observe-and-act/respond-to-incidents/integrations/custom-integrations/incoming-webhooks/oncall-webhooks/), read December 23, 2026. **No stack exists yet, so nothing here has been tried against Grafana.** The maintainer does these steps.
+
+1. In Grafana IRM add a **Formatted Webhook** integration. In its template settings keep the default grouping by `alert_uid` and turn on [automatic resolution](https://grafana.com/docs/grafana-cloud/observe-and-act/respond-to-incidents/escalation-and-routing/customize-alert-templates/alert-template-reference/) for `state` equal to `ok`.
+2. Set the escalation for a missed delivery. Push at once, then SMS after 15 minutes if nobody has acknowledged it.
+3. Run `install -m 600 /dev/null /etc/lcb/alerts.env`. Open that file in an editor, so the address stays out of the shell history, and add `LCB_ALERT_URL=<address>`.
+4. Run the [missed delivery rehearsal](#rehearse-a-missed-stock-delivery) with that line in the box's `/srv/stock/alerts` and no stand-in receiver. Require one alert group in Grafana that opens, then resolves by itself.
+
+**Before the first pilot shop goes live**, all of these are still open in [LCB-369](https://linear.app/local-cardboard/issue/LCB-369).
+
+- Rehearse both escalation paths on the maintainer's phone. The other one, for search unavailable or the server down, is push and SMS at once, then a call after 15 minutes.
+- Verify that acknowledging an alert stops its escalation.
+- Confirm that an email arrives when the problem clears, including after an acknowledgment.
+
+### Watch the health reply
+
+This monitor lives in Grafana and doesn't exist yet. It must read the body of `/api/health`, even on HTTP 200.
+
+| Reply | Meaning |
+| --- | --- |
+| `ok: true` and `searches: "daemon"` | Healthy |
+| `ok: false`, or `searches: "postgres"` | Degraded. A failed nightly search publish shows up here as `searches: "postgres"`. |
+| `searches: "unavailable"`, an error status or no reply | Search is unavailable or the server is down |
+
+### Rehearse the push
+
+The [stand-in receiver](../../deploy/check/alert-receiver.mjs) listens on the box's loopback at a random secret path and records every notice. Never point a rehearsal with a stand-in at a real address. Make the address once, before `schedule-stock.sh`.
+
+```bash
+$B exec 'bash -se' <<'BOX'
+install -d -o rehearsal -m 700 /srv/alerts
+umask 077
+echo "LCB_ALERT_URL=http://127.0.0.1:8099/$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')/" >/srv/stock/alerts
+BOX
+```
+
+Start the receiver. Run this again after you stop it or reboot.
+
+```bash
+$B exec 'systemd-run --unit=lcb-alert-receiver --uid=rehearsal -p EnvironmentFile=/srv/stock/alerts \
+  /usr/local/bin/node /checkout/deploy/check/alert-receiver.mjs /srv/alerts'
+```
+
+After `schedule-stock.sh` has run, read what arrived and what the sender says.
+
+```bash
+$B exec 'cat /srv/alerts/received.jsonl'
+$B exec 'journalctl -q -u lcb-stock-alerts -o cat | grep "^Stock"'
+```
+
+Choose its answer with `$B exec 'echo 500 >/srv/alerts/mode'`. Use `ok`, a status, or `slow` to never answer. Stop `lcb-alert-receiver` to refuse connections. For each failure, require the check to finish on time and the capture to keep the record. Once the receiver answers `ok`, require every notice in order, each accepted once.
+
+- **Two shops.** Give a second shop its own check. Require two different `alert_uid` values.
+- **Reboot.** Copies made by `live-unit.sh` go at a reboot. Install the real units and their settings as on the [live server](#stock-alerts), copy `/srv/stock/alerts` to `/etc/lcb/alerts.env` and enable the timers, with the receiver answering 500. Reboot, start the receiver again, set `ok` and require each notice once.
+- **The secret.** Before any reboot, which empties the box's journal, search the journal, `/var/lib/lcb-stock`, `/srv/alerts` and saved evidence for the path in `/srv/stock/alerts`. Require no match.
 
 ## Rehearse a restore
 
