@@ -44,6 +44,36 @@ podman rm -f -t 10 "$OLD"
 podman network rm "$OLD-net"
 ```
 
+## The live services
+
+[deploy/live](../../deploy/live/) holds the live server's systemd units. No live server exists yet. The unit files are the list of settings each service runs with, and the [recovery](#rehearse-a-restore) rehearsal runs copies of the same files, so change a setting there and nowhere else.
+
+| Unit | Job |
+| --- | --- |
+| `lcb-player-api.service` | The site, on loopback port 3000 |
+| `lcb-searchd.service` | The search daemon |
+
+They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_PHOTON_URL`, so city and ZIP lookup returns 503, and `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first.
+
+```bash
+install -d -m 700 -o lcb /var/lib/lcb
+systemd-run --wait --pipe --collect -p User=lcb -p EnvironmentFile=/etc/lcb/database.env \
+  -p WorkingDirectory=/opt/localcardboard/current/apps/api \
+  /usr/local/bin/node --import tsx src/tools/searchd-snapshot.ts --out /var/lib/lcb/search.lcb-snap.bin
+install -m 644 /opt/localcardboard/current/deploy/live/lcb-* /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now lcb-searchd.service lcb-player-api.service
+```
+
+[Publish once](database.md#publish-pending-imports). Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds. To rehearse on a [box](#the-rehearsal-box), link `/opt/localcardboard/current` to `/checkout` and use the [recovery seed](#prepare-the-copy).
+
+**Check the site's connections** after changing its unit. The first command must list `LCB_DB_IDLE_CONNECTIONS=keep`. Thirty seconds after one search, the count must be above 0.
+
+```bash
+systemctl show lcb-player-api -p Environment
+runuser -u postgres -- psql -XAt -c "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE 'localcardboard-%'"
+```
+
 ## Load probes
 
 Use the [box setup](#the-rehearsal-box) above. Run the production site on box loopback with a migrated disposable database and synthetic stock. `probe` shares loopback but runs outside the cap. Keep the data fixed. Save original settings and restore them after each rehearsal, even on failure.
@@ -206,16 +236,12 @@ SQL
 BOX
 ```
 
-Start the source site. Require `ok: true` and `searches: "postgres"` before the first visit.
+Start the source site from the [live unit](#the-live-services). Require `ok: true` and `searches: "postgres"` before the first visit.
 
 ```bash
-$B exec 'bash -se' <<'BOX'
-cd /checkout/apps/api
-next=$(node -p 'require.resolve("next/dist/bin/next")')
-systemd-run --quiet --collect --unit=lcb-source --uid=rehearsal --working-directory=/checkout/apps/api \
-  -E NODE_ENV=production -E LCB_DB_IDLE_CONNECTIONS=keep -E DATABASE_URL="postgresql:///rehearsal?host=/run/postgresql" \
-  /usr/local/bin/node "$next" start -p 3000 -H 127.0.0.1
-BOX
+$B exec '/checkout/deploy/check/live-unit.sh lcb-player-api lcb-source' <<'UNIT'
+Environment="DATABASE_URL=postgresql:///rehearsal?host=/run/postgresql" LCB_SEARCH_SOCKET=
+UNIT
 $B exec 'curl -qfs --noproxy "*" --max-time 5 --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health'
 ```
 
