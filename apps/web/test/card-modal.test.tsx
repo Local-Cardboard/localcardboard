@@ -78,6 +78,19 @@ it("drops a removed finish and its market price, and keeps shop prices", () => {
   expect(after).toContain("$1.50–$111.11");
 });
 
+it("shows an unknown market price for a shop's finish that the printing doesn't list", () => {
+  const market = { price: "9.99", priceDate: "2026-12-21" };
+  const details = bolt({ finishes: ["foil"], marketPrices: { nonfoil: market, foil: market } });
+  // The modal opens with these filters, and nothing here can click one.
+  const chosen = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil"]);
+  const text = read(details);
+  chosen.mockRestore();
+  expect(text).toContain("Market price, nonfoil $— Price unknown");
+  expect(text).not.toMatch(/doesn’t come in|9\.99|TCGplayer/);
+  expect(text).toContain("Near Mint, nonfoil");
+  expect(text).toContain("$1.50");
+});
+
 it("makes no claim about stock when a printing fails to load", () => {
   const text = read(bolt(), { printing: "another", status: "failed" });
   expect(text).toContain("This printing didn’t load");
