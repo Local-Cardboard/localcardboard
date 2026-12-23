@@ -1,5 +1,7 @@
 import { dirname, join } from "node:path";
 import type { Metadata } from "next";
+import { createElement, type FunctionComponent } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 // Next compiles a font call away, so the real function only throws.
@@ -52,6 +54,9 @@ async function titleOf(parts: Part[], searchParams: Record<string, string>) {
 describe("the website's pages", () => {
   const pages = import.meta.glob<Part>("../../app/**/page.tsx");
   const layouts = import.meta.glob<Part>("../../app/**/layout.tsx");
+  const [missing] = Object.values(
+    import.meta.glob<Part & { default: FunctionComponent }>("../../app/not-found.tsx"),
+  );
   const addresses = Object.keys(pages).map((path) => path.slice(APP.length));
 
   // Bug: the tab showed the bare address (#1103).
@@ -59,9 +64,9 @@ describe("the website's pages", () => {
     "%s is titled Local Cardboard",
     async (page) => {
       expect(addresses).toContain("page.tsx");
-      // An address with no page gets the root layout alone.
-      const load = pages[APP + page];
-      const folders = load ? dirname(page).split("/") : [];
+      // An address with no page gets the root layout alone, around the page for a missing one.
+      const load = pages[APP + page] ?? missing;
+      const folders = pages[APP + page] ? dirname(page).split("/") : [];
       const paths = ["", ...folders].map(
         (_, n) => APP + join(...folders.slice(0, n), "layout.tsx"),
       );
@@ -71,4 +76,10 @@ describe("the website's pages", () => {
         expect(await titleOf(parts, query)).toEqual(expect.stringContaining("Local Cardboard"));
     },
   );
+
+  // Next's own page for a missing address draws a title of its own beside the layout's.
+  it("have one title, also when the page isn't there", async () => {
+    const { default: Missing } = await missing!();
+    expect(renderToStaticMarkup(createElement(Missing))).not.toContain("<title");
+  });
 });

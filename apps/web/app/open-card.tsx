@@ -35,6 +35,19 @@ const summarize = ({ printing, shops }: CardFound): PrintingSummary => ({
   listings: listingsOf(shops),
 });
 
+/** A search for a card, showing its printings. Without its printing, only the name is known. */
+function searchFor(name: string, layout?: string) {
+  // A reversible printing's name repeats a face, such as Sol Ring // Sol Ring. The card's other
+  // printings don't have that name, but they all have the front face's. An art card's name can
+  // repeat a face too, but its front face's name is another card's.
+  const faces = name.split(" // ");
+  const reversible = layout ? layout === "reversible_card" : new Set(faces).size < faces.length;
+  const shared = reversible ? faces[0]! : name;
+  // Search syntax has no escape, so a name with " in it needs ' around it.
+  const quote = /["“”]/.test(shared) ? "'" : '"';
+  return `!${quote}${shared}${quote} unique:prints include:unstocked`;
+}
+
 /** Adds a page of printings. Stock changes can move one between pages, so some repeat. */
 const merge = (old: PrintingSummary[], page: PrintingSummary[]) => [
   ...old,
@@ -44,15 +57,16 @@ const merge = (old: PrintingSummary[], page: PrintingSummary[]) => [
 /** Loads one card and whichever printing the player is on. Keeps replies only while it's open. */
 function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   const [printing, setPrinting] = useState(first);
-  const [found, setFound] = useState<Record<string, CardFound>>({});
+  const [found, setFound] = useState<ReadonlyMap<string, CardFound>>(new Map());
   const [latest, setLatest] = useState<CardFound>();
   const [printings, setPrintings] = useState<PrintingSummary[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [problem, setProblem] = useState<Exclude<CardReply, { status: "found" }>>();
   const [attempt, setAttempt] = useState(0);
   const paging = useRef(false);
+  const asking = useRef<AbortController>(undefined);
 
-  const current = printing ? found[printing] : undefined;
+  const current = printing ? found.get(printing) : undefined;
   const params = { card, mode, ...(printing && { printing }) };
 
   const load = useEffectEvent(async (signal: AbortSignal) => {
@@ -62,7 +76,13 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     if (signal.aborted) return;
     if (reply.status !== "found") {
       if (reply.status === "gone") {
-        setPrintings((old) => merge(old, reply.printings));
+        // The modal offers the first printing in the list, so take out the one that is gone.
+        setPrintings((old) =>
+          merge(
+            old.filter(({ scryfallId }) => scryfallId !== printing),
+            reply.printings,
+          ),
+        );
         // A one-printing page would start the list over.
         if (!listed) setCursor(reply.nextCursor);
       }
@@ -71,20 +91,25 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     }
     const { details } = reply;
     const id = details.printing.scryfallId;
-    setFound((old) => ({ ...old, [id]: details }));
+    setFound((old) => new Map(old).set(id, details));
     setLatest(details);
     setPrinting(id);
-    if (listed) return;
-    // The selected printing can be on a later page.
-    const onPage = details.printings.some(({ scryfallId }) => scryfallId === id);
-    setPrintings(onPage ? details.printings : [summarize(details), ...details.printings]);
-    setCursor(details.nextCursor);
+    const own = summarize(details);
+    setPrintings((old) => {
+      const list = listed ? old : details.printings;
+      const at = list.findIndex(({ scryfallId }) => scryfallId === id);
+      // The selected printing can be on a later page. If it's here, its stock can have changed
+      // since the list loaded.
+      return at < 0 ? [own, ...list] : list.with(at, own);
+    });
+    if (!listed) setCursor(details.nextCursor);
   });
 
   const loaded = current !== undefined;
   useEffect(() => {
     if (loaded) return;
     const stop = new AbortController();
+    asking.current = stop;
     // Stepping quickly passes several printings. Ask only for the one it stops on.
     const timer = setTimeout(() => void load(stop.signal), attempt === 0 && !printing ? 0 : 80);
     return () => {
@@ -93,16 +118,21 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     };
   }, [printing, loaded, attempt]);
 
-  const choose = (id: string) => {
+  const choose = (id: string | undefined) => {
+    // The last request's reply could still arrive before React draws this choice, and undo it.
+    asking.current?.abort();
     setProblem(undefined);
     setPrinting(id);
-    const kept = found[id];
+    // Asks again even when this printing was already the chosen one.
+    setAttempt((count) => count + 1);
+    const kept = id && found.get(id);
     if (kept) setLatest(kept);
   };
   const loadMore = async () => {
     if (!cursor || paging.current) return;
     paging.current = true;
-    const reply = await ask({ ...params, cursor });
+    // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
+    const reply = await ask({ card, mode, cursor });
     paging.current = false;
     if (reply.status !== "found") return;
     setPrintings((old) => merge(old, reply.details.printings));
@@ -119,10 +149,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     message: problem?.status === "failed" ? problem.message : undefined,
     name: problem?.status === "gone" ? problem.name : undefined,
     choose,
-    retry: () => {
-      setProblem(undefined);
-      setAttempt((count) => count + 1);
-    },
+    retry: () => choose(printing),
   };
 }
 
@@ -175,9 +202,10 @@ function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode 
     const next = new URLSearchParams(location.search);
     next.delete("card");
     next.delete("printing");
-    const known = shown.details?.card.name ?? shown.name;
+    const { details } = shown;
+    const known = details?.card.name ?? shown.name;
     if (!next.has("q") && known) {
-      next.set("q", mode === "mock" ? known : `!"${known}" unique:prints include:unstocked`);
+      next.set("q", mode === "mock" ? known : searchFor(known, details?.printing.layout));
     }
     router.replace(`/?${next}`, { scroll: false });
   };

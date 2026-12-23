@@ -18,7 +18,11 @@ const CONDITIONS: Record<Condition, string> = {
 const FINISHES = ["nonfoil", "foil", "etched"];
 // Scryfall's codes that browsers don't know by the same name.
 const LANGUAGES: Record<string, string> = {
+  dw: "Dwarvish",
+  grc: "Ancient Greek",
   ph: "Phyrexian",
+  qya: "Quenya",
+  tlh: "Klingon",
   zhs: "Simplified Chinese",
   zht: "Traditional Chinese",
 };

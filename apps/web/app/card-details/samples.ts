@@ -164,7 +164,7 @@ const id = (cardKey: string, printing: Sample["printings"][number]) =>
   `${cardKey}-${printing.setCode}-${printing.collectorNumber}`;
 
 export function sampleCard(cardKey: string, wanted?: string): CardReply {
-  const sample = samples[cardKey];
+  const sample = Object.hasOwn(samples, cardKey) && samples[cardKey];
   if (!sample) return { status: "missing" };
   const printings = sample.printings.map((one) => ({
     scryfallId: id(cardKey, one),
