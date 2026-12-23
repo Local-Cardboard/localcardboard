@@ -1,0 +1,146 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "6982638b-5f5b-4d34-9bc1-f5a78e647476",
+  "prevIds": [
+    "6d57a152-cac5-494c-8d84-4a1ea005bf11"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "deck_submission"
+      ],
+      "writes": [
+        "s|tbl|public.deck_submission",
+        "n|tbl|public.deck_submission",
+        "e|tbl|public.deck_submission",
+        "n|rel|public.deck_submission",
+        "n|type|public.deck_submission",
+        "n|rel|public.deck_submission_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "deck_submission",
+        "deck_submission_claimed_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.deck_submission_claimed_at_idx",
+        "n|idx|public.deck_submission_claimed_at_idx",
+        "e|idx|public.deck_submission_claimed_at_idx",
+        "n|rel|public.deck_submission_claimed_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.deck_submission",
+        "n|sch|public",
+        "n|col|public.deck_submission.claimed_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "deck_submission",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deck_submission",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deck_submission",
+        "name": "claimed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deck_submission",
+        "name": "recovered_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deck_submission",
+        "name": "deck_submission_claimed_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "claimed_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deck_submission",
+        "name": "deck_submission_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

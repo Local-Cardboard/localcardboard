@@ -1041,6 +1041,19 @@ export const moxfieldPace = pgTable(
   (table) => [check("moxfield_pace_single_row", sql`${table.id} = 1`)],
 );
 
+// The random ID a player's site gives each deck submission, and when each of its attempts
+// started. Store nothing else here: no deck, no digest and no reply. A recovery closes the
+// original attempt too, so claimed_at is always set.
+export const deckSubmission = pgTable(
+  "deck_submission",
+  {
+    id: uuid().primaryKey(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull().defaultNow(),
+    recoveredAt: timestamp("recovered_at", { withTimezone: true }),
+  },
+  (table) => [index("deck_submission_claimed_at_idx").on(table.claimedAt)],
+);
+
 export const clickPages = ["search", "card", "deck", "shop"] as const;
 export type ClickPage = (typeof clickPages)[number];
 const clickPageList = quoted(clickPages);
