@@ -239,6 +239,7 @@ Button and the card modal start from shadcn/ui and use Base UI for behavior. Aft
 - **Bar.** The previous and next buttons and the set stay in view while the page scrolls.
 - **One choice.** Swiping, the list, the arrows and the arrow keys all choose the same printing. It changes 120ms after a swipe rests, so shops don't load for every card that passes.
 - **Sizes.** Cards are 124px wide on phones and 150px from 48rem. The selected one grows 1.5, 1.45 and 1.6 times on phones, from 48rem and from 64rem. The window is 760px tall below its header from 64rem, so it doesn't resize between printings.
+- **Missing prices.** Result tiles and the card modal show a muted `$—` where the price would be. Screen readers hear “Price unknown”.
 
 The maintainer chose this on December 22, 2026 from working prototypes. These were turned down:
 

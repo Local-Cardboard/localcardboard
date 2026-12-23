@@ -18,7 +18,7 @@ it("shows sample prices without a configured API even for a live URL", async () 
   vi.stubEnv("API_BASE_URL", undefined);
   const html = await render({ mode: "live" });
   expect(text(html)).toContain("Lantern Games $1.50");
-  expect(text(html)).toContain("Spire Cards Price unknown");
+  expect(text(html)).toContain("Spire Cards $— Price unknown");
   expect(html).not.toContain("Switch to live API");
 });
 

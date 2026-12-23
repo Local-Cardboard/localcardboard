@@ -35,7 +35,7 @@ export function Color({ colors }: { colors: Colors }) {
         <div className="grid content-start gap-3 bg-surface-shops p-4 text-content-on-shops">
           <Fill name="surface-shops" />
           <TextSample className="text-content-on-shops">Lantern Games has 3 copies.</TextSample>
-          <TextSample className="text-content-on-shops-secondary">Price unknown</TextSample>
+          <TextSample className="text-content-on-shops-secondary">Near Mint, nonfoil</TextSample>
         </div>
         <div className="grid gap-3 bg-surface-inverse p-4 text-content-inverse">
           <Fill name="surface-inverse" />

@@ -5,6 +5,7 @@ import { Popover } from "@base-ui/react/popover";
 import type { StockCoverage, StockLine } from "@localcardboard/contracts";
 import { type ReactNode, useId, useState } from "react";
 import { Button } from "../button";
+import { NoPrice } from "../shop-prices";
 import { Caret, Fold, textLink } from "./card-info";
 import { type ShopContact, useCard } from "./context";
 import {
@@ -151,9 +152,9 @@ function ListingPrice({ price }: { price: string | null }) {
           if (event.currentTarget.matches(":focus-visible")) setOpen(true);
         }}
         onBlur={() => setOpen(false)}
-        className="relative cursor-help text-label leading-6 text-content-on-shops-secondary underline decoration-dotted underline-offset-4 before:absolute before:-inset-y-2.5 before:end-0 before:-start-2"
+        className="relative cursor-help text-content-on-shops-secondary underline decoration-dotted underline-offset-4 before:absolute before:-inset-y-2.5 before:end-0 before:-start-6"
       >
-        Price unavailable
+        <NoPrice />
       </Popover.Trigger>
       <span id={id} hidden>
         {CONFIRM}
@@ -272,8 +273,8 @@ function ShopList() {
                       {range ? (
                         <span className="font-semibold">{range}</span>
                       ) : (
-                        <span className="text-label text-content-on-shops-secondary">
-                          Price unavailable
+                        <span className="text-content-on-shops-secondary">
+                          <NoPrice />
                         </span>
                       )}
                       {unpriced && (

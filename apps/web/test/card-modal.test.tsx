@@ -62,7 +62,7 @@ const shop = (name: string, ...lines: StockLine[]): PrintingShop => ({
 it("shows a market price for each finish and never turns a missing one into zero", () => {
   const text = read(bolt());
   expect(text).toContain("Market price, nonfoil $1.20");
-  expect(text).toContain("Market price, foil Price unavailable");
+  expect(text).toContain("Market price, foil $— Price unknown");
   expect(text).toContain("TCGplayer, from MTGJSON, Dec 21, 2026");
   expect(text).not.toContain("$0");
 });

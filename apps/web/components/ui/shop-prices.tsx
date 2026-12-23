@@ -9,6 +9,16 @@ export type ShopPrice = {
   href?: string;
 };
 
+/** Stands in for a price we don't have, never for zero. Screen readers hear the words. */
+export function NoPrice() {
+  return (
+    <>
+      <span aria-hidden="true">$—</span>
+      <span className="sr-only">Price unknown</span>
+    </>
+  );
+}
+
 export function ShopPrices({ prices }: { prices: ShopPrice[] }) {
   if (prices.length === 0) {
     return (
@@ -34,7 +44,9 @@ export function ShopPrices({ prices }: { prices: ShopPrice[] }) {
             {details && <p className="text-label text-content-on-shops-secondary">{details}</p>}
           </div>
           {price === null ? (
-            <span className="ms-auto text-content-on-shops-secondary">Price unknown</span>
+            <span className="ms-auto text-content-on-shops-secondary">
+              <NoPrice />
+            </span>
           ) : (
             <span className="ms-auto font-semibold tabular-nums">${price}</span>
           )}

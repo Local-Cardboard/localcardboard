@@ -3,6 +3,7 @@
 import type { Finish } from "@localcardboard/contracts";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "../button";
+import { NoPrice } from "../shop-prices";
 import { useCard } from "./context";
 import { plural } from "./listings";
 
@@ -112,7 +113,9 @@ export function MarketPrices() {
               {market ? (
                 `$${market.price}`
               ) : (
-                <span className="text-content-secondary">Price unavailable</span>
+                <span className="text-content-secondary">
+                  <NoPrice />
+                </span>
               )}
             </dd>
           </div>
