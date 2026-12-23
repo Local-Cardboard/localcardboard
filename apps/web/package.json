@@ -21,10 +21,12 @@
   },
   "devDependencies": {
     "@localcardboard/contracts": "workspace:*",
+    "@oxlint/plugins": "1.94.0",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "26.6.12",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "oxlint": "1.94.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
     "vitest": "5.0.5",

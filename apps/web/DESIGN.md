@@ -224,4 +224,6 @@ Reusable components live in `components/ui`. Each has a `.meta.ts` file beside i
 
 Pages can pass a component layout classes only, such as margin and width. `npm run web:lint` checks this, along with raw colors, one-off values, inline styles and classes that do nothing.
 
+It also checks this file and the `.meta.ts` files against the site: tokens that don't exist, `dark:`, plain elements a component replaces, component limits, an out-of-date theme and components missing from the kitchen sink. Claude Code runs the same checks after each edit.
+
 Button and the card modal start from shadcn/ui and use Base UI for behavior. After `npx shadcn add`, swap its colors, sizes and `dark:` classes for the roles above. Import `cn` from `lib/utils.ts` instead of the `cn` package. The package doesn't know our names, so it takes `text-title` for a color and drops it. Add new type, radius, shadow and motion names to `lib/utils.ts`.

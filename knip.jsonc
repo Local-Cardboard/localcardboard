@@ -30,7 +30,7 @@
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },
     "apps/web": {
-      "entry": ["scripts/ds-theme.ts!"],
+      "entry": ["scripts/{ds-theme,ds-rules,ds-validate}.ts!"],
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!", "!test/**!"],
     },
   },
@@ -60,6 +60,10 @@
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs.
   "ignoreDependencies": ["tsrs"],
   "ignoreIssues": {
+    // The validator runs Oxlint, which is installed as a dev dependency.
+    "apps/web/scripts/ds-validate.ts": ["binaries"],
+    // Oxlint loads these rules by path (oxlint.config.ts).
+    "apps/web/scripts/ds-rules.ts": ["exports"],
     // db:migrate runs the Drizzle Kit CLI, which is installed as a dev dependency.
     "apps/api/src/db/migrate.ts": ["binaries"],
     // The types for the .mjs tools, which TypeScript finds by name: their callers

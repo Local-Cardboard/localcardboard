@@ -52,7 +52,7 @@
     "bench:deck": "npm --prefix apps/api run bench:deck --",
     "audit:tests": "npm --prefix apps/api run audit:tests --",
     "web:dev": "npm --prefix apps/web run dev --",
-    "web:lint": "next typegen apps/web && oxlint --type-aware --max-warnings 0 apps/web && oxfmt --check apps/web && knip --no-progress --workspace apps/web && knip --production --no-progress --workspace apps/web",
+    "web:lint": "next typegen apps/web && oxlint --type-aware --max-warnings 0 apps/web && node apps/web/scripts/ds-validate.ts && oxfmt --check apps/web && knip --no-progress --workspace apps/web && knip --production --no-progress --workspace apps/web",
     "web:typecheck": "npm --prefix apps/web run typecheck --",
     "web:test": "npm --prefix apps/web run test --",
     "web:theme": "npm --prefix apps/web run theme --",

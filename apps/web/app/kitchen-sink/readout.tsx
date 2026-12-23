@@ -56,10 +56,11 @@ function ratio(one: string, two: string) {
 }
 
 // The first painted background at or above an element.
-function backdrop(element: HTMLElement | null): string {
-  if (!element) return "rgb(255, 255, 255)";
+function backdrop(element: HTMLElement): string {
   const color = getComputedStyle(element).backgroundColor;
-  return channels(color)[3] === 0 ? backdrop(element.parentElement) : color;
+  return channels(color)[3] === 0 && element.parentElement
+    ? backdrop(element.parentElement)
+    : color;
 }
 
 export function TextSample({ className, children }: { className: string; children: ReactNode }) {

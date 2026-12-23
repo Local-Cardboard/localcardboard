@@ -225,7 +225,11 @@ const testExports = {
 
 export default defineConfig({
   plugins: ["typescript", "import"],
-  jsPlugins: ["./tools/lint/oxlint-local-rules.mjs", "@shadcn/lint"],
+  jsPlugins: [
+    "./tools/lint/oxlint-local-rules.mjs",
+    "@shadcn/lint",
+    "./apps/web/scripts/ds-rules.ts",
+  ],
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
   options: { reportUnusedDisableDirectives: "warn" },
@@ -354,9 +358,18 @@ export default defineConfig({
       },
     },
     {
+      // Tests and scripts can name colors and classes.
+      files: ["apps/web/{app,components}/**"],
+      rules: at("error", "design/use-component design/limits design/tokens"),
+    },
+    {
       // Components style themselves.
       files: ["apps/web/components/ui/**"],
-      rules: { "shadcn/no-restyle": "off", "shadcn/no-arbitrary-values": "off" },
+      rules: {
+        "shadcn/no-restyle": "off",
+        "shadcn/no-arbitrary-values": "off",
+        "design/use-component": "off",
+      },
     },
     {
       // Shows raw colors, which have no classes.

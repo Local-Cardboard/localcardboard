@@ -21,7 +21,7 @@ export const buttonMeta = {
   ],
   limits: {
     maxLabelChars: 24,
-    maxPerView: { prop: "variant", value: "primary", max: 1 },
+    maxPerView: { prop: "variant", value: "primary", max: 1, isDefault: true },
   },
   aliases: ["CTA", "action"],
   replaces: ["button"],

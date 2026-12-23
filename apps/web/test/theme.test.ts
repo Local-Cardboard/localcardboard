@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { cn } from "../lib/utils";
-import { generateTheme } from "../scripts/ds-theme.ts";
 import { readTokens } from "../scripts/ds-tokens.ts";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -19,10 +18,6 @@ function contrast(one: string, two: string) {
   const [light, dark] = [luminance(one), luminance(two)].sort((a, b) => b - a) as [number, number];
   return (light + 0.05) / (dark + 0.05);
 }
-
-it("keeps theme.css in step with DESIGN.md", () => {
-  expect(read("app/theme.css"), "Run npm run web:theme").toBe(generateTheme(design));
-});
 
 it.each(["light", "dark"] as const)("keeps %s text and outlines readable", (mode) => {
   const roles = readTokens(design).colors[mode];

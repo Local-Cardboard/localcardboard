@@ -5,7 +5,8 @@ export interface ComponentMeta {
   whenNotToUse: { when: string; why: string; instead: string }[];
   limits?: {
     maxLabelChars?: number;
-    maxPerView?: { prop: string; value: string; max: number };
+    /** Counted per file. Set isDefault when leaving the prop out gives this value. */
+    maxPerView?: { prop: string; value: string; max: number; isDefault?: true };
   };
   /** Other names people use for it. */
   aliases: string[];
@@ -13,6 +14,4 @@ export interface ComponentMeta {
   replaces: string[];
   /** The call to copy. */
   example: string;
-  allowedClasses?: string[];
-  allowedStyles?: string[];
 }
