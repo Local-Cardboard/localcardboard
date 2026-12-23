@@ -41,7 +41,7 @@ RejectsGeneration: clears the cache	apps/api/src/db/search/daemon-client.ts	if (
 MostAttempts	apps/api/src/db/search/daemon-client.ts	const MOST_ATTEMPTS = 3;
 ClientSocketCloses: clears the cache	apps/api/src/db/search/daemon-client.ts	this.connection = new DaemonConnection(address, () => (this.tables = undefined));
 ClientSocketCloses: fails waiting calls	apps/api/src/db/search/daemon-connection.ts	for (const id of [...this.waiting.keys()]) this.settle(id)?.reject(error); this.onClose();
-FallsBack: Postgres answers	apps/api/src/db/search/daemon-client.ts	if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error; const reason = readingPublication ? "couldn't read the search publication" : isTimedOut(error) ? "the search daemon ran out of time" : errorMessage(error); if (settings.fallback === "off") throw new DaemonUnavailable(reason);
+FallsBack: Postgres answers	apps/api/src/db/search/daemon-client.ts	if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error; const reason = readingPublication ? "couldn't read the search publication" : isTimedOut(error) ? "the search daemon ran out of time" : errorMessage(error); if (settings.fallback === "off") throw new DaemonUnavailable(reason, { cause: error });
 RejectsGeneration: reject unpublished tables	apps/api/src/db/search/daemon-client.ts	if (generation !== expected) throw new StaleGeneration();
 GetsTables: a fresh Query per attempt	apps/api/src/db/search/daemon-search.ts	(tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
 CallsPerSearch: regex_check	apps/api/src/db/search/daemon-search.ts	await this.send({ op: "regex_check",
@@ -80,7 +80,7 @@ DaemonCall: cardsAnswerReads	apps/api/src/db/search/suggest.ts	answerReadsFrom(d
 DaemonCall: rank names	apps/api/src/db/search/daemon-client.ts	{ op: "suggest", ...query, every }, deadline, reserveFallback, generation,
 FallbackPolicy: search	apps/api/src/app/api/search/route.ts	answerOrRefuse(() => answerSearch(getDb("search"), request))
 FallbackPolicy: suggestions	apps/api/src/app/api/suggest/route.ts	answerOrRefuse(() => answerSuggest(getDb("suggest"), request))
-FallbackPolicy: refuse both routes	apps/api/src/app/api/daemon-failure.ts	return await answer(); } catch (error) { if (error instanceof DaemonUnavailable) return unavailable("The search daemon is unavailable");
+FallbackPolicy: refuse both routes	apps/api/src/app/api/daemon-failure.ts	return await answer(); } catch (error) { const reason = error instanceof InvalidSetting ? error.message : connectionFailure(error); if (error instanceof DaemonUnavailable) { if (reason !== undefined) console.error(`${what}: ${reason}`); else if (daemonWarningDue()) console.error(`${what}: ${error.message} (said once a minute)`); return unavailable("The search daemon is unavailable");
 FallbackPolicy: refusal kind	apps/api/src/app/api/daemon-failure.ts	const unavailable = (what: string) => refuse({ refusal: "unavailable",
 FallbackPolicy: refusal status	apps/api/src/lib/refusal.ts	unavailable: 503,
 FallbackPolicy: refusal headers	apps/api/src/lib/refusal.ts	const headers = new Headers({ "Cache-Control": "no-store" });

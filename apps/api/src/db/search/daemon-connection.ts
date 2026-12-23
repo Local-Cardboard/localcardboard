@@ -48,7 +48,10 @@ export class DaemonConnection {
     const head = Buffer.alloc(4);
     head.writeUInt32LE(json.length, 0);
     return new Promise<Reply>((resolve, reject) => {
-      const timer = setTimeout(() => this.settle(id)?.reject(late()), leftMs);
+      // While Node is busy, a reply can arrive in time but still be unread when the timer
+      // fires. setImmediate runs after Node next reads its sockets, so that reply still counts.
+      const giveUp = () => this.settle(id)?.reject(late());
+      const timer = setTimeout(() => setImmediate(giveUp), leftMs);
       if (this.waiting.size === 0) socket.ref();
       this.waiting.set(id, { resolve, reject, timer });
       socket.write(Buffer.concat([head, json]));

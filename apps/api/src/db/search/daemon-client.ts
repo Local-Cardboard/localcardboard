@@ -234,6 +234,13 @@ function dateFormatIn(timeZone: string): Intl.DateTimeFormat {
 const daemons = new Map<string, SearchDaemon>();
 let warnedAt = -Infinity;
 
+// True at most once a minute, so a rush of players during an outage can't flood the log.
+export function daemonWarningDue(): boolean {
+  if (performance.now() - warnedAt < WARN_EVERY_MS) return false;
+  warnedAt = performance.now();
+  return true;
+}
+
 export async function throughDaemon<T extends object>(
   db: Db,
   deadline: number,
@@ -272,9 +279,8 @@ export async function throughDaemon<T extends object>(
       : isTimedOut(error)
         ? "the search daemon ran out of time"
         : errorMessage(error);
-    if (settings.fallback === "off") throw new DaemonUnavailable(reason);
-    if (performance.now() - warnedAt >= WARN_EVERY_MS) {
-      warnedAt = performance.now();
+    if (settings.fallback === "off") throw new DaemonUnavailable(reason, { cause: error });
+    if (daemonWarningDue()) {
       console.warn(`${reason}. Trying Postgres instead (said once a minute)`);
     }
     return undefined;
