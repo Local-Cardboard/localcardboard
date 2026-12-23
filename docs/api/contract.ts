@@ -735,6 +735,15 @@ export interface DeckNotFound {
   message: string;
 }
 
+/** This attempt under this submission ID already started and its reply is gone. Treat it as a lost reply. */
+export interface DeckAlreadySubmitted {
+  ok: false;
+  /** A stable code your app can branch on. */
+  refusal: "already-submitted";
+  /** An explanation you can show to the player. Its wording can change. */
+  message: string;
+}
+
 /** Moxfield's response could not be used. Offer a pasted list instead. */
 export interface UpstreamFailed {
   ok: false;
@@ -744,7 +753,7 @@ export interface UpstreamFailed {
   message: string;
 }
 
-/** The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, only after a busy refusal that asks for a short wait. If a response is lost, have the player submit again. */
+/** The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, after a busy refusal that asks for a short wait. If a response is lost, you may use that one retry only for a pasted list sent with a submission ID. Otherwise have the player submit again. */
 export type DeckNotNow = Busy | TimedOut | {
   ok: false;
   /** A stable code your app can branch on. */
@@ -780,6 +789,14 @@ export interface DeckRequest {
     /** Must be greater than 0. */
     miles: number;
   };
+}
+
+/** Optional request headers for POST /api/deck. With an ID, repeated copies of one submission can't start the check again. */
+export interface DeckSubmissionHeaders {
+  /** A random ID from crypto.randomUUID(). Make a new one each time the player presses the button. */
+  "Deck-Submission-ID": string;
+  /** original (default) or recovery, for the one automatic retry of a pasted list. A link refuses recovery. */
+  "Deck-Submission-Attempt"?: "original" | "recovery";
 }
 
 /** The body of POST /api/places. */
@@ -839,6 +856,7 @@ export interface Responses {
     200: DeckAnswer;
     400: BadRequest;
     404: DeckNotFound;
+    409: DeckAlreadySubmitted;
     413: TooLarge;
     502: UpstreamFailed;
     503: DeckNotNow;

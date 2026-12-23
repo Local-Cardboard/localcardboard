@@ -1440,7 +1440,7 @@ describe("POST /api/deck with checks in progress", () => {
   it("keeps a burst of different pastes while earlier checks finish, without sharing answers", async () => {
     const { free } = await holdSlots(SLOTS);
     let checks = 0;
-    const dbFor = (pool: "deck" | "moxfield") => {
+    const dbFor = (pool: "deck" | "moxfield" | "claims") => {
       if (pool === "deck") checks++;
       return database.db;
     };

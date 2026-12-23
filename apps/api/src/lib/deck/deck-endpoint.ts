@@ -3,9 +3,13 @@ import { isDistance, isOnEarth } from "@/db/geography";
 import { goPath } from "@/db/go-endpoint";
 import type { Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
-import type { DeckChecked, DeckRequest } from "@/lib/contract";
+import { deckSubmissionHeaders, type DeckChecked, type DeckRequest } from "@/lib/contract";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
-import { getMoxfieldDeck, type MoxfieldDeckFailure } from "@/lib/moxfield/deck";
+import {
+  getMoxfieldDeck,
+  parseMoxfieldDeckUrl,
+  type MoxfieldDeckFailure,
+} from "@/lib/moxfield/deck";
 import { moneyFromCents } from "@/lib/money";
 import { readJsonBody } from "@/lib/json-body";
 import { describeProblem } from "@/lib/parse";
@@ -15,7 +19,8 @@ import { checkDeck, DECK_TIME_LIMIT_MS, type DeckCheck } from "./check";
 import { PRINTING_MODES } from "./cover";
 import { OPTIONAL_SECTIONS, type DeckEntry, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
-import { answerOnce, type RepeatLimits } from "./same-submission";
+import { answerOnce, isKnownSubmission, unrecorded, type RepeatLimits } from "./same-submission";
+import { submissionAttempt, type SubmissionAttempt } from "./submission-claims";
 
 const MOST_BODY_BYTES = 200_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
@@ -150,6 +155,42 @@ function deckClient(headers: Headers): string | undefined | Answer {
   return refuse({ refusal: "unavailable", message: "Deck checks are temporarily unavailable" });
 }
 
+const ID_HEADER = "Deck-Submission-ID";
+const ATTEMPT_HEADER = "Deck-Submission-Attempt";
+
+function readSubmission(headers: Headers): { id: string; recovery: boolean } | undefined | Answer {
+  const id = headers.get(ID_HEADER);
+  const attempt = headers.get(ATTEMPT_HEADER);
+  if (id === null && attempt === null) return undefined;
+  const sent = deckSubmissionHeaders.safeParse({
+    ...(id !== null && { [ID_HEADER]: id }),
+    ...(attempt !== null && { [ATTEMPT_HEADER]: attempt }),
+  });
+  // Name the headers without repeating what they held.
+  if (!sent.success) {
+    return badRequest(
+      `${ID_HEADER} must be one random UUID (version 4), and ${ATTEMPT_HEADER} original or recovery`,
+    );
+  }
+  return {
+    id: sent.data[ID_HEADER].toLowerCase(),
+    recovery: sent.data[ATTEMPT_HEADER] === "recovery",
+  };
+}
+
+const holdsLink = (body: unknown) => typeof body === "object" && body !== null && "link" in body;
+
+// What to answer when this request may not start its attempt.
+async function notStarted(submission: SubmissionAttempt): Promise<Answer | undefined> {
+  const claim = await submission.claim();
+  if (claim === "claimed") return undefined;
+  if (claim === "uncertain") return unrecorded();
+  return refuse({
+    refusal: "already-submitted",
+    message: "This deck check already started and its answer is gone. Submit the deck again.",
+  });
+}
+
 const busyAnswer = () =>
   refuse({
     refusal: "busy",
@@ -211,7 +252,7 @@ interface DeckOptions extends RepeatLimits {
 }
 
 export async function answerDeck(
-  dbFor: (pool: "deck" | "moxfield") => Db,
+  dbFor: (pool: "deck" | "moxfield" | "claims") => Db,
   request: Request,
   { timeLimitMs, endpoint, ...limits }: DeckOptions = {},
 ): Promise<Answer> {
@@ -220,10 +261,15 @@ export async function answerDeck(
   if (new URL(request.url).search !== "") {
     return badRequest("The deck check takes nothing in its address: send the area in the body");
   }
+  const sent = readSubmission(request.headers);
+  if (sent && "response" in sent) return sent;
+  const submission = sent && submissionAttempt(() => dbFor("claims"), sent.id, sent);
   const admission = createDeckAdmission(client, timeLimitMs);
   // A full or stopped line answers busy before the body is read. Reading and parsing a
-  // long paste takes the site's one thread, which the shop link needs too.
-  const waiting = admission.waitBeforeReading(request.signal);
+  // long paste takes the site's one thread, which the shop link needs too. A copy of a
+  // submission this process is answering needs no place, so it is never told busy here.
+  const known = submission !== undefined && isKnownSubmission(submission.id);
+  const waiting = known ? undefined : admission.waitBeforeReading(request.signal);
   const preRead = waiting instanceof Promise ? await waiting : waiting;
   if (preRead && preRead.kind !== "admitted") return busyAnswer();
 
@@ -261,6 +307,11 @@ export async function answerDeck(
     return badRequest("The deck check's body is not JSON in UTF-8");
   }
 
+  if (sent?.recovery && holdsLink(body.value)) {
+    releaseReserved();
+    return badRequest("Only a pasted list can be recovered: the player must submit a link again");
+  }
+
   const takeReserved = () => {
     const place = reserved;
     reserved = undefined;
@@ -269,6 +320,9 @@ export async function answerDeck(
 
   const checkSubmission = async (signal: AbortSignal) => {
     let place = takeReserved();
+    // Whether anything started under this submission's claim. Until it does, the claim can
+    // be given back.
+    let started = false;
     try {
       const asked = deckRequest.safeParse(body.value);
       if (!asked.success) {
@@ -284,9 +338,16 @@ export async function answerDeck(
         // Hold no check place while waiting on Moxfield.
         place?.release();
         place = undefined;
+        if (submission && parseMoxfieldDeckUrl(link)) {
+          const refused = await notStarted(submission);
+          if (refused) return { refused };
+          // Until the gate says nothing was sent, count the read as made.
+          started = true;
+        }
         const moxfieldStart = performance.now();
         const read = await getMoxfieldDeck(dbFor("moxfield"), link, { signal, endpoint });
         admission.excludeTime(performance.now() - moxfieldStart);
+        started = read.sent;
         if (!read.ok) {
           if (read.why === "aborted") return { aborted: true as const };
           return moxfieldRefusal(read);
@@ -305,6 +366,12 @@ export async function answerDeck(
         if (admitted.kind === "busy") return busyAnswer();
         place = admitted.place;
       }
+      // Take the place first, so a busy line never uses up the attempt.
+      if (submission && !started) {
+        const refused = await notStarted(submission);
+        if (refused) return { refused };
+        started = true;
+      }
       const include = new Set(asked.data.include);
       const check = await checkDeck(dbFor("deck"), deck, {
         include,
@@ -322,7 +389,11 @@ export async function answerDeck(
       };
     } finally {
       place?.release();
+      if (!started) await submission?.release();
     }
   };
-  return answerOnce(body.bytes, request.signal, checkSubmission, limits, releaseReserved);
+  return answerOnce(body.bytes, request.signal, checkSubmission, limits, {
+    submission,
+    onReuse: releaseReserved,
+  });
 }

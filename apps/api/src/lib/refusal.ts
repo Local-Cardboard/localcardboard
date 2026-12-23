@@ -21,6 +21,7 @@ export const REFUSAL_STATUS = {
   "not-found-or-private": 404,
   private: 404,
   "printing-unavailable": 409,
+  "already-submitted": 409,
   "too-large": 413,
   mismatch: 502,
   shape: 502,

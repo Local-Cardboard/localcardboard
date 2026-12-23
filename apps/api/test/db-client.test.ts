@@ -11,6 +11,7 @@ const POOLS: PoolName[] = [
   "health",
   "shops",
   "moxfield",
+  "claims",
 ];
 
 describe("database pool idle timeout", () => {

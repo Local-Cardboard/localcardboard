@@ -714,6 +714,24 @@ export const deckRequest = named(
   "The body of POST /api/deck. Send exactly one of list and link.",
 );
 
+export const deckSubmissionHeaders = named(
+  z.strictObject({
+    "Deck-Submission-ID": z
+      .uuidv4()
+      .describe(
+        "A random ID from crypto.randomUUID(). Make a new one each time the player presses the button.",
+      ),
+    "Deck-Submission-Attempt": z
+      .enum(["original", "recovery"])
+      .optional()
+      .describe(
+        "original (default) or recovery, for the one automatic retry of a pasted list. A link refuses recovery.",
+      ),
+  }),
+  "DeckSubmissionHeaders",
+  "Optional request headers for POST /api/deck. With an ID, repeated copies of one submission can't start the check again.",
+);
+
 const upstream = ["mismatch", "shape", "upstream-too-large", "aborted", "trouble"] as const;
 
 const tooLarge = named(refused(["too-large"]), "TooLarge", "The request body is too large.");
@@ -788,6 +806,11 @@ export const RESPONSES = {
       "DeckNotFound",
       "No public or unlisted Moxfield deck is at this link.",
     ),
+    409: named(
+      refused(["already-submitted"]),
+      "DeckAlreadySubmitted",
+      "This attempt under this submission ID already started and its reply is gone. Treat it as a lost reply.",
+    ),
     413: tooLarge,
     502: named(
       refused([...upstream]),
@@ -802,7 +825,7 @@ export const RESPONSES = {
         refused(["upstream-busy", "unconfigured", "unavailable"]),
       ]),
       "DeckNotNow",
-      "The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, only after a busy refusal that asks for a short wait. If a response is lost, have the player submit again.",
+      "The deck was not checked. Only the player can retry a deck link, even after a busy reply. You may retry a pasted list once, after a busy refusal that asks for a short wait. If a response is lost, you may use that one retry only for a pasted list sent with a submission ID. Otherwise have the player submit again.",
     ),
   },
 } as const;

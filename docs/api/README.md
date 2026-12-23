@@ -125,6 +125,7 @@ If a response is not JSON or has no boolean `ok`, treat it as `unavailable` and 
 | 404 | `not-found` | Cards, printings, shop link | Refresh the search, suggestions or shop list that gave you the ID. |
 | 404 | `not-found-or-private`, `private` | Deck | Ask for a public or unlisted Moxfield link, or a pasted list. |
 | 409 | `printing-unavailable` | Cards | Keep the card open and [offer the other printings](cards.md#recover-from-an-error). |
+| 409 | `already-submitted` | Deck | This check already started and its reply is gone. [Treat it as a lost reply](#identify-a-deck-submission). |
 | 413 | `too-large` | Places, deck | Send a smaller body. The server may close the connection on a very large one. |
 | 502 | `mismatch`, `shape`, `upstream-too-large`, `aborted`, `trouble` | Deck | The Moxfield deck could not be used. Offer a pasted list. |
 | 503 | `busy` | Search, cards, printings, deck | [Wait and retry once](#wait-and-resend). Leave deck links to the player. |
@@ -138,13 +139,34 @@ If a response is not JSON or has no boolean `ok`, treat it as `unavailable` and 
 Retry a request automatically **at most once**, and send it exactly as before. If the second attempt fails, stop and keep the player's input.
 
 - **After a refusal.** For search, cards, printings and shops, retry only if `retryAfterSeconds` asks for a few seconds. For a pasted deck list, the refusal must also be `busy`. Wait the full delay first. The [sample client](card-trip.ts) gives up if asked to wait more than five seconds.
-- **After a lost connection.** You may repeat a GET once, except a shop link. Never repeat a POST. Ask the player to submit again.
+- **After a lost connection.** You may repeat a GET once, except a shop link. Never repeat a POST. Ask the player to submit again. The one exception is a pasted deck list sent with a [submission ID](#identify-a-deck-submission).
 - **Deck links.** Only the player can retry a deck link, even after a busy reply.
 - **Shop links.** Never retry one automatically. The click may already have been counted.
 
 `retryAfterSeconds` matches the `Retry-After` header. If it asks for a long wait, or a refusal has none, don't retry automatically.
 
 If the server receives two identical deck requests close together, it may answer both from a single check.
+
+### Identify a deck submission
+
+Browsers can send a POST again by themselves when a connection breaks. Give each deck submission an ID and those copies can't start the check again.
+
+| Header | Value |
+| --- | --- |
+| `Deck-Submission-ID` | A random UUID from `crypto.randomUUID()`. Make a new one each time the player presses the button. |
+| `Deck-Submission-Attempt` | `original` (default) or `recovery`. |
+
+Both are optional. Without an ID, follow the rules above. Keep IDs out of the body, URLs, logs and storage.
+
+For a **pasted list**, you may use your one automatic retry after a short `busy` refusal or a lost reply. A lost reply means the connection failed, the body was cut off or you got `already-submitted`. Send the same body and ID with `Deck-Submission-Attempt: recovery`. Wait the full `retryAfterSeconds` after `busy`. After a lost reply, send it right away. You get the original result if the server still has it, or one fresh check.
+
+If the recovery fails in any way, stop and let the player submit again with a new ID. That includes `busy` and `already-submitted`. Don't recover from any other refusal.
+
+For a **deck link**, send an ID but never a recovery. The server refuses it with 400. After any failure, only the player can retry, and that press gets a new ID.
+
+- The server remembers an ID for 24 hours. It keeps a finished reply for at most two seconds.
+- Reusing an ID for a different deck gets 400 `bad-request` or 409 `already-submitted`. Once the first reply is gone, the server can't compare decks, so a recovery checks whatever list you send.
+- `unavailable` can mean the server could not record the ID. It checked nothing.
 
 ## Suggest card names
 

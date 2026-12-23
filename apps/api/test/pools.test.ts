@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { sql } from "drizzle-orm";
@@ -12,7 +13,7 @@ import { GET as listShops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
 import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
-import { readsBefore } from "@/db/query";
+import { readsBefore, rows } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
@@ -52,7 +53,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await database.rows(sql`TRUNCATE shop_click`);
+  await database.rows(sql`TRUNCATE shop_click, deck_submission`);
   loggedLines.length = 0;
   vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
     loggedLines.push(String(chunk));
@@ -74,11 +75,11 @@ afterAll(async () => {
 });
 
 let deckNumber = 0;
-const deckPost = (signal?: AbortSignal) =>
+const deckPost = (signal?: AbortSignal, headers?: Record<string, string>) =>
   POST(
     new Request("http://127.0.0.1/api/deck", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify({ list: `${++deckNumber} Shock\n2 Lightning Bolt` }),
       signal,
     }),
@@ -106,9 +107,10 @@ async function expectForwardedAndCounted(page: "deck" | "search" | "card" = "dec
 }
 
 async function whileBlocked(
-  table: "card_price" | "card_set" | "stock_arrival" | "stock_line",
+  table: "card_price" | "card_set" | "deck_submission" | "stock_arrival" | "stock_line",
   requests: () => Promise<Response>[],
   check: () => Promise<void>,
+  status = 200,
 ) {
   const locker = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
   let pending: Promise<Response>[] = [];
@@ -126,7 +128,7 @@ async function whileBlocked(
     await locker.end();
     answers = await Promise.all(pending);
   }
-  expect(answers.map(({ status }) => status)).toEqual(Array(pending.length).fill(200));
+  expect(answers.map(({ status }) => status)).toEqual(Array(pending.length).fill(status));
   return answers;
 }
 
@@ -464,6 +466,53 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     );
   });
 
+  it("keeps searches, shop visits and other decks going while no deck submission can be recorded", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const identified = () => deckPost(undefined, { "Deck-Submission-ID": randomUUID() });
+    const refused = await whileBlocked(
+      "deck_submission",
+      () => Array.from({ length: LINE - 1 }, identified),
+      async () => {
+        // Claims share one connection of their own, so one waits in Postgres.
+        expect(await waiting("Lock")).toBe(1);
+        const found = await search(new Request("http://127.0.0.1/api/search?q=bolt"));
+        expect(await found.json()).toMatchObject({ ok: true, cards: [{ name: "Lightning Bolt" }] });
+        expect((await deckPost()).status).toBe(200);
+        await expectForwardedAndCounted();
+        // Each claim gives up after its second, lock or no lock.
+        await vi.waitFor(() => expect(logged).toHaveBeenCalledTimes(LINE - 1), { timeout: 3_000 });
+      },
+      503,
+    );
+    for (const reply of refused)
+      expect(await reply.json()).toMatchObject({ refusal: "unavailable" });
+    expect((await identified()).status).toBe(200);
+  });
+
+  it("waits for the disk before a deck submission's check, even where Postgres doesn't by default", async () => {
+    const commits: string[] = [];
+    const claims = getDb("claims");
+    const begin = claims.transaction.bind(claims);
+    vi.spyOn(claims, "transaction").mockImplementation((work, ...options) =>
+      begin(
+        async (tx) => {
+          const result = await work(tx);
+          const [shown] = await rows<{ value: string }>(
+            tx,
+            sql`SELECT current_setting('synchronous_commit') AS value`,
+          );
+          commits.push(shown!.value);
+          return result;
+        },
+        ...options,
+      ),
+    );
+    await claims.execute(sql`SET synchronous_commit = off`);
+    expect((await deckPost(undefined, { "Deck-Submission-ID": randomUUID() })).status).toBe(200);
+    expect(commits).toEqual(["on"]);
+  });
+
   it("lets a deck burst through after a short pause and frees abandoned places", async () => {
     let next!: Promise<Response>;
     await whileBlocked(
@@ -531,6 +580,7 @@ describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () =>
       "health",
       "shops",
       "moxfield",
+      "claims",
     ];
     const seen = [];
     for (const name of names) {
