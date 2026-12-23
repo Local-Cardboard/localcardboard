@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import fc from "fast-check";
@@ -79,6 +79,8 @@ describe.runIf(linux)("lcb-verify launch's copy of the card database", SLOW, () 
           expect(copy.database()).toBe(copied ? "7:8:9" : undefined);
           if (!copied) {
             expect(launch.stderr).toContain(error);
+            // Nothing was made, so the next launch may ask another server.
+            expect(copy.savedState()).toBe("");
             expect(launch.stdout).not.toContain("is in use");
             expect(npmSteps(copy)).toEqual([]);
           }
@@ -106,9 +108,9 @@ describe.runIf(linux)("lcb-verify launch's copy of the card database", SLOW, () 
     empty: { args: ["launch", "--empty"], busy: 0 },
   };
   // A half-made copy was kept as ready by the next launch (#706, #730), and doctor sent the
-  // agent back to launch, which refused it (LCB-132). Left out: a kill between Postgres
-  // making the database and the script saving its ID, after which cleanup refuses it too.
-  it("is never kept as ready when launch stopped at any step before it was whole", async () => {
+  // agent back to launch, which refused it (LCB-132). A kill between Postgres making the
+  // database and the script saving its ID left a copy that cleanup refused too.
+  it("is never kept as ready when launch stopped at any step before it was whole, and cleanup then launch recovers", async () => {
     const stops: { way: keyof typeof WAYS; stop: Stop }[] = [];
     await each(Object.keys(WAYS) as (keyof typeof WAYS)[], async (way) => {
       const copy = tool.copy();
@@ -120,9 +122,11 @@ describe.runIf(linux)("lcb-verify launch's copy of the card database", SLOW, () 
       expect(whole).toBeGreaterThan(made);
       for (const [i, step] of steps.slice(0, whole + 1).entries()) {
         // The shell reads a refused try and goes on, which the law above covers.
-        const how = step.step.startsWith("create") ? ["before"] : ["fail", "before", "after"];
+        const create = step.step.startsWith("create");
+        const how = create ? ["before", "after"] : ["fail", "before", "after"];
         for (const one of how as Stop["how"][]) {
-          if (i >= made || one === "before") stops.push({ way, stop: { ...step, how: one } });
+          const refused = create && i < made && one === "after";
+          if (!refused) stops.push({ way, stop: { ...step, how: one } });
         }
       }
     });
@@ -147,10 +151,56 @@ describe.runIf(linux)("lcb-verify launch's copy of the card database", SLOW, () 
         expect(again.code, label).toBe(1);
         expect(again.stderr).toContain(UNFINISHED);
         expect(npmSteps(copy)).toEqual([]);
-        const cleanup = await copy.start(["cleanup"]);
-        expect(cleanup.code, label + cleanup.stderr).toBe(0);
-        expect(copy.database()).toBeUndefined();
       }
+      await recovers(copy, WAYS[way].args, label);
+    });
+  });
+
+  /** Cleanup removes all of a run, and launch then makes a whole copy. */
+  async function recovers(copy: Copy, launch: string[], label: string) {
+    const cleanup = await copy.start(["cleanup"]);
+    expect(cleanup.code, label + cleanup.stderr).toBe(0);
+    expect({ database: copy.database(), state: copy.savedState() }, label).toEqual({});
+    copy.clearSteps();
+    const again = await copy.start(launch);
+    expect(again.code, label + again.stderr).toBe(0);
+    expect((await copy.start(["doctor"])).code, label).toBe(0);
+  }
+
+  // A kill right after Postgres dropped the copy left a record of it that no command accepted.
+  it("is cleaned up by a second cleanup when the first stopped at any step", async () => {
+    const whole = tool.copy();
+    whole.launched();
+    expect((await whole.start(["cleanup"])).code).toBe(0);
+    const stops = numbered(whole.steps()).flatMap((step) =>
+      (["fail", "before", "after"] as const).map((how) => ({ ...step, how })),
+    );
+    expect(stops.map(({ step }) => step)).toContain("drop");
+    await each(stops, async (stop) => {
+      const label = JSON.stringify(stop);
+      const copy = tool.copy();
+      copy.launched();
+      const cut = await copy.start(["cleanup"], { STOP_CODE: "1", STOP_TEXT: "cut" }, stop);
+      expect(cut.code, label).not.toBe(0);
+      if (copy.database() === undefined) {
+        const [doctor, launch] = [await copy.start(["doctor"]), await copy.start(["launch"])];
+        expect(doctor.stdout, label).toContain("(run 'cleanup', then 'launch')");
+        expect(launch.stderr, label).toContain("run 'cleanup', then 'launch'");
+      }
+      await recovers(copy, ["launch"], label);
+    });
+  });
+
+  it("is left alone while Postgres is still making it for a launch that was stopped", async () => {
+    await each([["cleanup"], ["launch"], ["doctor"]], async (args) => {
+      const copy = tool.copy();
+      copy.launched();
+      rmSync(join(copy.pg, "copy"));
+      const state = copy.savedState();
+      const result = await copy.start(args, { SERVER: "busy" });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Postgres is still making");
+      expect(copy.savedState()).toBe(state);
     });
   });
 });
@@ -185,7 +235,14 @@ describe.runIf(linux)("lcb-verify and an error from Postgres", SLOW, () => {
       const steps = copy.steps();
       for (const [i, step] of numbered(steps).entries()) {
         if (step.step.startsWith("npm")) continue;
-        cases.push({ args, from, stop: { ...step, how: "fail" }, before: steps.slice(0, i + 1) });
+        // After a refused CREATE DATABASE, launch asks whether it left a database.
+        const asked = step.step.startsWith("create") ? ["identity"] : [];
+        cases.push({
+          args,
+          from,
+          stop: { ...step, how: "fail" },
+          before: [...steps.slice(0, i + 1), ...asked],
+        });
       }
     });
     expect(cases.length).toBeGreaterThan(40);
@@ -235,6 +292,76 @@ describe.runIf(linux)("lcb-verify and an error from Postgres", SLOW, () => {
         expect(doctor.code, label).toBe(1);
         expect(doctor.stdout).toContain("NO PRINTINGS");
       }
+    });
+  });
+});
+
+describe.runIf(linux)("lcb-verify launch --fresh stopped while it fills the copy", SLOW, () => {
+  // Once cards were in, the next launch skipped the prices, tags and stock that hadn't been
+  // loaded, and doctor passed the copy.
+  it("goes on from the step that stopped, and doctor refuses the copy until then", async () => {
+    const stops = FILLS.flatMap((script, at) =>
+      (["fail", "before", "after"] as const).map((how) => ({ script, at, how })),
+    );
+    await each(stops, async ({ script, at, how }) => {
+      const label = `${how} at ${script}`;
+      const copy = tool.copy();
+      copy.write("count card_printing", "0\n");
+      const stop = { step: `npm run -s ${script}`, nth: 1, how };
+      const cut = await copy.start(["launch", "--fresh"], { STOP_CODE: "1" }, stop);
+      expect(cut.code, label).not.toBe(0);
+      const doctor = await copy.start(["doctor"]);
+      expect(doctor.code, label).toBe(1);
+      const left = FILLS.slice(at).join(" ");
+      expect(doctor.stdout, label).toContain(`still to run: ${left} (`);
+
+      copy.clearSteps();
+      const again = await copy.start(["launch", "--fresh"]);
+      expect(again.code, label + again.stderr).toBe(0);
+      // The stand-in loads the cards before a kill after that step, so they are loaded twice.
+      expect(npmSteps(copy), label).toEqual(["db:migrate", ...FILLS.slice(at)]);
+      copy.clearSteps();
+      expect((await copy.start(["launch", "--fresh"])).code, label).toBe(0);
+      expect(npmSteps(copy), label).toEqual(["db:migrate"]);
+    });
+  });
+});
+
+describe.runIf(linux)("lcb-verify's record of the copy", SLOW, () => {
+  // Between taking the old line out and adding the new one, a kill lost the copy's ID, so every
+  // command refused it, or the steps still to run, so doctor passed a half-filled copy.
+  it("survives a stop at any command that writes it", async () => {
+    const trap = join(tool.root, "stop in set_state");
+    writeFileSync(
+      trap,
+      `set -T
+trap 'case " \${FUNCNAME[*]} " in *" set_state "*) step=record sh "$FAKE_BIN/step" ;; esac' DEBUG
+`,
+    );
+    const start = (stop?: Stop) => {
+      const copy = tool.copy();
+      copy.write("count card_printing", "0\n");
+      return { copy, launch: copy.start(["launch", "--fresh"], { BASH_ENV: trap }, stop) };
+    };
+    const { copy: whole, launch } = start();
+    expect((await launch).code).toBe(0);
+    const stops = numbered(whole.steps()).filter(({ step }) => step === "record");
+    expect(stops.length).toBeGreaterThan(25);
+    const all = ["db:migrate", ...FILLS];
+    await each(stops, async (at) => {
+      const label = `at command ${at.nth} of ${stops.length}`;
+      const { copy, launch: cut } = start({ ...at, how: "before" });
+      expect((await cut).code, label).toBeNull();
+      const doctor = await copy.start(["doctor"]);
+      if (doctor.code === 0) expect(npmSteps(copy), label).toEqual(all);
+
+      const again = await copy.start(["launch", "--fresh"]);
+      if (again.code === 0) expect([...new Set(npmSteps(copy))], label).toEqual(all);
+      else expect(again.stderr, label).toContain("run 'cleanup', then 'launch'");
+      const cleanup = await copy.start(["cleanup"]);
+      expect(cleanup.code, label + cleanup.stderr).toBe(0);
+      expect(copy.database(), label).toBeUndefined();
+      expect(readdirSync(copy.run), label).toEqual(["evidence"]);
     });
   });
 });
@@ -481,10 +608,22 @@ describe.runIf(linux)("lcb-verify and a database it may not own", SLOW, () => {
       const ours = record === "the same" && actual === ID;
       // With neither a record nor a database there is nothing to protect.
       if (!actual && !text) return;
+      // The server that had the recorded copy has no database of its name now, so cleanup
+      // can finish. On any other server the copy may still be where it was made.
+      if (!actual && /^DB_ID=7:\d+:\d+\nMODE/.test(text!)) {
+        expect(result.code, label + result.stderr).toBe(args[0] === "cleanup" ? 0 : 1);
+        expect(result.stderr, label).not.toContain("ownership");
+        expect(copy.savedState(), label).toBe(args[0] === "cleanup" ? undefined : text);
+        expect(copy.database(), label).toBeUndefined();
+        return;
+      }
       expect(result.code, label + result.stderr).toBe(ours ? 0 : 1);
       if (ours) return;
       expect(result.stderr, label).toContain("can't verify ownership");
-      expect(copy.steps(), label).toEqual(["identity"]);
+      expect(copy.steps()[0], label).toBe("identity");
+      expect(copy.steps().slice(1), label).toEqual(
+        !actual && record === "another server" ? ["server"] : [],
+      );
       expect(copy.database(), label).toBe(actual);
       expect(copy.savedState(), label).toBe(text);
     });

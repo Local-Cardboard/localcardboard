@@ -17,8 +17,9 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { gitFixtureEnv } from "../git-fixture";
 import { runs } from "./runs";
-import { bash, eachCase, gitEnv, REPO, repoFile } from "./tools-deploy-b-scripts";
+import { bash, eachCase, REPO, repoFile } from "./tools-deploy-b-scripts";
 
 const HOOKS = ["pre-commit", "pre-push"] as const;
 const RUNNERS = ["npx", "npm", "bunx", "bun", "pnpm", "yarn"];
@@ -132,7 +133,7 @@ describe("the pre-commit hook", () => {
   it("runs each step once for any staged change and lets only a guide warning through", async () => {
     const repo = join(dir, "staged.git");
     const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: dir, env: gitEnv(), encoding: "utf8" }).trim();
+      execFileSync("git", args, { cwd: dir, env: gitFixtureEnv(), encoding: "utf8" }).trim();
     git("init", "-q", "--bare", repo);
     const blob = git("--git-dir", repo, "hash-object", "-w", "/dev/null");
     const names = ["a.md", "docs/b.md", "c.ts", "d.css", "e.json"];
@@ -242,7 +243,7 @@ describe("the pre-commit hook", () => {
       unstaged: fc.option(text),
     });
     const commit = fc.array(file, { minLength: 1, maxLength: 3 });
-    const env = { ...gitEnv(), PATH: process.env.PATH };
+    const env = { ...gitFixtureEnv(), PATH: process.env.PATH };
     const { "lint-staged": lintStaged } = JSON.parse(repoFile("package.json"));
     let made = 0;
     async function check(
@@ -419,7 +420,7 @@ describe("the installed hooks", () => {
 
   // An install at an old commit once replaced the hooks that newer worktrees ran (#1166).
   it("stay out of reach of older commits' installs, in any order of installs", async () => {
-    const env: NodeJS.ProcessEnv = { ...gitEnv(), HOME: dir };
+    const env: NodeJS.ProcessEnv = { ...gitFixtureEnv(), HOME: dir };
     // Every version of a hook starts by handing over to the checkout's own.
     const handoff = (hook: string) => {
       const text = repoFile(`tools/git-hooks/${hook}`);

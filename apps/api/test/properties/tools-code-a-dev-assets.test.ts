@@ -276,9 +276,6 @@ describe("the dev asset server's cached images", () => {
   const cut = fc.nat(whole.length).map((length) => whole.subarray(0, length));
   const overwritten = fc
     .record({ at: fc.nat(19), byte: fc.nat(255) })
-    // Byte 16 holds the first chunk's size. A wrong size that still ends inside the file
-    // passes for whole, and the file is served.
-    .filter(({ at, byte }) => at !== 16 || byte === 0 || 20 + byte > whole.length)
     .map(({ at, byte }) =>
       Buffer.concat([whole.subarray(0, at), Buffer.of(byte), whole.subarray(at + 1)]),
     );
@@ -324,6 +321,10 @@ describe("the dev asset server's cached images", () => {
         ...runs(200),
         examples: [
           ...Array.from({ length: whole.length + 1 }, (_, n) => [whole.subarray(0, n)] as [Buffer]),
+          // A wrong size for the first chunk that still ends inside the file.
+          ...[1, 9, 11].map((size): [Buffer] => [
+            Buffer.concat([whole.subarray(0, 16), Buffer.of(size), whole.subarray(17)]),
+          ]),
         ],
       },
     );

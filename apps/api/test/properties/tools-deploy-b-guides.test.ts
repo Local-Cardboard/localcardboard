@@ -24,7 +24,7 @@ describe("the guide check's links", () => {
   // A link or a reference whose label crossed a line end was never checked (#1150).
   it("are the same wherever a label wraps, and never join labels of two paragraphs", () => {
     const part = fc.record({
-      kind: fc.constantFrom("link", "full", "collapsed", "words", "code"),
+      kind: fc.constantFrom("link", "full", "collapsed", "words", "code", "escaped", "shown"),
       title: label,
       name: label,
     });
@@ -45,6 +45,9 @@ describe("the guide check's links", () => {
           if (kind === "link") return `[${spaced(title)}](${file})`;
           if (kind === "full") return `[${spaced(title)}][${spaced(name)}]`;
           if (kind === "collapsed") return `[${spaced(title)}][]`;
+          // An odd number of backslashes makes the bracket plain text, an even one leaves a link.
+          if (kind === "escaped") return `\\[${spaced(title)}](${file}) \\[${spaced(title)}][x]`;
+          if (kind === "shown") return `\\\\[${spaced(title)}](${file})`;
           if (kind === "code") return `\`[${title.join(" ")}](${file})\``;
           return title.join(" ");
         })
@@ -56,7 +59,7 @@ describe("the guide check's links", () => {
     const wanted = (paragraphs: Paragraph[]) =>
       paragraphs.flatMap(({ parts }, n) =>
         parts.flatMap(({ kind, title, name }, i) => {
-          if (kind === "link") return [`links to gone-${n}-${i}.md`];
+          if (kind === "link" || kind === "shown") return [`links to gone-${n}-${i}.md`];
           if (kind === "full") return [`[${name.join(" ")}]`];
           return kind === "collapsed" ? [`[${title.join(" ")}]`] : [];
         }),
@@ -84,11 +87,9 @@ describe("the guide check's links", () => {
     );
     expect(seen.wrapped).toBeGreaterThan(seen.runs / 4);
 
-    // A blank line ends the paragraph, so the brackets around it belong to no link. The check still
-    // takes an escaped bracket for the start of a link, so none is in the second paragraph.
-    const plain = label.filter((words) => !words.some((one) => one.includes("[")));
+    // A blank line ends the paragraph, so the brackets around it belong to no link.
     fc.assert(
-      fc.property(label, plain, fc.constantFrom("", " ", "\t"), (first, second, blank) => {
+      fc.property(label, label, fc.constantFrom("", " ", "\t"), (first, second, blank) => {
         const [one, two] = [first.join(" "), second.join(" ")];
         expect(check(`[${one}\n${blank}\n${two}](gone.md)`)).toEqual([]);
         expect(check(`[${one}][${two}\n${blank}\n${one}]`)).toEqual([]);

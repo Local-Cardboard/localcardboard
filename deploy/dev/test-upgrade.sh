@@ -19,6 +19,7 @@ echo keep >"$root/failed"
 echo keep >"$conf/lcb-dev-sync.env"
 git config --global user.email dev@example.invalid
 git config --global user.name Test
+git config --global maintenance.auto false
 git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard.git
 git init -qb main api
 cp "$here"/{upgrade.sh,guard.sh,sync.sh,tell.sh,check.sh,check.mjs,lcb-dev-*} api/deploy/dev/

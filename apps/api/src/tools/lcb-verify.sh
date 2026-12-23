@@ -26,11 +26,12 @@ die() {
   exit 1
 }
 state() { [ -f "$STATE" ] && sed -n "s/^$1=//p" "$STATE" || true; }
+# Replaces the file in one move, so a stop here can't lose what it says about the copy.
 set_state() {
-  mkdir -p "$RUN_DIR"
-  touch "$STATE"
-  sed -i "/^$1=/d" "$STATE"
-  say "$1=$2" >>"$STATE"
+  local new="$STATE.$$"
+  mkdir -p "$RUN_DIR" &&
+    { [ ! -f "$STATE" ] || sed "/^$1=/d" "$STATE"; } >"$new" &&
+    say "$1=$2" >>"$new" && mv -f "$new" "$STATE"
 }
 db_exists() {
   local found
@@ -51,9 +52,18 @@ valid_db_id() { [[ "$DB_ID" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]]; }
 check_ownership() {
   # Older runs have state but no DB_ID. A failed clone can leave an empty file.
   if [ -z "$DB_ID" ] && [ ! -s "$STATE" ]; then return 1; fi
-  local saved=""
+  local saved="" server
   if [ -f "$STATE" ]; then
     saved=$(sed -n '/^DB_ID=/p' "$STATE") || ownership_error
+  fi
+  # The server that had the copy has none now: launch stopped before Postgres made it, or
+  # cleanup after dropping it. A stopped launch can leave Postgres still making it.
+  if [ -z "$DB_ID" ] && [[ "$saved" =~ ^DB_ID=([0-9]+):[0-9]+:[0-9]+$ ]]; then
+    server=$(in_postgres -c "SELECT CASE WHEN EXISTS (SELECT FROM pg_stat_activity
+        WHERE state = 'active' AND query LIKE 'CREATE DATABASE \"$DB\"%')
+      THEN 'busy' ELSE system_identifier::text END FROM pg_control_system()") || ownership_error
+    [ "$server" != busy ] || die "Postgres is still making $DB. Try again when it's done"
+    [ "$server" != "${BASH_REMATCH[1]}" ] || return 1
   fi
   valid_db_id && [ "$saved" = "DB_ID=$DB_ID" ] || ownership_error
 }
@@ -67,8 +77,8 @@ drop_database() {
   in_postgres -c "DO \$\$ BEGIN
     IF ($DB_ID_SQL) IS DISTINCT FROM '$DB_ID' THEN RAISE EXCEPTION 'database ownership changed'; END IF;
     END \$\$" -c "DROP DATABASE \"$DB\"" || die "couldn't drop $DB. Kept $RUN_DIR for recovery"
-  sed -i '/^DB_ID=/d' "$STATE"
 }
+forget_database() { sed -i '/^DB_ID=/d' "$STATE"; }
 
 need_launch() { our_database || die "no database $DB: run 'lcb-verify.sh launch' first"; }
 in_db() { psql -X -d "$DB" -v ON_ERROR_STOP=1 -At "$@"; }
@@ -198,18 +208,31 @@ daemon_activity() {
   fi
 }
 
-# Read the identity on the connection that created the copy. A busy template
-# waits up to five seconds per attempt before we fall back to pg_dump.
+# Pick the copy's OID and save its identity before Postgres makes it, so a launch stopped at
+# any point can tell the copy is its own. Read the identity back on the connection that
+# created it. A busy template waits up to five seconds per attempt before we fall back to
+# pg_dump.
 create_database() {
-  local template=${1:-template1} error="$RUN_DIR/create.log"
+  local template=${1:-template1} error="$RUN_DIR/create.log" planned oid
+  planned=$(in_postgres -c "SELECT concat_ws(':', system_identifier,
+      16384 + floor(random() * (4294967296 - 16384))::bigint, pg_roles.oid)
+    FROM pg_control_system(), pg_roles WHERE rolname = current_user") || die "couldn't ask Postgres which server this is (its error is above)"
+  DB_ID=$planned
+  valid_db_id || ownership_error
+  oid=${planned#*:}
+  oid=${oid%:*}
+  set_state DB_ID "$planned" || ownership_error
   for _ in 1 2 3 4; do
-    if DB_ID=$(in_postgres -c "CREATE DATABASE \"$DB\" TEMPLATE \"${template//\"/\"\"}\"" -c "$DB_ID_SQL" 2>"$error"); then
-      valid_db_id || ownership_error
+    if DB_ID=$(in_postgres -c "CREATE DATABASE \"$DB\" TEMPLATE \"${template//\"/\"\"}\" OID $oid" -c "$DB_ID_SQL" 2>"$error"); then
+      [ "$DB_ID" = "$planned" ] || ownership_error
+      # Another agent's cleanup may have removed the state in the meantime.
       set_state DB_ID "$DB_ID" || ownership_error
       return 0
     fi
     if [ $# = 0 ] || ! grep -q 'is being accessed by other users' "$error"; then
       cat "$error" >&2
+      # Unless Postgres made it before the error, there is nothing to keep a record of.
+      if DB_ID=$(in_postgres -c "$DB_ID_SQL") && [ -z "$DB_ID" ]; then forget_database; fi
       die "couldn't create $DB from $template (Postgres's error is above)"
     fi
   done
@@ -237,6 +260,8 @@ launch() {
   mkdir -p "$EVIDENCE"
   if our_database; then
     say "database $DB is already there; kept as it is ('cleanup' first for a new one)"
+  elif [ -s "$STATE" ]; then
+    die "no database $DB, but an earlier run left its state: run 'cleanup', then 'launch'"
   else
     if [ "$mode" = clone ] && ! db_exists "$SOURCE_DB"; then
       die "no database $SOURCE_DB to copy: use --fresh (downloads the card data) or --empty"
@@ -258,6 +283,7 @@ launch() {
         if ! pg_dump --no-comments --exclude-table-data=public.spatial_ref_sys -d "$SOURCE_DB" |
           psql -X -q -d "$DB" -v ON_ERROR_STOP=1 >/dev/null; then
           drop_database
+          forget_database
           die "pg_dump couldn't copy $SOURCE_DB (its error is above); dropped the unfinished $DB"
         fi
         say "copied $SOURCE_DB to $DB with pg_dump (the source was in use)"
@@ -282,13 +308,22 @@ launch() {
     (cd "$ROOT" && DATABASE_URL="$URL" npm run -s import:shops) >"$RUN_DIR/seed.log" 2>&1 ||
       die "import:shops failed: see $RUN_DIR/seed.log"
   fi
-  if [ "$mode" = fresh ]; then rows card_printing printings; fi
-  if [ "$printings" = 0 ]; then
-    for step in import:scryfall import:prices import:tags dev-stock; do
+  if [ "$mode" = fresh ]; then
+    # FILL holds the steps still to run, so a launch that stopped partway goes on from there.
+    local fill step
+    fill=$(state FILL)
+    rows card_printing printings
+    if [ "$printings" = 0 ]; then fill="import:scryfall import:prices import:tags dev-stock"; fi
+    while [ -n "$fill" ]; do
+      set_state FILL "$fill"
+      step=${fill%% *}
       say "running $step"
       (cd "$ROOT" && DATABASE_URL="$URL" npm run -s "$step") >>"$RUN_DIR/seed.log" 2>&1 ||
-        die "$step failed: see $RUN_DIR/seed.log"
+        die "$step failed: see $RUN_DIR/seed.log. Then 'launch --fresh' goes on from there"
+      fill=${fill#"$step"}
+      fill=${fill# }
     done
+    set_state FILL ""
   fi
   set_state HEAD "$(git -C "$ROOT" rev-parse HEAD)"
   if [ "$daemon" = 1 ]; then start_daemon; fi
@@ -689,7 +724,11 @@ doctor() {
   say "run folder $RUN_DIR"
   older_run
   if ! our_database; then
-    say "database   MISSING: $DB (run 'launch')"
+    if [ -s "$STATE" ]; then
+      say "database   MISSING: $DB (run 'cleanup', then 'launch')"
+    else
+      say "database   MISSING: $DB (run 'launch')"
+    fi
     return 1
   fi
   local count_rows=rows
@@ -704,6 +743,10 @@ doctor() {
   say "rows       printings $printings shops $shops stock lines $stock_lines"
   if [ "$printings" = 0 ] && [ "$(state MODE)" != empty ]; then
     say "           NO PRINTINGS: nothing to search; run 'cleanup', then 'launch' again"
+    bad=1
+  fi
+  if [ -n "$(state FILL)" ]; then
+    say "           UNFINISHED: still to run: $(state FILL) ('launch --fresh' runs them)"
     bad=1
   fi
   local made=t card_file="?"
@@ -734,7 +777,7 @@ run() {
   [ "${1:-}" = "--" ] && shift
   [ -n "$label" ] && [ $# -gt 0 ] || die "run takes a label, then --, then the command"
   node "$ROOT/src/tools/card-database-tests.mjs" "$@" ||
-    die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify"
+    die "run refuses test commands: tests reset the tables they touch; run npm test outside lcb-verify. Write out a script's name, as one in a variable could be theirs"
   need_launch
   app_env
   local file code=0 daemon_note
@@ -793,7 +836,7 @@ cleanup() {
     drop_database
     say "dropped $DB"
   fi
-  rm -f "$STATE" "$RUN_DIR"/*.log "$SNAPSHOT" "$SNAPSHOT".*
+  rm -f "$STATE" "$STATE".* "$RUN_DIR"/*.log "$SNAPSHOT" "$SNAPSHOT".*
   if [ -d "$EVIDENCE" ]; then say "evidence kept in $EVIDENCE"; fi
 }
 

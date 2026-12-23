@@ -34,6 +34,10 @@ if [ "$db" != postgres ] && [ ! -d "$FAKE_PG/$db" ]; then
   exit 2
 fi
 case "$*" in
+*concat_ws*) echo 1:42:10; exit 0 ;;
+*pg_stat_activity*pg_control_system*)
+  case $FAKE_PG in */pg) echo 1 ;; *) echo 2 ;; esac
+  exit 0 ;;
 *pg_control_system*)
   name="$*"
   name=\${name#*"datname = '"}

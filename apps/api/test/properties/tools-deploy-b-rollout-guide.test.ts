@@ -5,9 +5,10 @@ import { dirname, join } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as MigrationStatus from "@/tools/migration-status";
+import { gitFixtureEnv } from "../git-fixture";
 import { onLinux } from "../linux-only";
 import { runs } from "./runs";
-import { bash, cut, eachCase, gitEnv, repoFile } from "./tools-deploy-b-scripts";
+import { bash, cut, eachCase, repoFile } from "./tools-deploy-b-scripts";
 
 const linux = onLinux("properties/tools-deploy-b-rollout-guide.test.ts", "the guide's rollout");
 const GUIDE = repoFile("docs/agents/local-dev.md");
@@ -194,7 +195,7 @@ describe.runIf(linux)("the guide's trial of the running API on the new schema", 
   // A failed step once let the block go on, so the proposed API answered and passed for the
   // running one (LCB-474).
   it("starts only the running commit's site, and stops at the first step that fails", async () => {
-    const env = gitEnv();
+    const env = gitFixtureEnv();
     const origin = join(dir, "origin");
     const tool = "apps/api/src/tools/lcb-verify.sh";
     write(

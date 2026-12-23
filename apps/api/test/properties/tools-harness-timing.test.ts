@@ -68,13 +68,11 @@ describe.runIf(hasRealPostgres)("on a slow machine", () => {
   }, 120_000);
 
   // Slow deck reads were 1.2 s sleeps under a 1.5 s limit, so losing 300 ms failed the test
-  // (#1167). A queued card request had 200 real ms for its place to open (#1166).
+  // (#1167). A queued card or deck request had 200 real ms for its place to open (#1166).
   it("the tests of a full connection pool pass as they do on a fast one", async () => {
-    // Not "lets a deck burst through after a short pause", which fails on one: it still has
-    // 200 real ms.
     const gate = pools.named("answers searches while slow deck reads fill the deck pool's gate");
-    const burst = pools.named(
-      "lets a card burst through after a short pause and frees abandoned places",
+    const bursts = ["card", "deck"].map((kind) =>
+      pools.named(`lets a ${kind} burst through after a short pause and frees abandoned places`),
     );
     await fc.assert(
       fc.asyncProperty(
@@ -83,7 +81,7 @@ describe.runIf(hasRealPostgres)("on a slow machine", () => {
         fc.integer({ min: 10, max: 20 }),
         async (somewhat, far) => {
           await slower(somewhat, () => gate.run());
-          await slower(far, () => burst.run());
+          for (const burst of bursts) await slower(far, () => burst.run());
         },
       ),
       runs(2),

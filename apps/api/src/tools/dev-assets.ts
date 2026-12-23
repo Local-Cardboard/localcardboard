@@ -380,9 +380,16 @@ function isWebp(bytes: Buffer): boolean {
     return false;
   }
   if (bytes.readUInt32LE(4) !== bytes.length - 8) return false;
-  if (!WEBP_CHUNKS.has(bytes.toString("latin1", 12, 16))) return false;
-  const chunkSize = bytes.readUInt32LE(16);
-  return chunkSize > 0 && 20 + chunkSize <= bytes.length;
+  if (!WEBP_CHUNKS.has(bytes.toString("latin1", 12, 16)) || bytes.readUInt32LE(16) === 0) {
+    return false;
+  }
+  // The chunks fill the file, each with a byte of padding after an odd size.
+  let end = 12;
+  while (end + 8 <= bytes.length) {
+    const size = bytes.readUInt32LE(end + 4);
+    end += 8 + size + (size % 2);
+  }
+  return end === bytes.length;
 }
 
 async function downloadWebp(client: HttpClient, url: string): Promise<Buffer> {

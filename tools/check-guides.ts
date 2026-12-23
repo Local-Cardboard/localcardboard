@@ -14,18 +14,20 @@ const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override)?\.md$/;
 const CLAUDE_ENTRY = /^@AGENTS\.md\n(?:\n## Claude only\n\n(?:(?! {0,3}#).*\n)+)?$/;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
-const LINK = /\[(?:\\[\s\S]|[^\\[\]])*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
+// Link syntax starts at a bracket with an even number of backslashes before it. An odd one
+// escapes the bracket, which makes it plain text.
+const LINK = /(?<=(?<!\\)(?:\\\\)*)\[(?:\\[\s\S]|[^\\[\]])*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
 const DEFINITION = /^ {0,3}\[((?:\\[\s\S]|[^\\[\]])+)\]:\s+(\S+)/gm;
 // npm keeps each command's arguments in its logs, so a deck link given to it stays on disk.
 const LINK_COMMAND = /\b(?:npm|npx|bunx?|pnpm|yarn)\b.*--link(?![\w-])/;
-const REFERENCE = /\[((?:\\[\s\S]|[^\\[\]])*)\]\[((?:\\[\s\S]|[^\\[\]])*)\]/g;
+const REFERENCE = /(?<=(?<!\\)(?:\\\\)*)\[((?:\\[\s\S]|[^\\[\]])*)\]\[((?:\\[\s\S]|[^\\[\]])*)\]/g;
 
 function headings(text: string) {
   const anchors = new Set<string>();
   for (const [, title] of text.matchAll(/^ {0,3}#{1,6}\s+(.+)$/gm)) {
     const slug = title!
       .replace(REFERENCE, "$1")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/(?<=(?<!\\)(?:\\\\)*)\[([^\]]+)\]\([^)]+\)/g, "$1")
       .trim()
       .toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, "")
