@@ -1,0 +1,139 @@
+import type { CardFound, PrintingShop, StockLine } from "@localcardboard/contracts";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, expect, it, vi } from "vitest";
+import { sampleCard } from "../app/card-details/samples";
+import { MarketPrices } from "../components/ui/card-modal/card-info";
+import { type CardModalProps, CardProvider } from "../components/ui/card-modal/context";
+import {
+  filterOptions,
+  matchingShops,
+  NO_FILTERS,
+  summary,
+} from "../components/ui/card-modal/listings";
+import { Shops } from "../components/ui/card-modal/shops";
+
+beforeEach(() => vi.stubGlobal("localStorage", { getItem: () => null }));
+
+function bolt(printing: Partial<CardFound["printing"]> = {}): CardFound {
+  const sample = sampleCard("bolt");
+  if (sample.status !== "found") throw new Error("The sample is missing");
+  return { ...sample.details, printing: { ...sample.details.printing, ...printing } };
+}
+
+// What a player reads beside the card, with each element's text set apart.
+function read(details: CardFound, props: Partial<CardModalProps> = {}) {
+  const html = renderToStaticMarkup(
+    <CardProvider
+      details={details}
+      printings={details.printings}
+      printing={details.printing.scryfallId}
+      status="ready"
+      link="/"
+      onRetry={() => {}}
+      onPrintingChange={() => {}}
+      onClose={() => {}}
+      {...props}
+    >
+      <MarketPrices />
+      <Shops />
+    </CardProvider>,
+  );
+  return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+}
+
+const line = (details: Partial<StockLine>): StockLine => ({
+  finish: "nonfoil",
+  condition: "near_mint",
+  language: "en",
+  inStock: true,
+  quantity: 1,
+  shopPrice: null,
+  lastUpdated: "2026-12-01T00:00:00.000Z",
+  ...details,
+});
+const shop = (name: string, ...lines: StockLine[]): PrintingShop => ({
+  slug: name,
+  name,
+  openNow: "unknown",
+  goPath: "/api/go?shop=a",
+  lines,
+});
+
+it("shows a market price for each finish and never turns a missing one into zero", () => {
+  const text = read(bolt());
+  expect(text).toContain("Market price, nonfoil $1.20");
+  expect(text).toContain("Market price, foil $— Price unknown");
+  expect(text).toContain("TCGplayer, from MTGJSON, Dec 21, 2026");
+  expect(text).not.toContain("$0");
+});
+
+it("drops a removed finish and its market price, and keeps shop prices", () => {
+  const market = { price: "9.99", priceDate: "2026-12-21" };
+  const before = read(bolt({ marketPrices: { nonfoil: market, foil: market } }));
+  const after = read(
+    bolt({ finishes: ["nonfoil"], marketPrices: { nonfoil: market, foil: market } }),
+  );
+  expect(before).toContain("Market price, foil");
+  expect(after).not.toContain("Market price, foil");
+  expect(after).toContain("$1.50–$111.11");
+});
+
+it("makes no claim about stock when a printing fails to load", () => {
+  const text = read(bolt(), { printing: "another", status: "failed" });
+  expect(text).toContain("This printing didn’t load");
+  expect(text).toContain("Try again");
+  expect(text).not.toMatch(/No shop|Market price|Lantern/);
+});
+
+it("opens when the browser blocks site storage", () => {
+  const blocked = () => {
+    throw new DOMException("Blocked", "SecurityError");
+  };
+  vi.stubGlobal("localStorage", { getItem: blocked, setItem: blocked });
+  expect(read(bolt())).toContain("Lantern Games");
+});
+
+it("labels made-up stock, even while a shop's listings are folded, and says how many shops have reported", () => {
+  const madeUp = [line({ madeUp: true }), line({ finish: "foil", madeUp: true })];
+  expect(read({ ...bolt(), shops: [shop("Folded", ...madeUp)] })).toContain(
+    "2 listings · 2 copies Includes made-up stock",
+  );
+  const text = read(bolt());
+  expect(text).toContain("Made-up stock");
+  expect(text).toContain("7 of 9 shops have reported stock. Stock at the others is unknown.");
+});
+
+it("matches one listing against every filter and sorts unknown prices last", () => {
+  const shops = [
+    shop("Unpriced", line({ finish: "foil" })),
+    shop("Dear", line({ finish: "foil", shopPrice: "10.00" }), line({ shopPrice: "1.00" })),
+    shop("Cheap", line({ finish: "foil", shopPrice: "9.50" })),
+    shop("Split", line({ finish: "foil", condition: "damaged" }), line({ shopPrice: "0.10" })),
+  ];
+  const filters = { ...NO_FILTERS, finish: ["foil"], condition: ["near_mint"] };
+  const found = matchingShops(shops, filters, "price");
+  expect(found.map(({ name }) => name)).toEqual(["Cheap", "Dear", "Unpriced"]);
+  expect(found[1]?.lines).toHaveLength(1);
+});
+
+it("keeps a chosen filter on offer when the next printing has nothing for it", () => {
+  const chosen = { ...NO_FILTERS, finish: ["etched"], language: ["ja"] };
+  expect(filterOptions([], ["nonfoil"], chosen)).toEqual({
+    finish: ["nonfoil", "etched"],
+    condition: [],
+    language: ["ja"],
+  });
+});
+
+it("never guesses at unknown counts or prices", () => {
+  expect(summary([line({ quantity: 2 }), line({ quantity: null })])).toEqual({
+    count: "2 listings · In stock",
+    range: false,
+    unpriced: undefined,
+  });
+  expect(summary([line({ shopPrice: "2.00" }), line({ shopPrice: "10.00" }), line({})])).toEqual({
+    count: "3 listings · 3 copies",
+    range: "$2.00–$10.00",
+    unpriced: "1 without a price",
+  });
+});

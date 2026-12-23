@@ -27,7 +27,7 @@ Run repository checks, Git hooks and deployment scripts from the root. Both apps
 
 The [search page](apps/web/app/page.tsx) defaults to mock data. Try `lightning` to see both sample cards. All web commands work without PostgreSQL or an API server.
 
-To use a running player API, put its origin in `~/.config/localcardboard/api-base-url` and restart the frontend. The file holds only the address, for example `http://127.0.0.1:3000` for a local API. Every worktree on the machine uses it. An `API_BASE_URL` environment variable takes precedence. The frontend server fetches the first page of results. Leave database credentials on the API host.
+To use a running player API, put its origin in `~/.config/localcardboard/api-base-url` and restart the frontend. The file holds only the address, for example `http://127.0.0.1:3000` for a local API. Every worktree on the machine uses it. An `API_BASE_URL` environment variable takes precedence. The frontend server fetches the first page of results, and card details when a player opens a result. Leave database credentials on the API host.
 
 With an origin configured, the homepage opens in live mode. Use **Switch to mock data** to work offline or **Switch to live API** to reconnect. The URL keeps the selected mode and search text. A failed live request shows an error and keeps the switch available.
 

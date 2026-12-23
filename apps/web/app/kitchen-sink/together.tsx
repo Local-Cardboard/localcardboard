@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { CardModal } from "../../components/ui/card-modal";
 import { Logo } from "../../components/ui/logo";
 import { ResultTile } from "../../components/ui/result-tile";
 import { SearchBar } from "../../components/ui/search-bar";
+import { sampleCard } from "../card-details/samples";
+import { SampleModal } from "./modals";
 import { results } from "./samples";
 
 export function Together() {
@@ -33,17 +34,21 @@ export function Together() {
       </p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5">
         {results.map(({ id, ...result }) => (
-          <ResultTile key={id} {...result} href={`/kitchen-sink?card=${id}`} />
+          <ResultTile
+            key={id}
+            {...result}
+            href={sampleCard(id).status === "found" ? `/kitchen-sink?card=${id}` : undefined}
+          />
         ))}
       </div>
       {shown && (
-        <CardModal
+        <SampleModal
           key={shown.id}
-          name={shown.name}
-          printing={shown.printing}
-          images={[]}
-          prices={shown.prices}
-          onClose={() => router.push("/kitchen-sink", { scroll: false })}
+          card={shown.id}
+          onClose={() => {
+            if (history.state?.fromResults) history.back();
+            else router.replace("/kitchen-sink", { scroll: false });
+          }}
         />
       )}
     </div>

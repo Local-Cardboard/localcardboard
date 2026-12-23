@@ -1,6 +1,7 @@
 import { Logo } from "../components/ui/logo";
 import { ResultTile } from "../components/ui/result-tile";
 import { SearchBar } from "../components/ui/search-bar";
+import { OpenCard } from "./open-card";
 import { search } from "./search";
 
 type Params = { q?: string | string[]; mode?: string | string[] };
@@ -91,6 +92,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
             name={name}
             printing={printing && `${printing.setCode.toUpperCase()} #${printing.collectorNumber}`}
             image={image}
+            href={`/?${new URLSearchParams({
+              ...(typeof q === "string" && { q }),
+              mode: live ? "live" : "mock",
+              card: cardKey,
+              ...(printing && { printing: printing.scryfallId }),
+            })}`}
             prices={shops.map((shop) => ({
               id: shop.slug,
               shop: shop.name,
@@ -99,6 +106,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
           />
         ))}
       </div>
+      <OpenCard cards={cards ?? []} mode={live ? "live" : "mock"} />
     </main>
   );
 }
