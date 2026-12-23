@@ -1,0 +1,7 @@
+# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
+# replaces it.
+SnapshotFile.cfg	AlwaysWhole	the file isn't synced before the rename	at[w] = "synced"	at[w] \in {"written", "synced"}
+SnapshotFile.cfg	AlwaysWhole	the name moves before the file is whole	at[w] = "synced"	at[w] \in {"read", "synced"}
+SnapshotFile.cfg	OkLasts	the folder isn't synced after the rename	/\ onDisk' = {name}	/\ onDisk' = onDisk
+SnapshotFile.cfg	NeverOlder	two writers don't wait for each other	at[w] = "started" /\ holder = Nobody	at[w] = "started"
+SnapshotFile.cfg	NeverOlder	an update copies an older card part	cards[base[w]]	cards[First]

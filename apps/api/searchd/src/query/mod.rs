@@ -321,3 +321,6 @@ pub fn number(v: Option<&Value>) -> Res<f64> {
         _ => fail("number missing"),
     }
 }
+
+#[cfg(test)]
+mod properties;

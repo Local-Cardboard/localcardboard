@@ -248,6 +248,9 @@ impl Sort<'_> {
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

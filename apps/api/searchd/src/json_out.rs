@@ -162,6 +162,12 @@ pub fn iso_day(out: &mut Vec<u8>, day: i32) {
 }
 
 #[cfg(test)]
+mod exhaustive;
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

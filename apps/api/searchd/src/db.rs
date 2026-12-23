@@ -266,6 +266,15 @@ pub fn number(text: Option<&str>) -> Result<f64> {
 }
 
 #[cfg(test)]
+mod exhaustive;
+
+#[cfg(test)]
+mod proofs;
+
+#[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;

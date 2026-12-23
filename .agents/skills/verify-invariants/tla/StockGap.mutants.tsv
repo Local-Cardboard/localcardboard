@@ -1,0 +1,5 @@
+# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
+# replaces it.
+StockGap.cfg	Filled	new printings are recorded as a change of stock	/\ full' = revision'	/\ full' = full
+StockGap.cfg	Filled	a publisher acknowledges what came after it read	published' = change.revision	published' = revision
+StockGap.cfg	Filled	a stock update follows any confirmed snapshot	IsStock == confirmed /\ change.full <= change.published	IsStock == confirmed /\ change.full <= change.revision

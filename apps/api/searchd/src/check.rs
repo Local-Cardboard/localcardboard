@@ -629,6 +629,9 @@ fn has_arrival_flags(meta: &Value, shops: usize) -> bool {
 }
 
 #[cfg(test)]
+mod laws;
+
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 

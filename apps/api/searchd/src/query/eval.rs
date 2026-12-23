@@ -1279,6 +1279,15 @@ pub fn eval_pair_op<'a>(
 }
 
 #[cfg(test)]
+mod laws;
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
+mod site_requests;
+
+#[cfg(test)]
 mod tests {
     use serde_json::json;
 

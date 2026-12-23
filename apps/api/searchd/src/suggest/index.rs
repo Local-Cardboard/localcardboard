@@ -106,6 +106,9 @@ pub fn names_with_run<'a>(c: &CardView<'a>, key: u64) -> Option<&'a [u16]> {
     Some(&c.sug_run_ranks[c.sug_run_off[at] as usize..c.sug_run_off[at + 1] as usize])
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

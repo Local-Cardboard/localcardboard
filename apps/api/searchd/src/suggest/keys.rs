@@ -423,6 +423,9 @@ pub fn skeleton_first_letter(word: &[u8]) -> Option<u8> {
     Some(skeleton_letter(first))
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

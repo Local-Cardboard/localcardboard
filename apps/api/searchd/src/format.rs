@@ -386,6 +386,15 @@ impl Snapshot {
 }
 
 #[cfg(test)]
+mod exhaustive;
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 

@@ -170,3 +170,6 @@ pub fn parse_uuid(text: &str) -> Option<[u8; 16]> {
     }
     Some(out)
 }
+
+#[cfg(kani)]
+mod parse_uuid_proofs;

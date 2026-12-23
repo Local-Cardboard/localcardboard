@@ -516,3 +516,6 @@ impl Clients {
 fn json_ms(ms: Option<i64>) -> String {
     ms.map_or_else(|| "null".to_owned(), |ms| ms.to_string())
 }
+
+#[cfg(kani)]
+mod proofs;

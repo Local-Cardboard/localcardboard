@@ -72,6 +72,9 @@ pub fn reload(socket: &Path, snapshot: &Path) -> Result<Value> {
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests {
     use std::os::unix::net::UnixListener;
     use std::thread;

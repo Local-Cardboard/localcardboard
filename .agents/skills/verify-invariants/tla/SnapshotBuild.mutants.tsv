@@ -1,0 +1,7 @@
+# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
+# replaces it.
+SnapshotBuild.cfg	EveryTaskOnce	two workers can take one task	/\ next' = next + 1	/\ next' \in {next, next + 1}
+SnapshotBuild.cfg	EveryTaskOnce	a failed worker is forgotten	at[w] \notin {"failed", "panicked"}	at[w] # "panicked"
+SnapshotBuild.cfg	EveryTaskOnce	a panic is forgotten	at[w] \notin {"failed", "panicked"}	at[w] # "failed"
+SnapshotBuild.cfg	EveryTaskOnce	workers stop once the printings are read	printings' = "read" /\ stop' = stop	printings' = "read" /\ stop' = TRUE
+SnapshotBuild.cfg	EveryTaskOnce	a failure to read the printings is forgotten	IF printings = "read" /\ \A	IF \A

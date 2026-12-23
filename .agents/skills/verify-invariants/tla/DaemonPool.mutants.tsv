@@ -1,0 +1,9 @@
+# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
+# replaces it. Liveness is a property over time.
+DaemonPool.cfg	HandedOnce	a worker given a job stays listed as idle	idle' = SubSeq(idle, 1, Len(idle) - 1)	idle' = idle
+DaemonPool.cfg	HandedOnce	a worker stays listed once it wakes	idle' = SelectSeq(idle, LAMBDA other : other # w)	idle' = idle
+DaemonPool.cfg	NoLostWake	a job is handed over without a word	THEN woken \cup {w} ELSE woken	THEN woken ELSE woken
+DaemonPool.cfg	NoLostWake	a stop wakes nobody	woken' = {w \in Workers : at[w] = "asleep"}	woken' = woken
+DaemonPool.cfg	RunOnce	a job stays with its worker	handed' = [handed EXCEPT ![w] = NoJob]	handed' = handed
+DaemonPool.cfg	RunOnce	a stop forgets the queue	cleared' = cleared \cup Members(queue)	cleared' = cleared
+DaemonPool.cfg	Liveness	a worker ends while jobs wait	LET job == IF handed[w] # NoJob THEN handed[w]	LET job == IF stopping THEN NoJob ELSE IF handed[w] # NoJob THEN handed[w]

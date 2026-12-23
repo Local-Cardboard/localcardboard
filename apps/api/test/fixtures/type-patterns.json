@@ -1,0 +1,5 @@
+{
+  "word": "TYPE",
+  "line": "(^|\\s)(TYPE)(\\s|$)",
+  "given": "(^|\\n)~ is also an? ([^.\\n]*[ ,])?(TYPE)([ ,.\\n]|$)"
+}

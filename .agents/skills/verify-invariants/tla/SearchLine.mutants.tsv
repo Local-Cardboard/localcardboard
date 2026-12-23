@@ -1,0 +1,6 @@
+# Each row: config, the invariant TLC must then report broken, a name, exact text in the model or config, what replaces it.
+SearchLineCountedFirst.cfg	NobodyWaitsForRoom	the order the code has today	Release(IF ReleaseFirst THEN LimitWith(postgres) ELSE LimitWith(postgres'),	Release(LimitWith(postgres),
+SearchLine.cfg	CountsEveryLookup	a player who shares a lookup keeps its place	Release(Limit, [state EXCEPT ![p] = "joined"])	state' = [state EXCEPT ![p] = "joined"] /\ UNCHANGED <<line, active>>
+SearchLine.cfg	CountsEveryLookup	a lookup on Postgres is never counted off	postgres' = postgres - (IF p \in onPostgres THEN 1 ELSE 0)	postgres' = postgres
+SearchLine.cfg	NobodyWaitsForNobody	a place given back wakes nobody	LET n == Woken(active - 1, limit)	LET n == 0
+SearchLine.cfg	SharersHaveALookup	sharers stay when their lookup finds Postgres full	Release(Limit, Ended(p, "out"))	Release(Limit, [state EXCEPT ![p] = "out"])

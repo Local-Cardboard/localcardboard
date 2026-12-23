@@ -244,6 +244,12 @@ fn mul_pow(limbs: &mut Vec<u32>, base: u64, power: u32) {
     }
 }
 
+#[cfg(kani)]
+mod grammar_proofs;
+
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

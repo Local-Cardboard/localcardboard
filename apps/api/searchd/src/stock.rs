@@ -247,6 +247,9 @@ fn shops_json(shops: &[Shop]) -> Value {
 }
 
 #[cfg(test)]
+mod exhaustive;
+
+#[cfg(test)]
 mod tests {
     use std::time::Duration;
 
