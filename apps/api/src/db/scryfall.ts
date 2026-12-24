@@ -11,7 +11,7 @@ import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/
 import { refreshCardNames } from "./card-names";
 import type { ImportSave } from "./import-run";
 import { count, countChanged, type Db } from "./query";
-import { cardKeyword, cardPrinting, cardType, digitalPrinting } from "./schema";
+import { cardKeyword, cardPrinting, cardSet, cardType, digitalPrinting } from "./schema";
 import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
@@ -78,6 +78,7 @@ export type ScryfallCounts = Partial<ReadingCounts> & {
   brakeOverridden?: BrakeShare[];
   keywords?: number;
   digitalKept?: number;
+  setCodesUpdated?: number;
   types: Record<string, number>;
 };
 
@@ -146,23 +147,27 @@ export async function saveSnapshot(
   for (const { before, after } of compare) {
     await tx.execute(sql`CREATE TEMP TABLE ${before} ON COMMIT DROP AS TABLE ${after}`);
   }
+  const rebuiltCounts = cardFile
+    ? await rebuildFromPrintings(tx, {
+        paperKeywords: cardFile.paperKeywords,
+        digitalKeywords: cardFile.digitalKeywords,
+        digitalPrintings: cardFile.digitalPrintings,
+        oddIds,
+      })
+    : {};
+  const setCodesUpdated = await takeCurrentSetCodes(tx);
   const counts = {
     sets,
     symbols,
     printings,
-    ...(cardFile
-      ? await rebuildFromPrintings(tx, {
-          paperKeywords: cardFile.paperKeywords,
-          digitalKeywords: cardFile.digitalKeywords,
-          digitalPrintings: cardFile.digitalPrintings,
-          oddIds,
-        })
-      : {}),
+    ...rebuiltCounts,
     types: await replaceTypes(tx, snapshot.typeCatalogs),
+    ...(setCodesUpdated > 0 && { setCodesUpdated }),
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
   };
   await refreshCardNames(tx);
+  if (mergedChanges || setCodesUpdated > 0) return { counts, refresh: "full" };
   for (const { before, after } of compare) {
     const differences = await count(
       tx,
@@ -173,7 +178,7 @@ export async function saveSnapshot(
     );
     if (differences > 0) return { counts, refresh: "full" };
   }
-  return { counts, refresh: mergedChanges ? "full" : null };
+  return { counts, refresh: null };
 }
 
 async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
@@ -246,6 +251,27 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
   return { added, changed, markedMissing, returned, present };
 }
 
+// A printing read from the card file has its set's current code already. One kept as stored,
+// because the file is unchanged or its line is odd, takes it here.
+async function takeCurrentSetCodes(db: Db): Promise<number> {
+  const ofRenamedSet = (printing: typeof cardPrinting | typeof digitalPrinting) =>
+    sql`${printing.setId} = ${cardSet.scryfallId} AND ${printing.setCode} <> ${cardSet.code}
+      AND ${cardSet.missingSince} IS NULL`;
+  const paper = await countChanged(
+    db,
+    sql`UPDATE ${cardPrinting}
+      SET data = jsonb_set(${cardPrinting.data}, '{set}', to_jsonb(${cardSet.code})), updated_at = now()
+      FROM ${cardSet}
+      WHERE ${ofRenamedSet(cardPrinting)} AND ${cardPrinting.missingSince} IS NULL RETURNING 1`,
+  );
+  const digital = await countChanged(
+    db,
+    sql`UPDATE ${digitalPrinting} SET set_code = ${cardSet.code} FROM ${cardSet}
+      WHERE ${ofRenamedSet(digitalPrinting)} RETURNING 1`,
+  );
+  return paper + digital;
+}
+
 export async function rebuildFromPrintings(
   db: Db,
   cardFile: Pick<PrintingTally, "digitalKeywords" | "digitalPrintings"> &
@@ -256,29 +282,43 @@ export async function rebuildFromPrintings(
   // and its row kept as stored. Reading only those rows skips decompressing every
   // printing's data, 3.7 GB a run. With no `paperKeywords`, every held row is read.
   const rowsToRead = paperKeywords && inArray(cardPrinting.scryfallId, oddIds);
+  // A kept digital-only row holds no keywords, so the list stays as stored for the night.
+  const keepStored =
+    oddIds.length > 0 &&
+    (await count(
+      db,
+      sql`SELECT count(*) AS n FROM ${digitalPrinting} WHERE ${inArray(digitalPrinting.scryfallId, oddIds)}`,
+    )) > 0;
   return {
-    keywords: await rebuildKeywords(db, [...(paperKeywords ?? []), ...digitalKeywords], rowsToRead),
+    keywords: await rebuildKeywords(db, {
+      keywords: [...(paperKeywords ?? []), ...digitalKeywords],
+      rowsToRead,
+      keepStored,
+    }),
     digitalKept: await rebuildDigitalPrintings(db, cardFile.digitalPrintings, oddIds),
   };
 }
 
 async function rebuildKeywords(
   db: Db,
-  keywords: string[],
-  rowsToRead: SQL | undefined,
+  {
+    keywords,
+    rowsToRead,
+    keepStored,
+  }: { keywords: string[]; rowsToRead: SQL | undefined; keepStored: boolean },
 ): Promise<number> {
   const listed = JSON.stringify([...new Set(keywords)]);
   const held = and(isNull(cardPrinting.missingSince), rowsToRead);
-  await db.delete(cardKeyword);
-  return countChanged(
-    db,
+  if (!keepStored) await db.delete(cardKeyword);
+  await db.execute(
     sql`INSERT INTO ${cardKeyword} (keyword)
       SELECT jsonb_array_elements_text(${cardPrinting.data}->'keywords') FROM ${cardPrinting}
       WHERE ${held}
       UNION
       SELECT jsonb_array_elements_text(${listed}::text::jsonb)
-      RETURNING 1`,
+      ON CONFLICT (keyword) DO NOTHING`,
   );
+  return count(db, sql`SELECT count(*) AS n FROM ${cardKeyword}`);
 }
 
 async function rebuildDigitalPrintings(

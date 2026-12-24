@@ -242,6 +242,10 @@ const byOracleId = (rulings: Rulings) =>
     Object.entries(rulings).map(([card, texts]) => [oracleIdOf(Number(card)), texts.map(rulingOf)]),
   );
 
+// The import stores a ruling the file repeats once.
+const eachOnce = (rulings: Rulings): Rulings =>
+  Object.fromEntries(Object.entries(rulings).map(([card, texts]) => [card, [...new Set(texts)]]));
+
 async function hold(tx: Db, rulings: Rulings, symbols: Record<string, string>): Promise<void> {
   const byCard = JSON.stringify(byOracleId(rulings));
   await tx.execute(sql`INSERT INTO card_rulings (oracle_id, rulings)
@@ -359,7 +363,7 @@ describe("the rights the database guide gives the role that runs the imports (#1
             );
             expect(
               Object.fromEntries(heldRulings.map((row) => [row.oracle_id, row.rulings])),
-            ).toEqual(byOracleId(rulings));
+            ).toEqual(byOracleId(eachOnce(rulings)));
             // The symbol import removes nothing.
             expect(Object.fromEntries(heldSymbols.map(({ name, svg }) => [name, svg]))).toEqual({
               ...symbolsBefore,

@@ -12,9 +12,9 @@ import { runs } from "./runs";
 interface Failure {
   // An AggregateError holds others, as when every address of a host refuses.
   members?: Failure[];
-  // An error's own message may be empty. An AggregateError's always is, as Node's are.
+  // An error's own message may be empty, as those of Node's AggregateErrors are.
   silent: boolean;
-  cause?: Failure | "text" | "object";
+  cause?: Failure | "text" | "object" | "the first";
 }
 
 const { failure } = fc.letrec<{ failure: Failure }>((tie) => ({
@@ -24,7 +24,7 @@ const { failure } = fc.letrec<{ failure: Failure }>((tie) => ({
       members: fc.array(tie("failure"), { maxLength: 4, depthIdentifier: "failure" }),
       cause: fc.oneof(
         { maxDepth: 5, depthIdentifier: "failure" },
-        fc.constantFrom("text" as const, "object" as const),
+        fc.constantFrom("text" as const, "object" as const, "the first" as const),
         { arbitrary: tie("failure"), weight: 4 },
       ),
     },
@@ -34,15 +34,19 @@ const { failure } = fc.letrec<{ failure: Failure }>((tie) => ({
 
 // Builds the error, and lists every message in it in the order a person should read them:
 // an error's own, then its members', then its cause's.
-function build(failure: Failure, said: string[]): Error {
-  const message = failure.silent || failure.members ? "" : `reason ${said.length}`;
+function build(failure: Failure, said: string[], first?: Error): Error {
+  const message = failure.silent ? "" : `reason ${said.length}`;
   if (message) said.push(message);
-  const members = failure.members?.map((each) => build(each, said));
+  const error = failure.members ? new AggregateError([], message) : new Error(message);
+  const root = first ?? error;
+  const members = failure.members?.map((each) => build(each, said, root));
+  if (error instanceof AggregateError) error.errors.push(...members!);
   const { cause } = failure;
-  const because =
-    cause === "text" ? "a text" : cause === "object" ? { code: 1 } : cause && build(cause, said);
-  const options = because === undefined ? undefined : { cause: because };
-  return members ? new AggregateError(members, message, options) : new Error(message, options);
+  if (cause === "text") error.cause = "a text";
+  else if (cause === "object") error.cause = { code: 1 };
+  else if (cause === "the first") error.cause = root;
+  else if (cause) error.cause = build(cause, said, root);
+  return error;
 }
 
 describe("an error's message", () => {
@@ -55,8 +59,10 @@ describe("an error's message", () => {
         const error = build(each, said);
         const shown = errorMessage(error);
         expect(shown.match(/reason \d+/g) ?? []).toEqual(said);
-        // Only punctuation is left once the reasons are taken out.
-        expect(shown.replace(/reason \d+/g, "")).toMatch(/^[:; ]*$/);
+        // Only punctuation is left once the reasons are taken out, with no empty address.
+        const marks = shown.replace(/reason \d+/g, "|");
+        expect(marks).toMatch(/^[:; |]*$/);
+        expect(marks).not.toMatch(/^;|; ?(;|$)/);
         seen.runs++;
         if (said.length > 1) seen.several++;
       }),
@@ -65,6 +71,8 @@ describe("an error's message", () => {
         examples: [
           [{ silent: false, cause: { silent: false } }],
           [{ silent: false, cause: { silent: true, members: [{ silent: false }] } }],
+          [{ silent: false, members: [] }],
+          [{ silent: false, cause: "the first" }],
         ],
       },
     );

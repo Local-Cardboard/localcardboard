@@ -50,17 +50,16 @@ function* tuplesUpTo<T>(of: readonly T[], longest: number, shortest = 0): Genera
 
 describe("reading a gzipped file line by line", () => {
   // JSON writes a control character, a quote and a backslash as escapes, and UTF-8 has no
-  // half of a surrogate pair. U+2028 and U+2029 still cut a record
-  // (test/counterexamples/imports.test.ts).
-  it("hands over whole each record that holds any other character a JSON string holds raw", async () => {
+  // half of a surrogate pair.
+  it("hands over whole each record that holds any character a JSON string holds raw", async () => {
     const step = full ? 1 : 16;
     const records: string[] = [];
     for (let code = 0x20; code <= 0x10ffff; code += code < 0x3000 ? 1 : step) {
       const raw = String.fromCodePoint(code);
-      if (/["\\\p{Surrogate}\u2028\u2029]/u.test(raw)) continue;
+      if (/["\\\p{Surrogate}]/u.test(raw)) continue;
       records.push(`{"name":"${raw}"}`);
     }
-    if (full) expect(records).toHaveLength(0x110000 - 0x20 - 2 - 2048 - 2);
+    if (full) expect(records).toHaveLength(0x110000 - 0x20 - 2 - 2048);
 
     const read = gzipLines(await gzipped(`${records.join("\n")}\n`));
     const wrong: string[] = [];

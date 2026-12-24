@@ -3,7 +3,8 @@
 // than the newest success. Keep prices omitted from a later build.
 // Odd rows, withheld prices and conflicting face prices share one limit of 10.
 // An 11th odd record or zero TCGplayer rows fails the whole import.
-// npm run import:prices -- --force          Reread any build. Older prices cannot replace newer ones.
+// npm run import:prices -- --force          Reread even an older build. Its prices cannot
+// replace newer ones, and a build dated over a day ahead fails even so.
 // npm run import:prices -- --allow-missing  Override the brakes for one run only
 // after a person verifies any drop in row count and any unlinked prices.
 // npm run import:prices -- --check          Fetch and read without a database.

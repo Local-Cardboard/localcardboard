@@ -241,6 +241,19 @@ describe("importPrices", () => {
       expect(await storedPrices()).toEqual(before);
     });
 
+    // Prices are never replaced by older ones, so a build from 2999 would keep every later one out.
+    it("fails when the build is dated ahead of time, with --force too, and loads the next one", async () => {
+      const { fake, before } = await loaded();
+      nextBuild(fake, "2999-01-01");
+      expect(await fail(fake)).toContain("over a day in the future");
+      expect(await fail(fake, { force: true })).toContain("over a day in the future");
+      expect(await storedPrices()).toEqual(before);
+
+      nextBuild(fake, "2026-10-29");
+      await load(fake);
+      expect(priceOf(await storedPrices(), ids.bolt, "nonfoil")?.priceDate).toBe("2026-10-29");
+    });
+
     it("fails when a download never matches its published checksum", async () => {
       const fake = fakeMtgjson({ badChecksumFor: "csv/cardPrices.csv.gz" });
       expect(await fail(fake)).toContain(

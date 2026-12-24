@@ -2,14 +2,16 @@
 
 Read the command's usage in [apps/api/src/imports](../../apps/api/src/imports/) and its test before editing. Keep usage and exceptions current beside the code. Never label a live database as development.
 
+Make a database with `createdb --template=template0 --locale=C.UTF-8`. [`db:migrate`](../../apps/api/src/db/migrate.ts) refuses one whose locale is `C`, as `lower()` there changes only A to Z and names in other alphabets couldn't be found.
+
 ## Cards, tags and market prices
 
 Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson) before changing or running imports. `--check` downloads and reads files without a database. It cannot compare against earlier runs or stored rows, exercise safety brakes, save or publish.
 
-- [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
+- [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't. When the set list gives a set a new code before the card file does, the set's printings take the new code that night. When the card file is unchanged, `import_run.counts.setCodesUpdated` counts them.
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
 - [Rulings](../../apps/api/src/imports/rulings.ts) are stored by oracle ID, including cards with no printing here. Search doesn't read them, so they need no build.
-- [Set symbols](../../apps/api/src/imports/set-symbols.ts) come after cards. Each one we lack is its own request, so the first run takes about six minutes. The import has no `--check` and removes nothing. Search doesn't read symbols, so they need no build.
+- [Set symbols](../../apps/api/src/imports/set-symbols.ts) come after cards. Each one we lack is its own request, so the first run takes about six minutes. A run stops after ten problems, and the next asks for symbols that haven't failed first. The import has no `--check` and removes nothing. Search doesn't read symbols, so they need no build.
 - Every card details request reads `card_rulings` and `set_symbol`. If the API's role doesn't own the tables, grant it `SELECT` on both after migrating and before updating the API. Without the grant, card details answer 500. The role that runs the imports needs `SELECT, INSERT, UPDATE, DELETE` on `card_rulings` and `SELECT, INSERT, UPDATE` on `set_symbol`.
 - [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build. When a printing loses a finish, keep its stored price but leave it out of every market price a player sees, filters by or sorts by until the finish returns. Shop prices don't change ([LCB-360](https://linear.app/local-cardboard/issue/LCB-360)).
 
@@ -17,7 +19,9 @@ Only [reversible cards](../../apps/api/src/lib/scryfall/shapes.ts) may lack a to
 
 Identify [hidden tags](../../apps/api/src/lib/hidden-tag-file.ts) by stable ID because names can change.
 
-Inspect `import_run.counts` for odd records, partial counts on failure and `brakeStopped`. A malformed printing or tag without a usable ID can look like a removal. Invalid file formats can fail immediately.
+Inspect `import_run.counts` for odd records, partial counts on failure and `brakeStopped`. A printing or tag with a field [too long to index](../../apps/api/src/lib/scryfall/shapes.ts) is an odd record. A malformed printing or tag without a usable ID can look like a removal. Invalid file formats can fail immediately.
+
+A file dated over a day ahead fails, even with `--force`, as loading it would keep every later file out until that date. Market prices an older version stored from such a file still never change, and the run doesn't say so. Count them with `SELECT count(*) FROM card_price WHERE price_date > current_date + 1`. To repair them, set their `price_date` to a day before the newest build and run `import:prices -- --force`.
 
 `--force` skips only the comparison with the newest successful file date. Use `--allow-missing` only after a person verifies every loss. It overrides the [brakes](../../apps/api/src/lib/safety-brake.ts) below. Validation and odd record limits still apply.
 

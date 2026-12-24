@@ -211,22 +211,29 @@ describe("the symbols an import asks for", () => {
 describe("runs of the set symbol import", () => {
   const names = Array.from({ length: 11 }, (_, i) => `s${String(i).padStart(2, "0")}`);
 
-  // A run stops after ten problems. Of 11 names, the first nine or every second one fail
-  // (full: each of the 2,048 sets of names).
-  it("store each symbol that fewer than ten failing ones sort before", async () => {
+  // A run stops after ten problems, and the next starts with those that haven't failed. Of 11
+  // names, the first nine, every second one or the first ten fail (full: each of the 2,048
+  // sets of names).
+  it("store each symbol that fewer than ten failing ones sort before, and the rest a night later", async () => {
     await loadSets(database, setsWithSymbols(names.map(symbolAddress)));
-    const failing = full ? Array.from({ length: 2 ** 11 }, (_, i) => i) : [0x1ff, 0x555];
+    const failing = full ? Array.from({ length: 2 ** 11 }, (_, i) => i) : [0x1ff, 0x555, 0x3ff];
     for (const chosen of failing) {
       const fails = (name: string) => (chosen >> names.indexOf(name)) & 1;
       await database.rows(sql`TRUNCATE set_symbol, import_run`);
-      await fakeSymbolHost(database.db, (name) =>
+      const { load } = fakeSymbolHost(database.db, (name) =>
         fails(name) ? noSuchSymbol() : symbolReply("<svg ></svg>"),
-      ).load();
-      const stored = await database.db.select({ name: setSymbol.name }).from(setSymbol);
+      );
+      const stored = async () => {
+        const symbols = await database.db.select({ name: setSymbol.name }).from(setSymbol);
+        return symbols.map(({ name }) => name).toSorted();
+      };
       const within = names.filter(
         (name, i) => !fails(name) && names.slice(0, i).filter(fails).length < 10,
       );
-      expect(stored.map(({ name }) => name).toSorted()).toEqual(within);
+      await load();
+      expect(await stored()).toEqual(within);
+      await load();
+      expect(await stored()).toEqual(names.filter((name) => !fails(name)));
     }
   }, 300_000);
 
@@ -550,7 +557,8 @@ describe("a run's log", () => {
 describe("saving a rulings file", () => {
   // Every pair of a card's stored rulings and its lines in the next file: any of three
   // (full: four) rulings, two of them on one date, in any order. Each pair has a card of its
-  // own in one import, as a card's row depends on its own lines alone. No line repeats.
+  // own in one import, as a card's row depends on its own lines alone. Each card's first line
+  // comes again after its last.
   it("ends at the file's own content and does nothing the second time", async () => {
     const rulings = [
       { publishedAt: "2020-01-01", source: "wotc", text: "B" },
@@ -562,9 +570,10 @@ describe("saving a rulings file", () => {
     const pairs = lists(arrangements(rulings), 2);
     // A card's lines are far apart in the file.
     const file = (side: 0 | 1) =>
-      rulings.flatMap((_, place) =>
+      Array.from({ length: rulings.length + 1 }).flatMap((_, place) =>
         pairs.flatMap((pair, card) => {
-          const one = pair[side]![place];
+          const own = pair[side]!;
+          const one = place === own.length ? own[0] : own[place];
           if (!one) return [];
           const { text, source, publishedAt: published_at } = one;
           return [rulingLine(syntheticId(card), text, { source, published_at })];

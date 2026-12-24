@@ -1,5 +1,5 @@
 import { asc, eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { connectForImport } from "@/db/client";
 import { runImport, type ImportSource } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
@@ -273,6 +273,42 @@ describe("runImport", () => {
     await runImport(database.db, standIn(file()).source);
     const newer = standIn(file({ updatedAt: new Date("2026-10-29T21:00:39Z"), lines: ["d"] }));
     expect(await runImport(database.db, newer.source)).toMatchObject({ status: "succeeded" });
+  });
+
+  it("refuses a file dated over a day ahead, even with --force, so it can't keep the next real one out", async () => {
+    vi.useFakeTimers({ now: oct28, toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const later = (hours: number) => new Date(oct28.getTime() + hours * 60 * 60 * 1000);
+    const ahead = standIn(file({ updatedAt: later(24.5) }));
+    for (const flags of [{}, { force: true }]) {
+      expect(await runImport(database.db, ahead.source, flags)).toMatchObject({
+        status: "failed",
+        error:
+          "the file is dated 2026-10-29T21:30:39.000Z, over a day in the future; nothing was changed",
+      });
+    }
+    expect(ahead.calls.read).toBe(0);
+    expect(await saved()).toEqual([]);
+
+    // A build's date has no time, and this machine's clock can be slow.
+    const tomorrow = standIn(file({ updatedAt: later(23) })).source;
+    expect(await runImport(database.db, tomorrow)).toMatchObject({ status: "succeeded" });
+    expect(await runImport(database.db, standIn(file()).source)).toMatchObject({
+      status: "unchanged",
+    });
+  });
+
+  it("loads the next real file though a run once logged a date still to come", async () => {
+    await database.db.insert(importRun).values({
+      ...{ source: SOURCE, status: "succeeded", counts: {}, fileUri: URI },
+      ...{ startedAt: oct28, finishedAt: oct28, fileUpdatedAt: new Date("2999-01-01T00:00:00Z") },
+    });
+    expect(await runImport(database.db, standIn(file()).source)).toMatchObject({
+      status: "succeeded",
+    });
+    expect(await runImport(database.db, standIn(file()).source)).toMatchObject({
+      status: "unchanged",
+    });
   });
 
   it.runIf(hasRealPostgres)(

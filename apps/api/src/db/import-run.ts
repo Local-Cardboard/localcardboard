@@ -1,15 +1,28 @@
-import { and, desc, eq, max, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, lte, max, sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
 import { rows, type Db } from "./query";
 import { importRun, importStatus, searchPublication } from "./schema";
 import { createStaging, type ImportDb, type Stager, type StagingTable } from "./staging";
 
+// How far ahead of the clock a file may be dated. MTGJSON's build date has no time, and a
+// machine's clock can run slow.
+const MOST_AHEAD_MS = 24 * 60 * 60 * 1000;
+const latestDate = () => new Date(Date.now() + MOST_AHEAD_MS);
+
+// A file from further ahead would keep every real one out until its date, so a run that
+// loaded one is passed over.
 async function newestLoadedFileDate(db: Db, source: string): Promise<Date | null> {
   const [newest] = await db
     .select({ fileUpdatedAt: max(importRun.fileUpdatedAt) })
     .from(importRun)
-    .where(and(eq(importRun.source, source), eq(importRun.status, "succeeded")));
+    .where(
+      and(
+        eq(importRun.source, source),
+        eq(importRun.status, "succeeded"),
+        lte(importRun.fileUpdatedAt, latestDate()),
+      ),
+    );
   return newest?.fileUpdatedAt ?? null;
 }
 
@@ -26,6 +39,17 @@ export async function lastSucceededCount(
     .limit(1);
   const value = last?.counts[key];
   return typeof value === "number" ? value : null;
+}
+
+/** The last run of a source to log a problem with each symbol, by the name it was logged under. */
+export async function lastProblemRuns(db: Db, source: string): Promise<Map<string, number>> {
+  const logged = await rows<{ symbol: string; run: number }>(
+    db,
+    sql`SELECT problem->>'symbol' AS symbol, max(${importRun.id}) AS run
+        FROM ${importRun}, jsonb_array_elements(${importRun.counts}->'problems') AS problem
+        WHERE ${importRun.source} = ${source} GROUP BY 1`,
+  );
+  return new Map(logged.map(({ symbol, run }) => [symbol, run]));
 }
 
 interface RunRecord {
@@ -149,6 +173,11 @@ export async function runImport<
     }, db);
     file = found;
     const { updatedAt } = found;
+    if (updatedAt && updatedAt > latestDate()) {
+      throw new Error(
+        `the file is dated ${updatedAt.toISOString()}, over a day in the future; nothing was changed`,
+      );
+    }
     const newest = updatedAt && !flags.force && (await newestLoadedFileDate(db, source.name));
     if (updatedAt && newest && updatedAt.getTime() <= newest.getTime()) {
       const { saveUnchanged } = source;

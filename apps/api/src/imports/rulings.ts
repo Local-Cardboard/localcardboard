@@ -4,7 +4,8 @@
 // rulings the file no longer has. Up to 10 odd lines are skipped and reported, and their
 // cards go without those rulings until a later file. An 11th fails the run.
 // npm run import:rulings -- --check          Fetch and read without a database.
-// npm run import:rulings -- --force          Reread the file regardless of date.
+// npm run import:rulings -- --force          Reread even an older file. One dated over
+// a day ahead fails even so.
 // npm run import:rulings -- --allow-missing  Override the removal brake only after
 // a person verifies the losses.
 import { createHttpClient } from "@/lib/http-client";

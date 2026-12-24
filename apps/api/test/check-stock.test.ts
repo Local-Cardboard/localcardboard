@@ -502,7 +502,7 @@ describe("after the clock is set back", () => {
     expect((await check(downtown, "2026-12-01T12:01:00Z")).issue).toBeNull();
     for (const day of ["02", "03"]) {
       const delivery = file(`2026-11-${day}T10:00:00Z`);
-      expect(await importAt(`2026-11-${day}T12:00:00Z`, delivery)).toBe("unchanged");
+      expect(await importAt(`2026-11-${day}T12:00:00Z`, delivery)).toBe("failed");
       expect((await check(downtown, `2026-11-${day}T12:01:00Z`)).issue).toBe("missed");
     }
     const alert = { event: "alert", issue: "missed", due: "2026-11-02" };

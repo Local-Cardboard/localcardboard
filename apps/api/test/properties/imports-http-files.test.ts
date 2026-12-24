@@ -42,10 +42,10 @@ const settled = <T>(work: Promise<T>) =>
     (error: Error) => ({ error }),
   );
 
-// Lines as JSON Lines and CSV files hold them. Node's line reader also ends a line at a raw
-// U+2028 or U+2029, which JSON allows inside a string, so lines here hold neither.
+// Lines as JSON Lines and CSV files hold them. Only a line feed ends one: JSON allows U+2028
+// and U+2029 inside a string.
 const text = fc.string({
-  unit: fc.constantFrom("a", "é", "🂡", " ", "\t", "\\", "\u0085"),
+  unit: fc.constantFrom("a", "é", "🂡", " ", "\t", "\\", "\ra", "\u0085", "\u2028", "\u2029"),
   maxLength: 12,
 });
 const contents = fc.record({

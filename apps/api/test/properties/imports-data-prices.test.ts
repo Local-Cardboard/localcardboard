@@ -400,7 +400,7 @@ describe("an odd row of MTGJSON's files", () => {
       {
         arbitrary: fc
           .string({ unit: "binary", minLength: 1, maxLength: 1 })
-          .filter((each) => !/[,\r\n\u2028\u2029]/.test(each)),
+          .filter((each) => !/[,\r\n]/.test(each)),
         weight: 1,
       },
     ),

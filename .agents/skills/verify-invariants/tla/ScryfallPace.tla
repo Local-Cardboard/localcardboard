@@ -70,25 +70,28 @@ Init ==
 
 Go(p, changes) == at' = [at EXCEPT ![p] = changes]
 
-(* pausedUntil: readdir. Called before a claim, and again after waking for the turn. *)
+(* readFolder: readdir. Called before a claim, and again after waking for the turn. *)
 ReadFolder(p) ==
   /\ at[p].step = "read"
   /\ Go(p, [at[p] EXCEPT !.step = "clock", !.seenTurns = turns, !.seenPauses = pauses,
                          !.known = latest])
   /\ UNCHANGED <<now, turns, pauses, latest, written, last, tooClose, early>>
 
-(* pausedUntil: the clock is read after the folder, then each file seen is sorted. *)
+(* readFolder: the clock is read after the folder, then each file seen is sorted. Only the
+   look before a claim removes the files no one can use, so nothing is waited for between
+   the look after waking and the request. *)
 ReadClock(p) ==
   /\ at[p].step = "clock"
   /\ LET time == IF ReadsClockAfterFolder THEN now ELSE at[p].clock
          live == {end \in at[p].seenPauses : end > time /\ ~LeftOver(end, time)}
          over == {turn \in at[p].seenTurns : TurnIsOver(turn, time)}
-     IN Go(p, [at[p] EXCEPT !.step = "clear", !.seenTurns = over, !.clock = 0,
-                            !.seenPauses = @ \ live,
+     IN Go(p, [at[p] EXCEPT !.step = IF at[p].again THEN "after waking" ELSE "clear",
+                            !.seenTurns = IF at[p].again THEN {} ELSE over, !.clock = 0,
+                            !.seenPauses = IF at[p].again THEN {} ELSE @ \ live,
                             !.until = IF live = {} THEN 0 ELSE Max(live)])
   /\ UNCHANGED <<now, turns, pauses, latest, written, last, tooClose, early>>
 
-(* pausedUntil: each rm on its own, in any order. *)
+(* remove(done): each rm on its own, in any order. *)
 Clear(p) ==
   /\ at[p].step = "clear"
   /\ \/ \E turn \in at[p].seenTurns :
@@ -100,11 +103,11 @@ Clear(p) ==
           /\ Go(p, [at[p] EXCEPT !.seenPauses = @ \ {end}])
           /\ UNCHANGED turns
      \/ /\ at[p].seenTurns = {} /\ at[p].seenPauses = {}
-        /\ Go(p, [at[p] EXCEPT !.step = IF at[p].again THEN "after waking" ELSE "wait out"])
+        /\ Go(p, [at[p] EXCEPT !.step = "wait out"])
         /\ UNCHANGED <<turns, pauses>>
   /\ UNCHANGED <<now, latest, written, last, tooClose, early>>
 
-(* sleepUntil(await pausedUntil()), then firstOpenTurn's look at the clock. *)
+(* sleepUntil(pausedUntil), then firstOpenTurn's look at the clock. *)
 WaitOut(p) ==
   /\ at[p].step = "wait out"
   /\ now >= at[p].until
@@ -126,7 +129,7 @@ MakeFile(p) ==
           /\ Go(p, [at[p] EXCEPT !.made = @ + 1])
   /\ UNCHANGED <<now, pauses, latest, written, last, tooClose, early>>
 
-(* giveBack: each rm on its own. *)
+(* remove(files): each rm on its own. *)
 GiveBack(p) ==
   /\ at[p].step \in {"give back", "start over"}
   /\ IF at[p].seenTurns = {}
@@ -148,7 +151,7 @@ CheckClaim(p) ==
                               !.seenTurns = at[p].first..(at[p].first + at[p].span - 1)])
   /\ UNCHANGED <<now, turns, pauses, latest, written, last, tooClose, early>>
 
-(* sleepUntil(first * TURN_MS), then pausedUntil again. *)
+(* sleepUntil(first * TURN_MS), then readFolder again. *)
 Wake(p) ==
   /\ at[p].step = "sleep"
   /\ now >= at[p].first * Turn
@@ -158,7 +161,7 @@ Wake(p) ==
            ELSE [at[p] EXCEPT !.step = "after waking", !.known = latest])
   /\ UNCHANGED <<now, turns, pauses, latest, written, last, tooClose, early>>
 
-(* "if ((await pausedUntil()) > now()) continue" *)
+(* "if ((await readFolder()).pausedUntil > now()) continue" *)
 AfterWaking(p) ==
   /\ at[p].step = "after waking"
   /\ Go(p, IF at[p].until > now

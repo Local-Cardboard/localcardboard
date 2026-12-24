@@ -1,14 +1,10 @@
-import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { nameLowered } from "@/db/fold";
 import { search } from "@/db/search/engine";
-import { createHttpClient } from "@/lib/http-client";
-import { importScryfall } from "@/lib/scryfall/import";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import { resetScryfall } from "../db";
 import { withTestDatabase } from "../import-helpers";
-import { fakeScryfall, syntheticId } from "../scryfall-fixtures";
-import { editedLine, importSnapshot, searchLine, searchLines, setIdOf } from "../search-fixtures";
+import { syntheticId } from "../scryfall-fixtures";
+import { editedLine, importSnapshot, searchLine, searchLines } from "../search-fixtures";
 
 // Laws of the stored columns that don't hold today, each with an input the code accepts.
 // A test here goes red once its law holds: make it a plain `it` then, and move it beside
@@ -44,8 +40,6 @@ const SIDES = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const isTaken = (line: string) => processPrintingLine(line, 1).kind === "printing";
 
 describe("a printing Scryfall could send tomorrow", () => {
-  const tabKeyword = oddBolt({ name: "Tab Keyword", keywords: ["Long\treach"] });
-
   beforeAll(async () => {
     await resetScryfall(database);
     await importSnapshot(database, {
@@ -54,7 +48,6 @@ describe("a printing Scryfall could send tomorrow", () => {
         oddBolt({ name: "Fire\u00a0+Ice" }),
         oddBolt({ name: "\ua7ce Rune" }),
         oddBolt({ name: "Bear Keyword", keywords: ["Bj\u00f8rn"] }),
-        tabKeyword,
         oddBolt({
           name: "Left Kaiju // Right Kaiju",
           flavor_name: "",
@@ -79,7 +72,6 @@ describe("a printing Scryfall could send tomorrow", () => {
             face("Two Spellings", { oracle_id: SIDES.toUpperCase() }),
           ],
         }),
-        oddBolt({ name: "Unit\u001fSeparator" }),
         oddBolt({
           name: "Printed Whole // Printed Rest",
           card_faces: [face("Leftmost Half"), face("Rightmost Half")],
@@ -105,11 +97,6 @@ describe("a printing Scryfall could send tomorrow", () => {
     });
   });
 
-  it.fails("is refused or found by kw: when its keyword holds a tab", async () => {
-    const isFound = async () => (await found("kw:longreach")).names.includes("Tab Keyword");
-    expect(!isTaken(tabKeyword) || (await isFound())).toBe(true);
-  });
-
   it.fails("is found by its faces' flavour names when its own is empty", async () => {
     expect((await found("mothra")).names).toEqual(["Left Kaiju // Right Kaiju"]);
   });
@@ -130,69 +117,7 @@ describe("a printing Scryfall could send tomorrow", () => {
     expect((await found(`oracleid:${SIDES}`)).names).toEqual(["Two Spellings // Two Spellings"]);
   });
 
-  it.fails("has only its faces' names as exact names, whatever marks a name holds", async () => {
-    expect((await found("!separator")).names).toEqual([]);
-  });
-
   it.fails("is found by each face's exact name when its own name isn't theirs joined", async () => {
     expect((await found('!"Leftmost Half"')).names).toEqual(["Printed Whole // Printed Rest"]);
-  });
-});
-
-describe("a value folded in two places", () => {
-  // COLLATE "C" stands in for a database made with LC_CTYPE C, where lower() lowers only
-  // ASCII. PGlite's LC_CTYPE is C.UTF-8, which lowers Ω but not every newer capital.
-  it.fails("lowers a name's capitals alike in a database whose locale is C", async () => {
-    const [lowered] = await database.rows<{ c: string; unicode: string }>(
-      sql`SELECT ${nameLowered(sql`${"Ωmega"}::text COLLATE "C"`)} AS c,
-        ${nameLowered(sql`${"Ωmega"}::text COLLATE pg_c_utf8`)} AS unicode`,
-    );
-    expect(lowered!.c).toBe(lowered!.unicode);
-  });
-});
-
-describe("the Scryfall import", () => {
-  const importing = (fake: ReturnType<typeof fakeScryfall>) =>
-    importScryfall({
-      db: database.db,
-      client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
-    });
-  const set = (code: string, name: string) => ({
-    id: setIdOf("old"),
-    ...{ code, name, set_type: "expansion", released_at: "2024-01-01", digital: false },
-    icon_svg_uri: "https://svgs.scryfall.io/sets/old.svg",
-  });
-
-  it.fails("keeps a set's printings findable when its code changes before the card file does", async () => {
-    await resetScryfall(database);
-    const fake = fakeScryfall({
-      lines: [editedLine(searchLine("Shock"), 790, { set: "old" })],
-      sets: [set("old", "Renamed Set")],
-      symbols: [],
-    });
-    expect(await importing(fake)).toMatchObject({ status: "succeeded" });
-    expect((await found('s:"Renamed Set"')).names).toEqual(["Shock"]);
-    fake.state.sets = [set("new", "Renamed Set")];
-    expect.assert((await importing(fake)).status !== "failed");
-    expect((await found('s:"Renamed Set"')).names).toEqual(["Shock"]);
-  });
-
-  // Postgres refuses an index entry over about 2,700 bytes, a number of more than 131,072
-  // digits before its point and a count past 16 bits. Random text doesn't compress below them.
-  const long = Array.from({ length: 6000 }, (_, i) =>
-    ((i * i * 7919 + i * 104729) % 65521).toString(36).slice(-1),
-  ).join("");
-  it.fails.each<[string, Record<string, unknown>]>([
-    ["collector number", { collector_number: long }],
-    ["name", { name: long }],
-    ["keyword", { keywords: [long] }],
-    ["watermark", { watermark: long }],
-    ["power", { power: "9".repeat(131_073) }],
-    ["list of artists", { artist_ids: Array.from({ length: 32_768 }, (_, i) => syntheticId(i)) }],
-  ])("stores the other printings when one has too long a %s", async (_, changes) => {
-    await resetScryfall(database);
-    const lines = [searchLine("Shock"), oddBolt(changes)];
-    const outcome = await importing(fakeScryfall({ lines, sets: [], symbols: [] }));
-    expect("error" in outcome ? outcome.error : outcome.status).toBe("succeeded");
   });
 });

@@ -1,4 +1,5 @@
 import { gzipSync } from "node:zlib";
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { cardRulings, searchPublication } from "@/db/schema";
@@ -97,6 +98,46 @@ describe("rulings", () => {
       "Reworded.",
     ]);
     expect(await database.db.select().from(searchPublication)).toEqual([]);
+  });
+
+  it("lists a ruling once when the file repeats its line", async () => {
+    await loadPrintings(database, [syntheticPrinting(1)]);
+    const [first, second] = ["2024-01-01", "2024-01-02"].map((day) =>
+      line(BOLT, day, `On ${day}.`),
+    );
+    const { load } = fakeRulings([first!, second!, first!, ...others(3)]);
+    expect(await load()).toMatchObject({ status: "succeeded", counts: { cards: 4 } });
+    expect((await rulingsOf(BOLT)).map(({ text }) => text)).toEqual([
+      "On 2024-01-01.",
+      "On 2024-01-02.",
+    ]);
+  });
+
+  it("doesn't count a repeated line as the ruling a file lost", async () => {
+    const both = others(20).flatMap((one) => [one, one.replace("Other", "Another")]);
+    const { load, nextDay } = fakeRulings(both);
+    await load();
+    nextDay(others(20).flatMap((one) => [one, one]));
+    expect(await load()).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("20 of 40 rulings (50.0%) would go"),
+    });
+  });
+
+  it("loads a file over rulings an older import stored twice", async () => {
+    const { load, nextDay } = fakeRulings(others(20));
+    await load();
+    await database.rows(sql`UPDATE card_rulings SET rulings = rulings || rulings`);
+    nextDay(others(20));
+    expect(await load()).toMatchObject({ status: "succeeded", counts: { cardsChanged: 20 } });
+  });
+
+  it("reads a ruling that holds a line or paragraph separator as it is", async () => {
+    await loadPrintings(database, [syntheticPrinting(1)]);
+    const text = "One.\u2028Two.\u2029Three.";
+    const { load } = fakeRulings([line(BOLT, "2024-01-01", text), ...others(3)]);
+    expect(await load()).toMatchObject({ counts: { rulings: 4, oddRecords: [] } });
+    expect((await rulingsOf(BOLT)).map((ruling) => ruling.text)).toEqual([text]);
   });
 
   it("keeps what it has when a file loses too many rulings, unless told to go on", async () => {
