@@ -65,6 +65,10 @@ Start ==
        ELSE /\ running = current /\ head # current /\ failed # head
             /\ pc' = "stage" /\ old' = current /\ api' = head /\ saw' = 0 /\ found' = None
     /\ UNCHANGED <<world, record, files, counts>>
+\* A run that finds only `staged` left drops it first, also with nothing new to release.
+DropStaged ==
+    /\ pc = "idle" /\ pending = None /\ staged # None /\ staged' = None
+    /\ UNCHANGED <<world, record, current, previous, pending, failed, running, pc, locals, counts>>
 \* ln -sT "$release" staged. From here the guide's rollback sees a run in progress.
 Stage ==
     /\ Go("stage", "hold") /\ staged' = api
@@ -164,7 +168,7 @@ Rollback ==
     /\ UNCHANGED <<world, record, pending, staged, failed, pc, locals, written, finished>>
 
 Next ==
-    \/ Start \/ Stage \/ Hold \/ Drift \/ Again \/ Mark \/ Link \/ Switch \/ Restart \/ Live \/ Use \/ Rotate \/ Clear
+    \/ Start \/ DropStaged \/ Stage \/ Hold \/ Drift \/ Again \/ Mark \/ Link \/ Switch \/ Restart \/ Live \/ Use \/ Rotate \/ Clear
     \/ Restore \/ Restore2 \/ Restore3 \/ Fail \/ Kill
     \/ MainMoves \/ Migrate \/ Write \/ Withdraw \/ Rollback
 Spec == Init /\ [][Next]_vars
