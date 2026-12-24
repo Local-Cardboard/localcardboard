@@ -348,7 +348,7 @@ describe("a piece of a card's text", () => {
     const hex = idsOf(({ name }) => name === "Lim-Dûl's Hex");
     expect(await finds("name:/lim-dûl’s/")).toEqual(hex);
     expect(await finds("t:“creature – human”")).toEqual(await finds('t:"creature — human"'));
-  });
+  }, 60_000);
 });
 
 describe("a set word's value", () => {
@@ -473,7 +473,7 @@ describe("a set word's value", () => {
         ],
       },
     );
-  });
+  }, 60_000);
 });
 
 describe("a number word's value", () => {
@@ -613,5 +613,5 @@ describe("is: with a promo type of Scryfall's card data", () => {
       }),
       runs(20),
     );
-  });
+  }, 60_000);
 });

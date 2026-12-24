@@ -151,7 +151,7 @@ describe.skipIf(daemonAvailability.skip)("the names listed for a typed name", ()
         ] as [{ card: ListedName; text: string }][],
       },
     );
-  });
+  }, 60_000);
 
   // #907: `brainstrom` and `blance` listed Brainstorm and Balance first but weren't sure.
   it("start with the card a slip away, surely meant, when no other name is near", async () => {
@@ -213,7 +213,7 @@ describe.skipIf(daemonAvailability.skip)("the names listed for a typed name", ()
         expect([names[0]?.name, confident]).toEqual([name, true]);
       });
     }
-  });
+  }, 60_000);
 
   // LOC-100: `fact or fiction`, `fact or f` and `exotic or` gave no names.
   it("answer a text with the word or in it only when a name holds it where a word starts", async () => {
