@@ -71,9 +71,9 @@ check_ownership() {
   valid_db_id && [ "$saved" = "DB_ID=$DB_ID" ] || ownership_error
 }
 # One launch or cleanup at a time, or one could overwrite or remove the other's record of the
-# copy. Waits a little for the programs of a launch that was just stopped.
+# copy. Waits a little for the programs of a launch that was just stopped. What outlives this
+# script must close 9, or it would keep the lock.
 lock_run() {
-  [ -d "$RUN_DIR" ] || return 0
   exec 9<"$RUN_DIR"
   flock -w 5 9 || die "another launch or cleanup of $DB is running. Try again when it's done"
 }
@@ -130,7 +130,7 @@ spawn() {
   (
     cd "$ROOT"
     PID_FILE="$pid_file" exec setsid nohup sh -c 'echo $$ >"$PID_FILE"; exec "$@"' sh "$@"
-  ) >"$log" 2>&1 </dev/null &
+  ) >"$log" 2>&1 </dev/null 9<&- &
   local waited=0
   until [ -s "$pid_file" ]; do
     sleep 0.2
@@ -335,8 +335,6 @@ launch() {
     set_state FILL ""
   fi
   set_state HEAD "$(git -C "$ROOT" rev-parse HEAD)"
-  # The services outlive this script and would keep the lock.
-  exec 9<&-
   if [ "$daemon" = 1 ]; then start_daemon; fi
   if [ "$web" = 1 ]; then start_web; fi
   doctor
@@ -576,7 +574,7 @@ start_daemon() {
   local since
   since=$(date +%s.%N)
   say "building the search daemon and its snapshot of $DB"
-  (cd "$ROOT" && npm run -s searchd:build) >"$RUN_DIR/searchd-build.log" 2>&1 ||
+  (cd "$ROOT" && npm run -s searchd:build) >"$RUN_DIR/searchd-build.log" 2>&1 9<&- ||
     die "searchd:build failed: see $RUN_DIR/searchd-build.log"
   (cd "$ROOT" && DATABASE_URL="$URL" npm run -s searchd:snapshot -- --out "$SNAPSHOT") \
     >"$RUN_DIR/snapshot.log" 2>&1 || die "searchd:snapshot failed: see $RUN_DIR/snapshot.log"
@@ -840,6 +838,8 @@ sql() {
 
 cleanup() {
   local drop=0
+  # A checkout that never launched has nothing to lock or remove, unless a database has its name.
+  [ -d "$RUN_DIR" ] || { our_database || true; return 0; }
   lock_run
   if our_database; then drop=1; fi
   stop_web
