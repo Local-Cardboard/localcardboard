@@ -80,6 +80,10 @@ describe("a name or search syntax", () => {
     expect((await names("aether+vial"))[0]).toMatchObject({ name: "Aether Vial", tier: "fuzzy" });
   });
 
+  it("reads a zero-width space as a space between words, as search does", async () => {
+    expect((await names("bolt\u200blightning"))[0]).toEqual((await names("bolt lightning"))[0]);
+  });
+
   it("answers a text repeating its words consistently", async () => {
     const answer = await suggested("counter counter spell spell");
     expect(answer).toMatchObject({ mode: "name", confident: true });

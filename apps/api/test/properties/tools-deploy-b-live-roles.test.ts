@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import fc from "fast-check";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordShopClick } from "@/db/clicks";
 import { searchPublicationStatus } from "@/db/import-run";
 import { searchPublication } from "@/db/schema";
@@ -65,6 +65,8 @@ let database: TestDatabase;
 let folder: string;
 let publication: (typeof searchPublication.$inferSelect)[];
 const submissions: string[] = [];
+// Only a superuser may make these roles and act as them. CI's account is one.
+let superuser: boolean;
 const run = (text: string) => database.rows(sql.raw(text));
 
 beforeAll(async () => {
@@ -77,12 +79,18 @@ beforeAll(async () => {
   // A search shows only what a shop has.
   await WORK["load stock"]();
   publication = await database.db.select().from(searchPublication);
+  const [account] = await database.rows<{ rolsuper: boolean }>(
+    sql`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`,
+  );
+  superuser = account!.rolsuper;
+  if (!superuser) return;
   for (const { name } of [...made, { name: "unlisted" }])
     await run(`CREATE ROLE ${own}${name} LOGIN`);
   for (const { name, groups } of made) {
     for (const group of groups) await run(`GRANT ${own}${group} TO ${own}${name}`);
   }
 });
+beforeEach((context) => context.skip(!superuser, "Making roles needs a Postgres superuser"));
 afterEach(() => {
   resetSubmissionSweep();
   vi.restoreAllMocks();
@@ -90,7 +98,7 @@ afterEach(() => {
 afterAll(async () => {
   try {
     await run("RESET ROLE");
-    for (const { name } of [...made, { name: "unlisted" }].toReversed()) {
+    for (const { name } of superuser ? [...made, { name: "unlisted" }].toReversed() : []) {
       await run(`DROP OWNED BY ${own}${name}`);
       await run(`DROP ROLE ${own}${name}`);
     }

@@ -197,7 +197,8 @@ Settled == pending = None /\ staged = None
 \* The guide's Migrate block, which holds sync.lock
 Migrate == pc = "idle" /\ Settled /\ db < tree[head] /\ db' = tree[head]
            /\ UNCHANGED <<tree, head, record, files, pc, locals, counts>>
-\* The guide's Record block compares with `current` and takes no lock.
+\* The guide's Record block compares with `current` under sync.lock. Here it may also run beside
+\* the script.
 Write ==
     /\ Settled /\ written < Records /\ Folder(release[current]) # tree[head] /\ written' = written + 1
     /\ record' = [from |-> Folder(release[current]), to |-> tree[head], build |-> current, id |-> written + 1]
