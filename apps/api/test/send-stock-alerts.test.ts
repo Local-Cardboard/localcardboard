@@ -126,6 +126,35 @@ it.each<[string, () => Response]>([
   ]);
 });
 
+it("sends the records in the file's order when the clock was set back between them", async () => {
+  record("test-downtown", "alert", "2026-11-01T18:01:00Z");
+  record("test-downtown", "recovery", "2026-11-01T12:06:00Z");
+  record("test-downtown", "alert", "2026-11-01T13:01:00Z");
+  for (const minute of [0, 1, 2, 3, 4]) await run(minute * 60);
+  const [first, second] = ["18:01", "13:01"].map(
+    (time) => `stock:test-downtown:2026-11-01T${time}:00.000Z`,
+  );
+  expect(received.map(({ alert_uid, state }) => [alert_uid, state])).toEqual([
+    [first, "alerting"],
+    [first, "ok"],
+    [second, "alerting"],
+  ]);
+});
+
+it("sends every record of a file that was started over", async () => {
+  record("test-downtown", "alert", "2026-11-02T12:01:00Z");
+  await run(0);
+  rmSync(join(directory, "test-downtown.jsonl"));
+  record("test-downtown", "alert", "2026-11-01T12:01:00Z");
+  record("test-downtown", "recovery", "2026-11-01T12:06:00Z");
+  received = [];
+  for (const minute of [1, 2, 3]) await run(minute * 60);
+  expect(received.map(({ alert_uid, state }) => [alert_uid, state])).toEqual([
+    [uid, "alerting"],
+    [uid, "ok"],
+  ]);
+});
+
 it("keeps shops apart, even when one shop's file can't be read", async () => {
   record("test-downtown", "alert", "2026-11-01T12:01:00Z");
   record("test-midtown", "alert", "2026-11-01T12:01:00Z");

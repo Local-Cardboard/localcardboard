@@ -8,6 +8,7 @@ import {
   nameWordAsMatched,
   phraseAsMatched,
   phraseValueCaseFolded,
+  shopNameFolded,
 } from "@/db/fold";
 import type { Area } from "@/db/geography";
 import { isTimedOut, type Db } from "@/db/query";
@@ -555,11 +556,12 @@ class Query {
 
   private shopsNamed(value: string, inArea?: boolean): number[] {
     const { slug, name, listed } = this.tables.meta.shops;
-    const lower = value.toLowerCase();
+    const typed = shopNameFolded(value);
     const out: number[] = [];
     for (let k = 0; k < slug.length; k++) {
       if (!listed[k]) continue;
-      if (!(slug[k]!.toLowerCase() === lower || name[k]!.toLowerCase().includes(lower))) continue;
+      const named = slug[k]!.toLowerCase() === typed || shopNameFolded(name[k]!).includes(typed);
+      if (!named) continue;
       if (this.area && inArea !== undefined && this.shopInArea(k, this.area) !== inArea) continue;
       out.push(k);
     }

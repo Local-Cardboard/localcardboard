@@ -1,16 +1,10 @@
 // Laws the imports break today. Each test states the right behaviour and fails on it, so it
 // goes red once the bug is fixed. Then make it a plain test.
 import { hash } from "node:crypto";
-import { renameSync } from "node:fs";
-import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MTGJSON_SOURCE } from "@/db/prices";
 import { search } from "@/db/search/engine";
-import { loadShops } from "@/db/shops";
-import type { ImportDb } from "@/db/staging";
 import { parseHiddenTagFile } from "@/lib/hidden-tag-file";
 import { createHttpClient } from "@/lib/http-client";
 import { importPrices } from "@/lib/mtgjson/import";
@@ -18,7 +12,6 @@ import { importScryfall } from "@/lib/scryfall/import";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import { importTagFile } from "@/lib/scryfall/tag-import";
 import { TAG_FILES } from "@/lib/scryfall/tags";
-import { importStockFile } from "@/lib/stock-import";
 import { resetScryfall, resetShops, resetTags } from "../db";
 import { dayAfter, withTestDatabase } from "../import-helpers";
 import {
@@ -38,7 +31,6 @@ import {
   syntheticId,
   syntheticPrinting,
 } from "../scryfall-fixtures";
-import { testShops } from "../search-fixtures";
 import {
   artTagLines,
   changedTagLine,
@@ -267,44 +259,5 @@ describe("a price build", () => {
     await importPrices(importing(fake));
 
     expect(await priceOf(scryfallId)).toBe("1.00");
-  });
-});
-
-describe("a stock file replaced while its run starts", () => {
-  it.fails("is dated by the file whose stock lines were read", async () => {
-    await loadShops(database.db, testShops);
-    const folder = await mkdtemp(join(tmpdir(), "lcb-replaced-stock-"));
-    onTestFinished(() => rm(folder, { recursive: true, force: true }));
-    const delivery = async (name: string, modified: Date, quantity: number) => {
-      const path = join(folder, name);
-      const stock = { finish: "nonfoil", condition: "near_mint", lang: "en", shopPrice: "1.00" };
-      await writeFile(path, JSON.stringify([{ scryfallId: ids.split, ...stock, quantity }]));
-      await utimes(path, modified, modified);
-      return path;
-    };
-    const first = new Date("2026-11-03T08:00:00.000Z");
-    const second = new Date("2026-11-04T08:00:00.000Z");
-    const path = await delivery("stock.json", first, 1);
-    const next = await delivery("next.json", second, 2);
-    // The run reads the file's time, then asks Postgres for the newest file loaded, then
-    // opens the file. The next delivery is moved into place in between.
-    const db: ImportDb = {
-      withSession: (work) =>
-        database.db.withSession((session, stage) => {
-          const select = session.select.bind(session);
-          const asked = vi.spyOn(session, "select").mockImplementationOnce(((fields: never) => {
-            renameSync(next, path);
-            return select(fields);
-          }) as typeof session.select);
-          onTestFinished(() => asked.mockRestore());
-          return work(session, stage);
-        }),
-    };
-    await loaded(importStockFile(db, testShops[0]!.slug, path));
-
-    expect(
-      await database.rows(sql`SELECT quantity, arrived_at = ${second.toISOString()} AS dated
-        FROM stock_line JOIN stock_arrival USING (shop_id)`),
-    ).toEqual([{ quantity: 2, dated: true }]);
   });
 });

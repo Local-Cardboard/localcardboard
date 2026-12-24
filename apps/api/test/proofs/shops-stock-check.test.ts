@@ -345,8 +345,10 @@ describe("a shop's history of alerts", () => {
       }) + "\n";
     const alert = line("alert", early);
     const states = ["", alert, alert + line("recovery", noon)];
-    // Before, at and after each state's last record. A normal run takes two of them.
-    const times = [new Date(early.getTime() - 1), noon, ...(full ? [early, late] : [])];
+    // Just before, long before, at and after each state's last record. A normal run takes
+    // three of them. Only a clock set back gives a check an earlier time.
+    const earlier = [1, 3_600_000].map((ms) => new Date(early.getTime() - ms));
+    const times = [...earlier, noon, ...(full ? [early, late] : [])];
     vi.spyOn(console, "log").mockReturnValue(undefined);
     let steps = 0;
     for (const [issue, arrange] of Object.entries(issues)) {
@@ -364,10 +366,13 @@ describe("a shop's history of alerts", () => {
           const last = [undefined, early, noon][states.indexOf(before)];
           const open = before === alert;
           const changes = (issue !== "none") !== open && issue !== "publishing";
+          // A small step back waits for the next check.
+          const waits =
+            last !== undefined && last > now && last.getTime() - now.getTime() < 300_000;
           const written = before === "" && !changes ? "" : readFileSync(history(), "utf8");
           expect(written.startsWith(before)).toBe(true);
           const added = written.slice(before.length);
-          if (changes && !(last && last > now)) {
+          if (changes && !waits) {
             expect(added.trimEnd().split("\n")).toHaveLength(1);
             expect(JSON.parse(added)).toMatchObject({
               event: open ? "recovery" : "alert",
@@ -379,22 +384,22 @@ describe("a shop's history of alerts", () => {
 
           // The sender reads every history the check can write.
           if (!added) continue;
+          const events = written.trimEnd().split("\n");
           const sent: string[] = [];
-          let minute = 0;
           const send = (_: unknown, init?: RequestInit) => {
             sent.push((JSON.parse(init!.body as string) as { state: string }).state);
             return Promise.resolve(new Response());
           };
-          while (minute < (full ? 4 : 1)) {
-            const at = new Date(late.getTime() + ++minute * 60_000);
+          for (let minute = 1; minute <= events.length + 1; minute++) {
+            const at = new Date(late.getTime() + minute * 60_000);
             const url = "http://127.0.0.1/";
             expect(await sendStockAlerts({ directory, url, now: at, send })).toBe(true);
           }
           rmSync(join(directory, `${shop}.sent.json`), { force: true });
-          expect(sent[0]).toBe("alerting");
+          expect(sent).toEqual(events.map((_, n) => (n % 2 === 0 ? "alerting" : "ok")));
         }
       }
     }
-    expect(steps).toBe(full ? 72 : 36);
+    expect(steps).toBe(full ? 90 : 54);
   });
 });

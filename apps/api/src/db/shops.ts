@@ -8,6 +8,7 @@ import {
   type StoredWeeklyEvent,
 } from "@/lib/schedule";
 import { weekdays, type Hours, type ShopEntry, type WeeklyEventEntry } from "@/lib/shop-file";
+import { shopNameFolded } from "./fold";
 import { inArea, milesBetween, type Area, type LatLng } from "./geography";
 import { jsonObject, rows, type Db } from "./query";
 import { shop, shopWeeklyEvent } from "./schema";
@@ -72,10 +73,10 @@ function shopsWhere(area: Area | undefined, where: SQL | undefined, name?: strin
   const conditions = [sql`${shop.listed}`];
   if (where) conditions.push(where);
   if (name !== undefined) {
-    const lower = name.toLowerCase();
-    conditions.push(
-      sql`(lower(${shop.slug}) = ${lower} OR strpos(lower(${shop.name}), ${lower}) > 0)`,
-    );
+    // Postgres folds the names as shopNameFolded does, so the search daemon finds the same shops.
+    const typed = shopNameFolded(name);
+    const folded = sql`replace(lower(${shop.name} COLLATE pg_c_utf8), 'ς', 'σ')`;
+    conditions.push(sql`(lower(${shop.slug}) = ${typed} OR strpos(${folded}, ${typed}) > 0)`);
   }
   const found = jsonObject(foundShopFields(distance));
   const matching = sql.join(conditions, sql` AND `);

@@ -58,7 +58,7 @@ describe("a shop file", () => {
     fc.string({ unit: "binary", minLength: 1, maxLength: 6 }),
   );
   const fee = fc.oneof(
-    fc.constantFrom(0, 2 ** 31 - 1, 2 ** 31, 2 ** 53, -1, 0.5, Number.NaN),
+    fc.constantFrom(0, -0, 2 ** 31 - 1, 2 ** 31, 2 ** 53, -1, 0.5, Number.NaN),
     fc.integer({ min: 0, max: 2 ** 31 - 1 }),
     fc.maxSafeNat(),
   );
@@ -123,6 +123,7 @@ describe("a shop file", () => {
           await rolledBack(database.db, async (tx) => {
             const parsed = parseShopFile(taken);
             await loadShops(tx, parsed);
+            expect(await loadShops(tx, parsed)).toMatchObject({ updated: [], eventsWritten: 0 });
             const [found] = await rows<{ shops: string }>(
               tx,
               sql`SELECT ${countedShopDetailsJson()} AS shops`,
@@ -130,7 +131,11 @@ describe("a shop file", () => {
             const stored = new Map(readShopDetails(found!.shops).map((shop) => [shop.slug, shop]));
             expect(stored.size).toBe(taken.length);
             for (const shop of taken) {
-              const { name, street, city, scheduleCheckedOn, weeklyEvents = [] } = shop;
+              const { name, street, city, scheduleCheckedOn } = shop;
+              // Postgres has no -0.
+              const weeklyEvents = (shop.weeklyEvents ?? []).map((event) =>
+                "feeCents" in event ? { ...event, feeCents: event.feeCents! + 0 } : event,
+              );
               // The check cleans a web address as a browser does: no spaces at its ends, and
               // no tabs or line breaks.
               const website = shop.website.trim().replace(/[\t\n\r]/g, "");

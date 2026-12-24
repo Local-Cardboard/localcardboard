@@ -18,6 +18,8 @@ interface StockCheck {
   service: (unit: string) => ImportService | Promise<ImportService>;
 }
 
+// How often lcb-stock-check@.timer checks a shop. A check that takes longer is stopped.
+const CHECK_INTERVAL_MS = 5 * 60_000;
 const PUBLICATION_GRACE_MS = 5 * 60_000;
 
 const deliveryRecord = z.object({
@@ -34,6 +36,10 @@ const deliveryRecord = z.object({
 });
 
 async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, now: Date) {
+  // A delivery saved while this check runs can be a little later than now. One dated further ahead
+  // was loaded on a wrong clock. It keeps every real delivery out until that date, so it counts as
+  // none.
+  const ahead = new Date(now.getTime() + CHECK_INTERVAL_MS);
   const [row] = await rows(
     db,
     sql`
@@ -47,7 +53,9 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
       SELECT * FROM runs WHERE status = 'succeeded' AND file_updated_at IS NOT NULL
       ORDER BY file_updated_at DESC, search_revision DESC NULLS LAST, id LIMIT 1
     ), rejection AS (
+      -- A failure logged before the save is older, even if a wrong clock dated it later.
       SELECT started_at, id FROM runs WHERE status = 'failed' AND file_updated_at IS NOT NULL
+        AND NOT EXISTS (SELECT FROM saved WHERE saved.id > runs.id)
       ORDER BY started_at DESC, id DESC LIMIT 1
     ), history AS (
       SELECT max(started_at) AS attempted, max(published_at) AS published FROM runs
@@ -73,7 +81,7 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
     LEFT JOIN shop ON shop.slug = ${slug}
     LEFT JOIN stock_arrival AS arrival ON arrival.shop_id = shop.id
       AND arrival.source = ${STOCK_FILE_SOURCE}
-      AND arrival.arrived_at <= ${now.toISOString()}::timestamptz`,
+      AND arrival.arrived_at < ${ahead.toISOString()}::timestamptz`,
   );
   return deliveryRecord.parse(row);
 }
@@ -119,7 +127,11 @@ export async function checkStock(db: Db, window: StockCheck) {
     const history = existsSync(file) ? readFileSync(file, "utf8") : "";
     const last = history.trimEnd().split("\n").at(-1);
     const previous = last ? stockAlertRecord.parse(JSON.parse(last)) : null;
-    if (previous && previous.checkedAt > now) return status;
+    // The clock can be set back. A small step waits for the next check, or it could undo the 6 am
+    // deadline for a moment. After a larger one, such as a wrong clock put right, waiting for the
+    // last record's time would lose every alert until then.
+    const setBackMs = previous ? previous.checkedAt.getTime() - now.getTime() : 0;
+    if (setBackMs > 0 && setBackMs < CHECK_INTERVAL_MS) return status;
     const wasOpen = previous?.event === "alert";
     const incidentChanged = issue !== "publishing" && wasOpen !== (issue !== null);
     if (incidentChanged) {

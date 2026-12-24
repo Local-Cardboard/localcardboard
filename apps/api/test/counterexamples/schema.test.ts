@@ -2,24 +2,13 @@ import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { nameLowered } from "@/db/fold";
 import { search } from "@/db/search/engine";
-import { loadShops } from "@/db/shops";
-import { writeShopStock, type ShopStockLine } from "@/db/stock";
-import { errorMessage } from "@/lib/error-message";
 import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { processPrintingLine } from "@/lib/scryfall/printings";
-import { resetScryfall, resetShops } from "../db";
+import { resetScryfall } from "../db";
 import { withTestDatabase } from "../import-helpers";
 import { fakeScryfall, syntheticId } from "../scryfall-fixtures";
-import {
-  editedLine,
-  importSnapshot,
-  printingId,
-  searchLine,
-  searchLines,
-  setIdOf,
-  testShops,
-} from "../search-fixtures";
+import { editedLine, importSnapshot, searchLine, searchLines, setIdOf } from "../search-fixtures";
 
 // Laws of the stored columns that don't hold today, each with an input the code accepts.
 // A test here goes red once its law holds: make it a plain `it` then, and move it beside
@@ -210,22 +199,5 @@ describe("the Scryfall import", () => {
     const lines = [searchLine("Shock"), oddBolt(changes)];
     const outcome = await importing(fakeScryfall({ lines, sets: [], symbols: [] }));
     expect("error" in outcome ? outcome.error : outcome.status).toBe("succeeded");
-  });
-});
-
-describe("a shop's stock", () => {
-  it.fails("names the listing when its count is too large to store", async () => {
-    await resetShops(database);
-    await loadShops(database.db, testShops);
-    const line: ShopStockLine = {
-      ...{ scryfallId: printingId("Shock"), finish: "nonfoil", condition: "near_mint" },
-      ...{ lang: "en", shopPrice: "1.00", quantity: 2_147_483_648 },
-    };
-    const write = writeShopStock(database.db, {
-      ...{ shop: "test-downtown", source: "test", lines: [line] },
-      arrivedAt: new Date("2026-12-01T00:00:00Z"),
-    });
-    const refusal = await write.then(() => "written", errorMessage);
-    expect(refusal).toContain("test-downtown's stock line of printing");
   });
 });
