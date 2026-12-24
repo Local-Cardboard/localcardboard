@@ -1,8 +1,8 @@
 import { hash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { PGlite } from "@electric-sql/pglite";
 
 // Running every migration on a new PGlite takes about 5 s of CPU, and on PGlite each test file
@@ -11,7 +11,7 @@ import type { PGlite } from "@electric-sql/pglite";
 // made it, the migrations and bun.lock (PGlite's and PostGIS's versions), so a change to
 // either makes a new one.
 const PREFIX = "pglite-";
-const UNUSED_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+const KEPT_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function savedCopyPath(folder: string, migrations: string, lockfile: string): string {
   const files = readdirSync(migrations, { recursive: true, withFileTypes: true })
@@ -19,7 +19,7 @@ export function savedCopyPath(folder: string, migrations: string, lockfile: stri
     .map((entry) => join(entry.parentPath, entry.name))
     .sort();
   const contents = [...files, lockfile].map((path) => hash("sha256", readFileSync(path)));
-  const names = files.map((path) => path.slice(migrations.length));
+  const names = files.map((path) => relative(migrations, path));
   return join(folder, `${PREFIX}${hash("sha256", JSON.stringify([names, contents]))}.tar`);
 }
 
@@ -27,8 +27,14 @@ export function savedCopyFolder(env: Record<string, string | undefined> = proces
   return join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "localcardboard", "pglite");
 }
 
+// Another worktree's saveCopy can delete an old copy at any moment.
 export async function readSavedCopy(path: string): Promise<Blob | undefined> {
-  return existsSync(path) ? new Blob([await readFile(path)]) : undefined;
+  try {
+    return new Blob([await readFile(path)]);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
 }
 
 // Several workers can save at once: each writes a file of its own, then renames it into place,
@@ -48,6 +54,6 @@ export async function saveCopy(path: string, client: Pick<PGlite, "dumpDataDir">
     const other = join(folder, name);
     if (!name.startsWith(PREFIX) || other === path) continue;
     const modified = statSync(other, { throwIfNoEntry: false })?.mtimeMs ?? Infinity;
-    if (Date.now() - modified > UNUSED_AFTER_MS) await rm(other, { force: true });
+    if (Date.now() - modified > KEPT_FOR_MS) await rm(other, { force: true });
   }
 }

@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readSavedCopy, saveCopy, savedCopyPath } from "./pglite-copy";
 
@@ -12,7 +12,7 @@ const copyPath = () => savedCopyPath(join(folder, "saved"), migrations, lockfile
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "lcb-pglite-copy-"));
-  migrations = join(folder, "drizzle");
+  migrations = `./${relative("", join(folder, "drizzle"))}`; // db.ts passes a ./ path too
   lockfile = join(folder, "bun.lock");
   for (const name of ["1_first", "2_second"]) {
     mkdirSync(join(migrations, name), { recursive: true });
@@ -28,10 +28,10 @@ it("never reuses a copy made by other migrations or another PGlite", () => {
   expect(copyPath()).toBe(paths[0]);
   writeFileSync(migration("2_second"), "edited");
   paths.push(copyPath());
-  renameSync(join(migrations, "2_second"), join(migrations, "0_second"));
+  renameSync(join(migrations, "2_second"), join(migrations, "3_second"));
   paths.push(copyPath());
-  mkdirSync(join(migrations, "3_third"));
-  writeFileSync(migration("3_third"), "");
+  mkdirSync(join(migrations, "4_third"));
+  writeFileSync(migration("4_third"), "");
   paths.push(copyPath());
   writeFileSync(lockfile, "pglite 2");
   paths.push(copyPath());

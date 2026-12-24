@@ -87,7 +87,10 @@ async function connectTestDatabase(): Promise<TestDatabase> {
   };
   if (!loadDataDir) {
     await migratePglite(db, { migrationsFolder });
-    await saveCopy(copy, client);
+    // This database is ready either way. Only later ones lose out.
+    await saveCopy(copy, client).catch((error: unknown) =>
+      console.warn("Couldn't save the migrated PGlite copy", error),
+    );
   }
   return {
     backend: "pglite",
