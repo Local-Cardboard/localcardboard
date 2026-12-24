@@ -297,7 +297,7 @@ jobs:
             apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts \
             apps/api/data/hidden-tags.json apps/api/src/lib/hidden-tag-file.ts apps/api/data/land-lists.json apps/api/src/lib/land-list-file.ts \
             apps/api/test/search-coverage.test.ts apps/api/test/search-daemon.test.ts apps/api/test/search-publication.test.ts apps/api/test/search-daemon-fixture.ts apps/api/test/socket-server.ts \
-            apps/api/test/{db,git-fixture,test-database}.ts apps/api/test/{search-,scryfall-,mtgjson-,tag-,}fixtures.ts \
+            apps/api/test/{db,git-fixture,pglite-copy,test-database}.ts apps/api/test/{search-,scryfall-,mtgjson-,tag-,}fixtures.ts \
             apps/api/test/fixtures/search/printings.jsonl apps/api/test/fixtures/search/mana.jsonl \
             apps/api/test/fixtures/search/type-rules.jsonl apps/api/test/fixtures/search/stat-mana-rules.jsonl \
             apps/api/test/fixtures/scryfall/catalogs/ apps/api/test/fixtures/scryfall/default-cards.jsonl apps/api/test/fixtures/suggest-cards.jsonl apps/api/test/fixtures/suggest-sets.jsonl

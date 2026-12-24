@@ -12,6 +12,7 @@ import { connectForImport } from "@/db/client";
 import { rows, type Db } from "@/db/query";
 import { insertRows, type ImportDb } from "@/db/staging";
 import { TAG_FILES } from "@/lib/scryfall/tags";
+import { readSavedCopy, saveCopy, savedCopyFolder, savedCopyPath } from "./pglite-copy";
 import { assertSafeTestDatabase } from "./test-database";
 
 const migrationsFolder = "./drizzle";
@@ -69,7 +70,9 @@ async function connectTestDatabase(): Promise<TestDatabase> {
     };
   }
 
-  const client = new PGlite({ extensions: { postgis, pg_trgm } });
+  const copy = savedCopyPath(savedCopyFolder(), migrationsFolder, "../../bun.lock");
+  const loadDataDir = await readSavedCopy(copy);
+  const client = new PGlite({ extensions: { postgis, pg_trgm }, loadDataDir });
   const db = drizzlePglite({ client });
   // PGlite has one physical session. Reset its locks and temporary tables
   // where a real import would close its connection.
@@ -82,7 +85,10 @@ async function connectTestDatabase(): Promise<TestDatabase> {
       }
     },
   };
-  await migratePglite(db, { migrationsFolder });
+  if (!loadDataDir) {
+    await migratePglite(db, { migrationsFolder });
+    await saveCopy(copy, client);
+  }
   return {
     backend: "pglite",
     db: Object.assign(db, connection),
