@@ -75,8 +75,8 @@ export function selector() {
           : >"$GITHUB_OUTPUT"
           (set -e; . ./step.sh) >/dev/null 2>&1
           local status=$?
-          mapfile -t outputs <"$GITHUB_OUTPUT"
-          echo "$k $status \${outputs[*]}"
+          outputs=$(tr '\\n' ' ' <"$GITHUB_OUTPUT")
+          echo "$k $status $outputs"
         done 3<cases
       }
       for share in 0 1 2 3; do some "$share" & done
