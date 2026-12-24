@@ -47,6 +47,8 @@ export async function claimMoxfieldSlot(db: Db, until: number): Promise<SlotClai
       .set({ inFlightUntil: msFromNow(LEASE_MS), updatedAt: sql`clock_timestamp()` })
       .where(theRow)
       .returning({ lease: sql<string>`${moxfieldPace.inFlightUntil}::text` });
+    // The caller may have stopped waiting, and could no longer give it back. This undoes it.
+    if (performance.now() >= until) throw new DeadlineExceeded();
     lease = claimed!.lease;
     return { ok: true, lease };
   };
