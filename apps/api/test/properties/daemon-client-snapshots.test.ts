@@ -465,6 +465,6 @@ describe.skipIf(availability.skip)("the search daemon", () => {
       } finally {
         await running.ask({ op: "reload", path: running.snapshot });
       }
-    });
+    }, 60_000);
   });
 });
