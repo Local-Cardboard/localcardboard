@@ -23,6 +23,15 @@ DATABASE_URL= TEST_DATABASE=pglite npm test
 - The search daemon tests need `lcb-search` and local Postgres. If either is missing, they skip after one line that says why. Build the binary with `npm run searchd:build`. Set `LCB_SEARCH_DAEMON_TESTS=required` to make that skip fail the run instead.
 - Stage new guides and link targets so the guide check can see them. Check the instructions against what players see.
 
+## Sharing the machine
+
+Many agents work on one machine at once, each in its own worktree. When it is overloaded, everyone's runs slow down and timing tests fail for no real reason.
+
+- Put Rust builds and tests, benchmarks, proofs and repeated test runs behind [`tools/heavy.sh`](../../tools/heavy.sh), such as `tools/heavy.sh npm run searchd:build`. Two run at a time across all worktrees and the rest wait, so run it in the background. A single `npm test` has a queue of its own and doesn't need it.
+- While you work, run only the test files your change affects. Run the full suite once at the end, and again only if the code, inputs or setup changed.
+- When a run fails, rerun the failed files, not the suite. Check `uptime` first. A timing test that fails while the load average is above the number of CPUs proves nothing until it is rerun on a quieter machine.
+- Keep build output, such as a `CARGO_TARGET_DIR`, out of `/tmp`. It is held in memory on many Linux machines. Use the worktree's own `target`, or `/var/tmp`, and delete what you put there.
+
 ## Writing and debugging tests
 
 - **The testing bar.** Keep a permanent test only if it would catch a realistic regression that existing checks miss.
