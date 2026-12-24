@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { waitOnSetTimeout } from "./deck-explore";
 import { everyOrder } from "./every-order";
 import {
   type Bounds,
@@ -35,8 +36,11 @@ const byOnePlayer = (post: Post): Post => ({ ...post, client: "192.0.2.100" });
 const elsewhere = (post: Post): Post => ({ ...post, process: 1 });
 const slow = (post: Post): Post => ({ ...post, slow: true });
 
+let restoreWaits: () => void;
+
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  restoreWaits = waitOnSetTimeout();
   holdMoxfield();
   // Counts each player's checks, which the live site leaves off.
   vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
@@ -48,6 +52,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
+  restoreWaits();
   restoreMoxfield();
   vi.useRealTimers();
 });
@@ -58,28 +63,28 @@ const served = ({ checks, reply }: Sent) =>
   (reply !== undefined &&
     (reply.status === 500 || (reply.repeat && reply.refusal !== "already-submitted")));
 
-// Where an ID must never be used up for nothing. Elsewhere it can be: see
-// counterexamples/pr1167-submissions.test.ts.
+// Where an ID must never be used up for nothing. Of two copies in two processes, one can be
+// refused for a claim that the other then gives back.
 interface Kinds {
-  // A body no other submission sends, in one process that stays up.
-  alone: boolean;
+  // One process, which stays up.
+  together: boolean;
   // No attempt has a copy.
   single: boolean;
 }
 
-function brokenLaws(play: Posts, over: boolean, { alone, single }: Kinds): string[] {
+function brokenLaws(play: Posts, over: boolean, { together, single }: Kinds): string[] {
   const broken = [...play.broken];
   for (const post of play.posts) {
     const { reply } = post;
     if (over && !reply && play.waiting(post)) broken.push("a connected player got no reply");
     if (reply?.refusal === "aborted" && !post.left)
       broken.push("a connected player was told the check stopped");
-    if (alone && reply?.refusal === "already-submitted" && !startedOrClosed(play, post))
+    if (together && reply?.refusal === "already-submitted" && !startedOrClosed(play, post))
       broken.push("an ID was refused though nothing started under it");
     if (reply?.repeat && post.id !== undefined && !play.recorded.has(post.id))
       broken.push("an ID shared an answer before it was recorded");
   }
-  if (over && (alone || single))
+  if (over && (together || single))
     for (const [id, { original: first, recovery: second }] of play.table) {
       const holder = second ?? first;
       // A recovery that gave its claim back leaves the original attempt closed.
@@ -129,13 +134,11 @@ async function playAll([, posts, quick, more]: Case): Promise<number> {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const ids = posts.filter(({ id }) => id !== undefined);
   const single = !bounds.crashes && new Set(ids.map(attempt)).size === ids.length;
-  const alone =
-    !bounds.crashes &&
-    posts.every(({ id, body, process }) => id === X && body === posts[0]!.body && !process);
+  const together = !bounds.crashes && posts.every(({ process }) => !process);
   return everyOrder(
     () => new Posts(posts, bounds),
     (play, steps, over) => {
-      const broken = brokenLaws(play, over, { alone, single });
+      const broken = brokenLaws(play, over, { together, single });
       if (broken.length > 0) expect(broken, steps.join("\n")).toEqual([]);
     },
   );
@@ -161,6 +164,11 @@ const short: Case[] = [
     "two copies and a second ID, all sent at once",
     [another, original, original],
     { leaves: 2, together: true, ends: ["down"] },
+  ],
+  [
+    "two copies that join another player's check",
+    [original, original, plain],
+    { leaves: 1, ends: ["down"] },
   ],
   ["two decks under one ID", [original, otherDeck], { leaves: 1, waits: 1 }, { leaves: 2 }],
   [
@@ -214,6 +222,11 @@ const long: Case[] = [
     "two decks under one ID and another player's check",
     [original, otherDeck, { ...plain, body: otherDeck.body! }],
     { leaves: 2, waits: 1 },
+  ],
+  [
+    "two copies, a recovery and another player's check",
+    [original, original, recovery, plain],
+    { leaves: 2, ends: ["down"] },
   ],
   ["two copies and two recoveries", [original, original, recovery, recovery], { leaves: 1 }],
   [

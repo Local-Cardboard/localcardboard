@@ -180,6 +180,18 @@ describe("MTG Arena's export", () => {
     ]);
   });
 
+  it("takes each companion line's copies off one sideboard line of that card", () => {
+    // A link of this deck asks shops for 2 copies: Moxfield's sideboard count holds the
+    // companion too.
+    const lurrus = "Lurrus of the Dream-Den (IKO) 226";
+    const written = (...sideboard: string[]) =>
+      entries(read("Companion", `1 ${lurrus}`, "", "Sideboard", ...sideboard));
+    const companion = "companion 1 Lurrus of the Dream-Den IKO 226";
+    const other = "sideboard 1 Lurrus of the Dream-Den IKO 226";
+    expect(written(`2 ${lurrus}`)).toEqual([companion, other]);
+    expect(written(`2 ${lurrus}`, `1 ${lurrus}`)).toEqual([companion, other, other]);
+  });
+
   it("reads a block after Deck with no header as the sideboard", () => {
     expect(entries(read("Deck", "4 Shock", "", "2 Duress"))).toEqual([
       "main 4 Shock",
@@ -331,6 +343,12 @@ describe("a pasted line", () => {
       { kind: "unparsed-line", label: "line 5", detail: "Name Burn" },
       { kind: "unparsed-line", label: "line 6", detail: long.slice(0, 200) },
     ]);
+  });
+
+  it("is shown to its first 200 characters when it is long, never half of one", () => {
+    const shown = (line: string) => read(line).leftOut[0]!.detail;
+    expect(shown(`!${"a".repeat(198)}\u{1f600} tail`)).toBe(`!${"a".repeat(198)}`);
+    expect(shown(`!${"a".repeat(197)}\u{1f600} tail`)).toBe(`!${"a".repeat(197)}\u{1f600}`);
   });
 });
 

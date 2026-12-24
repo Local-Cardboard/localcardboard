@@ -95,8 +95,6 @@ type Event =
   | { kind: "starts"; copy: number; at: number }
   | { kind: "ends"; copy: number; at: number }
   | { kind: "confirmed"; id: string; claimed: boolean; at: number }
-  // A copy asks for an ID that another copy here holds.
-  | { kind: "claimed twice"; id: string; at: number }
   | { kind: "asks Moxfield"; deck: string; at: number }
   | { kind: "answered"; copy: number; at: number; status: number; refusal?: string; body: string };
 
@@ -107,7 +105,6 @@ async function send(
 ): Promise<Event[]> {
   const events: Event[] = [];
   const planned = [...claims];
-  const holding = new Set<string>();
   // Claims share one connection, as they do in production.
   const claimsDb = {
     $client: { options: { max: 1 } },
@@ -115,11 +112,7 @@ async function send(
       const [settings, change] = await statementsOf(run);
       const id = String(change!.params[0]);
       const saved = () => query(database.db.transaction(run));
-      if (!change!.text.startsWith("INSERT")) {
-        holding.delete(id);
-        return saved();
-      }
-      if (holding.has(id)) events.push({ kind: "claimed twice", id, at: now() });
+      if (!change!.text.startsWith("INSERT")) return saved();
       const { takes, ends } = planned.shift() ?? { takes: 0, ends: "saved" };
       const limitMs = Number(settings!.params[0]);
       if (ends === "hangs" || takes >= limitMs) {
@@ -134,7 +127,6 @@ async function send(
         throw Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
       }
       const claimed = (rows as unknown[]).length > 0;
-      if (claimed) holding.add(id);
       events.push({ kind: "confirmed", id, claimed, at: now() });
       return rows;
     },
@@ -227,7 +219,7 @@ const soon = fc.oneof(
   { weight: 3, arbitrary: fc.integer({ min: 1, max: 400 }) },
   { weight: 1, arbitrary: fc.constantFrom(1_000, WINDOW - 1, WINDOW, WINDOW + 1) },
 );
-const leaving = fc.option(fc.integer({ min: 0, max: 1_200 }), { nil: undefined, freq: 1 });
+const leaving = fc.option(fc.integer({ min: 0, max: 1_200 }), { nil: undefined, freq: 2 });
 
 // One list sent under several IDs, by several copies of each.
 interface Crowd {
@@ -260,7 +252,7 @@ const crowdOf = (
       { weight: 1, arbitrary: fc.constant<number[]>([]) },
       { weight: 1, arbitrary: fc.subarray([0, 1, 2]) },
     ),
-    held: fc.option(fc.integer({ min: 1, max: 199 }), { nil: undefined, freq: 1 }),
+    held: fc.option(fc.integer({ min: 1, max: 199 }), { nil: undefined, freq: 2 }),
   });
 const crowd = crowdOf(leaving, 5, claiming);
 // Most leave while Postgres still records their ID. No claim hangs, as it would keep the
@@ -498,12 +490,6 @@ describe("a deck submission ID", () => {
             // An answer shared with someone else uses the ID up, even a refusal.
             const alone = own.length === copies.length;
             if (!alone && own.some(({ answer }) => !UNANSWERED.has(answer.refusal))) continue;
-            // Left out: the check an ID joined ends while Postgres still records the ID, and
-            // then another copy of the ID comes. That copy claims the ID again, for a check of
-            // its own. Both get its refusal, and the first one's claim is never given back.
-            if (events.some((event) => event.kind === "claimed twice" && event.id === ids[id])) {
-              continue;
-            }
             free++;
             // A recovery closes the original attempt.
             const recovery = own.some(({ recovery }) => recovery);
@@ -522,6 +508,21 @@ describe("a deck submission ID", () => {
                   { after: 10, id: 1, leavesAfter: 50 },
                 ],
                 claims: [{ takes: 500, ends: "saved" }],
+                used: [],
+              },
+            ],
+            // The check two copies joined fails before their ID is recorded.
+            [
+              {
+                copies: [
+                  { after: 0, id: 0 },
+                  { after: 100, id: 2, leavesAfter: 1_000 },
+                  { after: 500, id: 2 },
+                ],
+                claims: [
+                  { takes: 500, ends: "fails" },
+                  { takes: 200, ends: "saved" },
+                ],
                 used: [],
               },
             ],
@@ -549,7 +550,7 @@ describe("deck checks sent without an ID", () => {
         after: soon,
         body: fc.constantFrom(...bodies),
         takes: fc.constantFrom<Takes>(0, 0, 1, 150, 1_000, "fails", "hangs"),
-        leavesAfter: fc.option(fc.integer({ min: 1, max: 300 }), { nil: undefined, freq: 1 }),
+        leavesAfter: fc.option(fc.integer({ min: 1, max: 300 }), { nil: undefined, freq: 2 }),
       });
       const others = fc.oneof(
         { weight: 5, arbitrary: fc.constant(0) },

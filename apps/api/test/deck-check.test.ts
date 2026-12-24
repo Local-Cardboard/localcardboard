@@ -802,6 +802,7 @@ describe("npm run deck --link", () => {
   afterEach(() => {
     resetMoxfieldGate();
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   const deck = async (args: string[], input = "") => {
@@ -883,6 +884,42 @@ describe("npm run deck --link", () => {
         "Moxfield has no public or unlisted deck at that address. If the deck is private, paste its deck list instead",
     });
     expect(standIn.asked).toEqual([`/v3/decks/all/${DECK_ID}`]);
+  });
+
+  it("tells why it stopped at once, then stores the pause before it closes its connection", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    standIn.answer(429, {});
+    let down = true;
+    const update: Db["update"] = (table) => {
+      if (down) throw new Error("connection lost");
+      return database.db.update(table);
+    };
+    const db = Object.create(database.db, { update: { value: update } }) as Db;
+    const paused = () =>
+      database.rows(sql`SELECT blocked_until > clock_timestamp() AS paused FROM moxfield_pace`);
+    let closed = false;
+    let close = () => {};
+    const closing = new Promise<void>((resolve) => (close = resolve));
+    const command = runDeckCommand(["--link", DECK_LINK], {
+      withDb: async (work) => {
+        try {
+          return await work(db);
+        } finally {
+          closed = true;
+          close();
+        }
+      },
+      readStdin: async () => "",
+      print: () => {},
+      endpoint: standIn.endpoint,
+    });
+    await expect(command).rejects.toThrow("Moxfield asked us to stop for a while");
+    expect(await paused()).toEqual([{ paused: null }]);
+    expect(closed).toBe(false);
+    down = false;
+    await closing;
+    expect(await paused()).toEqual([{ paused: true }]);
+    await database.rows(sql`TRUNCATE moxfield_pace`);
   });
 });
 

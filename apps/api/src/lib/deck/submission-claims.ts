@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { countChanged, readsBefore, rows, writeBefore, type Db } from "@/db/query";
+import { countChanged, errorCode, readsBefore, rows, writeBefore, type Db } from "@/db/query";
 import { deckSubmission } from "@/db/schema";
 
 // Postgres remembers which attempts under a submission ID have started, so a copy that
@@ -79,19 +79,11 @@ async function confirmed<T>(write: (deadline: number) => Promise<T>): Promise<T 
   try {
     return await Promise.race([write(performance.now() + LIMIT_MS), late]);
   } catch (error) {
-    console.error(`Deck submissions can't be recorded (${codeOf(error) ?? "timed out"})`);
+    console.error(`Deck submissions can't be recorded (${errorCode(error) ?? "timed out"})`);
     return undefined;
   } finally {
     clearTimeout(timer);
   }
-}
-
-function codeOf(error: unknown): string | undefined {
-  for (let cause = error; cause instanceof Error; cause = cause.cause) {
-    const { code } = cause as { code?: unknown };
-    if (typeof code === "string") return code;
-  }
-  return undefined;
 }
 
 const KEY = Symbol.for("localcardboard.deckSubmissionSweep");
@@ -110,7 +102,7 @@ function scheduleSweep(db: () => Db): void {
   const holder = globalThis as WithSweep;
   const sweep = async () => {
     const left = await sweepSubmissions(db).catch((error: unknown) => {
-      console.error(`Expired deck submissions can't be deleted (${codeOf(error) ?? "failed"})`);
+      console.error(`Expired deck submissions can't be deleted (${errorCode(error) ?? "failed"})`);
       return true;
     });
     delete holder[KEY];
@@ -122,9 +114,10 @@ function scheduleSweep(db: () => Db): void {
 // Deletes expired submissions and says whether any submission is left. Small batches leave
 // the connection to waiting claims in between. A delete lost in a crash is made again.
 export async function sweepSubmissions(db: () => Db, batch = SWEEP_ROWS): Promise<boolean> {
-  const old = sql`DELETE FROM ${deckSubmission} WHERE id IN (
+  // ARRAY() reads the batch once. After IN, Postgres can read it again for every row.
+  const old = sql`DELETE FROM ${deckSubmission} WHERE id = ANY(ARRAY(
     SELECT id FROM ${deckSubmission} WHERE ${expired}
-    ORDER BY ${claimedAt} LIMIT ${batch} FOR UPDATE SKIP LOCKED) RETURNING 1`;
+    ORDER BY ${claimedAt} LIMIT ${batch} FOR UPDATE SKIP LOCKED)) RETURNING 1`;
   const deadline = () => performance.now() + LIMIT_MS;
   let deleted: number;
   do {

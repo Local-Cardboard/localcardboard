@@ -57,10 +57,18 @@ export function coverDeck<S extends Shop>(
     mode === "exact"
       ? needs.reduce((sum, need) => sum + (need.printing === null ? need.entry.quantity : 0), 0)
       : 0;
-  const ordered = needsNamingAPrintingFirst(needs);
+  // The entries that share copies, the first to be served last, to drop once it is covered.
+  // An entry naming a printing is served before those naming none.
+  const lastServedFirst = [...needs.keys()].sort(
+    (a, b) => namesOne(needs[a]!) - namesOne(needs[b]!) || b - a,
+  );
+  const sharing = grouped(lastServedFirst, (place) => {
+    const { printing, cardKey } = needs[place]!;
+    return mode === "exact" ? printing : cardKey;
+  });
   const copiesAt = grouped(copies, (line) => line.shop);
   const covers = shops.map((shop) =>
-    coverAtShop(shop, needs, ordered, copiesAt.get(shop.slug) ?? [], mode),
+    coverAtShop(shop, needs, sharing, copiesAt.get(shop.slug) ?? [], mode),
   );
   return { exactShortfall, shops: covers.sort(byCover) };
 }
@@ -73,51 +81,50 @@ interface LineLeft {
 function coverAtShop<S extends Shop>(
   shop: S,
   needs: readonly Need[],
-  ordered: readonly number[],
+  sharing: ReadonlyMap<string | null, readonly number[]>,
   lines: readonly CopiesAtShop[],
   mode: PrintingMode,
 ): ShopCover<S> {
   // Sort and group the lines once, not again for each entry: every other request waits while a
-  // cover is worked out. Each group has its cheapest line last, to drop once it is used up.
-  const poolKey = (line: CopiesAtShop) => (mode === "exact" ? line.scryfallId : line.cardKey);
-  const left = lines.map((line) => ({ line, left: line.quantity ?? 1 }));
-  left.sort(cheapestFirst).reverse();
-  const pools = grouped(left, ({ line }) => poolKey(line));
-  const byPrinting = grouped(left, ({ line }) => line.scryfallId);
-  const uncounted = new Set(lines.filter(({ quantity }) => quantity === null).map(poolKey));
-  const covers: NeedCover[] = Array.from({ length: needs.length });
+  // cover is worked out.
+  const poolOf = (line: CopiesAtShop) => (mode === "exact" ? line.scryfallId : line.cardKey);
+  const left = lines.map((line) => ({ line, left: line.quantity ?? 1 })).sort(cheapestFirst);
+  const pools = grouped(left, ({ line }) => poolOf(line));
+  const uncounted = new Set(lines.filter(({ quantity }) => quantity === null).map(poolOf));
+  const printings = new Set(lines.map(({ scryfallId }) => scryfallId));
+  const covers = needs.map((need): NeedCover => {
+    const hasExactPrinting = need.printing !== null && printings.has(need.printing);
+    return { need, covered: 0, mayHaveMore: false, hasExactPrinting, lines: [] };
+  });
   let pricedSubtotalCents = 0n;
   let unpricedCopies = 0;
-  for (const place of ordered) {
-    const need = needs[place]!;
-    const key = mode === "exact" ? need.printing : need.cardKey;
-    const pool = key === null ? undefined : pools.get(key);
-    const named = need.printing === null ? undefined : byPrinting.get(need.printing);
-    const { quantity } = need.entry;
-    let covered = 0;
-    const takenLines: TakenLine[] = [];
-    while (covered < quantity) {
-      const cheapest = lastWithCopies(pool);
-      if (!cheapest) break;
-      // Among copies at one shop price, the printing the entry names goes first.
-      const own = lastWithCopies(named);
-      const copies = own && cheapestFirst(own, cheapest) === 0 ? own : cheapest;
-      const taken = Math.min(copies.left, quantity - covered);
+  const giveTo = (short: NeedCover[] | undefined, copies: LineLeft) => {
+    while (copies.left > 0) {
+      const cover = nextShort(short);
+      if (!cover) return;
+      const taken = Math.min(copies.left, cover.need.entry.quantity - cover.covered);
       copies.left -= taken;
-      covered += taken;
+      cover.covered += taken;
       const { shop: _shop, cardKey: _cardKey, quantity: _quantity, ...line } = copies.line;
       const { shopPriceCents } = line;
-      takenLines.push({ ...line, copies: taken });
+      cover.lines.push({ ...line, copies: taken });
       if (shopPriceCents === null) unpricedCopies += taken;
       else pricedSubtotalCents += BigInt(taken) * BigInt(shopPriceCents);
     }
-    covers[place] = {
-      need,
-      covered,
-      mayHaveMore: covered < quantity && key !== null && uncounted.has(key),
-      hasExactPrinting: named !== undefined,
-      lines: takenLines,
-    };
+  };
+  for (const [key, pool] of pools) {
+    const short = sharing.get(key)?.map((place) => covers[place]!);
+    const naming = grouped(short ?? [], ({ need }) => need.printing);
+    for (let next = 0; next < pool.length && nextShort(short);) {
+      const start = next;
+      while (next < pool.length && cheapestFirst(pool[start]!, pool[next]!) === 0) next++;
+      // Among copies at one shop price, every entry takes the printing it names before any
+      // entry takes another.
+      const samePrice = pool.slice(start, next);
+      for (const copies of samePrice) giveTo(naming.get(copies.line.scryfallId), copies);
+      for (const copies of samePrice) giveTo(short, copies);
+    }
+    for (const cover of short ?? []) cover.mayHaveMore = uncounted.has(key) && isShort(cover);
   }
   return {
     shop,
@@ -129,9 +136,13 @@ function coverAtShop<S extends Shop>(
   };
 }
 
-function needsNamingAPrintingFirst(needs: readonly Need[]): number[] {
-  const namesNone = (place: number) => Number(needs[place]!.printing === null);
-  return [...needs.keys()].sort((a, b) => namesNone(a) - namesNone(b));
+const namesOne = ({ printing }: Need) => Number(printing !== null);
+
+const isShort = ({ covered, need }: NeedCover) => covered < need.entry.quantity;
+
+function nextShort(covers: NeedCover[] | undefined): NeedCover | undefined {
+  while (covers?.length && !isShort(covers.at(-1)!)) covers.pop();
+  return covers?.at(-1);
 }
 
 const unpriced = ({ line }: LineLeft) => Number(line.shopPriceCents === null);
@@ -139,13 +150,8 @@ const price = ({ line }: LineLeft) => line.shopPriceCents ?? 0;
 const cheapestFirst = (a: LineLeft, b: LineLeft) =>
   unpriced(a) - unpriced(b) || price(a) - price(b);
 
-function lastWithCopies(lines: LineLeft[] | undefined): LineLeft | undefined {
-  while (lines?.at(-1)?.left === 0) lines.pop();
-  return lines?.at(-1);
-}
-
-function grouped<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> {
-  const groups = new Map<string, T[]>();
+function grouped<T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
+  const groups = new Map<K, T[]>();
   for (const item of items) {
     const key = keyOf(item);
     const group = groups.get(key);
