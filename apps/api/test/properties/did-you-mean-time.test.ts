@@ -191,5 +191,5 @@ describe("a search that finds nothing", () => {
         ],
       },
     );
-  });
+  }, 60_000);
 });

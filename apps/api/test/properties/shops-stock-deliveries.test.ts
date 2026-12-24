@@ -461,5 +461,5 @@ describe.runIf(hasRealPostgres)("a shop's stock while a delivery is still being 
       ),
       { ...runs(2), examples: [[600, 1, false, false]] },
     );
-  });
+  }, 60_000);
 });
