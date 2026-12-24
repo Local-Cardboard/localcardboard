@@ -374,8 +374,9 @@ describe.runIf(linux)("an update that has to wait", () => {
         { weight: 3, arbitrary: fc.constant("exit-code 75") },
         { weight: 1, arbitrary: fc.constantFrom("success 0", "timeout TERM", "signal KILL") },
       ),
-      // Seconds since the run before. The clock runs on during a test, so stay off the limit.
-      gap: fc.constantFrom(300, 3_600, DAY / 2, DAY - 60, DAY + 60, 3 * DAY),
+      // Seconds since the run before. The clock runs on during a test, so no gaps add up to
+      // the limit of a day.
+      gap: fc.constantFrom(300, 3_600, DAY / 2 - 60, DAY - 60, DAY + 60, 3 * DAY),
       accepted: fc.integer({ min: 0, max: 4 }).map((n) => n > 0),
     });
     const usual = { result: "exit-code 1", gap: 300, accepted: true };
