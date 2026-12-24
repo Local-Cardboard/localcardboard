@@ -1,0 +1,5 @@
+# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
+# replaces it.
+ReplaceFile.cfg	Whole	the new file isn't flushed	kept' = [kept EXCEPT ![next] = data[next]]	kept' = kept
+ReplaceFile.cfg	Kept	the folder isn't flushed	step' = "return" /\ pathOnDisk' = path /\ nextOnDisk' = next	step' = "return" /\ UNCHANGED <<pathOnDisk, nextOnDisk>>
+ReplaceFile.cfg	Whole	it writes over the file in place	/\ path = 0 /\ next = None	/\ path = 0 /\ next = 0

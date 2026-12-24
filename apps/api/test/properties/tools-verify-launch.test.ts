@@ -1,0 +1,507 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { readMigrationFiles } from "drizzle-orm/migrator";
+import fc from "fast-check";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { migrationStatus } from "@/tools/migration-status";
+import { onLinux } from "../linux-only";
+import { runs } from "./runs";
+import {
+  type Copy,
+  each,
+  SLOW,
+  numbered,
+  type Stop,
+  together,
+  TURKISH_TR,
+  verifier,
+} from "./tools-verify-copy";
+
+const linux = onLinux("properties/tools-verify-launch.test.ts", "lcb-verify.sh");
+const BUSY = 'source database "localcardboard" is being accessed by other users';
+const UNFINISHED = "didn't finish: run 'cleanup', then 'launch'";
+const FILLS = ["import:scryfall", "import:prices", "import:tags", "dev-stock"];
+
+let tool: ReturnType<typeof verifier>;
+
+beforeAll(() => {
+  tool = verifier({ tr: TURKISH_TR });
+});
+
+afterAll(() => {
+  tool.cleanup();
+});
+
+const npmSteps = (copy: Copy) =>
+  copy.steps().flatMap((step) => (step.startsWith("npm ") ? [step.split(" ")[3]!] : []));
+const refuse = (copy: Copy, times: number, text = BUSY) => {
+  for (let nth = 1; nth <= times; nth++) {
+    copy.write(`create from localcardboard ${nth}`, `ERROR:  ${text}\n`);
+  }
+};
+
+describe.runIf(linux)("lcb-verify launch's copy of the card database", SLOW, () => {
+  // One refusal used to start the slow dump (#718), any refusal counted as a busy source
+  // (#730), and the dump itself stopped at rows only an extension's owner may write (#706).
+  it("tries a busy source four times, then dumps it, and stops at once on any other error", async () => {
+    const refusal = fc.oneof(
+      fc.constantFrom(
+        "permission denied to create database",
+        "could not extend file: No space left on device",
+        'template database "localcardboard" does not exist',
+        'database "lcb_verify_x" already exists',
+      ),
+      fc.string({ minLength: 1, maxLength: 30 }).map((text) => `odd ${text}`),
+    );
+    const session = fc.tuple(fc.integer({ min: 2, max: 99_999 }), fc.constantFrom("", "psql"));
+    await fc.assert(
+      together(
+        fc.tuple(fc.nat(6), fc.option(refusal), fc.array(session, { maxLength: 3 })),
+        async ([busy, error, sessions]) => {
+          const copy = tool.copy();
+          refuse(copy, busy);
+          if (error) copy.write(`create from localcardboard ${busy + 1}`, `ERROR:  ${error}\n`);
+          copy.write("sessions", sessions.map(([pid, app]) => `${pid}|since|${app}\n`).join(""));
+          const launch = await copy.start(["launch"]);
+
+          const steps = copy.steps();
+          const dumps = busy >= 4;
+          const tries = steps.filter((step) => step === "create from localcardboard").length;
+          expect(tries).toBe(Math.min(busy + 1, 4));
+          expect(steps.filter((step) => step === "dump")).toHaveLength(dumps ? 1 : 0);
+          if (dumps) {
+            const flags = copy.read("dump")!.split(/\s/);
+            expect(flags).toContain("--no-comments");
+            expect(flags).toContain("--exclude-table-data=public.spatial_ref_sys");
+            for (const [pid] of sessions) expect(launch.stdout).toContain(`  pid ${pid}  `);
+          }
+          const copied = dumps || !error;
+          expect(launch.code, launch.stderr).toBe(copied ? 0 : 1);
+          expect(copy.database()).toBe(copied ? "7:8:9" : undefined);
+          if (!copied) {
+            expect(launch.stderr).toContain(error);
+            expect(launch.stdout).not.toContain("is in use");
+            expect(npmSteps(copy)).toEqual([]);
+          }
+        },
+      ),
+      {
+        ...runs(3),
+        examples: [
+          [
+            [
+              [0, "permission denied to create database", []],
+              [1, null, []],
+              [3, "could not extend file: No space left on device", []],
+              [4, null, [[12, "psql"]]],
+            ],
+          ],
+        ],
+      },
+    );
+  });
+
+  const WAYS = {
+    clone: { args: ["launch"], busy: 0 },
+    dump: { args: ["launch"], busy: 4 },
+    empty: { args: ["launch", "--empty"], busy: 0 },
+  };
+  // A half-made copy was kept as ready by the next launch (#706, #730), and doctor sent the
+  // agent back to launch, which refused it (LCB-132). Left out: a kill between Postgres
+  // making the database and the script saving its ID, after which cleanup refuses it too.
+  it("is never kept as ready when launch stopped at any step before it was whole", async () => {
+    const stops: { way: keyof typeof WAYS; stop: Stop }[] = [];
+    await each(Object.keys(WAYS) as (keyof typeof WAYS)[], async (way) => {
+      const copy = tool.copy();
+      refuse(copy, WAYS[way].busy);
+      expect((await copy.start(WAYS[way].args)).code).toBe(0);
+      const steps = numbered(copy.steps());
+      const whole = steps.findIndex(({ step }) => step === "comment");
+      const made = steps.findLastIndex(({ step }) => step.startsWith("create from"));
+      expect(whole).toBeGreaterThan(made);
+      for (const [i, step] of steps.slice(0, whole + 1).entries()) {
+        // The shell reads a refused try and goes on, which the law above covers.
+        const how = step.step.startsWith("create") ? ["before"] : ["fail", "before", "after"];
+        for (const one of how as Stop["how"][]) {
+          if (i >= made || one === "before") stops.push({ way, stop: { ...step, how: one } });
+        }
+      }
+    });
+    expect(stops.length).toBeGreaterThan(18);
+
+    await each(stops, async ({ way, stop }) => {
+      const label = JSON.stringify({ way, stop });
+      const copy = tool.copy();
+      refuse(copy, WAYS[way].busy);
+      const cut = await copy.start(WAYS[way].args, { STOP_CODE: "1", STOP_TEXT: "cut" }, stop);
+      expect(cut.code, label).not.toBe(0);
+      // A dump that fails, unlike one that is killed, still lets launch drop the copy.
+      if (stop.step === "dump" && stop.how === "fail") expect(copy.database()).toBeUndefined();
+      const left = copy.database() !== undefined;
+      copy.clearSteps();
+
+      const doctor = await copy.start(["doctor"]);
+      expect(doctor.code, label).toBe(1);
+      expect(doctor.stdout + doctor.stderr).toContain(left ? UNFINISHED : "MISSING");
+      if (left) {
+        const again = await copy.start(WAYS[way].args);
+        expect(again.code, label).toBe(1);
+        expect(again.stderr).toContain(UNFINISHED);
+        expect(npmSteps(copy)).toEqual([]);
+        const cleanup = await copy.start(["cleanup"]);
+        expect(cleanup.code, label + cleanup.stderr).toBe(0);
+        expect(copy.database()).toBeUndefined();
+      }
+    });
+  });
+});
+
+describe.runIf(linux)("lcb-verify and an error from Postgres", SLOW, () => {
+  // A refused question read as "no such database", "not empty" or "?" (#730, #740), so
+  // cleanup and doctor passed and launch skipped filling the copy.
+  it("stops every command at whichever question failed, and shows the error", async () => {
+    const fresh = () => tool.copy();
+    const ready = () => {
+      const copy = tool.copy();
+      copy.launched();
+      return copy;
+    };
+    const behind = () => {
+      const copy = ready();
+      copy.write("ledger", "");
+      return copy;
+    };
+    const commands: { args: string[]; from: () => Copy }[] = [
+      { args: ["launch"], from: fresh },
+      { args: ["launch", "--empty"], from: fresh },
+      { args: ["doctor"], from: ready },
+      { args: ["doctor"], from: behind },
+      { args: ["cleanup"], from: ready },
+    ];
+    const cases: { args: string[]; from: () => Copy; stop: Stop; before: string[] }[] = [];
+    await each(commands, async ({ args, from }) => {
+      const copy = from();
+      const { code } = await copy.start(args);
+      expect(code).toBe(from === behind ? 1 : 0);
+      const steps = copy.steps();
+      for (const [i, step] of numbered(steps).entries()) {
+        if (step.step.startsWith("npm")) continue;
+        cases.push({ args, from, stop: { ...step, how: "fail" }, before: steps.slice(0, i + 1) });
+      }
+    });
+    expect(cases.length).toBeGreaterThan(40);
+    const texts = fc.sample(fc.string({ minLength: 1, maxLength: 20 }), cases.length);
+    await each([...cases.entries()], async ([i, { args, from, stop, before }]) => {
+      const label = `${args.join(" ")} at ${JSON.stringify(stop)}`;
+      const error = `psql: error: ${texts[i]!}.`;
+      const copy = from();
+      const database = copy.database();
+      const env = { STOP_CODE: String([1, 2, 3, 127][i % 4]), STOP_TEXT: error };
+      const result = await copy.start(args, env, stop);
+      expect(result.code, label).toBeGreaterThan(0);
+      expect(result.stderr, label).toContain(error);
+      expect(result.stdout, label).not.toMatch(/MISSING|\?/);
+      expect(copy.steps(), label).toEqual(before);
+      if (database) expect(copy.database(), label).toBe(database);
+    });
+  });
+
+  // Every row count here decides which steps run. An empty copy once passed doctor (#706).
+  it("fills a copy exactly when its count reads zero, and passes only one with printings", async () => {
+    const counts = ["0", "104223"];
+    const cases = ["clone", "empty", "fresh"].flatMap((mode) =>
+      counts.flatMap((shops) => counts.map((printings) => ({ mode, shops, printings }))),
+    );
+    await each(cases, async ({ mode, shops, printings }) => {
+      const label = JSON.stringify({ mode, shops, printings });
+      const copy = tool.copy();
+      copy.write("count shop", `${shops}\n`);
+      copy.write("count card_printing", `${printings}\n`);
+      const launch = await copy.start(["launch", ...(mode === "clone" ? [] : [`--${mode}`])]);
+      const fills = mode === "fresh" && printings === "0";
+      expect(npmSteps(copy), label).toEqual([
+        "db:migrate",
+        ...(mode !== "clone" && shops === "0" ? ["import:shops"] : []),
+        ...(fills ? FILLS : []),
+      ]);
+      const nothing = mode === "clone" && printings === "0";
+      expect(launch.code, label).toBe(nothing ? 1 : 0);
+      expect(launch.stdout.includes("NO PRINTINGS: nothing to search"), label).toBe(nothing);
+      const count = fills ? "9" : printings;
+      expect(launch.stdout).toContain(`rows       printings ${count} shops `);
+
+      if (mode === "fresh") {
+        copy.write("count card_printing", "0\n");
+        const doctor = await copy.start(["doctor"]);
+        expect(doctor.code, label).toBe(1);
+        expect(doctor.stdout).toContain("NO PRINTINGS");
+      }
+    });
+  });
+});
+
+describe("lcb-verify's comparison of migrations", SLOW, () => {
+  const files = readMigrationFiles({ migrationsFolder: "drizzle" }).map(({ name, hash }) => ({
+    name,
+    hash,
+  }));
+  type Entry = { name: string | null; hash: string };
+  const other = files.at(-1)!;
+  /** The checkout's list with nothing, or one entry, changed. */
+  const change = fc
+    .record({
+      here: fc.subarray(files.slice(0, 6)),
+      applied: fc.nat(6),
+      at: fc.nat(5),
+      kind: fc.constantFrom("none", "edited", "renamed", "swapped", "dropped", "added", "unnamed"),
+    })
+    .map(({ here, applied, at, kind }) => {
+      const list: Entry[] = here.slice(0, applied);
+      const i = at % Math.max(list.length, 1);
+      const entry = list[i];
+      if (kind === "added") list.splice(i, 0, other);
+      else if (entry && kind === "edited") list[i] = { ...entry, hash: other.hash };
+      else if (entry && kind === "renamed") list[i] = { ...entry, name: `${entry.name}-other` };
+      else if (entry && kind === "unnamed") list[i] = { ...entry, name: null };
+      else if (entry && kind === "dropped") list.splice(i, 1);
+      else if (entry && kind === "swapped") list.push(...list.splice(i, 1));
+      return { here, list };
+    });
+
+  // Equal counts passed a copy that had applied other SQL (LCB-321).
+  it("passes only the same list, and calls only a list cut short stale", () => {
+    fc.assert(
+      fc.property(change, ({ here, list }) => {
+        const tracked = new Set(here.map(({ name }) => `drizzle/${name}/migration.sql`));
+        const { state, detail } = migrationStatus(list, tracked);
+        const same = list.every(
+          (entry, i) => entry.name === here[i]?.name && entry.hash === here[i].hash,
+        );
+        if (same && list.length === here.length) expect(state).toBe("OK");
+        else if (same) {
+          expect({ state, detail }).toEqual({
+            state: "STALE",
+            detail: `${here.length - list.length} to apply`,
+          });
+        } else expect(state).toMatch(/^(CHANGED|DIVERGED|AHEAD)$/);
+      }),
+      runs(120),
+    );
+  });
+
+  // Doctor asked for tables that later migrations make, and printed Postgres's errors (#740).
+  it.runIf(linux)(
+    "lets doctor count what is there on a copy that is behind, and launch migrate only that",
+    async () => {
+      const folder = join(tool.checkout, "drizzle");
+      const names = ["20260101000000_a", "20260102000000_b", "20260103000000_c"];
+      for (const [i, name] of names.entries()) {
+        mkdirSync(join(folder, name), { recursive: true });
+        writeFileSync(join(folder, name, "migration.sql"), `CREATE TABLE t${i} ();\n`);
+      }
+      const lines = readMigrationFiles({ migrationsFolder: folder }).map(
+        ({ name, hash }) => `${name} ${hash}`,
+      );
+      const tables = ["card_printing", "shop", "stock_line", "import_run"];
+      try {
+        await fc.assert(
+          together(
+            fc.tuple(
+              fc.constantFrom(0, 1, 2, 3),
+              fc.option(fc.subarray(tables), { freq: 6 }),
+              fc.boolean(),
+            ),
+            async ([applied, some, edited]) => {
+              const copy = tool.copy();
+              copy.launched();
+              const there = applied === 3 && !edited ? tables : (some ?? []);
+              for (const table of tables) {
+                if (!there.includes(table)) rmSync(join(copy.pg, `count ${table}`));
+              }
+              const list = lines.slice(0, applied);
+              if (edited) list.splice(0, 1, `${names[0]} ${"0".repeat(64)}`);
+              const ledger = list.map((line) => `${line}\n`).join("");
+              copy.write("ledger", ledger);
+              if (!list.length && some) rmSync(join(copy.pg, "ledger"));
+
+              const doctor = await copy.start(["doctor"], { REAL_MIGRATIONS: "yes" });
+              const all = !edited && applied === 3;
+              expect(doctor.code, doctor.stderr).toBe(all ? 0 : 1);
+              expect(doctor.stderr).not.toContain("does not exist");
+              expect(doctor.stdout).toContain(`migrations ${list.length} applied of 3`);
+              expect(doctor.stdout.includes(`STALE: ${3 - applied} to apply`)).toBe(
+                !edited && !all,
+              );
+              const [printings, shops, stock] = tables.map((t) => (there.includes(t) ? "3" : "?"));
+              expect(doctor.stdout).toContain(
+                `rows       printings ${printings} shops ${shops} stock lines ${stock}`,
+              );
+              if (!edited) return;
+              const launch = await copy.start(["launch"], { REAL_MIGRATIONS: "yes" });
+              expect(launch.code).toBe(1);
+              expect(npmSteps(copy)).toEqual([]);
+            },
+          ),
+          runs(2),
+        );
+      } finally {
+        rmSync(folder, { recursive: true });
+      }
+    },
+  );
+});
+
+describe.runIf(linux)("lcb-verify's names for a checkout", SLOW, () => {
+  const letter = fc.constantFrom(..."aZ9_-. é'ß");
+  const folder = fc.oneof(
+    fc.string({ unit: letter, minLength: 1, maxLength: 8 }),
+    fc
+      .tuple(fc.constantFrom(23, 24, 25, 36, 60, 200), fc.string({ unit: letter, maxLength: 3 }))
+      .map(([length, end]) => "Long-Name".repeat(23).slice(0, length) + end),
+  );
+  const clean = (name: string) => (/^\.{1,2}$/.test(name) ? "dots" : name);
+  /** Two checkouts that a name made of the folder alone, or cut short, would mix up. */
+  const pair: fc.Arbitrary<readonly [string, string]> = folder.chain((raw) => {
+    const name = clean(raw);
+    return fc
+      .constantFrom(
+        [`/a/${name}`, `/b/${name}`],
+        [`/a/${name}`, `/a/${name.toUpperCase()}x`],
+        [`/a/${name}-1`, `/a/${name}-2`],
+        [`/a/${name}.x`, `/a/${name}_x`],
+        [`/a/${name}é`, `/a/${name}è`],
+      )
+      .map(([a, b]) => [a!, b!] as const);
+  });
+  const locale = fc.constantFrom("C", "C.UTF-8", "en_US.UTF-8", "tr_TR.UTF-8");
+
+  // Two worktrees with one folder name shared a database, and one's cleanup dropped the
+  // other's. A long name was cut by Postgres, so two met there as well (LCB-325).
+  it("differ for every two paths, fit Postgres, and are the same in every locale", async () => {
+    const home = join(tool.root, "names");
+    const named = async (path: string, LC_ALL: string) => {
+      const { stdout } = await tool.copy(home).start(["doctor"], { FAKE_REPO: path, LC_ALL });
+      return {
+        database: /^database {3}MISSING: (\S+) /m.exec(stdout)![1]!,
+        run: /^run folder (.+)$/m.exec(stdout)![1]!,
+      };
+    };
+    await fc.assert(
+      together(fc.tuple(pair, locale, locale), async ([[a, b], one, two]) => {
+        const [first, again, second] = await Promise.all([
+          named(a, one),
+          named(a, two),
+          named(b, one),
+        ]);
+        expect(again).toEqual(first);
+        expect(second.database).not.toBe(first.database);
+        expect(second.run).not.toBe(first.run);
+        for (const { database, run } of [first, second]) {
+          expect(database).toMatch(/^lcb_verify_[a-z0-9_-]+$/);
+          expect(database.length).toBeLessThanOrEqual(63);
+          expect(run).toBe(join(home, database.slice("lcb_verify_".length)));
+        }
+      }),
+      {
+        ...runs(5),
+        examples: [
+          [
+            [
+              [["/a/SIDE", "/b/SIDE"], "C", "tr_TR.UTF-8"],
+              [["/a/Same.Name", "/a/same_name"], "C", "C"],
+              [[`/a/${"x".repeat(200)}1`, `/a/${"x".repeat(200)}2`], "C", "C"],
+              [["/a/ÉTÉ", "/a/été"], "C.UTF-8", "C"],
+            ],
+          ],
+        ],
+      },
+    );
+  });
+
+  // The daemon found out only after minutes of copying that its path was too long (#993).
+  it("make a socket path Linux can hold, or launch --daemon stops before it asks Postgres", async () => {
+    const cases = Array.from({ length: 12 }, (_, i) => 102 + i).flatMap((bytes) =>
+      ["x", "é"].flatMap((unit) => [true, false].map((daemon) => ({ bytes, unit, daemon }))),
+    );
+    await each(cases, async ({ bytes, unit, daemon }) => {
+      const label = JSON.stringify({ bytes, unit, daemon });
+      const rest = join("/", tool.name, "search.sock");
+      const length = bytes - Buffer.byteLength(`${tool.root}/${rest}`);
+      expect(length).toBeGreaterThan(1);
+      const first = daemon ? "d" : "n";
+      const filler = first + unit.repeat(Math.floor((length - 1) / Buffer.byteLength(unit)));
+      const home = `${tool.root}/${filler}${"y".repeat(length - Buffer.byteLength(filler))}`;
+      const copy = tool.copy(home);
+      expect(Buffer.byteLength(join(copy.run, "search.sock"))).toBe(bytes);
+      const { stderr } = await copy.start(
+        ["launch", "--empty", ...(daemon ? ["--daemon"] : [])],
+        { STOP_CODE: "1", STOP_TEXT: "asked" },
+        { step: "identity", nth: 1, how: "fail" },
+      );
+      const tooLong = daemon && bytes > 107;
+      expect(stderr.includes("shorter LCB_VERIFY_HOME"), label).toBe(tooLong);
+      expect(copy.steps(), label).toEqual(tooLong ? [] : ["identity"]);
+      if (tooLong) expect(existsSync(copy.run), label).toBe(false);
+    });
+  });
+});
+
+describe.runIf(linux)("lcb-verify and a database it may not own", SLOW, () => {
+  const ID = "7:8:9";
+  // Another server can hold a database of the same name, and OIDs repeat between servers (#1047).
+  const RECORDS: Record<string, string | undefined> = {
+    "the same": `DB_ID=${ID}\nMODE=clone\n`,
+    "no file": undefined,
+    "an empty file": "",
+    "no ID": "MODE=clone\n",
+    "an empty ID": "DB_ID=\nMODE=clone\n",
+    "another server": "DB_ID=6:8:9\nMODE=clone\n",
+    "another database": "DB_ID=7:6:9\nMODE=clone\n",
+    "another owner": "DB_ID=7:8:6\nMODE=clone\n",
+    "two IDs": `DB_ID=${ID}\nDB_ID=${ID}\nMODE=clone\n`,
+    letters: "DB_ID=7:8:x\nMODE=clone\n",
+    "an extra field": `DB_ID=${ID}:1\nMODE=clone\n`,
+  };
+  const ACTUAL = [ID, undefined, "7:8:x"];
+  const COMMANDS = [["cleanup"], ["launch"]];
+
+  it("uses or drops it only when server, database and owner all match the record", async () => {
+    const cases = Object.entries(RECORDS).flatMap(([record, text]) =>
+      ACTUAL.flatMap((actual) => COMMANDS.map((args) => ({ record, text, actual, args }))),
+    );
+    await each(cases, async ({ record, text, actual, args }) => {
+      const label = `${args[0]} with ${record} for ${actual}`;
+      const copy = tool.copy();
+      copy.launched();
+      if (text === undefined) rmSync(copy.state);
+      else writeFileSync(copy.state, text);
+      if (actual) copy.write("copy", `${actual}\n`);
+      else rmSync(join(copy.pg, "copy"));
+      const result = await copy.start(args);
+
+      const ours = record === "the same" && actual === ID;
+      // With neither a record nor a database there is nothing to protect.
+      if (!actual && !text) return;
+      expect(result.code, label + result.stderr).toBe(ours ? 0 : 1);
+      if (ours) return;
+      expect(result.stderr, label).toContain("can't verify ownership");
+      expect(copy.steps(), label).toEqual(["identity"]);
+      expect(copy.database(), label).toBe(actual);
+      expect(copy.savedState(), label).toBe(text);
+    });
+  });
+
+  it("keeps a database that took the copy's place after the check", async () => {
+    await each(["8:8:9", "7:9:9", "7:8:10"], async (other) => {
+      const copy = tool.copy();
+      copy.launched();
+      const state = copy.savedState();
+      // The stand-in swaps the database right after answering the first question.
+      const swap = await copy.start(["cleanup"], { SWAP: other });
+      expect(swap.code).toBe(1);
+      expect(copy.steps()).toEqual(["identity", "drop"]);
+      expect(copy.database()).toBe(other);
+      expect(copy.savedState()).toContain(state!.split("\n")[0]);
+    });
+  });
+});
