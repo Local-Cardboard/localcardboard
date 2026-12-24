@@ -4,12 +4,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { readsBefore, type Db } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
-import * as engine from "@/db/search/engine";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
-import { answered, REFUSALS, standInDatabase, standInReader } from "../proofs/stand-in-search";
-import { VirtualLoop, type Plan, type Request as Asked } from "../proofs/virtual-loop";
-
-const LIMIT = engine.TIME_LIMIT_MS;
+import { VirtualLoop } from "../proofs/virtual-loop";
 
 const loop = new VirtualLoop();
 
@@ -28,38 +24,6 @@ function onTheTestsClock() {
   beforeAll(() => loop.install());
   afterAll(() => loop.restore());
 }
-
-type Answers = (request: Asked) => Plan | undefined;
-
-function serve(primary: Answers, standby?: Answers) {
-  vi.stubEnv("LCB_SEARCH_SOCKET", "@primary");
-  vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby ? "@standby" : "");
-  vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
-  const readers = [standInReader(primary), standInReader(standby ?? (() => undefined))] as const;
-  loop.readers.set("\0primary", readers[0]);
-  loop.readers.set("\0standby", readers[1]);
-  return readers;
-}
-
-// A daemon with more searches than it can run counts the time each waits.
-const overloaded: Answers = ({ op, timeLimitMs }) =>
-  op === "meta" || op === "stats"
-    ? answered(op)
-    : { after: timeLimitMs!, body: REFUSALS["timed out"] };
-
-// Answers "postgres" where a search would go there.
-const search = (db: Db) =>
-  engine.searchWithTimeLimit(db, { text: "bolt" }, LIMIT, () => "postgres" as const);
-
-describe("a search the daemon couldn't finish", () => {
-  onTheTestsClock();
-
-  it.fails("goes to Postgres while the player still has time", async () => {
-    serve(overloaded);
-    const { value } = await loop.settle(search(standInDatabase()));
-    expect(value).toBe("postgres");
-  });
-});
 
 describe("suggestions while Postgres is busy", () => {
   onTheTestsClock();

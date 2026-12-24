@@ -256,7 +256,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         let suggested = did_you_mean(q, dym, &leaves, allowed, out);
         q.clock = clock;
         match suggested {
-            Err(Stop::TimedOut) => {
+            Err(Stop::TimedOut | Stop::TooCostly) => {
                 out.truncate(mark);
                 out.extend_from_slice(b",\"dym\":null");
             }
