@@ -1268,7 +1268,14 @@ describe.skipIf(daemonAvailability.skip)(
         try {
           await limited(
             "nofile",
-            (pid) => readdirSync(`/proc/${pid}/fd`).length + 3,
+            // Leaves three numbers free. The limit is on a file's number, not on how many are open,
+            // and a daemon can inherit files with high numbers, as it does in CI.
+            (pid) => {
+              const open = new Set(readdirSync(`/proc/${pid}/fd`));
+              let most = 0;
+              for (let free = 0; free < 3; most++) if (!open.has(`${most}`)) free++;
+              return most;
+            },
             async (lift) => {
               const answered: number[] = [];
               const asked = connections.map((each, i) =>
