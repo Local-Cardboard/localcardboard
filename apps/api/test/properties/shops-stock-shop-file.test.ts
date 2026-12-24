@@ -85,6 +85,9 @@ describe("a shop file", () => {
         date,
         fc.boolean(),
         async (place, text, feeCents, date, second) => {
+          // A web address loses its tabs and line breaks first, which can join the halves of a
+          // surrogate pair.
+          const kept = place === "website" ? text.replace(/[\t\n\r]/g, "") : text;
           const plain = testShop("test-plain", { scheduleCheckedOn: "2026-11-01" });
           const priced = { ...plain, weeklyEvents: [{ ...event, feeCents }, event] };
           // One thing to refuse at a time, each in a shop of its own.
@@ -96,7 +99,7 @@ describe("a shop file", () => {
           if (second) shops.reverse();
           const bad = shops.flatMap(({ slug }, n) => {
             const at = `shop ${n + 1} (${slug}): `;
-            if (slug === "test-text" && !storable(text)) return [`${at}${place} has `];
+            if (slug === "test-text" && !storable(kept)) return [`${at}${place} has `];
             if (
               slug === "test-fee" &&
               !(Number.isInteger(feeCents) && feeCents >= 0 && feeCents < 2 ** 31)
@@ -138,7 +141,13 @@ describe("a shop file", () => {
           });
         },
       ),
-      runs(80),
+      {
+        ...runs(80),
+        examples: [
+          ["website", "\ud83c\t\udfb2", 0, { text: "2026-11-01", real: true }, false],
+          ["name", "\ud83c\t\udfb2", 0, { text: "2026-11-01", real: true }, false],
+        ],
+      },
     );
   });
 

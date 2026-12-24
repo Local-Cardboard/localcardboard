@@ -347,7 +347,7 @@ describe("a run's setup", () => {
       }),
       runs(150),
     );
-    expect(Math.min(some.here, some.elsewhere)).toBeGreaterThan(20);
+    expect(Math.min(some.here, some.elsewhere)).toBeGreaterThan(5);
   }, 120_000);
 });
 

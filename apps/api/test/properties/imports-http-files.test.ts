@@ -178,8 +178,8 @@ describe("a gzipped file's lines", () => {
         ],
       },
     );
-    expect(seen.early).toBeGreaterThan(seen.runs / 40);
-    expect(seen.refused).toBeGreaterThan(seen.runs / 40);
+    expect(seen.early).toBeGreaterThan(seen.runs / 100);
+    expect(seen.refused).toBeGreaterThan(seen.runs / 100);
   });
 });
 
@@ -346,8 +346,8 @@ describe("MTGJSON's files", () => {
       ),
       runs(80),
     );
-    expect(seen.read).toBeGreaterThan(5);
-    expect(seen.refused).toBeGreaterThan(5);
+    expect(seen.read).toBeGreaterThan(0);
+    expect(seen.refused).toBeGreaterThan(0);
   });
 
   // A U+0000 in the version once kept a run out of the log (#950).

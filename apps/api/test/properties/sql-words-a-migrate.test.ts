@@ -97,15 +97,24 @@ describe.skipIf(!hasRealPostgres)("db:migrate after every printing is written ag
   // that didn't wait for the disk holds back a rewrite among the same 32 (LCB-303). Leaves
   // the writer's transaction open. Nothing here reads the printings: a read marks each row
   // as committed, and VACUUM then doesn't ask.
-  async function openBesideRewrite(writer: Session): Promise<number> {
+  async function openBesideRewrite(writer: Session, other: Session): Promise<number> {
+    const group = (id: number) => Math.floor(id / 32);
+    const nextId = async (session: Session) => {
+      const [own] = await session<{ id: number }[]>`
+        SELECT (pg_current_xact_id()::text::bigint % (2^32)::bigint)::float8 AS id`;
+      return own!.id;
+    };
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const rewrite = await rewritePrintings();
       await writer`BEGIN`;
       await writer`SET LOCAL synchronous_commit = off`;
       await writer`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`;
-      const [own] = await writer<{ id: number }[]>`
-        SELECT (pg_current_xact_id()::text::bigint % (2^32)::bigint)::float8 AS id`;
-      if (Math.floor(own!.id / 32) === Math.floor(rewrite / 32)) return rewrite;
+      if (group(await nextId(writer)) === group(rewrite)) {
+        // Use up the rest of the 32. A file testing on another database could commit one of
+        // them without waiting for the disk just after db:migrate has waited for it.
+        while (group(await nextId(other)) === group(rewrite));
+        return rewrite;
+      }
       await writer`ROLLBACK`;
     }
     throw new Error("no transaction came right after the rewrite's");
@@ -125,7 +134,7 @@ describe.skipIf(!hasRealPostgres)("db:migrate after every printing is written ag
           withSessions(2, async (writer, reader) => {
             await loadSome(printings);
             const before = await storedData();
-            const rewrite = await openBesideRewrite(writer!);
+            const rewrite = await openBesideRewrite(writer!, reader!);
             await reader!.unsafe(`BEGIN ISOLATION LEVEL ${newer}`);
             // A transaction open in another database can make even a new snapshot older
             // than the rewrite, and then this one would hold its pages back.
