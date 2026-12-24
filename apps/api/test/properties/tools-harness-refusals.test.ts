@@ -23,7 +23,10 @@ interface Host {
   service: string | undefined;
 }
 
-const label = fc.stringMatching(/^[a-z0-9]([a-z0-9-]{0,6}[a-z0-9])?$/);
+// With full-width dots, a URL can't be read if a name in its host only looks encoded.
+const label = fc
+  .stringMatching(/^[a-z0-9]([a-z0-9-]{0,6}[a-z0-9])?$/)
+  .filter((name) => !name.startsWith("xn--"));
 const refused = fc
   .tuple(fc.array(label, { maxLength: 2 }), fc.constantFrom(...SERVICES))
   .map(([labels, { domain, service }]) => ({ written: [...labels, domain].join("."), service }));
