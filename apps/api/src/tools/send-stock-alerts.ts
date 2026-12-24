@@ -7,7 +7,7 @@ import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stoc
 // from the check, so a bad receiver can neither fail nor delay a check. The receiver's address is a
 // secret: nothing here may print it, or an error's message, which can quote it.
 
-type StockAlert = z.infer<typeof stockAlertRecord> & { id: string };
+type StockAlert = z.infer<typeof stockAlertRecord> & { id: string; time: number };
 
 interface Sender {
   directory: string;
@@ -51,42 +51,47 @@ function receiverBody(slug: string, opened: StockAlert, record: StockAlert) {
 
 // Oldest first. Reads a line only when asked for it, so a broken one holds back no earlier record.
 function* readRecords(history: string) {
-  const ids = new Set<string>();
+  const times = new Set<number>();
   for (const line of history.split("\n")) {
     if (!line.trim()) continue;
     const record = stockAlertRecord.parse(JSON.parse(line));
-    // An older version knew a record by its time, which two can share.
-    let id = record.id ?? record.checkedAt.toISOString();
-    while (ids.has(id)) id += "+";
-    ids.add(id);
-    yield { ...record, id, older: record.id === undefined };
+    // An older version knew a record by its time. One that shares an earlier record's time counts as
+    // a millisecond later.
+    let time = record.checkedAt.getTime();
+    while (times.has(time)) time++;
+    times.add(time);
+    const id = record.id ?? new Date(time).toISOString();
+    yield { ...record, id, time, older: record.id === undefined };
   }
 }
 
 function sentRecords(history: string, { sent, sentThrough }: Progress) {
   if (sent || !sentThrough) return sent ?? [];
-  // An older version sent its records in order, up to the one with this time. That one can be gone
-  // from the file by now, and a newer record, which has an ID, can share its time.
+  // An older version sent the records in order, up to the one with this time. It can have sent ones
+  // with an ID too, if the server went back to it for a while. If that last one is gone from the
+  // file, its own records up to that time count as sent.
   const passed: string[] = [];
   let through = 0;
-  for (const { id, older, checkedAt } of readRecords(history)) {
-    if (older && checkedAt > sentThrough) break;
+  let later = false;
+  for (const { id, older, time } of readRecords(history)) {
     passed.push(id);
-    if (older) through = passed.length;
-    if (older && checkedAt.getTime() === sentThrough.getTime()) break;
+    if (time === sentThrough.getTime()) return passed;
+    later ||= older && time > sentThrough.getTime();
+    if (older && !later) through = passed.length;
   }
   return passed.slice(0, through);
 }
 
 // The first record the receiver hasn't accepted. Neither times nor places say which that is: the
-// clock can be set back, and a person can delete the file or a part of it. A recovery left without
-// an alert before it has nothing to close.
+// clock can be set back, and a person can delete the file or a part of it. A recovery whose alert is
+// gone has nothing to close.
 function nextNotice(history: string, sent: string[]) {
   const accepted = new Set(sent);
   let opened: StockAlert | undefined;
   for (const record of readRecords(history)) {
     if (record.event === "alert") opened = record;
     if (opened && !accepted.has(record.id)) return { opened, record };
+    if (record.event === "recovery") opened = undefined;
   }
   return undefined;
 }
@@ -137,7 +142,7 @@ async function sendNext(slug: string, url: string, { directory, now, send }: Sen
   const problem = await post(url, receiverBody(slug, opened, record), send);
   const failures = problem ? progress.failures + 1 : 0;
   const sent = problem ? accepted : [...accepted, record.id];
-  const sentThrough = problem ? progress.sentThrough : record.checkedAt;
+  const sentThrough = problem ? progress.sentThrough : new Date(record.time);
   replaceFile(progressFile, JSON.stringify({ sent, sentThrough, triedAt: now, failures }) + "\n");
   const name = `Stock ${record.event} for ${slug}, recorded ${record.checkedAt.toISOString()}`;
   if (problem) console.error(`${name}: not delivered, ${problem}. Failed tries: ${failures}.`);
