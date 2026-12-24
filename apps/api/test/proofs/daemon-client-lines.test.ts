@@ -237,6 +237,9 @@ describe("the search line", () => {
     warnings: [],
   });
 
+  // Groups in which more than one player got the cards.
+  let shared = 0;
+
   async function play(events: readonly (typeof EVENTS)[number][]) {
     const running: Lookup[] = [];
     let asked = 0;
@@ -323,8 +326,10 @@ describe("the search line", () => {
     for (const event of events) {
       if (event === "bolt" || event === "ring") await arrive(event);
       else if (event === "postgres") askPostgres(running.find(({ postgres }) => !postgres));
-      else if (event === "found") running[0]?.end(found(running[0].asked));
-      else if (event === "lost") {
+      else if (event === "found") {
+        const next = running.find(({ text }) => !text.startsWith("held")) ?? running[0];
+        next?.end(found(next.asked));
+      } else if (event === "lost") {
         lostOne = running[0];
         lostOne?.end(lost);
       } else if (event === "leave") {
@@ -368,7 +373,7 @@ describe("the search line", () => {
     const label = events.join(", ");
     const stalled = 4_100 * events.filter((event) => event === "stall").length;
     if (line.active || slots.postgres || line.waiting.size) throw new Error(`not empty: ${label}`);
-    const byGroup = new Map<number, Set<number>>();
+    const byGroup = new Map<number, number[]>();
     for (const player of players) {
       if (!settled(player)) throw new Error(`never answers: ${label}`);
       const { answer, arrived, group, leave, failed } = player;
@@ -380,13 +385,15 @@ describe("the search line", () => {
         throw new Error(`refuses a player after ${took} ms: ${label}`);
       }
       if (group !== undefined && answer.page) {
-        byGroup.set(group, (byGroup.get(group) ?? new Set()).add(answer.page));
+        byGroup.set(group, [...(byGroup.get(group) ?? []), answer.page]);
       }
     }
     // A lookup that finds Postgres full sends its players back to the line on their own.
     if (refilled) return;
     for (const pages of byGroup.values()) {
-      if (pages.size > 1) throw new Error(`answers one group from ${pages.size} reads: ${label}`);
+      const reads = new Set(pages).size;
+      if (reads > 1) throw new Error(`answers one group from ${reads} reads: ${label}`);
+      if (pages.length > 1) shared++;
     }
   }
 
@@ -397,6 +404,7 @@ describe("the search line", () => {
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
     const length = full ? 6 : 3;
     expect(await everySequence(EVENTS, length, play)).toBe(8 ** length);
+    expect(shared).toBeGreaterThan(0);
   }, 600_000);
 });
 
@@ -452,6 +460,9 @@ describe("players typing the same text", () => {
     return { db, reads };
   }
 
+  // Situations where players shared a read that ended in time.
+  let shared = 0;
+
   async function play(situation: Situation) {
     const label = JSON.stringify(situation);
     const { db, reads } = postgres(situation);
@@ -499,6 +510,7 @@ describe("players typing the same text", () => {
       const until = Math.max(...sharing.map(({ answer }) => answer!.at));
       const began = reads.filter((read) => read.text === text && read.began < until);
       const others = players.filter((player) => player.text === text && !player.joined);
+      if (sharing.length > 1) shared++;
       if (sharing.length > 0 && began.length > 1 + others.length) {
         throw new Error(`reads ${text} ${began.length} times: ${label}`);
       }
@@ -517,7 +529,7 @@ describe("players typing the same text", () => {
           ["bolt", "ring", "bolt"],
           ...(full ? [["bolt", "bolt", "ring"]] : []),
         ]) {
-          for (const held of full ? [0, 120, 199, 250] : [0, 199]) {
+          for (const held of full ? [0, 70, 120, 199, 250] : [0, 70, 199]) {
             for (const bolt of times) {
               for (const ring of texts.includes("ring") ? times : [5]) {
                 for (const lost of [false, true]) {
@@ -531,7 +543,8 @@ describe("players typing the same text", () => {
         }
       }
     }
-    expect(played).toBe(full ? 50_544 : 216);
+    expect(played).toBe(full ? 63_180 : 324);
+    expect(shared).toBeGreaterThan(0);
   }, 600_000);
 });
 

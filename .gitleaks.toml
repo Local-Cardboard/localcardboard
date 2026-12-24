@@ -85,7 +85,21 @@ description = "Made-up DATABASE_URL values for testing environment parsing and d
 condition = "AND"
 regexTarget = "match"
 regexes = ['''^postgres://user:pass@$''']
-paths = ['''^(apps/api/)?test/(env|db-client)\.test\.ts$''']
+paths = ['''^(apps/api/)?test/(env|db-client|properties/daemon-client-pools)\.test\.ts$''']
+
+[[rules.allowlists]]
+description = "A made-up address for a stand-in Postgres on this machine, which refuses every session without asking for a password."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgres://ann:pass@$''']
+paths = ['''^apps/api/test/proofs/daemon-store\.test\.ts$''']
+
+[[rules.allowlists]]
+description = "A template a search daemon test fills with random names. Its host ends in .invalid, which nobody can own."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgresql://\{user\}:\{password\}@$''']
+paths = ['''^apps/api/searchd/tests/properties\.rs$''']
 
 [[rules.allowlists]]
 description = "The drift test uses a deliberately unreachable database to check password redaction."
@@ -154,7 +168,7 @@ paths = [
   '''^docs/api/cards\.md$''',
   '''^docs/audit/backend-architecture-audit\.md$''',
   '''^docs/audit/evidence/(0-card-trip|1-journey)\.txt$''',
-  '''^(apps/api/)?test/(card-default-printing|card-details|card-endpoint|card-offer|card-stock|contract|pools)\.test\.ts$''',
+  '''^(apps/api/)?test/(card-default-printing|card-details|card-endpoint|card-offer|card-stock|contract|pools|counterexamples/cross)\.test\.ts$''',
 ]
 
 [[allowlists]]
