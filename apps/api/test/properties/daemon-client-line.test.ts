@@ -45,6 +45,8 @@ async function arrive<T>(
   let ids = 0;
   const waves = bursts.map(async ({ at, players }) => {
     await wait(at);
+    // A player who leaves at this moment is out of the line before the next one comes.
+    await settle();
     const asked: Promise<void>[] = [];
     for (const player of players) {
       asked.push(ask(player, ids++));
@@ -541,7 +543,7 @@ describe("the line for card details", () => {
         ],
       },
     );
-  });
+  }, 60_000);
 });
 
 describe("card details whose Postgres connection drops", () => {

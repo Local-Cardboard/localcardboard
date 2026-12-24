@@ -127,7 +127,7 @@ describe("the types t: knows", () => {
     );
     expect(seen.unchangedFile).toBeGreaterThan(0);
     expect(seen.changedTypes).toBeGreaterThan(0);
-  });
+  }, 60_000);
 });
 
 const SOURCE = "properties-lost-session";

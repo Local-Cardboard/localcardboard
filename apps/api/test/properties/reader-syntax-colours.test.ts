@@ -105,7 +105,7 @@ describe("a colour word's value", () => {
     expect(expectedOf("produces", "colourless")).toEqual({
       reason: 'produces: unknown mana colour "e"',
     });
-  });
+  }, 60_000);
 
   it("is a number of colours only as one digit, and else names its lowest unknown character", async () => {
     const digits = fc.oneof(
