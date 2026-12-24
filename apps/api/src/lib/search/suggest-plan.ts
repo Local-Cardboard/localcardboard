@@ -26,7 +26,6 @@ export const LIST_SIZE = {
   words: 64,
   outOfOrder: 32,
   infix: 32,
-  infixLooked: 400,
   twoLetterInfix: 64,
   fuzzyPool: 64,
 } as const;

@@ -252,23 +252,11 @@ async function fetched(plan: SuggestPlan) {
   };
 }
 
-// Names with the typed text's rarest run of three letters. The infix list looks at 400.
-const withRarestRun = (tf: string) =>
-  Math.min(
-    ...Array.from({ length: tf.length - 2 }, (_, i) => {
-      const run = tf.slice(i, i + 3);
-      return names.filter(({ folded }) => folded.includes(run)).length;
-    }),
-  );
-
 describe("the lists a suggestion reads", () => {
   it("hold the most popular names that fit, for every kind of typed text", LIMIT, async () => {
     for (const text of typedTexts(FULL ? 1_500 : 40)) {
       const plan = planOf(queryFor(text));
-      const [got, want] = [await fetched(plan), meant(plan)];
-      const tf = plan.typedFolded;
-      if (tf.length > 2 && withRarestRun(tf) > LIST_SIZE.infixLooked) want.infix = got.infix;
-      expect(got, text).toEqual(want);
+      expect(await fetched(plan), text).toEqual(meant(plan));
     }
   });
 
@@ -277,10 +265,7 @@ describe("the lists a suggestion reads", () => {
       const [first] = text.split(" ");
       for (const more of [{ markedWords: [first!, "s"] }, { joinedByOr: true, readWords: [] }]) {
         const plan = planOf(queryFor(text, more));
-        const [got, want] = [await fetched(plan), meant(plan)];
-        const tf = plan.typedFolded;
-        if (tf.length > 2 && withRarestRun(tf) > LIST_SIZE.infixLooked) want.infix = got.infix;
-        expect(got, text).toEqual(want);
+        expect(await fetched(plan), text).toEqual(meant(plan));
       }
     }
   });

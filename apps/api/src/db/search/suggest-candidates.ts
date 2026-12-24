@@ -291,7 +291,7 @@ function infix(plan: SuggestPlan, pass: SQL): SQL[] {
         AS k ON TRUE
       ORDER BY coalesce(cardinality(k.row_ids), 0), t.ord LIMIT 1)`,
     sql`x AS (SELECT i.row_id, i.named_rank
-      FROM x_run CROSS JOIN unnest(x_run.row_ids[1:${lit(LIST_SIZE.infixLooked)}]) AS r (row_id)
+      FROM x_run CROSS JOIN unnest(x_run.row_ids) AS r (row_id)
       ${rowById(sql`r.row_id`)}
       WHERE ${holds} AND ${pass} ORDER BY i.named_rank LIMIT ${lit(LIST_SIZE.infix)})`,
   ];

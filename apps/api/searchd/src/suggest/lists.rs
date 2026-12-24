@@ -620,8 +620,7 @@ fn infix(names: &Names, plan: &Plan, s: &mut Scratch) -> Vec<u16> {
         })
     };
     found.extend(
-        run[..run.len().min(plan::LIST_SIZE_INFIX_LOOKED)]
-            .iter()
+        run.iter()
             .copied()
             .filter(|&rank| in_every_run(rank) && fits(rank))
             .take(plan::LIST_SIZE_INFIX),

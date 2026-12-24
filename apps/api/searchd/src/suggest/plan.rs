@@ -7,7 +7,6 @@ pub const LIST_SIZE_PREFIX: usize = 64;
 pub const LIST_SIZE_WORDS: usize = 64;
 pub const LIST_SIZE_OUT_OF_ORDER: usize = 32;
 pub const LIST_SIZE_INFIX: usize = 32;
-pub const LIST_SIZE_INFIX_LOOKED: usize = 400;
 pub const LIST_SIZE_TWO_LETTER_INFIX: usize = 64;
 pub const LIST_SIZE_FUZZY_POOL: usize = 64;
 
