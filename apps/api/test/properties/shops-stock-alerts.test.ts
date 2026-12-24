@@ -50,8 +50,14 @@ describe("a stock alert recorded on the server", () => {
     ),
     // Records added before this run, each for one of the shops.
     added: fc.array(
-      // Two records of one shop never share a time here: the second would never be sent.
-      fc.record({ shop: fc.nat(2), minutes: fc.integer({ min: 1, max: 3 }) }),
+      fc.record({
+        shop: fc.nat(2),
+        minutes: fc.oneof(
+          { weight: 3, arbitrary: fc.integer({ min: 1, max: 3 }) },
+          // The clock can be set back here too, onto another record's time or before it.
+          { weight: 1, arbitrary: fc.integer({ min: -4, max: 0 }) },
+        ),
+      }),
       { maxLength: 3 },
     ),
     outcomes: fc.tuple(outcome, outcome, outcome),
@@ -74,12 +80,17 @@ describe("a stock alert recorded on the server", () => {
           const expected = new Map<string, string[]>();
           const accepted = new Map<string, string[]>();
           const recorded = new Map<string, { at: number; alert: string | undefined }>();
+          const ids = new Set<string>();
           const record = (slug: string, minutes: number) => {
             const last = recorded.get(slug);
             const at = (last?.at ?? Date.parse("2026-11-01T12:01:00Z")) + minutes * MINUTE;
             const checkedAt = new Date(at).toISOString();
+            // An ID is a record's time, or the next free millisecond when it shares one.
+            let id = at;
+            while (ids.has(`${slug} ${id}`)) id++;
+            ids.add(`${slug} ${id}`);
             const event = last?.alert === undefined ? "alert" : "recovery";
-            const alert = last?.alert ?? checkedAt;
+            const alert = last?.alert ?? new Date(id).toISOString();
             const issue = event === "alert" ? "missed" : null;
             const row = { event, source: `stock:${slug}`, checkedAt, due: "2026-11-01", issue };
             appendFileSync(join(directory, `${slug}.jsonl`), `${JSON.stringify(row)}\n`);

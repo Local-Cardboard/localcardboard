@@ -799,6 +799,9 @@ describe("the stock table's rules, on a write", () => {
     expect(await refusal([{ ...played, quantity: 1.5 }])).toBe(
       `a stock line's count must be a whole number, not 1.5 (${playedShock})`,
     );
+    expect(await refusal([{ ...played, quantity: 2147483648 }])).toBe(
+      `a stock line's count must be at most 2147483647, not 2147483648 (${playedShock})`,
+    );
     expect(await refusal([{ ...played, finish: "nonfoil\u0000" as "nonfoil" }])).toContain(
       `a stock line's finish must be text without U+0000 or an unpaired surrogate`,
     );
@@ -808,6 +811,11 @@ describe("the stock table's rules, on a write", () => {
     expect(await refusal([shock()], { source: "test\u0000" })).toContain(
       `a stock source must be text without U+0000 or an unpaired surrogate`,
     );
+  });
+
+  it("take the largest count a listing can hold", async () => {
+    await write([shock({ quantity: 2147483647 })]);
+    expect((await stored()).map((line) => line.quantity)).toEqual([2147483647]);
   });
 
   it("take a shop price from 0.01 to 99999999.99 once rounded to the cent", async () => {

@@ -181,6 +181,13 @@ export function lettersLowered(value: string): string {
   return value.replaceAll("Σ", "σ").replaceAll("İ", "i").toLowerCase();
 }
 
+// A shop's name, or the typed part of one, as shop: compares them. As above, İ is i. ς is σ,
+// because a word typed in small letters ends in ς. shopsWhere (shops.ts) folds a stored name the
+// same way in SQL.
+export function shopNameFolded(value: string): string {
+  return value.replaceAll("İ", "i").toLowerCase().replaceAll("ς", "σ");
+}
+
 // Whether a typed value holds a control character Scryfall keeps in the word it touches,
 // which the folds above would drop: a name word, an artist, a keyword or a tag name
 // holding one names nothing. Not a tab, a line feed, a vertical tab, a form feed, a

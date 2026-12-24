@@ -1,8 +1,9 @@
 # Each line: config, the invariant TLC must then report broken, a name, text in the model, what
 # replaces it.
-StockAlerts.cfg	Alternates	two checks read the same time	check = Idle /\ now # checked	check = Idle
-StockAlerts.cfg	NothingIgnored	the clock is set back between checks	/\ now < Horizon /\ now' = now + 1	/\ now < Horizon /\ now' \in {now + 1, 1}
-StockAlerts.cfg	NothingSkipped	the progress is saved for a refused notice	Save(s, sender[s].through)	Save(s, file[sender[s].record].at)
-StockAlerts.cfg	InOrder	the newest notice goes first	Oldest(S) == CHOOSE i \in S : \A j \in S : i <= j	Oldest(S) == CHOOSE i \in S : \A j \in S : i >= j
+StockAlertsClock.cfg	Alternates	two records can share a time	Append(taken, Free(2 * file[n].at, taken))	Append(taken, 2 * file[n].at)
+StockAlertsClock.cfg	NothingIgnored	a check waits for the last record's time, however far behind it is	waits == behind > 0 /\ behind < Interval	waits == behind > 0
+StockAlertsClock.cfg	InOrder	the sender goes by time, not by place	Due(through) == Place(through) + 1	Due(through) == IF \E i \in 1..Len(file) : Times[i] > through THEN CHOOSE i \in 1..Len(file) : Times[i] > through /\ \A j \in 1..(i - 1) : Times[j] <= through ELSE Len(file)
+StockAlerts.cfg	NothingSkipped	the progress is saved for a refused notice	Save(s, sender[s].through)	Save(s, Times[sender[s].record])
+StockAlerts.cfg	InOrder	the newest notice goes first	Due(through) == Place(through) + 1	Due(through) == Len(file)
 StockAlerts.cfg	RecoveryWaits	no wait after a try	\/ now - progress.tried >= Wait	\/ now >= progress.tried
 StockAlertsTwo.cfg	InOrder	a request may outlast the wait	Limit == 1	Limit == 4

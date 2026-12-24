@@ -1,14 +1,7 @@
 // Laws the dev updater, the stock alerts and the drift check should keep and don't yet. Each
 // test states the right behaviour, so it turns red when the code is fixed. Then drop its `.fails`.
 import { execFile, spawnSync } from "node:child_process";
-import {
-  appendFileSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -78,27 +71,6 @@ afterEach(() => {
 });
 
 const historyFile = () => join(directory, slug + ".jsonl");
-const recorded = () =>
-  readFileSync(historyFile(), "utf8")
-    .trim()
-    .split("\n")
-    .map((line) => (JSON.parse(line) as { event: string }).event);
-
-/** Runs the sender once a minute and returns the states the receiver was sent. */
-async function send(start: string, minutes: number) {
-  const url = "https://receiver.example/x/";
-  const states: string[] = [];
-  const results: boolean[] = [];
-  for (let minute = 0; minute < minutes; minute++) {
-    const now = new Date(Date.parse(start) + minute * 60_000);
-    const accept: typeof fetch = async (_url, init) => {
-      states.push((JSON.parse(init!.body as string) as { state: string }).state);
-      return new Response("Ok.");
-    };
-    results.push(await sendStockAlerts({ directory, url, now, send: accept }));
-  }
-  return { states, results };
-}
 
 describe("the stock check", () => {
   const database = withTestDatabase(async (opened) => {
@@ -128,27 +100,6 @@ describe("the stock check", () => {
     expect(outcome.status).toBe("succeeded");
     await publish();
   }
-
-  // The check refuses only an earlier time than the last record's and the sender wants a later one.
-  // A clock that is set back can give an alert and its recovery the same millisecond.
-  it.fails("records a recovery that the sender will send", async () => {
-    const now = "2026-11-02T12:01:00Z";
-    expect((await check(now)).issue).toBe("missed");
-    await deliver("2026-11-02T12:00:30Z");
-    for (const time of [now, "2026-11-02T12:06:00Z"]) expect((await check(time)).issue).toBeNull();
-    expect((await send("2026-11-02T12:06:30Z", 5)).states).toEqual(["alerting", "ok"]);
-  });
-
-  // One check while the clock was ahead silences every check until that time comes.
-  it.fails("records a missed delivery whatever time an earlier record has", async () => {
-    await check("2027-03-01T13:00:00Z");
-    expect(recorded()).toEqual(["alert"]);
-    await deliver("2026-11-01T11:00:00Z");
-    expect((await check("2026-11-01T13:00:00Z")).issue).toBeNull();
-    expect((await check("2026-11-02T13:00:00Z")).issue).toBe("missed");
-    // Whether the healthy check between them is recorded too is a choice.
-    expect(recorded().filter((event) => event === "alert")).toHaveLength(2);
-  });
 
   // The failed run has the date of a file that was saved before it. Each healthy rerun of that
   // file is logged unchanged, which doesn't count as a save.
@@ -187,19 +138,6 @@ describe("the alert sender", () => {
         issue: "missed",
       }) + "\n",
     );
-
-  // Deleting an alert file with a wrong date leaves its progress, which then hides new alerts.
-  it.fails("says when its progress is later than every record", async () => {
-    alert("2027-11-01T12:01:00.000Z");
-    expect(await send("2026-11-01T12:01:30Z", 1)).toEqual({
-      states: ["alerting"],
-      results: [true],
-    });
-    rmSync(historyFile());
-    alert("2026-11-02T12:01:00.000Z");
-    const { states, results } = await send("2026-11-02T12:01:30Z", 3);
-    expect(states.includes("alerting") || results.includes(false)).toBe(true);
-  });
 
   // fetch refuses a username or password before it connects, so a retry never helps.
   it.fails("fails when nothing can be sent to its address", async () => {

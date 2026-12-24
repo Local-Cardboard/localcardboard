@@ -18,8 +18,9 @@ import {
 } from "../search-daemon-fixture";
 import { importSnapshot, suggestSetLines } from "../search-fixtures";
 
-// Claim: the search daemon counts the same shops as Postgres and the card page, and every
-// listing it reads belongs to a shop and a finish it knows.
+// Claim: the search daemon counts the same shops as Postgres and the card page, finds a
+// shop by the same parts of its name, and every listing it reads belongs to a shop and a
+// finish it knows.
 // Stands for snapshotShopsQuery and snapshotStockLinesQuery (src/db/stock.ts), the coverage
 // in src/db/search/daemon-search.ts, src/db/search/engine.ts and src/db/card-page.ts, and
 // finish_bit and the shop lookup in searchd/src/stock.rs.
@@ -65,12 +66,23 @@ const line: { listed: boolean; sent: Sent }[] = [
   { listed: false, sent: "sold out" },
   { listed: true, sent: "in stock" },
 ];
-const shops = line.map((shop, mile) => ({ ...shop, mile, slug: `test-${(mile * 7) % 16}` }));
+// The two that sell the printing have the letters JavaScript lowers in its own way.
+const NAMES = new Map([
+  [6, "ΟΔΟΣΑ İstanbul"],
+  [15, "ΟΔΟΣ Éclair"],
+]);
+const shops = line.map((shop, mile) => ({
+  ...shop,
+  mile,
+  slug: `test-${(mile * 7) % 16}`,
+  name: NAMES.get(mile) ?? `Test Shop ${mile}`,
+}));
 const latAt = (mile: number) => 36 + mile / 69;
 
 const MILES = 5;
 // Half a mile off, so no shop is at the edge of an area.
 const full = process.env.LCB_PROOFS === "full";
+const TIMEOUT = { timeout: 600_000 };
 const places = Array.from({ length: 28 }, (_, i) => i - 6.5).filter((_, i) => full || i % 5 === 0);
 const shopsFrom = (place: number | null) =>
   shops
@@ -102,8 +114,8 @@ describe.skipIf(gate.skip)("the search daemon's shops and stock", () => {
     await resetScryfall(database);
     const lines = [syntheticPrinting(1, { finishes: [...finishes] })];
     await importSnapshot(database, { sets: suggestSetLines, printings: lines });
-    const entries = shops.map(({ slug, listed, mile }) =>
-      testShop(slug, { listed, location: { lat: latAt(mile), lng: -96, source: "manual" } }),
+    const entries = shops.map(({ slug, name, listed, mile }) =>
+      testShop(slug, { name, listed, location: { lat: latAt(mile), lng: -96, source: "manual" } }),
     );
     await loadShops(database.db, entries);
     for (const { slug, sent } of shops) {
@@ -171,6 +183,30 @@ describe.skipIf(gate.skip)("the search daemon's shops and stock", () => {
         }
       }
     }
+  });
+
+  it("are found by every part of their name, as Postgres finds them", TIMEOUT, async () => {
+    // One part in seven unless in full.
+    let tried = 0;
+    for (const [mile, name] of NAMES) {
+      const { slug } = shops[mile]!;
+      const parts = Array.from(name, (_, from) =>
+        Array.from(name.slice(from), (_, length) => name.slice(from, from + length + 1)),
+      ).flat();
+      for (const part of parts.filter((part, i) => part.trim() && (full || i % 7 === 0))) {
+        // JavaScript's own small İ holds a dot that nobody types.
+        for (const typed of [part, part.replace("İ", "i").toLowerCase()]) {
+          const { daemon, postgres } = await searchBoth({ text: `bolt shop:"${typed}"` });
+          const [found, wanted] = [daemon, postgres].map(({ cards }) =>
+            (cards[0]?.shops ?? []).map((shop) => shop.slug),
+          );
+          expect(found, typed).toEqual(wanted);
+          expect(found, typed).toContain(slug);
+          tried++;
+        }
+      }
+    }
+    expect(tried).toBe(full ? 338 : 50);
   });
 
   it("can't include a listing with no shop, or with a finish it doesn't know", async () => {

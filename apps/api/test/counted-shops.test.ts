@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { countedShops, listCountedShops, loadShops } from "@/db/shops";
 import { openTestDatabase, resetShops, type TestDatabase } from "./db";
 import { testShop } from "./fixtures";
@@ -111,6 +111,20 @@ describe("counted shops with a name", () => {
     // Part of a slug isn't enough: no shop's name holds "oklahoma".
     expect(await slugs({ name: "oklahoma" })).toEqual([]);
   });
+
+  // JavaScript lowers İ to two characters, and a word's last Σ to another letter.
+  it.each(["İstanbul Games", "ΟΔΟΣ Games"])(
+    "are found by any part of the name %s",
+    async (name) => {
+      onTestFinished(async () => {
+        await database.rows(sql`DELETE FROM shop WHERE slug = 'test-letters'`);
+      });
+      await loadShops(database.db, [testShop("test-letters", { name })]);
+      const small = name.replace("İ", "i").toLowerCase();
+      for (const typed of [name, name.toUpperCase(), small, name.slice(0, 4), small.slice(0, 4)])
+        expect(await slugs({ name: typed }), typed).toEqual(["test-letters"]);
+    },
+  );
 
   it("are every shop the name names, by slug, and never an unlisted one", async () => {
     expect(await slugs({ name: "test" })).toEqual([

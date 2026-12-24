@@ -19,7 +19,8 @@ interface Sender {
 const ANSWER_LIMIT_MS = 10_000;
 
 const progressRecord = z.object({
-  // The checkedAt of the last record the receiver accepted.
+  // The checkedAt of the last record the receiver accepted, or the next free millisecond if an
+  // earlier record has that time.
   sentThrough: z.coerce.date().nullable(),
   triedAt: z.coerce.date().nullable(),
   failures: z.int(),
@@ -45,15 +46,26 @@ function receiverBody(slug: string, opened: StockAlert, record: StockAlert) {
       };
 }
 
+// The record after the last one sent, by its place in the file. Its time can be the earlier one,
+// because the clock can be set back. If the last one sent is gone from the file, all are due.
 function nextNotice(history: string, sentThrough: Date | null) {
+  const times = new Set<number>();
   let opened: StockAlert | undefined;
+  let next: { opened: StockAlert; record: StockAlert } | undefined;
   for (const line of history.trimEnd().split("\n")) {
     const record = stockAlertRecord.parse(JSON.parse(line));
+    // A record is known by its time, here and in its alert_uid. One that shares an earlier
+    // record's time counts as a millisecond later.
+    let time = record.checkedAt.getTime();
+    while (times.has(time)) time++;
+    times.add(time);
+    record.checkedAt = new Date(time);
     if (record.event === "alert") opened = record;
     if (!opened) throw new Error("A recovery comes before any alert");
-    if (!sentThrough || record.checkedAt > sentThrough) return { opened, record };
+    if (time === sentThrough?.getTime()) next = undefined;
+    else next ??= { opened, record };
   }
-  return undefined;
+  return next;
 }
 
 // Tries again after 1, 2 and 4 minutes, then every 5. Half a minute less leaves room for a timer

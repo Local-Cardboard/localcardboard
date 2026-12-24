@@ -415,6 +415,20 @@ describe("importShopFile", () => {
       counts: { added: [], updated: [], unchanged: 1, eventsWritten: 0 },
     });
   });
+
+  it("changes nothing when loaded again with a fee of -0", async () => {
+    const [thursday] = withEvents.weeklyEvents!;
+    const free = { ...withEvents, weeklyEvents: [{ ...thursday!, feeCents: 0 }] };
+    const path = await shopFile("free.json", []);
+    await writeFile(path, JSON.stringify([free]).replace('"feeCents":0', '"feeCents":-0'));
+
+    await importShopFile(database.db, path);
+    expect(await events()).toMatchObject([{ feeCents: 0 }]);
+    expect(await importShopFile(database.db, path)).toMatchObject({
+      status: "succeeded",
+      counts: { updated: [], unchanged: 1, eventsWritten: 0 },
+    });
+  });
 });
 
 describe("describeShopLosses", () => {
