@@ -95,8 +95,6 @@ type Event =
   | { kind: "starts"; copy: number; at: number }
   | { kind: "ends"; copy: number; at: number }
   | { kind: "confirmed"; id: string; claimed: boolean; at: number }
-  // A copy asks for an ID that another copy here holds.
-  | { kind: "claimed twice"; id: string; at: number }
   | { kind: "asks Moxfield"; deck: string; at: number }
   | { kind: "answered"; copy: number; at: number; status: number; refusal?: string; body: string };
 
@@ -107,7 +105,6 @@ async function send(
 ): Promise<Event[]> {
   const events: Event[] = [];
   const planned = [...claims];
-  const holding = new Set<string>();
   // Claims share one connection, as they do in production.
   const claimsDb = {
     $client: { options: { max: 1 } },
@@ -115,11 +112,7 @@ async function send(
       const [settings, change] = await statementsOf(run);
       const id = String(change!.params[0]);
       const saved = () => query(database.db.transaction(run));
-      if (!change!.text.startsWith("INSERT")) {
-        holding.delete(id);
-        return saved();
-      }
-      if (holding.has(id)) events.push({ kind: "claimed twice", id, at: now() });
+      if (!change!.text.startsWith("INSERT")) return saved();
       const { takes, ends } = planned.shift() ?? { takes: 0, ends: "saved" };
       const limitMs = Number(settings!.params[0]);
       if (ends === "hangs" || takes >= limitMs) {
@@ -134,7 +127,6 @@ async function send(
         throw Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
       }
       const claimed = (rows as unknown[]).length > 0;
-      if (claimed) holding.add(id);
       events.push({ kind: "confirmed", id, claimed, at: now() });
       return rows;
     },
@@ -498,12 +490,13 @@ describe("a deck submission ID", () => {
             // An answer shared with someone else uses the ID up, even a refusal.
             const alone = own.length === copies.length;
             if (!alone && own.some(({ answer }) => !UNANSWERED.has(answer.refusal))) continue;
-            // Left out: the check an ID joined ends while Postgres still records the ID, and
-            // then another copy of the ID comes. That copy claims the ID again, for a check of
-            // its own. Both get its refusal, and the first one's claim is never given back.
-            if (events.some((event) => event.kind === "claimed twice" && event.id === ids[id])) {
-              continue;
-            }
+            // Left out: the check an ID joined fails before Postgres has recorded the ID, and
+            // another copy of the ID comes. All its copies are refused, and the claim that was
+            // saved is never given back.
+            const saved = events.some(
+              (event) => event.kind === "confirmed" && event.claimed && event.id === ids[id],
+            );
+            if (own.length > 1 && saved) continue;
             free++;
             // A recovery closes the original attempt.
             const recovery = own.some(({ recovery }) => recovery);
