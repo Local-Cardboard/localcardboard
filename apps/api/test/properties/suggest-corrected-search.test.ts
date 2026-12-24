@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { correction, typedNameWords } from "@/db/search/names";
 import { readText } from "@/db/search/refusals";
 import { displayOptionsOf } from "@/lib/search/display-options";
-import { readAnyLength, readSearch, type Part } from "@/lib/search/reader";
+import { readAnyLength, readSearch, type Part, type Term } from "@/lib/search/reader";
 import { suggestCardLines } from "../search-fixtures";
 import { runs } from "./runs";
 
@@ -165,6 +165,45 @@ describe("the corrected search", () => {
     );
   });
 
+  // A comparison with a quoted value can be read as a name word (LCB-168). The mark that closed
+  // its value then opens no quote, and with other words in front it can again.
+  it("asks for what the rest of the typed search asks for, whatever quote marks it holds", () => {
+    const marks = fc.constantFrom(
+      ...['o>"rmendahl', 'f>"ire', 'drag>"on', "boltt", "x", 'x"', '"', '-"', '("', '")', "(", ")"],
+      ...['o:"', 'o:"draw', '"a', 'b"', '"a b"', "t:elf", "'em", "o:don't", "f>'ire", "c:g)"],
+    );
+    const asked = (terms: Term[]) =>
+      terms.map(({ typed, comparison, value, form, exact, negated }) => [
+        ...[typed, comparison, value, form, exact, negated],
+      ]);
+    fc.assert(
+      fc.property(
+        fc.array(marks, { minLength: 2, maxLength: 7 }).map((parts) => parts.join(" ")),
+        fc.constantFrom(...SPELLED),
+        (text, [name, spelled]) => {
+          const read = readText(text);
+          fc.pre("reading" in read && read.reading.root !== null);
+          const words = typedNameWords(rootOf(text));
+          fc.pre(words.length > 0);
+          const link = correctedSearch(text, name);
+          fc.pre(link !== undefined);
+          const starts = new Set(words.map(({ span }) => span.start));
+          const rest = readAnyLength(text).terms.filter(({ span }) => !starts.has(span.start));
+          const kept = readAnyLength(link!).terms.filter(({ span }) => span.start > spelled.length);
+          expect(asked(kept), link).toEqual(asked(rest));
+        },
+      ),
+      {
+        ...runs(1000),
+        examples: [
+          ['o>"rmendahl prnce" o:"draw', SPELLED[0]!],
+          ['(f>"ire x) "a b" o:"draw', SPELLED[0]!],
+          ['o>"rmendahl prnce ("t:creature)', SPELLED[0]!],
+        ],
+      },
+    );
+  });
+
   // #791: a link one character too long was refused when followed.
   it("is one that search reads, or is left out, however near the length limit", () => {
     const LIMIT = 1000;
@@ -221,13 +260,14 @@ describe("a suggested name in the corrected search", () => {
   const cardNames = suggestCardLines.map((line) => (JSON.parse(line) as { name: string }).name);
   const realNames = [...new Set(cardNames.flatMap((name) => [name, ...name.split(" // ")]))];
 
-  const wrote = (name: string) => correctedSearch("lightening", name)!;
-  const markFree = (link: string) => !/[":]/.test(link.replace(/^"(.*)"$/, "$1"));
+  const wrote = (name: string) => correctedSearch("lightening", name);
+  // As plain words, a link holds none of the name's own quote marks and colons.
+  const markFree = (link: string) => /^(["']).*\1$/.test(link) || !/[":]/.test(link);
 
   it("finds the card, for every name in the test cards", () => {
-    const wrong = realNames.filter((name) => !findsByName(wrote(name), name));
+    const wrong = realNames.filter((name) => !findsByName(wrote(name)!, name));
     expect(wrong).toEqual([]);
-    expect(realNames.filter((name) => !markFree(wrote(name)))).toEqual([]);
+    expect(realNames.filter((name) => !markFree(wrote(name)!))).toEqual([]);
   });
 
   // #180: henzie "toolbox" torre in quotes, and protection: as a search word, found nothing.
@@ -236,8 +276,7 @@ describe("a suggested name in the corrected search", () => {
       ...["Red", "Name", "is", "T", "Order", "Toolbox", "Lim-Dûl", "Æther", "+2", "R&D", "Run!"],
       ...["Urza's", "o'-Wisp", "//", "of", "100,000", "Sculptor,"],
     );
-    // A name that also needs quote marks of its own, for its `or` or its brackets, isn't
-    // found without the marks it lost. No card has such a name.
+    // Each makes a name one that is written in quotes.
     const joiners = fc.constantFrom("or", "and", "not", "'Em", "(Used)", "-1");
     const marked = fc
       .tuple(words, fc.constantFrom("", ":", '"', '":'))
@@ -245,7 +284,7 @@ describe("a suggested name in the corrected search", () => {
     const names = fc.oneof(
       fc.array(fc.oneof(words, marked), { minLength: 1, maxLength: 5 }),
       fc
-        .tuple(fc.array(words, { minLength: 1, maxLength: 4 }), joiners, fc.nat())
+        .tuple(fc.array(fc.oneof(words, marked), { minLength: 1, maxLength: 4 }), joiners, fc.nat())
         .map(([rest, joiner, at]) => rest.toSpliced(at % (rest.length + 1), 0, joiner)),
     );
     fc.assert(
@@ -253,6 +292,12 @@ describe("a suggested name in the corrected search", () => {
         names.map((parts) => parts.join(" ")).filter((name) => folded(name) !== ""),
         (name) => {
           const link = wrote(name);
+          // Neither kind of quote mark can hold a name with both, and its plain words read as
+          // something else.
+          if (link === undefined) {
+            expect(name).toMatch(/".*'|'.*"/);
+            return;
+          }
           expect(markFree(link), link).toBe(true);
           expect(findsByName(link, name), link).toBe(true);
         },
@@ -264,6 +309,9 @@ describe("a suggested name in the corrected search", () => {
           ["Circle of Protection: Red"],
           ["Name: Red"],
           ["Fact or Fiction"],
+          ['Meet and Greet "Sisay"'],
+          ["Bounty: Gorra Tash and Silas"],
+          [`Ravens 'Neath "Moonlit" Sky`],
         ],
       },
     );

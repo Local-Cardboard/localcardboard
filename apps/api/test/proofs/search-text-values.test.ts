@@ -425,7 +425,7 @@ describe("a listed word or value", () => {
       [spelling, ...marked(spelling, marks)].flatMap((each) => [each, each.toUpperCase()]);
     expect(
       languages.filter(({ code, spelling }) =>
-        typed(spelling, [" ", "_", "-"]).some((each) => {
+        typed(spelling, [" ", "\u200b", "_", "-", "\u2011"]).some((each) => {
           const read = readLanguage(each);
           return !read.ok || read.value !== code;
         }),
@@ -437,7 +437,7 @@ describe("a listed word or value", () => {
     );
     expect(
       nicknames.filter(({ code, name }) =>
-        typed(name, [" ", "_", "-", ".", "'"]).some(
+        typed(name, [" ", "\u200b", "_", "-", "\u2011", ".", "'"]).some(
           (each) => setNicknameOf(each) !== code || squashed(each) !== name,
         ),
       ),

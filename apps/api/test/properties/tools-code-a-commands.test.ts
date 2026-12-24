@@ -287,14 +287,17 @@ describe.runIf(hasRealPostgres)("npm run search -- --page", () => {
 
   // LOC-94: a page past the last printed "3 cards, page 2 of 1" and succeeded.
   it("prints a page up to the last, and refuses one past it, naming the last and printing nothing (LOC-94)", async () => {
-    // Not past 5e16, where the page's first row is more than Postgres can skip and it prints
-    // the failed query.
-    const past = fc.oneof(fc.integer({ min: -2, max: 2 }), fc.integer({ min: 3, max: 1e6 }));
+    const past = fc.oneof(
+      { arbitrary: fc.integer({ min: -2, max: 2 }), weight: 2 },
+      { arbitrary: fc.integer({ min: 3, max: 1e6 }), weight: 2 },
+      // Past 5e16 the page's first row is more than Postgres can skip.
+      { arbitrary: fc.constantFrom(2 ** 53, 6e16, 1e20), weight: 1 },
+    );
     await fc.assert(
       fc.asyncProperty(totals, past, fc.constantFrom("", "0"), async (total, from, zero) => {
         const last = Math.max(1, Math.ceil(total / PAGE_SIZE));
         const page = Math.max(1, last + from);
-        const ran = await search(["--ids", "--page", `${zero}${page}`, text(total)]);
+        const ran = await search(["--ids", "--page", `${zero}${BigInt(page)}`, text(total)]);
         if (page > last) {
           expect(ran).toEqual({
             status: undefined,
@@ -316,6 +319,7 @@ describe.runIf(hasRealPostgres)("npm run search -- --page", () => {
           [0, 1, ""],
           [0, 0, ""],
           [PAGE_SIZE, 1, ""],
+          [3, 6e16, ""],
         ],
       },
     );

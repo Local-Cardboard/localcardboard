@@ -245,6 +245,12 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
       stdout: "",
       stderr: "search: page 2 isn't a page; the last is page 1\n",
     });
+    // Its first card would be past what Postgres can skip.
+    expect(await search("--page", "100000000000000000", "bolt")).toEqual({
+      status: 1,
+      stdout: "",
+      stderr: "search: page 100000000000000000 isn't a page; the last is page 1\n",
+    });
   });
 
   it("suggests a name when a name search finds no card", async () => {

@@ -209,16 +209,18 @@ describe("a quoted phrase", () => {
 });
 
 describe("a tag name", () => {
-  // Postgres drops those digits and TypeScript keeps them
-  // (test/counterexamples/schema.test.ts).
-  it("is squashed alike in both engines, but for other alphabets' digits", TIMEOUT, async () => {
-    const digit = (point: number) => point > 0x7f && /\p{Nd}/u.test(String.fromCodePoint(point));
-    expect(
-      await readDifferently((c) => sql`squashed_tag_name(${c})`, typed.squashTag, {
-        among: points.filter((point) => !digit(point)),
-        known: true,
-      }),
-    ).toEqual([]);
+  const squashed = (name: SQL) => sql`squashed_tag_name(${name})`;
+
+  it("is squashed alike in both engines, other alphabets' digits dropped", TIMEOUT, async () => {
+    expect(await readDifferently(squashed, typed.squashTag, { known: true })).toEqual([]);
+    expect(typed.squashTag("ramp２")).toBe("ramp");
+  });
+
+  it("is squashed one letter at a time, a word's last Σ too", async () => {
+    const [row] = await database.rows<{ tag: string }>(
+      sql`SELECT ${squashed(sql`${"ΟΔΟΣ"}::text`)} AS tag`,
+    );
+    expect(typed.squashTag("ΟΔΟΣ")).toBe(row!.tag);
   });
 });
 

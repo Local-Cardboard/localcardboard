@@ -600,6 +600,24 @@ describe("with a daemon that sends a suggest reply this code can't read", () => 
   });
 });
 
+describe("with a daemon that offers two names alike but for their capitals", () => {
+  // search-names.test.ts has Postgres's answer.
+  it("suggests the first by its characters, as Postgres does", async () => {
+    const names = ["Zurgo and Xa", "Zurgo And Xa"];
+    const nothing = { total: 0, leftOut: 0, rows: [], images: [], areaShops: [], dym: names };
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async () => {
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        expect(await search(database.db, { text: "zurgo xa ad" })).toMatchObject({
+          didYouMean: { name: "Zurgo And Xa" },
+        });
+      },
+      { search: nothing },
+    );
+  });
+});
+
 describe("with a socket named by digits alone", () => {
   it("looks for a socket file of that name, never a TCP port", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "12345");
@@ -626,6 +644,10 @@ const SEARCHES: SearchRequest[] = [
     ...["mv!=1.00000000000000001", "mv=0.99999999999999999", "mv=1.00000000000000000"],
     // A quoted phrase's capitals fold one letter at a time on both sides: İ is i (LCB-159).
     ...['"LIGHTNING BOLT"', '"İ"', 'name:"İ" t:instant'],
+    // So do a set's code and a border.
+    ...["s:İKO", "b:İNV", "in:İKO", "date=İKO", "border:sİlver"],
+    // pg_trgm takes ² for no part of a word.
+    "sol² rin²",
   ].map((text) => ({ text })),
   ...[
     ...["sol ring", "is:foil", "shop:downtown", "shop:okc", "shopprice<3 lang:en"],

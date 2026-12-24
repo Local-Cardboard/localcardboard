@@ -104,6 +104,12 @@ describe("m: (mana cost)", () => {
     expect(await names("m:xgu")).toEqual(["Nissa, Steward of Elements"]);
   });
 
+  it("ignores a space or a line break in quotes, as any other unknown symbol", async () => {
+    for (const space of [" ", "\n", "\r", "\u2028"]) {
+      await expectIgnored(`m:"w${space}w"`, `m: unknown card symbol "${space}"`);
+    }
+  });
+
   it("takes braced split symbols, in either order, and only matches the same symbol", async () => {
     expect(await names("m:{2/G}")).toEqual(["Reaper King"]);
     expect(await names("m:{G/W}{G/W}")).toEqual(["Kitchen Finks"]);

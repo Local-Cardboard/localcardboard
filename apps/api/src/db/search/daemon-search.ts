@@ -2,6 +2,7 @@ import {
   escapesAsRead,
   foldAeLigature,
   holdsControlCharacter,
+  lettersLowered,
   marksAsRead,
   nameLettersAsRead,
   nameWordAsMatched,
@@ -287,8 +288,12 @@ class Query {
       return { op: "strcol", col: "foldedArtist", m: { k: "inc", s: foldName(t.value) } };
     },
     artists: (_, t) => numberOp("artistCount", t.comparison, aNumber(t)),
-    wm: (_, t) => ({ op: "tupleHas", col: "watermarks", s: foldAeLigature(t.value).toLowerCase() }),
-    border: (_, t) => ({ op: "strcol", col: "border", m: { k: "eq", s: t.value.toLowerCase() } }),
+    wm: (_, t) => ({
+      op: "tupleHas",
+      col: "watermarks",
+      s: lettersLowered(foldAeLigature(t.value)),
+    }),
+    border: (_, t) => ({ op: "strcol", col: "border", m: { k: "eq", s: lettersLowered(t.value) } }),
     c: (q, t) => q.colourCondition(t),
     id: (q, t) => q.colourCondition(t),
     produces: (q, t) => q.producedManaCondition(t),
@@ -382,7 +387,7 @@ class Query {
     if (term.form === "regex") return inside();
     const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
     if (typed === null) return constant(F);
-    const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
+    const type = lettersLowered(typed.replace(/\s+/g, " ").trim());
     if (!this.tables.cardTypes.has(type)) return inside();
     const types = typesFoundBy(type);
     return {
@@ -436,7 +441,7 @@ class Query {
     let first: number | null;
     let last: number | null;
     if (period === undefined) {
-      const lowered = term.value.toLowerCase();
+      const lowered = lettersLowered(term.value);
       first = last = TODAY.has(lowered) ? this.today : this.setReleaseDay(lowered);
     } else {
       first = dayOfIso(period.first);
@@ -465,13 +470,13 @@ class Query {
     }
     const typed = escapesAsRead(term.value);
     if (typed === null) return constant(F);
-    return { op: "strcol", col: "collectorNumber", m: { k: "cn", s: typed.toLowerCase() } };
+    return { op: "strcol", col: "collectorNumber", m: { k: "cn", s: lettersLowered(typed) } };
   }
 
   private setCodeCondition(term: Term): Op {
     const typed = readValue(setsNamed(term.value), "s");
     const values = typed.map((v) => foldAeLigature(valueAsRead("s", v)));
-    const codes = new Set(values.map((v) => v.toLowerCase()));
+    const codes = new Set(values.map(lettersLowered));
     const { code } = this.tables.meta.sets;
     for (const named of setsOf(this.tables.meta.sets, values, (m, n) => code[m] === code[n]))
       codes.add(named);
@@ -615,7 +620,7 @@ class Query {
     },
     date: (q, term) => {
       if (readDate(term.value) !== undefined || TODAY.has(term.value.toLowerCase())) return [];
-      const code = term.value.toLowerCase();
+      const code = lettersLowered(term.value);
       const sets = q.tables.meta.sets;
       const known = sets.code.some((c, k) => c === code && sets.current[k] === 1);
       return [{ known, reason: `date: "${term.value}" isn't a date or a set code` }];
@@ -715,8 +720,7 @@ function bestFace(typedWords: string, names: string[]): string | undefined {
         !best ||
         score > best.score ||
         (score === best.score &&
-          (folded < best.folded ||
-            (folded === best.folded && face.localeCompare(best.face, "en-US") < 0)));
+          (folded < best.folded || (folded === best.folded && face < best.face)));
       if (sooner) best = { face, score, folded };
     }
   }

@@ -178,6 +178,12 @@ describe("opening a card without shop stock", () => {
     },
   );
 
+  it("names the printing it can't select in lower case, as every ID, however it was typed", async () => {
+    expect(await open(card, `printing=${delverId.toUpperCase()}`, 409)).toMatchObject({
+      requestedPrintingId: delverId,
+    });
+  });
+
   it.each([hidden, missing, other, syntheticId(99)])(
     "does not open hidden or unknown %s",
     async (id) => {

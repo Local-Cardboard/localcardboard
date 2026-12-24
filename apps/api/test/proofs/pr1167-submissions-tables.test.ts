@@ -495,7 +495,7 @@ describe("one order of a deck's needs", () => {
   });
 });
 
-// nameWordAsMatched before #1167 made it faster.
+// nameWordAsMatched before #1167 made it faster, but for Σ, which it left as ς at a word's end.
 const DROPPED = new Set(` !"$%&'()*,-./:;<>?@[\\]_\`{|}…«»¿¡®꞉、–—‘’“”\u0085\u200b\u2011`);
 function nameWordBefore(value: string): string {
   const folded = [...value.normalize("NFC")]
@@ -507,6 +507,7 @@ function nameWordBefore(value: string): string {
         : character,
     )
     .join("")
+    .replaceAll("Σ", "σ")
     .toLowerCase();
   const characters = [...folded];
   return characters

@@ -48,21 +48,6 @@ describe("a search on Postgres", () => {
     expect(either.sort()).toEqual((await numbers(db, "mv>=0")).sort());
   };
 
-  // The kept warnings are looked up in a plain object, which has names of its own.
-  it.fails("answers a word it doesn't know, whatever the word", async () => {
-    await expect(engine.search(database.db, { text: "__proto__!=x" })).resolves.toMatchObject({
-      ok: true,
-      warnings: [],
-    });
-  });
-
-  it.fails("gives each warning a kind and a reason", async () => {
-    const { warnings } = await engine.search(database.db, { text: "constructor<=x" });
-    for (const warning of warnings) {
-      expect(warning).toMatchObject({ kind: expect.any(String), reason: expect.any(String) });
-    }
-  });
-
   // is: words already count a missing format as neither legal nor banned (is-words.ts).
   it.fails.each(["f", "banned", "restricted"])(
     "finds a printing with %s: or with a minus sign when its card data lacks the format",
@@ -164,12 +149,6 @@ describe("a search on Postgres", () => {
         );
         expect(await pictured()).toEqual(before);
       },
-    );
-  });
-
-  it.fails("refuses a page number too large to read, not with a Postgres error", async () => {
-    await expect(engine.search(database.db, { text: "shock", page: 1e18 })).rejects.toBeInstanceOf(
-      RangeError,
     );
   });
 });
