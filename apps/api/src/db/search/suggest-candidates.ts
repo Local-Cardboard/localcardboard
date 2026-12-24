@@ -290,10 +290,11 @@ function infix(plan: SuggestPlan, pass: SQL): SQL[] {
       LEFT JOIN LATERAL (SELECT k.row_ids FROM ${cardNameMwkey} AS k WHERE k.k = t.key LIMIT 1)
         AS k ON TRUE
       ORDER BY coalesce(cardinality(k.row_ids), 0), t.ord LIMIT 1)`,
+    // A run's names are kept in named_rank order, so this stops at the last one it lists.
     sql`x AS (SELECT i.row_id, i.named_rank
-      FROM x_run CROSS JOIN unnest(x_run.row_ids) AS r (row_id)
+      FROM unnest((SELECT row_ids FROM x_run)) WITH ORDINALITY AS r (row_id, ord)
       ${rowById(sql`r.row_id`)}
-      WHERE ${holds} AND ${pass} ORDER BY i.named_rank LIMIT ${lit(LIST_SIZE.infix)})`,
+      WHERE ${holds} AND ${pass} ORDER BY r.ord LIMIT ${lit(LIST_SIZE.infix)})`,
   ];
 }
 
