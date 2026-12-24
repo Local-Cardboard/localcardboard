@@ -342,6 +342,7 @@ describe("the line for deck checks", () => {
           for (const { event, running, waiting } of follow(events)) {
             if (event.kind !== "arrives") continue;
             const { post, at } = event;
+            const order = events.indexOf(event);
             const places = [...running, ...waiting].filter(
               (other) => sent[other]!.address === sent[post]!.address,
             );
@@ -351,7 +352,10 @@ describe("the line for deck checks", () => {
               expect(answerTo(events, post)!.refusal).toBe("busy");
             } else if (running.size < PLACES) {
               expect(now).toContain("starts");
-            } else {
+            } else if (
+              !events.some((other, n) => other.kind === "ends" && other.at === at && n > order)
+            ) {
+              // Unless a check ends at the same moment, it waits.
               expect(now).toEqual(["arrives"]);
             }
           }
@@ -366,6 +370,17 @@ describe("the line for deck checks", () => {
                 address: index === 4 ? 1 : 0,
                 spelling,
               })),
+            ],
+            // The fifth waits for the first to end, then ends just after the sixth arrives.
+            [
+              [
+                { after: 0, takes: 75, address: 0 },
+                { after: 0, takes: 76, address: 1 },
+                { after: 0, takes: 76, address: 1 },
+                { after: 0, takes: 76, address: 2 },
+                { after: 0, takes: 0, address: 2 },
+                { after: 75, takes: 0, address: 3 },
+              ],
             ],
           ],
         },
