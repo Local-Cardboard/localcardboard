@@ -207,9 +207,8 @@ describe.runIf(hasRealPostgres)("the search daemon's tests", () => {
   it("each find the once-a-minute warning unused, in every order", async () => {
     const tests = [
       collected.named("answers from Postgres by default, warning once a minute"),
-      collected.named(
-        "answers from Postgres and says once a minute that the daemon ran out of time",
-      ),
+      collected.named("answers from Postgres and says once a minute why the second reader failed"),
+      collected.named("gives Postgres the rest and says so once a minute"),
       collected.named("fails with the daemon's error when LCB_SEARCH_FALLBACK is off"),
       collected.named("leaves a search in a caller's transaction to Postgres"),
     ];
