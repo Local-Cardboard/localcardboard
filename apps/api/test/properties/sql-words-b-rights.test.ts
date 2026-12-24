@@ -335,7 +335,7 @@ describe("the rights the database guide gives the role that runs the imports (#1
       SELECT row_number() OVER ()::int AS line, (value->>'oracle_id')::uuid AS oracle_id,
         value->'ruling' AS ruling
       FROM jsonb_array_elements(${JSON.stringify(lines)}::text::jsonb)`);
-    await applyRulings(db, { allowMissing: true });
+    await applyRulings(db, { allowMissing: true, oddRecords: [] });
     await readWantedSymbols(db, { force: false });
     const stagedSymbols = sql.identifier(SET_SYMBOL_STAGING.symbols.name);
     await db.execute(sql`CREATE TEMP TABLE ${stagedSymbols} ON COMMIT DROP AS

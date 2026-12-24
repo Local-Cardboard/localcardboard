@@ -156,6 +156,57 @@ describe("rulings", () => {
     expect((await stored()).every(({ rulings }) => rulings.length === 1)).toBe(true);
   });
 
+  it("keeps a card's whole list when one of its lines is odd, and follows the file for the rest", async () => {
+    const [half, orphan] = [syntheticId(901), syntheticId(902)];
+    const stored = async () => {
+      const cards = await database.db.select().from(cardRulings);
+      const texts = cards.map(({ oracleId, rulings }) => [
+        oracleId,
+        rulings.map(({ text }) => text),
+      ]);
+      return Object.fromEntries(texts) as Record<string, string[]>;
+    };
+    const { load, nextDay } = fakeRulings([
+      ...[line(BOLT, "2024-01-01", "One."), line(BOLT, "2024-01-02", "Two.")],
+      ...[line(PLAIN, "2024-01-01", "Plain one."), line(PLAIN, "2024-01-02", "Plain two.")],
+      line(orphan, "2024-01-01", "Orphan."),
+      ...others(60),
+    ]);
+    await load();
+    const before = await stored();
+
+    // Half has no rulings yet, and Orphan's one line no longer says whose it is.
+    const orphans = line(orphan, "2024-01-01", "Orphan.").replace(orphan, "?");
+    nextDay([
+      ...[line(BOLT, "2024-01-01", "One.", "judge"), line(BOLT, "2024-01-03", "Three.")],
+      line(PLAIN, "2024-01-02", "Plain two."),
+      ...[line(half, "someday", "Half one."), line(half, "2024-01-02", "Half two.")],
+      orphans,
+      ...others(60),
+    ]);
+    expect(await load()).toMatchObject({
+      status: "succeeded",
+      counts: {
+        oddRecords: [{ id: BOLT }, { id: half }, { problem: expect.stringContaining("oracle_id") }],
+        ...{ cardsAdded: 0, cardsChanged: 1, cardsRemoved: 1 },
+      },
+    });
+    const { [orphan]: _, ...rest } = before;
+    expect(await stored()).toEqual({ ...rest, [PLAIN]: ["Plain two."] });
+
+    nextDay([
+      line(BOLT, "2024-01-03", "Three."),
+      line(PLAIN, "2024-01-02", "Plain two."),
+      ...[line(half, "2024-01-01", "Half one."), line(half, "2024-01-02", "Half two.")],
+      ...others(60),
+    ]);
+    expect(await load()).toMatchObject({ counts: { cardsAdded: 1, cardsChanged: 1 } });
+    expect(await stored()).toMatchObject({
+      [BOLT]: ["Three."],
+      [half]: ["Half one.", "Half two."],
+    });
+  });
+
   it("skips and reports odd lines, and refuses a file in another format", async () => {
     const odd = [
       line(BOLT, "someday", "No date."),

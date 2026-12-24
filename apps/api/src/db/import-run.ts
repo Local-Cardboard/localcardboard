@@ -1,7 +1,7 @@
 import { and, desc, eq, lte, max, sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
-import { rows, type Db } from "./query";
+import { count, rows, type Db } from "./query";
 import { importRun, importStatus, searchPublication } from "./schema";
 import { createStaging, type ImportDb, type Stager, type StagingTable } from "./staging";
 
@@ -26,6 +26,16 @@ async function newestLoadedFileDate(db: Db, source: string): Promise<Date | null
   return newest?.fileUpdatedAt ?? null;
 }
 
+async function isLoaded(
+  db: Db,
+  source: Pick<ImportSource<SourceFile, never>, "name" | "readAgain">,
+  date: Date,
+): Promise<boolean> {
+  const newest = await newestLoadedFileDate(db, source.name);
+  if (!newest || date > newest) return false;
+  return date < newest || !(await source.readAgain?.(db, date));
+}
+
 export async function lastSucceededCount(
   db: Db,
   source: string,
@@ -39,6 +49,36 @@ export async function lastSucceededCount(
     .limit(1);
   const value = last?.counts[key];
   return typeof value === "number" ? value : null;
+}
+
+/**
+ * The ID of a source's newest success whose counts match a JSON path, or 0. A source saves one
+ * run at a time, so a later success has a higher ID.
+ */
+export function newestSuccessWith(db: Db, source: string, path: string): Promise<number> {
+  return count(
+    db,
+    sql`SELECT max(${importRun.id}) AS n FROM ${importRun}
+        WHERE ${importRun.source} = ${source} AND ${importRun.status} = 'succeeded'
+          AND ${importRun.counts} @? ${path}::text::jsonpath`,
+  );
+}
+
+/**
+ * The newest run ID that a source's loads of a file of this date logged under a count, or 0. A
+ * load by an older version logged none and stands in with its own ID.
+ */
+export function newestRunSeen(db: Db, source: string, date: Date, key: string): Promise<number> {
+  const loads = and(
+    eq(importRun.source, source),
+    eq(importRun.status, "succeeded"),
+    eq(importRun.fileUpdatedAt, date),
+  );
+  return count(
+    db,
+    sql`SELECT max(coalesce((${importRun.counts}->>${key}::text)::int, ${importRun.id})) AS n
+        FROM ${importRun} WHERE ${loads}`,
+  );
 }
 
 /** The last run of a source to log a problem with each symbol, by the name it was logged under. */
@@ -96,6 +136,8 @@ export interface ImportSource<
     file: File,
     flags: { allowMissing: boolean },
   ): Promise<ImportSave<UnchangedCounts>>;
+  /** Whether to load the file again though the newest load's had the same date. */
+  readAgain?(db: Db, date: Date): Promise<boolean>;
   readSoFar(): Record<string, unknown>;
 }
 
@@ -178,8 +220,7 @@ export async function runImport<
         `the file is dated ${updatedAt.toISOString()}, over a day in the future; nothing was changed`,
       );
     }
-    const newest = updatedAt && !flags.force && (await newestLoadedFileDate(db, source.name));
-    if (updatedAt && newest && updatedAt.getTime() <= newest.getTime()) {
+    if (updatedAt && !flags.force && (await isLoaded(db, source, updatedAt))) {
       const { saveUnchanged } = source;
       if (saveUnchanged) await createStaging(db, source.staging);
       return saveWithRow(

@@ -360,9 +360,10 @@ const REPORTS = {
       keptFromBefore: n,
       notInCatalogue: n,
       finishNotOnPrinting: n,
+      readAgain: fc.constantFrom(true, undefined),
     }),
     labels: ["MTGJSON build", "ID rows", "price rows", "TCGplayer rows", "odd records"],
-    runLabels: ["prices", "skipped", "odd"],
+    runLabels: ["read again", "prices", "skipped", "odd"],
   },
   "import:scryfall": {
     check: fc.record({
