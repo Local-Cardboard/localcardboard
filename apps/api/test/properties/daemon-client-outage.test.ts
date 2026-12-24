@@ -216,6 +216,8 @@ describe("every route that reads Postgres", () => {
 
   it("answers 503 for any DATABASE_URL it can't use, and repeats no part of it (#978)", async () => {
     const part = fc.string({ unit: fc.constantFrom(..."ab1:/@?&=% ."), maxLength: 12 });
+    // `a::` and `1.1.1.1` aren't looked up, so a connection to one would leave this machine.
+    const numbers = /::|\d+(?:\.\d+){3}/;
     const unusable = fc.oneof(
       // Whatever a mistyped setting holds. Some of it starts as a Postgres address does.
       fc
@@ -227,7 +229,8 @@ describe("every route that reads Postgres", () => {
           part,
           part,
         )
-        .map(([scheme, before, after]) => `${scheme}${before}${SECRET}${after}`),
+        .map(([scheme, before, after]) => `${scheme}${before}${SECRET}${after}`)
+        .filter((url) => !numbers.test(url)),
       fc
         .tuple(
           fc.constantFrom("postgres", "postgresql"),
