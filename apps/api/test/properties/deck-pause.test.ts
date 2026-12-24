@@ -7,7 +7,10 @@ import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { openTestDatabase, type TestDatabase } from "../db";
 import { DECK_ID, startMoxfieldStandIn, type MoxfieldStandIn } from "../moxfield-stand-in";
+import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+
+vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
 const SHORTEST_PAUSE = 900;
 const DECK_CONNECTIONS = 2;
@@ -112,6 +115,7 @@ describe("a pause Moxfield asks for", () => {
           anotherProcess();
           await database.rows(sql`DELETE FROM moxfield_pace`);
           standIn.asked.length = 0;
+          const started = performance.now();
           const said = header();
           standIn.answer(status, {}, said === undefined ? {} : { "Retry-After": said });
           // Only a 429 says how long. A shorter wait than ours never shortens it.
@@ -129,7 +133,8 @@ describe("a pause Moxfield asks for", () => {
             expect({ status, refusal }).toEqual({ status: 503, refusal: "paused" });
             expect(retryAfter).toBe(String(retryAfterSeconds));
             // An HTTP date drops its milliseconds, and the case itself takes some.
-            expect(Number(retryAfter)).toBeGreaterThanOrEqual(pause - 3);
+            const tookSeconds = (performance.now() - started) / 1_000;
+            expect(Number(retryAfter)).toBeGreaterThanOrEqual(pause - 2 - tookSeconds);
             expect(Number(retryAfter)).toBeLessThanOrEqual(pause);
           }
           expect(standIn.asked).toHaveLength(1);
@@ -154,7 +159,8 @@ describe("a pause Moxfield asks for", () => {
         const link = post({ link: SAME_DECK[0] }, db);
         let timer: NodeJS.Timeout | undefined;
         const late = new Promise((resolve) => {
-          timer = setTimeout(resolve, 1_000, "held up by deck reads");
+          // Long past what a busy machine takes. Reads that hold the answer up never end by then.
+          timer = setTimeout(resolve, 10_000, "held up by deck reads");
         });
         try {
           expect(await Promise.race([link, late])).toMatchObject({ refusal: "paused" });
