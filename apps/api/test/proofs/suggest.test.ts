@@ -665,7 +665,7 @@ describe("an answer", () => {
   const candidates = fc
     .record({
       rows: fc.array(row, { minLength: 1, maxLength: 40 }),
-      picks: fc.array(fc.array(fc.nat(39), { maxLength: 40 }), { minLength: 7, maxLength: 7 }),
+      picks: fc.array(fc.array(fc.nat(39), { maxLength: 40 }), { minLength: 8, maxLength: 8 }),
       spacedPrefix: fc.boolean(),
       flags: fc.array(fc.boolean(), { minLength: 40, maxLength: 40 }),
     })
@@ -683,8 +683,8 @@ describe("an answer", () => {
         spacedPrefix,
         acronyms: list(4).map((i) => ({ row: rows[i]!, spoken: flags[i]! })),
         words: list(5).map((i) => ({ row: rows[i]!, list: lists[i % 4]!, whole: flags[i]! })),
-        infix: picked(2),
-        pool: list(6).map((i, place) => ({ row: rows[i]!, score: 1000 - place, firstWord: null })),
+        infix: picked(6),
+        pool: list(7).map((i, place) => ({ row: rows[i]!, score: 1000 - place, firstWord: null })),
       };
     });
 
@@ -697,7 +697,7 @@ describe("an answer", () => {
         const { names, confident } = rank(planFor(text), lists, every);
         const rows = [...lists.pool, ...lists.words, ...lists.acronyms]
           .map((hit) => hit.row)
-          .concat(lists.exact, lists.prefix, lists.sharedFaces, lists.theStripped);
+          .concat(lists.exact, lists.prefix, lists.sharedFaces, lists.theStripped, lists.infix);
         const faceKeys = names.map(({ cardKey, name, face }) => {
           const kinds = rows
             .filter((row) => row.cardKey === cardKey && row.name === name && row.face === face)
