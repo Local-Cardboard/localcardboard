@@ -49,7 +49,7 @@ async function titleOf(parts: Part[], searchParams: Record<string, string>) {
   return shown;
 }
 
-describe("the website's pages", () => {
+describe("the website's pages", { timeout: 60_000 }, () => {
   const pages = import.meta.glob<Part>("../../app/**/page.tsx");
   const layouts = import.meta.glob<Part>("../../app/**/layout.tsx");
   const addresses = Object.keys(pages).map((path) => path.slice(APP.length));

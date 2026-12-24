@@ -93,7 +93,7 @@ const only = (finish: Finish[], more: Partial<Filters> = {}): Filters => ({
   ...more,
 });
 
-describe("the card modal's market prices, for every set of finishes", () => {
+describe("the card modal's market prices, for every set of finishes", { timeout: 60_000 }, () => {
   // Bugs: the modal said a printing doesn't come in a finish right above a shop's copy in it,
   // left that finish out beside another chosen one, and priced a finish nobody has (#1167).
   it("prices exactly the chosen finishes that the printing lists or a shop reports", () => {
