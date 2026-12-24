@@ -281,9 +281,11 @@ describe("one turn at Scryfall", () => {
     const check = async ({ early, act, late, answer, reused }: (typeof cases)[number]) => {
       const what = `${early}, then ${late}${reused ? ", on a used connection" : ""}`;
       const { state, sockets, port } = await standIn();
-      const open = () => scryfallTransport.open("http://127.0.0.1/", {}, { port }, undefined, 40);
+      const open = (timeoutMs = 40) =>
+        scryfallTransport.open("http://127.0.0.1/", {}, { port }, undefined, timeoutMs);
       if (reused) {
-        expect(await settled(open(), () => {}), what).toBe("answered");
+        // This one must be answered, so a busy machine gets longer than the 40 ms.
+        expect(await settled(open(5000), () => {}), what).toBe("answered");
         await turnOfLoop();
         state.heads = 0;
       } else {
