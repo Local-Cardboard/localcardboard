@@ -85,7 +85,7 @@ systemctl start lcb-search-publish.service
 
 Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds. To rehearse on a [box](#the-rehearsal-box), link `/opt/localcardboard/current` to `/checkout` and use the [recovery seed](#prepare-the-copy).
 
-**Releasing an update.** After installing and building the release and migrating, [rebuild the search snapshot](database.md#build-a-snapshot-directly) with the `systemd-run` command above, restart `lcb-searchd.service` and `lcb-player-api.service`, then start `lcb-search-publish.service`. Do it on every release. A release can change a land list or what an `is:` word finds without changing the data, and publishing alone then says `idle` and leaves the daemon on the old answers.
+**Releasing an update.** After installing and building the release and migrating, [rebuild the search snapshot](database.md#build-a-snapshot-directly) with the `systemd-run` command above. Stop and start `lcb-searchd.service` and wait for its socket with the `timeout` line above. After a `restart` the old socket file is still there, so that line wouldn't wait. Then restart `lcb-player-api.service` and start `lcb-search-publish.service`. Do it on every release. A release can change a land list or what an `is:` word finds without changing the data, and publishing alone then says `idle` and leaves the daemon on the old answers.
 
 **Nightly imports.** No schedule exists yet. Make each one a `Type=oneshot` service with `Before=lcb-search-publish.service` and a `TimeoutStartSec`. The publisher then waits for an import that is still running, whether it succeeds or exits 1. Finish them before 4:30 am. Daytime imports still hold a full build.
 
@@ -279,7 +279,7 @@ A rejected file takes precedence over a missed delivery. A failed run of a file 
 
 Unit state alone cannot identify the revision. For a stopped or failed unit the check rereads the save and retries once if it changed. If it changes again and the check fails, history stays intact. Recheck after import.
 
-For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection started after the save finished takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
+For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection of a newer file, logged after the save, takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
 
 Inside the box, copy a current fixture to `/srv/stock/rehearsal-shop.json` with `cp -p` to preserve arrival time. Retry **through the service**. A direct run can leave a stale `failed` state and a false `failed-refresh`. Starting an active unit won't launch another import. An unchanged file preserves `receivedAt` and `savedAt` but can finish pending publication.
 

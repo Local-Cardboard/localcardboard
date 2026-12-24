@@ -88,6 +88,7 @@ it.runIf(linux).for([
   ["releases a database change only from the build that was tried on it", "another-build"],
   ["migrates only to what main has once it holds the lock", "migrate-after-wait"],
   ["runs none of the guide's steps while an update is unfinished", "unfinished-update"],
+  ["records no check if an update starts while the guide waits for the IDs", "record-after-wait"],
   ["lets no manual rollback start during an update", "rollback-beside-run"],
   ["keeps a checked release live when a folder is in a record's place", "folder-as-record"],
   ["releases the fix for a running release that a killed update left on hold", "broken-on-hold"],

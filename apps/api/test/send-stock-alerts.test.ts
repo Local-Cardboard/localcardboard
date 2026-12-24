@@ -237,7 +237,25 @@ describe("a shop's file", () => {
     ]);
   });
 
-  // Four records, all sent. The new one has the time of the last of them.
+  // The server went back to it for a while, or the clock was set back while it ran. It counted a
+  // record with an earlier one's time as a millisecond later.
+  it.each<[string, string[], string, boolean]>([
+    ["records with an ID", ["12:01:00.000", "12:06:00.000"], "12:06:00.000", true],
+    ["records that share a time", ["12:01:00.000", "12:01:00.000"], "12:01:00.001", false],
+    ["a record dated before the last", ["18:01:00.000", "12:06:00.000"], "12:06:00.000", false],
+  ])("goes on after an older version sent %s", async (_, times, through, ids) => {
+    for (const [n, time] of [...times, times[0]!].entries()) {
+      const row = line(slug, n % 2 ? "recovery" : "alert", `2026-11-01T${time}Z`);
+      append(slug, ids ? { id: `id-${n + 1}`, ...row } : row);
+    }
+    const sentThrough = `2026-11-01T${through}Z`;
+    writeFileSync(progress(), JSON.stringify({ sentThrough, triedAt: null, failures: 0 }));
+    await runs(0, 2);
+    expect(received.map(({ state }) => state)).toEqual(["alerting"]);
+  });
+
+  // Four records, all sent. The new one has the time of the last of them while that one is left,
+  // or else a time just before it.
   it.each([4, 3, 2, 0])(
     "repeats nothing of an older version's when its first %i records are left",
     async (left) => {
@@ -247,7 +265,8 @@ describe("a shop's file", () => {
       const sentThrough = at[3]!;
       writeFileSync(progress(), JSON.stringify({ sentThrough, triedAt: sentThrough, failures: 0 }));
       keep(0, left);
-      record(slug, left % 2 ? "recovery" : "alert", sentThrough);
+      const time = left === 4 ? sentThrough : "2026-11-01T12:15:59.999Z";
+      record(slug, left % 2 ? "recovery" : "alert", time);
       await runs(20, 24);
       expect(notices()).toEqual([
         left % 2 ? [`stock:test-downtown:${at[2]}`, "ok"] : [uid, "alerting"],

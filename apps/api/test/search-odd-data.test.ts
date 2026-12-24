@@ -44,7 +44,7 @@ const printings = [
   printing(3, "Null Cost", { mana_cost: null }),
   printing(4, "Dated Number", { collector_number: "20261231001" }),
   printing(5, "Unlisted Layout", {
-    ...{ layout: "new_layout", flavor_text: undefined },
+    ...{ layout: "new_layout", flavor_text: "Seen before." },
     card_faces: [face({}), face({ flavor_text: "Seen before." })],
   }),
   printing(6, "Lim-Du\u0302l's Vault"),
