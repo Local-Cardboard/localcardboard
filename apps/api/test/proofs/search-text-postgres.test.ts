@@ -37,6 +37,7 @@ import { full, LONG, type Printing, printingsIn, textsOf } from "./search-text-c
 // - The change check (src/db/search-edits.ts) watches every table the snapshot reads.
 // - Brackets in a pattern end where Postgres and the daemon end them (bracketEnd in
 //   src/lib/search/patterns.ts).
+// - The player's own groups keep their numbers after a \smr, which adds one.
 // - Numbers, dates before the year 1 and the deepest search are ones Postgres takes.
 // - The daemon gives the page Postgres gives for each display option, and leaves a search it
 //   can't read to Postgres (src/db/search/order.ts, representative.ts and daemon-search.ts).
@@ -341,6 +342,45 @@ describe("a pattern's brackets", () => {
   });
 });
 
+describe("a pattern's groups", () => {
+  const PIECES = [
+    ...["a", "2", "(a)", "(b|2)", "(?:(b))", "(?:(a)|b)", "(?=(a))", "(?!(b))", "(?#(a)"],
+    ...["[()]", "\\(", "\\1", "\\2", "\\12", "?"],
+  ];
+
+  // \smr adds a group before the player's own, which must still go by the numbers they gave.
+  // Left out is a pattern Postgres refuses, as one with a \1 and no group.
+  it("keep their numbers after a \\smr", LONG, async () => {
+    await database.rows(sql`CREATE FUNCTION pg_temp.matches_of(pattern text, start text, held jsonb)
+      RETURNS text LANGUAGE plpgsql AS $$ BEGIN
+        RETURN (SELECT string_agg((start || body ~ pattern)::int::text, '' ORDER BY place)
+          FROM jsonb_array_elements_text(held) WITH ORDINALITY AS t(body, place));
+        EXCEPTION WHEN invalid_regular_expression THEN RETURN NULL; END $$`);
+    const texts = JSON.stringify(textsOf([..."ab2(\n"], 3));
+    const patterns = textsOf(PIECES, full ? 4 : 3);
+    const broken: string[] = [];
+    let taken = 0;
+    for (let k = 0; k < patterns.length; k += 5_000) {
+      const batch = patterns
+        .slice(k, k + 5_000)
+        .map((pattern) =>
+          [`\\A(?:${pattern})\\Z`, `\\A\\smr(?:${pattern})\\Z`].map(postgresPattern),
+        );
+      const rows = await database.rows<{ pattern: string; same: boolean; found: boolean }>(sql`
+        SELECT pair ->> 0 AS pattern, alone IS NOT DISTINCT FROM later AS same, alone LIKE '%1%' AS found
+        FROM jsonb_array_elements(${JSON.stringify(batch)}::text::jsonb) AS pair,
+          pg_temp.matches_of(pair ->> 0, '', ${texts}::text::jsonb) AS alone,
+          pg_temp.matches_of(pair ->> 1, '{W}{W}', ${texts}::text::jsonb) AS later
+        WHERE alone IS NOT NULL`);
+      broken.push(...rows.filter((row) => !row.same).map((row) => row.pattern));
+      taken += rows.filter((row) => row.found).length;
+    }
+    await database.rows(sql`DROP FUNCTION pg_temp.matches_of(text, text, jsonb)`);
+    expect(broken.slice(0, 20)).toEqual([]);
+    expect(taken).toBeGreaterThan(full ? 10_000 : 500);
+  });
+});
+
 // Each level takes 3 characters: (((a a)a)a)a. The innermost pair makes one more.
 const nested = (levels: number) => `${"(".repeat(levels)}a a${")a".repeat(levels)}`;
 
@@ -463,12 +503,5 @@ describe.skipIf(gate.skip)("the search daemon", () => {
 
     vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await onDaemon(nested(100), "")).toEqual(await onPostgres("a"));
-  });
-
-  // Expected to fail, as Postgres reads \smr2 as \12, a line break
-  // (test/counterexamples/search-text.test.ts). Make it a plain test when it goes red.
-  it.fails("reads a digit after \\smr as Postgres does", async () => {
-    const text = "o:/\\smr2/ include:unstocked";
-    expect(await onDaemon(text)).toEqual(await onPostgres(text));
   });
 });

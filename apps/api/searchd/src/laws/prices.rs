@@ -304,20 +304,8 @@ fn prices_compare_with_typed_numbers_exactly() {
     }
 }
 
-/// A number as `ExactNumber` can read it: every digit of a double, which Rust writes out
-/// exactly when asked for enough of them.
-fn exactly(v: f64) -> String {
-    let text = format!("{v:.1074}");
-    let text = text.trim_end_matches('0');
-    if text.ends_with('.') {
-        format!("{text}0")
-    } else {
-        text.to_owned()
-    }
-}
-
-/// Doubles of every size, each against its own exact digits, a number just past it, one
-/// just short of it, and its neighbours.
+/// Doubles of every size, each against the shortest decimal that reads back as it, a number
+/// just past that, one just short of it, and its neighbours.
 #[test]
 fn stats_compare_with_typed_numbers_exactly() {
     let mut next = random(37);
@@ -335,14 +323,17 @@ fn stats_compare_with_typed_numbers_exactly() {
                 continue;
             }
             for v in [v, -v] {
-                let typed = exactly(v);
+                let mut typed = v.to_string();
+                if !typed.contains('.') {
+                    typed.push_str(".0");
+                }
                 let grown = if v < 0.0 {
                     Ordering::Greater
                 } else {
                     Ordering::Less
                 };
                 assert_eq!(number(&typed).cmp_f64(v), Some(Ordering::Equal), "{v:e}");
-                // One more digit takes the number away from 0, past the double.
+                // One more digit takes the number away from 0, past that decimal.
                 assert_eq!(
                     number(&format!("{typed}1")).cmp_f64(v),
                     Some(grown),

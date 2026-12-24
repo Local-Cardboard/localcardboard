@@ -8,7 +8,7 @@ use crate::layout::{COLOUR_MASKS, CardIndex, CardSections, TRI_FALSE, TRI_NULL, 
 use crate::postings::{Builder, push_once};
 use crate::query::name_index::{character, plain_tri};
 use crate::query::{get, set};
-use crate::regex_engine::is_space;
+use crate::regex_engine::{is_space, lower};
 use crate::{Result, bail, trigram};
 
 pub fn fill(c: &mut CardSections) -> Result<()> {
@@ -49,18 +49,6 @@ fn numbers(c: &CardSections, tuple: i32) -> impl Iterator<Item = f64> + '_ {
     numbers.iter().copied().filter(|v| !v.is_nan())
 }
 
-/// Lowercases ASCII letters, and the two other characters that match one when a pattern
-/// ignores case: the Kelvin sign and the long s.
-fn fold(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '\u{212a}' => 'k',
-            '\u{17f}' => 's',
-            _ => c.to_ascii_lowercase(),
-        })
-        .collect()
-}
-
 /// The words of a printing's type line, and of the types a face's text says it also has.
 fn types(c: &mut CardSections, terms: &mut Builder) {
     let mut words: BTreeMap<String, Vec<u32>> = BTreeMap::new();
@@ -76,11 +64,12 @@ fn types(c: &mut CardSections, terms: &mut Builder) {
             }
         };
         if line >= 0 {
-            fold(text(c, line)).split(is_space).for_each(&mut add);
+            let line = text(c, line).to_ascii_lowercase();
+            line.split(is_space).for_each(&mut add);
         }
         if get(&c.bits_also_a, i) {
             for face in texts(c, faces) {
-                for line in fold(text(c, face)).split('\n') {
+                for line in text(c, face).to_ascii_lowercase().split('\n') {
                     let given = (line.strip_prefix("~ is also a "))
                         .or_else(|| line.strip_prefix("~ is also an "));
                     let clause = given.and_then(|given| given.split('.').next());
@@ -247,7 +236,7 @@ fn names(c: &mut CardSections, terms: &mut Builder) -> Result<()> {
     Ok(())
 }
 
-/// The runs of ASCII letters and digits in oracle text.
+/// The runs of ASCII letters and digits in oracle text, in lowercase.
 fn oracle(c: &mut CardSections, terms: &mut Builder) {
     let mut words: HashMap<String, usize> = HashMap::new();
     let mut rows: Vec<Vec<u32>> = Vec::new();
@@ -255,8 +244,8 @@ fn oracle(c: &mut CardSections, terms: &mut Builder) {
     for (i, &faces) in c.p_f_oracle.iter().enumerate() {
         for face in texts(c, faces) {
             let held = words_of.entry(face).or_insert_with(|| {
-                fold(text(c, face))
-                    .split(|c: char| !c.is_ascii_alphanumeric())
+                let text: String = text(c, face).chars().map(lower).collect();
+                text.split(|c: char| !c.is_ascii_alphanumeric())
                     .filter(|word| !word.is_empty())
                     .map(|word| {
                         let next = words.len();

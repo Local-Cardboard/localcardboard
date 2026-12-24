@@ -63,11 +63,27 @@ describe("postgresPattern's shorthands", () => {
   });
 
   // {G}{G}: a mana symbol, then the same one again, by a back-reference to the group
-  // around the first.
+  // around the first. Another group around both keeps a digit after \smr out of the number.
+  const twice = (group: number) => `(?:(${MANA})\\${group})`;
+
   it("expands \\smr, numbering its group after the pattern's own", () => {
-    expect(postgresPattern("\\smr")).toBe(`${OPTIONS}(${MANA})\\1`);
-    expect(postgresPattern("(a)(?:b)[(]\\(\\smr")).toBe(`${OPTIONS}(a)(?:b)[(]\\((${MANA})\\2`);
-    expect(postgresPattern("\\smr \\smr")).toBe(`${OPTIONS}(${MANA})\\1 (${MANA})\\2`);
+    expect(postgresPattern("\\smr")).toBe(OPTIONS + twice(1));
+    expect(postgresPattern("\\smr2")).toBe(`${OPTIONS}${twice(1)}2`);
+    expect(postgresPattern("(a)(?:b)[(]\\(\\smr")).toBe(`${OPTIONS}(a)(?:b)[(]\\(${twice(2)}`);
+    expect(postgresPattern("\\smr \\smr")).toBe(`${OPTIONS}${twice(1)} ${twice(2)}`);
+  });
+
+  it("numbers no group in a comment or a lookaround, as PostgreSQL doesn't", () => {
+    for (const before of ["(?#(a)", "(?=(a))", "(?!(a)|(b))", "(?<=(a))", "(?<!(a))"]) {
+      expect(postgresPattern(`${before}\\smr`)).toBe(OPTIONS + before + twice(1));
+    }
+  });
+
+  it("keeps a typed number on the group the player gave it", () => {
+    expect(postgresPattern("(a)\\smr(b)\\1\\2")).toBe(`${OPTIONS}(a)${twice(2)}(b)\\1\\3`);
+    expect(postgresPattern("(a)\\1 \\2 \\12")).toBe(`${OPTIONS}(a)\\1 \\2 \\12`);
+    const ten = "(a)".repeat(10);
+    expect(postgresPattern(`\\smr${ten}\\10\\11`)).toBe(`${OPTIONS}${twice(1)}${ten}\\11\\11`);
   });
 
   it("leaves \\s, whitespace, alone when no shorthand follows", () => {

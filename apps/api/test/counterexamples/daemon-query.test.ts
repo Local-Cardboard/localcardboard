@@ -11,33 +11,15 @@ import { importSnapshot, loadPrintings, suggestSetLines } from "../search-fixtur
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 
 // Searches that find other cards when the search daemon answers than when Postgres does.
-// The daemon reads a pattern as PostgreSQL's engine does (regex_engine.rs), so Postgres is
-// right about patterns. Each it.fails goes red once its engine is fixed.
-
-// A card by name, with its rules text.
-const RULES_TEXTS = {
-  "Backspace after a": "a\bz",
-  "Braces as typed": "{,2}",
-  Digits: "123",
-  "Discard after draw": "Draw a card.\nThen discard a card.",
-  "Half a life": "Gain 3½ life",
-  "Hyphen then z": "-z",
-  Letters: "abc",
-  "Letters a and x": "ax",
-  "Line after a": "a\nb",
-  "Only b": "b",
-  "Sword bearer": "Equip a sword",
-  "Three green": "Add {G}{G}2",
-};
+// Each it.fails goes red once its engine is fixed.
 
 // Cards by name, with their collector numbers.
 const NUMBERED = { "Number 3": "3", "Number 12": "12", "Number A": "A" };
 
-// A card no set has yet. A double can hold a half, the only fraction a real card has, but
-// not a tenth.
-const TENTH = "Tenth of a power";
+// A card like none that exists.
+const TENTHS = "Tenths to add";
 
-type Name = keyof typeof RULES_TEXTS | keyof typeof NUMBERED | typeof TENTH;
+type Name = keyof typeof NUMBERED | typeof TENTHS;
 type Engine = "Postgres" | "the daemon";
 
 interface Law {
@@ -47,109 +29,7 @@ interface Law {
   wrong: Engine;
 }
 
-const patternLaws: Omit<Law, "wrong">[] = [
-  {
-    law: String.raw`reads \S in brackets as any character but a space`,
-    text: String.raw`o:/draw[\s\S]*discard/`,
-    finds: ["Discard after draw"],
-  },
-  {
-    law: String.raw`reads \W in brackets as any character but a letter, a digit or _`,
-    text: String.raw`o:/^[\W]z/`,
-    finds: ["Hyphen then z"],
-  },
-  {
-    law: String.raw`reads \D in brackets as any character but a digit`,
-    text: String.raw`o:/^[\D]{2}c/`,
-    finds: ["Letters"],
-  },
-  {
-    law: "reads a number past the groups opened as an octal character",
-    text: String.raw`o:/(a)\10/`,
-    finds: ["Backspace after a"],
-  },
-  {
-    law: "reads a two-digit number with no groups opened as an octal character",
-    text: String.raw`o:/a\12b/`,
-    finds: ["Line after a"],
-  },
-  {
-    law: "reads { before a comma as typed",
-    text: "o:/draw.{,10}card/",
-    finds: [],
-  },
-  {
-    law: "lets a pattern start with { and a comma",
-    text: "o:/{,2}/",
-    finds: ["Braces as typed"],
-  },
-  {
-    law: "repeats a group that holds only a lookaround",
-    text: "o:/(?:(?=a)){2}abc/",
-    finds: ["Letters"],
-  },
-  {
-    law: "repeats what comes before a comment",
-    text: "o:/^ab(?#note)*c/",
-    finds: ["Letters"],
-  },
-  {
-    law: "reads a comment nothing closes to the end of the pattern",
-    text: "o:/abc(?#note/",
-    finds: ["Letters"],
-  },
-  {
-    law: "reads a character by its name in brackets",
-    text: "o:/^[[.hyphen.]]z/",
-    finds: ["Hyphen then z"],
-  },
-  {
-    law: String.raw`reads every digit after \x`,
-    text: String.raw`o:/^\x0000000061x/`,
-    finds: ["Letters a and x"],
-  },
-  {
-    law: "never matches a back-reference to a group that took no part",
-    text: String.raw`o:/^(?:(a)|b\1?)$/`,
-    finds: ["Line after a"],
-  },
-  {
-    law: "counts ½ as punctuation",
-    text: "o:/3[[:punct:]]/",
-    finds: ["Half a life"],
-  },
-];
-
 const LAWS: Law[] = [
-  ...patternLaws.map((law) => ({ ...law, wrong: "the daemon" as const })),
-  // Capitals fold one letter at a time, as a quoted phrase's do (LCB-159).
-  {
-    law: "reads a typed İ as an i",
-    text: "t:İnstant half",
-    finds: ["Half a life"],
-    wrong: "the daemon",
-  },
-  {
-    law: "doesn't read a typed ſ as an s",
-    text: "o:ſword",
-    finds: [],
-    wrong: "the daemon",
-  },
-  // The snapshot holds a stat as a double, and compares it with the number typed exactly.
-  ...["pow=0.1", "pow<=0.1", "powtou=1.1"].map((text) => ({
-    law: `finds a power of 0.1 with ${text}`,
-    text,
-    finds: [TENTH] as Name[],
-    wrong: "the daemon" as const,
-  })),
-  // \smr becomes a group and a back-reference (src/lib/search/patterns.ts), which Postgres
-  // reads as one longer number when a digit follows.
-  {
-    law: "finds a mana symbol twice and then a digit",
-    text: String.raw`o:/\smr2/`,
-    finds: ["Three green"],
-    wrong: "Postgres",
-  },
   // Every key of these orders turns round with the direction (#142, #164). Postgres keeps a
   // collector number with no digit last both ways (NULLS in src/db/search/order.ts).
   ...["set", "released"].map((order) => ({
@@ -158,6 +38,10 @@ const LAWS: Law[] = [
     finds: ["Number A", "Number 12", "Number 3"] as Name[],
     wrong: "Postgres" as const,
   })),
+  // The daemon adds doubles, so 0.1 and 0.2 make a little over 0.3. It stays so because
+  // rounding every total slows pt searches, and real cards have halves at most, which add
+  // exactly.
+  { law: "adds 0.1 and 0.2 as decimals", text: "powtou=0.3", finds: [TENTHS], wrong: "the daemon" },
 ];
 
 const gate = daemonTestGate("test/counterexamples/daemon-query.test.ts");
@@ -167,7 +51,7 @@ const found: Record<Engine, Map<string, Found>> = {
   Postgres: new Map(),
   "the daemon": new Map(),
 };
-const CONTROLS = ["o:/^a.?b/", "number order:set direction:asc"];
+const CONTROL = "number order:set direction:asc";
 const LONG_NUMBER_SEARCHES = ["cn:2147483648", "new:art"];
 
 let database: TestDatabase;
@@ -194,24 +78,25 @@ beforeAll(async () => {
   database = await openTestDatabase();
   await resetScryfall(database);
   if (!gate.skip) {
-    const card = (n: number, name: string, rest: object) =>
-      syntheticPrinting(n, { name, oracle_id: syntheticId(1_000 + n), oracle_text: "", ...rest });
     await importSnapshot(database, {
       sets: suggestSetLines,
       printings: [
-        ...Object.entries(RULES_TEXTS).map(([name, oracle_text], k) =>
-          card(k + 1, name, { oracle_text }),
-        ),
         ...Object.entries(NUMBERED).map(([name, collector_number], k) =>
-          card(100 + k, name, { collector_number }),
+          syntheticPrinting(k + 1, { name, oracle_id: syntheticId(1_001 + k), collector_number }),
         ),
-        card(200, TENTH, { type_line: "Creature — Elf", power: "0.1", toughness: "1" }),
+        syntheticPrinting(100, {
+          name: TENTHS,
+          oracle_id: syntheticId(1_100),
+          type_line: "Creature — Elf",
+          power: "0.1",
+          toughness: "0.2",
+        }),
       ],
     });
     const daemon = await startSearchDaemon(gate.requireBinary(), "lcb-counterexamples-");
     try {
       await verified(database, daemon.checkedGeneration());
-      for (const text of [...CONTROLS, ...LAWS.map((law) => law.text)]) {
+      for (const text of [CONTROL, ...LAWS.map((law) => law.text)]) {
         found.Postgres.set(text, await finds("", text));
         found["the daemon"].set(text, await finds(daemon.socket, text));
       }
@@ -232,10 +117,8 @@ describe.skipIf(gate.skip).each(["Postgres", "the daemon"] as const)("%s", (engi
   const isRight = ({ text, finds }: Law) =>
     expect(found[engine].get(text)).toEqual({ names: finds, warnings: [] });
 
-  it("reads a plain pattern and order", () => {
-    const [pattern, order] = CONTROLS.map((text) => found[engine].get(text));
-    expect(pattern).toEqual({ names: ["Letters"], warnings: [] });
-    expect(order).toEqual({ names: Object.keys(NUMBERED), warnings: [] });
+  it("orders collector numbers", () => {
+    expect(found[engine].get(CONTROL)).toEqual({ names: Object.keys(NUMBERED), warnings: [] });
   });
 
   it.each(LAWS.filter((law) => law.wrong !== engine))("$law", isRight);

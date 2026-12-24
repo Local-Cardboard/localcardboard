@@ -388,7 +388,7 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
   // regex_engine.rs), so one that Postgres would finish may still time out. The site
   // passes that on, and doesn't ask Postgres.
   it("say a search timed out when its pattern goes back too often", async () => {
-    const text = String.raw`marauder o:/(\w+\s?)+\1xx?z/`;
+    const text = String.raw`marauder o:/(.|.)+\1xx?z/`;
     const answer = async (socket: string, fallback: string) => {
       vi.stubEnv("LCB_SEARCH_SOCKET", socket);
       vi.stubEnv("LCB_SEARCH_FALLBACK", fallback);
