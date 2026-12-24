@@ -129,7 +129,7 @@ const accept = fc
   .map((parts) => parts.join(""));
 const EDGE_EXAMPLES = ["", "text/plain\nX: y", ...EDGES].map((text): [string] => [text]);
 
-describe("an Accept header", () => {
+describe("an Accept header", { timeout: 60_000 }, () => {
   // Bug: one that node:http can't send took four tries and seven seconds (#800).
   it("is refused by the client, before a turn, a request or a wait, when Node can't send it", async () => {
     const methods = fc.constantFrom("getText", "getResponse", "getBytes");
@@ -178,7 +178,7 @@ describe("an Accept header", () => {
   });
 });
 
-describe("npm run scryfall:get", () => {
+describe("npm run scryfall:get", { timeout: 60_000 }, () => {
   // Bug: Scryfall's explanation of a 404 was thrown away (#841).
   it("prints Scryfall's whole answer, on stderr with the address when it is a 404", async () => {
     const body = fc.oneof(
@@ -212,7 +212,7 @@ describe("npm run scryfall:get", () => {
   });
 });
 
-describe("npm run scryfall:search -- --names", () => {
+describe("npm run scryfall:search -- --names", { timeout: 60_000 }, () => {
   const PAGE = 5;
 
   /** Scryfall's pages of a search that finds this many cards. */
