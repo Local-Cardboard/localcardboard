@@ -1285,6 +1285,10 @@ describe.skipIf(gate.skip)("the snapshot builder's database", () => {
       { settings: { ...here, PGHOST: `${dir}:${port}` } },
       { settings: { ...here, PGHOST: `127.0.0.1:1,127.0.0.1:${port}` } },
       { at: `:${port}`, settings: { ...here, PGHOST: dir } },
+      // The site takes PGPORT here, and the imports the port after localhost.
+      { at: "localhost:1", query: `host=${dir}`, settings: here },
+      { at: `localhost:${port}`, query: `host=${dir}`, settings: here, takes: "socket" },
+      { at: `${encodeURIComponent(dir)}:${port}`, query: "port=1", settings: {} },
     ];
     const someone = { PGUSERNAME: "someone", PGUSER: "someone", USER: "someone" };
     const users: Way[] = [
@@ -1302,6 +1306,9 @@ describe.skipIf(gate.skip)("the snapshot builder's database", () => {
       { settings: { USER: own, PGUSER: "someone" } },
       { settings: { USER: own, PGUSERNAME: "someone" } },
       { at: ":secret@", settings: { PGUSER: own, PGUSERNAME: "someone" } },
+      // The imports take ann for the server.
+      { at: "ann:12#secret@", settings: someone },
+      { at: "ann:12%23secret@", settings: someone, takes: "ann" },
     ];
     const other = { PGDATABASE: "other" };
     const databases: Way[] = [
@@ -1335,8 +1342,9 @@ describe.skipIf(gate.skip)("the snapshot builder's database", () => {
       }
       expect({ url, settings, asked: asked.builder }).toEqual({ url, settings, asked: undefined });
       const missing = [
-        !server.takes && "names no server",
+        !server.takes && (server.at && server.query ? "names two ports" : "names no server"),
         !user.takes && "names no user",
+        user.at?.includes("#") && "has a # before the database",
         !database.takes && "names no database",
         !database.takes && database.query && "has a database setting",
       ];

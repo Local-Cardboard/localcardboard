@@ -119,7 +119,7 @@ fn compiled<'e>(
 ) -> Res<&'e Engine> {
     match cell.get_or_init(|| Engine::compile(t)) {
         Ok(engine) => Ok(engine),
-        Err(CompileError::TooBig) => Err(Stop::TooCostly),
+        Err(CompileError::TooBig) => Err(Stop::TimedOut),
         Err(CompileError::Invalid(message)) => fail(format!("pattern doesn't compile: {message}")),
     }
 }
@@ -157,7 +157,7 @@ impl Re {
         };
         engine
             .is_match(text)
-            .map_err(|regex_engine::TooSlow| Stop::TooCostly)
+            .map_err(|regex_engine::TooSlow| Stop::TimedOut)
     }
 }
 
@@ -167,7 +167,7 @@ impl Ilike {
             Ok(if self.needle.is_ascii() {
                 CompiledIlike::Ascii(ci_finder(self.needle.as_bytes())?)
             } else {
-                let pattern = Engine::of_text(&self.needle).map_err(|_| Stop::TooCostly)?;
+                let pattern = Engine::of_text(&self.needle).map_err(|_| Stop::TimedOut)?;
                 CompiledIlike::Pattern(pattern)
             })
         });
@@ -239,7 +239,7 @@ pub fn matches(
             clock.tick()?;
             match compiled_like {
                 CompiledIlike::Pattern(pattern) => {
-                    pattern.is_match(text).map_err(|_| Stop::TooCostly)
+                    pattern.is_match(text).map_err(|_| Stop::TimedOut)
                 }
                 CompiledIlike::Ascii(finder) => Ok(finder.find(text)
                     || c.str_flags[id] & STR_LOWERS_TO_ASCII != 0
