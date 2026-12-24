@@ -234,12 +234,11 @@ const flavor = sql`NULLIF(regexp_replace(lower(${frontText}), '[^[:alnum:]]+', '
 // printing's is slow. A card without faces has one entry of rules text and no ` // ` in
 // its name, whatever its layout.
 function frontFlavor(): SQL {
-  const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
-  const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
+  const front = sql`COALESCE(${cardPrinting.data}->'card_faces'->0, ${cardPrinting.data})`;
   const mightHaveFaces = sql`cardinality(${cardPrinting.faceFullOracleText}) <> 1
     OR ${cardPrinting.name} LIKE '% // %'`;
   return sql`CASE WHEN cardinality(${cardPrinting.faceFlavorText}) = 0 THEN NULL
-    WHEN ${mightHaveFaces} THEN COALESCE(${firstFace}, ${wholeCard})
+    WHEN ${mightHaveFaces} THEN ${front}->>'flavor_text'
     ELSE ${cardPrinting.faceFlavorText}[1] END`;
 }
 

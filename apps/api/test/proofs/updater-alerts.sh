@@ -192,11 +192,11 @@ for ((POINT = first; POINT <= last; POINT++)); do
       if [[ $left != *"current=$(running) "* ]]; then broken 'the links name the running build' "$left"; fi
       ;;
     fault)
-      # Three ask a question that the failure answers with no: is the search daemon on, does the
-      # receipt name this build, is there an older previous. The commit a hold names is fetched when
-      # it isn't there. A failed refresh of the search daemon is tried again after the switch.
+      # Two ask a question that the failure answers with no: is the search daemon on, does the
+      # receipt name this build. The commit a hold names is fetched when it isn't there. A failed
+      # refresh of the search daemon is tried again after the switch.
       case $status,$(cat "$COUNT.at") in
-        0,'systemctl --user is-enabled'* | 0,'cmp -s - verified' | 0,'readlink previous') ;;
+        0,'systemctl --user is-enabled'* | 0,'cmp -s - verified') ;;
         0,git*' cat-file -e '* | 0,timeout*/search.sh) ;;
         0,*) broken 'a failed program stops the run' "$left" ;;
       esac
