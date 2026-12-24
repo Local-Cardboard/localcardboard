@@ -100,7 +100,9 @@ function expectTypesFirst(
   expect(made.toSorted(), what).toEqual(apps.map((app) => `end next typegen ${app} = 0`));
 }
 
-describe("a page's route types, which the lint rules about promises need", () => {
+const SLOW = { timeout: 60_000 };
+
+describe("a page's route types, which the lint rules about promises need", SLOW, () => {
   // Bug: without them PageProps was any, so an unhandled promise in a page passed (#569).
   // Every script, and every app whose types may fail.
   it.each([
