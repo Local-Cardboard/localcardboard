@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { lettersLowered } from "@/db/fold";
 import { cardPrinting } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
 import type { Part, Term } from "@/lib/search/reader";
@@ -155,7 +156,7 @@ function showingTerms(part: Part, negated: boolean): true | ExtrasSetTerm[] {
 }
 
 function termShows(term: Term, negated: boolean): true | ExtrasSetTerm[] {
-  const value = term.value.toLowerCase();
+  const value = lettersLowered(term.value);
   const plain = term.form !== "regex";
   if (term.word === "t" && plain && !negated && EXTRA_TYPES.has(value)) return true;
   if (term.word === "border" && !negated && value === "silver") return true;
