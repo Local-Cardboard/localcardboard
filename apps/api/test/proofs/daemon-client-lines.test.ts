@@ -439,6 +439,9 @@ describe("players typing the same text", () => {
     return { db, reads };
   }
 
+  // Situations where players shared a read that ended in time.
+  let shared = 0;
+
   async function play(situation: Situation) {
     const label = JSON.stringify(situation);
     const { db, reads } = postgres(situation);
@@ -486,6 +489,7 @@ describe("players typing the same text", () => {
       const until = Math.max(...sharing.map(({ answer }) => answer!.at));
       const began = reads.filter((read) => read.text === text && read.began < until);
       const others = players.filter((player) => player.text === text && !player.joined);
+      if (sharing.length > 1) shared++;
       if (sharing.length > 0 && began.length > 1 + others.length) {
         throw new Error(`reads ${text} ${began.length} times: ${label}`);
       }
@@ -504,7 +508,7 @@ describe("players typing the same text", () => {
           ["bolt", "ring", "bolt"],
           ...(full ? [["bolt", "bolt", "ring"]] : []),
         ]) {
-          for (const held of full ? [0, 120, 199, 250] : [0, 199]) {
+          for (const held of full ? [0, 120, 199, 250] : [0, 120, 199]) {
             for (const bolt of times) {
               for (const ring of texts.includes("ring") ? times : [5]) {
                 for (const lost of [false, true]) {
@@ -518,7 +522,8 @@ describe("players typing the same text", () => {
         }
       }
     }
-    expect(played).toBe(full ? 50_544 : 216);
+    expect(played).toBe(full ? 50_544 : 324);
+    expect(shared).toBeGreaterThan(0);
   }, 600_000);
 });
 
