@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/client";
+import { applyRulings, RULING_STAGING } from "@/db/rulings";
 import { cardRulings, importRun, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import {
@@ -612,6 +613,44 @@ describe("saving a rulings file", () => {
     expect(await load(3, file(1))).toMatchObject({ counts: nothing });
     expect(await stored()).toEqual(expected(1));
   }, 60_000);
+
+  // Every pair of a card's stored rulings and its readable lines in the next file, any of
+  // three rulings in any order, with and without an odd line that names the card. All save at
+  // once, past the ten odd lines a run may have, as that limit is the reader's.
+  it("leaves a card with an odd line as it was, and every other as its lines say", async () => {
+    const rulings = ["A", "B", "C"].map((text, day) => ({
+      ...{ publishedAt: `2020-01-0${day + 1}`, source: "wotc" as const, text },
+    }));
+    const cases = lists(arrangements(rulings), 2).flatMap(([before, after]) =>
+      [true, false].map((odd) => ({ before: before!, after: after!, odd })),
+    );
+    const byDate = (list: typeof rulings) =>
+      list.toSorted((a, b) => (a.publishedAt < b.publishedAt ? -1 : 1));
+    const save = (side: "before" | "after") =>
+      database.db.transaction(async (tx) => {
+        await createStaging(tx, RULING_STAGING);
+        const lines = cases.flatMap((one, card) =>
+          one[side].map((ruling, place) => [place, syntheticId(card), JSON.stringify(ruling)]),
+        );
+        await insertRows(tx, RULING_STAGING.rulings, lines);
+        const oddRecords = cases.flatMap(({ odd }, card) =>
+          odd && side === "after"
+            ? [{ file: "rulings", line: 1, id: syntheticId(card), problem: "odd" }]
+            : [],
+        );
+        return applyRulings(tx, { allowMissing: true, oddRecords });
+      });
+    await save("before");
+    await save("after");
+    const stored = new Map(
+      (await database.db.select().from(cardRulings)).map((row) => [row.oracleId, row.rulings]),
+    );
+    for (const [card, { before, after, odd }] of cases.entries()) {
+      const want = byDate(odd ? before : after);
+      expect(stored.get(syntheticId(card)) ?? [], JSON.stringify(cases[card])).toEqual(want);
+    }
+    expect(cases).toHaveLength(512);
+  });
 
   // The brake compares how many rulings there are, not which (docs/agents/database.md).
   it("goes on when a file rewords every ruling", async () => {

@@ -1,0 +1,8 @@
+# Each line: the config to check it under, the invariant TLC must then report broken, a name,
+# text in the model and what replaces it.
+PriceAgain.cfg	NoneOwed	a load reads which card import is newest after it looks for the printings	ReadsRunFirst == TRUE	ReadsRunFirst == FALSE
+PriceAgain.cfg	NoneOwed	a load logs its own ID, not the import it saw	NewestRunSeen(b) == Max({cardRun[p] : p \in Loads(b)})	NewestRunSeen(b) == Max({id[p] : p \in Loads(b)})
+PriceAgain.cfg	NoneOwed	a failed card import counts as one that added something	CountsAsAdding(c) == Saved(c) /\ adds[c]	CountsAsAdding(c) == c \in rows /\ adds[c]
+PriceAgain.cfg	NoneOwed	a build loads once, whatever is added after	IsDue(b) == NewestAddingRun > NewestRunSeen(b)	IsDue(b) == FALSE
+PriceAgain.cfg	OncePerImport	a build is read again whenever any import ever added something	IsDue(b) == NewestAddingRun > NewestRunSeen(b)	IsDue(b) == NewestAddingRun > 0
+PriceAgain.cfg	OncePerImport	a card import that added nothing counts too	CountsAsAdding(c) == Saved(c) /\ adds[c]	CountsAsAdding(c) == Saved(c)

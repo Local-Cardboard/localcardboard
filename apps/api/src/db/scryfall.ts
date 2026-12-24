@@ -9,8 +9,8 @@ import type {
 import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { refreshCardNames } from "./card-names";
-import type { ImportSave } from "./import-run";
-import { count, countChanged, type Db } from "./query";
+import { newestSuccessWith, type ImportSave } from "./import-run";
+import { count, countChanged, rows, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardSet, cardType, digitalPrinting } from "./schema";
 import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
 
@@ -39,6 +39,8 @@ interface TableSpec {
   target: string;
   key: string;
   staging: string;
+  // Whether an update from the old row to the new gave it a finish it lacked.
+  gainedFinish?: string;
 }
 
 const PRINTING_TABLE: TableSpec = {
@@ -46,6 +48,7 @@ const PRINTING_TABLE: TableSpec = {
   target: "card_printing",
   key: "scryfall_id",
   staging: SCRYFALL_STAGING.printings.name,
+  gainedFinish: "NOT old.finishes @> new.finishes",
 };
 
 const SET_TABLE: TableSpec = {
@@ -79,8 +82,18 @@ export type ScryfallCounts = Partial<ReadingCounts> & {
   keywords?: number;
   digitalKept?: number;
   setCodesUpdated?: number;
+  gainedFinish?: number;
   types: Record<string, number>;
 };
+
+/** The ID of the newest card import that added a printing, or a finish to one. */
+export function newestAddingRun(db: Db): Promise<number> {
+  return newestSuccessWith(
+    db,
+    SCRYFALL_SOURCE,
+    "$ ? (@.printings.added > 0 || @.gainedFinish > 0)",
+  );
+}
 
 export function stagePrintings(
   stage: Stager,
@@ -119,8 +132,10 @@ export async function saveSnapshot(
   if (cardFile) await keepSkippedPrintings(tx, oddIds);
 
   const brakeOverridden: BrakeShare[] = [];
+  let gainedFinish = 0;
   const merge = async (spec: TableSpec) => {
     const counts = await mergeTable(tx, spec);
+    gainedFinish += counts.gainedFinish;
     const share = { what: spec.label, wouldGo: counts.markedMissing, outOf: counts.present };
     brakeOverridden.push(
       ...safetyBrake([{ limit: BRAKE_LIMITS.scryfall, shares: [share] }], { allowMissing }),
@@ -163,6 +178,7 @@ export async function saveSnapshot(
     ...rebuiltCounts,
     types: await replaceTypes(tx, snapshot.typeCatalogs),
     ...(setCodesUpdated > 0 && { setCodesUpdated }),
+    ...(gainedFinish > 0 && { gainedFinish }),
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
   };
@@ -202,7 +218,10 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
 // was four times slower (LOC-200). Deleting no keys hands back the same bytes.
 const STAGED_DATA = "s.data - '{}'::text[]";
 
-async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { present: number }> {
+async function mergeTable(
+  db: Db,
+  spec: TableSpec,
+): Promise<TableCounts & { present: number; gainedFinish: number }> {
   const { target, key, staging } = spec;
   const keyMatch = `t.${key} = s.key`;
 
@@ -228,12 +247,17 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
     );
   }
 
-  const changed = await countChanged(
+  const [updated] = await rows<{ changed: number; gainedFinish: number }>(
     db,
-    `UPDATE ${target} t SET data = ${STAGED_DATA}, updated_at = now()
-     FROM ${staging} s
-     WHERE ${keyMatch} AND t.data IS DISTINCT FROM s.data RETURNING 1`,
+    sql.raw(`WITH changed AS (
+       UPDATE ${target} t SET data = ${STAGED_DATA}, updated_at = now()
+       FROM ${staging} s
+       WHERE ${keyMatch} AND t.data IS DISTINCT FROM s.data
+       RETURNING ${spec.gainedFinish ?? "false"} AS gained)
+     SELECT count(*)::int AS changed, count(*) FILTER (WHERE gained)::int AS "gainedFinish"
+     FROM changed`),
   );
+  const { changed, gainedFinish } = updated!;
 
   const returned = await countChanged(
     db,
@@ -248,7 +272,7 @@ async function mergeTable(db: Db, spec: TableSpec): Promise<TableCounts & { pres
      WHERE NOT EXISTS (SELECT 1 FROM ${target} t WHERE ${keyMatch}) RETURNING 1`,
   );
 
-  return { added, changed, markedMissing, returned, present };
+  return { added, changed, markedMissing, returned, present, gainedFinish };
 }
 
 // A printing read from the card file has its set's current code already. One kept as stored,
