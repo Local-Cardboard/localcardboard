@@ -1,0 +1,90 @@
+name: Main CI alerts
+
+# Notify the dedicated T3 Code thread when CI, Nightly or Proofs fails on main.
+on:
+  workflow_run:
+    workflows: ["CI", "Nightly", "Proofs"]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  notify:
+    # Only alert on real failures from main in this repository. Never check out
+    # code from the triggering run.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' ||
+       github.event.workflow_run.event == 'schedule' ||
+       github.event.workflow_run.event == 'workflow_dispatch') &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'timed_out' ||
+       github.event.workflow_run.conclusion == 'startup_failure') &&
+      (github.event.workflow_run.path == '.github/workflows/ci.yml' ||
+       github.event.workflow_run.path == '.github/workflows/nightly.yml' ||
+       github.event.workflow_run.path == '.github/workflows/proofs.yml')
+    runs-on: ubuntu-24.04
+    environment: ci-alerts
+    permissions:
+      id-token: write
+    timeout-minutes: 5
+    steps:
+      - name: Join the tailnet for this alert
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.T3_HEALTH_TS_CLIENT_ID }}
+          audience: ${{ secrets.T3_HEALTH_TS_AUDIENCE }}
+          tags: tag:lcb-health
+          args: --accept-dns=false --shields-up
+          use-cache: "false"
+      - name: Notify the T3 main CI thread
+        env:
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || 1 }}
+          WEBHOOK: ${{ secrets.T3_MAIN_CI_FAILURE_URL }}
+        run: |
+          case "$WORKFLOW_PATH" in
+            .github/workflows/ci.yml) workflow="CI" ;;
+            .github/workflows/nightly.yml) workflow="Nightly" ;;
+            .github/workflows/proofs.yml) workflow="Proofs" ;;
+            *)
+              echo "::error::Unexpected workflow path: $WORKFLOW_PATH"
+              exit 1
+              ;;
+          esac
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ || ! "$RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid run metadata"
+            exit 1
+          fi
+          if [[ -z "$WEBHOOK" ]]; then
+            echo "::error::Missing T3_MAIN_CI_FAILURE_URL in ci-alerts"
+            exit 1
+          fi
+          # The private HTTP endpoint must only be reached through Tailscale.
+          # T3 deduplicates deliveries by run ID and attempt, including retries.
+          delivery_key="${RUN_ID}-${RUN_ATTEMPT}"
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --interface tailscale0 --noproxy '*' --proto '=http' \
+            --max-time 20 --retry 3 --retry-max-time 90 \
+            --json "{\"event\":\"main_ci_failure\",\"workflow\":\"$workflow\",\"run_id\":\"$RUN_ID\",\"run_attempt\":\"$RUN_ATTEMPT\",\"delivery_key\":\"$delivery_key\"}" \
+            "$WEBHOOK") || {
+            # Keep private endpoint details out of the log.
+            code=$?
+            case "$code" in
+              6) reason="could not resolve host" ;;
+              7) reason="could not connect" ;;
+              28) reason="request timed out" ;;
+              45) reason="could not use the Tailscale interface" ;;
+              *) reason="request failed" ;;
+            esac
+            echo "::error::T3 $workflow failure alert delivery failed, $reason (curl exit $code)"
+            exit "$code"
+          }
+          if [[ "$status" != 2?? ]]; then
+            echo "::error::T3 rejected the $workflow failure alert (HTTP $status)"
+            exit 1
+          fi
