@@ -648,6 +648,34 @@ describe("with a daemon that gives up on its half of the time", () => {
     );
   });
 
+  // Four slow patterns would hold every place on Postgres and turn all other searches away.
+  it.each(["regex_check", "search"])(
+    "keeps a search with a pattern off Postgres when its %s runs out of time",
+    async (op) => {
+      await withSilentDaemon(
+        TABLES_REPLY,
+        async (received) => {
+          const text = String.raw`sol o:/\b(\w{3,}) .*\1.*\1/`;
+          const answer = await search(database.db, { ...request, text });
+          expect(answer).toMatchObject({ ok: false, refusal: "timed-out" });
+          expect(received.at(-1)).toBe(op);
+        },
+        { ...answers, regex_check: { problems: [null] }, [op]: givesUp },
+      );
+    },
+  );
+
+  it("gives Postgres a search whose only pattern is ignored", async () => {
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async () => {
+        const answer = await search(database.db, { ...request, text: "sol ring o:/(/" });
+        expect(answer).toMatchObject({ ok: true, total: 1 });
+      },
+      { ...answers, regex_check: { problems: ["missing )"] } },
+    );
+  });
+
   it("still says the search is too slow with the fallback off", async () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     await withSilentDaemon(

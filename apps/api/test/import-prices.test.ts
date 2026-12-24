@@ -901,17 +901,16 @@ describe("importPrices: a build that loaded before a card import", () => {
     await skips(fake);
   });
 
-  it("is not read again for what its load already saw, by an older version too", async () => {
+  it("is read once more when an older version loaded it, whatever that version saw", async () => {
     await importCards([plainLine()]);
     const fake = build();
     await load(fake);
     await skips(fake);
-    // An older version didn't log which card import it saw.
-    await database.rows(sql`UPDATE import_run SET counts = counts - 'cardRun'
-      WHERE source = 'mtgjson' AND status = 'succeeded'`);
-    await skips(fake);
-    await importCards([plainLine(), syntheticPrinting(5)]);
+    await importCards([plainLine({ finishes: ["foil", "nonfoil"] })]);
+    // An older version logged neither the card import it saw nor a finish that one gained.
+    await database.rows(sql`UPDATE import_run SET counts = counts - 'cardRun' - 'gainedFinish'`);
     expect((await load(fake)).counts).toMatchObject({ readAgain: true, added: 1 });
+    await skips(fake);
   });
 
   it("is not read again when a newer build has loaded since", async () => {

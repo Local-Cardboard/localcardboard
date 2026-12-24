@@ -102,6 +102,12 @@ fn url_config(
     default_port: impl Fn() -> Result<u16>,
 ) -> Result<Config> {
     let (authority, tail) = body.split_at(body.find(['/', '?']).unwrap_or(body.len()));
+    // The imports' driver ends the server at it, and takes what comes before for the server.
+    if authority.contains('#') {
+        return Err(refusal(
+            "has a # before the database. Write it as %23 in a password",
+        ));
+    }
     let (credentials, hosts) = authority.rsplit_once('@').unwrap_or(("", authority));
     let (user, password) = credentials.split_once(':').unwrap_or((credentials, ""));
     // The site's driver reads the rest with `new URL`, which leaves out spaces at the end, tabs
@@ -146,6 +152,7 @@ fn url_config(
         Some(_) => bail!("the port setting in the database URL isn't a port number"),
     };
     let in_url = servers(hosts, decoded)?;
+    let imports_port = port.or(in_url.first().and_then(|server| server.port));
     let servers = match given("host") {
         Some(hosts) => servers(hosts, str::to_owned)?,
         None if in_url.iter().any(|server| !server.name.is_empty()) => in_url,
@@ -154,6 +161,13 @@ fn url_config(
         None => env_server(&set)?,
     };
     add_servers(&mut config, &servers, port, default_port)?;
+    if let (Some(port), [chosen]) = (imports_port, config.get_ports())
+        && port != *chosen
+    {
+        return Err(refusal(
+            "names two ports, and the site and its imports would each use another. Write one",
+        ));
+    }
 
     let user = Some(decoded(user)).filter(|user| !user.is_empty());
     let password = decoded(password);
@@ -498,7 +512,7 @@ mod tests {
     fn socket_and_tcp_targets_do_not_fall_back_to_one_another() {
         let settings = env(&[("PGPORT", "5499")]);
         assert_eq!(
-            dialed("postgresql://%2Frun%2Fa:5502,b/db?port=5501", &settings),
+            dialed("postgresql://%2Frun%2Fa:5502,b/db?port=5502", &settings),
             [(unix("/run/a"), 5502)]
         );
         assert_eq!(
@@ -704,19 +718,44 @@ mod tests {
             ("/run/other:5501", unix("/run/other")),
             ("%5B::1%5D:5501", tcp("::1")),
         ] {
-            let url = format!("postgresql://unused:5432/db?host={host}");
-            assert_eq!(dialed(&url, &settings), [(want, 5501)], "{url}");
+            for server in ["", "unused", "unused:5501"] {
+                let url = format!("postgresql://{server}/db?host={host}");
+                assert_eq!(dialed(&url, &settings), [(want.clone(), 5501)], "{url}");
+            }
         }
     }
 
     #[test]
-    fn the_site_builds_its_socket_path_from_the_explicit_socket_port() {
+    fn refuses_two_ports_the_site_and_its_imports_choose_between() {
         for url in [
+            "postgresql://localhost:5501/db?host=/run/other",
+            "postgresql://localhost:5501/db?host=b",
+            "postgresql://localhost:5501/db?host=/run/other:5502",
             "postgresql://%2Frun%2Fother:5502/db?port=5501",
             "postgresql:///db?host=/run/other:5502&port=5501",
         ] {
-            assert_eq!(dialed(url, env(&[])), [(unix("/run/other"), 5502)]);
+            assert!(refused(url, &[]).contains("two ports"), "{url}");
         }
+        let url = "postgresql://localhost:5501/db?host=/run/other";
+        let settings = env(&[("PGPORT", "5501")]);
+        assert_eq!(dialed(url, settings), [(unix("/run/other"), 5501)]);
+        let url = "postgresql://localhost:5501/db?host=/run/other&port=5502";
+        assert_eq!(dialed(url, env(&[])), [(unix("/run/other"), 5502)]);
+    }
+
+    #[test]
+    fn refuses_a_hash_before_the_database_without_repeating_it() {
+        for url in [
+            "postgresql://ann:12#secret@localhost/db",
+            "postgresql://ann:#secret@localhost/db",
+            "postgresql://local#host/db",
+        ] {
+            let reason = refused(url, &[]);
+            assert!(reason.contains("%23"), "{reason}");
+            assert!(!reason.contains("secret"), "{reason}");
+        }
+        let config = config_with("postgresql://ann:12%23secret@localhost/db", env(&[])).unwrap();
+        assert_eq!(config.get_password(), Some(b"12#secret".as_slice()));
     }
 
     #[test]

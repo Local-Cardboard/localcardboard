@@ -160,12 +160,19 @@ impl Url {
 /// The servers postgres.js tries for this URL, or None when it can't tell or the imports would
 /// try others. The last host setting beats the URL's hosts unless it is empty, and one name in
 /// PGHOST counts when the URL has neither. A list that starts with a socket is that socket alone.
+/// The imports dial a port setting, or else the one after the URL's first server.
 fn site_dials(url: &Url, pghost: &[Entry], pgport: Option<&str>) -> Option<Vec<(Host, u16)>> {
     let entries = |hosts: &[Entry]| -> Vec<Entry> {
         let written = |entry: &&Entry| !entry.name.is_empty() || entry.port != Port::None;
         hosts.iter().filter(written).cloned().collect()
     };
     let in_url = entries(&url.hosts);
+    let own = |entry: &Entry| match entry.port {
+        Port::Named(port) => Some(port),
+        Port::None | Port::Empty => None,
+    };
+    let port_setting = url.last("port").and_then(Setting::port);
+    let imports_port = port_setting.or(in_url.first().and_then(own));
     let setting = url.last("host").map_or(&[][..], Setting::hosts);
     let hosts = if !setting.is_empty() {
         entries(setting)
@@ -181,32 +188,32 @@ fn site_dials(url: &Url, pghost: &[Entry], pgport: Option<&str>) -> Option<Vec<(
             _ => return None,
         }
     };
-    let port_setting = url.last("port").and_then(Setting::port);
     let default = match pgport {
         None | Some("") => Some(5432),
         Some(port) => port.parse().ok().filter(|&port| port != 0),
     };
-    let own = |entry: &Entry| match entry.port {
-        Port::Named(port) => Some(port),
-        Port::None | Port::Empty => None,
-    };
     let first = hosts.first()?;
-    if is_socket(first.name) {
+    let dials: Vec<(Host, u16)> = if is_socket(first.name) {
         let port = own(first).or(port_setting).or(default)?;
-        return Some(vec![(Host::Unix(first.name.into()), port)]);
+        vec![(Host::Unix(first.name.into()), port)]
+    } else {
+        hosts
+            .iter()
+            .filter(|entry| !is_socket(entry.name))
+            .map(|entry| {
+                let port = port_setting.or(own(entry)).or(default)?;
+                let name = match entry.name {
+                    "" => "localhost",
+                    name => name,
+                };
+                Some((Host::Tcp(name.into()), port))
+            })
+            .collect::<Option<_>>()?
+    };
+    match (imports_port, &dials[..]) {
+        (Some(port), [(_, chosen)]) if port != *chosen => None,
+        _ => Some(dials),
     }
-    hosts
-        .iter()
-        .filter(|entry| !is_socket(entry.name))
-        .map(|entry| {
-            let port = port_setting.or(own(entry)).or(default)?;
-            let name = match entry.name {
-                "" => "localhost",
-                name => name,
-            };
-            Some((Host::Tcp(name.into()), port))
-        })
-        .collect()
 }
 
 /// The hosts the driver tries for a config and the port of each. One port serves every host.
@@ -353,7 +360,8 @@ proptest! {
             }
             (Err(Error(message)), None) => prop_assert!(
                 message.contains("PGPORT isn't a port number")
-                    || message.contains("names no server"),
+                    || message.contains("names no server")
+                    || message.contains("names two ports"),
                 "{text}: {message}"
             ),
             (Ok(config), None) => prop_assert!(
