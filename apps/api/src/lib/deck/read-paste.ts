@@ -93,7 +93,7 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
         leftOut.push({
           kind: "unparsed-line",
           label: `line ${number}`,
-          detail: written.slice(0, MAX_TEXT_LENGTH),
+          detail: shortened(written),
         });
         continue;
       }
@@ -127,6 +127,12 @@ export function readPastedDeck(text: string): ReadPastedDeckResult {
   });
   if (!deck.success) return refused(describeProblem(deck.error));
   return { ok: true, deck: deck.data };
+}
+
+// A cut between the halves of a surrogate pair would leave half a character.
+function shortened(written: string): string {
+  const splitsPair = written.codePointAt(MAX_TEXT_LENGTH - 1)! > 0xffff;
+  return written.slice(0, splitsPair ? MAX_TEXT_LENGTH - 1 : MAX_TEXT_LENGTH);
 }
 
 function refused(problem: string): ReadPastedDeckResult {
@@ -315,23 +321,28 @@ function byBoard(a: DeckEntry, b: DeckEntry): number {
   return DECK_SECTIONS.indexOf(a.section) - DECK_SECTIONS.indexOf(b.section);
 }
 
-// MTG Arena writes its companion under Companion and again under Sideboard.
+// MTG Arena writes its companion under Companion and again under Sideboard, whose count
+// holds it. So each companion line's copies come off one sideboard line of the same card.
+// Never more than one, or the early refusal in blocksOf would refuse a list that fits. A deck
+// has one companion card, so several companion lines aren't matched to the best sideboard lines.
 function withoutRepeatedCompanions(entries: DeckEntry[]): DeckEntry[] {
-  const repeats = new Map<string, number>();
-  for (const entry of entries.filter(({ section }) => section === "companion")) {
-    const written = asWritten(entry);
-    repeats.set(written, (repeats.get(written) ?? 0) + 1);
+  const companions = new Map<string, number[]>();
+  for (const entry of entries) {
+    if (entry.section !== "companion") continue;
+    const card = cardAsWritten(entry);
+    const quantities = companions.get(card);
+    if (quantities) quantities.push(entry.quantity);
+    else companions.set(card, [entry.quantity]);
   }
-  if (repeats.size === 0) return entries;
-  return entries.filter((entry) => {
-    if (entry.section !== "sideboard") return true;
-    const written = asWritten(entry);
-    const left = repeats.get(written) ?? 0;
-    if (left > 0) repeats.set(written, left - 1);
-    return left === 0;
+  if (companions.size === 0) return entries;
+  return entries.flatMap((entry) => {
+    if (entry.section !== "sideboard") return entry;
+    const repeated = companions.get(cardAsWritten(entry))?.pop() ?? 0;
+    const quantity = entry.quantity - repeated;
+    return quantity > 0 ? { ...entry, quantity } : [];
   });
 }
 
-function asWritten(entry: DeckEntry): string {
-  return JSON.stringify({ ...entry, section: undefined });
+function cardAsWritten(entry: DeckEntry): string {
+  return JSON.stringify({ ...entry, section: undefined, quantity: undefined });
 }

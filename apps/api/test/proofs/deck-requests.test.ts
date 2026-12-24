@@ -5,7 +5,12 @@ import { deckRequest, RESPONSES } from "@/lib/contract";
 import { PRINTING_MODES } from "@/lib/deck/cover";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { OPTIONAL_SECTIONS, type DeckList } from "@/lib/deck/deck-list";
-import { answerOnce, resetDeckSubmissions, unrecorded } from "@/lib/deck/same-submission";
+import {
+  answerOnce,
+  resetDeckSubmissions,
+  type SharedAttempt,
+  unrecorded,
+} from "@/lib/deck/same-submission";
 import {
   resetSubmissionSweep,
   type Claim,
@@ -390,7 +395,7 @@ describe("copies of one submission", () => {
     // The copies waiting for a check as it ended, and the status it owes them all.
     let owed: { copies: Copy[]; status: number | undefined } | undefined;
 
-    // Stands in for submissionAttempt (submission-claims.ts): one claim for each request, and
+    // Stands in for submissionAttempt (submission-claims.ts): one claim for each attempt, and
     // Postgres remembers. A recovery closes its original too, and giving it back doesn't
     // open the original again.
     const attempt = (name: string): SubmissionAttempt => {
@@ -422,7 +427,7 @@ describe("copies of one submission", () => {
     };
 
     // Stands in for checkSubmission, in its order: the claim, whether everyone left, the check.
-    const work = (deck: string, submission?: SubmissionAttempt) => async (signal: AbortSignal) => {
+    const work = (deck: string) => async (signal: AbortSignal, submission?: SharedAttempt) => {
       const run: Run = { deck, signal };
       law(![...runs].some((other) => other.deck === deck), "runs one check a deck");
       runs.add(run);
@@ -430,11 +435,10 @@ describe("copies of one submission", () => {
       signal.addEventListener("abort", () => {
         law(entry.connected === 0, "stops a check only when everyone has left");
       });
-      let started = false;
       try {
         if (submission) {
           const claim = await submission.claim();
-          if (claim !== "claimed") {
+          if (claim !== "claimed" || submission.started) {
             const message = `refused ${submission.id}${submission.recovery ? "+" : ""}`;
             return { refused: () => refuse({ refusal: "already-submitted", message }) };
           }
@@ -442,7 +446,7 @@ describe("copies of one submission", () => {
         if (signal.aborted) return { aborted: true as const };
         const how = await new Promise<string>((resolve) => (run.end = resolve));
         if (how === "stopped") return { aborted: true as const };
-        started = true;
+        if (submission) submission.started = true;
         if (how === "throw") throw new Error("the check failed");
         // Small enough to keep, were it not a busy answer.
         if (how === "busy") return { response: new Response(deck, { status: 503 }), late: false };
@@ -454,7 +458,6 @@ describe("copies of one submission", () => {
         return answer;
       } finally {
         runs.delete(run);
-        if (!started) await submission?.release();
       }
     };
 
@@ -466,7 +469,7 @@ describe("copies of one submission", () => {
       void answerOnce(
         new TextEncoder().encode(deck),
         copy.left.signal,
-        work(deck, submission),
+        work(deck),
         { repeatWindowMs: WINDOW_MS, maxReplyBytes: MOST_BYTES },
         { submission },
       ).then(

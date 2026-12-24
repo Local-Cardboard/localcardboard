@@ -106,6 +106,40 @@ describe("a shop's cover of a deck list's copies", () => {
     expect(shared.needs.map(({ hasExactPrinting }) => hasExactPrinting)).toEqual([false, true]);
   });
 
+  it("gives each entry the printing it names when they cost the same, before any takes another", () => {
+    // The first entry wants one m11 more than the shop has. It takes a copy the others can
+    // spare: the 10e nobody names, then the second lea.
+    const TENTH = "bolt-10e";
+    const cases: { needs: Need[]; stock: [string, number][] }[] = [
+      {
+        needs: [need(BOLT, 2, M11), need(BOLT, 1, LEA)],
+        stock: [
+          [LEA, 1],
+          [TENTH, 1],
+          [M11, 1],
+        ],
+      },
+      {
+        needs: [need(BOLT, 2, M11), need(BOLT, 1, LEA), need(BOLT, 1, TENTH)],
+        stock: [
+          [M11, 1],
+          [LEA, 2],
+          [TENTH, 1],
+        ],
+      },
+    ];
+    for (const { needs, stock } of cases) {
+      for (const order of [stock, stock.toReversed()]) {
+        const lines = order.map(([printing, count]) => copies("downtown", printing, count, 100));
+        const [first, ...others] = coverDeck(needs, lines, [downtown], "any").shops[0]!.needs;
+        expect(first).toMatchObject({ covered: 2, lines: [{ scryfallId: M11, copies: 1 }, {}] });
+        for (const { need, lines } of others) {
+          expect(lines).toEqual([taken(need.printing!, 1, 100)]);
+        }
+      }
+    }
+  });
+
   it("shares one card's copies among the entries asking for it", () => {
     const cover = coverAt(
       [need(BOLT, 2, M11), need(BOLT, 2, LEA)],

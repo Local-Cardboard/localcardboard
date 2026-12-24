@@ -19,8 +19,14 @@ import { checkDeck, DECK_TIME_LIMIT_MS, type DeckCheck } from "./check";
 import { PRINTING_MODES } from "./cover";
 import { OPTIONAL_SECTIONS, type DeckEntry, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
-import { answerOnce, isKnownSubmission, unrecorded, type RepeatLimits } from "./same-submission";
-import { submissionAttempt, type SubmissionAttempt } from "./submission-claims";
+import {
+  answerOnce,
+  isKnownSubmission,
+  unrecorded,
+  type RepeatLimits,
+  type SharedAttempt,
+} from "./same-submission";
+import { submissionAttempt } from "./submission-claims";
 
 const MOST_BODY_BYTES = 200_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
@@ -194,9 +200,9 @@ const alreadySubmitted = () =>
 
 // What to answer when this request may not start its attempt. Each copy of the attempt
 // gets an answer of its own.
-async function notStarted(submission: SubmissionAttempt): Promise<(() => Answer) | undefined> {
-  const claim = await submission.claim();
-  if (claim === "claimed") return undefined;
+async function notStarted(attempt: SharedAttempt): Promise<(() => Answer) | undefined> {
+  const claim = await attempt.claim();
+  if (claim === "claimed" && !attempt.started) return undefined;
   return claim === "uncertain" ? unrecorded : alreadySubmitted;
 }
 
@@ -329,11 +335,8 @@ export async function answerDeck(
     return place;
   };
 
-  const checkSubmission = async (signal: AbortSignal) => {
+  const checkSubmission = async (signal: AbortSignal, attempt?: SharedAttempt) => {
     let place = takeReserved();
-    // Whether anything started under this submission's claim. Until it does, the claim can
-    // be given back.
-    let started = false;
     try {
       const asked = deckRequest.safeParse(body.value);
       if (!asked.success) {
@@ -349,16 +352,16 @@ export async function answerDeck(
         // Hold no check place while waiting on Moxfield.
         place?.release();
         place = undefined;
-        if (submission && parseMoxfieldDeckUrl(link)) {
-          const refused = await notStarted(submission);
+        if (attempt && parseMoxfieldDeckUrl(link)) {
+          const refused = await notStarted(attempt);
           if (refused) return { refused };
           // Until the gate says nothing was sent, count the read as made.
-          started = true;
+          attempt.started = true;
         }
         const moxfieldStart = performance.now();
         const read = await getMoxfieldDeck(dbFor("moxfield"), link, { signal, endpoint });
         admission.excludeTime(performance.now() - moxfieldStart);
-        started = read.sent;
+        if (attempt) attempt.started = read.sent;
         if (!read.ok) {
           if (read.why === "aborted") return { aborted: true as const };
           return moxfieldRefusal(read);
@@ -369,22 +372,22 @@ export async function answerDeck(
       }
       if (list !== undefined && signal.aborted) return { aborted: true as const };
       if (!place) {
-        const admitted = await admission.reservePlace(signal);
-        if (admitted.kind === "aborted") {
-          // A link already spent its Moxfield read; avoid a second upstream call on retry.
-          return list !== undefined ? { aborted: true as const } : busyAnswer();
-        }
+        // A link has spent its Moxfield read, so it waits even if everyone has left: a copy
+        // sent again since gets this check's answer.
+        const waiting = list !== undefined ? signal : new AbortController().signal;
+        const admitted = await admission.reservePlace(waiting);
+        if (admitted.kind === "aborted") return { aborted: true as const };
         if (admitted.kind === "busy") return busyAnswer();
         place = admitted.place;
       }
       // Take the place first, so a busy line never uses up the attempt.
-      if (submission && !started) {
-        const refused = await notStarted(submission);
+      if (attempt && list !== undefined) {
+        const refused = await notStarted(attempt);
         if (refused) return { refused };
         // Everyone who sent the list can leave while its ID is recorded. Nothing has
         // started, so the ID is given back.
-        if (list !== undefined && signal.aborted) return { aborted: true as const };
-        started = true;
+        if (signal.aborted) return { aborted: true as const };
+        attempt.started = true;
       }
       const include = new Set(asked.data.include);
       const check = await checkDeck(dbFor("deck"), deck, {
@@ -403,7 +406,6 @@ export async function answerDeck(
       };
     } finally {
       place?.release();
-      if (!started) await submission?.release();
     }
   };
   return answerOnce(body.bytes, request.signal, checkSubmission, limits, {

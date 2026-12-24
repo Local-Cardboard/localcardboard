@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { brotliDecompress, gunzip } from "node:zlib";
 import { z } from "zod";
 import { errorMessage } from "@/lib/error-message";
+import { httpDateMs } from "./http-date";
 
 // Sends with node:https so its TLS hello carries no ALPN, and opens a new connection for
 // every call (agent: false) so every hello is the one Cloudflare let through.
@@ -221,8 +222,13 @@ function trouble(problem: string): MoxfieldAnswer {
   return { kind: "trouble", problem };
 }
 
-function retryAfterMs(header: string | undefined): number | undefined {
-  if (!header) return undefined;
-  const ms = /^\d{1,9}$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
-  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+// Nine digits of seconds, about 31 years, is the longest pause read.
+const MAX_RETRY_AFTER_MS = 999_999_999_000;
+
+function retryAfterMs(header = ""): number | undefined {
+  const now = Date.now();
+  const ms = /^\d{1,9}$/.test(header)
+    ? Number(header) * 1000
+    : (httpDateMs(header, now) ?? now) - now;
+  return ms > 0 ? Math.min(ms, MAX_RETRY_AFTER_MS) : undefined;
 }

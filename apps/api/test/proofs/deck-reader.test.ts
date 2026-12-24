@@ -206,11 +206,12 @@ describe("the board a pasted card goes to", () => {
 });
 
 describe("a companion written again in the sideboard", () => {
-  it("drops at most one line for each companion line, so 2,001 card lines never fit 1,000 entries", () => {
+  it("loses one copy for each companion line, and at most one line, so 2,001 card lines never fit 1,000 entries", () => {
     // smt/deck.py carries this bound to every length.
     let lines = 0;
     const cards = [
       "SB: 1 Lurrus",
+      "SB: 2 Lurrus",
       "1 Lurrus [Companion]",
       "SB: 1 Opt",
       "1 Opt [Companion]",
@@ -223,10 +224,19 @@ describe("a companion written again in the sideboard", () => {
       const sideboard = written.filter((line) => line.startsWith("SB:")).length;
       const dropped = written.length - entries.length;
       if (dropped < 0 || dropped > Math.min(companions, sideboard)) throw new Error(written.join());
+      for (const name of ["Lurrus", "Opt"]) {
+        const of = written.filter((line) => line.includes(name));
+        const repeats = of.filter((line) => line.endsWith("[Companion]")).length;
+        const once = Math.min(repeats, of.length - repeats);
+        const copies = of.reduce((sum, line) => sum + (line.includes("2") ? 2 : 1), 0) - once;
+        const counted = entries.filter((entry) => entry.name === name);
+        const read = counted.reduce((sum, { quantity }) => sum + quantity, 0);
+        if (read !== copies) throw new Error(written.join());
+      }
       lines++;
     }
-    expect(lines).toBe(full ? 97_655 : 780);
-  });
+    expect(lines).toBe(full ? 335_922 : 1_554);
+  }, 120_000);
 });
 
 describe("a Moxfield deck's copies", () => {

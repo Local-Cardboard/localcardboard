@@ -33,10 +33,6 @@ let logged: string[];
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  // Autovacuum could measure the table just after a sweep emptied it, and the sweep then stops a
-  // row early. The test of that is in counterexamples/pr1167-submissions.test.ts.
-  await database.rows(sql`TRUNCATE deck_submission`);
-  await database.rows(sql`ALTER TABLE deck_submission SET (autovacuum_enabled = false)`);
 });
 beforeEach(() => {
   stopClock();
@@ -49,10 +45,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await database.rows(sql`TRUNCATE deck_submission`);
 });
-afterAll(async () => {
-  await database.rows(sql`ALTER TABLE deck_submission RESET (autovacuum_enabled)`);
-  await database.close();
-});
+afterAll(() => database.close());
 
 describe("the sweep of deck submission IDs a day old", () => {
   type Step =

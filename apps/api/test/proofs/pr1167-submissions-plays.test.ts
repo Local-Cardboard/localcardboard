@@ -9,6 +9,7 @@ import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { resetSubmissionSweep, submissionAttempt } from "@/lib/deck/submission-claims";
 import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
 import { callMoxfield, resetMoxfieldGate } from "@/lib/moxfield/gate";
+import { waitOnSetTimeout } from "./deck-explore";
 import { type Event, everyOrder, type Play, turns } from "./every-order";
 import { fakeClock, resetDeckLine, timeLeft, type Waits } from "./pr1167-submissions-clock";
 import { holdMoxfield, restoreMoxfield } from "./pr1167-submissions-posts";
@@ -315,6 +316,7 @@ describe("the gate in front of Moxfield", () => {
     // The turn each request was sent on.
     private readonly sentAt: number[] = [];
     private clock = 0;
+    private lostClaim = false;
 
     constructor(
       callers: number,
@@ -378,16 +380,19 @@ describe("the gate in front of Moxfield", () => {
         );
         add(
           "the slot's answer is lost",
-          answer(() => slot.fail(new Error("lost"))),
+          answer(() => {
+            this.lostClaim = true;
+            slot.fail(new Error("lost"));
+          }),
         );
       }
       const [read] = this.reads;
       if (read) add("Moxfield answers", () => (this.reads.shift(), read({ kind: "not-found" })));
       const [closing] = this.closing;
       if (closing) {
-        add("the slot is closed", () => (this.closing.shift(), closing.resolve()));
+        add("the slot's end is stored", () => (this.closing.shift(), closing.resolve()));
         add(
-          "closing the slot fails",
+          "storing the slot's end fails",
           () => (this.closing.shift(), closing.reject(new Error("lost"))),
         );
       }
@@ -411,6 +416,8 @@ describe("the gate in front of Moxfield", () => {
       const broken: string[] = [];
       for (const { from, to, result, left } of this.callers) {
         if (over && !result) broken.push("a caller got no answer");
+        // Only losing the claim's answer may fail a call. Failing to store its end never does.
+        if (result === "threw" && !this.lostClaim) broken.push("a caller lost its answer");
         if (!result || result === "threw") continue;
         const sent = this.sentAt.some((at) => at >= from! && at <= to!);
         if (sent && !result.sent) broken.push("a caller was told nothing was sent, but it was");
@@ -420,6 +427,10 @@ describe("the gate in front of Moxfield", () => {
       return broken;
     }
   }
+
+  let restoreWaits: () => void;
+  beforeEach(() => void (restoreWaits = waitOnSetTimeout()));
+  afterEach(() => restoreWaits());
 
   it("says nothing was sent only to a caller for whom nothing was", async () => {
     fakeClock();

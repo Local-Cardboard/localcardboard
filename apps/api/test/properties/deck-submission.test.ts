@@ -219,7 +219,7 @@ const soon = fc.oneof(
   { weight: 3, arbitrary: fc.integer({ min: 1, max: 400 }) },
   { weight: 1, arbitrary: fc.constantFrom(1_000, WINDOW - 1, WINDOW, WINDOW + 1) },
 );
-const leaving = fc.option(fc.integer({ min: 0, max: 1_200 }), { nil: undefined, freq: 1 });
+const leaving = fc.option(fc.integer({ min: 0, max: 1_200 }), { nil: undefined, freq: 2 });
 
 // One list sent under several IDs, by several copies of each.
 interface Crowd {
@@ -252,7 +252,7 @@ const crowdOf = (
       { weight: 1, arbitrary: fc.constant<number[]>([]) },
       { weight: 1, arbitrary: fc.subarray([0, 1, 2]) },
     ),
-    held: fc.option(fc.integer({ min: 1, max: 199 }), { nil: undefined, freq: 1 }),
+    held: fc.option(fc.integer({ min: 1, max: 199 }), { nil: undefined, freq: 2 }),
   });
 const crowd = crowdOf(leaving, 5, claiming);
 // Most leave while Postgres still records their ID. No claim hangs, as it would keep the
@@ -490,13 +490,6 @@ describe("a deck submission ID", () => {
             // An answer shared with someone else uses the ID up, even a refusal.
             const alone = own.length === copies.length;
             if (!alone && own.some(({ answer }) => !UNANSWERED.has(answer.refusal))) continue;
-            // Left out: the check an ID joined fails before Postgres has recorded the ID, and
-            // another copy of the ID comes. All its copies are refused, and the claim that was
-            // saved is never given back.
-            const saved = events.some(
-              (event) => event.kind === "confirmed" && event.claimed && event.id === ids[id],
-            );
-            if (own.length > 1 && saved) continue;
             free++;
             // A recovery closes the original attempt.
             const recovery = own.some(({ recovery }) => recovery);
@@ -515,6 +508,21 @@ describe("a deck submission ID", () => {
                   { after: 10, id: 1, leavesAfter: 50 },
                 ],
                 claims: [{ takes: 500, ends: "saved" }],
+                used: [],
+              },
+            ],
+            // The check two copies joined fails before their ID is recorded.
+            [
+              {
+                copies: [
+                  { after: 0, id: 0 },
+                  { after: 100, id: 2, leavesAfter: 1_000 },
+                  { after: 500, id: 2 },
+                ],
+                claims: [
+                  { takes: 500, ends: "fails" },
+                  { takes: 200, ends: "saved" },
+                ],
                 used: [],
               },
             ],
@@ -542,7 +550,7 @@ describe("deck checks sent without an ID", () => {
         after: soon,
         body: fc.constantFrom(...bodies),
         takes: fc.constantFrom<Takes>(0, 0, 1, 150, 1_000, "fails", "hangs"),
-        leavesAfter: fc.option(fc.integer({ min: 1, max: 300 }), { nil: undefined, freq: 1 }),
+        leavesAfter: fc.option(fc.integer({ min: 1, max: 300 }), { nil: undefined, freq: 2 }),
       });
       const others = fc.oneof(
         { weight: 5, arbitrary: fc.constant(0) },

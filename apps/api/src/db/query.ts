@@ -41,6 +41,16 @@ export function causeWithCode(error: unknown, code: string): Error | undefined {
   return undefined;
 }
 
+// The driver's or Postgres's code for an error, safe to log. Drizzle's own message quotes the
+// statement's values.
+export function errorCode(error: unknown): string | undefined {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    const { code } = cause as { code?: unknown };
+    if (typeof code === "string") return code;
+  }
+  return undefined;
+}
+
 // PostgreSQL restarts statement_timeout on every statement. Charge each read to the
 // same performance.now() deadline, including time spent waiting for its connection.
 export function readsBefore(
