@@ -64,10 +64,7 @@ export function newestSuccessWith(db: Db, source: string, path: string): Promise
   );
 }
 
-/**
- * The newest run ID that a source's loads of a file of this date logged under a count, or 0. A
- * load by an older version logged none and stands in with its own ID.
- */
+/** The newest run ID that a source's loads of a file of this date logged under a count, or 0. */
 export function newestRunSeen(db: Db, source: string, date: Date, key: string): Promise<number> {
   const loads = and(
     eq(importRun.source, source),
@@ -76,8 +73,7 @@ export function newestRunSeen(db: Db, source: string, date: Date, key: string): 
   );
   return count(
     db,
-    sql`SELECT max(coalesce((${importRun.counts}->>${key}::text)::int, ${importRun.id})) AS n
-        FROM ${importRun} WHERE ${loads}`,
+    sql`SELECT max((${importRun.counts}->>${key}::text)::int) AS n FROM ${importRun} WHERE ${loads}`,
   );
 }
 
