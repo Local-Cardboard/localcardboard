@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
 
 const secret = "0123secret";
@@ -20,12 +20,14 @@ let printed: string[];
 let received: { alert_uid: string; state: string; title: string; message: string }[];
 let answer: () => Response;
 let requests: RequestInit[];
+let recorded: number;
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "stock-alerts-"));
   printed = [];
   received = [];
   requests = [];
+  recorded = 0;
   answer = () => new Response("Ok.");
   const print = (line: string) => void printed.push(line);
   vi.spyOn(console, "log").mockImplementation(print);
@@ -49,18 +51,20 @@ const run = (seconds: number, address: string | undefined = url) =>
       return response;
     },
   });
-const record = (slug: string, event: "alert" | "recovery", checkedAt: string) =>
-  appendFileSync(
-    join(directory, slug + ".jsonl"),
-    JSON.stringify({
-      event,
-      source: "stock:" + slug,
-      checkedAt,
-      due: "2026-11-01",
-      issue: event === "alert" ? "missed" : null,
-    }) + "\n",
-  );
-const uid = "stock:test-downtown:2026-11-01T12:01:00.000Z";
+const line = (slug: string, event: "alert" | "recovery", checkedAt: string) => ({
+  event,
+  source: "stock:" + slug,
+  checkedAt,
+  due: "2026-11-01",
+  issue: event === "alert" ? "missed" : null,
+});
+const append = (slug: string, row: object) =>
+  appendFileSync(join(directory, slug + ".jsonl"), JSON.stringify(row) + "\n");
+// The first record's ID is id-1, the second's id-2 and so on.
+const record = (...[slug, event, checkedAt]: Parameters<typeof line>) =>
+  append(slug, { id: `id-${++recorded}`, ...line(slug, event, checkedAt) });
+const uid = "stock:test-downtown:id-1";
+const notices = () => received.map(({ alert_uid, state }) => [alert_uid, state]);
 
 it("sends an alert, then its recovery on a later run, each once", async () => {
   record("test-downtown", "alert", "2026-11-01T12:01:00Z");
@@ -120,39 +124,170 @@ it.each<[string, () => Response]>([
 
   answer = () => new Response("Ok.");
   for (const minute of [22, 23, 24]) await run(minute * 60);
-  expect(received.map(({ alert_uid, state }) => [alert_uid, state])).toEqual([
+  expect(notices()).toEqual([
     [uid, "alerting"],
     [uid, "ok"],
   ]);
 });
 
-it("sends the records in the file's order when the clock was set back between them", async () => {
-  record("test-downtown", "alert", "2026-11-01T18:01:00Z");
-  record("test-downtown", "recovery", "2026-11-01T12:06:00Z");
-  record("test-downtown", "alert", "2026-11-01T13:01:00Z");
-  for (const minute of [0, 1, 2, 3, 4]) await run(minute * 60);
-  const [first, second] = ["18:01", "13:01"].map(
-    (time) => `stock:test-downtown:2026-11-01T${time}:00.000Z`,
+// Someone can delete the file, or a part of it, and the clock can be set back onto a time that a
+// record already has. Neither may skip a record or repeat one.
+describe("a shop's file", () => {
+  const slug = "test-downtown";
+  const file = () => join(directory, slug + ".jsonl");
+  const progress = () => join(directory, slug + ".sent.json");
+  const keep = (from: number, to: number) => {
+    const lines = readFileSync(file(), "utf8").split(/(?<=\n)/);
+    writeFileSync(file(), lines.slice(from, to).join(""));
+  };
+  const runs = async (from: number, to: number) => {
+    for (let minute = from; minute <= to; minute++) expect(await run(minute * 60)).toBe(true);
+  };
+
+  it("is sent in its own order when the clock was set back between its records", async () => {
+    record(slug, "alert", "2026-11-01T18:01:00Z");
+    record(slug, "recovery", "2026-11-01T12:06:00Z");
+    record(slug, "alert", "2026-11-01T18:01:00Z");
+    await runs(0, 4);
+    expect(notices()).toEqual([
+      [uid, "alerting"],
+      [uid, "ok"],
+      ["stock:test-downtown:id-3", "alerting"],
+    ]);
+  });
+
+  it.each<[string, () => void]>([
+    ["deleted", () => rmSync(file())],
+    ["emptied", () => writeFileSync(file(), "")],
+  ])("is sent in full after it was %s, whatever times it has", async (_, startOver) => {
+    record(slug, "alert", "2026-11-02T12:01:00Z");
+    await runs(0, 0);
+    startOver();
+    await runs(1, 1);
+    record(slug, "alert", "2026-11-02T12:01:00Z");
+    record(slug, "recovery", "2026-11-01T12:06:00Z");
+    await runs(2, 5);
+    expect(notices()).toEqual([
+      [uid, "alerting"],
+      ["stock:test-downtown:id-2", "alerting"],
+      ["stock:test-downtown:id-2", "ok"],
+    ]);
+  });
+
+  it("repeats nothing after its last records were deleted", async () => {
+    record(slug, "alert", "2026-11-01T12:01:00Z");
+    record(slug, "recovery", "2026-11-01T12:06:00Z");
+    record(slug, "alert", "2026-11-01T12:11:00Z");
+    await runs(0, 3);
+    keep(0, 2);
+    record(slug, "alert", "2026-11-01T12:16:00Z");
+    await runs(4, 7);
+    expect(notices()).toEqual([
+      [uid, "alerting"],
+      [uid, "ok"],
+      ["stock:test-downtown:id-3", "alerting"],
+      ["stock:test-downtown:id-4", "alerting"],
+    ]);
+  });
+
+  // The recoveries of the first and the second incident lose their alert.
+  it("is sent without a recovery whose alert was deleted, and goes on after it", async () => {
+    record(slug, "alert", "2026-11-01T12:01:00Z");
+    record(slug, "recovery", "2026-11-01T12:06:00Z");
+    record(slug, "alert", "2026-11-01T12:11:00Z");
+    record(slug, "recovery", "2026-11-01T12:16:00Z");
+    await runs(0, 0);
+    keep(1, 4);
+    await runs(1, 1);
+    const [first, , last] = readFileSync(file(), "utf8").split(/(?<=\n)/);
+    writeFileSync(file(), first! + last!);
+    record(slug, "alert", "2026-11-01T12:21:00Z");
+    record(slug, "recovery", "2026-11-01T12:26:00Z");
+    await runs(2, 5);
+    expect(notices()).toEqual([
+      [uid, "alerting"],
+      ["stock:test-downtown:id-3", "alerting"],
+      ["stock:test-downtown:id-5", "alerting"],
+      ["stock:test-downtown:id-5", "ok"],
+    ]);
+  });
+
+  it("is sent up to a line that can't be read, then fails the run", async () => {
+    record(slug, "alert", "2026-11-01T12:01:00Z");
+    appendFileSync(file(), "{\n");
+    await runs(0, 0);
+    expect(await run(60)).toBe(false);
+    expect(notices()).toEqual([[uid, "alerting"]]);
+  });
+
+  // No ID in a record, and the last one's time as progress. The recovery has its alert's time.
+  it("goes on where an older version stopped", async () => {
+    const at = ["12:01", "12:06", "12:11", "12:11"].map((time) => `2026-11-01T${time}:00.000Z`);
+    for (const [n, time] of at.entries())
+      append(slug, line(slug, n % 2 ? "recovery" : "alert", time));
+    writeFileSync(progress(), JSON.stringify({ sentThrough: at[2], triedAt: at[2], failures: 0 }));
+    record(slug, "alert", "2026-11-01T12:21:00Z");
+    answer = () => new Response(null, { status: 500 });
+    await runs(0, 0);
+    answer = () => new Response("Ok.");
+    await runs(2, 6);
+    expect(notices()).toEqual([
+      [`stock:test-downtown:${at[2]}`, "ok"],
+      [uid, "alerting"],
+    ]);
+  });
+
+  // The server went back to it for a while, or the clock was set back while it ran. It counted a
+  // record with an earlier one's time as a millisecond later.
+  it.each<[string, string[], string, boolean]>([
+    ["records with an ID", ["12:01:00.000", "12:06:00.000"], "12:06:00.000", true],
+    ["records that share a time", ["12:01:00.000", "12:01:00.000"], "12:01:00.001", false],
+    ["a record dated before the last", ["18:01:00.000", "12:06:00.000"], "12:06:00.000", false],
+  ])("goes on after an older version sent %s", async (_, times, through, ids) => {
+    for (const [n, time] of [...times, times[0]!].entries()) {
+      const row = line(slug, n % 2 ? "recovery" : "alert", `2026-11-01T${time}Z`);
+      append(slug, ids ? { id: `id-${n + 1}`, ...row } : row);
+    }
+    const sentThrough = `2026-11-01T${through}Z`;
+    writeFileSync(progress(), JSON.stringify({ sentThrough, triedAt: null, failures: 0 }));
+    await runs(0, 2);
+    expect(received.map(({ state }) => state)).toEqual(["alerting"]);
+  });
+
+  // Four records, all sent. The new one has the time of the last of them while that one is left,
+  // or else a time just before it.
+  it.each([4, 3, 2, 0])(
+    "repeats nothing of an older version's when its first %i records are left",
+    async (left) => {
+      const at = ["12:01", "12:06", "12:11", "12:16"].map((time) => `2026-11-01T${time}:00.000Z`);
+      for (const [n, time] of at.entries())
+        append(slug, line(slug, n % 2 ? "recovery" : "alert", time));
+      const sentThrough = at[3]!;
+      writeFileSync(progress(), JSON.stringify({ sentThrough, triedAt: sentThrough, failures: 0 }));
+      keep(0, left);
+      const time = left === 4 ? sentThrough : "2026-11-01T12:15:59.999Z";
+      record(slug, left % 2 ? "recovery" : "alert", time);
+      await runs(20, 24);
+      expect(notices()).toEqual([
+        left % 2 ? [`stock:test-downtown:${at[2]}`, "ok"] : [uid, "alerting"],
+      ]);
+    },
   );
-  expect(received.map(({ alert_uid, state }) => [alert_uid, state])).toEqual([
-    [first, "alerting"],
-    [first, "ok"],
-    [second, "alerting"],
-  ]);
-});
 
-it("sends every record of a file that was started over", async () => {
-  record("test-downtown", "alert", "2026-11-02T12:01:00Z");
-  await run(0);
-  rmSync(join(directory, "test-downtown.jsonl"));
-  record("test-downtown", "alert", "2026-11-01T12:01:00Z");
-  record("test-downtown", "recovery", "2026-11-01T12:06:00Z");
-  received = [];
-  for (const minute of [1, 2, 3]) await run(minute * 60);
-  expect(received.map(({ alert_uid, state }) => [alert_uid, state])).toEqual([
-    [uid, "alerting"],
-    [uid, "ok"],
-  ]);
+  it("keeps the time of the last record sent, so an older version can go on from it", async () => {
+    const sentThrough = () => JSON.parse(readFileSync(progress(), "utf8")).sentThrough;
+    record(slug, "alert", "2026-11-01T12:01:00.000Z");
+    record(slug, "recovery", "2026-11-01T12:06:00.000Z");
+    const [accepted, refused] = [200, 500].map((status) => () => new Response(null, { status }));
+    answer = refused!;
+    await runs(0, 0);
+    expect(sentThrough()).toBeNull();
+    answer = accepted!;
+    await runs(1, 1);
+    answer = refused!;
+    await runs(2, 2);
+    expect(sentThrough()).toBe("2026-11-01T12:01:00.000Z");
+  });
 });
 
 it("keeps shops apart, even when one shop's file can't be read", async () => {
@@ -162,7 +297,7 @@ it("keeps shops apart, even when one shop's file can't be read", async () => {
   expect(await run(0)).toBe(false);
   expect(received.map(({ alert_uid }) => alert_uid).toSorted()).toEqual([
     uid,
-    "stock:test-midtown:2026-11-01T12:01:00.000Z",
+    "stock:test-midtown:id-2",
   ]);
 });
 
@@ -176,15 +311,18 @@ it("says once that alerts stay here without a receiver, and sends them once it h
   expect(received).toHaveLength(1);
 });
 
-it.each([url.replace("https", "http"), secret])(
-  "refuses an address that isn't https without printing it",
-  async (address) => {
-    record("test-downtown", "alert", "2026-11-01T12:01:00Z");
-    expect(await run(0, address)).toBe(false);
-    expect(requests).toEqual([]);
-    expect(printed.join()).toMatch(/not an https address/);
-    expect(printed.join()).not.toContain(secret);
-    for (const name of readdirSync(directory))
-      expect(readFileSync(join(directory, name), "utf8")).not.toContain(secret);
-  },
-);
+it.each([
+  [url.replace("https", "http"), "is not an https address"],
+  [secret, "is not an https address"],
+  // fetch refuses these two before it connects, so trying again would never help.
+  [url.replace("//", `//${secret}@`), "has a username or password"],
+  [url.replace("//", `//:${secret}@`), "has a username or password"],
+])("refuses an address that can't work, and never prints it", async (address, problem) => {
+  record("test-downtown", "alert", "2026-11-01T12:01:00Z");
+  expect(await run(0, address)).toBe(false);
+  expect(requests).toEqual([]);
+  expect(printed).toEqual([`LCB_ALERT_URL ${problem}. Stock alerts are waiting on this server.`]);
+  expect(printed.join()).not.toContain(secret);
+  for (const name of readdirSync(directory))
+    expect(readFileSync(join(directory, name), "utf8")).not.toContain(secret);
+});

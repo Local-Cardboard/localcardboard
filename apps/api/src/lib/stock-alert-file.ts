@@ -6,6 +6,8 @@ import { z } from "zod";
 export const STOCK_ALERT_DIRECTORY = "/var/lib/lcb-stock";
 
 export const stockAlertRecord = z.object({
+  // Random, because a time can come twice when the clock is set back. An older version wrote none.
+  id: z.string().optional(),
   event: z.enum(["alert", "recovery"]),
   source: z.string(),
   checkedAt: z.coerce.date(),

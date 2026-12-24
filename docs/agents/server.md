@@ -265,7 +265,7 @@ Read the source and UTC times together.
 | `savedAt` | When the importer saved that delivery |
 | `publishedAt` | Latest publication confirmation, possibly for an older save |
 
-A rejected file takes precedence over a missed delivery. Only a current delivery without a later rejection can get time to publish. For pending publication inspect `$B exec 'systemctl show lcb-import-rehearsal-shop.service -p ActiveState -p Result'`.
+A rejected file takes precedence over a missed delivery. A failed run of a file no newer than the last accepted one rejects nothing. Only a current delivery without a later rejection can get time to publish. For pending publication inspect `$B exec 'systemctl show lcb-import-rehearsal-shop.service -p ActiveState -p Result'`.
 
 | Issue | Action |
 | --- | --- |
@@ -277,7 +277,7 @@ A rejected file takes precedence over a missed delivery. Only a current delivery
 
 Unit state alone cannot identify the revision. For a stopped or failed unit the check rereads the save and retries once if it changed. If it changes again and the check fails, history stays intact. Recheck after import.
 
-For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection started after the save finished takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
+For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection of a newer file, logged after the save, takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
 
 Inside the box, copy a current fixture to `/srv/stock/rehearsal-shop.json` with `cp -p` to preserve arrival time. Retry **through the service**. A direct run can leave a stale `failed` state and a false `failed-refresh`. Starting an active unit won't launch another import. An unchanged file preserves `receivedAt` and `savedAt` but can finish pending publication.
 
@@ -300,13 +300,13 @@ A missed or failed stock delivery reaches the maintainer in two steps, so a bad 
 
 | Setting | File on the server, readable only by root |
 | --- | --- |
-| `LCB_ALERT_URL`, the receiver's address | `/etc/lcb/alerts.env` |
+| `LCB_ALERT_URL`, the receiver's `https` address, without a username or password | `/etc/lcb/alerts.env` |
 | `FIRST_DAY`, the first day a delivery is due, as `YYYY-MM-DD` | `/etc/lcb/stock/<slug>.env` |
 | `DATABASE_URL` | `/etc/lcb/database.env` |
 
 **The address is a secret.** Anyone who has it can send alerts. Never put it in the repository, a unit file, a command line, a log, an issue or a chat. The sender logs a status or an error code, never the address.
 
-**What leaves the server** is the shop's slug, the day the delivery was due, the kind of problem and when the check opened and cleared it. Send no more than that.
+**What leaves the server** is the shop's slug, the day the delivery was due, the kind of problem, when the check opened and cleared it and the alert's random ID. Send no more than that.
 
 After the [live services](#the-live-services) are installed, start one check per shop and one sender. Name each shop's import `lcb-import-<slug>.service`, because the check reads its state.
 
@@ -318,8 +318,10 @@ journalctl -u lcb-stock-alerts
 - **Timing.** Each shop is checked every five minutes at its own fixed point, spread over three minutes so the checks don't all start together. Two shops can still share a second by chance. The first check after the 6 am deadline starts between 6:01 and 6:04, and none starts in the minute before it. If the receiver is up, a missed delivery reaches it by about 6:05, and a recovery within about six minutes of the delivery being published. A shop keeps its point through restarts and reboots. `systemctl list-timers 'lcb-stock-check@*'` shows each one.
 - **Not configured.** The sender says once that alerts are staying on the server. Once an address is set, it sends everything recorded so far, oldest first.
 - **Receiver down, slow or refusing.** Each request ends after 10 seconds. The sender tries again after 1, 2 and 4 minutes, then every 5 until the receiver accepts. It never gives up or skips a notice. Only a 2xx reply counts as accepted.
-- **Order.** One run sends at most one notice per shop, so a recovery follows its alert by about a minute. Notices follow the file's order, not their times. Each incident keeps one `alert_uid`, so a repeated notice updates the same alert. If you start a shop's file over, the sender sends every record in the new one.
+- **Order.** One run sends at most one notice per shop, so a recovery follows its alert by about a minute. Notices follow the file's order, not their times. Each incident keeps one `alert_uid`, so a repeated notice updates the same alert.
+- **Deleted records.** You can delete a shop's file or any of its records. The sender goes by each record's ID, so it neither skips nor repeats one that is left. It leaves out a recovery with no alert above it. If you delete one record of an incident, resolve its alert at the receiver. If you delete `<slug>.sent.json`, every record is sent again.
 - **A clock set back.** A check on a clock that is less than five minutes behind the last record changes nothing, and a later check records the change. On a clock further behind, as when a wrong clock is put right, checks record as usual, so a record can be dated before the one above it. If a stock file was loaded with a date that is now ahead, real deliveries can't replace it until that date. Until then the check reports `missed`.
+- **Going back to a release whose records have no `id`.** Its sender goes on after the last record accepted. If an alert is open then, resolve it at the receiver, because its recovery comes with another `alert_uid`.
 - **A failed `lcb-stock-alerts` unit** means someone must fix the address or a file. An unreachable receiver doesn't fail it, so read the journal.
 
 Nothing reports a check or sender that stops running. Check both timers after any server change.

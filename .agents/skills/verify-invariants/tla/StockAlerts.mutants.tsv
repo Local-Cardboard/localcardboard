@@ -1,9 +1,9 @@
 # Each line: config, the invariant TLC must then report broken, a name, text in the model, what
 # replaces it.
-StockAlertsClock.cfg	Alternates	two records can share a time	Append(taken, Free(2 * file[n].at, taken))	Append(taken, 2 * file[n].at)
 StockAlertsClock.cfg	NothingIgnored	a check waits for the last record's time, however far behind it is	waits == behind > 0 /\ behind < Interval	waits == behind > 0
-StockAlertsClock.cfg	InOrder	the sender goes by time, not by place	Due(through) == Place(through) + 1	Due(through) == IF \E i \in 1..Len(file) : Times[i] > through THEN CHOOSE i \in 1..Len(file) : Times[i] > through /\ \A j \in 1..(i - 1) : Times[j] <= through ELSE Len(file)
-StockAlerts.cfg	NothingSkipped	the progress is saved for a refused notice	Save(s, sender[s].through)	Save(s, Times[sender[s].record])
-StockAlerts.cfg	InOrder	the newest notice goes first	Due(through) == Place(through) + 1	Due(through) == Len(file)
+StockAlertsClock.cfg	NothingSkipped	the sender goes by a record's time	Sendable(i) /\ file[i].id \notin sent	Sendable(i) /\ \A j \in 1..Len(file) : file[j].id \in sent => file[i].at > file[j].at
+StockAlerts.cfg	NothingRepeated	the sender goes by the place of the last record sent	Sendable(i) /\ file[i].id \notin sent	Sendable(i) /\ ~\E j \in i..Len(file) : file[j].id \in sent /\ \A k \in sent : k <= file[j].id
+StockAlerts.cfg	NothingSkipped	the progress is saved for a refused notice	Save(s, sender[s].sent)	Save(s, sender[s].sent \cup {sender[s].id})
+StockAlerts.cfg	NothingSkipped	the newest notice goes first	\A j \in S : i <= j	\A j \in S : i >= j
 StockAlerts.cfg	RecoveryWaits	no wait after a try	\/ now - progress.tried >= Wait	\/ now >= progress.tried
-StockAlertsTwo.cfg	InOrder	a request may outlast the wait	Limit == 1	Limit == 4
+StockAlertsTwo.cfg	NothingRepeated	a request may outlast the wait	Limit == 1	Limit == 4
