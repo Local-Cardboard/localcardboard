@@ -119,7 +119,8 @@ function lookupsOf(entries: readonly WrittenEntry[]): (Lookup & { places: number
 
 // Short matched names (fewer than 3 ASCII letters or digits) can't use the trigram index
 // on flavour names, so they need the short_flavor lookup.
-const isShortMatchedName = (name: string) => name.replace(/[^a-z0-9]/g, "").length < 3;
+// @internal Tests compare it with the statement's own count.
+export const isShortMatchedName = (name: string) => name.replace(/[^a-z0-9]/g, "").length < 3;
 
 export function writtenCards(entries: readonly WrittenEntry[]): SQL {
   const lookups = lookupsOf(entries);
