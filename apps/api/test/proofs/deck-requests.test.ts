@@ -6,7 +6,11 @@ import { PRINTING_MODES } from "@/lib/deck/cover";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { OPTIONAL_SECTIONS, type DeckList } from "@/lib/deck/deck-list";
 import { answerOnce, resetDeckSubmissions, unrecorded } from "@/lib/deck/same-submission";
-import type { Claim, SubmissionAttempt } from "@/lib/deck/submission-claims";
+import {
+  resetSubmissionSweep,
+  type Claim,
+  type SubmissionAttempt,
+} from "@/lib/deck/submission-claims";
 import * as moxfield from "@/lib/moxfield/deck";
 import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
@@ -33,6 +37,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   resetDeckSubmissions();
+  resetSubmissionSweep();
   forgetPlaces();
 });
 
