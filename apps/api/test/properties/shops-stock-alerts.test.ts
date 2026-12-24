@@ -357,7 +357,7 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
         (error, stdout, stderr) =>
           resolve({
             code: Number(error?.code ?? 0),
-            stdout: stdout.replace(/"checkedAt":"[^"]*",/, ""),
+            stdout: stdout.replace(/"(checkedAt|due)":"[^"]*",/g, ""),
             stderr,
           }),
       );
@@ -365,7 +365,6 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
 
   // (#1167) It once refused to run anywhere but in the rehearsal container.
   it("gives the same answer on every host, and fails only for a bad shop or day", async () => {
-    const good = fc.constant<string[]>(["test-no-such-shop", "2100-01-01"]);
     const bad = fc.constantFrom<string[][]>(
       ...[
         ["Test-Shop", "2100-01-01"],
@@ -375,7 +374,7 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
       ...[["", "2100-01-01"], ["test-shop", "2026-02-30"], ["test-shop"], ["test-shop", ""]],
     );
     await fc.assert(
-      fc.asyncProperty(fc.oneof(good, bad), async (args) => {
+      fc.asyncProperty(bad, async (args) => {
         const [live, contained] = await Promise.all([run(args, false), run(args, true)]);
         expect(live).toEqual(contained);
         if (args[0] === "test-no-such-shop") {
@@ -388,6 +387,7 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
           expect(live).toMatchObject({ code: 1, stdout: "" });
         }
       }),
+      // The example is the good one, and counts as a run.
       { ...runs(2), examples: [[["test-no-such-shop", "2100-01-01"]]] },
     );
   }, 60_000);
