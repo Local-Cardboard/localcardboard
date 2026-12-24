@@ -63,8 +63,8 @@ StartImport ==
     /\ step = "done"
     /\ staged' \in Files
     /\ step' = Statements[1]
-    /\ todo' = Current \ {x \in Sets : staged'[x] # None}
     /\ UNCHANGED <<rows, held>>
+    /\ todo' = Matches(Statements[1])'
 
 WriteRow(x) ==
     /\ x \in todo
