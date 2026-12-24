@@ -48,14 +48,6 @@ describe("a printing Scryfall could send tomorrow", () => {
         oddBolt({ name: "Fire\u00a0+Ice" }),
         oddBolt({ name: "\ua7ce Rune" }),
         oddBolt({ name: "Bear Keyword", keywords: ["Bj\u00f8rn"] }),
-        oddBolt({
-          name: "Left Kaiju // Right Kaiju",
-          flavor_name: "",
-          card_faces: [
-            face("Left Kaiju", { flavor_name: "Godzilla" }),
-            face("Right Kaiju", { flavor_name: "Mothra" }),
-          ],
-        }),
         oddBolt({ name: "Costless Land", type_line: "Land", mana_cost: "" }),
         oddBolt({ name: "Null Cost Land", type_line: "Land", mana_cost: null }),
         oddBolt({ name: ", Heir of Nothing", oracle_text: "Draw a card." }),
@@ -95,10 +87,6 @@ describe("a printing Scryfall could send tomorrow", () => {
       names: ["Bear Keyword"],
       warnings: [],
     });
-  });
-
-  it.fails("is found by its faces' flavour names when its own is empty", async () => {
-    expect((await found("mothra")).names).toEqual(["Left Kaiju // Right Kaiju"]);
   });
 
   it.fails("counts a null mana cost as no cost, as it counts an empty one", async () => {

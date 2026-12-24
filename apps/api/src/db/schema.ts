@@ -288,12 +288,13 @@ export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWra
     return sql`COALESCE(' // ' || (${data}->'card_faces'->${face}->>'flavor_name'), '')`;
   });
   const joinedFaces = sql`NULLIF(substr(${sql.join(faces, sql` || `)}, 5), '')`;
-  const whole = sql`COALESCE(${data}->>'flavor_name', ${joinedFaces})`;
+  const own = sql`NULLIF(${data}->>'flavor_name', '')`;
+  const whole = sql`COALESCE(${own}, ${joinedFaces})`;
   const present = sql`${presentFields} @> ARRAY['flavor_name']::text[]`;
   return {
     present,
     whole,
-    front: sql`COALESCE(${data}->>'flavor_name', ${data}->'card_faces'->0->>'flavor_name')`,
+    front: sql`COALESCE(${own}, ${data}->'card_faces'->0->>'flavor_name')`,
     folded: sql`CASE WHEN ${present} THEN ${foldName(whole)} END`,
   };
 }
@@ -615,6 +616,8 @@ export const cardPrinting = pgTable(
       "gin",
       table.foldedKeywords.op("gin_trgm_ops"),
     ),
+    // jokePrinting (src/db/search/card-printings.ts) reads no other column, so a search can
+    // answer it from this index alone.
     index("card_printing_joke_idx")
       .on(
         table.oracleId,
@@ -625,6 +628,8 @@ export const cardPrinting = pgTable(
         table.layout,
         table.borderColor,
         table.promoTypes,
+        table.contentWarning,
+        table.missingSince,
       )
       .where(sql`(${table.legalities}->>'vintage') = 'not_legal'`),
   ],

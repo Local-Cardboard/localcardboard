@@ -97,22 +97,21 @@ describe("a printing's flavour name", () => {
     presentFields: sql`(${formula("presentFields")})`,
   });
   const all = placed("flavor_name", (place) => [undefined, null, "", `Name ${place}`]);
-  const read = all.filter((object) => object.flavor_name !== "");
 
-  // 4 values on the card and on each of 0 to 5 faces, but for an empty one on the card.
+  // 4 values on the card and on each of 0 to 5 faces.
   it("is the card's own, or its faces' joined, and is there when a field says so", async () => {
     const whole = (object: Card) =>
-      (object.flavor_name as string | null | undefined) ??
-      (facesOf(object)
+      (object.flavor_name as string | null | undefined) ||
+      facesOf(object)
         .map((face) => face.flavor_name as string | null | undefined)
         .filter((name) => name != null)
         .join(" // ") ||
-        null);
-    expect(await wrong(flavor.whole, read, whole)).toEqual([]);
+      null;
+    expect(await wrong(flavor.whole, all, whole)).toEqual([]);
     const present = (object: Card) =>
       [object, ...facesOf(object)].some(({ flavor_name: name }) => name != null && name !== "");
     expect(await wrong(flavor.present, all, present)).toEqual([]);
-    const missing = read.filter((object) => present(object) && !whole(object));
+    const missing = all.filter((object) => present(object) && !whole(object));
     expect(missing).toEqual([]);
   });
 });
