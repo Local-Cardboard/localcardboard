@@ -39,6 +39,8 @@ interface Read {
   /** When its connection is lost, from its start. */
   lost?: number;
   onLost?: () => void;
+  /** Whether Postgres stalls, so the query neither ends nor is cancelled. */
+  stalls?: boolean;
 }
 
 const GENERATION = "a".repeat(64);
@@ -60,7 +62,7 @@ const exactMatch = (name: string) => ({
 function slowDatabase(next: () => Read) {
   const started: number[] = [];
   const transaction = async (work: (tx: object) => Promise<unknown>) => {
-    const { opens, runs, lost = Infinity, onLost } = next();
+    const { opens, runs, lost = Infinity, onLost, stalls = false } = next();
     const start = performance.now();
     started.push(start);
     const spend = async (ms: number, timeout: number) => {
@@ -76,7 +78,7 @@ function slowDatabase(next: () => Read) {
     await spend(opens, Infinity);
     let timeout = Infinity;
     const query = async (rows: unknown[]) => {
-      await spend(runs, timeout);
+      await (stalls ? spend(Infinity, Infinity) : spend(runs, timeout));
       return rows;
     };
     const execute = async (settings: SQL) => {
@@ -175,8 +177,6 @@ describe("players waiting for the same name when its connection is lost", () => 
     );
   });
 
-  // The connection is never lost after the first player's time is up: later players then get an
-  // error, though they have time left.
   it("each get an answer within their own time, and no error", async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -190,23 +190,49 @@ describe("players waiting for the same name when its connection is lost", () => 
             maxLength: 6,
           }),
         ),
-        fc.record({ nth: ms(0, 4), at: ms(0, 250) }),
-        async (players, costs, loss) => {
+        ms(0, 4),
+        // One read loses its connection, some after Postgres stalled.
+        fc.oneof(
+          fc.record({ lost: ms(0, 250) }),
+          fc.record({ opens: ms(0, 199), lost: ms(200, 300), stalls: fc.constant(true) }),
+        ),
+        async (players, costs, lostRead, loss) => {
           let nth = 0;
+          let stalled = false;
           const { db } = slowDatabase(() => {
             const cost = costs[nth % costs.length]!;
-            return { ...cost, lost: nth++ === loss.nth ? loss.at : undefined };
+            if (nth++ !== lostRead) return cost;
+            stalled = "stalls" in loss;
+            return { ...cost, ...loss };
           });
           const quick = costs.every(({ opens, runs }) => opens + runs < LIMIT_MS / 2);
           for (const { name, got, waited } of await answers(db, players)) {
-            // Left out: a connection lost just as a player's time ends gives them an error too.
-            if (got === "error" && waited >= LIMIT_MS) continue;
-            expect(quick ? [name] : [name, "late"]).toContain(got);
+            expect(quick && !stalled ? [name] : [name, "late"]).toContain(got);
+            // Only a stalled read can keep a player waiting past their own time.
+            if (stalled && waited >= LIMIT_MS) continue;
+            if (got === "late") expect(waited).toBe(LIMIT_MS);
             expect(waited).toBeLessThanOrEqual(LIMIT_MS);
           }
         },
       ),
-      runs(150),
+      {
+        ...runs(150),
+        // The second player's read loses its connection just as their time ends.
+        examples: [
+          [
+            [
+              { at: 4, name: "Brainstorm" },
+              { at: 6, name: "Brainstorm" },
+            ],
+            [
+              { opens: 147, runs: 53 },
+              { opens: 0, runs: 0 },
+            ],
+            1,
+            { lost: 0 },
+          ],
+        ],
+      },
     );
   });
 });

@@ -51,7 +51,7 @@ describe("suggestions while Postgres is busy", () => {
     return db;
   }
 
-  it.fails("come back empty only when that player's time is up", async () => {
+  it("come back empty only when that player's time is up", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "");
     const db = busyPostgres();
     const started = loop.now;

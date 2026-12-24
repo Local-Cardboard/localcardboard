@@ -22,13 +22,11 @@ mod fuzzy;
 use dedup::{Deduped, KeySet};
 
 pub const MOST_NAMES: usize = 10;
-const FUZZY_KEEP: usize = 32;
 const UNRANKED: f64 = 40_000.0;
 const WHOLE_FLOOR: f64 = 0.4;
 const CONFIDENT_LETTERS: usize = 3;
 const PREFIX_CARDS: usize = 16;
 const WORD_CARDS: usize = 16;
-const FUZZY_TOP: usize = 14;
 const ACRONYM_PROMOTE_MOST_PRIOR: i64 = 350;
 const ACRONYM_PROMOTE_FEWEST_PREFIX_PRIOR: i64 = 2000;
 const ACRONYM_CONFIDENT_MOST_PRIOR: i64 = 2000;
@@ -176,7 +174,6 @@ struct FuzzyMeta {
     name_word_count: usize,
     whole_folded_match: bool,
     has_extra_words: bool,
-    has_extra_non_stop: bool,
     most_short_word_cost: u32,
     first_word: Option<FirstWord>,
 }
