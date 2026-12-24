@@ -88,7 +88,8 @@ it.fails("offers one place for a name in a county, also when only the Census lis
   expect(towns).toBe(1);
 });
 
-describe("a check before code is released", () => {
+// A test that ran out of time would pass as an expected failure.
+describe("a check before code is released", { timeout: 60_000 }, () => {
   // The daemon is built and compared with SQL search only when a file on this list changes.
   it.fails("runs the search daemon's tests when a file that can change their result changes", () => {
     const workflow = readFileSync("../../.github/workflows/ci.yml", "utf8");

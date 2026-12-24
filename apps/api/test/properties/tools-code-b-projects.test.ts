@@ -68,7 +68,7 @@ const among = (projects: Map<string, string[]>, paths: string[]) =>
     files.filter((file) => paths.includes(file)).sort(),
   ]);
 
-describe("the TypeScript project of a file", () => {
+describe("the TypeScript project of a file", { timeout: 60_000 }, () => {
   // Bug: .mts files were in no project, so nothing checked their types (#460).
   it("is the one that owns its folder, for every tracked file", async () => {
     const list = ["ls-files", "-z", "*.ts", "*.tsx", "*.mts", "*.cts"];
@@ -120,7 +120,7 @@ const CONTENT = {
 type Content = keyof typeof CONTENT;
 const content = fc.constantFrom(...(Object.keys(CONTENT) as Content[]));
 
-describe("route types a stopped dev server left behind", () => {
+describe("route types a stopped dev server left behind", { timeout: 60_000 }, () => {
   const FILES = {
     "src/ok.ts": "declare global {\n  interface Window {\n    cards: string;\n  }\n}\nexport {};\n",
     ".next/types/validator.ts": "export {};\n",
@@ -196,7 +196,7 @@ describe("route types a stopped dev server left behind", () => {
   });
 });
 
-describe("the root's checks", () => {
+describe("the root's checks", { timeout: 60_000 }, () => {
   // Bug: they read every agent worktree's copy of the repository too (#58).
   it("say the same with any files in an agent's worktree as with none", async () => {
     // One of the root's own files for each check to find, so none passes by reading nothing.
@@ -246,7 +246,9 @@ describe("the root's checks", () => {
       )
       .map(([name, folder, [end, text]]) => ({ folder: posix.join(name, folder), end, text }));
     await fc.assert(
-      fc.asyncProperty(fc.array(file, { minLength: 5, maxLength: 20 }), async (files) => {
+      fc.asyncProperty(fc.array(file, { minLength: 5, maxLength: 20 }), async (some) => {
+        // Always one that every check would report.
+        const files = [{ folder: "agent/tools", end: "ts", text: BAD.mts[0]! }, ...some];
         write(
           Object.fromEntries(
             files.map(({ folder, end, text }, n) => [

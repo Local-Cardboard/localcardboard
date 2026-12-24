@@ -379,19 +379,27 @@ describe("a shop's history of alerts", () => {
 
           // The sender reads every history the check can write.
           if (!added) continue;
+          const records = written.trimEnd().split("\n");
+          const recordedAt = records.map(
+            (record) => (JSON.parse(record) as { checkedAt: string }).checkedAt,
+          );
           const sent: string[] = [];
-          let minute = 0;
           const send = (_: unknown, init?: RequestInit) => {
             sent.push((JSON.parse(init!.body as string) as { state: string }).state);
             return Promise.resolve(new Response());
           };
-          while (minute < (full ? 4 : 1)) {
-            const at = new Date(late.getTime() + ++minute * 60_000);
+          for (let minute = 1; minute <= records.length + 1; minute++) {
+            const at = new Date(late.getTime() + minute * 60_000);
             const url = "http://127.0.0.1/";
             expect(await sendStockAlerts({ directory, url, now: at, send })).toBe(true);
           }
           rmSync(join(directory, `${shop}.sent.json`), { force: true });
-          expect(sent[0]).toBe("alerting");
+          // A record that shares the time of the one before it is never sent today.
+          expect(sent).toEqual(
+            recordedAt.flatMap((time, n) =>
+              time === recordedAt[n - 1] ? [] : [n % 2 === 0 ? "alerting" : "ok"],
+            ),
+          );
         }
       }
     }
