@@ -16,7 +16,8 @@
    Stands for isLoaded, newestSuccessWith and newestRunSeen (apps/api/src/db/import-run.ts),
    newestAddingRun (apps/api/src/db/scryfall.ts) and the price source's readAgain and save
    (apps/api/src/lib/mtgjson/import.ts). ImportRun.tla has the locks and lost connections they
-   rely on. A load by a version that logged no cardRun is outside it. *)
+   rely on. A load by a version that logged no cardRun is outside it, and counts as one that
+   saw no card import. *)
 EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS PriceRuns, CardRuns, NoOne
