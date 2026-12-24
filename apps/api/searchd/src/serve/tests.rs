@@ -370,12 +370,13 @@ fn keeps_a_request_to_its_time_limit() {
 fn says_busy_when_the_queue_is_full() {
     let (_dir, server) = serving(4, |o| Options { max_queue: 1, ..o });
     let mut stream = connect(&server);
-    let sleep = |id| json!({ "id": id, "op": "sleep", "ms": 300 });
-    write_frame(&mut stream, &sleep(1)).unwrap();
+    let sleep = |id, ms| json!({ "id": id, "op": "sleep", "ms": ms });
+    // Long enough for a busy machine to fill the queue meanwhile.
+    write_frame(&mut stream, &sleep(1, 2_000)).unwrap();
     // The queue has room for the second only once the worker has taken the first.
     while call(&mut stream, json!({ "id": 0, "op": "stats" }))["queueLen"] != 0 {}
-    write_frame(&mut stream, &sleep(2)).unwrap();
-    write_frame(&mut stream, &sleep(3)).unwrap();
+    write_frame(&mut stream, &sleep(2, 1)).unwrap();
+    write_frame(&mut stream, &sleep(3, 1)).unwrap();
     let first = read_frame(&mut stream).unwrap();
     assert_eq!(first["id"], 3, "{first}");
     assert_eq!(first["busy"], true);
