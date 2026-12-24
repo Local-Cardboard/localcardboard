@@ -85,6 +85,8 @@ systemctl start lcb-search-publish.service
 
 Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds. To rehearse on a [box](#the-rehearsal-box), link `/opt/localcardboard/current` to `/checkout` and use the [recovery seed](#prepare-the-copy).
 
+**Releasing an update.** After installing and building the release and migrating, [rebuild the search snapshot](database.md#build-a-snapshot-directly) with the `systemd-run` command above, restart `lcb-searchd.service` and `lcb-player-api.service`, then start `lcb-search-publish.service`. Do it on every release. A release can change a land list or what an `is:` word finds without changing the data, and publishing alone then says `idle` and leaves the daemon on the old answers.
+
 **Nightly imports.** No schedule exists yet. Make each one a `Type=oneshot` service with `Before=lcb-search-publish.service` and a `TimeoutStartSec`. The publisher then waits for an import that is still running, whether it succeeds or exits 1. Finish them before 4:30 am. Daytime imports still hold a full build.
 
 **If publishing fails**, the service tries again after five minutes, up to five tries a night. Searches stay on Postgres meanwhile. Read `journalctl -u lcb-search-publish`, fix the cause and wait for the next night. To publish sooner, in a quiet window, run `systemctl reset-failed lcb-search-publish` and start the service. Nothing alerts anyone yet.
