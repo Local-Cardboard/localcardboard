@@ -6,9 +6,9 @@ import { setTimeout } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const HEAVY = join(import.meta.dirname, "../../../tools/heavy.sh");
-const hasFlock = spawnSync("flock", ["--version"]).status === 0;
+const canQueue = spawnSync("setsid", ["--version"]).status === 0;
 
-describe.runIf(hasFlock)("the heavy queue", () => {
+describe.runIf(canQueue)("the heavy queue", () => {
   let folder: string;
   let log: string;
   let env: NodeJS.ProcessEnv;
@@ -42,17 +42,19 @@ describe.runIf(hasFlock)("the heavy queue", () => {
   const free = (slot: number) =>
     spawnSync("flock", ["-n", join(folder, `slot-${slot}.lock`), "true"]).status === 0;
 
-  it("stops its command when stopped, and keeps the slot until that ends", async () => {
+  it("stops all its command started when stopped, and keeps the slot until that ends", async () => {
     writeFileSync(log, "");
     const slow =
-      'trap "sleep 0.5; echo ended >>$LOG; exit 7" TERM; echo start >>"$LOG"; for i in $(seq 100); do sleep 0.05; done';
-    const child = execFile(HEAVY, ["sh", "-c", slow], { env });
+      'trap "sleep 0.5; echo ended >>$LOG; exit" TERM; echo start >>"$LOG"; for i in $(seq 100); do sleep 0.05; done';
+    const child = execFile(HEAVY, ["sh", "-c", 'sh -c "$SLOW"; true'], {
+      env: { ...env, SLOW: slow },
+    });
     const ended = new Promise((resolve) => child.on("exit", resolve));
     await vi.waitFor(() => expect(readFileSync(log, "utf8")).toBe("start\n"));
     child.kill();
     await setTimeout(200);
     expect(free(1)).toBe(false);
-    expect(await ended).toBe(7);
+    expect(await ended).toBe(143);
     expect(readFileSync(log, "utf8")).toBe("start\nended\n");
     expect(free(1)).toBe(true);
   });
