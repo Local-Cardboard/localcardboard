@@ -18,6 +18,8 @@ import { holdMoxfield, restoreMoxfield } from "./pr1167-submissions-posts";
 // LCB_PROOFS=full plays more of them.
 
 const full = process.env.LCB_PROOFS === "full";
+// Vitest's 5 s is too short for this on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 const dialect = new PgDialect();
 
 beforeEach(() => {

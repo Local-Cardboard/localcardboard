@@ -11,7 +11,11 @@ import {
   type SharedAttempt,
   unrecorded,
 } from "@/lib/deck/same-submission";
-import type { Claim, SubmissionAttempt } from "@/lib/deck/submission-claims";
+import {
+  resetSubmissionSweep,
+  type Claim,
+  type SubmissionAttempt,
+} from "@/lib/deck/submission-claims";
 import * as moxfield from "@/lib/moxfield/deck";
 import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
@@ -38,6 +42,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   resetDeckSubmissions();
+  resetSubmissionSweep();
   forgetPlaces();
 });
 
