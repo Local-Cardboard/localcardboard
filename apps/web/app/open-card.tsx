@@ -47,8 +47,9 @@ function searchFor(name: string, printing?: CardFound["printing"]) {
   const shared = reversible ? faces[0]! : name;
   // Search syntax has no escape, so a name with " in it needs ' around it.
   const quote = /["“”]/.test(shared) ? "'" : '"';
-  // Search leaves extras out unless asked. For any other card, asking would add art cards that share
-  // its name. No format allows an extra, except old cards reprinted for collectors.
+  // Search leaves extras out unless asked. For most other cards, asking would add art cards that share
+  // their name. No format allows an extra, except old cards reprinted for collectors. None allows a
+  // card from an Un-set or one not released yet either, so those ask too.
   const extra =
     !printing ||
     printing.setType === "memorabilia" ||

@@ -6,9 +6,9 @@ import { found, gone, openCardOnce } from "./tiny-browser";
 
 describe("a card opened from a link", () => {
   // Search syntax has no escape for a quote mark. A reversible printing's name repeats a face, so
-  // the card's other printings don't have it. Search leaves extras out unless asked. For any other
-  // card, asking would add art cards with its name.
-  it("closes to a search that finds it by name, extras only when it is one", async () => {
+  // the card's other printings don't have it. Search leaves extras out unless asked. For most other
+  // cards, asking would add art cards with their name.
+  it("closes to a search that finds it by name, with extras when no format allows it or it's a collector's reprint", async () => {
     const opened = (name: string, printing?: Partial<CardFound["printing"]>) =>
       found("a", ["a"], { name, ...printing });
     const names = [
@@ -17,7 +17,6 @@ describe("a card opened from a link", () => {
       "Smuggler's Copter",
       'Henzie "Toolbox" Torre',
       "Henzie “Toolbox” Torre",
-      '"Ach! Hans, Run!"',
       "Erase (Not the Urza's Legacy One)",
     ];
     const ring = "Sol Ring // Sol Ring";
@@ -44,6 +43,8 @@ describe("a card opened from a link", () => {
       // A playtest card and a gold-bordered copy have an ordinary layout.
       [opened("Mox Poison", { setType: "funny", legalities }), "Mox Poison", true],
       [opened("Lhurgoyf", { setType: "memorabilia" }), "Lhurgoyf", true],
+      // An Un-set's card isn't an extra.
+      [opened('"Ach! Hans, Run!"', { setType: "funny", legalities }), '"Ach! Hans, Run!"', true],
       // Only the name is known when the link's printing is missing, so it could be an extra.
       [gone(["b"], null, ring), "Sol Ring", true],
     ];
