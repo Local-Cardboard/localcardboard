@@ -374,7 +374,7 @@ describe("an exact name of one or two letters", () => {
           );
           return explained!["QUERY PLAN"][0].Plan;
         });
-        expect(JSON.stringify(plan)).toContain("card_printing_folded_flavor_name_idx");
+        expect(JSON.stringify(plan)).toContain("card_printing_flavor_name_idx");
         const folded = names.map((flavor) =>
           flavor
             .toLowerCase()

@@ -33,6 +33,7 @@ const printing = (n: number, name: string, changes: Record<string, unknown> = {}
   });
 const inSet = (code: string) => ({ set: code, set_id: setIdOf(code) });
 const cardOf = (n: number) => ({ oracle_id: syntheticId(1_000 + n) });
+const LEGAL_NOWHERE = { legalities: { vintage: "not_legal" }, type_line: "Contraption" };
 const face = (changes: Record<string, unknown>) => ({
   ...{ object: "card_face", name: "Unlisted Layout", mana_cost: "{R}", type_line: "Instant" },
   ...{ oracle_text: "", ...changes },
@@ -74,8 +75,11 @@ const printings = [
   // Scryfall has dropped the one printing of this card named as a shock land is.
   printing(50, "Blood Crypt"),
   printing(51, "Renamed Crypt", cardOf(50)),
+  // Scryfall has dropped this card's one printing in a set of jokes.
+  printing(60, "Once a Joke", { ...inSet("fun"), ...LEGAL_NOWHERE }),
+  printing(61, "Once a Joke", { ...cardOf(60), ...LEGAL_NOWHERE }),
 ];
-const MISSING = [syntheticId(30), syntheticId(44), syntheticId(50)];
+const MISSING = [syntheticId(30), syntheticId(44), syntheticId(50), syntheticId(60)];
 
 const gate = daemonTestGate("test/search-odd-data.test.ts");
 let database: TestDatabase;
@@ -86,7 +90,11 @@ beforeAll(async () => {
   await resetScryfall(database);
   const sets = ["aaa", "num", "prm", "zzy"].map((code) => setLine(code));
   await importSnapshot(database, {
-    sets: [...sets, setLine("und", { released_at: undefined })],
+    sets: [
+      ...sets,
+      setLine("und", { released_at: undefined }),
+      setLine("fun", { set_type: "funny" }),
+    ],
     printings,
   });
   await markMissing(database, MISSING);
@@ -169,6 +177,12 @@ describe.each(["Postgres", "the search daemon"])("a search %s answers", (engine)
 
   test("finds a card in a land cycle only by a printing Scryfall still lists", async () => {
     expect(await names('is:shockland "renamed crypt"')).toEqual([]);
+  });
+
+  test("calls a card a joke only by a printing Scryfall still lists", async () => {
+    expect(await names("is:funny")).toEqual([]);
+    expect(await names("t:contraption")).toEqual(["Once a Joke"]);
+    expect(await names('"once a joke"')).toEqual(["Once a Joke"]);
   });
 
   // The oldest is the one outside the promo set and the newest the one in it, else the one

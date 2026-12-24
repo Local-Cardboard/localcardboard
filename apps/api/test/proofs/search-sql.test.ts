@@ -822,6 +822,7 @@ describe("a search with a name in it", () => {
       set_code: codeOf(set),
       legalities: legality ? { vintage: legality } : {},
       security_stamp: i % 3 ? null : "acorn",
+      ...inState(STATES[i % 5] ?? "shown"),
       // Its own card, a card of many printings, or no oracle ID.
       oracle_id:
         oracle === "own" || oracle === "lone"
@@ -834,6 +835,7 @@ describe("a search with a name in it", () => {
       ...{ scryfall_id: "uuid", oracle_id: "uuid", type_line: "text", layout: "text" },
       ...{ set_code: "text", set_id: "uuid", border_color: "text", promo: "boolean" },
       ...{ promo_types: "jsonb", legalities: "jsonb", security_stamp: "text" },
+      ...stateColumns,
     };
     const found = await truths(
       database,

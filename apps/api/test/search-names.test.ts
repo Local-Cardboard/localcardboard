@@ -160,9 +160,15 @@ describe("searching flavour names", () => {
   ]);
   const backside = withFaceFlavorNames(searchLine(INVASION), 23, [undefined, "Secret Backside"]);
   const backsideId = (JSON.parse(backside) as { id: string }).id;
+  const emptyOwn = editedLine(
+    withFaceFlavorNames(searchLine(INVASION), 24, ["Godzilla", "Mothra"]),
+    24,
+    { flavor_name: "" },
+  );
+  const emptyOwnId = (JSON.parse(emptyOwn) as { id: string }).id;
 
   fixtures.also(async () => {
-    await loadPrintings(database, [felix, bridge, swallows, backside]);
+    await loadPrintings(database, [felix, bridge, swallows, backside, emptyOwn]);
   });
 
   it("matches plain words, quoted phrases and ! against a printing's flavour name, never regex", async () => {
@@ -188,6 +194,12 @@ describe("searching flavour names", () => {
     expect(await prints("secretbackside")).toEqual([backsideId]);
     expect(await prints('"secret backside"')).toEqual([]);
     expect(await prints('invasion -"secret backside"')).toContain(backsideId);
+  });
+
+  it("reads the faces' flavour names when the card's own is empty", async () => {
+    for (const text of ["mothra", '"godzilla"', '!"godzilla // mothra"']) {
+      expect(await prints(text), text).toEqual([emptyOwnId]);
+    }
   });
 });
 

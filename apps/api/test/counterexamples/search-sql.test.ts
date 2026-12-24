@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rows, type Db } from "@/db/query";
 import * as engine from "@/db/search/engine";
@@ -40,19 +39,6 @@ describe("a search on Postgres", () => {
     await having([change], async (db) => {
       expect(await numbers(db, "o:/^~ is also a cleric/")).toEqual(["s1"]);
       expect(await numbers(db, "t:cleric")).toEqual(["s1"]);
-    });
-  });
-
-  // The list of joke cards comes from an index that doesn't say which printings are missing,
-  // and the card_name view reads it, so the fix needs a migration.
-  it.fails("calls a card a joke only by a printing Scryfall still lists", async () => {
-    const card = { oracle_id: syntheticId(91), legalities: { vintage: "not_legal" } };
-    await having([{ ...card, border_color: "silver" }, card], async (db) => {
-      await rows(
-        db,
-        sql`UPDATE card_printing SET missing_since = '2026-10-30' WHERE collector_number = 's1'`,
-      );
-      expect(await numbers(db, "is:funny")).toEqual([]);
     });
   });
 });

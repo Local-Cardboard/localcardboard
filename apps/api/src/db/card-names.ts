@@ -65,7 +65,7 @@ export const cardName = pgMaterializedView("card_name", {
 
 // Bump when what the index holds changes, so db:migrate builds it again. Add a migration
 // too, even an empty one, or the dev updater never asks for db:migrate (deploy/dev/sync.sh).
-export const CARD_NAME_INDEX_VERSION = 1;
+export const CARD_NAME_INDEX_VERSION = 2;
 
 export async function refreshCardNames(db: Db): Promise<void> {
   await db.execute(sql`REFRESH MATERIALIZED VIEW CONCURRENTLY ${cardName}`);

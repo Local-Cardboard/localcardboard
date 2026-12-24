@@ -70,11 +70,11 @@ const joke = alias(cardPrinting, "joke");
 // without an acorn stamp, a sticker sheet or a token that isn't silver-bordered (the
 // Happy Holidays Treasure); or it is a playtest card, in any set; or it is
 // silver-bordered and not a token (the Secret Lair Ponies; Unstable's tokens aren't).
-// The set is the printing's own.
+// The set is the printing's own. A joke printing Scryfall has dropped makes no card a joke.
 const playtest = hasPromoType("playtest", joke);
 const funnySet = sql`${cardSet.setType} = 'funny'`;
 const inFunnySet = ownSetIsOne(joke, funnySet);
-const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
+const jokePrinting = sql`${isShownPrinting(joke)} AND ${joke.legalities}->>'vintage' = 'not_legal' AND (
   (${inFunnySet}
     AND NOT (${joke.typeLine} ILIKE '%attraction%' AND ${joke.securityStamp} IS DISTINCT FROM 'acorn')
     AND ${joke.typeLine} NOT ILIKE '%stickers%'
