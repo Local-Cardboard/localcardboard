@@ -1,24 +1,16 @@
-// Laws the dev updater, the stock alerts and the drift check should keep and don't yet. Each
-// test states the right behaviour, so it turns red when the code is fixed. Then drop its `.fails`.
+// Laws the dev updater and the drift check should keep and don't yet. Each test states the right
+// behaviour, so it turns red when the code is fixed. Then drop its `.fails`.
 import { execFile, spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { promisify } from "node:util";
 import { sql } from "drizzle-orm";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "@/db/card-names";
-import { cardNameIndex, importRun, searchPublication } from "@/db/schema";
-import { loadShops } from "@/db/shops";
-import type { ImportDb } from "@/db/staging";
-import { importStockFile } from "@/lib/stock-import";
-import { checkStock } from "@/tools/check-stock";
-import { sendStockAlerts } from "@/tools/send-stock-alerts";
-import { hasRealPostgres, resetScryfall, resetShops } from "../db";
+import { cardNameIndex } from "@/db/schema";
+import { hasRealPostgres, resetScryfall } from "../db";
 import { gitFixtureEnv } from "../git-fixture";
 import { withTestDatabase } from "../import-helpers";
 import { onLinux } from "../linux-only";
-import { loadPrintings, searchLine, testShops } from "../search-fixtures";
+import { loadPrintings, searchLine } from "../search-fixtures";
 
 const linux = onLinux("counterexamples/updater-alerts.test.ts", "the dev machine's updater");
 
@@ -56,95 +48,6 @@ describe.runIf(linux)("the dev updater", () => {
   );
   // The guide's block, docs/agents/local-dev.md: "It stops if either tree has changed".
   it.fails("migrates only to what main has once it holds the lock", law("migrate-after-wait"));
-});
-
-const slug = "test-downtown";
-let directory: string;
-beforeEach(() => {
-  directory = mkdtempSync(join(tmpdir(), "stock-laws-"));
-  vi.spyOn(console, "log").mockImplementation(() => {});
-  vi.spyOn(console, "error").mockImplementation(() => {});
-});
-afterEach(() => {
-  vi.restoreAllMocks();
-  rmSync(directory, { recursive: true, force: true });
-});
-
-const historyFile = () => join(directory, slug + ".jsonl");
-
-describe("the stock check", () => {
-  const database = withTestDatabase(async (opened) => {
-    await resetShops(opened);
-    await opened.rows(sql`TRUNCATE ${importRun}`);
-    await loadShops(opened.db, testShops);
-  });
-  const check = (now: string) =>
-    checkStock(database.db, {
-      slug,
-      firstDay: "2026-11-01",
-      directory,
-      now: new Date(now),
-      service: () => "unavailable",
-    });
-  const publish = () =>
-    database.rows(sql`UPDATE ${searchPublication} SET published_revision = revision,
-      generation = ${"a".repeat(64)}`);
-  function delivery(modified: string) {
-    const path = join(directory, "stock.json");
-    writeFileSync(path, "[]");
-    utimesSync(path, new Date(modified), new Date(modified));
-    return path;
-  }
-  async function deliver(modified: string) {
-    const outcome = await importStockFile(database.db, slug, delivery(modified));
-    expect(outcome.status).toBe("succeeded");
-    await publish();
-  }
-
-  // The failed run has the date of a file that was saved before it. Each healthy rerun of that
-  // file is logged unchanged, which doesn't count as a save.
-  it.fails("reports no failed save once the same file has loaded", async () => {
-    await deliver("2026-11-01T11:00:00Z");
-    expect((await check("2026-11-01T13:00:00Z")).issue).toBeNull();
-    let sessions = 0;
-    const dropsOnce: ImportDb = {
-      withSession: (work) =>
-        database.db.withSession((db, stage) => {
-          const dropped = () => {
-            throw new Error("Connection terminated unexpectedly");
-          };
-          const lost = new Proxy(db, {
-            get: (target, key) => (key === "select" ? dropped : Reflect.get(target, key)),
-          });
-          return work(sessions++ ? db : lost, stage);
-        }),
-    };
-    const file = delivery("2026-11-01T11:00:00Z");
-    expect((await importStockFile(dropsOnce, slug, file)).status).toBe("failed");
-    expect((await importStockFile(database.db, slug, file)).status).toBe("unchanged");
-    expect((await check("2026-11-01T13:05:00Z")).issue).toBeNull();
-  });
-});
-
-describe("the alert sender", () => {
-  const alert = (checkedAt: string) =>
-    appendFileSync(
-      historyFile(),
-      JSON.stringify({
-        event: "alert",
-        source: `stock:${slug}`,
-        checkedAt,
-        due: checkedAt.slice(0, 10),
-        issue: "missed",
-      }) + "\n",
-    );
-
-  // fetch refuses a username or password before it connects, so a retry never helps.
-  it.fails("fails when nothing can be sent to its address", async () => {
-    alert("2026-11-01T12:01:00.000Z");
-    const [url, now] = ["https://user:pass@127.0.0.1/x", new Date("2026-11-01T12:01:30Z")];
-    expect(await sendStockAlerts({ directory, url, now, send: fetch })).toBe(false);
-  });
 });
 
 describe.runIf(hasRealPostgres)("the drift check", () => {

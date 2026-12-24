@@ -46,6 +46,7 @@ function replaceCall<T extends object, K extends keyof T>(module: T, name: K, ca
 /** Alerts and recoveries by turns, one a minute, as the check records them. */
 const records = (count: number, shop = slug) =>
   Array.from({ length: count }, (_, at) => ({
+    id: `id-${at}`,
     event: at % 2 ? "recovery" : "alert",
     source: `stock:${shop}`,
     checkedAt: new Date(start + at * MINUTE).toISOString(),
@@ -54,11 +55,11 @@ const records = (count: number, shop = slug) =>
   }));
 const historyFile = (shop = slug) => join(directory, `${shop}.jsonl`);
 const progressFile = (shop = slug) => join(directory, `${shop}.sent.json`);
-const record = (count: number, shop = slug) =>
+const record = (count: number, shop = slug, older = false) =>
   fs.writeFileSync(
     historyFile(shop),
     records(count, shop)
-      .map((one) => JSON.stringify(one) + "\n")
+      .map((one) => JSON.stringify(older ? { ...one, id: undefined } : one) + "\n")
       .join(""),
   );
 
@@ -139,7 +140,7 @@ describe("a shop's notices", () => {
     for (let older = 0; older <= 20; older += 2) {
       record(older + 1);
       const triedAt = new Date(start - 5 * MINUTE);
-      const progress = { sentThrough: null, triedAt, failures: 4 };
+      const progress = { sent: [], sentThrough: null, triedAt, failures: 4 };
       fs.writeFileSync(progressFile(), JSON.stringify(progress));
       for (let run = 0; run <= older; run++) {
         const { received } = await send(start + run * MINUTE);
@@ -155,7 +156,7 @@ describe("a shop's notices", () => {
     record(1);
     for (const [failures, wait] of waits.entries()) {
       const triedAt = new Date(start);
-      const progress = JSON.stringify({ sentThrough: null, triedAt, failures });
+      const progress = JSON.stringify({ sent: [], sentThrough: null, triedAt, failures });
       const step = full ? 1 : 10;
       for (let second = 0; second <= 330; second += step) {
         fs.writeFileSync(progressFile(), progress);
@@ -170,29 +171,38 @@ describe("a shop's notices", () => {
     }
   });
 
-  // Every file of up to 8 records by turns, read from every point of progress.
-  it("carry one alert_uid for an alert and its recovery, and another for each other one", async () => {
-    const shops = [slug, "test", "test-downtown-2"];
-    const uids = new Map<string, string>();
-    for (const shop of shops) {
-      for (let count = 1; count <= 8; count++) {
-        for (let sent = 0; sent < count; sent++) {
-          for (const file of fs.readdirSync(directory)) fs.rmSync(join(directory, file));
-          record(count, shop);
-          const sentThrough = sent ? records(count)[sent - 1]!.checkedAt : null;
-          const progress = JSON.stringify({ sentThrough, triedAt: null, failures: 0 });
-          fs.writeFileSync(progressFile(shop), progress);
-          const { received } = await send(start + 60 * MINUTE);
-          expect(received.map(placeOf)).toEqual([sent]);
-          const incident = `${shop} ${Math.floor(sent / 2)}`;
-          expect(uids.get(incident) ?? received[0]!.alert_uid).toBe(received[0]!.alert_uid);
-          uids.set(incident, received[0]!.alert_uid);
+  // Every file of up to 8 records by turns, read from every point of progress. An older version
+  // gave its records no ID and kept the time of the last one sent.
+  it.each([
+    ["the ID", false],
+    ["an older version's time", true],
+  ])(
+    "carry one alert_uid from %s for an alert and its recovery, and another for each other one",
+    async (_, older) => {
+      const shops = [slug, "test", "test-downtown-2"];
+      const uids = new Map<string, string>();
+      for (const shop of shops) {
+        for (let count = 1; count <= 8; count++) {
+          for (let sent = 0; sent < count; sent++) {
+            for (const file of fs.readdirSync(directory)) fs.rmSync(join(directory, file));
+            record(count, shop, older);
+            const before = records(sent);
+            const sentThrough = before.at(-1)?.checkedAt ?? null;
+            const passed = older ? {} : { sent: before.map(({ id }) => id) };
+            const progress = JSON.stringify({ ...passed, sentThrough, triedAt: null, failures: 0 });
+            fs.writeFileSync(progressFile(shop), progress);
+            const { received } = await send(start + 60 * MINUTE);
+            expect(received.map(placeOf)).toEqual([sent]);
+            const incident = `${shop} ${Math.floor(sent / 2)}`;
+            expect(uids.get(incident) ?? received[0]!.alert_uid).toBe(received[0]!.alert_uid);
+            uids.set(incident, received[0]!.alert_uid);
+          }
         }
       }
-    }
-    expect(uids.size).toBe(shops.length * 4);
-    expect(new Set(uids.values()).size).toBe(uids.size);
-  });
+      expect(uids.size).toBe(shops.length * 4);
+      expect(new Set(uids.values()).size).toBe(uids.size);
+    },
+  );
 });
 
 describe("the files of a shop's alerts", () => {
@@ -209,7 +219,7 @@ describe("the files of a shop's alerts", () => {
     expect(slugs).toHaveLength(50);
     for (const shop of slugs) {
       record(1, shop);
-      const progress = { sentThrough: null, triedAt: null, failures: 0 };
+      const progress = { sent: [], sentThrough: null, triedAt: null, failures: 0 };
       fs.writeFileSync(progressFile(shop), JSON.stringify(progress));
       // What a crash can leave of either file.
       fs.writeFileSync(historyFile(shop) + ".next", "cut sho");

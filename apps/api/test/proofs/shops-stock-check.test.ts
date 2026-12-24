@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
@@ -19,7 +20,8 @@ import { loadPrintings, printingId, searchLine, testShops } from "../search-fixt
 // Claim: the stock check reads the right things and writes a history an operator can
 // trust. A shop's latest arrival is its newest accepted file, whatever order its files load
 // in, every saved change to shops or stock raises the search's revision, the due day turns
-// at 6 am Central time, and alerts and recoveries take turns.
+// at 6 am Central time, and alerts and recoveries take turns and reach the receiver in
+// order even when a tool is killed.
 // Stands for checkStock (src/tools/check-stock.ts), sendStockAlerts
 // (src/tools/send-stock-alerts.ts), importStockFile, importShopFile, writeMadeUpStock and
 // runImport (src/db/import-run.ts).
@@ -375,6 +377,7 @@ describe("a shop's history of alerts", () => {
           if (changes && !waits) {
             expect(added.trimEnd().split("\n")).toHaveLength(1);
             expect(JSON.parse(added)).toMatchObject({
+              id: expect.stringMatching(/^[0-9a-f-]{36}$/),
               event: open ? "recovery" : "alert",
               checkedAt: now.toISOString(),
               issue: found.issue,
@@ -401,5 +404,112 @@ describe("a shop's history of alerts", () => {
       }
     }
     expect(steps).toBe(full ? 90 : 54);
+  });
+
+  // Every call that writes a file, in a run of three checks and their notices, with the process
+  // killed just before or just after it. Each is tried with a receiver that takes every notice,
+  // and in full also with one that refuses any one of them or loses its answer. The clock gives the
+  // recovery its alert's time and the next alert an earlier one.
+  it("reaches the receiver in order, whichever write a kill falls on", TIMEOUT, async () => {
+    const calls = ["writeFileSync", "renameSync", "openSync", "fsyncSync"] as const;
+    const died = new Error("killed here");
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    vi.spyOn(console, "error").mockReturnValue(undefined);
+    // An alert, its recovery and the next alert.
+    const checks = [
+      { now: noon, firstDay: "2026-03-01" },
+      { now: noon, firstDay: "2100-01-01" },
+      { now: new Date(noon.getTime() - 24 * 3_600_000), firstDay: "2026-03-01" },
+    ];
+    await emptyStock();
+
+    type Fault = { notice: number; answer: "refused" | "lost" } | undefined;
+    const run = async (killedAt: number, side: "before" | "after", fault: Fault) => {
+      for (const name of [history(), join(directory, `${shop}.sent.json`)])
+        rmSync(name, { force: true });
+      let writes = 0;
+      let kills = 0;
+      // Runs one tool as a process of its own, which makes no call once it is dead.
+      const live = async (tool: () => Promise<unknown>) => {
+        let dead = false;
+        const spies = calls.map((name) => {
+          const real = fs[name] as (...args: unknown[]) => unknown;
+          return vi.spyOn(fs, name).mockImplementation(((...args: unknown[]) => {
+            const here = !dead && ++writes === killedAt;
+            if (here) kills++;
+            dead ||= here && side === "before";
+            if (dead) throw died;
+            const given = real(...args);
+            dead = here;
+            if (dead) throw died;
+            return given;
+          }) as never);
+        });
+        syncBuiltinESMExports();
+        try {
+          await tool();
+        } catch (error) {
+          if (error !== died) throw error;
+        } finally {
+          for (const spy of spies) spy.mockRestore();
+          syncBuiltinESMExports();
+        }
+      };
+      const heard: string[] = [];
+      let asked = 0;
+      let sendAt = late.getTime();
+      const send = () =>
+        live(() =>
+          sendStockAlerts({
+            directory,
+            url: "http://127.0.0.1/",
+            now: new Date((sendAt += 6 * 60_000)),
+            send: async (_, init) => {
+              const answer = ++asked === fault?.notice ? fault.answer : "accepted";
+              if (answer === "refused") return new Response(null, { status: 500 });
+              const { state, alert_uid } = JSON.parse(init!.body as string);
+              heard.push(`${state} ${alert_uid}`);
+              if (answer === "lost") throw new TypeError("fetch failed");
+              return new Response();
+            },
+          }),
+        );
+      for (const { now, firstDay } of checks) {
+        // The timers start each again, so one that was killed gets another turn.
+        for (let turn = 0; turn < 2; turn++) await live(() => checkAt(now, { firstDay }));
+        for (let turn = 0; turn < 2; turn++) await send();
+      }
+      for (let turn = 0; turn < 3; turn++) await send();
+
+      const records = readFileSync(history(), "utf8")
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { id: string; event: string });
+      expect(records.map(({ event }) => event)).toEqual(["alert", "recovery", "alert"]);
+      const [first, , second] = records.map(({ id }) => `${stockImportSource(shop)}:${id}`);
+      const name = JSON.stringify({ killedAt, side, fault });
+      // A notice can only come again if the sender couldn't save that it had arrived.
+      const once = heard.filter((notice, n) => notice !== heard[n - 1]);
+      expect(once, name).toEqual([`alerting ${first}`, `ok ${first}`, `alerting ${second}`]);
+      expect(heard.length - once.length, name).toBeLessThanOrEqual(
+        kills + (fault?.answer === "lost" ? 1 : 0),
+      );
+      return { writes, kills };
+    };
+
+    const faults: Fault[] = [
+      undefined,
+      ...(full ? [1, 2, 3] : []).flatMap((notice) =>
+        (["refused", "lost"] as const).map((answer) => ({ notice, answer })),
+      ),
+    ];
+    for (const fault of faults) {
+      const { writes } = await run(0, "before", fault);
+      // Three records and three notices, each saved in four calls. Node makes more inside them.
+      expect(writes).toBeGreaterThanOrEqual(24);
+      for (let killedAt = 1; killedAt <= writes; killedAt++)
+        for (const side of ["before", "after"] as const)
+          expect((await run(killedAt, side, fault)).kills).toBe(1);
+    }
   });
 });
