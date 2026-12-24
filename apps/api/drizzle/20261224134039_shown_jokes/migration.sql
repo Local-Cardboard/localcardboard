@@ -75,4 +75,5 @@ CREATE INDEX "card_name_folded_trgm_idx" ON "card_name" USING gin ("folded" gin_
 CREATE INDEX "card_name_spaced_trgm_idx" ON "card_name" USING gin ("spaced" gin_trgm_ops);--> statement-breakpoint
 SET LOCAL lock_timeout = '5s';--> statement-breakpoint
 DROP INDEX "card_printing_joke_idx";--> statement-breakpoint
+SET LOCAL lock_timeout TO DEFAULT;--> statement-breakpoint
 CREATE INDEX "card_printing_joke_idx" ON "card_printing" ("oracle_id","set_id","set_code","type_line","security_stamp","layout","border_color","promo_types","content_warning","missing_since") WHERE ("legalities"->>'vintage') = 'not_legal';
