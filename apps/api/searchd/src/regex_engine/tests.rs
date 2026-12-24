@@ -357,8 +357,15 @@ fn refuses_patterns_too_long_or_too_deep_to_read() {
     assert_eq!(translate(&format!("(?=({}))", nested(63)), false), complex);
     assert!(runs(&nested(64), "a"));
     assert!(runs(&"a".repeat(4_096), &"a".repeat(4_096)));
-    assert_eq!(
-        problem(&"(".repeat(5_000)).as_deref(),
-        Some("regular expression is too complex")
-    );
+    let deep = format!("{}(?=a){}", "(".repeat(63), ")".repeat(63));
+    for pattern in ["(".repeat(5_000), deep] {
+        assert_eq!(
+            problem(&pattern).as_deref(),
+            Some("regular expression is too complex")
+        );
+    }
+    // PostgreSQL reads these, so they're no problem, only too big for the engine here.
+    for big in ["(?=a)(?:[[:alpha:]]{255}){10}", r"(?<=(?:\w{255}){10}a)b"] {
+        assert_eq!(problem(big), None, "{big}");
+    }
 }

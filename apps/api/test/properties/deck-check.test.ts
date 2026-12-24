@@ -28,7 +28,10 @@ import {
   searchLines,
   testShops,
 } from "../search-fixtures";
+import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+
+vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
 let database: TestDatabase;
 

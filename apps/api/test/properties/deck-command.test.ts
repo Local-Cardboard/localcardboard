@@ -6,7 +6,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { runDeckCommand } from "@/lib/deck/command";
@@ -14,7 +14,10 @@ import { errorMessage } from "@/lib/error-message";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { testShop } from "../fixtures";
 import { loadPrintings, searchLines } from "../search-fixtures";
+import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+
+vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
 /** What the command prints and its exit code, run inside this process. */
 async function deckCommand(args: string[], database?: TestDatabase) {
