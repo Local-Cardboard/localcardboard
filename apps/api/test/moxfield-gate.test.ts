@@ -153,11 +153,15 @@ describe("a player's deck link", () => {
       transaction: database.db.transaction.bind(database.db),
       update: () => ({ set: () => ({ where: () => new Promise(() => {}) }) }),
     } as unknown as Db;
-    for (const db of [failingSaves(1), hung]) {
-      resetMoxfieldGate();
-      await database.rows(sql`TRUNCATE moxfield_pace`);
-      expect(await callMoxfield(db, DECK_ID, async () => deck)).toEqual({ ...deck, sent: true });
-    }
+    expect(await callMoxfield(failingSaves(1), DECK_ID, async () => deck)).toEqual({
+      ...deck,
+      sent: true,
+    });
+    // Its second try must not come in a later test, whose clock can be behind this one's.
+    await moxfieldSaves();
+    resetMoxfieldGate();
+    await database.rows(sql`TRUNCATE moxfield_pace`);
+    expect(await callMoxfield(hung, DECK_ID, async () => deck)).toEqual({ ...deck, sent: true });
   });
 
   it("is told links are busy within 5 seconds when Postgres never answers", async () => {

@@ -4,11 +4,15 @@
 -- faces' names when the card's own is empty. The old one stays for the API it was made for,
 -- which runs until the release is switched, and again after a rollback. card_name's indexes,
 -- which drizzle-kit can't declare on a view, are made again as their own migrations made them.
-DROP MATERIALIZED VIEW "card_name";--> statement-breakpoint
-DROP INDEX "card_printing_joke_idx";--> statement-breakpoint
-CREATE INDEX "card_printing_joke_idx" ON "card_printing" ("oracle_id","set_id","set_code","type_line","security_stamp","layout","border_color","promo_types","content_warning","missing_since") WHERE ("legalities"->>'vintage') = 'not_legal';--> statement-breakpoint
+-- The order keeps readers and imports going. It waits for a running Scryfall import first, and
+-- holds off the next, as an import locks these tables in an order that could deadlock with
+-- this one. Dropping the joke index stops every read of card_printing until the commit, so
+-- that comes last. It gives up after 5 seconds, undoing the migration, as a snapshot build
+-- reads on several connections and could otherwise wait for this one while it waits for them.
+SELECT pg_advisory_xact_lock(hashtextextended('import_run:scryfall', 0));--> statement-breakpoint
 CREATE INDEX "card_printing_flavor_name_idx" ON "card_printing" USING gin ((CASE WHEN "present_fields" @> ARRAY['flavor_name']::text[] THEN regexp_replace(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(COALESCE(NULLIF("data"->>'flavor_name', ''), NULLIF(substr(COALESCE(' // ' || ("data"->'card_faces'->0->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->1->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->2->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->3->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->4->>'flavor_name'), ''), 5), '')), 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),
     '[\u0300-\u036f]', '', 'g')), '[^a-z0-9]', '', 'g') END) gin_trgm_ops) WHERE "present_fields" @> ARRAY['flavor_name']::text[];--> statement-breakpoint
+DROP MATERIALIZED VIEW "card_name";--> statement-breakpoint
 CREATE MATERIALIZED VIEW "card_name" AS (
   WITH printing AS (
     SELECT COALESCE("card_printing"."oracle_id", "card_printing"."scryfall_id") AS card_key, (SELECT string_agg(face, ' // ' ORDER BY place)
@@ -65,10 +69,11 @@ CREATE MATERIALIZED VIEW "card_name" AS (
     '[\u0300-\u036f]', '', 'g')), '[''‘’]', '', 'g'), '[^a-z0-9]+', ' ', 'g')) AS spaced, prior
   FROM card, LATERAL (
     SELECT unnest(string_to_array(name, ' // ')) UNION SELECT name
-  ) AS faces(face));
---> statement-breakpoint
-CREATE UNIQUE INDEX "card_name_card_key_face_idx" ON "card_name" ("card_key", "face");
---> statement-breakpoint
-CREATE INDEX "card_name_folded_trgm_idx" ON "card_name" USING gin ("folded" gin_trgm_ops);
---> statement-breakpoint
-CREATE INDEX "card_name_spaced_trgm_idx" ON "card_name" USING gin ("spaced" gin_trgm_ops);
+  ) AS faces(face));--> statement-breakpoint
+CREATE UNIQUE INDEX "card_name_card_key_face_idx" ON "card_name" ("card_key", "face");--> statement-breakpoint
+CREATE INDEX "card_name_folded_trgm_idx" ON "card_name" USING gin ("folded" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "card_name_spaced_trgm_idx" ON "card_name" USING gin ("spaced" gin_trgm_ops);--> statement-breakpoint
+SET LOCAL lock_timeout = '5s';--> statement-breakpoint
+DROP INDEX "card_printing_joke_idx";--> statement-breakpoint
+SET LOCAL lock_timeout TO DEFAULT;--> statement-breakpoint
+CREATE INDEX "card_printing_joke_idx" ON "card_printing" ("oracle_id","set_id","set_code","type_line","security_stamp","layout","border_color","promo_types","content_warning","missing_since") WHERE ("legalities"->>'vintage') = 'not_legal';
