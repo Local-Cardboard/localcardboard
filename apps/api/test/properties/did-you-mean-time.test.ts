@@ -21,9 +21,12 @@ let now = 0;
 beforeEach(() => {
   vi.stubEnv("LCB_SEARCH_SOCKET", "");
   vi.spyOn(performance, "now").mockImplementation(() => now);
+  // The wait for a connection ends by a timer, which would go by the real clock.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
