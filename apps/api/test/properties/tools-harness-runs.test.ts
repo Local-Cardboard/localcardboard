@@ -126,24 +126,25 @@ async function pretendSetup(events: string[]) {
     note(fails ? "fails" : event);
     if (fails) throw new Error("the server refused");
   };
-  // One lock for every run that shares it, taken in turn, as flock gives it.
-  const pretendLock = () => {
-    let held: Promise<void> = Promise.resolve();
-    return async () => {
-      const before = held;
-      let free!: () => void;
-      held = new Promise((resolve) => (free = resolve));
-      await before;
-      note("locks");
-      return {
-        held: true,
-        release: async () => {
-          note("releases");
-          free();
-        },
-      };
+  // One lock for every run that names its path, taken in turn, as flock gives it.
+  const held = new Map<string, Promise<void>>();
+  const acquireMachineLock = async ({ lockPath }: { lockPath: string }) => {
+    const before = held.get(lockPath);
+    let free!: () => void;
+    held.set(lockPath, new Promise((resolve) => (free = resolve)));
+    await before;
+    note("locks");
+    return {
+      held: true,
+      release: async () => {
+        note("releases");
+        free();
+      },
     };
   };
+  const locks = await loadCopy<typeof LocalPostgresLock>("../local-postgres-lock.ts", {
+    "./machine-lock.js": { acquireMachineLock },
+  });
   const pretend = (url: string) => {
     const query = async (text: TemplateStringsArray | string) => {
       if (typeof text === "string") return text;
@@ -157,10 +158,9 @@ async function pretendSetup(events: string[]) {
     "drizzle-orm/postgres-js": { drizzle: () => ({}) },
     "drizzle-orm/postgres-js/migrator": { migrate: () => step("migrates") },
     "./local-postgres-lock.js": {
+      ...locks,
       needsLocalPostgresLock: (choice: TestDatabaseChoice) =>
         choice.kind === "local" || (choice.kind === "given" && choice.url.includes("host=")),
-      acquireLocalPostgresLock: pretendLock(),
-      acquirePgliteLock: pretendLock(),
     },
   });
   return {
@@ -308,7 +308,9 @@ describe("a run's setup", () => {
 
   // A run on PGlite takes about 8 GB, and nothing stopped several at once.
   it("on PGlite waits for another on PGlite, but not for one on Postgres", async () => {
-    events.length = 0;
+    // A setup of its own, so a failure here leaves no lock held for the other tests.
+    const events: string[] = [];
+    const pretended = await pretendSetup(events);
     const start = (name: string, choice: TestDatabaseChoice) =>
       pretended.as(name, () => pretended.setup(project(choice, 1, 1)));
     const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
