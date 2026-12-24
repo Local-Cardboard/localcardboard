@@ -51,7 +51,9 @@ const TABLES = ["card_name_index", "card_name_vocab", "card_name_vkey", "card_na
 // Every row of the four tables, read by one statement as a suggestion reads them.
 const wholeIndex = (db: Db) => {
   const each = TABLES.map(
-    (name) => sql`(SELECT array_agg(t::text ORDER BY t::text) FROM ${sql.identifier(name)} AS t)`,
+    // Named, as the driver keeps only the last of the columns that share a name.
+    (name) =>
+      sql`(SELECT array_agg(t::text ORDER BY t::text) FROM ${sql.identifier(name)} AS t) AS ${sql.identifier(name)}`,
   );
   return db.execute(sql`SELECT ${sql.join(each, sql`, `)}`).then((found) => JSON.stringify(found));
 };
@@ -108,7 +110,7 @@ describe("the card name index", () => {
           database.db.transaction((tx) => work(watched(tx))),
       };
       await rebuildCardNameIndex(whole as unknown as Db);
-      expect(seen).toBe(9);
+      expect(seen).toBe(11);
       const [index, answer] = await read();
       expect(index).not.toBe(before[0]);
       expect(answer).toMatchObject({ names: [{ name: "Solrin Gale" }, { name: "Sul Ring" }] });

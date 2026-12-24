@@ -37,7 +37,7 @@ On HTTP 429 pause together for at least 30 seconds. Honor longer `Retry-After` v
 
 The [approval record](../../apps/api/data/source-terms.json) covers reading one deck on explicit player submission. Only a player can submit or retry a link. Never automate either action. Keep Moxfield data free for every player. Never ask Moxfield for API help. Keep the issued user-agent secret on the server. All players share one request per second. Exceeding it risks an IP ban and loss of access.
 
-Only processes using the same [Postgres pacing row](../../apps/api/src/lib/moxfield/pace.ts) share reservations and pauses across restarts. A reservation protects the next call if the sender dies. Keep other callers idle during a real link check.
+Only processes using the same [Postgres pacing row](../../apps/api/src/lib/moxfield/pace.ts) share reservations and pauses across restarts. A reservation protects the next call if the sender dies. Nothing is sent on a reservation that Postgres confirms late. Players get their answer before the pause after it is stored, and the site retries until it is. If the log says `Moxfield pacing can't be saved yet`, don't restart the site until it says `Moxfield pacing is up to date again`. A process that dies first takes the pause along. Keep other callers idle during a real link check.
 
 The [gate](../../apps/api/src/lib/moxfield/gate.ts) shares a queued or in-flight read by deck ID within one process. It drops the raw Moxfield response when the call ends. Two players checking the same deck in different areas can share that read but get separate stock checks.
 

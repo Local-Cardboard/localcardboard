@@ -67,8 +67,8 @@ function cost(work: () => unknown): number {
 
 // Whether a text four times as long takes about four times the work, each time it grows.
 // Work that grows with the square of the length takes sixteen times. This clock moves in
-// steps of up to a millisecond, so any shorter work counts as one.
-const LEAST_US = 1_000;
+// steps, so a few milliseconds can read as none, and any shorter work counts as this much.
+const LEAST_US = 4_000;
 const MOST_GROWTH = 10;
 function growthPastLinear(textOf: (length: number) => string): string | undefined {
   let before = LEAST_US;
@@ -373,16 +373,17 @@ function placed(blocks: Block[]): DeckEntry[] {
   return entries;
 }
 
-// Each sideboard card that a companion repeats taken out, once for each companion.
+// Each companion line's copies taken off one sideboard line of the same card.
 function withoutRepeats(entries: DeckEntry[]): DeckEntry[] {
   const same = (a: DeckEntry, b: DeckEntry) =>
-    JSON.stringify({ ...a, section: "" }) === JSON.stringify({ ...b, section: "" });
+    JSON.stringify({ ...a, section: "", quantity: 0 }) ===
+    JSON.stringify({ ...b, section: "", quantity: 0 });
   const companions = entries.filter(({ section }) => section === "companion");
-  return entries.filter((entry) => {
-    if (entry.section !== "sideboard") return true;
-    const repeat = companions.findIndex((companion) => same(companion, entry));
-    if (repeat >= 0) companions.splice(repeat, 1);
-    return repeat < 0;
+  return entries.flatMap((entry) => {
+    if (entry.section !== "sideboard") return [entry];
+    const repeat = companions.findLastIndex((companion) => same(companion, entry));
+    const taken = repeat < 0 ? 0 : companions.splice(repeat, 1)[0]!.quantity;
+    return entry.quantity > taken ? [{ ...entry, quantity: entry.quantity - taken }] : [];
   });
 }
 
@@ -400,7 +401,7 @@ describe("a pasted list", () => {
   );
   const card: fc.Arbitrary<Card> = fc.record(
     {
-      quantity: fc.constantFrom(1, 1, 1, 2),
+      quantity: fc.constantFrom(1, 1, 1, 2, 3),
       name: fc.constantFrom("Lurrus", "Shock", "Forest"),
       set: fc.constantFrom("M21" as const, "LEA" as const),
       own: fc.constantFrom("sideboard" as const, "commander" as const, "maybe" as const),

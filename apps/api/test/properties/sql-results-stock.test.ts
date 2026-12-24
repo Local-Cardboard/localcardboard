@@ -27,6 +27,7 @@ import {
   inOrderOf,
   marketPrice,
   pickOrder,
+  PREFERENCES,
   priceIn,
 } from "./sql-results-model";
 
@@ -44,6 +45,7 @@ const SETS: MadeSet[] = [
   { code: "aaa", type: "expansion" },
   { code: "bbb", type: "promo" },
   { code: "ust", type: "funny" },
+  { code: "hho", type: "funny" },
 ];
 
 const copySpec = fc.record({
@@ -70,16 +72,15 @@ const pricesOf = (scryfallId: string, prices: Record<Finish, string | null>) =>
   });
 
 describe("a printing Scryfall no longer lists", () => {
-  // Left out: a missing printing still counts where the search reads a card's or a set's
-  // printings for what kind it is (is:funny, is:related, the extras, and the sets of promos
-  // alone that prefer:oldest and newest tell apart).
   const spec = fc.record({
     card: fc.nat(5),
     missing: fc.constantFrom(true, false, false),
-    set: fc.constantFrom("aaa", "bbb"),
+    set: fc.constantFrom("aaa", "bbb", "hho"),
+    joke: fc.boolean(),
     released_at: fc.constantFrom("2001-01-01", "2015-01-01"),
     rarity: fc.constantFrom("common", "rare"),
     promo: fc.boolean(),
+    related: fc.boolean(),
     art: fc.nat(2),
     prices: pricesSpec,
     copies: copiesSpec,
@@ -88,21 +89,24 @@ describe("a printing Scryfall no longer lists", () => {
     ...["game:paper", "prints=1", "prints>1", "sets=1", "paperprints=2", "papersets=1"],
     ...["in:aaa", "in:rare", "is:unique", "is:reprint", "new:rarity", "new:art", "cheapest:usd"],
     ...["illustrations>1", "s:bbb", "usd<5", "is:foil", "lang:ja", "shopprice<5", "is:promo"],
+    ...["is:related", "is:funny", "is:extra"],
   ];
   const term = fc
     .tuple(fc.constantFrom("", "", "-"), fc.constantFrom(...words))
     .map((parts) => parts.join(""));
+  // Naming a set shows its extras, by a missing printing too (test/search-extras.test.ts),
+  // so those searches ask for every extra.
   const text = fc
     .record({
       terms: fc.array(term, { minLength: 1, maxLength: 2 }),
       join: fc.constantFrom(" ", " or "),
       unique: fc.constantFrom("cards", "prints", "art"),
-      prefer: fc.constantFrom("best", "promo", "default", "usd-low", "usd-high"),
+      prefer: fc.constantFrom(...PREFERENCES),
       order: fc.constantFrom("name", "usd", "shopprice", "released"),
     })
     .map(
       ({ terms, join, unique, prefer, order }) =>
-        `(${terms.join(join)}) unique:${unique} prefer:${prefer} order:${order} include:unstocked`,
+        `(${terms.join(join)}) unique:${unique} prefer:${prefer} order:${order} include:unstocked${terms.some((each) => each.endsWith("s:bbb")) ? " include:extras" : ""}`,
     );
 
   it("changes no search: every answer is as if it and its copies had never been here (#82)", async () => {
@@ -116,6 +120,10 @@ describe("a printing Scryfall no longer lists", () => {
               ...{ set: each.set, released_at: each.released_at, rarity: each.rarity },
               ...{ promo: each.promo, reprint: n % 2 === 0, finishes: FINISHES },
               ...{ illustration_id: pictureIdOf(each.art), collector_number: String(n) },
+              legalities: { vintage: each.joke ? "not_legal" : "legal" },
+              ...(each.related && {
+                all_parts: [{ id: printingIdOf(9_999), name: "Elf", component: "token" }],
+              }),
             }),
           );
           const missing = printings.filter((_, n) => specs[n]!.missing).map(({ id }) => id);

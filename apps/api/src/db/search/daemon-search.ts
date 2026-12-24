@@ -2,11 +2,13 @@ import {
   escapesAsRead,
   foldAeLigature,
   holdsControlCharacter,
+  lettersLowered,
   marksAsRead,
   nameLettersAsRead,
   nameWordAsMatched,
   phraseAsMatched,
   phraseValueCaseFolded,
+  shopNameFolded,
 } from "@/db/fold";
 import type { Area } from "@/db/geography";
 import { isTimedOut, type Db } from "@/db/query";
@@ -27,7 +29,13 @@ import {
   setsNamed,
   valueAsRead,
 } from "@/lib/search/words";
-import { throughDaemon, type SearchDaemon, type Send, type Tables } from "./daemon-client";
+import {
+  DaemonOutOfTime,
+  throughDaemon,
+  type SearchDaemon,
+  type Send,
+  type Tables,
+} from "./daemon-client";
 import {
   aSetNamed,
   blockRelated,
@@ -127,6 +135,9 @@ export async function testSearch(reader: SearchDaemon, deadline: number, generat
   if (!result.ok) throw new Error(`the test search was refused as ${result.refusal}`);
 }
 
+const searchesPattern = ({ terms }: SearchReading) =>
+  terms.some(({ form, treatment }) => form === "regex" && treatment.kind === "searched");
+
 interface Leaf {
   p: Op;
   q?: Op;
@@ -224,7 +235,10 @@ class Query {
         ...(didYouMean && { didYouMean }),
       };
     } catch (error) {
-      if (!isTimedOut(error)) throw error;
+      // A pattern too slow for the daemon is usually too slow for Postgres. Four of those would
+      // hold all of its places, and every other search would be turned away until they ended.
+      const isSlowPattern = error instanceof DaemonOutOfTime && searchesPattern(reading);
+      if (!isSlowPattern && !isTimedOut(error)) throw error;
       return timedOut(warningsFor(reading, kept));
     }
   }
@@ -287,8 +301,12 @@ class Query {
       return { op: "strcol", col: "foldedArtist", m: { k: "inc", s: foldName(t.value) } };
     },
     artists: (_, t) => numberOp("artistCount", t.comparison, aNumber(t)),
-    wm: (_, t) => ({ op: "tupleHas", col: "watermarks", s: foldAeLigature(t.value).toLowerCase() }),
-    border: (_, t) => ({ op: "strcol", col: "border", m: { k: "eq", s: t.value.toLowerCase() } }),
+    wm: (_, t) => ({
+      op: "tupleHas",
+      col: "watermarks",
+      s: lettersLowered(foldAeLigature(t.value)),
+    }),
+    border: (_, t) => ({ op: "strcol", col: "border", m: { k: "eq", s: lettersLowered(t.value) } }),
     c: (q, t) => q.colourCondition(t),
     id: (q, t) => q.colourCondition(t),
     produces: (q, t) => q.producedManaCondition(t),
@@ -382,7 +400,7 @@ class Query {
     if (term.form === "regex") return inside();
     const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
     if (typed === null) return constant(F);
-    const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
+    const type = lettersLowered(typed.replace(/\s+/g, " ").trim());
     if (!this.tables.cardTypes.has(type)) return inside();
     const types = typesFoundBy(type);
     return {
@@ -436,13 +454,13 @@ class Query {
     let first: number | null;
     let last: number | null;
     if (period === undefined) {
-      const lowered = term.value.toLowerCase();
+      const lowered = lettersLowered(term.value);
       first = last = TODAY.has(lowered) ? this.today : this.setReleaseDay(lowered);
     } else {
       first = dayOfIso(period.first);
       last = dayOfIso(period.last);
     }
-    if (first === null || last === null) return constant(NUL);
+    if (first === null || last === null) return constant(F);
     return { op: "date", cmp: term.comparison, first, last };
   }
 
@@ -465,13 +483,13 @@ class Query {
     }
     const typed = escapesAsRead(term.value);
     if (typed === null) return constant(F);
-    return { op: "strcol", col: "collectorNumber", m: { k: "cn", s: typed.toLowerCase() } };
+    return { op: "strcol", col: "collectorNumber", m: { k: "cn", s: lettersLowered(typed) } };
   }
 
   private setCodeCondition(term: Term): Op {
     const typed = readValue(setsNamed(term.value), "s");
     const values = typed.map((v) => foldAeLigature(valueAsRead("s", v)));
-    const codes = new Set(values.map((v) => v.toLowerCase()));
+    const codes = new Set(values.map(lettersLowered));
     const { code } = this.tables.meta.sets;
     for (const named of setsOf(this.tables.meta.sets, values, (m, n) => code[m] === code[n]))
       codes.add(named);
@@ -550,11 +568,12 @@ class Query {
 
   private shopsNamed(value: string, inArea?: boolean): number[] {
     const { slug, name, listed } = this.tables.meta.shops;
-    const lower = value.toLowerCase();
+    const typed = shopNameFolded(value);
     const out: number[] = [];
     for (let k = 0; k < slug.length; k++) {
       if (!listed[k]) continue;
-      if (!(slug[k]!.toLowerCase() === lower || name[k]!.toLowerCase().includes(lower))) continue;
+      const named = slug[k]!.toLowerCase() === typed || shopNameFolded(name[k]!).includes(typed);
+      if (!named) continue;
       if (this.area && inArea !== undefined && this.shopInArea(k, this.area) !== inArea) continue;
       out.push(k);
     }
@@ -615,7 +634,7 @@ class Query {
     },
     date: (q, term) => {
       if (readDate(term.value) !== undefined || TODAY.has(term.value.toLowerCase())) return [];
-      const code = term.value.toLowerCase();
+      const code = lettersLowered(term.value);
       const sets = q.tables.meta.sets;
       const known = sets.code.some((c, k) => c === code && sets.current[k] === 1);
       return [{ known, reason: `date: "${term.value}" isn't a date or a set code` }];
@@ -715,8 +734,7 @@ function bestFace(typedWords: string, names: string[]): string | undefined {
         !best ||
         score > best.score ||
         (score === best.score &&
-          (folded < best.folded ||
-            (folded === best.folded && face.localeCompare(best.face, "en-US") < 0)));
+          (folded < best.folded || (folded === best.folded && face < best.face)));
       if (sooner) best = { face, score, folded };
     }
   }

@@ -250,6 +250,9 @@ const isLineOf = (table: typeof stockLine | typeof droppedStockLine, lines = LIN
 
 const SCRYFALL_LANGUAGES: ReadonlySet<string> = new Set(scryfallLanguages);
 
+// The most a PostgreSQL integer holds.
+const MOST_COPIES = 2147483647;
+
 // What is wrong with a stock line, if anything. JSON would turn a count that isn't a whole
 // number into no count at all, so the write would quietly keep the line as just "in
 // stock" (Greptile on #188), and a price passed as the number NaN into no price (#583).
@@ -275,6 +278,8 @@ function lineProblem(line: ShopStockLine, priceRefused: boolean): string | undef
     return `a stock line's count must be a whole number, not ${line.quantity}`;
   } else if (line.quantity < 0) {
     return `a stock line's count must be 0 or more, not ${line.quantity}`;
+  } else if (line.quantity > MOST_COPIES) {
+    return `a stock line's count must be at most ${MOST_COPIES}, not ${line.quantity}`;
   }
   if (price === null) return undefined;
   if (typeof price !== "string") return `a stock line's shop price must be text, not ${price}`;

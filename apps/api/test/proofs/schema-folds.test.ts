@@ -202,23 +202,25 @@ describe("the folded-name prefilter", () => {
 
 describe("a quoted phrase", () => {
   it("is folded as a stored name for every character both engines know", TIMEOUT, async () => {
-    expect(await readDifferently(phraseCaseFolded, phraseValueCaseFolded, { known: true })).toEqual(
-      [],
-    );
+    // A typed phrase is composed when it is read (phraseAsMatched).
+    const typedFold = (character: string) => phraseValueCaseFolded(character.normalize("NFC"));
+    expect(await readDifferently(phraseCaseFolded, typedFold, { known: true })).toEqual([]);
   });
 });
 
 describe("a tag name", () => {
-  // Postgres drops those digits and TypeScript keeps them
-  // (test/counterexamples/schema.test.ts).
-  it("is squashed alike in both engines, but for other alphabets' digits", TIMEOUT, async () => {
-    const digit = (point: number) => point > 0x7f && /\p{Nd}/u.test(String.fromCodePoint(point));
-    expect(
-      await readDifferently((c) => sql`squashed_tag_name(${c})`, typed.squashTag, {
-        among: points.filter((point) => !digit(point)),
-        known: true,
-      }),
-    ).toEqual([]);
+  const squashed = (name: SQL) => sql`squashed_tag_name(${name})`;
+
+  it("is squashed alike in both engines, other alphabets' digits dropped", TIMEOUT, async () => {
+    expect(await readDifferently(squashed, typed.squashTag, { known: true })).toEqual([]);
+    expect(typed.squashTag("ramp２")).toBe("ramp");
+  });
+
+  it("is squashed one letter at a time, a word's last Σ too", async () => {
+    const [row] = await database.rows<{ tag: string }>(
+      sql`SELECT ${squashed(sql`${"ΟΔΟΣ"}::text`)} AS tag`,
+    );
+    expect(typed.squashTag("ΟΔΟΣ")).toBe(row!.tag);
   });
 });
 
@@ -226,8 +228,7 @@ describe("a keyword", () => {
   const generated = getColumns(cardPrinting).foldedKeywords.generated!.as as SQL;
   const storedList = (list: SQL) =>
     sql`(SELECT ${generated} FROM (SELECT jsonb_build_object('keywords', ${list}) AS data) AS row)`;
-  // The shape check refuses a bar, a quote and a backslash. It takes a control character,
-  // which JSON writes as an escape (test/counterexamples/schema.test.ts).
+  // The shape check refuses a bar, a quote, a backslash and a control character.
   const allowed = points.filter(
     (point) => point >= 0x20 && !'|"\\'.includes(String.fromCodePoint(point)),
   );

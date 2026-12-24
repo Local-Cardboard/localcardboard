@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
-import { GROUPS, loadGoldenList, scoreSuggest, type ScoreName } from "@/tools/suggest-eval";
+import {
+  checkNames,
+  GROUPS,
+  loadGoldenList,
+  scoreSuggest,
+  type ScoreName,
+} from "@/tools/suggest-eval";
+import { syntheticPrinting } from "./scryfall-fixtures";
 import { database, searchData } from "./search-data";
 import { suggestCardLines, suggestSetLines } from "./search-fixtures";
 
@@ -45,5 +52,18 @@ describe("suggest golden list floors", { timeout: 30_000 }, () => {
       }
       expect(report[part].emptyOnNamed, `${part} emptyOnNamed`).toBe(0);
     }
+  });
+});
+
+describe("the check of the golden list's names", () => {
+  const name = 'Henzie "Toolbox" Torre';
+  searchData({ sets: [], printings: [syntheticPrinting(1, { name })], control: name });
+
+  // Search syntax has no escape, so a double quote in a name ended it early.
+  it("finds a card with quotes in its name", async () => {
+    const entry = { text: "henzie", group: "exact", mode: "name", confident: true } as const;
+    expect(await checkNames(database.db, [{ ...entry, name }])).toEqual([]);
+    const missing = { ...entry, name: 'Henzie "Toolbox" Smith' };
+    expect(await checkNames(database.db, [missing])).toHaveLength(1);
   });
 });

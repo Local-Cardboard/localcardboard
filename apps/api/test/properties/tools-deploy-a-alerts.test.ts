@@ -143,6 +143,21 @@ describe("the dev updater's alert in Linear", () => {
   });
 });
 
+/** The names that the jobs of proofs.yml show, one for each shard of a job that has them. */
+function proofJobs(): string[] {
+  const [, jobs = ""] = readRoot(".github/workflows/proofs.yml").split(/^jobs:$/m);
+  return jobs.split(/^ {2}(?=\w+:$)/m).flatMap((job) => {
+    const name = /^ {4}name: (.+)$/m.exec(job)?.[1];
+    if (!name) return [];
+    const shards = /^ {8}shard: \[(.+)\]$/m.exec(job)?.[1]?.split(", ") ?? [""];
+    return shards.map((shard) =>
+      name
+        .replace("${{ matrix.shard }}", shard)
+        .replace("${{ strategy.job-total }}", String(shards.length)),
+    );
+  });
+}
+
 describe("the weekly health report", { timeout: 60_000 }, () => {
   const RESULTS = ["success", "failure", "timed_out", "cancelled", "skipped", "other"];
   // Runs the real report on a made-up week.
@@ -163,19 +178,18 @@ def report(week):
     return health.report(datetime(2026, 12, 14, tzinfo=timezone.utc), "a" * 40, api)
 print(json.dumps([report(week) for week in json.load(sys.stdin)]))`;
 
-  // These two only tell an open pull request about main or its title.
-  const NOT_CHECKS = ["Show live main CI", "Check for a scoped Conventional Commit title"];
   const warnings = readdirSync(join(ROOT, ".github/workflows")).flatMap((workflow) =>
     stepsOf(workflow)
       .filter(({ text }) => /^ {8}continue-on-error: true$/m.test(text))
-      .map(({ name }) => ({ workflow, name }))
-      .filter(({ name }) => !NOT_CHECKS.includes(name)),
+      .map(({ name }) => ({ workflow, name })),
   );
   const names = [...new Set(warnings.map(({ name }) => name))];
   const JOBS: Record<string, string[]> = {
     "nightly.yml": ["CI / CI"],
+    "proofs.yml": proofJobs(),
     "ci.yml": ["CI", "Tree check"],
     "dev-sync-alert.yml": ["File it in Linear"],
+    "pr-title.yml": ["PR title"],
   };
 
   const conclusion = fc.constantFrom(...RESULTS.slice(0, 5), "neutral");
@@ -252,10 +266,13 @@ print(json.dumps([report(week) for week in json.load(sys.stdin)]))`;
                   jobs.map(({ conclusion }) => conclusion),
                 ),
               );
-              if (!/^(CI \/ )?CI$/.test(job)) continue;
+              if (job === "Tree check") continue;
+              // The nightly run calls ci.yml, so its steps show there too.
+              const own = workflow === "nightly.yml" ? "ci.yml" : workflow;
+              const warns = warnings.filter((step) => step.workflow === own);
               expect(lines).toEqual(
                 expect.arrayContaining(
-                  names.map((name) =>
+                  warns.map(({ name }) =>
                     row(
                       name,
                       jobs.flatMap(({ steps }) => (name in steps ? [steps[name]!] : [])),
@@ -273,7 +290,9 @@ print(json.dumps([report(week) for week in json.load(sys.stdin)]))`;
 
   it("watches every workflow with a step that only warns (#1109)", () => {
     // The nightly run calls ci.yml, so its steps show there too.
-    expect(new Set(warnings.map(({ workflow }) => workflow))).toEqual(new Set(["ci.yml"]));
+    expect(new Set(warnings.map(({ workflow }) => workflow))).toEqual(
+      new Set(["ci.yml", "pr-title.yml"]),
+    );
     expect(readRoot(".github/workflows/nightly.yml")).toContain("uses: ./.github/workflows/ci.yml");
   });
 });

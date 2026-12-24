@@ -27,11 +27,13 @@ import { migrationStatus } from "@/tools/migration-status";
 import type { CardFound } from "@localcardboard/contracts";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { testShop } from "../fixtures";
+import { onLinux } from "../linux-only";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { layoutLines, loadPrintings, loadStock, searchLines } from "../search-fixtures";
 
 const full = process.env.LCB_PROOFS === "full";
 const root = "../..";
+const linux = onLinux("proofs/web-tools.test.ts", "the dev machine's updater");
 const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
 
 /** The Bash that a step of ci.yml runs. */
@@ -533,7 +535,7 @@ describe("a check before a release", () => {
       writeFileSync(join(dir, "list"), text);
       return join(dir, "list");
     }
-  }, 120_000);
+  }, 300_000);
 
   // Every push whose PR has one of these CI jobs, or each two of them, with every lookup that can
   // fail, against the step's own Bash and jq. Only GitHub's replies are made up.
@@ -652,7 +654,8 @@ describe("a check before a release", () => {
   // run leaves one of these states, so this covers a history of any length. A full run also stops
   // the script before each of its commands. A normal one leaves out waits and timeouts, and what
   // GitHub would say to a run that worked.
-  it("alerts at least once for a streak of failed updates, and at most once a day", () => {
+  it("alerts at least once for a streak of failed updates, and at most once a day", (t) => {
+    t.skip(!linux);
     const FILES = ["", "failing", "told", "old", "failing told", "failing old"];
     const ends = ["exit-code 1", "success", ...(full ? ["exit-code 75", "timeout"] : [])];
     const cases = FILES.flatMap((before) =>

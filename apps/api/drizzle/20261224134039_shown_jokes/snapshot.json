@@ -1,0 +1,208 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "d287c0b6-eb14-4d66-aeca-cd645ae5855f",
+  "prevIds": [
+    "6982638b-5f5b-4d34-9bc1-f5a78e647476"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_view",
+      "statementTarget": [
+        "view",
+        "public",
+        "card_name"
+      ],
+      "writes": [
+        "s|view|public.card_name",
+        "n|view|public.card_name",
+        "e|view|public.card_name",
+        "n|rel|public.card_name",
+        "n|type|public.card_name"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "recreate_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_joke_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_joke_idx",
+        "n|idx|public.card_printing_joke_idx",
+        "e|idx|public.card_printing_joke_idx",
+        "n|rel|public.card_printing_joke_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.oracle_id",
+        "n|col|public.card_printing.set_id",
+        "n|col|public.card_printing.set_code",
+        "n|col|public.card_printing.type_line",
+        "n|col|public.card_printing.security_stamp",
+        "n|col|public.card_printing.layout",
+        "n|col|public.card_printing.border_color",
+        "n|col|public.card_printing.promo_types",
+        "n|col|public.card_printing.content_warning",
+        "n|col|public.card_printing.missing_since"
+      ],
+      "sharedWrites": [],
+      "sqlHash": "452a3e397f4ac57a"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_flavor_name_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_flavor_name_idx",
+        "n|idx|public.card_printing_flavor_name_idx",
+        "e|idx|public.card_printing_flavor_name_idx",
+        "n|rel|public.card_printing_flavor_name_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_view",
+      "statementTarget": [
+        "view",
+        "public",
+        "card_name"
+      ],
+      "writes": [
+        "s|view|public.card_name",
+        "n|view|public.card_name",
+        "e|view|public.card_name",
+        "n|rel|public.card_name",
+        "n|type|public.card_name"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_flavor_name_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "(CASE WHEN \"present_fields\" @> ARRAY['flavor_name']::text[] THEN regexp_replace(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(COALESCE(NULLIF(\"data\"->>'flavor_name', ''), NULLIF(substr(COALESCE(' // ' || (\"data\"->'card_faces'->0->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->1->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->2->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->3->>'flavor_name'), '') || COALESCE(' // ' || (\"data\"->'card_faces'->4->>'flavor_name'), ''), 5), '')), 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]', '', 'g') END) gin_trgm_ops",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"present_fields\" @> ARRAY['flavor_name']::text[]",
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"card_printing_joke_idx\"]",
+      "set": {
+        "columns": [
+          {
+            "value": "oracle_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "set_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "set_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "type_line",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "security_stamp",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "layout",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "border_color",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "promo_types",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "content_warning",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "missing_since",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "views\u0000[\"public\",\"card_name\"]",
+      "set": {
+        "definition": "\n  WITH printing AS (\n    SELECT COALESCE(\"card_printing\".\"oracle_id\", \"card_printing\".\"scryfall_id\") AS card_key, (SELECT string_agg(face, ' // ' ORDER BY place)\n  FROM (SELECT face, min(place) AS place\n    FROM unnest(string_to_array(\"card_printing\".\"name\", ' // ')) WITH ORDINALITY AS f(face, place)\n    GROUP BY face) AS faces) AS name, \"card_printing\".\"edhrec_rank\" AS rank,\n      (\"card_printing\".\"legalities\"->>'commander' = 'banned'\n  AND \"card_printing\".\"legalities\"->>'vintage' IN ('legal', 'restricted')) AS banned\n    FROM \"card_printing\"\n    WHERE NOT \"card_printing\".\"content_warning\" AND \"card_printing\".\"missing_since\" IS NULL AND NOT COALESCE(NOT ((\"card_printing\".\"type_line\" LIKE '%Dungeon%'\n    AND \"card_printing\".\"type_line\" ~ '^[^—]*\\mDungeon\\M')) AND (\n  (\"card_printing\".\"layout\" IN ('token', 'double_faced_token')\n  OR \"card_printing\".\"type_line\" COLLATE \"C\" ILIKE '%token%')\n  OR \"card_printing\".\"layout\" IN ('emblem', 'art_series', 'planar', 'scheme', 'vanguard')\n  OR (\"card_printing\".\"type_line\" LIKE '%Card%'\n    AND \"card_printing\".\"type_line\" ~ '(^|// )Card( |$)')\n  OR ((\"card_printing\".\"set_id\" IS NOT NULL AND \"card_printing\".\"set_id\" IN (\n      SELECT \"card_set\".\"scryfall_id\" FROM \"card_set\" WHERE \"card_set\".\"set_type\" IN ('memorabilia', 'token', 'minigame')))\n    OR (\"card_printing\".\"set_id\" IS NULL AND \"card_printing\".\"set_code\" IN (\n      SELECT \"card_set\".\"code\" FROM \"card_set\" WHERE \"card_set\".\"set_type\" IN ('memorabilia', 'token', 'minigame') AND NOT EXISTS (SELECT FROM (SELECT \"card_set\".\"scryfall_id\", \"card_set\".\"code\" FROM \"card_set\"\n  UNION ALL SELECT \"card_set\".\"scryfall_id\", unnest(\"card_set\".\"former_codes\") FROM \"card_set\"\n    WHERE cardinality(\"card_set\".\"former_codes\") > 0) AS holder\n    WHERE holder.code = \"card_set\".\"code\" AND holder.scryfall_id <> \"card_set\".\"scryfall_id\"))))\n  OR (\"card_printing\".\"set_code\" NOT IN ('ugl', 'unh', 'ust', 'und', 'unf', 'sunf', 'ptg') AND (((\"card_printing\".\"set_id\" IS NOT NULL AND \"card_printing\".\"set_id\" IN (\n      SELECT \"card_set\".\"scryfall_id\" FROM \"card_set\" WHERE \"card_set\".\"set_type\" IN ('funny')))\n    OR (\"card_printing\".\"set_id\" IS NULL AND \"card_printing\".\"set_code\" IN (\n      SELECT \"card_set\".\"code\" FROM \"card_set\" WHERE \"card_set\".\"set_type\" IN ('funny') AND NOT EXISTS (SELECT FROM (SELECT \"card_set\".\"scryfall_id\", \"card_set\".\"code\" FROM \"card_set\"\n  UNION ALL SELECT \"card_set\".\"scryfall_id\", unnest(\"card_set\".\"former_codes\") FROM \"card_set\"\n    WHERE cardinality(\"card_set\".\"former_codes\") > 0) AS holder\n    WHERE holder.code = \"card_set\".\"code\" AND holder.scryfall_id <> \"card_set\".\"scryfall_id\")))) OR \"card_printing\".\"oracle_id\" IN (SELECT \"joke\".\"oracle_id\"\n  FROM \"card_printing\" AS joke WHERE NOT \"joke\".\"content_warning\" AND \"joke\".\"missing_since\" IS NULL AND \"joke\".\"legalities\"->>'vintage' = 'not_legal' AND (\n  (((\"joke\".\"set_id\" IS NOT NULL AND \"joke\".\"set_id\" IN (\n      SELECT \"card_set\".\"scryfall_id\" FROM \"card_set\" WHERE \"card_set\".\"set_type\" = 'funny'))\n    OR (\"joke\".\"set_id\" IS NULL AND \"joke\".\"set_code\" IN (\n      SELECT \"card_set\".\"code\" FROM \"card_set\" WHERE \"card_set\".\"set_type\" = 'funny' AND NOT EXISTS (SELECT FROM (SELECT \"card_set\".\"scryfall_id\", \"card_set\".\"code\" FROM \"card_set\"\n  UNION ALL SELECT \"card_set\".\"scryfall_id\", unnest(\"card_set\".\"former_codes\") FROM \"card_set\"\n    WHERE cardinality(\"card_set\".\"former_codes\") > 0) AS holder\n    WHERE holder.code = \"card_set\".\"code\" AND holder.scryfall_id <> \"card_set\".\"scryfall_id\"))))\n    AND NOT (\"joke\".\"type_line\" ILIKE '%attraction%' AND \"joke\".\"security_stamp\" IS DISTINCT FROM 'acorn')\n    AND \"joke\".\"type_line\" NOT ILIKE '%stickers%'\n    AND (\"joke\".\"layout\" <> 'token' OR \"joke\".\"border_color\" = 'silver'))\n  OR \"joke\".\"promo_types\" ? 'playtest'\n  OR (\"joke\".\"border_color\" = 'silver' AND \"joke\".\"layout\" <> 'token')))\n  AND NOT (\"card_printing\".\"border_color\" = 'silver' AND NOT \"card_printing\".\"promo\") OR (\"card_printing\".\"type_line\" LIKE '%Stickers%'\n    AND \"card_printing\".\"type_line\" ~ '(^|// )Stickers( |$)')))),\n  false)\n  ), card AS (\n    SELECT card_key, mode() WITHIN GROUP (ORDER BY name) AS name,\n      COALESCE(min(rank), CASE WHEN bool_or(banned) THEN 0 END) AS prior\n    FROM printing GROUP BY card_key\n  )\n  SELECT card_key, name, face, regexp_replace(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(face, 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[^a-z0-9]', '', 'g') AS folded, btrim(regexp_replace(regexp_replace(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(face, 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),\n    '[\\u0300-\\u036f]', '', 'g')), '[''‘’]', '', 'g'), '[^a-z0-9]+', ' ', 'g')) AS spaced, prior\n  FROM card, LATERAL (\n    SELECT unnest(string_to_array(name, ' // ')) UNION SELECT name\n  ) AS faces(face)"
+      }
+    }
+  ]
+}

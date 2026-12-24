@@ -220,8 +220,10 @@ describe("a search sent to Scryfall in paper", () => {
   it("has unpaired brackets exactly when the search as typed has, and of the same kind (LOC-183)", () => {
     fc.assert(
       fc.property(pieces(["game:paper", "game=arena"]), (query) => {
-        // With a quote left open the search it sends is another one: the quote takes in the
-        // bracket and the game: put after it.
+        // Not with a " left open. Our reader runs it on to the end of the text. Scryfall reads
+        // it as part of its word and still pairs the bracket after it (research note §2,
+        // "Quote marks" and "Brackets that don't pair"), so our reading of what is sent isn't
+        // Scryfall's.
         fc.pre(unclosedOf(query) !== '"');
         expect(unpairedBracket(readSyntax(inPaper(query)))).toBe(
           unpairedBracket(readSyntax(query)),
@@ -232,6 +234,11 @@ describe("a search sent to Scryfall in paper", () => {
         examples: [[")t:legendary("], [")"], ["("], ["))(("], ['"(" ('], ["o:/(/"]],
       },
     );
+  });
+
+  // Closing it would make a phrase of what Scryfall reads as words.
+  it('keeps a " left open as typed, which Scryfall reads as part of its word', () => {
+    expect(inPaper('"lightning bolt')).toBe('("lightning bolt) game:paper');
   });
 
   // #46: a search was sent for every game, so Scryfall counted digital cards too.

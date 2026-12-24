@@ -10,6 +10,8 @@ interface LocalMoment {
   readonly time: string;
 }
 
+const HOUR_MS = 60 * 60_000;
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatterFor(timeZone: string): Intl.DateTimeFormat {
@@ -47,7 +49,12 @@ function localMoment(timeZone: string, moment: Date): LocalMoment {
 export function openAt(schedule: Schedule, moment: Date): "open" | "closed" | "unknown" {
   const { hours } = schedule;
   if (!hours) return "unknown";
-  const { day, time } = localMoment(schedule.timeZone, moment);
+  const local = localMoment(schedule.timeZone, moment);
+  const { day } = local;
+  // When the clocks go back, one hour comes twice. Its second pass counts as the end of that hour,
+  // so a time listed in it is reached once, in the first pass.
+  const hourBefore = localMoment(schedule.timeZone, new Date(moment.getTime() - HOUR_MS));
+  const time = hourBefore.time === local.time ? `${local.time.slice(0, 2)}:59:59` : local.time;
   const dayBefore = weekdays[(weekdays.indexOf(day) + 6) % 7]!;
   const openToday = hours[day].some(([opens, closes]) => {
     const pastMidnight = closes < opens;

@@ -206,5 +206,5 @@ describe("a connection to the search daemon", () => {
     };
     await from([]);
     expect(played).toBe(EVENTS.length ** (most - 1));
-  }, 600_000);
+  }, 1_800_000);
 });

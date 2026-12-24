@@ -40,15 +40,17 @@ bash .agents/skills/verify-invariants/check.sh --dry-run
 bash .agents/skills/verify-invariants/check.sh <filter>
 ```
 
-[check.sh](check.sh) runs the Z3 scripts, TLA+ configs, mutants and Kani harnesses. With no filter it runs them all, which takes long: run it in the background. A filter is a substring of a name in the dry run, such as `z3/`, `SearchLine` or `kani/suggest`. It exits 1 if a check fails or a mutant survives, and 2 if nothing ran. Its header lists the environment variables.
+[check.sh](check.sh) runs the Z3 scripts, TLA+ configs, mutants and Kani harnesses. With no filter it runs them all, which takes long: run it in the background. A filter is a substring of a name in the dry run, such as `z3/`, `SearchLine` or `kani/suggest`. It exits 1 if a check fails or a mutant survives, and 2 if nothing ran. `--shard=1/2` takes half of the matching checks. Its header lists the environment variables.
 
 It needs these tools for the checks you select:
 
 - **Z3:** `node`, `bun`, installed dependencies and a Python with `z3-solver` 5.5.0.0 in `Z3PY`. A virtual environment works: `python3 -m venv <dir> && <dir>/bin/pip install z3-solver==5.5.0.0`.
-- **TLA+:** `python3`, plus Java and TLC 1.7.4. Running `verify-search-fallback/check.sh` once downloads both.
+- **TLA+:** `python3`, plus Java and TLC 1.7.4. `verify-search-fallback/check.sh --install` downloads both.
 - **Kani:** `cargo install --locked kani-verifier --version 0.69.0 && cargo kani setup`.
 
 ## Run a full one
+
+[Proofs](../../../.github/workflows/proofs.yml) runs this section and all of `check.sh` once a day on `main`, so a break it finds has already merged.
 
 `LCB_PROOFS=full` widens the exhaustive tests to the bounds they claim. It takes far longer. Rust's comparisons with Postgres then need `DATABASE_URL`: a throwaway database that can use `pg_trgm` and PostGIS.
 
@@ -72,5 +74,3 @@ LCB_PROPERTY_SCALE=50 LCB_SEARCH_DAEMON_TESTS=required npm test -- test/properti
 ## `it.fails`
 
 An `it.fails` test states the right behaviour for a known bug. It passes while the body throws and fails once the body passes. When your fix turns one red, make it a plain `it`. Any error keeps it green, including broken setup, so after changing one, run it as `it` once and check it fails on the intended assertion.
-
-A TLA+ invariant listed only in `SearchLineCountedFirst.cfg` or `SearchSlotsFixed.cfg` holds for the reordering that config models, not for the order in `SearchLine.cfg` or `SearchSlots.cfg`.

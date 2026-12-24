@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { shopNameFolded } from "@/db/fold";
 import { answerGo } from "@/db/go-endpoint";
 import { clickPages } from "@/db/schema";
 import { listCountedShops, loadShops } from "@/db/shops";
@@ -141,12 +142,12 @@ describe("a shop link", () => {
 describe("a shop's name", () => {
   it("is found by each of its letters, in either case", TIMEOUT, async () => {
     // Every character from the space to U+024F (one in four of those to U+00FF unless in
-    // full). Postgres and JavaScript lower the capital I with a dot differently, and
-    // test/counterexamples/shops-stock.test.ts has it.
+    // full), and the ones JavaScript lowers by the letters around them or to two of them. The
+    // search daemon finds shops by shopNameFolded, so this holds the two searches together.
     const last = full ? 0x24f : 0xff;
-    const letters = Array.from({ length: last - 0x1f }, (_, i) =>
-      String.fromCodePoint(0x20 + i),
-    ).filter((letter) => !/\p{Cc}|\u0130/u.test(letter));
+    const letters = Array.from({ length: last - 0x1f }, (_, i) => String.fromCodePoint(0x20 + i))
+      .filter((letter) => !/\p{Cc}/u.test(letter))
+      .concat([..."ΟΔΟΣ ΣΑΣ Σσς İi\u0307ẞ\u212a"]);
     const names = Array.from({ length: Math.ceil(letters.length / 8) }, (_, i) =>
       letters.slice(i * 8, i * 8 + 8).join(""),
     );
@@ -156,13 +157,16 @@ describe("a shop's name", () => {
       database.db,
       names.map((name, i) => testShop(slug(i), { name })),
     );
-    for (const letter of letters.filter((_, i) => full || i % 4 === 0)) {
-      const found = await listCountedShops(database.db, { name: letter });
-      const typed = letter.toLowerCase();
+    const some = letters.filter((letter, i) => full || i % 4 === 0 || letter > "\u00ff");
+    for (const typed of [...some, ...names]) {
+      const found = await listCountedShops(database.db, { name: typed });
+      const folded = shopNameFolded(typed);
       expect(
         found.map((shop) => shop.slug),
-        JSON.stringify(letter),
-      ).toEqual(names.flatMap((name, i) => (name.toLowerCase().includes(typed) ? [slug(i)] : [])));
+        JSON.stringify(typed),
+      ).toEqual(
+        names.flatMap((name, i) => (shopNameFolded(name).includes(folded) ? [slug(i)] : [])),
+      );
     }
   });
 });

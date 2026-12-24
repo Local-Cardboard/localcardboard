@@ -1,13 +1,14 @@
-import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
+import { connectForImport } from "@/db/client";
 import { importRun, searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { createHttpClient } from "@/lib/http-client";
 import { importSetSymbols, type SetSymbolCounts } from "@/lib/scryfall/set-symbols";
 import type { CardFound } from "@localcardboard/contracts";
 import { inContract } from "./contract-check";
-import { resetScryfall } from "./db";
+import { hasRealPostgres, resetScryfall } from "./db";
 import { withTestDatabase } from "./import-helpers";
 import { fixtureSetList, syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 import { loadPrintings, loadSets } from "./search-fixtures";
@@ -59,6 +60,11 @@ const openSymbol = async (path: string) => {
   const file = url.pathname.split("/").at(-1)!;
   return (await answerSetSymbol(database.db, new Request(url), file)).response;
 };
+
+async function storedSymbols() {
+  const symbols = await database.db.select().from(setSymbol);
+  return Object.fromEntries(symbols.map(({ name, svg }) => [name, svg]));
+}
 
 const noSymbol = syntheticId(200);
 
@@ -184,5 +190,146 @@ describe("set symbols", () => {
       .from(importRun)
       .where(eq(importRun.source, "scryfall-set-symbols"));
     expect(logged!.counts.problems).toHaveLength(10);
+  });
+
+  it("asks last for those that failed last, so twenty that never load keep no other out", async () => {
+    const gone = Array.from({ length: 20 }, (_, i) => `a${String(i).padStart(2, "0")}`);
+    await loadSets(database, setsWith([...gone, "neo"]));
+    const missing = () => new Response("no", { status: 404 });
+    const { asked, run } = fakeSymbols(Object.fromEntries(gone.map((name) => [name, missing])));
+    const nights: string[][] = [];
+    for (let night = 1; night <= 4; night++) {
+      await run();
+      nights.push(asked.splice(0));
+    }
+    expect(nights).toEqual([
+      gone.slice(0, 10),
+      gone.slice(10),
+      ["neo", ...gone.slice(0, 10)],
+      gone.slice(10),
+    ]);
+    expect(await storedSymbols()).toEqual({ neo: svg("neo") });
+  });
+
+  // Scryfall dates each address anew, so the log never knows one we can't read again.
+  it("asks for a symbol that failed once before ten addresses it can't read", async () => {
+    let up = false;
+    const { asked, run } = fakeSymbols({
+      neo: () =>
+        up
+          ? new Response(svg("neo"), { headers: { "Content-Type": "image/svg+xml" } })
+          : new Response("no", { status: 404 }),
+    });
+    for (const night of [1, 2]) {
+      await database.rows(sql`DELETE FROM card_set`);
+      const sets = setsWith(["neo", ...Array.from({ length: 10 }, (_, i) => `new-${i}`)]);
+      await loadSets(
+        database,
+        sets.map((set) => set.replace(".svg?1", `.svg?${night}`)),
+      );
+      await run();
+      up = true;
+    }
+    expect(asked).toEqual(["neo", "neo"]);
+    expect(await storedSymbols()).toEqual({ neo: svg("neo") });
+  });
+
+  it("takes only a whole SVG, and keeps the copy it has of a symbol that comes as anything else", async () => {
+    const good = {
+      plain: svg("plain"),
+      spaced: svg("spaced").replace(/>$/, "\n>"),
+      // As drawing programs write one.
+      full: `\ufeff<?xml version="1.0"?>\n<!-- made -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd" [<!ENTITY a "b">]>\n${svg("full")}\n<!-- end -->\n`,
+    };
+    const odd = {
+      cut: svg("cut").slice(0, 50),
+      emptied: "",
+      // A pattern that tries each </svg> takes nearly a minute over this.
+      flooded: "<svg></svg><!--".repeat(30_000),
+      page: "<html><!-- <svg > --><body>Down for maintenance</body></html>",
+      inlined: `<!doctype html><p>Down</p>${svg("logo")}`,
+      latin: Buffer.from(svg("é"), "latin1"),
+    };
+    await loadSets(database, setsWith([...Object.keys(good), ...Object.keys(odd)]));
+    await fakeSymbols().run();
+    const before = await storedSymbols();
+    const reply = (body: string | Buffer) => () =>
+      new Response(new Uint8Array(Buffer.from(body)), {
+        headers: { "Content-Type": "image/svg+xml" },
+      });
+    const { run } = fakeSymbols(
+      Object.fromEntries(
+        Object.entries({ ...good, ...odd }).map(([name, body]) => [name, reply(body)]),
+      ),
+    );
+    expect(await run(true)).toMatchObject({
+      status: "succeeded",
+      counts: {
+        problems: [
+          { symbol: "cut", problem: "is cut short" },
+          { symbol: "emptied", problem: "holds no <svg>" },
+          { symbol: "flooded", problem: "is cut short" },
+          { symbol: "inlined", problem: "holds no <svg>" },
+          { symbol: "latin", problem: expect.stringContaining("utf-8") },
+          { symbol: "page", problem: "holds no <svg>" },
+        ],
+      },
+    });
+    const now = await storedSymbols();
+    expect(now).toEqual({ ...before, spaced: good.spaced, full: good.full.slice(1) });
+  });
+
+  it("reads a media type whatever its capitals, and calls an empty one no type", async () => {
+    await loadSets(database, setsWith(["capitals", "untyped"]));
+    const sentAs = (type: string) => () =>
+      new Response(svg("neo"), { headers: { "Content-Type": type } });
+    const { run } = fakeSymbols({ capitals: sentAs("IMAGE/SVG+XML"), untyped: sentAs("") });
+    expect(await run()).toMatchObject({
+      counts: {
+        added: 1,
+        problems: [{ symbol: "untyped", problem: "sent as no type, not image/svg+xml" }],
+      },
+    });
+  });
+
+  it("gives up on a symbol that takes over 20 seconds, however steadily it comes", async () => {
+    await loadSets(database, setsWith(["drips", "neo"]));
+    vi.useFakeTimers({ toFake: ["performance"] });
+    onTestFinished(() => void vi.useRealTimers());
+    let sent = 0;
+    const drips = () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            sent += 1;
+            vi.advanceTimersByTime(3000);
+            controller.enqueue(new Uint8Array([0x20]));
+            if (sent === 30) controller.close();
+          },
+        }),
+        { headers: { "Content-Type": "image/svg+xml" } },
+      );
+    expect(await fakeSymbols({ drips }).run()).toMatchObject({
+      counts: { added: 1, problems: [{ symbol: "drips", problem: "took over 20 seconds" }] },
+    });
+    expect(sent).toBeLessThan(10);
+  });
+
+  // Its session holds the lock that keeps a second run from asking for the same symbols.
+  it.runIf(hasRealPostgres)("asks for nothing more once Postgres ends its session", async () => {
+    await loadSets(database, setsWith(["neo", "one", "zen"]));
+    const asked: string[] = [];
+    const fetch = async (input: string | URL | Request) => {
+      asked.push(String(input));
+      await database.rows(sql`
+        SELECT pg_terminate_backend(pid, 5000) FROM pg_locks
+        WHERE locktype = 'advisory' AND pid <> pg_backend_pid()
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`);
+      return new Response(svg("neo"), { headers: { "Content-Type": "image/svg+xml" } });
+    };
+    const client = createHttpClient({ fetch, sleep: async () => {} });
+    const outcome = await importSetSymbols({ db: connectForImport(), client });
+    expect(outcome.status).toBe("failed");
+    expect(asked).toEqual([`${BASE}neo.svg?1`]);
   });
 });

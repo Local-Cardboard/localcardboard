@@ -26,6 +26,14 @@ describe("parseHiddenTagFile", () => {
     ]);
   });
 
+  // Scryfall's IDs needn't follow RFC 9562, and the tag import stores any.
+  it("reads an ID of no version", () => {
+    const id = "963f4924-4857-0831-1fd5-1f44f8f6e3fd";
+    expect(parseHiddenTagFile([{ id, reason: "vandalised" }])).toEqual([
+      { id, reason: "vandalised" },
+    ]);
+  });
+
   it("requires a one-line reason on each entry", () => {
     expect(() => parseHiddenTagFile([{ id: squirrel }])).toThrow(/entry 1: reason/);
     expect(() => parseHiddenTagFile([{ id: squirrel, reason: "  " }])).toThrow(

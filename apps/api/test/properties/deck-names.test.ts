@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { findWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
@@ -19,7 +19,10 @@ import {
   setIdOf,
   setListLines,
 } from "../search-fixtures";
+import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+
+vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
 type Written = Partial<DeckEntry> & { name: string };
 const entry = (written: Written): DeckEntry => ({ section: "main", quantity: 1, ...written });
@@ -518,7 +521,8 @@ describe("an entry's set code", () => {
     const seen = { own: 0, alias: 0, neither: 0 };
     const ONE_SET = { current: [{ code: "aaa", arena: "ccc", online: null }], dropped: [] };
     const ONE_PRINTING = [{ set: 0, number: "1" as const, ofSet: true }];
-    const ASKED = { code: "aaa", number: "1" as const };
+    const TWO_LETTERS = (["A1", "a1"] as const).map((number) => ({ set: 0, number, ofSet: true }));
+    const ASKED: { code: string; number: "1" | "a1" } = { code: "aaa", number: "1" };
     await fc.assert(
       fc.asyncProperty(sets, printings, asked, async ({ current, dropped }, printings, asked) => {
         const all = [
@@ -598,8 +602,11 @@ describe("an entry's set code", () => {
         expect(right.map(({ id }) => id)).toEqual(
           printing ? expect.arrayContaining([printing.scryfallId]) : [],
         );
-        if (printing && right.some(({ number }) => number === asked.number))
-          expect(printing.collectorNumber.toLowerCase()).toBe(asked.number.toLowerCase());
+        // Of one set's printings, the number as written comes before one in other letters.
+        const exact = right.some(
+          ({ set, number }) => set.code === printing?.setCode && number === asked.number,
+        );
+        if (exact) expect(printing!.collectorNumber).toBe(asked.number);
         expect(await answer(lines.toReversed())).toEqual(found);
       }),
       {
@@ -619,6 +626,12 @@ describe("an entry's set code", () => {
             ONE_SET,
             ONE_PRINTING,
             { ...ASKED, code },
+          ]),
+          // Two printings whose numbers differ only in their letters, by either code.
+          ...["aaa", "ccc"].map((code): [typeof ONE_SET, typeof TWO_LETTERS, typeof ASKED] => [
+            ONE_SET,
+            TWO_LETTERS,
+            { number: "a1", code },
           ]),
         ],
       },

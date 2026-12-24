@@ -64,6 +64,9 @@ const DAEMONS: Record<string, Record<string, object | "silent" | "gone">> = {
   "refusing the search": { search: refused("unknown op") },
   "reloading as it is asked": { search: refused("stale generation") },
   "with pages of an older version": { search: withoutImages },
+  "from another release": Object.fromEntries(
+    Object.entries(repliesOf(PUBLISHED)).map(([op, reply]) => [op, { ...reply, messages: 0 }]),
+  ),
 };
 type DaemonState = keyof typeof DAEMONS;
 

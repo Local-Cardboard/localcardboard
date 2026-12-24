@@ -8,7 +8,7 @@ import { join } from "node:path";
 import fc from "fast-check";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
-import { DaemonConnection } from "@/db/search/daemon-connection";
+import { DaemonConnection, MESSAGES } from "@/db/search/daemon-connection";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { API_ROOT } from "@/tools/api-paths";
 import { hasRealPostgres, type TestDatabase } from "../db";
@@ -169,7 +169,9 @@ describe("the search daemon's hang test", () => {
           write(frame: Buffer) {
             const { id, op } = JSON.parse(frame.toString("utf8", 4)) as { id: number; op: string };
             if (op !== "meta" || !tables) return;
-            const reply = Buffer.from(JSON.stringify({ id, ok: true, ...tables }));
+            const reply = Buffer.from(
+              JSON.stringify({ id, ok: true, messages: MESSAGES, ...tables }),
+            );
             const head = Buffer.alloc(4);
             head.writeUInt32LE(reply.length, 0);
             setTimeout(() => connection.take(socket, Buffer.concat([head, reply])), loadMs());
@@ -205,9 +207,8 @@ describe.runIf(hasRealPostgres)("the search daemon's tests", () => {
   it("each find the once-a-minute warning unused, in every order", async () => {
     const tests = [
       collected.named("answers from Postgres by default, warning once a minute"),
-      collected.named(
-        "answers from Postgres and says once a minute that the daemon ran out of time",
-      ),
+      collected.named("answers from Postgres and says once a minute why the second reader failed"),
+      collected.named("gives Postgres the rest and says so once a minute"),
       collected.named("fails with the daemon's error when LCB_SEARCH_FALLBACK is off"),
       collected.named("leaves a search in a caller's transaction to Postgres"),
     ];

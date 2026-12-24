@@ -5,7 +5,8 @@
 // absent tags and taggings. Up to 10 odd lines per file are skipped and reported.
 // A usable ID protects the stored tag and taggings. An 11th fails that file.
 // npm run import:tags -- --check          Fetch and read without a database.
-// npm run import:tags -- --force          Reread both files regardless of date.
+// npm run import:tags -- --force          Reread both files, even older ones. One
+// dated over a day ahead fails even so.
 // npm run import:tags -- --allow-missing  Override the removal brake only after
 // a person verifies the losses. This covers both kinds. Date checks still apply
 // unless forced, so check which files will load before retrying.

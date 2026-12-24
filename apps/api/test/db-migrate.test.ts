@@ -3,13 +3,15 @@ import { promisify } from "node:util";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "@/db/card-names";
 import { importRunLock } from "@/db/import-run";
 import { cardNameIndex } from "@/db/schema";
 import { SCRYFALL_SOURCE } from "@/db/scryfall";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { loadPrintings, searchLine } from "./search-fixtures";
+import { databaseName } from "./test-database";
+import { dropDatabase } from "./worker-databases";
 
 const rewritePrintings = sql`
   ALTER TABLE card_printing ADD COLUMN test_folded_name text
@@ -174,4 +176,32 @@ it.skipIf(!hasRealPostgres)(
         await migration?.catch(() => {});
       }
     }),
+);
+
+// There lower() changes only A to Z, so "Ωmega" would be stored as it is and looked for as "ωmega".
+it.skipIf(!hasRealPostgres)(
+  "db:migrate refuses a database whose locale is C, and changes nothing in it",
+  { timeout: 25_000 },
+  async () => {
+    const url = new URL(process.env.DATABASE_URL!);
+    const name = `${databaseName(url)}_c`;
+    const own = postgres(url.href, { max: 1, onnotice: () => {} });
+    onTestFinished(async () => {
+      await dropDatabase(own, name);
+      await own.end();
+    });
+    await dropDatabase(own, name);
+    await own`CREATE DATABASE ${own.identifier(name)} TEMPLATE template0 ENCODING 'UTF8'
+      LOCALE_PROVIDER libc LOCALE 'C'`;
+    url.pathname = `/${name}`;
+    const env = { ...process.env, DATABASE_URL: url.href };
+    const migrate = () =>
+      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", stdio: "pipe", env });
+    expect(migrate).toThrow(/lowers only A to Z.*--locale=C\.UTF-8\. Nothing was migrated\./);
+
+    const other = postgres(url.href, { max: 1 });
+    const tables = await other`SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace`;
+    await other.end();
+    expect(tables).toHaveLength(0);
+  },
 );

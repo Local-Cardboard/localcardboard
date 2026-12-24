@@ -8,7 +8,7 @@ import { sql } from "drizzle-orm";
 import type postgres from "postgres";
 import { expect, vi } from "vitest";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
-import { DaemonConnection, type Reply } from "@/db/search/daemon-connection";
+import { DaemonConnection, MESSAGES, type Reply } from "@/db/search/daemon-connection";
 import { loadShops } from "@/db/shops";
 import { runSnapshot } from "@/tools/searchd-snapshot";
 import {
@@ -202,7 +202,9 @@ export async function withSilentDaemon(
         const answer = op === "meta" ? tables : byOperation.get(op);
         if (answer) {
           const send = (body: object) => {
-            const reply = Buffer.from(JSON.stringify({ id, ok: true, ...body }));
+            const reply = Buffer.from(
+              JSON.stringify({ id, ok: true, messages: MESSAGES, ...body }),
+            );
             const head = Buffer.alloc(4);
             head.writeUInt32LE(reply.length, 0);
             connection.write(Buffer.concat([head, reply]));

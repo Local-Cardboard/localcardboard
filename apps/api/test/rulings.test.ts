@@ -1,4 +1,5 @@
 import { gzipSync } from "node:zlib";
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { cardRulings, searchPublication } from "@/db/schema";
@@ -99,6 +100,46 @@ describe("rulings", () => {
     expect(await database.db.select().from(searchPublication)).toEqual([]);
   });
 
+  it("lists a ruling once when the file repeats its line", async () => {
+    await loadPrintings(database, [syntheticPrinting(1)]);
+    const [first, second] = ["2024-01-01", "2024-01-02"].map((day) =>
+      line(BOLT, day, `On ${day}.`),
+    );
+    const { load } = fakeRulings([first!, second!, first!, ...others(3)]);
+    expect(await load()).toMatchObject({ status: "succeeded", counts: { cards: 4 } });
+    expect((await rulingsOf(BOLT)).map(({ text }) => text)).toEqual([
+      "On 2024-01-01.",
+      "On 2024-01-02.",
+    ]);
+  });
+
+  it("doesn't count a repeated line as the ruling a file lost", async () => {
+    const both = others(20).flatMap((one) => [one, one.replace("Other", "Another")]);
+    const { load, nextDay } = fakeRulings(both);
+    await load();
+    nextDay(others(20).flatMap((one) => [one, one]));
+    expect(await load()).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("20 of 40 rulings (50.0%) would go"),
+    });
+  });
+
+  it("loads a file over rulings an older import stored twice", async () => {
+    const { load, nextDay } = fakeRulings(others(20));
+    await load();
+    await database.rows(sql`UPDATE card_rulings SET rulings = rulings || rulings`);
+    nextDay(others(20));
+    expect(await load()).toMatchObject({ status: "succeeded", counts: { cardsChanged: 20 } });
+  });
+
+  it("reads a ruling that holds a line or paragraph separator as it is", async () => {
+    await loadPrintings(database, [syntheticPrinting(1)]);
+    const text = "One.\u2028Two.\u2029Three.";
+    const { load } = fakeRulings([line(BOLT, "2024-01-01", text), ...others(3)]);
+    expect(await load()).toMatchObject({ counts: { rulings: 4, oddRecords: [] } });
+    expect((await rulingsOf(BOLT)).map((ruling) => ruling.text)).toEqual([text]);
+  });
+
   it("keeps what it has when a file loses too many rulings, unless told to go on", async () => {
     const both = others(20).flatMap((one) => [one, one.replace("Other", "Another")]);
     const { load, nextDay } = fakeRulings(both);
@@ -113,6 +154,57 @@ describe("rulings", () => {
     expect((await stored()).every(({ rulings }) => rulings.length === 2)).toBe(true);
     expect(await load({ allowMissing: true })).toMatchObject({ status: "succeeded" });
     expect((await stored()).every(({ rulings }) => rulings.length === 1)).toBe(true);
+  });
+
+  it("keeps a card's whole list when one of its lines is odd, and follows the file for the rest", async () => {
+    const [half, orphan] = [syntheticId(901), syntheticId(902)];
+    const stored = async () => {
+      const cards = await database.db.select().from(cardRulings);
+      const texts = cards.map(({ oracleId, rulings }) => [
+        oracleId,
+        rulings.map(({ text }) => text),
+      ]);
+      return Object.fromEntries(texts) as Record<string, string[]>;
+    };
+    const { load, nextDay } = fakeRulings([
+      ...[line(BOLT, "2024-01-01", "One."), line(BOLT, "2024-01-02", "Two.")],
+      ...[line(PLAIN, "2024-01-01", "Plain one."), line(PLAIN, "2024-01-02", "Plain two.")],
+      line(orphan, "2024-01-01", "Orphan."),
+      ...others(60),
+    ]);
+    await load();
+    const before = await stored();
+
+    // Half has no rulings yet, and Orphan's one line no longer says whose it is.
+    const orphans = line(orphan, "2024-01-01", "Orphan.").replace(orphan, "?");
+    nextDay([
+      ...[line(BOLT, "2024-01-01", "One.", "judge"), line(BOLT, "2024-01-03", "Three.")],
+      line(PLAIN, "2024-01-02", "Plain two."),
+      ...[line(half, "someday", "Half one."), line(half, "2024-01-02", "Half two.")],
+      orphans,
+      ...others(60),
+    ]);
+    expect(await load()).toMatchObject({
+      status: "succeeded",
+      counts: {
+        oddRecords: [{ id: BOLT }, { id: half }, { problem: expect.stringContaining("oracle_id") }],
+        ...{ cardsAdded: 0, cardsChanged: 1, cardsRemoved: 1 },
+      },
+    });
+    const { [orphan]: _, ...rest } = before;
+    expect(await stored()).toEqual({ ...rest, [PLAIN]: ["Plain two."] });
+
+    nextDay([
+      line(BOLT, "2024-01-03", "Three."),
+      line(PLAIN, "2024-01-02", "Plain two."),
+      ...[line(half, "2024-01-01", "Half one."), line(half, "2024-01-02", "Half two.")],
+      ...others(60),
+    ]);
+    expect(await load()).toMatchObject({ counts: { cardsAdded: 1, cardsChanged: 1 } });
+    expect(await stored()).toMatchObject({
+      [BOLT]: ["Three."],
+      [half]: ["Half one.", "Half two."],
+    });
   });
 
   it("skips and reports odd lines, and refuses a file in another format", async () => {

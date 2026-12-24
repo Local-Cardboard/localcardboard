@@ -1,3 +1,5 @@
+import { lettersLowered } from "@/db/fold";
+
 // Scryfall's set nicknames (#167): words its s:, e:, set:, edition:, b:, g: and in: read
 // as a set, besides the set's code and whole name (s:alpha is s:lea, s:ff s:fin). Its
 // syntax guide doesn't list them, and its set list doesn't carry them, so this list was
@@ -159,7 +161,7 @@ const SET_OF_NICKNAME = new Map(
 // (s:"al-pha" is s:alpha). Other marks stay, so s:"al:pha" finds nothing, as on
 // Scryfall (#635).
 export function squashed(value: string): string {
-  return value.toLowerCase().replace(/[\s\-_.']/g, "");
+  return lettersLowered(value).replace(/[\s\u200b\-\u2011_.']/g, "");
 }
 
 export function setNicknameOf(value: string): string | undefined {

@@ -344,13 +344,11 @@ describe("a lone ! or minus sign (#620)", () => {
 });
 
 describe("a slash joined to a name word (LCB-221)", () => {
-  // But not after a bracket right behind a comparison or a !, as in `!(fire/ice`: the slash
-  // stays in the word there.
   it("reads as a space", () => {
     const piece = fc.constantFrom(
       ...["power", "x", "-power", "fire", "pow>er", "-pow>er", "s>ro", "is>land", "t>", "pow>5"],
       ...["cn:5", "drag<on", "++", "@@", "-++", '"lightning bolt"', "-'a b'", '!"a b"', "or"],
-      ...["and", "OR", "or", "-", "(", "-(", ")", "f>1x"],
+      ...["and", "OR", "or", "-", "(", "-(", ")", "f>1x", "!(fire", "t:(fire", "-t>(", "t=("],
     );
     const separator = fc.constantFrom("/", "/", "//", " /", "/ ", " / ", " ");
     const ends = fc.constantFrom("", "", "/", "//", " /");
@@ -391,6 +389,14 @@ describe("a slash joined to a name word (LCB-221)", () => {
             [
               ["++", "/"],
               ["fire", "/"],
+            ],
+            "",
+          ],
+          [
+            "",
+            [
+              ["!(fire", "/"],
+              ["x", "/"],
             ],
             "",
           ],
@@ -504,15 +510,19 @@ describe("a quoted value after a comparison (LCB-168)", () => {
             "and y",
             "(a or b)",
             "lin",
+            "-",
+            "!",
+            "o:",
           ),
         ),
         { maxLength: 3 },
       ),
-      // Where the closing mark goes: nowhere, inside a word, at its end or alone. Not right
-      // after a minus sign, ! or comparison, where a " with no partner takes in the rest.
+      // Where the closing mark goes: nowhere, inside a word, at its end or alone.
       closing: fc.constantFrom("none", "in", "end", "end", "alone"),
       at: fc.nat(3),
-      more: fc.constantFrom("", " t:phoenix", " mv>1 or c:r", " pow>1", ' o:"a b"'),
+      more: fc.constantFrom(
+        ...["", " t:phoenix", " mv>1 or c:r", " pow>1", ' o:"a b"', ' o:"a b', ' "a b'],
+      ),
     })
     .map(({ quote, first, words, closing, at, more }) => {
       const pieces = [first, ...words.map((word) => word.join(""))];
@@ -527,8 +537,7 @@ describe("a quoted value after a comparison (LCB-168)", () => {
         inner: closed.join("") + (closing === "none" && more.includes('"') ? "" : more),
       };
     });
-  // Each comparison the word doesn't take, or a number word doesn't take in quotes. Not a
-  // word search doesn't know with < or >, where a later " with no partner takes in the rest.
+  // Each comparison the word doesn't take, or a number word doesn't take in quotes.
   const makesName = fc.oneof(
     fc
       .tuple(
@@ -540,7 +549,7 @@ describe("a quoted value after a comparison (LCB-168)", () => {
         fc.constantFrom(...INEQUALITIES),
       )
       .map((of) => of.join("")),
-    fc.constantFrom("drag<=", "drag>=", "drag!=", "powe>="),
+    fc.constantFrom("drag<", "drag>", "drag<=", "drag>=", "drag!=", "powe>="),
   );
 
   it("is ordinary text when the comparison makes a name word", () => {
@@ -549,17 +558,23 @@ describe("a quoted value after a comparison (LCB-168)", () => {
         const text = `${sign}${start}${quote}${inner}`;
         const typed = sign.length + start.length;
         const end = /[ /)]|$/.exec(text.slice(typed))!.index + typed;
-        const { terms, unclosed } = read(text);
-        const [term] = terms;
+        const [term] = read(text).terms;
         expect(term).toMatchObject({ form: "plain", negated: sign === "-", span: { end } });
         expect((asNameWord(term!) ?? term!).value).toBe(text.slice(sign.length, end));
         // Then the rest reads as it does after any word. A " that no mark closes, left by a
-        // value cut before its closing mark, is a space.
+        // value cut before its closing mark, is a space, or a mark like ” in the value it
+        // starts. In a /pattern/ it is part of it. Any other still opens a quote (#165).
         let rest = text.slice(end);
         const cut = text.slice(typed, end).split(/["“”]/).length === 2;
-        if (cut && rest.split(/["“”]/).length === 2) rest = rest.replace(/(?<=[ /)])"/, " ");
-        expect(meaning(text, "any")).toEqual(meaning(`${sign}zz${rest}`, "any"));
-        expect(unclosed).toBe("");
+        const inPattern = /[:=<>]\/[^/]*["“”][^/]*\//.test(rest);
+        if (cut && !inPattern && rest.split(/["“”]/).length === 2) {
+          rest = rest.replace(/(?<=[ /)])"/, " ").replaceAll('"', "”");
+        }
+        const straight = (of: ReturnType<typeof meaning>) =>
+          JSON.stringify(of).replaceAll("”", String.raw`\"`);
+        expect(straight(meaning(text, "any"))).toEqual(
+          straight(meaning(`${sign}zz${rest}`, "any")),
+        );
       }),
       {
         ...runs(500),
@@ -568,7 +583,13 @@ describe("a quoted value after a comparison (LCB-168)", () => {
           ["", "f>", { quote: '"', inner: 'ire or bolt"' }],
           ["", "f>", { quote: '"', inner: 'ire"bolt' }],
           ["", "f>", { quote: '"', inner: 'ire x " t:phoenix' }],
+          ["", "drag>", { quote: '"', inner: 'on x " t:phoenix' }],
+          ["", "f>", { quote: '"', inner: 'ire -" t:phoenix' }],
+          ["", "f>", { quote: '"', inner: 'ire o:" t:phoenix' }],
           ["", "f>", { quote: '"', inner: "ire x" }],
+          ["", "f>", { quote: '"', inner: 'ire o:/dragon " / x' }],
+          ["", "f>", { quote: '"', inner: 'ire x" o:"a b' }],
+          ["", "drag>", { quote: '"', inner: 'on x" "a b' }],
         ],
       },
     );

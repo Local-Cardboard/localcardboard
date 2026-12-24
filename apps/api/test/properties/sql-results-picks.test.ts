@@ -81,12 +81,8 @@ const cardSpec = fc.record({
   setTypes: fc.tuple(
     ...CODES.map(() => fc.constantFrom("promo", "expansion", "expansion", "box", null)),
   ),
-  // One set and number is one printing.
-  printings: fc.uniqueArray(printingSpec, {
-    minLength: 1,
-    maxLength: 6,
-    selector: ({ set, number }) => `${set} ${number}`,
-  }),
+  // Some share a set and a number.
+  printings: fc.array(printingSpec, { minLength: 1, maxLength: 6, size: "max" }),
 });
 
 const catalogues = fc

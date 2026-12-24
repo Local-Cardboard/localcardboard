@@ -127,7 +127,7 @@ export async function searchWithTimeLimit<Refused = never>(
   const read = readsBefore(db, deadline);
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE, includeUnstocked } = request;
   const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
-  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
   if (area && !isOnEarth(area.place)) {
@@ -351,9 +351,10 @@ export const WORD_GROUPS: WordGroup[] = [
   printingNicknameWords,
 ];
 
+// Only the groups' own words: `__proto__` and `constructor` are typed words like any other.
 function fromEveryGroup<K extends keyof WordGroup>(kind: K): NonNullable<WordGroup[K]> {
   const lists = WORD_GROUPS.map((group) => group[kind]);
-  return Object.assign({}, ...lists);
+  return Object.assign(Object.create(null), ...lists);
 }
 
 const groupConditions = fromEveryGroup("conditions");
@@ -456,7 +457,10 @@ async function findCards(
   // The printing's market price (src/db/prices.ts), looked up once for a pick or an order by it:
   // for every matching printing when the pick goes by it, or with unique:prints, where
   // each is its own result. Else only the order needs it, so it's looked up for each
-  // result kept, one by one, which beat a join.
+  // result kept, one by one, which beat a join. The prices joined are only of matching
+  // printings, so FULL JOIN finds what LEFT JOIN would, but Postgres can only hash or sort
+  // for it. Expecting few printings, it worked every price out again for each one it found
+  // and ran past the time limit.
   const pricesPick = unique !== "prints" && picksByMarketPrice(preference);
   const pricesMatching = pricesPick || (order.marketPrice && unique === "prints");
   const matching = matchingAndFitting(
@@ -470,7 +474,7 @@ async function findCards(
   );
   const withStock = pricesMatching
     ? sql`SELECT matching.*, ${hasFittingCopy} AS in_stock, ${matchingPrice.price} AS market_price
-        FROM matching LEFT JOIN ${matchingPrice.prices}`
+        FROM matching FULL JOIN ${matchingPrice.prices}`
     : sql`SELECT *, ${hasFittingCopy} AS in_stock FROM matching`;
   const keptPrice =
     order.marketPrice && !pricesMatching
@@ -500,8 +504,8 @@ async function findCards(
         results AS (${results}),
         -- With what the order looks up for each result (order.ts).
         kept AS (
-          SELECT ${order.columns}${keptPrice} FROM results ${order.join}
-          WHERE ${isKept}
+          SELECT ${order.columns}${keptPrice}
+          FROM (SELECT * FROM results WHERE ${isKept}) AS results ${order.join}
         ),
         shown AS (
           SELECT * FROM kept

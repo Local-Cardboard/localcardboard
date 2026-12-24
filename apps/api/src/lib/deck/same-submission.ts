@@ -21,16 +21,23 @@ interface Snapshot {
 // The work stopped before it started. `refused` answers the request whose own submission
 // ID could not start it, and each copy of that attempt. Other copies that joined look again.
 type Stopped = { aborted: true } | { refused: () => Answer };
-type Work = (signal: AbortSignal) => Promise<Answer | Stopped>;
+type Work = (signal: AbortSignal, attempt?: SharedAttempt) => Promise<Answer | Stopped>;
+
+/** An attempt as its copies in this process share it, with one claim for them all. */
+export interface SharedAttempt extends SubmissionAttempt {
+  copies: number;
+  // Whether anything started under the claim, or it recorded the ID for another's answer.
+  started: boolean;
+}
 
 // The submission IDs sharing one answer. An ID that joined maps to the claim recording it,
 // and its copies wait for that claim too. The ID that starts the work claims within it.
-type Ids = Map<string, Promise<Claim> | undefined>;
+type Ids = Map<string, { attempt: SharedAttempt; claim: Promise<Claim> } | undefined>;
 
 interface Answering {
   kind: "answering";
   // The attempt that started the work.
-  starter?: SubmissionAttempt;
+  starter?: SharedAttempt;
   ids: Ids;
   connected: number;
   controller: AbortController;
@@ -50,6 +57,7 @@ interface Submissions {
   entries: Map<string, Answering | Answered>;
   // Each submission ID sent with a body in entries, and that body's key.
   ids: Map<string, string>;
+  attempts: Map<string, SharedAttempt>;
   kept: number;
   bytes: number;
 }
@@ -59,7 +67,14 @@ type WithSubmissions = typeof globalThis & { [KEY]?: Submissions };
 
 function submissions(): Submissions {
   const holder = globalThis as WithSubmissions;
-  holder[KEY] ??= { salt: randomBytes(32), entries: new Map(), ids: new Map(), kept: 0, bytes: 0 };
+  holder[KEY] ??= {
+    salt: randomBytes(32),
+    entries: new Map(),
+    ids: new Map(),
+    attempts: new Map(),
+    kept: 0,
+    bytes: 0,
+  };
   return holder[KEY];
 }
 
@@ -125,13 +140,15 @@ async function run(
   state: Submissions,
   key: string,
   ids: Ids,
-  work: Work,
-  signal: AbortSignal,
+  attempt: SharedAttempt | undefined,
+  work: () => ReturnType<Work>,
   limits: RepeatLimits,
 ): Promise<Snapshot | Stopped> {
   let reply: Snapshot | undefined;
   try {
-    const answer = await work(signal);
+    const answer = await work();
+    // Give back an unused claim before anyone looks again. A copy that still needs it claims anew.
+    if (attempt && !attempt.started) await attempt.release();
     if (!("response" in answer)) return answer;
     const { response, late } = answer;
     const body = await response.arrayBuffer();
@@ -167,15 +184,17 @@ function respond({ body, status, headers, late }: Snapshot, repeat: boolean): An
   };
 }
 
-const isCopy = (starter?: SubmissionAttempt, copy?: SubmissionAttempt) =>
-  starter !== undefined && starter.id === copy?.id && starter.recovery === copy.recovery;
-
 interface Arrival {
   submission?: SubmissionAttempt;
   // Called when this request needs no check place of its own.
   onReuse?: () => void;
 }
 
+/**
+ * Answers a body once for all its copies. Those of one attempt share its claim, so none is
+ * refused for a claim another one holds. The last to leave gives back a claim under which
+ * nothing started.
+ */
 export async function answerOnce(
   bytes: Uint8Array,
   signal: AbortSignal,
@@ -184,13 +203,35 @@ export async function answerOnce(
   { submission, onReuse }: Arrival = {},
 ): Promise<Answer> {
   const state = submissions();
+  if (!submission) return answerShared(state, bytes, signal, work, limits, { onReuse });
+  const name = `${submission.id} ${submission.recovery}`;
+  const attempt = state.attempts.get(name) ?? { ...submission, copies: 0, started: false };
+  state.attempts.set(name, attempt);
+  attempt.copies++;
+  try {
+    return await answerShared(state, bytes, signal, work, limits, { attempt, onReuse });
+  } finally {
+    if (--attempt.copies === 0) {
+      state.attempts.delete(name);
+      if (!attempt.started) await attempt.release();
+    }
+  }
+}
+
+async function answerShared(
+  state: Submissions,
+  bytes: Uint8Array,
+  signal: AbortSignal,
+  work: Work,
+  limits: RepeatLimits,
+  { attempt, onReuse }: { attempt?: SharedAttempt; onReuse?: () => void },
+): Promise<Answer> {
   const key = createHash("sha256").update(state.salt).update(bytes).digest("hex");
   let recorded: Promise<Claim> | undefined;
   for (;;) {
-    const sentWith = submission && state.ids.get(submission.id);
+    const sentWith = attempt && state.ids.get(attempt.id);
     if (sentWith !== undefined && sentWith !== key) {
       onReuse?.();
-      await submission?.release();
       const message = "This submission ID belongs to a different deck check: send a new ID";
       return refuse({ refusal: "bad-request", message });
     }
@@ -200,62 +241,78 @@ export async function answerOnce(
       entry = undefined;
     }
     if (entry) onReuse?.();
-    if (entry && submission) {
+    let recordsOwn = false;
+    if (entry && attempt) {
       // Record a new ID before it shares another submission's answer, then look again.
       const { ids } = entry;
-      const { id } = submission;
+      const { id } = attempt;
       if (!ids.has(id)) {
-        ids.set(id, submission.claim());
+        ids.set(id, { attempt, claim: attempt.claim() });
         state.ids.set(id, key);
       }
-      const claim = ids.get(id);
-      if (claim && claim !== recorded) {
-        recorded = claim;
-        if ((await claim) !== "uncertain") continue;
-        if (ids.get(id) === claim) {
+      const recording = ids.get(id);
+      if (recording && recording.claim !== recorded) {
+        recorded = recording.claim;
+        if ((await recorded) !== "uncertain") continue;
+        if (ids.get(id) === recording) {
           ids.delete(id);
           state.ids.delete(id);
         }
         return unrecorded();
       }
+      recordsOwn = recording?.attempt === attempt;
     }
-    if (entry?.kind === "answered") return respond(entry.reply, true);
+    // Sharing another submission's answer uses up the ID recorded for it, even if its
+    // check fails.
+    const share = () => {
+      if (attempt && recordsOwn) attempt.started = true;
+    };
+    if (entry?.kind === "answered") {
+      share();
+      return respond(entry.reply, true);
+    }
     const joined = entry !== undefined;
     if (!entry) {
       // A copy that already left starts no work, so it cannot hand a later copy its refusal.
       if (signal.aborted) {
         onReuse?.();
-        await submission?.release();
         return refuse({ refusal: "aborted", message: STOPPED });
       }
       const controller = new AbortController();
       const ids: Ids = new Map();
-      if (submission) {
-        ids.set(submission.id, undefined);
-        state.ids.set(submission.id, key);
+      if (attempt) {
+        ids.set(attempt.id, undefined);
+        state.ids.set(attempt.id, key);
       }
       entry = {
         kind: "answering",
-        starter: submission,
+        starter: attempt,
         ids,
         connected: 0,
         controller,
         // Register the first connection before work sees the signal.
-        answer: Promise.resolve().then(() => run(state, key, ids, work, controller.signal, limits)),
+        answer: Promise.resolve().then(() =>
+          run(state, key, ids, attempt, () => work(controller.signal, attempt), limits),
+        ),
       };
       state.entries.set(key, entry);
     }
-    const reply = await follow(entry, signal);
-    if ("status" in reply) return respond(reply, joined);
+    const reply = await follow(entry, signal).catch((error: unknown) => {
+      share();
+      throw error;
+    });
+    if ("status" in reply) {
+      share();
+      return respond(reply, joined);
+    }
     // A copy of the refused attempt would be refused the same way, and only after waiting
     // for Postgres again if the claim went unconfirmed.
-    if ("refused" in reply && (!joined || isCopy(entry.starter, submission))) {
+    if ("refused" in reply && (!joined || entry.starter === attempt)) {
       return reply.refused();
     }
     // The last connection left just before this copy joined. A copy still connected looks
     // again. It ends when it finds an answer or starts the work itself.
     if (!joined || signal.aborted) {
-      await submission?.release();
       return refuse({ refusal: "aborted", message: STOPPED });
     }
   }

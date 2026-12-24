@@ -10,24 +10,18 @@ import {
   closeDaemonDatabase,
   daemonTestGate,
   startSearchDaemon,
-  TABLES_REPLY,
   verified,
-  withSilentDaemon,
   type RunningDaemon,
 } from "../search-daemon-fixture";
 import {
-  criteriaLines,
-  historyLines,
-  historySetLines,
   idIn,
   layoutLines,
   loadPrintings,
   loadSets,
   loadStock,
-  suggestSetLines,
+  setListLines,
   testShops,
 } from "../search-fixtures";
-import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 
 // Laws between two parts of the code that don't hold today, each on an input the code
 // accepts. A test here goes red once its law holds: make it a plain `it` then, and move it
@@ -39,12 +33,6 @@ const gate = daemonTestGate("test/counterexamples/cross.test.ts");
 const REGENT = "Bloomvine Regent // Claim Territory";
 const plainRegent = idIn(layoutLines, REGENT);
 const reversibleRegent = idIn(layoutLines, `${REGENT} // Bloomvine Regent`);
-const boltKey = "4457ed35-7c10-48c8-9776-456485fdf070";
-
-const inSet = (code: string, lines: string[]) =>
-  lines.filter((line) => (JSON.parse(line) as { set?: string }).set === code);
-const withCode = (code: string, lines: string[]) =>
-  lines.filter((line) => (JSON.parse(line) as { code: string }).code === code);
 
 describe.skipIf(gate.skip)("two parts of the site", () => {
   let database: TestDatabase;
@@ -57,16 +45,8 @@ describe.skipIf(gate.skip)("two parts of the site", () => {
     await resetShops(database);
     await loadShops(database.db, testShops);
     await resetScryfall(database);
-    await loadSets(database, [
-      ...withCode("iko", suggestSetLines),
-      ...withCode("cei", historySetLines),
-    ]);
-    await loadPrintings(database, [
-      syntheticPrinting(1),
-      ...layoutLines.filter((line) => line.includes(REGENT)),
-      ...inSet("iko", criteriaLines),
-      ...inSet("cei", historyLines),
-    ]);
+    await loadSets(database, setListLines);
+    await loadPrintings(database, [...layoutLines.filter((line) => line.includes(REGENT))]);
     await refreshCardNames(database.db);
     const shopPrice = "2.00";
     await loadStock(database, [
@@ -136,74 +116,6 @@ describe.skipIf(gate.skip)("two parts of the site", () => {
         [plainRegent, reversibleRegent].toSorted(),
       );
       expect(card!.printing.scryfallId).toBe(printings[0]!.scryfallId);
-    });
-  });
-
-  // Postgres lowers İ to i. JavaScript makes it an i and a combining dot, and the site lowers
-  // a set code with it before it asks the daemon.
-  describe("a set code typed with a Turkish capital I", () => {
-    const names = async (text: string) => {
-      const cards = await find(`${text} include:unstocked`);
-      return cards.map(({ name }) => name);
-    };
-    const SEARCHES = [
-      ["the set's cards", "s:İKO", "Crystalline Giant"],
-      // The name finds the card, and the set code only decides whether an extra shows.
-      ["the set's extras", '!"Shivan Dragon" or s:CEİ', "Shivan Dragon"],
-    ];
-
-    it.each(SEARCHES)(
-      "shows %s in Postgres, and in the daemon with a plain I",
-      async (_, text, name) => {
-        expect(await names(text!.replace("İ", "I"))).toEqual([name]);
-        vi.stubEnv("LCB_SEARCH_SOCKET", "");
-        expect(await names(text!)).toEqual([name]);
-      },
-    );
-
-    it.fails.each(SEARCHES)("shows %s in the daemon", async (_, text, name) => {
-      expect(await names(text!)).toEqual([name]);
-    });
-  });
-
-  // deploy/dev/sync.sh restarts the API on the new release and only then runs search.sh, which
-  // stops the old daemon. Until then the new API reads the old daemon's replies, and nothing in
-  // them says which release wrote them. No release has moved a part of a row yet.
-  describe("a search daemon from another release", () => {
-    const AS_NOW = [boltKey, 1, "Lightning Bolt", syntheticId(1), "m11", "s1", "2010-07-16", 0];
-    const MOVED = [boltKey, 1, syntheticId(1), "m11", "Lightning Bolt", "s1", "2010-07-16", 0];
-
-    async function namesFrom(row: unknown[]) {
-      await verified(database, TABLES_REPLY.generation);
-      const reply = { total: 1, leftOut: 0, rows: [row], images: [null], areaShops: [] };
-      let names: string[] = [];
-      await withSilentDaemon(
-        TABLES_REPLY,
-        async () => {
-          names = (await find("lightning bolt include:unstocked")).map(({ name }) => name);
-        },
-        { search: reply },
-      );
-      return names;
-    }
-
-    it("is read when its rows are as this release writes them", async () => {
-      expect(await namesFrom(AS_NOW)).toEqual(["Lightning Bolt"]);
-    });
-
-    it.fails("is never read as this release's", async () => {
-      vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
-      expect(await namesFrom(MOVED)).toEqual(["Lightning Bolt"]);
-    });
-  });
-
-  // contract.ts calls every Scryfall ID a lowercase UUID.
-  describe("the printing ID in a refused card page", () => {
-    it.fails("is in lower case, whatever case was asked for", async () => {
-      const missing = "ABCDEF00-0000-4000-8000-0000000000AB";
-      const response = await page(boltKey, `?printing=${missing}`);
-      expect(response.status).toBe(409);
-      expect(await response.json()).toMatchObject({ requestedPrintingId: missing.toLowerCase() });
     });
   });
 });

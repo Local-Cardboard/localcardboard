@@ -1,8 +1,14 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { Db } from "@/db/query";
+import { errorCode, isTimedOut, type Db } from "@/db/query";
 import { errorMessage } from "@/lib/error-message";
 import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
-import { claimMoxfieldSlot, finishMoxfieldSlot } from "@/lib/moxfield/pace";
+import {
+  claimMoxfieldSlot,
+  finishMoxfieldSlot,
+  LEASE_MS,
+  type SlotClaim,
+  type SlotEnd,
+} from "@/lib/moxfield/pace";
 
 // Requests for the same deck share a queued or in-flight call. Moxfield answers
 // no-store, so the gate drops the upstream reply as soon as the call ends.
@@ -13,6 +19,10 @@ const MAX_WAIT_MS = 5_000;
 const TROUBLE_MS = 30_000;
 const REFUSED_MS = 900_000;
 const LEASE_POLL_MS = 100;
+// A reservation outlasts its request and the gap after it only if the request starts soon after
+// the claim (verify-invariants/smt/deck.py). So nothing is sent on a claim that took longer.
+const MAX_CLAIM_MS = 1_500;
+const SAVE_AGAIN_MS = 250;
 
 type StopAnswer = Extract<MoxfieldAnswer, { kind: "limited" | "refused" }>;
 
@@ -45,6 +55,9 @@ interface Gate {
   waiting: (() => void)[];
   timer: NodeJS.Timeout | undefined;
   calls: Map<string, Shared>;
+  saves: Set<Promise<void>>;
+  // Said in the log, until nothing is left to save.
+  savesFail: boolean;
 }
 
 // On globalThis, so the dev server's reloaded modules and Next's bundles share one gate.
@@ -60,6 +73,8 @@ function theGate(): Gate {
     waiting: [],
     timer: undefined,
     calls: new Map(),
+    saves: new Set(),
+    savesFail: false,
   };
   return holder[KEY];
 }
@@ -69,6 +84,14 @@ export function resetMoxfieldGate(): void {
   const holder = globalThis as WithGate;
   clearTimeout(holder[KEY]?.timer);
   delete holder[KEY];
+}
+
+/**
+ * Waits until the end of every call so far is stored or over. A command calls it before it
+ * closes its connection, or other processes would never hear of a pause.
+ */
+export async function moxfieldSaves(): Promise<void> {
+  await Promise.all(theGate().saves);
 }
 
 export function callMoxfield(
@@ -152,7 +175,7 @@ async function run(
     const pauseMs = pauseAfter(answer);
     if (pauseMs > 0) gate.pausedUntil = Math.max(gate.pausedUntil, gate.lastEndedAt + pauseMs);
     const reason = answer.kind === "trouble" ? `trouble: ${answer.problem}` : answer.kind;
-    await finishMoxfieldSlot(db, lease, { gapMs: GAP_MS, pauseMs, reason });
+    save(gate, db, lease, { gapMs: GAP_MS, pauseMs, reason });
     return answer.kind === "limited" || answer.kind === "refused"
       ? { ...answer, waitMs: pauseMs }
       : answer;
@@ -173,14 +196,17 @@ async function claimSlot(
     const paused = pausedAnswer(gate);
     if (paused) return paused;
     if (drop.aborted) return { kind: "aborted" };
-    const claim = await claimMoxfieldSlot(db);
+    const now = performance.now();
+    if (now >= deadline) return { kind: "busy" };
+    const claim = await claimBefore(gate, db, Math.min(deadline, now + MAX_CLAIM_MS));
+    if (!claim) continue;
     if (claim.ok) {
-      if (!drop.aborted && performance.now() <= deadline) {
-        call.sent = true;
-        return claim.lease;
+      if (drop.aborted) {
+        save(gate, db, claim.lease, UNSENT);
+        return { kind: "aborted" };
       }
-      await finishMoxfieldSlot(db, claim.lease, { gapMs: 0, pauseMs: 0, reason: "unsent" });
-      return { kind: drop.aborted ? "aborted" : "busy" };
+      call.sent = true;
+      return claim.lease;
     }
     if (claim.why === "paused") {
       gate.pausedUntil = Math.max(gate.pausedUntil, performance.now() + claim.waitMs);
@@ -194,6 +220,71 @@ async function claimSlot(
       return { kind: "aborted" };
     }
   }
+}
+
+const UNSENT: SlotEnd = { gapMs: 0, pauseMs: 0, reason: "unsent" };
+
+// The claim, or undefined when Postgres didn't confirm one by `until`. statement_timeout covers
+// neither a commit waiting for the disk nor a silent connection, so the wait has a timer of its
+// own. A reservation that comes later is given back.
+async function claimBefore(gate: Gate, db: Db, until: number): Promise<SlotClaim | undefined> {
+  let late = false;
+  let timer: NodeJS.Timeout | undefined;
+  const timeUp = new Promise<undefined>((resolve) => {
+    timer = setTimeout(
+      () => {
+        late = true;
+        resolve(undefined);
+      },
+      Math.ceil(until - performance.now()),
+    );
+  });
+  const claim = claimMoxfieldSlot(db, until).then(
+    (claimed) => {
+      if (!late && performance.now() < until) return claimed;
+      if (claimed.ok) save(gate, db, claimed.lease, UNSENT);
+      return undefined;
+    },
+    (error: unknown) => {
+      if (late || isTimedOut(error)) return undefined;
+      throw error;
+    },
+  );
+  try {
+    return await Promise.race([claim, timeUp]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Stores how a call ended for other processes. No player waits for it: until it is stored, the
+// reservation holds the others off.
+function save(gate: Gate, db: Db, lease: string, end: SlotEnd): void {
+  const saving = saveUntilStored(gate, db, lease, end).finally(() => {
+    gate.saves.delete(saving);
+    if (!gate.savesFail || gate.saves.size > 0) return;
+    gate.savesFail = false;
+    console.error("Moxfield pacing is up to date again");
+  });
+  gate.saves.add(saving);
+}
+
+// Tries again until it is stored, or its gap, its pause and its reservation are all over.
+async function saveUntilStored(gate: Gate, db: Db, lease: string, end: SlotEnd): Promise<void> {
+  const ended = performance.now();
+  const left = (ms: number) => Math.max(0, ended + ms - performance.now());
+  do {
+    const [gapMs, pauseMs] = [left(end.gapMs), left(end.pauseMs)];
+    try {
+      return await finishMoxfieldSlot(db, lease, { ...end, gapMs, pauseMs });
+    } catch (error) {
+      if (!gate.savesFail) {
+        console.error(`Moxfield pacing can't be saved yet (${errorCode(error) ?? "failed"})`);
+      }
+      gate.savesFail = true;
+    }
+    await delay(SAVE_AGAIN_MS);
+  } while (left(Math.max(end.gapMs, end.pauseMs, LEASE_MS)) > 0);
 }
 
 function waitForTurn(

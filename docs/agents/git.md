@@ -17,7 +17,7 @@ Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descripti
 
 T3 runs **Install Dependencies** when it creates a worktree. A successful run covers dependencies, [Git hooks](../../tools/install-git-hooks.ts) via the root `prepare` script and route types for both apps. Use the [manual install](../../README.md) only if dependencies are missing or out of date.
 
-Routes can change after setup. [`pre-commit`](../../tools/git-hooks/pre-commit) regenerates types before checking staged files. [`pre-push`](../../apps/api/src/tools/pre-push.ts) does the same before checking the root and both apps on pushes that change any non-Markdown file.
+Routes can change after setup. [`pre-commit`](../../tools/git-hooks/pre-commit) regenerates types before checking staged files. [`pre-push`](../../apps/api/src/tools/pre-push.ts) does the same before checking the root and both apps on pushes that change any file but Markdown. The website's [`DESIGN.md`](../../apps/web/DESIGN.md) counts as code, as lint reads its design tokens.
 
 Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.git`. Each hook there runs the calling checkout's own `tools/git-hooks` script. A checkout from before those scripts existed runs the installed copy, which recognizes the API in both `apps/api` and the repository root. Installing at an older commit writes to `.git/hooks`, which Git no longer runs. Hooks of your own stop too, there or in a global `core.hooksPath`. The install names them. Copy them into `lcb-hooks`, except `pre-commit` and `pre-push`, which every install replaces. Add your own of those to [Git's config](https://git-scm.com/docs/git-hook) instead, which needs Git 2.54 or newer. An older Git ignores them.
 
@@ -59,6 +59,13 @@ When selecting checks, CI considers both paths of a rename.
 
 On pushes to `main`, Tree check can reuse passing PR results for the same tree and base commit. In that case the separate Audit job runs instead of `CI`.
 
+Two more workflows run daily on `main`. Neither can block a merge.
+
+- [Nightly](../../.github/workflows/nightly.yml) runs the whole CI job, searches every word of a fresh Scryfall card file and runs the tests on PGlite.
+- [Proofs](../../.github/workflows/proofs.yml) runs the [verify-invariants](../../.agents/skills/verify-invariants/SKILL.md) proofs at their full bounds.
+
+GitHub emails a failed run to whoever last edited that workflow's `cron` line, if their notification settings allow it. The [Weekly health report](../../.github/weekly_health.py) links failed runs and counts each job's results by name.
+
 ### Changing CI
 
 - Ready PRs target under 4 minutes at p90 from workflow creation to the last job's completion. Include queue time and checks selected by the changed files. Measure a CI change by its runs' times.
@@ -71,4 +78,5 @@ On pushes to `main`, Tree check can reuse passing PR results for the same tree a
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
 - To test draft handling, push to a draft and immediately mark it ready. In Actions, compare the head and job names on `synchronize` and `ready_for_review`. A skipped draft must leave the ready run alone and never post a check named `CI`. Require a real `CI` pass on the latest head before merging.
+- When you add or rename a job in a daily workflow, change `CHECKS` in the Weekly health report too.
 - When changing the [Weekly health report](../../.github/weekly_health.py), run the offline fixtures from the repository root with `python3 -B -m unittest discover -s .github -p test_weekly_health.py`.

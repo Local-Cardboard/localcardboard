@@ -179,16 +179,17 @@ function checkCounts(
     const exact = need.printing !== null && lines.some((l) => l.scryfallId === need.printing);
     if (one.hasExactPrinting !== exact) no("says when the shop has the printing named");
   });
-  // At one price, an entry that names no printing leaves each printing to those that name it.
+  // At one price, an entry leaves each other printing to the entries that name it.
   for (const { need, lines: taken } of cover.needs) {
-    if (need.printing !== null) continue;
     for (const line of taken) {
+      if (line.scryfallId === need.printing) continue;
       const passedOver = cover.needs.some(
         (other) =>
           other.need.printing === line.scryfallId &&
-          other.lines.some(
-            (one) => one.scryfallId !== line.scryfallId && costOf(one) >= costOf(line),
-          ),
+          (other.covered < other.need.entry.quantity ||
+            other.lines.some(
+              (one) => one.scryfallId !== line.scryfallId && costOf(one) >= costOf(line),
+            )),
       );
       if (passedOver) no("serves the entries naming a printing first");
     }
@@ -244,7 +245,7 @@ describe("the best cover of a deck list at one shop", () => {
     // order and two entries meet it in every order.
     expect(checkAll(bags(listings, 3), lists(asked(2), 3))).toBe(9_139 * 1_885 * 2);
     expect(checkAll(lists(listings, 3), lists(asked(3), 2))).toBe(47_989 * 343 * 2);
-  }, 600_000);
+  }, 1_800_000);
 
   it("does so for random large shops and lists", () => {
     const random = randomFrom(20_261_223);

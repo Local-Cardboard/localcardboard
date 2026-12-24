@@ -2,8 +2,9 @@
 export interface Answer {
   response: Response;
   late: boolean;
-  // The shop link forwarded the player but couldn't store the click. The log line says so,
-  // so every lost click is counted.
+  // The shop link forwarded the player, but Postgres never confirmed that it stored the
+  // click. The log line says so, so every lost click is counted, and so is a stored one
+  // whose confirmation was lost.
   clickLost?: true;
   repeat?: true;
 }

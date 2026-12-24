@@ -24,6 +24,10 @@ type ReadingCounts = ReturnType<MtgjsonTally["summary"]> & {
 };
 
 export type PriceCounts = ReadingCounts & {
+  // The ID of the newest card import to add a printing or a finish that the load saw.
+  cardRun: number;
+  // Set when an earlier load read a build of the same date.
+  readAgain?: true;
   brakeOverridden?: BrakeShare[];
   notInCatalogue: number;
   finishNotOnPrinting: number;
@@ -41,7 +45,10 @@ export interface ApplyPricesOptions {
   skippedPrices: readonly SkippedPrice[];
 }
 
-export async function applyPrices(tx: Db, options: ApplyPricesOptions): Promise<PriceCounts> {
+export async function applyPrices(
+  tx: Db,
+  options: ApplyPricesOptions,
+): Promise<Omit<PriceCounts, "cardRun" | "readAgain">> {
   const date = sql`${options.date}::date`;
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
   const stagedIds = sql.identifier(PRICE_STAGING.identifiers.name);

@@ -2,6 +2,9 @@ import { connect, type Socket } from "node:net";
 
 const MAX_FRAME = 16 << 20;
 
+// The version of the daemon's messages that this code reads, the same as MESSAGES in handle.rs.
+export const MESSAGES = 1;
+
 // The daemon reads each request with serde_json, which refuses JSON nested 128 levels deep.
 const MOST_NESTING = 127;
 

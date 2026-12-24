@@ -7,34 +7,57 @@
 // The result is an ARE for `~` or `~*`. It opens with embedded options: `i` for case,
 // and `n` so `.` doesn't match a newline and `^` and `$` match at each line, as
 // Scryfall's regex page says ("newline-sensitive").
+//
+// \smr adds a group of its own, so a number the player types names another group in the
+// result than in what they typed.
 export function postgresPattern(scryfall: string): string {
   let out = "(?in)";
   let groups = 0;
+  // The number each of the player's own groups has in the result.
+  const typed: number[] = [];
+  // Whether each parenthesis still open is a lookaround's. PostgreSQL numbers no group in one.
+  const open: boolean[] = [];
   let i = 0;
   while (i < scryfall.length) {
     const char = scryfall[i]!;
+    let read = 1;
     if (char === "[") {
-      const end = bracketEnd(scryfall, i);
-      out += scryfall.slice(i, end);
-      i = end;
+      read = bracketEnd(scryfall, i) - i;
+      out += scryfall.slice(i, i + read);
+    } else if (scryfall.startsWith("(?#", i)) {
+      const close = scryfall.indexOf(")", i);
+      read = (close === -1 ? scryfall.length : close + 1) - i;
+      out += scryfall.slice(i, i + read);
     } else if (char === "\\") {
-      const shorthand = SHORTHAND.exec(scryfall.slice(i))?.[0];
+      const rest = scryfall.slice(i);
+      const shorthand = SHORTHAND.exec(rest)?.[0];
+      const number = BACK_REFERENCE.exec(rest)?.[1];
+      read = shorthand?.length ?? (number ? number.length + 1 : 2);
       if (shorthand === "\\smr") {
-        groups += 1;
-        out += `(${SHORTHANDS["\\sm"]})\\${groups}`;
+        const own = groups + 1;
+        if (!open.includes(true)) groups = own;
+        // The outer group keeps a digit after it from joining the number.
+        out += `(?:(${SHORTHANDS["\\sm"]})\\${own})`;
       } else if (shorthand) {
         out += SHORTHANDS[shorthand];
+      } else if (number) {
+        // Any other number stays: an octal character, or the group of a \smr.
+        out += `\\${typed[Number(number) - 1] ?? number}`;
       } else {
         const next = scryfall[i + 1] ?? "";
         // In PostgreSQL \b is a backspace; Scryfall's \b is a word boundary, PostgreSQL's \y.
         out += next === "b" ? "\\y" : `\\${next}`;
       }
-      i += shorthand?.length ?? 2;
     } else {
-      if (char === "(" && scryfall[i + 1] !== "?") groups += 1;
+      if (char === "(") {
+        if (scryfall[i + 1] !== "?" && !open.includes(true)) typed.push((groups += 1));
+        open.push(/^\(\?<?[=!]/.test(scryfall.slice(i, i + 4)));
+      } else if (char === ")") {
+        open.pop();
+      }
       out += char;
-      i += 1;
     }
+    i += read;
   }
   return out;
 }
@@ -67,6 +90,8 @@ const SHORTHANDS: Record<string, string> = {
   "\\smm": `(?:[-−]${BOOST}\\/[-−]${BOOST})`,
 };
 const SHORTHAND = /^\\(?:smr|smh|smp|smm|spt|spp|sm|sc|ss)/;
+// PostgreSQL reads every digit after the backslash at once, so \12 is never \1 and a 2.
+const BACK_REFERENCE = /^\\([1-9][0-9]*)/;
 
 // Where the bracket expression opening at `start` ends: past its `]`, or the end of
 // the pattern when nothing closes it. Inside one, escapes keep their meaning (\b is

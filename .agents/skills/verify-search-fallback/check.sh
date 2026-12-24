@@ -4,6 +4,7 @@
 #   check.sh            check both models under CONFIGS and compare their facts with the code
 #   check.sh --mutants  check that each config mutants.tsv names passes, then that each break
 #                       in mutants.tsv makes TLC fail under its config
+#   check.sh --install  download Java and TLC, and check nothing
 #
 # Exit 0: every property holds and every code fact matches the code (or every mutant failed).
 # Exit 1: TLC found a broken property or a deadlock (or a config failed unmutated, or a mutant passed).
@@ -92,6 +93,7 @@ first_result() { grep -E '^Error: |No error has been found' "$1" | head -1 || tr
 work=$(mktemp -d "${TMPDIR:-/tmp}/verify-search-fallback.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 install_tools
+[ "${1:-}" != "--install" ] || exit 0
 
 if [ "${1:-}" = "--mutants" ]; then
   mapfile -t configs < <(awk -F'\t' '!/^#/ && NF >= 5 { print $5 }' "$here/mutants.tsv" | sort -u)

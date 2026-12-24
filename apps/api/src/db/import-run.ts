@@ -1,16 +1,39 @@
-import { and, desc, eq, max, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, lte, max, sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "@/lib/error-message";
 import { BrakeError } from "@/lib/safety-brake";
-import { rows, type Db } from "./query";
+import { count, rows, type Db } from "./query";
 import { importRun, importStatus, searchPublication } from "./schema";
 import { createStaging, type ImportDb, type Stager, type StagingTable } from "./staging";
 
+// How far ahead of the clock a file may be dated. MTGJSON's build date has no time, and a
+// machine's clock can run slow.
+const MOST_AHEAD_MS = 24 * 60 * 60 * 1000;
+const latestDate = () => new Date(Date.now() + MOST_AHEAD_MS);
+
+// A file from further ahead would keep every real one out until its date, so a run that
+// loaded one is passed over.
 async function newestLoadedFileDate(db: Db, source: string): Promise<Date | null> {
   const [newest] = await db
     .select({ fileUpdatedAt: max(importRun.fileUpdatedAt) })
     .from(importRun)
-    .where(and(eq(importRun.source, source), eq(importRun.status, "succeeded")));
+    .where(
+      and(
+        eq(importRun.source, source),
+        eq(importRun.status, "succeeded"),
+        lte(importRun.fileUpdatedAt, latestDate()),
+      ),
+    );
   return newest?.fileUpdatedAt ?? null;
+}
+
+async function isLoaded(
+  db: Db,
+  source: Pick<ImportSource<SourceFile, never>, "name" | "readAgain">,
+  date: Date,
+): Promise<boolean> {
+  const newest = await newestLoadedFileDate(db, source.name);
+  if (!newest || date > newest) return false;
+  return date < newest || !(await source.readAgain?.(db, date));
 }
 
 export async function lastSucceededCount(
@@ -26,6 +49,43 @@ export async function lastSucceededCount(
     .limit(1);
   const value = last?.counts[key];
   return typeof value === "number" ? value : null;
+}
+
+/**
+ * The ID of a source's newest success whose counts match a JSON path, or 0. A source saves one
+ * run at a time, so a later success has a higher ID.
+ */
+export function newestSuccessWith(db: Db, source: string, path: string): Promise<number> {
+  return count(
+    db,
+    sql`SELECT max(${importRun.id}) AS n FROM ${importRun}
+        WHERE ${importRun.source} = ${source} AND ${importRun.status} = 'succeeded'
+          AND ${importRun.counts} @? ${path}::text::jsonpath`,
+  );
+}
+
+/** The newest run ID that a source's loads of a file of this date logged under a count, or 0. */
+export function newestRunSeen(db: Db, source: string, date: Date, key: string): Promise<number> {
+  const loads = and(
+    eq(importRun.source, source),
+    eq(importRun.status, "succeeded"),
+    eq(importRun.fileUpdatedAt, date),
+  );
+  return count(
+    db,
+    sql`SELECT max((${importRun.counts}->>${key}::text)::int) AS n FROM ${importRun} WHERE ${loads}`,
+  );
+}
+
+/** The last run of a source to log a problem with each symbol, by the name it was logged under. */
+export async function lastProblemRuns(db: Db, source: string): Promise<Map<string, number>> {
+  const logged = await rows<{ symbol: string; run: number }>(
+    db,
+    sql`SELECT problem->>'symbol' AS symbol, max(${importRun.id}) AS run
+        FROM ${importRun}, jsonb_array_elements(${importRun.counts}->'problems') AS problem
+        WHERE ${importRun.source} = ${source} GROUP BY 1`,
+  );
+  return new Map(logged.map(({ symbol, run }) => [symbol, run]));
 }
 
 interface RunRecord {
@@ -72,6 +132,8 @@ export interface ImportSource<
     file: File,
     flags: { allowMissing: boolean },
   ): Promise<ImportSave<UnchangedCounts>>;
+  /** Whether to load the file again though the newest load's had the same date. */
+  readAgain?(db: Db, date: Date): Promise<boolean>;
   readSoFar(): Record<string, unknown>;
 }
 
@@ -149,8 +211,12 @@ export async function runImport<
     }, db);
     file = found;
     const { updatedAt } = found;
-    const newest = updatedAt && !flags.force && (await newestLoadedFileDate(db, source.name));
-    if (updatedAt && newest && updatedAt.getTime() <= newest.getTime()) {
+    if (updatedAt && updatedAt > latestDate()) {
+      throw new Error(
+        `the file is dated ${updatedAt.toISOString()}, over a day in the future; nothing was changed`,
+      );
+    }
+    if (updatedAt && !flags.force && (await isLoaded(db, source, updatedAt))) {
       const { saveUnchanged } = source;
       if (saveUnchanged) await createStaging(db, source.staging);
       return saveWithRow(

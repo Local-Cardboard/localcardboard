@@ -22,6 +22,7 @@ import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
 import { getMoxfieldDeck } from "@/lib/moxfield/deck";
+import { moxfieldSaves } from "@/lib/moxfield/gate";
 import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
 
 const optionalSection = z.enum(OPTIONAL_SECTIONS);
@@ -235,7 +236,7 @@ export async function runDeckCommand(
     print(describe(fileDeck, sections).join("\n"));
     return;
   }
-  await withDb(async (db) => {
+  const printCheck = async (db: Db) => {
     const deck = fileDeck ?? (await readLinkedDeck(db, link!, endpoint));
     if (values["parse-only"]) {
       print(describe(deck, sections).join("\n"));
@@ -278,6 +279,15 @@ export async function runDeckCommand(
       lines.push(`Stock read stopped at its most lines: ${leftOut} left out`);
     }
     print(lines.join("\n"));
+  };
+  // A failed check is told at once. The connection stays open until the pause after its link is
+  // stored, which can take as long as the pause.
+  await new Promise<void>((resolve, reject) => {
+    const checked = withDb(async (db) => {
+      await printCheck(db).catch(reject);
+      await moxfieldSaves();
+    });
+    checked.then(resolve, reject);
   });
 }
 
@@ -297,6 +307,7 @@ if (import.meta.main) {
     });
   } catch (error) {
     console.error(`deck: ${errorMessage(error)}`);
-    process.exit(1);
+    // No process.exit: the pause after a link may still have to be stored.
+    process.exitCode = 1;
   }
 }

@@ -349,13 +349,17 @@ interface Tables {
   digital: Map<number, Version>;
   keywords: Set<string>;
 }
-function afterNight({ printings, digital }: Tables, lines: Line[]): Tables {
+function afterNight({ printings, digital, keywords }: Tables, lines: Line[]): Tables {
   const { applied, keptAsStored, paperKeywords, digitalKeywords } = readingOf(lines);
   const next: Tables = {
     printings: new Map(),
     digital: new Map(),
     keywords: new Set([...paperKeywords, ...digitalKeywords]),
   };
+  // No row holds the keywords of a digital-only printing. When one is kept as stored, so is
+  // every keyword.
+  if ([...keptAsStored].some((card) => digital.has(card)))
+    for (const each of keywords) next.keywords.add(each);
   for (let card = 0; card < CARDS; card++) {
     const now = printings.get(card);
     const read = applied.get(card);
@@ -446,6 +450,12 @@ describe("loading a card file", () => {
         ...runs(5),
         examples: [
           [[[line(0), line(1, { sold: "digital" })], examples["a line that disagrees"]!]],
+          [
+            [
+              [line(0, { sold: "digital", keywords: ["Storm"] })],
+              [line(0), line(0, { number: "2" })],
+            ],
+          ],
           [
             [
               [line(0, { keywords: ["Storm"] }), line(1, { sold: "digital" }), line(2)],

@@ -6,7 +6,8 @@
    - However the two saves interleave, the tag table holds what saving the files one after
      the other would leave, so a tag ID has one kind, and the text of that kind's file
      (AsIfOneByOne).
-   - Neither save fails on the other's row or waits for ever (NoSaveBreaks, deadlock check).
+   - Neither save fails on the other's row (NoSaveBreaks), and the two never wait for each
+     other (NeverStuck).
 
    Bounds: two tag IDs, any subset of them in each file and in the table before, each
    under either kind. A tag's text is the file it came from, or "before". Each statement sees what was committed before it began, as read
@@ -151,11 +152,12 @@ RollBack(kind) ==
 
 Finished == (\A kind \in Kinds : pc[kind] = "done") /\ UNCHANGED vars
 
-Next ==
-  \/ \E kind \in Kinds :
-       \/ Lock(kind) \/ Check(kind) \/ Delete(kind) \/ Update(kind) \/ Insert(kind)
-       \/ Revise(kind) \/ Commit(kind) \/ RollBack(kind)
-  \/ Finished
+(* A step that no failure brings about. *)
+Goes(kind) ==
+  \/ Lock(kind) \/ Check(kind) \/ Delete(kind) \/ Update(kind) \/ Insert(kind)
+  \/ Revise(kind) \/ Commit(kind)
+
+Next == (\E kind \in Kinds : Goes(kind) \/ RollBack(kind)) \/ Finished
 
 Spec == Init /\ [][Next]_vars
 
@@ -180,4 +182,8 @@ OneByOne ==
 
 AsIfOneByOne == [id \in Ids |-> [kind |-> table[id], text |-> text[id]]] = OneByOne
 NoSaveBreaks == ~broken
+
+(* TLC's own deadlock check can't show this: a save may roll back at any step. *)
+NeverStuck ==
+  (\A kind \in Kinds : pc[kind] = "done") \/ \E kind \in Kinds : ENABLED Goes(kind)
 =============================================================================

@@ -5,8 +5,8 @@ import { CHARACTERS, Checked, eachText, full, LONG, printingsIn } from "./search
 
 // Claims about reading a pasted deck list (src/lib/deck/read-paste.ts), each checked by
 // running the real readPastedDeck on every text of a bounded set:
-// - Each line is an entry, a left-out line or one that names no card (blocksOf), but a
-//   sideboard line for each companion line with the same text (withoutRepeatedCompanions).
+// - Each line is an entry, a left-out line or one that names no card (blocksOf), but each
+//   companion line's copies come off one sideboard line of its card (withoutRepeatedCompanions).
 //   Decks have up to 3 lines of 15 kinds, or 5 with LCB_PROOFS=full.
 // - A printing written as deck sites write it reads back as itself, and no part cut from a
 //   line's end leaves an empty name (readCardLine), for names of up to 3 characters, or 6.
@@ -39,7 +39,7 @@ describe("a pasted deck list", () => {
     ["Shock", "unparsed"],
   ];
 
-  const everythingButItsBoard = (entry: DeckEntry) => JSON.stringify({ ...entry, section: "" });
+  const cardOf = (entry: DeckEntry) => JSON.stringify({ ...entry, section: "", quantity: 0 });
 
   // The deck with each card given a name of its own, so that no line repeats another. It
   // shows the board of each line, a repeated one too.
@@ -54,19 +54,18 @@ describe("a pasted deck list", () => {
   }
 
   function withoutRepeats(entries: DeckEntry[]): DeckEntry[] {
-    const companions = entries
-      .filter(({ section }) => section === "companion")
-      .map(everythingButItsBoard);
-    return entries.filter((entry) => {
-      const at = companions.indexOf(everythingButItsBoard(entry));
-      if (entry.section !== "sideboard" || at === -1) return true;
-      companions.splice(at, 1);
-      return false;
+    const companions = entries.filter(({ section }) => section === "companion");
+    return entries.flatMap((entry) => {
+      if (entry.section !== "sideboard") return entry;
+      const at = companions.findLastIndex((companion) => cardOf(companion) === cardOf(entry));
+      const [companion] = at === -1 ? [] : companions.splice(at, 1);
+      const quantity = entry.quantity - (companion?.quantity ?? 0);
+      return quantity > 0 ? { ...entry, quantity } : [];
     });
   }
 
   it(
-    "makes an entry or a left-out line of each line, but a sideboard line its companion repeats",
+    "makes an entry or a left-out line of each line, less the copies a companion repeats",
     LONG,
     () => {
       const checked = new Checked();
@@ -99,28 +98,32 @@ describe("a pasted deck list", () => {
     },
   );
 
-  it("is refused past the most entries counted, never for the lines a companion repeats", () => {
-    const deckOf = (companions: number, repeats: number, others: number) =>
-      [
-        "Companion",
-        ...Array<string>(companions).fill("1 Shock"),
-        "Sideboard",
-        ...Array<string>(repeats).fill("1 Shock"),
-        ...Array<string>(others).fill("1 Opt"),
-      ].join("\n");
-    const near = full ? [0, 1, 2, 499, 500, 501, 998, 999, 1_000, 1_001] : [0, 1, 1_000];
-    for (const companions of near) {
-      for (const repeats of near) {
-        for (const others of near) {
-          const counted = companions + Math.max(0, repeats - companions) + others;
-          const read = readPastedDeck(deckOf(companions, repeats, others));
-          const what = `${companions} companions, ${repeats} repeats, ${others} others`;
-          expect(read.ok, what).toBe(counted <= MAX_ENTRIES);
-          if (read.ok) expect(read.deck.entries, what).toHaveLength(counted);
+  it(
+    "is refused past the most entries counted, never for the lines a companion repeats",
+    LONG,
+    () => {
+      const deckOf = (companions: number, repeats: number, others: number) =>
+        [
+          "Companion",
+          ...Array<string>(companions).fill("1 Shock"),
+          "Sideboard",
+          ...Array<string>(repeats).fill("1 Shock"),
+          ...Array<string>(others).fill("1 Opt"),
+        ].join("\n");
+      const near = full ? [0, 1, 2, 499, 500, 501, 998, 999, 1_000, 1_001] : [0, 1, 1_000];
+      for (const companions of near) {
+        for (const repeats of near) {
+          for (const others of near) {
+            const counted = companions + Math.max(0, repeats - companions) + others;
+            const read = readPastedDeck(deckOf(companions, repeats, others));
+            const what = `${companions} companions, ${repeats} repeats, ${others} others`;
+            expect(read.ok, what).toBe(counted <= MAX_ENTRIES);
+            if (read.ok) expect(read.deck.entries, what).toHaveLength(counted);
+          }
         }
       }
-    }
-  });
+    },
+  );
 });
 
 describe("a card line", () => {

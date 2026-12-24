@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
-import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { renameSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { chmod, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadShops } from "@/db/shops";
 import type { ImportDb } from "@/db/staging";
 import type { ShopStockLine } from "@/db/stock";
@@ -266,6 +268,89 @@ describe("a shop's arrival file", () => {
     expect((await runs()).at(-1)).toMatchObject({ status: "failed", error });
     await expectPublication(database, 1n, 0n);
   });
+
+  describe("replaced by the shop's next one between the import's look at its time and its read", () => {
+    // The import reads the file's time, asks for the newest file loaded, then reads the file.
+    const replacedBy = (replace: () => void): ImportDb => ({
+      withSession: (work) =>
+        database.db.withSession((session, stage) => {
+          const select = session.select.bind(session);
+          const asked = vi.spyOn(session, "select").mockImplementationOnce(((fields: never) => {
+            replace();
+            return select(fields);
+          }) as typeof session.select);
+          onTestFinished(() => asked.mockRestore());
+          return work(session, stage);
+        }),
+    });
+
+    it("moved into its place, loads the first with its own time, then the next", async () => {
+      const path = await arrival("replaced.json", four, first);
+      const next = await arrival("next.json", [line("Shock")], second);
+      const db = replacedBy(() => renameSync(next, path));
+      expect(await importStockFile(db, SHOP, path)).toMatchObject({ status: "succeeded" });
+      expect(await storedLines()).toEqual(datedLines(first, ...FOUR_STORED));
+
+      expect(await load(path)).toMatchObject({ status: "succeeded" });
+      expect(await storedLines()).toEqual(datedLines(second, ["Shock", "nonfoil", "near_mint"]));
+    });
+
+    it("copied over it, changes no stock line and fails, then loads the next", async () => {
+      await load(await arrival("first.json", [line("Firebolt")], first));
+      const path = await arrival("replaced.json", four, new Date("2026-11-03T20:00:00Z"));
+      const db = replacedBy(() => {
+        writeFileSync(path, "[]");
+        utimesSync(path, second, second);
+      });
+      expect(await importStockFile(db, SHOP, path)).toMatchObject({
+        status: "failed",
+        error: `${path} was changed while it was being read; nothing was changed`,
+      });
+      expect(await storedLines()).toEqual(datedLines(first, ["Firebolt", "nonfoil", "near_mint"]));
+
+      expect(await load(path)).toMatchObject({ status: "succeeded" });
+      expect(await arrivals()).toMatchObject([{ arrived_at: second.toISOString() }]);
+      expect(await storedLines()).toEqual([]);
+    });
+  });
+
+  it("is closed again whether it loads, is unchanged or fails", async () => {
+    const open = vi.spyOn(fs, "open");
+    syncBuiltinESMExports();
+    onTestFinished(() => {
+      open.mockRestore();
+      syncBuiltinESMExports();
+    });
+    const path = await arrival("first.json", four, first);
+    const outcomes = [
+      await load(path),
+      await load(path),
+      await load(await arrival("bad.json", "not json", second)),
+      await load(await arrival("future.json", four, future)),
+    ];
+    expect(outcomes.map(({ status }) => status)).toEqual([
+      "succeeded",
+      "unchanged",
+      "failed",
+      "failed",
+    ]);
+    const files = await Promise.all(open.mock.results.map(({ value }) => value));
+    // A closed file has no descriptor.
+    expect(files.map(({ fd }) => fd)).toEqual([-1, -1, -1, -1]);
+  });
+
+  // The stock check reports a dated failure as a rejected delivery.
+  it.skipIf(process.getuid?.() === 0)(
+    "that can't be opened logs a failed run with its time",
+    async () => {
+      const path = await arrival("locked.json", four, first);
+      await chmod(path, 0o000);
+      expect(await load(path)).toMatchObject({ status: "failed" });
+      expect(await runs()).toMatchObject([
+        { status: "failed", file_updated_at: first.toISOString() },
+      ]);
+    },
+  );
 
   it.each([
     [

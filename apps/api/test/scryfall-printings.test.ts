@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PrintingTally, processPrintingLine, readPrintings } from "@/lib/scryfall/printings";
+import {
+  PrintingTally,
+  processPrintingLine,
+  readPrintings,
+  type SetCodes,
+} from "@/lib/scryfall/printings";
 import {
   fixtureLines,
   ids,
@@ -96,6 +101,22 @@ describe("processPrintingLine", () => {
     expect(processPrintingLine(JSON.stringify(variation), 1)).toMatchObject({
       printing: { variation: true },
     });
+  });
+
+  it("gives a reversible card's printing that no game lists yet the oracle ID its sides share", () => {
+    const { card_faces, ...reversible } = JSON.parse(line(ids.reversible)) as {
+      card_faces: { oracle_id: string }[];
+    };
+    const [front, back] = card_faces as [{ oracle_id: string }, { oracle_id: string }];
+    const oracleIdOf = (...faces: object[]) => {
+      const unlisted = JSON.stringify({ ...reversible, card_faces: faces, games: [] });
+      const result = processPrintingLine(unlisted, 1);
+      return result.kind === "digital" ? result.printing.oracleId : result.kind;
+    };
+    expect(oracleIdOf(front, back)).toBe(front.oracle_id);
+    const capitals = { ...back, oracle_id: back.oracle_id.toUpperCase() };
+    expect(oracleIdOf(front, capitals)).toBe(front.oracle_id);
+    expect(oracleIdOf(front, { ...back, oracle_id: syntheticId(1) })).toBeNull();
   });
 
   it("drops prices and purchase links, and keeps everything else", () => {
@@ -203,8 +224,16 @@ describe("processPrintingLine", () => {
     expect(oddPrinting({ ...repeatedFlavor, flavor_text: "Brr." })).toBe("printing");
     expect(oddPrinting({ ...repeatedFlavor, flavor_text: "Whoosh." })).toMatch(/^flavor_text: /);
 
-    for (const keyword of ["Fly|ing", 'Say "hi"', "Back\\slash"]) {
+    for (const keyword of ["Fly|ing", 'Say "hi"', "Back\\slash", "First\tstrike", "Fly\x1fing"]) {
       expect(odd({ keywords: [keyword] }), keyword).toMatch(/^keywords\.0: /);
+    }
+    // The exact names column parts a printing's names with U+001F.
+    for (const field of ["name", "flavor_name"]) {
+      const problem = `${field}: has U+001F`;
+      expect(odd({ [field]: "Unit\x1fSeparator" })).toBe(problem);
+      const [front, back] = split().card_faces;
+      const card_faces = [{ ...front, [field]: "Unit\x1fSeparator" }, back];
+      expect(oddPrinting({ ...split(), card_faces })).toBe(`card_faces.0.${problem}`);
     }
     expect(odd({ preview: { previewed_at: "0000-01-01" } })).toMatch(/^preview\.previewed_at: /);
   });
@@ -229,12 +258,12 @@ describe("readPrintings", () => {
 
   // `waitMs` holds the reading back before the first printing is asked for, as COPY's
   // start does in the real run (Greptile on #188).
-  async function read(lines: string[], waitMs = 0) {
+  async function read(lines: string[], waitMs = 0, setCodes?: SetCodes) {
     const path = join(dir, `${Math.random()}.jsonl.gz`);
     await writeFile(path, gzipSync(lines.join("\n") + "\n"));
     const tally = new PrintingTally();
     const printings = [];
-    const reading = readPrintings(path, tally);
+    const reading = readPrintings(path, tally, setCodes);
     if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
     for await (const printing of reading) printings.push(printing);
     return { printings, tally };
@@ -273,6 +302,15 @@ describe("readPrintings", () => {
         Object.entries({ ...JSON.parse(line(id)), id: id.toUpperCase(), ...changes }).reverse(),
       ),
     );
+  // As when Scryfall renames a set while it writes the file.
+  it("reads a printing listed with its set's old and new code once, with the set list's", async () => {
+    const { set_id } = JSON.parse(line(ids.bolt)) as { set_id: string };
+    const lines = [changed(ids.bolt, { set: "old" }), changed(ids.bolt, { set: "new" })];
+    const { printings, tally } = await read(lines, 0, new Map([[set_id, "new"]]));
+    expect(printings.map(({ json }) => (JSON.parse(json) as { set: string }).set)).toEqual(["new"]);
+    expect(tally.summary()).toMatchObject({ kept: 1, repeated: 1, oddRecords: [] });
+  });
+
   // What a reading gives the save and --check, line numbers aside: each line counted
   // once, and what an odd printing ID's lines would store left out.
   async function settled(order: string[]) {

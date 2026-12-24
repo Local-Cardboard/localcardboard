@@ -13,8 +13,9 @@ const seenState = z.object({
 type State = z.infer<typeof seenState>;
 
 // Postgres counts the rows every commit writes. TRUNCATE isn't counted, but gives the table a
-// new file. After a crash resets the counts, or a release reads another table, the state differs
-// without an edit. That costs one extra refresh.
+// new file. A crash resets the counts, so the state holds the time of the last reset too: the
+// counts alone could reach the same numbers again and hide an edit. After a crash, or a release
+// that reads another table, the state differs without an edit. That costs one extra refresh.
 export async function readSearchState(db: Db): Promise<State> {
   const { queries, terms } = snapshotPlan();
   const { shops, lines, ...cards } = queries;
@@ -26,6 +27,7 @@ export async function readSearchState(db: Db): Promise<State> {
       SELECT '\\m' || relname || '\\M' AS name,
         concat_ws(' ', relname, pg_relation_filenode(relid), n_tup_ins, n_tup_upd, n_tup_del) AS line
       FROM pg_stat_user_tables WHERE schemaname = 'public'
+      UNION ALL SELECT '', 'reset ' || stats_reset FROM pg_stat_bgwriter
     )
     SELECT md5(string_agg(line, ',' ORDER BY line) FILTER (WHERE ${stockSql} ~ name)) AS stock,
       md5(string_agg(line, ',' ORDER BY line) FILTER (WHERE ${cardSql} ~ name)) AS cards

@@ -118,6 +118,7 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
     });
   const id = (name: string, { state, county }: Spot) => [...words(name), state, county].join(" ");
   const listed = new Set(places.map((place) => id(place.name, place)));
+  const added = new Set<string>();
   for (const place of places) {
     const { name } = place;
     const whole = words(name).join(" ");
@@ -129,8 +130,14 @@ async function readTowns(sources: PlaceSources, counties: Map<string, string>): 
         .filter((part) => !listed.has(id(part, place)))
         .map((part) => near(words(part).join(" "), place, 8))
         .find(Boolean);
-    if (!same) towns.push({ ...place, otherNames: [], people: 0 });
-    else if (words(same.name).join(" ") !== whole) same.otherNames.push(name);
+    if (same) {
+      if (words(same.name).join(" ") !== whole) same.otherNames.push(name);
+      continue;
+    }
+    // Census can list a city and a CDP by one name. Within a county, keep one here too.
+    if (place.county && added.has(id(name, place))) continue;
+    added.add(id(name, place));
+    towns.push({ ...place, otherNames: [], people: 0 });
   }
   return towns;
 }

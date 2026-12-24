@@ -1002,7 +1002,8 @@ describe("POST /api/deck with a Moxfield link", () => {
   it("waits for a dead caller's reservation to expire before reading the link", async () => {
     standIn.answer(200, linkedDeck);
     // The caller died without finishing its slot. Only Postgres remembers it.
-    expect(await pace.claimMoxfieldSlot(database.db)).toMatchObject({ ok: true });
+    const claimed = pace.claimMoxfieldSlot(database.db, performance.now() + 1_000);
+    expect(await claimed).toMatchObject({ ok: true });
     resetMoxfieldGate();
 
     const claims = vi.spyOn(pace, "claimMoxfieldSlot");
@@ -1188,6 +1189,13 @@ describe("POST /api/deck with a Moxfield link", () => {
       answers: 429,
       sent: { "Retry-After": "1200" },
       retryAfter: "1200",
+    },
+    {
+      // Date.parse reads this as a day in the year 3600.
+      moxfield: "429 with Retry-After: 3600.5",
+      answers: 429,
+      sent: { "Retry-After": "3600.5" },
+      retryAfter: "900",
     },
     {
       moxfield: "403 with Retry-After: 60",
