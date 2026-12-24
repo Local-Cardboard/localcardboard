@@ -179,6 +179,21 @@ describe.skipIf(gate.skip)("a reply of the search daemon", () => {
     );
   }, 120_000);
 
+  // PostGIS rounds a distance to 10 nanometres, and the daemon can round it apart.
+  const roundedApart = (found: Awaited<ReturnType<typeof onBoth>>[number]) =>
+    found.ok
+      ? {
+          ...found,
+          cards: found.cards.map((card) => ({
+            ...card,
+            shops: card.shops.map((shop) => ({
+              ...shop,
+              distanceMiles: expect.closeTo(shop.distanceMiles!, 10),
+            })),
+          })),
+        }
+      : found;
+
   it("counts and warns about the shops near a player as Postgres does", async () => {
     const text = testShops.map(({ slug }) => `shop:${slug}`).join(" or ");
     const warned = new Set<number>();
@@ -191,7 +206,7 @@ describe.skipIf(gate.skip)("a reply of the search daemon", () => {
         for (const chosen of distances.filter((each) => each > 0)) {
           const area = { place: at, miles: chosen };
           const [onDaemon, onPostgres] = await onBoth({ text, area });
-          expect(onDaemon, JSON.stringify(area)).toEqual(onPostgres);
+          expect(onDaemon, JSON.stringify(area)).toEqual(roundedApart(onPostgres!));
           warned.add(onDaemon!.warnings.length);
         }
       }),
