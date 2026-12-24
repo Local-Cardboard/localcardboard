@@ -222,7 +222,8 @@ describe("a name word", () => {
       const piece = name.slice(from, from + length).replace(/[\s()]+/g, "");
       return insertMarks(piece.replace(/^["'/]+/, ""), inserted, 1);
     })
-    .filter((text) => text !== "" && !/::/.test(text) && !/^["'‘’“”/]/.test(text));
+    // name: comes before it, and two colons together find nothing (#651).
+    .filter((text) => text !== "" && !`:${text}`.includes("::") && !/^["'‘’“”/]/.test(text));
   // A word of letters and digits alone is looked up in the name without any mark, so
   // dragon finds Drag·on Bolt too, though the word doesn't hold the mark. These are left out.
   const lettersAlone = (text: string) => text.replace(/[^a-z0-9]/g, "");
