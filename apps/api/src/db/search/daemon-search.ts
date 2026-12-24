@@ -387,7 +387,7 @@ class Query {
     if (term.form === "regex") return inside();
     const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
     if (typed === null) return constant(F);
-    const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
+    const type = lettersLowered(typed.replace(/\s+/g, " ").trim());
     if (!this.tables.cardTypes.has(type)) return inside();
     const types = typesFoundBy(type);
     return {
