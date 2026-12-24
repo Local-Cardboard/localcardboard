@@ -316,12 +316,18 @@ describe("whether shops are open", () => {
                 DAYS.map((day, n) => [day, week[n]!.map((span) => span.map(clock))]),
               ) as unknown as Hours;
               const now = wallClock(moment, timeZone);
+              const hourBefore = wallClock(new Date(moment.getTime() - 3_600_000), timeZone);
+              // When the clocks go back an hour comes twice. All of its second pass is the hour's end.
+              const second =
+                hourBefore.second === now.second
+                  ? now.second - (now.second % 3600) + 3599
+                  : now.second;
               const WEEK = 7 * 24 * 3600;
               const open = week.some((spans, day) =>
                 spans.some(([opens, closes]) => {
                   const start = (day * 24 * 60 + opens) * 60;
                   const length = (closes > opens ? closes - opens : closes - opens + 24 * 60) * 60;
-                  return (now.second - start + WEEK) % WEEK < length;
+                  return (second - start + WEEK) % WEEK < length;
                 }),
               );
               expect(openAt({ timeZone, hours }, moment)).toBe(open ? "open" : "closed");
