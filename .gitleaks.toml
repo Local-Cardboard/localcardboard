@@ -129,6 +129,7 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 regexes = ['''^4457ed35-7c10-48c8-9776-456485fdf070$''']
 paths = [
+  '''^apps/api/test/proofs/shops-stock-(daemon|offers|pages|prices)\.test\.ts$''',
   '''^docs/api/cards\.md$''',
   '''^docs/audit/backend-architecture-audit\.md$''',
   '''^docs/audit/evidence/(0-card-trip|1-journey)\.txt$''',

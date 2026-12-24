@@ -27,6 +27,9 @@
 use std::fmt::Write;
 use std::sync::LazyLock;
 
+use fancy_regex::CompileError::{DfaBuildError, InnerError};
+use fancy_regex::ParseError::RecursionExceeded;
+
 pub const BACKTRACK_LIMIT: usize = 50_000;
 const SIZE_LIMIT: usize = 16 << 20;
 const DFA_SIZE_LIMIT: usize = 4 << 20;
@@ -1086,9 +1089,13 @@ impl Engine {
                 .map(Engine::Backtracking)
                 .map_err(|e| match e {
                     fancy_regex::Error::CompileError(ref inner)
-                        if inner.to_string().contains("size limit") =>
+                        if matches!(&**inner, InnerError(e) if e.size_limit().is_some())
+                            || matches!(**inner, DfaBuildError(..)) =>
                     {
                         CompileError::TooBig
+                    }
+                    fancy_regex::Error::ParseError(_, RecursionExceeded) => {
+                        CompileError::Invalid(COMPLEX.into())
                     }
                     e => CompileError::Invalid(e.to_string()),
                 })
