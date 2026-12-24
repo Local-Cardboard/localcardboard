@@ -92,6 +92,7 @@ describe("a pause Moxfield asks for", () => {
           anotherProcess();
           await database.rows(sql`DELETE FROM moxfield_pace`);
           standIn.asked.length = 0;
+          const started = performance.now();
           const said = header();
           standIn.answer(status, {}, said === undefined ? {} : { "Retry-After": said });
           // Only a 429 says how long. A shorter wait than ours never shortens it.
@@ -109,7 +110,8 @@ describe("a pause Moxfield asks for", () => {
             expect({ status, refusal }).toEqual({ status: 503, refusal: "paused" });
             expect(retryAfter).toBe(String(retryAfterSeconds));
             // An HTTP date drops its milliseconds, and the case itself takes some.
-            expect(Number(retryAfter)).toBeGreaterThanOrEqual(pause - 3);
+            const tookSeconds = (performance.now() - started) / 1_000;
+            expect(Number(retryAfter)).toBeGreaterThanOrEqual(pause - 2 - tookSeconds);
             expect(Number(retryAfter)).toBeLessThanOrEqual(pause);
           }
           expect(standIn.asked).toHaveLength(1);
