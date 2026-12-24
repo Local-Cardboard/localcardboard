@@ -381,40 +381,44 @@ describe("the message for a query Postgres refuses", () => {
   };
 
   // LOC-79: the message was the failed SQL and nothing about why.
-  it("starts with Postgres's reason and code, then the SQL, and holds no value sent with it (LOC-79)", async () => {
-    const notes = fc.stringMatching(/^[a-z]{10,20}[0-9]{4}$/);
-    await database.rows(LEDGER);
-    await database.rows(add(1, "first", 1, null));
-    try {
-      await database.db.withSession(async (session) => {
-        await session.execute(LEDGER);
-        await session.execute(add(1, "first", 1, null));
-        const clients = { site: database.db as Db, importer: session };
-        const asked = fc.record({
-          client: fc.constantFrom<keyof typeof clients>("site", "importer"),
-          kind: fc.constantFrom(...Object.keys(kinds)),
-          note: notes,
+  // PGlite has one session, and the importer needs its own.
+  it.runIf(hasRealPostgres)(
+    "starts with Postgres's reason and code, then the SQL, and holds no value sent with it (LOC-79)",
+    async () => {
+      const notes = fc.stringMatching(/^[a-z]{10,20}[0-9]{4}$/);
+      await database.rows(LEDGER);
+      await database.rows(add(1, "first", 1, null));
+      try {
+        await database.db.withSession(async (session) => {
+          await session.execute(LEDGER);
+          await session.execute(add(1, "first", 1, null));
+          const clients = { site: database.db as Db, importer: session };
+          const asked = fc.record({
+            client: fc.constantFrom<keyof typeof clients>("site", "importer"),
+            kind: fc.constantFrom(...Object.keys(kinds)),
+            note: notes,
+          });
+          await fc.assert(
+            fc.asyncProperty(asked, async ({ client, kind, note }) => {
+              const { query, reason } = kinds[kind]!(note);
+              const error = await clients[client].execute(query).then(
+                () => undefined,
+                (error: unknown) => error,
+              );
+              const [first, ...rest] = errorMessage(error).split("\n");
+              expect(first).toBe(reason);
+              expect(rest.join("\n")).toMatch(/^Failed query: (?:INSERT|SELECT) /);
+              expect(rest.join("\n")).toContain("$1");
+              expect(errorMessage(error)).not.toContain(note);
+            }),
+            runs(60),
+          );
         });
-        await fc.assert(
-          fc.asyncProperty(asked, async ({ client, kind, note }) => {
-            const { query, reason } = kinds[kind]!(note);
-            const error = await clients[client].execute(query).then(
-              () => undefined,
-              (error: unknown) => error,
-            );
-            const [first, ...rest] = errorMessage(error).split("\n");
-            expect(first).toBe(reason);
-            expect(rest.join("\n")).toMatch(/^Failed query: (?:INSERT|SELECT) /);
-            expect(rest.join("\n")).toContain("$1");
-            expect(errorMessage(error)).not.toContain(note);
-          }),
-          runs(60),
-        );
-      });
-    } finally {
-      await database.rows(sql`DROP TABLE IF EXISTS error_ledger`);
-    }
-  });
+      } finally {
+        await database.rows(sql`DROP TABLE IF EXISTS error_ledger`);
+      }
+    },
+  );
 
   it("gives the reason alone when it has no code, as for a lost connection", () => {
     const reason = fc.string({ maxLength: 20 });
