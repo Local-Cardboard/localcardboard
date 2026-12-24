@@ -146,9 +146,11 @@ The updater needs a regular file with exactly one space and a final newline. Ins
 (
   set -eu
   root="$HOME/.local/share/localcardboard/dev"
-  [[ ! -L "$root/pending" && ! -L "$root/staged" ]] || { echo 'Resolve the interrupted update first' >&2; exit 1; }
   read -rp 'Reviewed running blob: ' from
   read -rp 'Reviewed proposed blob: ' to
+  exec 9>>"$root/sync.lock"
+  flock -n 9 || { echo 'An update is running' >&2; exit 1; }
+  [[ ! -L "$root/pending" && ! -L "$root/staged" ]] || { echo 'Resolve the interrupted update first' >&2; exit 1; }
   for id in "$from" "$to"; do
     [[ "$id" =~ ^[0-9a-f]{40}$ && $(git cat-file -t "$id") == blob ]] || exit 1
   done
@@ -159,6 +161,7 @@ The updater needs a regular file with exactly one space and a final newline. Ins
   trap 'rm -f -- "$record"' EXIT
   printf '%s %s\n' "$from" "$to" >"$record"
   mv -Tf "$record" "$root/contract-checked"
+  exec 9>&-
   systemctl --user start lcb-dev-sync.service
 )
 ```
@@ -253,9 +256,11 @@ If it fails after `db:migrate` starts, fix the cause and run the block again. It
 (
   set -eu
   root="$HOME/.local/share/localcardboard/dev"
-  [[ ! -L "$root/pending" && ! -L "$root/staged" ]] || { echo 'Resolve the interrupted update first' >&2; exit 1; }
   read -rp 'Reviewed running tree: ' from
   read -rp 'Migrated proposed tree: ' to
+  exec 9>>"$root/sync.lock"
+  flock -n 9 || { echo 'An update is running' >&2; exit 1; }
+  [[ ! -L "$root/pending" && ! -L "$root/staged" ]] || { echo 'Resolve the interrupted update first' >&2; exit 1; }
   for id in "$from" "$to"; do [[ "$id" =~ ^[0-9a-f]{40}$ ]] || exit 1; done
   [[ "$from" != "$to" ]] || exit 1
   [[ "$from" == "$(git -C "$root/current" rev-parse HEAD:./drizzle)" ]] || exit 1
@@ -263,6 +268,7 @@ If it fails after `db:migrate` starts, fix the cause and run the block again. It
   trap 'rm -f -- "$record"' EXIT
   printf '%s %s\n' "$from" "$to" >"$record"
   mv -Tf "$record" "$root/migration-checked"
+  exec 9>&-
   systemctl --user start lcb-dev-sync.service
 )
 ```
