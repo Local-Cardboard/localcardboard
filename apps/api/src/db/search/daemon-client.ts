@@ -1,11 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { is } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
+import { publicationDb } from "@/db/client";
 import { DeadlineExceeded, isTimedOut, readsBefore, type Db } from "@/db/query";
 import { searchPublication } from "@/db/schema";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
-import { DaemonConnection, within, type Reply } from "./daemon-connection";
+import { DaemonConnection, MESSAGES, within, type Reply } from "./daemon-connection";
 import type { Meta } from "./daemon-ops";
 import type { Suggestion } from "@/lib/search/suggest-types";
 import type { Ranker } from "./suggest";
@@ -135,7 +136,6 @@ export class SearchDaemon {
         SUGGEST_GRACE_MS,
       );
       const { syntax, names, confident, readKeys } = reply;
-      // A daemon older than this code sends rows to rank instead. Postgres answers then.
       if (
         typeof syntax !== "boolean" ||
         !Array.isArray(names) ||
@@ -195,6 +195,25 @@ export class SearchDaemon {
     };
   }
 
+  // While every worker is busy, a request waits unanswered, but `stats` still gets an answer.
+  // Such a daemon used all of the player's time. One that stays silent is unavailable.
+  private async orOutOfTime(answer: Promise<Reply>, timeLimitMs: number, waitMs: number) {
+    const until = performance.now() + waitMs;
+    try {
+      return await within(answer, timeLimitMs, () => stillWaiting);
+    } catch (error) {
+      if (error !== stillWaiting) throw error;
+    }
+    const leftMs = until - performance.now();
+    if (leftMs <= 0) return answer;
+    const running = this.generation(leftMs).catch(() => undefined);
+    try {
+      return await answer;
+    } catch (error) {
+      throw (await running) ? new DeadlineExceeded() : error;
+    }
+  }
+
   private async send(
     body: Record<string, unknown>,
     deadline: number,
@@ -213,8 +232,16 @@ export class SearchDaemon {
       timeLimitMs: daemonLimitMs,
       ...(generation !== undefined && { gen: generation }),
     };
-    const reply = await this.connection.call(request, waitMs);
-    if (reply.ok) return reply;
+    const answer = this.connection.call(request, waitMs);
+    const reply = await (reserveFallback ? answer : this.orOutOfTime(answer, timeLimitMs, waitMs));
+    if (reply.ok) {
+      // A release restarts the website before the daemon. Until then rows from the old daemon
+      // could be read as this release's, with a set code shown as a name.
+      if (reply.messages !== MESSAGES) {
+        throw new Error("the search daemon comes from another release");
+      }
+      return reply;
+    }
     if (performance.now() >= deadline) throw new DeadlineExceeded();
     if (reply.error === "stale generation") throw new StaleGeneration();
     if (reply.timedOut) throw new DeadlineExceeded();
@@ -257,7 +284,7 @@ export async function throughDaemon<T extends object>(
   let readingPublication = true;
   let until = deadline;
   try {
-    const generation = await publishedGeneration(db, deadline, !!settings.standby);
+    const generation = await publishedGeneration(publicationDb(db), deadline, !!settings.standby);
     readingPublication = false;
     if (!generation) throw new Error("search publication is pending or unverified");
     if (pairedBudgetMs !== undefined && settings.standby && settings.fallback === "postgres") {
@@ -329,7 +356,9 @@ async function readPair<T>(
 ) {
   const now = performance.now();
   const retryAt = preferStandbyUntil.get(primary);
-  const preferStandby = retryAt !== undefined && now < retryAt;
+  // While it is marked quiet, trying the primary would fail unasked and put off the next try.
+  const quietUntil = silentUntil.get(primary) ?? now;
+  const preferStandby = retryAt !== undefined && now < Math.max(retryAt, quietUntil);
   if (retryAt !== undefined && !preferStandby) {
     preferStandbyUntil.set(primary, now + TRY_READER_AGAIN_MS);
   }

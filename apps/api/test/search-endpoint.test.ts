@@ -459,6 +459,112 @@ describe("players waiting for the same search", () => {
     ]);
   });
 
+  // With a search on Postgres, 4 searches may run. Without one, 24 may.
+  it("lets everyone in line in as soon as the last search on Postgres ends", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+    const started: string[] = [];
+    const lookup = vi
+      .spyOn(engine, "searchWithTimeLimit")
+      .mockImplementation(async (_, { text }, _ms, admit) => {
+        started.push(text);
+        if (text === "postgres") admit!();
+        await delay(text === "postgres" ? 100 : 1_000);
+        return empty;
+      });
+    const inTurn = ["one", "two", "three", "postgres", "next", "last"];
+    const answers = inTurn.map((q) => get({ q }));
+    try {
+      await vi.advanceTimersByTimeAsync(99);
+      expect(started).toEqual(inTurn.slice(0, 4));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(started).toEqual(inTurn);
+    } finally {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await Promise.all(answers);
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers in order of arrival while the daemon is down, though 24 at a time try it", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+    const read: number[] = [];
+    let turnedAway = 0;
+    const lookup = vi
+      .spyOn(engine, "searchWithTimeLimit")
+      .mockImplementation(async (_, { page }, _ms, admit) => {
+        await delay(2); // The daemon turns it down.
+        const refused = admit!();
+        if (refused) {
+          turnedAway++;
+          return refused;
+        }
+        read.push(page!);
+        await delay(100);
+        return empty;
+      });
+    const pages = Array.from({ length: 60 }, (_, k) => k + 1);
+    const answers: Promise<unknown>[] = [];
+    try {
+      for (const page of pages) {
+        answers.push(get({ q: "bolt", page: String(page) }));
+        // The first four take Postgres's places together, so they end together.
+        if (page >= 4) await vi.advanceTimersByTimeAsync(1);
+      }
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(read).toEqual(pages);
+      expect(turnedAway).toBeGreaterThan(20);
+    } finally {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await Promise.all(answers);
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
+  });
+
+  it("turns away the newest player when others fill the line while 24 try the daemon", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+    const lookup = vi
+      .spyOn(engine, "searchWithTimeLimit")
+      .mockImplementation(async (_, { page }, _ms, admit) => {
+        await delay(2); // The daemon turns it down.
+        const refused = admit!();
+        if (refused) return refused;
+        await delay(page! <= 4 ? 500 : 10);
+        return empty;
+      });
+    const answers: ReturnType<typeof get>[] = [];
+    const arrive = () => answers.push(get({ q: "bolt", page: String(answers.length + 1) }));
+    try {
+      // Four read from Postgres until 502 ms, and 480 wait.
+      for (let k = 0; k < 24; k++) arrive();
+      for (let k = 0; k < 460; k++) {
+        await vi.advanceTimersByTimeAsync(1);
+        arrive();
+      }
+      await vi.advanceTimersByTimeAsync(43);
+      // 24 have left the line. 20 of them will find Postgres full.
+      for (let k = 0; k < 24 + 3; k++) arrive();
+      await vi.advanceTimersByTimeAsync(3_000);
+      const statuses = (await Promise.all(answers)).map(({ status }) => status);
+      expect(statuses).toEqual([...Array(24 + 460 + 24).fill(200), 503, 503, 503]);
+    } finally {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await Promise.all(answers);
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
+  });
+
   it("recovers one dropped connection for the group without restarting the clock", async () => {
     const read = vi
       .fn(async () => empty)

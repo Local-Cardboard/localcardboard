@@ -11,7 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 use std::{fs, process};
@@ -192,7 +192,13 @@ pub fn serve(options: Options) -> Result<Value> {
 fn reload(state: &State, req: &Value) -> Vec<u8> {
     let began = Instant::now();
     let id = req.get("id");
-    let _one_at_a_time = state.reloading.lock().unwrap();
+    // It guards no data, so one reload's panic mustn't stop the next.
+    let _one_at_a_time = state
+        .reloading
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    #[cfg(test)]
+    assert!(req.get("panics").is_none(), "a reload that panics");
     let path = match req.get("path").and_then(Value::as_str) {
         Some(path) => PathBuf::from(path),
         None => state.current.load().path.clone(),

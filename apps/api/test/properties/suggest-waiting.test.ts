@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
-import { DaemonConnection, type Reply } from "@/db/search/daemon-connection";
+import { DaemonConnection, MESSAGES, type Reply } from "@/db/search/daemon-connection";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { searchPublication } from "@/db/schema";
 import { runs } from "./runs";
@@ -221,7 +221,7 @@ describe("a name asked of two search daemons", () => {
     if (Number(time) >= waitMs) throw new Error("the search daemon didn't answer");
     if (does === "fails") throw new Error("the search daemon closed the connection");
     if (does === "times out") return { id: 1, ok: false, error: "timed out", timedOut: true };
-    return { id: 1, ok: true, ...replies };
+    return { id: 1, ok: true, messages: MESSAGES, ...replies };
   }
 
   const reader = fc.record({

@@ -43,9 +43,10 @@
   // @internal beside it with the reason, which production mode skips.
   "ignoreExportsUsedInFile": true,
   // openssl is the system's: the stand-ins' certificates are made with it (apps/api/test/self-signed.ts).
+  // prlimit is the system's: a test takes files and threads from a running daemon with it.
   // java is the system's: places-index runs Photon with it.
   // gitleaks is the system's too: scan:secrets runs it, and CI downloads it.
-  "ignoreBinaries": ["openssl", "java", "flock", "gitleaks"],
+  "ignoreBinaries": ["openssl", "prlimit", "java", "flock", "gitleaks"],
   // Oxlint runs tsrs's tsrs-lint for --type-aware itself, so nothing names tsrs.
   // Only tools/git-hooks/pre-commit runs lint-staged, and Knip doesn't read shell scripts.
   "ignoreDependencies": ["tsrs", "lint-staged"],

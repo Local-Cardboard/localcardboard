@@ -26,7 +26,8 @@ daemon_status() {
     http://127.0.0.1:3000/api/health | jq -er '.checks[] | select(.name == "daemon").status'
 }
 
-# Stop the old daemon first. Its answers may not match this release, and health cannot tell.
+# Stop the old daemon first. Its answers may not match this release, and health can tell only
+# when the release changed the daemon's messages (MESSAGES).
 # Postgres answers until the new one is published, even if the build fails.
 rebuild() {
   # Wait for a publisher that is still writing. It would put the old snapshot back.

@@ -22,9 +22,10 @@ struct Cli {
 enum Command {
     /// Build a snapshot from Postgres and put it in place atomically.
     Build {
-        /// Postgres URL: postgresql:///db (Unix socket, PGHOST or /var/run/postgresql),
-        /// postgresql:///db?host=/dir, or postgres://user:pass@host:5432/db. Without a
-        /// port, PGPORT or 5432.
+        /// Postgres URL, read as the site reads it: postgres://user:pass@host:5432/db, or
+        /// postgresql:///db?host=/dir for a Unix socket. PGHOST, PGPORT, PGUSER, PGDATABASE
+        /// and PGPASSWORD fill in what it leaves out. Without them it means your own user,
+        /// localhost and port 5432.
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         db: String,
         /// The plan `npm run searchd:closed-sql` prints, or - to read it from stdin.

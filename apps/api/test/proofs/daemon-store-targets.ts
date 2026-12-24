@@ -85,7 +85,11 @@ export class StandInPostgres {
     for (const name of SETTINGS) vi.stubEnv(name, settings[name]);
     const first = async (work: () => Promise<unknown>) => {
       this.asked = [];
-      await work().catch(() => undefined);
+      try {
+        await work();
+      } catch {
+        // The stand-in answers every session with an error, and a driver refuses some URLs.
+      }
       return this.asked[0];
     };
     try {

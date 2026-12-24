@@ -154,7 +154,8 @@ from the same load of `State.current`.
 - [Settings](../../../apps/api/src/lib/env.ts) are read before the transaction check. Without `LCB_SEARCH_SOCKET`, the client goes directly
   to Postgres even with `off` or a standby configured. A configured but unreachable socket follows the failure policy.
   A `PgAsyncTransaction` also bypasses the daemon with valid settings. Invalid daemon settings can throw before that bypass.
-- The [client](../../../apps/api/src/db/search/daemon-client.ts) checks publication before trying either reader. It can briefly poll for stock only with a standby,
+- The [client](../../../apps/api/src/db/search/daemon-client.ts) checks publication before trying either reader. It reads it in a
+  [pool of its own](../../../apps/api/src/db/client.ts), so lookups that fill the pools in Postgres can't hold up the daemon's. It can briefly poll for stock only with a standby,
   a saved generation and enough time. A pending full change skips polling. The 200 ms suggestion route has too little time to poll.
   A pending or unverified final read sends no lookup to either reader. A request already authorized before an import may still finish.
 - Even with fallback off, a paired lookup may try the other reader with the same generation. This is independent of publisher
@@ -169,6 +170,9 @@ from the same load of `State.current`.
   three attempts per invocation. It drops the matching promise and recompiles on accepted tables. Failed table reads also clear their promise.
   A [socket close](../../../apps/api/src/db/search/daemon-connection.ts) fails waiting calls and clears the cache. Clearing saves retries.
   Generation checks protect correctness. The snapshot model allows rejection of any successful tables read as stale.
+- Every reply carries the version of the messages, `MESSAGES` in [handle.rs](../../../apps/api/searchd/src/serve/handle.rs). The client
+  treats a good reply with another version as a failed reader, so a daemon from another release can't answer. `stats` isn't checked,
+  so publishing to such a daemon still works. Raise both constants when a request, a reply or a row changes.
 - The snapshot model uses one helper and one final call to expose a split answer. A real [Query](../../../apps/api/src/db/search/daemon-search.ts)
   can stop without sending anything or send up to three helpers (`regex_check`, `tags`, `distances`) and `search`.
   All use the `send` that adds `gen`. Count `meta`, probes, retries and other readers separately.
@@ -181,6 +185,8 @@ from the same load of `State.current`.
   Timeouts can yield empty suggestions or `too-slow` on search. The snapshot model separates timeout from fallback without measuring time.
 - The models' `postgres` state represents the choice to try Postgres. In code, `throughDaemon` returns `undefined` and the
   [caller](../../../apps/api/src/db/search/engine.ts) can try the whole lookup. The [queue](../../../apps/api/src/db/search/search-endpoint.ts) can still return `busy` and Postgres can fail.
+- With fallback off, a daemon whose workers are all busy counts as out of time, not as unavailable. The client asks for
+  `stats` once the player's time is up to tell the two apart. That reply authorizes nothing.
 - With fallback off, unresolved publication or a final non-timeout error reading publication or using the daemon raises `DaemonUnavailable`.
   Both routes return [503 with no-store](../../../apps/api/src/app/api/daemon-failure.ts). [Outage tests](../../../apps/api/test/search-outage.test.ts)
   also cover separate 503s for invalid settings and connection failures.
@@ -211,4 +217,4 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 - LCB-302 replaced clock-based generations with random names and limited the ordering in `NoOlderThanServed` to each path.
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 23, 2026. Reviewed the covered files at `a088a0297a69766b6043a89948decdea56f6d5c6`, plus these outage changes. The client now waits 50 ms instead of 1 s past a suggestion's time limit when fallback is off, and a Postgres connection timeout is now a 503. With fallback off, the reason for a refusal is now logged. A reply that reached the socket in time is now read even if Node was busy when the timer fired. None of them changes which reader or snapshot may answer, and the models leave out elapsed time. The models needed no edits.
+- Synced: Dec 23, 2026. Reviewed the covered files at `42c221972bf3c00f7c06c22902d1f729922e6737`, plus these changes. The publication read has its own pool. Replies carry a message version, and one from another release counts as a failed reader. With fallback off, a daemon too busy to answer in time counts as out of time. The daemon serves its clients in turns, retries a failed accept and always answers a failed reload with its id. None of them changes which snapshot may answer, when a generation is checked or how many reloads run at once, and the models leave out elapsed time. The models needed no edits.

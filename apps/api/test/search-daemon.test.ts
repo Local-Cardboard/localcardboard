@@ -1,10 +1,11 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   chmodSync,
   copyFileSync,
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -20,7 +21,8 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerOrRefuse } from "@/app/api/daemon-failure";
 import { answerCard } from "@/db/card-endpoint";
-import type { Db } from "@/db/query";
+import { closeDbs, getDb } from "@/db/client";
+import { readsBefore, type Db } from "@/db/query";
 import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
 import {
   closeSearchDaemons,
@@ -29,7 +31,7 @@ import {
   type Send,
   type Tables,
 } from "@/db/search/daemon-client";
-import { DaemonConnection } from "@/db/search/daemon-connection";
+import { DaemonConnection, MESSAGES } from "@/db/search/daemon-connection";
 import { daemonWords } from "@/db/search/daemon-search";
 import {
   search,
@@ -502,14 +504,19 @@ describe("with a daemon that takes requests and never answers", () => {
         vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", process.env.LCB_SEARCH_SOCKET);
         await withSilentDaemon(undefined, async (received) => {
           await expectRefusedSoon();
-          expect([received, standbyReceived]).toEqual([["suggest"], ["suggest"]]);
+          // Each is asked once, and then only whether it still runs.
+          expect([received, standbyReceived]).toEqual(Array(2).fill(["suggest", "stats"]));
         });
       });
     });
 
-    it("answers with an empty list when a running daemon uses all of its time", async () => {
-      const outOfTime = (_path: unknown, timeLimitMs: number) =>
-        delay(timeLimitMs, { ok: false, timedOut: true, error: "timed out" });
+    const outOfTime = (_path: unknown, timeLimitMs: number) =>
+      delay(timeLimitMs, { ok: false, timedOut: true, error: "timed out" });
+    it.each([
+      ["a running daemon uses all of its time", { suggest: outOfTime }],
+      // It leaves the request in line, but still says which generation it serves.
+      ["every worker of a daemon is busy", { stats: { generation: TABLES_REPLY.generation } }],
+    ])("answers with an empty list when %s", async (_, answers) => {
       await withSilentDaemon(
         undefined,
         async () => {
@@ -519,7 +526,7 @@ describe("with a daemon that takes requests and never answers", () => {
             body: { ok: true, mode: "name", names: [] },
           });
         },
-        { suggest: outOfTime },
+        answers,
       );
     });
   });
@@ -578,7 +585,7 @@ describe("with a daemon that sends a suggest reply this code can't read", () => 
   const cantRead = /^the search daemon sent a suggest reply this code can't read$/;
 
   it.each([
-    ["rows to rank, as an older daemon does", { rows: [{ name: "Sol Ring" }] }],
+    ["rows to rank", { rows: [{ name: "Sol Ring" }] }],
     ["no readKeys", { syntax: false, names: [], confident: false }],
     ["confident as a string", { syntax: false, names: [], confident: "no", readKeys: [] }],
   ])("falls back to Postgres for %s", async (_, reply) => {
@@ -615,6 +622,76 @@ describe("with a daemon that offers two names alike but for their capitals", () 
       },
       { search: nothing },
     );
+  });
+});
+
+// deploy/dev/sync.sh restarts the API on the new release before search.sh stops the old daemon.
+describe("with a daemon from another release", () => {
+  const sol = SOL_RING_STOCK.scryfallId;
+  const row = [sol, 1, "Sol Ring", sol, "cmd", "261", "2011-06-17", 0];
+  // An older release may have sent the set code before the name.
+  const moved = [sol, 1, "cmd", sol, "Sol Ring", "261", "2011-06-17", 0];
+  const anotherRelease = /comes from another release/;
+  const replies = (rows: unknown[][], names: string[], more: object = {}) => ({
+    search: { total: 1, leftOut: 0, rows, images: [null], areaShops: [], ...more },
+    suggest: {
+      syntax: false,
+      names: names.map((name) => ({ name })),
+      confident: true,
+      readKeys: ["sol"],
+      ...more,
+    },
+  });
+  const request = { text: "sol ring", includeUnstocked: true };
+  const names = async () => {
+    const found = await search(database.db, request);
+    const suggested = await suggest(database.db, "sol");
+    return {
+      found: found.ok && found.cards.map(({ name }) => name),
+      suggested: suggested.mode === "name" && suggested.names[0]!.name,
+    };
+  };
+
+  it("reads the same replies from its own release", async () => {
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async () => {
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        expect(await names()).toEqual({ found: ["Sol Ring"], suggested: "Sol Ring" });
+      },
+      replies([row], ["Sol Ring"]),
+    );
+  });
+
+  it.each([
+    ["from before replies were numbered", undefined],
+    ["older", MESSAGES - 1],
+    ["newer", MESSAGES + 1],
+  ])("answers from Postgres while the daemon is %s", async (_, messages) => {
+    const right = { found: ["Sol Ring"], suggested: "Sol Ring" };
+    // A refused table read stops both, so each reply is also tried after good tables.
+    for (const oldTables of [{ ...TABLES_REPLY, messages }, TABLES_REPLY]) {
+      let tables: object = oldTables;
+      await withSilentDaemon(
+        () => tables,
+        async (_received, byOperation) => {
+          vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+          expect(await names()).toEqual(right);
+          vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+          await expect(search(database.db, request)).rejects.toThrow(anotherRelease);
+          await expect(suggest(database.db, "sol")).rejects.toThrow(anotherRelease);
+
+          // This release's own daemon closes the old one's connection as it takes the socket.
+          closeSearchDaemons();
+          tables = TABLES_REPLY;
+          for (const [op, reply] of Object.entries(replies([row], ["Sol Ring"]))) {
+            byOperation.set(op, reply);
+          }
+          expect(await names()).toEqual(right);
+        },
+        replies([moved], ["cmd"], { messages }),
+      );
+    }
   });
 });
 
@@ -737,6 +814,34 @@ describe.skipIf(daemonAvailability.skip)(
     it.each(SEARCHES)("searches $text as Postgres does", async (request) => {
       const searched = await fromPostgres(() => search(database.db, request));
       expect(await search(database.db, request)).toEqual(searched);
+    });
+
+    it("answers searches and suggestions while others fill their pools in Postgres", async () => {
+      const holds: Promise<void>[] = [];
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let held = 0;
+      const hold = async (tx: Db) => {
+        await tx.execute(sql`SELECT 1`);
+        held++;
+        await released;
+      };
+      for (const db of [getDb("search"), getDb("suggest")]) {
+        const read = readsBefore(db, performance.now() + 60_000);
+        for (let k = 0; k < db.$client.options.max; k++) holds.push(read(hold));
+      }
+      try {
+        await vi.waitFor(() => expect(held).toBe(holds.length));
+        const request = new Request("http://127.0.0.1/api/search?q=counterspell");
+        const found = await readAnswer(await answerSearch(getDb("search"), request));
+        expect(found.body).toMatchObject({ ok: true, cards: [{ name: "Counterspell" }] });
+        const typed = await answerSuggest(getDb("suggest"), suggestRequest("counterspel"));
+        expect((await readAnswer(typed)).body).toMatchObject({ names: [{ name: "Counterspell" }] });
+      } finally {
+        release();
+        await Promise.all(holds);
+        await closeDbs();
+      }
     });
 
     describe("the market price of a finish that's gone (LCB-360)", { shuffle: false }, () => {
@@ -1061,6 +1166,126 @@ describe.skipIf(daemonAvailability.skip)(
           expect(await response.json()).toMatchObject({ refusal: "busy" });
         }
       }
+    });
+
+    describe("while the system refuses the daemon more", { shuffle: false }, () => {
+      const prlimit = (pid: number, ...args: string[]) => {
+        const done = spawnSync("prlimit", [`--pid=${pid}`, ...args], { encoding: "utf8" });
+        expect(done).toMatchObject({ status: 0, stderr: "" });
+        return done.stdout.trim();
+      };
+
+      // Runs `work` with the daemon's own limit at `most`, until `work` lifts it or ends.
+      async function limited(
+        kind: "nofile" | "nproc",
+        most: (pid: number) => number,
+        work: (lift: () => void) => Promise<void>,
+      ) {
+        const { pid } = (await running.ask({ op: "stats" })) as unknown as { pid: number };
+        const before = prlimit(pid, `--${kind}`, "--output=SOFT", "--noheadings", "--raw");
+        const lift = () => void prlimit(pid, `--${kind}=${before}:`);
+        prlimit(pid, `--${kind}=${most(pid)}:`);
+        try {
+          await work(lift);
+        } finally {
+          lift();
+        }
+      }
+      const ping = (connection: DaemonConnection) => connection.call({ op: "ping" }, 10_000);
+
+      it("keeps a connection it has no file for and answers it once it has one", async () => {
+        closeSearchDaemons();
+        const connections = Array.from(
+          { length: 5 },
+          () => new DaemonConnection(running.socket, () => {}),
+        );
+        try {
+          await limited(
+            "nofile",
+            (pid) => readdirSync(`/proc/${pid}/fd`).length + 3,
+            async (lift) => {
+              const answered: number[] = [];
+              const asked = connections.map((each, i) =>
+                ping(each).then(() => void answered.push(i)),
+              );
+              await Promise.all(asked.slice(0, 3));
+              await delay(250);
+              expect(answered).toHaveLength(3);
+              expect(await ping(connections[0]!)).toMatchObject({ ok: true });
+
+              // Nobody else asks, connects or leaves, so only the daemon itself can remember the
+              // two that wait. Left alone, it next looks around after 5 s.
+              const lifted = performance.now();
+              lift();
+              await Promise.all(asked);
+              expect(performance.now() - lifted).toBeLessThan(3_000);
+            },
+          );
+          expect(await search(database.db, { text: "sol ring" })).toMatchObject({ ok: true });
+        } finally {
+          for (const each of connections) each.close();
+        }
+      });
+
+      // Without a setting of its own, a service may open 1,024 files.
+      it("answers or turns away every client, and still reloads, with 1,024 files", async () => {
+        closeSearchDaemons();
+        const connections: DaemonConnection[] = [];
+        try {
+          await limited(
+            "nofile",
+            () => 1_024,
+            async () => {
+              let turnedAway = 0;
+              while (connections.length < 1_100) {
+                const some = Array.from(
+                  { length: 50 },
+                  () => new DaemonConnection(running.socket, () => {}),
+                );
+                connections.push(...some);
+                const replies = await Promise.allSettled(some.map(ping));
+                for (const reply of replies) {
+                  if (reply.status === "fulfilled") continue;
+                  expect(String(reply.reason)).toMatch(/closed the connection|ECONNRESET|EPIPE/);
+                  turnedAway++;
+                }
+              }
+              expect(turnedAway).toBeGreaterThan(0);
+              expect(turnedAway).toBeLessThan(200);
+              const reload = { op: "reload", path: running.snapshot };
+              expect(await connections[0]!.call(reload, 5_000)).toMatchObject({ ok: true });
+            },
+          );
+        } finally {
+          for (const each of connections) each.close();
+        }
+        expect(await search(database.db, { text: "sol ring" })).toMatchObject({ ok: true });
+      });
+
+      // Linux doesn't limit root's processes.
+      it.skipIf(process.getuid?.() === 0)(
+        "says a reload it has no thread for failed, and reloads once it has one",
+        async () => {
+          const connection = new DaemonConnection(running.socket, () => {});
+          const reload = () => connection.call({ op: "reload", path: running.snapshot }, 5_000);
+          try {
+            await limited(
+              "nproc",
+              () => 1,
+              async () => {
+                expect(await reload()).toMatchObject({
+                  ok: false,
+                  error: expect.stringMatching(/^reload failed: /),
+                });
+                expect(await connection.call({ op: "ping" }, 5_000)).toMatchObject({ ok: true });
+              },
+            );
+            expect(await reload()).toMatchObject({ ok: true });
+          } finally {
+            connection.close();
+          }
+        },
+      );
     });
 
     it("answers /api/search as Postgres does", async () => {

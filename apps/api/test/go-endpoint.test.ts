@@ -38,6 +38,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -397,5 +398,34 @@ describe("GET /api/go", () => {
     ]);
     for (const part of ["?", "shop", "test-downtown", "nope", "from", "printing", shock])
       expect(written.join("")).not.toContain(part);
+  });
+});
+
+describe("a shop link when Postgres freezes", () => {
+  // Stands in for a connection that freezes once its transaction has begun: the lookup's,
+  // which is the first, or the click's.
+  const freezesIn = (frozen: number) => {
+    let begun = 0;
+    const found = [{ website: "https://example.com/" }];
+    const transaction = (work: (tx: unknown) => Promise<unknown>) => {
+      const answers = ++begun !== frozen;
+      return work({
+        execute: () => (answers ? Promise.resolve(found) : new Promise(() => {})),
+      });
+    };
+    return { transaction } as unknown as Db;
+  };
+
+  it.each([
+    { reading: "looks the shop up", frozen: 1, status: 503 },
+    { reading: "stores the click", frozen: 2, status: 302 },
+  ])("is answered soon after its second, as it $reading", async ({ frozen, status }) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    let answered: number | undefined;
+    void go("?shop=test-downtown&from=search", {}, freezesIn(frozen)).then(
+      (answer) => (answered = answer.status),
+    );
+    await vi.advanceTimersByTimeAsync(1_250);
+    expect(answered).toBe(status);
   });
 });

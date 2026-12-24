@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { crc32 } from "node:zlib";
@@ -60,7 +60,7 @@ import {
   type TestStockLine,
 } from "../search-fixtures";
 import { SnapshotFile } from "./daemon-store-snapshot";
-import { StandInPostgres, type Settings } from "./daemon-store-targets";
+import { StandInPostgres, type Settings, type Target } from "./daemon-store-targets";
 
 const FULL = process.env.LCB_PROOFS === "full";
 vi.setConfig({ testTimeout: FULL ? 600_000 : 30_000 });
@@ -1245,9 +1245,16 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
 });
 
 describe.skipIf(gate.skip)("the snapshot builder's database", () => {
-  it("is the site's when the URL names the server, user and database", async () => {
-    const postgres = new StandInPostgres(gate.requireBinary());
+  let postgres: StandInPostgres;
+
+  beforeAll(async () => {
+    postgres = new StandInPostgres(gate.requireBinary());
     await postgres.start();
+  });
+
+  afterAll(() => postgres.stop());
+
+  it("is the site's when the URL names the server, user and database", async () => {
     const { port, folder: dir } = postgres;
     const [tcp, local] = [`127.0.0.1:${port}`, `host=${dir}&port=${port}`];
     const wrong = { PGHOST: "/nowhere", PGPORT: "1", PGUSER: "someone", PGDATABASE: "other" };
@@ -1255,27 +1262,98 @@ describe.skipIf(gate.skip)("the snapshot builder's database", () => {
     if (FULL)
       for (let some = 0; some < 15; some++)
         settings.push(Object.fromEntries(Object.entries(wrong).filter((_, k) => some & (1 << k))));
-    try {
-      for (const [server, url] of [
-        ["tcp", `postgresql://ann@${tcp}/cards`],
-        ["tcp", `postgres://ann:pass@localhost:${port}/cards`],
-        ["tcp", `postgresql://a%6en@${tcp}/ca%72ds`],
-        ["tcp", `postgresql://${tcp}/cards?user=ann`],
-        ["socket", `postgresql:///cards?${local}&user=ann`],
-        ["socket", `postgresql://ann@/cards?${local}`],
-        ["socket", `postgresql://ann@localhost/cards?${local}`],
-        ["socket", `postgresql://ann@${encodeURIComponent(dir)}:${port}/cards`],
-      ] as const) {
-        const target = { server, user: "ann", database: "cards" };
-        for (const some of settings)
-          expect([url, some, await postgres.targets(url, some)]).toEqual([
-            url,
-            some,
-            [target, target, target],
-          ]);
-      }
-    } finally {
-      await postgres.stop();
+    for (const [server, url] of [
+      ["tcp", `postgresql://ann@${tcp}/cards`],
+      ["tcp", `postgres://ann:pass@localhost:${port}/cards`],
+      ["tcp", `postgresql://a%6en@${tcp}/ca%72ds`],
+      ["tcp", `postgresql://${tcp}/cards?user=ann`],
+      ["socket", `postgresql:///cards?${local}&user=ann`],
+      ["socket", `postgresql://ann@/cards?${local}`],
+      ["socket", `postgresql://ann@localhost/cards?${local}`],
+      ["socket", `postgresql://ann@${encodeURIComponent(dir)}:${port}/cards`],
+    ] as const) {
+      const target = { server, user: "ann", database: "cards" };
+      for (const some of settings)
+        expect([url, some, await postgres.targets(url, some)]).toEqual([
+          url,
+          some,
+          [target, target, target],
+        ]);
     }
+  });
+
+  const own = userInfo().username;
+  it.each<[string, (port: number, dir: string) => [string, Settings], Target]>([
+    [
+      "PGUSER names the user",
+      (port) => [`postgresql://127.0.0.1:${port}/cards`, { PGUSER: "someone" }],
+      { server: "tcp", user: "someone", database: "cards" },
+    ],
+    [
+      "PGDATABASE names the database",
+      (port) => [`postgresql://ann@127.0.0.1:${port}`, { PGDATABASE: "other" }],
+      { server: "tcp", user: "ann", database: "other" },
+    ],
+    [
+      "PGHOST names a socket",
+      (port, dir) => [`postgresql://ann@/cards`, { PGHOST: dir, PGPORT: `${port}` }],
+      { server: "socket", user: "ann", database: "cards" },
+    ],
+    [
+      "nothing names the server",
+      (port) => ["postgresql://ann@/cards", { PGPORT: `${port}` }],
+      { server: "tcp", user: "ann", database: "cards" },
+    ],
+  ])("is the site's and its imports' when %s", async (_, given, target) => {
+    const [url, settings] = given(postgres.port, postgres.folder);
+    expect(await postgres.targets(url, settings)).toEqual([target, target, target]);
+  });
+
+  // The imports' driver, pg, takes the user from $USER, which a container may leave unset.
+  it.skipIf(process.env.USER !== own)(
+    "is the site's and its imports' when nothing names the server, the user or the database, and PGHOST is empty",
+    async () => {
+      const target = { server: "tcp", user: own, database: own };
+      const settings = { PGHOST: "", PGPORT: `${postgres.port}` };
+      expect(await postgres.targets("postgresql://", settings)).toEqual([target, target, target]);
+    },
+  );
+
+  // The imports' driver, pg, takes PGHOST for one name without a port and fails to connect.
+  it.each<[string, (port: number, dir: string) => [string, Settings], Target | undefined]>([
+    [
+      "PGHOST is a socket with its port",
+      (port, dir) => ["postgresql://ann@/cards", { PGHOST: `${dir}:${port}` }],
+      { server: "socket", user: "ann", database: "cards" },
+    ],
+    [
+      "PGHOST is a list",
+      (port) => ["postgresql://ann@/cards", { PGHOST: `127.0.0.1:1,127.0.0.1:${port}` }],
+      { server: "tcp", user: "ann", database: "cards" },
+    ],
+    [
+      "the URL names a port alone",
+      (port, dir) => [`postgresql://ann@:${port}/cards`, { PGHOST: dir, PGPORT: "1" }],
+      { server: "socket", user: "ann", database: "cards" },
+    ],
+    [
+      "the URL ends in a space",
+      (port) => [`postgresql://ann@127.0.0.1:${port}/cards `, {}],
+      { server: "tcp", user: "ann", database: "cards" },
+    ],
+    [
+      "the host setting is a list of no hosts, which neither can read",
+      (port) => [`postgresql://ann@127.0.0.1:${port}/cards?host=,`, {}],
+      undefined,
+    ],
+    [
+      "the port isn't one, which neither can read",
+      (port) => [`postgresql://ann@127.0.0.1:${port}/cards?port=${port},${port}`, {}],
+      undefined,
+    ],
+  ])("is the site's when %s", async (_, given, target) => {
+    const [url, settings] = given(postgres.port, postgres.folder);
+    const [builder, site] = await postgres.targets(url, settings);
+    expect({ builder, site }).toEqual({ builder: target, site: target });
   });
 });

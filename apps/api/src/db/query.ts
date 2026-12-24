@@ -156,6 +156,10 @@ type Gate = { free: number; waiting: Set<Waiter> };
 
 const gates = new WeakMap<Db, Gate>();
 
+// Postgres stops a late statement itself, and a click's commit can answer just after the
+// deadline. Past this, Postgres has stopped answering.
+const ANSWER_GRACE_MS = 250;
+
 // A postgres.js pool admits at most its size in reads. The rest wait here, not in the
 // driver, so a read whose deadline passes while it waits never sends BEGIN.
 function gateFor(db: Db): Gate | undefined {
@@ -196,7 +200,9 @@ function pooledReadBefore<T>(
       },
       admit() {
         db.transaction((tx) => {
-          clearTimeout(timer);
+          // The caller waits no longer than this. The read keeps its place on the connection
+          // until Postgres answers or the driver's query_timeout closes it.
+          expireAt(until + ANSWER_GRACE_MS);
           return run(tx);
         }, isolationLevel && { isolationLevel })
           .finally(() => {
@@ -208,7 +214,12 @@ function pooledReadBefore<T>(
           .then(resolve, reject);
       },
     };
-    const timer = setTimeout(waiter.expire, Math.ceil(until - performance.now()));
+    let timer: NodeJS.Timeout | undefined;
+    const expireAt = (time: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(waiter.expire, Math.ceil(time - performance.now()));
+    };
+    expireAt(until);
     if (!gate) return waiter.admit();
     gate.waiting.add(waiter);
     admitNext(gate);
