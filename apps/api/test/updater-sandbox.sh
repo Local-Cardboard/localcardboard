@@ -28,6 +28,18 @@ cat >bin/bun <<'SH'
 touch "$(git rev-parse --show-toplevel)/installed"
 SH
 
+# The guide's rollback swaps two links with mv --exchange. The dev machine's mv has it, CI's (coreutils
+# 9.4) doesn't, so there this one swaps them in three steps.
+if ! mv --help | grep -q -- --exchange; then
+  cat >bin/mv <<'SH'
+#!/bin/bash
+PATH=${PATH//"$HOME/bin:"/}
+[[ "$1 $2" == '-T --exchange' ]] || exec mv "$@"
+mv -T "$3" "$3.swap" && mv -T "$4" "$3" && mv -T "$3.swap" "$4"
+SH
+  chmod +x bin/mv
+fi
+
 migration() { mkdir -p "api/apps/api/drizzle/$1"; echo "${2:-create $1}" >"api/apps/api/drizzle/$1/migration.sql"; }
 backend() { echo "$1" >api/apps/api/src/endpoint.ts; commit "$1"; }
 tree() { git -C api rev-parse "${1:-HEAD}:apps/api/drizzle"; }
