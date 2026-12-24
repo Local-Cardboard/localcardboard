@@ -4,9 +4,10 @@
 #
 #   tools/heavy.sh <command> [args...]
 #
-# Exits with the command's own status. The slot frees itself when this script ends, killed
-# included. A command that is already in a slot starts at once, so heavy commands can call each
-# other. Without flock (macOS has none) it runs the command straight away.
+# Exits with the command's own status. Stopping this script stops the command, and the slot stays
+# taken until the command ends. Only kill -9 frees the slot with the command still going. A
+# command that is already in a slot starts at once, so heavy commands can call each other.
+# Without flock (macOS has none) it runs the command straight away.
 set -euo pipefail
 
 [ $# -gt 0 ] || { echo "usage: tools/heavy.sh <command> [args...]" >&2; exit 2; }
@@ -20,9 +21,16 @@ while :; do
     exec 9>"$slots-$slot.lock"
     if flock -n 9; then
       # The command doesn't inherit the lock, so a server it leaves running can't hold the slot.
-      status=0
-      LCB_HEAVY_SLOT=$slot "$@" 9>&- || status=$?
-      exit "$status"
+      # It runs in the background because bash holds a signal back until a foreground one ends.
+      LCB_HEAVY_SLOT=$slot "$@" <&0 9>&- &
+      command=$!
+      trap 'kill "$command" 2>/dev/null || :' HUP INT TERM
+      # A signal cuts wait short, so wait again until the command is gone.
+      while :; do
+        status=0
+        wait "$command" || status=$?
+        kill -0 "$command" 2>/dev/null || exit "$status"
+      done
     fi
   done
   if [ "$waiting" = 0 ]; then echo "Waiting for one of 2 heavy slots ($slots-*.lock)" >&2; fi
