@@ -7,10 +7,11 @@ import { setIdFor, type Catalogue, type MadePrinting, type MadeSet } from "./sql
 // can't hide here.
 
 // A failing property tries many smaller catalogues. Stop before the test's own time limit,
-// so it reports the smallest one found.
+// so it reports the smallest one found. One stopped before it tried them all fails too.
 export const databaseRuns = (count: number) => ({
   ...runs(count),
   interruptAfterTimeLimit: 4_000 * runs(1).numRuns,
+  markInterruptAsFailure: true,
 });
 
 type Key = string | number | boolean | bigint | null | undefined;
