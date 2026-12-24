@@ -117,6 +117,7 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
         }
         "tags" => tags(loaded, &loaded.card_view(), req, out),
         "regex_check" => {
+            let clock = Clock::new(limit);
             out.extend_from_slice(b"\"ok\":true,\"problems\":[");
             for (k, pattern) in need_arr(req, "patterns")?.iter().enumerate() {
                 if k > 0 {
@@ -125,6 +126,7 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
                 let Some(pattern) = pattern.as_str() else {
                     return fail("pattern isn't a string");
                 };
+                clock.check()?;
                 match regex_engine::problem(pattern) {
                     Some(problem) => json_out::str(out, problem.as_bytes()),
                     None => out.extend_from_slice(b"null"),

@@ -1,7 +1,7 @@
 import { SQL, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { onlyAsciiLettersAndDigits } from "@/db/fold";
-import { writtenCards } from "@/db/written-cards";
+import { isShortMatchedName, writtenCards } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
 import { syntheticId } from "../scryfall-fixtures";
@@ -244,7 +244,7 @@ describe("an entry's card", () => {
       WHERE code NOT BETWEEN 55296 AND 57343
         AND length(${onlyAsciiLettersAndDigits(sql`chr(code)`)}) > 0`);
     const kept = Array.from({ length: most + 1 }, (_, code) => code).filter(
-      (code) => String.fromCodePoint(code).replace(/[^a-z0-9]/g, "") !== "",
+      (code) => !isShortMatchedName(String.fromCodePoint(code).repeat(3)),
     );
     expect(counted!.codes).toEqual(kept);
   });
