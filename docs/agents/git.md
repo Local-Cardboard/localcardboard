@@ -17,7 +17,7 @@ Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descripti
 
 T3 runs **Install Dependencies** when it creates a worktree. A successful run covers dependencies, [Git hooks](../../tools/install-git-hooks.ts) via the root `prepare` script and route types for both apps. Use the [manual install](../../README.md) only if dependencies are missing or out of date.
 
-Routes can change after setup. [`pre-commit`](../../tools/git-hooks/pre-commit) regenerates types before checking staged files. [`pre-push`](../../apps/api/src/tools/pre-push.ts) does the same before checking the root and both apps on pushes that change any non-Markdown file.
+Routes can change after setup. [`pre-commit`](../../tools/git-hooks/pre-commit) regenerates types before checking staged files. [`pre-push`](../../apps/api/src/tools/pre-push.ts) does the same before checking the root and both apps on pushes that change any file but Markdown. The website's [`DESIGN.md`](../../apps/web/DESIGN.md) counts as code, as lint reads its design tokens.
 
 Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.git`. Each hook there runs the calling checkout's own `tools/git-hooks` script. A checkout from before those scripts existed runs the installed copy, which recognizes the API in both `apps/api` and the repository root. Installing at an older commit writes to `.git/hooks`, which Git no longer runs. Hooks of your own stop too, there or in a global `core.hooksPath`. The install names them. Copy them into `lcb-hooks`, except `pre-commit` and `pre-push`, which every install replaces. Add your own of those to [Git's config](https://git-scm.com/docs/git-hook) instead, which needs Git 2.54 or newer. An older Git ignores them.
 

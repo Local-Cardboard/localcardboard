@@ -29,7 +29,10 @@ const COPIES = 4;
 
 // What each tool takes its version, settings or ignore list from, in any app or package.
 const FORMATS = [".gitignore", ".oxfmtrc.jsonc", "package.json", "bun.lock"];
+// Lint takes the website's design tokens from DESIGN.md.
+const DESIGN = "apps/web/DESIGN.md";
 const LINTS = [
+  "DESIGN.md",
   ...[".gitignore", "oxlint.config.ts", "tsconfig.json", "package.json", "bun.lock"],
   ...oxlintConfig.jsPlugins!.map(String).filter((path) => path.startsWith("./")),
 ].map((path) => path.replace("./", ""));
@@ -38,11 +41,12 @@ const FILES = [
   ...new Set([...FORMATS, ...LINTS]),
   ...["apps/api/package.json", "apps/api/tsconfig.json", "apps/web/package.json"],
   ...["apps/web/.gitignore", "packages/contracts/package.json", "packages/contracts/index.ts"],
+  ...[DESIGN, "docs/DESIGN.md"],
   ...["docs/api/card-trip.ts", "docs/guide.md", "README.md", "docs/package.json.md"],
   ...["deploy/dev/sync.sh", "deploy/check/flood.mjs", "docs/package.json.mjs", ".nvmrc"],
   ...["apps/api/src/lib/cards.ts", "apps/web/app/page.tsx", "apps/api/drizzle/1/migration.sql"],
 ];
-const isMarkdown = (path: string) => path.endsWith(".md");
+const isMarkdown = (path: string) => path.endsWith(".md") && path !== DESIGN;
 
 /** Each command of npm run lint, without what keeps it to the API. The hook covers both apps. */
 const LINT_STEPS = (
@@ -126,6 +130,7 @@ async function push(
   const pushed = git(copy, "rev-parse", "HEAD");
   if (other) git(copy, "commit", "-q", "--allow-empty", "-m", "later");
   const present = changed.filter((path) => existsSync(join(checkout(copy), path)));
+  const web = git(copy, "ls-files", "--", "apps/web") !== "";
   const left = apply(copy, dirty, "after it");
 
   const log = join(dir, `tools-${copy}.log`);
@@ -142,11 +147,14 @@ async function push(
     text(hook.stderr),
   ]);
   const started = readFileSync(log, "utf8").split("\n").filter(Boolean).sort();
-  return { code, said: out + err, started, changed, present, left };
+  return { code, said: out + err, started, changed, present, web, left };
 }
 
-/** The commands a push needs, by what it changed. "all" when what it changed is unknown. */
-function commandsFor(changed: string[] | "all", present: string[]) {
+/**
+ * The commands a push needs, by what it changed. "all" when what it changed is unknown. The
+ * website is checked for as long as any file of it is left.
+ */
+function commandsFor(changed: string[] | "all", present: string[], web: boolean) {
   const all = changed === "all";
   const names = all ? [] : changed.map((path) => path.replace(/^(?:apps|packages)\/[^/]+\//, ""));
   const commands: string[] = [];
@@ -160,23 +168,17 @@ function commandsFor(changed: string[] | "all", present: string[]) {
   else if (scripts.length > 0) commands.push([lintStep("oxlint"), some, ...scripts].join(" "));
 
   if (all || !changed.every(isMarkdown)) {
-    commands.push(...LINT_STEPS.filter((step) => !/^ox/.test(step)), "next typegen apps/web");
-    commands.push(
-      ...["", " --project apps/api", " --project apps/web"].map(
-        (project) => `bun check --no-script${project}`,
-      ),
-    );
+    commands.push(...LINT_STEPS.filter((step) => !/^ox/.test(step)));
+    commands.push("bun check --no-script", "bun check --no-script --project apps/api");
+    if (web) commands.push("next typegen apps/web", "bun check --no-script --project apps/web");
   }
   return commands.sort();
 }
 
 const edit = (paths: string[], kinds: Edit["kind"][] = ["edited", "added", "deleted", "moved"]) =>
   fc.record({ path: fc.constantFrom(...paths), kind: fc.constantFrom(...kinds) });
-// Without the website's manifest, the hook takes the website for gone and leaves its checks out.
-const keepsWebsite = ({ path, kind }: Edit) =>
-  path !== "apps/web/package.json" || !["deleted", "moved"].includes(kind);
 const edits = (maxLength: number) =>
-  fc.uniqueArray(edit(FILES).filter(keepsWebsite), {
+  fc.uniqueArray(edit(FILES), {
     ...{ minLength: 1, maxLength, selector: ({ path }: Edit) => path },
   });
 const abreast = <T>(one: fc.Arbitrary<T>) => fc.array(one, { minLength: 1, maxLength: COPIES });
@@ -184,9 +186,9 @@ const abreast = <T>(one: fc.Arbitrary<T>) => fc.array(one, { minLength: 1, maxLe
 describe("the pre-push hook", { timeout: 60_000 }, () => {
   async function runsWhatIsNeeded(pushes: Push[]) {
     const all = await Promise.all(pushes.map((one, copy) => push(copy, one)));
-    for (const { code, said, started, changed, present } of all) {
+    for (const { code, said, started, changed, present, web } of all) {
       const context = `${changed.join(" ")}\n${said}`;
-      expect(started, context).toEqual(commandsFor(changed, present));
+      expect(started, context).toEqual(commandsFor(changed, present, web));
       expect(code, context).toBe(0);
     }
   }
@@ -197,8 +199,14 @@ describe("the pre-push hook", { timeout: 60_000 }, () => {
       ...["tools/lint/oxlint-local-rules.mjs", "package.json", "bun.lock", ".gitignore"],
       ...[".oxfmtrc.jsonc", "tsconfig.json", "packages/contracts/package.json"],
       ...["apps/web/.gitignore", "docs/api/card-trip.ts", "docs/package.json.md"],
+      ...[DESIGN, "docs/DESIGN.md"],
       ...["docs/package.json.mjs", "apps/api/drizzle/1/migration.sql"],
     ].map((path): Push => ({ edits: [{ path, kind: "edited" }] }));
+    const website = FILES.filter((path) => path.startsWith("apps/web/"));
+    single.push(
+      { edits: [{ path: "apps/web/package.json", kind: "deleted" }] },
+      { edits: website.map((path) => ({ path, kind: "deleted" })) },
+    );
     for (let k = 0; k < single.length; k += COPIES) {
       await runsWhatIsNeeded(single.slice(k, k + COPIES));
     }
@@ -244,9 +252,9 @@ describe("the pre-push hook", { timeout: 60_000 }, () => {
     await fc.assert(
       fc.asyncProperty(pushes, async (pushes) => {
         const all = await Promise.all(pushes.map((one, copy) => push(copy, one)));
-        for (const [k, { code, said, started, changed, present, left }] of all.entries()) {
+        for (const [k, { code, said, started, changed, present, web, left }] of all.entries()) {
           const { other, base = NO_COMMIT, fails = "" } = pushes[k]!;
-          const needed = commandsFor(base === NO_COMMIT ? changed : "all", present);
+          const needed = commandsFor(base === NO_COMMIT ? changed : "all", present, web);
           const uncommitted = left.filter((path) => !isMarkdown(path));
           const stopped = other || (needed.length > 0 && uncommitted.length > 0);
           const failed = needed.some((command) => command.startsWith(`${fails} `));

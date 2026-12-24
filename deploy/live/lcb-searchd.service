@@ -9,6 +9,9 @@ Environment=LCB_SEARCH_SOCKET=/run/lcb/search.sock
 Environment=LCB_SEARCH_SNAPSHOT=/var/lib/lcb/search.lcb-snap.bin
 RuntimeDirectory=lcb
 RuntimeDirectoryMode=0700
+# Keeps the folder, and the socket of a standby daemon in it, through a crash or restart.
+# A stop still deletes both.
+RuntimeDirectoryPreserve=restart
 StateDirectory=lcb
 StateDirectoryMode=0700
 # env finds the daemon from WorkingDirectory, so a rehearsal can point this unit at its own checkout.

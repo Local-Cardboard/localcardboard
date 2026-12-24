@@ -63,7 +63,8 @@ export const cardName = pgMaterializedView("card_name", {
     SELECT unnest(string_to_array(name, ${sql.raw(`'${FACE_JOIN}'`)})) UNION SELECT name
   ) AS faces(face)`);
 
-// Bump when what the index holds changes, so db:migrate builds it again.
+// Bump when what the index holds changes, so db:migrate builds it again. Add a migration
+// too, even an empty one, or the dev updater never asks for db:migrate (deploy/dev/sync.sh).
 export const CARD_NAME_INDEX_VERSION = 1;
 
 export async function refreshCardNames(db: Db): Promise<void> {

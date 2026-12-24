@@ -323,6 +323,24 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
     expect(calls()).toEqual(["build", ...RESTARTS, "build"]);
   });
 
+  // Next.js builds every route file it finds, also one that nobody has added to Git, with
+  // whatever it imports.
+  it("detects a change to a new file that isn't in Git yet", () => {
+    const files = ["route.ts", "page.jsx", "list.mjs", "types.d.mts", "list.json", "page.css"].map(
+      (name) => join(checkout, "src/app", name),
+    );
+    for (const file of files) writeFileSync(file, "first");
+    drift("--fix");
+    expect(drift().out).toContain("Build: .next matches");
+    for (const file of files) {
+      writeFileSync(file, "second");
+      expect(drift().out, file).toContain("Build: STALE");
+      writeFileSync(file, "first");
+    }
+    rmSync(files[0]!);
+    expect(drift().out).toContain("Build: STALE");
+  });
+
   it("restarts both services on a retry after a restart failed, though the build is current", () => {
     writeFileSync(join(dir, "calls.fail"), "");
     const failed = drift("--fix", "--restart");

@@ -236,7 +236,9 @@ jobs:
           [ -s "$paths" ] || full_checks
 
           # Only prose in known locations. Contract tests read docs/api/README.md.
-          # Keep the same list in backend_inputs in deploy/dev/sync.sh.
+          # Keep the same list in backend_inputs in deploy/dev/sync.sh. As there, a-z is
+          # only ASCII. Some locales add é.
+          export LC_ALL=C
           backend=false
           web=false
           while IFS= read -r -d '' path; do
@@ -290,10 +292,12 @@ jobs:
             apps/api/src/imports/ apps/api/src/lib/parse.ts apps/api/src/lib/{shop,stock}-{file,import}.ts apps/api/test/import-command.test.ts \
             apps/api/src/lib/scryfall/import.ts apps/api/src/lib/scryfall/tag-import.ts apps/api/src/lib/mtgjson/import.ts \
             apps/api/src/lib/scryfall/{api,languages,printings,shapes,tags}.ts apps/api/src/lib/search-area.ts \
+            apps/api/src/lib/{crawler,error-message,gzip-lines,odd-records,safety-brake,schedule,version}.ts \
+            apps/api/src/lib/http-client/ apps/api/src/lib/mtgjson/{csv,files}.ts \
             apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts \
             apps/api/data/hidden-tags.json apps/api/src/lib/hidden-tag-file.ts apps/api/data/land-lists.json apps/api/src/lib/land-list-file.ts \
             apps/api/test/search-coverage.test.ts apps/api/test/search-daemon.test.ts apps/api/test/search-publication.test.ts apps/api/test/search-daemon-fixture.ts apps/api/test/socket-server.ts \
-            apps/api/test/db.ts apps/api/test/search-fixtures.ts apps/api/test/scryfall-fixtures.ts \
+            apps/api/test/{db,git-fixture,test-database}.ts apps/api/test/{search-,scryfall-,mtgjson-,tag-,}fixtures.ts \
             apps/api/test/fixtures/search/printings.jsonl apps/api/test/fixtures/search/mana.jsonl \
             apps/api/test/fixtures/search/type-rules.jsonl apps/api/test/fixtures/search/stat-mana-rules.jsonl \
             apps/api/test/fixtures/scryfall/catalogs/ apps/api/test/fixtures/scryfall/default-cards.jsonl apps/api/test/fixtures/suggest-cards.jsonl apps/api/test/fixtures/suggest-sets.jsonl

@@ -186,19 +186,14 @@ finish() {
   exit 0
 }
 
-expired=
 cleanup() {
   if [[ -L pending ]]; then recover; fi
   if [[ -L staged ]]; then
     local dir
-    dir=$(readlink staged)
-    discard_release "$dir"
+    # Also drops the rollback release that this switch replaced, and any a stopped run left.
+    # staged goes last. Until then a manual rollback refuses, and a stopped cleanup starts again.
+    for dir in "$root"/release.????????; do discard_release "$dir"; done
     rm staged
-  fi
-  # Rotation can succeed even if saving the receipt fails.
-  if [[ $expired == */api ]]; then
-    expired=${expired%/apps/api}
-    discard_release "${expired%/api}"
   fi
 }
 
@@ -230,6 +225,12 @@ migrates=false
 origin=${LCB_DEV_ORIGIN:-http://127.0.0.1:3000}
 managed=false
 if [[ $old_checkout == "$root"/release.*/api ]]; then managed=true; fi
+# A run stopped right after its live check passed can leave a hold on the release it put live.
+# Don't check again here. If the release broke since, that would block the update that fixes it.
+if [[ $# == 0 && $managed == true && $failed_api == "$served" ]]; then
+  rm failed
+  failed_api=
+fi
 if [[ $managed == true && $served == "$api" ]]; then
   # Recheck a legacy or missing receipt in place, including after a late failure.
   if [[ $# == 0 && $failed_api != "$api" ]] && matches_record verified "$api $id"; then
@@ -339,13 +340,14 @@ else
     git remote set-url origin "$url"
   )
 fi
+check_main
+# Ask about CI first. A branch's db:migrate takes no lock, so read the history just before the switch.
 check_drift "$candidate" || {
   [[ $migrates == false ]] ||
     stop 'the drift check failed for a release with database changes. Check that its migrations are' \
       'applied. See docs/agents/local-dev.md#release-a-database-change'
   exit 1
 }
-check_main
 check_current
 if [[ ${1:-} == --check ]]; then
   if [[ $candidate == "$old" ]]; then live_check "$origin"; fi
@@ -368,11 +370,8 @@ fi
 live_check "$origin"
 # Use up the records while pending still marks the switch as unfinished. A run stopped later
 # cannot leave them to release the same pair again after a rollback.
-rm -f contract-checked migration-checked
-if [[ -L pending ]]; then
-  expired=$(readlink previous || true)
-  mv -Tf pending previous
-fi
+rm -rf -- contract-checked migration-checked
+if [[ -L pending ]]; then mv -Tf pending previous; fi
 mv -Tf verified.next verified
 if [[ $candidate != "$old" || $failed_api == "$api" ]]; then rm -f failed; fi
 echo "Serving API $api build $build"
