@@ -410,6 +410,8 @@ describe("a price build and the card imports around it", () => {
       fc.asyncProperty(fc.array(step, { minLength: 3, maxLength: 9 }), async (steps) => {
         const { importCards, nextBuild, importPrices: run } = await nights();
         const held: Cards = PRICED.map(() => null);
+        // The printing every card file has. The first file adds it.
+        let hasOther = false;
         // Whether the build is new, or a card import added something since it loaded.
         let isDue: "new" | "again" | undefined = "new";
         for (const each of steps) {
@@ -417,9 +419,12 @@ describe("a price build and the card imports around it", () => {
             nextBuild();
             isDue = "new";
           } else if (each.kind === "cards") {
-            const adds = each.cards.some((now, n) =>
-              held[n] ? now?.some((finish) => !held[n]!.includes(finish)) : now,
-            );
+            const adds =
+              !hasOther ||
+              each.cards.some((now, n) =>
+                held[n] ? now?.some((finish) => !held[n]!.includes(finish)) : now,
+              );
+            hasOther = true;
             expect((await importCards(each.cards)).status).toBe("succeeded");
             each.cards.forEach((now, n) => (held[n] = now ?? held[n]!));
             if (adds) isDue ??= "again";
