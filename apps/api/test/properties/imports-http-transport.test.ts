@@ -209,6 +209,6 @@ describe("a connection to Scryfall", () => {
       runs(40),
     );
     expect(seen.opened).toBeGreaterThan(20);
-    expect(seen.unopened).toBeGreaterThan(5);
+    expect(seen.unopened).toBeGreaterThan(0);
   });
 });

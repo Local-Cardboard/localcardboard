@@ -408,6 +408,8 @@ describe("a deck submission ID", () => {
             for (const other of copies) {
               if (other.index === index || other.id !== id || other.recovery !== recovery) continue;
               if (other.arrived >= answer.at || other.answer.at < answer.at) continue;
+              // Nobody hears the answer to a copy that has left.
+              if (other.left <= other.answer.at) continue;
               // The check the first one joined can be over, and its held reply gone, before the
               // second arrives. The second then claims the ID itself.
               const [earlier, later] = [arrived, other.arrived].toSorted((a, b) => a - b);
@@ -429,6 +431,17 @@ describe("a deck submission ID", () => {
                 copies: [0, 100, 100].map((after) => ({ after, id: 0 })),
                 claims: [{ takes: 0, ends: "hangs" }],
                 used: [],
+              },
+            ],
+            [
+              {
+                copies: [
+                  { after: 0 },
+                  { after: 1_200, id: 2, leavesAfter: 0 },
+                  { after: 1, id: 2 },
+                ],
+                claims: [{ takes: 900, ends: "saved" }],
+                used: [2],
               },
             ],
           ],

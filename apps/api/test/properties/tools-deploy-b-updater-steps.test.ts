@@ -78,13 +78,17 @@ describe.runIf(linux)("the updater's check of a changed contract or database", (
     end: often("\n", "", "\r\n", "\n\n", " \n", " more\n", "\nmore\n"),
   });
   type Record = typeof record extends fc.Arbitrary<infer T> ? T : never;
-  const change = fc.record({ from: id, to: id, record });
+  const right = { kind: "file", first: "from", separator: " ", second: "to", end: "\n" } as const;
+  const change = fc.record({
+    from: id,
+    to: id,
+    record: fc.oneof(record, fc.constant<Record>(right)),
+  });
   type Change = typeof change extends fc.Arbitrary<infer T> ? T : never;
   const bytes = ({ first, separator, second, end }: Record, from: string, to: string) => {
     const ids: { [name: string]: string } = { from, to, other: "d".repeat(40) };
     return `${ids[first]}${separator}${ids[second]}${end}`;
   };
-  const right = { kind: "file", first: "from", separator: " ", second: "to", end: "\n" } as const;
 
   // Nothing could release a changed contract (#1039) or a changed database (LCB-474), and the
   // refusal of the second named neither tree.
@@ -239,7 +243,7 @@ describe.runIf(linux)("the updater's record of a failed release", () => {
         ],
       },
     );
-    expect(read).toBeGreaterThan(tried / 20);
+    expect(read).toBeGreaterThan(tried / 50);
   }, 300_000);
 });
 

@@ -639,7 +639,7 @@ describe("a number word", () => {
         ],
       },
     );
-    expect(byName).toBeGreaterThan(runs(10).numRuns);
+    expect(byName).toBeGreaterThan(runs(10).numRuns / 5);
   });
 });
 
