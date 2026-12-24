@@ -8,6 +8,9 @@ type Params = { q?: string | string[]; mode?: string | string[] };
 
 const link = "text-content-primary underline underline-offset-4";
 
+/** The player API refuses a longer search. It counts an emoji as one character. */
+const MAX_SEARCH_CHARACTERS = 1000;
+
 export default async function Home({ searchParams }: { searchParams: Promise<Params> }) {
   const { q, mode } = await searchParams;
   const query = typeof q === "string" ? q : "Lightning Bolt";
@@ -16,6 +19,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
   const result = await search(query, live ? origin : undefined);
   const { coverage, leftOut, cards } = result;
   const switchParams = new URLSearchParams({ mode: live ? "mock" : "live", q: query });
+  const wider = "include:unstocked " + query;
+  const hidden = `${leftOut} ${leftOut === 1 ? "match" : "matches"} with no matching copies reported`;
 
   return (
     <main className="grid grid-cols-1 gap-4 px-4 py-6 md:px-6">
@@ -68,12 +73,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
         )}
         {leftOut ? (
           <p>
-            <a
-              href={`/?${new URLSearchParams({ mode: "live", q: "include:unstocked " + query })}`}
-              className={link}
-            >
-              Show {leftOut} {leftOut === 1 ? "match" : "matches"} with no matching copies reported
-            </a>
+            {[...wider].length > MAX_SEARCH_CHARACTERS ? (
+              hidden
+            ) : (
+              <a href={`/?${new URLSearchParams({ mode: "live", q: wider })}`} className={link}>
+                Show {hidden}
+              </a>
+            )}
           </p>
         ) : (
           cards?.length === 0 && <p>No matching cards.</p>

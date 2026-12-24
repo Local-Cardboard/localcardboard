@@ -452,8 +452,7 @@ describe("a search", () => {
     expect(read).toBe(full ? 80_217 : 1_485);
   });
 
-  // The website adds this word when only matches out of stock are left. A search too long for it
-  // is a counterexample (counterexamples/web-tools.test.ts in the website).
+  // The website's link to matches out of stock adds this word, unless the search gets too long.
   it("means the same with include:unstocked before it", () => {
     const added = "include:unstocked ";
     const meaning = (part: Part | null, from: number): unknown => {

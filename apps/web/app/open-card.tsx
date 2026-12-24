@@ -36,16 +36,24 @@ const summarize = ({ printing, shops }: CardFound): PrintingSummary => ({
 });
 
 /** A search for a card, showing its printings. Without its printing, only the name is known. */
-function searchFor(name: string, layout?: string) {
+function searchFor(name: string, printing?: CardFound["printing"]) {
   // A reversible printing's name repeats a face, such as Sol Ring // Sol Ring. The card's other
   // printings don't have that name, but they all have the front face's. An art card's name can
   // repeat a face too, but its front face's name is another card's.
   const faces = name.split(" // ");
-  const reversible = layout ? layout === "reversible_card" : new Set(faces).size < faces.length;
+  const reversible = printing
+    ? printing.layout === "reversible_card"
+    : new Set(faces).size < faces.length;
   const shared = reversible ? faces[0]! : name;
   // Search syntax has no escape, so a name with " in it needs ' around it.
   const quote = /["“”]/.test(shared) ? "'" : '"';
-  return `!${quote}${shared}${quote} unique:prints include:unstocked`;
+  // Search leaves extras out unless asked. For any other card, asking would add art cards that share
+  // its name. No format allows an extra, except old cards reprinted for collectors.
+  const extra =
+    !printing ||
+    printing.setType === "memorabilia" ||
+    Object.values(printing.legalities).every((status) => status === "not_legal");
+  return `!${quote}${shared}${quote} unique:prints include:unstocked${extra ? " include:extras" : ""}`;
 }
 
 /** Adds a page of printings. Stock changes can move one between pages, so some repeat. */
@@ -205,7 +213,7 @@ function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode 
     const { details } = shown;
     const known = details?.card.name ?? shown.name;
     if (!next.has("q") && known) {
-      next.set("q", mode === "mock" ? known : searchFor(known, details?.printing.layout));
+      next.set("q", mode === "mock" ? known : searchFor(known, details?.printing));
     }
     router.replace(`/?${next}`, { scroll: false });
   };

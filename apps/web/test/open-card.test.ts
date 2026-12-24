@@ -1,3 +1,4 @@
+import type { CardFound } from "@localcardboard/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
 import { askApi } from "./ask-api";
@@ -5,9 +6,11 @@ import { found, gone, openCardOnce } from "./tiny-browser";
 
 describe("a card opened from a link", () => {
   // Search syntax has no escape for a quote mark. A reversible printing's name repeats a face, so
-  // the card's other printings don't have it.
-  it("closes to a search that finds it by name", async () => {
-    const opened = (name: string, layout?: string) => found("a", ["a"], { name, layout });
+  // the card's other printings don't have it. Search leaves extras out unless asked. For any other
+  // card, asking would add art cards with its name.
+  it("closes to a search that finds it by name, extras only when it is one", async () => {
+    const opened = (name: string, printing?: Partial<CardFound["printing"]>) =>
+      found("a", ["a"], { name, ...printing });
     const names = [
       "Bolt",
       "Fire // Ice",
@@ -15,18 +18,34 @@ describe("a card opened from a link", () => {
       'Henzie "Toolbox" Torre',
       "Henzie “Toolbox” Torre",
       '"Ach! Hans, Run!"',
+      "Erase (Not the Urza's Legacy One)",
     ];
     const ring = "Sol Ring // Sol Ring";
     const regent = "Bloomvine Regent // Claim Territory // Bloomvine Regent";
     // A card of its own. Lightning Bolt is another.
     const art = "Lightning Bolt // Lightning Bolt";
-    const closed: [reply: CardReply, searched: string][] = [
+    const legalities = { modern: "not_legal", commander: "not_legal" };
+    const closed: [reply: CardReply, searched: string, extras?: boolean][] = [
       ...names.map((name): [CardReply, string] => [opened(name), name]),
-      [opened(ring, "reversible_card"), "Sol Ring"],
-      [opened(regent, "reversible_card"), "Bloomvine Regent"],
-      // Only the name is known when the link's printing is missing.
-      [gone(["b"], null, ring), "Sol Ring"],
-      [opened(art, "art_series"), art],
+      [opened(ring, { layout: "reversible_card" }), "Sol Ring"],
+      [opened(regent, { layout: "reversible_card" }), "Bloomvine Regent"],
+      [
+        opened("Ancestral Recall", { legalities: { ...legalities, vintage: "restricted" } }),
+        "Ancestral Recall",
+      ],
+      [opened("Soldier", { layout: "token", setType: "token", legalities }), "Soldier", true],
+      [
+        opened("Monster // Virtuous", { layout: "double_faced_token", legalities }),
+        "Monster // Virtuous",
+        true,
+      ],
+      [opened("All in Good Time", { layout: "scheme", legalities }), "All in Good Time", true],
+      [opened(art, { layout: "art_series", legalities }), art, true],
+      // A playtest card and a gold-bordered copy have an ordinary layout.
+      [opened("Mox Poison", { setType: "funny", legalities }), "Mox Poison", true],
+      [opened("Lhurgoyf", { setType: "memorabilia" }), "Lhurgoyf", true],
+      // Only the name is known when the link's printing is missing, so it could be an extra.
+      [gone(["b"], null, ring), "Sol Ring", true],
     ];
     const searches: (string | null)[] = [];
     for (const [reply] of closed) {
@@ -41,12 +60,23 @@ describe("a card opened from a link", () => {
     const terms =
       "input.map((q) => api.readSearch(q).terms.map(({ exact, value }) => [exact, value]))";
     expect(askApi("search/reader", terms, searches)).toEqual(
-      closed.map(([, name]) => [
+      closed.map(([, name, extras]) => [
         [true, name],
         [false, "prints"],
         [false, "unstocked"],
+        ...(extras ? [[false, "extras"]] : []),
       ]),
     );
+  });
+
+  it("closes to the search in the link when it has one", async () => {
+    const page = await openCardOnce("/?q=t%3Atoken+include%3Aextras&card=one&printing=a");
+    page.asked[0]!.answer(found("a", ["a"], { name: "Soldier", legalities: {} }));
+    await page.wait();
+    page.shown().onClose();
+    expect(page.replace.mock.calls).toEqual([
+      ["/?q=t%3Atoken+include%3Aextras", { scroll: false }],
+    ]);
   });
 
   // Every JavaScript object has a "constructor".

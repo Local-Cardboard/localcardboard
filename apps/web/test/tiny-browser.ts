@@ -188,8 +188,8 @@ export function found(
   {
     nextCursor = null,
     name = "Bolt",
-    layout = "normal",
-  }: { nextCursor?: string | null; name?: string; layout?: string } = {},
+    ...printing
+  }: { nextCursor?: string | null; name?: string } & Partial<CardFound["printing"]> = {},
 ) {
   const sample = sampleCard("strike");
   if (sample.status !== "found") throw new Error("The sample is missing");
@@ -206,7 +206,7 @@ export function found(
   const shop = { slug: id, name: id, openNow: "unknown" as const, goPath: "/go", lines: [line] };
   const changed: Partial<CardFound> = {
     card: { ...details.card, name },
-    printing: { ...details.printing, scryfallId: id, layout },
+    printing: { ...details.printing, scryfallId: id, ...printing },
     shops: [shop],
     printings: printings.map(summaryOf),
     nextCursor,
