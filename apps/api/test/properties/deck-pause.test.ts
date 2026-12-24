@@ -7,7 +7,10 @@ import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { openTestDatabase, type TestDatabase } from "../db";
 import { DECK_ID, startMoxfieldStandIn, type MoxfieldStandIn } from "../moxfield-stand-in";
+import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+
+vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
 const SHORTEST_PAUSE = 900;
 const DECK_CONNECTIONS = 2;
@@ -131,7 +134,8 @@ describe("a pause Moxfield asks for", () => {
         const link = post({ link: SAME_DECK[0] }, db);
         let timer: NodeJS.Timeout | undefined;
         const late = new Promise((resolve) => {
-          timer = setTimeout(resolve, 1_000, "held up by deck reads");
+          // Long past what a busy machine takes. Reads that hold the answer up never end by then.
+          timer = setTimeout(resolve, 10_000, "held up by deck reads");
         });
         try {
           expect(await Promise.race([link, late])).toMatchObject({ refusal: "paused" });

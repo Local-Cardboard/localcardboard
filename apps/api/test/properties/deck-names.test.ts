@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { findWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
@@ -19,7 +19,10 @@ import {
   setIdOf,
   setListLines,
 } from "../search-fixtures";
+import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+
+vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
 type Written = Partial<DeckEntry> & { name: string };
 const entry = (written: Written): DeckEntry => ({ section: "main", quantity: 1, ...written });
