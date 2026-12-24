@@ -355,19 +355,22 @@ describe("the search daemon's connection", () => {
   });
 
   it("uses a whole reply that waits in the socket when a busy process gets back to it", async () => {
-    for (const size of full ? [10, 1_000, 60_000, 70_000, 130_000, 190_000] : [130_000]) {
+    // One Unix socket holds about 200 kB on Linux and 8 kB on a Mac.
+    const sizes = full ? [10, 1_000, 60_000, 70_000, 130_000, 190_000] : [1_000, 130_000];
+    for (const size of sizes.filter((size) => process.platform === "linux" || size <= 1_000)) {
       await withSocketServer(
         (socket) =>
           socket.once("data", () => {
             socket.write(frame({ id: 1, ok: true, fill: "x".repeat(size) }));
-            // One Unix socket holds about 200 kB, so the kernel has it all.
+            // The kernel has it all.
             expect(socket.writableLength, `${size}`).toBe(0);
-            const until = performance.now() + 60;
+            const until = performance.now() + 250;
             while (performance.now() < until);
           }),
         async (address) => {
           const connection = new DaemonConnection(address, vi.fn());
-          const reply = await connection.call({}, 30);
+          // Time enough to connect and send on a busy machine, and over before the server lets go.
+          const reply = await connection.call({}, 200);
           expect((reply.fill as string).length).toBe(size);
           connection.close();
         },
