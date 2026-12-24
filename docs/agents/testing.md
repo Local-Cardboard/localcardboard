@@ -10,11 +10,17 @@ Report evidence, failures and blocked player actions.
 
 ## Running tests
 
-A nonempty `DATABASE_URL` takes precedence over `TEST_DATABASE=pglite`. To use PGlite, clear the URL for this run only.
+```sh
+npm test
+```
+
+With `DATABASE_URL` unset, tests use this machine's Postgres and fall back to PGlite when there is none. Keep to Postgres where you have it. A PGlite run takes several times the CPU and about 1 GB of memory per worker, up to 8 GB, and skips the tests that need a real server. Use PGlite to check PGlite itself or when no Postgres is running. A nonempty `DATABASE_URL` takes precedence over `TEST_DATABASE=pglite`, so clear it for that run only:
 
 ```sh
-DATABASE_URL= TEST_DATABASE=pglite npm test
+DATABASE_URL= TEST_DATABASE=pglite npm test -- <test file>
 ```
+
+- A run on local Postgres waits for any other on it, and a run on PGlite for any other on PGlite, in every worktree. Both print a line while they wait. Don't start a second run to get around it.
 
 - On a Mac, the tests of `lcb-verify.sh`, `deploy/check/box.sh` and the dev machine's updater skip, because those scripts need Linux. The run names each file.
 - For Postgres, point `DATABASE_URL` at a dedicated throwaway database. Use a different base for each concurrent run. The runner keeps the explicit base, but setup and teardown can drop any database named `<base>_w<number>`, including the `_w0` template.

@@ -121,25 +121,27 @@ async function pretendSetup(events: string[]) {
   const note = (event: string) => events.push(`${running.getStore()} ${event}`);
   let calls = 0;
   let failing = -1;
-  let held: Promise<void> = Promise.resolve();
   const step = async (event: string) => {
     const fails = calls++ === failing;
     note(fails ? "fails" : event);
     if (fails) throw new Error("the server refused");
   };
-  // One lock for every run, taken in turn, as flock gives it.
-  const acquireLocalPostgresLock = async () => {
-    const before = held;
-    let free!: () => void;
-    held = new Promise((resolve) => (free = resolve));
-    await before;
-    note("locks");
-    return {
-      held: true,
-      release: async () => {
-        note("releases");
-        free();
-      },
+  // One lock for every run that shares it, taken in turn, as flock gives it.
+  const pretendLock = () => {
+    let held: Promise<void> = Promise.resolve();
+    return async () => {
+      const before = held;
+      let free!: () => void;
+      held = new Promise((resolve) => (free = resolve));
+      await before;
+      note("locks");
+      return {
+        held: true,
+        release: async () => {
+          note("releases");
+          free();
+        },
+      };
     };
   };
   const pretend = (url: string) => {
@@ -157,7 +159,8 @@ async function pretendSetup(events: string[]) {
     "./local-postgres-lock.js": {
       needsLocalPostgresLock: (choice: TestDatabaseChoice) =>
         choice.kind === "local" || (choice.kind === "given" && choice.url.includes("host=")),
-      acquireLocalPostgresLock,
+      acquireLocalPostgresLock: pretendLock(),
+      acquirePgliteLock: pretendLock(),
     },
   });
   return {
@@ -302,6 +305,31 @@ describe("a run's setup", () => {
       stderr.mockRestore();
     }
   }, 120_000);
+
+  // A run on PGlite takes about 8 GB, and nothing stopped several at once.
+  it("on PGlite waits for another on PGlite, but not for one on Postgres", async () => {
+    events.length = 0;
+    const start = (name: string, choice: TestDatabaseChoice) =>
+      pretended.as(name, () => pretended.setup(project(choice, 1, 1)));
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      const endPostgres = await start("postgres", LOCAL);
+      const endFirst = await start("first", { kind: "pglite" });
+      const second = start("second", { kind: "pglite" });
+      await delay(20);
+      expect(events.filter((event) => event.endsWith(" locks"))).toEqual([
+        "postgres locks",
+        "first locks",
+      ]);
+      await pretended.as("first", async () => endFirst?.());
+      const endSecond = await second;
+      expect(events.slice(-2)).toEqual(["first releases", "second locks"]);
+      await pretended.as("second", async () => endSecond?.());
+      await pretended.as("postgres", async () => endPostgres?.());
+    } finally {
+      stderr.mockRestore();
+    }
+  });
 
   it("knows this machine's Postgres however the socket folder is written", async () => {
     const socketFolder = join(folder, "run/postgresql");
