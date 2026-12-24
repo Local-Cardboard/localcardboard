@@ -289,6 +289,9 @@ fn oracle(c: &mut CardSections, terms: &mut Builder) {
 }
 
 #[cfg(test)]
+mod exhaustive;
+
+#[cfg(test)]
 mod tests {
     use std::time::Duration;
 

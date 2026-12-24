@@ -1,0 +1,12 @@
+{
+  "British spellings": 3835480864,
+  "distances of long texts": 3879403979,
+  "distances of short words": 224321270,
+  "dropped letters": 736922730,
+  "hashed keys": 556026241,
+  "logs of popularity ranks": 476403901,
+  "lookup plans": 1189185631,
+  "sounds and skeletons": 2844908548,
+  "swap costs": 2057454885,
+  "trigram likeness": 1576869886
+}

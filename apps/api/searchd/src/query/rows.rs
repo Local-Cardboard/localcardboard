@@ -244,6 +244,12 @@ impl<'a> Page<'a> {
 }
 
 #[cfg(test)]
+mod listing_text;
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::stock::index_lines;

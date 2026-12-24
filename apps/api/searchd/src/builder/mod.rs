@@ -225,3 +225,9 @@ pub fn build(options: &Options) -> Result<Report> {
         phases,
     })
 }
+
+#[cfg(test)]
+mod exhaustive;
+
+#[cfg(kani)]
+mod proofs;

@@ -579,3 +579,6 @@ impl<'r, 'c, 'a> Ranking<'r, 'c, 'a> {
         }
     }
 }
+
+#[cfg(kani)]
+mod proofs;

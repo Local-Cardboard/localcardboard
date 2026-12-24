@@ -72,6 +72,9 @@ pub fn starts_all(start: &[u8]) -> bool {
     start.len() <= BYTES
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

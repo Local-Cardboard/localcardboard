@@ -29,6 +29,13 @@ serde = { version = "1.0.230", features = ["derive"] }
 # float_roundtrip: request numbers (an area's place, a typed price) parse to the exact double JavaScript sent.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
+# cargo kani sets this cfg when it checks the proof harnesses.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }

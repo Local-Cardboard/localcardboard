@@ -60,3 +60,12 @@ macro_rules! bail {
         return Err($crate::Error(format!($($arg)*)))
     };
 }
+
+#[cfg(test)]
+mod against_postgres;
+
+#[cfg(test)]
+mod laws;
+
+#[cfg(test)]
+mod property_helpers;

@@ -293,3 +293,9 @@ fn from(bits: &[u64], at: usize) -> u64 {
     let words = &bits[word..word + 2];
     words[0] >> shift | words[1] << 1 << (63 - shift)
 }
+
+#[cfg(test)]
+mod laws;
+
+#[cfg(kani)]
+mod proofs;

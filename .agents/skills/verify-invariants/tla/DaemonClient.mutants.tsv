@@ -1,0 +1,8 @@
+# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
+# replaces it.
+DaemonClient.cfg	NothingStranded	the inbox isn't looked at before the socket	: d \in Drain(c)}	: d \in {c}}
+DaemonClient.cfg	NothingStranded	what a client wants isn't registered	interest' = IF done THEN {} ELSE want	interest' = IF done THEN {} ELSE interest
+DaemonClient.cfg	WaitingCounted	a request in the pool isn't counted	!.waiting = @ + 1, !.new = @ + 1	!.new = @ + 1
+DaemonClient.cfg	NothingLost	an event reads the socket once	ELSE Read(r)	ELSE Drain(r)
+DaemonClient.cfg	NothingLost	a client is let go before its replies	c.ended /\ c.waiting = 0 /\ c.unsent = 0	c.ended /\ c.unsent = 0
+DaemonClient.cfg	NothingLost	a client that ended is kept	LET done == c.ended	LET done == FALSE /\ c.ended

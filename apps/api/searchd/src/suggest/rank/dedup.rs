@@ -177,3 +177,6 @@ pub(super) fn dedup<'c, 'a>(rows: &[Placed<'c, 'a>]) -> Deduped<'c, 'a> {
         strong_anchor,
     }
 }
+
+#[cfg(any(test, kani))]
+mod proofs;

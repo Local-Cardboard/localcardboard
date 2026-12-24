@@ -210,4 +210,7 @@ fn reload(state: &State, req: &Value) -> Vec<u8> {
 }
 
 #[cfg(test)]
+mod properties;
+
+#[cfg(test)]
 mod tests;

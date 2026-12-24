@@ -133,6 +133,9 @@ pub fn remap(ids: &mut [i32], new_id: &[u32]) {
 }
 
 #[cfg(test)]
+mod exhaustive;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

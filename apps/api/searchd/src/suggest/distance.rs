@@ -548,6 +548,9 @@ pub fn steady_ln(x: f64) -> f64 {
     f64::from(twos) * LN_2 + 2.0 * sum
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

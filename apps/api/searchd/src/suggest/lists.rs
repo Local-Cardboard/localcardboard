@@ -827,6 +827,9 @@ fn fuzzy_pool<'a>(
         .collect())
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;
