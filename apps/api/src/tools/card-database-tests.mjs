@@ -82,8 +82,8 @@ const runs = (words, at) => isUnknown(words[at]) || isTestArgv(words.slice(at));
 // npx, npm exec and the like: a program and its words, or a line after -c.
 function executes(words, start) {
   const lines = words.slice(start).flatMap((word, i, rest) => {
-    if (word === "-c" || word === "--call") return rest[i + 1] ?? [];
-    return word.startsWith("--call=") ? word.slice("--call=".length) : [];
+    if (/^(?:-\w*c|--call)$/.test(word)) return rest[i + 1] ?? [];
+    return /^(?:-c|--call)=(.*)$/s.exec(word)?.[1] ?? [];
   });
   return lines.some(isTestCommand) || operands(words, start, NPX).some((at) => runs(words, at));
 }

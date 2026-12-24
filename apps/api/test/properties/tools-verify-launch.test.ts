@@ -203,6 +203,26 @@ describe.runIf(linux)("lcb-verify launch's copy of the card database", SLOW, () 
       expect(copy.savedState()).toBe(state);
     });
   });
+
+  // Cleanup removed the record of a copy that Postgres finished between its two questions, so
+  // no command accepted that copy again.
+  it("is dropped by cleanup when Postgres finishes it while cleanup asks", async () => {
+    const copy = tool.copy();
+    copy.launched();
+    rmSync(join(copy.pg, "copy"));
+    const cleanup = await copy.start(["cleanup"], { FINISH: "1" });
+    expect(cleanup.code, cleanup.stderr).toBe(0);
+    expect({ database: copy.database(), state: copy.savedState() }).toEqual({});
+  });
+
+  // The second launch wrote its own ID over the first one's, and then no command accepted
+  // the copy.
+  it("is made once by two launches at the same time", async () => {
+    const copy = tool.copy();
+    const both = await Promise.all([copy.start(["launch"]), copy.start(["launch"])]);
+    expect(both.map(({ code }) => code)).toEqual([0, 0]);
+    expect(copy.steps().filter((step) => step.startsWith("create"))).toHaveLength(1);
+  });
 });
 
 describe.runIf(linux)("lcb-verify and an error from Postgres", SLOW, () => {
@@ -609,8 +629,9 @@ describe.runIf(linux)("lcb-verify and a database it may not own", SLOW, () => {
       // With neither a record nor a database there is nothing to protect.
       if (!actual && !text) return;
       // The server that had the recorded copy has no database of its name now, so cleanup
-      // can finish. On any other server the copy may still be where it was made.
-      if (!actual && /^DB_ID=7:\d+:\d+\nMODE/.test(text!)) {
+      // can finish. On any other server the copy may still be where it was made, and another
+      // role can't see whether Postgres is still making it.
+      if (!actual && /^DB_ID=7:\d+:9\nMODE/.test(text!)) {
         expect(result.code, label + result.stderr).toBe(args[0] === "cleanup" ? 0 : 1);
         expect(result.stderr, label).not.toContain("ownership");
         expect(copy.savedState(), label).toBe(args[0] === "cleanup" ? undefined : text);
@@ -622,7 +643,7 @@ describe.runIf(linux)("lcb-verify and a database it may not own", SLOW, () => {
       expect(result.stderr, label).toContain("can't verify ownership");
       expect(copy.steps()[0], label).toBe("identity");
       expect(copy.steps().slice(1), label).toEqual(
-        !actual && record === "another server" ? ["server"] : [],
+        !actual && /^another (?:server|owner)$/.test(record) ? ["server", "identity"] : [],
       );
       expect(copy.database(), label).toBe(actual);
       expect(copy.savedState(), label).toBe(text);

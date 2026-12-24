@@ -62,7 +62,9 @@ case "$step" in
 drop)
   case "$all" in *"IS DISTINCT FROM '$(cat "$db")'"*) rm "$db" ;; *) echo "ownership changed" >&2; exit 1 ;; esac ;;
 plan) echo 7:8:9 ;;
-server) echo "\${SERVER:-7}" ;;
+server)
+  if [ -n "$FINISH" ]; then echo 7:8:9 >"$db"; fi
+  echo "\${SERVER:-7:9}" ;;
 identity)
   if [ -f "$db" ]; then cat "$db"; fi
   if [ -n "$SWAP" ]; then echo "$SWAP" >"$db"; fi ;;

@@ -413,12 +413,14 @@ describe("a package manager's command", () => {
       "npm exec -c",
       "npm exec --call",
       "npx -y --call",
+      "npx -yc",
       "pnpm exec -c",
     ]) {
       expect(isTestArgv([...words(start), "cd apps/api && npm test"]), start).toBe(true);
       expect(isTestArgv([...words(start), "echo npm test"]), start).toBe(false);
     }
     expect(isTestArgv(["npx", "--call=vitest run"])).toBe(true);
+    expect(isTestArgv(["npx", "-c=vitest run"])).toBe(true);
   });
 
   // A check that refuses too much would stop the work a copy is for.

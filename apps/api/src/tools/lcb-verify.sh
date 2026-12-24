@@ -58,14 +58,24 @@ check_ownership() {
   fi
   # The server that had the copy has none now: launch stopped before Postgres made it, or
   # cleanup after dropping it. A stopped launch can leave Postgres still making it.
-  if [ -z "$DB_ID" ] && [[ "$saved" =~ ^DB_ID=([0-9]+):[0-9]+:[0-9]+$ ]]; then
+  if [ -z "$DB_ID" ] && [[ "$saved" =~ ^DB_ID=([0-9]+):[0-9]+:([0-9]+)$ ]]; then
     server=$(in_postgres -c "SELECT CASE WHEN EXISTS (SELECT FROM pg_stat_activity
         WHERE state = 'active' AND query LIKE 'CREATE DATABASE \"$DB\"%')
-      THEN 'busy' ELSE system_identifier::text END FROM pg_control_system()") || ownership_error
+      THEN 'busy' ELSE system_identifier || ':' || pg_roles.oid END
+      FROM pg_control_system(), pg_roles WHERE rolname = current_user") || ownership_error
     [ "$server" != busy ] || die "Postgres is still making $DB. Try again when it's done"
-    [ "$server" != "${BASH_REMATCH[1]}" ] || return 1
+    # Postgres may have finished it since the caller looked. Only its owner sees it being made.
+    DB_ID=$(in_postgres -c "$DB_ID_SQL") || ownership_error
+    [ -n "$DB_ID" ] || [ "$server" != "${BASH_REMATCH[1]}:${BASH_REMATCH[2]}" ] || return 1
   fi
   valid_db_id && [ "$saved" = "DB_ID=$DB_ID" ] || ownership_error
+}
+# One launch or cleanup at a time, or one could overwrite or remove the other's record of the
+# copy. Waits a little for the programs of a launch that was just stopped.
+lock_run() {
+  [ -d "$RUN_DIR" ] || return 0
+  exec 9<"$RUN_DIR"
+  flock -w 5 9 || die "another launch or cleanup of $DB is running. Try again when it's done"
 }
 our_database() {
   DB_ID=$(in_postgres -c "$DB_ID_SQL") || ownership_error
@@ -225,8 +235,6 @@ create_database() {
   for _ in 1 2 3 4; do
     if DB_ID=$(in_postgres -c "CREATE DATABASE \"$DB\" TEMPLATE \"${template//\"/\"\"}\" OID $oid" -c "$DB_ID_SQL" 2>"$error"); then
       [ "$DB_ID" = "$planned" ] || ownership_error
-      # Another agent's cleanup may have removed the state in the meantime.
-      set_state DB_ID "$DB_ID" || ownership_error
       return 0
     fi
     if [ $# = 0 ] || ! grep -q 'is being accessed by other users' "$error"; then
@@ -258,6 +266,7 @@ launch() {
   done
   if [ "$daemon" = 1 ]; then check_socket_path; fi
   mkdir -p "$EVIDENCE"
+  lock_run
   if our_database; then
     say "database $DB is already there; kept as it is ('cleanup' first for a new one)"
   elif [ -s "$STATE" ]; then
@@ -326,6 +335,8 @@ launch() {
     set_state FILL ""
   fi
   set_state HEAD "$(git -C "$ROOT" rev-parse HEAD)"
+  # The services outlive this script and would keep the lock.
+  exec 9<&-
   if [ "$daemon" = 1 ]; then start_daemon; fi
   if [ "$web" = 1 ]; then start_web; fi
   doctor
@@ -829,6 +840,7 @@ sql() {
 
 cleanup() {
   local drop=0
+  lock_run
   if our_database; then drop=1; fi
   stop_web
   stop_daemon
