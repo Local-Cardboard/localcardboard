@@ -7,21 +7,11 @@ import { answerOrRefuse } from "@/app/api/daemon-failure";
 import { readsBefore, type Db } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import * as engine from "@/db/search/engine";
-import { DaemonConnection } from "@/db/search/daemon-connection";
-import { squashTag } from "@/db/search/daemon-ops";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
-import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "../db";
-import {
-  answered,
-  recordRequests,
-  REFUSALS,
-  standInDatabase,
-  standInReader,
-} from "../proofs/stand-in-search";
+import { hasRealPostgres, openTestDatabase, type TestDatabase } from "../db";
+import { answered, REFUSALS, standInDatabase, standInReader } from "../proofs/stand-in-search";
 import { VirtualLoop, type Plan, type Request as Asked } from "../proofs/virtual-loop";
-import { syntheticId } from "../scryfall-fixtures";
-import { editedLine, loadPrintings, searchLine } from "../search-fixtures";
 
 const LIMIT = engine.TIME_LIMIT_MS;
 
@@ -263,17 +253,9 @@ describe.runIf(hasRealPostgres)("on Postgres", () => {
   beforeAll(async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     database = await openTestDatabase();
-    await resetScryfall(database);
-    const cards = ["Zurgo and Xa", "Zurgo And Xa", "Bolt Bend"].map((name, k) =>
-      editedLine(searchLine("Shock"), 900 + k, { name, oracle_id: syntheticId(910 + k) }),
-    );
-    await loadPrintings(database, cards);
   });
 
-  afterAll(async () => {
-    await resetScryfall(database);
-    await database.close();
-  });
+  afterAll(() => database.close());
 
   it.fails("a request is refused as unavailable when Postgres stops", async () => {
     const stop = sql`SELECT pg_terminate_backend(pg_backend_pid())`;
@@ -284,36 +266,5 @@ describe.runIf(hasRealPostgres)("on Postgres", () => {
     );
     expect(JSON.stringify({ ...(error.cause ?? error) })).toContain("57P01");
     expect(await refused(error)).toBe(503);
-  });
-
-  it.fails("the daemon names a tag by the same letters and digits", async () => {
-    const typed = "burn\u0663"; // function:burn٣ finds the burn tag on Postgres alone.
-    const [read] = await database.rows<{ tag: string }>(
-      sql`SELECT squashed_tag_name(${typed}) AS tag`,
-    );
-    expect(read!.tag).toBe("burn");
-    expect(squashTag(typed)).toBe(read!.tag);
-  });
-
-  // The name each path suggests when the daemon offers `names`.
-  async function suggested(text: string, names: string[]) {
-    const onPostgres = await engine.search(database.db, { text, includeUnstocked: true });
-    recordRequests({}, { search: { dym: names } });
-    const onDaemon = await engine.search(standInDatabase(), { text });
-    vi.mocked(DaemonConnection.prototype.call).mockRestore();
-    return [onDaemon, onPostgres].map((read) => (read.ok ? read.didYouMean?.name : read.refusal));
-  }
-
-  it.fails("the daemon suggests a name for a word typed with a ² after it", async () => {
-    const [daemon, onPostgres] = await suggested("bolt²", ["Bolt Bend"]);
-    expect(onPostgres).toBe("Bolt Bend");
-    expect(daemon).toBe(onPostgres);
-  });
-
-  // Only names that differ in nothing but capitals or marks can tie like this.
-  it.fails("the daemon suggests the same of two names that differ in capitals alone", async () => {
-    const [daemon, onPostgres] = await suggested("zurgo xa ad", ["Zurgo and Xa", "Zurgo And Xa"]);
-    expect(onPostgres).toBe("Zurgo And Xa");
-    expect(daemon).toBe(onPostgres);
   });
 });

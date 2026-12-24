@@ -163,8 +163,24 @@ export function correction(
   name: string,
 ): DidYouMean | undefined {
   const rest = topParts(search).filter((part) => !words.includes(part as Term) && !leftOut(part));
-  const corrected = correctedSearch(text, rest, name);
-  return readSearch(corrected).ok ? { name, search: corrected } : undefined;
+  const spelled = spelledForLink(name);
+  if (spelled === undefined) return undefined;
+  const corrected = correctedSearch(text, rest, spelled);
+  const reading = readSearch(corrected);
+  if (!reading.ok || !reading.root) return undefined;
+  // With the name words gone, a quote mark that was a space can open a phrase, and one that
+  // opened a phrase can be a space (Reader's strayQuote). The rest then asks for other cards.
+  const kept = topParts(reading.root).slice(-rest.length);
+  if (rest.length > 0 && meaningOf(kept) !== meaningOf(rest)) return undefined;
+  return { name, search: corrected };
+}
+
+// What parts of a search ask for, wherever they stand. Not their treatments, some of which
+// come from the rest of the search or the database.
+function meaningOf(parts: Part[]): string {
+  return JSON.stringify(parts, (key, value) =>
+    key === "span" || key === "treatment" ? undefined : value,
+  );
 }
 
 function leftOut(part: Part): boolean {
@@ -200,7 +216,7 @@ async function suggestedName(
     WHERE score >= ${SUGGESTION_SIMILARITY}
       AND NOT EXISTS (
         SELECT FROM ${cardPrinting} WHERE ${isShown} AND ${extras} AND ${wordsMatch})
-    ORDER BY score DESC, ${foldedFace}, face
+    ORDER BY score DESC, ${foldedFace} COLLATE "C", face COLLATE "C"
     LIMIT 1`;
   const setting = {
     name: "pg_trgm.word_similarity_threshold",
@@ -213,17 +229,17 @@ async function suggestedName(
   return best?.name;
 }
 
-// The search with its typed name words replaced by `name`, as Scryfall's link writes it
-// (research note §2, "Did you mean"): the name first, then the
+// The search with its typed name words replaced by the name as spelledForLink spells it,
+// as Scryfall's link writes it (research note §2, "Did you mean"): the name first, then the
 // rest of the search in its order, so `t:instant -t:creature lightening c:r bolt` gives
 // `lightning bolt t:instant -t:creature c:r`. Each other part of the search's top "and"
 // stays as typed, joined by a space: an `and` typed between them goes, as in Scryfall's
 // link (`t:instant and lightening and bolt` gives `lightning bolt t:instant`),
 // and so does a term the search ignored (`lightening bolt kw:fly`), as leftOut says. The
 // display options stay, where Scryfall's link drops them or Scryfall offers none.
-function correctedSearch(text: string, rest: Part[], name: string): string {
+function correctedSearch(text: string, rest: Part[], spelled: string): string {
   const kept = rest.map(({ span }) => text.slice(span.start, span.end));
-  return [spelledForLink(name), ...kept].join(" ");
+  return [spelled, ...kept].join(" ");
 }
 
 // `name` as Scryfall's link spells it: in small letters, as plain
@@ -231,9 +247,21 @@ function correctedSearch(text: string, rest: Part[], name: string): string {
 // "Toolbox" Torre gives `henzie toolbox torre` and Circle of Protection: Red gives
 // `circle of protection red`. In quotes when plain words would still read as something
 // else, or when a word starts with `'`, which a mark in the rest of the search would
-// close: `light 'em up -o:don't` reads `'em up -o:don'` as one phrase (#558).
-function spelledForLink(name: string): string {
-  const lower = name.toLowerCase().replace(/[":]/g, "");
+// close: `light 'em up -o:don't` reads `'em up -o:don'` as one phrase (#558). A phrase finds
+// only the name's own marks, so in quotes it keeps them, in single ones when it holds a `"`:
+// `'meet and greet "sisay"'`. A name with both kinds of quote mark can't be written so. It
+// is plain words without the `'` that starts one, which name words ignore, or no link.
+function spelledForLink(name: string): string | undefined {
+  const whole = name.toLowerCase();
+  const lower = whole.replace(/[":]/g, "");
+  if (readsAsItsWords(lower)) return lower;
+  if (!whole.includes('"')) return `"${whole}"`;
+  if (!whole.includes("'")) return `'${whole}'`;
+  const bare = lower.replace(/(?<=^|[\s/])'+/g, "");
+  return readsAsItsWords(bare) ? bare : undefined;
+}
+
+function readsAsItsWords(lower: string): boolean {
   const { root, skipped } = readAnyLength(lower);
   const parts =
     root?.type === "group" && root.join === "and" && !root.negated ? root.parts : [root];
@@ -248,7 +276,7 @@ function spelledForLink(name: string): string {
         !part.negated,
     )
     .map((term) => term.value);
-  const plain =
+  return (
     !/(^|[\s/])'/.test(lower) &&
     skipped.length === 0 &&
     words.length === parts.length &&
@@ -256,6 +284,6 @@ function spelledForLink(name: string): string {
       lower
         .split(/[\s/]+/)
         .filter(Boolean)
-        .join(" ");
-  return plain ? lower : `"${lower}"`;
+        .join(" ")
+  );
 }

@@ -2,7 +2,6 @@ import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { nameLowered } from "@/db/fold";
 import { search } from "@/db/search/engine";
-import { squashTag } from "@/db/search/daemon-ops";
 import { loadShops } from "@/db/shops";
 import { writeShopStock, type ShopStockLine } from "@/db/stock";
 import { errorMessage } from "@/lib/error-message";
@@ -157,20 +156,6 @@ describe("a printing Scryfall could send tomorrow", () => {
 });
 
 describe("a value folded in two places", () => {
-  it.fails("squashes a tag name typed with full-width digits alike in both engines", async () => {
-    const [stored] = await database.rows<{ squashed: string }>(
-      sql`SELECT squashed_tag_name(${"ramp２"}::text) AS squashed`,
-    );
-    expect(squashTag("ramp２")).toBe(stored!.squashed);
-  });
-
-  it.fails("squashes a tag name ending in a capital sigma alike in both engines", async () => {
-    const [stored] = await database.rows<{ squashed: string }>(
-      sql`SELECT squashed_tag_name(${"ΟΔΟΣ"}::text) AS squashed`,
-    );
-    expect(squashTag("ΟΔΟΣ")).toBe(stored!.squashed);
-  });
-
   // COLLATE "C" stands in for a database made with LC_CTYPE C, where lower() lowers only
   // ASCII. PGlite's LC_CTYPE is C.UTF-8, which lowers Ω but not every newer capital.
   it.fails("lowers a name's capitals alike in a database whose locale is C", async () => {

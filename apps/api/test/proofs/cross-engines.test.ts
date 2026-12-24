@@ -252,7 +252,7 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
       ]);
       const odd = ["zzz", "", "’", "wc97,m11", "zzz,wc97", "“wc97”", "wc_97", "wc 97"];
       const values = [
-        "olep",
+        ...["olep", "CEİ"],
         ...some(apart, Math.ceil(apart.length / 3)).map(({ code }) => code),
         ...some(sets, 250).flatMap(({ code, name }) => [code, name]),
         ...some(Object.values(SET_NICKNAMES).flat(), 250),

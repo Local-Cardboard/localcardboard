@@ -188,7 +188,9 @@ export async function runSearchCommand(args: string[], { withDb, print }: Search
       }
       return refused > 0 || (values["every-word"] && slow + unmatched > 0) ? 1 : 0;
     }
-    const request = { text: texts.join(" "), area, page, hiddenTags };
+    // search() takes no page past this one, and the refusal below names the last page.
+    const asked = Math.min(page, Number.MAX_SAFE_INTEGER);
+    const request = { text: texts.join(" "), area, page: asked, hiddenTags };
     const result = allPages ? await everyPage(db, request) : await search(db, request);
     if (result.ok) {
       const last = lastPage(result);

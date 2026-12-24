@@ -3,8 +3,7 @@
 // Bounds: every character of the alphabets that fold, and every pair of the awkward ones
 // listed below. LCB_PROOFS=full reads all 1,112,063 characters Postgres can store and every
 // run of three. Scores are compared for every count of shared and different trigrams up to
-// 400, and word breaks at every Latin character. Known differences are left out by name.
-// counterexamples/daemon-client.test.ts holds those a player can meet.
+// 400. Known differences are left out by name.
 // Stands for: src/db/search/daemon-ops.ts, src/db/fold.ts (both sides) and the database's
 // squashed_tag_name.
 import { sql, type SQL } from "drizzle-orm";
@@ -22,12 +21,11 @@ interface Fold {
   except?: (text: string) => boolean;
 }
 
-// JavaScript writes a word's last Σ as ς, and Postgres always as σ.
+// JavaScript writes a word's last Σ as ς, and Postgres always as σ. No card has a Greek name.
 const greek = (text: string) => text.includes("Σ");
 // Only typed words are read by nameWordAsMatched. One that holds two colons together, a mark
 // on its own or a sign built from one, as ≠ is, finds no name.
 const marked = (text: string) => /[\s\p{M}]/u.test(text.normalize("NFD"));
-const otherDigit = (text: string) => /(?![0-9])\p{Nd}/u.test(text);
 const letters = (text: string) => client.unaccentedLower(fold.nameLettersAsRead(text));
 
 const FOLDS: Record<string, Fold> = {
@@ -39,14 +37,10 @@ const FOLDS: Record<string, Fold> = {
   "a name word": {
     typed: fold.nameWordAsMatched,
     stored: fold.nameAsMatched,
-    except: (text) => marked(text) || greek(text) || text.includes("::"),
+    except: (text) => marked(text) || text.includes("::"),
   },
   "a phrase": { typed: fold.phraseValueCaseFolded, stored: fold.phraseCaseFolded },
-  "a tag": {
-    typed: client.squashTag,
-    stored: (text) => sql`squashed_tag_name(${text})`,
-    except: (text) => otherDigit(text) || greek(text),
-  },
+  "a tag": { typed: client.squashTag, stored: (text) => sql`squashed_tag_name(${text})` },
 };
 
 const LAST = 0x10ffff;
@@ -129,18 +123,22 @@ describe.runIf(hasRealPostgres)("a search the daemon reads as Postgres would", (
     expect(rows.length).toBe(80_600);
   });
 
-  // English card names hold no other characters. The two read some marks and signs of other
-  // alphabets apart, and ¹ ² ³ ¼ ½ ¾, which a player can type.
-  it("splits words where pg_trgm does, at every Latin letter and mark", async () => {
-    const rows = await database.rows<{ t: string; score: number }>(sql`
-      SELECT t, similarity(${fold.nameLowered(sql`('ab' || t || 'cd')`)}, 'ab cd')::float8 AS score
-      FROM (SELECT * FROM generate_series(1, 591) UNION SELECT * FROM generate_series(8192, 8303))
-        AS wanted (n), LATERAL chr(n) AS t
-      WHERE t !~ '[¹²³¼½¾⁰ⁱ⁴⁵⁶⁷⁸⁹ⁿ]'`);
-    const apart = rows.filter(
-      ({ t, score }) => client.similarity(letters(`ab${t}cd`), "ab cd") !== score,
-    );
-    expect(apart).toEqual([]);
-    expect(rows.length).toBeGreaterThan(680);
-  });
+  it("splits words where pg_trgm does, at every character", async () => {
+    let read = 0;
+    for (const [from, to] of ranges) {
+      const rows = await database.rows<{ t: string; known: boolean; score: number }>(sql`
+        SELECT t, unicode_assigned(t) AS known,
+          similarity(${fold.nameLowered(sql`('ab' || t || 'cd')`)}, 'ab cd')::float8 AS score
+        FROM generate_series(${from}::int, ${Math.min(to, LAST)}::int) AS n, LATERAL chr(n) AS t
+        WHERE n NOT BETWEEN 55296 AND 57343`);
+      read += rows.length;
+      const apart = rows.filter(
+        ({ t, known, score }) =>
+          // Node and this Postgres can each know letters the other doesn't yet.
+          known === /\P{Cn}/u.test(t) && client.similarity(letters(`ab${t}cd`), "ab cd") !== score,
+      );
+      expect(apart).toEqual([]);
+    }
+    expect(read).toBe(full ? 1_112_063 : 3_887);
+  }, 300_000);
 });

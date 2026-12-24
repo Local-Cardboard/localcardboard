@@ -127,7 +127,7 @@ export async function searchWithTimeLimit<Refused = never>(
   const read = readsBefore(db, deadline);
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE, includeUnstocked } = request;
   const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
-  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
   if (area && !isOnEarth(area.place)) {
@@ -351,9 +351,10 @@ export const WORD_GROUPS: WordGroup[] = [
   printingNicknameWords,
 ];
 
+// Only the groups' own words: `__proto__` and `constructor` are typed words like any other.
 function fromEveryGroup<K extends keyof WordGroup>(kind: K): NonNullable<WordGroup[K]> {
   const lists = WORD_GROUPS.map((group) => group[kind]);
-  return Object.assign({}, ...lists);
+  return Object.assign(Object.create(null), ...lists);
 }
 
 const groupConditions = fromEveryGroup("conditions");

@@ -159,7 +159,7 @@ const SET_OF_NICKNAME = new Map(
 // (s:"al-pha" is s:alpha). Other marks stay, so s:"al:pha" finds nothing, as on
 // Scryfall (#635).
 export function squashed(value: string): string {
-  return value.toLowerCase().replace(/[\s\-_.']/g, "");
+  return value.toLowerCase().replace(/[\s\u200b\-\u2011_.']/g, "");
 }
 
 export function setNicknameOf(value: string): string | undefined {

@@ -266,6 +266,16 @@ describe("did you mean", () => {
     expect(await suggestion("shockk")).toBe("Shock");
   });
 
+  // The daemon picks the same one (search-daemon.test.ts).
+  it("suggests the first by its characters of two names alike but for their capitals", async () => {
+    const twins = ["Zurgo and Xa", "Zurgo And Xa"];
+    await loadPrintings(
+      database,
+      twins.map((name, n) => named("Shock", 7 + n, name, syntheticId(907 + n))),
+    );
+    expect(await suggestion("zurgo xa ad")).toBe("Zurgo And Xa");
+  });
+
   it("can suggest one face's name", async () => {
     expect(await suggestion("emeritus of conflct")).toBe("Emeritus of Conflict");
     expect(await suggestion("ormendahl profane prnce")).toBe("Ormendahl, Profane Prince");
@@ -364,6 +374,58 @@ describe("did you mean", () => {
       expect(await correctedSearch("henzie toolbx torre")).toBe("henzie toolbox torre");
       const link = (await corrected("lihgt em up -o:don't"))?.search;
       expect(await names(link!)).toEqual(["Light 'Em Up"]);
+    });
+
+    // In quotes a name must keep its own marks, or the link finds nothing.
+    it("keeps the marks of a name it must write in quotes, or offers none", async () => {
+      await loadPrintings(database, [
+        named("Shock", 7, 'Meet and Greet "Sisay"', syntheticId(907)),
+        named("Shock", 8, "Bounty: Gorra Tash and Silas", syntheticId(908)),
+        named("Shock", 9, `"Rock 'n' Roll" or Bust`, syntheticId(909)),
+        named("Shock", 10, `Ravens 'Neath "Moonlit" Sky`, syntheticId(910)),
+      ]);
+      for (const [text, link, name] of [
+        ["meat and greet sisay", `'meet and greet "sisay"'`, 'Meet and Greet "Sisay"'],
+        [
+          "bounty gora tash and silas",
+          '"bounty: gorra tash and silas"',
+          "Bounty: Gorra Tash and Silas",
+        ],
+        // Neither kind of quote mark can hold this one. Plain words find it without its '.
+        ["ravens neath moonlit skyy", "ravens neath moonlit sky", `Ravens 'Neath "Moonlit" Sky`],
+      ] as const) {
+        const typed = `${text} -o:don't`;
+        expect(await correctedSearch(typed), text).toBe(`${link} -o:don't`);
+        expect(await names(`${link} -o:don't`), text).toEqual([name]);
+      }
+      expect(await corrected("rock n roll bsut")).toBeUndefined();
+    });
+
+    // The mark that closed a value cut short opens no quote (LCB-168). Without o>"rmendahl the
+    // one in the bracket would open a phrase, and without the phrase the one after o: would be
+    // the mark that f>"ire leaves.
+    it("offers nothing when the rest of the search would read as something else", async () => {
+      const text = 'o>"rmendahl profane prnce t:creature';
+      expect(await correctedSearch(text)).toBe("ormendahl, profane prince t:creature");
+      expect(await corrected('o>"rmendahl profane prnce ("t:creature)')).toBeUndefined();
+      expect(await corrected('(f>"ire x) "lightening bolt" o:"draw')).toBeUndefined();
+    });
+
+    // Its open quote still runs to the end (#165), with the name's marks and without them.
+    it("keeps a value still being typed after a quoted comparison", async () => {
+      expect(await correctedSearch('o>"rmendahl profane prnce" o:"lifelink, tr')).toBe(
+        'ormendahl, profane prince o:"lifelink, tr',
+      );
+    });
+
+    // The database or a later word can mark a term, which its text alone doesn't show.
+    it("keeps a term that only the whole search shows is ignored or replaced", async () => {
+      expect(await correctedSearch("lightening bolt order:usd order:name")).toBe(
+        "lightning bolt order:usd order:name",
+      );
+      expect(await correctedSearch("lightening bolt (kw:fly t:elf)")).toBe(
+        "lightning bolt (kw:fly t:elf)",
+      );
     });
   });
 });

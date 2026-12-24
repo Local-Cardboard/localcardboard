@@ -116,7 +116,8 @@ const joinsOf = (part: Part | null, join: Join): number =>
     : 0;
 
 const SILENT = /^(?:and|or|\/|\s)*$/;
-// After pow>"a the reader takes a quote mark no mark closes for a space (research note §2).
+// After pow>"a the reader takes the mark that closed the value for a space, unless another
+// follows it (LCB-168).
 const BARE_COMPARISON_QUOTE = /(?:pow>|t!=).*"/;
 const isAccountedFor = (text: string, reading: SearchReading): boolean => {
   let left = unaccounted(text, reading);
@@ -135,15 +136,18 @@ const isClosedAlike = (text: string, { root, unclosed }: SearchReading): boolean
   return closed.unclosed === "" && isSameTree(closed.root, root);
 };
 
-// Each way to keep some parts of the top "and", behind the name a suggestion puts first.
-// Not after a comparison quote, which test/counterexamples/search-text.test.ts shows broken.
-function keepsItsParts(text: string, { root }: SearchReading): boolean {
-  if (BARE_COMPARISON_QUOTE.test(text)) return true;
+// Each way to keep some parts of the top "and", behind the name a suggestion puts first. The
+// mark a comparison quote leaves behind can open a quote once the comparison is cut, and a
+// suggestion that does so is left out (correction in src/db/search/names.ts).
+function keepsItsParts(text: string, { root, unclosed }: SearchReading): boolean {
   if (root?.type !== "group" || root.join !== "and" || root.negated) return true;
   for (let kept = 1; kept < 2 ** root.parts.length; kept++) {
     const parts = root.parts.filter((_, i) => (kept >> i) & 1);
     const cut = parts.map(({ span }) => text.slice(span.start, span.end));
-    const again = readAnyLength(["zz", ...cut].join(" ")).root;
+    const reading = readAnyLength(["zz", ...cut].join(" "));
+    const reopened = !["", unclosed].includes(reading.unclosed);
+    if (reopened && BARE_COMPARISON_QUOTE.test(text)) continue;
+    const again = reading.root;
     if (again?.type !== "group" || again.join !== "and" || again.negated) return false;
     const [name, ...rest] = again.parts;
     if (name?.type !== "term" || name.value !== "zz" || rest.length !== parts.length) return false;
@@ -152,21 +156,15 @@ function keepsItsParts(text: string, { root }: SearchReading): boolean {
   return true;
 }
 
-// A lone non-breaking hyphen is read as a hyphen, so a skipped stretch holds one there.
 const isPlaced = (text: string, { skipped }: SearchReading): boolean =>
-  skipped.every(({ span, text: held }) => {
-    const typed = text.slice(span.start, span.end);
-    return (
-      held.length === typed.length && held.replace(/-/g, "\u2011") === typed.replace(/-/g, "\u2011")
-    );
-  });
+  skipped.every(({ span, text: held }) => held === text.slice(span.start, span.end));
 
 const LAWS: [string, (text: string, reading: SearchReading) => boolean][] = [
   ["its terms are the tree's leaves, in text order and nested", (_, r) => isInOrder(r)],
   ["every character typed is searched, joins terms or is warned about", isAccountedFor],
   ["it means the same with what it leaves open closed", isClosedAlike],
   ['each part of its top "and" stays when others are cut out', keepsItsParts],
-  ["a skipped stretch is the one its span marks, but for a non-breaking hyphen", isPlaced],
+  ["a skipped stretch is the one its span marks", isPlaced],
   ["it nests one level more than a third of its length at most", isShallow],
 ];
 
