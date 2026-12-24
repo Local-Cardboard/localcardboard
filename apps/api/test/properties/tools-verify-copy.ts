@@ -139,6 +139,15 @@ exit 1
   sleep: "#!/bin/sh\nexec /bin/sleep 0.03\n",
 };
 
+/**
+ * Lowercases as tr does in a Turkish locale, where I has no one-byte lowercase. CI and most
+ * machines lack that locale, and tr then works as in C.
+ */
+export const TURKISH_TR = `#!/bin/sh
+case "$LC_ALL $1" in tr_TR*"[:upper:]") exec /usr/bin/tr A-HJ-Z a-hj-z ;; esac
+exec /usr/bin/tr "$@"
+`;
+
 export type Stop = { step: string; nth: number; how: "fail" | "before" | "after" };
 type Env = Record<string, string | undefined>;
 export interface Result {

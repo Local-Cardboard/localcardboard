@@ -444,7 +444,7 @@ it.runIf(hasRealPostgres)(
             const db = pausing(database.db, async () => {
               if (++done !== step) return;
               late = writeShopStock(second, stockOf(shop, other));
-              void late.then(() => (saved = true));
+              void late.finally(() => (saved = true));
               while (!(await waits())) if (saved) throw new Error(`written at step ${step}`);
             });
             expect(await writeShopStock(db, stockOf(shop, one))).toMatchObject({ kind: "written" });

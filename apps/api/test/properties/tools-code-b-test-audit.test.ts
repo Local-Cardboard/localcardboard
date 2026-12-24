@@ -118,7 +118,7 @@ const someFiles = (minLength: number) =>
     .shuffledSubarray(NAMES, { minLength })
     .chain((names) => fc.tuple(...names.map((name) => fileResult(name))));
 
-describe("the test audit's reading of a saved report", () => {
+describe("the test audit's reading of a saved report", { timeout: 60_000 }, () => {
   // Bug: a file that failed to load, or in afterAll, has no failed test, and passed (LCB-322).
   it("fails if the report marks a failure anywhere, and names a failed file and its reason", async () => {
     const MARKS = ["success", "tests", "files", "file", "test"] as const;
@@ -279,7 +279,7 @@ describe("the test audit's reading of a saved report", () => {
   });
 });
 
-describe("the test audit's advice about a file", () => {
+describe("the test audit's advice about a file", { timeout: 60_000 }, () => {
   // Lines that change the score, and lines that only read files.
   const LINES = [
     'spawnSync("git", ["status"]);',

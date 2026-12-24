@@ -13,6 +13,7 @@ import {
   numbered,
   type Stop,
   together,
+  TURKISH_TR,
   verifier,
 } from "./tools-verify-copy";
 
@@ -24,7 +25,7 @@ const FILLS = ["import:scryfall", "import:prices", "import:tags", "dev-stock"];
 let tool: ReturnType<typeof verifier>;
 
 beforeAll(() => {
-  tool = verifier();
+  tool = verifier({ tr: TURKISH_TR });
 });
 
 afterAll(() => {
@@ -553,7 +554,7 @@ describe.runIf(linux)("lcb-verify's names for a checkout", SLOW, () => {
         examples: [
           [
             [
-              [["/a/Same-name", "/b/Same-name"], "C", "tr_TR.UTF-8"],
+              [["/a/SIDE", "/b/SIDE"], "C", "tr_TR.UTF-8"],
               [["/a/Same.Name", "/a/same_name"], "C", "C"],
               [[`/a/${"x".repeat(200)}1`, `/a/${"x".repeat(200)}2`], "C", "C"],
               [["/a/ÉTÉ", "/a/été"], "C.UTF-8", "C"],
