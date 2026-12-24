@@ -216,7 +216,11 @@ function buildInputs() {
     ":(top)package.json",
     ":(top)bun.lock",
   );
-  for (const file of files.split("\0")) {
+  // Next.js also builds a new route that nobody has added to Git, and what it imports. Any other
+  // new file, such as a local image or a note, isn't drift.
+  const built = ["[jt]s", "[cm][jt]s", "[jt]sx", "json", "css"].map((end) => `src/*.${end}`);
+  const added = git("ls-files", "-z", "--others", "--exclude-standard", "--", ...built);
+  for (const file of (files + added).split("\0")) {
     if (!file) continue;
     hash.update(file).update("\0");
     hash.update(

@@ -21,7 +21,9 @@ describe("the files the search daemon's tests load", { timeout: 60_000 }, () => 
     const path = name.startsWith("@/")
       ? `apps/api/src/${name.slice(2)}`
       : normalize(join(dirname(from), name));
-    return ["", ".ts", ".tsx", "/index.ts"].map((end) => path + end).find(isTracked);
+    // A file that the test settings load under Node names a TypeScript one as .js.
+    const stem = path.replace(/\.js$/, "");
+    return [path, ...[".ts", ".tsx", "/index.ts"].map((end) => stem + end)].find(isTracked);
   }
   const isTracked = (path: string) => tracked.includes(path);
   const FIXTURES = "apps/api/test/fixtures/";
@@ -76,20 +78,9 @@ describe("the files the search daemon's tests load", { timeout: 60_000 }, () => 
     );
   }
 
-  // These hold no search code, and a change to one alone skips the daemon's checks today.
-  // The nightly run still makes them.
   const LEFT_OUT = [
-    ...["apps/api/package.json", "apps/api/src/lib/crawler.ts", "apps/api/src/lib/schedule.ts"],
-    ...["error-message", "gzip-lines", "odd-records", "safety-brake", "version"].map(
-      (name) => `apps/api/src/lib/${name}.ts`,
-    ),
-    ...["index", "scryfall-pace", "scryfall-refusal", "scryfall-transport"].map(
-      (name) => `apps/api/src/lib/http-client/${name}.ts`,
-    ),
-    ...["apps/api/src/lib/mtgjson/csv.ts", "apps/api/src/lib/mtgjson/files.ts"],
-    ...["fixtures", "mtgjson-fixtures", "tag-fixtures", "test-database"].map(
-      (name) => `apps/api/test/${name}.ts`,
-    ),
+    // Read for the version number, which many pull requests raise and no answer depends on.
+    "apps/api/package.json",
     // The daemon's tests replace these lists with their own.
     ...["sets", "symbology"].map((name) => `${FIXTURES}scryfall/${name}.json`),
   ];
@@ -204,7 +195,11 @@ describe("the documents CI skips", { timeout: 60_000 }, () => {
           files.map(({ mode }, k) => mode !== "100644" || !chosen[k]!.checks.includes("docs_only")),
         );
       }),
-      runs(8),
+      {
+        ...runs(8),
+        // The runner's locale counts é as a letter, and the updater takes only a to z.
+        examples: [[[{ path: "docs/agents/é.md", mode: "100644" }]]],
+      },
     );
   });
 

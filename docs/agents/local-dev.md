@@ -58,7 +58,8 @@ The first run with an old three-field receipt rechecks that build in place befor
 `$root/observed` records the proposed commit, served commit and build ID from the last successful comparison that skipped a build. A repeat poll can reuse it only when all three match and the deployed receipt still agrees. A dry run repeats the checks without saving the comparison.
 
 - **Interrupted update.** If `pending` or `staged` is a link, leave it in place. Run `systemctl --user start lcb-dev-sync.service`. A normal run restores and locally checks the `pending` build if present, cleans up staging and can continue into another update. A dry run refuses recovery. Recheck the active build even if the command fails. If recovery stalls or paths disagree, stay paused and preserve both builds.
-- **Failed switch.** The updater marks the proposed API commit in `$root/failed` before switching. A restart or live check failure triggers an attempted rollback. Edits confined to the documentation and web files above keep the hold, even if later reverted. The updater fetches the failed commit if needed and stops if it cannot compare it. Old two-commit holds still apply to the first commit in the file.
+- **Unlinked releases.** Each run that clones `main`, held and dry runs included, ends by deleting every `release.*` folder in `$root` that neither `current` nor `previous` selects, including any left by an interrupted run. Move a build you want to keep out of `$root` first. If a folder can't be deleted, updates stop until you delete it. The journal names it.
+- **Failed switch.** The updater marks the proposed API commit in `$root/failed` before switching. A restart or live check failure triggers an attempted rollback. Edits confined to the documentation and web files above keep the hold, even if later reverted. The updater fetches the failed commit if needed and stops if it cannot compare it. Old two-commit holds still apply to the first commit in the file. If an update stops right after its live check passes, the hold can name the release now running. The next normal run clears it.
 - **Retry.** A change to backend inputs or an empty commit directly on the failed commit permits another attempt. To retry manually, fix the cause and run `rm -- "$root/failed"` while paused. Failures before marking the commit normally retry automatically.
 - **Invalid failed release record.** Stay paused and inspect `$root/failed` and the original failure in the journal. A valid record is one full API commit ID and a final newline. Older records include a second commit ID after one space. Restore the verified failed API ID with its newline. If you cannot identify it, keep the file and stay paused.
 - **Late failure.** Once `pending` becomes `previous`, a receipt failure leaves the new build in place. The updater can recheck that managed build and finish writing the receipt without switching again. Fix the receipt problem and run the service again. Check [approval consumption](#check-a-changed-contract) before retrying after a rollback.
@@ -72,7 +73,10 @@ For a normal retry, run `systemctl --user start lcb-dev-sync.service` and check 
   set -eu
   cd "$HOME/.local/share/localcardboard/dev"
   root=$PWD
+  exec 9>>sync.lock
+  flock -n 9 || { echo 'An update is running' >&2; exit 1; }
   test ! -L pending && test ! -L staged || exit 1
+  rm -rf -- contract-checked migration-checked
   mv -T --exchange current previous
   systemctl --user restart lcb-player-api.service lcb-dev-assets.service
   (cd current && "$root/bin/check.sh" http://127.0.0.1:3000)
@@ -82,6 +86,7 @@ For a normal retry, run `systemctl --user start lcb-dev-sync.service` and check 
 ```
 
 Confirm asset health reports `ok: true` and recheck both process directories.
+The block removes recorded [contract](#check-a-changed-contract) and [database](#release-a-database-change) checks because they were made with the other build. Before you resume, repeat a check that the next release still needs with the build now running.
 Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready to take updates again.
 
 Keep the installed updater when rolling back across layouts. A root-only updater can remove a nested release it fails to recognize. An older updater that expects two commit IDs ignores a one-commit hold and can retry a rejected build.
@@ -141,6 +146,7 @@ The updater needs a regular file with exactly one space and a final newline. Ins
 (
   set -eu
   root="$HOME/.local/share/localcardboard/dev"
+  [[ ! -L "$root/pending" && ! -L "$root/staged" ]] || { echo 'Resolve the interrupted update first' >&2; exit 1; }
   read -rp 'Reviewed running blob: ' from
   read -rp 'Reviewed proposed blob: ' to
   for id in "$from" "$to"; do
@@ -204,7 +210,7 @@ Follow the [verification rules](../../.agents/skills/verify-localcardboard/SKILL
 
 Read the PR for steps that belong between migrating and updating the API, such as grants.
 
-**Migrate.** [Pause the timer](#update-the-dev-api) and wait for any active sync to finish. This block migrates the dev database from a new clone of `main` after its CI passes, then checks the running API. It stops if either tree has changed since you reviewed it, or if the database's history doesn't fit the release.
+**Migrate.** [Pause the timer](#update-the-dev-api) and wait for any active sync to finish. This block migrates the dev database from a new clone of `main` after its CI passes, then checks the running API. It stops if an update was interrupted, if either tree has changed since you reviewed it, or if the database's history doesn't fit the release.
 
 ```bash
 (
@@ -217,12 +223,13 @@ Read the PR for steps that belong between migrating and updating the API, such a
   trap 'rm -rf -- "$dir"' EXIT
   git clone -q --depth 1 --branch main https://github.com/Local-Cardboard/localcardboard.git "$dir/api"
   cd "$dir/api/apps/api"
+  exec 9>>"$root/sync.lock"
+  flock -w 300 9
+  [[ ! -L "$root/pending" && ! -L "$root/staged" ]] || { echo 'Resolve the interrupted update first' >&2; exit 1; }
   [[ "$from" == "$(git -C "$root/current" rev-parse HEAD:./drizzle)" ]] || { echo 'The running tree changed' >&2; exit 1; }
   [[ "$to" == "$(git rev-parse HEAD:./drizzle)" ]] || { echo 'The proposed tree changed' >&2; exit 1; }
   "$root/bin/sync.sh" --check-main "$(git rev-parse HEAD)"
   bun install --frozen-lockfile
-  exec 9>>"$root/sync.lock"
-  flock -w 300 9
   tool() {
     env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" LCB_SEARCH_SOCKET='' \
       node --env-file="$HOME/.config/systemd/user/lcb-player-api.env" --import tsx "$@"
@@ -246,6 +253,7 @@ If it fails after `db:migrate` starts, fix the cause and run the block again. It
 (
   set -eu
   root="$HOME/.local/share/localcardboard/dev"
+  [[ ! -L "$root/pending" && ! -L "$root/staged" ]] || { echo 'Resolve the interrupted update first' >&2; exit 1; }
   read -rp 'Reviewed running tree: ' from
   read -rp 'Migrated proposed tree: ' to
   for id in "$from" "$to"; do [[ "$id" =~ ^[0-9a-f]{40}$ ]] || exit 1; done

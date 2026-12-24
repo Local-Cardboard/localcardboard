@@ -11,6 +11,7 @@
 #                      nine states of its contract and database (the same, changed, recorded)
 # The run releases M2, which changes the contract and the database and has both records. KILL,
 # rollback and the faults take another run after a hyphen:
+#   moved     the same release, and main gains a web file before the next run
 #   web       main only moved by a web file, so nothing is built
 #   held      a failed release is on hold and M2 comes after it
 #   recheck   the running build has no receipt, so it is checked in place
@@ -21,7 +22,7 @@ set -euo pipefail
 way=${1%%-*} first=$2 last=${3:-0} run=release
 export COUNT DISTURB POINT STATUS=${1#fault-} AT=
 STATUS=${STATUS%%-*}
-case $1 in *-web | *-held | *-recheck | *-recovery) run=${1##*-} ;; esac
+case $1 in *-web | *-held | *-recheck | *-recovery | *-moved) run=${1##*-} ;; esac
 if [[ $first == *[!0-9]* ]]; then AT=$first first=0; fi
 # shellcheck source=../updater-sandbox.sh disable=SC1091
 source "$(dirname "$0")/../updater-sandbox.sh"
@@ -136,6 +137,16 @@ state() {
   echo "current=$(name "$(realpath -e "$root/current")") previous=$(link previous) pending=$(link pending)" \
     "running=$(running) held=$(held) records=$(has contract-checked)/$(has migration-checked) applied=$(applied)"
 }
+# Whether every release that a link names is whole. A killed switch or cleanup must not cost one.
+linked() {
+  local link app
+  for link in current previous pending; do
+    [[ -L $root/$link ]] || continue
+    app=$(readlink "$root/$link")
+    [[ -s $app/.next/BUILD_ID && -s $app/.next/lcb-dev-build ]] &&
+      git -C "$app" diff --quiet HEAD 2>/dev/null || return 1
+  done
+}
 # What a run that reports success may leave: M2 released, or R1 kept where nothing is released.
 complete() {
   local rest="held=none records=no/no applied=$old"
@@ -163,6 +174,7 @@ for ((POINT = first; POINT <= last; POINT++)); do
   [[ -f $COUNT.at ]] || break
   checked=$((checked + 1))
   left=$(state)
+  if ! linked; then broken 'a release that a link names stays whole' "$left"; fi
   if [[ $left == 'current=M2 '*' pending=none '*records=*yes* ]]; then
     broken 'a finished switch uses up its records' "$left"
   fi
@@ -171,7 +183,7 @@ for ((POINT = first; POINT <= last; POINT++)); do
   fi
   case $way in
     history)
-      # A later change goes unseen (counterexamples/updater-alerts.sh, moved-history).
+      # updater-cases.sh covers a change during the last question about CI (moved-history).
       if ! grep -q '^Migrations: OK' log && [[ $left != 'current=R1 '*records=yes/yes* ]]; then
         broken 'a release without its migrations is refused and keeps its records' "$left"
       fi
@@ -195,12 +207,25 @@ for ((POINT = first; POINT <= last; POINT++)); do
 
   # A killed service starts from current again.
   if [[ $way != fault ]]; then realpath -e "$root/current" >running; fi
+  if [[ $run == moved ]]; then
+    mkdir -p api/apps/web/app
+    echo page >api/apps/web/app/page.tsx
+    commit W
+  fi
   sync || true
   next=$(state)
   if [[ $next != *'pending=none'* || $next != *"current=$(running) "* || -L $root/staged ]]; then
     broken 'the next run recovers, whatever the history says' "$left, then $next"
   fi
-  if [[ $next == 'current=M2 '*records=*yes* ]]; then broken 'a finished switch uses up its records' "$next"; fi
+  on_disk=$(cd "$root" && echo release.????????)
+  named=$(for link in current previous; do readlink "$root/$link" | grep -o 'release\.[^/]*'; done | sort -u | xargs)
+  if ! linked || [[ $on_disk != "$named" ]]; then
+    broken 'the next run leaves the two linked releases and no other' "$next: $on_disk, not $named"
+  fi
+  if [[ $next == *"running=$(running) held=$(running) "* ]]; then
+    broken 'the release that is running is not on hold' "$left, then $next"
+  fi
+  if [[ $next != 'current=R1 '* && $next == *records=*yes* ]]; then broken 'a finished switch uses up its records' "$next"; fi
   if [[ $run == recovery && $next != 'current=R1 '* ]]; then
     broken 'an unfinished switch goes back to the old build' "$left, then $next"
   fi

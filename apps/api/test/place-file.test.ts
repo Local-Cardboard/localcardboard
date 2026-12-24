@@ -139,6 +139,29 @@ it("lists a big city once when Census puts its middle far from downtown", async 
   expect(names(places)).toEqual(["Tulsa"]);
 });
 
+it("lists a name in a county once, also when only Census has it, twice", async () => {
+  const oakhurst = (id: string, kind: string, lat: string) =>
+    row({ 0: "OK", 1: id, 3: `Oakhurst ${kind}`, 10: lat, 11: "-96" });
+  const places = await build({
+    censusPlaces: [
+      oakhurst("4000001", "city", "36"),
+      oakhurst("4000002", "CDP", "36.2"),
+      // In another county, and in two whose county Census doesn't give.
+      oakhurst("4000003", "CDP", "35"),
+      oakhurst("4000004", "town", "34"),
+      oakhurst("4000005", "CDP", "34.5"),
+    ],
+    censusCounties: [
+      ["OK", "40", "143", "Tulsa County", "00001"],
+      ["OK", "40", "143", "Tulsa County", "00002"],
+      ["OK", "40", "021", "Cherokee County", "00003"],
+    ],
+  });
+  expect(places.map((place) => (place.centroid as [number, number])[1])).toEqual([
+    36, 35, 34, 34.5,
+  ]);
+});
+
 it("gives each ZIP code its city and the middle of its Census area", async () => {
   const places = await build({
     zips: [

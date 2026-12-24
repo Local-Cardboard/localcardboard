@@ -139,6 +139,44 @@ describe("the pre-push hook", () => {
     );
   });
 
+  // The website's lint reads the design tokens in DESIGN.md (apps/web/scripts/ds-tokens.ts).
+  it("lints and type checks the design tokens, and stops while they are uncommitted", () => {
+    const design = "apps/web/DESIGN.md";
+    mkdirSync(join(checkout, "apps/web"), { recursive: true });
+    writeFileSync(join(checkout, "apps/web/page.tsx"), "start\n");
+    writeFileSync(join(checkout, design), "start\n");
+    git("add", "apps/web");
+    git("commit", "-qm", "add web");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    try {
+      commit(design);
+      expect(commandsStartedByPush()).toEqual(
+        [...codeChecks(design), "next typegen apps/web", `${TYPECHECK} --project apps/web`].sort(),
+      );
+      commit("src/lib/cards.ts");
+      edit(design);
+      const { status, stderr, started } = push();
+      expect(stderr).toContain(`\n  ${design}\n`);
+      expect(started).toEqual([]);
+      expect(status).toBe(1);
+    } finally {
+      git("update-ref", "refs/remotes/origin/main", "main");
+    }
+  });
+
+  it("still checks the website after its package.json is deleted", () => {
+    mkdirSync(join(checkout, "apps/web"), { recursive: true });
+    for (const file of ["package.json", "tsconfig.json"])
+      writeFileSync(join(checkout, "apps/web", file), "{}");
+    git("add", "apps/web");
+    git("commit", "-qm", "add web");
+    git("rm", "-q", "apps/web/package.json");
+    git("commit", "-qm", "delete it");
+    expect(commandsStartedByPush()).toEqual(
+      expect.arrayContaining(["next typegen apps/web", `${TYPECHECK} --project apps/web`]),
+    );
+  });
+
   it("checks the API and the whole repo after moving the backend", () => {
     mkdirSync(join(checkout, "apps/api"), { recursive: true });
     git("mv", "src", "apps/api/");
