@@ -11,7 +11,9 @@ name: Proofs
 # Blacksmith bills every minute.
 #
 # The times below are from a dev machine held to 4 threads and 15 GB (Dec 24, 2026). Each
-# timeout-minutes is about three times that, as GitHub's CPUs are slower.
+# proving step's timeout-minutes is about three times that, as GitHub's CPUs are slower. The
+# job's is higher, for its setup. A step that runs out of time fails its job, but a job that
+# does counts as cancelled, which the Weekly health report doesn't link.
 on:
   schedule:
     - cron: "37 8 * * *"
@@ -28,7 +30,7 @@ jobs:
     name: API proofs (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     # 13, 16 and 18 min, and 1 min to build the daemon.
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -76,6 +78,7 @@ jobs:
           npm run searchd:build
 
       - name: Prove
+        timeout-minutes: 60
         env:
           # Throwaway credentials for the service container above; nothing real.
           DATABASE_URL: postgres://ci:ci@localhost:5432/ci
@@ -90,7 +93,7 @@ jobs:
     name: Website proofs
     runs-on: ubuntu-24.04
     # 39 s.
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,6 +115,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Prove
+        timeout-minutes: 5
         env:
           LCB_PROOFS: full
         run: npm run web:test -- test/proofs
@@ -120,7 +124,7 @@ jobs:
     name: Search daemon proofs
     runs-on: ubuntu-24.04
     # 15 min, and 1 min to build.
-    timeout-minutes: 50
+    timeout-minutes: 65
     services:
       postgres:
         image: postgis/postgis:18-3.6
@@ -140,6 +144,7 @@ jobs:
           persist-credentials: false
 
       - name: Prove
+        timeout-minutes: 50
         env:
           LCB_PROOFS: full
         working-directory: apps/api/searchd
@@ -152,6 +157,7 @@ jobs:
       # only when both use the same maths library.
       - name: Compare with Postgres
         if: "!cancelled()"
+        timeout-minutes: 10
         env:
           DATABASE_URL: postgres://ci:ci@localhost/ci
           LCB_PROOFS: full
@@ -167,7 +173,7 @@ jobs:
     name: Z3
     runs-on: ubuntu-24.04
     # 22 s.
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -195,13 +201,14 @@ jobs:
           "$RUNNER_TEMP/z3/bin/pip" install z3-solver==5.5.0.0
 
       - name: Prove
+        timeout-minutes: 5
         run: Z3PY="$RUNNER_TEMP/z3/bin/python" bash .agents/skills/verify-invariants/check.sh z3/
 
   tla:
     name: TLA+ (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     # 21 and 14 min.
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -217,13 +224,14 @@ jobs:
 
       # The models and their mutants: both have .cfg in their names, and nothing else does.
       - name: Check the models
+        timeout-minutes: 65
         run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} .cfg
 
   kani:
     name: Kani (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     # 16 min each, and under a minute to install.
-    timeout-minutes: 50
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
@@ -248,4 +256,5 @@ jobs:
           cargo kani setup --use-local-bundle "$RUNNER_TEMP/kani.tar.gz"
 
       - name: Prove
+        timeout-minutes: 50
         run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} kani/
