@@ -148,10 +148,12 @@ describe.skipIf(!hasRealPostgres)("db:migrate after every printing is written ag
               ended = true;
             });
             // It waits for the writer's lock, so the commit comes right before its VACUUM.
+            // Each worker's card_printing has the same ID, so look in this database alone.
             await vi.waitFor(
               async () => {
                 const blocked = await reader!`SELECT FROM pg_locks WHERE NOT granted
-                  AND relation = 'public.card_printing'::regclass`;
+                  AND relation = 'public.card_printing'::regclass
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
                 expect(ended || blocked.length === 1).toBe(true);
               },
               { timeout: 15 * SECONDS, interval: 10 },
