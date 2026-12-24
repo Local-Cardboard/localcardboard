@@ -1,0 +1,7 @@
+# Each line: the config to check it under, the invariant TLC must then report broken, a name,
+# text in the model and what replaces it.
+TagKinds.cfg	SkipsAreCurrent	neither save locks the tag table	LocksTable == TRUE	LocksTable == FALSE
+TagKinds.cfg	SkipsAreCurrent	a save locks the table after it looks for the other kind's IDs	LocksFirst == TRUE	LocksFirst == FALSE
+TagKinds.cfg	AsIfOneByOne	a save deletes the other kind's tags too	{id \in Ids : table[id] = kind /\ id \notin Staged(kind)}	{id \in Ids : id \notin Staged(kind)}
+TagKinds.cfg	AsIfOneByOne	a save writes its text over the other kind's tags	Staged(kind) == file[kind] \ skipped[kind]	Staged(kind) == file[kind]
+TagKinds.cfg	NeverStuck	a save keeps the table's lock once it ends	tableLock' = IF tableLock = kind THEN NoOne ELSE tableLock	tableLock' = tableLock
