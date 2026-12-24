@@ -117,7 +117,9 @@ describe("a stock alert recorded on the server", () => {
           const record = (slug: string, minutes: number, older = false) => {
             const at = (clocks.get(slug) ?? Date.parse("2026-11-01T12:01:00Z")) + minutes * MINUTE;
             clocks.set(slug, at);
-            const checkedAt = new Date(at).toISOString();
+            // An older version's progress can't tell a newer record with the same time from its own
+            // last one, so the two never share one here.
+            const checkedAt = new Date(at + (older ? 0 : 1)).toISOString();
             const id = older ? undefined : `id-${written.get(slug)?.length ?? 0}`;
             const event = files.get(slug)?.at(-1)?.event === "alert" ? "recovery" : "alert";
             const issue = event === "alert" ? "missed" : null;
