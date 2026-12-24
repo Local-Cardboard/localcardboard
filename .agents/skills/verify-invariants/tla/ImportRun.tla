@@ -10,7 +10,7 @@
    - A run that didn't commit leaves the tables as they were (StoredIsCommitted).
    - A search revision includes every change that asked for a smaller one, and so does a
      snapshot built after reading that revision (RevisionsInOrder, SnapshotIsWhole).
-   - No run waits for ever (TLC's deadlock check).
+   - The runs never all wait for each other (NeverStuck).
 
    Bounds: ImportRun.cfg has two runs of one source, ImportRunThree.cfg three, and
    ImportRunOther.cfg two of one source and one of another. Each run's file is from either of two days,
@@ -87,10 +87,13 @@ Newest(s) ==
   LET days == {date[r] : r \in {each \in rows : Source(each) = s /\ saves[each] = "succeeded"}}
   IN IF days = {} THEN 0 ELSE CHOOSE day \in days : \A other \in days : other <= day
 
+(* A source may ask for the newest day's file again. PriceAgain.tla has when prices do. *)
 CheckDate(r) ==
   /\ pc[r] = "locked"
-  /\ saves' = [saves EXCEPT ![r] =
-       IF force[r] \/ date[r] > Newest(Source(r)) THEN "succeeded" ELSE "unchanged"]
+  /\ \E again \in BOOLEAN :
+       /\ again => date[r] = Newest(Source(r))
+       /\ saves' = [saves EXCEPT ![r] =
+            IF force[r] \/ again \/ date[r] > Newest(Source(r)) THEN "succeeded" ELSE "unchanged"]
   /\ pc' = [pc EXCEPT ![r] = "checked"]
   /\ UNCHANGED <<date, force, backend, asked, lock, rows, stored, revLock, revision, rev, answer, published>>
 
@@ -233,12 +236,14 @@ Finished ==
   /\ \A r \in Runs : pc[r] = "done" /\ backend[r] = "gone"
   /\ UNCHANGED vars
 
-Step(r) ==
+(* A step that needs no new failure and no lock_timeout. *)
+Goes(r) ==
   \/ TakeLock(r) \/ CheckDate(r) \/ Save(r) \/ TakeRevision(r) \/ SkipRevision(r)
   \/ SendCommit(r) \/ Commit(r) \/ Abort(r) \/ CloseSession(r) \/ Committed(r)
-  \/ Fail(r) \/ Report(r) \/ Look(r) \/ LockAgain(r) \/ GiveUp(r) \/ LookAgain(r)
+  \/ (backend[r] = "aborted" /\ Fail(r))
+  \/ Report(r) \/ Look(r) \/ LockAgain(r) \/ LookAgain(r)
 
-Runner == \E r \in Runs : Step(r)
+Runner == \E r \in Runs : Goes(r) \/ Fail(r) \/ GiveUp(r)
 Next == Runner \/ ReadRevision \/ Build \/ PublishAgain \/ Finished
 Spec == Init /\ [][Next]_vars
 
@@ -268,8 +273,13 @@ SnapshotIsWhole ==
   published.step = "built" =>
     \A r \in rows : rev[r] > 0 /\ rev[r] <= published.revision => r \in published.rows
 
+(* TLC's own deadlock check can't show this: a run may fail at any step, and the publisher
+   goes round for ever. *)
+NeverStuck ==
+  (\A r \in Runs : pc[r] = "done" /\ backend[r] = "gone") \/ \E r \in Runs : ENABLED Goes(r)
+
 OnlyForceGoesBack ==
   [][\A s \in Sources :
        stored'[s] # stored[s] /\ stored[s] # NoOne
-         => force[stored'[s]] \/ date[stored'[s]] > date[stored[s]]]_vars
+         => force[stored'[s]] \/ date[stored'[s]] >= date[stored[s]]]_vars
 =============================================================================

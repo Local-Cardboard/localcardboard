@@ -54,6 +54,7 @@ fn gives_word_constraints_a_linear_twin() {
         r"(?in)\y\d+\y",
         r"(?in)_\y",
         r"(?in)\ye",
+        r"(?in)\M(?:\y)*",
     ];
     let texts = [
         "Flying, trample",
@@ -138,7 +139,8 @@ fn reads_classes_and_escapes_as_postgresql() {
     assert!(runs(r"(?in)\B", "\\"));
     assert!(runs(r"(?in)\x41", "a"));
     assert!(runs(r"(?in)a{b}", "a{b}"));
-    assert!(runs(r"(?in)a{,2}x", "x"));
+    assert!(runs(r"(?in)a{,2}x", "a{,2}x"));
+    assert!(!runs(r"(?in)a{,2}x", "x"));
     assert!(runs(r"(?in)a&&b", "a&&b"));
     assert!(runs(
         r"(?in)token(.|\n)*indestructible",
@@ -146,6 +148,99 @@ fn reads_classes_and_escapes_as_postgresql() {
     ));
     assert!(runs(r"(?in)x(?#note)y", "xy"));
     assert!(runs(r"(?in)(?<=a+)b", "aab"));
+}
+
+#[test]
+fn reads_a_class_that_leaves_characters_out_within_brackets() {
+    assert!(runs(
+        r"(?in)draw[\s\S]*discard",
+        "Draw a card.\nDiscard a card."
+    ));
+    assert!(runs(r"(?in)^[\W]$", "-"));
+    assert!(!runs(r"(?in)^[\W]$", "a"));
+    assert!(runs(r"(?in)^[\D]$", "a"));
+    assert!(!runs(r"(?in)^[\D]$", "7"));
+    // A list of what's left out also leaves out the end of a line.
+    assert!(!runs(r"(?in)^[^\W]$", "-"));
+    assert!(!runs(r"(?in)a[^\d]b", "a\nb"));
+}
+
+#[test]
+fn ignores_case_only_between_a_letters_own_cases() {
+    assert!(runs(r"(?in)^\x212a$", "\u{212a}"));
+    assert!(runs("(?in)^\u{212a}$", "k"));
+    for (typed, other) in [
+        ("k", "\u{212a}"),
+        ("s", "ſ"),
+        ("i", "İ"),
+        ("[a-z]", "ſ"),
+        ("ss", "ß"),
+    ] {
+        assert!(!runs(&format!("(?in){typed}"), other), "{typed} {other}");
+    }
+    for (typed, other) in [
+        ("é", "É"),
+        ("ǅ", "ǆ"),
+        ("[a-c]", "B"),
+        ("[^b]", "a"),
+        ("ᾳ", "ᾼ"),
+    ] {
+        assert!(runs(&format!("(?in){typed}"), other), "{typed} {other}");
+    }
+    assert!(!runs("(?in)[^b]", "B"));
+    assert!(runs(r"(?in)(k)\1", "kK"));
+}
+
+#[test]
+fn reads_a_number_as_a_group_or_a_character() {
+    // One digit names a group. More do only if that many have opened.
+    assert!(runs(r"(?in)^(a)\10$", "a\u{8}"));
+    assert!(runs(r"(?in)^(\w)\12$", "a\n"));
+    assert!(!runs(r"(?in)^(\w)\12$", "aa2"));
+    assert!(runs(r"(?in)^a\12b$", "a\nb"));
+    assert!(runs(r"(?in)^(a)(?:\1)2$", "aa2"));
+    let ten = "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)";
+    assert!(runs(&format!(r"(?in)^{ten}\10$"), "abcdefghijj"));
+    assert!(!runs(&format!(r"(?in)^{ten}\10$"), "abcdefghija0"));
+    assert!(runs(r"(?in)^\x0000000061x$", "ax"));
+    assert!(runs(r"(?in)^[\101]$", "a"));
+}
+
+#[test]
+fn reads_braces_comments_and_names_as_postgresql() {
+    assert!(runs(r"(?in)^{,2}$", "{,2}"));
+    assert!(!runs(r"(?in)draw.{,10}card", "draw a card"));
+    assert!(runs(r"(?in)^ab(?#note)*c$", "abbc"));
+    assert!(runs(r"(?in)abc(?#note", "abc"));
+    assert!(runs(r"(?in)(?:(?=a)){2}abc", "abc"));
+    assert!(runs(r"(?in)^[[.hyphen.][.NUL.]]z", "-z"));
+    assert!(runs(r"(?in)^[[.a.]-[.c.]]$", "b"));
+    assert!(runs(r"(?in)3[[:punct:]]", "3½"));
+    assert!(!runs(r"(?in)[[:alpha:]]", "7"));
+}
+
+#[test]
+fn matches_a_back_reference_only_where_postgresql_does() {
+    assert!(runs(r"(?in)^(?:(a)|b\1?)$", "a"));
+    assert!(!runs(r"(?in)^(?:(a)|b\1?)$", "b"));
+    assert!(!runs(r"(?in)^(a)?b\1$", "b"));
+    assert!(runs(r"(?in)^(a)?b\1{0}$", "b"));
+    assert!(runs(r"(?in)(\w+) \1", "bolt bolt"));
+    // A back reference is as long as its group, so it leaves one way to split the text.
+    assert!(runs(r"(?in)(?:(\w+) \1) \1$", "a bolt bolt bolt"));
+    assert!(!runs(r"(?in)(?:(\w+) \1) \1$", "bolt bolt a"));
+    // What such a group holds depends on how PostgreSQL split the text.
+    for pattern in [
+        r"(?in)(\w+\s?)+\1",
+        r"(?in)((a|ab)(c|bcd))\2",
+        r"(?in)(?:(a)|b\1)+",
+        r"(?in)(a*)\1",
+        r"(?in)^(?:(a+)\1*)\1$",
+        r"(?in)(?:^(..)b(|\1){2})",
+    ] {
+        assert_eq!(translate(pattern, false), Err(COMPLEX), "{pattern}");
+        assert_eq!(problem(pattern).as_deref(), Some(COMPLEX), "{pattern}");
+    }
 }
 
 #[test]
@@ -170,6 +265,10 @@ fn refuses_what_postgresql_refuses_in_its_words() {
         ("(?in)a{1", BRACES),
         ("(?in)[z-a]", RANGE),
         (r"(?in)[a-\d]", RANGE),
+        ("(?in)[a-[=c=]]", RANGE),
+        ("(?in)[[=a=]-c]", RANGE),
+        (r"(?in)[\1]", ESCAPE),
+        (r"(?in)\x7fffffff", ESCAPE),
         ("(?in)[a-c-e]", RANGE),
         (r"(?in)\2", BACKREF),
         (r"(?in)(a\1)", BACKREF),
@@ -258,8 +357,15 @@ fn refuses_patterns_too_long_or_too_deep_to_read() {
     assert_eq!(translate(&format!("(?=({}))", nested(63)), false), complex);
     assert!(runs(&nested(64), "a"));
     assert!(runs(&"a".repeat(4_096), &"a".repeat(4_096)));
-    assert_eq!(
-        problem(&"(".repeat(5_000)).as_deref(),
-        Some("regular expression is too complex")
-    );
+    let deep = format!("{}(?=a){}", "(".repeat(63), ")".repeat(63));
+    for pattern in ["(".repeat(5_000), deep] {
+        assert_eq!(
+            problem(&pattern).as_deref(),
+            Some("regular expression is too complex")
+        );
+    }
+    // PostgreSQL reads these, so they're no problem, only too big for the engine here.
+    for big in ["(?=a)(?:[[:alpha:]]{255}){10}", r"(?<=(?:\w{255}){10}a)b"] {
+        assert_eq!(problem(big), None, "{big}");
+    }
 }

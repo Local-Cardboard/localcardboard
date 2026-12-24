@@ -279,6 +279,12 @@ export class Posts implements Play {
 
   waiting = (post: Sent) => post.arrived && !post.reply && !this.sites[post.process]!.dead;
 
+  // The posts of one attempt that share its claim.
+  private copies = (post: Sent) =>
+    this.posts.filter(
+      (other) => attempt(other) === attempt(post) && other.process === post.process,
+    );
+
   private startSite() {
     const number = this.sites.length;
     this.sites.push({ held: [], asked: [], claims: this.claimsPool(number), dead: false });
@@ -324,7 +330,7 @@ export class Posts implements Play {
 
   // The one row of moxfield_pace: a slot for the read, or a pause.
   private pace(post: Sent): Db {
-    if (post.id !== undefined && !post.claimed)
+    if (post.id !== undefined && !this.copies(post).some(({ claimed }) => claimed))
       this.broken.push("a link was read before its claim was confirmed");
     const transaction = () =>
       new Promise((claim) => this.slots.push({ site: post.process, claim }));
@@ -340,7 +346,8 @@ export class Posts implements Play {
     post.checks++;
     if (post.checks > 1) this.broken.push("a post started two checks");
     if (post.id === undefined) return;
-    if (!post.claimed) this.broken.push("a check started before its claim was confirmed");
+    if (!this.copies(post).some(({ claimed }) => claimed))
+      this.broken.push("a check started before its claim was confirmed");
     const started = this.posts.filter((other) => attempt(other) === attempt(post) && other.checks);
     if (started.length > 1) this.broken.push("an attempt started two checks");
   }
@@ -469,10 +476,10 @@ export class Posts implements Play {
         this.closing.splice(number, 1);
         run();
       };
-      add("a read's slot is closed", site, answer(done));
+      add("a read's end is stored", site, answer(done));
       if (left.lostCloses > 0)
         add(
-          "closing a read's slot fails",
+          "storing a read's end fails",
           site,
           spend(
             "lostCloses",
@@ -530,7 +537,7 @@ export class Posts implements Play {
     }
     if (statement.startsWith("free") && changed && this.refusers.has(post))
       this.broken.push("a copy was refused for a claim that was then given back");
-    if (statement.startsWith("free") && changed && post.checks > 0)
+    if (statement.startsWith("free") && changed && this.copies(post).some(({ checks }) => checks))
       this.broken.push("a claim was given back after its check started");
     if (statement.startsWith("free") && changed && post.body === LINK && this.sent > 0)
       this.broken.push("a claim was given back after its link was read");

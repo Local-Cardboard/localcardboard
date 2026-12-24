@@ -79,7 +79,8 @@ Each `check` must still show its own marker. The last `on two doctor` must say `
 Run `$V doctor` after a failure. Relaunch keeps a verified copy, uses the flags you pass now and can reuse running services. For a new copy, [clean up](#cleanup) first.
 
 - Relaunch to apply `STALE` migrations. On `CHANGED`, `DIVERGED` or `AHEAD`, return to the matching revision or follow the printed recovery steps. Include the recipe's service flags.
-- Clean up and relaunch if the launch mode is missing or `--fresh` stopped partway. Both `--empty` and `--fresh` load shops only if none exist. Once any printing exists, `--fresh` skips cards, prices, tags and stock.
+- Clean up and relaunch if doctor says the launch didn't finish or the copy is `MISSING` but left its state.
+- On `UNFINISHED`, run `$V launch --fresh` again. It goes on from the step that stopped. Otherwise `--fresh` loads cards, prices, tags and stock only into a copy without printings. Both `--empty` and `--fresh` load shops only if none exist.
 - For a stale daemon, run `$V daemon stop` then `$V daemon start`. On `DOWN`, inspect the service log. On `NOT OURS`, stop driving and leave the socket alone.
 
 ## Rules for driving
@@ -132,7 +133,7 @@ In recipes, pair each player entry point with the exact command and expected res
 
 After every attempt, even a failed launch, read relevant run logs and save needed evidence. Remove your input files. Run `$V cleanup` on your own run. It stops services, drops the verified copy and removes state, logs and snapshot. Keep the evidence, socket lock and any socket the tool leaves in place.
 
-Launch and cleanup check the cluster, database and owner IDs against `state`. On ownership failure, preserve the files and database. Check the original `PGHOST`, `PGPORT` and `LCB_VERIFY_HOME`. Missing or old state needs manual review. Never drop a database you cannot independently identify as your disposable copy.
+Launch and cleanup check the cluster, database and owner IDs against `state`. If cleanup was stopped, run it again on the same server. After a stopped launch, see [Recover a launch](#recover-a-launch). On ownership failure, preserve the files and database. Check the original `PGHOST`, `PGPORT` and `LCB_VERIFY_HOME`. Missing or old state needs manual review. Never drop a database you cannot independently identify as your disposable copy.
 
 ### Older runs
 

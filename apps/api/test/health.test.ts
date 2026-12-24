@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { GET } from "@/app/api/health/route";
 import type { Db } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
+import { MESSAGES } from "@/db/search/daemon-connection";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { daemonCheck } from "@/lib/health/daemon";
@@ -85,7 +86,9 @@ async function withStandInDaemon(
         received.push(op);
         take();
         if (!replies[op]) continue;
-        const reply = Buffer.from(JSON.stringify({ id, ok: true, ...replies[op] }));
+        const reply = Buffer.from(
+          JSON.stringify({ id, ok: true, messages: MESSAGES, ...replies[op] }),
+        );
         const head = Buffer.alloc(4);
         head.writeUInt32LE(reply.length, 0);
         connection.write(Buffer.concat([head, reply]));
@@ -200,6 +203,12 @@ describe("GET /api/health", () => {
   const { images: _images, ...pageWithoutImages } = PAGE;
   const { arrived: _arrived, ...shopsWithoutFlags } = TABLES.shops;
   it.each([
+    [
+      "replies of another release",
+      Object.fromEntries(
+        Object.entries(WORKING).map(([op, reply]) => [op, { ...reply, messages: MESSAGES - 1 }]),
+      ),
+    ],
     [
       "tables without stock arrival flags",
       { meta: { ...TABLES_REPLY, meta: { ...TABLES_REPLY.meta, shops: shopsWithoutFlags } } },

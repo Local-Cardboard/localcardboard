@@ -37,6 +37,8 @@ all="$*"
 named() { rest=\${all#*"$1"}; echo "\${rest%%"$2"*}"; }
 db="$FAKE_PG/copy"
 case "$all" in
+*concat_ws*pg_control_system*) step=plan ;;
+*pg_stat_activity*pg_control_system*) step=server ;;
 *"CREATE DATABASE"*) step="create from $(named 'TEMPLATE "' '"')" ;;
 *"DROP DATABASE"*) step=drop ;;
 *pg_control_system*) step=identity ;;
@@ -59,6 +61,10 @@ case "$step" in
   echo 7:8:9 >"$db"; echo 7:8:9 ;;
 drop)
   case "$all" in *"IS DISTINCT FROM '$(cat "$db")'"*) rm "$db" ;; *) echo "ownership changed" >&2; exit 1 ;; esac ;;
+plan) echo 7:8:9 ;;
+server)
+  if [ -n "$FINISH" ]; then echo 7:8:9 >"$db"; fi
+  echo "\${SERVER:-7:9}" ;;
 identity)
   if [ -f "$db" ]; then cat "$db"; fi
   if [ -n "$SWAP" ]; then echo "$SWAP" >"$db"; fi ;;
@@ -132,6 +138,15 @@ exit 1
 `,
   sleep: "#!/bin/sh\nexec /bin/sleep 0.03\n",
 };
+
+/**
+ * Lowercases as tr does in a Turkish locale, where I has no one-byte lowercase. CI and most
+ * machines lack that locale, and tr then works as in C.
+ */
+export const TURKISH_TR = `#!/bin/sh
+case "$LC_ALL $1" in tr_TR*"[:upper:]") exec /usr/bin/tr A-HJ-Z a-hj-z ;; esac
+exec /usr/bin/tr "$@"
+`;
 
 export type Stop = { step: string; nth: number; how: "fail" | "before" | "after" };
 type Env = Record<string, string | undefined>;

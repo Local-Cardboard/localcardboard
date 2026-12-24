@@ -145,7 +145,11 @@ def total(before):
     )
 
 
-def then_rest(downwards, missing_last):
+def turned(x, y):
+    return rest(y, x)
+
+
+def then_rest(downwards, missing_last, rest=rest):
     """`key [asc|desc] NULLS [LAST|FIRST], rest`, as Postgres sorts by it."""
 
     def before(x, y):
@@ -172,13 +176,15 @@ ties = And(
 must_fail("an order whose last key can tie", total(then_rest(False, True)), [ties])
 
 up, down = then_rest(False, True), then_rest(True, True)
-turned = Function("turned", Row, Row, BoolSort())
 no_ties = [ForAll([p, q], Implies(And(p != q, Not(missing(p)), Not(missing(q))), key(p) != key(q)))]
 proved("desc is asc turned round when no key is missing",
        ForAll([p, q], Implies(p != q, down(p, q) == up(q, p))),
        [*no_ties, ForAll([p], Not(missing(p)))])
 must_fail("desc is asc turned round when a key is missing",
           ForAll([p, q], Implies(p != q, down(p, q) == up(q, p))), [*no_ties, total(rest)])
+# order.ts's "highest", for a collector number with no digits.
+proved("desc NULLS FIRST is asc NULLS LAST turned round, whatever is missing",
+       ForAll([p, q], then_rest(True, False, turned)(p, q) == up(q, p)))
 
 # --- Numbers on the left ----------------------------------------------------------------
 

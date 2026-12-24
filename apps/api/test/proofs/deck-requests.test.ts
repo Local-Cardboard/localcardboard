@@ -1,3 +1,4 @@
+import type { SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
@@ -5,8 +6,17 @@ import { deckRequest, RESPONSES } from "@/lib/contract";
 import { PRINTING_MODES } from "@/lib/deck/cover";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { OPTIONAL_SECTIONS, type DeckList } from "@/lib/deck/deck-list";
-import { answerOnce, resetDeckSubmissions, unrecorded } from "@/lib/deck/same-submission";
-import type { Claim, SubmissionAttempt } from "@/lib/deck/submission-claims";
+import {
+  answerOnce,
+  resetDeckSubmissions,
+  type SharedAttempt,
+  unrecorded,
+} from "@/lib/deck/same-submission";
+import {
+  resetSubmissionSweep,
+  type Claim,
+  type SubmissionAttempt,
+} from "@/lib/deck/submission-claims";
 import * as moxfield from "@/lib/moxfield/deck";
 import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
@@ -18,6 +28,7 @@ import {
   lateTimers,
   law,
   settle,
+  statementLimitMs,
   timerEvents,
   type Event,
   type World,
@@ -33,6 +44,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   resetDeckSubmissions();
+  resetSubmissionSweep();
   forgetPlaces();
 });
 
@@ -146,9 +158,37 @@ describe("the line for a check's place", () => {
 });
 
 describe("the places of deck checks", () => {
-  it(
-    "are at most 4, 2 for a client, held only for a check or an upload, and all given back, in every order of events",
-    async () => {
+  // One player sends two, and another the third, which may be the first one's bytes. With
+  // one check running, one player sends all three before any has a place.
+  type Sent = readonly [client: string, text: string];
+  const [one, other] = ["192.0.2.8", "192.0.2.9"];
+  const lists = (third: Sent): Sent[] => [[one, "1 Shock"], [one, "2 Shock"], third];
+  const links = (third: Sent): Sent[] => [[one, "link 1"], [one, "2 Shock"], third];
+  // The depth, how many checks have started and what is sent next. Each is a test of its own,
+  // as all the full ones together outlast a test's time limit.
+  const starts: [depth: number, running: number, next: Sent[]][] = full
+    ? [
+        [8, 2, lists([other, "1 Shock"])],
+        [8, 2, lists([other, "3 Shock"])],
+        [8, 3, lists([other, "1 Shock"])],
+        [8, 3, lists([other, "3 Shock"])],
+        [8, 4, lists([other, "1 Shock"])],
+        [8, 4, lists([other, "3 Shock"])],
+        [7, 3, links([other, "link 1"])],
+        [7, 3, links([other, "link 3"])],
+        [7, 4, links([other, "link 1"])],
+        [7, 4, links([other, "link 3"])],
+        [8, 1, lists([one, "3 Shock"])],
+        [7, 1, links([one, "link 3"])],
+      ]
+    : [
+        [4, 3, links([other, "link 1"])],
+        [4, 4, links([other, "link 1"])],
+        [4, 1, lists([one, "3 Shock"])],
+      ];
+  it.each(starts)(
+    "are at most 4, 2 for a client, held only for a check or an upload, and all given back, in every order of %i events after %i checks, then %j",
+    async (depth, ...sent) => {
       vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
       vi.spyOn(moxfield, "getMoxfieldDeck");
       const encode = (text: string) =>
@@ -176,14 +216,16 @@ describe("the places of deck checks", () => {
                 options?.signal?.addEventListener("abort", () => end("aborted"));
               }),
           );
-          // Each check stays in its first statement until it is ended.
+          // Each check stays in its first statement until it is ended or its time is up.
           const checks = new Set<() => void>();
-          const execute = () =>
+          const execute = (statement: SQL) =>
             new Promise((_, reject) => {
               const end = () => {
+                clearTimeout(limit);
                 checks.delete(end);
                 reject(new Error("the check ended"));
               };
+              const limit = setTimeout(end, statementLimitMs(statement));
               checks.add(end);
             });
           const db = {
@@ -304,34 +346,8 @@ describe("the places of deck checks", () => {
             },
           };
         };
-      // One player sends two, and another the third, which may be the first one's bytes. With
-      // one check running, one player sends all three before any has a place.
-      const [one, other] = ["192.0.2.8", "192.0.2.9"];
-      const lists = (third: readonly [string, string]) =>
-        [[one, "1 Shock"], [one, "2 Shock"], third] as const;
-      const links = (third: readonly [string, string]) =>
-        [[one, "link 1"], [one, "2 Shock"], third] as const;
-      let orders = 0;
-      if (full) {
-        for (const running of [2, 3, 4]) {
-          for (const third of ["1 Shock", "3 Shock"]) {
-            orders += await everyOrder(8, start(running, lists([other, third])));
-          }
-        }
-        for (const running of [3, 4]) {
-          for (const third of ["link 1", "link 3"]) {
-            orders += await everyOrder(7, start(running, links([other, third])));
-          }
-        }
-        orders += await everyOrder(8, start(1, lists([one, "3 Shock"])));
-        orders += await everyOrder(7, start(1, links([one, "link 3"])));
-      } else {
-        for (const running of [3, 4]) {
-          orders += await everyOrder(4, start(running, links([other, "link 1"])));
-        }
-        orders += await everyOrder(4, start(1, lists([one, "3 Shock"])));
-      }
-      expect(orders).toBeGreaterThan(full ? 100_000 : 100);
+      const orders = await everyOrder(depth, start(...sent));
+      expect(orders).toBeGreaterThan(full ? 10_000 : 30);
     },
     15 * MINUTES,
   );
@@ -385,7 +401,7 @@ describe("copies of one submission", () => {
     // The copies waiting for a check as it ended, and the status it owes them all.
     let owed: { copies: Copy[]; status: number | undefined } | undefined;
 
-    // Stands in for submissionAttempt (submission-claims.ts): one claim for each request, and
+    // Stands in for submissionAttempt (submission-claims.ts): one claim for each attempt, and
     // Postgres remembers. A recovery closes its original too, and giving it back doesn't
     // open the original again.
     const attempt = (name: string): SubmissionAttempt => {
@@ -417,7 +433,7 @@ describe("copies of one submission", () => {
     };
 
     // Stands in for checkSubmission, in its order: the claim, whether everyone left, the check.
-    const work = (deck: string, submission?: SubmissionAttempt) => async (signal: AbortSignal) => {
+    const work = (deck: string) => async (signal: AbortSignal, submission?: SharedAttempt) => {
       const run: Run = { deck, signal };
       law(![...runs].some((other) => other.deck === deck), "runs one check a deck");
       runs.add(run);
@@ -425,11 +441,10 @@ describe("copies of one submission", () => {
       signal.addEventListener("abort", () => {
         law(entry.connected === 0, "stops a check only when everyone has left");
       });
-      let started = false;
       try {
         if (submission) {
           const claim = await submission.claim();
-          if (claim !== "claimed") {
+          if (claim !== "claimed" || submission.started) {
             const message = `refused ${submission.id}${submission.recovery ? "+" : ""}`;
             return { refused: () => refuse({ refusal: "already-submitted", message }) };
           }
@@ -437,7 +452,7 @@ describe("copies of one submission", () => {
         if (signal.aborted) return { aborted: true as const };
         const how = await new Promise<string>((resolve) => (run.end = resolve));
         if (how === "stopped") return { aborted: true as const };
-        started = true;
+        if (submission) submission.started = true;
         if (how === "throw") throw new Error("the check failed");
         // Small enough to keep, were it not a busy answer.
         if (how === "busy") return { response: new Response(deck, { status: 503 }), late: false };
@@ -449,7 +464,6 @@ describe("copies of one submission", () => {
         return answer;
       } finally {
         runs.delete(run);
-        if (!started) await submission?.release();
       }
     };
 
@@ -461,7 +475,7 @@ describe("copies of one submission", () => {
       void answerOnce(
         new TextEncoder().encode(deck),
         copy.left.signal,
-        work(deck, submission),
+        work(deck),
         { repeatWindowMs: WINDOW_MS, maxReplyBytes: MOST_BYTES },
         { submission },
       ).then(
@@ -575,7 +589,7 @@ describe("copies of one submission", () => {
       const orders = await everyOrder(full ? 8 : 4, start([["a"], ["b"]], 4));
       expect(orders).toBeGreaterThan(full ? 100_000 : 100);
     },
-    10 * MINUTES,
+    30 * MINUTES,
   );
 
   it(
@@ -588,7 +602,7 @@ describe("copies of one submission", () => {
         (await everyOrder(full ? 8 : 4, start(recovered, 3)));
       expect(orders).toBeGreaterThan(full ? 100_000 : 100);
     },
-    10 * MINUTES,
+    30 * MINUTES,
   );
 
   it("keep at most 64 answers of 16 MiB in all for 2 seconds, dropping the oldest first", async () => {

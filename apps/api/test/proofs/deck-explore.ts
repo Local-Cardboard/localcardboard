@@ -1,5 +1,7 @@
 import { syncBuiltinESMExports } from "node:module";
 import timers from "node:timers/promises";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { vi } from "vitest";
 
 // Runs real asynchronous code through every order of outside events, up to a depth.
@@ -32,6 +34,12 @@ export const settle = async () => {
 // The next timer fires. Only the order matters, so time jumps to it.
 export const timerEvents = (): Event[] =>
   vi.getTimerCount() > 0 ? [{ name: "timer", run: () => vi.advanceTimersToNextTimer() }] : [];
+
+const dialect = new PgDialect();
+
+/** The limit a read's first statement sets, at which Postgres stops it (readsBefore, query.ts). */
+export const statementLimitMs = (statement: SQL): number =>
+  Number(dialect.sqlToQuery(statement).params[0]);
 
 // A busy process fires its timers late: the clock moves on, and they are still to come.
 let lateMs = 0;

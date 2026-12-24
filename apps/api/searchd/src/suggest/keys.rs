@@ -308,8 +308,9 @@ const BRITISH_SPELLINGS: [BritishGroup; 3] = [
     },
 ];
 
-/// britishNormalize: Magic's names use American spelling. Some(spelling) writes it to out
-/// and returns true. Null returns false, and out then holds nothing useful.
+/// britishNormalize: a text in American spelling, as most of Magic's names are printed.
+/// Some(spelling) writes it to out and returns true. Null returns false, and out then holds
+/// nothing useful.
 pub fn british_normalize(folded: &[u8], out: &mut Vec<u8>) -> bool {
     out.clear();
     if folded.len() < 4 || folded.len() > MOST_KEY_LETTERS {

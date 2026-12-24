@@ -28,6 +28,7 @@
     "**/*.ts",
     "**/*.tsx",
     "**/*.mts",
+    "**/*.cts",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],

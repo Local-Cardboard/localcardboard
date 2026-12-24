@@ -160,11 +160,16 @@ describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
     await expectNames(
       [
         ...["s:riseoftheeldrazi", 's:"rise-of-the eldrazi"', "s:Rise_of_the.Eldrazi"],
-        ...['s:"rise of the eldrazi,"', `s:"rise of the'eldrazi"`],
+        ...['s:"rise of the eldrazi,"', `s:"rise of the'eldrazi"`, 's:"Rİse of the Eldrazi"'],
       ],
       ["Pestilence Demon"],
     );
     expect(await names('s:"ten-th"')).toEqual(["Cloud Sprite"]);
+    // A non-breaking hyphen beside another is a hyphen too, and U+200B a space (LOC-27, LOC-31).
+    await expectNames(
+      ["g:ten\u2011\u2011th", 'g:"ten\u200bth"', "b:ten\u2011-th"],
+      ["Cloud Sprite"],
+    );
     await expectNames(['s:"rise:of the eldrazi"', 's:"tenth!"'], []);
   });
 

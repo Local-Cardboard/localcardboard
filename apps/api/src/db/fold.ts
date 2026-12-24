@@ -135,14 +135,13 @@ const REPLACED = LETTERS_IN_SQL.filter((letter) => asRead(letter).length > 1).ma
 // together stay too, and no name holds them, so :: finds nothing where : finds every
 // card (#651).
 export function nameWordAsMatched(value: string): string {
-  const folded = value
-    .normalize("NFC")
-    .replace(/(?![a-zA-Z])\p{L}/gu, (letter) =>
+  const folded = lettersLowered(
+    value.normalize("NFC").replace(/(?![a-zA-Z])\p{L}/gu, (letter) =>
       nameLettersAsRead(letter)
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, ""),
-    )
-    .toLowerCase();
+    ),
+  );
   return folded.replace(/[^a-z0-9]/gu, (character, index: number) => {
     if (character === ":" && (folded[index - 1] === ":" || folded[index + 1] === ":")) return ":";
     return DROPPED.has(character) || /\s/.test(character) ? "" : character;
@@ -164,20 +163,33 @@ export function phraseAsMatched(value: string): string | null {
 // A name with its capitals and Æ folded, as Scryfall folds them for a quoted phrase:
 // "ÆTHER VIAL" finds Aether Vial, and "lim-dul" finds no Lim-Dûl (#617). pg_c_utf8 lowers
 // every alphabet's capitals, one letter at a time, whatever the database's locale. Plain
-// lower() in a database whose locale is C leaves Û and Æ alone (LCB-159). The search
-// daemon's snapshot folds names with this too.
+// lower() in a database whose locale is C leaves Û and Æ alone (LCB-159). Composed first,
+// as phraseAsMatched composes what is typed; a name of ASCII alone, a byte a letter, is
+// composed already, and normalize() is slow. The search daemon's snapshot folds names with
+// this too.
 export function phraseCaseFolded(text: SQL): SQL {
-  return sql`replace(lower(${text} COLLATE pg_c_utf8), 'æ', 'ae')`;
+  const composed = sql`CASE WHEN octet_length(${text}) = length(${text}) THEN ${text}
+    ELSE normalize(${text}, NFC) END`;
+  return sql`replace(lower((${composed}) COLLATE pg_c_utf8), 'æ', 'ae')`;
 }
 
 // A typed quoted phrase folded as phraseCaseFolded folds a name. Postgres and the search
-// daemon both match this value, so they agree. Each letter is lowered on its own, as
-// pg_c_utf8 lowers it: Σ is σ at a word's end too, and İ is i, not i and a dot.
+// daemon both match this value, so they agree.
 export function phraseValueCaseFolded(value: string): string {
-  return [...value]
-    .map((letter) => (letter === "İ" ? "i" : letter.toLowerCase()))
-    .join("")
-    .replaceAll("æ", "ae");
+  return lettersLowered(value).replaceAll("æ", "ae");
+}
+
+// A typed value lowered as Postgres's lower() lowers it, each letter on its own: Σ is σ at
+// a word's end too, and İ is i, not i and a dot (LCB-159).
+export function lettersLowered(value: string): string {
+  return value.replaceAll("Σ", "σ").replaceAll("İ", "i").toLowerCase();
+}
+
+// A shop's name, or the typed part of one, as shop: compares them. As above, İ is i. ς is σ,
+// because a word typed in small letters ends in ς. shopsWhere (shops.ts) folds a stored name the
+// same way in SQL.
+export function shopNameFolded(value: string): string {
+  return value.replaceAll("İ", "i").toLowerCase().replaceAll("ς", "σ");
 }
 
 // Whether a typed value holds a control character Scryfall keeps in the word it touches,

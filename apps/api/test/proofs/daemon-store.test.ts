@@ -19,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { crc32 } from "node:zlib";
@@ -60,10 +60,18 @@ import {
   type TestStockLine,
 } from "../search-fixtures";
 import { SnapshotFile } from "./daemon-store-snapshot";
-import { StandInPostgres, type Settings } from "./daemon-store-targets";
+import { StandInPostgres, type Settings, type Target } from "./daemon-store-targets";
+
+/** One way to write a part of a database address, and what it means if the builder takes it. */
+interface Way {
+  at?: string;
+  query?: string;
+  settings: Settings;
+  takes?: string;
+}
 
 const FULL = process.env.LCB_PROOFS === "full";
-vi.setConfig({ testTimeout: FULL ? 600_000 : 30_000 });
+vi.setConfig({ testTimeout: FULL ? 1_800_000 : 30_000 });
 const gate = daemonTestGate("test/proofs/daemon-store.test.ts");
 
 const MAX_FRAME = 16 << 20;
@@ -1245,37 +1253,128 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
 });
 
 describe.skipIf(gate.skip)("the snapshot builder's database", () => {
-  it("is the site's when the URL names the server, user and database", async () => {
-    const postgres = new StandInPostgres(gate.requireBinary());
+  let postgres: StandInPostgres;
+
+  beforeAll(async () => {
+    postgres = new StandInPostgres(gate.requireBinary());
     await postgres.start();
+  });
+
+  afterAll(() => postgres.stop());
+
+  // Each entry is one way to write a part, or to leave it out for the settings beside the
+  // address to fill in, and says whether the builder takes it.
+  it("is the site's and its imports', or it refuses an address that leaves a part to chance", async () => {
     const { port, folder: dir } = postgres;
-    const [tcp, local] = [`127.0.0.1:${port}`, `host=${dir}&port=${port}`];
-    const wrong = { PGHOST: "/nowhere", PGPORT: "1", PGUSER: "someone", PGDATABASE: "other" };
-    const settings: Settings[] = [wrong];
-    if (FULL)
-      for (let some = 0; some < 15; some++)
-        settings.push(Object.fromEntries(Object.entries(wrong).filter((_, k) => some & (1 << k))));
-    try {
-      for (const [server, url] of [
-        ["tcp", `postgresql://ann@${tcp}/cards`],
-        ["tcp", `postgres://ann:pass@localhost:${port}/cards`],
-        ["tcp", `postgresql://a%6en@${tcp}/ca%72ds`],
-        ["tcp", `postgresql://${tcp}/cards?user=ann`],
-        ["socket", `postgresql:///cards?${local}&user=ann`],
-        ["socket", `postgresql://ann@/cards?${local}`],
-        ["socket", `postgresql://ann@localhost/cards?${local}`],
-        ["socket", `postgresql://ann@${encodeURIComponent(dir)}:${port}/cards`],
-      ] as const) {
-        const target = { server, user: "ann", database: "cards" };
-        for (const some of settings)
-          expect([url, some, await postgres.targets(url, some)]).toEqual([
-            url,
-            some,
-            [target, target, target],
-          ]);
+    const own = userInfo().username;
+    const local = `host=${dir}&port=${port}`;
+    const elsewhere = { PGHOST: "/nowhere", PGPORT: "1" };
+    const here = { PGPORT: `${port}` };
+    const servers: Way[] = [
+      { at: `127.0.0.1:${port}`, settings: elsewhere, takes: "tcp" },
+      { at: `localhost:${port}`, settings: elsewhere, takes: "tcp" },
+      { at: `${encodeURIComponent(dir)}:${port}`, settings: elsewhere, takes: "socket" },
+      { query: local, settings: elsewhere, takes: "socket" },
+      { at: "localhost", query: local, settings: elsewhere, takes: "socket" },
+      // As lcb-verify.sh does.
+      { settings: { ...here, PGHOST: dir }, takes: "socket" },
+      { settings: { ...here, PGHOST: "127.0.0.1" }, takes: "tcp" },
+      { query: `port=${port}`, settings: { PGHOST: dir, PGPORT: "1" }, takes: "socket" },
+      { settings: here },
+      { settings: { ...here, PGHOST: "" } },
+      { settings: { ...here, PGHOST: `${dir}:${port}` } },
+      { settings: { ...here, PGHOST: `127.0.0.1:1,127.0.0.1:${port}` } },
+      { at: `:${port}`, settings: { ...here, PGHOST: dir } },
+      // The site takes PGPORT here, and the imports the port after localhost.
+      { at: "localhost:1", query: `host=${dir}`, settings: here },
+      { at: `localhost:${port}`, query: `host=${dir}`, settings: here, takes: "socket" },
+      { at: `${encodeURIComponent(dir)}:${port}`, query: "port=1", settings: {} },
+    ];
+    const someone = { PGUSERNAME: "someone", PGUSER: "someone", USER: "someone" };
+    const users: Way[] = [
+      { at: "ann@", settings: someone, takes: "ann" },
+      { at: "a%6en:secret@", settings: someone, takes: "ann" },
+      { query: "user=ann", settings: someone, takes: "ann" },
+      { at: "ben@", query: "user=ann", settings: someone, takes: "ann" },
+      { settings: { USER: own }, takes: own },
+      { at: ":secret@", settings: { USER: own }, takes: own },
+      { settings: { USER: own, PGUSER: "", PGUSERNAME: "" }, takes: own },
+      { settings: { PGUSER: own }, takes: own },
+      { settings: { USER: own, PGUSERNAME: own }, takes: own },
+      { settings: {} },
+      { settings: { USER: "someone" } },
+      { settings: { USER: own, PGUSER: "someone" } },
+      { settings: { USER: own, PGUSERNAME: "someone" } },
+      { at: ":secret@", settings: { PGUSER: own, PGUSERNAME: "someone" } },
+      // The imports take ann for the server.
+      { at: "ann:12#secret@", settings: someone },
+      { at: "ann:12%23secret@", settings: someone, takes: "ann" },
+    ];
+    const other = { PGDATABASE: "other" };
+    const databases: Way[] = [
+      { at: "/cards", settings: other, takes: "cards" },
+      { at: "/ca%72ds", settings: other, takes: "cards" },
+      { at: "/cards", query: "database=cards", settings: other, takes: "cards" },
+      { at: "/other", query: "database=cards", settings: {} },
+      { query: "database=cards", settings: {} },
+      { settings: { PGDATABASE: "cards" } },
+      { at: "/", settings: {} },
+      { settings: {} },
+    ];
+    const ways = servers.flatMap((server) =>
+      users.flatMap((user) => databases.map((database) => ({ server, user, database }))),
+    );
+    // Without LCB_PROOFS=full, at least two parts are written the first way.
+    const firsts = [servers[0], users[0], databases[0]];
+    const some = ways.filter(
+      (way) => Object.values(way).filter((w) => firsts.includes(w)).length > 1,
+    );
+    for (const { server, user, database } of FULL ? ways : some) {
+      const query = [server, user, database].flatMap((part) => part.query ?? []).join("&");
+      const url = `postgresql://${user.at ?? ""}${server.at ?? ""}${database.at ?? ""}?${query}`;
+      const settings = { ...server.settings, ...user.settings, ...database.settings };
+      const { said, ...asked } = await postgres.targets(url, settings);
+      if (server.takes && user.takes && database.takes) {
+        const target = { server: server.takes, user: user.takes, database: database.takes };
+        const all = { builder: target, site: target, imports: target };
+        expect({ url, settings, ...asked }).toEqual({ url, settings, ...all });
+        continue;
       }
-    } finally {
-      await postgres.stop();
+      expect({ url, settings, asked: asked.builder }).toEqual({ url, settings, asked: undefined });
+      const missing = [
+        !server.takes && (server.at && server.query ? "names two ports" : "names no server"),
+        !user.takes && "names no user",
+        user.at?.includes("#") && "has a # before the database",
+        !database.takes && "names no database",
+        !database.takes && database.query && "has a database setting",
+      ];
+      expect(
+        missing.some((part) => part && said.includes(part)),
+        said,
+      ).toBe(true);
+      expect(said).toContain("postgresql://user@host:5432/database");
+      expect(said).not.toContain("secret");
     }
+  });
+
+  it.each<[string, (port: number) => string, Target | undefined]>([
+    [
+      "the URL ends in a space, which the imports read as part of the name",
+      (port) => `postgresql://ann@127.0.0.1:${port}/cards `,
+      { server: "tcp", user: "ann", database: "cards" },
+    ],
+    [
+      "the host setting is a list of no hosts, which neither can read",
+      (port) => `postgresql://ann@127.0.0.1:${port}/cards?host=,`,
+      undefined,
+    ],
+    [
+      "the port isn't one, which neither can read",
+      (port) => `postgresql://ann@127.0.0.1:${port}/cards?port=${port},${port}`,
+      undefined,
+    ],
+  ])("is the site's when %s", async (_, given, target) => {
+    const { builder, site } = await postgres.targets(given(postgres.port));
+    expect({ builder, site }).toEqual({ builder: target, site: target });
   });
 });

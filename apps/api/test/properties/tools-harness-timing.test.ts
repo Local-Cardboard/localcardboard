@@ -8,7 +8,7 @@ import { join } from "node:path";
 import fc from "fast-check";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
-import { DaemonConnection } from "@/db/search/daemon-connection";
+import { DaemonConnection, MESSAGES } from "@/db/search/daemon-connection";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { API_ROOT } from "@/tools/api-paths";
 import { hasRealPostgres, type TestDatabase } from "../db";
@@ -68,13 +68,11 @@ describe.runIf(hasRealPostgres)("on a slow machine", () => {
   }, 120_000);
 
   // Slow deck reads were 1.2 s sleeps under a 1.5 s limit, so losing 300 ms failed the test
-  // (#1167). A queued card request had 200 real ms for its place to open (#1166).
+  // (#1167). A queued card or deck request had 200 real ms for its place to open (#1166).
   it("the tests of a full connection pool pass as they do on a fast one", async () => {
-    // Not "lets a deck burst through after a short pause", which fails on one: it still has
-    // 200 real ms.
     const gate = pools.named("answers searches while slow deck reads fill the deck pool's gate");
-    const burst = pools.named(
-      "lets a card burst through after a short pause and frees abandoned places",
+    const bursts = ["card", "deck"].map((kind) =>
+      pools.named(`lets a ${kind} burst through after a short pause and frees abandoned places`),
     );
     await fc.assert(
       fc.asyncProperty(
@@ -83,7 +81,7 @@ describe.runIf(hasRealPostgres)("on a slow machine", () => {
         fc.integer({ min: 10, max: 20 }),
         async (somewhat, far) => {
           await slower(somewhat, () => gate.run());
-          await slower(far, () => burst.run());
+          for (const burst of bursts) await slower(far, () => burst.run());
         },
       ),
       runs(2),
@@ -169,7 +167,9 @@ describe("the search daemon's hang test", () => {
           write(frame: Buffer) {
             const { id, op } = JSON.parse(frame.toString("utf8", 4)) as { id: number; op: string };
             if (op !== "meta" || !tables) return;
-            const reply = Buffer.from(JSON.stringify({ id, ok: true, ...tables }));
+            const reply = Buffer.from(
+              JSON.stringify({ id, ok: true, messages: MESSAGES, ...tables }),
+            );
             const head = Buffer.alloc(4);
             head.writeUInt32LE(reply.length, 0);
             setTimeout(() => connection.take(socket, Buffer.concat([head, reply])), loadMs());
@@ -205,9 +205,8 @@ describe.runIf(hasRealPostgres)("the search daemon's tests", () => {
   it("each find the once-a-minute warning unused, in every order", async () => {
     const tests = [
       collected.named("answers from Postgres by default, warning once a minute"),
-      collected.named(
-        "answers from Postgres and says once a minute that the daemon ran out of time",
-      ),
+      collected.named("answers from Postgres and says once a minute why the second reader failed"),
+      collected.named("gives Postgres the rest and says so once a minute"),
       collected.named("fails with the daemon's error when LCB_SEARCH_FALLBACK is off"),
       collected.named("leaves a search in a caller's transaction to Postgres"),
     ];

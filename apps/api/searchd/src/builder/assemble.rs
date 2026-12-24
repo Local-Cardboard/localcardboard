@@ -8,7 +8,7 @@ use super::{index, order};
 use crate::format::Counts;
 use crate::intern::remap;
 use crate::layout::{
-    CardSections, STR_HOLDS_KS, STR_HOLDS_MINUS, STR_NOT_ASCII, TRI_FALSE, TRI_TRUE,
+    CardSections, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII, TRI_FALSE, TRI_TRUE,
 };
 use crate::loaded::pool_find;
 use crate::{Result, bail, trigram};
@@ -41,8 +41,8 @@ pub fn string_flags(bytes: &[u8], off: &[u32]) -> Vec<u8> {
             if !s.is_ascii() {
                 flags |= STR_NOT_ASCII;
             }
-            if s.contains(['\u{212a}', '\u{17f}']) {
-                flags |= STR_HOLDS_KS;
+            if s.contains(['\u{212a}', '\u{130}']) {
+                flags |= STR_LOWERS_TO_ASCII;
             }
             if s.contains('\u{2212}') {
                 flags |= STR_HOLDS_MINUS;

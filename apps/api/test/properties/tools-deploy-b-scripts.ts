@@ -1,20 +1,11 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gitFixtureEnv } from "../git-fixture";
 
 /** The repository's root, whose scripts and guides these tests run as they are. */
 export const REPO = join(import.meta.dirname, "../../../..");
 
 export const repoFile = (path: string) => readFileSync(join(REPO, path), "utf8");
-
-/** For Git repositories a test makes. A commit starts no work that outlives it (#1166). */
-export const gitEnv = (): NodeJS.ProcessEnv => ({
-  ...gitFixtureEnv(),
-  GIT_CONFIG_COUNT: "1",
-  GIT_CONFIG_KEY_0: "maintenance.auto",
-  GIT_CONFIG_VALUE_0: "false",
-});
 
 /** Runs Bash and gives its exit status and everything it printed. */
 export function bash(

@@ -56,9 +56,10 @@ function typeOf(schema: JsonSchema, depth: number): string {
     return keys ? `Partial<Record<${typeOf(keys, depth)}, ${value}>>` : `Record<string, ${value}>`;
   }
   const required = new Set(schema.required);
+  // Without quotes, a name that starts with a digit is unreadable (1a) or another name (1e3).
   const fields = Object.entries(properties).map(
     ([key, value]) =>
-      `${comment(value.description, pad)}${pad}${/^\w+$/.test(key) ? key : JSON.stringify(key)}${required.has(key) ? "" : "?"}: ${typeOf(value, depth + 1)};`,
+      `${comment(value.description, pad)}${pad}${/^[A-Za-z_]\w*$/.test(key) ? key : JSON.stringify(key)}${required.has(key) ? "" : "?"}: ${typeOf(value, depth + 1)};`,
   );
   return `{\n${fields.join("\n")}\n${"  ".repeat(depth)}}`;
 }

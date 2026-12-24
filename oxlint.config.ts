@@ -294,7 +294,7 @@ export default defineConfig({
       // statement sent after its transaction ends), an async function where a plain
       // callback goes, and a switch that misses a case. Not typescript-eslint's presets:
       // tried Nov 18, 2026, their 164 findings were noise but for one.
-      files: ["**/*.{ts,tsx,mts}"],
+      files: ["**/*.{ts,tsx,mts,cts}"],
       rules: {
         ...at(
           "error",

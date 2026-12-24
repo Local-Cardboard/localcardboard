@@ -79,8 +79,12 @@ export interface SearchShop extends FoundShop {
 
 export const hasFittingCopy: SQL = sql`matching.scryfall_id IN (SELECT fitting.scryfall_id FROM fitting)`;
 
+// For the results kept, which hold every result with a fitting copy: FULL JOIN finds what
+// LEFT JOIN would, but can't go over every price again for each result, as with market prices
+// (engine.ts, findCards). Pick the kept ones before the join. A filter on them after it would
+// let Postgres make it a LEFT JOIN again.
 export function joinLowestShopPrice(result: SQL): SQL {
-  return sql`LEFT JOIN (
+  return sql`FULL JOIN (
       SELECT result, min(shop_price) AS price FROM fitting GROUP BY result
     ) AS lowest_shop ON lowest_shop.result = ${result}`;
 }

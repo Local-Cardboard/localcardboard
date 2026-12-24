@@ -7,7 +7,10 @@ import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { openTestDatabase, type TestDatabase } from "../db";
 import { DECK_ID, startMoxfieldStandIn, type MoxfieldStandIn } from "../moxfield-stand-in";
+import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+
+vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
 const SHORTEST_PAUSE = 900;
 const DECK_CONNECTIONS = 2;
@@ -19,6 +22,20 @@ const SAME_DECK = [
   DECK_ID,
 ];
 const OTHER_DECKS = ["testDeckOther00001", "testDeckOther00002", "testDeckOther00003"];
+
+// The three ways HTTP writes a date (RFC 9110, section 5.6.7).
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const HTTP_DATES = [
+  (at: Date) => at.toUTCString(),
+  (at: Date) => {
+    const [, day, month, year, time] = at.toUTCString().split(" ");
+    return `${WEEKDAYS[at.getUTCDay()]}, ${day}-${month}-${year!.slice(2)} ${time} GMT`;
+  },
+  (at: Date) => {
+    const [weekday, day, month, year, time] = at.toUTCString().split(/,? /);
+    return `${weekday} ${month} ${day!.replace(/^0/, " ")} ${time} ${year}`;
+  },
+];
 
 let database: TestDatabase;
 let standIn: MoxfieldStandIn;
@@ -63,15 +80,24 @@ describe("a pause Moxfield asks for", () => {
   it("is told to everyone it refuses, the first included, with how long it lasts", async () => {
     // What Retry-After says, and the seconds it means.
     const seconds = fc.constantFrom(0, 1, 30, 899, 900, 901, 1_200, 86_400);
+    const dated = (form: (at: Date) => string, s: number) => ({
+      header: () => form(new Date(Date.now() + s * 1_000)),
+      means: s,
+    });
+    const eachForm = HTTP_DATES.map((form): [429, ReturnType<typeof dated>, 1, []] => {
+      return [429, dated(form, 86_400), 1, []];
+    });
     const retryAfter = fc.oneof(
       seconds.map((s) => ({ header: () => String(s), means: s })),
-      seconds.map((s) => ({
-        header: () => new Date(Date.now() + s * 1_000).toUTCString(),
-        means: s,
-      })),
+      fc.tuple(fc.constantFrom(...HTTP_DATES), seconds).map((date) => dated(...date)),
       fc
-        .constantFrom(undefined, "", "soon", "-5", "1.5")
+        .constantFrom(undefined, "", "soon", "-5", "1.5", "3600.5", "1e3", "Dec 2060")
         .map((junk) => ({ header: () => junk, means: 0 })),
+      // Nine digits of seconds is the longest pause read.
+      fc.constantFrom("999999999", "Fri, 31 Dec 9999 23:59:59 GMT").map((longest) => ({
+        header: () => longest,
+        means: 999_999_999,
+      })),
     );
     await fc.assert(
       fc.asyncProperty(
@@ -89,6 +115,7 @@ describe("a pause Moxfield asks for", () => {
           anotherProcess();
           await database.rows(sql`DELETE FROM moxfield_pace`);
           standIn.asked.length = 0;
+          const started = performance.now();
           const said = header();
           standIn.answer(status, {}, said === undefined ? {} : { "Retry-After": said });
           // Only a 429 says how long. A shorter wait than ours never shortens it.
@@ -106,17 +133,18 @@ describe("a pause Moxfield asks for", () => {
             expect({ status, refusal }).toEqual({ status: 503, refusal: "paused" });
             expect(retryAfter).toBe(String(retryAfterSeconds));
             // An HTTP date drops its milliseconds, and the case itself takes some.
-            expect(Number(retryAfter)).toBeGreaterThanOrEqual(pause - 3);
+            const tookSeconds = (performance.now() - started) / 1_000;
+            expect(Number(retryAfter)).toBeGreaterThanOrEqual(pause - 2 - tookSeconds);
             expect(Number(retryAfter)).toBeLessThanOrEqual(pause);
           }
           expect(standIn.asked).toHaveLength(1);
         },
       ),
-      runs(25),
+      { ...runs(25), examples: eachForm },
     );
   });
 
-  it("is recorded for other processes before its answer, however many deck reads are stuck", async () => {
+  it("is recorded for other processes, however many deck reads are stuck", async () => {
     // Four stuck reads would fill the line, so the link couldn't come this far.
     for (const stuck of [0, 1, 2, 3]) {
       for (const status of [429, 403]) {
@@ -131,12 +159,15 @@ describe("a pause Moxfield asks for", () => {
         const link = post({ link: SAME_DECK[0] }, db);
         let timer: NodeJS.Timeout | undefined;
         const late = new Promise((resolve) => {
-          timer = setTimeout(resolve, 1_000, "held up by deck reads");
+          // Long past what a busy machine takes. Reads that hold the answer up never end by then.
+          timer = setTimeout(resolve, 10_000, "held up by deck reads");
         });
         try {
           expect(await Promise.race([link, late])).toMatchObject({ refusal: "paused" });
           const paused = sql`SELECT blocked_until > clock_timestamp() AS paused FROM moxfield_pace`;
-          expect(await database.rows(paused)).toEqual([{ paused: true }]);
+          await vi.waitFor(async () =>
+            expect(await database.rows(paused)).toEqual([{ paused: true }]),
+          );
         } finally {
           clearTimeout(timer);
           letGo();

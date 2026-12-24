@@ -25,6 +25,7 @@ const PRINTINGS = 3_000;
 const SETS = 20;
 const JOKES = 60;
 const COPIES = PRINTINGS;
+const PRICES = 2 * PRINTINGS;
 const SHOPS = ["test-downtown", "test-midtown", "test-oklahoma-city"];
 
 interface PlanNode {
@@ -76,12 +77,15 @@ async function planOf(db: Db, text: string, pageSize = 175): Promise<PlanNode[]>
   return withInner(plan).filter((node) => node["Actual Loops"] > 0);
 }
 
-const resultsOf = (plan: PlanNode[]) =>
-  plan.find((node) => node["Subplan Name"] === "CTE results")!["Actual Rows"];
+const resultsStep = (plan: PlanNode[]) =>
+  plan.find((node) => node["Subplan Name"] === "CTE results")!;
+const resultsOf = (plan: PlanNode[]) => resultsStep(plan)["Actual Rows"];
 
 describe.skipIf(!hasRealPostgres)("the work a search does", () => {
   beforeAll(async () => {
-    // Two printings a card, three an artwork, and a stock line a printing on average.
+    // Two printings a card, three an artwork, and a stock line a printing on average, spread
+    // over three of every four. Postgres expects few printings to have few stock lines then,
+    // and with more lines each it never chose the plans that loop.
     const printings = Array.from({ length: PRINTINGS }, (_, n) => {
       const joke = n < JOKES;
       return madePrinting(printingIdOf(n), Math.floor(n / 2), {
@@ -97,7 +101,7 @@ describe.skipIf(!hasRealPostgres)("the work a search does", () => {
       });
     });
     const stock = Array.from({ length: COPIES }, (_, n) =>
-      copyOf(printings[n - (n % 3)]!.id, SHOPS[n % 3]!, {
+      copyOf(printings[n % 4 === 3 ? n - 1 : n]!.id, SHOPS[n % 3]!, {
         finish: n % 2 === 0 ? "foil" : "nonfoil",
         shopPrice: `${(n % 7) + 1}.00`,
       }),
@@ -121,22 +125,12 @@ describe.skipIf(!hasRealPostgres)("the work a search does", () => {
     ...["o:flying", "f:vintage", "is:nonfoil", "usd>0", "lang:en", "-is:promo"],
   ];
   const MISJUDGED = ["r:common", "year>2000", "id:g"];
-  // Of these alone it expects as many as it finds. A pick by price is asked of these: where
-  // it expects few, it works every price out again for each printing.
-  const EXPECTED = ["game:paper", "t:elf", "year>2000"];
   const anyOf = (...values: string[]) => fc.constantFrom(...values);
-  const asked = fc.oneof(
-    fc.record({
-      words: fc.uniqueArray(anyOf(...BROAD), { minLength: 1, maxLength: 6 }),
-      prefer: anyOf("best", "oldest", "promo"),
-      order: anyOf("name", "color", "released", "shopprice"),
-    }),
-    fc.record({
-      words: anyOf(...EXPECTED).map((word) => [word]),
-      prefer: anyOf("best", "usd-low", "usd-high"),
-      order: anyOf("name", "usd"),
-    }),
-  );
+  const asked = fc.record({
+    words: fc.uniqueArray(anyOf(...BROAD), { minLength: 1, maxLength: 6 }),
+    prefer: anyOf("best", "oldest", "promo", "usd-low", "usd-high"),
+    order: anyOf("name", "color", "released", "shopprice", "usd"),
+  });
   // The lists a statement may only read whole, a few times each.
   const LISTS = ["matching", "fitting", "results", "kept", "shown", "placed", "shown_shop"];
   const FEW = 10;
@@ -167,12 +161,12 @@ describe.skipIf(!hasRealPostgres)("the work a search does", () => {
           expect(loops("card_printing"), `${text}: card_printing`).toBeLessThan(lookups);
           // Expecting few shops to show, Postgres may look each one up apart.
           expect(loops("shop"), `${text}: shop`).toBeLessThan(FEW + SHOPS.length * pageSize);
-          // An order by price alone looks one up for each result, which beat a join.
-          if (order !== "usd" || prefer !== "best" || unique === "prints") {
-            expect(loops("card_price"), `${text}: card_price`).toBeLessThan(FEW);
-          }
-          const picks = plan.filter((node) => node["Node Type"] === "Unique");
-          expect(picks.length, `${text}: picks`).toBe(unique === "prints" ? 0 : 1);
+          // No step goes over a list of prices again for each printing or result.
+          const steps = plan.map((node) => `${node["Node Type"]} ${readBy(node)}`);
+          const longest = plan.findIndex((node) => readBy(node) > FEW * PRICES);
+          expect(steps[longest], text).toBeUndefined();
+          const picks = resultsStep(plan)["Node Type"] === "Unique";
+          expect(picks, `${text}: picks`).toBe(unique !== "prints");
         },
       ),
       {
@@ -185,6 +179,9 @@ describe.skipIf(!hasRealPostgres)("the work a search does", () => {
           // Postgres expects one printing of these and finds nearly all.
           [{ words: MISJUDGED, prefer: "best", order: "name" }, "cards", 1, "include:unstocked"],
           [{ words: [...MISJUDGED, "c:g"], prefer: "best", order: "name" }, "cards", 175, ""],
+          [{ words: MISJUDGED, prefer: "usd-high", order: "name" }, "cards", 175, ""],
+          [{ words: MISJUDGED, prefer: "best", order: "usd" }, "prints", 175, ""],
+          [{ words: MISJUDGED, prefer: "best", order: "shopprice" }, "cards", 175, ""],
         ],
       },
     );

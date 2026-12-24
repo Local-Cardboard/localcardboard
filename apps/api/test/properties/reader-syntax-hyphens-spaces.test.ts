@@ -38,6 +38,13 @@ describe("two hyphens together", () => {
 });
 
 describe("a non-breaking hyphen", () => {
+  // A search's reading, where the text of what was skipped shows a hyphen as typed.
+  const shown = (typed: string) => {
+    const { text: _, skipped, ...reading } = read(typed);
+    const plain = (text: string) => text.replaceAll(NON_BREAKING, "-");
+    return { ...reading, skipped: skipped.map((part) => ({ ...part, text: plain(part.text) })) };
+  };
+
   it("reads exactly as a hyphen where no other hyphen is beside it (#616)", () => {
     const text = joined(
       [
@@ -53,9 +60,7 @@ describe("a non-breaking hyphen", () => {
         const swapped = typed.replace(/(?<![-\u2011])-(?![-\u2011])/g, () =>
           swap[hyphen++ % swap.length] ? NON_BREAKING : "-",
         );
-        const { text: _, ...plain } = read(typed);
-        const { text: __, ...reading } = read(swapped);
-        expect(reading, JSON.stringify(swapped)).toEqual(plain);
+        expect(shown(swapped), JSON.stringify(swapped)).toEqual(shown(typed));
       }),
       {
         ...runs(400),

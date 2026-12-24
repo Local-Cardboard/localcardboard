@@ -215,8 +215,9 @@ async function processTicks(): Promise<Map<number, { group: number; ticks: numbe
   for (const pid of pids) {
     try {
       // The fields after the name in brackets, from the 3rd (state): pgrp is the 5th,
-      // utime and stime the 14th and 15th.
-      const fields = (await readFile(`/proc/${pid}/stat`, "utf8")).split(") ")[1]!.split(" ");
+      // utime and stime the 14th and 15th. The name can hold brackets of its own.
+      const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+      const fields = /^.*\) (.*)/s.exec(stat)![1]!.split(" ");
       ticks.set(Number(pid), {
         group: Number(fields[2]),
         ticks: Number(fields[11]) + Number(fields[12]),

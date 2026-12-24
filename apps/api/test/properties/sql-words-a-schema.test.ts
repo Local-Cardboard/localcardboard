@@ -33,6 +33,8 @@ afterAll(async () => {
   try {
     await resetShops(database);
     await resetScryfall(database);
+    // A publication left here would decide what a later file's searches answer from.
+    await database.db.execute(sql`DELETE FROM search_publication`);
   } finally {
     await database.close();
   }
@@ -84,7 +86,7 @@ describe("the search publication", () => {
           const [stored] = await rows<{ published: string; generation: string | null }>(
             tx,
             sql`UPDATE search_publication SET ${sql.join(set, sql`, `)}
-              RETURNING published_revision AS published, generation`,
+              RETURNING published_revision::text AS published, generation`,
           );
           const published = write.published === KEPT ? start.published : write.published;
           const given = write.generation === KEPT ? start.generation : write.generation;
@@ -372,7 +374,7 @@ describe("an exact name of one or two letters", () => {
           );
           return explained!["QUERY PLAN"][0].Plan;
         });
-        expect(JSON.stringify(plan)).toContain("card_printing_folded_flavor_name_idx");
+        expect(JSON.stringify(plan)).toContain("card_printing_flavor_name_idx");
         const folded = names.map((flavor) =>
           flavor
             .toLowerCase()

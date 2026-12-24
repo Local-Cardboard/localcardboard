@@ -1,9 +1,12 @@
 # Each line: the config, the invariant TLC must then report broken, a name, text in the model and what
 # replaces it.
-SearchSlotsFixed.cfg	NoIdlePlace	the place is given back before Postgres's count drops	limit == Limit(IF CountsFirst THEN after ELSE postgres)	limit == Limit(postgres)
+SearchSlots.cfg	NoIdlePlace	the place is given back before Postgres's count drops	limit == Limit(after)	limit == Limit(postgres)
 SearchSlots.cfg	EveryPlaceIsHeld	a woken player isn't counted	/\ active' = left + WokenBy(left, limit)	/\ active' = left
 SearchSlots.cfg	WithinTheLimits	Postgres takes a search past its limit	/\ state[p] = "daemon" /\ postgres < PostgresSlots	/\ state[p] = "daemon"
 SearchSlots.cfg	WithinTheLimits	release wakes one player too many	LET free == IF limit > left THEN limit - left ELSE 0	LET free == IF limit > left THEN limit - left + 1 ELSE 0
 SearchSlots.cfg	SharedReadGoesOn	a full Postgres sends back only the player who asked	IF q = p \/ q \in sharing THEN then	IF q = p THEN then
 SearchSlots.cfg	OpenGroupsWait	an empty group stays open	/\ open' = IF others = {} THEN [open EXCEPT ![AskOf(p)] = 0] ELSE open	/\ open' = open
 SearchSlots.cfg	LineIsWaiting	a shared read leaves its group in line	/\ line' = SelectSeq(line, LAMBDA q : q \notin others)	/\ line' = line
+SearchSlots.cfg	FullLineKeepsTheFirst	a full line takes nobody	full == Len(line) >= MaxWaiting /\ ahead = Len(line)	full == Len(line) >= MaxWaiting
+SearchSlots.cfg	InOrder	a search sent back joins the end	ahead == Cardinality({i \in 1..Len(line) : line[i] < p})	ahead == Len(line)
+SearchSlotsFour.cfg	EveryoneIsAnswered	a player waits on for a read that found Postgres full	[] read[b] = "full" -> "retry"	[] read[b] = "full" -> "sharing"

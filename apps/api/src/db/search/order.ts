@@ -75,10 +75,12 @@ const ORDERS: Record<string, Order> = {
   cmc: { keys: [sql`mana_value`], printing: sql`${cardPrinting.faceManaValue}[1] AS mana_value` },
   // Printings released the same day go by set code, then collector number as order:set
   // reads it (plst J22-493 as 22493, after TDC-217; #164), in the direction, as
-  // Scryfall's are reversed with it. Scryfall's order of sets there has no rule we could
-  // find (soc 3 before sos 159, but stx 322 before pstx 148s).
+  // Scryfall's are reversed with it, a number with no digits too (sld SCTLR). Scryfall's
+  // order of sets there has no rule we could find (soc 3 before sos 159, but stx 322
+  // before pstx 148s).
   released: {
     keys: [sql`released_at`, sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER],
+    missing: "highest",
   },
   // A card with no power or toughness counts as below every one, and one with no EDHREC
   // rank as above every rank, as on Scryfall (#141).
@@ -103,8 +105,8 @@ const ORDERS: Record<string, Order> = {
   rarity: { keys: [sql`rarity_place`], printing: sql`${printingRarityPlace} AS rarity_place` },
   // By set code, A to Z, not by release date or name; a set's printings by their
   // collector number (COLLECTOR_NUMBER_ORDER), all in the direction, as Scryfall's are
-  // reversed with it (#142, #164).
-  set: { keys: [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER] },
+  // reversed with it, a number with no digits too (#142, #164).
+  set: { keys: [sql`set_code COLLATE "C"`, ...COLLECTOR_NUMBER_ORDER], missing: "highest" },
   // By the printing's artist, every face's, as Scryfall names them in one, folded as a
   // name is; a printing with no artist first, and last with direction:desc (#142).
   artist: {

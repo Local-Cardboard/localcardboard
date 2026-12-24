@@ -41,9 +41,9 @@ const url = "https://api.scryfall.com/bulk-data/default_cards";
 
 describe("Scryfall client", () => {
   it("names the app, its version and a contact in the User-Agent", () => {
-    expect(appVersion).toBe("0.5.10");
+    expect(appVersion).toBe("0.5.11");
     expect(userAgent).toBe(
-      "LocalCardboard/0.5.10 (+https://localcardboard.com; contact@localcardboard.com)",
+      "LocalCardboard/0.5.11 (+https://localcardboard.com; contact@localcardboard.com)",
     );
   });
 

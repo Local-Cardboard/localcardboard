@@ -1,6 +1,7 @@
 import {
   escapesAsRead,
   foldAeLigature,
+  lettersLowered,
   marksAsRead,
   nameLettersAsRead,
   nameWordAsMatched,
@@ -8,7 +9,7 @@ import {
 } from "@/db/fold";
 import type { ColourValue } from "@/lib/search/colours";
 import { readValue } from "@/lib/search/read";
-import type { Comparison, Part, Term } from "@/lib/search/reader";
+import { SPACE, type Comparison, type Part, type Term } from "@/lib/search/reader";
 import { readNumberValue, type Side, type StatValue } from "@/lib/search/stats";
 import { asNameWord, canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
 import type { Tables } from "./daemon-client";
@@ -231,16 +232,14 @@ export function nameAsSpaced(text: string): string {
 // hold as typed (suggest.ts).
 export function markedWords(text: string): string[] {
   return text
-    .split(/\s+/)
+    .split(SPACE)
     .map((word) => nameWordAsMatched(marksAsRead(word)))
     .filter((word) => /[^a-z0-9]/.test(word));
 }
 
+// As squashed_tag_name in Postgres folds a tag's name, whose digits are 0 to 9 alone.
 export function squashTag(value: string): string {
-  return value
-    .normalize("NFD")
-    .toLowerCase()
-    .replace(/[^\p{Alphabetic}\p{Nd}]/gu, "");
+  return lettersLowered(value.normalize("NFD")).replace(/[^\p{Alphabetic}0-9]/gu, "");
 }
 
 export function dayOfIso(iso: string): number {
@@ -253,9 +252,11 @@ export function dayOfIso(iso: string): number {
   return era * 146097 + doe - 719468;
 }
 
+// As pg_trgm splits a text: ² and ½ are no part of a word, and a vowel mark that Unicode
+// counts as alphabetic is.
 function trigramSet(text: string): Set<string> {
   const out = new Set<string>();
-  for (const [word] of text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
+  for (const [word] of text.toLowerCase().matchAll(/[\p{Alphabetic}\p{Nd}]+/gu)) {
     const characters = [" ", " ", ...word, " "];
     for (let i = 0; i + 3 <= characters.length; i++) out.add(characters.slice(i, i + 3).join(""));
   }
@@ -292,7 +293,7 @@ function namedSets(sets: SetTable, values: readonly string[]): number[] {
   const lookups = values.map((v) => {
     const code = straightQuoteMarks(v);
     return {
-      code: code.toLowerCase(),
+      code: lettersLowered(code),
       name: squashedSetValue(code),
       nickname: setNicknameOf(code),
     };
@@ -337,9 +338,9 @@ function setCodesShow(tables: Tables, value: string): boolean {
       const printingCode = foldAeLigature(valueAsRead("s", v));
       const code = straightQuoteMarks(printingCode);
       return {
-        typedCode: v.toLowerCase(),
-        printingCode: printingCode.toLowerCase(),
-        setCode: code.toLowerCase(),
+        typedCode: lettersLowered(v),
+        printingCode: lettersLowered(printingCode),
+        setCode: lettersLowered(code),
         setName: squashedSetValue(code),
         nickname: setNicknameOf(code),
       };

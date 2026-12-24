@@ -26,9 +26,9 @@ export function changeOf({
 }: RepoComparison) {
   const git = (...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
   // --no-renames lists a moved file under its old path too, so code moved out of a
-  // watched folder still counts.
-  const diffed = git("diff", "--no-renames", "--name-only", base, ...(head ? [head] : []));
-  const untracked = head ? "" : git("ls-files", "--others", "--exclude-standard");
+  // watched folder still counts. Without -z Git writes a name such as é.ts in quotes.
+  const diffed = git("diff", "--no-renames", "--name-only", "-z", base, ...(head ? [head] : []));
+  const untracked = head ? "" : git("ls-files", "-z", "--others", "--exclude-standard");
   const messages = git("log", "--format=%B", `${base}..${head ?? "HEAD"}`);
   // The base can still have the API at the root. Check both sides of a move
   // against the same API-relative paths, including untracked files.
@@ -42,7 +42,7 @@ export function changeOf({
   }
   return {
     changedFiles: `${diffed}${untracked}`
-      .split("\n")
+      .split("\0")
       .filter(Boolean)
       .map((path) => path.replace(/^apps\/api\//, "")),
     apiFileAt,

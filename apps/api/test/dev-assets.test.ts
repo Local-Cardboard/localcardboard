@@ -4,8 +4,8 @@ import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { type SQL, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { createHttpClient } from "@/lib/http-client";
 import { isScryfall, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
@@ -208,6 +208,18 @@ function makeHandler(fakeFetch: typeof fetch = noNetwork, scryfallPace?: Scryfal
   });
 }
 
+// Calls `run` once the second request has read its printing from Postgres and joined the first.
+function onSecondRead(run: () => void) {
+  const execute = database.db.execute.bind(database.db);
+  let reads = 0;
+  const spy = vi.spyOn(database.db, "execute").mockImplementation((async (query: SQL) => {
+    const found = await execute(query);
+    if (++reads === 2) setImmediate(run);
+    return found;
+  }) as never);
+  onTestFinished(() => spy.mockRestore());
+}
+
 async function readJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
 }
@@ -385,6 +397,7 @@ describe("dev card asset server", () => {
       await fetchReady;
       return webpResponse(webpBytes);
     });
+    onSecondRead(releaseFetch);
 
     const url = `http://127.0.0.1:3011/images/${BOLT_M11_ID}/display.webp`;
     const first = handle(new Request(url));
@@ -392,9 +405,6 @@ describe("dev card asset server", () => {
     const concurrent = handle(
       new Request(`http://127.0.0.1:3011/images/${BOLT_M11_ID}/0/display.webp`),
     );
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    releaseFetch();
-
     const [res1, res2] = await Promise.all([first, concurrent]);
     expect(res1.status).toBe(200);
     expect(res2.status).toBe(200);
@@ -1246,40 +1256,13 @@ describe("dev card asset server", () => {
       });
     });
 
-    const originalExecute = database.db.execute.bind(database.db);
-    let executeCount = 0;
-    let notifySecondDbDone!: () => void;
-    const secondDbDone = new Promise<void>((resolve) => {
-      notifySecondDbDone = resolve;
-    });
-    const spy = vi.spyOn(database.db, "execute").mockImplementation(((
-      ...args: Parameters<Db["execute"]>
-    ) => {
-      executeCount += 1;
-      const current = executeCount;
-      // Drizzle runs the query again on each then, so both waits share one run.
-      const promise = Promise.resolve(originalExecute(...args));
-      if (current === 2) {
-        void promise.finally(() => notifySecondDbDone());
-      }
-      return promise;
-    }) as Db["execute"]);
-
-    let res1: Response;
-    let res2: Response;
-    try {
-      const first = handle(new Request(`http://127.0.0.1:3011/rulings/${BOLT_M11_ID}`));
-      await firstStarted;
-      const concurrent = handle(
-        new Request(`http://127.0.0.1:3011/rulings/${BOLT_LEA_ID}?refresh=1`),
-      );
-      await secondDbDone;
-      await new Promise((resolve) => setImmediate(resolve));
-      releaseFirst();
-      [res1, res2] = await Promise.all([first, concurrent]);
-    } finally {
-      spy.mockRestore();
-    }
+    onSecondRead(releaseFirst);
+    const first = handle(new Request(`http://127.0.0.1:3011/rulings/${BOLT_M11_ID}`));
+    await firstStarted;
+    const concurrent = handle(
+      new Request(`http://127.0.0.1:3011/rulings/${BOLT_LEA_ID}?refresh=1`),
+    );
+    const [res1, res2] = await Promise.all([first, concurrent]);
 
     expect(res1.status).toBe(200);
     expect(res2.status).toBe(200);

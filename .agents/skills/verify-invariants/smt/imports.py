@@ -12,7 +12,7 @@ broken version, and exits 1 if any of them misbehaves.
   apps/api/src/lib/safety-brake.ts. The real function runs both sides of each limit in
   apps/api/test/proofs/imports.test.ts.
 - Moxfield slot: two calls start at least a second apart, whichever servers send them, unless
-  a server stops for over two seconds just before it sends. Stands for claimMoxfieldSlot and
+  a server stops for over five seconds just before it sends. Stands for claimMoxfieldSlot and
   finishMoxfieldSlot in apps/api/src/lib/moxfield/pace.ts, and claimSlot in gate.ts.
 - Pause after a 429: the shared pause is as long as the client that got the 429 waits. Stands
   for createHttpClient in apps/api/src/lib/http-client/index.ts and pause in scryfall-pace.ts.
@@ -171,22 +171,23 @@ def constant(file, name):
     return int(found.group(1).replace("_", ""))
 
 
-# The Moxfield slot, from the moment of one server's claim. It sends only if MAX_WAIT hasn't
-# passed since it began to wait, which was before the claim. `stopped` is how long the
+# The Moxfield slot, from the moment of one server's claim. It sends only if MAX_CLAIM hasn't
+# passed since it asked for the claim, which was before the claim. `stopped` is how long the
 # process stops between that check and the request. The next claim, by any server, waits for
 # the lease, or for GAP after the call is recorded as finished.
 TIMEOUT = constant("http-client/moxfield.ts", "TIMEOUT_MS")
 LEASE = constant("moxfield/pace.ts", "LEASE_MS")
-MAX_WAIT = constant("moxfield/gate.ts", "MAX_WAIT_MS")
+MAX_CLAIM = constant("moxfield/gate.ts", "MAX_CLAIM_MS")
 GAP = constant("moxfield/gate.ts", "GAP_MS")
 SECOND = 1000
-SPARE = LEASE - MAX_WAIT - SECOND
+SPARE = LEASE - MAX_CLAIM - SECOND
+APART = LEASE - MAX_CLAIM - TIMEOUT
 
 sent, stopped, ended, finished, next_sent = Ints("sent stopped ended finished next_sent")
 slot = [
     0 <= sent,
     0 <= stopped,
-    sent <= MAX_WAIT + stopped,
+    sent <= MAX_CLAIM + stopped,
     sent <= ended,
     ended <= sent + TIMEOUT,
     ended <= finished,
@@ -202,9 +203,16 @@ must_fail(
     [*slot, stopped <= SPARE + 1],
     next_sent - sent >= SECOND,
 )
-# A call sent late can outlive its lease, so two calls may be open at once. The rule is one
-# request per second, which that doesn't break.
-must_fail("moxfield: calls never overlap", [*slot, stopped == 0], next_sent >= ended)
+prove(
+    f"moxfield: calls never overlap if no server stops for over {APART} ms",
+    [*slot, stopped <= APART],
+    next_sent >= ended,
+)
+must_fail(
+    f"moxfield: nor after a stop of {APART + 1} ms",
+    [*slot, stopped <= APART + 1],
+    next_sent >= ended,
+)
 
 
 # The pause after a 429. A client that is asked to wait for longer than MAX_RETRY_AFTER gives

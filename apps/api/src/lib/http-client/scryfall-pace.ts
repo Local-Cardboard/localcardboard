@@ -49,7 +49,7 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
     for (let wait = time - now(); wait > 0; wait = time - now()) await sleep(wait);
   }
 
-  async function pausedUntil(): Promise<number> {
+  async function readFolder(): Promise<{ pausedUntil: number; done: string[] }> {
     const names = await readdir(dir);
     const at = now();
     const ends: number[] = [];
@@ -65,13 +65,12 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
         else ends.push(end);
       }
     }
-    await Promise.all(done.map((name) => rm(join(dir, name), { force: true })));
-    return Math.max(0, ...ends);
+    return { pausedUntil: Math.max(0, ...ends), done: done.map((name) => join(dir, name)) };
   }
 
   const turnFiles = (first: number, span: number) =>
     Array.from({ length: span }, (_, index) => join(dir, `turn-${first + index}`));
-  const giveBack = (files: string[]) => Promise.all(files.map((file) => rm(file, { force: true })));
+  const remove = (files: string[]) => Promise.all(files.map((file) => rm(file, { force: true })));
 
   function firstOpenTurn(): number {
     const at = now();
@@ -84,12 +83,12 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
       const files = turnFiles(first, span);
       const made = await makeEach(files);
       if (made < span) {
-        await giveBack(files.slice(0, made));
+        await remove(files.slice(0, made));
         first += made + 1;
       } else if (now() - first * TURN_MS < SEND_WINDOW_MS) {
         return first;
       } else {
-        await giveBack(files);
+        await remove(files);
         first = firstOpenTurn();
       }
     }
@@ -111,10 +110,14 @@ export function createScryfallPace(options: ScryfallPaceOptions): ScryfallPace {
     async send(request) {
       await mkdir(dir, { recursive: true });
       for (let span = 1; ;) {
-        await sleepUntil(await pausedUntil());
+        const { pausedUntil, done } = await readFolder();
+        await remove(done);
+        await sleepUntil(pausedUntil);
         const first = await claimTurns(span);
         await sleepUntil(first * TURN_MS);
-        if ((await pausedUntil()) > now()) continue;
+        // Nothing is waited for between this check and the request, so a pause another
+        // process writes meanwhile isn't missed.
+        if ((await readFolder()).pausedUntil > now()) continue;
         if (now() < (first + span - 1) * TURN_MS + SEND_WINDOW_MS) return request();
         span++;
       }

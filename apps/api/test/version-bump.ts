@@ -8,6 +8,7 @@ const TOOLS_EXEMPTION = "no version bump: tools only";
 // client for unrelated hosts, and Moxfield has its own transport.
 const REQUEST_FILES = new Set([
   "src/lib/version.ts",
+  "src/lib/http-client/http-date.ts",
   "src/lib/http-client/index.ts",
   "src/lib/http-client/scryfall-pace.ts",
   "src/lib/http-client/scryfall-refusal.ts",
@@ -17,6 +18,7 @@ const REQUEST_FILES = new Set([
   "src/imports/tags.ts",
   "src/imports/rulings.ts",
   "src/imports/set-symbols.ts",
+  "src/db/set-symbols.ts",
   "src/tools/scryfall-get.ts",
   "src/tools/scryfall-search.ts",
   "src/tools/dev-assets.ts",

@@ -86,13 +86,20 @@ describe("the TypeScript project of a file", { timeout: 60_000 }, () => {
       "apps/new",
     );
     const folder = fc.constantFrom("deep", "[id]", "(shop)", "x.y", "_own", "test", "a b");
-    const ending = fc.constantFrom("ts", "tsx", "mts", "d.mts", "d.ts", "test.ts");
+    const ending = fc.constantFrom("ts", "tsx", "mts", "cts", "d.mts", "d.ts", "test.ts");
     const path = fc
       .tuple(start, fc.array(folder, { maxLength: 3 }), ending)
       .map(([from, folders, end]) => [from, ...folders, `new.${end}`].filter(Boolean).join("/"));
-    // The root project takes only .ts files from .github, and no dot folder's files otherwise.
-    const github = fc.constantFrom(".github/new.ts", ".github/scripts/deep/new.ts");
-    const file = fc.oneof({ weight: 9, arbitrary: path }, { weight: 1, arbitrary: github });
+    // TypeScript passes over a folder that starts with a dot. The root project names those
+    // that hold code of ours. .claude links to .agents.
+    const dotted = fc
+      .tuple(
+        fc.constantFrom(".github", ".agents/skills/new"),
+        fc.array(folder, { maxLength: 2 }),
+        fc.constantFrom("ts", "mts", "cts"),
+      )
+      .map(([from, folders, end]) => [from, ...folders, `new.${end}`].join("/"));
+    const file = fc.oneof({ weight: 5, arbitrary: path }, { weight: 1, arbitrary: dotted });
     // TypeScript refuses to list a project with no files.
     write(Object.fromEntries(PROJECTS.map((project) => [join(project, "always.ts"), ""])));
     await fc.assert(
@@ -246,7 +253,9 @@ describe("the root's checks", { timeout: 60_000 }, () => {
       )
       .map(([name, folder, [end, text]]) => ({ folder: posix.join(name, folder), end, text }));
     await fc.assert(
-      fc.asyncProperty(fc.array(file, { minLength: 5, maxLength: 20 }), async (files) => {
+      fc.asyncProperty(fc.array(file, { minLength: 5, maxLength: 20 }), async (some) => {
+        // Always one that every check would report.
+        const files = [{ folder: "agent/tools", end: "ts", text: BAD.mts[0]! }, ...some];
         write(
           Object.fromEntries(
             files.map(({ folder, end, text }, n) => [

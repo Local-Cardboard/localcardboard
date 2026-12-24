@@ -120,6 +120,16 @@ describe("priorOf", () => {
     expect(priorOf(1200, true, "Island")).toBe(1200);
     expect(priorOf(null, false, "Island")).toBeNull();
   });
+
+  // The ranker takes the logarithm of the rank plus 50, which never ends for -50 or less.
+  // Scryfall sends no rank below zero today.
+  it("reads a rank below zero as no rank", () => {
+    expect(priorOf(0, false, "Storm Crow")).toBe(0);
+    for (const rank of [-1, -50, -1000]) {
+      expect(priorOf(rank, false, "Storm Crow")).toBeNull();
+      expect(priorOf(rank, true, "Island")).toBe(5);
+    }
+  });
 });
 
 describe("firstCharMask", () => {

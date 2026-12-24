@@ -224,8 +224,8 @@ const SAME_DAY = "2026-10-19";
 const collectorNumbers = fc.oneof(
   fc.constantFrom("1", "2", "9", "10", "63", "184", "305", "J22-493", "TDC-217", "84a", "a84"),
   fc.constantFrom("001", "★", "†", "118", "118†", "118†s", "118s", "118-", "118A", "é", "Z"),
-  // A run of digits past 2,147,483,647 fails every new: search, so these are cut up.
   fc.constantFrom("999999999-999999999-999999999", "1111-".repeat(7), "a-b", "T"),
+  fc.constantFrom("2147483648", "20261231001", "9".repeat(30)),
   fc
     .array(fc.constantFrom("0", "1", "2", "9", "-", "a", "B", "★", "†"), {
       minLength: 1,
@@ -695,8 +695,8 @@ describe("layout:", () => {
 });
 
 describe("order:released", () => {
-  // Every digit as one number, one with none last either way. Then the number with its
-  // symbols as spaces, then as printed, byte by byte.
+  // Every digit as one number, one with none after them. Then the number with its symbols as
+  // spaces, then as printed, byte by byte.
   const inOrder = (printings: readonly Made[], direction: "asc" | "desc") => {
     const bytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
     const plain = (number: string) =>
@@ -706,7 +706,7 @@ describe("order:released", () => {
       const before = bytes(a.released, b.released) || bytes(a.set, b.set);
       if (before) return way * before;
       const [x, y] = [digitsOf(a.number), digitsOf(b.number)];
-      if (!x !== !y) return x ? -1 : 1;
+      if (!x !== !y) return x ? -way : way;
       const byNumber = x === y ? 0 : BigInt(x) < BigInt(y) ? -1 : 1;
       const then = bytes(plain(a.number), plain(b.number)) || bytes(a.number, b.number);
       return way * (byNumber || then);
@@ -720,16 +720,7 @@ describe("order:released", () => {
       await engines.each(async (read, name) => {
         const options = `order:released direction:${direction}`;
         const { printings } = await read(`date=${SAME_DAY}`, { options });
-        // The daemon lists a number with no digits first with direction:desc, where
-        // Postgres lists it last.
-        const unlike = new Set(
-          direction === "desc" ? sameDay.filter((each) => !digitsOf(each.number)) : [],
-        );
-        const alike = (numbers: number[]) =>
-          numbers.filter((n) => ![...unlike].some((each) => each.n === n));
-        expect(alike(printings as number[]), `${name}, ${options}`).toEqual(
-          alike(inOrder(sameDay, direction)),
-        );
+        expect(printings, `${name}, ${options}`).toEqual(inOrder(sameDay, direction));
       });
     }
 

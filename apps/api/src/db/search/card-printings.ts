@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet, digitalPrinting } from "@/db/schema";
-import { cardKey, cardKeyOf, isShown } from "@/db/shown-printings";
+import { cardKey, cardKeyOf, isShown, isShownPrinting } from "@/db/shown-printings";
 import { isCurrent, ownSetIsOne } from "./set-lookup";
 import { hasPromoType } from "./sql-helpers";
 
@@ -70,11 +70,11 @@ const joke = alias(cardPrinting, "joke");
 // without an acorn stamp, a sticker sheet or a token that isn't silver-bordered (the
 // Happy Holidays Treasure); or it is a playtest card, in any set; or it is
 // silver-bordered and not a token (the Secret Lair Ponies; Unstable's tokens aren't).
-// The set is the printing's own.
+// The set is the printing's own. A joke printing Scryfall has dropped makes no card a joke.
 const playtest = hasPromoType("playtest", joke);
 const funnySet = sql`${cardSet.setType} = 'funny'`;
 const inFunnySet = ownSetIsOne(joke, funnySet);
-const jokePrinting = sql`${joke.legalities}->>'vintage' = 'not_legal' AND (
+const jokePrinting = sql`${isShownPrinting(joke)} AND ${joke.legalities}->>'vintage' = 'not_legal' AND (
   (${inFunnySet}
     AND NOT (${joke.typeLine} ILIKE '%attraction%' AND ${joke.securityStamp} IS DISTINCT FROM 'acorn')
     AND ${joke.typeLine} NOT ILIKE '%stickers%'
@@ -106,10 +106,10 @@ const jokeCardsWithIds = jokeCards(sql`${joke.oracleId} IS NOT NULL AND ${jokePr
 export const funnyCard: SQL = sql`(${cardPrinting.oracleId} IS NOT NULL
   AND ${cardPrinting.oracleId} IN (${jokeCardsWithIds}))`;
 
-// Every printing of a card one of whose printings lists related cards, as Scryfall's
+// Every printing of a card one of whose shown printings lists related cards, as Scryfall's
 // is:related finds. EXISTS, not IN: a printing with no oracle ID would put a
 // null in the list, and -is:related would find nothing.
 const related = alias(cardPrinting, "related");
 export const relatedCard = sql`EXISTS (SELECT FROM ${cardPrinting} AS related
-  WHERE ${related.oracleId} = ${cardPrinting.oracleId}
+  WHERE ${related.oracleId} = ${cardPrinting.oracleId} AND ${isShownPrinting(related)}
     AND ${related.presentFields} @> ARRAY['all_parts']::text[])`;

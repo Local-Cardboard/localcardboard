@@ -41,8 +41,9 @@ export function selector() {
   const cwd = mkdtempSync(join(tmpdir(), "lcb-ci-selector-"));
   const env = {
     ...gitFixtureEnv(),
-    // GitHub's runners use this locale. In some others, a-z holds letters with accents too.
-    LC_ALL: "C.UTF-8",
+    // Here a-z holds letters with accents too, where this locale is installed. GitHub's runners
+    // use C.UTF-8 today.
+    LC_ALL: "en_US.UTF-8",
   };
   const git = (args: string[], input = "") =>
     execFileSync("git", args, { cwd, env, input, encoding: "utf8", stdio: "pipe" }).trim();
@@ -75,8 +76,8 @@ export function selector() {
           : >"$GITHUB_OUTPUT"
           (set -e; . ./step.sh) >/dev/null 2>&1
           local status=$?
-          mapfile -t outputs <"$GITHUB_OUTPUT"
-          echo "$k $status \${outputs[*]}"
+          outputs=$(tr '\\n' ' ' <"$GITHUB_OUTPUT")
+          echo "$k $status $outputs"
         done 3<cases
       }
       for share in 0 1 2 3; do some "$share" & done

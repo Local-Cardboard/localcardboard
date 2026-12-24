@@ -2,11 +2,13 @@ import { sql } from "drizzle-orm";
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkStock, systemdImportService } from "@/tools/check-stock";
+import { sendStockAlerts } from "@/tools/send-stock-alerts";
 import { connectForImport } from "@/db/client";
 import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
+import type { ImportDb } from "@/db/staging";
 import { importStockFile } from "@/lib/stock-import";
 import { hasRealPostgres, resetShops } from "./db";
 import { withTestDatabase } from "./import-helpers";
@@ -24,7 +26,11 @@ beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "stock-check-"));
   services.clear();
 });
-afterEach(() => rmSync(directory, { recursive: true, force: true }));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  rmSync(directory, { recursive: true, force: true });
+});
 
 const downtown = "test-downtown";
 const midtown = "test-midtown";
@@ -285,6 +291,32 @@ it.runIf(hasRealPostgres)(
 );
 
 it.runIf(hasRealPostgres)(
+  "a delivery saved while the check waits on the import service is not missed",
+  async () => {
+    await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+    const status = await connectForImport().withSession((db) =>
+      checkStock(db, {
+        ...settings(),
+        service: async () => {
+          await importStockFile(database.db, downtown, file("2026-11-01T12:01:00.250Z"));
+          return "unavailable" as const;
+        },
+      }),
+    );
+    expect(status).toMatchObject({
+      issue: "unconfirmed",
+      receivedAt: new Date("2026-11-01T12:01:00.250Z"),
+    });
+    await publish("a");
+    expect((await check(downtown, "2026-11-01T12:06:00Z")).issue).toBeNull();
+    expect(events()).toMatchObject([
+      { event: "alert", issue: "unconfirmed" },
+      { event: "recovery" },
+    ]);
+  },
+);
+
+it.runIf(hasRealPostgres)(
   "leaves incident history alone if new saves keep replacing the one being checked",
   async () => {
     await check();
@@ -343,6 +375,43 @@ it("distinguishes a missing file and a rejected save and never copies error text
   );
 });
 
+// The run is logged failed with the file's date, and a healthy rerun is logged unchanged, which
+// doesn't count as a save.
+it.each([
+  ["the loaded file", "2026-11-01T11:00:00Z"],
+  ["an older file", "2026-11-01T10:00:00Z"],
+])("reports no failed save when %s loses its connection on a rerun", async (_, rerun) => {
+  await importStockFile(database.db, downtown, file("2026-11-01T11:00:00Z"));
+  await publish("a");
+  expect((await check()).issue).toBeNull();
+  const lost = new Error("Connection terminated unexpectedly");
+  const drops = (): ImportDb => {
+    let sessions = 0;
+    return {
+      withSession: (work) =>
+        database.db.withSession((db, stage) => {
+          if (sessions++) return work(db, stage);
+          const select = vi.fn().mockThrow(lost);
+          return work(
+            new Proxy(db, { get: (on, key) => (key === "select" ? select : Reflect.get(on, key)) }),
+            stage,
+          );
+        }),
+    };
+  };
+  const loseConnection = () => importStockFile(drops(), downtown, file(rerun));
+  expect(await loseConnection()).toMatchObject({ status: "failed", error: lost.message });
+  expect((await check(downtown, "2026-11-01T12:06:00Z")).issue).toBeNull();
+  expect((await importStockFile(database.db, downtown, file(rerun))).status).toBe("unchanged");
+  expect((await check(downtown, "2026-11-01T12:11:00Z")).issue).toBeNull();
+  expect(events()).toEqual([]);
+
+  // Nor does it hide a newer file's rejection.
+  await importStockFile(database.db, downtown, file("2026-11-01T11:30:00Z", "broken"));
+  await loseConnection();
+  expect((await check(downtown, "2026-11-01T12:16:00Z")).issue).toBe("failed-save");
+});
+
 it("ignores another route and another shop, then one retry can cover both shops", async () => {
   const empty = file("2026-11-01T06:00:00Z");
   await importStockFile(database.db, midtown, empty);
@@ -365,6 +434,137 @@ it("ignores a check that started before an already recorded missed delivery", as
   await check(downtown, "2026-11-01T11:59:59.999Z");
   await check();
   expect(events()).toMatchObject([{ event: "alert", issue: "missed" }]);
+});
+
+describe("after the clock is set back", () => {
+  const deliver = async (date: string) => {
+    await importStockFile(database.db, downtown, file(date));
+    await publish("a");
+  };
+  const importAt = async (now: string, path: string) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+    const { status } = await importStockFile(database.db, downtown, path);
+    vi.useRealTimers();
+    return status;
+  };
+  // What the receiver gets from the sender's next twenty runs.
+  let sendingFrom = Date.parse("2027-01-01T00:00:00Z");
+  const sent = async () => {
+    vi.spyOn(console, "log").mockReturnValue(undefined);
+    const notices: string[] = [];
+    for (let minute = 0; minute < 20; minute++)
+      await sendStockAlerts({
+        directory,
+        url: "http://127.0.0.1/",
+        now: new Date((sendingFrom += 60_000)),
+        send: async (_, init) => {
+          const { state, alert_uid: uid } = JSON.parse(init!.body as string);
+          notices.push(`${state} ${uid}`);
+          return new Response();
+        },
+      });
+    return notices;
+  };
+  // The alert_uid of the nth incident recorded.
+  const uid = (nth: number) => `stock:test-downtown:${events()[2 * nth - 2].id}`;
+
+  it("onto a record's own time, still sends the change", async () => {
+    const at = "2026-11-01T12:01:00.000Z";
+    await check(downtown, at);
+    await deliver("2026-11-01T10:00:00Z");
+    await check(downtown, at);
+    expect(events()).toMatchObject([
+      { event: "alert", checkedAt: at },
+      { event: "recovery", checkedAt: at },
+    ]);
+    expect(await sent()).toEqual([`alerting ${uid(1)}`, `ok ${uid(1)}`]);
+  });
+
+  it("by a month, records a recovery and the next missed delivery right away", async () => {
+    // A check on a clock that ran a month ahead.
+    const ahead = "2026-12-01T12:01:00.000Z";
+    await check(downtown, ahead);
+    await deliver("2026-11-01T10:00:00Z");
+    expect((await check(downtown, "2026-11-01T12:01:00Z")).issue).toBeNull();
+    const missed = "2026-11-02T12:01:00.000Z";
+    expect((await check(downtown, missed)).issue).toBe("missed");
+    expect(events()).toMatchObject([
+      { event: "alert", checkedAt: ahead },
+      { event: "recovery", checkedAt: "2026-11-01T12:01:00.000Z" },
+      { event: "alert", checkedAt: missed, due: "2026-11-02" },
+    ]);
+    expect(await sent()).toEqual([`alerting ${uid(1)}`, `ok ${uid(1)}`, `alerting ${uid(2)}`]);
+  });
+
+  it("by a month, still finds the deliveries that a file dated ahead keeps out", async () => {
+    expect(await importAt("2026-12-01T12:00:00Z", file("2026-12-01T10:00:00Z"))).toBe("succeeded");
+    await publish("a");
+    expect((await check(downtown, "2026-12-01T12:01:00Z")).issue).toBeNull();
+    for (const day of ["02", "03"]) {
+      const delivery = file(`2026-11-${day}T10:00:00Z`);
+      expect(await importAt(`2026-11-${day}T12:00:00Z`, delivery)).toBe("failed");
+      expect((await check(downtown, `2026-11-${day}T12:01:00Z`)).issue).toBe("missed");
+    }
+    const alert = { event: "alert", issue: "missed", due: "2026-11-02" };
+    expect(events()).toMatchObject([alert]);
+    // The date comes, and the next file loads again.
+    expect(await importAt("2026-12-02T12:00:00Z", file("2026-12-02T10:00:00Z"))).toBe("succeeded");
+    await publish("b");
+    expect((await check(downtown, "2026-12-02T12:01:00Z")).issue).toBeNull();
+    expect(events()).toMatchObject([alert, { event: "recovery" }]);
+  });
+
+  it("by a month, clears a rejected file dated ahead once another one loads", async () => {
+    const broken = (date: string) => file(date, "broken", "broken.json");
+    expect(await importAt("2026-12-01T12:00:00Z", broken("2026-12-01T10:00:00Z"))).toBe("failed");
+    await database.rows(sql`UPDATE import_run SET started_at = now() + interval '1 month',
+      finished_at = now() + interval '1 month'`);
+    expect((await check(downtown, "2026-12-01T12:01:00Z")).issue).toBe("failed-save");
+    expect(await importAt("2026-11-02T12:00:00Z", file("2026-11-02T10:00:00Z"))).toBe("succeeded");
+    await publish("a");
+    expect((await check(downtown, "2026-11-02T12:01:00Z")).issue).toBeNull();
+    expect((await check(downtown, "2026-11-03T12:01:00Z")).issue).toBe("missed");
+    expect(events()).toMatchObject([
+      { event: "alert", issue: "failed-save" },
+      { event: "recovery" },
+      { event: "alert", issue: "missed", due: "2026-11-03" },
+    ]);
+    // Nor does it hide the next rejection.
+    expect(await importAt("2026-11-03T12:05:00Z", broken("2026-11-03T12:04:00Z"))).toBe("failed");
+    expect((await check(downtown, "2026-11-03T12:06:00Z")).issue).toBe("failed-save");
+  });
+
+  it("onto the time of an older record, gives the new alert its own ID", async () => {
+    const first = "2026-11-02T12:01:00.000Z";
+    await check(downtown, first);
+    await deliver("2026-11-01T10:00:00Z");
+    await check(downtown, "2026-11-01T12:01:00Z");
+    await check(downtown, first);
+    expect(uid(2)).not.toBe(uid(1));
+    expect(await sent()).toEqual([`alerting ${uid(1)}`, `ok ${uid(1)}`, `alerting ${uid(2)}`]);
+  });
+
+  it("onto the time of an alert whose file was deleted, still sends the new one", async () => {
+    await check();
+    const [before] = await sent();
+    rmSync(join(directory, downtown + ".jsonl"));
+    await check();
+    expect(await sent()).toEqual([`alerting ${uid(1)}`]);
+    expect(before).not.toBe(`alerting ${uid(1)}`);
+  });
+});
+
+// Some editors drop it.
+it("adds its record on a line of its own when the file lost its last line break", async () => {
+  await check();
+  const path = join(directory, downtown + ".jsonl");
+  const kept = readFileSync(path, "utf8").trimEnd();
+  writeFileSync(path, kept);
+  await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
+  await publish("a");
+  await check(downtown, "2026-11-01T12:06:00Z");
+  expect(readFileSync(path, "utf8").startsWith(kept + "\n")).toBe(true);
+  expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
 });
 
 it("counts a rejection that reached the source lock after a save, though its process started first", async () => {

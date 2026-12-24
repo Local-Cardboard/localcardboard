@@ -59,8 +59,14 @@ const weeklyEvent = z.strictObject({
   startsAt: time,
   format: z.enum(eventFormats),
   name: text.optional(),
-  // The most a PostgreSQL integer holds.
-  feeCents: z.int().nonnegative().max(2147483647, "must be at most 2147483647").optional(),
+  feeCents: z
+    .int()
+    .nonnegative()
+    // The most a PostgreSQL integer holds.
+    .max(2147483647, "must be at most 2147483647")
+    // PostgreSQL stores JSON's -0 as 0, and a shop file loaded again would seem changed.
+    .transform((cents) => cents + 0)
+    .optional(),
   note: storable(z.string().min(1).max(200)).optional(),
 });
 

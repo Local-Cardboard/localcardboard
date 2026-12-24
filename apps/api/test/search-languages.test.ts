@@ -90,7 +90,11 @@ describe("lang:", () => {
       { shop: "test-downtown", scryfallId: shock, lang: "zhs" },
       { shop: "test-midtown", scryfallId: shock, lang: "ja" },
     ]);
-    for (const text of ['shock lang:"Simplified Chinese"', "shock lang:zh_cn", "shock LANG:CS"]) {
+    for (const text of [
+      ...['shock lang:"Simplified Chinese"', "shock lang:zh_cn", "shock LANG:CS"],
+      // A non-breaking hyphen beside another is a hyphen too, and U+200B a space (LOC-27, LOC-31).
+      ...["shock lang:zh\u2011\u2011cn", 'shock lang:"zh\u200bcn"'],
+    ]) {
       expect(await shown(text), text).toEqual(shockAt("test-downtown"));
     }
     for (const text of ["shock lang:jpn", "shock lang:ja-jp", "shock lang=ja"]) {

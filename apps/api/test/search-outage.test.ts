@@ -1,5 +1,7 @@
+import dns from "node:dns";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
+import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as card } from "@/app/api/cards/[cardKey]/route";
 import { answerOrRefuse } from "@/app/api/daemon-failure";
@@ -9,9 +11,9 @@ import { GET as printing } from "@/app/api/printings/[printingId]/route";
 import { GET as search } from "@/app/api/search/route";
 import { GET as shops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
-import { closeDbs } from "@/db/client";
-import { causeWithCode, DeadlineExceeded } from "@/db/query";
-import { closeSearchDaemons } from "@/db/search/daemon-client";
+import { closeDbs, getDb } from "@/db/client";
+import { causeWithCode, DeadlineExceeded, readsBefore } from "@/db/query";
+import { closeSearchDaemons, DaemonUnavailable } from "@/db/search/daemon-client";
 import { inContract } from "./contract-check";
 import { hasRealPostgres } from "./db";
 import { privateLatitude, privatePlace } from "./fixtures";
@@ -163,17 +165,26 @@ const refused = ({ what }: Route) => ({
   body: unavailable(what),
 });
 
-// Postgres answers each new connection with this error and closes it.
+// Postgres answers each new connection with this error and closes it, or lets it log in and
+// ends it at the first statement.
 async function whilePostgresRefuses(
-  { code, message }: { code: string; message: string },
+  { code, message, at = "login" }: { code: string; message: string; at?: "login" | "statement" },
   work: (url: string) => Promise<void>,
 ) {
   const fields = Buffer.from(`SFATAL\0VFATAL\0C${code}\0M${message}\0\0`);
   const head = Buffer.from("E\0\0\0\0");
   head.writeInt32BE(fields.length + 4, 1);
   const refusal = Buffer.concat([head, fields]);
+  // AuthenticationOk, then ReadyForQuery.
+  const loggedIn = Buffer.from("R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I", "latin1");
   const postgres = createServer((client) => {
-    client.on("error", () => {}).once("data", () => client.end(refusal));
+    client
+      .on("error", () => {})
+      .once("data", () => {
+        if (at === "login") return client.end(refusal);
+        client.write(loggedIn);
+        client.once("data", () => client.end(refusal));
+      });
   });
   postgres.listen(0, "127.0.0.1");
   await once(postgres, "listening");
@@ -183,6 +194,18 @@ async function whilePostgresRefuses(
   } finally {
     postgres.close();
   }
+}
+
+// Fails every lookup of a host's name, so none leaves this machine.
+function unknownHost() {
+  const lookup = (host: string, _options: unknown, done: (error: Error) => void) =>
+    done(
+      Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), {
+        code: "ENOTFOUND",
+        syscall: "getaddrinfo",
+      }),
+    );
+  vi.spyOn(dns, "lookup").mockImplementation(lookup as unknown as typeof dns.lookup);
 }
 
 async function expectRefused(route: Route, reason: string | RegExp) {
@@ -238,6 +261,39 @@ describe.each(routes)("$contract with no way to reach Postgres", (route) => {
       stub({ DATABASE_URL: url, LCB_SEARCH_SOCKET: "" });
       await expectRefused(route, "Postgres can't be reached (57P03)");
     });
+  });
+
+  it("answers 503 when Postgres stops while it reads", async () => {
+    const message = "terminating connection due to administrator command";
+    await whilePostgresRefuses({ code: "57P01", message, at: "statement" }, async (url) => {
+      stub({ DATABASE_URL: url, LCB_SEARCH_SOCKET: "" });
+      await expectRefused(route, "Postgres can't be reached (57P01)");
+    });
+  });
+
+  it("answers 503 when Postgres refuses the login", async () => {
+    const wrongPassword = { code: "28P01", message: 'password authentication failed for "lcb"' };
+    await whilePostgresRefuses(wrongPassword, async (url) => {
+      stub({ DATABASE_URL: url, LCB_SEARCH_SOCKET: "" });
+      await expectRefused(route, "Postgres can't be reached (28P01)");
+    });
+  });
+
+  it("answers 503 when no machine has the host's name", async () => {
+    unknownHost();
+    stub({
+      DATABASE_URL: "postgresql://lcb:s3cret@nonexistent.invalid/lcb_private",
+      LCB_SEARCH_SOCKET: "",
+    });
+    await expectRefused(route, "Postgres can't be reached (ENOTFOUND)");
+  });
+
+  it("answers 503 and names the settings when the port is mistyped", async () => {
+    stub({
+      DATABASE_URL: "postgresql://lcb:s3cret@127.0.0.1:99999/lcb_private",
+      LCB_SEARCH_SOCKET: "",
+    });
+    await expectRefused(route, "DATABASE_URL or PGPORT must give a port from 1 to 65535");
   });
 
   it.runIf(hasRealPostgres)(
@@ -344,7 +400,9 @@ describe.runIf(hasRealPostgres).each(searches)("GET $route with a bad search set
 // The driver keeps trying for five seconds before it gives up on a full server, so this
 // failure comes without one.
 it("answers 503 when other programs hold every Postgres connection", async () => {
-  const full = Object.assign(new Error("sorry, too many clients already"), { code: "53300" });
+  const full = Object.assign(new Error("sorry, too many clients already"), {
+    ...{ code: "53300", severity: "FATAL" },
+  });
   const failed = new Error("Failed query", { cause: full });
   const what = "The shop list is unavailable";
   const { response, late } = await answerOrRefuse(() => Promise.reject(failed), what);
@@ -356,19 +414,64 @@ it("answers 503 when other programs hold every Postgres connection", async () =>
   expect(errors).toEqual([`${what}: Postgres can't be reached (53300)`]);
 });
 
-it("answers 503 when a host with two addresses refuses both", async () => {
-  const refusal = (address: string) =>
-    Object.assign(new Error(`connect ECONNREFUSED ${address}:5432`), {
-      code: "ECONNREFUSED",
-      syscall: "connect",
-    });
-  const both = Object.assign(new AggregateError([refusal("::1"), refusal("127.0.0.1")]), {
-    code: "ECONNREFUSED",
-  });
-  const failed = new Error("Failed query", { cause: both });
+it.each(["ECONNREFUSED", "ENETUNREACH"])(
+  "answers 503 when a host has two addresses and the first fails with %s",
+  async (first) => {
+    const failure = (code: string, address: string) =>
+      Object.assign(new Error(`connect ${code} ${address}:5432`), { code, syscall: "connect" });
+    const both = Object.assign(
+      new AggregateError([failure(first, "::1"), failure("ECONNREFUSED", "127.0.0.1")]),
+      { code: first },
+    );
+    const failed = new Error("Failed query", { cause: both });
+    const { response } = await answerOrRefuse(() => Promise.reject(failed));
+    expect(response.status).toBe(503);
+    expect(errors).toEqual([`Search is unavailable: Postgres can't be reached (${first})`]);
+  },
+);
+
+it.each([
+  { code: "57P02", severity: "PANIC" },
+  ...["QUERY_TIMEOUT", "SSL_NOT_SUPPORTED"].map((code) => ({ code })),
+  ...["CONNECTION_CLOSED", "CONNECTION_ENDED", "CONNECTION_DESTROYED"].map((code) => ({ code })),
+  ...["ECONNRESET", "EPIPE"].map((code) => ({ code })),
+  ...["ETIMEDOUT", "EHOSTUNREACH"].map((code) => ({ code, syscall: "connect" })),
+  { code: "EAI_AGAIN", syscall: "getaddrinfo" },
+])("answers 503 when Postgres is lost with $code", async (driver) => {
+  const cause = Object.assign(new Error("lost"), driver);
+  const failed = new Error("Failed query", { cause });
   const { response } = await answerOrRefuse(() => Promise.reject(failed));
   expect(response.status).toBe(503);
-  expect(errors).toEqual(["Search is unavailable: Postgres can't be reached (ECONNREFUSED)"]);
+  expect(errors).toEqual([`Search is unavailable: Postgres can't be reached (${driver.code})`]);
+});
+
+// Postgres also ends a session past a time limit that an operator set.
+it.runIf(hasRealPostgres).each([
+  ["57P01", [sql`SELECT pg_terminate_backend(pg_backend_pid())`]],
+  ["25P04", [sql`SET LOCAL transaction_timeout = 20`, sql`SELECT pg_sleep(1)`]],
+])("answers 503 when a real Postgres ends the read's connection with %s", async (code, stop) => {
+  const { response } = await answerOrRefuse(async () => {
+    await readsBefore(
+      getDb(),
+      performance.now() + 5_000,
+    )(async (tx) => {
+      for (const statement of stop) await tx.execute(statement);
+    });
+    throw new Error("still connected");
+  });
+  expect(response.status).toBe(503);
+  expect(errors).toEqual([`Search is unavailable: Postgres can't be reached (${code})`]);
+});
+
+// The daemon's own socket broke, so the line must not blame Postgres.
+it.each(["ECONNRESET", "EPIPE"])("names the daemon when its socket fails with %s", async (code) => {
+  const reason = "the search daemon closed the connection";
+  const cause = Object.assign(new Error(`read ${code}`), { code });
+  const { response } = await answerOrRefuse(() =>
+    Promise.reject(new DaemonUnavailable(reason, { cause })),
+  );
+  expect(response.status).toBe(503);
+  expect(errors).toEqual([`Search is unavailable: ${reason} (said once a minute)`]);
 });
 
 // The driver waits five seconds before it gives up on a connection, so this failure comes

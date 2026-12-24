@@ -49,7 +49,7 @@ export async function answerGo(
   const scryfallId = asked.get("printing") ?? undefined;
   const click = (tx: Db) => recordShopClick(tx, { slug, page, scryfallId });
   // The player still goes to the shop when the click can't be stored, or the shop went off
-  // the list after the lookup. The log counts it.
+  // the list after the lookup. The log counts a click Postgres didn't confirm as lost.
   const stored = await writeBefore(db, deadline, click).catch(() => false);
   return stored ? { response, late: false } : { response, late: false, clickLost: true };
 }

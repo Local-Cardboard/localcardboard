@@ -20,7 +20,7 @@ use crate::query::eval::eval_op;
 use crate::query::ops::Op;
 use crate::query::similarity::{Sim, trigram_set};
 use crate::query::{Clock, Q, get};
-use crate::regex_engine::{Engine, translate};
+use crate::regex_engine::{CHARACTER_NAMES, Engine, translate};
 use crate::testing::{TempDir, blank_sections, open, put_strings};
 
 /// A connection to compare with, or None unless the run asks for these checks.
@@ -80,17 +80,13 @@ fn hold_texts(tx: &mut Transaction, texts: &[String]) {
     .unwrap();
 }
 
-/// A pattern the daemon refuses and PostgreSQL doesn't, which
-/// `test/counterexamples/daemon-query.test.ts` names.
-fn known_difference(said: &str) -> bool {
-    said.contains("Target of repeat operator is invalid")
-}
-
-/// Compares each pattern on each text, and gives how many patterns were `known_difference`.
+/// Compares each pattern on each text. Gives how many patterns with a back reference were
+/// refused here as too complex, though PostgreSQL reads them.
 fn compare_patterns(texts: &[String], patterns: &[String]) -> usize {
     let (_dir, loaded) = holding(texts);
-    let (known, next) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let (refused, next) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let batches: Vec<&[String]> = patterns.chunks(500).collect();
+    let refers = regex::Regex::new(r"\\[1-9]").unwrap();
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
@@ -110,27 +106,26 @@ fn compare_patterns(texts: &[String], patterns: &[String]) -> usize {
                             "m": { "k": "re", "src": pattern, "icase": false } });
                         let got = match found(&loaded, &op) {
                             Ok(rows) => rows,
-                            Err(said) if known_difference(&said) => {
-                                known.fetch_add(1, Relaxed);
-                                continue;
-                            }
                             Err(said) => said
                                 .replace("Fail(\"invalid pattern: ", "invalid regular expression: ")
                                 .replace("\")", "")
                                 .replace(r"\\", r"\"),
                         };
+                        if got != want && got.ends_with("too complex") && refers.is_match(pattern) {
+                            refused.fetch_add(1, Relaxed);
+                            continue;
+                        }
                         assert_eq!(got, want, "{pattern:?}");
                     }
                 }
             });
         }
     });
-    known.into_inner()
+    refused.into_inner()
 }
 
-/// The pieces patterns are made of here. No back-reference, as one that took no part in
-/// a match differs, and no `{,`, which does too.
-const PIECES: [&str; 30] = [
+/// The pieces patterns are made of here.
+const PIECES: [&str; 32] = [
     "a",
     "É",
     "1",
@@ -161,6 +156,8 @@ const PIECES: [&str; 30] = [
     "|",
     "*",
     "{0,1}",
+    "{,",
+    r"\1",
 ];
 
 /// Every text of up to three of these characters.
@@ -176,13 +173,67 @@ fn every_short_pattern_matches_as_postgres_does() {
         .iter()
         .map(|pattern| format!("(?in){pattern}"))
         .collect();
-    let known = compare_patterns(&texts, &patterns);
+    let refused = compare_patterns(&texts, &patterns);
     println!(
-        "{} patterns on {} texts, {known} known",
+        "{} patterns on {} texts, {refused} refused",
         patterns.len(),
         texts.len()
     );
-    assert_eq!(known, 0);
+}
+
+/// A pattern of `count` of these pieces after its options, which closes only what's open, so
+/// that most are well formed.
+fn random_pattern(pieces: &[&str], count: usize, mut below: impl FnMut(usize) -> usize) -> String {
+    let mut pattern = String::from("(?in)");
+    let mut depth = 0;
+    for _ in 0..count {
+        let piece = pieces[below(pieces.len())];
+        if piece == ")" && depth == 0 {
+            continue;
+        }
+        depth += usize::from(piece.starts_with('('));
+        depth -= usize::from(piece == ")");
+        pattern.push_str(piece);
+    }
+    pattern + &")".repeat(depth)
+}
+
+/// Back references in and after every shape of group, on every short text of two letters.
+#[test]
+fn back_references_match_as_postgres_has_them_or_are_refused() {
+    if postgres().is_none() {
+        return;
+    }
+    let pieces = [
+        "a", "b", "[ab]", ".", "(", "(", "(", "(?:", "(?:", ")", ")", ")", "|", "*", "+", "?",
+        "{0}", "{2}", "{1,2}", r"\1", r"\1", r"\2", r"\3", "^", "$",
+    ];
+    // One in five starts with a group beside its own back reference, as `\smr` does. Random
+    // pieces hardly ever make one that a later back reference names.
+    let pairs = [
+        r"^(?:(a+)\1)",
+        r"^(?:(.+)\1b)",
+        r"^(?:b(a|ab)\1)",
+        r"^(?:(a+)\1*)",
+        r"^(?:(b+)\1?)",
+    ];
+    let mut next = random(97);
+    let mut below = |n: usize| next() as usize % n;
+    let patterns: Vec<String> = std::iter::repeat_with(|| {
+        let count = 4 + below(12);
+        let mut pattern = random_pattern(&pieces, count, &mut below);
+        if let Some(pair) = pairs.get(below(pairs.len() * 5)) {
+            pattern.insert_str("(?in)".len(), pair);
+        }
+        pattern
+    })
+    .filter(|pattern| pattern.contains('\\'))
+    .take(300_000)
+    .collect();
+    let texts = joined(&["a", "b"], 6);
+    let refused = compare_patterns(&texts, &patterns);
+    println!("{} back references, {refused} refused", patterns.len());
+    assert!(refused < patterns.len() / 20);
 }
 
 #[test]
@@ -217,24 +268,13 @@ fn random_longer_patterns_match_as_postgres_does() {
         .collect();
     let patterns: Vec<String> = (0..60_000)
         .map(|_| {
-            let mut pattern = String::from("(?in)");
-            let mut depth = 0;
-            for _ in 0..5 + below(10) {
-                let piece = pieces[below(pieces.len())];
-                // Closes only what's open, so that most patterns are well formed.
-                if piece == ")" && depth == 0 {
-                    continue;
-                }
-                depth += usize::from(piece.starts_with('('));
-                depth -= usize::from(piece == ")");
-                pattern.push_str(piece);
-            }
-            pattern + &")".repeat(depth)
+            let count = 5 + below(10);
+            random_pattern(&pieces, count, &mut below)
         })
         .collect();
-    let known = compare_patterns(&texts, &patterns);
+    let refused = compare_patterns(&texts, &patterns);
     println!(
-        "{} patterns on {} texts, {known} known",
+        "{} patterns on {} texts, {refused} refused",
         patterns.len(),
         texts.len()
     );
@@ -258,7 +298,8 @@ fn classes_hold_the_characters_postgres_gives_them() {
          WHERE n NOT BETWEEN 55296 AND 57343",
     )
     .unwrap();
-    // A character with no meaning in this crate's Unicode tables may have one in Postgres's.
+    // A character with no meaning in this crate's Unicode tables may have one in Postgres's,
+    // and versions of Unicode disagree on whether `ʕ` has a case.
     let unassigned = regex::Regex::new(r"^\p{Cn}$").unwrap();
     let mut wrong = Vec::new();
     for (class, same) in [
@@ -269,14 +310,14 @@ fn classes_hold_the_characters_postgres_gives_them() {
         ("[[:space:]]", true),
         ("[[:xdigit:]]", true),
         ("[[:alnum:]]", true),
-        ("[[:alpha:]]", false),
-        ("[[:upper:]]", false),
-        ("[[:lower:]]", false),
+        ("[[:alpha:]]", true),
+        ("[[:upper:]]", true),
+        ("[[:lower:]]", true),
         ("[[:blank:]]", true),
-        ("[[:punct:]]", false),
+        ("[[:punct:]]", true),
         ("[[:cntrl:]]", true),
-        ("[[:print:]]", false),
-        ("[[:graph:]]", false),
+        ("[[:print:]]", true),
+        ("[[:graph:]]", true),
     ] {
         for options in ["(?n)", "(?in)"] {
             let pattern = format!("{options}{class}");
@@ -294,7 +335,7 @@ fn classes_hold_the_characters_postgres_gives_them() {
             let known: Vec<char> = differ
                 .iter()
                 .copied()
-                .filter(|c| !unassigned.is_match(&c.to_string()))
+                .filter(|&c| c != 'ʕ' && !unassigned.is_match(&c.to_string()))
                 .collect();
             println!(
                 "{pattern}: {} of {} differ, {} of them assigned: {:?}",
@@ -311,80 +352,107 @@ fn classes_hold_the_characters_postgres_gives_them() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
-/// Which characters each engine takes for each printable ASCII character a player types,
-/// ignoring case.
+/// Every character with another case, and every printable ASCII one, found in each other.
 #[test]
-fn ascii_letters_fold_as_postgres_folds_them() {
+fn letters_match_their_other_cases_as_in_postgres() {
     let Some(mut client) = postgres() else {
         return;
     };
     let mut tx = client.transaction().unwrap();
-    // Only a character with another case, or one that lowers to another, can match one it isn't.
     let rows = tx
         .query(
             "SELECT chr(n) FROM generate_series(1, 1114111) AS n
              WHERE n NOT BETWEEN 55296 AND 57343
-               AND (n < 128 OR lower(chr(n)) <> chr(n) OR upper(chr(n)) <> chr(n))",
+               AND (n BETWEEN 32 AND 126 OR lower(chr(n)) <> chr(n) OR upper(chr(n)) <> chr(n))",
             &[],
         )
         .unwrap();
     let texts: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
     let (_dir, loaded) = holding(&texts);
     hold_texts(&mut tx, &texts);
-    let mut differ = Vec::new();
-    let mut compare = |tx: &mut Transaction, typed: &str| {
-        let escaped = typed
-            .replace('\\', r"\\")
-            .replace('%', r"\%")
-            .replace('_', r"\_");
-        let ilike: String = tx
-            .query_one(
-                "SELECT string_agg(CASE WHEN body ILIKE '%' || $1 || '%' THEN '1' ELSE '0' END, '' ORDER BY at) FROM held",
-                &[&escaped],
-            )
-            .unwrap()
-            .get(0);
-        let op = json!({ "op": "strcol", "col": "name", "m": { "k": "ilike", "s": typed } });
-        let got = found(&loaded, &op).unwrap();
-        for (i, (got, want)) in got.chars().zip(ilike.chars()).enumerate() {
-            if got != want {
-                differ.push((typed.to_owned(), texts[i].clone(), got == '1'));
+    for typed in &texts {
+        let escaped = if typed.starts_with(|c: char| c.is_ascii_punctuation()) {
+            format!(r"\{typed}")
+        } else {
+            typed.clone()
+        };
+        let plain = json!({ "k": "ilike", "s": typed });
+        let pattern = json!({ "k": "re", "src": escaped, "icase": true });
+        for (matches, m) in [("ILIKE '%' || $1 || '%'", plain), ("~* $1", pattern)] {
+            let ask = format!(
+                "SELECT string_agg(CASE WHEN body {matches} THEN '1' ELSE '0' END, '' ORDER BY at) FROM held"
+            );
+            let want: String = tx.query_one(&ask, &[&escaped]).unwrap().get(0);
+            let got = found(&loaded, &json!({ "op": "strcol", "col": "name", "m": m })).unwrap();
+            let differ: Vec<&String> = (texts.iter().zip(got.chars().zip(want.chars())))
+                .filter(|(_, (got, want))| got != want)
+                .map(|(text, _)| text)
+                .collect();
+            assert!(differ.is_empty(), "{typed:?} {matches}: {differ:?}");
+        }
+    }
+    println!("{} characters", texts.len());
+}
+
+/// Pairs of the ways to write a character, on their own, in brackets and after a group.
+#[test]
+fn escapes_and_brackets_read_as_in_postgres() {
+    if postgres().is_none() {
+        return;
+    }
+    let names = CHARACTER_NAMES
+        .iter()
+        .flat_map(|(_, names)| names.split([' ', '/']));
+    let named = names
+        .chain(["-", "]", "É"])
+        .map(|name| format!("[.{name}.]"));
+    let written = r"
+        a k K s z É 1 0 - ^ ] [ { , && -- ~~ [=a=] [=É=] [=hyphen=] [:alpha:] [:upper:]
+        [:lower:] [:punct:] \d \D \s \S \w \W \y \b \B \e \cA \] \\ \1 \8 \12 \61 \0 \01
+        \061 \0612 \400 \777 \x \x61 \x0061 \x110000 \x7fffffff \x100000061 \xg \u0061 \u61
+        \ud800 \U00000061 \U00110000 (?#x) (?# (?:a) (a) | * + {0,1} {,1} { {1
+    ";
+    let pieces: Vec<String> = (named.clone())
+        .chain(written.split_whitespace().map(str::to_owned))
+        .collect();
+    // PostgreSQL looks a name up only once it has read the next piece, so with two faults it may
+    // name the other one. No unknown name is paired for that reason.
+    let unknown = [
+        "[.ch.]",
+        "[..]",
+        "[.Hyphen.]",
+        "[=ch=]",
+        "[:foo:]",
+        "[:Alpha:]",
+    ];
+    let mut patterns: Vec<String> = (unknown.iter())
+        .flat_map(|name| [format!("(?in)[{name}]"), format!("(?in)[a-{name}]")])
+        .collect();
+    for (at, a) in pieces.iter().enumerate() {
+        patterns.push(format!("(?in)[{a}]"));
+        for (with, b) in pieces.iter().enumerate() {
+            // The names are alike, so only 1 in 16 of the pairs that hold one is tried.
+            if at.min(with) >= named.clone().count() || (at + with) % 16 == 0 {
+                for options in ["(?n)", "(?in)"] {
+                    patterns.push(format!("{options}{a}{b}"));
+                    patterns.push(format!("{options}[{a}{b}]"));
+                    patterns.push(format!("{options}[^{a}{b}]"));
+                    patterns.push(format!("{options}[{a}-{b}]"));
+                    patterns.push(format!("{options}(a){a}{b}"));
+                }
             }
         }
-    };
-    for typed in (b' '..=b'~').map(|b| char::from(b).to_string()) {
-        compare(&mut tx, &typed);
     }
-    println!("ASCII typed, {} texts: {differ:?}", texts.len());
-    let ascii = std::mem::take(&mut differ);
-    let compare = |tx: &mut Transaction, typed: &str| {
-        let want: String = tx
-            .query_one(
-                "SELECT string_agg(CASE WHEN body ILIKE '%' || $1 || '%' THEN '1' ELSE '0' END, '' ORDER BY at) FROM held",
-                &[&typed],
-            )
-            .unwrap()
-            .get(0);
-        let op = json!({ "op": "strcol", "col": "name", "m": { "k": "ilike", "s": typed } });
-        let got = found(&loaded, &op).unwrap();
-        got.chars()
-            .zip(want.chars())
-            .filter(|(a, b)| a != b)
-            .count()
-    };
-    let others: usize = (texts.iter().filter(|text| !text.is_ascii()))
-        .map(|typed| compare(&mut tx, typed))
-        .sum();
-    println!("other letters typed: {others} pairs differ");
-    // The ways they still differ, which test/counterexamples/daemon-query.test.ts names.
-    let expected = [
-        ("I", "İ", false),
-        ("S", "ſ", true),
-        ("i", "İ", false),
-        ("s", "ſ", true),
-    ];
-    let expected = expected.map(|(typed, text, got)| (typed.to_owned(), text.to_owned(), got));
-    assert_eq!(ascii, expected);
+    let mut texts: Vec<String> = ('\u{1}'..='\u{ff}').map(String::from).collect();
+    texts.extend(
+        [
+            "\u{130}", "\u{17f}", "\u{1c5}", "\u{212a}", "½", "٣", "\u{301}", "a\n", "aa", "a1",
+            "aa2",
+        ]
+        .map(String::from),
+    );
+    let refused = compare_patterns(&texts, &patterns);
+    println!("{} patterns, {refused} refused", patterns.len());
 }
 
 #[test]

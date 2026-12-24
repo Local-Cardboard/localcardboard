@@ -133,6 +133,7 @@ async function buildSandbox() {
         releases: names.filter((name) => name.startsWith("release.")).toSorted(),
         unfinished: names.filter((name) => name === "pending" || name === "staged"),
         failed: read("failed"),
+        verified: read("verified"),
         records: { contract: read(CONTRACT), migration: read(MIGRATION) },
         copies: readdirSync(join(home, "copies")),
       };
@@ -220,18 +221,18 @@ const FAULTS = {
   applied: "0".repeat(40),
 };
 type Outcome =
-  | { how: (typeof INTERRUPTIONS)[number]; at: Point; olderUpdater?: boolean }
+  | { how: (typeof INTERRUPTIONS)[number]; at: Point; olderUpdater?: boolean; webNext?: boolean }
   | { how: "dry run" }
   | { how: "fault"; fault: keyof typeof FAULTS };
 
-const SWITCHED = "'mv -Tf pending previous'";
-const USED_UP = `'rm -f ${CONTRACT} ${MIGRATION}'`;
-// The handler's own commands are listed under the exit that started it.
-const EXITS = "'exit 0'";
-const STAGED = `'ln -sT "$release" staged'`;
+const USED_UP = `'rm -rf -- ${CONTRACT} ${MIGRATION}'`;
 const TRAPPED = String.raw`'trap '\''exit 1'\'' TERM INT'`;
 const VERIFYING = `'touch "$release/verifying"'`;
 const VERIFIED = `'rm "$1/verifying"'`;
+// The exit handler's own commands are listed under the exit that started it.
+const EXITS = "'exit 0'";
+const RECEIPT = "'mv -Tf verified.next verified'";
+const CLEARED = "'rm -f failed'";
 const CHECKED_CANDIDATE = `'"$verify" run places -- "$here/check.sh" --candidate'`;
 
 describe.runIf(linux)("the dev updater", () => {
@@ -246,11 +247,6 @@ describe.runIf(linux)("the dev updater", () => {
   // need their record until a switch has passed its live check, and a build command's own status
   // 75 is no wait (#1106).
   it("leaves one whole release running, its fallback and nothing else, wherever an update stops", async () => {
-    // Interrupted here, a release's folder stays on disk with no link to it, so no later run
-    // deletes it: before its link is made, or after a switch if the exit handler can't end.
-    const lost: Record<string, string> = { killed: SWITCHED, stopped: EXITS };
-    const leaves = (how: string, at: Point) =>
-      at.before === STAGED || (how in lost && points.indexOf(at) > index(lost[how]!));
     // Only a plain command can be made to fail. The lock's own status for a wait is 75, and
     // readlink fails only when there is no link.
     const fails = (at: Point) =>
@@ -264,8 +260,13 @@ describe.runIf(linux)("the dev updater", () => {
       fc.constantFrom(...points.slice(index(USED_UP) - 1)),
     );
     const interrupted = fc
-      .record({ how: fc.constantFrom(...INTERRUPTIONS), at, olderUpdater: fc.boolean() })
-      .filter((one) => !leaves(one.how, one.at))
+      .record({
+        how: fc.constantFrom(...INTERRUPTIONS),
+        at,
+        olderUpdater: fc.boolean(),
+        // Main can gain a web page before the next run. That alone never lifts a hold.
+        webNext: fc.boolean(),
+      })
       .filter((one) => one.how === "killed" || one.how === "stopped" || fails(one.at));
     const outcome: fc.Arbitrary<Outcome> = fc.oneof(
       { arbitrary: interrupted, weight: 8 },
@@ -285,7 +286,12 @@ describe.runIf(linux)("the dev updater", () => {
       {
         times: 3,
         examples: [
-          { how: "1", at: point("'mv -Tf verified.next verified'") },
+          // The first three once left the replaced rollback release on disk, and two of them the
+          // hold on the running release too.
+          { how: "stopped", at: points[index(EXITS) + 20]! },
+          { how: "killed", at: point(CLEARED), webNext: true },
+          { how: "killed", at: point(RECEIPT), webNext: true },
+          { how: "1", at: point(RECEIPT) },
           { how: "killed", at: point(CHECKED_CANDIDATE) },
           { how: "75", at: point("'bun install --frozen-lockfile'") },
         ],
@@ -324,7 +330,9 @@ describe.runIf(linux)("the dev updater", () => {
         const usedUp = finished || reached > index(USED_UP);
         const none = { contract: undefined, migration: undefined };
         expect(stopped.records).toEqual(usedUp ? none : records);
-        if (given.how !== "killed" && !(reached > 0 && reached <= index(TRAPPED))) {
+        // A stop during the exit handler ends it, and the next run starts it again.
+        const handled = given.how !== "killed" && !(reached > 0 && reached <= index(TRAPPED));
+        if (handled && !(given.how === "stopped" && reached > index(EXITS))) {
           expect(stopped.unfinished, first.out).toEqual([]);
           expect(stopped.running).toBe(stopped.current);
         }
@@ -337,6 +345,11 @@ describe.runIf(linux)("the dev updater", () => {
         }
 
         await sandbox.ok(`rm -f fail-*; git -C api rev-parse change:drizzle >applied`);
+        const webNext = "at" in given && given.webNext === true;
+        if (webNext) {
+          await sandbox.ok(`cd api; mkdir -p apps/web/app; echo page >apps/web/app/page.tsx
+            git add .; git commit -qm web`);
+        }
         const next = await sandbox.run("exec bin/sync.sh");
         const after = sandbox.state();
         expect(after.unfinished, next.out).toEqual([]);
@@ -346,10 +359,16 @@ describe.runIf(linux)("the dev updater", () => {
           expect(existsSync(join(sandbox.dev, name, "api/.next/lcb-dev-build")), name).toBe(true);
         }
         const switched = after.current !== before.current;
-        expect(after.previous).toBe(switched ? before.current : before.previous);
+        // A release with no receipt yet is no base for skipping, so the web page is released over it.
+        const again = webNext && finished && stopped.verified === before.verified;
+        if (finished) expect(after.current !== stopped.current, next.out).toBe(again);
+        const replaced = again ? stopped.current : before.current;
+        expect(after.previous).toBe(switched ? replaced : before.previous);
         expect(after.records).toEqual(switched || usedUp ? none : records);
         // Without a hold, nothing keeps the change from going out.
         expect(switched, next.out).toBe(finished || stopped.failed === undefined);
+        // Nor does a hold outlive the run that put the release live.
+        if (switched) expect(after.failed, next.out).toBeUndefined();
         expect(next.status, next.out).toBe(switched ? 0 : 1);
         if (older) await sandbox.ok("rm -rf lcb-verify/api-[0-9]*");
         expect(await others()).toBe(untouched);

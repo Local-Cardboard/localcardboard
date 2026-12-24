@@ -1,4 +1,4 @@
-# Sourced by proofs/updater-alerts.sh and counterexamples/updater-alerts.sh. Builds the sandbox of
+# Sourced by proofs/updater-alerts.sh and updater-cases.sh. Builds the sandbox of
 # deploy/dev/test-sync.sh, which has no network, database or user services, then gives it:
 # - a drizzle folder with real migration folders, and a list of applied migrations that the
 #   repo's and Drizzle's own code reads and extends (updater-history.ts),

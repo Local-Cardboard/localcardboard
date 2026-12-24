@@ -490,7 +490,9 @@ describe("a stored card name", () => {
     !/\p{L}/u.test(letter) && letter.normalize("NFD") !== letter;
   const readsApart = (letter: string) => isOddSpace(letter) || isSplitSymbol(letter);
 
-  it("folds the same in SQL and TypeScript for every character but odd white space and split symbols", async () => {
+  // Each has its own Unicode version. counterexamples/schema.test.ts shows a letter that only
+  // Node knows.
+  it("folds the same in SQL and TypeScript for every character both know but odd white space and split symbols", async () => {
     // A normal run takes the Latin, Greek and Cyrillic letters, and the symbols.
     const codes = Array.from({ length: full ? 0x110000 : 0x2300 }, (_, code) => code).filter(
       (code) =>
@@ -506,7 +508,7 @@ describe("a stored card name", () => {
           FROM jsonb_array_elements_text(${JSON.stringify(stored)}::text::jsonb) WITH ORDINALITY AS stored (name, n)
           JOIN jsonb_array_elements_text(${JSON.stringify(sent)}::text::jsonb) WITH ORDINALITY AS sent (name, n)
             USING (n)
-          WHERE ${nameAsMatched(sql`stored.name`)} <> sent.name`);
+          WHERE ${nameAsMatched(sql`stored.name`)} <> sent.name AND unicode_assigned(stored.name)`);
         for (const { n } of rows) differing.add(batch[n - 1]!);
       }
     }

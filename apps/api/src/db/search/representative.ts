@@ -114,8 +114,8 @@ const notPromo = sql`NOT ${cardPrinting.promo}`;
 const somePrintingNotPromo = setHasPrinting(cardSet, notPromo);
 const promoLikeSet = sql`(${promoSet} OR NOT ${somePrintingNotPromo})`;
 const IN_PROMO_LIKE_SET = ownSetIsOne(matchingSet, promoLikeSet);
-const OLDEST = [sql`released_at`, IN_PROMO_LIKE_SET, sql`scryfall_id`];
-const NEWEST = [sql`released_at DESC`, sql`${IN_PROMO_LIKE_SET} DESC`, sql`scryfall_id`];
+const OLDEST = [sql`released_at`, IN_PROMO_LIKE_SET];
+const NEWEST = [sql`released_at DESC`, sql`${IN_PROMO_LIKE_SET} DESC`];
 
 // promo and atypical go by the date as newest does, but settle printings released the
 // same day by their set, a promo set's first, then by set code and collector number,
@@ -152,6 +152,8 @@ const PREFERENCES: Record<string, SQL[]> = {
   ...BY_PRICE,
 };
 
+// Every pick ends with the lowest Scryfall ID, as two printings can share a set, number and
+// day. So the same one is pictured however the rows are stored, and the daemon agrees.
 export function representativeOrder(preference?: string): SQL {
   const steps =
     preference === undefined
@@ -160,5 +162,5 @@ export function representativeOrder(preference?: string): SQL {
         ? PREFERENCES[preference]
         : undefined;
   if (!steps) throw new Error(`prefer:${preference} has no pick`);
-  return sql.join([FITTING_COPY_FIRST, ...steps], sql`, `);
+  return sql.join([FITTING_COPY_FIRST, ...steps, sql`scryfall_id`], sql`, `);
 }

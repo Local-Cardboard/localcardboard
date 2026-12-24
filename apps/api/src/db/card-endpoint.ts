@@ -35,7 +35,10 @@ function readSubject(path: Path, params: URLSearchParams): CardSubject | null {
   if (!isScryfallId(path.cardKey)) return null;
   const ids = params.getAll("printing");
   if (!ids.length) return path;
-  return ids.length === 1 && isScryfallId(ids[0]) ? { ...path, printingId: ids[0] } : null;
+  // A refusal repeats this ID, and the contract's IDs are in lower case.
+  return ids.length === 1 && isScryfallId(ids[0])
+    ? { ...path, printingId: ids[0].toLowerCase() }
+    : null;
 }
 
 function readQuote(params: URLSearchParams, subject: CardSubject) {

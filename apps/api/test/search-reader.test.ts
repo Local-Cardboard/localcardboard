@@ -471,12 +471,28 @@ describe("search words", () => {
       ['f>"ire x', 'and(f>"ire, name:x)'],
       ['f>"ire /x/"', 'and(f>"ire, name:x)'],
       ['f>"ire x " t:phoenix', 'and(f>"ire, name:x, t:phoenix)'],
+      ['drag>"on x " t:phoenix', 'and(name:drag>"on, name:x, t:phoenix)'],
+      ['drag<"on" t:phoenix', 'and(name:drag<"on", t:phoenix)'],
+      ['f>"ire -" t:phoenix', 'and(f>"ire, -name:", t:phoenix)'],
+      ['f>"ire !" t:phoenix', 'and(f>"ire, name:", t:phoenix)'],
+      ['f>"ire o:" t:phoenix', 'and(f>"ire, o:", t:phoenix)'],
+      ['f>"ire o:"a b" t:phoenix', 'and(f>"ire, o:a b, t:phoenix)'],
     ] as const) {
       const { root, skipped, unclosed } = read(text);
       expect(outline(root), text).toBe(reading);
       expect(skipped, text).toEqual([]);
       expect(unclosed, text).toBe("");
       expect(unclosedOf(text), text).toBe(unclosed);
+    }
+    // Only the mark that closed the cut value opens no quote. A later one still runs to the
+    // end of the text (#165).
+    for (const [text, reading] of [
+      ['o>"sol ring" o:"add {c}', 'and(o>"sol, name:ring", o:add {c})'],
+      ['drag>"on x" o:"add {c}', 'and(name:drag>"on, name:x", o:add {c})'],
+      ['f>"ire dragon" "sol ring', 'and(f>"ire, name:dragon", name:sol ring)'],
+    ] as const) {
+      expect(outline(read(text).root), text).toBe(reading);
+      expect(unclosedOf(text), text).toBe('"');
     }
     expect(only('mv!="even"')).toMatchObject({ form: "quoted", value: "even" });
     expect(only('shop>"gaming hoard"')).toMatchObject({ form: "quoted", value: "gaming hoard" });
@@ -833,6 +849,12 @@ describe("a bracket after a name word (#656, LOC-32)", () => {
 
   it("reads a name word on through an opening bracket, while ending search words and quoted phrases at one", () => {
     expect(only("dra(gon")).toMatchObject({ ...NAME_WORD, value: "dra(gon" });
+    // A slash ends it as it ends any name word (LCB-221).
+    for (const word of ["fire", "!", "t:", "t>"]) {
+      const { terms, skipped } = read(`${word}(fire/ice`);
+      expect(terms.map(({ span }) => span.start)).toEqual([0, word.length + 6]);
+      expect(skipped).toEqual([]);
+    }
     expect(outline(read("dragon(t:legendary)").root)).toBe("name:dragon(t:legendary");
     expect(skippedOf("dragon(t:legendary)")).toEqual([STRAY]);
     expect(outline(read("t:dragon(t:legendary)").root)).toBe("and(t:dragon, t:legendary)");

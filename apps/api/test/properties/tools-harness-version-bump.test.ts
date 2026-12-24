@@ -20,6 +20,7 @@ const WATCHED = [
   "src/lib/http-client/index.ts",
   "src/lib/http-client/scryfall-transport.ts",
   "src/imports/set-symbols.ts",
+  "src/db/set-symbols.ts",
   "src/tools/scryfall-get.ts",
 ];
 const UNWATCHED = [
@@ -133,8 +134,6 @@ describe("a change's version check", () => {
       "src/tools/suggest-bench.ts",
       "src/db/shown-printings.ts",
       "src/db/search/printing-nicknames.ts",
-      // Chooses the symbols import:set-symbols asks for, and isn't watched yet.
-      "src/db/set-symbols.ts",
     ]);
     const watched = asks.filter((path) => !elsewhere.has(path));
     expect(watched).toEqual(
@@ -172,14 +171,16 @@ describe("a branch's version check", () => {
   // It read the root's package.json for uncommitted changes after the API moved into
   // apps/api (#1109).
   it("compares the API's own version on both sides, wherever each side keeps the API and however far the change got", () => {
-    const watched = "src/lib/http-client/index.ts";
+    // Git writes the second name in quotes unless it is asked not to.
+    const watched = fc.constantFrom("src/lib/http-client/index.ts", 'src/lib/scryfall/é "x"\n.ts');
     fc.assert(
       fc.property(
         side,
         side,
+        watched,
         fc.boolean(),
         fc.constantFrom("committed", "staged", "unstaged"),
-        (base, head, edited, state) => {
+        (base, head, file, edited, state) => {
           const cwd = join(folder, String(repos++));
           mkdirSync(cwd);
           const git = (...args: string[]) => execFileSync("git", args, { cwd, env });
@@ -195,7 +196,7 @@ describe("a branch's version check", () => {
               mkdirSync(dirname(join(cwd, path)), { recursive: true });
               writeFileSync(join(cwd, path), JSON.stringify({ version: value }));
             }
-            const source = join(cwd, nested ? "apps/api" : "", watched);
+            const source = join(cwd, nested ? "apps/api" : "", file);
             mkdirSync(dirname(source), { recursive: true });
             writeFileSync(source, text);
           };
@@ -226,6 +227,7 @@ describe("a branch's version check", () => {
           [
             { nested: true, api: "0.5.2", root: "1.9.9" },
             { nested: true, api: "0.5.9", root: "0.5.2" },
+            "src/lib/http-client/index.ts",
             true,
             "unstaged",
           ],

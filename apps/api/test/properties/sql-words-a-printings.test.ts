@@ -276,7 +276,7 @@ const collectorNumber = fc
 
 // A set's printings go by every digit of their number as one number, then by the number
 // with each symbol as a space, then by the number itself, each byte by byte. One without a
-// digit comes last.
+// digit comes after them, and first with direction:desc.
 const byNumber =
   (direction: "asc" | "desc") =>
   (left: string, right: string): number => {
@@ -284,9 +284,11 @@ const byNumber =
     const plain = (number: string) => number.replace(/[^\dA-Za-z-]/g, " ");
     const bytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
     const [a, b] = [digits(left), digits(right)];
-    if (!a !== !b) return a ? -1 : 1;
     const ascending =
-      Number(a) - Number(b) || bytes(plain(left), plain(right)) || bytes(left, right);
+      (a ? 0 : 1) - (b ? 0 : 1) ||
+      Number(a) - Number(b) ||
+      bytes(plain(left), plain(right)) ||
+      bytes(left, right);
     return direction === "asc" ? ascending : -ascending;
   };
 
@@ -584,8 +586,8 @@ describe.skipIf(daemon.skip)("stored printings on both search paths", () => {
   const COMPONENTS = ["meld_part", "meld_result", "token"];
   const LEGALITIES = (JSON.parse(JSON.stringify(madeUp(0, {}))) as { legalities: object })
     .legalities;
-  // Every field here that a printing may lack is left out of some of them. The legalities
-  // stay whole: neither f:brawl nor -f:brawl finds a card whose data leaves brawl out.
+  // Every field here that a printing may lack is left out of some of them, and so is a
+  // format from the legalities.
   const maybe = <T>(value: fc.Arbitrary<T>) => fc.option(value, { nil: undefined, freq: 2 });
   const sometimes = maybe(fc.boolean());
   const printing = fc.record({
@@ -612,7 +614,10 @@ describe.skipIf(daemon.skip)("stored printings on both search paths", () => {
     oracle_text: fc.constantFrom("", "Flying", "Draw a card."),
     type_line: fc.constantFrom("Creature — Elf", "Instant", "Legendary Artifact", "Land"),
     ...{ game_changer: sometimes, reserved: sometimes, promo: sometimes, textless: sometimes },
-    legalities: fc.constantFrom(LEGALITIES, { ...LEGALITIES, vintage: "not_legal" }),
+    legalities: fc.constantFrom(
+      ...[LEGALITIES, { ...LEGALITIES, vintage: "not_legal" }],
+      ...[{ ...LEGALITIES, brawl: undefined, modern: undefined }, {}],
+    ),
   });
   const cards: Changes[] = fc
     .sample(printing, { seed: 546, numRuns: 100 })
@@ -685,11 +690,7 @@ describe.skipIf(daemon.skip)("stored printings on both search paths", () => {
         const found = result.cards.map(
           ({ printing: { scryfallId } }) => numbers[numberOf(scryfallId)]!,
         );
-        // With direction:desc the daemon puts a number without a digit first and Postgres last.
-        const compared = (number: string) => direction === "asc" || /\d/.test(number);
-        expect(found.filter(compared), path).toEqual(
-          numbers.filter(compared).sort(byNumber(direction)),
-        );
+        expect(found, path).toEqual(numbers.toSorted(byNumber(direction)));
       }
     }
   });

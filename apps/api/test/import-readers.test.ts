@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGunzip, gzipSync } from "node:zlib";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { gzipLines } from "@/lib/gzip-lines";
 import { MtgjsonTally, readPrices } from "@/lib/mtgjson/csv";
 import { PrintingTally, readPrintings } from "@/lib/scryfall/printings";
 import { readTags, TagTally } from "@/lib/scryfall/tags";
@@ -79,6 +80,21 @@ async function countRows(rows: AsyncIterable<unknown>) {
   return count;
 }
 
+describe("a gzipped file's lines", () => {
+  it("end at a line feed and nowhere else", async ({ onTestFinished }) => {
+    const dir = await mkdtemp(join(tmpdir(), "lcb-import-reader-"));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
+    const path = join(dir, "separators.gz");
+    // JSON allows U+2028, U+2029 and U+0085 raw inside a string.
+    const lines = ['{"a":"One\u2028two\u2029three\u0085four"}', "", "a\rb", "last"];
+    await writeFile(path, gzipSync(lines.join("\r\n")));
+
+    const read: string[] = [];
+    for await (const each of gzipLines(path)) read.push(each);
+    expect(read).toEqual(lines);
+  });
+});
+
 describe.each(readers)("$name import reader", ({ read, lines }) => {
   it("reads a bounded part of the file and closes both streams on break", async ({
     onTestFinished,
@@ -87,7 +103,7 @@ describe.each(readers)("$name import reader", ({ read, lines }) => {
     onTestFinished(() => rm(dir, { recursive: true, force: true }));
 
     const path = join(dir, "large.gz");
-    // Queue enough lines in the first gunzip chunk to pause readline while the file is open.
+    // Enough lines for many chunks, so most of the file is unread when the reader leaves.
     const rowsAndBlanks = lines(8192);
     rowsAndBlanks.splice(2, 0, "\n".repeat(2048));
     const gzip = gzipSync(rowsAndBlanks.join("\n"), { level: 0 });

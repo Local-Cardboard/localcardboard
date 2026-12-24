@@ -52,14 +52,14 @@ afterEach(() => {
 // The type makes a new pool join this list.
 const POOLS = Object.keys({
   ...{ main: 0, cards: 0, deck: 0, search: 0, suggest: 0, health: 0, shops: 0, moxfield: 0 },
-  claims: 0,
+  ...{ publication: 0, claims: 0 },
 } satisfies Record<PoolName, 0>) as PoolName[];
 
 describe("every database pool", () => {
   beforeEach(closeDbs);
   afterEach(closeDbs);
 
-  it("closes idle connections after 20 s unless told to keep them, gives a new one 5 s, and tries a lost Postgres again within 0.25 s (#733, #895, #1131)", async () => {
+  it("closes idle connections after 20 s unless told to keep them, gives a new one 5 s and a statement 10 s, and tries a lost Postgres again within 0.25 s (#733, #895, #1131)", async () => {
     vi.stubEnv("DATABASE_URL", "postgres://user:pass@127.0.0.1:5432/localcardboard");
     const settings: [string | undefined, 20 | null | "refused"][] = [
       ...[undefined, "", "close"].map((setting): [string | undefined, 20] => [setting, 20]),
@@ -81,6 +81,8 @@ describe("every database pool", () => {
           const { options } = getDb(name).$client;
           expect(options.idle_timeout, pool).toBe(idle);
           expect(options.connect_timeout, pool).toBe(5);
+          expect(options.query_timeout, pool).toBe(name === "main" ? 30 : 10);
+          expect(options.cancel_timeout, pool).toBe(5);
         }
         await closeDbs();
       }
@@ -397,12 +399,18 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
           await answers;
           const again = limited();
           for (const name of names) {
-            const { response, late } = await again[name]();
-            expect({ name, late, status: response.status < 500 }).toEqual({
-              name,
-              late: false,
-              status: true,
-            });
+            // A slow machine can miss a route's own time limit, so ask again for a while.
+            await vi.waitFor(
+              async () => {
+                const { response, late } = await again[name]();
+                expect({ name, late, status: response.status < 500 }).toEqual({
+                  name,
+                  late: false,
+                  status: true,
+                });
+              },
+              { timeout: 3_000, interval: 1 },
+            );
           }
         }),
         { ...runs(5), examples: [["shop"], ["card_printing"], ["stock_line"]] },

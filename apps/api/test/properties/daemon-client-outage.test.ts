@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import { once } from "node:events";
 import { globSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -24,6 +25,20 @@ const NO_DAEMON = `@lcb-outage-property-${process.pid}`;
 
 let output: string[];
 let errors: string[];
+
+// No host has a name here, so no lookup leaves this machine, and an address that leaves the
+// server or its port out finds none.
+const lookup = (host: string, _options: unknown, done: (error: Error) => void) =>
+  done(
+    Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), {
+      ...{ code: "ENOTFOUND", syscall: "getaddrinfo" },
+    }),
+  );
+function withoutServers() {
+  vi.spyOn(dns, "lookup").mockImplementation(lookup as unknown as typeof dns.lookup);
+  vi.stubEnv("PGHOST", "127.0.0.1");
+  vi.stubEnv("PGPORT", "1");
+}
 
 beforeEach(async () => {
   closeSearchDaemons();
@@ -141,6 +156,9 @@ async function expectNoSecretIn(...replies: Response[]) {
   for (const text of [...output, ...bodies]) expect(text).not.toContain(SECRET);
 }
 
+// Starting, no such database, no such user and a wrong password.
+const REFUSED_LOGINS = ["57P03", "3D000", "28000", "28P01"];
+
 // Postgres answers each new connection with this error and closes it.
 async function refusingServer(code: string) {
   const fields = Buffer.from(`SFATAL\0VFATAL\0C${code}\0M${SECRET} is not here\0\0`);
@@ -163,7 +181,7 @@ describe("every route that reads Postgres", () => {
       .filter((folder) => !NOT_READING_POSTGRES.includes(folder));
     expect(Object.keys(routes).sort()).toEqual(folders.sort());
 
-    const servers = await Promise.all(["57P03", "3D000"].map(refusingServer));
+    const servers = await Promise.all(REFUSED_LOGINS.map(refusingServer));
     const ways: Record<string, string | undefined> = {
       unset: undefined,
       empty: "",
@@ -171,10 +189,12 @@ describe("every route that reads Postgres", () => {
       "another database's": `mysql://lcb:${SECRET}@127.0.0.1/${SECRET}`,
       "missing socket": `postgresql://lcb:${SECRET}@localhost/${SECRET}?host=/nonexistent/${SECRET}`,
       refused: `postgresql://lcb:${SECRET}@127.0.0.1:1/${SECRET}`,
-      starting: servers[0]!.url,
-      "no such database": servers[1]!.url,
+      "at no known host": `postgresql://lcb:${SECRET}@${SECRET}.invalid/${SECRET}`,
+      "at no known port": `postgresql://lcb:${SECRET}@127.0.0.1:99999/${SECRET}`,
+      ...Object.fromEntries(servers.map(({ url }, k) => [REFUSED_LOGINS[k]!, url])),
     };
     vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    withoutServers();
     try {
       for (const [way, url] of Object.entries(ways)) {
         vi.stubEnv("DATABASE_URL", url);
@@ -196,26 +216,37 @@ describe("every route that reads Postgres", () => {
 
   it("answers 503 for any DATABASE_URL it can't use, and repeats no part of it (#978)", async () => {
     const part = fc.string({ unit: fc.constantFrom(..."ab1:/@?&=% ."), maxLength: 12 });
+    // `a::` and `1.1.1.1` aren't looked up, so a connection to one would leave this machine.
+    const numbers = /::|\d+(?:\.\d+){3}/;
     const unusable = fc.oneof(
-      // Whatever a mistyped setting holds, it doesn't start as a Postgres address does.
+      // Whatever a mistyped setting holds. Some of it starts as a Postgres address does.
       fc
         .tuple(
-          fc.constantFrom("", "http://", "mysql://", "postgres:/", "Postgres://", "'"),
+          fc.constantFrom(
+            ...["", "http://", "mysql://", "postgres:/", "Postgres://", "'"],
+            ...["postgres://", "postgresql://"],
+          ),
           part,
           part,
         )
         .map(([scheme, before, after]) => `${scheme}${before}${SECRET}${after}`)
-        // A host that can't be found, a bad port and a refused login still give a 500.
-        .filter((url) => !/^postgres(ql)?:\/\//.test(url)),
+        .filter((url) => !numbers.test(url)),
       fc
-        .tuple(fc.constantFrom("postgres", "postgresql"), fc.webSegment(), fc.webSegment())
+        .tuple(
+          fc.constantFrom("postgres", "postgresql"),
+          fc.webSegment(),
+          fc.constantFrom("127.0.0.1", "[::1]", "nohost.invalid", "127.0.0.1,nohost.invalid"),
+          fc.constantFrom(1, 65_536, 99_999),
+          fc.webSegment(),
+        )
         .map(
-          ([scheme, user, name]) =>
-            `${scheme}://${user}:${SECRET}@127.0.0.1:1/${name}${SECRET}?application_name=${SECRET}`,
+          ([scheme, user, host, port, name]) =>
+            `${scheme}://${user}:${SECRET}@${host}:${port}/${name}${SECRET}?application_name=${SECRET}`,
         ),
       fc.constantFrom("", undefined),
     );
     vi.stubEnv("LCB_SEARCH_SOCKET", "");
+    withoutServers();
     await fc.assert(
       fc.asyncProperty(unusable, fc.constantFrom(...Object.values(routes)), async (url, route) => {
         await closeDbs();
@@ -305,50 +336,55 @@ describe.runIf(hasRealPostgres)("a search or suggestion with a mistyped setting"
 });
 
 describe("an error from Postgres or its driver", () => {
-  // Postgres refused the connection, or the driver never got one.
-  const NO_CONNECTION = ["3D000", "57P03", "53300", "CONNECT_TIMEOUT"];
-  // These also come from files, so only a failed connect counts.
-  const FROM_CONNECT = ["ENOENT", "ECONNREFUSED"];
+  // The driver never got a connection or lost it.
+  const NO_CONNECTION = [
+    ...["CONNECT_TIMEOUT", "QUERY_TIMEOUT", "SSL_NOT_SUPPORTED"],
+    ...["CONNECTION_CLOSED", "CONNECTION_ENDED", "CONNECTION_DESTROYED"],
+    ...["ECONNRESET", "EPIPE"],
+  ];
+  // Node's codes for a connection it couldn't open. Some also come from files, so only a
+  // failed connect or lookup counts.
+  const FROM_CONNECT = [
+    ...["ENOENT", "EACCES", "ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH"],
+    ...["ENOTFOUND", "EAI_AGAIN"],
+  ];
 
   type Spec =
     | { kind: "leaf"; code: unknown; syscall?: string }
+    // Whatever its code, a fatal error means Postgres refused the connection or ended it.
+    | { kind: "from Postgres"; code: string; severity: string }
     // One error for each address of a host, as Node gives it: the first one's code.
     | { kind: "each address"; tried: { code: string; syscall?: string }[] }
     | { kind: "not an error" };
 
+  const sqlState = fc.oneof(
+    fc.constantFrom("3D000", "28P01", "57P01", "57P03", "53300", "25P04", "42P01", "57014"),
+    fc.string({ unit: fc.constantFrom(..."0123456789ABDFPS"), minLength: 5, maxLength: 5 }),
+  );
+  const fromPostgres = fc.record({
+    kind: fc.constant("from Postgres" as const),
+    code: sqlState,
+    severity: fc.constantFrom("FATAL", "PANIC", "ERROR"),
+  });
   const code = fc.oneof(
     { arbitrary: fc.constantFrom(...NO_CONNECTION, ...FROM_CONNECT), weight: 4 },
-    {
-      arbitrary: fc.constantFrom<unknown>(
-        ...["42P01", "57014", "57P01", "3d000", "08006", "EACCES", "ECONNRESET", 53300, undefined],
-      ),
-      weight: 3,
-    },
-    {
-      arbitrary: fc.string({
-        unit: fc.constantFrom(..."0123456789ABDFPS"),
-        minLength: 5,
-        maxLength: 5,
-      }),
-      weight: 1,
-    },
+    { arbitrary: fc.constantFrom<unknown>("08006", "econnreset", 53300, undefined), weight: 3 },
+    { arbitrary: sqlState, weight: 1 },
   );
-  const syscall = fc.constantFrom("connect", "connect", "open", "read", undefined);
-  // The addresses of one host all fail while connecting. Main reads only the first one's
-  // code, so the first here is a code it knows (a host whose first address is unreachable
-  // and whose second refuses still gets a 500).
+  const syscall = fc.constantFrom("connect", "connect", "getaddrinfo", "open", "read", undefined);
+  // The addresses of one host all fail while connecting, each in its own way.
   const eachAddress = fc
     .tuple(
-      fc.constantFrom("ECONNREFUSED", "ENOENT"),
+      fc.array(fc.constantFrom(...FROM_CONNECT), { minLength: 1, maxLength: 4 }),
       fc.constantFrom("connect", "connect", "open"),
-      fc.array(fc.constantFrom("ECONNREFUSED", "ENOENT", "EACCES", "ETIMEDOUT"), { maxLength: 3 }),
     )
-    .map(([first, call, more]) => ({
+    .map(([codes, call]) => ({
       kind: "each address" as const,
-      tried: [first, ...more].map((each) => ({ code: each, syscall: call })),
+      tried: codes.map((each) => ({ code: each, syscall: call })),
     }));
   const spec: fc.Arbitrary<Spec> = fc.oneof(
     { arbitrary: fc.record({ kind: fc.constant("leaf" as const), code, syscall }), weight: 5 },
+    { arbitrary: fromPostgres, weight: 3 },
     { arbitrary: eachAddress, weight: 2 },
     { arbitrary: fc.constant({ kind: "not an error" as const }), weight: 1 },
   );
@@ -360,19 +396,23 @@ describe("an error from Postgres or its driver", () => {
     });
   function build(each: Spec): unknown {
     if (each.kind === "leaf") return failure(each.code, each.syscall);
-    if (each.kind === "not an error") return { code: "3D000" };
+    if (each.kind === "from Postgres") {
+      return Object.assign(failure(each.code), { severity: each.severity });
+    }
+    if (each.kind === "not an error") return { code: "3D000", severity: "FATAL" };
     const tried = each.tried.map((address) => failure(address.code, address.syscall));
     return Object.assign(new AggregateError(tried), { code: tried[0]!.code });
   }
   const lost = (each: Spec): unknown => {
     if (each.kind === "not an error") return undefined;
+    if (each.kind === "from Postgres") return each.severity === "ERROR" ? undefined : each.code;
     const [first] = each.kind === "leaf" ? [each] : each.tried;
     if (NO_CONNECTION.includes(first!.code as string)) return first!.code;
-    const connecting = first!.syscall === "connect";
-    return FROM_CONNECT.includes(first!.code as string) && connecting ? first!.code : undefined;
+    const connecting = ["connect", "getaddrinfo"].includes(first!.syscall!);
+    return typeof first!.code === "string" && connecting ? first!.code : undefined;
   };
 
-  it("becomes a 503 exactly when no connection was made, however deep it is wrapped, and is passed on unchanged otherwise (#978, #1134, #1167)", async () => {
+  it("becomes a 503 exactly when no connection was made or it was lost, however deep it is wrapped, and is passed on unchanged otherwise (#978, #1134, #1167)", async () => {
     const thrown = fc.record({
       spec,
       wraps: fc.array(fc.constantFrom("Failed query", "read", `query on ${SECRET}`), {

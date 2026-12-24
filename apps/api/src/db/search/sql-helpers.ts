@@ -124,8 +124,10 @@ export const LEGAL = ["legal", "restricted"];
 export const BANNED = ["banned"];
 export const RESTRICTED = ["restricted"];
 
+// A format missing from the card data counts as neither legal nor banned, never null, so
+// a negated word still finds the card.
 export const legalityIn = (format: string, legalities: string[]): SQL =>
-  sql`${cardPrinting.legalities}->>${format} IN (${inList(legalities)})`;
+  sql`(${cardPrinting.legalities}->>${format} IN (${inList(legalities)})) IS TRUE`;
 
 // Scryfall's rarities in the order r> and r< compare them and order:rarity sorts them:
 // special between rare and mythic, and bonus above mythic. Each also goes by its first

@@ -50,48 +50,44 @@ const printing = fc.nat({ max: 2 });
 const line = (cents: fc.Arbitrary<number | null>, quantity: fc.Arbitrary<number | null>) =>
   fc.record({ shop: fc.constantFrom("a", "b"), card, printing, quantity, cents });
 const entry = (quantity: fc.Arbitrary<number>) =>
-  fc.record({ card, printing: fc.option(printing, { freq: 1 }), quantity });
+  fc.record({ card, printing: fc.option(printing, { freq: 2 }), quantity });
 const mode = fc.constantFrom<PrintingMode>("any", "exact");
 
-// One shop's cover, by the plain rule: for each entry, one naming a printing first, look
-// through every copy again and take the cheapest left, a copy with no price last and, at
-// one price, a copy of the printing the entry names first.
+// One shop's cover, by the plain rule: price by price, a copy with no price last, each entry
+// first takes copies of the printing it names. Then the entries, one naming a printing
+// first, take what is left at that price.
 function plainCover(entries: readonly Entry[], lines: readonly Line[], mode: PrintingMode) {
   const left = lines.map(({ quantity }) => quantity ?? 1);
-  const answers = entries.map(() => ({ covered: 0, cents: 0n, unpriced: 0 }));
+  const answers = entries.map(() => ({ covered: 0, own: 0, cents: 0n, unpriced: 0 }));
   const places = entries.map((_, n) => n);
   const order = [
     ...places.filter((n) => entries[n]!.printing !== null),
     ...places.filter((n) => entries[n]!.printing === null),
   ];
-  for (const n of order) {
-    const { card, printing, quantity } = entries[n]!;
-    for (let copy = 0; copy < quantity; copy++) {
-      let best = -1;
-      const rank = (at: number) => [
-        lines[at]!.cents === null ? 1 : 0,
-        lines[at]!.cents ?? 0,
-        lines[at]!.printing === printing ? 0 : 1,
-      ];
-      for (const at of lines.keys()) {
-        const fits =
-          left[at]! > 0 &&
-          lines[at]!.card === card &&
-          (mode === "any" || lines[at]!.printing === printing);
-        if (!fits) continue;
-        const difference =
-          best < 0
-            ? -1
-            : (rank(at)
-                .map((part, i) => part - rank(best)[i]!)
-                .find(Boolean) ?? 0);
-        if (difference < 0) best = at;
+  const prices = [...new Set(lines.map(({ cents }) => cents))].sort(
+    (a, b) => Number(a === null) - Number(b === null) || a! - b!,
+  );
+  for (const price of prices) {
+    for (const ownOnly of [true, false]) {
+      for (const n of order) {
+        const { card, printing, quantity } = entries[n]!;
+        const isOwn = (at: number) => lines[at]!.printing === printing;
+        while (answers[n]!.covered < quantity) {
+          const at = [...lines.keys()].find(
+            (at) =>
+              left[at]! > 0 &&
+              lines[at]!.card === card &&
+              lines[at]!.cents === price &&
+              (isOwn(at) || (mode === "any" && !ownOnly)),
+          );
+          if (at === undefined) break;
+          left[at]!--;
+          answers[n]!.covered++;
+          if (isOwn(at)) answers[n]!.own++;
+          if (price === null) answers[n]!.unpriced++;
+          else answers[n]!.cents += BigInt(price);
+        }
       }
-      if (best < 0) break;
-      left[best]!--;
-      answers[n]!.covered++;
-      if (lines[best]!.cents === null) answers[n]!.unpriced++;
-      else answers[n]!.cents += BigInt(lines[best]!.cents!);
     }
   }
   return answers;
@@ -116,6 +112,14 @@ describe("a shop's cover of a deck", () => {
           const sum = (of: (one: (typeof plain)[number]) => number) =>
             plain.reduce((all, one) => all + of(one), 0);
           expect(needs.map(({ covered }) => covered)).toEqual(plain.map(({ covered }) => covered));
+          expect(
+            needs.map(({ need, lines: taken }) =>
+              taken.reduce(
+                (own, one) => own + (one.scryfallId === need.printing ? one.copies : 0),
+                0,
+              ),
+            ),
+          ).toEqual(plain.map(({ own }) => own));
           expect(
             needs.map(({ lines: taken }) =>
               taken.reduce(

@@ -12,6 +12,11 @@ use crate::query::{Clock, Q, Res, Stop, fail, hidden_tags, need_arr, need_num, s
 use crate::regex_engine;
 use crate::suggest;
 
+/// The version of the messages, sent in every reply. The website reads only the version it was
+/// built with, so an older daemon can't answer it wrongly while a release replaces both. Raise it
+/// here and in daemon-connection.ts when a request, a reply or a row in one changes.
+pub const MESSAGES: u32 = 1;
+
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 const MAX_TIME_LIMIT_MS: f64 = 60_000.0;
 
@@ -36,7 +41,8 @@ pub fn finish(out: Vec<u8>, began: Instant) -> Vec<u8> {
 }
 
 pub fn finish_around(mut head: Vec<u8>, piece: &[u8], began: Instant) -> (Vec<u8>, Vec<u8>) {
-    let tail = format!(",\"us\":{}}}", began.elapsed().as_micros()).into_bytes();
+    let us = began.elapsed().as_micros();
+    let tail = format!(",\"messages\":{MESSAGES},\"us\":{us}}}").into_bytes();
     let len = (head.len() - 4 + piece.len() + tail.len()) as u32;
     head[..4].copy_from_slice(&len.to_le_bytes());
     (head, tail)
@@ -117,6 +123,7 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
         }
         "tags" => tags(loaded, &loaded.card_view(), req, out),
         "regex_check" => {
+            let clock = Clock::new(limit);
             out.extend_from_slice(b"\"ok\":true,\"problems\":[");
             for (k, pattern) in need_arr(req, "patterns")?.iter().enumerate() {
                 if k > 0 {
@@ -125,6 +132,7 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
                 let Some(pattern) = pattern.as_str() else {
                     return fail("pattern isn't a string");
                 };
+                clock.check()?;
                 match regex_engine::problem(pattern) {
                     Some(problem) => json_out::str(out, problem.as_bytes()),
                     None => out.extend_from_slice(b"null"),

@@ -562,32 +562,18 @@ describe("the place file and the lookup that reads it", () => {
 });
 
 describe("the generated contract types", () => {
-  const isPlainNumber = (name: string) => String(Number(name)) === name;
   const fieldName = fc
     .oneof(
       { arbitrary: fc.stringMatching(/^[A-Z][a-z]{1,6}(-[A-Z][a-z]{1,6}){1,2}$/), weight: 3 },
       { arbitrary: fc.stringMatching(/^[A-Za-z0-9_$ '"\\\n\u00e9-]{0,6}$/), weight: 3 },
       { arbitrary: fc.stringMatching(/^[a-zA-Z_][a-zA-Z0-9_]{0,6}$/), weight: 1 },
+      // Without quotes, TypeScript can't read 1a and takes 1e3 for 1000.
+      { arbitrary: fc.constantFrom("0", "10", "1a", "0123", "1_000", "1e3", "0x1f"), weight: 1 },
       {
-        arbitrary: fc.constantFrom(
-          "",
-          "0",
-          "1",
-          "10",
-          "a-b",
-          "class",
-          "static",
-          "get",
-          "#a",
-          "é",
-          "__proto__",
-        ),
+        arbitrary: fc.constantFrom("", "a-b", "class", "static", "get", "#a", "é", "__proto__"),
         weight: 1,
       },
     )
-    // The generator writes a name such as 1a or 1e3 without quotes, so TypeScript can't read it
-    // or reads another. No field of the contract starts with a digit.
-    .filter((name) => !/^\d\w*$/.test(name) || isPlainNumber(name))
     // The check below reads the fields of a class, and a class keeps this name for itself.
     .filter((name) => name !== "constructor");
   const fields = fc.uniqueArray(

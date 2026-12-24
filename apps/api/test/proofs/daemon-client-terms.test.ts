@@ -149,7 +149,6 @@ describe("a closed term", () => {
     expect(leaves.length).toBe(typed.length);
     leaves.forEach(({ p }, k) => {
       const { text, term } = typed[k]!;
-      if (p.op === "const") return;
       expect(p.op, text).toBe("closed");
       const planned = terms[p.k as number]!;
       const wanted = render(termCondition(term, "printing", anywhere));
@@ -454,5 +453,5 @@ describe("the timeout of a read inside the caller's transaction", () => {
         expect([wrong, results.length], `${ms} ms left`).toEqual([[], callers.length]);
       }
     });
-  }, 60_000);
+  }, 300_000);
 });

@@ -73,6 +73,23 @@ async function backfillCardNameIndex(client: Client): Promise<void> {
   });
 }
 
+// The name folds use lower(), which in a database whose locale is C leaves every letter but
+// A to Z alone, so names in other alphabets would fold differently here than in a search.
+async function checkLocale(databaseUrl: string): Promise<void> {
+  const client = new Client({ connectionString: databaseUrl });
+  try {
+    await client.connect();
+    const { rows } = await client.query<{ lowers: boolean }>("SELECT lower('Ω') = 'ω' AS lowers");
+    if (rows[0]?.lowers) return;
+  } finally {
+    await client.end();
+  }
+  throw new Error(
+    "This database's locale lowers only A to Z, so card names in other alphabets couldn't be found. " +
+      "Create it again with createdb --template=template0 --locale=C.UTF-8. Nothing was migrated.",
+  );
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const retry = args.length === 1 && args[0] === "--retry-vacuum";
@@ -83,6 +100,7 @@ async function main() {
   }
 
   const databaseUrl = getDatabaseUrl();
+  await checkLocale(databaseUrl);
   const migration = spawnSync(apiBin("drizzle-kit"), ["migrate"], {
     cwd: API_ROOT,
     stdio: "inherit",

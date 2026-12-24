@@ -142,13 +142,16 @@ function readInternal(text: string, withTreatment: false): SyntaxReading;
 function readInternal(text: string, withTreatment: boolean): SearchReading {
   const reader = new Reader(textAsRead(text), withTreatment);
   const root = reader.read();
-  reader.skipped.sort((a, b) => a.span.start - b.span.start);
+  // Each stretch as typed, which a non-breaking hyphen read as a hyphen isn't (#179).
+  const skipped = reader.skipped
+    .sort((a, b) => a.span.start - b.span.start)
+    .map(({ span, reason }) => ({ text: text.slice(span.start, span.end), span, reason }));
   return {
     ok: true,
     text,
     root,
     terms: reader.terms,
-    skipped: reader.skipped,
+    skipped,
     brackets: reader.brackets,
     unclosed: (reader.openQuote ? '"' : "") + ")".repeat(reader.openBrackets),
   };
@@ -191,18 +194,17 @@ function endsBareTerm(char: string): boolean {
   return char === "/" || PLAIN_END.test(char);
 }
 
-// Where a name word read on from `from` ends. Scryfall ends a search word's value, an exact
-// name and a quoted phrase at an opening bracket, but not a name word, which runs on to
-// the next space or closing bracket: dra(gon and dragon( are dragon, and dragon(t:legendary)
-// is refused, the ) after the name word closing nothing (LOC-32). An em dash right before
-// the bracket, typed or as two hyphens, still ends it there (Nov 24, 2026, #610,
-// not followed).
-function nameWordEnd(text: string, from: number, splitSlash = false): number {
+// Where a name word read on from `from` ends: at the next space, slash or closing bracket.
+// Scryfall ends a search word's value, an exact name and a quoted phrase at an opening
+// bracket too, but not a name word: dra(gon and dragon( are dragon, dragon(t:legendary) is
+// refused, the ) after the name word closing nothing (LOC-32), and !(fire/ice is fire and
+// ice (LCB-221). An em dash right before the bracket, typed or as two hyphens, still ends
+// it there (Nov 24, 2026, #610, not followed).
+function nameWordEnd(text: string, from: number): number {
   let end = from;
   for (; end < text.length; end += 1) {
     const char = text.charAt(end);
-    if (char === "(" ? emDashBefore(text, end) : PLAIN_END.test(char)) break;
-    if (splitSlash && char === "/") break;
+    if (char === "(" ? emDashBefore(text, end) : endsBareTerm(char)) break;
   }
   return end;
 }
@@ -279,7 +281,7 @@ function comparedNameEnd(
   ) {
     return end;
   }
-  return valueEnd < end ? valueEnd : nameWordEnd(text, end, true);
+  return valueEnd < end ? valueEnd : nameWordEnd(text, end);
 }
 
 function isNegatingWord(typed: string, comparison: Comparison): boolean {
@@ -291,14 +293,14 @@ type Item = Part | { type: "connector"; connector: Join; span: Span };
 class Reader {
   pos = 0;
   readonly terms: Term[] = [];
-  readonly skipped: Skipped[] = [];
+  readonly skipped: Omit<Skipped, "text">[] = [];
   readonly brackets: Span[] = [];
   openQuote = false;
   openBrackets = 0;
-  // Set once a name word read from a comparison and a quoted value leaves a double quote
-  // mark behind it: each double quote mark that no mark of its kind closes is then a
-  // space.
-  private sawBareComparisonQuote = false;
+  // Where the double quote mark stands that closed the quoted value of a comparison now read
+  // as a name word, when that word ends before it. With no mark of its kind after it, it
+  // opens no quote: it is a space, or part of the value it starts, as in `-"` and `o:"`.
+  private strayQuote = -1;
   private valueForm: Term["form"] = "plain";
   private valueQuote: Quote = '"';
 
@@ -347,11 +349,19 @@ class Reader {
     for (; this.pos < text.length; this.pos += 1) {
       const char = text.charAt(this.pos);
       const unpairedQuote =
-        this.sawBareComparisonQuote &&
+        this.pos === this.strayQuote &&
         char === '"' &&
         closingQuote(text, this.pos, DOUBLE_QUOTES) === -1;
       if (char !== "/" && !SPACE.test(char) && !unpairedQuote) return;
     }
+  }
+
+  // For the name word that ends at `pos` and holds a comparison whose value starts at `start`.
+  private noteStrayQuote(start: number): void {
+    const { text } = this;
+    if (quotesOf(text.charAt(start)) !== DOUBLE_QUOTES) return;
+    const close = closingQuote(text, start, DOUBLE_QUOTES);
+    if (this.pos <= close) this.strayQuote = close;
   }
 
   private item(): Item | null {
@@ -481,7 +491,8 @@ class Reader {
     const op = COMPARISON.exec(text.slice(wordEnd, wordEnd + 2))?.[0] as Comparison | undefined;
     const spec = op === undefined ? undefined : resolveSearchWord(typed);
     if (op === undefined || readsAsNameWord(op, spec)) {
-      this.pos = nameWordEnd(text, wordEnd, true);
+      this.pos = nameWordEnd(text, wordEnd);
+      if (op !== undefined) this.noteStrayQuote(wordEnd + op.length);
       const value = text.slice(pos, this.pos);
       return this.makeTerm(start, "name", "", ":", value, "plain", '"', false, negated, SEARCHED);
     }
@@ -507,11 +518,9 @@ class Reader {
     const quote = this.valueQuote;
     if (form === "quoted" && readsAsName(spec, value, form, comparison)) {
       // The value is a name word, which runs on through the quote marks.
-      const unclosed = this.openQuote;
-      const quotedEnd = this.pos;
       this.openQuote = openQuote;
-      this.pos = nameWordEnd(text, opEnd, true);
-      if (quote === '"' && (unclosed || this.pos < quotedEnd)) this.sawBareComparisonQuote = true;
+      this.pos = nameWordEnd(text, opEnd);
+      this.noteStrayQuote(opEnd);
       value = text.slice(opEnd, this.pos);
       form = "plain";
     } else if (form === "regex" && readsAsName(spec, "", "plain", comparison)) {
@@ -654,7 +663,7 @@ class Reader {
     let value = this.value(false);
     if (value === "" && this.valueForm === "quoted") return this.skip(start, this.pos, "is empty");
     if (this.valueForm === "plain") {
-      this.pos = nameWordEnd(text, pos, true);
+      this.pos = nameWordEnd(text, pos);
       value = text.slice(pos, this.pos);
     }
     const { valueForm, valueQuote } = this;
@@ -674,7 +683,7 @@ class Reader {
 
   // The value at `pos`: quoted, a pattern between slashes when `patterns`, or plain text
   // up to a space or bracket. A double quote mark `"` no mark of its kind closes runs to
-  // the end of the text, which leaves the quote open.
+  // the end of the text, which leaves the quote open, unless it is strayQuote.
   private value(patterns: boolean): string {
     const { text } = this;
     const start = this.pos;
@@ -682,7 +691,7 @@ class Reader {
     const quotes = quotesOf(first);
     if (quotes !== undefined) {
       const close = closingQuote(text, start, quotes);
-      if (close !== -1 || first === '"') {
+      if (close !== -1 || (first === '"' && start !== this.strayQuote)) {
         if (close === -1) this.openQuote = true;
         this.pos = close === -1 ? text.length : close + 1;
         this.valueForm = "quoted";
@@ -707,7 +716,7 @@ class Reader {
   }
 
   private skip(start: number, end: number, reason: string): null {
-    this.skipped.push({ text: this.text.slice(start, end), span: { start, end }, reason });
+    this.skipped.push({ span: { start, end }, reason });
     return null;
   }
 }

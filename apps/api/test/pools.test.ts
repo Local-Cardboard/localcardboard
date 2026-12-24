@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { connect, createServer, type AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +18,7 @@ import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore, rows } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { answerSearch } from "@/db/search/search-endpoint";
+import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { loadShops } from "@/db/shops";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
@@ -77,15 +79,15 @@ afterAll(async () => {
 });
 
 let deckNumber = 0;
-const deckPost = (signal?: AbortSignal, headers?: Record<string, string>) =>
-  POST(
-    new Request("http://127.0.0.1/api/deck", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify({ list: `${++deckNumber} Shock\n2 Lightning Bolt` }),
-      signal,
-    }),
-  );
+const deckRequest = (signal?: AbortSignal, headers?: Record<string, string>) =>
+  new Request("http://127.0.0.1/api/deck", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    // A line asks for at most 999 copies.
+    body: JSON.stringify({ list: `${(deckNumber++ % 999) + 1} Shock\n2 Lightning Bolt` }),
+    signal,
+  });
+const deckPost = (...request: Parameters<typeof deckRequest>) => POST(deckRequest(...request));
 
 async function waiting(on: "Lock"): Promise<number> {
   const [found] = await database.rows<{ n: number }>(
@@ -526,11 +528,15 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
   });
 
   it("lets a deck burst through after a short pause and frees abandoned places", async () => {
+    // The time limits are handled as in the card burst above.
+    const hold = async () =>
+      (await answerDeck(getDb, deckRequest(), { timeLimitMs: 60_000 })).response;
     let next!: Promise<Response>;
     await whileBlocked(
       "card_set",
-      () => Array.from({ length: LINE }, () => deckPost()),
+      () => Array.from({ length: LINE }, hold),
       async () => {
+        vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
         const cancel = new AbortController();
         const queued = Array.from({ length: 44 }, () => deckPost(cancel.signal));
         const full = await deckPost();
@@ -540,6 +546,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         next = deckPost();
         for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
         await expectForwardedAndCounted();
+        await vi.advanceTimersByTimeAsync(150);
       },
     );
     const answer = await next;
@@ -598,6 +605,7 @@ describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () =>
       "health",
       "shops",
       "moxfield",
+      "publication",
       "claims",
     ];
     const seen = [];
@@ -617,23 +625,64 @@ describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () =>
   });
 });
 
+// Stands between the site's pools and Postgres until closed.
+async function relayPostgres() {
+  const url = getDatabaseUrl();
+  const { path, host, port } = getDb().$client.options;
+  // While away, it closes each connection. Once a statement with the `freezeAt` text comes
+  // through, it passes nothing on, either way, until it thaws. The one connection that sends a
+  // statement with the `silenceAt` text is never answered again.
+  const state = { away: false, freezeAt: "", frozen: false, silenceAt: "", silenced: false };
+  const held: (() => void)[] = [];
+  const sockets = new Set<Socket>();
+  const silent = new Set<Socket>();
+  const relay = createServer((player) => {
+    if (state.away) return player.destroy();
+    const server = path ? connect(path) : connect(port[0]!, host[0]!);
+    const pass = (from: Socket, to: Socket) => {
+      sockets.add(from);
+      from.on("data", (data) => {
+        if (from === player && state.freezeAt && data.includes(state.freezeAt)) {
+          state.frozen = true;
+        }
+        if (from === player && state.silenceAt && data.includes(state.silenceAt)) {
+          Object.assign(state, { silenceAt: "", silenced: true });
+          silent.add(player).add(server);
+        }
+        if (silent.has(from)) return;
+        if (state.frozen) held.push(() => to.write(data));
+        else to.write(data);
+      });
+      from.on("error", () => {}).on("close", () => to.destroy());
+    };
+    pass(player, server);
+    pass(server, player);
+  });
+  relay.listen(0, "127.0.0.1");
+  await once(relay, "listening");
+  await closeDbs();
+  const relayPort = (relay.address() as AddressInfo).port;
+  const relayed = `${url.includes("?") ? "&" : "?"}host=127.0.0.1&port=${relayPort}`;
+  vi.stubEnv("DATABASE_URL", url + relayed);
+  const thaw = () => {
+    Object.assign(state, { freezeAt: "", frozen: false });
+    for (const send of held.splice(0)) send();
+  };
+  const close = async () => {
+    thaw();
+    // A pool waits for its last answer before it closes.
+    for (const socket of silent) socket.destroy();
+    await closeDbs();
+    for (const socket of sockets) socket.destroy();
+    relay.close();
+  };
+  return Object.assign(state, { thaw, close });
+}
+
 describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
   it("lists shops again within a second of its return", async () => {
-    const url = getDatabaseUrl();
-    const { path, host, port } = getDb().$client.options;
-    let away = true;
-    const relay = createServer((player) => {
-      if (away) return player.destroy();
-      const server = path ? connect(path) : connect(port[0]!, host[0]!);
-      player.on("error", () => server.destroy()).pipe(server);
-      server.on("error", () => player.destroy()).pipe(player);
-    });
-    relay.listen(0, "127.0.0.1");
-    await once(relay, "listening");
-    await closeDbs();
-    const relayPort = (relay.address() as AddressInfo).port;
-    const relayed = `${url.includes("?") ? "&" : "?"}host=127.0.0.1&port=${relayPort}`;
-    vi.stubEnv("DATABASE_URL", url + relayed);
+    const relay = await relayPostgres();
+    relay.away = true;
     // By default the driver waits a random half to all of each step. Take the longest.
     vi.spyOn(Math, "random").mockReturnValue(0.999);
     const ask = async () => {
@@ -646,11 +695,97 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
         await expect(ask()).rejects.toThrow();
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      away = false;
+      relay.away = false;
       await vi.waitFor(ask, { timeout: 1_000, interval: 50 });
     } finally {
-      await closeDbs();
-      relay.close();
+      await relay.close();
     }
   }, 20_000);
+});
+
+// Postgres's own time limits can't end these.
+describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
+  const listed = () => listShops(new Request("http://127.0.0.1/api/shops"));
+  const visited = () => {
+    const url = "http://127.0.0.1/api/go?shop=test-downtown&from=shop";
+    return GET(new Request(url, { headers: { "User-Agent": BROWSER } }));
+  };
+
+  // Each gets a second, and Postgres a quarter more to say it ran out.
+  it.each([
+    { asked: "the shop list", ask: listed, freezeAt: "AS shops", during: 503, after: 200 },
+    { asked: "a shop link", ask: visited, freezeAt: "website", during: 503, after: 302 },
+    { asked: "a shop click", ask: visited, freezeAt: 'INTO "shop_click"', during: 302, after: 302 },
+  ])("answers $asked in time, and as usual once Postgres does", async (asked) => {
+    const relay = await relayPostgres();
+    try {
+      expect((await asked.ask()).status).toBe(asked.after);
+      await closeDbs(); // A new connection sends each statement's text again.
+      relay.freezeAt = asked.freezeAt;
+      const started = performance.now();
+      // The second needs the same connection.
+      const answers = await Promise.all([asked.ask(), asked.ask()]);
+      expect(relay.frozen).toBe(true);
+      expect(performance.now() - started).toBeLessThan(2_000);
+      expect(answers.map(({ status }) => status)).toEqual([asked.during, asked.during]);
+      relay.thaw();
+      const back = performance.now();
+      expect((await asked.ask()).status).toBe(asked.after);
+      expect(performance.now() - back).toBeLessThan(500);
+    } finally {
+      await relay.close();
+    }
+  });
+
+  it("opens a new connection when the old one never answers again", async () => {
+    const relay = await relayPostgres();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      relay.freezeAt = "AS shops";
+      const first = listed();
+      // The sockets run on real time.
+      while (!relay.frozen) await delay(1);
+      const second = listed();
+      await vi.advanceTimersByTimeAsync(1_300);
+      expect((await first).status).toBe(503);
+      expect((await second).status).toBe(503);
+      // What the relay held is lost, as on a connection that died without a word.
+      Object.assign(relay, { freezeAt: "", frozen: false });
+      await vi.advanceTimersByTimeAsync(15_000);
+      const answer = await listed();
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toMatchObject({ shops: expect.any(Array) });
+    } finally {
+      vi.useRealTimers();
+      await relay.close();
+    }
+  });
+
+  // Each reads the published generation first, and with no daemon Postgres answers.
+  it("answers every search and suggestion but the one whose connection went silent", async () => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", `@lcb-no-daemon-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
+    closeSearchDaemons();
+    const relay = await relayPostgres();
+    const ask = async (what: "search" | "suggest") => {
+      const request = new Request(`http://127.0.0.1/api/${what}?q=bolt`);
+      const answer = await (what === "search"
+        ? answerSearch(getDb("search"), request, 1_000)
+        : answerSuggest(getDb("suggest"), request));
+      return { late: answer.late, status: answer.response.status };
+    };
+    try {
+      relay.silenceAt = "search_publication";
+      const caught = ask("search");
+      await vi.waitFor(() => expect(relay.silenced).toBe(true));
+      for (let k = 0; k < 5; k++) {
+        const answers = await Promise.all([ask("search"), ask("suggest")]);
+        expect(answers).toEqual(Array(2).fill({ late: false, status: 200 }));
+      }
+      expect(await caught).toMatchObject({ late: true });
+    } finally {
+      await relay.close();
+      closeSearchDaemons();
+    }
+  });
 });

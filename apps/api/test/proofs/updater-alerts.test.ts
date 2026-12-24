@@ -225,14 +225,16 @@ describe.runIf(hasRealPostgres)("a run of the migrations", () => {
 
 describe.runIf(linux)("one release by the dev updater", () => {
   // The ways, runs and points that updater-alerts.sh in this folder names. A normal run kills one
-  // release right after it finished its switch, fails one live check and offers one new updater.
+  // release right after it finished its switch and one before it cleared the hold, fails one live
+  // check and offers one new updater.
   const some = [
     ["KILL", "mv -Tf pending previous"],
+    ["KILL-moved", "mv -Tf verified.next verified"],
     ["fault-1", "jq -se length"],
     ["offer", "5", "5"],
   ];
   const every = [
-    ...["KILL", "TERM", "history", "rollback"].flatMap((way) =>
+    ...["KILL", "KILL-moved", "TERM", "history", "rollback"].flatMap((way) =>
       ["1 90", "91 180", "181 270", "271 999"].map((points) => `${way} ${points}`),
     ),
     ...["KILL-recovery", "rollback-recheck", "fault-1", "fault-75"].flatMap((way) =>
@@ -263,8 +265,8 @@ describe.runIf(linux)("one release by the dev updater", () => {
     };
     await Promise.all([work(), work(), work(), work()]);
     // Past the end of a run there are no points to check.
-    expect(points).toBeGreaterThanOrEqual(full ? 2000 : 3);
-  }, 1_800_000);
+    expect(points).toBeGreaterThanOrEqual(full ? 2300 : 4);
+  }, 2_700_000);
 });
 
 type Setting = [key: string, value: string];
@@ -314,6 +316,8 @@ describe("the live units", () => {
       socket,
       socket,
     ]);
+    // The standby's socket is in the same folder and must survive the serving daemon's restart.
+    expect(searchd.one("RuntimeDirectoryPreserve")).toBe("restart");
     const snapshot = searchd.env.get("LCB_SEARCH_SNAPSHOT");
     expect(snapshot?.startsWith(`/var/lib/${searchd.one("StateDirectory")}/`)).toBe(true);
     expect(publisher.env.get("LCB_SEARCH_SNAPSHOT")).toBe(snapshot);

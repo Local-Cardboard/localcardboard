@@ -1,6 +1,6 @@
 ------------------------------ MODULE SearchLine ------------------------------
-\* Claim: the search line counts exactly the lookups that run, leaves nobody waiting behind
-\* nobody, and answers players waiting with one search from one lookup.
+\* Claim: the search line counts exactly the lookups that run, leaves nobody waiting while one
+\* more may run, and answers players waiting with one search from one lookup.
 \* Bounds: five players with two different searches, two lookups on Postgres and four in all.
 \* The site allows 4 and 24. Each step is one turn of Node. Players let in come back from
 \* their wait before the next turn, as promises do, and in any order.
@@ -9,12 +9,12 @@
 \*   Give up      RequestLine.wait: the player leaves, or its time ends
 \*   Resume       waitForSearch after `await place`, for a player let in
 \*   Ask Postgres lookUp's beforePostgres, which answers "full" at the limit
-\*   Finish       lookUp's finally block
+\*   Finish       lookUp's finally block, which counts the lookup off Postgres and then
+\*                gives its place back
 \* apps/api/test/proofs/daemon-client-lines.test.ts plays the same steps on the real code.
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS Players, Texts, PostgresSlots, DaemonSlots, None,
-    ReleaseFirst \* lookUp gives its place back before it counts itself off Postgres
+CONSTANTS Players, Texts, PostgresSlots, DaemonSlots, None
 
 VARIABLES state, text, leader, onPostgres, line, active, postgres
 
@@ -63,7 +63,9 @@ Arrive(p) ==
             /\ line' = line
        ELSE /\ active' = active
             /\ state' = [state EXCEPT ![p] = "waiting"]
-            /\ line' = Append(line, p)
+            \* A new player joins the end, and one sent back gets its old place.
+            /\ \E k \in 0..Len(line) :
+                 line' = SubSeq(line, 1, k) \o <<p>> \o SubSeq(line, k + 1, Len(line))
     /\ leader' = [leader EXCEPT ![p] = None]
     /\ UNCHANGED <<text, onPostgres, postgres>>
 
@@ -118,8 +120,7 @@ Finish(p) ==
     /\ state[p] = "reading"
     /\ postgres' = postgres - (IF p \in onPostgres THEN 1 ELSE 0)
     /\ onPostgres' = onPostgres \ {p}
-    /\ Release(IF ReleaseFirst THEN LimitWith(postgres) ELSE LimitWith(postgres'),
-               Ended(p, "done"))
+    /\ Release(LimitWith(postgres'), Ended(p, "done"))
     /\ UNCHANGED <<text, leader>>
 
 Next == \E p \in Players :
@@ -134,15 +135,11 @@ CountsEveryLookup ==
     /\ postgres <= PostgresSlots
     /\ ToSet(line) = In("waiting") /\ Len(line) = Cardinality(In("waiting"))
 
-NobodyWaitsForNobody == line # <<>> => active > 0
-
 SharersHaveALookup == \A p \in In("joined") :
     leader[p] # None /\ state[leader[p]] = "reading" /\ text[leader[p]] = text[p]
 
 \* Players waiting with one search are one group, so its next lookup answers all of them.
 OneGroupForEachSearch == \A p \in In("waiting") : leader[p] = None
 
-\* Nobody waits while a lookup more may run. The code breaks this today, so
-\* SearchLine.cfg leaves it out and SearchLineCountedFirst.cfg shows the order that holds it.
 NobodyWaitsForRoom == line # <<>> => active >= Limit
 ===============================================================================
