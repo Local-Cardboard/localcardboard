@@ -46,8 +46,14 @@ await runImportCommand("import:scryfall", {
     console.log(`import:scryfall: ${result.status}, ${result.fileUri}`);
     printRunReportLine(
       "printings",
-      counts.printings ? describe(counts.printings) : "card file unchanged; left alone",
+      counts.printings ? describe(counts.printings) : "card file unchanged",
     );
+    if (counts.setCodesUpdated) {
+      printRunReportLine(
+        "set codes",
+        `${counts.setCodesUpdated} printings took their set's new code`,
+      );
+    }
     printRunReportLine("sets", describe(counts.sets));
     printRunReportLine("symbols", describe(counts.symbols));
     printRunReportLine("types", describeTypes(counts.types));

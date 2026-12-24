@@ -135,6 +135,26 @@ unfinished_update() {
   law unfinished-update "$kept" "running $(running) on $(applied)"
 }
 
+# An update starts while a record block waits for its answers, and is killed halfway. The block must
+# look again once it has them, and refuse beside a run.
+record_after_wait() {
+  offer_change
+  local kept=kept at
+  for at in 'Record and release' 'Record the reviewed pair'; do
+    if printf '%s\n' "$F" "$T" | flock "$root/sync.lock" bash -c "$(block "$at")" >block.log 2>&1; then kept=broken; fi
+    grep -q 'An update is running' block.log || kept=broken
+    if {
+      sleep 1
+      ln -s "$R1" "$root/pending"
+      printf '%s\n' "$F" "$T"
+    } | bash -c "$(block "$at")" >block.log 2>&1; then kept=broken; fi
+    grep -q 'Resolve the interrupted update first' block.log || kept=broken
+    must rm "$root/pending"
+  done
+  if [[ $(has migration-checked) == yes || $(has contract-checked) == yes ]]; then kept=broken; fi
+  law record-after-wait "$kept" "database recorded: $(has migration-checked)"
+}
+
 # Two commands of the rollback follow each other, and a run could start between them.
 rollback_beside_run() {
   backend M2

@@ -47,13 +47,16 @@ export async function claimMoxfieldSlot(db: Db, until: number): Promise<SlotClai
       .set({ inFlightUntil: msFromNow(LEASE_MS), updatedAt: sql`clock_timestamp()` })
       .where(theRow)
       .returning({ lease: sql<string>`${moxfieldPace.inFlightUntil}::text` });
+    // The caller may have stopped waiting, and could no longer give it back. This undoes it.
+    if (performance.now() >= until) throw new DeadlineExceeded();
     lease = claimed!.lease;
     return { ok: true, lease };
   };
   try {
     return await readsBefore(db, until)(claim);
   } catch (error) {
-    // Our own time limit comes after the commit. A commit that Postgres cancels reserves nothing.
+    // Our own time limit can pass during the commit, which may still reserve. A commit that
+    // Postgres cancels reserves nothing.
     if (lease !== undefined && error instanceof DeadlineExceeded) return { ok: true, lease };
     throw error;
   }

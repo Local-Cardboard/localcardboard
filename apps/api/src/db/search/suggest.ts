@@ -86,7 +86,7 @@ function queryOf(text: string): SuggestQuery | "syntax" | null {
     typedFolded: foldName(typed),
     typedSpaced: nameAsSpaced(typed),
     readWords: typed
-      .split(/\s+/)
+      .split(SPACE)
       .map((word) => foldName(word))
       .filter((word) => word !== ""),
     markedWords: markedWords(named),

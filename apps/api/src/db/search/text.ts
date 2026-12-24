@@ -4,6 +4,7 @@ import {
   foldAeLigature,
   foldLettersAndDigits,
   holdsControlCharacter,
+  lettersLowered,
   marksAsRead,
   nameLettersAsRead,
 } from "@/db/fold";
@@ -35,7 +36,7 @@ function typeCondition(term: Term, { narrowedByName }: SearchContext): SQL {
   if (term.form === "regex") return inside;
   const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
   if (typed === null) return sql`false`;
-  const type = typed.replace(/\s+/g, " ").trim().toLowerCase();
+  const type = lettersLowered(typed.replace(/\s+/g, " ").trim());
   const types = typesFoundBy(type);
   const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
   const whole = hasType(types);
