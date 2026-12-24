@@ -53,6 +53,14 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   return database;
 }
 
+// Worker databases are cloned from an already-migrated template in globalSetup, so
+// openTestDatabase skips re-reading and hashing all 83 migration files on every test file.
+const migratedUrls = new Set<string>();
+
+export function markDatabaseMigrated(url: string): void {
+  migratedUrls.add(url);
+}
+
 async function connectTestDatabase(): Promise<TestDatabase> {
   const url = process.env.DATABASE_URL;
 
@@ -60,7 +68,10 @@ async function connectTestDatabase(): Promise<TestDatabase> {
     assertSafeTestDatabase(url);
     const client = postgres(url, { max: 1, max_lifetime: 0, onnotice: () => {} });
     const db = drizzlePostgres({ client });
-    await migratePostgres(db, { migrationsFolder });
+    if (!migratedUrls.has(url)) {
+      await migratePostgres(db, { migrationsFolder });
+      migratedUrls.add(url);
+    }
     return {
       backend: "postgres",
       db: Object.assign(db, connectForImport()),

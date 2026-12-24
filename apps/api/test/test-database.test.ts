@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,9 +10,15 @@ import {
   chooseTestDatabase,
   databaseName,
   localBaseDatabaseName,
+  MIGRATED_TEMPLATE_PREFIX,
   staleTestDatabases,
 } from "./test-database";
-import { listedCheckouts, workerDatabaseUrl } from "./worker-databases";
+import {
+  cachedTemplateDatabaseName,
+  listedCheckouts,
+  migrationsDigest,
+  workerDatabaseUrl,
+} from "./worker-databases";
 
 const refusal = (name: string) => `never point DATABASE_URL at ${name}.`;
 
@@ -196,5 +202,41 @@ describe("staleTestDatabases", () => {
   it("keeps the running base and its workers when no checkout is named for it", () => {
     const databases = ["lcb_test_mine", "lcb_test_mine_w1", removed];
     expect(staleTestDatabases(databases, checkouts, "lcb_test_mine")).toEqual([removed]);
+  });
+
+  it("keeps the active migration template and drops obsolete ones", () => {
+    const active = `${MIGRATED_TEMPLATE_PREFIX}${"a".repeat(24)}`;
+    const older = `${MIGRATED_TEMPLATE_PREFIX}${"b".repeat(24)}`;
+    expect(staleTestDatabases([active, older, running], checkouts, running, active)).toEqual([
+      older,
+    ]);
+  });
+});
+
+describe("cachedTemplateDatabaseName", () => {
+  it("changes when a migration is added, edited or renamed, and fits Postgres's name limit", () => {
+    const root = mkdtempSync(join(tmpdir(), "lcb-tpl-digest-"));
+    try {
+      expect(migrationsDigest(join(root, "drizzle"))).toBeUndefined();
+      expect(cachedTemplateDatabaseName(root)).toBeUndefined();
+      const first = join(root, "drizzle/20260101000000_init");
+      mkdirSync(first, { recursive: true });
+      writeFileSync(join(first, "migration.sql"), "CREATE TABLE a (id int);\n");
+      const name1 = cachedTemplateDatabaseName(root)!;
+      expect(name1).toMatch(new RegExp(`^${MIGRATED_TEMPLATE_PREFIX}[0-9a-f]{24}$`));
+      expect(Buffer.byteLength(name1)).toBeLessThanOrEqual(63);
+
+      writeFileSync(join(first, "migration.sql"), "CREATE TABLE a (id bigint);\n");
+      const name2 = cachedTemplateDatabaseName(root)!;
+      expect(name2).not.toBe(name1);
+
+      const second = join(root, "drizzle/20260102000000_next");
+      mkdirSync(second, { recursive: true });
+      writeFileSync(join(second, "migration.sql"), "CREATE TABLE b (id int);\n");
+      const name3 = cachedTemplateDatabaseName(root)!;
+      expect(name3).not.toBe(name2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
