@@ -7,7 +7,6 @@ pub const LIST_SIZE_PREFIX: usize = 64;
 pub const LIST_SIZE_WORDS: usize = 64;
 pub const LIST_SIZE_OUT_OF_ORDER: usize = 32;
 pub const LIST_SIZE_INFIX: usize = 32;
-pub const LIST_SIZE_INFIX_LOOKED: usize = 400;
 pub const LIST_SIZE_TWO_LETTER_INFIX: usize = 64;
 pub const LIST_SIZE_FUZZY_POOL: usize = 64;
 
@@ -221,13 +220,11 @@ impl<'q> Plan<'q> {
                 fuzzy.spelling_probes(word, w, 0, words.len(), any_non_stop);
             }
         }
-        british.clear();
-        let folded = if keys::british_normalize(self.typed_folded, &mut british) {
-            british
-        } else {
-            self.typed_folded.to_vec()
-        };
-        fuzzy.name_probes(&folded, words.len());
+        // Names are looked up as printed, most in American spelling and a few in British.
+        if keys::british_normalize(self.typed_folded, &mut british) {
+            fuzzy.name_probes(&british, words.len());
+        }
+        fuzzy.name_probes(self.typed_folded, words.len());
         fuzzy
     }
 }

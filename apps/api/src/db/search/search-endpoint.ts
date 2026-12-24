@@ -98,8 +98,9 @@ async function lookUp(db: Db, asked: SearchRequest, deadline: number, callers: C
     if (remaining <= 0) throw error;
     return await read(remaining);
   } finally {
-    slots.line.release(activeLimit());
+    // Count this search off Postgres first. The last one to leave it makes room for more.
     if (postgres) slots.postgres--;
+    slots.line.release(activeLimit());
   }
 }
 
@@ -148,7 +149,8 @@ async function waitForSearch(
     started: new AbortController(),
     waiting: new Set(),
   };
-  const place = slots.line.wait(AbortSignal.any([signal, batch.started.signal]), until);
+  const leave = AbortSignal.any([signal, batch.started.signal]);
+  const place = slots.line.wait(leave, until, started);
   if (!place) return "busy";
   searches.set(key, batch);
   batch.waiting.add(caller);

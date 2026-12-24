@@ -252,7 +252,7 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
       ]);
       const odd = ["zzz", "", "’", "wc97,m11", "zzz,wc97", "“wc97”", "wc_97", "wc 97"];
       const values = [
-        "olep",
+        ...["olep", "CEİ"],
         ...some(apart, Math.ceil(apart.length / 3)).map(({ code }) => code),
         ...some(sets, 250).flatMap(({ code, name }) => [code, name]),
         ...some(Object.values(SET_NICKNAMES).flat(), 250),
@@ -298,9 +298,7 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
     "best oldest newest promo default atypical universesbeyond notuniversesbeyond usd-low usd-high".split(
       " ",
     );
-  // Every printing but the one whose collector number has no digit, which the engines place
-  // apart with order:set and order:released.
-  const EVERY = "-cn:sctlr include:extras include:unstocked";
+  const EVERY = "game:paper include:extras include:unstocked";
 
   describe("the order of the results", () => {
     const orders = ORDERS.flatMap((order) =>

@@ -152,6 +152,17 @@ describe("rank", () => {
     expect(ranked.confident).toBe(true);
   });
 
+  it("lists ten cards, however many close names the first ones have", () => {
+    const closest = Array.from({ length: 9 }, (_, n) => `Brainstorm ${n}`);
+    const faces = closest.flatMap((card) =>
+      [..."abcd"].map((end) => nameRow(card, { face: `${card}${end}`, kind: ROW_KIND.face })),
+    );
+    const last = nameRow("Brainy Storm", { prior: 30_000 });
+    const pool = [...faces, last].map((row) => ({ row, score: 500, firstWord: null }));
+    const ranked = rank(planFor("brainstrom"), { ...NONE, pool }, false);
+    expect(ranked.names.map(({ name }) => name)).toEqual([...closest, "Brainy Storm"]);
+  });
+
   it("reads every card it scored only when asked for every one", () => {
     const listedRow = nameRow("Counterspell");
     const scored = nameRow("Counterflux", { prior: 90_000 });

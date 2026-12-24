@@ -11,7 +11,8 @@ import hiddenTagFile from "../../data/hidden-tags.json";
 // it (src/db/search/tags.ts). The file is bundled with the app, so a change reaches the
 // site with the next deploy.
 
-export const tagId = z.uuid("must be a Scryfall tag ID");
+// Any ID the tag import stores, so guid() without RFC version rules, as scryfallId.
+export const tagId = z.guid("must be a Scryfall tag ID");
 
 const hiddenTag = z.strictObject({
   id: tagId,

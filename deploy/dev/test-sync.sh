@@ -378,6 +378,8 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 rmdir "$root/verified.next"
 [[ $(realpath "$root/current") == "$first" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
 [[ $(wc -l <restarts) == 6 ]]
+# Nothing links to the release of an update that was killed as it began. The next one deletes it.
+mkdir -p "$root/release.leftover/api"
 for n in 1 2; do
   touch "api/new$n"
   commit update
@@ -387,6 +389,15 @@ for n in 1 2; do
 done
 [[ $(wc -l <restarts) == 8 && ! -d $first && -d bootstrap ]]
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
+# An update killed right after its live check leaves the hold on its release, which is running. The
+# hold must not outlive the next update, though a web commit alone would keep it.
+git -C api rev-parse HEAD >"$root/failed"
+mkdir -p "$web"
+echo held >"$web/held.tsx"
+commit held
+bin/sync.sh | grep 'Only web or documentation changes'
+[[ ! -e $root/failed && $(wc -l <restarts) == 8 ]]
+rm "$root/observed"
 fi
 
 if [[ $part == layouts ]]; then

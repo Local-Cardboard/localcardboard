@@ -237,7 +237,7 @@ describe("a primary that stops answering", () => {
     ({ up, lookup, stats }) => !up || lookup.does !== "answer" || (!stats && lookup.after > 100),
   );
 
-  it("is asked again within a second of failing, or two of going quiet, and leads once well", async () => {
+  it("is asked again within a second of failing or going quiet, and leads once well", async () => {
     for (const primary of bad) {
       const label = JSON.stringify(primary);
       const [failing] = serve(primary, well, "postgres");
@@ -253,10 +253,8 @@ describe("a primary that stops answering", () => {
       await searches(40);
       const asked = failing.received.map(({ at }) => at).filter((at) => at <= start + 4_000);
       const gaps = [...asked, start + 4_000].map((at, k) => at - (asked[k - 1] ?? start));
-      // The second runs from the failure, up to 150 ms after the client asked. A quiet reader
-      // can wait two: the first retry finds it still marked quiet and puts off the next.
-      const seconds = primary.up && primary.stats !== 1 ? 2_000 : 1_000;
-      expect(Math.max(...gaps), label).toBeLessThanOrEqual(seconds + 150 + SPACING);
+      // The second runs from the failure, up to 150 ms after the client asked.
+      expect(Math.max(...gaps), label).toBeLessThanOrEqual(1_000 + 150 + SPACING);
 
       // It restarts, so whatever it never answered ends with its connection.
       const [recovered, standby] = serve(well, well, "postgres");
@@ -325,7 +323,7 @@ describe("the check of a quiet reader", () => {
         await atRest();
       }
     }
-  }, 600_000);
+  }, 1_800_000);
 });
 
 describe("the wait for a pending stock publication", () => {

@@ -454,6 +454,11 @@ describe("a page past the last", () => {
     const found = await answered("World", asked, { page, pageSize: 175 });
     expect(found).toEqual({ total: cards.length, leftOut: 0, cards: [] });
   });
+
+  it("is refused past that, before Postgres is asked to skip more than it can", async () => {
+    const asked = search(database.db, { text: "World", page: 1e18 });
+    await expect(asked).rejects.toBeInstanceOf(RangeError);
+  });
 });
 
 describe("the shops of a card", () => {

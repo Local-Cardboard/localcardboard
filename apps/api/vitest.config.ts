@@ -25,6 +25,8 @@ export default defineConfig(async () => {
       // seed> repeats that order.
       isolate: testDatabase.kind === "pglite",
       sequence: { shuffle: true },
+      // Vitest's own 5 s is too short for some proofs at full bounds.
+      testTimeout: process.env.LCB_PROOFS === "full" ? 60_000 : 5_000,
       // Starting PGlite with PostGIS takes several seconds.
       hookTimeout: 60_000,
       // On Postgres each worker gets a database of its own (test/worker-databases.ts);

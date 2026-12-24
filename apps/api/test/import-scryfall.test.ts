@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { asc, eq, isNotNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import {
@@ -13,6 +14,7 @@ import { findWrittenCards } from "@/db/written-cards";
 import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
+import { processPrintingLine } from "@/lib/scryfall/printings";
 import { resetScryfall } from "./db";
 import { dayAfter, expectPublication, withTestDatabase } from "./import-helpers";
 import {
@@ -114,7 +116,10 @@ const pick = <T extends object, K extends keyof T>(from: T, keys: readonly K[]) 
 
 // The fixture's reversible printing (both sides Jinnie Fay), and made-up copies of it
 // with other sides.
-const reversible = JSON.parse(line(ids.reversible)) as { card_faces: [object, object] };
+const reversible = JSON.parse(line(ids.reversible)) as {
+  name: string;
+  card_faces: [object, object];
+};
 const reversibleWith = (n: number, faces: object[]) =>
   JSON.stringify({ ...reversible, id: syntheticId(n), card_faces: faces });
 const boltOracleId = "4457ed35-7c10-48c8-9776-456485fdf070";
@@ -509,6 +514,34 @@ describe("importScryfall", () => {
     expect((await digitalPrintings()).map((row) => row.setCode)).toEqual(["yone", "trk"]);
   });
 
+  it("keeps the keywords of a digital-only printing that turns odd, and drops them once its line reads without them", async () => {
+    const specialized = (changes = {}) =>
+      withChanged({ [ids.digital]: { keywords: ["Specialize"], ...changes } });
+    const fake = await loaded({ lines: specialized() });
+    // Its row has no keywords, so which were its own isn't known: the list stays whole.
+    const night = await load(nextFile(fake, { lines: specialized({ set: "" }) }));
+    expect(night.counts.keywords).toBe(6);
+    expect(await keywords()).toEqual([
+      "Flash",
+      "Flying",
+      "Specialize",
+      "Storm",
+      "Transform",
+      "Vigilance",
+    ]);
+    expect((await load(nextFile(fake, { lines: fixtureLines }))).counts.keywords).toBe(5);
+    expect(await keywords()).not.toContain("Specialize");
+  });
+
+  it("counts a reversible card's printing that no game lists yet in prints", async () => {
+    const preview = JSON.stringify({ ...reversible, id: syntheticId(1), games: [] });
+    await loaded({ lines: [...fixtureLines, preview] });
+    const { name } = reversible;
+    const found = await search(database.db, { text: `!"${name}" prints=2 include:unstocked` });
+    expect.assert(found.ok);
+    expect(found.cards.map((card) => card.name)).toEqual([name]);
+  });
+
   it("keeps Scryfall's type catalogs for t:, asked for as its other API requests are", async () => {
     const fake = fakeScryfall();
     expect((await load(fake)).counts.types).toEqual(TYPE_COUNTS);
@@ -740,6 +773,55 @@ describe("a set whose code another set takes", () => {
     );
   const codeOf = async (id: string) => (await sets()).find((set) => set.scryfallId === id)?.code;
 
+  it("gives a set's printings its new code from the set list, before the card file has it", async () => {
+    const fake = await loaded({ lines: [...fixtureLines, inStarTrek] });
+    // The digital-only printing too, or a card in both would count as in two sets.
+    const codes = async () => [
+      (await printing(syntheticId(1)))?.setCode,
+      (await digitalPrintings()).find((row) => row.setId === starTrek.id)?.setCode,
+    ];
+    expect(await codes()).toEqual(["trk", "trk"]);
+    const found = async (text: string) => {
+      const result = await search(database.db, { text: `${text} include:unstocked` });
+      expect.assert(result.ok);
+      return result.cards.map((card) => card.name);
+    };
+
+    // The card file is the same, so it isn't read.
+    fake.state.sets = recoded({ trk: "new" });
+    const renamed = await load(fake);
+    expect(renamed).toMatchObject({ status: "unchanged", counts: { setCodesUpdated: 2 } });
+    await expectPublication(database, 2n, 2n);
+    expect(await codes()).toEqual(["new", "new"]);
+    expect(await found("s:new")).toEqual(["Lightning Bolt"]);
+    expect(await found('s:"Star Trek" name:bolt')).toEqual(["Lightning Bolt"]);
+
+    expect((await load(fake)).counts).not.toHaveProperty("setCodesUpdated");
+    // The next card file still has the old code, and then the new one.
+    const old = await load(nextFile(fake));
+    expect(old.counts).toMatchObject({ printings: nothing });
+    expect(old.counts).not.toHaveProperty("setCodesUpdated");
+    expect(await codes()).toEqual(["new", "new"]);
+    const lines = [...fixtureLines, inStarTrek].map((each) =>
+      each.replaceAll('"set":"trk"', '"set":"new"'),
+    );
+    const caughtUp = await load(nextFile(fake, { lines }));
+    expect(caughtUp.counts).toMatchObject({ printings: nothing });
+    expect(caughtUp.counts).not.toHaveProperty("setCodesUpdated");
+    await expectPublication(database, 2n, 2n);
+  });
+
+  it("gives printings stored with a set's old code its new one, and rebuilds search", async () => {
+    const fake = await loaded({ lines: [...fixtureLines, inStarTrek] });
+    await database.rows(sql`
+      UPDATE card_printing SET data = jsonb_set(data, '{set}', '"old"')
+      WHERE scryfall_id = ${syntheticId(1)}`);
+    const mended = await load(fake);
+    expect(mended).toMatchObject({ status: "unchanged", counts: { setCodesUpdated: 1 } });
+    expect((await printing(syntheticId(1)))?.setCode).toBe("trk");
+    await expectPublication(database, 2n, 2n);
+  });
+
   it("loads a run in which sets rotate codes, every set still listed (LCB-239)", async () => {
     const moves = { trk: "pf25", pf25: "altc", altc: "zzz" };
     const fake = await loaded();
@@ -773,7 +855,9 @@ describe("a set whose code another set takes", () => {
       fake.state.sets = sets;
       expect((await load(fake)).status).toBe("unchanged");
       expect(await legacyNames()).toEqual([]);
-      const entries = ["arena", "online", "trk"].map((setCode) => ({
+      // The card file still has the old code, and the printing takes its set's own.
+      const code = sets === swapped ? "pf25" : "trk";
+      const entries = ["arena", "online", code].map((setCode) => ({
         section: "main" as const,
         name: "Lightning Bolt",
         setCode,
@@ -790,10 +874,14 @@ describe("a set whose code another set takes", () => {
       set.code === "pf25" ? { ...set, mtgo_code: "pf25" } : set,
     );
     await load(fake);
-    const [literal] = await findWrittenCards(database.db, [
-      { section: "main", name: "Lightning Bolt", setCode: "pf25", collectorNumber: "s1" },
-    ]);
-    expect(literal).toMatchObject({ by: "name", printing: null });
+    const [literal, old] = await findWrittenCards(
+      database.db,
+      ["pf25", "trk"].map((setCode) => ({
+        ...{ section: "main", name: "Lightning Bolt", setCode, collectorNumber: "s1" },
+      })) as Parameters<typeof findWrittenCards>[1],
+    );
+    expect(literal).toMatchObject({ by: "set-and-number", printing: { setCode: "pf25" } });
+    expect(old).toMatchObject({ by: "name", printing: null });
   });
 
   it("stores no second set that isn't missing under a code, though a missing one may share it", async () => {
@@ -957,6 +1045,82 @@ describe("failures", () => {
     expect(result.counts.oddRecords).toMatchObject(
       problems.map((problem, i) => ({ id: syntheticId(i + 1), problem })),
     );
+  });
+
+  // As much of `letters` as fits in so many bytes, in an order that never repeats, as
+  // Postgres would compress repeats. A fold splits a Hangul syllable's 3 bytes into 9.
+  const LETTERS = Array.from("abcdefghijklmnopqrstuvwxyz0123456789");
+  const HANGUL = Array.from({ length: 11_172 }, (_, i) => String.fromCodePoint(0xac00 + i));
+  let texts = 0;
+  const filling = (bytes: number, letters = LETTERS) => {
+    const seed = texts++;
+    const size = Buffer.byteLength(letters[0]!);
+    return Array.from({ length: Math.floor(bytes / size) }, (_, i) => {
+      const at = hash("sha256", `${seed} ${i}`, "buffer").readUInt32LE();
+      return letters[at % letters.length]!;
+    }).join("");
+  };
+  // Every field Postgres indexes or counts, at the most the import takes, plus `over`.
+  const longest = (letters = LETTERS, over = 0) => {
+    const text = (bytes: number) => filling(bytes + over, letters);
+    const code = () => text(100);
+    const stats = { power: "9".repeat(100 + over), toughness: code(), loyalty: code() };
+    // As JSON, ten texts take 31 bytes more than their own.
+    const promoTypes = Array.from({ length: 10 }, (_, i) => text(i ? 76 : 85));
+    const card = {
+      ...{ name: text(800), flavor_name: text(800), printed_name: text(800) },
+      ...{ layout: code(), set: code(), collector_number: code(), watermark: code() },
+      ...{ border_color: code(), security_stamp: code(), type_line: text(1000) },
+      ...{ keywords: [text(200)], promo_types: promoTypes, ...stats },
+      artist_ids: Array.from({ length: 1000 + over }, (_, i) => syntheticId(i)),
+    };
+    const face = (n: number) => ({
+      ...{ name: text(800), flavor_name: text(500), type_line: text(500), watermark: code() },
+      ...{ oracle_text: "Draw a card.", colors: [], cmc: 1, ...(n < 2 && stats) },
+    });
+    return { card, faces: Array.from({ length: 5 }, (_, n) => face(n)) };
+  };
+
+  it("loads printings whose every field is as long as it may be", async () => {
+    let n = 0;
+    const printingOf = (fields: Record<string, unknown>, vintage: string) => {
+      n += 1;
+      const own = { oracle_id: syntheticId(n), legalities: { vintage }, flavor_text: null };
+      return syntheticPrinting(n, { ...own, ...fields });
+    };
+    const lines = [LETTERS, HANGUL].flatMap((letters) =>
+      ["legal", "not_legal"].flatMap((vintage) => {
+        const { card, faces } = longest(letters);
+        const faced = { ...card, flavor_name: undefined, card_faces: faces };
+        const sides = { ...faced, type_line: undefined, card_faces: faces.slice(0, 2) };
+        // Its exact names are read from its faces when its own name joins three or more.
+        const joined = { ...faced, name: `A // B // ${filling(789, letters)}` };
+        return [card, joined, sides].map((fields) => printingOf(fields, vintage));
+      }),
+    );
+    const { counts } = await load(fakeScryfall({ lines }));
+    expect(counts.oddRecords).toEqual([]);
+    expect(counts.printings?.added).toBe(lines.length);
+  });
+
+  it("reads a printing as odd when any of those fields is longer", () => {
+    const { card, faces } = longest(LETTERS, 1);
+    const plain = { name: "Face 1", oracle_text: "Draw a card." };
+    const { oracle_text: _, colors: __, cmc: ___, ...face } = faces[0]!;
+    const cases = [
+      ...Object.entries(card).map(([field, value]) => [field, { [field]: value }] as const),
+      ...Object.entries(face).map(([field, value]) => {
+        const changes = { flavor_text: null, card_faces: [{ ...plain, [field]: value }] };
+        return [`card_faces.0.${field}`, changes] as const;
+      }),
+    ];
+    expect(cases).toHaveLength(23);
+    for (const [field, changes] of cases) {
+      const result = processPrintingLine(syntheticPrinting(1, changes), 1);
+      const problem = result.kind === "odd" ? result.odd.problem : result.kind;
+      expect(problem.split(/[.]0: |: /)[0]).toBe(field);
+      expect(problem).not.toContain("; ");
+    }
   });
 
   it("loads a printing with no picture links, on the card or on its faces", async () => {

@@ -64,7 +64,7 @@ podman network rm "$OLD-net"
 | `lcb-photon.service` | City and ZIP [lookup](#place-lookup-data), on loopback port 2322 |
 | `lcb-search-publish.timer` | [Publishes pending imports](database.md#publish-pending-imports) at 4:30 am America/Chicago, including full builds that imports held |
 
-They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first. [Build the place lookup data](#place-lookup-data) before enabling its service.
+They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. Name the server, user and database in it, as in `postgresql://lcb@/localcardboard?host=/run/postgresql`. The snapshot builder [refuses an address](../../apps/api/searchd/src/db.rs) when the site or its imports could fill in a missing part differently. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first. [Build the place lookup data](#place-lookup-data) before enabling its service.
 
 ```bash
 install -m 644 -o postgres -g postgres \
@@ -84,6 +84,8 @@ systemctl start lcb-search-publish.service
 ```
 
 Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds. To rehearse on a [box](#the-rehearsal-box), link `/opt/localcardboard/current` to `/checkout` and use the [recovery seed](#prepare-the-copy).
+
+**Releasing an update.** After installing and building the release and migrating, [rebuild the search snapshot](database.md#build-a-snapshot-directly) with the `systemd-run` command above. Stop and start `lcb-searchd.service` and wait for its socket with the `timeout` line above. After a `restart` the old socket file is still there, so that line wouldn't wait. Then restart `lcb-player-api.service` and start `lcb-search-publish.service`. Do it on every release. A release can change a land list or what an `is:` word finds without changing the data, and publishing alone then says `idle` and leaves the daemon on the old answers.
 
 **Nightly imports.** No schedule exists yet. Make each one a `Type=oneshot` service with `Before=lcb-search-publish.service` and a `TimeoutStartSec`. The publisher then waits for an import that is still running, whether it succeeds or exits 1. Finish them before 4:30 am. Daytime imports still hold a full build.
 
@@ -135,7 +137,7 @@ Require `places` to be `ok` in `/api/health`, and [look up a city and a ZIP code
 
 **Leave everything else at stock.** That includes `effective_cache_size` (stock `4GB`; tested from `1GB` to `6GB` with no plan changes on the 804 MB database), durability settings (`fsync`, `synchronous_commit`, `full_page_writes`, which claims rely on) and statement logging (`log_statement` and `log_min_duration_statement` must stay off so query parameters such as deck submission IDs are never written to Postgres logs).
 
-**Memory budget (8 GiB, no swap).** The site opens at most 12 Postgres connections (`deck` 2, `search` 2, `suggest` 2, `cards` 1, `shops` 1, `main` 1, `health` 1, `moxfield` 1, plus `claims` 1 for single-row statements). Nightly `lcb-search-publish` uses `--jobs 1` with up to 2 parallel workers on `printingRanks`, and each shop runs its own `lcb-stock-check@<slug>` every five minutes ([spread over three minutes](#stock-alerts), ~72 MiB and 1 Postgres connection per shop for about a second; with 16 shops on the rehearsal box at most two overlapped and used up to 181 MiB with file cache, against 637 MiB when all 16 started together).
+**Memory budget (8 GiB, no swap).** The site opens at most 14 Postgres connections (`deck` 2, `search` 2, `suggest` 2, `cards` 1, `shops` 1, `main` 1, `health` 1, `moxfield` 1, plus `publication` 2 and `claims` 1 for single-row statements). Nightly `lcb-search-publish` uses `--jobs 1` with up to 2 parallel workers on `printingRanks`, and each shop runs its own `lcb-stock-check@<slug>` every five minutes ([spread over three minutes](#stock-alerts), ~72 MiB and 1 Postgres connection per shop for about a second; with 16 shops on the rehearsal box at most two overlapped and used up to 181 MiB with file cache, against 637 MiB when all 16 started together).
 
 - **Expected peak:** On the rehearsal box with all four services, a varied deck rush, concurrent searches, suggestions, offers, place lookups, shop visits, a full search build and a 5,461-line stock import running together, whole-box peak memory was 2.11 GiB (with 759 MiB of `shared_buffers` populated), 0 swap and 0 out-of-memory kills. Summed sort and hash memory per query measured ~1.7 MiB per 1,000-entry deck check, ~24 MiB per broad SQL search, ~0.5 MiB per SQL suggestion and ~39 MiB for `printingRanks` (~90 MiB combined across active pools). Combining a full 2,048 MiB `shared_buffers`, the highest peak seen per service across runs (API 641, search daemon 157, Photon 620, publish 461, stock import 140 MiB), ~90 MiB active `work_mem`, and allowances for Postgres backends (~300 MiB), autovacuum (384 MiB) and the OS (~200 MiB) gives ~4.9 GiB, or ~5.1 GiB with two stock checks that happen to overlap (excluding catalog imports). The API's figure comes from 20 s rushes of 40 to 80 deck checks a second: 641 MiB before the deck waiting line and 623 MiB with it.
 - **Theoretical ceiling:** Multiplying every `Sort`, `Hash`, `Memoize` and hashed `Aggregate` node in each API pool's heaviest query plus `printingRanks` by `work_mem` (`hash_mem_multiplier = 2.0`, including parallel workers) gives ~3.9 GiB for `work_mem` alone (816 MiB/deck × 2, 592 MiB/search × 2, 448 MiB/suggest × 2, 176 MiB/cards, 32 MiB/shops, 80 MiB/`printingRanks`), putting a literal node-by-node ceiling around 8.5 GiB+ including one stock import, before other importers and per-shop stock checks. Most of those nodes run over small bounded inputs (16 shops, 1,008 sets or one card per `LATERAL` row) and cannot approach `16MB`, which is why `16MB` fits while `32MB` would double the ceiling unnecessarily.
@@ -265,7 +267,7 @@ Read the source and UTC times together.
 | `savedAt` | When the importer saved that delivery |
 | `publishedAt` | Latest publication confirmation, possibly for an older save |
 
-A rejected file takes precedence over a missed delivery. Only a current delivery without a later rejection can get time to publish. For pending publication inspect `$B exec 'systemctl show lcb-import-rehearsal-shop.service -p ActiveState -p Result'`.
+A rejected file takes precedence over a missed delivery. A failed run of a file no newer than the last accepted one rejects nothing. Only a current delivery without a later rejection can get time to publish. For pending publication inspect `$B exec 'systemctl show lcb-import-rehearsal-shop.service -p ActiveState -p Result'`.
 
 | Issue | Action |
 | --- | --- |
@@ -277,7 +279,7 @@ A rejected file takes precedence over a missed delivery. Only a current delivery
 
 Unit state alone cannot identify the revision. For a stopped or failed unit the check rereads the save and retries once if it changed. If it changes again and the check fails, history stays intact. Recheck after import.
 
-For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection started after the save finished takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
+For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection of a newer file, logged after the save, takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
 
 Inside the box, copy a current fixture to `/srv/stock/rehearsal-shop.json` with `cp -p` to preserve arrival time. Retry **through the service**. A direct run can leave a stale `failed` state and a false `failed-refresh`. Starting an active unit won't launch another import. An unchanged file preserves `receivedAt` and `savedAt` but can finish pending publication.
 
@@ -300,13 +302,13 @@ A missed or failed stock delivery reaches the maintainer in two steps, so a bad 
 
 | Setting | File on the server, readable only by root |
 | --- | --- |
-| `LCB_ALERT_URL`, the receiver's address | `/etc/lcb/alerts.env` |
+| `LCB_ALERT_URL`, the receiver's `https` address, without a username or password | `/etc/lcb/alerts.env` |
 | `FIRST_DAY`, the first day a delivery is due, as `YYYY-MM-DD` | `/etc/lcb/stock/<slug>.env` |
 | `DATABASE_URL` | `/etc/lcb/database.env` |
 
 **The address is a secret.** Anyone who has it can send alerts. Never put it in the repository, a unit file, a command line, a log, an issue or a chat. The sender logs a status or an error code, never the address.
 
-**What leaves the server** is the shop's slug, the day the delivery was due, the kind of problem and when the check opened and cleared it. Send no more than that.
+**What leaves the server** is the shop's slug, the day the delivery was due, the kind of problem, when the check opened and cleared it and the alert's random ID. Send no more than that.
 
 After the [live services](#the-live-services) are installed, start one check per shop and one sender. Name each shop's import `lcb-import-<slug>.service`, because the check reads its state.
 
@@ -318,7 +320,10 @@ journalctl -u lcb-stock-alerts
 - **Timing.** Each shop is checked every five minutes at its own fixed point, spread over three minutes so the checks don't all start together. Two shops can still share a second by chance. The first check after the 6 am deadline starts between 6:01 and 6:04, and none starts in the minute before it. If the receiver is up, a missed delivery reaches it by about 6:05, and a recovery within about six minutes of the delivery being published. A shop keeps its point through restarts and reboots. `systemctl list-timers 'lcb-stock-check@*'` shows each one.
 - **Not configured.** The sender says once that alerts are staying on the server. Once an address is set, it sends everything recorded so far, oldest first.
 - **Receiver down, slow or refusing.** Each request ends after 10 seconds. The sender tries again after 1, 2 and 4 minutes, then every 5 until the receiver accepts. It never gives up or skips a notice. Only a 2xx reply counts as accepted.
-- **Order.** One run sends at most one notice per shop, so a recovery follows its alert by about a minute. Each incident keeps one `alert_uid`, so a repeated notice updates the same alert.
+- **Order.** One run sends at most one notice per shop, so a recovery follows its alert by about a minute. Notices follow the file's order, not their times. Each incident keeps one `alert_uid`, so a repeated notice updates the same alert.
+- **Deleted records.** You can delete a shop's file or any of its records. The sender goes by each record's ID, so it neither skips nor repeats one that is left. It leaves out a recovery with no alert above it. If you delete one record of an incident, resolve its alert at the receiver. If you delete `<slug>.sent.json`, every record is sent again.
+- **A clock set back.** A check on a clock that is less than five minutes behind the last record changes nothing, and a later check records the change. On a clock further behind, as when a wrong clock is put right, checks record as usual, so a record can be dated before the one above it. If a stock file was loaded with a date that is now ahead, real deliveries can't replace it until that date. Until then the check reports `missed`.
+- **Going back to a release whose records have no `id`.** Its sender goes on after the last record accepted. If an alert is open then, resolve it at the receiver, because its recovery comes with another `alert_uid`.
 - **A failed `lcb-stock-alerts` unit** means someone must fix the address or a file. An unreachable receiver doesn't fail it, so read the journal.
 
 Nothing reports a check or sender that stops running. Check both timers after any server change.

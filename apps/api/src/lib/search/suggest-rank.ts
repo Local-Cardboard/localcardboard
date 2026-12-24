@@ -23,13 +23,11 @@ import {
 import type { Suggestion } from "./suggest-types";
 
 export const MOST_NAMES = 10;
-const FUZZY_KEEP = 32;
 const UNRANKED = 40_000;
 const WHOLE_FLOOR = 0.4;
 const CONFIDENT_LETTERS = 3;
 const PREFIX_CARDS = 16;
 const WORD_CARDS = 16;
-const FUZZY_TOP = 14;
 const ACRONYM = {
   promoteMostPrior: 350,
   promoteFewestPrefixPrior: 2000,
@@ -117,7 +115,6 @@ interface FuzzyMeta {
   nameWordCount: number;
   wholeFoldedMatch: boolean;
   hasExtraWords: boolean;
-  hasExtraNonStop: boolean;
   mostShortWordCost: number;
   firstWord: FirstWord | null;
 }
@@ -137,7 +134,6 @@ const NO_META: FuzzyMeta = {
   nameWordCount: 0,
   wholeFoldedMatch: false,
   hasExtraWords: false,
-  hasExtraNonStop: false,
   mostShortWordCost: 0,
   firstWord: null,
 };
@@ -492,40 +488,48 @@ const priorPenalty = (row: NameRow) => {
   return 0.0065 * steadyLn(prior + 50);
 };
 
+// What the ranker compares of a typed text in one spelling. Most names are printed in
+// American spelling and a few in British, so a name is compared with both spellings.
+interface Spelling {
+  text: string;
+  cost: number;
+  mask: number;
+  sound: string;
+  soundMask: number;
+  skeleton: string;
+}
+
+const BRITISH_COST = 5;
+
+/** A text as typed, then its American spelling when it was typed in British. */
+function spellings(typed: string, most = Infinity): Spelling[] {
+  const american = britishNormalize(typed);
+  const read = (spelled: string, cost: number): Spelling => {
+    const text = spelled.slice(0, most);
+    const sound = magicPhonetic(text);
+    const skeleton = consonantSkeleton(text);
+    return { text, cost, mask: alphaMask(text), sound, soundMask: alphaMask(sound), skeleton };
+  };
+  const asTyped = read(typed, 0);
+  return american === null ? [asTyped] : [asTyped, read(american, BRITISH_COST)];
+}
+
 interface TypedWords {
   tf: string;
-  british: string | null;
-  evalMask: number;
-  sound: string;
-  skeleton: string;
+  whole: Spelling[];
   words: string[];
-  britishWords: (string | null)[];
-  masks: number[];
-  sounds: string[];
-  soundMasks: number[];
-  skeletons: string[];
+  spelled: Spelling[][];
   totalWeight: number;
 }
 
 function typedWords(plan: SuggestPlan): TypedWords {
   const tf = plan.typedFolded;
   const words = plan.fuzzy!.words;
-  const british = britishNormalize(tf);
-  const evalText = (british ?? tf).slice(0, 48);
-  const britishWords = words.map(britishNormalize);
-  const read = words.map((word, i) => britishWords[i] ?? word);
   return {
     tf,
-    british,
-    evalMask: alphaMask(evalText),
-    sound: magicPhonetic(evalText),
-    skeleton: consonantSkeleton(evalText),
+    whole: spellings(tf, 48),
     words,
-    britishWords,
-    masks: words.map((word, i) => (alphaMask(word) | alphaMask(read[i]!)) >>> 0),
-    sounds: read.map(magicPhonetic),
-    soundMasks: read.map((word) => alphaMask(magicPhonetic(word))),
-    skeletons: read.map(consonantSkeleton),
+    spelled: words.map((word) => spellings(word)),
     totalWeight: words.reduce((sum, word) => sum + (word.length + 1), 0),
   };
 }
@@ -534,69 +538,20 @@ function fuzzyFits({ plan, candidates: c }: Ranking): Placed[] {
   if (plan.fuzzy === null || c.pool.length === 0) return [];
   const typed = typedWords(plan);
   const tf = plan.typedFolded;
-  const top: { key: number; face: string }[] = [];
-  const allowEarlyStop = (typed.words.at(-1)?.length ?? 0) >= 3;
-  let best = { qual: 0, allCovered: false, extraNonStop: true, likeness: 0, score: 0 };
   const qualMin = tf.length >= 10 ? 0.44 : 0.48;
   const found: Placed[] = [];
-  for (const [i, { row, score, firstWord }] of c.pool.entries()) {
-    if (
-      allowEarlyStop &&
-      i >= 16 &&
-      top.length >= MOST_NAMES &&
-      best.qual >= 0.95 &&
-      best.allCovered &&
-      !best.extraNonStop &&
-      best.likeness >= 0.72 &&
-      score < 0.85 * best.score
-    ) {
-      break;
-    }
+  for (const { row, firstWord } of c.pool) {
     const penalty = priorPenalty(row);
     const bonus = (row.isFront ? 0.006 : 0) + (row.rowKind === ROW_KIND.card ? 0.007 : 0);
-    const kth = top.length === FUZZY_TOP ? top[FUZZY_TOP - 1]!.key : -Infinity;
-    const needed = Math.max(Math.max(kth + penalty - bonus, qualMin - bonus) - 1e-4, 0);
-    if (needed > 1.0801) continue;
+    const needed = qualMin - bonus - 1e-4;
     const meta = scoreFuzzy(row, typed, needed, penalty, bonus);
     if (meta.qual < qualMin) continue;
     meta.firstWord = firstWord;
-    if (meta.qual > best.qual) {
-      best = {
-        qual: meta.qual,
-        allCovered: meta.allWordsCovered,
-        extraNonStop: meta.hasExtraNonStop,
-        likeness: meta.foldedLikeness,
-        score,
-      };
-    }
-    keepTop(top, meta.rankKey, faceKey(row));
     found.push(fit(row, TIER.fuzzy, { listedKey: meta.rankKey, meta }));
   }
-  found.sort((a, b) => higherFirst(a.listedKey, b.listedKey) || a.row.namedRank - b.row.namedRank);
-  return found.slice(0, FUZZY_KEEP);
-}
-
-// The best FUZZY_TOP keys, one per face, highest first.
-function keepTop(top: { key: number; face: string }[], key: number, face: string): void {
-  const held = top.findIndex((entry) => entry.face === face);
-  let at: number;
-  if (held >= 0) {
-    if (key <= top[held]!.key) return;
-    top[held]!.key = key;
-    at = held;
-  } else if (top.length < FUZZY_TOP) {
-    top.push({ key, face });
-    at = top.length - 1;
-  } else if (key > top[FUZZY_TOP - 1]!.key) {
-    top[FUZZY_TOP - 1] = { key, face };
-    at = FUZZY_TOP - 1;
-  } else {
-    return;
-  }
-  while (at > 0 && top[at]!.key > top[at - 1]!.key) {
-    [top[at], top[at - 1]] = [top[at - 1]!, top[at]!];
-    at--;
-  }
+  return found.sort(
+    (a, b) => higherFirst(a.listedKey, b.listedKey) || a.row.namedRank - b.row.namedRank,
+  );
 }
 
 function mostConfidentWordCost(length: number): number {
@@ -670,150 +625,147 @@ function scoreFuzzy(
     let mostSum = typed.totalWeight;
     for (let qi = 0; qi < qLen; qi++) {
       if (qUsed[qi]) continue;
-      const raw = qWords[qi]!;
-      const british = typed.britishWords[qi]!;
-      const qw = british ?? raw;
-      const britishCost = british !== null ? 5 : 0;
-      const qm = typed.masks[qi]!;
-      const qSoundText = typed.sounds[qi]!;
-      const qSoundMask = typed.soundMasks[qi]!;
-      const qSkeleton = typed.skeletons[qi]!;
       const isLast = qi + 1 === qLen;
       let qBest = 0;
-      for (let cj = 0; cj < cLen; cj++) {
-        if (cUsed[cj]) continue;
-        const cw = cWords[cj]!;
-        const cm = cMasks[cj]!;
-        if (britishCost > 0 && qw === cw) {
-          pairs.push({ sim: 0.99, cost: 5, typed: qi, named: cj, start: false, sound: false });
-          qBest = Math.max(qBest, 0.99);
-          continue;
-        }
-        if (qw.length <= 2 && isLast && cw.startsWith(qw)) {
-          const tail = Math.min((cw.length - qw.length) * 0.01, 0.08);
-          const sim = 0.92 - tail;
-          pairs.push({ sim, cost: 12, typed: qi, named: cj, start: true, sound: false });
-          qBest = Math.max(qBest, sim);
-          continue;
-        }
-        const shared = bitCount(qm & cm);
-        if (shared === 0 && qw.length >= 2 && cw.length >= 2) continue;
-        if (qLen > 1 && qw.length >= 4 && cw.length >= 4) {
-          const fewest = Math.min(qw.length, cw.length);
-          if (!isLast) {
-            if (qw.length > cw.length + 4 || cw.length > qw.length + 5) continue;
-            if (shared * 3 < fewest) continue;
-          } else if (qw.length > cw.length + 4) {
-            continue;
-          } else if (shared * 3 < fewest) {
+      for (const { text: qw, cost: britishCost, ...spelled } of typed.spelled[qi]!) {
+        const { mask: qm, sound: qSoundText, soundMask: qSoundMask, skeleton: qSkeleton } = spelled;
+        for (let cj = 0; cj < cLen; cj++) {
+          if (cUsed[cj]) continue;
+          const cw = cWords[cj]!;
+          const cm = cMasks[cj]!;
+          // The word as typed was matched above, so this is its American spelling.
+          if (qw === cw) {
+            const pair = { sim: 0.99, cost: britishCost, typed: qi, named: cj };
+            pairs.push({ ...pair, start: false, sound: false });
+            qBest = Math.max(qBest, 0.99);
             continue;
           }
-        }
-        const wordBound = Math.min(Math.max(qw.length, cw.length) * 78 + 80, 800);
-        const exactStart = qw.length < cw.length && cw.startsWith(qw);
-        const needsStart =
-          !exactStart && qw.length < cw.length && (isLast || qLen === 1) && qw.length >= 3;
-        let fd: number;
-        let pd: number;
-        let startEnd: number;
-        if (exactStart) {
-          let d = 0;
-          for (let k = qw.length; k < cw.length; k++) d += cw[k] === cw[k - 1] ? 40 : 100;
-          fd = d <= wordBound ? d : NOT_WITHIN;
-          pd = 0;
-          startEnd = qw.length;
-        } else if (needsStart) {
-          ({ full: fd, prefix: pd, prefixEnd: startEnd } = distancesWithin(qw, cw, wordBound));
-        } else {
-          const skipFull =
-            britishCost === 0 && Math.max(bitCount(qm & ~cm), bitCount(cm & ~qm)) * 40 > wordBound;
-          fd = skipFull ? NOT_WITHIN : fullDistance(qw, cw, wordBound);
-          pd = NOT_WITHIN;
-          startEnd = 0;
-        }
-        let fullCost = fd < NOT_WITHIN ? fd + britishCost : NOT_WITHIN;
-        const startCost = pd < NOT_WITHIN ? pd + britishCost : NOT_WITHIN;
-
-        let soundExact = false;
-        let bestFullCost = fullCost;
-        if (
-          fullCost > 35 &&
-          qw.length >= 3 &&
-          cw.length >= 3 &&
-          Math.abs(qw.length - cw.length) <= 4
-        ) {
-          const canSoundEqual = qSoundText !== "" && soundFirstLetter(cw) === qSoundText[0];
-          const canSoundNear = canSoundEqual && fullCost > 120 && qw.length >= 4 && cw.length >= 4;
-          if (canSoundEqual || canSoundNear) {
-            const cSound = (cSounds[cj] ??= {
-              sound: magicPhonetic(cw),
-              mask: alphaMask(magicPhonetic(cw)),
-            });
-            if (canSoundEqual && qSoundText === cSound.sound) {
-              soundExact = true;
-              if (fullCost >= NOT_WITHIN) fullCost = distances(qw, cw).full + britishCost;
-              bestFullCost = Math.min(bestFullCost, 35 + Math.floor(fullCost / 6));
-            } else if (
-              canSoundNear &&
-              Math.abs(qSoundText.length - cSound.sound.length) <= 2 &&
-              bitCount(qSoundMask & ~cSound.mask) <= 3 &&
-              bitCount(cSound.mask & ~qSoundMask) <= 3
-            ) {
-              const soundCost = fullDistance(qSoundText, cSound.sound, 150);
-              if (soundCost <= 150) bestFullCost = Math.min(bestFullCost, 65 + soundCost);
-            }
-          }
-          if (!soundExact && qSkeleton.length >= 3 && skeletonFirstLetter(cw) === qSkeleton[0]) {
-            const cSkeleton = (cSkeletons[cj] ??= consonantSkeleton(cw));
-            if (qSkeleton === cSkeleton) {
-              if (fullCost >= NOT_WITHIN) fullCost = distances(qw, cw).full + britishCost;
-              bestFullCost = Math.min(bestFullCost, 55 + Math.floor(fullCost / 3));
-            }
-          }
-        }
-
-        const fullDenom = Math.max(qw.length, cw.length, 2);
-        const fullSim =
-          bestFullCost < NOT_WITHIN ? Math.max(1 - bestFullCost / 100 / fullDenom, 0) : 0;
-        let bestSim = fullSim;
-        let bestCost = bestFullCost;
-        let usedStart = false;
-        if (qw.length < cw.length) {
-          if (exactStart) {
-            const startPrice = isLast || qLen === 1 ? 12 : 24;
+          if (qw.length <= 2 && isLast && cw.startsWith(qw)) {
             const tail = Math.min((cw.length - qw.length) * 0.01, 0.08);
-            const sim = Math.max(1 - startPrice / 100 / Math.max(qw.length, 2) - tail, 0);
-            if (sim > bestSim) {
-              bestSim = sim;
-              bestCost = startPrice;
-              usedStart = true;
-            }
-          } else if (needsStart && startEnd >= 3 && startCost < NOT_WITHIN) {
-            const startPrice = startCost + 45;
-            const denom = Math.max(qw.length, startEnd, 3);
-            const tail = Math.min(Math.max(cw.length - startEnd, 0) * 0.016, 0.09);
-            const sim = Math.max(1 - startPrice / 100 / denom - tail, 0);
-            if (sim > bestSim) {
-              bestSim = sim;
-              bestCost = startPrice;
-              usedStart = true;
+            const sim = 0.92 - tail;
+            pairs.push({ sim, cost: 12, typed: qi, named: cj, start: true, sound: false });
+            qBest = Math.max(qBest, sim);
+            continue;
+          }
+          const shared = bitCount(qm & cm);
+          if (shared === 0 && qw.length >= 2 && cw.length >= 2) continue;
+          if (qLen > 1 && qw.length >= 4 && cw.length >= 4) {
+            const fewest = Math.min(qw.length, cw.length);
+            if (!isLast) {
+              if (qw.length > cw.length + 4 || cw.length > qw.length + 5) continue;
+              if (shared * 3 < fewest) continue;
+            } else if (qw.length > cw.length + 4) {
+              continue;
+            } else if (shared * 3 < fewest) {
+              continue;
             }
           }
-        }
-        if (bestSim > 0.15) {
-          pairs.push({
-            sim: bestSim,
-            cost: bestCost,
-            typed: qi,
-            named: cj,
-            start: usedStart,
-            sound: soundExact,
-          });
-          if (bestSim > qBest) qBest = bestSim;
+          const wordBound = Math.min(Math.max(qw.length, cw.length) * 78 + 80, 800);
+          const exactStart = qw.length < cw.length && cw.startsWith(qw);
+          const needsStart =
+            !exactStart && qw.length < cw.length && (isLast || qLen === 1) && qw.length >= 3;
+          let fd: number;
+          let pd: number;
+          let startEnd: number;
+          if (exactStart) {
+            let d = 0;
+            for (let k = qw.length; k < cw.length; k++) d += cw[k] === cw[k - 1] ? 40 : 100;
+            fd = d <= wordBound ? d : NOT_WITHIN;
+            pd = 0;
+            startEnd = qw.length;
+          } else if (needsStart) {
+            ({ full: fd, prefix: pd, prefixEnd: startEnd } = distancesWithin(qw, cw, wordBound));
+          } else {
+            const skipFull = Math.max(bitCount(qm & ~cm), bitCount(cm & ~qm)) * 40 > wordBound;
+            fd = skipFull ? NOT_WITHIN : fullDistance(qw, cw, wordBound);
+            pd = NOT_WITHIN;
+            startEnd = 0;
+          }
+          let fullCost = fd < NOT_WITHIN ? fd + britishCost : NOT_WITHIN;
+          const startCost = pd < NOT_WITHIN ? pd + britishCost : NOT_WITHIN;
+
+          let soundExact = false;
+          let bestFullCost = fullCost;
+          if (
+            fullCost > 35 &&
+            qw.length >= 3 &&
+            cw.length >= 3 &&
+            Math.abs(qw.length - cw.length) <= 4
+          ) {
+            const canSoundEqual = qSoundText !== "" && soundFirstLetter(cw) === qSoundText[0];
+            const canSoundNear =
+              canSoundEqual && fullCost > 120 && qw.length >= 4 && cw.length >= 4;
+            if (canSoundEqual || canSoundNear) {
+              const cSound = (cSounds[cj] ??= {
+                sound: magicPhonetic(cw),
+                mask: alphaMask(magicPhonetic(cw)),
+              });
+              if (canSoundEqual && qSoundText === cSound.sound) {
+                soundExact = true;
+                if (fullCost >= NOT_WITHIN) fullCost = distances(qw, cw).full + britishCost;
+                bestFullCost = Math.min(bestFullCost, 35 + Math.floor(fullCost / 6));
+              } else if (
+                canSoundNear &&
+                Math.abs(qSoundText.length - cSound.sound.length) <= 2 &&
+                bitCount(qSoundMask & ~cSound.mask) <= 3 &&
+                bitCount(cSound.mask & ~qSoundMask) <= 3
+              ) {
+                const soundCost = fullDistance(qSoundText, cSound.sound, 150);
+                if (soundCost <= 150) bestFullCost = Math.min(bestFullCost, 65 + soundCost);
+              }
+            }
+            if (!soundExact && qSkeleton.length >= 3 && skeletonFirstLetter(cw) === qSkeleton[0]) {
+              const cSkeleton = (cSkeletons[cj] ??= consonantSkeleton(cw));
+              if (qSkeleton === cSkeleton) {
+                if (fullCost >= NOT_WITHIN) fullCost = distances(qw, cw).full + britishCost;
+                bestFullCost = Math.min(bestFullCost, 55 + Math.floor(fullCost / 3));
+              }
+            }
+          }
+
+          const fullDenom = Math.max(qw.length, cw.length, 2);
+          const fullSim =
+            bestFullCost < NOT_WITHIN ? Math.max(1 - bestFullCost / 100 / fullDenom, 0) : 0;
+          let bestSim = fullSim;
+          let bestCost = bestFullCost;
+          let usedStart = false;
+          if (qw.length < cw.length) {
+            if (exactStart) {
+              const startPrice = isLast || qLen === 1 ? 12 : 24;
+              const tail = Math.min((cw.length - qw.length) * 0.01, 0.08);
+              const sim = Math.max(1 - startPrice / 100 / Math.max(qw.length, 2) - tail, 0);
+              if (sim > bestSim) {
+                bestSim = sim;
+                bestCost = startPrice;
+                usedStart = true;
+              }
+            } else if (needsStart && startEnd >= 3 && startCost < NOT_WITHIN) {
+              const startPrice = startCost + 45;
+              const denom = Math.max(qw.length, startEnd, 3);
+              const tail = Math.min(Math.max(cw.length - startEnd, 0) * 0.016, 0.09);
+              const sim = Math.max(1 - startPrice / 100 / denom - tail, 0);
+              if (sim > bestSim) {
+                bestSim = sim;
+                bestCost = startPrice;
+                usedStart = true;
+              }
+            }
+          }
+          if (bestSim > 0.15) {
+            pairs.push({
+              sim: bestSim,
+              cost: bestCost,
+              typed: qi,
+              named: cj,
+              start: usedStart,
+              sound: soundExact,
+            });
+            if (bestSim > qBest) qBest = bestSim;
+          }
         }
       }
       if (qLen >= 2 && needed > 0) {
-        mostSum -= (raw.length + 1) * (1 - qBest);
+        mostSum -= (qWords[qi]!.length + 1) * (1 - qBest);
         const mostWordQual = mostSum / typed.totalWeight + 0.075;
         const foldedRuledOut = !foldedIfGood || (!foldedAlways && mostWordQual < 0.45);
         if (foldedRuledOut && 0.97 * mostWordQual < needed) return { ...NO_META };
@@ -858,16 +810,10 @@ function scoreFuzzy(
 
   let extraPenalty = 0;
   let hasExtraWords = false;
-  let hasExtraNonStop = false;
   for (let cj = 0; cj < cLen; cj++) {
     if (cUsed[cj]) continue;
     hasExtraWords = true;
-    if (isStopword(cWords[cj]!)) {
-      extraPenalty += 0.002;
-    } else {
-      hasExtraNonStop = true;
-      extraPenalty += 0.008;
-    }
+    extraPenalty += isStopword(cWords[cj]!) ? 0.002 : 0.008;
   }
   let wordQual = Math.max(wordMatch - Math.min(extraPenalty, 0.036), 0);
   if (qLen > 0 && qMatch[0] === 0 && qSim[0]! >= 0.55) wordQual += 0.05;
@@ -888,15 +834,11 @@ function scoreFuzzy(
     if (inOrder && seenAny) wordQual += 0.025;
   }
 
-  const folded = foldedScore(cf, tfc, typed, qLen, wordQual, needed, foldedAlways, foldedIfGood);
-  const extraF = Math.max(cf.length - folded.prefixEnd, 0);
-  let foldedStartSim = 0;
-  if (tfc.length >= 3 && folded.prefixEnd >= 3 && folded.prefixCost < NOT_WITHIN) {
-    const raw = Math.max(1 - folded.prefixCost / 100 / Math.max(tfc.length, folded.prefixEnd), 0);
-    foldedStartSim = Math.max(raw - Math.min(0.01 * extraF, 0.11), 0);
-  }
-  const wholeBonus = folded.likeness >= 0.8 ? 0.045 : 0;
-  const foldedQual = Math.max(folded.likeness + wholeBonus, foldedStartSim);
+  const input = { cf, tfc, qLen, wordQual, needed, foldedAlways, foldedIfGood };
+  const folded = typed.whole
+    .map((spelling) => foldedScore(input, spelling))
+    .reduce((best, score) => (score.qual > best.qual ? score : best));
+  const foldedQual = folded.qual;
   const [primary, secondary] =
     wordQual >= foldedQual ? [wordQual, foldedQual] : [foldedQual, wordQual];
   const secondaryWeight = folded.likeness >= 0.7 ? 0.14 : 0.03;
@@ -944,39 +886,33 @@ function scoreFuzzy(
     nameWordCount: cLen,
     wholeFoldedMatch,
     hasExtraWords,
-    hasExtraNonStop,
     mostShortWordCost,
     firstWord: null,
   };
 }
 
-interface FoldedScore {
-  fullCost: number;
-  prefixCost: number;
-  prefixEnd: number;
-  likeness: number;
-  soundExact: boolean;
+interface FoldedInput {
+  cf: string;
+  tfc: string;
+  qLen: number;
+  wordQual: number;
+  needed: number;
+  foldedAlways: boolean;
+  foldedIfGood: boolean;
 }
 
-function foldedScore(
-  cf: string,
-  tfc: string,
-  typed: TypedWords,
-  qLen: number,
-  wordQual: number,
-  needed: number,
-  foldedAlways: boolean,
-  foldedIfGood: boolean,
-): FoldedScore {
-  const out: FoldedScore = {
-    fullCost: NOT_WITHIN,
-    prefixCost: NOT_WITHIN,
-    prefixEnd: 0,
-    likeness: 0,
-    soundExact: false,
-  };
+interface FoldedScore {
+  fullCost: number;
+  likeness: number;
+  soundExact: boolean;
+  qual: number;
+}
+
+function foldedScore(input: FoldedInput, spelling: Spelling): FoldedScore {
+  const { cf, tfc, qLen, wordQual, needed, foldedAlways, foldedIfGood } = input;
+  const { text: tfEval, cost: britishCost } = spelling;
+  const out: FoldedScore = { fullCost: NOT_WITHIN, likeness: 0, soundExact: false, qual: 0 };
   if (!(foldedAlways || (wordQual >= 0.65 && foldedIfGood))) return out;
-  const tfEval = typed.british !== null ? typed.british.slice(0, 48) : tfc;
   const maxLength = Math.max(tfEval.length, cf.length, 1);
   let bound = Math.min(maxLength * (qLen >= 2 ? 58 : 68) + 120, 1200);
   if (1.04 * wordQual < needed) {
@@ -987,7 +923,7 @@ function foldedScore(
     if (dynamic < bound) bound = dynamic;
   }
   const cfMask = alphaMask(cf);
-  const missingTyped = bitCount(typed.evalMask & ~cfMask);
+  const missingTyped = bitCount(spelling.mask & ~cfMask);
   const shorter = Math.max(tfEval.length - cf.length, 0);
   const useFull = qLen >= 2 && (cf.length <= tfEval.length + 2 || wordQual >= 0.55);
   let fd = NOT_WITHIN;
@@ -996,20 +932,18 @@ function foldedScore(
   if (Math.max(missingTyped, shorter) * 40 > bound) {
     // Too many letters differ for any distance within the bound.
   } else if (useFull) {
-    const missingName = bitCount(cfMask & ~typed.evalMask);
+    const missingName = bitCount(cfMask & ~spelling.mask);
     fd = missingName * 40 > bound ? NOT_WITHIN : fullDistance(tfEval, cf, bound);
   } else {
     ({ full: fd, prefix: fp, prefixEnd: fj } = distancesWithin(tfEval, cf, bound));
   }
-  const britishCost = typed.british !== null ? 5 : 0;
   out.fullCost = fd < NOT_WITHIN ? fd + britishCost : NOT_WITHIN;
-  out.prefixCost = fp < NOT_WITHIN ? fp + britishCost : NOT_WITHIN;
-  out.prefixEnd = fj;
+  const prefixCost = fp < NOT_WITHIN ? fp + britishCost : NOT_WITHIN;
   out.likeness = out.fullCost < NOT_WITHIN ? Math.max(1 - out.fullCost / 100 / maxLength, 0) : 0;
   if (out.fullCost > 60 && tfEval.length >= 4 && Math.abs(tfEval.length - cf.length) <= 8) {
     let matchedSound = false;
-    if (typed.sound !== "" && soundFirstLetter(cf) === typed.sound[0]) {
-      if (typed.sound === magicPhonetic(cf)) {
+    if (spelling.sound !== "" && soundFirstLetter(cf) === spelling.sound[0]) {
+      if (spelling.sound === magicPhonetic(cf)) {
         matchedSound = true;
         out.soundExact = true;
         if (out.fullCost >= NOT_WITHIN) out.fullCost = distances(tfEval, cf).full + britishCost;
@@ -1019,9 +953,9 @@ function foldedScore(
     }
     if (
       !matchedSound &&
-      typed.skeleton.length >= 4 &&
-      skeletonFirstLetter(cf) === typed.skeleton[0] &&
-      typed.skeleton === consonantSkeleton(cf)
+      spelling.skeleton.length >= 4 &&
+      skeletonFirstLetter(cf) === spelling.skeleton[0] &&
+      spelling.skeleton === consonantSkeleton(cf)
     ) {
       if (out.fullCost >= NOT_WITHIN) out.fullCost = distances(tfEval, cf).full + britishCost;
       const discounted = Math.min(55 + Math.floor(out.fullCost / 3), out.fullCost);
@@ -1029,6 +963,13 @@ function foldedScore(
       if (skeletonSim > out.likeness) out.likeness = skeletonSim;
     }
   }
+  let startSim = 0;
+  if (tfc.length >= 3 && fj >= 3 && prefixCost < NOT_WITHIN) {
+    const raw = Math.max(1 - prefixCost / 100 / Math.max(tfc.length, fj), 0);
+    startSim = Math.max(raw - Math.min(0.01 * Math.max(cf.length - fj, 0), 0.11), 0);
+  }
+  const wholeBonus = out.likeness >= 0.8 ? 0.045 : 0;
+  out.qual = Math.max(out.likeness + wholeBonus, startSim);
   return out;
 }
 

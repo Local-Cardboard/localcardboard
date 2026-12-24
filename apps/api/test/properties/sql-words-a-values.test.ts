@@ -100,6 +100,7 @@ const CARDS: MadeUpValues[] = [
   only({ text: "Draw a card.", flavor: "/\\/\\r3" }, { number: "75★" }),
   only({ text: "Aether - 1", types: "Creature — Aetherborn", flavor: "Aether" }),
   only({ text: "a -- b", flavor: "a - b — c" }, { watermark: "maestros", set: "usg" }),
+  only({ text: "" }, { number: "7i", watermark: "izzet" }),
   {
     ...only({ pow: "1", tou: "1", types: "Creature" }, { set: "uds" }),
     faces: [
@@ -333,10 +334,10 @@ describe.skipIf(daemon.skip)("cn: with a value in quotes", () => {
       );
     await fc.assert(
       fc.asyncProperty(typedNumber, (typed) => {
-        const wanted = escapesRead(typed)?.toLowerCase();
+        const wanted = escapesRead(typed)?.replaceAll("İ", "i").toLowerCase();
         return expectSplit(`cn:"${typed}"`, ({ number }) => number.toLowerCase() === wanted);
       }),
-      { ...runs(40), examples: [["75\\★"], ["75★\\"]] },
+      { ...runs(40), examples: [["75\\★"], ["75★\\"], ["7İ"]] },
     );
   });
 });
@@ -351,9 +352,9 @@ describe.skipIf(daemon.skip)("wm:", () => {
         spelled.add([parts.slice(0, 2).join(ligature), ...parts.slice(2)].join("ae"));
       }
     }
-    for (const near of ["mæstro", "mœstros", "æstros"]) spelled.add(near);
+    for (const near of ["mæstro", "mœstros", "æstros", "İzzet"]) spelled.add(near);
     for (const typed of spelled) {
-      const wanted = aeRead(typed).toLowerCase();
+      const wanted = aeRead(typed).replaceAll("İ", "i").toLowerCase();
       await expectSplit(`wm:${typed}`, ({ watermark }) => watermark?.toLowerCase() === wanted);
     }
   });

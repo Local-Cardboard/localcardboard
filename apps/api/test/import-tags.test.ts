@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -1003,6 +1004,32 @@ describe("one tag file", () => {
         status: "succeeded",
         counts: { oddRecords },
       });
+    });
+
+    // Postgres refuses an index entry of about 2,700 bytes. Text that repeats is compressed
+    // first, so these letters don't.
+    it("skips a tag whose slug, label or alias is too long for the name index, and loads the rest", async () => {
+      const long = Array.from({ length: 63 }, (_, i) => hash("sha256", `name ${i}`)).join("");
+      const [id, problem] = [tagIds.sacrificeMatters, "longer than 800 bytes"];
+      const fake = await loaded();
+      const lines = withChanged({ [id]: { slug: long, label: long, aliases: ["short", long] } });
+      expect(await loadNext(fake, lines)).toEqual(
+        counts({
+          tags: FUNCTION_TAGS - 1,
+          taggings: expect.any(Number),
+          oddRecords: [
+            {
+              ...{ file: functionFile(fake), id, line: expect.any(Number) },
+              problem: `slug: ${problem}; label: ${problem}; aliases.1: ${problem}`,
+            },
+          ],
+        }),
+      );
+      expect(await storedTag(id)).toMatchObject({ slug: "sacrifice-matters" });
+
+      const longest = long.slice(0, 800);
+      await loadNext(fake, withChanged({ [id]: { label: longest, aliases: [longest] } }));
+      expect(await storedTag(id)).toMatchObject({ label: longest, aliases: [longest] });
     });
 
     it("skips 10 lines holding text Postgres can't store, and fails the run at an 11th, changing nothing and logging what it read", async () => {

@@ -2,7 +2,7 @@
 
 read:   readText in apps/api/src/lib/scryfall/set-symbols.ts keeps at most MAX_BYTES of a
         reply, returns exactly the replies that fit, and refuses the others. For any number
-        of chunks of any size.
+        of chunks of any size that come within MAX_BODY_MS and are UTF-8.
 cents:  a shop price's text without its point is its whole cents (docs/api/cards.md), for
         every value of stock_line.shop_price, numeric(10,2) above 0.
 

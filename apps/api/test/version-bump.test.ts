@@ -28,6 +28,7 @@ describe("checkVersionBump", () => {
     ).toEqual({ kind: "not-triggered" });
 
     for (const file of [
+      "src/lib/http-client/http-date.ts",
       "src/lib/http-client/index.ts",
       "src/lib/http-client/scryfall-pace.ts",
       "src/lib/http-client/scryfall-refusal.ts",

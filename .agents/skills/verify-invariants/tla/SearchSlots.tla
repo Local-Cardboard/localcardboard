@@ -3,11 +3,11 @@
 (* Who may search, and who waits.                                          *)
 (*                                                                         *)
 (* Claims: a search gives its place back once, at most PostgresSlots run   *)
-(* on Postgres and DaemonSlots in all, players who ask the same search     *)
-(* while waiting share one read that goes on until they are answered, and  *)
-(* every player is answered. NoIdlePlace, that nobody waits while a place  *)
-(* is free, holds only when a search leaves Postgres's count before it     *)
-(* gives its place back (CountsFirst).                                     *)
+(* on Postgres and DaemonSlots in all, nobody waits while a place is free, *)
+(* players wait in the order they came, a full line turns away nobody who  *)
+(* came before one it keeps, players who ask the same search while waiting *)
+(* share one read that goes on until they are answered, and every player   *)
+(* is answered.                                                            *)
 (*                                                                         *)
 (* Stands for apps/api/src/db/search/search-endpoint.ts (answerSearch,     *)
 (* lookUp, waitForSearch) and apps/api/src/db/request-line.ts (take, wait, *)
@@ -15,24 +15,29 @@
 (* after an `await` (Continue, Retry) come before the next arrival or      *)
 (* timer, in any order here.                                               *)
 (*                                                                         *)
-(* Bounds: Players asks, the first SameSearch of them alike, and Batches   *)
-(* groups of waiting players. Left out: time (a wait may end at any        *)
-(* moment), a site with no standby daemon, where nobody waits, and the     *)
-(* second try after a lost connection, which keeps its place.              *)
+(* Bounds: Players asks, any SameSearch of them alike, and Batches groups  *)
+(* of waiting players. SearchSlotsFour.cfg has one player fewer, as that   *)
+(* everyone is answered takes far longer to check. Left out: time (a wait  *)
+(* may end at any moment), a site with no standby daemon, where nobody     *)
+(* waits, and the second try after a lost connection, which keeps its      *)
+(* place.                                                                  *)
 (* apps/api/test/proofs/search-sql-slots.test.ts runs the code with all    *)
 (* but the second.                                                         *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS Players, SameSearch, DaemonSlots, PostgresSlots, MaxWaiting, Batches, CountsFirst
+CONSTANTS Players, SameSearch, DaemonSlots, PostgresSlots, MaxWaiting, Batches
 
-VARIABLES active, postgres, line, state, group, open, read, made
+VARIABLES active, postgres, line, state, group, open, read, made,
+    alike  \* the players who ask for the same search
 
-vars == <<active, postgres, line, state, group, open, read, made>>
+vars == <<active, postgres, line, state, group, open, read, made, alike>>
 groups == <<group, open, read, made>>
 
+\* The players, numbered in the order they come, and what each asks for.
 Asks == 1..Players
-AskOf(p) == IF p <= SameSearch THEN 1 ELSE p
+Searches == 0..Players
+AskOf(p) == IF p \in alike THEN 0 ELSE p
 Limit(onPostgres) == IF onPostgres > 0 THEN PostgresSlots ELSE DaemonSlots
 
 Searching == {"daemon", "postgres"}
@@ -46,8 +51,9 @@ Init ==
     /\ active = 0 /\ postgres = 0 /\ line = <<>> /\ made = 0
     /\ state = [p \in Asks |-> "new"]
     /\ group = [p \in Asks |-> 0]
-    /\ open = [a \in Asks |-> 0]
+    /\ open = [a \in Searches |-> 0]
     /\ read = [b \in 1..Batches |-> "none"]
+    /\ alike \in {some \in SUBSET Asks : Cardinality(some) = SameSearch}
 
 \* RequestLine.release: the first in line are woken while a place is free.
 WokenBy(left, limit) ==
@@ -58,26 +64,31 @@ Release(left, limit) ==
     /\ active' = left + WokenBy(left, limit)
     /\ line' = SubSeq(line, WokenBy(left, limit) + 1, Len(line))
 
-\* answerSearch: RequestLine.take, or else waitForSearch as far as `await place`.
+\* answerSearch: RequestLine.take, or else waitForSearch as far as `await place`. A new player
+\* joins the end of the line, and one sent back goes ahead of everyone who came later.
 Ask(p) ==
     LET a == AskOf(p)
         b == IF open[a] # 0 THEN open[a] ELSE made + 1
+        ahead == Cardinality({i \in 1..Len(line) : line[i] < p})
+        full == Len(line) >= MaxWaiting /\ ahead = Len(line)
     IN IF active < Limit(postgres)
        THEN /\ active' = active + 1
             /\ state' = [state EXCEPT ![p] = "daemon"]
             /\ group' = [group EXCEPT ![p] = 0]
             /\ UNCHANGED <<postgres, line, open, read, made>>
-       ELSE IF Len(line) = MaxWaiting \/ b > Batches
+       ELSE IF full \/ b > Batches
        THEN /\ state' = [state EXCEPT ![p] = "answered"]
             /\ UNCHANGED <<active, postgres, line, groups>>
        ELSE /\ state' = [state EXCEPT ![p] = "waiting"]
-            /\ line' = Append(line, p)
+            /\ line' = SubSeq(line, 1, ahead) \o <<p>> \o SubSeq(line, ahead + 1, Len(line))
             /\ group' = [group EXCEPT ![p] = b]
             /\ open' = [open EXCEPT ![a] = b]
             /\ made' = IF b > made THEN b ELSE made
             /\ UNCHANGED <<active, postgres, read>>
 
-Arrive(p) == Settled /\ state[p] = "new" /\ Ask(p)
+Arrive(p) ==
+    /\ Settled /\ state[p] = "new" /\ \A q \in 1..p - 1 : state[q] # "new"
+    /\ Ask(p)
 Retry(p) == state[p] = "retry" /\ Ask(p)
 
 \* The daemon stays silent: lookUp's beforePostgres takes one of Postgres's places.
@@ -87,10 +98,11 @@ UsePostgres(p) ==
     /\ state' = [state EXCEPT ![p] = "postgres"]
     /\ UNCHANGED <<active, line, groups>>
 
-\* lookUp's finally, then the players answerBy answers from the same read.
+\* lookUp's finally, which counts a search off Postgres before it frees its place, then the
+\* players answerBy answers from the same read.
 End(p, how) ==
     LET after == IF state[p] = "postgres" THEN postgres - 1 ELSE postgres
-        limit == Limit(IF CountsFirst THEN after ELSE postgres)
+        limit == Limit(after)
         then == IF how = "full" THEN "retry" ELSE "answered"
         sharing == {q \in Asks : state[q] = "sharing" /\ group[q] = group[p]}
     IN /\ Release(active - 1, limit)
@@ -143,13 +155,17 @@ Continue(p) ==
           /\ open' = IF others = {} THEN [open EXCEPT ![AskOf(p)] = 0] ELSE open
           /\ UNCHANGED <<active, postgres, line, group, read, made>>
 
-Next == \E p \in Asks :
-    \/ Arrive(p) \/ Retry(p) \/ UsePostgres(p) \/ Finish(p) \/ PostgresIsFull(p)
-    \/ StopWaiting(p) \/ Continue(p)
+Next ==
+    /\ UNCHANGED alike
+    /\ \E p \in Asks :
+          \/ Arrive(p) \/ Retry(p) \/ UsePostgres(p) \/ Finish(p) \/ PostgresIsFull(p)
+          \/ StopWaiting(p) \/ Continue(p)
 
 Fair == \A p \in Asks :
-    /\ WF_vars(Retry(p)) /\ WF_vars(Continue(p)) /\ WF_vars(StopWaiting(p))
-    /\ WF_vars(Finish(p) \/ PostgresIsFull(p))
+    /\ WF_vars(UNCHANGED alike /\ Retry(p))
+    /\ WF_vars(UNCHANGED alike /\ Continue(p))
+    /\ WF_vars(UNCHANGED alike /\ StopWaiting(p))
+    /\ WF_vars(UNCHANGED alike /\ (Finish(p) \/ PostgresIsFull(p)))
 
 Spec == Init /\ [][Next]_vars /\ Fair
 
@@ -159,7 +175,7 @@ TypeOK ==
     /\ active \in 0..Players /\ postgres \in 0..Players /\ made \in 0..Batches
     /\ state \in [Asks -> {"new", "waiting", "woken", "refused", "retry", "daemon",
                            "postgres", "sharing", "answered"}]
-    /\ group \in [Asks -> 0..Batches] /\ open \in [Asks -> 0..Batches]
+    /\ group \in [Asks -> 0..Batches] /\ open \in [Searches -> 0..Batches]
     /\ read \in [1..Batches -> {"none", "going", "answered", "full"}]
 
 \* No place is leaked, given back twice or held by two.
@@ -179,11 +195,19 @@ SharedReadGoesOn ==
 
 \* A new player joins only a group that still waits, and an empty one is forgotten.
 OpenGroupsWait ==
-    \A a \in Asks : open[a] # 0 => read[open[a]] = "none" /\ Grouped(open[a]) # {}
+    \A a \in Searches : open[a] # 0 => read[open[a]] = "none" /\ Grouped(open[a]) # {}
 
 LineIsWaiting ==
     /\ {line[i] : i \in 1..Len(line)} = {p \in Asks : state[p] = "waiting"}
     /\ Len(line) = In({"waiting"})
+
+InOrder == \A i, j \in 1..Len(line) : i < j => line[i] < line[j]
+
+\* This model has only Batches groups, and turns away a player who needs one more.
+FullLineKeepsTheFirst ==
+    [][\A p \in Asks :
+          state[p] \in {"new", "retry"} /\ state'[p] = "answered" /\ made < Batches =>
+             \A q \in Asks : state[q] = "waiting" => q < p]_vars
 
 NoIdlePlace == Settled /\ line # <<>> => active >= Limit(postgres)
 

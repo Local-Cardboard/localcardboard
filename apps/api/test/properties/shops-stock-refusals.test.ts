@@ -252,7 +252,7 @@ describe("a stock with lines it can't take", () => {
     ),
     field("lang", "language", fc.oneof(unstorable("en"), fc.constantFrom("xx", "EN"))),
     fc
-      .constantFrom(1.5, -1, Number.NaN, Infinity, 2 ** 53)
+      .constantFrom(1.5, -1, Number.NaN, Infinity, 2 ** 31, 2 ** 53)
       .map((quantity): Fault => ({ of: "count", changes: { quantity }, shown: `${quantity}` })),
   );
   // Read only once every line's values are good.

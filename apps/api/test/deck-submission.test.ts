@@ -1,10 +1,12 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
+import type { RequestLine } from "@/db/request-line";
 import { loadShops } from "@/db/shops";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions, type RepeatLimits } from "@/lib/deck/same-submission";
@@ -26,6 +28,7 @@ import {
   startMoxfieldStandIn,
   type MoxfieldStandIn,
 } from "./moxfield-stand-in";
+import { fakeClock } from "./proofs/pr1167-submissions-clock";
 import { loadPrintings, loadStock, printingId, searchLines, testShops } from "./search-fixtures";
 
 const PASTE = JSON.stringify({ list: "2 Shock\n1 Lightning Bolt\n" });
@@ -93,6 +96,7 @@ interface Send extends RepeatLimits {
   signal?: AbortSignal;
   deck?: Db;
   claims?: Db;
+  moxfield?: Db;
 }
 
 const asked = (body: string, headers?: Record<string, string>, signal?: AbortSignal) =>
@@ -101,12 +105,19 @@ const asked = (body: string, headers?: Record<string, string>, signal?: AbortSig
 async function send(
   body: string,
   id?: string,
-  { headers, signal, deck = database.db, claims = database.db, ...options }: Send = {},
+  {
+    headers,
+    signal,
+    deck = database.db,
+    claims = database.db,
+    moxfield = database.db,
+    ...options
+  }: Send = {},
 ) {
   const { response } = await answerDeck(
     (pool) => {
       if (pool === "deck") checks++;
-      return { deck, claims, moxfield: database.db }[pool];
+      return { deck, claims, moxfield }[pool];
     },
     asked(body, { ...(id && { "Deck-Submission-ID": id }), ...headers }, signal),
     { endpoint: standIn.endpoint, ...options },
@@ -323,6 +334,37 @@ describe("a deck submission ID", () => {
     expect(await recorded()).toEqual([]);
   });
 
+  it.each([
+    ["both are connected", false],
+    ["the first one's connection broke", true],
+  ])(
+    "starts one check for two copies when the check they joined ends first, if %s",
+    async (_, breaks) => {
+      const id = randomUUID();
+      const late = held();
+      const timedOut = Object.assign(new Error("canceled"), { code: "57014" });
+      const others = {
+        transaction: () => late.db.transaction(() => Promise.reject(timedOut)),
+      } as unknown as Db;
+      const other = send(PASTE, undefined, { deck: others });
+      await late.reached(1);
+      const claiming = held();
+      const broken = new AbortController();
+      const first = send(PASTE, id, { claims: claiming.db, signal: broken.signal });
+      await claiming.reached(1);
+      if (breaks) broken.abort();
+      late.release();
+      expect(await other).toMatchObject({ status: 503, body: { refusal: "timed-out" } });
+      const second = send(PASTE, id, { claims: claiming.db });
+      claiming.release();
+      expect((await second).status).toBe(200);
+      expect(await first).toEqual(await second);
+      expect(checks).toBe(2);
+      restart();
+      expect(await send(PASTE, id)).toEqual(ALREADY);
+    },
+  );
+
   it("lets a recovery start its check when the original attempt it joined is refused", async () => {
     const used = randomUUID();
     await send(PASTE, used);
@@ -410,17 +452,66 @@ describe("a deck link's submission ID", () => {
 
   it("keeps the ID used when a sent read's outcome is lost", async () => {
     const id = randomUUID();
-    const reads = standIn.hold();
-    const first = send(LINK, id);
-    await reads.reached;
-    await database.rows(sql`ALTER TABLE moxfield_pace RENAME TO moxfield_pace_away`);
-    try {
-      reads.release();
-      await expect(first).rejects.toThrow();
-    } finally {
-      await database.rows(sql`ALTER TABLE moxfield_pace_away RENAME TO moxfield_pace`);
-    }
+    const deck = { transaction: () => Promise.reject(new Error("connection lost")) };
+    const first = send(LINK, id, { deck: deck as unknown as Db });
+    await expect(first).rejects.toThrow("connection lost");
     expect(await send(LINK, id)).toEqual(ALREADY);
+    expect(standIn.asked).toHaveLength(1);
+  });
+
+  it("ends its check within the time a stopping site gives it, though the wait after its read is never saved", async () => {
+    const unit = readFileSync("../../deploy/live/lcb-player-api.service", "utf8");
+    const stopMs = 1_000 * Number(/^TimeoutStopSec=(\d+)$/m.exec(unit)![1]);
+    fakeClock();
+    try {
+      const slot = held();
+      const stock = held();
+      const update = () => ({ set: () => ({ where: () => new Promise(() => {}) }) });
+      const read = standIn.hold();
+      const started = performance.now();
+      const moxfield = { transaction: slot.db.transaction, update } as unknown as Db;
+      const link = send(LINK, randomUUID(), { moxfield, deck: stock.db });
+      // The gate, the request and the stock read each take just under their 5 seconds. Each
+      // claim on the gate has 1.5.
+      await slot.reached(1);
+      await vi.advanceTimersByTimeAsync(4_900);
+      slot.release();
+      await read.reached;
+      await vi.advanceTimersByTimeAsync(4_900);
+      read.release();
+      await stock.reached(1);
+      await vi.advanceTimersByTimeAsync(4_900);
+      stock.release();
+      expect((await link).status).toBe(200);
+      expect(performance.now() - started).toBeLessThanOrEqual(stopMs);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits in a full line for a copy sent again after the first one's connection broke", async () => {
+    const id = randomUUID();
+    const stock = held();
+    const read = standIn.hold();
+    const broken = new AbortController();
+    const first = send(LINK, id, { signal: broken.signal });
+    await read.reached;
+    broken.abort();
+    const again = send(LINK, id);
+    const others = [1, 2, 3, 4].map((n) =>
+      send(JSON.stringify({ list: `${n} Shock` }), undefined, { deck: stock.db }),
+    );
+    await stock.reached(4);
+    const { line } = (globalThis as unknown as Record<symbol, { line: RequestLine }>)[
+      Symbol.for("localcardboard.deckRequests")
+    ]!;
+    const wait = vi.spyOn(line, "wait");
+    read.release();
+    await vi.waitFor(() => expect(wait).toHaveBeenCalled());
+    stock.release();
+    expect((await again).status).toBe(200);
+    expect(await first).toEqual(await again);
+    for (const other of await Promise.all(others)) expect(other.status).toBe(200);
     expect(standIn.asked).toHaveLength(1);
   });
 
@@ -549,6 +640,21 @@ describe("recorded submissions", () => {
       vi.useRealTimers();
     }
     await vi.waitFor(async () => expect(await recorded()).toEqual([]));
+  });
+
+  // Postgres last measured the table just after a sweep emptied it, so it expects one row. A
+  // subquery that picks the rows would then run again for each row it compares, and leave one.
+  it("are all swept, however few rows Postgres expects", async () => {
+    const expired = (count: number) =>
+      database.rows(sql`INSERT INTO deck_submission (id, claimed_at)
+        SELECT gen_random_uuid(), now() - interval '25 hours' FROM generate_series(1, ${count})`);
+    await expired(1_000);
+    await database.rows(sql`DELETE FROM deck_submission`);
+    await database.rows(sql`ANALYZE deck_submission`);
+    await expired(1_001);
+    await database.rows(sql`INSERT INTO deck_submission (id, claimed_at)
+      VALUES ('00000000-0000-4000-8000-000000000000', now() - interval '24 hours')`);
+    expect(await sweepSubmissions(() => database.db)).toBe(false);
   });
 
   it("hold only the ID and times", async () => {

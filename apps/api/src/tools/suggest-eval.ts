@@ -329,8 +329,9 @@ interface NameProblem {
 const facesOnce = (name: string) => [...new Set(name.split(" // "))].join(" // ");
 
 async function searchShowsCardNamed(db: Db, name: string): Promise<boolean> {
-  const quoted = name.replace(/["\\]/g, "\\$&");
-  const text = `!"${quoted}" include:unstocked`;
+  // Search syntax has no escape, so a name with a double quote in it goes in single ones.
+  const quote = /["“”]/.test(name) ? "'" : '"';
+  const text = `!${quote}${name}${quote} include:unstocked`;
   const result = await search(db, { text });
   if (!result.ok) throw new Error(`${text} was refused: ${result.message}`);
   return result.cards.some((card) => facesOnce(card.name) === name);

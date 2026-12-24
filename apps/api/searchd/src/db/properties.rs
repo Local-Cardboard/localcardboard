@@ -2,6 +2,7 @@
 //! the site dials, or refuses to start (#993). The site reads the same URL with postgres.js,
 //! so `site_dials` says what that driver does with the parts a URL was put together from.
 
+use postgres::config::Host;
 use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;
@@ -19,7 +20,8 @@ enum Port {
     Named(u16),
 }
 
-/// One entry of a host list. A name that starts with a slash is a socket folder.
+/// One entry of a host list. A name that starts with a slash is a socket folder, and one with
+/// no name may still have a port.
 #[derive(Clone, Debug)]
 struct Entry {
     name: &'static str,
@@ -104,7 +106,7 @@ impl Setting {
 
     fn hosts(&self) -> &[Entry] {
         match &self.value {
-            Value::Hosts(entries) => entries,
+            Value::Hosts(entries) if !list(entries, false).is_empty() => entries,
             _ => &[],
         }
     }
@@ -155,39 +157,63 @@ impl Url {
     }
 }
 
-/// The servers postgres.js tries for this URL, or None when the port must come from PGPORT
-/// and that isn't one. The last host setting beats the URL's hosts unless it is empty, and
-/// a list that starts with a socket is that socket alone.
-fn site_dials(url: &Url, pghost: &'static str, pgport: Option<&str>) -> Option<Vec<(Host, u16)>> {
-    let from_env = [Entry {
-        name: pghost,
-        port: Port::None,
-    }];
-    let setting = url.last("host").map_or(&[][..], Setting::hosts);
-    let hosts = [setting, &url.hosts, &from_env]
-        .into_iter()
-        .find(|hosts| !hosts.is_empty())?;
-    let port_setting = url.last("port").and_then(Setting::port);
-    let default = match pgport {
-        None | Some("") => Some(5432),
-        Some(port) => port.parse().ok().filter(|&port| port != 0),
+/// The servers postgres.js tries for this URL, or None when it can't tell or the imports would
+/// try others. The last host setting beats the URL's hosts unless it is empty, and one name in
+/// PGHOST counts when the URL has neither. A list that starts with a socket is that socket alone.
+/// The imports dial a port setting, or else the one after the URL's first server.
+fn site_dials(url: &Url, pghost: &[Entry], pgport: Option<&str>) -> Option<Vec<(Host, u16)>> {
+    let entries = |hosts: &[Entry]| -> Vec<Entry> {
+        let written = |entry: &&Entry| !entry.name.is_empty() || entry.port != Port::None;
+        hosts.iter().filter(written).cloned().collect()
     };
+    let in_url = entries(&url.hosts);
     let own = |entry: &Entry| match entry.port {
         Port::Named(port) => Some(port),
         Port::None | Port::Empty => None,
     };
-    if is_socket(hosts[0].name) {
-        let port = own(&hosts[0]).or(port_setting).or(default)?;
-        return Some(vec![(Host::Unix(hosts[0].name.into()), port)]);
+    let port_setting = url.last("port").and_then(Setting::port);
+    let imports_port = port_setting.or(in_url.first().and_then(own));
+    let setting = url.last("host").map_or(&[][..], Setting::hosts);
+    let hosts = if !setting.is_empty() {
+        entries(setting)
+    } else if in_url.iter().any(|entry| !entry.name.is_empty()) {
+        in_url
+    } else {
+        // PGHOST must be one name. The imports can't read a port in it, the brackets that an
+        // IPv6 address has here, or a port in the URL without a server.
+        match pghost {
+            [host] if host.port == Port::None && !["", "::1"].contains(&host.name) => {
+                in_url.is_empty().then(|| vec![host.clone()])?
+            }
+            _ => return None,
+        }
+    };
+    let default = match pgport {
+        None | Some("") => Some(5432),
+        Some(port) => port.parse().ok().filter(|&port| port != 0),
+    };
+    let first = hosts.first()?;
+    let dials: Vec<(Host, u16)> = if is_socket(first.name) {
+        let port = own(first).or(port_setting).or(default)?;
+        vec![(Host::Unix(first.name.into()), port)]
+    } else {
+        hosts
+            .iter()
+            .filter(|entry| !is_socket(entry.name))
+            .map(|entry| {
+                let port = port_setting.or(own(entry)).or(default)?;
+                let name = match entry.name {
+                    "" => "localhost",
+                    name => name,
+                };
+                Some((Host::Tcp(name.into()), port))
+            })
+            .collect::<Option<_>>()?
+    };
+    match (imports_port, &dials[..]) {
+        (Some(port), [(_, chosen)]) if port != *chosen => None,
+        _ => Some(dials),
     }
-    hosts
-        .iter()
-        .filter(|entry| !is_socket(entry.name))
-        .map(|entry| {
-            let port = port_setting.or(own(entry)).or(default)?;
-            Some((Host::Tcp(entry.name.into()), port))
-        })
-        .collect()
 }
 
 /// The hosts the driver tries for a config and the port of each. One port serves every host.
@@ -200,11 +226,12 @@ fn dialed(config: &Config) -> (Vec<Host>, Vec<u16>) {
     (hosts, ports)
 }
 
-fn env(pghost: &str, pgport: Option<&str>) -> impl Fn(&str) -> Env {
-    let (pghost, pgport) = (pghost.to_owned(), pgport.map(str::to_owned));
+fn env(pghost: &[Entry], pgport: Option<&str>) -> impl Fn(&str) -> Env {
+    let (pghost, pgport) = (list(pghost, false), pgport.map(str::to_owned));
     move |name| match name {
         "PGHOST" => Ok(pghost.clone()),
         "PGPORT" => pgport.clone().ok_or(VarError::NotPresent),
+        "USER" => account().ok_or(VarError::NotPresent),
         _ => Err(VarError::NotPresent),
     }
 }
@@ -222,6 +249,7 @@ fn entry() -> impl Strategy<Value = Entry> {
         "::1",
         "/run/a",
         "/run/b@c",
+        "",
     ]);
     let port = prop_oneof![
         3 => Just(Port::None),
@@ -274,18 +302,15 @@ fn url() -> impl Strategy<Value = Url> {
         })
 }
 
-/// PGPORT unset, empty, a port or not a port. PGHOST always names one host without a port,
-/// because the drivers differ on the rest. Unset, it means localhost to postgres.js and the
-/// local socket to the reader. With a list or a port in it, the reader can't connect. It
-/// can't either when the URL has a port and no host, as in postgresql://:5501/db.
+/// PGPORT unset, empty, a port or not a port.
 fn pgport() -> impl Strategy<Value = Option<&'static str>> {
     option::of(select(vec![
         "", "5499", "5499", "0", "65536", "notaport", " 5432",
     ]))
 }
 
-fn pghost() -> impl Strategy<Value = &'static str> {
-    select(vec!["/run/lcb", "pg.example"])
+fn pghost() -> impl Strategy<Value = Vec<Entry>> {
+    vec(entry(), 0..4)
 }
 
 /// Some text and one way to write it in a URL.
@@ -311,6 +336,13 @@ fn part() -> impl Strategy<Value = Part> {
     })
 }
 
+/// The account the tests run as, which every client takes for the user when nothing names one.
+fn own() -> impl Strategy<Value = Part> {
+    let text = account().unwrap();
+    let written = percent(&text, |_, c| !c.is_alphanumeric());
+    Just(Part { text, written })
+}
+
 proptest! {
     #![proptest_config(runs(1000))]
 
@@ -321,17 +353,20 @@ proptest! {
         pgport in pgport(),
     ) {
         let text = url.written();
-        let config = config_with(&text, env(pghost, pgport));
-        match (config, site_dials(&url, pghost, pgport)) {
+        let config = config_with(&text, env(&pghost, pgport));
+        match (config, site_dials(&url, &pghost, pgport)) {
             (Ok(config), Some(site)) => {
                 prop_assert_eq!(dialed(&config), site.into_iter().unzip(), "{}", text)
             }
-            (Err(Error(message)), None) => {
-                prop_assert_eq!(message, "PGPORT isn't a port number", "{}", text)
-            }
+            (Err(Error(message)), None) => prop_assert!(
+                message.contains("PGPORT isn't a port number")
+                    || message.contains("names no server")
+                    || message.contains("names two ports"),
+                "{text}: {message}"
+            ),
             (Ok(config), None) => prop_assert!(
                 false,
-                "{text} with PGPORT={pgport:?} dials {:?}",
+                "{text} with PGHOST={pghost:?} and PGPORT={pgport:?} dials {:?}",
                 dialed(&config)
             ),
             (Err(Error(message)), Some(_)) => prop_assert!(false, "{text}: {message}"),
@@ -346,7 +381,7 @@ proptest! {
     ) {
         let (text, settled) = (url.written(), url.settled().written());
         let dials = |text: &str| {
-            config_with(text, env(pghost, pgport))
+            config_with(text, env(&pghost, pgport))
                 .map(|config| dialed(&config))
                 .map_err(|Error(message)| message)
         };
@@ -381,7 +416,7 @@ proptest! {
             "postgresql://{credentials}{host}/{}?{setting}application_name={}",
             database.written, application.written
         );
-        let config = match config_with(&text, env("/run/lcb", None)) {
+        let config = match config_with(&text, env(&[], None)) {
             Ok(config) => config,
             Err(Error(message)) => return Err(TestCaseError::fail(format!("{text}: {message}"))),
         };
@@ -410,6 +445,74 @@ proptest! {
         );
     }
 
+    /// `user`, `password` and `database` are what the URL's settings, the URL itself and the
+    /// environment give, the first of them first.
+    #[test]
+    fn opens_the_database_the_site_and_its_imports_open_as_the_same_user_or_refuses(
+        user in vec(option::of(prop_oneof![part(), own()]), 5),
+        password in vec(option::of(part()), 2),
+        database in vec(option::of(part()), 3),
+        same in any::<bool>(),
+        in_middle in any::<bool>(),
+    ) {
+        let mut database = database;
+        if same {
+            database[0] = database[1].clone();
+        }
+        let written = |part: &Option<Part>| part.as_ref().map(|part| part.written.clone());
+        let text = |part: &Option<Part>| part.as_ref().map(|part| part.text.clone());
+        let mut settings = vec!["application_name=probe".to_owned()];
+        for (key, part) in [("user", &user[0]), ("database", &database[0])] {
+            let at = if in_middle { 0 } else { settings.len() };
+            settings.splice(at..at, written(part).map(|value| format!("{key}={value}")));
+        }
+        let url = format!(
+            "postgresql://{}{}@db.example/{}?{}",
+            written(&user[1]).unwrap_or_default(),
+            written(&password[0]).map_or_else(String::new, |password| format!(":{password}")),
+            written(&database[1]).unwrap_or_default(),
+            settings.join("&")
+        );
+        let config = config_with(&url, |name| {
+            let value = match name {
+                "PGUSERNAME" => text(&user[2]),
+                "PGUSER" => text(&user[3]),
+                "USER" => text(&user[4]),
+                "PGPASSWORD" => text(&password[1]),
+                "PGDATABASE" => text(&database[2]),
+                _ => None,
+            };
+            value.ok_or(VarError::NotPresent)
+        });
+        let [user, password, database] =
+            [user, password, database].map(|parts| parts.iter().map(text).collect::<Vec<_>>());
+        let in_url = user[0].clone().or(user[1].clone());
+        let site = user[2].clone().or(user[3].clone()).or(account());
+        let imports = user[3].clone().or(user[4].clone());
+        let refusal = if database[0].is_some() && database[0] != database[1] {
+            Some("database setting")
+        } else if database[1].is_none() {
+            Some("names no database")
+        } else if in_url.is_none() && (site != account() || imports != account()) {
+            Some("names no user")
+        } else {
+            None
+        };
+        match (config, refusal) {
+            (Ok(config), None) => {
+                prop_assert_eq!(config.get_user().map(str::to_owned), in_url, "{}", url);
+                let password = password.iter().flatten().next().cloned().map(String::into_bytes);
+                prop_assert_eq!(config.get_password(), password.as_deref(), "{}", url);
+                prop_assert_eq!(config.get_dbname(), database[1].as_deref(), "{}", url);
+            }
+            (Err(Error(message)), Some(refusal)) => {
+                prop_assert!(message.contains(refusal), "{}: {}", url, message)
+            }
+            (Ok(_), Some(refusal)) => prop_assert!(false, "{url} was accepted: {refusal}"),
+            (Err(Error(message)), None) => prop_assert!(false, "{url}: {message}"),
+        }
+    }
+
     #[test]
     fn refuses_a_hostaddr_setting_however_it_is_spelled_without_repeating_it(
         mut url in url(),
@@ -426,7 +529,7 @@ proptest! {
         };
         url.settings.insert(at.index(url.settings.len() + 1), hostaddr);
         let text = url.written();
-        let Err(Error(message)) = config_with(&text, env("/run/lcb", None)) else {
+        let Err(Error(message)) = config_with(&text, env(&[], None)) else {
             return Err(TestCaseError::fail(format!("{text} was accepted")));
         };
         prop_assert!(message.contains("hostaddr"), "{}: {}", text, message);

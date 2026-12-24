@@ -54,8 +54,8 @@ const schedule = (asks: [after: number, search: number][], works: Record<number,
   ] satisfies [Visit[], Work[]];
 const together = (...searches: number[]) => searches.map((search): [number, number] => [0, search]);
 const RARE = [
-  // Once the search on Postgres ends, the next to end lets several in at once. Two of them
-  // wait for the same search, so one shares the other's read and gives its place back.
+  // The end of the search on Postgres lets several in at once. Two of them wait for the same
+  // search, so one shares the other's read and gives its place back.
   schedule(together(5, 4, 0, 0, 0, 1, 1), { 0: { ms: 9_000 }, 4: { silentMs: 0 }, 5: { ms: 40 } }),
   // More searches turn to Postgres at once than may.
   schedule(
@@ -146,6 +146,10 @@ it("answers every player in time, and gets back every place a search held", asyn
           expect(postgres).toBeLessThanOrEqual(mayBe);
           expect(postgres).toBeLessThanOrEqual(POSTGRES_SLOTS);
           expect(line.active).toBeLessThanOrEqual(DAEMON_SLOTS);
+          if (line.waiting.size > 0) {
+            const most = postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS;
+            expect(line.active).toBeGreaterThanOrEqual(most);
+          }
         };
         const database = {} as Parameters<typeof answerSearch>[0];
         const answers = visits.map(async ({ search, leavesAfter }, i) => {

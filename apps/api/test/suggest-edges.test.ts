@@ -7,7 +7,8 @@ import { syntheticId } from "./scryfall-fixtures";
 // Made-up cards at the edges of how suggest finds names (LOC-127): ten names starting a
 // text, and nine; more than ten, one of them exact and one a back face; ten starting a
 // text but for a mark only another name holds; a typo match on one of two typed words;
-// and cards whose two faces match as well as each other.
+// cards whose two faces match as well as each other; and a name holding a text behind 400
+// more popular names that hold each run of three of its letters.
 let database: TestDatabase;
 
 const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
@@ -40,6 +41,8 @@ beforeAll(async () => {
       ...named("Plusher", 10),
       card("Plus+Card", 200),
       card("Dragon 000", 300),
+      ...named("Dire Realm", 400),
+      card("Sword of Fire and Ice", 5000),
       ...Array.from({ length: 6 }, (_, n) => card(`Twin Zeta ${n} // Twin Beta ${n}`, 400 + n)),
     ],
   });
@@ -82,6 +85,10 @@ it("lists names starting the text without its mark as typos only", async () => {
     "Plus+Card prefix",
     ...Array.from({ length: 9 }, (_, n) => `Plusher ${n} fuzzy`),
   ]);
+});
+
+it("lists a name holding the text, however many more popular names hold its letters", async () => {
+  expect((await listed("irea"))[0]).toBe("Sword of Fire and Ice infix");
 });
 
 it("lists a typo match by one of two typed words: dragon wxyz gives Dragon 000", async () => {

@@ -56,11 +56,11 @@ const frontFlavor = ({ flavor }: MadeUpNames) => (Array.isArray(flavor) ? flavor
 const syllable = fc.oneof(
   { weight: 5, arbitrary: fc.constantFrom("bo", "l", "tan", "dr", "ag", "on", "x", "thor", "aes") },
   { weight: 3, arbitrary: fc.constantFrom(...Object.keys(LETTERS)) },
-  { weight: 1, arbitrary: fc.constantFrom("Bo", "L", "TH", "2", "7") },
+  { weight: 1, arbitrary: fc.constantFrom("Bo", "L", "TH", "2", "7", "ΑΣ") },
 );
-// No Greek, as a typed Σ at a word's end is read as ς and a stored one as σ, no odd space and
-// no accent apart from its letter: an exact name or a quoted phrase misses a stored name with
-// one. Nor an empty flavour name, which hides the faces' own. No card is known to have any.
+// No odd space and no accent apart from its letter: an exact name or a quoted phrase misses a
+// stored name with one. Nor an empty flavour name, which hides the faces' own. No card is
+// known to have any.
 const word = fc.string({ unit: syllable, minLength: 1, maxLength: 4 });
 const between = fc.oneof(
   { weight: 4, arbitrary: fc.constant(" ") },
@@ -107,6 +107,7 @@ const CARDS: MadeUpNames[] = [
   { faces: ["Swallow", "Nest"], flavor: ["African Swallow", "European Swallow"], artist: "y" },
   { faces: ["+2 Mace"], flavor: "X", artist: "z" },
   { faces: ["R&D", "Bo & Co.", "X..."], artist: "Ŋ" },
+  { faces: ["Greek ΑΣ"], artist: "ΑΣ" },
   ...fc.sample(printedNames, { seed: 806, numRuns: 60 }),
 ];
 
@@ -271,7 +272,7 @@ describe.skipIf(daemon.skip)("a name word", () => {
         ...runs(35),
         // A typed ø (#652), a stored ø and þ (LOC-84), marks alone (#184) and a back face's
         // flavour name (#614).
-        examples: [["bølt"], ["bjorn"], ["þór"], ["&"], ["…"], ["backside"]],
+        examples: [["bølt"], ["bjorn"], ["þór"], ["&"], ["…"], ["backside"], ["ΑΣ"]],
       },
     );
   });
@@ -335,6 +336,7 @@ describe.skipIf(daemon.skip)("an exact name", () => {
           ["Godzilla, King of the Monsters"],
           ["African Swallow"],
           ["African Swallow // European Swallow"],
+          ["GREEK ΑΣ"],
         ],
       },
     );

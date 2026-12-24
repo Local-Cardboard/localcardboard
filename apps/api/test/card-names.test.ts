@@ -327,6 +327,31 @@ describe("card_name_index", () => {
     },
   );
 
+  // Autovacuum can measure the printings while an import is still storing them, and then counts
+  // none. With nested loops, Postgres would group all the printings again for each name.
+  it.runIf(hasRealPostgres)(
+    "takes no longer to build when Postgres thinks there are no printings",
+    async () => {
+      const bolt = lineNamed("Lightning Bolt");
+      const lines = Array.from({ length: 2_400 }, (_, n) =>
+        editedLine(bolt, 9000 + n, { oracle_id: syntheticId(9000 + n), name: `Sol Wyrm ${n}` }),
+      );
+      await database.db.transaction(async (tx) => {
+        await tx.execute(sql`INSERT INTO ${cardPrinting} (data)
+          SELECT jsonb_array_elements(${`[${lines.join(",")}]`}::text::jsonb)`);
+        await connectForImport().withSession((other) =>
+          other.execute(sql`ANALYZE ${cardPrinting}`),
+        );
+        await tx.execute(sql`REFRESH MATERIALIZED VIEW ${cardName}`);
+        // Building it takes about 0.15 s, or 8 s with nested loops.
+        await tx.execute(sql`SET LOCAL statement_timeout = '3s'`);
+        await rebuildCardNameIndex(tx);
+      });
+      expect(await indexed()).toHaveLength(lines.length);
+    },
+    30_000,
+  );
+
   it("holds each card_name row, then each card's other printed names", async () => {
     await load([...printings, godzillaBolt, rickRing, solRingAgain, japaneseRing]);
     const index = await indexed();

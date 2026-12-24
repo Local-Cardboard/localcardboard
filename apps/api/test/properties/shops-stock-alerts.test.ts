@@ -1,12 +1,5 @@
 import { execFile } from "node:child_process";
-import fs, {
-  appendFileSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,9 +43,34 @@ describe("a stock alert recorded on the server", () => {
     ),
     // Records added before this run, each for one of the shops.
     added: fc.array(
-      // Two records of one shop never share a time here: the second would never be sent.
-      fc.record({ shop: fc.nat(2), minutes: fc.integer({ min: 1, max: 3 }) }),
+      fc.record({
+        shop: fc.nat(2),
+        minutes: fc.oneof(
+          { weight: 3, arbitrary: fc.integer({ min: 1, max: 3 }) },
+          // The clock can be set back here too, onto another record's time or before it.
+          { weight: 1, arbitrary: fc.integer({ min: -4, max: 0 }) },
+        ),
+      }),
       { maxLength: 3 },
+    ),
+    // Someone deletes a shop's file, its last records, its oldest ones or any of them.
+    edited: fc.option(
+      fc.record({
+        shop: fc.nat(2),
+        keeps: fc.oneof(
+          fc.constantFrom<((at: number, count: number) => boolean)[]>(
+            () => false,
+            (at, count) => at < count - 1,
+            (at, count) => at < count - 2,
+            (at) => at >= 1,
+            (at) => at >= 2,
+          ),
+          fc
+            .uniqueArray(fc.nat(8), { minLength: 1, maxLength: 4 })
+            .map((gone) => (at: number) => !gone.includes(at)),
+        ),
+      }),
+      { freq: 4 },
     ),
     outcomes: fc.tuple(outcome, outcome, outcome),
   });
@@ -67,43 +85,91 @@ describe("a stock alert recorded on the server", () => {
           `http://127.0.0.1:9/${SECRET}`,
         ),
         fc.boolean(),
-        async (steps, url, broken) => {
+        // How many records of each shop an older version wrote, and how many of them it sent. It
+        // gave them no ID, and kept only the time of the last one sent.
+        fc.array(fc.tuple(fc.nat(4), fc.nat(4)), { maxLength: 3 }),
+        async (steps, url, broken, before) => {
           directory = mkdtempSync(join(tmpdir(), "shops-stock-alerts-"));
           printed = [];
           if (broken) writeFileSync(join(directory, "test-broken.jsonl"), "{");
-          const expected = new Map<string, string[]>();
-          const accepted = new Map<string, string[]>();
-          const recorded = new Map<string, { at: number; alert: string | undefined }>();
-          const record = (slug: string, minutes: number) => {
-            const last = recorded.get(slug);
-            const at = (last?.at ?? Date.parse("2026-11-01T12:01:00Z")) + minutes * MINUTE;
-            const checkedAt = new Date(at).toISOString();
-            const event = last?.alert === undefined ? "alert" : "recovery";
-            const alert = last?.alert ?? checkedAt;
+          interface Row {
+            event: "alert" | "recovery";
+            checkedAt: string;
+            text: string;
+            // An alert's alert_uid
+            uid: string;
+          }
+          // What each shop's file holds, every record it ever had and those the receiver accepted.
+          const files = new Map<string, Row[]>();
+          const written = new Map<string, Row[]>();
+          const accepted = new Map<string, Row[]>();
+          const clocks = new Map<string, number>();
+          const add = (map: Map<string, Row[]>, slug: string, row: Row) =>
+            void map.set(slug, [...(map.get(slug) ?? []), row]);
+          const save = (slug: string) =>
+            writeFileSync(
+              join(directory, `${slug}.jsonl`),
+              files
+                .get(slug)!
+                .map(({ text }) => `${text}\n`)
+                .join(""),
+            );
+          const record = (slug: string, minutes: number, older = false) => {
+            const at = (clocks.get(slug) ?? Date.parse("2026-11-01T12:01:00Z")) + minutes * MINUTE;
+            clocks.set(slug, at);
+            // An older version's progress can't tell a newer record with the same time from its own
+            // last one, so the two never share one here.
+            const checkedAt = new Date(at + (older ? 0 : 1)).toISOString();
+            const id = older ? undefined : `id-${written.get(slug)?.length ?? 0}`;
+            const event = files.get(slug)?.at(-1)?.event === "alert" ? "recovery" : "alert";
             const issue = event === "alert" ? "missed" : null;
-            const row = { event, source: `stock:${slug}`, checkedAt, due: "2026-11-01", issue };
-            appendFileSync(join(directory, `${slug}.jsonl`), `${JSON.stringify(row)}\n`);
-            expected.set(slug, [
-              ...(expected.get(slug) ?? []),
-              `${event === "alert" ? "alerting" : "ok"} stock:${slug}:${alert}`,
-            ]);
-            recorded.set(slug, { at, alert: event === "alert" ? alert : undefined });
+            const source = `stock:${slug}`;
+            const uid = `${source}:${id ?? checkedAt}`;
+            const text = JSON.stringify({ id, event, source, checkedAt, due: "2026-11-01", issue });
+            const row: Row = { event, checkedAt, text, uid };
+            add(files, slug, row);
+            add(written, slug, row);
+            save(slug);
           };
+          // What the receiver should get, in the file's order. A recovery closes the last alert
+          // before it, and gets no notice without one.
+          const notices = (slug: string) =>
+            files.get(slug)!.flatMap((row, at, rows) => {
+              if (row.event === "alert") return [{ row, notice: `alerting ${row.uid}` }];
+              const opened = rows.slice(0, at).findLast(({ event }) => event === "alert");
+              return opened ? [{ row, notice: `ok ${opened.uid}` }] : [];
+            });
+          for (const [shop, [count, sent]] of before.entries()) {
+            const slug = `test-shop-${shop}`;
+            for (let n = 0; n < count; n++) record(slug, 1, true);
+            const passed = (files.get(slug) ?? []).slice(0, sent);
+            const last = passed.at(-1);
+            if (!last) continue;
+            accepted.set(slug, passed);
+            const progress = { sentThrough: last.checkedAt, triedAt: last.checkedAt, failures: 0 };
+            writeFileSync(join(directory, `${slug}.sent.json`), JSON.stringify(progress));
+          }
           let now = Date.parse("2026-11-01T12:30:00Z");
           const run = async (outcomes: readonly Outcome[]) => {
             const asked: string[] = [];
+            // What each request was and should be. The sender would catch a failed expect in it.
+            const requests: unknown[][] = [];
+            const due: unknown[][] = [];
             const ran = await sendStockAlerts({
               directory,
               url,
               now: new Date(now),
               send: async (address, init) => {
-                expect([address, init!.redirect]).toEqual([url, "manual"]);
                 const { alert_uid: uid, state } = JSON.parse(init!.body as string) as {
                   alert_uid: string;
                   state: string;
                 };
                 const slug = uid.split(":")[1]!;
                 asked.push(slug);
+                const had = accepted.get(slug) ?? [];
+                const next = notices(slug).find(({ row }) => !had.includes(row));
+                requests.push([address, init!.redirect, `${state} ${uid}`]);
+                due.push([url, "manual", next?.notice]);
                 const outcome = outcomes[Number(slug.at(-1))]!;
                 if (outcome === "timeout")
                   throw new DOMException(`no answer from ${url}`, "TimeoutError");
@@ -112,30 +178,42 @@ describe("a stock alert recorded on the server", () => {
                     cause: Object.assign(new Error(`connect ${url}`), { code: "ECONNREFUSED" }),
                   });
                 if (outcome === "quotes the address") throw new Error(`can't reach ${url}`);
-                if (accepts(outcome))
-                  accepted.set(slug, [...(accepted.get(slug) ?? []), `${state} ${uid}`]);
+                if (next && accepts(outcome)) add(accepted, slug, next.row);
                 return new Response(null, { status: outcome });
               },
             });
+            expect(requests).toEqual(due);
             // One notice a shop, so an alert is processed well before its recovery.
             expect(asked).toHaveLength(new Set(asked).size);
             expect(ran).toBe(!broken);
           };
 
-          for (const { seconds, added, outcomes } of steps) {
+          for (const { seconds, added, edited, outcomes } of steps) {
             for (const { shop, minutes } of added) record(`test-shop-${shop}`, minutes);
+            const slug = `test-shop-${edited?.shop}`;
+            if (edited && files.has(slug)) {
+              const rows = files.get(slug)!;
+              files.set(
+                slug,
+                rows.filter((_, at) => edited.keeps(at, rows.length)),
+              );
+              save(slug);
+            }
             now += seconds * 1000;
             await run(outcomes);
-            for (const [slug, notices] of accepted)
-              expect(notices).toEqual(expected.get(slug)!.slice(0, notices.length));
           }
           // The receiver stays up from here on.
-          const most = Math.max(0, ...[...expected.values()].map((list) => list.length));
+          const most = Math.max(0, ...[...files.values()].map((list) => list.length));
           for (let n = 0; n <= most + 1; n++) {
             now += 11 * MINUTE;
             await run([200, 200, 200]);
           }
-          expect(accepted).toEqual(expected);
+          // Everything still in a file arrived, and everything that arrived came in order.
+          for (const [slug, rows] of written) {
+            const got = accepted.get(slug) ?? [];
+            for (const { row } of notices(slug)) expect(got).toContain(row);
+            expect(got).toEqual(rows.filter((row) => got.includes(row)));
+          }
           const saved = readdirSync(directory).map((name) =>
             readFileSync(join(directory, name), "utf8"),
           );
@@ -147,9 +225,17 @@ describe("a stock alert recorded on the server", () => {
         ...runs(20),
         examples: [
           [
-            [{ seconds: 1, added: [{ shop: 0, minutes: 1 }], outcomes: [200, 200, 200] }],
+            [
+              {
+                seconds: 1,
+                added: [{ shop: 0, minutes: 1 }],
+                edited: null,
+                outcomes: [200, 200, 200],
+              },
+            ],
             `https://x.example/${SECRET}`,
             false,
+            [],
           ],
         ],
       },

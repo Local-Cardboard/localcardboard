@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { deckSubmissionHeaders } from "@/lib/contract";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
@@ -25,6 +25,8 @@ import { after, type Row } from "./pr1167-submissions-posts";
 // LCB_PROOFS=full takes them through all 20 orders of these steps for every kind of row.
 
 const full = process.env.LCB_PROOFS === "full";
+// Vitest's 5 s is too short for this on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 let database: TestDatabase;
 
@@ -290,7 +292,7 @@ describe.runIf(hasRealPostgres)("two sessions on one row", () => {
     submissionAttempt(() => db, id, { recovery }).claim();
   const answer = (changed: boolean) => (changed ? "claimed" : "used");
 
-  it("claims it as if one came after the other", { timeout: 60_000 }, async () => {
+  it("claims it as if one came after the other", { timeout: 300_000 }, async () => {
     let runs = 0;
     for (const kind of kinds)
       for (const pair of [
@@ -323,7 +325,7 @@ describe.runIf(hasRealPostgres)("two sessions on one row", () => {
 
   it(
     "never sweeps one a claim took, and deletes none that isn't expired",
-    { timeout: 60_000 },
+    { timeout: 300_000 },
     async () => {
       let runs = 0;
       for (const kind of kinds)

@@ -80,7 +80,7 @@ prove(
 mutant("so does any 60-bit number", Implies(ULE(price, BitVecVal(2**60, 64)), exact))
 
 
-# cheapestFirst, needsNamingAPrintingFirst and byCover, lib/deck/cover.ts. A comparator is a
+# cheapestFirst, the entry order in coverDeck and byCover, lib/deck/cover.ts. A comparator is a
 # number: below 0, a goes first. Real code: test/proofs/deck-cover.test.ts.
 def first(*terms):
     """JavaScript's a || b || c over numbers."""
@@ -111,10 +111,21 @@ def cheapest_first(a, b):
 
 lines = [listing(name) for name in "abc"]
 prove("listings have one cheapest-first order, ties aside", is_preorder(cheapest_first, *lines))
-needs = [Bool(f"{name}_names_none") for name in "abc"]
+
+
+# lastServedFirst in coverDeck. An entry is whether it names a printing, and its place.
+def last_served_first(a, b):
+    return first(If(a[0], 1, 0) - If(b[0], 1, 0), b[1] - a[1])
+
+
+entries = a, b, c = [(Bool(f"{name}_names_one"), Int(f"{name}_place")) for name in "abc"]
 prove(
-    "entries naming a printing go first",
-    is_preorder(lambda a, b: If(a, 1, 0) - If(b, 1, 0), *needs),
+    "the entries sharing copies have one order, and those naming a printing are served first",
+    And(
+        is_preorder(last_served_first, *entries),
+        Implies(a[1] != b[1], last_served_first(a, b) != 0),
+        Implies(And(a[0], Not(b[0])), last_served_first(a, b) > 0),
+    ),
 )
 
 
@@ -143,43 +154,36 @@ prove(
 mutant("shops with one slug do too", (by_cover(a, b) < 0) == (by_cover(b, a) > 0))
 
 # The Moxfield reservation, lib/moxfield/pace.ts and gate.ts. `claimed` is the database clock
-# in the claim's UPDATE. The gate sends only if the claim returned within MAX_WAIT_MS of the
-# call's start, which came before the UPDATE. Another process claims once the lease has run
+# in the claim's UPDATE. The gate sends only on a claim that came back within MAX_CLAIM_MS of
+# asking for it, which came before the UPDATE. Another process claims once the lease has run
 # out. Real code: test/proofs/deck-moxfield.test.ts, and tla/DeckGate.tla for the orders.
 LEASE = constant("lib/moxfield/pace.ts", "LEASE_MS")
-MAX_WAIT = constant("lib/moxfield/gate.ts", "MAX_WAIT_MS")
+MAX_CLAIM = constant("lib/moxfield/gate.ts", "MAX_CLAIM_MS")
 GAP = constant("lib/moxfield/gate.ts", "GAP_MS")
 TIMEOUT = constant("lib/http-client/moxfield.ts", "TIMEOUT_MS")
-began, claimed, sent, ended, next_sent = Reals("began claimed sent ended next_sent")
+asked, claimed, sent, ended, next_sent = Reals("asked claimed sent ended next_sent")
 
 
-def reservation(lease=LEASE, max_wait=MAX_WAIT):
+def reservation(max_claim=MAX_CLAIM):
     return And(
-        began <= claimed, claimed <= sent, sent <= began + max_wait,
-        sent <= ended, ended <= sent + TIMEOUT, next_sent >= claimed + lease,
+        asked <= claimed, claimed <= sent, sent <= asked + max_claim,
+        sent <= ended, ended <= sent + TIMEOUT, next_sent >= claimed + LEASE,
     )
 
 
-# The agreed most is one request a second (docs/agents/data-sources.md). The claims after these
-# two would hold for a shorter gap, and say nothing if a request could outlast its reservation.
+# The agreed most is one request a second (docs/agents/data-sources.md).
 prove("the gap is at least a second", BoolVal(GAP >= 1_000))
-prove("a reservation outlasts its request and the gap", BoolVal(LEASE - TIMEOUT - GAP > 0))
 prove(
-    f"a sender that never reports back holds the next request off for {LEASE - MAX_WAIT} ms",
-    Implies(reservation(), And(next_sent - sent >= LEASE - MAX_WAIT, next_sent - sent >= 1_000)),
+    "a sender that never reports back holds the next request off for the full gap after its own",
+    Implies(reservation(), next_sent >= ended + GAP),
 )
 prove(
-    f"and until its own ended, if its claim came back within {LEASE - TIMEOUT} ms",
-    Implies(And(reservation(), sent - claimed <= LEASE - TIMEOUT), next_sent >= ended),
+    f"so others have {LEASE - MAX_CLAIM - TIMEOUT} ms to hear of a pause before they send",
+    Implies(reservation(), next_sent >= ended + LEASE - MAX_CLAIM - TIMEOUT),
 )
-prove(
-    f"and for the full gap, if it came back within {LEASE - TIMEOUT - GAP} ms",
-    Implies(And(reservation(), sent - claimed <= LEASE - TIMEOUT - GAP), next_sent >= ended + GAP),
-)
-mutant("until its own ended, however slow the claim", Implies(reservation(), next_sent >= ended))
 mutant(
-    "a wait as long as the reservation",
-    Implies(reservation(max_wait=LEASE), next_sent - sent >= 1_000),
+    f"even if its claim took {LEASE - TIMEOUT - GAP + 1} ms",
+    Implies(reservation(LEASE - TIMEOUT - GAP + 1), next_sent >= ended + GAP),
 )
 
 first_claim, second_claim = Reals("first_claim second_claim")

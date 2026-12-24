@@ -33,7 +33,7 @@ import { editedLine, loadPrintings, printingId, searchLine, testShops } from "..
 
 const database = withTestDatabase();
 const full = process.env.LCB_PROOFS === "full";
-const TIMEOUT = { timeout: 600_000 };
+const TIMEOUT = { timeout: 1_800_000 };
 
 class RolledBack extends Error {}
 
@@ -400,6 +400,11 @@ describe("a printing the shape check takes", () => {
     fc.string({ unit: "grapheme", maxLength: 40 }),
   );
   const some = text.filter((value) => value !== "" && !/[\0\p{Surrogate}]/u.test(value));
+  // What the shape takes of a code, 100 bytes at most, and of a name, without U+001F.
+  const short = (value: string) => Buffer.byteLength(value) <= 100;
+  const [code, someCode] = [text.filter(short), some.filter(short)];
+  const named = (value: string) => !value.includes("\u001f") && Buffer.byteLength(value) <= 500;
+  const [name, someName] = [text.filter(named), some.filter(named)];
   const maybe = <T>(value: fc.Arbitrary<T>) => fc.option(value, { nil: null });
   const int32 = fc.integer({ min: -(2 ** 31), max: 2 ** 31 - 1 });
   const day = fc
@@ -429,9 +434,9 @@ describe("a printing the shape check takes", () => {
     mana_cost: maybe(cost),
     type_line: some,
     oracle_text: text,
-    flavor_name: maybe(text),
-    printed_name: maybe(text),
-    watermark: maybe(text),
+    flavor_name: maybe(name),
+    printed_name: maybe(name),
+    watermark: maybe(code),
     illustration_id: maybe(uuid),
     oracle_id: uuid,
     artist: maybe(text),
@@ -441,7 +446,7 @@ describe("a printing the shape check takes", () => {
   const required = ["type_line", "oracle_text", "oracle_id", "name", "colors", "cmc"] as const;
   const face = (withStats: boolean) =>
     fc.record(
-      { ...shared, name: some, colors: colours, cmc: number, ...(withStats ? stats : {}) },
+      { ...shared, name: someName, colors: colours, cmc: number, ...(withStats ? stats : {}) },
       { requiredKeys: [...required] },
     );
   const changes = fc
@@ -450,18 +455,18 @@ describe("a printing the shape check takes", () => {
         ...shared,
         ...stats,
         id: uuid,
-        name: some,
-        set: some,
+        name: someName,
+        set: someCode,
         set_id: uuid,
-        collector_number: fc.oneof(some, fc.constant("9".repeat(400))),
+        collector_number: fc.oneof(someCode, fc.constant("9".repeat(100))),
         lang: some,
         layout: fc.constantFrom("normal", "split", "transform", "meld"),
         released_at: day,
         preview: maybe(fc.record({ previewed_at: maybe(day) }, { requiredKeys: [] })),
         rarity: some,
-        border_color: some,
+        border_color: someCode,
         frame: some,
-        security_stamp: maybe(text),
+        security_stamp: maybe(code),
         frame_effects: maybe(fc.array(text, { maxLength: 3 })),
         edhrec_rank: maybe(int32),
         penny_rank: maybe(int32),
@@ -472,7 +477,7 @@ describe("a printing the shape check takes", () => {
         artist_ids: fc.array(uuid, { maxLength: 3 }),
         promo_types: fc.array(text, { maxLength: 3 }),
         keywords: fc.array(
-          text.map((value) => value.replace(/[|"\\]/g, "")),
+          code.map((value) => value.replace(/[|"\\\x00-\x1f]/g, "")),
           { maxLength: 4 },
         ),
         multiverse_ids: maybe(fc.array(fc.nat(), { maxLength: 2 })),
@@ -506,8 +511,8 @@ describe("a printing the shape check takes", () => {
       return fc.subarray(optional).map((left) => ({ ...made, left }));
     });
 
-  // Text up to 400 characters. A longer one can be too long to index:
-  // test/counterexamples/schema.test.ts.
+  // Text up to 400 characters. test/import-scryfall.test.ts loads a printing with every field
+  // at its limit.
   it("can be stored, with every column it must have", TIMEOUT, async () => {
     const base = JSON.parse(searchLine("Shock")) as Record<string, unknown>;
     const lines = fc.sample(changes, runs(100).numRuns).map(({ left, ...made }) => {

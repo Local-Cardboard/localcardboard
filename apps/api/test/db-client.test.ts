@@ -11,6 +11,7 @@ const POOLS: PoolName[] = [
   "health",
   "shops",
   "moxfield",
+  "publication",
   "claims",
 ];
 

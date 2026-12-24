@@ -27,7 +27,7 @@ export function readManaCost(typed: string): Read<ManaCost> {
   const cost: ManaCost = { generic: 0n, symbols: {} };
   const value = typed.toUpperCase();
   if (value === "") return { ok: false, problem: "no card symbols" };
-  for (const found of value.matchAll(/\{([^{}]*)\}|(\d+)|(.)/gu)) {
+  for (const found of value.matchAll(/\{([^{}]*)\}|(\d+)|(.)/gsu)) {
     const [whole, braced, number, letter] = found;
     if (number !== undefined || (braced !== undefined && /^\d+$/.test(braced))) {
       cost.generic += BigInt(number ?? braced!);

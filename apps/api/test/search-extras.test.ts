@@ -269,6 +269,8 @@ describe("extras", () => {
 
   it("show with border:silver, but not when negated", async () => {
     expect(await names(`!Lhurgoyf or border:silver`)).toEqual(expect.arrayContaining(["Lhurgoyf"]));
+    // İ is i here too, as where the border itself is matched.
+    expect(await names(`!Lhurgoyf or border:sİlver`)).toContain("Lhurgoyf");
     expect(await names(`!Lhurgoyf -border:silver`)).toEqual([]);
     expect(await names(`!Lhurgoyf or border:black`)).not.toContain("Lhurgoyf");
   });

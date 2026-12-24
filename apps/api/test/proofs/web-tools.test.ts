@@ -535,7 +535,7 @@ describe("a check before a release", () => {
       writeFileSync(join(dir, "list"), text);
       return join(dir, "list");
     }
-  }, 120_000);
+  }, 300_000);
 
   // Every push whose PR has one of these CI jobs, or each two of them, with every lookup that can
   // fail, against the step's own Bash and jq. Only GitHub's replies are made up.

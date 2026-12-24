@@ -20,10 +20,36 @@ const date = z.iso.date().refine((value) => !value.startsWith("0000-"), "year 0 
 const colours = z.array(z.enum(["W", "U", "B", "R", "G"]));
 const producedMana = z.array(z.enum(["W", "U", "B", "R", "G", "C", "T"]));
 
+// Postgres refuses an index entry of more than about 2,700 bytes and a number of more than
+// 131,072 digits, and one refused row stops the whole file. A field past these limits makes
+// its printing or tag one odd record instead. Each limit is several times the longest value
+// known: the longest name has 141 characters.
+const fits = (text: string, most: number) =>
+  // A UTF-16 unit takes 3 bytes at most, so most texts needn't be measured.
+  text.length * 3 <= most || Buffer.byteLength(text) <= most;
+const atMost = (most: number) =>
+  z.string().refine((text) => fits(text, most), `longer than ${most} bytes`);
+
+// Folding a name splits its letters from their marks, which can make it three times as long.
+export const nameText = atMost(800);
+// The exact names index parts a name's faces with U+001F.
+const partedName = (most: number) => atMost(most).regex(/^[^\x1f]*$/, "has U+001F");
+const printingName = partedName(800);
+// A card without a flavour name of its own is found by those of its faces, joined.
+const faceFlavorName = partedName(500);
+// One index entry (card_printing_joke_idx) holds four codes, the type line and the promo
+// types. A reversible card's type line is its two sides' joined.
+const code = atMost(100);
+const typeLine = atMost(1000);
+const faceTypeLine = atMost(500);
+const PROMO_TYPES_BYTES = 800;
+// Their count is stored in 16 bits.
+const MOST_ARTISTS = 1000;
+
 const stats = {
-  power: z.string().nullish(),
-  toughness: z.string().nullish(),
-  loyalty: z.string().nullish(),
+  power: code.nullish(),
+  toughness: code.nullish(),
+  loyalty: code.nullish(),
 };
 const statFields = Object.keys(stats) as (keyof typeof stats)[];
 
@@ -40,7 +66,11 @@ export const MOST_FACES = 5;
 // JPEG links after Scryfall's January 2027 image change (research note §2.4 and §6).
 const pictureLinks = z.looseObject({ thumb: z.url(), grid: z.url(), display: z.url() });
 
-const keyword = z.string().regex(/^[^|"\\]*$/, "has a bar, quote or backslash");
+// The folded keywords column reads the list's JSON text, where these mark or escape a keyword.
+const keyword = atMost(200).regex(
+  /^[^|"\\\x00-\x1f]*$/,
+  "has a bar, quote, backslash or control character",
+);
 
 export type TagKind = "function" | "art";
 export const TAG_KINDS = ["function", "art"] as const satisfies readonly TagKind[];
@@ -93,11 +123,11 @@ export const printingShape = z
   .looseObject({
     id: scryfallId,
     oracle_id: scryfallId.nullish(),
-    layout: z.string().min(1),
-    name: z.string().min(1),
-    set: z.string().min(1),
+    layout: code.min(1),
+    name: printingName.min(1),
+    set: code.min(1),
     set_id: scryfallId,
-    collector_number: z.string().min(1),
+    collector_number: code.min(1),
     lang: z.string().min(1),
     released_at: date,
     rarity: z.string().min(1),
@@ -110,10 +140,10 @@ export const printingShape = z
     artist: z.string().nullish(),
     // The artist count column counts the list, which fails on a null one and with it the
     // whole night's insert. So it may be left out but not null.
-    artist_ids: z.array(scryfallId).optional(),
-    watermark: z.string().nullish(),
-    border_color: z.string().min(1),
-    security_stamp: z.string().nullish(),
+    artist_ids: z.array(scryfallId).max(MOST_ARTISTS).optional(),
+    watermark: code.nullish(),
+    border_color: code.min(1),
+    security_stamp: code.nullish(),
     frame: z.string().min(1),
     frame_effects: z.array(z.string()).nullish(),
     all_parts: z
@@ -127,7 +157,13 @@ export const printingShape = z
     reprint: z.boolean().nullish(),
     // The ff nickname word reads the list's entries, which fails on a null one and with it
     // every is:ff search. So it may be left out but not null.
-    promo_types: z.array(z.string()).optional(),
+    promo_types: z
+      .array(z.string())
+      .refine(
+        (types) => types.length === 0 || fits(JSON.stringify(types), PROMO_TYPES_BYTES),
+        `longer than ${PROMO_TYPES_BYTES} bytes`,
+      )
+      .optional(),
     full_art: z.boolean().nullish(),
     highres_image: z.boolean().nullish(),
     textless: z.boolean().nullish(),
@@ -143,8 +179,8 @@ export const printingShape = z
     cardmarket_id: z.int().nullish(),
     resource_id: z.string().nullish(),
     illustration_id: scryfallId.nullish(),
-    flavor_name: z.string().nullish(),
-    printed_name: z.string().nullish(),
+    flavor_name: printingName.nullish(),
+    printed_name: nameText.nullish(),
     printed_text: z.string().nullish(),
     card_back_id: scryfallId.nullish(),
     attraction_lights: z.array(z.int()).nullish(),
@@ -161,7 +197,7 @@ export const printingShape = z
     // side instead. As with colors, it may be left out but not null.
     cmc: z.number().optional(),
     mana_cost: cardManaCost.nullish(),
-    type_line: z.string().nullish(),
+    type_line: typeLine.nullish(),
     ...stats,
     oracle_text: z.string().nullish(),
     flavor_text: z.string().nullish(),
@@ -172,21 +208,21 @@ export const printingShape = z
     card_faces: z
       .array(
         z.looseObject({
-          name: z.string().min(1),
+          name: printingName.min(1),
           // The face layouts column lists it, which only a reversible printing's faces have.
           layout: z.string().min(1).optional(),
           oracle_id: scryfallId.nullish(),
           colors: colours.nullish(),
           cmc: z.number().nullish(),
           mana_cost: faceManaCost.nullish(),
-          type_line: z.string().nullish(),
+          type_line: faceTypeLine.nullish(),
           oracle_text: z.string().nullish(),
           flavor_text: z.string().nullish(),
-          watermark: z.string().nullish(),
+          watermark: code.nullish(),
           color_indicator: colours.nullish(),
           illustration_id: scryfallId.nullish(),
           artist: z.string().nullish(),
-          flavor_name: z.string().nullish(),
+          flavor_name: faceFlavorName.nullish(),
           printed_name: z.string().nullish(),
           printed_text: z.string().nullish(),
           image_uris: pictureLinks.nullish(),

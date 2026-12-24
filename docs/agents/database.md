@@ -2,22 +2,27 @@
 
 Read the command's usage in [apps/api/src/imports](../../apps/api/src/imports/) and its test before editing. Keep usage and exceptions current beside the code. Never label a live database as development.
 
+Make a database with `createdb --template=template0 --locale=C.UTF-8`. [`db:migrate`](../../apps/api/src/db/migrate.ts) refuses one whose locale is `C`, as `lower()` there changes only A to Z and names in other alphabets couldn't be found.
+
 ## Cards, tags and market prices
 
 Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson) before changing or running imports. `--check` downloads and reads files without a database. It cannot compare against earlier runs or stored rows, exercise safety brakes, save or publish.
 
-- [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't.
+- [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't. When the set list gives a set a new code before the card file does, the set's printings take the new code that night. When the card file is unchanged, `import_run.counts.setCodesUpdated` counts them.
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
-- [Rulings](../../apps/api/src/imports/rulings.ts) are stored by oracle ID, including cards with no printing here. Search doesn't read them, so they need no build.
-- [Set symbols](../../apps/api/src/imports/set-symbols.ts) come after cards. Each one we lack is its own request, so the first run takes about six minutes. The import has no `--check` and removes nothing. Search doesn't read symbols, so they need no build.
+- [Rulings](../../apps/api/src/imports/rulings.ts) are stored by oracle ID, including cards with no printing here. A card with an odd line keeps its stored rulings unchanged, or has none if none were stored, until a file has all its lines in order. Search doesn't read rulings, so they need no build.
+- [Set symbols](../../apps/api/src/imports/set-symbols.ts) come after cards. Each one we lack is its own request, so the first run takes about six minutes. A run stops after ten problems, and the next asks for symbols that haven't failed first. The import has no `--check` and removes nothing. Search doesn't read symbols, so they need no build.
 - Every card details request reads `card_rulings` and `set_symbol`. If the API's role doesn't own the tables, grant it `SELECT` on both after migrating and before updating the API. Without the grant, card details answer 500. The role that runs the imports needs `SELECT, INSERT, UPDATE, DELETE` on `card_rulings` and `SELECT, INSERT, UPDATE` on `set_symbol`.
 - [Market prices](../../apps/api/src/imports/prices.ts) keep the last known price and date when a value disappears. A date change alone can require a full build. When a printing loses a finish, keep its stored price but leave it out of every market price a player sees, filters by or sorts by until the finish returns. Shop prices don't change ([LCB-360](https://linear.app/local-cardboard/issue/LCB-360)).
+- Import prices after cards. When a card import adds a printing or a finish after the newest build has loaded, the next price run reads that build again, about 35 MB. It does so until one run succeeds, then not again until another card import adds something. `import_run.counts.readAgain` marks these runs.
 
 Only [reversible cards](../../apps/api/src/lib/scryfall/shapes.ts) may lack a top-level oracle ID. In that case the [printing](../../apps/api/src/db/schema.ts) takes the ID shared by both faces if they agree. Keep missing printings and those with content warnings so stock can still refer to them.
 
 Identify [hidden tags](../../apps/api/src/lib/hidden-tag-file.ts) by stable ID because names can change.
 
-Inspect `import_run.counts` for odd records, partial counts on failure and `brakeStopped`. A malformed printing or tag without a usable ID can look like a removal. Invalid file formats can fail immediately.
+Inspect `import_run.counts` for odd records, partial counts on failure and `brakeStopped`. A printing or tag with a field [too long to index](../../apps/api/src/lib/scryfall/shapes.ts) is an odd record. A malformed printing, tag or ruling without a usable ID can look like a removal. Invalid file formats can fail immediately.
+
+A file dated over a day ahead fails, even with `--force`, as loading it would keep every later file out until that date. Market prices an older version stored from such a file still never change, and the run doesn't say so. Count them with `SELECT count(*) FROM card_price WHERE price_date > current_date + 1`. To repair them, set their `price_date` to a day before the newest build and run `import:prices -- --force`.
 
 `--force` skips only the comparison with the newest successful file date. Use `--allow-missing` only after a person verifies every loss. It overrides the [brakes](../../apps/api/src/lib/safety-brake.ts) below. Validation and odd record limits still apply.
 
@@ -32,7 +37,7 @@ Inspect `import_run.counts` for odd records, partial counts on failure and `brak
 
 Hide a shop by setting `listed` to `false`. Never delete it. Omitting the shop leaves it alone. Read the [shop import warnings](data-sources.md#shops-and-images).
 
-Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, printing matches and completeness. Preserve the genuine arrival time with `cp -p`. A plain copy or a timestamp change can make old stock look fresh and displace another source. The file's modified time, truncated to milliseconds, dates the arrival and each listing for which this file wins, even at the same quantity and price.
+Before [loading stock](../../apps/api/src/imports/stock.ts), confirm the shop, printing matches and completeness. Preserve the genuine arrival time with `cp -p`. A plain copy or a timestamp change can make old stock look fresh and displace another source. The file's modified time, truncated to milliseconds, dates the arrival and each listing for which this file wins, even at the same quantity and price. To replace a file an import may be reading, copy the new one beside it under another name with `cp -p`, then `mv` it into place. `cp -p` sets the time last, so an import that reads a finished copy just before then stores the time of the copy, and the genuine file can't replace it. If the file is written over while the import reads it, the run fails and changes nothing. Import it again.
 
 - Each delivery replaces one shop's list from one source. The same source can repeat a list at the same arrival time only if its listings are unchanged. All files for a slug use `import-stock`, regardless of filename. `stock:<slug>` identifies the import log and date check.
 - If sources report the same [listing](../../GLOSSARY.md#stock), the latest report wins. Ties go to the first source in byte order. Never add counts. A valid delivery can update fewer listings than it contains.
@@ -112,7 +117,7 @@ Leave the destination lock file in place. When building again, the publisher use
 
 ### Build a snapshot directly
 
-Use a full build for first setup, after a restore and when changing snapshot formats. Keep traffic off after a restore until publication and search pass.
+Use a full build for first setup, after a restore, when changing snapshot formats and after a release that changes the [queries that fill the snapshot](../../apps/api/src/db/search/closed-sql.ts). Publishing compares revisions, not code, so after such a release it says `idle` and the daemon keeps its old answers. Keep traffic off after a restore until publication and search pass.
 
 1. Match the API server, build command and daemon binary. Run `npm run searchd:build` for first setup or upgrade from `LCBNAT06` or earlier. For rollback restore the old binary and build a full snapshot with it, because each binary reads only its own format. Going back to `LCBNAT05` or earlier also needs the old API server, whose stock plan has no `arrived` column.
 2. Run `npm run searchd:snapshot -- --out "$LCB_SEARCH_SNAPSHOT"` without a socket. Expect `reloaded: null`. A stock refresh requires the current format.

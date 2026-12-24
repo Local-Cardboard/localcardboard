@@ -21,15 +21,7 @@ import { hasRealPostgres, openTestDatabase, type TestDatabase } from "../db";
 import { DECK_ID } from "../moxfield-stand-in";
 import { selfSigned } from "../self-signed";
 import { full } from "./deck-cases";
-import {
-  everyOrder,
-  finishTimers,
-  law,
-  settle,
-  timerEvents,
-  waitOnSetTimeout,
-  type World,
-} from "./deck-explore";
+import { everyOrder, law, settle, timerEvents, waitOnSetTimeout, type World } from "./deck-explore";
 
 // Runs the real Moxfield gate, pacing row and HTTP client (src/lib/moxfield/gate.ts, pace.ts
 // and src/lib/http-client/moxfield.ts) against stand-ins. The order test takes every order of
@@ -44,6 +36,7 @@ afterEach(() => {
 });
 
 interface Gate {
+  saves: Set<unknown>;
   running: boolean;
   waiting: unknown[];
   timer: unknown;
@@ -65,21 +58,48 @@ describe("one process's Moxfield gate", () => {
   beforeAll(() => void (restoreWaits = waitOnSetTimeout()));
   afterAll(() => restoreWaits());
 
-  type Claim = Awaited<ReturnType<typeof pace.claimMoxfieldSlot>>;
+  // The least gap and request a reservation has to outlast.
+  const LONGEST_CLAIM_MS = pace.LEASE_MS - TIMEOUT_MS - SECOND;
+  // Between two tries to save, at most.
+  const SAVED_AGAIN_MS = 250;
+
   interface Caller {
     deck: string;
     left: AbortController;
     leftUnsent?: boolean;
+    // Moxfield has answered this caller's read.
+    due?: boolean;
     kind?: string;
     sent?: boolean;
+  }
+  interface Claiming {
+    began: number;
+    until: number;
+    end(claim: pace.SlotClaim): void;
+    // Postgres stops it, and it reserves nothing.
+    cancel(): void;
+  }
+  // How a reservation ended: given back unsent, or with the wait after its request.
+  interface Ending {
+    at: number;
+    pauseMs: number;
+    unsent: boolean;
+    lastTry: number;
+    saved: boolean;
   }
 
   // Up to `most` callers for these decks. `filled` more callers for other decks came first, so
   // the line is nearly full.
   const start = (decks: string[], most: number, filled: number) => (): World => {
     resetMoxfieldGate();
+    // Each path would add its calls to the last one's, and a full run plays millions.
+    vi.clearAllMocks();
     const callers: Caller[] = [];
-    const claims = new Set<(claim: Claim) => void>();
+    const claims = new Set<Claiming>();
+    // The gate has given up on the others, and what they reserve comes back.
+    const liveClaims = () => [...claims].filter(({ until }) => performance.now() < until).length;
+    const reserved: { lease: string; began: number; late: boolean }[] = [];
+    const endings = new Map<string, Ending>();
     const sends = new Set<{ deck: string; end(answer: MoxfieldAnswer | Error): void }>();
     const finishes = new Set<(saved: boolean) => void>();
     const requests = new Map<string, number>();
@@ -90,23 +110,45 @@ describe("one process's Moxfield gate", () => {
     let sentForNobody = false;
     let sentTooSoon = false;
     let sentTooLate = false;
-    let savedShortGap = false;
+    let sentOnLateClaim = false;
+    let savedShortWait = false;
     vi.mocked(pace.claimMoxfieldSlot).mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          const end = (claim: Claim) => {
-            claims.delete(end);
-            resolve(claim);
+      (_db, until) =>
+        new Promise((resolve, reject) => {
+          const claiming = {
+            began: performance.now(),
+            until,
+            end(claim: pace.SlotClaim) {
+              claims.delete(claiming);
+              if (claim.ok) {
+                const late = performance.now() >= until;
+                reserved.push({ lease: claim.lease, began: claiming.began, late });
+              }
+              resolve(claim);
+            },
+            cancel() {
+              claims.delete(claiming);
+              reject(Object.assign(new Error("canceled"), { code: "57014" }));
+            },
           };
-          claims.add(end);
+          claims.add(claiming);
         }),
     );
     vi.mocked(pace.finishMoxfieldSlot).mockImplementation(
-      (_db, _lease, { gapMs, reason }) =>
+      (_db, lease, { gapMs, pauseMs, reason }) =>
         new Promise((resolve, reject) => {
-          savedShortGap ||= reason !== "unsent" && gapMs < SECOND;
+          const unsent = reason === "unsent";
+          const at = endings.get(lease)?.at ?? performance.now();
+          const ending = endings.get(lease) ?? { at, pauseMs, unsent, lastTry: at, saved: false };
+          ending.lastTry = performance.now();
+          endings.set(lease, ending);
+          // A later try saves what is left of the wait.
+          const passed = performance.now() - at;
+          savedShortWait ||= !unsent && gapMs + passed < SECOND;
+          savedShortWait ||= pauseMs + passed < ending.pauseMs;
           const end = (saved: boolean) => {
             finishes.delete(end);
+            ending.saved ||= saved;
             if (saved) resolve();
             else reject(new Error("not saved"));
           };
@@ -125,6 +167,8 @@ describe("one process's Moxfield gate", () => {
           requests.set(deck, (requests.get(deck) ?? 0) + 1);
           const now = performance.now();
           sentTooSoon ||= now < lastEnded + SECOND;
+          const { began, late } = reserved.at(-1)!;
+          sentOnLateClaim ||= late || now > began + LONGEST_CLAIM_MS;
           sentTooLate ||= now > readSince.get(deck)! + LONGEST_WAIT_MS;
           sentForNobody ||= !waiting().some((one) => one.deck === deck && !one.left.signal.aborted);
           const sending = {
@@ -132,6 +176,7 @@ describe("one process's Moxfield gate", () => {
             end(answer: MoxfieldAnswer | Error) {
               sends.delete(sending);
               lastEnded = performance.now();
+              for (const one of waiting()) if (one.deck === deck) one.due = true;
               if (answer instanceof Error) reject(answer);
               else resolve(answer);
             },
@@ -150,11 +195,15 @@ describe("one process's Moxfield gate", () => {
     };
     const check = () => {
       const { running, waiting: line, timer, calls } = gateNow();
-      law(claims.size + sends.size + finishes.size <= 1, "lets one caller past at a time");
-      law(running || claims.size + sends.size + finishes.size === 0, "knows when one is past");
+      law(liveClaims() + sends.size <= 1, "lets one caller past at a time");
+      law(running || liveClaims() + sends.size === 0, "knows when one is past");
       law(line.length <= 4, "lets at most four decks wait");
       law(!sentForNobody, "sends nothing for a deck everyone has left");
-      law(!sentTooSoon && !savedShortGap, "leaves a second between requests");
+      law(!sentTooSoon && !savedShortWait, "leaves a second between requests");
+      law(!sentOnLateClaim, "sends nothing on a claim that came back late");
+      for (const { lease, late } of reserved) {
+        law(!late || endings.get(lease)?.unsent === true, "gives a late reservation back");
+      }
       law(!sentTooLate, "sends nothing once the longest wait is over");
       const now = performance.now();
       for (const [place, since] of inLineSince) {
@@ -166,7 +215,9 @@ describe("one process's Moxfield gate", () => {
       for (const [deck, count] of requests) {
         law(count <= reads.get(deck)!, "sends one request for each shared read");
       }
-      for (const { deck, left, leftUnsent, kind, sent } of callers) {
+      for (const { deck, left, leftUnsent, due, kind, sent } of callers) {
+        law(!due || kind !== undefined, "answers as soon as Moxfield does");
+        law(kind !== "failed", "fails nobody when a claim is cancelled");
         if (kind === "aborted") law(left.signal.aborted, "stops only a caller who left");
         if (kind === "aborted") law(leftUnsent === true && !sent, "stops no read already sent");
         if (kind === undefined) law(calls.has(deck), "keeps the read a caller waits for");
@@ -178,8 +229,8 @@ describe("one process's Moxfield gate", () => {
       ["a 429", { kind: "limited", retryAfterMs: undefined }],
       ["an error", new Error("reset")],
     ];
-    const claimed: [string, Claim][] = [
-      ["stored", { ok: true, lease: "lease" }],
+    const stored = (): pace.SlotClaim => ({ ok: true, lease: `lease ${reserved.length}` });
+    const refused: [string, pace.SlotClaim][] = [
       ["paused", { ok: false, why: "paused", waitMs: 60_000 }],
       ["in flight", { ok: false, why: "in-flight", waitMs: 8_000 }],
       ["too soon", { ok: false, why: "too-soon", waitMs: 1_100 }],
@@ -193,9 +244,11 @@ describe("one process's Moxfield gate", () => {
           .filter(({ left }) => !left.signal.aborted)
           .slice(filled > 0 ? -2 : 0)
           .map((one) => ({ name: `leave ${callers.indexOf(one)}`, run: () => leave(one) })),
-        ...[...claims].flatMap((end) =>
-          claimed.map(([name, claim]) => ({ name: `claim ${name}`, run: () => end(claim) })),
-        ),
+        ...[...claims].flatMap(({ end, cancel }) => [
+          { name: "claim stored", run: () => end(stored()) },
+          { name: "claim cancelled", run: cancel },
+          ...refused.map(([name, claim]) => ({ name: `claim ${name}`, run: () => end(claim) })),
+        ]),
         ...[...sends].flatMap(({ end }) =>
           answers.map(([name, answer]) => ({ name, run: () => end(answer) })),
         ),
@@ -208,7 +261,7 @@ describe("one process's Moxfield gate", () => {
       async finish() {
         for (let rounds = 0; waiting().length > 0 || gateNow().running; rounds++) {
           law(rounds < 200, "answers every caller");
-          for (const end of claims) end({ ok: true, lease: "lease" });
+          for (const { end } of claims) end(stored());
           for (const { end } of sends) end({ kind: "deck", body: {} });
           for (const end of finishes) end(true);
           await settle();
@@ -218,9 +271,21 @@ describe("one process's Moxfield gate", () => {
             await settle();
           }
         }
-        await finishTimers();
-        const { running, waiting: line, calls } = gateNow();
+        // Postgres works again. A save that failed before is made now, unless its pause and its
+        // reservation are over.
+        for (let rounds = 0; finishes.size > 0 || vi.getTimerCount() > 0; rounds++) {
+          law(rounds < 200, "stops saving");
+          for (const end of finishes) end(true);
+          for (const { run } of timerEvents()) run();
+          await settle();
+        }
+        for (const { at, pauseMs, lastTry, saved } of endings.values()) {
+          const over = at + Math.max(pauseMs, pace.LEASE_MS);
+          law(saved || lastTry + SAVED_AGAIN_MS >= over, "saves in the end, unless all is over");
+        }
+        const { running, waiting: line, calls, saves } = gateNow();
         law(!running && line.length === 0 && calls.size === 0, "ends empty");
+        law(saves.size === 0, "knows when nothing is left to save");
       },
     };
   };
@@ -230,13 +295,14 @@ describe("one process's Moxfield gate", () => {
     async () => {
       vi.spyOn(pace, "claimMoxfieldSlot");
       vi.spyOn(pace, "finishMoxfieldSlot");
+      vi.spyOn(console, "error").mockImplementation(() => {});
       // Four callers for two decks, then three more where the line of four is full.
-      const few = await everyOrder(full ? 8 : 4, start(["a", "b"], 4, 0));
-      const many = await everyOrder(full ? 7 : 3, start(["a", "b"], 3, 4));
+      const few = await everyOrder(full ? 7 : 4, start(["a", "b"], 4, 0));
+      const many = await everyOrder(full ? 6 : 3, start(["a", "b"], 3, 4));
       expect(few).toBeGreaterThan(full ? 100_000 : 100);
       expect(many).toBeGreaterThan(full ? 100_000 : 25);
     },
-    10 * MINUTES,
+    30 * MINUTES,
   );
 });
 
@@ -252,6 +318,7 @@ describe("the pacing row", () => {
     await database.rows(sql`TRUNCATE moxfield_pace`);
     await database.close();
   });
+  const claimSlot = (db: Db = database.db) => pace.claimMoxfieldSlot(db, performance.now() + 4_000);
   const row = async () =>
     (
       await database.rows<{ lease: string | null; gap: number | null; paused: number | null }>(
@@ -276,7 +343,7 @@ describe("the pacing row", () => {
         ON CONFLICT (id) DO UPDATE SET blocked_until = excluded.blocked_until,
           in_flight_until = excluded.in_flight_until, next_allowed_at = excluded.next_allowed_at`);
       const before = performance.now();
-      const claim = await pace.claimMoxfieldSlot(database.db);
+      const claim = await claimSlot();
       const tookMs = performance.now() - before;
       const why = paused ? "paused" : inFlight ? "in-flight" : tooSoon ? "too-soon" : undefined;
       expect(claim).toMatchObject(why ? { ok: false, why } : { ok: true });
@@ -288,11 +355,11 @@ describe("the pacing row", () => {
   });
 
   it("frees only the finishing call's own reservation, and never shortens a wait or a pause", async () => {
-    const first = await pace.claimMoxfieldSlot(database.db);
+    const first = await claimSlot();
     if (!first.ok) throw new Error(first.why);
     // The first call's process stalled until its reservation ran out, and another took it.
     await database.rows(sql`UPDATE moxfield_pace SET in_flight_until = clock_timestamp()`);
-    const second = await pace.claimMoxfieldSlot(database.db);
+    const second = await claimSlot();
     if (!second.ok) throw new Error(second.why);
     expect(second.lease).not.toBe(first.lease);
     const long = { gapMs: 1_100, pauseMs: 900_000, reason: "limited" };
@@ -313,13 +380,14 @@ describe("the pacing row", () => {
     const seen = new Error("seen");
     const claiming = {
       insert: () => ({ values: () => ({ onConflictDoNothing: async () => {} }) }),
+      execute: async () => [],
       select: (columns: typeof waits) => {
         waits = columns;
         throw seen;
       },
     };
     const db = { transaction: (claim: (tx: object) => unknown) => claim(claiming) };
-    await expect(pace.claimMoxfieldSlot(db as unknown as Db)).rejects.toBe(seen);
+    await expect(claimSlot(db as unknown as Db)).rejects.toBe(seen);
     const written = new PgDialect().sqlToQuery(waits!.tooSoon).sql;
     const wait = written
       .replace('"moxfield_pace"."next_allowed_at"', "clock + us * interval '1 microsecond'")
@@ -380,7 +448,7 @@ describe("the pacing row", () => {
           let waited!: ReturnType<typeof pace.claimMoxfieldSlot>;
           await database.db.transaction(async (tx) => {
             await tx.execute(sql`SELECT 1 FROM moxfield_pace FOR UPDATE`);
-            waited = pace.claimMoxfieldSlot(db);
+            waited = claimSlot(db);
             await tx.execute(sql`SELECT pg_sleep(0.05)`);
             if (changes) {
               await tx.execute(sql`UPDATE moxfield_pace

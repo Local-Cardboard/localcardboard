@@ -7,7 +7,7 @@
 // Up to 10 odd printings are skipped and reported. A usable ID protects a stored
 // printing. An 11th odd printing or an invalid set, symbol or type fails the run.
 // npm run import:scryfall -- --force          Reread even an older card file.
-// It can mark newer printings missing.
+// It can mark newer printings missing. A file dated over a day ahead fails even so.
 // npm run import:scryfall -- --allow-missing  Override the brake for this run only
 // after a person verifies the missing printings, sets or symbols.
 // npm run import:scryfall -- --check          Fetch and read without a database.
@@ -46,8 +46,14 @@ await runImportCommand("import:scryfall", {
     console.log(`import:scryfall: ${result.status}, ${result.fileUri}`);
     printRunReportLine(
       "printings",
-      counts.printings ? describe(counts.printings) : "card file unchanged; left alone",
+      counts.printings ? describe(counts.printings) : "card file unchanged",
     );
+    if (counts.setCodesUpdated) {
+      printRunReportLine(
+        "set codes",
+        `${counts.setCodesUpdated} printings took their set's new code`,
+      );
+    }
     printRunReportLine("sets", describe(counts.sets));
     printRunReportLine("symbols", describe(counts.symbols));
     printRunReportLine("types", describeTypes(counts.types));

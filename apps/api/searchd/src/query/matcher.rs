@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{Clock, Q, Res, Stop, fail, flag, need_str};
 use crate::ci_find::CiFinder;
-use crate::layout::{CardView, STR_HOLDS_KS, STR_HOLDS_MINUS, STR_NOT_ASCII};
+use crate::layout::{CardView, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII};
 use crate::loaded;
 use crate::regex_engine::{self, CompileError, Engine, Translated};
 
@@ -31,21 +31,19 @@ struct CompiledRe {
     engine: OnceCell<Result<Engine, CompileError>>,
     twin: Option<(Translated, OnceCell<Result<Engine, CompileError>>)>,
     literal: Option<CiFinder>,
-    literal_ks: bool,
     pure: bool,
 }
 
 pub struct Ilike {
+    /// The text to find, in lowercase.
     needle: String,
     minus: bool,
-    ascii: bool,
-    ks: bool,
     compiled: OnceCell<Result<CompiledIlike, Stop>>,
 }
 
-struct CompiledIlike {
-    finder: Option<CiFinder>,
-    pattern: Option<Engine>,
+enum CompiledIlike {
+    Ascii(CiFinder),
+    Pattern(Engine),
 }
 
 pub struct Inc {
@@ -74,21 +72,11 @@ impl Matcher {
                     compiled: OnceCell::new(),
                 }))
             }
-            "ilike" => {
-                let needle = need_str(j, "s")?.to_owned();
-                let ascii = needle.is_ascii();
-                let ks = ascii
-                    && needle
-                        .bytes()
-                        .any(|c| matches!(c.to_ascii_lowercase(), b'k' | b's'));
-                Matcher::Ilike(Box::new(Ilike {
-                    needle,
-                    minus,
-                    ascii,
-                    ks,
-                    compiled: OnceCell::new(),
-                }))
-            }
+            "ilike" => Matcher::Ilike(Box::new(Ilike {
+                needle: lowercase(need_str(j, "s")?),
+                minus,
+                compiled: OnceCell::new(),
+            })),
             "inc" => Matcher::Inc(Box::new(Inc {
                 needle: need_str(j, "s")?.as_bytes().to_vec(),
                 finder: OnceCell::new(),
@@ -112,9 +100,13 @@ impl Matcher {
         let Matcher::Ilike(like) = self else {
             return None;
         };
-        let part = like.needle.to_ascii_lowercase().into_bytes();
-        (!part.is_empty() && part.iter().all(u8::is_ascii_alphanumeric)).then_some(part)
+        let part = like.needle.as_bytes();
+        (!part.is_empty() && part.iter().all(u8::is_ascii_alphanumeric)).then(|| part.to_vec())
     }
+}
+
+fn lowercase(text: &str) -> String {
+    text.chars().map(regex_engine::lower).collect()
 }
 
 fn ci_finder(needle: &[u8]) -> Res<CiFinder> {
@@ -143,16 +135,11 @@ impl Re {
                 literal = Some(lit.to_ascii_lowercase().into_bytes());
                 pure = false;
             }
-            let literal_ks = literal.as_ref().is_some_and(|l| {
-                l.iter()
-                    .any(|&c| matches!(c.to_ascii_lowercase(), b'k' | b's'))
-            });
             Ok(CompiledRe {
                 twin: translated.linear_twin().map(|t| (t, OnceCell::new())),
                 translated,
                 engine: OnceCell::new(),
                 literal: literal.map(|l| ci_finder(&l)).transpose()?,
-                literal_ks,
                 pure,
             })
         });
@@ -168,6 +155,10 @@ impl Re {
             }
             _ => compiled(&re.engine, &re.translated)?,
         };
+        if matches!(engine, Engine::Backtracking(_)) {
+            // One text can take a millisecond or two.
+            clock.check()?;
+        }
         engine
             .is_match(text)
             .map_err(|regex_engine::TooSlow| Stop::TimedOut)
@@ -177,25 +168,11 @@ impl Re {
 impl Ilike {
     fn compile(&self) -> Res<&CompiledIlike> {
         let state = self.compiled.get_or_init(|| {
-            let pattern = if !self.ascii || self.ks {
-                let t = Translated {
-                    source: regex::escape(&self.needle),
-                    icase: true,
-                    backtracking: false,
-                    linear_words: None,
-                    literal: None,
-                    pure: false,
-                };
-                Some(Engine::compile(&t).map_err(|_| Stop::TimedOut)?)
+            Ok(if self.needle.is_ascii() {
+                CompiledIlike::Ascii(ci_finder(self.needle.as_bytes())?)
             } else {
-                None
-            };
-            Ok(CompiledIlike {
-                finder: self
-                    .ascii
-                    .then(|| ci_finder(self.needle.as_bytes()))
-                    .transpose()?,
-                pattern,
+                let pattern = Engine::of_text(&self.needle).map_err(|_| Stop::TimedOut)?;
+                CompiledIlike::Pattern(pattern)
             })
         });
         state.as_ref().map_err(Clone::clone)
@@ -250,13 +227,8 @@ pub fn matches(
         }),
         Matcher::Re(re) => {
             let compiled_re = re.compile()?;
-            let ks = c.str_flags[id] & STR_HOLDS_KS != 0;
             let text = text_of(c, scratch, id, re.minus);
-            // Only K and ſ fold to ASCII letters, so an ASCII search is exact unless the
-            // text holds one of them and the literal a k or s.
-            if let Some(literal) = &compiled_re.literal
-                && !(compiled_re.literal_ks && ks)
-            {
+            if let Some(literal) = &compiled_re.literal {
                 clock.tick()?;
                 let found = literal.find(text);
                 if !found || compiled_re.pure {
@@ -267,14 +239,15 @@ pub fn matches(
         }
         Matcher::Ilike(like) => {
             let compiled_like = like.compile()?;
-            let ks = c.str_flags[id] & STR_HOLDS_KS != 0;
             let text = text_of(c, scratch, id, like.minus);
             clock.tick()?;
-            match (&compiled_like.finder, &compiled_like.pattern) {
-                (Some(finder), _) if !(like.ks && ks) => Ok(finder.find(text)),
-                (_, Some(pattern)) => pattern.is_match(text).map_err(|_| Stop::TimedOut),
-                (Some(finder), None) => Ok(finder.find(text)),
-                (None, None) => Ok(false),
+            match compiled_like {
+                CompiledIlike::Pattern(pattern) => {
+                    pattern.is_match(text).map_err(|_| Stop::TimedOut)
+                }
+                CompiledIlike::Ascii(finder) => Ok(finder.find(text)
+                    || c.str_flags[id] & STR_LOWERS_TO_ASCII != 0
+                        && lowercase(&String::from_utf8_lossy(text)).contains(&like.needle)),
             }
         }
     }

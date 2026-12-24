@@ -1,4 +1,5 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
+import type { OddRecord } from "@/lib/odd-records";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { countChanged, rows, type Db } from "./query";
 import { cardRulings } from "./schema";
@@ -21,20 +22,33 @@ export type RulingChanges = {
 
 export async function applyRulings(
   tx: Db,
-  flags: { allowMissing: boolean },
+  flags: { allowMissing: boolean; oddRecords: readonly OddRecord[] },
 ): Promise<RulingChanges> {
   const staging = sql.identifier(RULING_STAGING.rulings.name);
+  const oddIds = JSON.stringify(flags.oddRecords.flatMap((odd) => (odd.id ? [odd.id] : [])));
+  const hasOddLine = sql`oracle_id IN (
+    SELECT jsonb_array_elements_text(${oddIds}::text::jsonb)::uuid)`;
+  // A line the file repeats is one ruling. A card with an odd line keeps what is stored, even
+  // if that is nothing, as its other lines alone would look like all its rulings.
   await tx.execute(sql`
     CREATE TEMPORARY TABLE scryfall_ruling_staged ON COMMIT DROP AS
     SELECT oracle_id, jsonb_agg(ruling ORDER BY ruling->>'publishedAt', line) AS rulings
-    FROM ${staging} GROUP BY oracle_id`);
+    FROM (SELECT oracle_id, ruling, min(line) AS line FROM ${staging} GROUP BY oracle_id, ruling) once
+    WHERE NOT ${hasOddLine}
+    GROUP BY oracle_id
+    UNION ALL
+    SELECT oracle_id, rulings FROM ${cardRulings} WHERE ${hasOddLine}`);
+  // Stored rulings are counted once each too, as older imports stored a repeated line twice.
+  const rulingsIn = (table: SQL) =>
+    sql`(SELECT count(*)::int FROM (
+      SELECT DISTINCT oracle_id, ruling FROM ${table}, jsonb_array_elements(rulings) AS ruling
+    ) once)`;
   const [totals] = await rows<{ cards: number; stored: number; staged: number; held: number }>(
     tx,
     sql`SELECT (SELECT count(*)::int FROM scryfall_ruling_staged) AS cards,
           (SELECT count(*)::int FROM ${cardRulings}) AS stored,
-          (SELECT count(*)::int FROM ${staging}) AS staged,
-          (SELECT COALESCE(sum(jsonb_array_length(${cardRulings.rulings})), 0)::int
-           FROM ${cardRulings}) AS held`,
+          ${rulingsIn(sql`scryfall_ruling_staged`)} AS staged,
+          ${rulingsIn(sql`${cardRulings}`)} AS held`,
   );
   const { cards, stored, staged, held } = totals!;
 

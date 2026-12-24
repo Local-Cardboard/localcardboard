@@ -45,9 +45,10 @@ const languageOf = new Map<string, LanguageValue>([
 ]);
 
 // The language code a lang: value names, or `any`. Scryfall ignores capitals, spaces,
-// underscores and hyphens in it: `"Simplified Chinese"`, `ja_jp` and `ja-jp` are read.
+// underscores and hyphens in it: `"Simplified Chinese"`, `ja_jp` and `ja-jp` are read. So
+// too a zero-width space and a non-breaking hyphen, as elsewhere (LOC-27, LOC-31).
 export function readLanguage(value: string): Read<LanguageValue> {
-  const language = languageOf.get(value.toLowerCase().replace(/[\s_-]/g, ""));
+  const language = languageOf.get(value.toLowerCase().replace(/[\s\u200b_\-\u2011]/g, ""));
   return language === undefined
     ? { ok: false, problem: `unknown language "${value}"` }
     : { ok: true, value: language };

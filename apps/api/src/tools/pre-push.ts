@@ -9,7 +9,10 @@ const NO_COMMIT = /^0+$/;
 const TYPESCRIPT = /\.(ts|tsx|mts|cts)$/;
 const JAVASCRIPT = /\.(js|jsx|mjs|cjs)$/;
 const FORMAT_SETTINGS = new Set([".gitignore", ".oxfmtrc.jsonc", "package.json", "bun.lock"]);
+// Lint reads the design tokens in it (apps/web/scripts/ds-tokens.ts).
+const DESIGN = "DESIGN.md";
 const LINT_SETTINGS = new Set([
+  DESIGN,
   ".gitignore",
   "oxlint.config.ts",
   "tools/lint/oxlint-local-rules.mjs",
@@ -31,7 +34,7 @@ function tryGit(...args: string[]): string | undefined {
 }
 
 function isCode(path: string): boolean {
-  return !path.endsWith(".md");
+  return !path.endsWith(".md") || path === `apps/web/${DESIGN}`;
 }
 
 function stop(message: string): never {
@@ -185,7 +188,8 @@ process.chdir(git("rev-parse", "--show-toplevel").trim());
 // Git paths and checks for the whole repository stay rooted here. This script
 // lives in the API's src/tools, so the API may have its own TypeScript project.
 const api = relative(process.cwd(), join(import.meta.dirname, "../.."));
-const web = existsSync("apps/web/package.json") ? "apps/web" : "";
+// By any tracked file, so deleting only the website's package.json fails its checks.
+const web = tryGit("ls-files", "--", "apps/web") ? "apps/web" : "";
 const projects = [api, web].filter(Boolean);
 const changed = changedPaths(parsePushedRefs(readFileSync(0, "utf8")), remote);
 const { typegen, checks } = chooseChecks(changed);

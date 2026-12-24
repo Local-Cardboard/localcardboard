@@ -1,12 +1,12 @@
 import { eq, sql, type SQLWrapper } from "drizzle-orm";
-import type { Db } from "@/db/query";
+import { DeadlineExceeded, readsBefore, type Db } from "@/db/query";
 import { moxfieldPace } from "@/db/schema";
 
 // Times come from clock_timestamp(), the database's clock as each statement runs: one
 // clock for every process, and a wait for the row lock doesn't make it stale as now()
 // would be.
 
-const LEASE_MS = 8_000;
+export const LEASE_MS = 8_000;
 
 const theRow = eq(moxfieldPace.id, 1);
 
@@ -17,12 +17,17 @@ const msUntil = (time: SQLWrapper) =>
 
 const msFromNow = (ms: number) => sql`clock_timestamp() + ${ms}::float8 * interval '1 millisecond'`;
 
-type SlotClaim =
+export type SlotClaim =
   | { ok: true; lease: string }
   | { ok: false; why: "paused" | "in-flight" | "too-soon"; waitMs: number };
 
-export function claimMoxfieldSlot(db: Db): Promise<SlotClaim> {
-  return db.transaction(async (tx) => {
+/**
+ * Reserves the next request, or says how long to wait. Rejects as timed out at `until`. A
+ * reservation confirmed after that is returned all the same, so the caller can give it back.
+ */
+export async function claimMoxfieldSlot(db: Db, until: number): Promise<SlotClaim> {
+  let lease: string | undefined;
+  const claim = async (tx: Db): Promise<SlotClaim> => {
     await tx.insert(moxfieldPace).values({ id: 1 }).onConflictDoNothing();
     const [row] = await tx
       .select({
@@ -42,15 +47,32 @@ export function claimMoxfieldSlot(db: Db): Promise<SlotClaim> {
       .set({ inFlightUntil: msFromNow(LEASE_MS), updatedAt: sql`clock_timestamp()` })
       .where(theRow)
       .returning({ lease: sql<string>`${moxfieldPace.inFlightUntil}::text` });
-    return { ok: true, lease: claimed!.lease };
-  });
+    // The caller may have stopped waiting, and could no longer give it back. This undoes it.
+    if (performance.now() >= until) throw new DeadlineExceeded();
+    lease = claimed!.lease;
+    return { ok: true, lease };
+  };
+  try {
+    return await readsBefore(db, until)(claim);
+  } catch (error) {
+    // Our own time limit can pass during the commit, which may still reserve. A commit that
+    // Postgres cancels reserves nothing.
+    if (lease !== undefined && error instanceof DeadlineExceeded) return { ok: true, lease };
+    throw error;
+  }
 }
 
-export async function finishMoxfieldSlot(
-  db: Db,
-  lease: string,
-  call: { gapMs: number; pauseMs: number; reason: string },
-): Promise<void> {
+export interface SlotEnd {
+  gapMs: number;
+  pauseMs: number;
+  reason: string;
+}
+
+/**
+ * Frees this reservation and stores the wait after it. It can come late or twice: it never
+ * frees another's reservation and never shortens a wait or a pause.
+ */
+export async function finishMoxfieldSlot(db: Db, lease: string, call: SlotEnd): Promise<void> {
   const { inFlightUntil, nextAllowedAt, blockedUntil } = moxfieldPace;
   await db
     .update(moxfieldPace)

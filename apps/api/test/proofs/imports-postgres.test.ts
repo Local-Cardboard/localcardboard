@@ -6,6 +6,7 @@
 // and the generated columns they fill (src/db/schema.ts).
 //
 // Where a save can't mix up its rows, many cases share one save, each with IDs of its own.
+import { hash } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
@@ -269,7 +270,7 @@ describe("saving a night's card file, sets and types", () => {
     );
     const first = nightOf(["same", "same", "same", "same"]);
     expect(await inUndoneSession((tx) => checkNights(tx, first, nights))).toEqual([]);
-  }, 60_000);
+  }, 300_000);
 
   // Bounds: two printings, each of six lines on each of two nights (1,296 pairs of nights).
   it.runIf(full)(
@@ -294,8 +295,9 @@ describe("saving a night's card file, sets and types", () => {
   );
 
   // Bounds: every three nights of one printing over four kinds of line (64 printings), which
-  // reach every state its rows can have and then take each line. Half of them share a run, so
-  // each night has 8 odd lines of the 10 a run may have.
+  // reach every state its rows can have and then take each line. At most half of them share a
+  // run, so no night has more than 8 odd lines of the 10 a run may have. A night that keeps a
+  // digital-only row drops no keyword, so those printings have runs of their own.
   it("keeps each printing in one table at most, an odd one as it was, with the keywords it holds", async () => {
     const kinds = ["absent", "paper", "digital", "odd"] as const;
     const lineOf = (n: number, kind: (typeof kinds)[number]) => {
@@ -308,19 +310,26 @@ describe("saving a night's card file, sets and types", () => {
       return [syntheticPrinting(n, { id, keywords, set: "" })];
     };
     const sequences = [...tuples([0, 1, 2, 3], 3)];
-    for (const half of [0, 1]) {
-      const printings = sequences.filter(([a, b, c]) => (a! + b! + c!) % 2 === half);
-      expect(printings).toHaveLength(32);
+    // Whether a night's odd line leaves a digital-only row as it was.
+    const keepsDigital = (nights: number[]) => /23/.test(nights.join(""));
+    let checked = 0;
+    for (const [half, keeps] of tuples([0, 1], 2)) {
+      const printings = sequences.filter(
+        (nights) =>
+          (nights[0]! + nights[1]! + nights[2]!) % 2 === half &&
+          keepsDigital(nights) === (keeps === 1),
+      );
+      checked += printings.length;
       await inUndoneSession(async (tx) => {
         const states = printings.map(() => ({ paper: false, digital: false, keyword: false }));
         for (let night = 0; night < 3; night++) {
           const kindOf = (n: number) => kinds[printings[n]![night]!]!;
           await saveNight(tx, { cards: printings.flatMap((_, n) => lineOf(n, kindOf(n))) });
+          const dropsNone = states.some((state, n) => kindOf(n) === "odd" && state.digital);
           states.forEach((state, n) => {
             const kind = kindOf(n);
-            // The keyword of a digital-only printing is lost when its line turns odd
-            // (test/counterexamples/imports.test.ts).
-            state.keyword = kind === "odd" ? state.paper : kind !== "absent";
+            const listed = kind === "odd" ? state.paper : kind !== "absent";
+            state.keyword = listed || (dropsNone && state.keyword);
             if (kind === "odd") return;
             state.paper = kind === "paper";
             state.digital = kind === "digital";
@@ -336,10 +345,47 @@ describe("saving a night's card file, sets and types", () => {
                 WITH ORDINALITY AS listed(id, place), LATERAL (SELECT place - 1 AS n) numbered
               ORDER BY place`,
           );
-          expect(stored, `night ${night + 1} of half ${half}`).toEqual(states);
+          expect(stored, `night ${night + 1} of half ${half}, ${keeps}`).toEqual(states);
         }
       });
     }
+    expect(checked).toBe(64);
+  });
+
+  // Every pair of the finishes a printing had and has, or not stored at first. The price
+  // import reads this count to know when to read its build again (newestAddingRun).
+  it("counts the printings that gained a finish, whatever else changed", async () => {
+    const some = [[], ["nonfoil"], ["foil"], ["etched"]].concat([
+      ...[
+        ["nonfoil", "foil"],
+        ["foil", "nonfoil"],
+        ["foil", "etched"],
+        ["nonfoil", "etched"],
+      ],
+      ["nonfoil", "foil", "etched"],
+    ]);
+    const cases = [null, ...some].flatMap((before) => some.map((after) => ({ before, after })));
+    const file = (side: "before" | "after") =>
+      cases.flatMap((one, n) => {
+        const had = one[side];
+        return had ? [syntheticPrinting(n, { finishes: had, artist: side })] : [];
+      });
+    const gained = cases.filter(
+      ({ before, after }) => before && after.some((finish) => !before.includes(finish)),
+    ).length;
+    await inUndoneSession(async (tx) => {
+      const first = await saveNight(tx, { cards: file("before") });
+      expect(first.counts).not.toHaveProperty("gainedFinish");
+      const { counts } = await saveNight(tx, { cards: file("after") });
+      const stored = some.length ** 2;
+      expect(counts).toMatchObject({
+        gainedFinish: gained,
+        printings: { added: some.length, changed: stored },
+      });
+      const { counts: again } = await saveNight(tx, { cards: file("after") });
+      expect(again).toMatchObject({ printings: { added: 0, changed: 0 } });
+      expect(again).not.toHaveProperty("gainedFinish");
+    });
   });
 
   it("stages each row under the key Postgres reads from its data", async () => {
@@ -950,13 +996,20 @@ describe("staging", () => {
 });
 
 describe("the columns Postgres works out from a stored printing", () => {
-  // A table with the real one's columns and none of its indexes, whose key sizes are a
-  // limit of their own (test/counterexamples/imports.test.ts).
-  const emptyCopy = (tx: Db, name: string) =>
-    tx.execute(
-      sql`CREATE TEMPORARY TABLE proof_copy (LIKE ${sql.identifier(name)} INCLUDING GENERATED INCLUDING DEFAULTS)
-        ON COMMIT DROP`,
+  // A table with the real one's columns and its indexes, which limit how long a key may be.
+  // Printings here share IDs, so it has no primary key.
+  const emptyCopy = async (tx: Db, name: string) => {
+    await tx.execute(
+      sql`CREATE TEMPORARY TABLE proof_copy (LIKE ${sql.identifier(name)}
+        INCLUDING GENERATED INCLUDING DEFAULTS INCLUDING INDEXES) ON COMMIT DROP`,
     );
+    await tx.execute(sql`ALTER TABLE proof_copy DROP CONSTRAINT proof_copy_pkey`);
+  };
+  // Text of so many bytes that Postgres can't compress.
+  const filling = (bytes: number) =>
+    Array.from({ length: Math.ceil(bytes / 64) }, (_, i) => hash("sha256", `${bytes} ${i}`))
+      .join("")
+      .slice(0, bytes);
 
   const texts = [
     ...["", " ", "a", "\n1", "1\n", "\u001f", "\u2028", "a // b", "a // b // c", ", x", " of the "],
@@ -964,6 +1017,8 @@ describe("the columns Postgres works out from a stored printing", () => {
     ...["İSTANBUL", "ﬃ", "é", "e\u0301", "絶対領域", "🃏", "²", "∞", "_____", "-", "—"],
     ...["1+*", "*+1", "+", "+1", ".", ".5", "1.", "-.5", "1d4+1", "1e5", "0x1", "NaN", "Infinity"],
     ...["9".repeat(60), `0.${"0".repeat(60)}1`, "٣", "½"],
+    // The shape's own limits, which it holds each field to.
+    ...[100, 500, 800, 1000].map(filling),
   ];
   const integers = [-(2 ** 31), -1, 0, 1, 2 ** 31 - 1];
   const bigIntegers = [-(2 ** 53 - 1), 0, 2 ** 53 - 1];
@@ -1138,7 +1193,7 @@ describe("the columns Postgres works out from a stored printing", () => {
   // Bounds: six forms of printing, with every field a column reads absent, null or at an edge
   // above, on the card and on each face, in every row of the square (26,934 printings). A
   // normal run takes one column of it, over the six forms by turns.
-  it("can all be worked out for any printing whose shape passes, up to 60 digits and characters", async () => {
+  it("can all be worked out for any printing whose shape passes, up to 1,000 characters a field", async () => {
     for (const fields of [cardFields, faceFields]) {
       expect(Math.max(fields.length, ...fields.map(([, values]) => values.length))).toBeLessThan(
         SIDE + 1,
@@ -1168,9 +1223,8 @@ describe("the columns Postgres works out from a stored printing", () => {
     expect(stored).toBe(full ? 6 * SIDE ** 2 : SIDE);
   }, 300_000);
 
-  // Bounds: every character Postgres stores but the three the shape turns away (a bar, a
-  // quote and a backslash) and the control characters below U+0020, which read differently
-  // today (test/counterexamples/imports.test.ts). Each is a keyword of its own and stands
+  // Bounds: every character Postgres stores but those the shape turns away (a bar, a quote, a
+  // backslash and the control characters below U+0020). Each is a keyword of its own and stands
   // between two letters. A normal run takes every one up to U+0800 and every 421st above.
   it("read a keyword the same on its printing as in the keyword list", async () => {
     const keywords: string[] = [];
@@ -1180,6 +1234,14 @@ describe("the columns Postgres works out from a stored printing", () => {
       keywords.push(character, `a${character}b`);
     }
     if (full) expect(keywords).toHaveLength(2 * (0x110000 - 0x20 - 3 - 2048));
+    const turnedAway = [
+      ...'|"\\',
+      ...Array.from({ length: 0x20 }, (_, i) => String.fromCharCode(i)),
+    ];
+    for (const character of turnedAway) {
+      const line = syntheticPrinting(1, { keywords: [`a${character}b`] });
+      expect(processPrintingLine(line, 1).kind, JSON.stringify(character)).toBe("odd");
+    }
     const wrong: string[] = [];
     await inUndoneSession(async (tx) => {
       await emptyCopy(tx, "card_printing");

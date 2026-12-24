@@ -148,7 +148,8 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
           illustration_id: syntheticId(20_000 + 2 * k + (at % 2)),
           set,
           set_id: setIdOf(set),
-          collector_number: `${1 + (mix % 40)}${pick(["", "s", "★"], 3)}`,
+          // Some have no digit, as Secret Lair's SCTLR has none.
+          collector_number: `${pick([1 + (mix % 40), "SCT"], 23)}${pick(["", "s", "★"], 3)}`,
           released_at: pick(days, 7),
           lang: pick(["en", "en", "ja"], 11),
           promo: pick([true, false], 13),
@@ -388,7 +389,7 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
   // regex_engine.rs), so one that Postgres would finish may still time out. The site
   // passes that on, and doesn't ask Postgres.
   it("say a search timed out when its pattern goes back too often", async () => {
-    const text = String.raw`marauder o:/(\w+\s?)+\1xx?z/`;
+    const text = String.raw`marauder o:/(.|.)+\1xx?z/`;
     const answer = async (socket: string, fallback: string) => {
       vi.stubEnv("LCB_SEARCH_SOCKET", socket);
       vi.stubEnv("LCB_SEARCH_FALLBACK", fallback);
@@ -401,8 +402,6 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
     }
   });
 
-  // Every collector number here has a digit. Postgres still puts one without in the wrong
-  // place (test/counterexamples/daemon-query.test.ts).
   const ORDERS = [
     ...["name", "cmc", "released", "power", "toughness", "edhrec", "rarity", "set", "artist"],
     ...["penny", "spoiled", "color", "usd", "shopprice"],

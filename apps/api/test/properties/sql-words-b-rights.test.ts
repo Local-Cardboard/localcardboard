@@ -242,6 +242,10 @@ const byOracleId = (rulings: Rulings) =>
     Object.entries(rulings).map(([card, texts]) => [oracleIdOf(Number(card)), texts.map(rulingOf)]),
   );
 
+// The import stores a ruling the file repeats once.
+const eachOnce = (rulings: Rulings): Rulings =>
+  Object.fromEntries(Object.entries(rulings).map(([card, texts]) => [card, [...new Set(texts)]]));
+
 async function hold(tx: Db, rulings: Rulings, symbols: Record<string, string>): Promise<void> {
   const byCard = JSON.stringify(byOracleId(rulings));
   await tx.execute(sql`INSERT INTO card_rulings (oracle_id, rulings)
@@ -331,7 +335,7 @@ describe("the rights the database guide gives the role that runs the imports (#1
       SELECT row_number() OVER ()::int AS line, (value->>'oracle_id')::uuid AS oracle_id,
         value->'ruling' AS ruling
       FROM jsonb_array_elements(${JSON.stringify(lines)}::text::jsonb)`);
-    await applyRulings(db, { allowMissing: true });
+    await applyRulings(db, { allowMissing: true, oddRecords: [] });
     await readWantedSymbols(db, { force: false });
     const stagedSymbols = sql.identifier(SET_SYMBOL_STAGING.symbols.name);
     await db.execute(sql`CREATE TEMP TABLE ${stagedSymbols} ON COMMIT DROP AS
@@ -359,7 +363,7 @@ describe("the rights the database guide gives the role that runs the imports (#1
             );
             expect(
               Object.fromEntries(heldRulings.map((row) => [row.oracle_id, row.rulings])),
-            ).toEqual(byOracleId(rulings));
+            ).toEqual(byOracleId(eachOnce(rulings)));
             // The symbol import removes nothing.
             expect(Object.fromEntries(heldSymbols.map(({ name, svg }) => [name, svg]))).toEqual({
               ...symbolsBefore,

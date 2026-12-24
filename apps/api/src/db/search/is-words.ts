@@ -111,7 +111,8 @@ const MODE_LINE = String.raw`(^|\n)(•|\+ \{|(\{P\})+ —)`;
 const frontPower = frontStat(cardPrinting.facePower);
 const frontToughness = frontStat(cardPrinting.faceToughness);
 const manaValue = sql`${cardPrinting.faceManaValue}[1]`;
-const frontCost = sql`(${cardPrinting.faceManaCost}->>0)`;
+// A cost Scryfall sends as null is no cost.
+const frontCost = sql`COALESCE(${cardPrinting.faceManaCost}->>0, '')`;
 
 // A hybrid symbol pairs two colours, or a colour with {2} or {C} ({G/U/P} is one too);
 // a Phyrexian symbol ends in /P ({W/P}, {G/U/P}), which the paw print {P} doesn't.
@@ -151,7 +152,7 @@ function onList(names: readonly string[]): SQL {
   return isOfCards(sql`ARRAY(
     SELECT DISTINCT ${cardKey} FROM ${cardPrinting}
     WHERE ${exactNamesOf(cardPrinting)} && ${exact}
-      AND ${cardPrinting.name} IN (${nameList}))`);
+      AND ${cardPrinting.name} IN (${nameList}) AND ${isShown})`);
 }
 
 const landListWords: IsWords = Object.fromEntries(
@@ -224,15 +225,11 @@ const PAIRING_KEYWORDS = ["partner", "partnerwith", "chooseabackground", "doctor
 const front = (pattern: string): SQL => sql`${frontTypeLine} ~* ${pattern}`;
 const rulesTextMatches = (pattern: string): SQL =>
   sql`array_to_string(${cardPrinting.faceTildeOracleText}, E'\\n') ~* ${pattern}`;
-// A format missing from the card data counts as neither legal nor banned, never null, so
-// a negated word still finds the card.
-const legalIn = (format: string): SQL => sql`COALESCE(${legalityIn(format, LEGAL)}, false)`;
-const notMarkedIn = (format: string, statuses: string[]): SQL =>
-  sql`NOT COALESCE(${legalityIn(format, statuses)}, false)`;
-const notBannedIn = (format: string): SQL => notMarkedIn(format, BANNED);
+const legalIn = (format: string): SQL => legalityIn(format, LEGAL);
+const notBannedIn = (format: string): SQL => sql`NOT ${legalityIn(format, BANNED)}`;
 // The card data gives a card banned as commander in Duel Commander or Competitive Brawl
 // as restricted there.
-const notBannedAsCommanderIn = (format: string): SQL => notMarkedIn(format, RESTRICTED);
+const notBannedAsCommanderIn = (format: string): SQL => sql`NOT ${legalityIn(format, RESTRICTED)}`;
 
 const notMeldResult = sql`${cardPrinting.meldRole} IS DISTINCT FROM 'meld_result'`;
 const legendary = front(LEGENDARY);

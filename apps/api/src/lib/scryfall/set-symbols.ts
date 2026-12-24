@@ -1,4 +1,11 @@
-import { runImport, type ImportSource, type RunOutcome, type SourceFile } from "@/db/import-run";
+import { sql } from "drizzle-orm";
+import {
+  lastProblemRuns,
+  runImport,
+  type ImportSource,
+  type RunOutcome,
+  type SourceFile,
+} from "@/db/import-run";
 import {
   readWantedSymbols,
   saveSetSymbols,
@@ -10,15 +17,21 @@ import { errorMessage } from "@/lib/error-message";
 import type { HttpClient } from "@/lib/http-client";
 import { isStorableText, UNSTORABLE_PROBLEM } from "@/lib/parse";
 
+const SET_SYMBOL_SOURCE = "scryfall-set-symbols";
 const SVG = "image/svg+xml";
 const MAX_BYTES = 500_000;
 // Each symbol takes a turn at Scryfall's shared pace, so stop once most are failing.
 const MAX_PROBLEMS = 10;
+// For the body alone. The client gives up on a host that says nothing, but not on one that
+// drips, so one that drips its headers still has no limit.
+const MAX_BODY_MS = 20_000;
 
 export interface SymbolProblem {
   symbol: string;
   problem: string;
 }
+
+const symbolOf = ({ name, uri }: WantedSymbol) => name ?? uri;
 
 export const describeSymbolProblem = ({ symbol, problem }: SymbolProblem) =>
   `${symbol}: ${problem}`;
@@ -39,33 +52,54 @@ interface SetSymbolImportOptions {
   force?: boolean;
 }
 
-// Stops at the limit, so a reply that is far too large is never held whole.
+// Stops at a limit, so a reply that is far too large or too slow is never read whole.
 async function readText(body: ReadableStream<Uint8Array>): Promise<string> {
   const reader = body.getReader();
+  const deadline = performance.now() + MAX_BODY_MS;
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   for (;;) {
     const read = await reader.read();
-    if (read.done) return new TextDecoder().decode(Buffer.concat(chunks));
+    if (read.done) return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
     bytes += read.value.byteLength;
-    if (bytes > MAX_BYTES) {
+    const problem =
+      bytes > MAX_BYTES
+        ? `larger than ${MAX_BYTES} bytes`
+        : performance.now() > deadline && `took over ${MAX_BODY_MS / 1000} seconds`;
+    if (problem) {
       await reader.cancel();
-      throw new Error(`larger than ${MAX_BYTES} bytes`);
+      throw new Error(problem);
     }
     chunks.push(read.value);
   }
+}
+
+// An SVG's root is <svg>, after any XML declaration, doctype and comments. A page that only
+// mentions one isn't an SVG, and one cut short has no </svg> at its end.
+const SVG_START =
+  /^(?:\s|<!--(?:(?!-->)[^])*-->|<\?(?:(?!\?>)[^])*\?>|<!DOCTYPE[^>[]*(?:\[[^\]]*\][^>]*)?>)*<svg[\s>]/;
+
+// Read back from the end, as a pattern would try each </svg> of a reply full of them. XML
+// allows spaces before the last bracket.
+function endsWithSvg(text: string): boolean {
+  let rest = text.trimEnd();
+  while (rest.endsWith("-->")) {
+    rest = rest.slice(0, Math.max(0, rest.lastIndexOf("<!--"))).trimEnd();
+  }
+  return /<\/svg\s*>$/.test(rest.slice(-100));
 }
 
 async function fetchSvg(client: HttpClient, uri: string): Promise<string> {
   const response = await client.getResponse(uri, SVG);
   const type = response.headers.get("content-type")?.split(";")[0]!.trim();
   // The type is known before the body, so a reply of the wrong kind is never read.
-  if (type !== SVG) {
+  if (type?.toLowerCase() !== SVG) {
     await response.body?.cancel();
-    throw new Error(`sent as ${type ?? "no type"}, not ${SVG}`);
+    throw new Error(`sent as ${type || "no type"}, not ${SVG}`);
   }
   const text = response.body ? await readText(response.body) : "";
-  if (!/<svg[\s>]/.test(text)) throw new Error("holds no <svg>");
+  if (!SVG_START.test(text)) throw new Error("holds no <svg>");
+  if (!endsWithSvg(text)) throw new Error("is cut short");
   if (!isStorableText(text)) throw new Error(UNSTORABLE_PROBLEM);
   return text;
 }
@@ -79,25 +113,38 @@ export function importSetSymbols({
   let asked = 0;
   const problems: SymbolProblem[] = [];
   const progress = () => ({ wanted, problems, notAsked: wanted - asked });
+  let checkSession: () => Promise<unknown>;
   const source: ImportSource<SourceFile & { symbols: WantedSymbol[] }, SetSymbolCounts> = {
-    name: "scryfall-set-symbols",
+    name: SET_SYMBOL_SOURCE,
     staging: SET_SYMBOL_STAGING,
     find: async (_note, session) => {
-      const symbols = await readWantedSymbols(session, { force });
+      const problemRuns = await lastProblemRuns(session, SET_SYMBOL_SOURCE);
+      const lastFailed = (each: WantedSymbol) => problemRuns.get(symbolOf(each)) ?? 0;
+      // Those that failed longest ago first after the rest, so ten that never load can't keep
+      // the others from ever being asked for. An address we can't read comes last of all: it
+      // never loads, and Scryfall dates it anew, so the log doesn't know it again.
+      const symbols = (await readWantedSymbols(session, { force })).toSorted(
+        (a, b) =>
+          Number(a.name === null) - Number(b.name === null) || lastFailed(a) - lastFailed(b),
+      );
       wanted = symbols.length;
+      checkSession = () => session.execute(sql`SELECT 1`);
       return { uri: "https://svgs.scryfall.io/sets/", symbols };
     },
     // Everything is downloaded before staging, so no copy stays open for minutes.
     read: async ({ symbols }, stage) => {
       const read: [name: string, svg: string][] = [];
-      for (const { name, uri } of symbols) {
+      for (const symbol of symbols) {
         if (problems.length >= MAX_PROBLEMS) break;
+        // The session holds the lock against a second run. Without it, ask for nothing more.
+        await checkSession();
+        const { name, uri } = symbol;
         asked += 1;
         try {
           if (name === null) throw new Error("not an address we know how to read");
           read.push([name, await fetchSvg(client, uri)]);
         } catch (error) {
-          problems.push({ symbol: name ?? uri, problem: errorMessage(error) });
+          problems.push({ symbol: symbolOf(symbol), problem: errorMessage(error) });
         }
       }
       if (problems.length > 0 && read.length === 0) {
