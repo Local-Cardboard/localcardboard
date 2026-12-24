@@ -207,15 +207,32 @@ describe("players waiting for the same name when its connection is lost", () => 
           });
           const quick = costs.every(({ opens, runs }) => opens + runs < LIMIT_MS / 2);
           for (const { name, got, waited } of await answers(db, players)) {
+            expect(quick && !stalled ? [name] : [name, "late"]).toContain(got);
             // Only a stalled read can keep a player waiting past their own time.
             if (stalled && waited >= LIMIT_MS) continue;
-            expect(quick && !stalled ? [name] : [name, "late"]).toContain(got);
             if (got === "late") expect(waited).toBe(LIMIT_MS);
             expect(waited).toBeLessThanOrEqual(LIMIT_MS);
           }
         },
       ),
-      runs(150),
+      {
+        ...runs(150),
+        // The second player's read loses its connection just as their time ends.
+        examples: [
+          [
+            [
+              { at: 4, name: "Brainstorm" },
+              { at: 6, name: "Brainstorm" },
+            ],
+            [
+              { opens: 147, runs: 53 },
+              { opens: 0, runs: 0 },
+            ],
+            1,
+            { lost: 0 },
+          ],
+        ],
+      },
     );
   });
 });

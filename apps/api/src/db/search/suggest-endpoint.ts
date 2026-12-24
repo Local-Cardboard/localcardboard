@@ -81,7 +81,9 @@ export async function answerSuggest(db: Db, request: Request): Promise<Answer> {
       (await fromPostgres(db, text, deadline));
     return answer(names, false);
   } catch (error) {
-    if (!isTimedOut(error)) throw error;
+    // A connection lost once the player's time is up doesn't change the answer.
+    const late = isTimedOut(error) || (lostConnection(error) && performance.now() >= deadline);
+    if (!late) throw error;
     return answer(noNames, true);
   }
 }
