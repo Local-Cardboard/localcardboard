@@ -67,8 +67,8 @@ function cost(work: () => unknown): number {
 
 // Whether a text four times as long takes about four times the work, each time it grows.
 // Work that grows with the square of the length takes sixteen times. This clock moves in
-// steps of up to a millisecond, so any shorter work counts as one.
-const LEAST_US = 1_000;
+// steps, so a few milliseconds can read as none, and any shorter work counts as this much.
+const LEAST_US = 4_000;
 const MOST_GROWTH = 10;
 function growthPastLinear(textOf: (length: number) => string): string | undefined {
   let before = LEAST_US;
