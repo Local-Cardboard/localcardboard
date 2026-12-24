@@ -155,6 +155,10 @@ impl Re {
             }
             _ => compiled(&re.engine, &re.translated)?,
         };
+        if matches!(engine, Engine::Backtracking(_)) {
+            // One text can take a millisecond or two.
+            clock.check()?;
+        }
         engine
             .is_match(text)
             .map_err(|regex_engine::TooSlow| Stop::TimedOut)
