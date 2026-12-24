@@ -53,6 +53,84 @@ export async function openTestDatabase(): Promise<TestDatabase> {
   return database;
 }
 
+interface SharedPglite {
+  client: PGlite;
+  db: Db & ImportDb;
+  inUse: boolean;
+  baselineTables: Set<string>;
+  baselineMatviews: string[];
+}
+
+// Each Vitest worker reuses one booted, migrated PGlite instance across sequential test
+// files and resets user tables between handles, matching how Postgres workers share one
+// database. A concurrent second openTestDatabase() gets its own dedicated instance.
+let sharedPglite: SharedPglite | undefined;
+
+async function listPublicTables(db: Db): Promise<string[]> {
+  const found = await rows<{ name: string }>(
+    db,
+    sql`SELECT c.relname AS name FROM pg_class c
+      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+        AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')`,
+  );
+  return found.map(({ name }) => name);
+}
+
+async function listPublicMatviews(db: Db): Promise<string[]> {
+  const found = await rows<{ name: string }>(
+    db,
+    sql`SELECT matviewname AS name FROM pg_matviews WHERE schemaname = 'public'`,
+  );
+  return found.map(({ name }) => name);
+}
+
+async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
+  const client = new PGlite({ extensions: { postgis, pg_trgm } });
+  const db = drizzlePglite({ client });
+  // PGlite has one physical session. Reset its locks and temporary tables
+  // where a real import would close its connection.
+  const connection: ImportDb = {
+    async withSession(work) {
+      try {
+        return await work(db, (table, rows) => insertRows(db, table, rows));
+      } finally {
+        await db.execute(sql`DISCARD ALL`);
+      }
+    },
+  };
+  await migratePglite(db, { migrationsFolder });
+  return { client, db: Object.assign(db, connection) };
+}
+
+async function releaseSharedPglite(shared: SharedPglite): Promise<void> {
+  try {
+    await shared.db.execute(sql`DISCARD ALL`);
+    await shared.db.execute(sql`DROP SCHEMA IF EXISTS _test_watch CASCADE`);
+    const currentTables = await listPublicTables(shared.db);
+    for (const table of currentTables) {
+      if (!shared.baselineTables.has(table)) {
+        await shared.db.execute(sql`DROP TABLE IF EXISTS public.${sql.identifier(table)} CASCADE`);
+      }
+    }
+    const toTruncate = [...shared.baselineTables];
+    if (toTruncate.length > 0) {
+      const list = sql.join(
+        toTruncate.map((name) => sql`public.${sql.identifier(name)}`),
+        sql`, `,
+      );
+      await shared.db.execute(sql`TRUNCATE ${list} RESTART IDENTITY CASCADE`);
+    }
+    for (const view of shared.baselineMatviews) {
+      await shared.db.execute(sql`REFRESH MATERIALIZED VIEW public.${sql.identifier(view)}`);
+    }
+    shared.inUse = false;
+  } catch {
+    if (sharedPglite === shared) sharedPglite = undefined;
+    shared.inUse = false;
+    await shared.client.close().catch(() => {});
+  }
+}
+
 async function connectTestDatabase(): Promise<TestDatabase> {
   const url = process.env.DATABASE_URL;
 
@@ -69,25 +147,40 @@ async function connectTestDatabase(): Promise<TestDatabase> {
     };
   }
 
-  const client = new PGlite({ extensions: { postgis, pg_trgm } });
-  const db = drizzlePglite({ client });
-  // PGlite has one physical session. Reset its locks and temporary tables
-  // where a real import would close its connection.
-  const connection: ImportDb = {
-    async withSession(work) {
-      try {
-        return await work(db, (table, rows) => insertRows(db, table, rows));
-      } finally {
-        await db.execute(sql`DISCARD ALL`);
-      }
-    },
-  };
-  await migratePglite(db, { migrationsFolder });
+  if (!sharedPglite) {
+    const booted = await bootPglite();
+    sharedPglite = {
+      ...booted,
+      inUse: true,
+      baselineTables: new Set(await listPublicTables(booted.db)),
+      baselineMatviews: await listPublicMatviews(booted.db),
+    };
+    const shared = sharedPglite;
+    return {
+      backend: "pglite",
+      db: shared.db,
+      rows: (query) => rows(shared.db, query),
+      close: () => releaseSharedPglite(shared),
+    };
+  }
+
+  if (!sharedPglite.inUse) {
+    const shared = sharedPglite;
+    shared.inUse = true;
+    return {
+      backend: "pglite",
+      db: shared.db,
+      rows: (query) => rows(shared.db, query),
+      close: () => releaseSharedPglite(shared),
+    };
+  }
+
+  const dedicated = await bootPglite();
   return {
     backend: "pglite",
-    db: Object.assign(db, connection),
-    rows: (query) => rows(db, query),
-    close: () => client.close(),
+    db: dedicated.db,
+    rows: (query) => rows(dedicated.db, query),
+    close: () => dedicated.client.close(),
   };
 }
 

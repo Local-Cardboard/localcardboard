@@ -11,6 +11,9 @@ import { maintenanceUrl } from "./worker-databases.js";
 // 2 connections, as some tests open a second session, and a run leaves 5 free for
 // sessions opened while it goes. The count is taken once, as the run starts.
 const MAX_WORKERS = 8;
+// Each PGlite + PostGIS WASM worker holds ~1 GB RSS; capping at 4 halves peak memory on
+// multi-core dev machines while keeping 4-CPU CI runners saturated.
+const MAX_PGLITE_WORKERS = 4;
 const CONNECTIONS_PER_WORKER = 2;
 const LEFT_FREE = 5;
 
@@ -56,7 +59,10 @@ export async function workerBudgetFor(
   choice: TestDatabaseChoice,
   env: Record<string, string | undefined>,
 ): Promise<WorkerBudget> {
-  const cap = Math.min(availableParallelism(), MAX_WORKERS);
+  const cap = Math.min(
+    availableParallelism(),
+    choice.kind === "pglite" ? MAX_PGLITE_WORKERS : MAX_WORKERS,
+  );
   const fallback = { limit: cap };
   if (!env.VITEST || choice.kind === "pglite" || !needsLocalPostgresLock(choice, env)) {
     return fallback;

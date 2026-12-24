@@ -18,12 +18,12 @@ export default defineConfig(async () => {
     },
     test: {
       include: ["test/**/*.test.{ts,tsx}"],
-      // On Postgres, files in a worker share its loaded modules instead of each loading
-      // its own, so a file restores what it stubs, patches or opens. PGlite keeps each
-      // file apart: shared, its run takes a gigabyte more memory. A new
-      // shuffled order each run shows a file that leaks; --sequence.seed=<the printed
-      // seed> repeats that order.
-      isolate: testDatabase.kind === "pglite",
+      // Files in a worker share its loaded modules instead of each loading its own, so a
+      // file restores what it stubs, patches or opens. On PGlite that also lets a worker
+      // reuse one booted, migrated instance across files (test/db.ts). A new shuffled
+      // order each run shows a file that leaks; --sequence.seed=<the printed seed> repeats
+      // that order.
+      isolate: false,
       sequence: { shuffle: true },
       // Vitest's own 5 s is too short for some proofs at full bounds.
       testTimeout: process.env.LCB_PROOFS === "full" ? 60_000 : 5_000,
