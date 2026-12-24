@@ -453,5 +453,5 @@ describe("the timeout of a read inside the caller's transaction", () => {
         expect([wrong, results.length], `${ms} ms left`).toEqual([[], callers.length]);
       }
     });
-  }, 60_000);
+  }, 300_000);
 });

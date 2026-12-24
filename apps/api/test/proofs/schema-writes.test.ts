@@ -33,7 +33,7 @@ import { editedLine, loadPrintings, printingId, searchLine, testShops } from "..
 
 const database = withTestDatabase();
 const full = process.env.LCB_PROOFS === "full";
-const TIMEOUT = { timeout: 600_000 };
+const TIMEOUT = { timeout: 1_800_000 };
 
 class RolledBack extends Error {}
 

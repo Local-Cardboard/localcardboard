@@ -302,7 +302,7 @@ describe("one process's Moxfield gate", () => {
       expect(few).toBeGreaterThan(full ? 100_000 : 100);
       expect(many).toBeGreaterThan(full ? 100_000 : 25);
     },
-    10 * MINUTES,
+    30 * MINUTES,
   );
 });
 

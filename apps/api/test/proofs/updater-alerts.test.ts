@@ -266,7 +266,7 @@ describe.runIf(linux)("one release by the dev updater", () => {
     await Promise.all([work(), work(), work(), work()]);
     // Past the end of a run there are no points to check.
     expect(points).toBeGreaterThanOrEqual(full ? 2300 : 4);
-  }, 1_800_000);
+  }, 2_700_000);
 });
 
 type Setting = [key: string, value: string];

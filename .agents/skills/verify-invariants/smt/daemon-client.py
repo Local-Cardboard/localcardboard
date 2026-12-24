@@ -95,13 +95,14 @@ def same_as_the_code():
       let now = 0;
       timers.setTimeout = async (ms) => void (now += ms);
       performance.now = () => now;
-      const { publishedGeneration, SearchDaemon } = await import(process.argv[1]);
+      const { publishedGeneration, SearchDaemon } = await import(process.argv[1] + "/daemon-client.ts");
+      const { MESSAGES } = await import(process.argv[1] + "/daemon-connection.ts");
       const { asked, waits } = JSON.parse(await Bun.stdin.text());
       const daemon = new SearchDaemon("@none");
       let sent;
       daemon.connection.call = async ({ timeLimitMs }, waitMs) => {
         sent = [waitMs, timeLimitMs];
-        return { ok: true };
+        return { ok: true, messages: MESSAGES };
       };
       const splits = [];
       for (const [left, fallback, grace] of asked) {
@@ -123,7 +124,7 @@ def same_as_the_code():
       console.log(JSON.stringify({ splits, polls }));
     """
     ran = subprocess.run(
-        ["bun", "-e", script, str(ROOT / "apps/api/src/db/search/daemon-client.ts")],
+        ["bun", "-e", script, str(ROOT / "apps/api/src/db/search")],
         input=json.dumps({"asked": asked, "waits": waits}),
         capture_output=True, text=True, check=True, cwd=ROOT / "apps/api",
     )

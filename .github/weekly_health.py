@@ -20,6 +20,11 @@ CI_STEPS = (
 )
 CHECKS = {
     "nightly.yml": {"CI / CI": CI_STEPS, "Every word": (), "PGlite": ()},
+    "proofs.yml": dict.fromkeys((
+        *(f"API proofs ({shard} of 3)" for shard in (1, 2, 3)), "Website proofs",
+        "Search daemon proofs", "Z3", "TLA+ (1 of 2)", "TLA+ (2 of 2)",
+        "Kani (1 of 2)", "Kani (2 of 2)",
+    ), ()),
     "ci.yml": {"Tree check": (), "CI": CI_STEPS, "Audit": AUDITS},
     "dev-sync-alert.yml": {"File it in Linear": ()},
     # Last, as it runs on every PR edit and could use up the lookups.

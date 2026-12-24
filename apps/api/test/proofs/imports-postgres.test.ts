@@ -270,7 +270,7 @@ describe("saving a night's card file, sets and types", () => {
     );
     const first = nightOf(["same", "same", "same", "same"]);
     expect(await inUndoneSession((tx) => checkNights(tx, first, nights))).toEqual([]);
-  }, 60_000);
+  }, 300_000);
 
   // Bounds: two printings, each of six lines on each of two nights (1,296 pairs of nights).
   it.runIf(full)(

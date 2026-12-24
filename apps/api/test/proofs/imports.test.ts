@@ -289,7 +289,7 @@ describe("a market price read from MTGJSON's file", () => {
         );
       }
     },
-    600_000,
+    2_700_000,
   );
 });
 

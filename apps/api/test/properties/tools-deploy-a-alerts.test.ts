@@ -143,6 +143,21 @@ describe("the dev updater's alert in Linear", () => {
   });
 });
 
+/** The names that the jobs of proofs.yml show, one for each shard of a job that has them. */
+function proofJobs(): string[] {
+  const [, jobs = ""] = readRoot(".github/workflows/proofs.yml").split(/^jobs:$/m);
+  return jobs.split(/^ {2}(?=\w+:$)/m).flatMap((job) => {
+    const name = /^ {4}name: (.+)$/m.exec(job)?.[1];
+    if (!name) return [];
+    const shards = /^ {8}shard: \[(.+)\]$/m.exec(job)?.[1]?.split(", ") ?? [""];
+    return shards.map((shard) =>
+      name
+        .replace("${{ matrix.shard }}", shard)
+        .replace("${{ strategy.job-total }}", String(shards.length)),
+    );
+  });
+}
+
 describe("the weekly health report", { timeout: 60_000 }, () => {
   const RESULTS = ["success", "failure", "timed_out", "cancelled", "skipped", "other"];
   // Runs the real report on a made-up week.
@@ -171,6 +186,7 @@ print(json.dumps([report(week) for week in json.load(sys.stdin)]))`;
   const names = [...new Set(warnings.map(({ name }) => name))];
   const JOBS: Record<string, string[]> = {
     "nightly.yml": ["CI / CI"],
+    "proofs.yml": proofJobs(),
     "ci.yml": ["CI", "Tree check"],
     "dev-sync-alert.yml": ["File it in Linear"],
     "pr-title.yml": ["PR title"],

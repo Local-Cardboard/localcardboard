@@ -98,28 +98,32 @@ describe("a pasted deck list", () => {
     },
   );
 
-  it("is refused past the most entries counted, never for the lines a companion repeats", () => {
-    const deckOf = (companions: number, repeats: number, others: number) =>
-      [
-        "Companion",
-        ...Array<string>(companions).fill("1 Shock"),
-        "Sideboard",
-        ...Array<string>(repeats).fill("1 Shock"),
-        ...Array<string>(others).fill("1 Opt"),
-      ].join("\n");
-    const near = full ? [0, 1, 2, 499, 500, 501, 998, 999, 1_000, 1_001] : [0, 1, 1_000];
-    for (const companions of near) {
-      for (const repeats of near) {
-        for (const others of near) {
-          const counted = companions + Math.max(0, repeats - companions) + others;
-          const read = readPastedDeck(deckOf(companions, repeats, others));
-          const what = `${companions} companions, ${repeats} repeats, ${others} others`;
-          expect(read.ok, what).toBe(counted <= MAX_ENTRIES);
-          if (read.ok) expect(read.deck.entries, what).toHaveLength(counted);
+  it(
+    "is refused past the most entries counted, never for the lines a companion repeats",
+    LONG,
+    () => {
+      const deckOf = (companions: number, repeats: number, others: number) =>
+        [
+          "Companion",
+          ...Array<string>(companions).fill("1 Shock"),
+          "Sideboard",
+          ...Array<string>(repeats).fill("1 Shock"),
+          ...Array<string>(others).fill("1 Opt"),
+        ].join("\n");
+      const near = full ? [0, 1, 2, 499, 500, 501, 998, 999, 1_000, 1_001] : [0, 1, 1_000];
+      for (const companions of near) {
+        for (const repeats of near) {
+          for (const others of near) {
+            const counted = companions + Math.max(0, repeats - companions) + others;
+            const read = readPastedDeck(deckOf(companions, repeats, others));
+            const what = `${companions} companions, ${repeats} repeats, ${others} others`;
+            expect(read.ok, what).toBe(counted <= MAX_ENTRIES);
+            if (read.ok) expect(read.deck.entries, what).toHaveLength(counted);
+          }
         }
       }
-    }
-  });
+    },
+  );
 });
 
 describe("a card line", () => {

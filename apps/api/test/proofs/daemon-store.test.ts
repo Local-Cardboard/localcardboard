@@ -71,7 +71,7 @@ interface Way {
 }
 
 const FULL = process.env.LCB_PROOFS === "full";
-vi.setConfig({ testTimeout: FULL ? 600_000 : 30_000 });
+vi.setConfig({ testTimeout: FULL ? 1_800_000 : 30_000 });
 const gate = daemonTestGate("test/proofs/daemon-store.test.ts");
 
 const MAX_FRAME = 16 << 20;

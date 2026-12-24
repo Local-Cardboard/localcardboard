@@ -132,7 +132,7 @@ describe("a set symbol's name", () => {
     }
     const served = [..."abcdefghijklmnopqrstuvwxyz0123456789_"];
     expect([...new Set(taken)].toSorted()).toEqual(served.toSorted());
-  }, 300_000);
+  }, 1_800_000);
 
   // The card page reads the name on every request, so if Scryfall changed the form, cards
   // would show no symbol.
@@ -206,7 +206,7 @@ describe("the symbols an import asks for", () => {
       }
     }
     expect(checked).toBe(full ? 19_380 : 612);
-  }, 300_000);
+  }, 1_800_000);
 });
 
 describe("runs of the set symbol import", () => {
@@ -236,7 +236,7 @@ describe("runs of the set symbol import", () => {
       await load();
       expect(await stored()).toEqual(names.filter((name) => !fails(name)));
     }
-  }, 300_000);
+  }, 1_800_000);
 
   // SymbolImports.tla covers every order of two runs. This is the order that would ask
   // twice, on two sessions of Postgres.

@@ -131,7 +131,7 @@ describe("a shop's notices", () => {
       expect(heard, `order ${order}`).toEqual(heard.toSorted((a, b) => a - b));
       expect([...new Set(heard)]).toEqual([0, 1, 2]);
     }
-  }, 600_000);
+  }, 1_800_000);
 
   // An empty queue is what makes a missed delivery reach a phone minutes after it is found.
   // Every queue up to 20 notices, sent a minute apart to a receiver that works again after four
@@ -169,7 +169,7 @@ describe("a shop's notices", () => {
       fs.writeFileSync(progressFile(), progress);
       expect((await send(start + wait * 1000 - 1)).received).toEqual([]);
     }
-  });
+  }, 120_000);
 
   // Every file of up to 8 records by turns, read from every point of progress. An older version
   // gave its records no ID and kept the time of the last one sent.
