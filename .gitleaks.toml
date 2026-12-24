@@ -55,6 +55,24 @@ regexes = ['''^postgres://user:secret@$''']
 paths = ['''^(apps/api/)?searchd/src/db\.rs$''']
 
 [[rules.allowlists]]
+description = "Made-up addresses that the snapshot builder's tests read or refuse. The passwords spell what each test checks, and gitleaks also reads the ones with %40 and %23 decoded."
+condition = "AND"
+regexTarget = "match"
+regexes = [
+  '''^postgresql://(ann)?:secret@$''',
+  '''^postgresql://ann:(top/?\?|(12)?#|12%23)secret@$''',
+  '''^postgresql://ann:from(%40url)?@$''',
+]
+paths = ['''^apps/api/searchd/src/db\.rs$''']
+
+[[rules.allowlists]]
+description = "A made-up address for a throwaway Postgres that a test starts on this machine."
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^postgres://ann:pass@$''']
+paths = ['''^apps/api/test/proofs/daemon-store\.test\.ts$''']
+
+[[rules.allowlists]]
 description = "An example address in the search daemon's help text."
 condition = "AND"
 regexTarget = "match"
@@ -97,12 +115,14 @@ regexes = ['''^postgresql://shop:hunter2@$''']
 paths = ['''^(apps/api/)?test/error-message\.test\.ts$''']
 
 [[rules.allowlists]]
-description = "The outage tests use two unreachable local addresses to check that search logs omit the test password."
+description = "The outage tests use four unreachable addresses to check that search logs omit the test password."
 condition = "AND"
 regexTarget = "line"
 regexes = [
   '''^\s*DATABASE_URL: "postgresql://lcb:s3cret@localhost/lcb_private\?host=/nonexistent",$''',
   '''^\s*DATABASE_URL: "postgresql://lcb:s3cret@127\.0\.0\.1:1/lcb_private",$''',
+  '''^\s*DATABASE_URL: "postgresql://lcb:s3cret@127\.0\.0\.1:99999/lcb_private",$''',
+  '''^\s*DATABASE_URL: "postgresql://lcb:s3cret@nonexistent\.invalid/lcb_private",$''',
 ]
 paths = ['''^(apps/api/)?test/search-outage\.test\.ts$''']
 

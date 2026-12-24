@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
+use std::mem;
 use std::os::unix::net::UnixListener as StdListener;
 use std::panic::{self, AssertUnwindSafe};
 use std::process;
@@ -23,10 +24,14 @@ use crate::protocol::MAX_FRAME;
 const LISTENER: Token = Token(0);
 const WAKER: Token = Token(1);
 const BACKLOG: usize = 1 << 20;
-pub(super) const MAX_CLIENTS: usize = if cfg!(test) { 4 } else { 1024 };
+// A service may open 1,024 files by default. The rest are for snapshots and the daemon itself.
+pub(super) const MAX_CLIENTS: usize = if cfg!(test) { 4 } else { 960 };
+/// How many reads and requests one client gets before the others have their turn.
+const TURN: usize = 64;
 pub(super) const PARTIAL_FRAME_TIMEOUT: Duration =
     Duration::from_millis(if cfg!(test) { 200 } else { 30_000 });
 const SWEEP_EVERY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
+const ACCEPT_AGAIN_AFTER: Duration = Duration::from_millis(100);
 
 struct Job {
     to: Token,
@@ -57,6 +62,8 @@ struct Client {
     waiting: usize,
     ended: bool,
     broken: bool,
+    /// Its turn ended with requests left to read or answer, and `Clients::unfinished` lists it.
+    unfinished: bool,
     interest: Option<Interest>,
     last_active: Instant,
 }
@@ -114,8 +121,9 @@ impl Client {
         }
     }
 
-    fn read(&mut self, chunk: &mut [u8]) {
-        while self.inbox.len() < 4 + MAX_FRAME {
+    fn read(&mut self, chunk: &mut [u8], turn: &mut usize) {
+        while self.inbox.len() < 4 + MAX_FRAME && *turn > 0 {
+            *turn -= 1;
             match (&self.stream).read(chunk) {
                 Ok(0) => {
                     self.ended = true;
@@ -189,6 +197,10 @@ struct Clients {
     clients: HashMap<Token, Client>,
     /// What a read lands in on its way to a client's inbox.
     chunk: Box<[u8]>,
+    /// Clients to carry on with after the others. mio tells of bytes only when more arrive.
+    unfinished: Vec<Token>,
+    /// Accepting failed with clients still in the listener's queue, which mio won't tell again.
+    accept_again: bool,
     next: usize,
     quiet_since: Instant,
     stopping: bool,
@@ -222,6 +234,8 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
         replies,
         clients: HashMap::new(),
         chunk: vec![0; 16 << 10].into(),
+        unfinished: Vec::new(),
+        accept_again: false,
         next: 2,
         quiet_since: Instant::now(),
         stopping: false,
@@ -229,7 +243,11 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
     let mut events = Events::with_capacity(256);
     let mut swept = Instant::now();
     while !clients.stopping {
-        let wait = if clients.clients.is_empty() {
+        let wait = if !clients.unfinished.is_empty() {
+            Some(Duration::ZERO)
+        } else if clients.accept_again {
+            Some(ACCEPT_AGAIN_AFTER)
+        } else if clients.clients.is_empty() {
             let idle = (!idle_exit.is_zero())
                 .then(|| idle_exit.saturating_sub(clients.quiet_since.elapsed()));
             if idle.is_some_and(|left| left.is_zero()) {
@@ -250,6 +268,12 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
                 token => clients.on_event(token, event, poll.registry()),
             }
         }
+        for token in mem::take(&mut clients.unfinished) {
+            clients.carry_on(token, poll.registry());
+        }
+        if clients.accept_again {
+            clients.accept(&listener, poll.registry());
+        }
         if swept.elapsed() >= SWEEP_EVERY {
             clients.sweep(poll.registry());
             swept = Instant::now();
@@ -262,11 +286,19 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
 
 impl Clients {
     fn accept(&mut self, listener: &UnixListener, registry: &Registry) {
+        self.accept_again = false;
         loop {
             let mut stream = match listener.accept() {
                 Ok((stream, _)) => stream,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => return,
+                Err(e) => match e.kind() {
+                    io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted => continue,
+                    io::ErrorKind::WouldBlock => return,
+                    // The daemon has too many files open or no memory for one more.
+                    _ => {
+                        self.accept_again = true;
+                        return;
+                    }
+                },
             };
             let owner = peer::peer_of(&stream).is_ok_and(|p| p.uid == self.state.owner);
             if (!owner && !self.state.allow_any_user) || self.clients.len() >= MAX_CLIENTS {
@@ -289,6 +321,7 @@ impl Clients {
                 waiting: 0,
                 ended: false,
                 broken: false,
+                unfinished: false,
                 interest: Some(Interest::READABLE),
                 last_active: Instant::now(),
             };
@@ -307,6 +340,14 @@ impl Clients {
         self.settle(token, registry);
     }
 
+    fn carry_on(&mut self, token: Token, registry: &Registry) {
+        if let Some(client) = self.clients.get_mut(&token) {
+            client.unfinished = false;
+            self.read(token);
+            self.settle(token, registry);
+        }
+    }
+
     fn sweep(&mut self, registry: &Registry) {
         let stalled: Vec<Token> = self
             .clients
@@ -323,39 +364,53 @@ impl Clients {
     }
 
     fn read(&mut self, token: Token) {
+        let mut turn = TURN;
         loop {
-            self.drain_inbox(token);
-            let Some(client) = self.clients.get_mut(&token) else {
-                return;
-            };
-            if client.broken || client.ended || client.unsent() >= BACKLOG {
-                return;
-            }
-            let had = client.inbox.len();
-            client.read(&mut self.chunk);
-            if client.inbox.len() == had {
-                return;
-            }
-        }
-    }
-
-    fn drain_inbox(&mut self, token: Token) {
-        loop {
+            self.drain_inbox(token, &mut turn);
             let Some(client) = self.clients.get_mut(&token) else {
                 return;
             };
             if client.broken || client.unsent() >= BACKLOG {
                 return;
             }
-            match client.next_frame() {
-                Some(Frame::Request(req)) => self.on_request(token, req),
-                Some(Frame::Bad(problem)) => client.send(&[&error_reply(None, &problem, "")]),
-                Some(Frame::Over(problem)) => {
+            if turn == 0 {
+                if !client.unfinished {
+                    client.unfinished = true;
+                    self.unfinished.push(token);
+                }
+                return;
+            }
+            if client.ended {
+                return;
+            }
+            let had = client.inbox.len();
+            client.read(&mut self.chunk, &mut turn);
+            if client.inbox.len() == had {
+                return;
+            }
+        }
+    }
+
+    fn drain_inbox(&mut self, token: Token, turn: &mut usize) {
+        while *turn > 0 {
+            let Some(client) = self.clients.get_mut(&token) else {
+                return;
+            };
+            if client.broken || client.unsent() >= BACKLOG {
+                return;
+            }
+            let Some(frame) = client.next_frame() else {
+                return;
+            };
+            *turn -= 1;
+            match frame {
+                Frame::Request(req) => self.on_request(token, req),
+                Frame::Bad(problem) => client.send(&[&error_reply(None, &problem, "")]),
+                Frame::Over(problem) => {
                     client.send(&[&error_reply(None, &problem, "")]);
                     client.ended = true;
                     return;
                 }
-                None => return,
             }
         }
     }
@@ -370,14 +425,21 @@ impl Clients {
             "ping" | "stats" | "meta" | "shutdown" => self.control(token, op, &req),
             "reload" => {
                 let (state, replies) = (self.state.clone(), self.replies.clone());
+                let id = req.get("id").cloned();
+                let work = move || {
+                    let reply =
+                        panic::catch_unwind(AssertUnwindSafe(|| super::reload(&state, &req)))
+                            .unwrap_or_else(|_| error_reply(req.get("id"), "internal error", ""));
+                    replies.send(token, reply);
+                };
                 let reloading = thread::Builder::new()
                     .name("lcb-search reload".into())
-                    .spawn(move || replies.send(token, super::reload(&state, &req)));
+                    .spawn(work);
                 match reloading {
                     Ok(_) => self.wait_on(token),
                     Err(e) => self.answer(
                         token,
-                        &error_reply(None, &format!("reload failed: {e}"), ""),
+                        &error_reply(id.as_ref(), &format!("reload failed: {e}"), ""),
                     ),
                 }
             }
@@ -473,7 +535,6 @@ impl Clients {
             };
             client.waiting -= 1;
             client.send(&[&reply]);
-            self.drain_inbox(token);
             self.settle(token, registry);
         }
     }
@@ -482,14 +543,9 @@ impl Clients {
         let Some(client) = self.clients.get_mut(&token) else {
             return;
         };
-        if client.broken || (client.ended && client.waiting == 0 && client.unsent() == 0) {
-            if let Some(mut gone) = self.clients.remove(&token) {
-                let _ = registry.deregister(&mut gone.stream);
-            }
-            if self.clients.is_empty() {
-                self.quiet_since = Instant::now();
-            }
-            return;
+        let answered = !client.unfinished && client.waiting == 0 && client.unsent() == 0;
+        if client.broken || (client.ended && answered) {
+            return self.let_go(token, registry);
         }
         let reading = (!client.ended && client.unsent() < BACKLOG).then_some(Interest::READABLE);
         let writing = (client.unsent() > 0).then_some(Interest::WRITABLE);
@@ -507,7 +563,17 @@ impl Clients {
         };
         match changed {
             Ok(()) => client.interest = want,
-            Err(_) => client.broken = true,
+            // No event would come for it again.
+            Err(_) => self.let_go(token, registry),
+        }
+    }
+
+    fn let_go(&mut self, token: Token, registry: &Registry) {
+        if let Some(mut gone) = self.clients.remove(&token) {
+            let _ = registry.deregister(&mut gone.stream);
+        }
+        if self.clients.is_empty() {
+            self.quiet_since = Instant::now();
         }
     }
 }
@@ -519,3 +585,6 @@ fn json_ms(ms: Option<i64>) -> String {
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(test)]
+mod tests;

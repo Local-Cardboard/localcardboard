@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isTimedOut, readsBefore, writeBefore, type Db } from "@/db/query";
 
 // A stand-in for a postgres.js pool of two connections. It counts the transactions it
@@ -23,6 +23,8 @@ function fakePool() {
   };
   return { db: db as unknown as Db, seen, release };
 }
+
+afterEach(() => void vi.useRealTimers());
 
 const settled = (read: Promise<unknown>) =>
   read.then(
@@ -79,6 +81,40 @@ describe("readsBefore on a pool", () => {
       { value: 4 },
     ]);
     expect(seen.started).toBe(3);
+  });
+});
+
+describe("a read of a database that stops answering", () => {
+  it("ends soon after its deadline, and gives its place back once the database answers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    let answer!: () => void;
+    const silent = new Promise<void>((resolve) => (answer = resolve));
+    const { db, seen, release } = fakePool();
+    release();
+    const reading = Array.from({ length: 2 }, () =>
+      settled(readsBefore(db, performance.now() + 1_000)(() => silent)),
+    );
+    const ask = () => settled(readsBefore(db, performance.now() + 1_000)(async () => "read"));
+    const waiting = ask();
+    await vi.advanceTimersByTimeAsync(1_250);
+    expect(await Promise.all([...reading, waiting])).toEqual(Array(3).fill({ timedOut: true }));
+    expect(seen).toMatchObject({ started: 2, running: 2 });
+    answer();
+    expect(await ask()).toEqual({ value: "read" });
+    expect(seen).toMatchObject({ started: 3, running: 0 });
+  });
+
+  it("still takes a write's answer just after its deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { db, release } = fakePool();
+    release();
+    const write = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      return "stored";
+    };
+    const stored = settled(writeBefore(db, performance.now() + 1_000, write));
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(await stored).toEqual({ value: "stored" });
   });
 });
 

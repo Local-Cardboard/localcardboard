@@ -29,7 +29,13 @@ import {
   setsNamed,
   valueAsRead,
 } from "@/lib/search/words";
-import { throughDaemon, type SearchDaemon, type Send, type Tables } from "./daemon-client";
+import {
+  DaemonOutOfTime,
+  throughDaemon,
+  type SearchDaemon,
+  type Send,
+  type Tables,
+} from "./daemon-client";
 import {
   aSetNamed,
   blockRelated,
@@ -129,6 +135,9 @@ export async function testSearch(reader: SearchDaemon, deadline: number, generat
   if (!result.ok) throw new Error(`the test search was refused as ${result.refusal}`);
 }
 
+const searchesPattern = ({ terms }: SearchReading) =>
+  terms.some(({ form, treatment }) => form === "regex" && treatment.kind === "searched");
+
 interface Leaf {
   p: Op;
   q?: Op;
@@ -226,7 +235,10 @@ class Query {
         ...(didYouMean && { didYouMean }),
       };
     } catch (error) {
-      if (!isTimedOut(error)) throw error;
+      // A pattern too slow for the daemon is usually too slow for Postgres. Four of those would
+      // hold all of its places, and every other search would be turned away until they ended.
+      const isSlowPattern = error instanceof DaemonOutOfTime && searchesPattern(reading);
+      if (!isSlowPattern && !isTimedOut(error)) throw error;
       return timedOut(warningsFor(reading, kept));
     }
   }

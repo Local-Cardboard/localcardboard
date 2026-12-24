@@ -48,6 +48,7 @@ fn any_client(outbox: &[u8]) -> Client {
         waiting: 0,
         ended: false,
         broken: kani::any(),
+        unfinished: false,
         interest: None,
         last_active: no_clock(),
     };

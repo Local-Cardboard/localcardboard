@@ -235,6 +235,10 @@ describe("a search or suggestion while the daemon or Postgres is failing", () =>
       move: () => ({ afterMs: 20, error: "the search daemon closed the connection" }),
       says: /^the search daemon closed the connection$/,
     },
+    "daemon from another release": {
+      move: ({ op }) => ({ afterMs: 1, reply: { ...good[op], messages: 0 } }),
+      says: /^the search daemon comes from another release$/,
+    },
     "silent daemon": {
       move: () => "silent",
       says: /^the search daemon (?:stopped answering|didn't (?:answer|send its tables) in \d+ ms)$/,
@@ -268,12 +272,12 @@ describe("a search or suggestion while the daemon or Postgres is failing", () =>
       read: () => undefined,
       says: /^search publication is pending or unverified$/,
     },
-    "missing database": lost("3D000"),
-    "Postgres starting": lost("57P03"),
-    "Postgres full": lost("53300"),
+    "missing database": lost("3D000", { severity: "FATAL" }),
+    "Postgres starting": lost("57P03", { severity: "FATAL" }),
+    "Postgres full": lost("53300", { severity: "FATAL" }),
     "Postgres not answering": lost("CONNECT_TIMEOUT"),
     "Postgres refusing": lost("ECONNREFUSED", { syscall: "connect" }),
-    "a query that fails": { ...lost("42P01"), code: undefined },
+    "a query that fails": { ...lost("42P01", { severity: "ERROR" }), code: undefined },
   };
 
   const step = fc.record({
@@ -390,7 +394,16 @@ describe("a suggestion or search with only the daemon to answer it", () => {
     primary: reply,
     standby: fc.option(reply, { nil: undefined }),
     publicationMs: fc.oneof(fc.constant(0), fc.integer({ min: 0, max: 199 })),
+    // With every worker busy a lookup waits, but the daemon still says what it serves.
+    running: fc.boolean(),
   });
+
+  const silent = {
+    search: false,
+    primary: { afterMs: Infinity, kind: "names" as const },
+    standby: undefined,
+    publicationMs: 0,
+  };
 
   it("answers within its limit and a short grace, and uses a reply that comes in that time (#1167)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -409,10 +422,11 @@ describe("a suggestion or search with only the daemon to answer it", () => {
       stale: { ok: false, error: "stale generation" },
     };
     await fc.assert(
-      fc.asyncProperty(plan, async ({ search, primary, standby, publicationMs }) => {
+      fc.asyncProperty(plan, async ({ search, primary, standby, publicationMs, running }) => {
         startRun(standby ? 2 : 1, "off");
         const sent = scriptReaders(({ address, op }) => {
           if (op === "meta") return { afterMs: 0, reply: tables };
+          if (op === "stats") return running ? { afterMs: 0, reply: tables } : "silent";
           const { afterMs, kind } = address === PRIMARY ? primary : standby!;
           if (afterMs === Infinity) return "silent";
           return { afterMs: comesAfter(afterMs, kind), reply: replies[kind]! };
@@ -442,7 +456,8 @@ describe("a suggestion or search with only the daemon to answer it", () => {
         expect(tookMs).toBeLessThanOrEqual(lastMs);
         for (const address of [PRIMARY, STANDBY])
           expect(
-            sent.filter((each) => each.address === address && each.op !== "meta").length,
+            sent.filter((each) => each.address === address && !["meta", "stats"].includes(each.op))
+              .length,
           ).toBeLessThanOrEqual(primary.kind === "stale" || standby?.kind === "stale" ? 3 : 1);
         expect(late).toBe(outcome === "out of time");
         if (outcome === "out of time")
@@ -455,7 +470,9 @@ describe("a suggestion or search with only the daemon to answer it", () => {
         if (standby || (search && primary.kind === "stale")) return;
         const wanted =
           arrivesMs > lastMs
-            ? "refused"
+            ? running
+              ? "out of time"
+              : "refused"
             : primary.kind === "names"
               ? "names"
               : primary.kind === "timed out" || arrivesMs >= LIMIT_MS
@@ -468,16 +485,7 @@ describe("a suggestion or search with only the daemon to answer it", () => {
       }),
       {
         ...runs(200),
-        examples: [
-          [
-            {
-              search: false,
-              primary: { afterMs: Infinity, kind: "names" },
-              standby: undefined,
-              publicationMs: 0,
-            },
-          ],
-        ],
+        examples: [[{ ...silent, running: true }], [{ ...silent, running: false }]],
       },
     );
   });

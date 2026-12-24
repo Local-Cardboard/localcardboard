@@ -1,3 +1,4 @@
+import type { SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
@@ -27,6 +28,7 @@ import {
   lateTimers,
   law,
   settle,
+  statementLimitMs,
   timerEvents,
   type Event,
   type World,
@@ -186,14 +188,16 @@ describe("the places of deck checks", () => {
                 options?.signal?.addEventListener("abort", () => end("aborted"));
               }),
           );
-          // Each check stays in its first statement until it is ended.
+          // Each check stays in its first statement until it is ended or its time is up.
           const checks = new Set<() => void>();
-          const execute = () =>
+          const execute = (statement: SQL) =>
             new Promise((_, reject) => {
               const end = () => {
+                clearTimeout(limit);
                 checks.delete(end);
                 reject(new Error("the check ended"));
               };
+              const limit = setTimeout(end, statementLimitMs(statement));
               checks.add(end);
             });
           const db = {

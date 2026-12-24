@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixDatagram;
+use std::sync::atomic::AtomicBool;
 use std::thread;
 
 use serde_json::{Value, json};
@@ -313,7 +314,7 @@ fn lets_other_users_search_but_not_reload_or_stop_when_allowed() {
         let reply = call(&mut stream, json!({ "id": 1, "op": op }));
         assert_eq!(
             reply,
-            json!({ "id": 1, "ok": false, "error": "forbidden", "us": reply["us"] })
+            json!({ "id": 1, "ok": false, "error": "forbidden", "messages": 1, "us": reply["us"] })
         );
     }
     assert!(pings(&mut stream, 2));
@@ -334,6 +335,29 @@ fn answers_a_request_that_panics_and_goes_on() {
     assert_eq!(slept["ok"], true, "{slept}");
     stream.shutdown(std::net::Shutdown::Write).unwrap();
     assert!(read_frame(&mut stream).is_err());
+    stop(server);
+}
+
+#[test]
+fn says_a_reload_that_panicked_failed_and_reloads_after_it() {
+    let (dir, server) = serving(17, |o| o);
+    let mut stream = connect(&server);
+    let panicked = call(
+        &mut stream,
+        json!({ "id": 1, "op": "reload", "panics": true }),
+    );
+    assert_eq!(panicked["id"], 1, "{panicked}");
+    assert_eq!(panicked["ok"], false);
+    assert_eq!(panicked["error"], "internal error");
+    let path = dir.join("s.bin");
+    let reloaded = call(
+        &mut stream,
+        json!({ "id": 2, "op": "reload", "path": path.to_str().unwrap() }),
+    );
+    assert_eq!(reloaded["ok"], true, "{reloaded}");
+    // It is let go only once no reply is owed.
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_eq!(stream.read(&mut [0]).unwrap(), 0);
     stop(server);
 }
 
@@ -400,6 +424,66 @@ fn answers_a_client_that_stopped_sending() {
         .map(|_| read_frame(&mut stream).unwrap()["id"].as_i64().unwrap())
         .collect();
     assert_eq!(ids, [2, 1]);
+    stop(server);
+}
+
+fn many_pings(count: i64) -> Vec<u8> {
+    let mut requests = Vec::new();
+    for id in 0..count {
+        write_frame(&mut requests, &json!({ "id": id, "op": "ping" })).unwrap();
+    }
+    requests
+}
+
+// Each client's turn is a few requests long, and mio tells of a client only when it sends more.
+#[test]
+fn answers_every_request_of_a_client_that_sent_many_and_stopped() {
+    let (_dir, server) = serving(15, |o| o);
+    let mut stream = connect(&server);
+    let count = 1_000;
+    stream.write_all(&many_pings(count)).unwrap();
+    stream.shutdown(std::net::Shutdown::Write).unwrap();
+    for id in 0..count {
+        assert_eq!(read_frame(&mut stream).unwrap()["id"], id);
+    }
+    assert_closed(&mut stream);
+    stop(server);
+}
+
+#[test]
+fn answers_a_client_while_another_never_stops_asking() {
+    let (_dir, server) = serving(16, |o| o);
+    let mut busy = connect(&server);
+    busy.set_write_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut replies = busy.try_clone().unwrap();
+    let flooding = Arc::new(AtomicBool::new(true));
+    let asking = thread::spawn({
+        let flooding = flooding.clone();
+        move || {
+            let requests = many_pings(1_000);
+            while flooding.load(Ordering::Relaxed) {
+                busy.write_all(&requests).unwrap();
+            }
+            busy.shutdown(std::net::Shutdown::Write).unwrap();
+        }
+    });
+    let taking = thread::spawn(move || std::io::copy(&mut replies, &mut std::io::sink()));
+    thread::sleep(Duration::from_millis(100));
+    let mut quiet = connect(&server);
+    let started = Instant::now();
+    for id in 0..10 {
+        write_frame(&mut quiet, &json!({ "id": id, "op": "ping" })).unwrap();
+        let answered = read_frame(&mut quiet);
+        if answered.is_err() || id == 9 {
+            flooding.store(false, Ordering::Relaxed);
+        }
+        assert_eq!(answered.unwrap()["id"], id);
+    }
+    assert!(started.elapsed() < Duration::from_secs(5));
+    asking.join().unwrap();
+    assert!(taking.join().unwrap().unwrap() > 0);
+    drop(quiet);
     stop(server);
 }
 

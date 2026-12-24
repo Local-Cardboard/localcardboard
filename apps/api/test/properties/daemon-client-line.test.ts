@@ -158,7 +158,7 @@ describe("the line of searches", () => {
         const running = new Set<{ onPostgres: boolean }>();
         const onPostgres = () => [...running].filter((each) => each.onPostgres).length;
         const mostNow = () => (onPostgres() > 0 ? 4 : 24);
-        // How many searches could run just before the last one to end left its place.
+        // How many searches could run once the last one to end had left its place.
         let mostAtEnd = 24;
         let timesIdle = 0;
         const waiting = new Map<string, Set<number>>();
@@ -214,13 +214,13 @@ describe("the line of searches", () => {
               await waitAlone(postgresMs);
               return FOUND;
             } finally {
-              mostAtEnd = mostNow();
               running.delete(mine);
+              mostAtEnd = mostNow();
               if (mine.onPostgres && onPostgres() === 0) timesIdle++;
               // Look again once the line has moved, before the next timer.
               setImmediate(() => {
                 const left = [...waiting.values()].reduce((sum, { size }) => sum + size, 0);
-                law(left === 0 || running.size >= 4, "no search waits beside 4 free places");
+                law(left === 0 || running.size >= mostNow(), "no search waits beside a free place");
               });
             }
           },

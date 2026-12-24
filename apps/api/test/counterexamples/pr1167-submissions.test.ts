@@ -1,10 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { answerOrRefuse } from "@/app/api/daemon-failure";
-import { rows, type Db } from "@/db/query";
+import type { Db } from "@/db/query";
 import { runSearchCommand } from "@/db/search/command";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
@@ -12,13 +9,7 @@ import { runDeckCommand } from "@/lib/deck/command";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { resetSubmissionSweep } from "@/lib/deck/submission-claims";
-import {
-  hasRealPostgres,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-} from "../db";
+import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { turns } from "../proofs/every-order";
 import { fakeClock, resetDeckLine, timeLeft } from "../proofs/pr1167-submissions-clock";
 import { loadPrintings, printingId, searchLine, testShops } from "../search-fixtures";
@@ -92,38 +83,6 @@ describe("a submission ID", () => {
     await turns();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await plain).toBe("a result");
-  });
-});
-
-describe("a deck check", () => {
-  it.runIf(hasRealPostgres).fails("is refused as unavailable when Postgres drops it", async () => {
-    const client = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
-    const site = drizzle({ client });
-    // The server closes the check's connection, as a restart or an operator does.
-    const transaction = (work: (tx: Db) => Promise<unknown>) =>
-      site.transaction(async (tx) => {
-        const [{ pid }] = (await rows<{ pid: number }>(
-          tx as unknown as Db,
-          sql`SELECT pg_backend_pid() AS pid`,
-        )) as [{ pid: number }];
-        await database.rows(sql`SELECT pg_terminate_backend(${pid})`);
-        return work(tx as unknown as Db);
-      });
-    const deck = { transaction } as unknown as Db;
-    let status: number | string;
-    try {
-      const request = new Request("http://127.0.0.1/api/deck", { method: "POST", body: LIST });
-      // What the route runs.
-      const answer = answerOrRefuse(() => answerDeck(() => deck, request), "Deck checks");
-      status = await answer.then(
-        ({ response }) => response.status,
-        (error: { cause?: { code?: string }; code?: string }) =>
-          `an empty 500 (${error.cause?.code ?? error.code})`,
-      );
-    } finally {
-      await client.end();
-    }
-    expect(status).toBe(503);
   });
 });
 

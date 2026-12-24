@@ -222,8 +222,16 @@ describe("the two deck connections", () => {
           const settle = () => {
             this.reads.splice(this.reads.indexOf(read), 1);
           };
-          const execute = () =>
-            new Promise((_, fail) => (read.end = () => fail(new Error("ended"))));
+          const execute = (statement: SQL) =>
+            new Promise((_, fail) => {
+              // Postgres stops a read at the limit its first statement sets.
+              const limitMs = Number(dialect.sqlToQuery(statement).params[0]);
+              const limit = setTimeout(() => read.end(), limitMs);
+              read.end = () => {
+                clearTimeout(limit);
+                fail(new Error("ended"));
+              };
+            });
           const read = {
             begun: false,
             begin: () => {

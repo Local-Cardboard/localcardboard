@@ -1,9 +1,10 @@
 // Claims: a pool's gate never loses a place, admits waiting reads in turn and sends no BEGIN
-// for a read whose time has passed. The search line counts exactly the lookups that run,
-// leaves nobody waiting behind nobody, and gives players waiting with the same search one
-// lookup, each answered by their own deadline. Players typing the same text share a read only
-// until it begins, and a list cut short is never cached. The health answer always comes, and
-// one run ends before the next can start.
+// for a read whose time has passed. A read ends by its deadline, or 250 ms later if Postgres
+// stops answering in the middle of it, and keeps its place until Postgres answers. The search
+// line counts exactly the lookups that run, leaves nobody waiting beside a free place, and gives
+// players waiting with the same search one lookup, each answered by their own deadline. Players
+// typing the same text share a read only until it begins, and a list cut short is never cached.
+// The health answer always comes, and one run ends before the next can start.
 // Bounds: every sequence of the events listed in each part, up to the length given there.
 // LCB_PROOFS=full plays longer ones.
 // Stands for: src/db/query.ts (readsBefore), src/db/request-line.ts,
@@ -59,11 +60,18 @@ describe("a pool's gate", () => {
   // A stall is time passing while Node is busy, so the next event comes before any timer.
   const EVENTS = [
     ...["read", "short read", "begin", "no begin", "answer", "fail", "wait", "stall"],
+    "silence",
   ] as const;
+  const GRACE_MS = 250;
+
+  interface Read {
+    until: number;
+    transaction?: Transaction;
+    ended?: "answered" | "late" | "failed";
+  }
 
   interface Transaction {
     stage: "begin" | "running" | "over";
-    late: boolean;
     begin(): void;
     end(error?: Error): void;
   }
@@ -71,7 +79,8 @@ describe("a pool's gate", () => {
   // A pool whose transactions begin and end when the test says so.
   function pool(max: number) {
     const transactions: Transaction[] = [];
-    const reads: { until: number; ended?: "answered" | "late" | "failed" }[] = [];
+    const reads: Read[] = [];
+    const faults: string[] = [];
     const db = {
       $client: { options: { max } },
       transaction: async (work: (tx: unknown) => Promise<unknown>) => {
@@ -79,7 +88,6 @@ describe("a pool's gate", () => {
         const query = deferred<void>();
         const transaction: Transaction = {
           stage: "begin",
-          late: loop.now >= Math.max(...reads.map(({ until, ended }) => (ended ? 0 : until))),
           begin: () => {
             transaction.stage = "running";
             begun.resolve();
@@ -92,26 +100,35 @@ describe("a pool's gate", () => {
           },
         };
         transactions.push(transaction);
+        const next = reads.find(
+          (read) => !read.ended && !read.transaction && read.until > loop.now,
+        );
+        if (next) next.transaction = transaction;
+        else faults.push("sends BEGIN too late");
+        const answer = (read: Read) => {
+          if (read !== next) faults.push("admits out of turn");
+          return query.promise;
+        };
         try {
           await begun.promise;
-          return await work({ execute: async () => [], answer: () => query.promise });
+          return await work({ execute: async () => [], answer });
         } finally {
           transaction.stage = "over";
         }
       },
     };
-    return { db: db as unknown as Db, transactions, reads };
+    return { db: db as unknown as Db, transactions, reads, faults };
   }
 
   async function play(max: number, events: readonly (typeof EVENTS)[number][]) {
-    const { db, transactions, reads } = pool(max);
+    const { db, transactions, reads, faults } = pool(max);
     const ask = (limit: number) => {
-      const read: (typeof reads)[number] = { until: loop.now + limit };
+      const read: Read = { until: loop.now + limit };
       reads.push(read);
       void readsBefore(
         db,
         read.until,
-      )((tx) => (tx as unknown as { answer(): Promise<void> }).answer()).then(
+      )((tx) => (tx as unknown as { answer(read: Read): Promise<void> }).answer(read)).then(
         () => (read.ended = "answered"),
         (error: unknown) => (read.ended = isTimedOut(error) ? "late" : "failed"),
       );
@@ -127,27 +144,23 @@ describe("a pool's gate", () => {
       else if (event === "answer") live("running")[0]?.end();
       else if (event === "fail") live("running")[0]?.end(lost);
       else if (event === "wait") await loop.pass(loop.now + 11);
+      else if (event === "silence") await loop.pass(loop.now + 10 + GRACE_MS);
       else {
         loop.now += 11;
         continue;
       }
       await rest();
       const label = `after ${event} in ${events.join(", ")} on ${max}`;
-      const sent = transactions.filter(({ late }) => late).length;
-      if (sent > 0) throw new Error(`sends BEGIN too late ${label}`);
+      if (faults[0]) throw new Error(`${faults[0]} ${label}`);
       const running = live("begin").length + live("running").length;
-      const waiting = reads.filter(({ ended }, k) => !ended && !admitted(k)).length;
+      const waiting = reads.filter((read) => !read.ended && !read.transaction).length;
       if (running > max) throw new Error(`runs ${running} at once ${label}`);
       if (waiting > 0 && running < max) throw new Error(`waits beside a free place ${label}`);
-      const stale = reads.some(
-        ({ until, ended }, k) => !ended && !admitted(k) && until <= loop.now,
-      );
+      const stale = reads.some(({ until, transaction, ended }) => {
+        const answering = transaction && transaction.stage !== "begin";
+        return !ended && until + (answering ? GRACE_MS : 0) <= loop.now;
+      });
       if (stale) throw new Error(`waits past its time ${label}`);
-    }
-    // Reads are admitted in turn, so of those still open the first to arrive have a place.
-    function admitted(k: number): boolean {
-      const open = reads.flatMap(({ ended }, at) => (ended ? [] : [at]));
-      return open.indexOf(k) < live("begin").length + live("running").length;
     }
     // Ends what runs, and what that lets in.
     const clear = async () => {
@@ -172,7 +185,7 @@ describe("a pool's gate", () => {
     "keeps all its places on a pool of %i",
     async (max) => {
       const length = full ? 6 : 3;
-      expect(await everySequence(EVENTS, length, (events) => play(max, events))).toBe(8 ** length);
+      expect(await everySequence(EVENTS, length, (events) => play(max, events))).toBe(9 ** length);
       // A read can also run out of time in line, behind one that is slow to begin.
       const late = ["read", "short read", "begin", "stall"] as const;
       expect(await everySequence(late, 4, (events) => play(max, events))).toBe(4 ** 4);
@@ -352,8 +365,8 @@ describe("the search line", () => {
         throw new Error(`${line.waiting.size} wait, not ${inLine}, ${label}`);
       }
       if (onPostgres > places) throw new Error(`${onPostgres} on Postgres ${label}`);
-      if (line.waiting.size > 0 && line.active === 0) {
-        throw new Error(`waits for nobody ${label}`);
+      if (line.waiting.size > 0 && line.active < limit) {
+        throw new Error(`waits beside a free place ${label}`);
       }
     }
     await loop.pass(loop.now + 20_000);

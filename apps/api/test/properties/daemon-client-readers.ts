@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { Db } from "@/db/query";
-import { DaemonConnection, type Reply } from "@/db/search/daemon-connection";
+import { DaemonConnection, MESSAGES, type Reply } from "@/db/search/daemon-connection";
 import { TABLES } from "../search-daemon-fixture";
 
 export const PUBLISHED = "ab".repeat(32);
@@ -58,7 +58,7 @@ export function scriptReaders(move: (sent: Sent) => Move): Sent[] {
       setTimeout(() => {
         clearTimeout(late);
         if ("error" in next) reject(new Error(next.error));
-        else resolve({ id: sent.length, ok: true, ...next.reply });
+        else resolve({ id: sent.length, ok: true, messages: MESSAGES, ...next.reply });
       }, next.afterMs);
     });
   });

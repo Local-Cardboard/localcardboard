@@ -1,8 +1,7 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rows, type Db } from "@/db/query";
 import * as engine from "@/db/search/engine";
-import { answerSearch } from "@/db/search/search-endpoint";
 import { openTestDatabase, type TestDatabase } from "../db";
 import { inPassing, insertPrintings } from "../proofs/search-sql-rows";
 import { syntheticId } from "../scryfall-fixtures";
@@ -55,53 +54,5 @@ describe("a search on Postgres", () => {
       );
       expect(await numbers(db, "is:funny")).toEqual([]);
     });
-  });
-});
-describe("players waiting for a search", () => {
-  const nowhere = {} as Parameters<typeof answerSearch>[0];
-  const empty: engine.SearchResult = {
-    ok: true,
-    cards: [],
-    coverage: { status: "no-shops", countedShops: 0, shopsWithArrivals: 0 },
-    leftOut: 0,
-    page: 1,
-    pageSize: 175,
-    total: 0,
-    warnings: [],
-  };
-
-  // With a search on Postgres, 4 searches may run. Without one, 24 may.
-  it.fails("start as soon as the last search on Postgres ends", async () => {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
-    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
-    const started: string[] = [];
-    const lookup = vi
-      .spyOn(engine, "searchWithTimeLimit")
-      .mockImplementation(async (_, { text }, _ms, beforePostgres) => {
-        started.push(text);
-        if (text === "postgres") beforePostgres!();
-        const ms = text === "postgres" ? 100 : 1_000;
-        await new Promise((resolve) => setTimeout(resolve, ms));
-        return empty;
-      });
-    const ask = (q: string) =>
-      answerSearch(nowhere, new Request(`https://test.invalid/api/search?q=${q}`));
-    const answers: ReturnType<typeof ask>[] = [];
-    try {
-      for (const q of ["a", "b", "c", "d", "postgres", "waiting"]) {
-        answers.push(ask(q));
-        await vi.advanceTimersByTimeAsync(0);
-      }
-      expect(started).not.toContain("waiting");
-      await vi.advanceTimersByTimeAsync(101);
-      expect(started).toContain("waiting");
-    } finally {
-      await vi.advanceTimersByTimeAsync(5_000);
-      await Promise.all(answers);
-      lookup.mockRestore();
-      vi.unstubAllEnvs();
-      vi.useRealTimers();
-    }
   });
 });
