@@ -23,17 +23,16 @@ while :; do
       # The command doesn't inherit the lock, so a server it leaves running can't hold the slot.
       # It gets a process group of its own, because stopping only a shell script would leave the
       # build or proof that the script started running.
-      LCB_HEAVY_SLOT=$slot setsid "$@" <&0 9>&- &
-      command=$!
       stopped=
-      trap 'stopped=1; kill -- "-$command" 2>/dev/null || kill "$command" 2>/dev/null || :' HUP INT TERM
+      trap 'stopped=1; [ -n "${!-}" ] || exit 143; kill -- "-$!" 2>/dev/null || kill "$!" 2>/dev/null || :' HUP INT TERM
+      LCB_HEAVY_SLOT=$slot setsid "$@" <&0 9>&- &
       status=0
-      wait "$command" || status=$?
+      wait "$!" || status=$?
       if [ -n "$stopped" ]; then
         # The signal cut wait short, so the command's own status is still to come.
-        while kill -0 -- "-$command" 2>/dev/null; do sleep 0.1; done
+        while kill -0 -- "-$!" 2>/dev/null; do sleep 0.1; done
         status=0
-        wait "$command" || status=$?
+        wait "$!" || status=$?
       fi
       exit "$status"
     fi
