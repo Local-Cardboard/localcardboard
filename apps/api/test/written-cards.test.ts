@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { readCardDetails } from "@/db/card-details";
 import { findWrittenCards } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
 import {
@@ -15,6 +16,7 @@ import {
   digitalKeywordLines,
   editedLine,
   extrasLines,
+  layoutLines,
   loadPrintings,
   loadSets,
   markMissing,
@@ -81,6 +83,8 @@ const crystallineGiant = criteriaLines.find((line) =>
   line.includes('"Mechagodzilla, the Weapon"'),
 )!;
 const dracula = readFileSync("test/fixtures/face-flavor-name.jsonl", "utf8").trim();
+
+const reversible = layoutLines.find((line) => line.includes('"Mechtitan // Mechtitan"'))!;
 
 const NOT_OURS = syntheticId(999);
 
@@ -179,9 +183,36 @@ describe("an entry's Scryfall ID", () => {
       found: "digital-only",
     });
   });
+
+  it("names a digital-only printing's card without a reversible printing's repeat, whichever was stored first", async () => {
+    const { card_faces } = JSON.parse(reversible) as { card_faces: Record<string, unknown>[] };
+    const sides = card_faces.map((face) => ({
+      ...face,
+      name: "Shock",
+      oracle_id: oracleIdOf(shock),
+    }));
+    const twoSided = editedLine(reversible, 342, { name: "Shock // Shock", card_faces: sides });
+    await resetScryfall(database);
+    await loadPrintings(database, [twoSided, shock], { digital: [digitalShock] });
+    expect(await found({ name: "Shock", scryfallId: idOf(digitalShock) })).toEqual(
+      card("Shock", "digital-id", shock, null),
+    );
+  });
 });
 
 describe("an entry's set code and collector number", () => {
+  // Written with the printing's own number, or in other capitals.
+  const expectNamed = async (line: string) => {
+    for (const collectorNumber of ["S340", "s340"]) {
+      const written = { setCode: "zzz", collectorNumber };
+      expect(await found({ name: "Shock", ...written })).toEqual(
+        card("Shock", "set-and-number", line, { setCode: "zzz", collectorNumber: "S340" }),
+      );
+      const [page] = await readCardDetails(database.db, written);
+      expect(page!.printing.scryfallId).toBe(idOf(line));
+    }
+  };
+
   it("find the shown printing with them and the entry's name when its ID isn't ours", async () => {
     const written = { scryfallId: NOT_OURS, setCode: "M21", collectorNumber: "159" };
     expect(await found({ name: "Shock", ...written })).toEqual(
@@ -212,6 +243,27 @@ describe("an entry's set code and collector number", () => {
     expect(await at("MM", "77")).toEqual(printing(shockInMmq));
     expect(await at("MO", "5")).toEqual(printing(shockInZmo));
     expect(await at("AR", "6")).toEqual(printing(shockInZar));
+  });
+
+  it.each([
+    [
+      "the English one",
+      { lang: "ja", released_at: "2021-01-01" },
+      { lang: "en", released_at: "2020-01-01" },
+    ],
+    ["the newest", { released_at: "2020-01-01" }, { released_at: "2021-01-01" }],
+  ])("name %s of two printings that share them, as the card's page does", async (_, a, b) => {
+    const twin = (n: number, changes: Record<string, unknown>) =>
+      editedLine(shock, n, { set: "zzz", collector_number: "S340", ...changes });
+    const [passedOver, named] = [twin(340, a), twin(341, b)];
+    await loadPrintings(database, [passedOver, named]);
+    await expectNamed(named);
+  });
+
+  it("name the lower ID of two printings alike in language and day, whichever was stored first", async () => {
+    const twin = (n: number) => shockIn(n, "zzz", "S340");
+    await loadPrintings(database, [twin(341), twin(340)]);
+    await expectNamed(twin(340));
   });
 
   it("find a printing by its flavour name", async () => {

@@ -202,9 +202,9 @@ describe("the folded-name prefilter", () => {
 
 describe("a quoted phrase", () => {
   it("is folded as a stored name for every character both engines know", TIMEOUT, async () => {
-    expect(await readDifferently(phraseCaseFolded, phraseValueCaseFolded, { known: true })).toEqual(
-      [],
-    );
+    // A typed phrase is composed when it is read (phraseAsMatched).
+    const typedFold = (character: string) => phraseValueCaseFolded(character.normalize("NFC"));
+    expect(await readDifferently(phraseCaseFolded, typedFold, { known: true })).toEqual([]);
   });
 });
 

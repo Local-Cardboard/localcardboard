@@ -58,7 +58,7 @@ export function offerMatches(
       'finish', finish, 'condition', condition, 'language', lang, 'quantity', quantity,
       'inStock', in_stock, 'shopPrice', shop_price::text, 'lastUpdated', last_updated,
       'madeUp', made_up
-    ) ORDER BY ${representativeOrder(preference)}, scryfall_id, finish_order, condition_order, lang), '[]')
+    ) ORDER BY ${representativeOrder(preference)}, finish_order, condition_order, lang), '[]')
     FROM matching
   )`;
 }

@@ -49,12 +49,9 @@ let daemon: RunningDaemon | undefined;
 
 // The paper printings in the search fixtures, or the first 100 in a normal run. About half
 // have a Penny Dreadful rank already. Some get a market price and some a copy in a shop, with
-// prices that repeat, so every order has cards with no value and cards that tie. Left out is
-// a collector number with no digit, which the engines place differently
-// (test/counterexamples/daemon-query.test.ts).
+// prices that repeat, so every order has cards with no value and cards that tie.
 const cards = printingsIn("test/fixtures/search")
   .filter(({ printing }) => printing.games.includes("paper"))
-  .filter(({ printing }) => /\d/.test(printing.collector_number))
   .slice(0, full ? undefined : 100);
 const some = (every: number, price: (i: number) => string) =>
   cards.flatMap(({ printing: { id, finishes } }, i) =>

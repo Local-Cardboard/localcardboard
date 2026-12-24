@@ -97,12 +97,15 @@ const known = (typed: readonly string[]) =>
   typed.map((one) => [...one].filter((character) => isKnown(character)).join(""));
 
 describe("a quoted phrase and a stored name", () => {
+  // A typed phrase is composed when it is read (phraseAsMatched).
+  const composed = (typed: string) => typed.normalize("NFC");
+  const phraseFolded = (typed: string) => phraseValueCaseFolded(composed(typed));
   const inLocale = (locale: string) => (value: SQL) =>
     phraseCaseFolded(sql`(${value} COLLATE ${sql.identifier(locale)})`);
 
   it("lower every character alike, in a database of any locale (LCB-159)", async () => {
     for (const locale of locales) {
-      const apart = await foldedApart(inLocale(locale), phraseValueCaseFolded);
+      const apart = await foldedApart(inLocale(locale), phraseFolded);
       expect({ locale, apart }).toEqual({ locale, apart: [] });
     }
   });
@@ -112,14 +115,17 @@ describe("a quoted phrase and a stored name", () => {
       fc.asyncProperty(manyTexts, fc.constantFrom(...locales), async (drawn, locale) => {
         const typed = known(drawn);
         const names = await inPostgres(typed, inLocale(locale));
-        expect(names).toEqual(typed.map(phraseValueCaseFolded));
-        expect(typed.map((phrase) => [...phrase].map(phraseValueCaseFolded).join(""))).toEqual(
-          names,
-        );
+        expect(names).toEqual(typed.map(phraseFolded));
+        const letterByLetter = (phrase: string) =>
+          [...composed(phrase)].map(phraseValueCaseFolded).join("");
+        expect(names).toEqual(typed.map(letterByLetter));
       }),
       {
         ...runs(25),
-        examples: locales.map((locale) => [["ΑΣ ΟΔΟΣ", "İSTANBUL", "LIM-DÛL", "ÆTHER"], locale]),
+        examples: locales.map((locale) => [
+          ["ΑΣ ΟΔΟΣ", "İSTANBUL", "LIM-DÛL", "LIM-DU\u0302L", "ÆTHER"],
+          locale,
+        ]),
       },
     );
   });

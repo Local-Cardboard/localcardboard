@@ -152,15 +152,19 @@ function yearCondition(term: Term): SQL {
 
 // `date>=2021-04-23` compares the release date. A year, or a year and month, is that
 // whole stretch of time. `now` and `today` are today by the database's clock. A set code
-// is that set's release date, from the set table.
+// is that set's release date, from the set table. For a set with none, every comparison is
+// false, never null, so a negated term finds every printing.
 function dateCondition(term: Term): SQL {
   const period = readDate(term.value);
   if (period === "invalid") return sql`false`;
-  if (period === undefined) {
-    const released = TODAY.has(term.value.toLowerCase()) ? sql`current_date` : setReleaseDate(term);
-    return periodCondition(released, released, term);
+  if (period !== undefined) {
+    return periodCondition(postgresDate(period.first), postgresDate(period.last), term);
   }
-  return periodCondition(postgresDate(period.first), postgresDate(period.last), term);
+  if (TODAY.has(term.value.toLowerCase())) {
+    return periodCondition(sql`current_date`, sql`current_date`, term);
+  }
+  const released = setReleaseDate(term);
+  return sql`COALESCE(${periodCondition(released, released, term)}, false)`;
 }
 
 // Postgres has no year 0000, and Scryfall reads 0000 as before every card.
@@ -220,19 +224,6 @@ const isNew: Record<string, () => SQL> = {
 
 const artist = sql`NULLIF(${cardPrinting.foldedArtist}, '')`;
 
-// The layouts whose printings have faces (card_faces) in our card file.
-const FACED_LAYOUTS = [
-  "adventure",
-  "art_series",
-  "double_faced_token",
-  "flip",
-  "modal_dfc",
-  "prepare",
-  "reversible_card",
-  "split",
-  "transform",
-];
-
 // Its front face's flavour text in small letters with only its letters and digits, as
 // Scryfall compares them. None when it has none.
 const frontText = frontFlavor();
@@ -240,12 +231,14 @@ const flavor = sql`NULLIF(regexp_replace(lower(${frontText}), '[^[:alnum:]]+', '
 
 // The flavour text column's first entry is the back's when only the back has one, so a
 // card with faces is read from the stored card object. Only those, as reading every
-// printing's is slow.
+// printing's is slow. A card without faces has one entry of rules text and no ` // ` in
+// its name, whatever its layout.
 function frontFlavor(): SQL {
-  const faces = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
-  const hasFaces = layoutIn(FACED_LAYOUTS);
+  const front = sql`COALESCE(${cardPrinting.data}->'card_faces'->0, ${cardPrinting.data})`;
+  const mightHaveFaces = sql`cardinality(${cardPrinting.faceFullOracleText}) <> 1
+    OR ${cardPrinting.name} LIKE '% // %'`;
   return sql`CASE WHEN cardinality(${cardPrinting.faceFlavorText}) = 0 THEN NULL
-    WHEN ${hasFaces} THEN ${faces}
+    WHEN ${mightHaveFaces} THEN ${front}->>'flavor_text'
     ELSE ${cardPrinting.faceFlavorText}[1] END`;
 }
 
@@ -258,7 +251,7 @@ function firstWith(value: SQL, order: SQL = BY_DATE): SQL {
       SELECT ${cardKey} AS card, ${value} AS value, ${cardPrinting.scryfallId} AS id,
         ${cardPrinting.releasedAt} AS released, ${reprint} AS reprint,
         ${cardPrinting.promo} AS promo, ${cardPrinting.variation} AS variation,
-        substring(${cardPrinting.collectorNumber} FROM '[0-9]+')::int AS number
+        substring(${cardPrinting.collectorNumber} FROM '[0-9]+')::numeric AS number
       FROM ${cardPrinting} WHERE ${isShown} AND NOT ${picturePrinting} OFFSET 0
     ) AS printing
     WHERE value IS NOT NULL

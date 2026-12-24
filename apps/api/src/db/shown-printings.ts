@@ -3,7 +3,20 @@ import type { CardImage } from "@/lib/contract";
 import { jsonObject } from "./query";
 import { cardPrinting } from "./schema";
 
-export const isShown = sql`NOT ${cardPrinting.contentWarning} AND ${cardPrinting.missingSince} IS NULL`;
+// Whether a printing in scope is one players see. Scryfall no longer lists a missing one.
+export function isShownPrinting(printing: {
+  contentWarning: SQLWrapper;
+  missingSince: SQLWrapper;
+}): SQL {
+  return sql`NOT ${printing.contentWarning} AND ${printing.missingSince} IS NULL`;
+}
+
+export const isShown = isShownPrinting(cardPrinting);
+
+// Which printing a set and number name when several share them: an English one, then the
+// newest, then the lowest Scryfall ID, so a deck list and a card's page name the same one.
+export const sharedNumberOrder = sql`(${cardPrinting.lang} = 'en') DESC,
+  ${cardPrinting.releasedAt} DESC, ${cardPrinting.scryfallId}`;
 
 export function cardKeyOf(oracleId: SQLWrapper, printingId: SQLWrapper): SQL {
   return sql`COALESCE(${oracleId}, ${printingId})`;

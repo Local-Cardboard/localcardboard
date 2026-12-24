@@ -448,7 +448,7 @@ class Query {
       first = dayOfIso(period.first);
       last = dayOfIso(period.last);
     }
-    if (first === null || last === null) return constant(NUL);
+    if (first === null || last === null) return constant(F);
     return { op: "date", cmp: term.comparison, first, last };
   }
 

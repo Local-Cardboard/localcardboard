@@ -52,7 +52,6 @@ describe("a printing Scryfall could send tomorrow", () => {
       printings: [
         ...searchLines,
         oddBolt({ name: "Fire\u00a0+Ice" }),
-        oddBolt({ name: "Lim-Du\u0302l's Vault" }),
         oddBolt({ name: "\ua7ce Rune" }),
         oddBolt({ name: "Bear Keyword", keywords: ["Bj\u00f8rn"] }),
         tabKeyword,
@@ -91,10 +90,6 @@ describe("a printing Scryfall could send tomorrow", () => {
 
   it.fails("is found by its exact name when that holds a no-break space", async () => {
     expect((await found('!"Fire\u00a0+Ice"')).names).toEqual(["Fire\u00a0+Ice"]);
-  });
-
-  it.fails("is found by its name in quotes when its accents are separate marks", async () => {
-    expect((await found('"Lim-Dûl\'s Vault"')).names).toEqual(["Lim-Du\u0302l's Vault"]);
   });
 
   // Node knows Unicode 17 and Postgres 18's pg_c_utf8 Unicode 16, so only Node lowers the

@@ -49,11 +49,13 @@ const printingSpec = fc.record({
   card: fc.nat(40),
   idOrder: fc.nat(0xffff),
   place: each(...SETS.map(({ code, id }) => [code, id ?? setIdFor(code)] as const)),
-  // A number of its own, as the daemon and Postgres sort numbers with no digits apart.
+  // Some have no digits, and some share a set and a number with another.
   number: each(
     (n: number) => `${n}`,
     (n: number) => `${n}s`,
     (n: number) => `J22-${n}`,
+    (n: number) => `${n}`.replaceAll(/\d/g, (digit) => "ABCDEFGHIJ"[Number(digit)]!),
+    () => "7",
   ),
   missing: often(false, false, true),
   // Two cards on one printing, which has no oracle ID.

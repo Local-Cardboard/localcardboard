@@ -163,10 +163,14 @@ export function phraseAsMatched(value: string): string | null {
 // A name with its capitals and Æ folded, as Scryfall folds them for a quoted phrase:
 // "ÆTHER VIAL" finds Aether Vial, and "lim-dul" finds no Lim-Dûl (#617). pg_c_utf8 lowers
 // every alphabet's capitals, one letter at a time, whatever the database's locale. Plain
-// lower() in a database whose locale is C leaves Û and Æ alone (LCB-159). The search
-// daemon's snapshot folds names with this too.
+// lower() in a database whose locale is C leaves Û and Æ alone (LCB-159). Composed first,
+// as phraseAsMatched composes what is typed; a name of ASCII alone, a byte a letter, is
+// composed already, and normalize() is slow. The search daemon's snapshot folds names with
+// this too.
 export function phraseCaseFolded(text: SQL): SQL {
-  return sql`replace(lower(${text} COLLATE pg_c_utf8), 'æ', 'ae')`;
+  const composed = sql`CASE WHEN octet_length(${text}) = length(${text}) THEN ${text}
+    ELSE normalize(${text}, NFC) END`;
+  return sql`replace(lower((${composed}) COLLATE pg_c_utf8), 'æ', 'ae')`;
 }
 
 // A typed quoted phrase folded as phraseCaseFolded folds a name. Postgres and the search
