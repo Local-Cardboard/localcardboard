@@ -62,6 +62,31 @@ describe("open at a moment", () => {
     expect(openAt(weekend, new Date("2026-03-08T16:30:00Z"))).toBe("open"); // 11:30 CDT
   });
 
+  it("opens and closes once in the hour that comes twice when the clocks go back", () => {
+    const weekdays = { mon: [], tue: [], wed: [], thu: [], fri: [] };
+    const night = (hours: Pick<NonNullable<Schedule["hours"]>, "sat" | "sun">) =>
+      // 1:15 and 1:45 CDT, then both again in CST, on Sunday Nov 1, 2026.
+      ["06:15", "06:45", "07:15", "07:45"].map((time) =>
+        openAt(
+          { timeZone: "America/Chicago", hours: { ...weekdays, ...hours } },
+          new Date(`2026-11-01T${time}:00Z`),
+        ),
+      );
+    expect(night({ sat: [["12:00", "01:30"]], sun: [] })).toEqual([
+      "open",
+      "closed",
+      "closed",
+      "closed",
+    ]);
+    expect(night({ sat: [["12:00", "02:00"]], sun: [] })).toEqual(["open", "open", "open", "open"]);
+    expect(night({ sat: [], sun: [["01:30", "05:00"]] })).toEqual([
+      "closed",
+      "open",
+      "open",
+      "open",
+    ]);
+  });
+
   it("doesn't know for a shop with no hours", () => {
     const unlisted: Schedule = { timeZone: "America/Chicago" };
     expect(openAt(unlisted, new Date("2026-11-04T21:00:00Z"))).toBe("unknown");
