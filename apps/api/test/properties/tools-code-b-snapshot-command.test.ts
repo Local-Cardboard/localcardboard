@@ -17,6 +17,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import fc from "fast-check";
+import { Client } from "pg";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as closedSql from "@/db/search/closed-sql";
 import * as importCommand from "@/imports/command";
@@ -220,6 +221,9 @@ describe("the files a command reads when none is named", () => {
       return { status: 9 };
     }) as typeof childProcess.spawnSync);
     syncBuiltinESMExports();
+    // It asks the database for its locale before it starts drizzle-kit.
+    vi.spyOn(Client.prototype, "connect").mockReturnValue();
+    vi.spyOn(Client.prototype, "query").mockReturnValue({ rows: [{ lowers: true }] } as never);
     const folders = [REPOSITORY, API, join(REPOSITORY, "apps/web"), folder, "/"];
     try {
       process.argv = argv.slice(0, 2);

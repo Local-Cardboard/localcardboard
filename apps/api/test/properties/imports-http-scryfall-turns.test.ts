@@ -120,8 +120,8 @@ const waitForTurns = fc.record({
     fc.constantFrom(0, -1, -25, -250, -300, -1000, -MINUTE, 1, 49, 50, 51, TURN, 5000),
     { maxLength: 40 },
   ),
-  // Whether removing a file no one can use takes a step of its own. A process that is slow
-  // to do so has already read the folder, so it misses a pause made meanwhile.
+  // Whether removing a file no one can use takes a step of its own, in which another process
+  // can write a pause.
   slowToClear: fc.boolean(),
   // Files left by processes that stopped, or from before the machine restarted.
   leftTurns: fc.array(fc.integer({ min: -3, max: 6 }), { maxLength: 4 }),
@@ -179,7 +179,14 @@ async function takeTurns(wait: Wait) {
           }
           const asked = machine.now();
           await paces[process]!.pause(each);
-          pausedUntil.push(asked + Math.min(each, MINUTE));
+          const held = Math.min(each, MINUTE);
+          // A pause over a minute ahead is from before a restart, and is removed. A new one that
+          // ends in that very millisecond can go with it.
+          const lost = wait.leftPauses.some((left) => {
+            const writtenAt = wait.start + left - held;
+            return left > MINUTE && writtenAt >= asked && writtenAt <= machine.now();
+          });
+          if (!lost) pausedUntil.push(asked + held);
         }
       }),
       () => {
@@ -215,7 +222,7 @@ describe("the turns every process on this machine takes for Scryfall", () => {
       fc.asyncProperty(waitForTurns, async (input) => {
         const { sent, early, asked } = await takeTurns(input);
         expect(closestPair(sent), `sent at ${sent.join(", ")}`).toBeGreaterThanOrEqual(SECOND);
-        if (!input.slowToClear) expect(early, "sent during a pause").toEqual([]);
+        expect(early, "sent during a pause").toEqual([]);
         expect(sent).toHaveLength(asked);
       }),
       {
@@ -228,6 +235,32 @@ describe("the turns every process on this machine takes for Scryfall", () => {
             wait({
               callers: [{ process: 0, at: 49, does: ["send", "send"] }],
               timerErrors: [-300],
+            }),
+          ],
+          // A pause written while a process about to send removes an old turn.
+          [
+            wait({
+              callers: [
+                { process: 0, at: 0, does: ["send"] },
+                { process: 1, at: TURN + 1, does: [30_000] },
+              ],
+              order: [0, 0, 0, 0, 1],
+              slowToClear: true,
+              leftTurns: [0],
+            }),
+          ],
+          // A pause that ends in the same millisecond as one being removed.
+          [
+            wait({
+              callers: ["send", MINUTE, "send", "send"].map((each) => ({
+                process: 0,
+                at: 0,
+                does: each === "send" ? [each] : [each, "send"],
+              })) as Wait["callers"],
+              order: [0, 0, 0, 1, 4, 1],
+              slowness: [0, 0, 1],
+              slowToClear: true,
+              leftPauses: [MINUTE + 1],
             }),
           ],
         ],

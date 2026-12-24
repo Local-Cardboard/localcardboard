@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/client";
+import { applyRulings, RULING_STAGING } from "@/db/rulings";
 import { cardRulings, importRun, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import {
@@ -211,22 +212,29 @@ describe("the symbols an import asks for", () => {
 describe("runs of the set symbol import", () => {
   const names = Array.from({ length: 11 }, (_, i) => `s${String(i).padStart(2, "0")}`);
 
-  // A run stops after ten problems. Of 11 names, the first nine or every second one fail
-  // (full: each of the 2,048 sets of names).
-  it("store each symbol that fewer than ten failing ones sort before", async () => {
+  // A run stops after ten problems, and the next starts with those that haven't failed. Of 11
+  // names, the first nine, every second one or the first ten fail (full: each of the 2,048
+  // sets of names).
+  it("store each symbol that fewer than ten failing ones sort before, and the rest a night later", async () => {
     await loadSets(database, setsWithSymbols(names.map(symbolAddress)));
-    const failing = full ? Array.from({ length: 2 ** 11 }, (_, i) => i) : [0x1ff, 0x555];
+    const failing = full ? Array.from({ length: 2 ** 11 }, (_, i) => i) : [0x1ff, 0x555, 0x3ff];
     for (const chosen of failing) {
       const fails = (name: string) => (chosen >> names.indexOf(name)) & 1;
       await database.rows(sql`TRUNCATE set_symbol, import_run`);
-      await fakeSymbolHost(database.db, (name) =>
+      const { load } = fakeSymbolHost(database.db, (name) =>
         fails(name) ? noSuchSymbol() : symbolReply("<svg ></svg>"),
-      ).load();
-      const stored = await database.db.select({ name: setSymbol.name }).from(setSymbol);
+      );
+      const stored = async () => {
+        const symbols = await database.db.select({ name: setSymbol.name }).from(setSymbol);
+        return symbols.map(({ name }) => name).toSorted();
+      };
       const within = names.filter(
         (name, i) => !fails(name) && names.slice(0, i).filter(fails).length < 10,
       );
-      expect(stored.map(({ name }) => name).toSorted()).toEqual(within);
+      await load();
+      expect(await stored()).toEqual(within);
+      await load();
+      expect(await stored()).toEqual(names.filter((name) => !fails(name)));
     }
   }, 300_000);
 
@@ -550,7 +558,8 @@ describe("a run's log", () => {
 describe("saving a rulings file", () => {
   // Every pair of a card's stored rulings and its lines in the next file: any of three
   // (full: four) rulings, two of them on one date, in any order. Each pair has a card of its
-  // own in one import, as a card's row depends on its own lines alone. No line repeats.
+  // own in one import, as a card's row depends on its own lines alone. Each card's first line
+  // comes again after its last.
   it("ends at the file's own content and does nothing the second time", async () => {
     const rulings = [
       { publishedAt: "2020-01-01", source: "wotc", text: "B" },
@@ -562,9 +571,10 @@ describe("saving a rulings file", () => {
     const pairs = lists(arrangements(rulings), 2);
     // A card's lines are far apart in the file.
     const file = (side: 0 | 1) =>
-      rulings.flatMap((_, place) =>
+      Array.from({ length: rulings.length + 1 }).flatMap((_, place) =>
         pairs.flatMap((pair, card) => {
-          const one = pair[side]![place];
+          const own = pair[side]!;
+          const one = place === own.length ? own[0] : own[place];
           if (!one) return [];
           const { text, source, publishedAt: published_at } = one;
           return [rulingLine(syntheticId(card), text, { source, published_at })];
@@ -603,6 +613,44 @@ describe("saving a rulings file", () => {
     expect(await load(3, file(1))).toMatchObject({ counts: nothing });
     expect(await stored()).toEqual(expected(1));
   }, 60_000);
+
+  // Every pair of a card's stored rulings and its readable lines in the next file, any of
+  // three rulings in any order, with and without an odd line that names the card. All save at
+  // once, past the ten odd lines a run may have, as that limit is the reader's.
+  it("leaves a card with an odd line as it was, and every other as its lines say", async () => {
+    const rulings = ["A", "B", "C"].map((text, day) => ({
+      ...{ publishedAt: `2020-01-0${day + 1}`, source: "wotc" as const, text },
+    }));
+    const cases = lists(arrangements(rulings), 2).flatMap(([before, after]) =>
+      [true, false].map((odd) => ({ before: before!, after: after!, odd })),
+    );
+    const byDate = (list: typeof rulings) =>
+      list.toSorted((a, b) => (a.publishedAt < b.publishedAt ? -1 : 1));
+    const save = (side: "before" | "after") =>
+      database.db.transaction(async (tx) => {
+        await createStaging(tx, RULING_STAGING);
+        const lines = cases.flatMap((one, card) =>
+          one[side].map((ruling, place) => [place, syntheticId(card), JSON.stringify(ruling)]),
+        );
+        await insertRows(tx, RULING_STAGING.rulings, lines);
+        const oddRecords = cases.flatMap(({ odd }, card) =>
+          odd && side === "after"
+            ? [{ file: "rulings", line: 1, id: syntheticId(card), problem: "odd" }]
+            : [],
+        );
+        return applyRulings(tx, { allowMissing: true, oddRecords });
+      });
+    await save("before");
+    await save("after");
+    const stored = new Map(
+      (await database.db.select().from(cardRulings)).map((row) => [row.oracleId, row.rulings]),
+    );
+    for (const [card, { before, after, odd }] of cases.entries()) {
+      const want = byDate(odd ? before : after);
+      expect(stored.get(syntheticId(card)) ?? [], JSON.stringify(cases[card])).toEqual(want);
+    }
+    expect(cases).toHaveLength(512);
+  });
 
   // The brake compares how many rulings there are, not which (docs/agents/database.md).
   it("goes on when a file rewords every ruling", async () => {

@@ -1,4 +1,5 @@
 import { hash } from "node:crypto";
+import type { z } from "zod";
 import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
@@ -11,8 +12,9 @@ export interface StagedPrinting {
 
 // What prints, sets and is:unique read of a printing the import skips as not in paper,
 // as Scryfall counts those too (research note §2, "Print counts").
-// The oracle ID is missing only on a reversible card. The set ID tells
-// whether its own set is a paper one, as its code may be another set's.
+// The oracle ID is a reversible card's sides' when they agree, and null when they don't.
+// card_printing.oracle_id is null too when they write one ID in different capitals. The set
+// ID tells whether its own set is a paper one, as its code may be another set's.
 export interface DigitalPrinting {
   id: string;
   oracleId: string | null;
@@ -27,12 +29,20 @@ export type PrintingLineResult =
       printing: StagedPrinting;
       hasTcgplayerProductId: boolean;
       keywords: string[];
+      // The code the file gives its set, for the --check report.
       set: string;
     }
   | { kind: "digital"; keywords: string[]; printing: DigitalPrinting }
   | { kind: "odd"; odd: Omit<OddRecord, "file"> };
 
-export function processPrintingLine(line: string, lineNumber: number): PrintingLineResult {
+/** The code the set list gives each set, by set ID in lower case. */
+export type SetCodes = ReadonlyMap<string, string>;
+
+export function processPrintingLine(
+  line: string,
+  lineNumber: number,
+  setCodes?: SetCodes,
+): PrintingLineResult {
   let value: unknown;
   try {
     value = JSON.parse(line);
@@ -59,17 +69,21 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
     kind: "odd",
     odd: { line: lineNumber, id, problem },
   });
+  // The set list can hold a set's new code before the card file does. A printing belongs to
+  // its set by ID, but search finds a set's printings by its code.
+  const setId = printing.set_id.toLowerCase();
+  const set = setCodes?.get(setId) ?? printing.set;
   if (printing.digital || !printing.games.includes("paper")) {
-    const problem = unstorableText({ keywords: printing.keywords, set: printing.set });
+    const problem = unstorableText({ keywords: printing.keywords, set });
     if (problem) return unstorable(problem);
     return {
       kind: "digital",
       keywords: printing.keywords,
       printing: {
         id,
-        oracleId: printing.oracle_id?.toLowerCase() ?? null,
-        set: printing.set,
-        setId: printing.set_id.toLowerCase(),
+        oracleId: oracleIdOf(printing),
+        set,
+        setId,
         variation: printing.variation ?? false,
       },
     };
@@ -77,7 +91,7 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
 
   // Scryfall's prices go stale within a day and ours come from MTGJSON; the
   // purchase links point at online stores. Neither is kept.
-  const kept: Record<string, unknown> = { ...printing, id };
+  const kept: Record<string, unknown> = { ...printing, id, set };
   delete kept.prices;
   delete kept.purchase_uris;
   const json = JSON.stringify(kept);
@@ -91,6 +105,12 @@ export function processPrintingLine(line: string, lineNumber: number): PrintingL
     keywords: printing.keywords,
     set: printing.set,
   };
+}
+
+function oracleIdOf({ oracle_id, card_faces }: z.infer<typeof printingShape>): string | null {
+  if (oracle_id) return oracle_id.toLowerCase();
+  const [front, back] = (card_faces ?? []).map((face) => face.oracle_id?.toLowerCase());
+  return card_faces?.length === 2 && front && front === back ? front : null;
 }
 
 type Counted =
@@ -163,7 +183,11 @@ export class PrintingTally {
     return true;
   }
 
-  async settle(lines: () => AsyncIterable<string>, file: string): Promise<void> {
+  async settle(
+    lines: () => AsyncIterable<string>,
+    file: string,
+    setCodes?: SetCodes,
+  ): Promise<void> {
     if (this.unsettled.size === 0) return;
     const wanted = new Set(this.repeatLines);
     for (const id of this.unsettled) wanted.add(this.firstLines.get(id)!);
@@ -174,7 +198,7 @@ export class PrintingTally {
       if (text.trim() === "") continue;
       line += 1;
       if (!wanted.has(line)) continue;
-      const result = processPrintingLine(text, line);
+      const result = processPrintingLine(text, line, setCodes);
       if (result.kind === "odd") continue;
       const { id } = result.printing;
       const digest = hash("sha256", storedOf(result), "base64");
@@ -227,12 +251,13 @@ export type ReadingCounts = ReturnType<PrintingTally["summary"]>;
 export async function* readPrintings(
   path: string,
   tally: PrintingTally,
+  setCodes?: SetCodes,
 ): AsyncGenerator<StagedPrinting> {
   const file = fileName(path);
   for await (const line of gzipLines(path)) {
     if (line.trim() === "") continue;
     tally.lines += 1;
-    const result = processPrintingLine(line, tally.lines);
+    const result = processPrintingLine(line, tally.lines, setCodes);
     if (result.kind === "odd") {
       tally.addOdd({ file, ...result.odd });
       continue;
@@ -240,7 +265,7 @@ export async function* readPrintings(
     const first = tally.addRead(result.printing.id, tally.lines, countedOf(result));
     if (first && result.kind === "printing") yield result.printing;
   }
-  await tally.settle(() => gzipLines(path), file);
+  await tally.settle(() => gzipLines(path), file, setCodes);
 }
 
 type PassedLine = Exclude<PrintingLineResult, { kind: "odd" }>;

@@ -49,6 +49,8 @@ const endless = Array.from({ length: ENDLESS }, () => piece);
 async function importFrom(replies: Record<string, () => Response>) {
   await database.rows(sql`DELETE FROM card_set`);
   await database.rows(sql`DELETE FROM set_symbol`);
+  // A symbol that failed in a run before is asked for last.
+  await database.rows(sql`DELETE FROM import_run`);
   await loadSets(
     database,
     Object.keys(replies).map((name, i) =>
@@ -84,18 +86,20 @@ interface Body {
   start: "" | "\ufeff";
   // An SVG, one with text Postgres can't store, or none.
   holds: "<svg>" | "<svg>\0" | "<sv";
+  // What its last bytes are: an SVG's end, or nothing.
+  end: "</svg>" | "</svg>\n" | "";
   // A byte that is no UTF-8, at the end.
   broken: boolean;
   cuts: number[];
 }
-function bytesOf({ bytes, letter, start, holds, broken }: Body): Uint8Array {
+function bytesOf({ bytes, letter, start, holds, end, broken }: Body): Uint8Array {
   const head = start + holds;
-  const room = Math.max(0, bytes - Buffer.byteLength(head));
+  const room = Math.max(0, bytes - Buffer.byteLength(head + end));
   const letters = letter.repeat(Math.floor(room / Buffer.byteLength(letter)));
   const whole = Buffer.from(
-    head + letters.padEnd(letters.length + (room % Buffer.byteLength(letter))),
+    head + letters.padEnd(letters.length + (room % Buffer.byteLength(letter))) + end,
   );
-  if (broken && bytes > 0) whole[bytes - 1] = 0xc3;
+  if (broken) whole[Math.min(bytes, whole.length) >> 1] = 0xc3;
   return new Uint8Array(whole.subarray(0, bytes));
 }
 
@@ -103,10 +107,11 @@ describe("the body of a set's symbol", () => {
   // The whole reply was once held before its size was looked at, in characters (#1167).
   it("is saved as it reads whole when it has 500,000 bytes or fewer, and is stopped at once when it has more", async () => {
     const bodies = fc.record<Body>({
-      bytes: fc.constantFrom(0, 1, 8, 30, 499_999, 500_000, 500_001, 500_001, 1_400_000),
+      bytes: fc.constantFrom(0, 1, 8, 13, 30, 499_999, 500_000, 500_001, 500_001, 1_400_000),
       letter: fc.constantFrom("a", "é", "€", "\u{1f409}"),
       start: fc.constantFrom("", "", "\ufeff"),
       holds: fc.constantFrom("<svg>", "<svg>", "<svg>", "<svg>", "<svg>\0", "<sv"),
+      end: fc.constantFrom("</svg>", "</svg>", "</svg>\n", ""),
       broken: fc.constantFrom(false, false, false, true),
       cuts: fc.array(fc.double({ min: 0, max: 1, noNaN: true }), { maxLength: 5 }),
     });
@@ -125,9 +130,12 @@ describe("the body of a set's symbol", () => {
         });
 
         const text = await new Response(whole.slice()).text();
-        let problem: string | undefined;
+        let problem: unknown;
         if (whole.length > LIMIT) problem = `larger than ${LIMIT} bytes`;
+        // Half a letter, which a lenient reader would store as a question mark.
+        else if (text.includes("\ufffd")) problem = expect.stringContaining("utf-8");
         else if (!text.includes("<svg>")) problem = "holds no <svg>";
+        else if (!text.trimEnd().endsWith("</svg>")) problem = "is cut short";
         else if (text.includes("\0")) {
           problem = "has U+0000 or half of a surrogate pair, which Postgres can't store";
         }
@@ -154,6 +162,7 @@ describe("the body of a set's symbol", () => {
               letter: "\u{1f409}",
               start: "",
               holds: "<svg>",
+              end: "</svg>",
               broken: false,
               cuts: [0.2, 0.4, 0.6],
             },
@@ -164,10 +173,12 @@ describe("the body of a set's symbol", () => {
   });
 });
 
-const RIGHT = ["image/svg+xml", "image/svg+xml; charset=utf-8", " image/svg+xml ;charset=x"];
-// Not image/svg+xml in capitals, which the import refuses, nor an empty type, which its
-// message leaves blank. Scryfall sends neither.
+const RIGHT = [
+  ...["image/svg+xml", "image/svg+xml; charset=utf-8", " image/svg+xml ;charset=x"],
+  "IMAGE/SVG+XML",
+];
 const WRONG = {
+  "": "no type",
   "text/html": "text/html",
   "text/html; charset=utf-8": "text/html",
   "application/octet-stream": "application/octet-stream",

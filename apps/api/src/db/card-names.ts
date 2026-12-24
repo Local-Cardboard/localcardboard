@@ -142,7 +142,11 @@ const KEYS_PER_INSERT = 50_000;
 // and never waits.
 export async function rebuildCardNameIndex(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
+    // An import has only just stored the printings, so Postgres can think there are none. With
+    // nested loops it would then group them all again for each name, which can take over an hour.
+    await tx.execute(sql`SET LOCAL enable_nestloop = off`);
     const index = indexRows(await rows<NameSource>(tx, nameSources));
+    await tx.execute(sql`SET LOCAL enable_nestloop TO DEFAULT`);
     for (const table of [cardNameIndex, cardNameVocab, cardNameVkey, cardNameMwkey]) {
       await tx.execute(sql`DELETE FROM ${table}`);
     }

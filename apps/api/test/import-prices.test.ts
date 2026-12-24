@@ -6,7 +6,7 @@ import { MtgjsonTally } from "@/lib/mtgjson/csv";
 import { checkPrices, importPrices, type PriceImportOptions } from "@/lib/mtgjson/import";
 import { importScryfall } from "@/lib/scryfall/import";
 import { resetScryfall } from "./db";
-import { expectPublication, withTestDatabase } from "./import-helpers";
+import { dayAfter, expectPublication, withTestDatabase } from "./import-helpers";
 import {
   cardIdentifierLines,
   EXPECTED_PRICES,
@@ -23,7 +23,13 @@ import {
   tokenIdentifierLines,
   uuids,
 } from "./mtgjson-fixtures";
-import { fakeScryfall, ids } from "./scryfall-fixtures";
+import {
+  fakeScryfall,
+  fixtureLines,
+  ids,
+  syntheticId,
+  syntheticPrinting,
+} from "./scryfall-fixtures";
 
 const database = withTestDatabase();
 const resetPrices = async () => {
@@ -239,6 +245,19 @@ describe("importPrices", () => {
         "but Meta.json says 2026-10-29. MTGJSON may be partway through publishing",
       );
       expect(await storedPrices()).toEqual(before);
+    });
+
+    // Prices are never replaced by older ones, so a build from 2999 would keep every later one out.
+    it("fails when the build is dated ahead of time, with --force too, and loads the next one", async () => {
+      const { fake, before } = await loaded();
+      nextBuild(fake, "2999-01-01");
+      expect(await fail(fake)).toContain("over a day in the future");
+      expect(await fail(fake, { force: true })).toContain("over a day in the future");
+      expect(await storedPrices()).toEqual(before);
+
+      nextBuild(fake, "2026-10-29");
+      await load(fake);
+      expect(priceOf(await storedPrices(), ids.bolt, "nonfoil")?.priceDate).toBe("2026-10-29");
     });
 
     it("fails when a download never matches its published checksum", async () => {
@@ -774,5 +793,143 @@ describe("checkPrices (--check)", () => {
     ]);
     expect(fake.requests.every((r) => r.userAgent === userAgent)).toBe(true);
     expect(fake.requests.map((r) => r.accept)).toEqual(Array.from({ length: 8 }, () => "*/*"));
+  });
+});
+
+// MTGJSON builds once a day, and a card import can add a printing or a finish after the day's
+// build has loaded.
+describe("importPrices: a build that loaded before a card import", () => {
+  const [plain, another] = [syntheticId(4), syntheticId(5)];
+  const [plainUuid, anotherUuid] = [syntheticId(0xb01), syntheticId(0xb02)];
+  // The printing comes in nonfoil only until its line says otherwise.
+  const plainLine = (changes = {}) => syntheticPrinting(4, { finishes: ["nonfoil"], ...changes });
+  const cards = fakeScryfall();
+  async function importCards(lines: string[]) {
+    Object.assign(cards.state, {
+      updatedAt: dayAfter(cards.state.updatedAt),
+      lines: [...fixtureLines, ...lines],
+    });
+    const outcome = await importScryfall({ db: database.db, client: clientFor(cards) });
+    if (outcome.status !== "succeeded") throw new Error(`the card import: ${outcome.status}`);
+  }
+  // The day's build, with prices for the printing in both finishes and for another printing.
+  const build = () =>
+    fakeMtgjson({
+      prices: [
+        ...priceLines,
+        priceRow({ uuid: plainUuid, price: "1.00" }),
+        priceRow({ uuid: plainUuid, finish: "foil", price: "2.00" }),
+        priceRow({ uuid: anotherUuid, price: "3.00" }),
+      ],
+      cardIdentifiers: [
+        ...cardIdentifierLines,
+        identifierRow({ uuid: plainUuid, scryfallId: plain }),
+        identifierRow({ uuid: anotherUuid, scryfallId: another }),
+      ],
+    });
+  // Whether a run asked for more than which build there is.
+  const downloads = (fake: Fake) =>
+    fake.requests.splice(0).some(({ url }) => url.endsWith("cardPrices.csv.gz"));
+  async function skips(fake: Fake) {
+    fake.requests.length = 0;
+    expect(await run(fake)).toMatchObject({ status: "unchanged" });
+    expect(downloads(fake)).toBe(false);
+  }
+
+  beforeEach(async () => {
+    await database.rows(sql`DELETE FROM card_printing WHERE scryfall_id IN (${plain}, ${another})`);
+  });
+
+  it("is read again once when the import added a printing, and prices it", async () => {
+    const fake = build();
+    await load(fake);
+    await skips(fake);
+
+    await importCards([plainLine()]);
+    const { counts } = await load(fake);
+    expect(counts).toMatchObject({
+      ...{ readAgain: true, added: 1, changed: 0, redated: 0 },
+      ...{ finishNotOnPrinting: 1, notInCatalogue: 1 },
+    });
+    expect((await priceTable())[plain]).toEqual({ nonfoil: "1.00" });
+    expect((await runs()).at(-1)!.counts).toMatchObject({ readAgain: true });
+    await skips(fake);
+  });
+
+  it("is read again once when the import added a finish to a printing", async () => {
+    await importCards([plainLine()]);
+    const fake = build();
+    expect((await load(fake)).counts).not.toHaveProperty("readAgain");
+
+    await importCards([plainLine({ finishes: ["foil", "nonfoil"] })]);
+    expect((await load(fake)).counts).toMatchObject({ readAgain: true, added: 1 });
+    expect((await priceTable())[plain]).toEqual({ nonfoil: "1.00", foil: "2.00" });
+    await skips(fake);
+  });
+
+  it("is read again only once when it has no price for what the import added", async () => {
+    const fake = fakeMtgjson();
+    await load(fake);
+    await importCards([plainLine()]);
+    expect((await load(fake)).counts).toMatchObject({ readAgain: true, added: 0 });
+    await skips(fake);
+    await skips(fake);
+  });
+
+  it("is left alone when the import only changed, dropped or returned a printing, or dropped a finish", async () => {
+    await importCards([plainLine({ finishes: ["foil", "nonfoil"] })]);
+    const fake = build();
+    await load(fake);
+    await importCards([plainLine({ artist: "Someone else" })]);
+    await skips(fake);
+    await importCards([]);
+    await skips(fake);
+    await importCards([plainLine()]);
+    await skips(fake);
+  });
+
+  it("is read by the next run when reading it again failed", async () => {
+    const fake = build();
+    await load(fake);
+    await importCards([plainLine()]);
+    fake.state.badChecksumFor = "csv/cardPrices.csv.gz";
+    expect(await fail(fake)).toContain("gave up after 4 tries");
+    expect((await runs()).at(-1)).toMatchObject({ status: "failed", counts: { readAgain: true } });
+
+    fake.state.badChecksumFor = undefined;
+    expect((await load(fake)).counts).toMatchObject({ readAgain: true, added: 1 });
+    await skips(fake);
+  });
+
+  it("is read once more when an older version loaded it, whatever that version saw", async () => {
+    await importCards([plainLine()]);
+    const fake = build();
+    await load(fake);
+    await skips(fake);
+    await importCards([plainLine({ finishes: ["foil", "nonfoil"] })]);
+    // An older version logged neither the card import it saw nor a finish that one gained.
+    await database.rows(sql`UPDATE import_run SET counts = counts - 'cardRun' - 'gainedFinish'`);
+    expect((await load(fake)).counts).toMatchObject({ readAgain: true, added: 1 });
+    await skips(fake);
+  });
+
+  it("is not read again when a newer build has loaded since", async () => {
+    const fake = build();
+    nextBuild(fake, "2026-10-29");
+    await load(fake);
+    await importCards([plainLine()]);
+    nextBuild(fake, FIXTURE_DATE, priceLines);
+    await skips(fake);
+  });
+
+  it("holds what MTGJSON has corrected since, when it is read again", async () => {
+    const fake = build();
+    await load(fake);
+    await importCards([plainLine()]);
+    fake.state.prices = fake.state.prices.map((line) =>
+      isBoltNonfoil(line) ? priceRow({ uuid: uuids.bolt, price: "5.00" }) : line,
+    );
+    expect((await load(fake)).counts).toMatchObject({ readAgain: true, added: 1, changed: 1 });
+    expect(priceOf(await storedPrices(), ids.bolt, "nonfoil")?.price).toBe("5.00");
   });
 });

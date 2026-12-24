@@ -453,7 +453,7 @@ export const cardPrinting = pgTable(
     // keyword (kw:firststrike finds First strike). Folded from the
     // list's JSON text, as no built-in function folds each entry of a JSON list without
     // a subquery: the ", " between entries becomes a bar, and the shape check keeps
-    // bars, quotes and backslashes out of keywords.
+    // bars, quotes, backslashes and control characters out of keywords.
     foldedKeywords: text("folded_keywords")
       .notNull()
       .generatedAlwaysAs(

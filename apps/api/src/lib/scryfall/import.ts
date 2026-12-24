@@ -54,7 +54,8 @@ function scryfallReader(client: HttpClient) {
       withDownloadFolder("scryfall", async (folder) => {
         const path = join(folder, "default-cards.jsonl.gz");
         await client.download(file.uri, path, { bytes: file.listing.compressed_size });
-        await stagePrintings(stage, readPrintings(path, tally));
+        const setCodes = new Map(file.sets.map((set) => [set.id.toLowerCase(), set.code]));
+        await stagePrintings(stage, readPrintings(path, tally, setCodes));
       }),
   };
 }

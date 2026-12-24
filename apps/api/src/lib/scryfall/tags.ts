@@ -2,7 +2,7 @@ import { z } from "zod";
 import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
-import { isScryfallId, scryfallId, type BulkFileType, type TagKind } from "./shapes";
+import { isScryfallId, nameText, scryfallId, type BulkFileType, type TagKind } from "./shapes";
 
 export interface TagRead {
   id: string;
@@ -67,13 +67,13 @@ function tagLineShape(kind: TagKind) {
     .looseObject({
       object: z.literal("tag"),
       id: scryfallId,
-      slug: z.string().min(1),
-      label: z.string().min(1),
+      slug: nameText.min(1),
+      label: nameText.min(1),
       type: z.literal(file.lineType),
       description: z.string().nullish(),
       parent_ids: idList,
       child_ids: idList,
-      aliases: z.array(z.string()).nullish(),
+      aliases: z.array(nameText).nullish(),
       taggings: z.array(file.tagging),
     })
     .transform((line): TagRead => ({

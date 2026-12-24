@@ -228,8 +228,7 @@ describe("a keyword", () => {
   const generated = getColumns(cardPrinting).foldedKeywords.generated!.as as SQL;
   const storedList = (list: SQL) =>
     sql`(SELECT ${generated} FROM (SELECT jsonb_build_object('keywords', ${list}) AS data) AS row)`;
-  // The shape check refuses a bar, a quote and a backslash. It takes a control character,
-  // which JSON writes as an escape (test/counterexamples/schema.test.ts).
+  // The shape check refuses a bar, a quote, a backslash and a control character.
   const allowed = points.filter(
     (point) => point >= 0x20 && !'|"\\'.includes(String.fromCodePoint(point)),
   );

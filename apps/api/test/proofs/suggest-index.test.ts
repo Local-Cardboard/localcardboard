@@ -110,7 +110,7 @@ describe("the card name index", () => {
           database.db.transaction((tx) => work(watched(tx))),
       };
       await rebuildCardNameIndex(whole as unknown as Db);
-      expect(seen).toBe(9);
+      expect(seen).toBe(11);
       const [index, answer] = await read();
       expect(index).not.toBe(before[0]);
       expect(answer).toMatchObject({ names: [{ name: "Solrin Gale" }, { name: "Sul Ring" }] });

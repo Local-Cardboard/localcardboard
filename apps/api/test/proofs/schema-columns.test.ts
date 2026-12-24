@@ -314,8 +314,8 @@ describe("reminder text", () => {
 
 describe("a printed stat", () => {
   // Every text of up to 4 characters (6 with LCB_PROOFS=full, 1,948,717 texts) over those a
-  // stat or a number holds. Past 131,072 digits the number fails the import
-  // (test/counterexamples/schema.test.ts).
+  // stat or a number holds. The shape check refuses one over 100 bytes, as a number of more
+  // than 131,072 digits would fail the import.
   const longest = full ? 6 : 4;
   const symbols = ["0", "1", "+", "-", ".", "*", "X", "?", "²", "∞", "e"];
   const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
