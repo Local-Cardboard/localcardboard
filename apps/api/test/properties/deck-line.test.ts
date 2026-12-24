@@ -178,16 +178,17 @@ const together = (count: number, takes: Takes): Post[] =>
 interface Line {
   running: Set<number>;
   waiting: Set<number>;
-  lastEnd: number;
+  // When a check last ended, or when the line last filled from empty.
+  lastProgress: number;
 }
 
 /** Follows the events in order, with the line just before each and before its moment. */
 function* follow(events: Event[]) {
-  const line: Line = { running: new Set(), waiting: new Set(), lastEnd: -Infinity };
+  const line: Line = { running: new Set(), waiting: new Set(), lastProgress: -Infinity };
   const copy = (): Line => ({
     running: new Set(line.running),
     waiting: new Set(line.waiting),
-    lastEnd: line.lastEnd,
+    lastProgress: line.lastProgress,
   });
   let before = copy();
   let moment = 0;
@@ -195,12 +196,15 @@ function* follow(events: Event[]) {
     if (event.at > moment) before = copy();
     moment = event.at;
     yield { event, ...line, before };
-    if (event.kind === "arrives") line.waiting.add(event.post);
+    if (event.kind === "arrives") {
+      if (line.waiting.size === 0) line.lastProgress = event.at;
+      line.waiting.add(event.post);
+    }
     if (event.kind === "starts") line.running.add(event.post);
     if (event.kind === "starts" || event.kind === "answered") line.waiting.delete(event.post);
     if (event.kind === "ends") {
       line.running.delete(event.post);
-      line.lastEnd = event.at;
+      line.lastProgress = event.at;
     }
   }
 }
@@ -263,7 +267,7 @@ describe("the line for deck checks", () => {
             const why = {
               full: waited === 0 && waiting.size > LINE,
               tooLong: waited === LONGEST_WAIT,
-              stalled: waited > 0 && at - before.lastEnd >= LONGEST_STALL,
+              stalled: waited > 0 && at - before.lastProgress >= LONGEST_STALL,
               left: waited === posts[post]!.leavesAfter,
             };
             expect(Object.values(why)).toContain(true);
