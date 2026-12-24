@@ -1,13 +1,13 @@
 -- A card is a joke card only by a printing players see, not by one Scryfall has dropped.
 -- card_name reads that rule. The joke index gains the two columns that say which printings
--- those are, so a search still reads the index alone. The flavour name index also takes the
--- faces' names when the card's own is empty. card_name's indexes, which drizzle-kit can't
--- declare on a view, are made again as their own migrations made them.
+-- those are, so a search still reads the index alone. A new flavour name index also takes the
+-- faces' names when the card's own is empty. The old one stays for the API it was made for,
+-- which runs until the release is switched, and again after a rollback. card_name's indexes,
+-- which drizzle-kit can't declare on a view, are made again as their own migrations made them.
 DROP MATERIALIZED VIEW "card_name";--> statement-breakpoint
 DROP INDEX "card_printing_joke_idx";--> statement-breakpoint
 CREATE INDEX "card_printing_joke_idx" ON "card_printing" ("oracle_id","set_id","set_code","type_line","security_stamp","layout","border_color","promo_types","content_warning","missing_since") WHERE ("legalities"->>'vintage') = 'not_legal';--> statement-breakpoint
-DROP INDEX "card_printing_folded_flavor_name_idx";--> statement-breakpoint
-CREATE INDEX "card_printing_folded_flavor_name_idx" ON "card_printing" USING gin ((CASE WHEN "present_fields" @> ARRAY['flavor_name']::text[] THEN regexp_replace(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(COALESCE(NULLIF("data"->>'flavor_name', ''), NULLIF(substr(COALESCE(' // ' || ("data"->'card_faces'->0->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->1->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->2->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->3->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->4->>'flavor_name'), ''), 5), '')), 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),
+CREATE INDEX "card_printing_flavor_name_idx" ON "card_printing" USING gin ((CASE WHEN "present_fields" @> ARRAY['flavor_name']::text[] THEN regexp_replace(lower(regexp_replace(normalize(regexp_replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(translate(COALESCE(NULLIF("data"->>'flavor_name', ''), NULLIF(substr(COALESCE(' // ' || ("data"->'card_faces'->0->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->1->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->2->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->3->>'flavor_name'), '') || COALESCE(' // ' || ("data"->'card_faces'->4->>'flavor_name'), ''), 5), '')), 'ðđøħıĸŀłŉŧÐĐØĦĿŁŦ', 'ddohikllntddohllt'), 'þ', 'th'), 'ß', 'ss'), 'ĳ', 'ij'), 'ŋ', 'ng'), 'œ', 'oe'), 'Þ', 'th'), 'ẞ', 'ss'), 'Ĳ', 'ij'), 'Ŋ', 'ng'), 'Œ', 'oe'), '[Ææ]', 'ae', 'g'), NFD),
     '[\u0300-\u036f]', '', 'g')), '[^a-z0-9]', '', 'g') END) gin_trgm_ops) WHERE "present_fields" @> ARRAY['flavor_name']::text[];--> statement-breakpoint
 CREATE MATERIALIZED VIEW "card_name" AS (
   WITH printing AS (

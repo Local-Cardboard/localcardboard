@@ -277,7 +277,7 @@ const keywordsLowered = unaccentedLower(sql`data->>'keywords'`);
 const flavorTexts = faceTexts("flavor_text");
 
 // A printing's flavour name as Scryfall's name words read it (#614; research note §2,
-// "Flavour names"). The folded flavour name index is built on `folded` where `present`,
+// "Flavour names"). The flavour name index is built on `folded` where `present`,
 // so a condition that spells either any other way misses it. `folded`
 // tests `present` first, from the row: Postgres may compute it, leaving `present` out,
 // for every printing another index returns.
@@ -291,11 +291,14 @@ export function flavorNameOf(printing: { data: SQLWrapper; presentFields: SQLWra
   const own = sql`NULLIF(${data}->>'flavor_name', '')`;
   const whole = sql`COALESCE(${own}, ${joinedFaces})`;
   const present = sql`${presentFields} @> ARRAY['flavor_name']::text[]`;
+  const foldedOf = (name: SQL) => sql`CASE WHEN ${present} THEN ${foldName(name)} END`;
   return {
     present,
     whole,
     front: sql`COALESCE(${own}, ${data}->'card_faces'->0->>'flavor_name')`,
-    folded: sql`CASE WHEN ${present} THEN ${foldName(whole)} END`,
+    folded: foldedOf(whole),
+    // As it was before an empty name of the card's own gave way to its faces' names.
+    foldedBefore: foldedOf(sql`COALESCE(${data}->>'flavor_name', ${joinedFaces})`),
   };
 }
 
@@ -600,8 +603,14 @@ export const cardPrinting = pgTable(
     index("card_printing_exact_names_idx")
       .using("gin", exactNamesOf(table))
       .with({ fastupdate: "off" }),
-    index("card_printing_folded_flavor_name_idx")
+    index("card_printing_flavor_name_idx")
       .using("gin", sql`(${flavorNameOf(table).folded}) gin_trgm_ops`)
+      .where(flavorNameOf(table).present),
+    // Only an API from before card_printing_flavor_name_idx reads this one, during a release or
+    // after a rollback. Without it, that API's check of a long deck runs out of time. Drop it,
+    // with foldedBefore, in the next migration of this table.
+    index("card_printing_folded_flavor_name_idx")
+      .using("gin", sql`(${flavorNameOf(table).foldedBefore}) gin_trgm_ops`)
       .where(flavorNameOf(table).present),
     index("card_printing_folded_artist_idx").using("gin", table.foldedArtist.op("gin_trgm_ops")),
     index("card_printing_watermarks_idx").using("gin", table.watermarks),
