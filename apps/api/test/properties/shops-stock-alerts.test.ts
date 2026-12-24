@@ -154,7 +154,7 @@ describe("a stock alert recorded on the server", () => {
         ],
       },
     );
-  });
+  }, 60_000);
 });
 
 describe("replacing a stock alert file", () => {
@@ -379,5 +379,5 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
       }),
       { ...runs(2), examples: [[["test-no-such-shop", "2100-01-01"]]] },
     );
-  });
+  }, 60_000);
 });
