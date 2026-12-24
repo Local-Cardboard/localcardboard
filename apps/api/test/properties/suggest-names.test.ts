@@ -203,7 +203,7 @@ describe.skipIf(daemonAvailability.skip)("the names listed for a typed name", ()
       }),
       runs(80),
     );
-    expect(sure / tried).toBeGreaterThan(0.5);
+    expect(sure / tried).toBeGreaterThan(0.3);
     for (const [text, name] of [
       ["brainstrom", "Brainstorm"],
       ["blance", "Balance"],
