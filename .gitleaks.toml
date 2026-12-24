@@ -133,6 +133,7 @@ paths = [
   '''^docs/audit/backend-architecture-audit\.md$''',
   '''^docs/audit/evidence/(0-card-trip|1-journey)\.txt$''',
   '''^(apps/api/)?test/(card-default-printing|card-details|card-endpoint|card-offer|card-stock|contract|pools)\.test\.ts$''',
+  '''^apps/api/test/proofs/shops-stock-(daemon|offers|pages|prices)\.test\.ts$''',
 ]
 
 [[allowlists]]
