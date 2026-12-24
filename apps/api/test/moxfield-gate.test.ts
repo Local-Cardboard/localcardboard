@@ -255,6 +255,10 @@ describe("a player's deck link", () => {
 });
 
 it("reserves nothing when Postgres answers the reservation after its caller stopped waiting", async () => {
+  let reserved = () => {};
+  const reserving = new Promise<void>((resolve) => (reserved = resolve));
+  let reply = () => {};
+  const silent = new Promise<void>((resolve) => (reply = resolve));
   let ended: Promise<unknown> | undefined;
   const transaction = (...[work, options]: Parameters<Db["transaction"]>) => {
     const result = database.db.transaction((tx) => {
@@ -263,7 +267,8 @@ it("reserves nothing when Postgres answers the reservation after its caller stop
           where: (which: SQL) => ({
             async returning(fields: { lease: SQL<string> }) {
               const claimed = await tx.update(table).set(values).where(which).returning(fields);
-              await delay(600);
+              reserved();
+              await silent;
               return claimed;
             },
           }),
@@ -275,8 +280,15 @@ it("reserves nothing when Postgres answers the reservation after its caller stop
     return result;
   };
   const db = Object.create(database.db, { transaction: { value: transaction } }) as Db;
-  await expect(claimMoxfieldSlot(db, performance.now() + 200)).rejects.toThrow(DeadlineExceeded);
-  await ended;
+  await onFakeClock(async () => {
+    const claim = claimMoxfieldSlot(db, performance.now() + 1_000);
+    const late = expect(claim).rejects.toThrow(DeadlineExceeded);
+    await reserving;
+    await vi.advanceTimersByTimeAsync(1_250);
+    await late;
+    reply();
+    await ended;
+  });
   expect(await pace()).toBeUndefined();
 });
 
