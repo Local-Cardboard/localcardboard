@@ -1,9 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Db } from "@/db/query";
+import { DeadlineExceeded, type Db } from "@/db/query";
+import type { moxfieldPace } from "@/db/schema";
 import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
 import { callMoxfield, moxfieldSaves, resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { claimMoxfieldSlot } from "@/lib/moxfield/pace";
@@ -251,6 +252,44 @@ describe("a player's deck link", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(await pace()).toMatchObject({ reserved: false, reason: "not-found" });
   });
+});
+
+it("reserves nothing when Postgres answers the reservation after its caller stopped waiting", async () => {
+  let reserved = () => {};
+  const reserving = new Promise<void>((resolve) => (reserved = resolve));
+  let reply = () => {};
+  const silent = new Promise<void>((resolve) => (reply = resolve));
+  let ended: Promise<unknown> | undefined;
+  const transaction = (...[work, options]: Parameters<Db["transaction"]>) => {
+    const result = database.db.transaction((tx) => {
+      const update = (table: typeof moxfieldPace) => ({
+        set: (values: object) => ({
+          where: (which: SQL) => ({
+            async returning(fields: { lease: SQL<string> }) {
+              const claimed = await tx.update(table).set(values).where(which).returning(fields);
+              reserved();
+              await silent;
+              return claimed;
+            },
+          }),
+        }),
+      });
+      return work(Object.create(tx, { update: { value: update } }) as typeof tx);
+    }, options);
+    ended = result.catch(() => undefined);
+    return result;
+  };
+  const db = Object.create(database.db, { transaction: { value: transaction } }) as Db;
+  await onFakeClock(async () => {
+    const claim = claimMoxfieldSlot(db, performance.now() + 1_000);
+    const late = expect(claim).rejects.toThrow(DeadlineExceeded);
+    await reserving;
+    await vi.advanceTimersByTimeAsync(1_250);
+    await late;
+    reply();
+    await ended;
+  });
+  expect(await pace()).toBeUndefined();
 });
 
 describe.runIf(hasRealPostgres)("a claim on the pacing row", () => {
