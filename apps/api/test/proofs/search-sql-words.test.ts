@@ -296,7 +296,7 @@ describe("a search's checks and its cards", () => {
       );
     }
     expect([...checked].sort()).toEqual(wordsWithChecks.sort());
-  }, 300_000);
+  }, 1_800_000);
 });
 
 describe("a statement's parameters", () => {

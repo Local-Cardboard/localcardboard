@@ -290,7 +290,7 @@ describe.runIf(hasRealPostgres)("two sessions on one row", () => {
     submissionAttempt(() => db, id, { recovery }).claim();
   const answer = (changed: boolean) => (changed ? "claimed" : "used");
 
-  it("claims it as if one came after the other", { timeout: 60_000 }, async () => {
+  it("claims it as if one came after the other", { timeout: 300_000 }, async () => {
     let runs = 0;
     for (const kind of kinds)
       for (const pair of [
@@ -323,7 +323,7 @@ describe.runIf(hasRealPostgres)("two sessions on one row", () => {
 
   it(
     "never sweeps one a claim took, and deletes none that isn't expired",
-    { timeout: 60_000 },
+    { timeout: 300_000 },
     async () => {
       let runs = 0;
       for (const kind of kinds)

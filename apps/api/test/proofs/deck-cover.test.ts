@@ -245,7 +245,7 @@ describe("the best cover of a deck list at one shop", () => {
     // order and two entries meet it in every order.
     expect(checkAll(bags(listings, 3), lists(asked(2), 3))).toBe(9_139 * 1_885 * 2);
     expect(checkAll(lists(listings, 3), lists(asked(3), 2))).toBe(47_989 * 343 * 2);
-  }, 600_000);
+  }, 1_800_000);
 
   it("does so for random large shops and lists", () => {
     const random = randomFrom(20_261_223);

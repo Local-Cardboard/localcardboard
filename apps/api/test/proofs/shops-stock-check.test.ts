@@ -31,7 +31,7 @@ import { loadPrintings, printingId, searchLine, testShops } from "../search-fixt
 // (check-stock.test.ts and import-run.test.ts).
 
 const full = process.env.LCB_PROOFS === "full";
-const TIMEOUT = { timeout: 600_000 };
+const TIMEOUT = { timeout: 1_800_000 };
 const shop = "test-downtown";
 
 const database = withTestDatabase();

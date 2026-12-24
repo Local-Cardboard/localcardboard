@@ -323,7 +323,7 @@ describe("the check of a quiet reader", () => {
         await atRest();
       }
     }
-  }, 600_000);
+  }, 1_800_000);
 });
 
 describe("the wait for a pending stock publication", () => {

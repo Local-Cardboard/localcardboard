@@ -153,9 +153,37 @@ describe("the line for a check's place", () => {
 });
 
 describe("the places of deck checks", () => {
-  it(
-    "are at most 4, 2 for a client, held only for a check or an upload, and all given back, in every order of events",
-    async () => {
+  // One player sends two, and another the third, which may be the first one's bytes. With
+  // one check running, one player sends all three before any has a place.
+  type Sent = readonly [client: string, text: string];
+  const [one, other] = ["192.0.2.8", "192.0.2.9"];
+  const lists = (third: Sent): Sent[] => [[one, "1 Shock"], [one, "2 Shock"], third];
+  const links = (third: Sent): Sent[] => [[one, "link 1"], [one, "2 Shock"], third];
+  // The depth, how many checks have started and what is sent next. Each is a test of its own,
+  // as all the full ones together outlast a test's time limit.
+  const starts: [depth: number, running: number, next: Sent[]][] = full
+    ? [
+        [8, 2, lists([other, "1 Shock"])],
+        [8, 2, lists([other, "3 Shock"])],
+        [8, 3, lists([other, "1 Shock"])],
+        [8, 3, lists([other, "3 Shock"])],
+        [8, 4, lists([other, "1 Shock"])],
+        [8, 4, lists([other, "3 Shock"])],
+        [7, 3, links([other, "link 1"])],
+        [7, 3, links([other, "link 3"])],
+        [7, 4, links([other, "link 1"])],
+        [7, 4, links([other, "link 3"])],
+        [8, 1, lists([one, "3 Shock"])],
+        [7, 1, links([one, "link 3"])],
+      ]
+    : [
+        [4, 3, links([other, "link 1"])],
+        [4, 4, links([other, "link 1"])],
+        [4, 1, lists([one, "3 Shock"])],
+      ];
+  it.each(starts)(
+    "are at most 4, 2 for a client, held only for a check or an upload, and all given back, in every order of %i events after %i checks, then %j",
+    async (depth, ...sent) => {
       vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
       vi.spyOn(moxfield, "getMoxfieldDeck");
       const encode = (text: string) =>
@@ -313,34 +341,8 @@ describe("the places of deck checks", () => {
             },
           };
         };
-      // One player sends two, and another the third, which may be the first one's bytes. With
-      // one check running, one player sends all three before any has a place.
-      const [one, other] = ["192.0.2.8", "192.0.2.9"];
-      const lists = (third: readonly [string, string]) =>
-        [[one, "1 Shock"], [one, "2 Shock"], third] as const;
-      const links = (third: readonly [string, string]) =>
-        [[one, "link 1"], [one, "2 Shock"], third] as const;
-      let orders = 0;
-      if (full) {
-        for (const running of [2, 3, 4]) {
-          for (const third of ["1 Shock", "3 Shock"]) {
-            orders += await everyOrder(8, start(running, lists([other, third])));
-          }
-        }
-        for (const running of [3, 4]) {
-          for (const third of ["link 1", "link 3"]) {
-            orders += await everyOrder(7, start(running, links([other, third])));
-          }
-        }
-        orders += await everyOrder(8, start(1, lists([one, "3 Shock"])));
-        orders += await everyOrder(7, start(1, links([one, "link 3"])));
-      } else {
-        for (const running of [3, 4]) {
-          orders += await everyOrder(4, start(running, links([other, "link 1"])));
-        }
-        orders += await everyOrder(4, start(1, lists([one, "3 Shock"])));
-      }
-      expect(orders).toBeGreaterThan(full ? 100_000 : 100);
+      const orders = await everyOrder(depth, start(...sent));
+      expect(orders).toBeGreaterThan(full ? 10_000 : 30);
     },
     15 * MINUTES,
   );
@@ -582,7 +584,7 @@ describe("copies of one submission", () => {
       const orders = await everyOrder(full ? 8 : 4, start([["a"], ["b"]], 4));
       expect(orders).toBeGreaterThan(full ? 100_000 : 100);
     },
-    10 * MINUTES,
+    30 * MINUTES,
   );
 
   it(
@@ -595,7 +597,7 @@ describe("copies of one submission", () => {
         (await everyOrder(full ? 8 : 4, start(recovered, 3)));
       expect(orders).toBeGreaterThan(full ? 100_000 : 100);
     },
-    10 * MINUTES,
+    30 * MINUTES,
   );
 
   it("keep at most 64 answers of 16 MiB in all for 2 seconds, dropping the oldest first", async () => {

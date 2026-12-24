@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs the Z3 scripts, the TLA+ models with their mutants, and the Kani harnesses.
 #
-#   check.sh [--dry-run] [filter]
+#   check.sh [--dry-run] [--shard=<number>/<count>] [filter]
 #
 # A check is named z3/<script>, tla/<config>, mutant/<config>/<mutant> or
 # kani/<module>::<harness>. The filter is a plain substring of the name. --dry-run lists
-# the matching names and runs nothing.
+# the matching names and runs nothing. --shard=1/2 takes every other check and --shard=2/2
+# the rest. A config's mutants stay with it, as they need its own run too.
 #
 # Z3PY is a Python with z3-solver. JAVA and TLA_JAR default to the copies that
 # verify-search-fallback/check.sh downloads. Logs go to LCB_VERIFY_LOGS.
@@ -13,12 +14,18 @@
 # Exit 0: every check did what it should. Exit 1: one didn't. Exit 2: nothing ran.
 set -euo pipefail
 
-usage="usage: check.sh [--dry-run] [filter]"
+usage="usage: check.sh [--dry-run] [--shard=<number>/<count>] [filter]"
 dry=0
 filter=""
+shard=1 shards=1
 for arg in "$@"; do
   case $arg in
     --dry-run) dry=1 ;;
+    --shard=[1-9]*/[1-9]*)
+      shard=${arg#--shard=}
+      shards=${shard#*/}
+      shard=${shard%/*}
+      ;;
     -*) echo "$usage" >&2; exit 2 ;;
     *)
       [ -z "$filter" ] || { echo "$usage" >&2; exit 2; }
@@ -32,11 +39,14 @@ repo=$(cd "$here/../../.." && pwd)
 crate=$repo/apps/api/searchd
 
 selected() { [[ $1 == *"$filter"* ]]; }
+# Asked once for each check, in the same order every time, so each is in exactly one shard.
+turns=0
+in_shard() { ((turns++ % shards == shard - 1)); }
 
 z3=()
 for script in "$here"/smt/*.py; do
   name=z3/${script##*/}
-  if selected "$name"; then z3+=("$name"); fi
+  if in_shard && selected "$name"; then z3+=("$name"); fi
 done
 
 # A config belongs to the model whose name it starts with: ImportRunThree.cfg to ImportRun.tla.
@@ -56,6 +66,7 @@ configs=()   # configs to run unmodified, because they or one of their mutants a
 tla_names=() # what was selected
 mutants=()   # selected rows
 for path in "$here"/tla/*.cfg; do
+  in_shard || continue
   config=${path##*/}
   needed=0
   if selected "tla/$config"; then
@@ -84,7 +95,7 @@ done <<<"$rows"
 # The harness is the first fn after each #[kani::proof]. Its module follows from its file.
 kani=()
 while IFS= read -r name; do
-  if selected "$name"; then kani+=("$name"); fi
+  if in_shard && selected "$name"; then kani+=("$name"); fi
 done < <(
   cd "$crate/src"
   grep -rl --include='*.rs' '#\[kani::proof\]' . | sort | while IFS= read -r file; do
@@ -130,7 +141,7 @@ if [ ${#configs[@]} -gt 0 ]; then
   java=${JAVA:-$cache/jre-21.0.5_11-$arch/bin/java}
   jar=${TLA_JAR:-$cache/tla2tools-1.7.4.jar}
   [ -x "$java" ] && [ -f "$jar" ] ||
-    missing "no Java or tla2tools.jar. Run verify-search-fallback/check.sh once, or set JAVA and TLA_JAR."
+    missing "no Java or tla2tools.jar. Run verify-search-fallback/check.sh --install, or set JAVA and TLA_JAR."
   command -v python3 >/dev/null || missing "python3 is not on PATH"
 fi
 if [ ${#kani[@]} -gt 0 ]; then
@@ -148,6 +159,8 @@ pass() { echo "PASS  $1 (${2}s)"; }
 fail() {
   failed+=("$1")
   echo "FAIL  $1: $2"
+  # A CI runner's files are gone once its job ends.
+  if [ -n "${CI:-}" ] && [[ $2 == *"see ${log:-}" ]]; then tail -n 300 "$log"; fi
 }
 
 for name in "${z3[@]}"; do

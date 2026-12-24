@@ -33,6 +33,7 @@ regexes = ['''^postgres://ci:ci@$''']
 paths = [
   '''^\.github/workflows/ci\.yml$''',
   '''^\.github/workflows/nightly\.yml$''',
+  '''^\.github/workflows/proofs\.yml$''',
   '''^(apps/api/)?test/test-database\.test\.ts$''',
   # History only: every-word.yml held it until 0578bfa deleted the file.
   '''^\.github/workflows/every-word\.yml$''',
