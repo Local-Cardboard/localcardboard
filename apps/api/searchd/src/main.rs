@@ -23,9 +23,9 @@ enum Command {
     /// Build a snapshot from Postgres and put it in place atomically.
     Build {
         /// Postgres URL, read as the site reads it: postgres://user:pass@host:5432/db, or
-        /// postgresql:///db?host=/dir for a Unix socket. PGHOST, PGPORT, PGUSER, PGDATABASE
-        /// and PGPASSWORD fill in what it leaves out. Without them it means your own user,
-        /// localhost and port 5432.
+        /// postgresql://user@/db?host=/dir for a Unix socket. It must name the database. PGHOST,
+        /// PGPORT and PGPASSWORD fill in what it leaves out. Leave the user out only for your
+        /// own account.
         #[arg(long, env = "DATABASE_URL", hide_env_values = true)]
         db: String,
         /// The plan `npm run searchd:closed-sql` prints, or - to read it from stdin.

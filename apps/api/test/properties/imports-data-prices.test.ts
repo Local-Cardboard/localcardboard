@@ -1,11 +1,13 @@
 import { eq, sql } from "drizzle-orm";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { connectForImport } from "@/db/client";
 import { importRun } from "@/db/schema";
 import type { ImportDb } from "@/db/staging";
 import { createHttpClient } from "@/lib/http-client";
 import { MtgjsonTally, readIdentifiers, readPrices } from "@/lib/mtgjson/csv";
 import { importPrices } from "@/lib/mtgjson/import";
+import { importScryfall } from "@/lib/scryfall/import";
 import { hasRealPostgres, resetScryfall } from "../db";
 import { withTestDatabase } from "../import-helpers";
 import {
@@ -17,7 +19,7 @@ import {
   priceLines,
   priceRow,
 } from "../mtgjson-fixtures";
-import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
+import { fakeScryfall, syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { loadPrintings } from "../search-fixtures";
 import { watchingSave } from "./imports-data-helpers";
 import { runs } from "./runs";
@@ -39,13 +41,14 @@ const printingId = (n: number) => syntheticId(n + 1);
 const heldLine = (n: number, finishes: readonly Finish[]) => syntheticPrinting(n + 1, { finishes });
 const mtgjsonId = (n: number) => `${n.toString(16).padStart(8, "0")}-aaaa-5aaa-8aaa-aaaaaaaaaaaa`;
 
-beforeAll(async () => {
+async function storeHeld() {
   await resetScryfall(database);
   await loadPrintings(
     database,
     HELD.map((finishes, n) => heldLine(n, finishes)),
   );
-});
+}
+beforeAll(storeHeld);
 afterAll(() => resetScryfall(database));
 
 interface Listing {
@@ -307,6 +310,164 @@ describe.runIf(hasRealPostgres)("a printing stored while the prices are being sa
       { ...runs(10), examples: [[[ARRIVING], 2]] },
     );
   });
+});
+
+describe("a price build and the card imports around it", () => {
+  afterAll(storeHeld);
+
+  // Three printings, and the finishes the build prices each in. The third has no price.
+  const PRICED: Finish[][] = [["nonfoil", "foil"], ["etched"], []];
+  type Cards = (Finish[] | null)[];
+  const firstCards = Date.parse("2026-10-20T09:00:00Z");
+  const firstBuild = Date.parse("2026-10-20");
+  const DAY = 24 * 60 * 60 * 1000;
+
+  // The two sources, each run on its own.
+  async function nights() {
+    await resetScryfall(database);
+    let [cardFile, day, reads] = [0, 0, 0];
+    const mtgjson = fakeMtgjson({
+      cardIdentifiers: [
+        cardIdentifierLines[0]!,
+        ...PRICED.map((_, n) => identifierRow({ uuid: mtgjsonId(n), scryfallId: printingId(n) })),
+      ],
+    });
+    const listBuild = () => {
+      const date = new Date(firstBuild + day * DAY).toISOString().slice(0, 10);
+      const prices = PRICED.flatMap((finishes, n) =>
+        finishes.map((finish) =>
+          priceRow({ uuid: mtgjsonId(n), finish: MTGJSON_FINISH[finish], price: "1.00", date }),
+        ),
+      );
+      Object.assign(mtgjson.state, { date, prices: [priceLines[0]!, ...prices] });
+      return date;
+    };
+    listBuild();
+    const importing = (fake: { fetch: typeof mtgjson.fetch }, db: ImportDb) => ({
+      ...{ db, client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }) },
+      // The brakes have a test of their own.
+      allowMissing: true,
+    });
+    return {
+      importCards: (cards: Cards, db: ImportDb = database.db) => {
+        const lines = cards.flatMap((finishes, n) => (finishes ? [heldLine(n, finishes)] : []));
+        const updatedAt = new Date(firstCards + ++cardFile * 1000).toISOString();
+        // The file never comes empty.
+        const others = [syntheticPrinting(99, { finishes: ["foil"] })];
+        const fake = fakeScryfall({ updatedAt, lines: [...others, ...lines] });
+        return importScryfall(importing(fake, db));
+      },
+      nextBuild: () => {
+        day += 1;
+        return listBuild();
+      },
+      importPrices: async (db: ImportDb = database.db, breaks = false) => {
+        mtgjson.state.badChecksumFor = breaks ? "csv/cardPrices.csv.gz" : undefined;
+        mtgjson.requests.length = 0;
+        const outcome = await importPrices(importing(mtgjson, db));
+        const read = mtgjson.requests.some(({ url }) => url.endsWith("cardPrices.csv.gz"));
+        reads += Number(read);
+        return { outcome, read, date: mtgjson.state.date };
+      },
+      reads: () => reads,
+    };
+  }
+
+  // Each printing stored has the build's price in every finish it comes in.
+  async function expectPriced(cards: Cards, date: string) {
+    const stored = await storedPrices();
+    for (const [n, finishes] of cards.entries()) {
+      for (const finish of finishes ?? []) {
+        const priced = PRICED[n]!.includes(finish);
+        expect(stored.get(keyOf(n, finish)), `${n} ${finish}`).toEqual(
+          priced ? { price: "1.00", date } : undefined,
+        );
+      }
+    }
+  }
+
+  const finishes = fc.option(fc.subarray([...FINISHES]), { freq: 4 });
+  const step = fc.oneof(
+    {
+      arbitrary: fc.record({
+        kind: fc.constant("cards" as const),
+        cards: fc.array(finishes, { minLength: PRICED.length, maxLength: PRICED.length }),
+      }),
+      weight: 3,
+    },
+    {
+      arbitrary: fc.record({
+        kind: fc.constant("prices" as const),
+        breaks: fc.oneof({ arbitrary: fc.constant(false), weight: 4 }, fc.constant(true)),
+      }),
+      weight: 5,
+    },
+    { arbitrary: fc.record({ kind: fc.constant("next build" as const) }), weight: 1 },
+  );
+
+  it("leave no stored printing without its price, with one read for each import that added something", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { minLength: 3, maxLength: 9 }), async (steps) => {
+        const { importCards, nextBuild, importPrices: run } = await nights();
+        const held: Cards = PRICED.map(() => null);
+        // The printing every card file has. The first file adds it.
+        let hasOther = false;
+        // Whether the build is new, or a card import added something since it loaded.
+        let isDue: "new" | "again" | undefined = "new";
+        for (const each of steps) {
+          if (each.kind === "next build") {
+            nextBuild();
+            isDue = "new";
+          } else if (each.kind === "cards") {
+            const adds =
+              !hasOther ||
+              each.cards.some((now, n) =>
+                held[n] ? now?.some((finish) => !held[n]!.includes(finish)) : now,
+              );
+            hasOther = true;
+            expect((await importCards(each.cards)).status).toBe("succeeded");
+            each.cards.forEach((now, n) => (held[n] = now ?? held[n]!));
+            if (adds) isDue ??= "again";
+          } else {
+            const { outcome, read, date } = await run(database.db, each.breaks);
+            expect(read).toBe(isDue !== undefined);
+            const status = isDue ? (each.breaks ? "failed" : "succeeded") : "unchanged";
+            expect(outcome.status).toBe(status);
+            const { readAgain } = outcome.counts as { readAgain?: true };
+            expect(readAgain).toBe(isDue === "again" ? true : undefined);
+            if (status === "failed") continue;
+            isDue = undefined;
+            await expectPriced(held, date);
+          }
+        }
+      }),
+      runs(12),
+    );
+  }, 60_000);
+
+  // Bounds: a card import that commits before each statement of a price load's save.
+  it.runIf(hasRealPostgres)(
+    "end the same when the card import commits while the prices are being saved",
+    async () => {
+      const cards: Cards = [["nonfoil"], ["etched"], ["foil"]];
+      let places = 0;
+      for (let at = 0; at === 0 || at < places; at++) {
+        const { importCards, importPrices: run, reads } = await nights();
+        const db = watchingSave(async (_, place) => {
+          // The last statement takes the search revision, which the card import would wait for.
+          places = Math.max(places, place);
+          if (place === at) await importCards(cards, connectForImport());
+        });
+        expect((await run(db)).outcome.status).toBe("succeeded");
+        const { date } = await run();
+        await expectPriced(cards, date);
+        expect((await run()).outcome.status).toBe("unchanged");
+        expect(reads(), `before statement ${at}`).toBeLessThanOrEqual(2);
+      }
+      expect(places).toBeGreaterThan(5);
+    },
+    60_000,
+  );
 });
 
 describe("the price import's safety brake", () => {

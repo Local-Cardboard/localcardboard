@@ -352,6 +352,42 @@ describe("saving a night's card file, sets and types", () => {
     expect(checked).toBe(64);
   });
 
+  // Every pair of the finishes a printing had and has, or not stored at first. The price
+  // import reads this count to know when to read its build again (newestAddingRun).
+  it("counts the printings that gained a finish, whatever else changed", async () => {
+    const some = [[], ["nonfoil"], ["foil"], ["etched"]].concat([
+      ...[
+        ["nonfoil", "foil"],
+        ["foil", "nonfoil"],
+        ["foil", "etched"],
+        ["nonfoil", "etched"],
+      ],
+      ["nonfoil", "foil", "etched"],
+    ]);
+    const cases = [null, ...some].flatMap((before) => some.map((after) => ({ before, after })));
+    const file = (side: "before" | "after") =>
+      cases.flatMap((one, n) => {
+        const had = one[side];
+        return had ? [syntheticPrinting(n, { finishes: had, artist: side })] : [];
+      });
+    const gained = cases.filter(
+      ({ before, after }) => before && after.some((finish) => !before.includes(finish)),
+    ).length;
+    await inUndoneSession(async (tx) => {
+      const first = await saveNight(tx, { cards: file("before") });
+      expect(first.counts).not.toHaveProperty("gainedFinish");
+      const { counts } = await saveNight(tx, { cards: file("after") });
+      const stored = some.length ** 2;
+      expect(counts).toMatchObject({
+        gainedFinish: gained,
+        printings: { added: some.length, changed: stored },
+      });
+      const { counts: again } = await saveNight(tx, { cards: file("after") });
+      expect(again).toMatchObject({ printings: { added: 0, changed: 0 } });
+      expect(again).not.toHaveProperty("gainedFinish");
+    });
+  });
+
   it("stages each row under the key Postgres reads from its data", async () => {
     const capitals = (n: number) => syntheticId(n).toUpperCase();
     const cards = [0xabc0, 0xabc1].map((n) => syntheticPrinting(n, { id: capitals(n) }));

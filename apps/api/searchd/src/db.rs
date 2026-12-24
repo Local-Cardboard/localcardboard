@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::env::VarError;
 use std::error::Error as StdError;
+use std::ffi::CStr;
 
 use percent_encoding::percent_decode_str;
 use postgres::types::{FromSql, Type};
@@ -12,8 +13,10 @@ pub fn config(url: &str) -> Result<Config> {
     config_with(url, |name| std::env::var(name))
 }
 
-/// Reads a database URL and the PG settings beside it as postgres.js does, so a snapshot can't
-/// come from another database than the one the site reads.
+/// Reads a database address as the site does, so a snapshot can't come from another database.
+/// The site's driver and pg, which the imports use, can fill in a missing part differently. So
+/// an address must name the database. It may leave out the server if PGHOST names one, and the
+/// user if both drivers would use the account this runs as.
 fn config_with(
     url: &str,
     env: impl Fn(&str) -> std::result::Result<String, VarError>,
@@ -36,22 +39,26 @@ fn config_with(
             let mut config = parse(url)?;
             if config.get_hosts().is_empty() {
                 let port = config.get_ports().first().copied();
-                add_servers(&mut config, &env_servers(set, &[])?, port, default_port)?;
+                add_servers(&mut config, &env_server(set)?, port, default_port)?;
             } else if config.get_ports().is_empty() {
                 config.port(default_port()?);
             }
             config
         }
     };
-    if config.get_user().is_none()
-        && let Some(user) = set("PGUSERNAME")?.or(set("PGUSER")?)
-    {
-        config.user(&user);
+    if config.get_dbname().is_none() {
+        return Err(refusal("names no database. Write it after the server"));
     }
-    if config.get_dbname().is_none()
-        && let Some(database) = set("PGDATABASE")?
-    {
-        config.dbname(&database);
+    if config.get_user().is_none() {
+        let account = account();
+        let site = set("PGUSERNAME")?.or(set("PGUSER")?).or(account.clone());
+        let imports = set("PGUSER")?.or(set("USER")?);
+        if account.is_none() || site != account || imports != account {
+            return Err(refusal(
+                "names no user, and PGUSERNAME, PGUSER or USER doesn't name the account this \
+                 runs as. Write the user before the server",
+            ));
+        }
     }
     if config.get_password().is_none()
         && let Some(password) = set("PGPASSWORD")?
@@ -65,6 +72,29 @@ fn parse(url: &str) -> Result<Config> {
     url.parse().map_err(|e| Error(format!("database URL: {e}")))
 }
 
+/// Never repeats the address, which can hold a password.
+fn refusal(why: &str) -> Error {
+    Error(format!(
+        "the database address {why}, as in postgresql://user@host:5432/database or \
+         postgresql://user@/database?host=/run/postgresql"
+    ))
+}
+
+/// The name of the account this runs as, which the driver uses when it's given no user.
+fn account() -> Option<String> {
+    let mut texts = [0; 4096];
+    let mut entry = std::mem::MaybeUninit::uninit();
+    let mut found = std::ptr::null_mut();
+    // SAFETY: the pointers and the length describe live buffers, and a found entry's name
+    // points into `texts`.
+    unsafe {
+        let (at, len) = (texts.as_mut_ptr(), texts.len());
+        libc::getpwuid_r(libc::geteuid(), entry.as_mut_ptr(), at, len, &mut found);
+        let name = CStr::from_ptr(found.as_ref()?.pw_name);
+        Some(name.to_str().ok()?.to_owned())
+    }
+}
+
 /// Reads what names the database itself, and leaves the other settings to the driver.
 fn url_config(
     body: &str,
@@ -72,6 +102,12 @@ fn url_config(
     default_port: impl Fn() -> Result<u16>,
 ) -> Result<Config> {
     let (authority, tail) = body.split_at(body.find(['/', '?']).unwrap_or(body.len()));
+    // The imports' driver ends the server at it, and takes what comes before for the server.
+    if authority.contains('#') {
+        return Err(refusal(
+            "has a # before the database. Write it as %23 in a password",
+        ));
+    }
     let (credentials, hosts) = authority.rsplit_once('@').unwrap_or(("", authority));
     let (user, password) = credentials.split_once(':').unwrap_or((credentials, ""));
     // The site's driver reads the rest with `new URL`, which leaves out spaces at the end, tabs
@@ -116,27 +152,40 @@ fn url_config(
         Some(_) => bail!("the port setting in the database URL isn't a port number"),
     };
     let in_url = servers(hosts, decoded)?;
+    let imports_port = port.or(in_url.first().and_then(|server| server.port));
     let servers = match given("host") {
         Some(hosts) => servers(hosts, str::to_owned)?,
         None if in_url.iter().any(|server| !server.name.is_empty()) => in_url,
-        None => env_servers(&set, &in_url)?,
+        // The imports can't read a port without a server.
+        None if !in_url.is_empty() => return Err(refusal(NO_SERVER)),
+        None => env_server(&set)?,
     };
     add_servers(&mut config, &servers, port, default_port)?;
+    if let (Some(port), [chosen]) = (imports_port, config.get_ports())
+        && port != *chosen
+    {
+        return Err(refusal(
+            "names two ports, and the site and its imports would each use another. Write one",
+        ));
+    }
 
     let user = Some(decoded(user)).filter(|user| !user.is_empty());
     let password = decoded(password);
     let database = decoded(path.strip_prefix('/').unwrap_or(path));
+    if given("database").is_some_and(|named| *named != database) {
+        return Err(refusal(
+            "has a database setting, which the site's imports don't read. Write the database after \
+             the server",
+        ));
+    }
     if let Some(user) = given("user").or(user.as_ref()) {
         config.user(user);
     }
     if !password.is_empty() {
         config.password(password);
     }
-    if let Some(database) = given("database").or(Some(&database).filter(|name| !name.is_empty())) {
-        config.dbname(database);
-    } else if named.contains_key("user") && set("PGDATABASE")?.is_none() {
-        // The site then opens the database named after the user it would have been without it.
-        bail!("name the database after the server when the URL has a user setting");
+    if !database.is_empty() {
+        config.dbname(&database);
     }
     for key in ["user", "database"] {
         if named.get(key).is_some_and(String::is_empty) {
@@ -171,18 +220,17 @@ fn servers(list: &str, name: impl Fn(&str) -> String) -> Result<Vec<Server>> {
         .collect()
 }
 
-/// The servers in PGHOST. Each without a port has the port at its place in the URL, which
-/// may name ports alone, as in `postgresql://:5433/db`.
-fn env_servers(
-    set: impl Fn(&str) -> Result<Option<String>>,
-    in_url: &[Server],
-) -> Result<Vec<Server>> {
-    let hosts = set("PGHOST")?;
-    let mut servers = servers(hosts.as_deref().unwrap_or("localhost"), str::to_owned)?;
-    for (server, in_url) in servers.iter_mut().zip(in_url) {
-        server.port = server.port.or(in_url.port);
+const NO_SERVER: &str =
+    "names no server, and PGHOST isn't one server without a port. Write the server in it";
+
+/// The server in PGHOST. The imports take all of PGHOST for one name.
+fn env_server(set: impl Fn(&str) -> Result<Option<String>>) -> Result<Vec<Server>> {
+    let host = set("PGHOST")?.unwrap_or_default();
+    let servers = servers(&host, str::to_owned)?;
+    match &servers[..] {
+        [server] if server.name == host => Ok(servers),
+        _ => Err(refusal(NO_SERVER)),
     }
-    Ok(servers)
 }
 
 fn name_and_port(entry: &str) -> (&str, &str) {
@@ -217,7 +265,7 @@ fn add_servers(
     let is_socket = |server: &&Server| server.name.contains('/');
     let mut ports = Vec::new();
     match servers.first() {
-        None => bail!("neither the database URL nor PGHOST names a server"),
+        None => return Err(refusal(NO_SERVER)),
         Some(socket) if is_socket(&socket) => {
             config.host_path(&socket.name);
             ports.push(socket.port.or(port).map_or_else(&default_port, Ok)?);
@@ -422,7 +470,15 @@ mod tests {
             vars.iter()
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| value.to_string())
+                .or_else(|| account().filter(|_| name == "USER"))
                 .ok_or(VarError::NotPresent)
+        }
+    }
+
+    fn refused(address: &str, vars: &[(&str, &str)]) -> String {
+        match config_with(address, env(vars)) {
+            Ok(_) => panic!("{address} with {vars:?} was accepted"),
+            Err(Error(reason)) => reason,
         }
     }
 
@@ -456,7 +512,7 @@ mod tests {
     fn socket_and_tcp_targets_do_not_fall_back_to_one_another() {
         let settings = env(&[("PGPORT", "5499")]);
         assert_eq!(
-            dialed("postgresql://%2Frun%2Fa:5502,b/db?port=5501", &settings),
+            dialed("postgresql://%2Frun%2Fa:5502,b/db?port=5502", &settings),
             [(unix("/run/a"), 5502)]
         );
         assert_eq!(
@@ -496,21 +552,94 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_user_setting_when_nothing_names_the_database() {
-        for (url, pguser) in [
-            ("postgresql://localhost?user=ann", ""),
-            ("postgresql://ben@localhost/?user=ann", ""),
-            ("postgresql://localhost?user=ann&database=", "ben"),
+    fn refuses_an_address_without_a_part_the_site_or_its_imports_would_fill_in_otherwise() {
+        let account = account().unwrap();
+        let account = account.as_str();
+        for (address, vars, part) in [
+            ("postgresql://ann@/db", &[][..], "server"),
+            ("postgresql://ann@/db", &[("PGHOST", "")], "server"),
+            ("postgresql://ann@/db", &[("PGHOST", "a,b")], "server"),
+            (
+                "postgresql://ann@/db",
+                &[("PGHOST", "/run/a:5501")],
+                "server",
+            ),
+            ("postgresql://ann@/db", &[("PGHOST", "[::1]")], "server"),
+            ("postgresql://ann@:5501/db", &[PGHOST], "server"),
+            ("postgresql://ann@/db?host=,", &[PGHOST], "server"),
+            ("user=ann dbname=db", &[], "server"),
+            ("postgresql://localhost/db", &[("PGUSER", "ann")], "user"),
+            (
+                "postgresql://localhost/db",
+                &[("PGUSERNAME", "ann")],
+                "user",
+            ),
+            ("postgresql://localhost/db", &[("USER", "ann")], "user"),
+            ("postgresql://localhost/db", &[("USER", "")], "user"),
+            ("postgresql://:secret@localhost/db", &[("USER", "")], "user"),
+            ("host=localhost dbname=db", &[("PGUSER", "ann")], "user"),
+            ("postgresql://ann@localhost", &[], "database"),
+            ("postgresql://ann@localhost/?user=ann", &[], "database"),
+            (
+                "postgresql://ann@localhost/",
+                &[("PGDATABASE", "db")],
+                "database",
+            ),
+            ("host=localhost user=ann", &[], "database"),
         ] {
-            let Err(Error(reason)) = config_with(url, env(&[("PGUSER", pguser)])) else {
-                panic!("{url} was accepted");
-            };
-            assert!(reason.contains("database"), "{reason}");
+            let reason = refused(address, vars);
+            assert!(
+                reason.contains(&format!("names no {part}")),
+                "{address}: {reason}"
+            );
+            assert!(
+                reason.contains("postgresql://user@host:5432/database"),
+                "{reason}"
+            );
         }
-        let settings = env(&[("PGDATABASE", "db")]);
-        let config = config_with("postgresql://localhost?user=ann", settings).unwrap();
-        assert_eq!(config.get_user(), Some("ann"));
+        for vars in [
+            &[][..],
+            &[("PGUSER", ""), ("PGUSERNAME", "")],
+            &[("PGUSER", account), ("USER", "ann")],
+            &[("PGUSERNAME", account)],
+        ] {
+            let config = config_with("postgresql://localhost/db", env(vars)).unwrap();
+            assert_eq!(config.get_user(), None, "{vars:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_database_setting_the_imports_would_not_read() {
+        for address in [
+            "postgresql://localhost?database=db",
+            "postgresql://localhost/a?database=db",
+        ] {
+            assert!(
+                refused(address, &[]).contains("database setting"),
+                "{address}"
+            );
+        }
+        let config = config_with("postgresql://localhost/db?database=db", env(&[])).unwrap();
         assert_eq!(config.get_dbname(), Some("db"));
+    }
+
+    #[test]
+    fn a_refusal_never_repeats_a_password() {
+        for address in [
+            "postgresql://ann:secret@localhost",
+            "postgresql://ann:secret@/db",
+            "postgresql://:secret@localhost/db",
+            "postgresql://ann:secret@localhost/db?nope=1",
+            "postgresql://ann:top?secret@localhost/db?host=a",
+            "postgresql://ann:top/?secret@localhost/db?host=a",
+            "postgres:/ann:secret@localhost/db?host=a",
+            "Postgresql://ann:secret@localhost/db?host=a",
+            "host=localhost user=ann password=top secret=1",
+            "host=localhost dbname=db password=secret",
+        ] {
+            let reason = refused(address, &[("USER", ""), ("PGPASSWORD", "secret")]);
+            assert!(!reason.contains("secret"), "{address}: {reason}");
+        }
     }
 
     #[test]
@@ -589,19 +718,44 @@ mod tests {
             ("/run/other:5501", unix("/run/other")),
             ("%5B::1%5D:5501", tcp("::1")),
         ] {
-            let url = format!("postgresql://unused:5432/db?host={host}");
-            assert_eq!(dialed(&url, &settings), [(want, 5501)], "{url}");
+            for server in ["", "unused", "unused:5501"] {
+                let url = format!("postgresql://{server}/db?host={host}");
+                assert_eq!(dialed(&url, &settings), [(want.clone(), 5501)], "{url}");
+            }
         }
     }
 
     #[test]
-    fn the_site_builds_its_socket_path_from_the_explicit_socket_port() {
+    fn refuses_two_ports_the_site_and_its_imports_choose_between() {
         for url in [
+            "postgresql://localhost:5501/db?host=/run/other",
+            "postgresql://localhost:5501/db?host=b",
+            "postgresql://localhost:5501/db?host=/run/other:5502",
             "postgresql://%2Frun%2Fother:5502/db?port=5501",
             "postgresql:///db?host=/run/other:5502&port=5501",
         ] {
-            assert_eq!(dialed(url, env(&[])), [(unix("/run/other"), 5502)]);
+            assert!(refused(url, &[]).contains("two ports"), "{url}");
         }
+        let url = "postgresql://localhost:5501/db?host=/run/other";
+        let settings = env(&[("PGPORT", "5501")]);
+        assert_eq!(dialed(url, settings), [(unix("/run/other"), 5501)]);
+        let url = "postgresql://localhost:5501/db?host=/run/other&port=5502";
+        assert_eq!(dialed(url, env(&[])), [(unix("/run/other"), 5502)]);
+    }
+
+    #[test]
+    fn refuses_a_hash_before_the_database_without_repeating_it() {
+        for url in [
+            "postgresql://ann:12#secret@localhost/db",
+            "postgresql://ann:#secret@localhost/db",
+            "postgresql://local#host/db",
+        ] {
+            let reason = refused(url, &[]);
+            assert!(reason.contains("%23"), "{reason}");
+            assert!(!reason.contains("secret"), "{reason}");
+        }
+        let config = config_with("postgresql://ann:12%23secret@localhost/db", env(&[])).unwrap();
+        assert_eq!(config.get_password(), Some(b"12#secret".as_slice()));
     }
 
     #[test]
@@ -632,7 +786,8 @@ mod tests {
         ] {
             assert_eq!(dialed(url, &settings), [(host, port)], "{url}");
         }
-        assert!(config_with("postgresql:///db?port=", env(&[("PGPORT", "bad")])).is_err());
+        let reason = refused("postgresql:///db?port=", &[PGHOST, ("PGPORT", "bad")]);
+        assert!(reason.contains("PGPORT"), "{reason}");
     }
 
     #[test]
@@ -703,7 +858,7 @@ mod tests {
                 ),
                 ("postgresql://[::1]:5501/db", vec![(tcp("::1"), 5501)]),
                 (
-                    "host=/run/other port=5501",
+                    "host=/run/other port=5501 dbname=db",
                     vec![(unix("/run/other"), 5501)],
                 ),
             ] {
@@ -750,14 +905,12 @@ mod tests {
     #[test]
     fn refuses_a_malformed_pgport_without_repeating_it() {
         for pgport in ["notaport", "0", "65536", "5432,5433", " 5432"] {
-            let Err(Error(message)) = config_with("postgresql:///db", env(&[("PGPORT", pgport)]))
-            else {
-                panic!("PGPORT={pgport:?} was accepted");
-            };
+            let message = refused("postgresql:///db", &[PGHOST, ("PGPORT", pgport)]);
             assert!(message.contains("PGPORT"), "{message}");
             assert!(!message.contains(pgport.trim()), "{message}");
         }
         let not_unicode = |name: &str| match name {
+            "PGHOST" => Ok("/run/lcb".to_owned()),
             "PGPORT" => Err(VarError::NotUnicode(OsString::from_vec(vec![0xff]))),
             _ => Err(VarError::NotPresent),
         };
@@ -770,8 +923,6 @@ mod tests {
         let socket = config("postgresql:///lcb_rust_dev?host=/var/run/postgresql").unwrap();
         assert_eq!(socket.get_dbname(), Some("lcb_rust_dev"));
         assert_eq!(socket.get_hosts().len(), 1);
-        let defaulted = config("postgresql:///lcb_rust_dev").unwrap();
-        assert_eq!(defaulted.get_hosts(), [tcp("localhost")]);
         let tcp = config("postgres://user:secret@db.example:5433/cards").unwrap();
         assert_eq!(tcp.get_user(), Some("user"));
         assert_eq!(tcp.get_ports(), [5433]);

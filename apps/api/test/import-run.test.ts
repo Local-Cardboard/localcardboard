@@ -275,6 +275,29 @@ describe("runImport", () => {
     expect(await runImport(database.db, newer.source)).toMatchObject({ status: "succeeded" });
   });
 
+  it("reads the newest file again when its source asks to, and never an older one", async () => {
+    const asks: Date[] = [];
+    const asking = (overrides: Partial<StandInFile>, answer: () => boolean) => {
+      const { source, calls } = standIn(file(overrides));
+      const readAgain = async (_: Db, date: Date) => {
+        asks.push(date);
+        return answer();
+      };
+      return { calls, run: () => runImport(database.db, { ...source, readAgain }) };
+    };
+    expect(await asking({}, () => true).run()).toMatchObject({ status: "succeeded" });
+    const oct27 = asking({ updatedAt: new Date("2026-10-27T21:00:41Z") }, () => true);
+    expect(await oct27.run()).toMatchObject({ status: "unchanged" });
+    expect(asks).toEqual([]);
+
+    const same = asking({ lines: ["d"] }, () => asks.length > 1);
+    expect(await same.run()).toMatchObject({ status: "unchanged" });
+    expect(same.calls.read).toBe(0);
+    expect(await same.run()).toMatchObject({ status: "succeeded" });
+    expect(asks).toEqual([oct28, oct28]);
+    expect(await saved()).toEqual(["a", "b", "c", "d"]);
+  });
+
   it("refuses a file dated over a day ahead, even with --force, so it can't keep the next real one out", async () => {
     vi.useFakeTimers({ now: oct28, toFake: ["Date"] });
     onTestFinished(() => void vi.useRealTimers());

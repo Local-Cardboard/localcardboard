@@ -50,6 +50,13 @@ class StaleGeneration extends Error {
 
 export class DaemonUnavailable extends Error {}
 
+/** The daemon used up its half of the player's time. The other half is for Postgres. */
+export class DaemonOutOfTime extends Error {
+  constructor() {
+    super("the search daemon ran out of time");
+  }
+}
+
 const pendingStock = new WeakMap<Db, { generation: string; until: number }>();
 
 // Check Postgres on each new lookup, even after a successful health check.
@@ -244,7 +251,7 @@ export class SearchDaemon {
     }
     if (performance.now() >= deadline) throw new DeadlineExceeded();
     if (reply.error === "stale generation") throw new StaleGeneration();
-    if (reply.timedOut) throw new DeadlineExceeded();
+    if (reply.timedOut) throw reserveFallback ? new DaemonOutOfTime() : new DeadlineExceeded();
     throw new Error(`the search daemon refused ${String(body.op)}: ${reply.error}`);
   }
 }

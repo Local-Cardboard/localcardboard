@@ -180,7 +180,9 @@ from the same load of `State.current`.
 
 ### What reaches the player?
 
-- Socket wait errors can trigger fallback. `throughDaemon` rethrows errors matching `isTimedOut` unless the paired reader budget was shortened
+- Socket wait errors can trigger fallback. So can a daemon that gives up on its half of the time, as it does with more searches
+  than it can run. A search with a regular expression then stays `too-slow`, as four slow ones would hold every place on Postgres.
+  `throughDaemon` rethrows errors matching `isTimedOut` unless the paired reader budget was shortened
   and request time remains. With fallback enabled this lets [suggestions](../../../apps/api/src/db/search/suggest-endpoint.ts) try Postgres within 200 ms.
   Timeouts can yield empty suggestions or `too-slow` on search. The snapshot model separates timeout from fallback without measuring time.
 - The models' `postgres` state represents the choice to try Postgres. In code, `throughDaemon` returns `undefined` and the

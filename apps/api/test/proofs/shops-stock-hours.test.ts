@@ -6,7 +6,7 @@ import { readShopFile, testShop } from "../fixtures";
 // Claim: a shop reads as open exactly in the hours it lists, and each weekly event is
 // dated on its own weekday within the week (src/lib/schedule.ts openAt and
 // eventsThisWeek, with the hours src/lib/shop-file.ts accepts).
-// Bounds: each test names its own. LCB_PROOFS=full widens them (about five minutes).
+// Bounds: each test names its own. LCB_PROOFS=full widens them (about eight minutes).
 // openAt compares only the moment's weekday and time with one opening and one closing
 // time, so marks on both sides of every such comparison stand for the times between.
 
@@ -73,57 +73,49 @@ describe("a shop's open hours", () => {
     },
   );
 
-  it(
-    "are one stretch on a night the clocks change, unless they start or end between 1 and 2 am",
-    TIMEOUT,
-    () => {
-      // Every minute (15 in a normal run) from noon on Saturday to noon on Sunday. The hour
-      // from 1 am comes twice when the clocks go back, and the listed time doesn't say which
-      // one it means: test/counterexamples/shops-stock.test.ts has that case.
-      const zones = [
-        { timeZone: "America/Chicago", noon: 18 },
-        ...(full
-          ? [
-              { timeZone: "America/New_York", noon: 17 },
-              { timeZone: "America/Denver", noon: 19 },
-              { timeZone: "America/Los_Angeles", noon: 20 },
-              { timeZone: "America/Anchorage", noon: 21 },
-            ]
-          : []),
-      ];
-      const nights = [
-        { saturday: "2026-10-31", goBack: true },
-        { saturday: "2026-03-07", goBack: false },
-      ];
-      const spans = upTo(300, full ? 1 : 30).flatMap((minute) => [
-        ["12:00", clock(minute)] as const,
-        ["23:30", clock(minute)] as const,
-        [clock(minute), "05:00"] as const,
-      ]);
-      const inRepeatedHour = (time: string) => time > "01:00" && time < "02:00";
-      const broken: string[] = [];
-      for (const { timeZone, noon } of zones) {
-        for (const { saturday, goBack } of nights) {
-          const start = Date.parse(`${saturday}T${noon - Number(goBack)}:00:00Z`);
-          for (const [opens, closes] of spans) {
-            const repeats = inRepeatedHour(opens) || inRepeatedHour(closes);
-            if (goBack && repeats) continue;
-            const day = closes === "05:00" ? "sun" : "sat";
-            const schedule: Schedule = { timeZone, hours: { ...closed, [day]: [[opens, closes]] } };
-            let found = 0;
-            let before = "closed";
-            for (const minute of upTo(24 * 60, full ? 1 : 15)) {
-              const now = openAt(schedule, new Date(start + minute * MINUTE));
-              if (now === "open" && before === "closed") found++;
-              before = now;
-            }
-            if (found !== 1) broken.push(`${timeZone} ${saturday} ${opens}-${closes}: ${found}`);
+  it("are one stretch on a night the clocks change", TIMEOUT, () => {
+    // Every minute (15 in a normal run) from noon on Saturday to noon on Sunday. The hour
+    // from 1 am comes twice when the clocks go back.
+    const zones = [
+      { timeZone: "America/Chicago", noon: 18 },
+      ...(full
+        ? [
+            { timeZone: "America/New_York", noon: 17 },
+            { timeZone: "America/Denver", noon: 19 },
+            { timeZone: "America/Los_Angeles", noon: 20 },
+            { timeZone: "America/Anchorage", noon: 21 },
+          ]
+        : []),
+    ];
+    const nights = [
+      { saturday: "2026-10-31", goBack: true },
+      { saturday: "2026-03-07", goBack: false },
+    ];
+    const spans = upTo(300, full ? 1 : 30).flatMap((minute) => [
+      ["12:00", clock(minute)] as const,
+      ["23:30", clock(minute)] as const,
+      [clock(minute), "05:00"] as const,
+    ]);
+    const broken: string[] = [];
+    for (const { timeZone, noon } of zones) {
+      for (const { saturday, goBack } of nights) {
+        const start = Date.parse(`${saturday}T${noon - Number(goBack)}:00:00Z`);
+        for (const [opens, closes] of spans) {
+          const day = closes === "05:00" ? "sun" : "sat";
+          const schedule: Schedule = { timeZone, hours: { ...closed, [day]: [[opens, closes]] } };
+          let found = 0;
+          let before = "closed";
+          for (const minute of upTo(24 * 60, full ? 1 : 15)) {
+            const now = openAt(schedule, new Date(start + minute * MINUTE));
+            if (now === "open" && before === "closed") found++;
+            before = now;
           }
+          if (found !== 1) broken.push(`${timeZone} ${saturday} ${opens}-${closes}: ${found}`);
         }
       }
-      expect(broken).toEqual([]);
-    },
-  );
+    }
+    expect(broken).toEqual([]);
+  });
 
   it("name every day of the week, so no day's hours can be missing", () => {
     // All 128 choices of days, each with hours or closed.

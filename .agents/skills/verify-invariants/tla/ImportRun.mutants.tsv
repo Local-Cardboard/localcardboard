@@ -6,4 +6,4 @@ ImportRun.cfg	OutcomeIsTrue	an error after COMMIT was sent is reported as a fail
 ImportRun.cfg	SaverHoldsLock	a session lets go of its lock before its transaction ends	KeepsLockToCommit == TRUE	KeepsLockToCommit == FALSE
 ImportRunOther.cfg	RevisionsInOrder	a save reads the revision without locking its row	RevisionRowIsFree == revLock = NoOne	RevisionRowIsFree == TRUE
 ImportRunOther.cfg	SnapshotIsWhole	the publisher builds before it reads the revision	ReadsRevisionFirst == TRUE	ReadsRevisionFirst == FALSE
-ImportRun.cfg	OnlyForceGoesBack	the day of the file is not checked	IF force[r] \/ date[r] > Newest(Source(r)) THEN	IF TRUE THEN
+ImportRun.cfg	OnlyForceGoesBack	the day of the file is not checked	IF force[r] \/ again \/ date[r] > Newest(Source(r)) THEN	IF TRUE THEN

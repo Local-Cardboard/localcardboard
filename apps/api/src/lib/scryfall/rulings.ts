@@ -104,10 +104,12 @@ export function importRulings(
     find,
     read,
     // Search never reads rulings, so it needs no refresh.
-    save: async (tx, _file, saveFlags) => ({
-      counts: { ...summary(), ...(await applyRulings(tx, saveFlags)) },
-      refresh: null,
-    }),
+    save: async (tx, _file, saveFlags) => {
+      const reading = summary();
+      const { oddRecords } = reading;
+      const changes = await applyRulings(tx, { ...saveFlags, oddRecords });
+      return { counts: { ...reading, ...changes }, refresh: null };
+    },
     readSoFar: summary,
   };
   return runImport(db, source, flags);
