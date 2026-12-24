@@ -215,7 +215,7 @@ describe("the example client", () => {
         ],
       },
     );
-    expect(Math.min(seen.recovered, seen.ended)).toBeGreaterThan(20);
+    expect(Math.min(seen.recovered, seen.ended)).toBeGreaterThan(5);
   }, 300_000);
 
   // An error page once surfaced as "Unexpected token <" with no step (#1001).

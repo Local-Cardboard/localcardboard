@@ -81,7 +81,8 @@ const deckRequest = (signal?: AbortSignal, headers?: Record<string, string>) =>
   new Request("http://127.0.0.1/api/deck", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify({ list: `${++deckNumber} Shock\n2 Lightning Bolt` }),
+    // A line asks for at most 999 copies.
+    body: JSON.stringify({ list: `${(deckNumber++ % 999) + 1} Shock\n2 Lightning Bolt` }),
     signal,
   });
 const deckPost = (...request: Parameters<typeof deckRequest>) => POST(deckRequest(...request));

@@ -241,7 +241,11 @@ describe("a refusal", () => {
         ),
     })),
     "a place nobody can read": fc
-      .oneof(fc.stringMatching(/^[ .,0-9]{6,20}$/), fc.constantFrom("", "x".repeat(101), "Tul\0sa"))
+      .oneof(
+        // Up to five digits are the start of a ZIP code, with spaces around them too.
+        fc.stringMatching(/^[ .,0-9]{6,20}$/).filter((q) => !/^ *[0-9]{1,5} *$/.test(q)),
+        fc.constantFrom("", "x".repeat(101), "Tul\0sa"),
+      )
       .map((q) => ({
         route: "POST /api/places",
         code: "unreadable-place",

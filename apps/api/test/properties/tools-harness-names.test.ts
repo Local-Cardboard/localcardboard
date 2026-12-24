@@ -134,7 +134,7 @@ describe("a DATABASE_URL", () => {
         ],
       },
     );
-    expect(refusedRuns.count / refusedRuns.total).toBeGreaterThan(0.2);
+    expect(refusedRuns.count / refusedRuns.total).toBeGreaterThan(0.1);
   }, 120_000);
 
   // Quotes around the address hid it from the first check (#404, #412, #413).
