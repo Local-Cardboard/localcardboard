@@ -190,8 +190,7 @@ describe("a shop's file", () => {
     ]);
   });
 
-  // The recoveries of the first and the second incident lose their alert, then a closed incident is
-  // left above a recovery that has lost its own.
+  // The recoveries of the first and the second incident lose their alert.
   it("is sent without a recovery whose alert was deleted, and goes on after it", async () => {
     record(slug, "alert", "2026-11-01T12:01:00Z");
     record(slug, "recovery", "2026-11-01T12:06:00Z");
@@ -211,10 +210,6 @@ describe("a shop's file", () => {
       ["stock:test-downtown:id-5", "alerting"],
       ["stock:test-downtown:id-5", "ok"],
     ]);
-
-    record(slug, "recovery", "2026-11-01T12:36:00Z");
-    await runs(6, 7);
-    expect(received).toHaveLength(4);
   });
 
   it("is sent up to a line that can't be read, then fails the run", async () => {

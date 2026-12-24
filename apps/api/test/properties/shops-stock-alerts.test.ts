@@ -131,13 +131,13 @@ describe("a stock alert recorded on the server", () => {
             add(written, slug, row);
             save(slug);
           };
-          // What the receiver should get, in the file's order. A recovery closes the alert just
+          // What the receiver should get, in the file's order. A recovery closes the last alert
           // before it, and gets no notice without one.
           const notices = (slug: string) =>
             files.get(slug)!.flatMap((row, at, rows) => {
               if (row.event === "alert") return [{ row, notice: `alerting ${row.uid}` }];
-              const opened = rows[at - 1];
-              return opened?.event === "alert" ? [{ row, notice: `ok ${opened.uid}` }] : [];
+              const opened = rows.slice(0, at).findLast(({ event }) => event === "alert");
+              return opened ? [{ row, notice: `ok ${opened.uid}` }] : [];
             });
           for (const [shop, [count, sent]] of before.entries()) {
             const slug = `test-shop-${shop}`;

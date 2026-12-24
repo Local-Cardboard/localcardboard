@@ -83,15 +83,14 @@ function sentRecords(history: string, { sent, sentThrough }: Progress) {
 }
 
 // The first record the receiver hasn't accepted. Neither times nor places say which that is: the
-// clock can be set back, and a person can delete the file or a part of it. A recovery whose alert is
-// gone has nothing to close.
+// clock can be set back, and a person can delete the file or a part of it. A recovery left without
+// an alert before it has nothing to close.
 function nextNotice(history: string, sent: string[]) {
   const accepted = new Set(sent);
   let opened: StockAlert | undefined;
   for (const record of readRecords(history)) {
     if (record.event === "alert") opened = record;
     if (opened && !accepted.has(record.id)) return { opened, record };
-    if (record.event === "recovery") opened = undefined;
   }
   return undefined;
 }
