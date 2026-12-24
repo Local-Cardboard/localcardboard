@@ -568,7 +568,7 @@ describe("a quoted value after a comparison (LCB-168)", () => {
         const cut = text.slice(typed, end).split(/["“”]/).length === 2;
         const inPattern = /[:=<>]\/[^/]*["“”][^/]*\//.test(rest);
         if (cut && !inPattern && rest.split(/["“”]/).length === 2) {
-          rest = rest.replace(/(?<=[ /)])"/, " ").replace('"', "”");
+          rest = rest.replace(/(?<=[ /)])"/, " ").replaceAll('"', "”");
         }
         const straight = (of: ReturnType<typeof meaning>) =>
           JSON.stringify(of).replaceAll("”", String.raw`\"`);
