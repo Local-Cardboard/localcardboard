@@ -6,7 +6,7 @@ import { currentMarketPrices, printingMarketPrices, type PrintingMarketPrices } 
 import { rows, type Db } from "./query";
 import { cardPrinting, cardSet } from "./schema";
 import { isCurrent } from "./search/set-lookup";
-import { cardKey, isShown } from "./shown-printings";
+import { cardKey, isShown, sharedNumberOrder } from "./shown-printings";
 
 export type StoredPrinting = z.infer<typeof printingShape>;
 type StoredFace = NonNullable<StoredPrinting["card_faces"]>[number];
@@ -90,9 +90,7 @@ async function readPrintingBySetNumber(
       ORDER BY
         (${cardPrinting.setId} = ${currentSetId}) DESC NULLS LAST,
         (${cardPrinting.collectorNumber} = ${normalizedNumber}) DESC,
-        (${cardPrinting.lang} = 'en') DESC,
-        ${cardPrinting.releasedAt} DESC,
-        ${cardPrinting.scryfallId} ASC
+        ${sharedNumberOrder}
       LIMIT 1
     `,
   );

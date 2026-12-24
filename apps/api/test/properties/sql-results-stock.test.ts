@@ -27,6 +27,7 @@ import {
   inOrderOf,
   marketPrice,
   pickOrder,
+  PREFERENCES,
   priceIn,
 } from "./sql-results-model";
 
@@ -70,9 +71,8 @@ const pricesOf = (scryfallId: string, prices: Record<Finish, string | null>) =>
   });
 
 describe("a printing Scryfall no longer lists", () => {
-  // Left out: a missing printing still counts where the search reads a card's or a set's
-  // printings for what kind it is (is:funny, is:related, the extras, and the sets of promos
-  // alone that prefer:oldest and newest tell apart).
+  // Left out: a missing joke printing still makes its card a joke, for is:funny and the
+  // extras.
   const spec = fc.record({
     card: fc.nat(5),
     missing: fc.constantFrom(true, false, false),
@@ -80,6 +80,7 @@ describe("a printing Scryfall no longer lists", () => {
     released_at: fc.constantFrom("2001-01-01", "2015-01-01"),
     rarity: fc.constantFrom("common", "rare"),
     promo: fc.boolean(),
+    related: fc.boolean(),
     art: fc.nat(2),
     prices: pricesSpec,
     copies: copiesSpec,
@@ -88,6 +89,7 @@ describe("a printing Scryfall no longer lists", () => {
     ...["game:paper", "prints=1", "prints>1", "sets=1", "paperprints=2", "papersets=1"],
     ...["in:aaa", "in:rare", "is:unique", "is:reprint", "new:rarity", "new:art", "cheapest:usd"],
     ...["illustrations>1", "s:bbb", "usd<5", "is:foil", "lang:ja", "shopprice<5", "is:promo"],
+    "is:related",
   ];
   const term = fc
     .tuple(fc.constantFrom("", "", "-"), fc.constantFrom(...words))
@@ -97,7 +99,7 @@ describe("a printing Scryfall no longer lists", () => {
       terms: fc.array(term, { minLength: 1, maxLength: 2 }),
       join: fc.constantFrom(" ", " or "),
       unique: fc.constantFrom("cards", "prints", "art"),
-      prefer: fc.constantFrom("best", "promo", "default", "usd-low", "usd-high"),
+      prefer: fc.constantFrom(...PREFERENCES),
       order: fc.constantFrom("name", "usd", "shopprice", "released"),
     })
     .map(
@@ -116,6 +118,9 @@ describe("a printing Scryfall no longer lists", () => {
               ...{ set: each.set, released_at: each.released_at, rarity: each.rarity },
               ...{ promo: each.promo, reprint: n % 2 === 0, finishes: FINISHES },
               ...{ illustration_id: pictureIdOf(each.art), collector_number: String(n) },
+              ...(each.related && {
+                all_parts: [{ id: printingIdOf(9_999), name: "Elf", component: "token" }],
+              }),
             }),
           );
           const missing = printings.filter((_, n) => specs[n]!.missing).map(({ id }) => id);

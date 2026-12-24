@@ -2,16 +2,14 @@ import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import type { CopiesAtShop } from "@/db/stock";
-import { findWrittenCards } from "@/db/written-cards";
 import { coverDeck, type Need } from "@/lib/deck/cover";
 import type { DeckList } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { moxfieldDeckId, sendDeckRequest } from "@/lib/http-client/moxfield";
 import { callMoxfield, resetMoxfieldGate } from "@/lib/moxfield/gate";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
+import { openTestDatabase, type TestDatabase } from "../db";
 import { DECK_ID, startMoxfieldStandIn, type MoxfieldStandIn } from "../moxfield-stand-in";
 import { waitOnSetTimeout } from "../proofs/deck-explore";
-import { editedLine, loadPrintings, loadSets, searchLine, setListLines } from "../search-fixtures";
 
 // Laws of the deck check that the code breaks today. Each test asserts the right behaviour
 // and is expected to fail. When a fix makes one pass, Vitest reports it: move the test to the
@@ -133,36 +131,6 @@ describe("a pasted deck list", () => {
     // Half a surrogate pair has no UTF-8, so it comes back as another character.
     const { detail } = deck.leftOut[0]!;
     expect(Buffer.from(detail, "utf8").toString("utf8")).toBe(detail);
-  });
-});
-
-describe("two printings with one name, set and collector number", () => {
-  it.fails("are told apart the same way whichever was imported first", async () => {
-    // GLOSSARY.md allows two such printings. No printing in the test fixtures has a twin.
-    const twins = (collector_number: string, ids: number[]) =>
-      ids.map((id) => editedLine(searchLine("Shock"), id, { set: "m21", collector_number }));
-    const numbers = { "777": twins("777", [901, 902]), "778": twins("778", [903, 904]) };
-    const imported = [...numbers["777"], ...numbers["778"].toReversed()];
-    const idOf = (line: string) => (JSON.parse(line) as { id: string }).id;
-    await resetScryfall(database);
-    try {
-      await loadSets(database, setListLines);
-      for (const line of imported) await loadPrintings(database, [line]);
-      const entry = { section: "main", quantity: 1, name: "Shock", setCode: "m21" } as const;
-      const found = await findWrittenCards(
-        database.db,
-        Object.keys(numbers).map((collectorNumber) => ({ ...entry, collectorNumber })),
-      );
-      // Which of its pair, by Scryfall ID, each entry got.
-      const picked = Object.values(numbers).map((pair, at) => {
-        const card = found[at]!;
-        if (card.found !== "card") throw new Error("the printing was not found");
-        return pair.map(idOf).indexOf(card.printing!.scryfallId);
-      });
-      expect(picked[1]).toBe(picked[0]);
-    } finally {
-      await resetScryfall(database);
-    }
   });
 });
 

@@ -148,7 +148,8 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
           illustration_id: syntheticId(20_000 + 2 * k + (at % 2)),
           set,
           set_id: setIdOf(set),
-          collector_number: `${1 + (mix % 40)}${pick(["", "s", "★"], 3)}`,
+          // Some have no digit, as Secret Lair's SCTLR has none.
+          collector_number: `${pick([1 + (mix % 40), "SCT"], 23)}${pick(["", "s", "★"], 3)}`,
           released_at: pick(days, 7),
           lang: pick(["en", "en", "ja"], 11),
           promo: pick([true, false], 13),
@@ -401,8 +402,6 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
     }
   });
 
-  // Every collector number here has a digit. Postgres still puts one without in the wrong
-  // place (test/counterexamples/daemon-query.test.ts).
   const ORDERS = [
     ...["name", "cmc", "released", "power", "toughness", "edhrec", "rarity", "set", "artist"],
     ...["penny", "spoiled", "color", "usd", "shopprice"],

@@ -2,17 +2,14 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { rows, type Db } from "@/db/query";
 import * as engine from "@/db/search/engine";
-import { snapshotPlan } from "@/db/search/closed-sql";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { openTestDatabase, type TestDatabase } from "../db";
 import { inPassing, insertPrintings } from "../proofs/search-sql-rows";
 import { syntheticId } from "../scryfall-fixtures";
-import { editedLine, loadSets, searchLine, setIdOf } from "../search-fixtures";
+import { editedLine, searchLine } from "../search-fixtures";
 
 // Laws the search breaks today. Each it.fails states the right behaviour and goes red when
 // someone fixes it. Turn it into a plain test then.
-
-const MADE_UP_SET = "zzz";
 
 describe("a search on Postgres", () => {
   let database: TestDatabase;
@@ -31,74 +28,12 @@ describe("a search on Postgres", () => {
       await work(tx);
     });
 
-  const found = async (db: Db, text: string, unique = "prints") => {
-    const result = await engine.search(db, {
-      text: `${text} unique:${unique}`,
-      includeUnstocked: true,
-    });
+  const numbers = async (db: Db, text: string) => {
+    const result = await engine.search(db, { text, includeUnstocked: true });
     if (!result.ok) throw new Error(`${text}: ${result.message}`);
     expect(result.warnings, text).toEqual([]);
-    return result.cards.map(({ printing }) => printing);
+    return result.cards.map(({ printing }) => printing.collectorNumber);
   };
-  const numbers = async (db: Db, text: string) =>
-    (await found(db, text)).map(({ collectorNumber }) => collectorNumber);
-
-  const isFoundOnce = async (db: Db, text: string) => {
-    const either = [...(await numbers(db, text)), ...(await numbers(db, `-(${text})`))];
-    expect(either.sort()).toEqual((await numbers(db, "mv>=0")).sort());
-  };
-
-  // is: words already count a missing format as neither legal nor banned (is-words.ts).
-  it.fails.each(["f", "banned", "restricted"])(
-    "finds a printing with %s: or with a minus sign when its card data lacks the format",
-    async (word) => {
-      const { modern } = JSON.parse(shock).legalities;
-      await having([{ legalities: { modern } }], (db) => isFoundOnce(db, `${word}:vintage`));
-    },
-  );
-
-  it.fails("finds each printing with date: or -date: for a set with no release date", async () => {
-    await having([], async (db) => {
-      const set = {
-        ...{ id: setIdOf(MADE_UP_SET), code: MADE_UP_SET, name: "No Date Yet" },
-        ...{ set_type: "expansion", icon_svg_uri: "https://svgs.scryfall.io/sets/default.svg" },
-        digital: false,
-      };
-      await loadSets({ ...database, rows: (query) => rows(db, query) }, [JSON.stringify(set)]);
-      await isFoundOnce(db, `date:${MADE_UP_SET}`);
-    });
-  });
-
-  it.fails("finds each printing with is:hybrid or -is:hybrid when a cost is null", async () => {
-    await having([{ mana_cost: null }], (db) => isFoundOnce(db, "is:hybrid"));
-  });
-
-  // The search index is built from the same SQL, so it can't be rebuilt either.
-  it.fails("answers new: whatever the size of a collector number", async () => {
-    await having([{ collector_number: "20261231001" }], async (db) => {
-      expect(await found(db, "new:art")).not.toEqual([]);
-    });
-  });
-
-  it.fails("builds the search index whatever the size of a collector number", async () => {
-    const newArt = snapshotPlan().terms.find(({ key }) => key === "new|:|art")!;
-    await having([{ collector_number: "20261231001" }], async (db) => {
-      const query = sql`SELECT (${sql.raw(newArt.sql)}) AS new FROM card_printing`;
-      expect(await rows(db, query)).toHaveLength(3);
-    });
-  });
-
-  it.fails("compares new:flavor by the front's flavour text in a layout it doesn't list", async () => {
-    const side = {
-      ...{ object: "card_face", name: "Shock", mana_cost: "{R}" },
-      ...{ type_line: "Instant", oracle_text: "" },
-    };
-    const onlyBack = [side, { ...side, flavor_text: "Seen before." }];
-    const change = { layout: "new_layout", card_faces: onlyBack, flavor_text: undefined };
-    await having([change], async (db) => {
-      expect(await numbers(db, "new:flavor")).not.toContain("s1");
-    });
-  });
 
   // The index's test for "is also a" minds capitals, and the full test doesn't.
   it.fails("finds a type the rules text gives, whatever its capitals", async () => {
@@ -109,47 +44,17 @@ describe("a search on Postgres", () => {
     });
   });
 
-  // The daemon's snapshot ranks the numbers in one direction and turns the rank round.
-  it.fails.each(["set", "released"])(
-    "gives order:%s direction:desc the daemon's order when a number has no digit",
-    async (order) => {
-      const changes = ["12", "VS", "3"].map((n) => ({ collector_number: n, set: MADE_UP_SET }));
-      await having(changes, async (db) => {
-        const ranks = await rows<{ sid: string; setnum_rank: string }>(
-          db,
-          sql.raw(snapshotPlan().queries.printingRanks!),
-        );
-        const rankOf = new Map(ranks.map(({ sid, setnum_rank }) => [sid, Number(setnum_rank)]));
-        const given = await found(db, `s:${MADE_UP_SET} order:${order} direction:desc`);
-        const daemons = given.toSorted(
-          (a, b) => rankOf.get(b.scryfallId)! - rankOf.get(a.scryfallId)!,
-        );
-        expect(given.map((p) => p.collectorNumber)).toEqual(daemons.map((p) => p.collectorNumber));
-      });
-    },
-  );
-
-  // Two printings can share a set, a number and a day (GLOSSARY.md, "Printing").
-  it.fails("pictures the same printing however the rows are stored", async () => {
-    const twin = { set: MADE_UP_SET, collector_number: "5", oracle_id: syntheticId(91) };
-    await having(
-      [
-        { ...twin, lang: "ja" },
-        { ...twin, lang: "de" },
-      ],
-      async (db) => {
-        const pictured = async () =>
-          (await found(db, `s:${MADE_UP_SET}`, "cards")).map(({ scryfallId }) => scryfallId);
-        const before = await pictured();
-        expect(before).toHaveLength(1);
-        // Writes the row again elsewhere, as an import does, and changes nothing in it.
-        await rows(
-          db,
-          sql`UPDATE card_printing SET updated_at = updated_at WHERE scryfall_id = ${before[0]}`,
-        );
-        expect(await pictured()).toEqual(before);
-      },
-    );
+  // The list of joke cards comes from an index that doesn't say which printings are missing,
+  // and the card_name view reads it, so the fix needs a migration.
+  it.fails("calls a card a joke only by a printing Scryfall still lists", async () => {
+    const card = { oracle_id: syntheticId(91), legalities: { vintage: "not_legal" } };
+    await having([{ ...card, border_color: "silver" }, card], async (db) => {
+      await rows(
+        db,
+        sql`UPDATE card_printing SET missing_since = '2026-10-30' WHERE collector_number = 's1'`,
+      );
+      expect(await numbers(db, "is:funny")).toEqual([]);
+    });
   });
 });
 describe("players waiting for a search", () => {

@@ -39,7 +39,11 @@ const FOLDS: Record<string, Fold> = {
     stored: fold.nameAsMatched,
     except: (text) => marked(text) || text.includes("::"),
   },
-  "a phrase": { typed: fold.phraseValueCaseFolded, stored: fold.phraseCaseFolded },
+  "a phrase": {
+    // Composed when it is read (phraseAsMatched).
+    typed: (text) => fold.phraseValueCaseFolded(text.normalize("NFC")),
+    stored: fold.phraseCaseFolded,
+  },
   "a tag": { typed: client.squashTag, stored: (text) => sql`squashed_tag_name(${text})` },
 };
 

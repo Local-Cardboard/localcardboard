@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { findWrittenCards } from "@/db/written-cards";
@@ -16,10 +15,6 @@ const shock = searchLine("Shock");
 const fireAndIce = searchLine("Fire // Ice");
 const [fire, ice] = (JSON.parse(fireAndIce) as { card_faces: object[] }).card_faces;
 
-// Two printings of Shock that share a set and collector number, as the glossary allows.
-const TIED = [syntheticId(705), syntheticId(706)];
-const tied = { set: "zzz", collector_number: "11" };
-
 const madeUp = [
   editedLine(shock, 702, { flavor_name: "Big\u3000Blast" }),
   editedLine(shock, 704, { name: "Wide\u00a0Name", oracle_id: syntheticId(714) }),
@@ -30,8 +25,6 @@ const madeUp = [
       { ...ice, flavor_name: "Glacier" },
     ],
   }),
-  editedLine(shock, 705, tied),
-  editedLine(shock, 706, tied),
 ];
 
 beforeAll(async () => {
@@ -78,18 +71,5 @@ describe("a card written in a deck list", () => {
   it.fails("is found by a face's flavour name the whole flavour name lacks", async () => {
     expect(await written("Sleet")).toMatchObject({ found: "card", name: "Fire // Ice" });
     expect(await written("Glacier")).toMatchObject({ found: "card", name: "Fire // Ice" });
-  });
-
-  it.fails("names the same printing each time when two share a set and number", async () => {
-    const printing = async () => {
-      const card = await written("Shock", { setCode: "zzz", collectorNumber: "11" });
-      return card?.found === "card" ? card.printing?.scryfallId : undefined;
-    };
-    const first = await printing();
-    expect(TIED).toContain(first);
-    // Rewriting the row moves it behind the other in the table, as an import does.
-    await database.rows(sql`UPDATE card_printing SET data = data || '{"edhrec_rank": 1}'
-      WHERE scryfall_id = ${first!}`);
-    expect(await printing()).toBe(first);
   });
 });

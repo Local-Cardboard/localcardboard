@@ -7,37 +7,25 @@ import {
   startSearchDaemon,
   verified,
 } from "../search-daemon-fixture";
-import { importSnapshot, loadPrintings, suggestSetLines } from "../search-fixtures";
+import { importSnapshot, suggestSetLines } from "../search-fixtures";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 
 // Searches that find other cards when the search daemon answers than when Postgres does.
 // Each it.fails goes red once its engine is fixed.
 
-// Cards by name, with their collector numbers.
-const NUMBERED = { "Number 3": "3", "Number 12": "12", "Number A": "A" };
-
 // A card like none that exists.
 const TENTHS = "Tenths to add";
 
-type Name = keyof typeof NUMBERED | typeof TENTHS;
 type Engine = "Postgres" | "the daemon";
 
 interface Law {
   law: string;
   text: string;
-  finds: Name[];
+  finds: string[];
   wrong: Engine;
 }
 
 const LAWS: Law[] = [
-  // Every key of these orders turns round with the direction (#142, #164). Postgres keeps a
-  // collector number with no digit last both ways (NULLS in src/db/search/order.ts).
-  ...["set", "released"].map((order) => ({
-    law: `reverses order:${order} for a collector number with no digit too`,
-    text: `number order:${order} direction:desc`,
-    finds: ["Number A", "Number 12", "Number 3"] as Name[],
-    wrong: "Postgres" as const,
-  })),
   // The daemon adds doubles, so 0.1 and 0.2 make a little over 0.3. It stays so because
   // rounding every total slows pt searches, and real cards have halves at most, which add
   // exactly.
@@ -51,8 +39,7 @@ const found: Record<Engine, Map<string, Found>> = {
   Postgres: new Map(),
   "the daemon": new Map(),
 };
-const CONTROL = "number order:set direction:asc";
-const LONG_NUMBER_SEARCHES = ["cn:2147483648", "new:art"];
+const CONTROL = "pow<1";
 
 let database: TestDatabase;
 
@@ -81,9 +68,6 @@ beforeAll(async () => {
     await importSnapshot(database, {
       sets: suggestSetLines,
       printings: [
-        ...Object.entries(NUMBERED).map(([name, collector_number], k) =>
-          syntheticPrinting(k + 1, { name, oracle_id: syntheticId(1_001 + k), collector_number }),
-        ),
         syntheticPrinting(100, {
           name: TENTHS,
           oracle_id: syntheticId(1_100),
@@ -104,11 +88,6 @@ beforeAll(async () => {
       await daemon.stop();
     }
   }
-  await resetScryfall(database);
-  await loadPrintings(database, [
-    syntheticPrinting(1, { name: "Long Number", collector_number: "2147483648" }),
-  ]);
-  for (const text of LONG_NUMBER_SEARCHES) found.Postgres.set(text, await finds("", text));
 });
 
 afterAll(() => closeDaemonDatabase(database));
@@ -117,20 +96,10 @@ describe.skipIf(gate.skip).each(["Postgres", "the daemon"] as const)("%s", (engi
   const isRight = ({ text, finds }: Law) =>
     expect(found[engine].get(text)).toEqual({ names: finds, warnings: [] });
 
-  it("orders collector numbers", () => {
-    expect(found[engine].get(CONTROL)).toEqual({ names: Object.keys(NUMBERED), warnings: [] });
+  it("compares a power", () => {
+    expect(found[engine].get(CONTROL)).toEqual({ names: [TENTHS], warnings: [] });
   });
 
   it.each(LAWS.filter((law) => law.wrong !== engine))("$law", isRight);
   it.fails.each(LAWS.filter((law) => law.wrong === engine))("$law", isRight);
-});
-
-// The new: words read the first digits of a collector number as an int4 (firstWith in
-// src/db/search/printing-words.ts), though the number is free text.
-describe("a printing whose collector number starts with more digits than an int4 holds", () => {
-  const isFound = (text: string) =>
-    expect(found.Postgres.get(text)).toEqual({ names: ["Long Number"], warnings: [] });
-
-  it("is found by its number", () => isFound("cn:2147483648"));
-  it.fails("doesn't stop a search for new art", () => isFound("new:art"));
 });

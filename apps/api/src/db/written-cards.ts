@@ -13,7 +13,7 @@ import {
 import { hasJokePrinting } from "./search/card-printings";
 import { extraPrintingWith } from "./search/extras";
 import { heldAlone, isCurrent } from "./search/set-lookup";
-import { cardKey, cardKeyOf, isOfCard, isShown } from "./shown-printings";
+import { cardKey, cardKeyOf, isOfCard, isShown, sharedNumberOrder } from "./shown-printings";
 
 interface ProvenPrinting {
   scryfallId: string;
@@ -274,10 +274,11 @@ const byDigitalId = sql`SELECT ${digitalCardKey}::text AS card_key
   LIMIT 1`;
 
 const ofFoundCard = isOfCard(sql`COALESCE(by_id.card_key, by_digital.card_key)`);
-const shownCard = sql`SELECT ${cardPrinting.name} AS name FROM ${cardPrinting}
+// A reversible printing can be named "Forest // Forest". The first name in order is the
+// card's own, as cardsNamed gives it.
+const shownCard = sql`SELECT min(${cardPrinting.name}) AS name FROM ${cardPrinting}
   WHERE NOT COALESCE(by_id.shown OR by_id.content_warning, false)
-    AND (${answeredById} OR ${answeredByDigitalId}) AND ${ofFoundCard} AND ${isShown}
-  LIMIT 1`;
+    AND (${answeredById} OR ${answeredByDigitalId}) AND ${ofFoundCard} AND ${isShown}`;
 
 // Some sets have an MTG Arena or Magic Online code not their own, Mercadian Masques' mmq
 // being mm on both. A missing set's codes name nothing, and a set's code
@@ -311,7 +312,7 @@ const byLiteralNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
     AND entry.set_code IS NOT NULL AND entry.collector_number IS NOT NULL
     AND ${literalCode} AND ${sameNumber}
     AND ${isShown} AND (${isNamed} OR ${isFlavorNamed})
-  ORDER BY (${cardPrinting.setId} = ${currentSetId}) DESC NULLS LAST
+  ORDER BY (${cardPrinting.setId} = ${currentSetId}) DESC NULLS LAST, ${sharedNumberOrder}
   LIMIT 1`;
 const answeredByLiteralNumber = sql`by_literal_number.card_key IS NOT NULL`;
 
@@ -336,7 +337,8 @@ const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
     AND (${sameNumber} OR lower(${cardPrinting.collectorNumber}) = lower(entry.collector_number))
     AND ${isShown} AND (${isNamed} OR ${isFlavorNamed})
   ORDER BY ${aliasPosition},
-    ${sameNumber} DESC, (${cardPrinting.setId} = entry_set.literal_id) DESC NULLS LAST
+    ${sameNumber} DESC, (${cardPrinting.setId} = entry_set.literal_id) DESC NULLS LAST,
+    ${sharedNumberOrder}
   LIMIT 1`;
 
 const extraPrinting = extraPrintingWith(sql`COALESCE(joke_card.funny, false)`);

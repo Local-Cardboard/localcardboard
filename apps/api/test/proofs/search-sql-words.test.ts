@@ -147,20 +147,13 @@ describe("a word and the same word with a minus sign", () => {
     const { card_faces: faces } = JSON.parse(base) as { card_faces?: Record<string, unknown>[] };
     const onFace = (faces ?? []).flatMap((_, place) =>
       faceFields.map(({ name, missing }) => ({
-        cost: name === "mana_cost" && missing === null,
-        change: {
-          card_faces: faces!.map((face, i) => (i === place ? { ...face, [name]: missing } : face)),
-        },
+        card_faces: faces!.map((face, i) => (i === place ? { ...face, [name]: missing } : face)),
       })),
     );
-    const onCard = cardFields.map(({ name, missing }) => ({
-      cost: name === "mana_cost" && missing === null,
-      change: { [name]: missing },
-    }));
-    return [{ cost: false, change: {} }, ...onCard, ...onFace].map(({ cost, change }) => ({
-      cost,
-      line: editedLine(base, id++, change),
-    }));
+    const onCard = cardFields.map(({ name, missing }) => ({ [name]: missing }));
+    // The card file lists each format, but the import takes a card without some or any.
+    const noFormats = [{ legalities: {} }, { legalities: { modern: "legal" } }];
+    return [{}, ...noFormats, ...onCard, ...onFace].map((change) => editedLine(base, id++, change));
   });
   // Real printings of many kinds beside them, each as the card file has it.
   const real = [
@@ -168,45 +161,35 @@ describe("a word and the same word with a minus sign", () => {
     ...(FULL ? [...statsLines, ...manaLines, ...textLines, ...setsLines] : []),
     ...(FULL ? [...lookLines, ...criteriaLines, ...typeRuleLines, ...flagLines] : []),
     ...(FULL ? [...extrasLines, ...frameLines] : []),
-  ].map((line) => ({ cost: false, line: editedLine(line, id++, {}) }));
+  ].map((line) => editedLine(line, id++, {}));
   const lines = [...edits, ...real].filter(
-    ({ line }) => processPrintingLine(line, 1).kind === "printing",
+    (line) => processPrintingLine(line, 1).kind === "printing",
   );
-
-  // A cost written null is a known gap in is:hybrid and is:phyrexian, and a card file
-  // without a format one in f:, banned: and restricted: (test/counterexamples).
-  const KNOWN_GAP = /^is[:=](hybrid|phyrexian)$/;
 
   it(`split the printings between them (${lines.length} printings)`, async () => {
     expect(lines.length).toBeGreaterThan(100);
-    // A date: value that is neither a date nor a set's code is ignored before the search.
-    const answerable = everyTerm.filter(
-      ({ term: { word, value } }) => word !== "date" || /^\d{4}|^today$/.test(value),
-    );
     await inPassing(database, async (tx, inTransaction) => {
-      await rows(tx, insertPrintings(lines.map(({ line }) => line)));
-      await loadSets(inTransaction, setListLines.slice(0, 40));
+      await rows(tx, insertPrintings(lines));
+      // Limited Edition Alpha is a value above, so date: asks for its missing day.
+      const undated = setListLines
+        .slice(0, 40)
+        .map((line) => JSON.parse(line) as { code: string })
+        .map((set) =>
+          JSON.stringify(set.code === "lea" ? { ...set, released_at: undefined } : set),
+        );
+      await loadSets(inTransaction, undated);
       await rows(
         tx,
         sql`INSERT INTO card_price (scryfall_id, provider, finish, price, currency, price_date)
         SELECT scryfall_id, 'tcgplayer', 'nonfoil', 1, 'USD', '2026-01-01' FROM card_printing
         WHERE collector_number LIKE '%1'`,
       );
-      const nullCosts = JSON.stringify(
-        lines.filter(({ cost }) => cost).map(({ line }) => JSON.parse(line).id),
-      );
-      const isNullCost = sql`card_printing.scryfall_id IN (
-        SELECT jsonb_array_elements_text(${nullCosts}::text::jsonb)::uuid)`;
       const unknownIn = async (from: SQL, tests: { text: string; test: SQL }[]) => {
         const BATCH = 60;
         const unknown: string[] = [];
         for (let start = 0; start < tests.length; start += BATCH) {
           const batch = tests.slice(start, start + BATCH);
-          const counts = batch.map(({ text, test }) =>
-            KNOWN_GAP.test(text)
-              ? sql`count(*) FILTER (WHERE (${test}) IS NULL AND NOT ${isNullCost})`
-              : sql`count(*) FILTER (WHERE (${test}) IS NULL)`,
-          );
+          const counts = batch.map(({ test }) => sql`count(*) FILTER (WHERE (${test}) IS NULL)`);
           const [row] = await rows<{ unknown: number[] }>(
             tx,
             sql`SELECT to_json(ARRAY[${sql.join(counts, sql`, `)}]) AS unknown FROM ${from}`,
@@ -216,7 +199,7 @@ describe("a word and the same word with a minus sign", () => {
         return unknown;
       };
       const needsCopy = (test: SQL) => rendered(test).sql === "NULL::boolean";
-      const ofPrintings = answerable
+      const ofPrintings = everyTerm
         .filter(({ term }, i) => FULL || term.comparison === ":" || i % 4 === 0)
         .map(({ text, term }) => ({ text, test: sidesOf(term).printing }));
       expect(
@@ -230,7 +213,7 @@ describe("a word and the same word with a minus sign", () => {
         SELECT card_printing.scryfall_id, 1 AS shop_id, finish, 'en' AS lang, shop_price
         FROM unnest(ARRAY['nonfoil', 'foil', 'etched']) AS finish,
           unnest(ARRAY[NULL, 1.5]) AS shop_price) AS stock_copy`;
-      const ofCopies = answerable
+      const ofCopies = everyTerm
         .map(({ text, term }) => ({ text, ...sidesOf(term) }))
         .filter(({ printing, pair }) => rendered(printing).sql !== rendered(pair).sql)
         .map(({ text, pair }) => ({ text, test: pair }));

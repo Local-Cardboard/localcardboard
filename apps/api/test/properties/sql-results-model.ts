@@ -58,9 +58,10 @@ const day = (printing: MadePrinting) => Number(printing.released_at.replaceAll("
 export const cardOf = (printing: MadePrinting) => printing.oracle_id ?? printing.id;
 
 const setCode: Step<MadePrinting> = (printing) => printing.set;
+// A number with no digits comes after every other, and first with direction:desc.
 const digits: Step<MadePrinting> = ({ collector_number }) => {
   const all = collector_number.replace(/\D/g, "");
-  return all === "" ? null : BigInt(all);
+  return all === "" ? 10n ** 100n : BigInt(all);
 };
 const plainNumber: Step<MadePrinting> = ({ collector_number }) =>
   collector_number.replace(/[^0-9A-Za-z-]/g, " ");
@@ -125,14 +126,16 @@ export function priceIn(
 // The order the printings of one result are picked in for a prefer: value, after those a
 // shop has.
 export function pickOrder(prefer: string | undefined, catalogue: Catalogue) {
-  const { sets = [], printings, prices } = catalogue;
+  const { sets = [], printings, prices, missing = [] } = catalogue;
   const today = Number(new Date().toISOString().slice(0, 10).replaceAll("-", ""));
   const setType = (printing: MadePrinting) => setOf(sets, printing)?.type;
   const promoSet = (printing: MadePrinting) => setType(printing) === "promo";
   const promoLikeSet = (printing: MadePrinting) =>
     setType(printing) !== undefined &&
     (promoSet(printing) ||
-      printings.filter(({ set }) => set === printing.set).every(({ promo }) => promo));
+      printings
+        .filter(({ id, set }) => set === printing.set && !missing.includes(id))
+        .every(({ promo }) => promo));
   const plain: Step<MadePrinting>[] = [
     (printing) => day(printing) > today,
     (printing) => printing.lang !== "en",
@@ -152,8 +155,8 @@ export function pickOrder(prefer: string | undefined, catalogue: Catalogue) {
   };
   const steps: Record<string, Step<MadePrinting>[]> = {
     best: plain,
-    oldest: [day, promoLikeSet, ({ id }) => id],
-    newest: [(printing) => -day(printing), (printing) => !promoLikeSet(printing), ({ id }) => id],
+    oldest: [day, promoLikeSet],
+    newest: [(printing) => -day(printing), (printing) => !promoLikeSet(printing)],
     promo: [({ promo }) => !promo, ...newestKind],
     atypical: [(printing) => isDefault(printing, sets), ...newestKind],
     default: [(printing) => !isDefault(printing, sets), ...plain],
@@ -162,7 +165,8 @@ export function pickOrder(prefer: string | undefined, catalogue: Catalogue) {
     "usd-low": [price(1), ...plain],
     "usd-high": [price(-1), ...plain],
   };
-  return inOrderOf(...steps[prefer ?? "best"]!);
+  // Two printings can share a set and a number.
+  return inOrderOf(...steps[prefer ?? "best"]!, ({ id }) => id);
 }
 export const PREFERENCES = [
   ...["best", "oldest", "newest", "promo", "atypical", "default", "ub", "notub"],

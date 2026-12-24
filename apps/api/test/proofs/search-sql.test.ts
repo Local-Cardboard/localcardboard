@@ -487,7 +487,7 @@ describe("new:", () => {
     ...DATES.flatMap((released_at) =>
       BOTH.flatMap((reprint) =>
         BOTH.flatMap((promo) =>
-          (FULL ? ["1", "2", "A"] : ["1", "2"]).flatMap((collector_number) =>
+          (FULL ? ["1", "20261231001", "A"] : ["1", "20261231001"]).flatMap((collector_number) =>
             (FULL ? BOTH : [false]).map((variation) => ({
               ...{ released_at, reprint, promo, collector_number, variation },
               kind: "shown",
@@ -534,6 +534,7 @@ describe("new:", () => {
         scryfall_id: id,
         oracle_id: syntheticId(1_000_000 + card),
         layout: ["art_series", "front_card"].includes(kind) ? kind : "normal",
+        name: "Card",
         rarity: ["rare", "common"][value],
         frame: ["2015", "2003"][value],
         illustration_ids: [syntheticId(5 + value)],
@@ -547,7 +548,7 @@ describe("new:", () => {
       ...{ reprint: "boolean", promo: "boolean", variation: "boolean", data: "jsonb" },
       ...{ collector_number: "text", layout: "text", rarity: "text", frame: "text" },
       ...{ illustration_ids: "uuid[]", face_flavor_text: "text[]" },
-      face_full_oracle_text: "text[]",
+      ...{ face_full_oracle_text: "text[]", name: "text" },
     };
     const words = ["rarity", "art", "flavor", "frame"];
     const found = await truths(

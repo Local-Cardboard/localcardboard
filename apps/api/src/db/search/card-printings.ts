@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { cardPrinting, cardSet, digitalPrinting } from "@/db/schema";
-import { cardKey, cardKeyOf, isShown } from "@/db/shown-printings";
+import { cardKey, cardKeyOf, isShown, isShownPrinting } from "@/db/shown-printings";
 import { isCurrent, ownSetIsOne } from "./set-lookup";
 import { hasPromoType } from "./sql-helpers";
 
@@ -106,10 +106,10 @@ const jokeCardsWithIds = jokeCards(sql`${joke.oracleId} IS NOT NULL AND ${jokePr
 export const funnyCard: SQL = sql`(${cardPrinting.oracleId} IS NOT NULL
   AND ${cardPrinting.oracleId} IN (${jokeCardsWithIds}))`;
 
-// Every printing of a card one of whose printings lists related cards, as Scryfall's
+// Every printing of a card one of whose shown printings lists related cards, as Scryfall's
 // is:related finds. EXISTS, not IN: a printing with no oracle ID would put a
 // null in the list, and -is:related would find nothing.
 const related = alias(cardPrinting, "related");
 export const relatedCard = sql`EXISTS (SELECT FROM ${cardPrinting} AS related
-  WHERE ${related.oracleId} = ${cardPrinting.oracleId}
+  WHERE ${related.oracleId} = ${cardPrinting.oracleId} AND ${isShownPrinting(related)}
     AND ${related.presentFields} @> ARRAY['all_parts']::text[])`;
