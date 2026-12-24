@@ -1,6 +1,6 @@
 ---
 name: linear
-description: Use before any Linear tool call, when finding a problem with real impact you won't fix, or when making a backend decision that affects players.
+description: Files, updates and works on Linear issues by this repo's rules. Use before any Linear tool call, when finding a problem with real impact you won't fix, or when making a backend decision that affects players.
 ---
 
 # Linear
@@ -31,15 +31,15 @@ Agents file in Web, Backend and Tooling. The design project is the maintainer's:
 
 ## Reading and searching
 
-- `RetrieveEntities` leaves out most of an issue unless you ask. Pass
+- `linear:RetrieveEntities` leaves out most of an issue unless you ask. Pass
   `selectByType` with `description`, `comments`, `relations`, `parentIssue` and
   `attachments`. Linked GitHub PRs are in `attachments`, even when
   `pullRequests` is empty.
 - A list filtered to backlog, todo or active work leaves out Triage, where new
   findings are. Search with no status filter to include it.
 - Linear archives closed issues after about a month. To find them, pass
-  `includeArchived: true` when searching or `archiveMode: "all"` when listing.
-  Ignore anything with `trashed: true`: it was deleted.
+  `includeArchived: true` to `linear:SearchEntities` or `archiveMode: "all"` to
+  `linear:ListIssues`. Ignore anything with `trashed: true`: it was deleted.
 - A misspelled label or status in a list filter returns an empty list, not an
   error. Confirm the filter values before concluding nothing exists.
 
@@ -62,11 +62,11 @@ with real impact is left unfixed:
 3. **Check for a parent** in the same project, including launch checklists. If
    the bigger issue needs this work to be complete, file a sub-issue. Otherwise
    file it on its own. Link related issues in any project with `isRelatedTo`,
-   in `relationships` on create or `issueRelations` on update, not only in the
-   text.
-4. **File it** in Triage, with one Type and one project. Leave priority unset.
-   Write it as if it's public, because Linear posts the whole description on
-   public PRs, folded Agent notes included. Leave out names, personal
+   in `relationships` on `linear:CreateIssue` or `issueRelations` on
+   `linear:UpdateIssue`, not only in the text.
+4. **File it** in Triage, with one Type label and one project. Leave priority
+   unset. Write it as if it's public, because Linear posts the whole description
+   on public PRs, folded Agent notes included. Leave out names, personal
    information, home folder paths, passwords and private shop details. For an
    unfixed security hole, say only that the API or website has one and that the
    maintainer has the details. The title and Agent notes follow the same rule:
