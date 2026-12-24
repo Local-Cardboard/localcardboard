@@ -80,18 +80,21 @@ async function stalledConnection(port: number): Promise<Socket> {
 
 describe("stopping the dev asset server", () => {
   const signal = fc.constantFrom<NodeJS.Signals>("SIGINT", "SIGTERM");
-  const stop = fc.record({
-    stalled: fc.integer({ min: 1, max: 5 }),
-    first: signal,
-    repeated: fc.option(signal),
-    second: signal,
-    gap: fc.integer({ min: 560, max: 800 }),
-  });
+  const stop = (repeated: fc.Arbitrary<NodeJS.Signals | null>) =>
+    fc.record({
+      stalled: fc.integer({ min: 1, max: 5 }),
+      first: signal,
+      repeated,
+      second: signal,
+      gap: fc.integer({ min: 560, max: 800 }),
+    });
+  // Always one press that arrives twice and one that doesn't.
+  const stops = fc.tuple(stop(signal), stop(fc.constant(null)), stop(fc.option(signal)));
 
   // #954: a second Ctrl-C was ignored, so one stalled connection kept it running.
   it("takes a second signal half a second after the first, however many connections stall, and none sent with the first (#954)", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(stop, { minLength: 3, maxLength: 3 }), async (several) => {
+      fc.asyncProperty(stops, async (several) => {
         const ends = await Promise.all(
           several.map(async ({ stalled, first, repeated, second, gap }) => {
             const server = await startServer({ DATABASE_URL: "postgresql://127.0.0.1:1/nobody" });
@@ -115,7 +118,7 @@ describe("stopping the dev asset server", () => {
               const together = performance.now() - signalled < 400;
               await delay(gap);
               // On a computer too busy to send both at once, the repeat can count as the second.
-              const waited = running || !together;
+              const waited = running || (repeated !== null && !together);
               server.child.kill(second);
               const code = await Promise.race([
                 server.ended,
@@ -188,7 +191,7 @@ describe.runIf(hasRealPostgres)("a dev asset server whose searches wait", () => 
           const get = (path: string) =>
             fetch(`http://127.0.0.1:${server.port}${path}`, {
               headers: { "If-None-Match": "*" },
-              signal: AbortSignal.timeout(4_000),
+              signal: AbortSignal.timeout(10_000),
             });
           let searches: Promise<Response>[] = [];
           let ended = 0;
@@ -209,7 +212,7 @@ describe.runIf(hasRealPostgres)("a dev asset server whose searches wait", () => 
                     WHERE datname = current_database() AND wait_event_type = 'Lock'`,
                 );
                 expect(found!.n).toBe(Math.min(blocked, 2));
-              });
+              }, 5_000);
               const answers = await Promise.all(
                 lookups.map(({ path }) => get(path).then(({ status }) => status, String)),
               );

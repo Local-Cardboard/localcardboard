@@ -442,8 +442,8 @@ describe.runIf(linux)("lcb-verify's check that the daemon is newer than its sour
           const start = 1_700_000_000_000 + second * 1000 + fraction;
           const began = await copy.start(["daemon", "start"], { FAKE_NOW: `${start / 1000}` });
           expect(began.code, began.stderr).toBe(0);
-          // The first is always saved in the same second, just before the start.
-          for (const [file, offset] of [[files[0]!, -fraction], ...changes] as const) {
+          // Always one saved just before the start, in the same second (LCB-306), and one just after it.
+          for (const [file, offset] of [[files[0]!, -1], [files[0]!, 1], ...changes] as const) {
             const path = join(tool.checkout, file);
             utimesSync(path, (start + offset) / 1000, (start + offset) / 1000);
             const status = await copy.start(["daemon", "status"]);

@@ -246,7 +246,9 @@ describe("the root's checks", { timeout: 60_000 }, () => {
       )
       .map(([name, folder, [end, text]]) => ({ folder: posix.join(name, folder), end, text }));
     await fc.assert(
-      fc.asyncProperty(fc.array(file, { minLength: 5, maxLength: 20 }), async (files) => {
+      fc.asyncProperty(fc.array(file, { minLength: 5, maxLength: 20 }), async (some) => {
+        // Always one that every check would report.
+        const files = [{ folder: "agent/tools", end: "ts", text: BAD.mts[0]! }, ...some];
         write(
           Object.fromEntries(
             files.map(({ folder, end, text }, n) => [
