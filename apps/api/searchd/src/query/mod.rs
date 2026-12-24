@@ -52,6 +52,8 @@ pub fn tri(b: bool) -> u8 {
 pub enum Stop {
     Fail(String),
     TimedOut,
+    // A pattern that costs too much to match, however much time is left.
+    TooCostly,
 }
 
 pub type Res<T> = Result<T, Stop>;

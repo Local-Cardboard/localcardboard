@@ -230,7 +230,7 @@ describe("when neither reader answers", () => {
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", `@no-spare-${process.pid}`);
   });
 
-  it("answers from Postgres and says once a minute that the daemon ran out of time", async () => {
+  it("answers from Postgres and says once a minute why the second reader failed", async () => {
     const healthy = await fromPostgres(() => suggest(database.db, "sol rin"));
     await withSilentDaemon(
       undefined,
@@ -243,7 +243,7 @@ describe("when neither reader answers", () => {
           });
         }
         expect(vi.mocked(console.warn).mock.calls).toEqual([
-          ["the search daemon ran out of time. Trying Postgres instead (said once a minute)"],
+          [expect.stringMatching(/^can't reach the search daemon at @no-spare-.+ Trying Postgres/)],
         ]);
       },
       { suggest: { ok: false, timedOut: true } },
@@ -621,6 +621,44 @@ describe("with a daemon that offers two names alike but for their capitals", () 
         });
       },
       { search: nothing },
+    );
+  });
+});
+
+// With more searches than it can run, the daemon counts each one's wait in its time.
+describe("with a daemon that gives up on its half of the time", () => {
+  const givesUp = { ok: false, timedOut: true };
+  const answers = { search: givesUp, suggest: givesUp };
+  const request = { text: "sol ring", includeUnstocked: true };
+
+  it("gives Postgres the rest and says so once a minute", async () => {
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async (received) => {
+        const found = await fromPostgres(() => search(database.db, request));
+        const suggested = await fromPostgres(() => suggest(database.db, "sol"));
+        expect(await search(database.db, request)).toEqual(found);
+        expect(await suggest(database.db, "sol")).toEqual(suggested);
+        expect(received).toEqual(["meta", "search", "suggest"]);
+        expect(vi.mocked(console.warn).mock.calls).toEqual([
+          ["the search daemon ran out of time. Trying Postgres instead (said once a minute)"],
+        ]);
+      },
+      answers,
+    );
+  });
+
+  it("still says the search is too slow with the fallback off", async () => {
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async () => {
+        expect(await search(database.db, request)).toMatchObject({
+          ok: false,
+          refusal: "timed-out",
+        });
+      },
+      answers,
     );
   });
 });

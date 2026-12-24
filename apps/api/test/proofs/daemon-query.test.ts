@@ -387,7 +387,7 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
 
   // The daemon caps how often a pattern may go back over a text (BACKTRACK_LIMIT in
   // regex_engine.rs), so one that Postgres would finish may still time out. The site
-  // passes that on, and doesn't ask Postgres.
+  // passes that on and doesn't ask Postgres, as it does when the daemon is only short of time.
   it("say a search timed out when its pattern goes back too often", async () => {
     const text = String.raw`marauder o:/(.|.)+\1xx?z/`;
     const answer = async (socket: string, fallback: string) => {

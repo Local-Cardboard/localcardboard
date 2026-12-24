@@ -64,7 +64,7 @@ podman network rm "$OLD-net"
 | `lcb-photon.service` | City and ZIP [lookup](#place-lookup-data), on loopback port 2322 |
 | `lcb-search-publish.timer` | [Publishes pending imports](database.md#publish-pending-imports) at 4:30 am America/Chicago, including full builds that imports held |
 
-They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first. [Build the place lookup data](#place-lookup-data) before enabling its service.
+They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. Name the server, user and database in it, as in `postgresql://lcb@/localcardboard?host=/run/postgresql`. The snapshot builder [refuses an address](../../apps/api/searchd/src/db.rs) when the site or its imports could fill in a missing part differently. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first. [Build the place lookup data](#place-lookup-data) before enabling its service.
 
 ```bash
 install -m 644 -o postgres -g postgres \

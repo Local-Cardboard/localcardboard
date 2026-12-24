@@ -244,7 +244,14 @@ export class SearchDaemon {
     }
     if (performance.now() >= deadline) throw new DeadlineExceeded();
     if (reply.error === "stale generation") throw new StaleGeneration();
-    if (reply.timedOut) throw new DeadlineExceeded();
+    if (reply.timedOut) {
+      // The daemon had half of the player's time. The rest is for Postgres, but not for a pattern
+      // that costs too much: a few of those would keep every other search from Postgres.
+      if (reserveFallback && reply.error !== "pattern too costly") {
+        throw new Error("the search daemon ran out of time");
+      }
+      throw new DeadlineExceeded();
+    }
     throw new Error(`the search daemon refused ${String(body.op)}: ${reply.error}`);
   }
 }

@@ -97,6 +97,7 @@ pub fn work(state: &State, req: &Value, queued: Instant) -> Vec<u8> {
         out.truncate(mark);
         match stop {
             Stop::TimedOut => error(&mut out, true, "timed out"),
+            Stop::TooCostly => error(&mut out, true, "pattern too costly"),
             Stop::Fail(message) => error(&mut out, false, &message),
         }
     }

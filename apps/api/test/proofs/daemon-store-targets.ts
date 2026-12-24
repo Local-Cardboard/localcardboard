@@ -6,13 +6,15 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { sql } from "drizzle-orm";
+import { defaults } from "pg";
 import { vi } from "vitest";
 import { closeDbs, connectForImport, getDb } from "@/db/client";
 import { snapshotPlan } from "@/db/search/closed-sql";
 
 const SSL_REQUEST = 80_877_103;
-const SETTINGS = ["PGHOST", "PGPORT", "PGUSER", "PGDATABASE"] as const;
+const SETTINGS = ["PGHOST", "PGPORT", "PGUSERNAME", "PGUSER", "USER", "PGDATABASE"] as const;
 
 export type Settings = Partial<Record<(typeof SETTINGS)[number], string>>;
 
@@ -20,6 +22,14 @@ export interface Target {
   server: "tcp" | "socket";
   user: string;
   database: string;
+}
+
+/** What each client asks for, and what the snapshot builder said if it stopped. */
+export interface Asked {
+  builder: Target | undefined;
+  site: Target | undefined;
+  imports: Target | undefined;
+  said: string;
 }
 
 export class StandInPostgres {
@@ -77,12 +87,14 @@ export class StandInPostgres {
     });
   }
 
-  /** What each client asks for: the snapshot builder, the site's pools and its imports. */
-  async targets(url: string, settings: Settings = {}): Promise<(Target | undefined)[]> {
+  async targets(url: string, settings: Settings = {}): Promise<Asked> {
     // Another test file may have left a pool of its own open.
     await closeDbs();
     vi.stubEnv("DATABASE_URL", url);
     for (const name of SETTINGS) vi.stubEnv(name, settings[name]);
+    // pg reads USER once, when it's loaded.
+    const { user } = defaults;
+    defaults.user = settings.USER;
     const first = async (work: () => Promise<unknown>) => {
       this.asked = [];
       try {
@@ -92,25 +104,29 @@ export class StandInPostgres {
       }
       return this.asked[0];
     };
+    let said = "";
     try {
-      return [
-        await first(() => this.build()),
-        await first(() => getDb("shops").execute(sql`SELECT 1`)),
-        await first(() => connectForImport().withSession(async () => undefined)),
-      ];
+      return {
+        builder: await first(async () => (said = await this.build())),
+        site: await first(() => getDb("shops").execute(sql`SELECT 1`)),
+        imports: await first(() => connectForImport().withSession(async () => undefined)),
+        said,
+      };
     } finally {
       await closeDbs();
+      defaults.user = user;
       vi.unstubAllEnvs();
     }
   }
 
-  private async build(): Promise<void> {
+  private async build(): Promise<string> {
     const plan = join(this.folder, "plan.json");
     const out = join(this.folder, "unused.bin");
     const child = spawn(this.binary, ["build", "--closed-sql", plan, "--out", out], {
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
       env: process.env,
     });
-    await once(child, "exit");
+    const [said] = await Promise.all([text(child.stderr), once(child, "exit")]);
+    return said;
   }
 }
