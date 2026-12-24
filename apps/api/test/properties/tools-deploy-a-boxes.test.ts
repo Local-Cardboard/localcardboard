@@ -21,6 +21,7 @@ import { onLinux } from "../linux-only";
 import { copyVerificationTools } from "../verify-checkout";
 import { runs } from "./runs";
 import { readRoot, ROOT } from "./tools-deploy-a-selector";
+import { TURKISH_TR } from "./tools-verify-copy";
 
 // What each checkout has of its own on a developer's machine: its rehearsal box and its
 // copy of the database. No command may take another checkout's for them.
@@ -68,6 +69,7 @@ describe.runIf(linux)("the rehearsal box of each checkout", { timeout: 60_000 },
     fakePodman = join(bin, "podman");
     copyFileSync(join(ROOT, "apps/api/test/fixtures/fake-podman.sh"), fakePodman);
     chmodSync(fakePodman, 0o755);
+    writeFileSync(join(bin, "tr"), TURKISH_TR, { mode: 0o755 });
     env = {
       ...gitFixtureEnv(),
       ...{ PATH: `${bin}:${process.env.PATH}`, LCB_BOX_HOME: join(dir, "evidence") },
@@ -131,7 +133,7 @@ describe.runIf(linux)("the rehearsal box of each checkout", { timeout: 60_000 },
           expect(new Set(named.map((each) => each[part])).size).toBe(checkouts.length);
         for (const [, box] of named) expect(box).toMatch(/^lcb-box-[a-z0-9_]{1,24}-[0-9a-f]{16}$/);
       }),
-      { ...runs(6), examples: [[["a/Same-name", "b/Same-name"], { from: "link", LC_ALL: "C" }]] },
+      { ...runs(6), examples: [[["a/SIDE", "b/SIDE"], { from: "link", LC_ALL: "tr_TR.UTF-8" }]] },
     );
   });
 
