@@ -1,6 +1,9 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import fc, { type Arbitrary } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { runs } from "./runs";
+import { REPO, repoFile } from "./tools-deploy-b-scripts";
 import {
   command,
   COMMANDS,
@@ -15,32 +18,50 @@ import {
   words,
 } from "./tools-verify-lines";
 
-// Each program's options as its manual lists them: alone, then with a value. Long options
-// this list leaves out, as in `sudo --user x npm test`, still hide the command.
+// Each program's options as its manual lists them: alone, then with a value. A long one can
+// be cut short, as --kill is here.
 const VALUES = ["5", "npm", "test", "env", "KILL", "FOO=1", "-5"];
 const WRAPPERS: Record<string, { alone?: string; valued?: string; operands?: string[] }> = {
   builtin: {},
+  chrt: {
+    alone: "-b -o -v --batch --other",
+    valued: "-T -P -D --sched-runtime --sched-deadline",
+    operands: ["0", "15"],
+  },
   command: { alone: "-p" },
   exec: { alone: "-c -l", valued: "-a" },
   flock: {
     alone: "-s -x -n -o -F --shared --verbose",
-    valued: "-w -E --wait --timeout --conflict-exit-code",
+    valued: "-w -E --wait --timeout --conflict-exit-code --time",
     operands: ["/tmp/lock", "npm"],
   },
   ionice: { alone: "-t --ignore", valued: "-c -n --class --classdata" },
   nice: { valued: "-n --adjustment" },
   nohup: {},
   setsid: { alone: "-c -f -w --fork" },
-  stdbuf: { valued: "-i -o -e" },
-  sudo: { alone: "-n -E -H -S -k --set-home", valued: "-u -g -C -D -h -p -r -t -U" },
+  stdbuf: { valued: "-i -o -e --input --output --error --out" },
+  strace: {
+    alone: "-f -q --follow-forks --summary",
+    valued: "-e -o -s -E --output --trace --string-limit",
+  },
+  sudo: {
+    alone: "-n -E -H -S -k --set-home --login --non-interactive",
+    valued: "-u -g -C -D -h -p -r -t -U --user --group --chdir --prompt",
+  },
+  "systemd-run": {
+    alone: "-q -G --user --scope --collect",
+    valued: "-p -u -E --property --unit --slice --working-directory",
+  },
+  taskset: { alone: "-a -c --cpu-list", operands: ["0x1", "0-3", "npm"] },
+  time: { alone: "-p -v --portability", valued: "-f -o --format --output" },
   timeout: {
     alone: "-v --foreground --preserve-status",
-    valued: "-k -s --kill-after --signal",
+    valued: "-k -s --kill-after --signal --kill --sig",
     operands: ["5", "0.5s", "600"],
   },
   xargs: {
     alone: "-0 -r -t -x --null --verbose",
-    valued: "-a -d -E -I -L -n -P -s --arg-file --delimiter",
+    valued: "-a -d -E -I -L -n -P -s --arg-file --delimiter --max-args --max-procs --max-a",
   },
 };
 const list = (names = "") => names.split(" ").filter(Boolean);
@@ -253,6 +274,13 @@ describe("a command behind other programs", () => {
       ),
       runs(300),
     );
+    // Each string can hold another -S.
+    for (const { argv, tests } of COMMANDS) {
+      const nested = (inside: string) => `-S ${quote(inside)}`;
+      const line = argv.map((word) => `"${word.replaceAll(/["\\$]/g, "\\$&")}"`).join(" ");
+      if (line.includes("'")) continue;
+      expect(isTestArgv(["env", "-S", nested(line)]), line).toBe(tests);
+    }
     for (const broken of ["npm 'test", 'npm "test', "npm test\\", "npm test $X", "npm \\q test"]) {
       expect(isTestArgv(["env", "-S", broken]), broken).toBe(false);
     }
@@ -260,10 +288,10 @@ describe("a command behind other programs", () => {
 
   // rbash and busybox sh went unknown (#845), as did bash --rcfile x -c (LCB-244).
   it("is found in the line any shell runs with -c, whatever options come with it", () => {
-    const shells = ["sh", "bash", "dash", "zsh", "rbash"];
+    const shells = ["sh", "bash", "dash", "zsh", "rbash", "ksh", "mksh", "ash", "fish"];
     const shell = fc.oneof(
       fc.tuple(some("", "/bin/", "./"), some(...shells)).map(([at, name]) => [at + name]),
-      some(["busybox", "sh"], ["/bin/busybox", "sh"], ["nohup", "busybox", "sh"]),
+      some(["busybox", "sh"], ["/bin/busybox", "ash"], ["nohup", "busybox", "sh"]),
     );
     const other = some("mybash", "sh2", "bash.bak", "echo", "ssh", "./sh/run").map((name) => [
       name,
@@ -292,14 +320,42 @@ describe("a command behind other programs", () => {
   });
 });
 
+// The rest each run a line of the shell, not the words after them.
+describe("a line given to a program that starts a shell for it", () => {
+  it("is found after eval, watch and flock -c, in one word or several", () => {
+    const starts: [string[], (text: string) => string[]][] = [
+      [["eval"], (text) => [text]],
+      [["eval", "--"], (text) => [text]],
+      [["builtin", "eval"], (text) => [text]],
+      [["watch", "-n", "5", "-t"], (text) => [text]],
+      [["watch", "--interval=5", "--"], (text) => [text]],
+      [["flock", "-n", "lock", "-c"], (text) => [text]],
+      [["eval"], words],
+      [["watch", "-d"], words],
+    ];
+    fc.assert(
+      fc.property(some(...starts), line, plainCommand, ([start, write], whole, plain) => {
+        const inOneWord = write("a b").length === 1;
+        const { text, tests } = inOneWord
+          ? whole
+          : { text: plain.argv.join(" "), tests: plain.tests };
+        expect(isTestArgv([...start, ...write(text)])).toBe(tests);
+      }),
+      runs(200),
+    );
+    expect(isTestArgv(["watch", "-x", "npm", "test"])).toBe(true);
+    expect(isTestArgv(["watch", "--exec", "echo", "; npm test"])).toBe(false);
+  });
+});
+
 describe("a package manager's command", () => {
-  // Left out, as the check misses them: other flags that take the next word (npm --loglevel
-  // silent test, pnpm -w test), bunx, npm exec, npm it and npm's shortened names (npm tes).
   const FLAGS = [
     ...[["-s"], ["--silent"], ["--if-present"], ["--prefix", "/tmp/Local Cardboard"]],
     ...[["--prefix=test"], ["-w", "test"], ["--workspace", "apps/api"], ["-C", "npm"], ["-C=x"]],
   ];
-  const flags = flat(some(...FLAGS), 3);
+  // pnpm's -w takes no value, so the word after it is the command.
+  const flagsOf = (program: string) =>
+    flat(some(...FLAGS.filter(([flag]) => program !== "pnpm" || flag !== "-w")), 3);
   const VERBS: Record<string, boolean> = {
     ...{ test: true, "run test": true, "run-script test": true },
     ...{ "run t": false, "run tst": false, "run test:x": false, "run web:test": false },
@@ -309,9 +365,9 @@ describe("a package manager's command", () => {
   // npm t and npm run-script test got past the check (#404), as did bun run test (#667).
   it("starts the tests only by the test script's own names", () => {
     for (const program of ["npm", "pnpm", "yarn", "bun"]) {
-      const short = program === "npm";
-      // pnpm has these short names too, and the check misses them there.
-      const verbs = { ...VERBS, ...(program === "pnpm" ? {} : { t: short, tst: short }) };
+      const short = program === "npm" || program === "pnpm";
+      const verbs = { ...VERBS, t: short, tst: short, "install-test": true };
+      const flags = flagsOf(program);
       for (const [verb, tests] of Object.entries(verbs)) {
         fc.assert(
           fc.property(path, fc.array(flags, { minLength: 3, maxLength: 3 }), (at, between) => {
@@ -327,9 +383,94 @@ describe("a package manager's command", () => {
     }
   });
 
+  // Each of these started the tests on a verification copy, and only the tests' own check of
+  // the database's name stopped them.
+  it.each([
+    ...["npm exec vitest run", "npm exec -- vitest run", "npm x vitest run", "npx vitest@latest"],
+    ...["npm it", "npm cit", "npm install-test", "npm tes", "npm rum test", "npm run-s test"],
+    ...["npm run audit:tests", "npx tsx src/tools/test-audit.ts", "node --run test"],
+    ...["bun audit:tests", "bun --bun audit:tests", "pnpm audit:tests", "yarn audit:tests"],
+    ...["bun --eval=1 test", "bun run -e 1 test", "bun --no-install test"],
+    ...["node --run=test -- pools", "node --enable-source-maps --run audit:tests"],
+    ...["bunx vitest run", "bunx --bun vitest run", "bun x vitest run", "bun vitest run"],
+    ...["bun run vitest run", "bun run --bun test", "bun ./node_modules/vitest/vitest.mjs"],
+    ...["npx tsx node_modules/vitest/vitest.mjs run", "tsx node_modules/vitest/vitest.mjs run"],
+    ...["tsx watch node_modules/.bin/vitest", "node ../../node_modules/vitest/dist/cli.js run"],
+    ...["pnpm vitest", "pnpm exec vitest", "pnpm dlx vitest", "pnpm -w test", "pnpm -r run test"],
+    ...["yarn vitest", "yarn run vitest", "corepack pnpm test"],
+    ...["npm --loglevel silent test", "npm --unheard-of x test", "npm run --unheard-of x test"],
+    // The shell fills in the name, so it could be the tests'.
+    ...["npm $(echo test)", "npm run $SCRIPT", "npx $TOOL run", "bun run ${SCRIPT}"],
+  ])("is refused: %s", (command) => {
+    expect(isTestCommand(command)).toBe(true);
+    expect(isTestArgv(["bash", "-c", command])).toBe(true);
+    if (!command.includes("$")) expect(isTestArgv(words(command))).toBe(true);
+  });
+
+  it("is refused when its line after -c starts the tests", () => {
+    for (const start of [
+      "npx -c",
+      "npm exec -c",
+      "npm exec --call",
+      "npx -y --call",
+      "npx -yc",
+      "pnpm exec -c",
+    ]) {
+      expect(isTestArgv([...words(start), "cd apps/api && npm test"]), start).toBe(true);
+      expect(isTestArgv([...words(start), "echo npm test"]), start).toBe(false);
+    }
+    expect(isTestArgv(["npx", "--call=vitest run"])).toBe(true);
+    expect(isTestArgv(["npx", "-c=vitest run"])).toBe(true);
+  });
+
+  // A check that refuses too much would stop the work a copy is for.
+  it("is let through for every other script of the repo and every command in the recipes", () => {
+    const scripts = ["package.json", "apps/api/package.json"].flatMap((file) =>
+      Object.keys((JSON.parse(repoFile(file)) as { scripts: object }).scripts),
+    );
+    const others = scripts.filter((name) => name !== "test" && name !== "audit:tests");
+    expect(others.length).toBeGreaterThan(40);
+    for (const name of others) {
+      for (const start of ["npm run", "npm run -s", "npm --prefix apps/api run", "bun run"]) {
+        const argv = [...words(start), name, "--", "npm", "test"];
+        expect(isTestArgv(argv), argv.join(" ")).toBe(false);
+      }
+    }
+    const folder = ".agents/skills/verify-localcardboard";
+    const recipes = readdirSync(join(REPO, folder), { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".md"))
+      .flatMap((file) =>
+        [...repoFile(join(folder, file)).matchAll(/\$V run \S+ -- ([^`\n]+)/g)].map(
+          ([, rest]) => rest!,
+        ),
+      );
+    expect(recipes.length).toBeGreaterThan(50);
+    expect(recipes.filter(isTestCommand)).toEqual([]);
+    for (const command of [
+      ...[
+        "npm install",
+        "npm ci",
+        "npm exec tsc",
+        "npx tsx src/tools/deck-bench.ts",
+        "bun install",
+      ],
+      ...["bunx knip", "node deploy/check/flood.mjs", "node --import tsx src/x.ts test", "npm run"],
+      ...["npm run --no-color build -- test", "npm -g ls vitest", "npm --json ls vitest"],
+      ...["bun -e 'console.log(`${1 + 1} shops`)'", "bun --print '`$`' test"],
+      ...[
+        "node -e 1 vitest",
+        "psql -c 'SELECT 1'",
+        "grep -r 'npm test' docs",
+        "cat vitest.config.ts",
+      ],
+    ]) {
+      expect(isTestCommand(command), command).toBe(false);
+    }
+  });
+
   it("starts Vitest only as the program that npx or node runs", () => {
     const vitest = some("vitest", "./node_modules/.bin/vitest", "node_modules/vitest/vitest.mjs");
-    const other = some("tsx", "vitest-old", "x/vitest.config.ts", "eslint");
+    const other = some("prettier", "vitest-old", "x/vitest.config.ts", "eslint");
     const nodeFlags = flat(
       some(["--import", "tsx"], ["-r", "vitest"], ["--enable-source-maps"], ["--env-file=x"]),
       2,

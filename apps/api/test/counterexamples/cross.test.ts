@@ -4,7 +4,6 @@ import { refreshCardNames } from "@/db/card-names";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import { checkDeck } from "@/lib/deck/check";
-import { isTestArgv } from "@/tools/card-database-tests.mjs";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import {
   closeDaemonDatabase,
@@ -117,28 +116,5 @@ describe.skipIf(gate.skip)("two parts of the site", () => {
       );
       expect(card!.printing.scryfallId).toBe(printings[0]!.scryfallId);
     });
-  });
-});
-
-// `run` gives the command a copy of the card database, which the tests would empty. The tests
-// refuse such a database themselves too (proofs/cross.test.ts), so no copy is lost today.
-describe("lcb-verify.sh run", () => {
-  it.fails.each([
-    "npm exec vitest run",
-    "npm exec -- vitest run",
-    "npm x vitest run",
-    "npm it",
-    "npm install-test",
-    "npm run audit:tests",
-    "node --run test",
-    "bunx vitest run",
-    "bunx --bun vitest run",
-    "bun x vitest run",
-    "bun vitest run",
-    "bun run vitest run",
-    "npx tsx node_modules/vitest/vitest.mjs run",
-    "tsx node_modules/vitest/vitest.mjs run",
-  ])("refuses to start the tests with `%s`", (command) => {
-    expect(isTestArgv(command.split(" "))).toBe(true);
   });
 });

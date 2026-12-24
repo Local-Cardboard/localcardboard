@@ -11,6 +11,7 @@ import {
   marks,
   PLAIN,
   plainCommand,
+  quote,
   some,
   spell,
 } from "./tools-verify-lines";
@@ -54,10 +55,9 @@ describe("the words of a shell line", () => {
     );
   });
 
-  // Not covered: a backslash and newline between a descriptor and its operator (2\⏎>out).
   const redirection = fc
     .record({
-      fd: some("", "", "0", "1", "2", "12"),
+      fd: some("", "", "0", "1", "2", "12", "{fd}", "2\\\n"),
       op: some(">", ">>", ">|", "<", "<>", "<<<", "<&", ">&", "&>", "&>>"),
       space: some("", " "),
       target: some("out", "npm", "test", "'a b'", `"x;y"`, "$'q'", "a2", "./1"),
@@ -88,6 +88,34 @@ describe("the words of a shell line", () => {
         },
       ),
       runs(300),
+    );
+    // Before &> a digit is a word.
+    expect(commandWords("npm 2&>x test 1 &>>y")).toEqual([["npm", "2", "test", "1"]]);
+  });
+
+  it("keep a backslash in $'' before a character it means nothing to", () => {
+    for (let code = 33; code < 127; code++) {
+      const char = String.fromCharCode(code);
+      // \c takes the character after it too, and \0 ends the text.
+      if (char === "c" || char === "0") continue;
+      const kept = !/[abeEfnrtv0-7\\'"?]/.test(char);
+      const [found] = commandWords(`$'np\\${char}' test`);
+      if (kept) expect(found).toEqual([`np\\${char}`, "test"]);
+      else expect(found![0]).toHaveLength(3);
+    }
+  });
+
+  it("are a keyword only without quotes", () => {
+    const keyword = some(..."do then else elif if while until time ! {".split(" "));
+    fc.assert(
+      fc.property(keyword, plainCommand, fc.boolean(), (word, { argv, tests }, cut) => {
+        const line = argv.join(" ");
+        expect(isTestCommand(`${word} ${line}`)).toBe(tests);
+        const quoted = cut && word.length > 1 ? `${word[0]}'${word.slice(1)}'` : `"${word}"`;
+        // The program called time runs the command too.
+        expect(isTestCommand(`${quoted} ${line}`)).toBe(word === "time" && tests);
+      }),
+      runs(100),
     );
   });
 });
@@ -149,7 +177,10 @@ describe("a command inside another", () => {
   });
 
   const endWord = fc.oneof(
-    fc.record({ word: some("X", "EOF", "end.of-it"), as: some("", "\\", "'", '"') }),
+    fc.record({
+      word: some("X", "EOF", "end.of-it"),
+      as: some("", "\\", "'", '"', "end", "start", "middle"),
+    }),
     fc.record({
       word: some("end of it", "a\tb", "X; Y", "it (is) over", " X", "a  b c d"),
       as: some("'", '"'),
@@ -171,10 +202,17 @@ describe("a command inside another", () => {
       (end) => `${end}x`,
     ).map((text) => ({ text, runs: false })),
   );
+  // An end word is a word as any other, so a part of it can be in quotes.
+  const tagged = (word: string, as: string) => {
+    if (as === "end") return `${word[0]}"${word.slice(1)}"`;
+    if (as === "start") return `'${word[0]}'${word.slice(1)}`;
+    if (as === "middle") return `${word.slice(0, -1)}""\\${word.at(-1)}`;
+    return `${as}${word}${as === "\\" ? "" : as}`;
+  };
   const heredoc = fc
     .record({ end: endWord, tabs: fc.boolean(), body: fc.array(bodyLine, { maxLength: 4 }) })
     .map(({ end: { word, as }, tabs, body }) => ({
-      tag: `<<${tabs ? "-" : ""}${as}${word}${as === "\\" ? "" : as}`,
+      tag: `<<${tabs ? "-" : ""}${tagged(word, as)}`,
       lines: body.map(({ text }) => `${tabs ? "\t" : ""}${text(word)}\n`).join(""),
       end: `${tabs ? "\t\t" : ""}${word}\n`,
       tests: !as && body.some((line) => line.runs),
@@ -215,8 +253,6 @@ describe("a command inside another", () => {
 });
 
 describe("a shell line of any shape", () => {
-  // Left out, as the check reads none of these yet: eval, coproc, `function f { …; }`, `time -p`
-  // and a script piped to a shell. The tests' own setup still refuses the copy's name.
   it("starts the tests exactly when one of its commands does", () => {
     fc.assert(
       fc.property(line, ({ text, tests }) => {
@@ -224,6 +260,34 @@ describe("a shell line of any shape", () => {
       }),
       runs(400),
     );
+  });
+
+  it("is found when a shell reads it from a heredoc, a string or a pipe", () => {
+    const ways: ((text: string) => string)[] = [
+      (text) => `bash <<'END OF IT'\n${text}\nEND OF IT\npwd`,
+      (text) => `sudo bash -s -- x <<'END OF IT'\n${text}\nEND OF IT`,
+      (text) => `cat <<'END OF IT' | sh -e\n${text}\nEND OF IT`,
+      (text) => `/bin/sh -x <<<${quote(text)}`,
+      (text) => `cat <<<${quote(text)} | bash`,
+      (text) => `echo ${quote(text)} | bash`,
+      (text) => `{ echo -n ${quote(text)}; } |\n timeout 5 bash -`,
+      (text) => `printf '%s\\n' pwd ${quote(text)} |& sh`,
+    ];
+    const elsewhere: typeof ways = [
+      (text) => `bash x.sh <<<${quote(text)}`,
+      (text) => `bash -c pwd <<<${quote(text)}`,
+      (text) => `echo ${quote(text)} || bash`,
+      (text) => `echo ${quote(text)} | cat; bash`,
+      (text) => `cat <<<${quote(text)}`,
+    ];
+    fc.assert(
+      fc.property(line, some(...ways), some(...elsewhere), ({ text, tests }, way, other) => {
+        expect(isTestCommand(way(text)), way(text)).toBe(tests);
+        expect(isTestCommand(other(text)), other(text)).toBe(false);
+      }),
+      runs(300),
+    );
+    expect(isTestCommand("echo npm test | bash")).toBe(true);
   });
 
   // A line that ended in $'\ threw a TypeError, so the check itself failed (#866).

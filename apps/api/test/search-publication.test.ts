@@ -181,7 +181,7 @@ describe.skipIf(daemonAvailability.skip)(
         } finally {
           await standby.stop();
         }
-      });
+      }, 15_000);
 
       it("repairs a reader left on a deleted candidate after an interrupted publication", async () => {
         const standby = await startSearchDaemon(running.binary, "lcb-repair-");

@@ -79,15 +79,15 @@ afterAll(async () => {
 });
 
 let deckNumber = 0;
-const deckPost = (signal?: AbortSignal, headers?: Record<string, string>) =>
-  POST(
-    new Request("http://127.0.0.1/api/deck", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify({ list: `${++deckNumber} Shock\n2 Lightning Bolt` }),
-      signal,
-    }),
-  );
+const deckRequest = (signal?: AbortSignal, headers?: Record<string, string>) =>
+  new Request("http://127.0.0.1/api/deck", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    // A line asks for at most 999 copies.
+    body: JSON.stringify({ list: `${(deckNumber++ % 999) + 1} Shock\n2 Lightning Bolt` }),
+    signal,
+  });
+const deckPost = (...request: Parameters<typeof deckRequest>) => POST(deckRequest(...request));
 
 async function waiting(on: "Lock"): Promise<number> {
   const [found] = await database.rows<{ n: number }>(
@@ -528,11 +528,15 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
   });
 
   it("lets a deck burst through after a short pause and frees abandoned places", async () => {
+    // The time limits are handled as in the card burst above.
+    const hold = async () =>
+      (await answerDeck(getDb, deckRequest(), { timeLimitMs: 60_000 })).response;
     let next!: Promise<Response>;
     await whileBlocked(
       "card_set",
-      () => Array.from({ length: LINE }, () => deckPost()),
+      () => Array.from({ length: LINE }, hold),
       async () => {
+        vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
         const cancel = new AbortController();
         const queued = Array.from({ length: 44 }, () => deckPost(cancel.signal));
         const full = await deckPost();
@@ -542,6 +546,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
         next = deckPost();
         for (const closed of await Promise.all(queued)) expect(closed.status).toBe(503);
         await expectForwardedAndCounted();
+        await vi.advanceTimersByTimeAsync(150);
       },
     );
     const answer = await next;

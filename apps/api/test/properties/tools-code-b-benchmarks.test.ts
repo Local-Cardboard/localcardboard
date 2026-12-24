@@ -93,9 +93,11 @@ describe("the CPU time of each process", () => {
 
   const stat = fc.record({
     kind: fc.constant("running" as const),
-    // A name can't hold ") " here. The function reads such a process's times as NaN.
+    // A program names itself, so the name can hold the ") " that ends it.
     name: fc.constantFrom(
       "node",
+      "a) b",
+      ") S 1 2 (",
       "next-server (v1",
       "(sd-pam)",
       "a b  c",

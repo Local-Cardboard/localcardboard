@@ -37,6 +37,8 @@ all="$*"
 named() { rest=\${all#*"$1"}; echo "\${rest%%"$2"*}"; }
 db="$FAKE_PG/copy"
 case "$all" in
+*concat_ws*pg_control_system*) step=plan ;;
+*pg_stat_activity*pg_control_system*) step=server ;;
 *"CREATE DATABASE"*) step="create from $(named 'TEMPLATE "' '"')" ;;
 *"DROP DATABASE"*) step=drop ;;
 *pg_control_system*) step=identity ;;
@@ -59,6 +61,10 @@ case "$step" in
   echo 7:8:9 >"$db"; echo 7:8:9 ;;
 drop)
   case "$all" in *"IS DISTINCT FROM '$(cat "$db")'"*) rm "$db" ;; *) echo "ownership changed" >&2; exit 1 ;; esac ;;
+plan) echo 7:8:9 ;;
+server)
+  if [ -n "$FINISH" ]; then echo 7:8:9 >"$db"; fi
+  echo "\${SERVER:-7:9}" ;;
 identity)
   if [ -f "$db" ]; then cat "$db"; fi
   if [ -n "$SWAP" ]; then echo "$SWAP" >"$db"; fi ;;

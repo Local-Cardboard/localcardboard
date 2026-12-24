@@ -201,13 +201,8 @@ describe("CI's choice of checks", { timeout: 60_000 }, () => {
 
         // The version check reads the same change (pr-change.ts).
         const comparison = { base: "before-0", head: "after-0", cwd: ci.cwd, env: ci.env };
-        expect(changeOf(comparison).changedFiles).toEqual(
-          expect.arrayContaining(
-            // Git quotes the other names there, so they are left out.
-            paths
-              .filter((path) => /^[\w/. -]+$/.test(path))
-              .map((path) => path.replace(/^apps\/api\//, "")),
-          ),
+        expect(changeOf(comparison).changedFiles.toSorted()).toEqual(
+          paths.map((path) => path.replace(/^apps\/api\//, "")).toSorted(),
         );
       }),
       { ...runs(8), examples: [["true", [documented]]] },
