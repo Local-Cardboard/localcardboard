@@ -27,25 +27,21 @@ export function savedCopyFolder(env: Record<string, string | undefined> = proces
   return join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "localcardboard", "pglite");
 }
 
-// Another worktree's saveCopy can delete an old copy at any moment.
+// A copy that can't be read counts as missing. Another worktree can also delete an old one here.
 export async function readSavedCopy(path: string): Promise<Blob | undefined> {
-  try {
-    return new Blob([await readFile(path)]);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
+  const data = await readFile(path).catch(() => undefined);
+  return data && new Blob([data]);
 }
 
 // Several workers can save at once: each writes a file of its own, then renames it into place,
-// so a reader only ever finds a whole copy.
+// so a reader only ever finds a whole copy. The flush keeps that true after a crash.
 export async function saveCopy(path: string, client: Pick<PGlite, "dumpDataDir">): Promise<void> {
   const folder = join(path, "..");
   await mkdir(folder, { recursive: true });
   const partial = join(folder, `${PREFIX}${randomUUID()}.partial`);
   try {
     const dump = await client.dumpDataDir("none");
-    await writeFile(partial, Buffer.from(await dump.arrayBuffer()));
+    await writeFile(partial, Buffer.from(await dump.arrayBuffer()), { flush: true });
     await rename(partial, path);
   } finally {
     await rm(partial, { force: true });
