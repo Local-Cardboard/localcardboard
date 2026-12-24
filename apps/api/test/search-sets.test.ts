@@ -160,7 +160,7 @@ describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
     await expectNames(
       [
         ...["s:riseoftheeldrazi", 's:"rise-of-the eldrazi"', "s:Rise_of_the.Eldrazi"],
-        ...['s:"rise of the eldrazi,"', `s:"rise of the'eldrazi"`],
+        ...['s:"rise of the eldrazi,"', `s:"rise of the'eldrazi"`, 's:"Rİse of the Eldrazi"'],
       ],
       ["Pestilence Demon"],
     );

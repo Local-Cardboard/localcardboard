@@ -9,7 +9,7 @@ import {
 } from "@/db/fold";
 import type { ColourValue } from "@/lib/search/colours";
 import { readValue } from "@/lib/search/read";
-import type { Comparison, Part, Term } from "@/lib/search/reader";
+import { SPACE, type Comparison, type Part, type Term } from "@/lib/search/reader";
 import { readNumberValue, type Side, type StatValue } from "@/lib/search/stats";
 import { asNameWord, canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
 import type { Tables } from "./daemon-client";
@@ -232,7 +232,7 @@ export function nameAsSpaced(text: string): string {
 // hold as typed (suggest.ts).
 export function markedWords(text: string): string[] {
   return text
-    .split(/\s+/)
+    .split(SPACE)
     .map((word) => nameWordAsMatched(marksAsRead(word)))
     .filter((word) => /[^a-z0-9]/.test(word));
 }
