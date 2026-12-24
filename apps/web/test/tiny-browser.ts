@@ -176,7 +176,8 @@ export const summaryOf = (id: string): PrintingSummary => ({
   releasedAt: "2026-01-01",
   language: "en",
   thumbnail: null,
-  shopCount: 1,
+  // Its details have a shop, as if one reported it after the list loaded.
+  shopCount: 0,
   listings: [],
 });
 
@@ -184,7 +185,11 @@ export const summaryOf = (id: string): PrintingSummary => ({
 export function found(
   id: string,
   printings: string[],
-  { nextCursor = null, name = "Bolt" }: { nextCursor?: string | null; name?: string } = {},
+  {
+    nextCursor = null,
+    name = "Bolt",
+    ...printing
+  }: { nextCursor?: string | null; name?: string } & Partial<CardFound["printing"]> = {},
 ) {
   const sample = sampleCard("strike");
   if (sample.status !== "found") throw new Error("The sample is missing");
@@ -201,7 +206,7 @@ export function found(
   const shop = { slug: id, name: id, openNow: "unknown" as const, goPath: "/go", lines: [line] };
   const changed: Partial<CardFound> = {
     card: { ...details.card, name },
-    printing: { ...details.printing, scryfallId: id },
+    printing: { ...details.printing, scryfallId: id, ...printing },
     shops: [shop],
     printings: printings.map(summaryOf),
     nextCursor,
@@ -210,9 +215,13 @@ export function found(
 }
 
 /** The same when the printing is missing. These are the card's others. */
-export const gone = (printings: string[], nextCursor: string | null = null): CardReply => ({
+export const gone = (
+  printings: string[],
+  nextCursor: string | null = null,
+  name = "Bolt",
+): CardReply => ({
   status: "gone",
-  name: "Bolt",
+  name,
   printings: printings.map(summaryOf),
   nextCursor,
 });

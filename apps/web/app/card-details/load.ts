@@ -1,4 +1,4 @@
-import type { CardFound, PrintingSummary, Reply } from "@localcardboard/contracts";
+import type { CardFound, CardImage, PrintingSummary, Reply } from "@localcardboard/contracts";
 import { sampleCard } from "./samples";
 
 /** What the card modal can show for one request. Links and pictures are full addresses. */
@@ -39,28 +39,35 @@ export async function loadCard(
     });
     const reply: Reply<"GET /api/cards/{cardKey}"> = await response.json();
     const resolve = (reference: string) => new URL(reference, response.url || url).href;
-    const resolveThumbnails = (printings: PrintingSummary[]) =>
-      printings.map((one) => ({ ...one, thumbnail: one.thumbnail && resolve(one.thumbnail) }));
+    const resolveImage = (image: CardImage) => ({
+      ...image,
+      urls: {
+        thumb: resolve(image.urls.thumb),
+        grid: resolve(image.urls.grid),
+        display: resolve(image.urls.display),
+      },
+    });
+    const resolvePrintings = (printings: PrintingSummary[]) =>
+      printings.map((one) => ({
+        ...one,
+        setSymbol: one.setSymbol && resolve(one.setSymbol),
+        thumbnail: one.thumbnail && resolve(one.thumbnail),
+      }));
 
     if (reply.ok === true && response.ok) {
-      const { printing, shops, printings } = reply;
+      const { printing, faces, shops, printings } = reply;
       return {
         status: "found",
         details: {
           ...reply,
           printing: {
             ...printing,
-            images: printing.images.map((image) => ({
-              ...image,
-              urls: {
-                thumb: resolve(image.urls.thumb),
-                grid: resolve(image.urls.grid),
-                display: resolve(image.urls.display),
-              },
-            })),
+            setSymbol: printing.setSymbol && resolve(printing.setSymbol),
+            images: printing.images.map(resolveImage),
           },
+          faces: faces.map((face) => ({ ...face, image: face.image && resolveImage(face.image) })),
           shops: shops.map((shop) => ({ ...shop, goPath: resolve(shop.goPath) })),
-          printings: resolveThumbnails(printings),
+          printings: resolvePrintings(printings),
         },
       };
     }
@@ -70,15 +77,24 @@ export async function loadCard(
           return {
             status: "gone",
             name: reply.name,
-            printings: resolveThumbnails(reply.printings),
+            printings: resolvePrintings(reply.printings),
             nextCursor: reply.nextCursor,
           };
         case "invalid-cursor":
           // The printings changed while the player was looking, so start again.
           return await loadCard({ ...wanted, cursor: undefined }, origin, signal);
+        // The link was cut short or mistyped. Its last part is the printing, so the card can
+        // still be there.
+        case "bad-request": {
+          if (!wanted.printing) return { status: "missing" };
+          const { card, size } = wanted;
+          const whole = await loadCard({ card, size }, origin, signal);
+          if (whole.status !== "found") return whole;
+          const { details } = whole;
+          const { printings, nextCursor } = details;
+          return { status: "gone", name: details.card.name, printings, nextCursor };
+        }
         case "not-found":
-        // The link was cut short or mistyped.
-        case "bad-request":
           return { status: "missing" };
         default:
           return { status: "failed", message: reply.message };

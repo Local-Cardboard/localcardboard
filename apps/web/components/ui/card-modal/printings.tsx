@@ -114,7 +114,6 @@ function More({ className }: { className: string }) {
   const { more, onMore, printings } = useCard();
   const box = useRef<HTMLDivElement>(null);
   const load = useEffectEvent(() => onMore?.());
-  const count = printings.length;
   useEffect(() => {
     if (!more || !box.current) return;
     const watcher = new IntersectionObserver(([entry]) => {
@@ -122,7 +121,9 @@ function More({ className }: { className: string }) {
     });
     watcher.observe(box.current);
     return () => watcher.disconnect();
-  }, [more, count]);
+    // A page can bring only printings already listed. That still makes a new list, so the pages
+    // after it load too.
+  }, [more, printings]);
   if (!more) return null;
   return (
     <div ref={box} className={className}>

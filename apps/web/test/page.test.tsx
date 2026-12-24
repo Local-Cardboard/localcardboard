@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
+import NotFound from "../app/not-found";
 import Home from "../app/page";
+import { askApi } from "./ask-api";
 
 async function render(params: Record<string, string> = {}) {
   return renderToStaticMarkup(await Home({ searchParams: Promise.resolve(params) }));
@@ -8,6 +10,13 @@ async function render(params: Record<string, string> = {}) {
 
 // What a player reads, with each element's text set apart.
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+// Each link's address and name.
+const linksIn = (html: string) =>
+  [...html.matchAll(/<a href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map(([, href, name]) => ({
+    to: new URL(href!.replaceAll("&amp;", "&"), "https://web.test"),
+    name,
+  }));
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -66,6 +75,30 @@ it("searches the configured API and shows its shops and warnings", async () => {
   expect(text(html)).toContain("Test Shop $2.50");
   expect(html).toContain('src="https://example.test/images/fire.webp?v=2"');
   expect(html).toContain("Skipped term");
+});
+
+// The link adds 18 characters to a search, and the API counts an emoji as one.
+it("counts matches out of stock, and links to them when the API takes that search", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  const reply = { ok: true, total: 0, leftOut: 3, cards: [], warnings: [] };
+  vi.stubGlobal("fetch", async () => Response.json(reply));
+  const counted = "3 matches with no matching copies reported";
+  const searches = [4, 982, 983, 1000].flatMap((size) => ["x".repeat(size), "🔥".repeat(size)]);
+  const linked: string[] = [];
+  for (const q of searches) {
+    const html = await render({ q });
+    expect(text(html)).toContain(counted);
+    for (const { to, name } of linksIn(html))
+      if (name === `Show ${counted}`) linked.push(to.searchParams.get("q")!);
+  }
+  const wider = searches.map((q) => `include:unstocked ${q}`);
+  const taken = askApi("search/reader", "input.filter((q) => api.readSearch(q).ok)", wider);
+  expect(linked).toEqual(taken);
+});
+
+it("leads back to search from an address with no page", () => {
+  const links = linksIn(renderToStaticMarkup(<NotFound />));
+  expect(links.map(({ to, name }) => [to.pathname, name])).toEqual([["/", "Search for cards"]]);
 });
 
 it("keeps failed searches editable without substituting mock prices", async () => {

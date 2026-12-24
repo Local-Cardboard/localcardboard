@@ -17,26 +17,32 @@ function stubApi(...replies: (Response | Error)[]) {
   return request;
 }
 
+const SYMBOL = "/api/set-symbols/clu.svg?v=0123abcd";
+
 function found() {
   const sample = sampleCard("bolt");
   if (sample.status !== "found") throw new Error("The sample is missing");
   const { details } = sample;
   const [shop] = details.shops;
   const [summary] = details.printings;
+  const image = {
+    face: 0,
+    name: "Lightning Bolt",
+    urls: { thumb: "/i/t.webp?v=2", grid: "/i/g.webp?v=2", display: "/i/d.webp?v=2" },
+  };
+  const face = { ...details.card, artist: null, flavorText: null };
   return {
     ...details,
-    printing: {
-      ...details.printing,
-      images: [
-        {
-          face: 0,
-          name: "Lightning Bolt",
-          urls: { thumb: "/i/t.webp?v=2", grid: "/i/g.webp?v=2", display: "/i/d.webp?v=2" },
-        },
-      ],
-    },
+    printing: { ...details.printing, setSymbol: SYMBOL, images: [image] },
+    faces: [
+      { ...face, image },
+      { ...face, image: null },
+    ],
     shops: [{ ...shop, goPath: "/api/go?shop=lantern&from=card&printing=one" }],
-    printings: [{ ...summary, thumbnail: "/i/t.webp?v=2" }],
+    printings: [
+      { ...summary, setSymbol: SYMBOL, thumbnail: "/i/t.webp?v=2" },
+      { ...summary, setSymbol: null, thumbnail: null },
+    ],
   };
 }
 
@@ -45,14 +51,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("makes the API's pictures and shop links absolute, and keeps the reply out of caches", async () => {
+it("makes the API's pictures, set symbols and shop links absolute, and keeps the reply out of caches", async () => {
   const request = stubApi(Response.json(found()));
   const response = await ask("card=bolt&printing=one&mode=live");
   expect(request.mock.calls[0]?.[0].href).toBe(`${API}/api/cards/bolt?pageSize=48&printing=one`);
   expect(response.headers.get("cache-control")).toBe("no-store");
   const { details } = await response.json();
-  expect(details.printing.images[0].urls.display).toBe(`${API}/i/d.webp?v=2`);
-  expect(details.printings[0].thumbnail).toBe(`${API}/i/t.webp?v=2`);
+  const urls = {
+    thumb: `${API}/i/t.webp?v=2`,
+    grid: `${API}/i/g.webp?v=2`,
+    display: `${API}/i/d.webp?v=2`,
+  };
+  expect(details.printing).toMatchObject({ setSymbol: API + SYMBOL, images: [{ urls }] });
+  expect(details.faces).toMatchObject([{ image: { urls } }, { image: null }]);
+  expect(details.printings).toMatchObject([
+    { setSymbol: API + SYMBOL, thumbnail: urls.thumb },
+    { setSymbol: null, thumbnail: null },
+  ]);
   // Clicks are counted by this link, so nothing in it may change.
   expect(details.shops[0].goPath).toBe(`${API}/api/go?shop=lantern&from=card&printing=one`);
 });
@@ -70,8 +85,36 @@ it("offers the card's other printings when the link's printing is gone", async (
   expect(await (await ask("card=bolt&printing=old")).json()).toMatchObject({
     status: "gone",
     name: "Lightning Bolt",
-    printings: [{ setCode: "clu" }],
+    printings: [{ setCode: "clu", setSymbol: API + SYMBOL }, { setSymbol: null }],
     nextCursor: "next",
+  });
+});
+
+// The printing is the last part of a link, so a link cut short damages it first. The API answers
+// bad-request when either ID is damaged (apps/api/test/proofs/updater-alerts.test.ts).
+it("offers the card's printings when only the printing's ID is damaged", async () => {
+  const damaged = () =>
+    Response.json({ ok: false, refusal: "bad-request", message: "Check the ID" }, { status: 400 });
+  const request = stubApi(damaged(), Response.json({ ...found(), nextCursor: "next" }));
+  expect(await (await ask("card=bolt&printing=4457ed35-7c10")).json()).toMatchObject({
+    status: "gone",
+    name: "Lightning Bolt",
+    printings: [{ setCode: "clu" }, {}],
+    nextCursor: "next",
+  });
+  expect(request.mock.calls.map(([url]) => url.searchParams.get("printing"))).toEqual([
+    "4457ed35-7c10",
+    null,
+  ]);
+
+  // The card's own ID is damaged too.
+  stubApi(damaged(), damaged());
+  expect(await (await ask("card=bol&printing=one")).json()).toEqual({ status: "missing" });
+  const busy = { ok: false, refusal: "busy", message: "Try again soon" };
+  stubApi(damaged(), Response.json(busy, { status: 503 }));
+  expect(await (await ask("card=bolt&printing=4457")).json()).toEqual({
+    status: "failed",
+    message: "Try again soon",
   });
 });
 
@@ -82,6 +125,11 @@ it("never lets a card's ID choose another address on the API", async () => {
     expect(await (await ask(String(query))).json()).toEqual({ status: "missing" });
   }
   expect(request).not.toHaveBeenCalled();
+});
+
+// Every JavaScript object has a "constructor".
+it("finds no sample card for an ID that isn't one", async () => {
+  expect(await (await ask("card=constructor&mode=mock")).json()).toEqual({ status: "missing" });
 });
 
 it("starts the printings again when the list changed between pages", async () => {

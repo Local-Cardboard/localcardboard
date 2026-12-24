@@ -1,16 +1,18 @@
 import type { CardFound, PrintingShop, StockLine } from "@localcardboard/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { sampleCard } from "../app/card-details/samples";
 import { MarketPrices } from "../components/ui/card-modal/card-info";
 import { type CardModalProps, CardProvider } from "../components/ui/card-modal/context";
 import {
   filterOptions,
+  label,
   matchingShops,
   NO_FILTERS,
   summary,
 } from "../components/ui/card-modal/listings";
 import { Shops } from "../components/ui/card-modal/shops";
+import { askApi } from "./ask-api";
 
 beforeEach(() => vi.stubGlobal("localStorage", { getItem: () => null }));
 
@@ -186,4 +188,17 @@ it("never guesses at unknown counts or prices", () => {
     range: "$2.00–$10.00",
     unpriced: "1 without a price",
   });
+});
+
+// Chrome knows fewer languages than Node. Chromium 159 gives these codes back as they are.
+it("names every language a card can be printed in, in Chrome too", () => {
+  const unknown = new Set(["grc", "qya", "dw", "tlh"]);
+  const { of } = Intl.DisplayNames.prototype;
+  const names = vi.spyOn(Intl.DisplayNames.prototype, "of");
+  onTestFinished(() => names.mockRestore());
+  names.mockImplementation(function (this: Intl.DisplayNames, code) {
+    return unknown.has(code) ? code : of.call(this, code);
+  });
+  const languages = askApi("scryfall/languages", "api.scryfallLanguages") as string[];
+  expect(languages.filter((code) => label("language", code) === code)).toEqual([]);
 });

@@ -57,9 +57,8 @@ function read(props: CardModalProps & { details: CardFound }) {
 describe("an open card", () => {
   // A card with printings a and b on its first page and c on its second. From three addresses,
   // every order of up to `steps` things a player or the API can do: choose a printing in the
-  // strip, ask for more, try again, and answer or drop any request, also in the moment between a
-  // choice and React drawing it. Left out is a missing printing's button when it offers that same
-  // printing (counterexamples/web-tools.test.ts).
+  // strip or with a missing one's button, ask for more, try again, and answer or drop any request,
+  // also in the moment between a choice and React drawing it.
   type Page = Awaited<ReturnType<typeof openCard>>;
   /** What the API has said: the printings that are missing, and whether the last page came. */
   type Said = { missing: Set<string>; last: boolean };
@@ -92,7 +91,8 @@ describe("an open card", () => {
     const lost = status === "gone" || status === "missing" || (status === "failed" && !details);
     const offered = (lost ? printings.slice(0, status === "failed" ? 0 : 1) : printings)
       .map(({ scryfallId }) => scryfallId)
-      .filter((id) => id !== printing);
+      // Only the button can offer the printing already chosen.
+      .filter((id) => lost || id !== printing);
     const choices = offered.map((id) => () => onPrintingChange(id));
     const plain = [
       ...answers,
@@ -101,7 +101,7 @@ describe("an open card", () => {
       ...(status === "failed" ? [onRetry] : []),
     ];
     const between = choices.flatMap((choose) => answers.map((one) => () => (choose(), one())));
-    return { all: [...plain, ...between], plain: plain.length };
+    return [...plain, ...between];
   }
 
   async function follow(address: string, path: number[]) {
@@ -109,16 +109,14 @@ describe("an open card", () => {
     await page.wait(80);
     const said: Said = { missing: new Set(), last: false };
     let before: string[] = [];
-    let late = false;
     for (const move of path) {
       before = page.shown().printings.map(({ scryfallId }) => scryfallId);
-      const { all, plain } = moves(page, said);
-      late ||= move >= plain;
-      all[move]!();
+      moves(page, said)[move]!();
       await page.wait(80);
     }
     const { status, details, printing, printings, more } = page.shown();
     const listed = printings.map(({ scryfallId }) => scryfallId);
+    if (status === "gone") expect(listed).not.toContain(printing);
     // Printings keep their places, so stepping and the count stay right. Only a missing one may go.
     const kept = before.filter((id) => !said.missing.has(id) || listed.includes(id));
     expect(listed.slice(0, kept.length)).toEqual(kept);
@@ -129,6 +127,8 @@ describe("an open card", () => {
       expect(listed).toContain(printing);
       expect(details!.printing.scryfallId).toBe(printing);
       expect(details!.shops.map(({ slug }) => slug)).toEqual([printing]);
+      const entry = printings.find(({ scryfallId }) => scryfallId === printing)!;
+      expect(entry.shopCount).toBe(details!.shops.length);
     }
     if (details) {
       // While another printing loads, the last one's shops are gone.
@@ -139,10 +139,8 @@ describe("an open card", () => {
     }
     const waiting = page.asked.filter(({ over, cursor }) => !over && !cursor);
     const loading = status === "loading" ? [printing ?? null] : [];
-    // A reply to the last choice can still put its problem up while the new one loads
-    // (counterexamples/web-tools.test.ts).
-    if (!late || loading.length) expect(waiting.map((one) => one.printing)).toEqual(loading);
-    const next = moves(page, said).all.length;
+    expect(waiting.map((one) => one.printing)).toEqual(loading);
+    const next = moves(page, said).length;
     await page.close();
     return next;
   }
@@ -494,19 +492,26 @@ describe("the shops with a printing", () => {
   });
 });
 
-// Every pair of replies the API can give, to a request with a cursor and to one without. The API
-// refuses a cursor only when it got one (apps/api/test/proofs/web-tools.test.ts).
+// Every pair of replies the API can give, to a request with a cursor and to one without, and with a
+// printing whose ID is whole, damaged or left out. The API refuses a cursor only when it got one
+// (apps/api/test/proofs/web-tools.test.ts), and only after it has read both IDs.
 it("asks the API at most twice for one card", async () => {
   onTestFinished(() => void vi.unstubAllGlobals());
   const refusals = ["printing-unavailable", "invalid-cursor", "not-found", "bad-request", "busy"];
   const details = { ...found("a", ["a"]).details, shops: [] };
   const kinds = [...refusals, "found", "broken", "offline"];
-  for (const cursor of [undefined, "b"]) {
+  for (const [cursor, printing] of [undefined, "b"].flatMap((cursor) =>
+    [undefined, "whole", "damaged"].map((printing) => [cursor, printing]),
+  )) {
     for (const first of kinds) {
       for (const second of kinds) {
         const request = vi.fn(async (url: URL) => {
           let kind = request.mock.calls.length === 1 ? first : second;
-          if (kind === "invalid-cursor" && !url.searchParams.has("cursor")) kind = "found";
+          const { searchParams } = url;
+          const isRead = !["broken", "offline", "busy"].includes(kind);
+          if (isRead && searchParams.get("printing") === "damaged") kind = "bad-request";
+          else if (kind === "bad-request" && searchParams.has("printing")) kind = "found";
+          if (kind === "invalid-cursor" && !searchParams.has("cursor")) kind = "found";
           if (kind === "offline") throw new Error(kind);
           if (kind === "broken") return new Response("<html>", { status: 502 });
           if (kind === "found") return Response.json(details);
@@ -521,8 +526,9 @@ it("asks the API at most twice for one card", async () => {
           return Response.json(reply, { status: 400 });
         });
         vi.stubGlobal("fetch", request);
-        await loadCard({ card: "bolt", cursor }, "https://api.test");
-        const again = cursor && first === "invalid-cursor";
+        await loadCard({ card: "bolt", cursor, printing }, "https://api.test");
+        const damaged = printing === "damaged" && !["broken", "offline", "busy"].includes(first);
+        const again = damaged || (cursor && first === "invalid-cursor");
         expect(request).toHaveBeenCalledTimes(again ? 2 : 1);
       }
     }
