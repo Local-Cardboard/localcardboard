@@ -1,6 +1,9 @@
 // npm run import:prices  Load TCGplayer market prices from MTGJSON (nightly run planned).
 // After checking Meta.json, skip ID and price downloads for a build no newer
 // than the newest success. Keep prices omitted from a later build.
+// When a card import has added printings or finishes since that success, the next run reads
+// the same build again (about 35 MB), as it can hold their prices. A success settles it, even
+// if the build has no price for them. After a failure the next run tries again.
 // Odd rows, withheld prices and conflicting face prices share one limit of 10.
 // An 11th odd record or zero TCGplayer rows fails the whole import.
 // npm run import:prices -- --force          Reread even an older build. Its prices cannot
@@ -42,6 +45,9 @@ await runImportCommand("import:prices", {
 });
 
 function printCounts(counts: PriceCounts) {
+  if (counts.readAgain) {
+    printRunReportLine("read again", "for printings or finishes added since this build loaded");
+  }
   printRunReportLine(
     "prices",
     `${counts.added} added, ${counts.changed} changed, ` +

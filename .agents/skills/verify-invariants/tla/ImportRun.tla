@@ -87,10 +87,13 @@ Newest(s) ==
   LET days == {date[r] : r \in {each \in rows : Source(each) = s /\ saves[each] = "succeeded"}}
   IN IF days = {} THEN 0 ELSE CHOOSE day \in days : \A other \in days : other <= day
 
+(* A source may ask for the newest day's file again. PriceAgain.tla has when prices do. *)
 CheckDate(r) ==
   /\ pc[r] = "locked"
-  /\ saves' = [saves EXCEPT ![r] =
-       IF force[r] \/ date[r] > Newest(Source(r)) THEN "succeeded" ELSE "unchanged"]
+  /\ \E again \in BOOLEAN :
+       /\ again => date[r] = Newest(Source(r))
+       /\ saves' = [saves EXCEPT ![r] =
+            IF force[r] \/ again \/ date[r] > Newest(Source(r)) THEN "succeeded" ELSE "unchanged"]
   /\ pc' = [pc EXCEPT ![r] = "checked"]
   /\ UNCHANGED <<date, force, backend, asked, lock, rows, stored, revLock, revision, rev, answer, published>>
 
@@ -271,5 +274,5 @@ SnapshotIsWhole ==
 OnlyForceGoesBack ==
   [][\A s \in Sources :
        stored'[s] # stored[s] /\ stored[s] # NoOne
-         => force[stored'[s]] \/ date[stored'[s]] > date[stored[s]]]_vars
+         => force[stored'[s]] \/ date[stored'[s]] >= date[stored[s]]]_vars
 =============================================================================

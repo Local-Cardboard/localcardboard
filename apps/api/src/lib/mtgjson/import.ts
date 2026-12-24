@@ -1,6 +1,7 @@
 import { basename, join } from "node:path";
 import {
   lastSucceededCount,
+  newestRunSeen,
   peakMemoryMb,
   type ImportFlags,
   runImport,
@@ -15,6 +16,7 @@ import {
   type PriceCounts,
 } from "@/db/prices";
 import type { Db } from "@/db/query";
+import { newestAddingRun } from "@/db/scryfall";
 import { drainRows, toRows, type ImportDb, type Stager } from "@/db/staging";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
@@ -71,6 +73,7 @@ function priceSource(client: HttpClient) {
   const reader = priceReader(client);
   const { tally } = reader;
   let meta: MtgjsonMeta | undefined;
+  let again: Pick<PriceCounts, "readAgain"> = {};
   const source: ImportSource<PriceFile, PriceCounts> = {
     name: MTGJSON_SOURCE,
     staging: PRICE_STAGING,
@@ -79,6 +82,13 @@ function priceSource(client: HttpClient) {
       meta = file.meta;
       return file;
     },
+    // The build can hold prices of printings and finishes that weren't stored when it loaded.
+    readAgain: async (db, build) => {
+      const seen = await newestRunSeen(db, MTGJSON_SOURCE, build, "cardRun");
+      const isDue = (await newestAddingRun(db)) > seen;
+      if (isDue) again = { readAgain: true };
+      return isDue;
+    },
     read: async (file, stage) => {
       await reader.read(file, stage);
       if (tally.tcgplayerRows === 0) {
@@ -86,6 +96,9 @@ function priceSource(client: HttpClient) {
       }
     },
     save: async (tx, { meta, uri }, { allowMissing }) => {
+      // Read before the printings. A card import that commits in between then counts as unseen,
+      // which costs one more read of the build and loses no price.
+      const cardRun = await newestAddingRun(tx);
       const counts = await applyPrices(tx, {
         date: meta.date,
         fileUri: uri,
@@ -94,13 +107,19 @@ function priceSource(client: HttpClient) {
         skippedPrices: tally.skippedPrices,
       });
       return {
-        counts: { ...counts, ...letThroughCounts(await priceBrake(tx, counts, allowMissing)) },
+        counts: {
+          ...counts,
+          cardRun,
+          ...again,
+          ...letThroughCounts(await priceBrake(tx, counts, allowMissing)),
+        },
         refresh: counts.added || counts.changed || counts.redated ? "full" : null,
       };
     },
     readSoFar: () => ({
       ...(tally.priceRows + tally.identifierRows > 0 ? tally.summary() : {}),
       ...(meta ? { mtgjsonVersion: meta.version } : {}),
+      ...again,
     }),
   };
   return { source, build: () => meta };
@@ -115,7 +134,7 @@ export async function importPrices(options: PriceImportOptions): Promise<PriceIm
 
 async function priceBrake(
   tx: Db,
-  { tcgplayerRows, notInCatalogue }: PriceCounts,
+  { tcgplayerRows, notInCatalogue }: Pick<PriceCounts, "tcgplayerRows" | "notInCatalogue">,
   allowMissing: boolean,
 ): Promise<BrakeShare[]> {
   const before = await lastSucceededCount(tx, MTGJSON_SOURCE, "tcgplayerRows");
