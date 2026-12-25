@@ -10,9 +10,23 @@ export const named = alias(cardSet, "named");
 export const member = alias(cardSet, "member");
 
 export function setsOf(values: readonly string[], related: SQL): SQL {
-  return sql`${cardPrinting.setCode} IN (SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
+  return sql`${cardPrinting.setCode} IN (${setCodesOf(values, related)})`;
+}
+
+export function setCodesOf(values: readonly string[], related: SQL): SQL {
+  return sql`SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
     ON ${isNamed(named, values)} AND ${isCurrent(named)}
-    WHERE ${isCurrent(member)} AND (${related}))`;
+    WHERE ${isCurrent(member)} AND (${related})`;
+}
+
+// Whether one of the sets has one of `which`. Lists the sets, then looks each one up through
+// the set code index. Keep both ARRAY and OFFSET 0. ARRAY makes Postgres pick the named sets
+// first. Without it, most b: and g: checks took ten times as long, as every set was checked.
+// OFFSET 0 stops Postgres from joining the two, when it can read every printing instead.
+export function anyPrintingInSets(codes: SQL, which: SQL): SQL {
+  return sql`EXISTS (SELECT FROM unnest(ARRAY(${codes})) AS listed(code)
+    WHERE EXISTS (SELECT FROM ${cardPrinting}
+      WHERE ${cardPrinting.setCode} = listed.code AND (${which}) OFFSET 0))`;
 }
 
 export function aSetNamed(value: string): SQL {
