@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Db } from "@/db/query";
+import { rows, type Db } from "@/db/query";
 import { findWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
@@ -123,9 +123,10 @@ interface PlanNode {
 
 // How often Postgres ran each part of looking a list up.
 async function lookupWork(db: Db, entries: readonly DeckEntry[]) {
-  const [explained] = (await db.execute(
+  const [explained] = await rows<{ "QUERY PLAN": unknown }>(
+    db,
     sql`EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) ${writtenCards(entries)}`,
-  )) as unknown as { "QUERY PLAN": unknown }[];
+  );
   const plan = explained!["QUERY PLAN"];
   const [{ Plan }] = (typeof plan === "string" ? JSON.parse(plan) : plan) as [{ Plan: PlanNode }];
   const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
