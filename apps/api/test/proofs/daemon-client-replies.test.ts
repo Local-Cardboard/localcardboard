@@ -2,7 +2,7 @@
 // give the same cards in any order. The lists in a reply line up with what was asked and with
 // the tables. Near a player, a search counts and warns about the same shops on the daemon and
 // on Postgres. The daemon can read every request the client sends, and a text nested too
-// deeply for it goes to Postgres. "Today" starts at the same second on both.
+// deeply for it is refused. "Today" starts at the same second on both.
 // Bounds: every "and" or "or" of up to three parts that hold, don't or can't be known, each
 // negated or not (LCB_PROOFS=full: four), and every midnight from 2020 to 2037. The rest is
 // tried on random input. LCB_PROPERTY_SCALE tries more.
@@ -260,7 +260,7 @@ describe.skipIf(gate.skip)("a reply of the search daemon", () => {
   }, 120_000);
 
   // The daemon reads JSON nested 127 deep, and each bracket takes two levels.
-  it("comes for 62 brackets inside each other, and Postgres answers 63", async () => {
+  it("comes for 62 brackets inside each other, and 63 are refused", async () => {
     vi.stubEnv("LCB_SEARCH_SOCKET", daemon!.socket);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const nested = (depth: number) => {
@@ -269,7 +269,7 @@ describe.skipIf(gate.skip)("a reply of the search daemon", () => {
       return text;
     };
     expect(await orPostgres(nested(62))).toMatchObject({ ok: true });
-    expect(await orPostgres(nested(63))).toBe("postgres");
+    expect(await orPostgres(nested(63))).toMatchObject({ ok: false, refusal: "timed-out" });
   });
 
   it("is read on the day Postgres calls today, on both sides of every midnight", async () => {

@@ -348,6 +348,58 @@ fn stops_catastrophic_patterns_quickly() {
 }
 
 #[test]
+fn ends_a_match_at_the_deadline() {
+    let counted = r"(?:(?!zq)[ -}\n])*(?:[ -}\n]{0,255}){8}[¬]".to_string();
+    // These read the text only because of what stands in for nothing.
+    let empty = format!("{}¬", "(?=)".repeat(240));
+    let first = r"(?=(?:(?:|(?=x)x){60}){2})¬".to_string();
+    let never = r"(?=(?:(?:q{0}|(?=x)x){60}){2})¬".to_string();
+    for (pattern, text) in [
+        (counted, "Draw a card."),
+        (empty, "a"),
+        (first, "a"),
+        (never, "a"),
+    ] {
+        let t = translate(&pattern, false).unwrap();
+        let engine = Engine::compile(&t).unwrap();
+        let past = Some(Instant::now());
+        let outcome = engine.is_match_by(text.as_bytes(), past);
+        assert_eq!(outcome, Err(TooSlow), "{pattern}");
+        // An unfinished match leaves nothing behind.
+        assert_eq!(engine.is_match(text.as_bytes()), Ok(false), "{pattern}");
+    }
+}
+
+#[test]
+fn answers_long_ordinary_patterns() {
+    // The first pattern takes about 24,000 steps on this.
+    let text = "Whenever a creature dies, if it was a land, it leaves an artifact. ".repeat(3);
+    let sentences = "Exile target creature. ".repeat(42);
+    let most = |times: usize| format!(r"(?in)(?=.*creature)(?:.{{0,255}}\.){{{times}}}");
+    for (pattern, text, found) in [
+        (
+            r"(?in)(?<!non)(whenever|when|if|at) .{0,255}\y(creature|planeswalker|artifact|enchantment|land|battle)s?\y.{0,100}\y(enters|leaves|dies|attacks|blocks)\y.{0,100}\y(battlefield|graveyard|hand|library)\y",
+            text.as_str(),
+            false,
+        ),
+        (
+            r"(?in).{0,100}(?<![0-9])([0-9]+)/([0-9]+) .{0,100}(creature|token)s?.{0,255}(?<![0-9])\1/\2",
+            "Create a 1/1 white Soldier creature token. It becomes a 2/2 creature.",
+            false,
+        ),
+        (r"(?in)(?=.*creature)(?:.{0,255}\.){8}", &sentences, true),
+        (r"(?in)(?!.*flying)(?:.{0,250}){8}", &sentences, true),
+        // Just under the most items.
+        (&most(38), &sentences, true),
+    ] {
+        assert!(translate(pattern, false).unwrap().backtracking);
+        assert_eq!(runs(pattern, text), found, "{pattern}");
+    }
+    let over = translate(&most(39), false).unwrap();
+    assert!(matches!(Engine::compile(&over), Err(CompileError::TooBig)));
+}
+
+#[test]
 fn refuses_patterns_too_long_or_too_deep_to_read() {
     let complex = Err("regular expression is too complex");
     assert_eq!(translate(&"(".repeat(5_000), false), complex);
@@ -365,7 +417,115 @@ fn refuses_patterns_too_long_or_too_deep_to_read() {
         );
     }
     // PostgreSQL reads these, so they're no problem, only too big for the engine here.
-    for big in ["(?=a)(?:[[:alpha:]]{255}){10}", r"(?<=(?:\w{255}){10}a)b"] {
+    for big in [
+        "(?=a)(?:[[:alpha:]]{255}){10}",
+        r"(?<=(?:\w{255}){10}a)b",
+        r"(?:(?!zq)[ -}\n])*(?:[ -}\n]{0,255}){200}[¬]",
+    ] {
         assert_eq!(problem(big), None, "{big}");
+        let compiled = Engine::compile(&translate(big, false).unwrap());
+        assert!(matches!(compiled, Err(CompileError::TooBig)), "{big}");
     }
+}
+
+fn compiled(pattern: &str) -> Result<Engine, CompileError> {
+    Engine::compile(&translate(pattern, false).unwrap())
+}
+
+#[test]
+fn refuses_a_pattern_whose_engines_are_too_big_together() {
+    let started = Instant::now();
+    let ahead = |k| format!(r"(?=\w{{{}}}a)", 255 - k);
+    // `fancy_regex` builds the lookbehinds in each of these again at every level.
+    let nested = |levels: usize, inner: &str, after: &str| {
+        let (open, close) = ("(?<=".repeat(levels), after.repeat(levels));
+        format!("(?in){open}{inner}{close}c")
+    };
+    for pattern in [
+        format!("(?in){}", (0..60).map(ahead).collect::<String>()),
+        format!("(?in){}", r"(?<=\w{0,99}a)".repeat(60)),
+        nested(14, "a", "(?:a+){0}b)"),
+        nested(60, "a", "(?:a+){0}b)"),
+        nested(8, &format!("{}(?=x)", r"\w".repeat(380)), "a+)"),
+    ] {
+        assert_eq!(compiled(&pattern).err(), Some(CompileError::TooBig));
+        assert_eq!(problem(&pattern), None, "{pattern}");
+    }
+    assert!(started.elapsed().as_millis() < 1_000);
+}
+
+#[test]
+fn compiles_big_repeats_that_take_little() {
+    let letters = ('a'..='z').map(|c| format!("(?=.*{c})"));
+    for pattern in [
+        r"(?in)(\w{1,200}) \1",
+        r"(?in)(\w{1,100}) \1 \1 \1",
+        r"(?in)(?!x)\w{1,200} \w{1,200}",
+        r"(?in)^(?:(?!draw)\w+\W+){0,200}card",
+        r"(?in)(?=.*draw)(?=.*card)(?=.*you)(?=.*may)\w{1,200}ing",
+        r"(?in)(?<=(?<=(?<=a)b+)c+)d",
+        &format!("(?in)^{}", letters.collect::<String>()),
+        &format!("(?in){}", r"\y".repeat(400)),
+    ] {
+        assert!(compiled(pattern).is_ok(), "{pattern}");
+    }
+}
+
+#[test]
+fn counts_every_engine_a_pattern_needs() {
+    struct Program<'e>(&'e fancy_regex::Regex);
+    impl std::fmt::Display for Program<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            self.0.debug_print(f)
+        }
+    }
+    for pattern in [
+        "(?=a|bc)x(?!d|ef)",
+        r"(?!x)(?:a|\w+b){2}(?:c|de)",
+        r"(?:(?!x)a+(?:(?:^|$)b{2}c*(?:^|$)){2})+",
+        r"(?:(?!x)a+(?:(?:^|$)b{2}c*(?:^|$)){2})?",
+        r"(?:b|c){2}(a)\1(?:d|ef)",
+        "(?<=a+|bc|d(?!e)f+)g",
+        "(?<=a+(?!b)c+(?<=d(?!e)f?)g)h",
+        "(?<=(?<=(?<=a(?:a+){0}b)(?:a+){0}b)(?:a+){0}b)c",
+        "(?<!(?:a|bc)+(?=d|ef)(?:a|bc))g",
+        "(?:(?<=ab?)c)+d?(?:(?<=ab?)c)+(?=e)",
+    ] {
+        let t = translate(pattern, false).unwrap();
+        let Engine::Backtracking(engine, _) = Engine::compile(&t).unwrap() else {
+            panic!("{pattern} is linear");
+        };
+        let program = Program(&engine).to_string();
+        let named = [
+            ": Delegate(",
+            ": BackwardsDelegate(",
+            ": HardVariableLookbehind(",
+        ];
+        let steps = program.lines();
+        let built = steps.filter(|step| named.iter().any(|name| step.contains(name)));
+        let (built, counted) = (built.count(), Parts::backtracking(&t.source).unwrap());
+        assert!(built > 0, "{pattern} builds none: {program}");
+        assert!(built <= counted.engines.len(), "{pattern} builds {built}");
+    }
+}
+
+#[test]
+fn keeps_only_the_groups_a_back_reference_names() {
+    let many = format!("(?in)(?:(?:{}){{0,255}}){{0,2}}", "(1)".repeat(325));
+    let words = translate(r"(?in)^(\y)*(draw)(\y) (a)", false).unwrap();
+    for t in [
+        translate(&many, false).unwrap(),
+        words.linear_twin().unwrap(),
+    ] {
+        let Engine::Linear(engine) = Engine::compile(&t).unwrap() else {
+            panic!("{} backtracks", t.source);
+        };
+        assert_eq!(engine.captures_len(), 1);
+    }
+    assert!(runs(r"(?in)^(\y)*(draw)(\y) (a)", "draw a"));
+    assert!(runs(r"(?in)^(a)(b)(c)\2$", "abcb"));
+    assert!(!runs(r"(?in)^(a)(b)(c)\2$", "abca"));
+    assert!(runs(r"(?in)^(x)(?:($))*(a)(b)\3\4$", "xabab"));
+    assert!(runs(r"(?in)^(x)(?:(a)|b\2?)$", "xa"));
+    assert!(!runs(r"(?in)^(x)(?:(a)|b\2?)$", "xb"));
 }

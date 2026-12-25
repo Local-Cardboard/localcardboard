@@ -122,7 +122,7 @@ interface PlanNode {
 }
 
 // How many entries a deck's cards are looked up for, and how many times the lookups read
-// card printings, as Postgres counts them while it runs the statement.
+// card printings and how many they took, as Postgres counts them while it runs the statement.
 async function lookupWork({ entries }: DeckList) {
   const [explained] = await database.rows<{ "QUERY PLAN": unknown }>(
     sql`EXPLAIN (ANALYZE, FORMAT JSON) ${writtenCards(entries)}`,
@@ -140,6 +140,9 @@ async function lookupWork({ entries }: DeckList) {
     ),
     printingReads: sum((node) =>
       node["Relation Name"] === "card_printing" ? node["Actual Loops"] : 0,
+    ),
+    printingsTaken: sum((node) =>
+      node["Relation Name"] === "card_printing" ? node["Actual Rows"] * node["Actual Loops"] : 0,
     ),
   };
 }
@@ -367,6 +370,29 @@ describe("checking a deck", () => {
     expect(manyWork).toEqual(await lookupWork(merged));
   });
 
+  it("reads a name's printings once, however many set codes a paste writes it under", async () => {
+    const flavored = editedLine(searchLine("Shock"), 361, { flavor_name: "Sudden Jolt" });
+    await loadPrintings(database, [flavored]);
+    const codes = Array.from({ length: 300 }, (_, n) => `q${n.toString(36).padStart(2, "0")}`);
+    // By its name, by a flavour name and by Arena's name for a rebalanced card.
+    for (const name of ["Shock", "Sudden Jolt", "A-Shock"]) {
+      const { entries } = await checked(
+        {},
+        database.db,
+        pasted(codes.map((code) => `1 ${name} (${code})`).join("\n")),
+      );
+      expect(entries.map(({ entry, card }) => [entry.setCode, card.found])).toEqual(
+        codes.map((code) => [code, "card"]),
+      );
+      const many = await lookupWork(deckOf(entries.map(({ entry }) => entry)));
+      const one = await lookupWork(pasted(`1 ${name} (${codes[0]})`));
+      expect(many.lookups).toBe(codes.length);
+      expect(many.printingReads, name).toBe(one.printingReads);
+    }
+    // One found by its set and number reads none by name.
+    expect((await lookupWork(pasted("1 Shock (M21) 159"))).printingReads).toBe(1);
+  });
+
   it("checks short non-Latin flavour names in one pass instead of scanning per entry", async () => {
     const japaneseFlavor = editedLine(searchLine("Shock"), 360, {
       flavor_name: "国士無双",
@@ -413,6 +439,38 @@ describe("checking a deck", () => {
       shortMisses.length + 2,
     );
   });
+
+  // "the★" and "the☆" are different names with the same three letters, which many flavour
+  // names hold.
+  it("reads longer flavour names once, however many names could be part of one", async () => {
+    const flavored = editedLine(searchLine("Shock"), 361, { flavor_name: "The Storm" });
+    await loadPrintings(database, [flavored]);
+    const names = (count: number) =>
+      Array.from({ length: count }, (_, n) => `1 the${String.fromCodePoint(0x4e00 + n)}`);
+    const many = pasted([...names(20), "1 The Storm"].join("\n"));
+    const { entries } = await checked({}, database.db, many);
+    expect(entries.map(({ card }) => card.found)).toEqual([...names(20).map(() => "none"), "card"]);
+
+    // Each name more is looked for once among card names, and flavour names aren't read again.
+    const oneWork = await lookupWork(pasted(names(1).join("\n")));
+    const manyWork = await lookupWork(pasted(names(20).join("\n")));
+    expect(manyWork.printingReads - oneWork.printingReads).toBeLessThanOrEqual(19);
+  });
+
+  it.each(["Lightning Bolt", "A-Lightning Bolt"])(
+    "takes the printings of %s once, however many sets a paste writes it with",
+    async (name) => {
+      const inSets = (count: number) =>
+        pasted(Array.from({ length: count }, (_, n) => `1 ${name} (zz${n}) 1`).join("\n"));
+      const { entries } = await checked({}, database.db, inSets(20));
+      expect(entries.map(({ card }) => card.found)).toEqual(entries.map(() => "card"));
+
+      const twoWork = await lookupWork(inSets(2));
+      const manyWork = await lookupWork(inSets(20));
+      expect(twoWork.printingsTaken).toBeGreaterThan(0);
+      expect(manyWork.printingsTaken).toBe(twoWork.printingsTaken);
+    },
+  );
 });
 
 describe("basic lands in a deck check", () => {
