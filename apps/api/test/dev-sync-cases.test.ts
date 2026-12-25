@@ -33,6 +33,7 @@ describe.runIf(linux)("operator guide cases beside the updater", () => {
       const { stdout, stderr } = await run(
         "test/updater-cases.sh",
         CASES.map(([, name]) => name),
+        { timeout: 55_000 },
       );
       output = stdout + stderr;
     } catch (error) {

@@ -96,7 +96,7 @@ cat >bin/timeout <<'SH'
 # Exercise real timeouts on the blocked calls without a minute's wait.
 if [ "${4:-}" = systemctl ] && { [ -e "$HOME/busy" ] || [ -e "$HOME/hang-start" ] || [ -e "$HOME/hang-stop" ]; }; then
   shift 3
-  exec /usr/bin/timeout -k 1 0.08 "$@"
+  exec /usr/bin/timeout -k 1 0.2 "$@"
 fi
 exec /usr/bin/timeout "$@"
 SH

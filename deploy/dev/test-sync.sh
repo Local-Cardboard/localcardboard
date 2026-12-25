@@ -36,7 +36,8 @@ set -eu
 here_p=$(pwd -P)
 if [ -d .git ]; then checkout=$here_p; else checkout=${here_p%/apps/api}; fi
 [ -d "$checkout/.git" ] || checkout=$(git rev-parse --show-toplevel)
-[ -d drizzle ] && [ -f "$checkout/installed" ]
+[ -d drizzle ]
+[ -f "$checkout/installed" ]
 [ "${LCB_VERIFY_HOME:-}" = "${checkout%/api}/verify" ] || { echo 'wrong verification home'; exit 1; }
 if [ "$1" = launch ] && [ "${2:-}" = --empty ]; then
   printf '%s\n' "$here_p" >"$HOME/disposable"
@@ -46,7 +47,8 @@ if [ "$1" = run ]; then
   IFS= read -r d <"$HOME/disposable"
   [ "$d" = "$here_p" ]
   if [ "$2" = places ]; then
-    [ "$3" = -- ] && [ "$5" = --candidate ]
+    [ "$3" = -- ]
+    [ "$5" = --candidate ]
     "$4" "$5"
   fi
 fi
@@ -118,7 +120,8 @@ case $* in
   *restart*)
     [ "$*" = "--user restart lcb-player-api.service lcb-dev-assets.service" ] || exit 1
     cd "$root/current"
-    [ -x src/tools/lcb-verify.sh ] && [ -f .next/lcb-dev-build ]
+    [ -x src/tools/lcb-verify.sh ]
+    [ -f .next/lcb-dev-build ]
     running=$(pwd -P)
     printf '%s\n' "$running" >"$HOME/running"
     printf '%s\n' "$running" >>"$HOME/restarts"

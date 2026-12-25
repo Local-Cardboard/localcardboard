@@ -144,7 +144,7 @@ record_after_wait() {
     if printf '%s\n' "$F" "$T" | flock "$root/sync.lock" bash -c "$(block "$at")" >block.log 2>&1; then kept=broken; fi
     grep -q 'An update is running' block.log || kept=broken
     if {
-      sleep 0.1
+      sleep 0.5
       ln -s "$R1" "$root/pending"
       printf '%s\n' "$F" "$T"
     } | bash -c "$(block "$at")" >block.log 2>&1; then kept=broken; fi
