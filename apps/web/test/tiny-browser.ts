@@ -141,6 +141,9 @@ export async function draw(content: ReactNode, globals: Record<string, unknown> 
     },
     ...globals,
   };
+  const events = new EventTarget();
+  for (const name of ["addEventListener", "removeEventListener", "dispatchEvent"] as const)
+    vi.stubGlobal(name, events[name].bind(events));
   for (const [name, value] of Object.entries(browser)) vi.stubGlobal(name, value);
 
   let broken: unknown;
@@ -243,6 +246,8 @@ export interface Asked {
 export async function openCard(address: string, { strip = false, state = null as unknown } = {}) {
   withStrip = strip;
   const asked: Asked[] = [];
+  /** Answers each request for the shops' contacts. */
+  const contacts: ((reply: CardModalProps["contacts"]) => void)[] = [];
   const location = new URL(address, "https://web.test");
   const entry = { state };
   const history = {
@@ -258,6 +263,8 @@ export async function openCard(address: string, { strip = false, state = null as
   const fetch = (request: string, { signal }: { signal?: AbortSignal } = {}) =>
     new Promise((resolve, reject) => {
       const { pathname, searchParams } = new URL(request, location);
+      if (pathname === "/shop-contacts")
+        contacts.push((reply) => resolve({ ok: true, json: () => Promise.resolve(reply) }));
       if (pathname !== "/card-details") return;
       const one: Asked = {
         printing: searchParams.get("printing"),
@@ -289,6 +296,7 @@ export async function openCard(address: string, { strip = false, state = null as
   return {
     ...drawn,
     asked,
+    contacts,
     location,
     history,
     replace,
