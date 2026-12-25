@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import {
   accessSync,
   constants,
@@ -11,11 +11,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "../git-fixture";
 import { runs } from "./runs";
 import { ROOT } from "./tools-deploy-a-selector";
+
+const execFileAsync = promisify(execFile);
 
 // What the search model check says about the code changed since someone last compared the
 // models with it. Only that report runs here: Java is a stub that checks nothing.
@@ -144,9 +147,22 @@ async function report(commits: Commit[], depth: number | null) {
     ].join("");
   });
   const git = (args: string[], input = "") =>
-    execFileSync("git", args, { cwd: repo, env, input, encoding: "utf8", stdio: "pipe" });
-  git(["fast-import", "--quiet", "--force"], stream.join(""));
-  const named = git(["log", "--format=%H %s"]).split("\n").filter(Boolean);
+    new Promise<string>((resolve, reject) => {
+      const child = spawn("git", args, { cwd: repo, env, stdio: ["pipe", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+      child.on("error", reject);
+      child.on("close", (code) =>
+        code === 0
+          ? resolve(stdout)
+          : reject(new Error(`git ${args.join(" ")} failed (${code}): ${stderr}`)),
+      );
+      child.stdin.end(input);
+    });
+  await git(["fast-import", "--quiet", "--force"], stream.join(""));
+  const named = (await git(["log", "--format=%H %s"])).split("\n").filter(Boolean);
   const hashes = new Map(named.map((line) => line.split(" ").reverse() as [string, string]));
   if (depth !== null) {
     writeFileSync(join(repo, ".git/shallow"), `${hashes.get(`c${commits.length - depth}`)}\n`);
@@ -224,7 +240,7 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
     {
       name: "verify-invariants",
       run: (runEnv: NodeJS.ProcessEnv) =>
-        execFileSync(
+        execFileAsync(
           "bash",
           [join(ROOT, ".agents/skills/verify-invariants/check.sh"), "tla/SearchSlots.cfg"],
           { env: runEnv, encoding: "utf8" },
@@ -234,7 +250,7 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
     {
       name: "verify-search-fallback",
       run: (runEnv: NodeJS.ProcessEnv) =>
-        execFileSync("bash", [join(ROOT, SKILL, "check.sh"), "Mint.cfg"], {
+        execFileAsync("bash", [join(ROOT, SKILL, "check.sh"), "Mint.cfg"], {
           env: runEnv,
           encoding: "utf8",
         }),
@@ -242,10 +258,10 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
     },
   ];
 
-  function invokeWithStubs(
+  async function invokeWithStubs(
     script: (typeof scripts)[number],
     { tmpDir, statScript }: { tmpDir?: string; statScript: string },
-  ): string {
+  ): Promise<string> {
     const caseDir = mkdtempSync(join(tmpdir(), "lcb-tlc-scratch-"));
     try {
       const binDir = join(caseDir, "bin");
@@ -272,7 +288,7 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
       };
       if (tmpDir === undefined) delete runEnv.TMPDIR;
       else runEnv.TMPDIR = tmpDir;
-      script.run(runEnv);
+      await script.run(runEnv);
       return readFileSync(javaArgsFile, "utf8");
     } finally {
       rmSync(caseDir, { recursive: true, force: true });
@@ -280,13 +296,15 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
   }
 
   for (const script of scripts) {
-    it(`${script.name}: honors explicit TMPDIR and passes -cleanup`, () => {
+    it.concurrent(`${script.name}: honors explicit TMPDIR and passes -cleanup`, async () => {
       const explicit = mkdtempSync(join(tmpdir(), "lcb-tlc-explicit-"));
       try {
-        const args = invokeWithStubs(script, {
-          tmpDir: explicit,
-          statScript: "#!/bin/sh\nexit 1\n",
-        }).split("\n");
+        const args = (
+          await invokeWithStubs(script, {
+            tmpDir: explicit,
+            statScript: "#!/bin/sh\nexit 1\n",
+          })
+        ).split("\n");
         expect(args).toContain("-cleanup");
         const metadir = args[args.indexOf("-metadir") + 1] ?? "";
         expect(metadir.startsWith(`${explicit}/${script.prefix}`)).toBe(true);
@@ -295,22 +313,26 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
       }
     });
 
-    it.runIf(hasWritableVarTmp())(
+    it.runIf(hasWritableVarTmp()).concurrent(
       `${script.name}: chooses /var/tmp when /tmp is tmpfs and /var/tmp is disk`,
-      () => {
-        const args = invokeWithStubs(script, {
-          statScript:
-            '#!/bin/sh\ncase "$*" in */var/tmp*) echo ext4 ;; */tmp*) echo tmpfs ;; *) exit 1 ;; esac\n',
-        }).split("\n");
+      async () => {
+        const args = (
+          await invokeWithStubs(script, {
+            statScript:
+              '#!/bin/sh\ncase "$*" in */var/tmp*) echo ext4 ;; */tmp*) echo tmpfs ;; *) exit 1 ;; esac\n',
+          })
+        ).split("\n");
         const metadir = args[args.indexOf("-metadir") + 1] ?? "";
         expect(metadir.startsWith(`/var/tmp/${script.prefix}`)).toBe(true);
       },
     );
 
-    it(`${script.name}: falls back to /tmp when stat fails`, () => {
-      const args = invokeWithStubs(script, {
-        statScript: "#!/bin/sh\nexit 1\n",
-      }).split("\n");
+    it.concurrent(`${script.name}: falls back to /tmp when stat fails`, async () => {
+      const args = (
+        await invokeWithStubs(script, {
+          statScript: "#!/bin/sh\nexit 1\n",
+        })
+      ).split("\n");
       const metadir = args[args.indexOf("-metadir") + 1] ?? "";
       expect(metadir.startsWith(`/tmp/${script.prefix}`)).toBe(true);
     });
