@@ -1,14 +1,14 @@
 # shellcheck shell=bash
-# Sourced by both check.sh scripts, which call tlc_init_tools once java and jar are set. Keeps the
-# log of each TLC run that did what it should, and gives it back when nothing TLC reads has changed
-# since.
+# Sourced by both check.sh scripts, which set java, jar, tlc_heap and tlc_workers and then call
+# tlc_init_tools. Keeps the log of each TLC run that did what it should, and gives it back when
+# nothing TLC reads has changed since.
 #
 # TLC reads the model, its config and its own jar, and nothing of the code the model stands for.
-# The key covers those three and the Java version, and the scratch folder holds only that model and
-# config, so a model that starts to extend another one fails to parse until the key covers it too.
-# If a caller adds a TLC flag that changes what is checked (such as -deadlock), include it in the
-# key too. Only a pass is kept: a failure always runs again. CI never reuses one, so the daily
-# Proofs run checks every model afresh. LCB_TLC_FRESH=1 does the same here.
+# The key covers those three, the Java version and the command line, and the scratch folder holds
+# only that model and config, so a model that starts to extend another one fails to parse until the
+# key covers it too. Only a pass is kept: a failure always runs again, and a run deletes the pass it
+# replaces. CI never reuses one. The daily Proofs run checks the models in verify-invariants/tla that
+# way, but no workflow runs the ones in this folder. LCB_TLC_FRESH=1 runs any model afresh here.
 
 tlc_passes=${LCB_VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-search-fallback}/tlc-passes
 
@@ -25,9 +25,27 @@ tlc_init_tools() {
   tlc_prune
 }
 
+# tlc_command <folder> <config> <model file>: sets tlc_cmd, for tlc_run and tlc_key alike.
+# shellcheck disable=SC2154 # The caller sets java, jar, tlc_heap and tlc_workers.
+tlc_command() {
+  tlc_cmd=("$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers"
+    -cleanup -metadir "$1/states" -config "$2" "$3")
+}
+
 # tlc_key <folder> <config> <model file>: call before the run, on the files it will read.
 tlc_key() {
-  { echo "$tlc_tools"; echo "$2 $3"; (cd "$1" && sha256sum "$2" "$3"); } | sha256sum | cut -d' ' -f1
+  # The folder is new each time, so the command is hashed without it.
+  tlc_command . "$2" "$3"
+  { echo "$tlc_tools"; printf '%s\n' "${tlc_cmd[@]}"; (cd "$1" && sha256sum "$2" "$3"); } |
+    sha256sum | cut -d' ' -f1
+}
+
+# tlc_run <key> <folder> <config> <model file> <log>: runs TLC. The pass kept for this key goes
+# first, so one that LCB_TLC_FRESH=1 finds broken is never reused.
+tlc_run() {
+  [ -n "${CI:-}" ] || rm -f "$tlc_passes/$1.log"
+  tlc_command "$2" "$3" "$4"
+  (cd "$2" && "${tlc_cmd[@]}") >"$5" 2>&1 || true
 }
 
 # tlc_reuse <key> <log>: fails when there is no pass to reuse.

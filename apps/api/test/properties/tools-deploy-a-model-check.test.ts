@@ -388,8 +388,8 @@ esac
     return { check, detail, edit, file, says };
   }
 
-  it("runs again only once its model, config, TLC or Java has changed", () => {
-    const { check, detail, edit } = checkout();
+  it("runs again only once its model, config, TLC, flags or Java has changed", () => {
+    const { check, detail, edit, file } = checkout();
     const slots = (more?: Record<string, string>) => {
       const res = check(INVARIANTS, ["tla/SearchSlots.cfg"], more);
       expect(res.status, detail(res)).toBe(0);
@@ -405,6 +405,10 @@ esac
     edit("tla2tools-1.7.4.jar");
     expect([slots(), slots()]).toEqual([1, 0]);
     expect(slots({ JAVA_SAYS: "22" })).toBe(1);
+    const passes = file(`${SKILL}/tlc-passes.sh`);
+    const flagged = readFileSync(passes, "utf8").replace("-cleanup ", "-cleanup -deadlock ");
+    writeFileSync(passes, flagged);
+    expect([slots(), slots()], "a new TLC flag").toEqual([1, 0]);
   });
 
   it("always runs in CI and with LCB_TLC_FRESH=1", () => {
@@ -417,6 +421,22 @@ esac
     expect(slots({ CI: "true" })).toBe(1);
     expect(slots()).toBe(1);
     expect([slots({ CI: "true" }), slots({ LCB_TLC_FRESH: "1" }), slots()]).toEqual([1, 1, 0]);
+  });
+
+  it("is forgotten once a fresh run fails", () => {
+    const { check, detail, says } = checkout();
+    for (const script of [SKILL, INVARIANTS]) {
+      const args = script === SKILL ? [] : ["tla/SearchSlots.cfg"];
+      says(PASSED);
+      const passed = check(script, args);
+      expect(passed.status, detail(passed)).toBe(0);
+      says("Error: Invariant Safe is violated.");
+      for (const LCB_TLC_FRESH of ["1", ""]) {
+        const failed = check(script, args, { LCB_TLC_FRESH });
+        expect(failed.status, detail(failed)).toBe(1);
+        expect(failed.runs, detail(failed)).toBe(1);
+      }
+    }
   });
 
   it("is reused only for a pass, and says so with when it ran", () => {

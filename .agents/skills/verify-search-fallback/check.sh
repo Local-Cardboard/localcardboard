@@ -86,12 +86,6 @@ cpus=$(getconf _NPROCESSORS_ONLN)
 tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
 tlc_heap=${TLC_HEAP:-4g}
 
-tlc() {
-  local dir=$1 config=$2 out=$3
-  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" -cleanup \
-    -metadir "$dir/states" -config "$config" "$(model_for "$config")") >"$out" 2>&1 || true
-}
-
 scratch_root() {
   if [ -n "${TMPDIR:-}" ]; then
     echo "$TMPDIR"
@@ -134,7 +128,7 @@ if [ "${1:-}" = "--mutants" ]; then
       echo "  passes  $config with no mutant (unchanged since it $(tlc_ran "$dir/tlc.out"))"
       continue
     fi
-    tlc "$dir" "$config" "$dir/tlc.out"
+    tlc_run "$key" "$dir" "$config" "$(model_for "$config")" "$dir/tlc.out"
     if ! passed "$dir/tlc.out"; then
       echo "  BROKEN  $config fails with no mutant, so its mutants prove nothing: $(first_result "$dir/tlc.out")"
       exit 1
@@ -169,7 +163,7 @@ if [ "${1:-}" = "--mutants" ]; then
       echo "  caught  $name: $expected broke under $config (unchanged since it $(tlc_ran "$dir/tlc.out"))"
       continue
     fi
-    tlc "$dir" "$config" "$dir/tlc.out"
+    tlc_run "$key" "$dir" "$config" "$model" "$dir/tlc.out"
     if caught "$expected" "$dir/tlc.out"; then
       tlc_keep "$key" "$dir/tlc.out"
       echo "  caught  $name: $expected broke under $config ($((SECONDS - started))s)"
@@ -226,7 +220,7 @@ for config in "${CONFIGS[@]}"; do
     took="without a run, as the model, config and TLC are unchanged since it $(tlc_ran "$out")"
   else
     started=$SECONDS
-    tlc "$dir" "$config" "$out"
+    tlc_run "$key" "$dir" "$config" "$(model_for "$config")" "$out"
     seconds=$((SECONDS - started))
     took="in ${seconds}s"
     if passed "$out"; then tlc_keep "$key" "$out"; fi

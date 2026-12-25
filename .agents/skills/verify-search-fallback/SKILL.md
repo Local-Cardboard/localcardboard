@@ -32,8 +32,9 @@ unpacks Temurin with `tar`. On other platforms, or to supply your own Java, set 
 the JRE and TLC jar versions and checksums. It reuses cached tools without rechecking them. Set `LCB_VERIFY_CACHE` to an absolute directory to
 override the default `${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-search-fallback`.
 
-A model, mutant or config that passed before isn't run again until it, TLC or Java changes. The line then says when it ran. The code facts and
-commits are compared every time. Set `LCB_TLC_FRESH=1` to run everything. CI always does.
+A model, mutant or config that passed before isn't run again until it, TLC, its command line or Java changes. The line then says when it ran. The
+code facts and commits are compared every time. No workflow runs these models, so a local run is their only check. Set `LCB_TLC_FRESH=1` to run
+everything instead of reusing a pass.
 
 ## Read the result
 

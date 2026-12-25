@@ -240,8 +240,7 @@ open(path, "w").write(text.replace(old, new))' "$dir/$model.tla" "$4" "$5" >"$ou
       return 0
     fi
   fi
-  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" -cleanup \
-    -metadir "$dir/states" -config "$config" "$model.tla") >"$out" 2>&1 || true
+  tlc_run "$key" "$dir" "$config" "$model.tla" "$out"
   rm -rf "$dir"
 }
 holds() { grep -q "Model checking completed. No error has been found." "$1"; }
