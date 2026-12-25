@@ -716,6 +716,22 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             }
         }
         Op::NameExact { matched, folded } => {
+            let mut dom = Cow::Borrowed(dom);
+            if want {
+                let Some(matched) = *matched else {
+                    return Ok(Cow::Owned(q.zeros()));
+                };
+                // A printing matches only if its folded name or flavor name holds the letters and
+                // digits of `matched`, which the postings know. `folded` can hold others: a
+                // typed æ with an accent of its own is ae there.
+                let mut letters = q.text(matched as usize).to_vec();
+                letters.retain(|&b| super::name_index::character(b).is_some());
+                if super::name_index::fits(&letters, false, false, &dom) {
+                    let held = super::name_index::plain(q, &letters, false, &dom, want)?;
+                    dom = bits::both(&dom, &held).into();
+                }
+            }
+            let dom = &*dom;
             // Neighbouring printings mostly share their names.
             let (mut names, mut is_name) = (-1, NUL);
             Cow::Owned(each(w, end, dom, want, |i| {
@@ -1480,6 +1496,96 @@ mod tests {
         let dom = late.all();
         let stopped = name_plain_scan(&mut late, b"urzas", b"urzas", true, false, &dom, true);
         assert_eq!(stopped.err(), Some(Stop::TimedOut));
+    }
+
+    #[test]
+    fn finds_exact_names_as_a_scan_does() {
+        // Each printing's exact names, its folded name, and its flavor name's two forms.
+        type Names = (
+            &'static [&'static str],
+            &'static str,
+            Option<[&'static str; 2]>,
+        );
+        let names: [Names; 10] = [
+            (&["solring"], "solring", None),
+            (&["solringer"], "solringer", None),
+            (&["fire", "ice", "fireice"], "fireice", None),
+            (&["+2mace"], "2mace", None),
+            (&["x"], "x", None),
+            (&[""], "", None),
+            // Stored as ǽ, which folds to nothing. Typed as æ and an accent, it folds to ae.
+            (&["æther"], "ther", None),
+            (&["aether"], "aether", None),
+            (&["zilortha"], "zilortha", Some(["godzilla", "godzilla"])),
+            (&["dirgebat"], "dirgebat", Some(["fire", "+fire"])),
+        ];
+        let rows = 2 * super::super::name_index::FEWEST_FOR_INDEX;
+        let (mut card, stock) = blank_sections(rows);
+        let mut strings = Strings::default();
+        let shown = |i: usize| [T, F, NUL][i / names.len() % 3];
+        for (exact, ..) in names {
+            let ids = exact.iter().map(|name| strings.intern(name));
+            card.tup_items.extend(ids);
+            card.tup_off.push(card.tup_items.len() as u32);
+        }
+        for i in 0..rows {
+            let (_, folded, flavor) = names[i % names.len()];
+            card.p_exact_names[i] = (i % names.len()) as i32;
+            card.p_folded_name[i] = strings.intern(folded);
+            card.p_flavor_present[i] = shown(i);
+            card.p_flavor_folded[i] = strings.opt(flavor.map(|[folded, _]| folded));
+            card.p_flavor_whole_matched[i] = strings.opt(flavor.map(|[_, typed]| typed));
+        }
+        let new_id = put_strings(&mut card, strings);
+        for column in [
+            &mut card.tup_items,
+            &mut card.p_folded_name,
+            &mut card.p_flavor_folded,
+            &mut card.p_flavor_whole_matched,
+        ] {
+            remap(column, &new_id);
+        }
+        let (_dir, loaded) = open(card, stock);
+        let (card, stock) = (loaded.card_view(), loaded.stock());
+        let clock = Clock::new(Duration::from_secs(60));
+        let mut q = Q::new(&loaded, &card, &stock, &json!({ "today": 0 }), clock).unwrap();
+
+        let mut few = q.zeros();
+        (0..names.len() * 3).for_each(|i| set(&mut few, i));
+        for (matched, folded) in [
+            ("solring", "solring"),
+            ("ring", "ring"),
+            ("ice", "ice"),
+            ("fireice", "fireice"),
+            ("+2mace", "2mace"),
+            ("2mace", "2mace"),
+            ("x", "x"),
+            ("", ""),
+            ("æther", "aether"),
+            ("godzilla", "godzilla"),
+            ("+fire", "fire"),
+            ("fire", "fire"),
+            ("missing", "missing"),
+        ] {
+            let request = json!({ "op": "nameExact", "matched": matched, "folded": folded });
+            let op = Op::read(&q, &request).unwrap();
+            for want in [true, false] {
+                let answers = |i: usize| {
+                    let (exact, _, flavor) = names[i % names.len()];
+                    let in_flavor = and3(
+                        shown(i),
+                        flavor.map_or(NUL, |f| tri(f == [folded, matched])),
+                    );
+                    or3(tri(exact.contains(&matched)), in_flavor) == if want { T } else { F }
+                };
+                for dom in [few.clone(), q.all()] {
+                    let found = eval_op(&mut q, &op, &dom, want).unwrap();
+                    let expected = ones(&dom).filter(|&i| answers(i));
+                    let found: Vec<usize> = ones(&found).collect();
+                    assert_eq!(found, expected.collect::<Vec<_>>(), "{matched} {want}");
+                }
+            }
+        }
     }
 
     #[test]
