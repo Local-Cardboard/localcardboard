@@ -14,7 +14,7 @@ import {
   type RepeatLimits,
 } from "@/lib/deck/same-submission";
 import { readPastedDeck } from "@/lib/deck/read-paste";
-import { resetMoxfieldGate } from "@/lib/moxfield/gate";
+import { moxfieldSaves, resetMoxfieldGate } from "@/lib/moxfield/gate";
 import * as pace from "@/lib/moxfield/pace";
 import { logged, type Answer } from "@/lib/request-log";
 import { inContract } from "./contract-check";
@@ -670,12 +670,18 @@ describe("repeated deck submissions", () => {
     return { status: response.status, body: await response.json() };
   }
 
+  const clearMoxfieldGap = async () => {
+    await moxfieldSaves();
+    resetMoxfieldGate();
+    await database.rows(sql`DELETE FROM moxfield_pace`);
+  };
+
   it.each([
     ["list", paste, 0],
     ["link", link, 1],
   ] as const)("checks overlapping and spaced copies of a %s once", async (_, body, reads) => {
     const replies = await Promise.all([send(body), send(body), send(body)]);
-    await delay(150);
+    await delay(30);
     replies.push(await send(body));
     expect(replies[0]).toMatchObject({ status: 200, body: { ok: true } });
     for (const copy of replies.slice(1)) expect(copy).toEqual(replies[0]);
@@ -692,6 +698,7 @@ describe("repeated deck submissions", () => {
     );
     await delay(80);
     expect(keptDeckSubmissions()).toEqual({ answers: 0, bytes: 0 });
+    await clearMoxfieldGap();
     expect((await send(link, options)).body.entries).toHaveLength(1);
     expect(standIn.asked).toHaveLength(2);
     expect(checks).toBe(2);
@@ -747,12 +754,12 @@ describe("repeated deck submissions", () => {
   });
 
   it("counts the window from the answer, not from the last repeat", async () => {
-    const options = { repeatWindowMs: 300 };
+    const options = { repeatWindowMs: 100 };
     await send(paste, options);
-    await delay(200);
+    await delay(65);
     await send(paste, options);
     expect(checks).toBe(1);
-    await delay(200);
+    await delay(65);
     await send(paste, options);
     expect(checks).toBe(2);
   });
@@ -807,6 +814,7 @@ describe("repeated deck submissions", () => {
         expect(checks).toBe(1);
 
         clock.mockReturnValue(2_000);
+        await clearMoxfieldGap();
         const fresh = await submit("192.0.2.2");
         expect(fresh.response.status).toBe(200);
         expect(fresh.repeat).toBeUndefined();
@@ -828,6 +836,7 @@ describe("repeated deck submissions", () => {
     expect(standIn.asked).toEqual([ASKED_DECK]);
     expect(checks).toBe(2);
 
+    await clearMoxfieldGap();
     await send(link + " ");
     expect(standIn.asked).toEqual([ASKED_DECK, ASKED_DECK]);
     expect(checks).toBe(3);
@@ -1884,6 +1893,9 @@ describe("POST /api/deck with checks in progress", () => {
       await last?.free();
       await first.free();
     }
+    await moxfieldSaves();
+    resetMoxfieldGate();
+    await database.rows(sql`DELETE FROM moxfield_pace`);
     const { response } = await submit();
     expect(response.status).toBe(200);
     expect(standIn.asked).toEqual([ASKED_DECK, ASKED_DECK]);

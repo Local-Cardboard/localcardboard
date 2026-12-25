@@ -632,12 +632,20 @@ async function relayPostgres() {
   // While away, it closes each connection. Once a statement with the `freezeAt` text comes
   // through, it passes nothing on, either way, until it thaws. The one connection that sends a
   // statement with the `silenceAt` text is never answered again.
-  const state = { away: false, freezeAt: "", frozen: false, silenceAt: "", silenced: false };
+  const state = {
+    away: false,
+    connections: 0,
+    freezeAt: "",
+    frozen: false,
+    silenceAt: "",
+    silenced: false,
+  };
   const held: (() => void)[] = [];
   const sockets = new Set<Socket>();
   const silent = new Set<Socket>();
   const relay = createServer((player) => {
     if (state.away) return player.destroy();
+    state.connections++;
     const server = path ? connect(path) : connect(port[0]!, host[0]!);
     const pass = (from: Socket, to: Socket) => {
       sockets.add(from);
@@ -679,10 +687,26 @@ async function relayPostgres() {
   return Object.assign(state, { thaw, close });
 }
 
+// Advances fake timers in steps while giving real TCP sockets room to move.
+async function tickUntil<T>(work: Promise<T>, stepMs = 50): Promise<T> {
+  let settled = false;
+  const done = () => {
+    settled = true;
+  };
+  work.then(done, done);
+  while (!settled) {
+    await delay(1);
+    if (!settled) await vi.advanceTimersByTimeAsync(stepMs);
+  }
+  return work;
+}
+
 describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
   it("lists shops again within a second of its return", async () => {
     const relay = await relayPostgres();
     relay.away = true;
+    // Open the pool under fake timers so postgres.js's reconnect backoff runs on the fake clock.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     // By default the driver waits a random half to all of each step. Take the longest.
     vi.spyOn(Math, "random").mockReturnValue(0.999);
     const ask = async () => {
@@ -692,12 +716,43 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
     try {
       const back = performance.now() + 4_500;
       while (performance.now() < back) {
-        await expect(ask()).rejects.toThrow();
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await expect(tickUntil(ask())).rejects.toThrow();
+        await vi.advanceTimersByTimeAsync(50);
       }
       relay.away = false;
-      await vi.waitFor(ask, { timeout: 1_000, interval: 50 });
+      const returned = performance.now();
+      let recovered = false;
+      while (performance.now() - returned <= 1_000) {
+        const before = relay.connections;
+        let settled = false;
+        const attempt = ask();
+        attempt.then(
+          () => {
+            settled = true;
+          },
+          () => {
+            settled = true;
+          },
+        );
+        while (!settled) {
+          await delay(5);
+          // Only advance the fake clock while waiting on backoff timers, not during real TCP I/O.
+          if (!settled && relay.connections === before) {
+            await vi.advanceTimersByTimeAsync(50);
+          }
+        }
+        try {
+          await attempt;
+          recovered = true;
+          break;
+        } catch {
+          await vi.advanceTimersByTimeAsync(50);
+        }
+      }
+      expect(recovered).toBe(true);
+      expect(performance.now() - returned).toBeLessThanOrEqual(1_000);
     } finally {
+      vi.useRealTimers();
       await relay.close();
     }
   }, 20_000);
@@ -721,10 +776,14 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
     try {
       expect((await asked.ask()).status).toBe(asked.after);
       await closeDbs(); // A new connection sends each statement's text again.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       relay.freezeAt = asked.freezeAt;
       const started = performance.now();
       // The second needs the same connection.
-      const answers = await Promise.all([asked.ask(), asked.ask()]);
+      const pending = Promise.all([asked.ask(), asked.ask()]);
+      // The sockets run on real time.
+      while (!relay.frozen) await delay(1);
+      const answers = await tickUntil(pending, 100);
       expect(relay.frozen).toBe(true);
       expect(performance.now() - started).toBeLessThan(2_000);
       expect(answers.map(({ status }) => status)).toEqual([asked.during, asked.during]);
@@ -733,6 +792,7 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
       expect((await asked.ask()).status).toBe(asked.after);
       expect(performance.now() - back).toBeLessThan(500);
     } finally {
+      vi.useRealTimers();
       await relay.close();
     }
   });
@@ -767,6 +827,7 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
     closeSearchDaemons();
     const relay = await relayPostgres();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const ask = async (what: "search" | "suggest") => {
       const request = new Request(`http://127.0.0.1/api/${what}?q=bolt`);
       const answer = await (what === "search"
@@ -777,13 +838,15 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
     try {
       relay.silenceAt = "search_publication";
       const caught = ask("search");
-      await vi.waitFor(() => expect(relay.silenced).toBe(true));
+      while (!relay.silenced) await delay(1);
+      expect(relay.silenced).toBe(true);
       for (let k = 0; k < 5; k++) {
         const answers = await Promise.all([ask("search"), ask("suggest")]);
         expect(answers).toEqual(Array(2).fill({ late: false, status: 200 }));
       }
-      expect(await caught).toMatchObject({ late: true });
+      expect(await tickUntil(caught, 100)).toMatchObject({ late: true });
     } finally {
+      vi.useRealTimers();
       await relay.close();
       closeSearchDaemons();
     }

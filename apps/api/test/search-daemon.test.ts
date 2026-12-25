@@ -449,22 +449,39 @@ describe("with a daemon that takes requests and never answers", () => {
 
   it("doesn't fall back when LCB_SEARCH_FALLBACK is off", async () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
-    await withSilentDaemon(undefined, async () => {
-      await expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(
-        /^the search daemon didn't send its tables in \d+ ms$/,
-      );
-    });
-    await withSilentDaemon(TABLES_REPLY, async () => {
-      const didntAnswer = /^the search daemon didn't answer in \d+ ms$/;
-      expect(await search(database.db, { text: "kw:flying" })).toMatchObject({
-        ok: false,
-        refusal: "all-ignored",
+    // Property tests drive this test under their own fake clock.
+    const ownClock = !vi.isFakeTimers();
+    if (ownClock) vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      await withSilentDaemon(undefined, async (received) => {
+        const waiting = expect(
+          searchWithTimeLimit(database.db, SOL_RING_HERE, 500),
+        ).rejects.toThrow(/^the search daemon didn't send its tables in \d+ ms$/);
+        if (ownClock) {
+          while (!received.includes("meta")) await delay(1);
+          await vi.advanceTimersByTimeAsync(1_600);
+        }
+        await waiting;
       });
-      await Promise.all([
-        expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer),
-        expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(didntAnswer),
-      ]);
-    });
+      await withSilentDaemon(TABLES_REPLY, async (received) => {
+        const didntAnswer = /^the search daemon didn't answer in \d+ ms$/;
+        expect(await search(database.db, { text: "kw:flying" })).toMatchObject({
+          ok: false,
+          refusal: "all-ignored",
+        });
+        const waiting = Promise.all([
+          expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer),
+          expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(didntAnswer),
+        ]);
+        if (ownClock) {
+          while (!received.includes("suggest") || !received.includes("search")) await delay(1);
+          await vi.advanceTimersByTimeAsync(1_600);
+        }
+        await waiting;
+      });
+    } finally {
+      if (ownClock) vi.useRealTimers();
+    }
   }, 15_000);
 
   describe("for a suggestion with LCB_SEARCH_FALLBACK off", () => {

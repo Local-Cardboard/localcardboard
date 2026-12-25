@@ -249,13 +249,41 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     expect(await second).toMatchObject({ status: "succeeded", fileUri: "second" });
   });
 
-  function loseCommitReply(nextSource?: string, pending?: ImportDb): ImportDb {
+  function loseCommitReply(
+    nextSource?: string,
+    pending?: ImportDb,
+    overrideLockTimeout?: { ms: number; onFiveSecondSet: () => void },
+  ): ImportDb {
     const connection = pending ?? connectForImport();
     let first = true;
     return {
       withSession(work) {
         if (!first) {
-          if (pending) return observer.db.withSession(work);
+          if (pending) {
+            return observer.db.withSession((db, stage) => {
+              if (!overrideLockTimeout) return work(db, stage);
+              const execute = db.execute.bind(db);
+              db.execute = ((query: Parameters<typeof execute>[0]) => {
+                const chunks = (query as { queryChunks?: { value?: unknown }[] }).queryChunks;
+                const matches = chunks?.some(({ value }) => {
+                  const text = Array.isArray(value)
+                    ? value.join("")
+                    : typeof value === "string"
+                      ? value
+                      : "";
+                  return text.includes("SET lock_timeout = '5s'");
+                });
+                if (matches) {
+                  overrideLockTimeout.onFiveSecondSet();
+                  return execute(
+                    sql`SELECT set_config('lock_timeout', ${`${overrideLockTimeout.ms}ms`}, false)`,
+                  );
+                }
+                return execute(query);
+              }) as typeof execute;
+              return work(db, stage);
+            });
+          }
           if (!nextSource) throw new Error("database unavailable");
           // The next import got the source's lock before the importer reconnected.
           return observer.db.transaction(async (tx) => {
@@ -293,6 +321,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     "records one save when commit finishes %s the lock wait expires",
     async (when) => {
       const source = snapshot(`late-${when}`, "file");
+      let sawFiveSecondLockTimeout = false;
       let report!: ReturnType<typeof runImport>;
       await connectForImport().withSession((db, stage) =>
         db.transaction(async (tx) => {
@@ -300,13 +329,23 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
           const pending: ImportDb = { withSession: (work) => work(tx, stage) };
           const blocked = sql`SELECT pid FROM pg_locks
             WHERE NOT granted AND ${await backendPid(tx)} = ANY(pg_blocking_pids(pid))`;
-          report = runImport(loseCommitReply(undefined, pending), source);
-          await expect.poll(() => observer.rows(blocked)).toHaveLength(1);
+          report = runImport(
+            loseCommitReply(
+              undefined,
+              pending,
+              when === "after"
+                ? { ms: 250, onFiveSecondSet: () => void (sawFiveSecondLockTimeout = true) }
+                : undefined,
+            ),
+            source,
+          );
+          await expect.poll(() => observer.rows(blocked), { interval: 10 }).toHaveLength(1);
           if (when === "after") {
             expect(await report).toMatchObject({
               status: "failed",
               error: expect.stringMatching(/may have been saved.*lock timeout/s),
             });
+            expect(sawFiveSecondLockTimeout).toBe(true);
           }
         }),
       );
