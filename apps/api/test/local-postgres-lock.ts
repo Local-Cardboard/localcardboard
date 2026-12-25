@@ -1,4 +1,6 @@
+import { hash } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
 import { acquireMachineLock } from "./machine-lock.js";
 import { LOCAL_SOCKET_DIRECTORY, type TestDatabaseChoice } from "./test-database.js";
 
@@ -64,4 +66,76 @@ export function acquireLocalPostgresLock({
   ...options
 }: Partial<Parameters<typeof acquireMachineLock>[0]> = {}) {
   return acquireMachineLock({ lockPath, onWait, ...options });
+}
+
+// How many test runs can share this machine's Postgres. One, unless the machine sets
+// LCB_TEST_RUNS for every session on it.
+export function parallelTestRuns(env: Record<string, string | undefined>): number {
+  const value = env.LCB_TEST_RUNS || "1";
+  if (!/^[1-9]\d?$/.test(value)) {
+    throw new Error(`LCB_TEST_RUNS must be a whole number from 1 to 99, not ${value}`);
+  }
+  return Number(value);
+}
+
+// One of `runs` places on this machine's Postgres. A run first waits for any other on its own
+// base database, as both would use the same names. It then shares the lock above, so a run
+// that takes that lock alone (no LCB_TEST_RUNS, or an older checkout) never overlaps with it.
+// whenAlone runs only if no other run is going, and holds the others off until it ends.
+export async function acquireSharedPostgresLock({
+  runs,
+  base,
+  whenAlone,
+  lockPath = DEFAULT_LOCK_PATH,
+}: {
+  runs: number;
+  base: string;
+  whenAlone: () => Promise<void>;
+  lockPath?: string;
+}) {
+  const held: Awaited<ReturnType<typeof acquireMachineLock>>[] = [];
+  const release = async () => {
+    for (const lock of held.splice(0).toReversed()) await lock.release();
+  };
+  const attempt = (path: string) =>
+    acquireMachineLock({ lockPath: path, flags: ["--nonblock"], onWait: () => {} }).catch(
+      (error: Error) => {
+        // flock exits 1 when another run holds the lock.
+        if (error.message.includes("ended (1)")) return undefined;
+        throw error;
+      },
+    );
+  try {
+    const own = await acquireLocalPostgresLock({
+      lockPath: `${lockPath}.${hash("sha256", base, "hex").slice(0, 16)}`,
+    });
+    held.push(own);
+    if (!own.held) return { held: false, release };
+
+    const alone = await attempt(lockPath);
+    if (alone) {
+      try {
+        await whenAlone();
+      } finally {
+        await alone.release();
+      }
+    }
+    held.push(await acquireLocalPostgresLock({ lockPath, flags: ["--shared"] }));
+
+    for (let waited = false; ; waited = true) {
+      for (let place = 1; place <= runs; place++) {
+        const lock = await attempt(`${lockPath}.place-${place}`);
+        if (!lock) continue;
+        held.push(lock);
+        return { held: true, release };
+      }
+      if (!waited) {
+        process.stderr.write(`Waiting for one of ${runs} places for test runs on local Postgres\n`);
+      }
+      await setTimeout(1_000);
+    }
+  } catch (error) {
+    await release();
+    throw error;
+  }
 }

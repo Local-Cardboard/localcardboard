@@ -1,6 +1,6 @@
 import { availableParallelism } from "node:os";
 import postgres from "postgres";
-import { needsLocalPostgresLock } from "./local-postgres-lock.js";
+import { needsLocalPostgresLock, parallelTestRuns } from "./local-postgres-lock.js";
 import type { TestDatabaseChoice } from "./test-database.js";
 import { maintenanceUrl } from "./worker-databases.js";
 
@@ -75,7 +75,8 @@ export async function workerBudgetFor(
     return fallback;
   }
   const held = count.holders.reduce((sum, { sessions }) => sum + sessions, 0);
-  const limit = workersFor(count.slots - held, cap);
+  // Runs going at the same time each get an equal share of the free connections.
+  const limit = workersFor(Math.floor((count.slots - held) / parallelTestRuns(env)), cap);
   const holders =
     limit < cap
       ? count.holders

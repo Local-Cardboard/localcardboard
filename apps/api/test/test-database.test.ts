@@ -253,6 +253,7 @@ describe("cachedTemplateDatabaseName", () => {
     const databases = new Set<string>(["postgres", "template1"]);
     let migrations = 0;
     let failMigration = false;
+    let renameError = "";
     const pretend = () => {
       const query = async (text: TemplateStringsArray, ...values: string[]) => {
         const sqlText = text.join("?").replaceAll(/\s+/g, " ").trim();
@@ -272,6 +273,10 @@ describe("cachedTemplateDatabaseName", () => {
           return [];
         }
         if (sqlText.startsWith("ALTER DATABASE") && sqlText.includes("RENAME TO")) {
+          if (renameError) {
+            databases.add(values[1]!);
+            throw Object.assign(new Error("already exists"), { code: renameError });
+          }
           databases.delete(values[0]!);
           databases.add(values[1]!);
           return [];
@@ -299,6 +304,7 @@ describe("cachedTemplateDatabaseName", () => {
         "./local-postgres-lock.js": {
           needsLocalPostgresLock: (choice: TestDatabaseChoice) => choice.kind === "local",
           acquireLocalPostgresLock: async () => ({ held: true, release: async () => {} }),
+          parallelTestRuns: () => 1,
         },
       });
       const testProject = {
@@ -331,6 +337,17 @@ describe("cachedTemplateDatabaseName", () => {
       expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(cached1);
       await teardown2?.();
       expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(beforeEnv);
+
+      // Another run made the same template first: this one uses it and drops its own copy.
+      for (renameError of ["42P04", "23505"]) {
+        databases.delete(cached1);
+        const teardown = await setup(testProject);
+        expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(cached1);
+        await teardown?.();
+        expect([...databases].filter((name) => name.startsWith("lcb_test_"))).toEqual([cached1]);
+      }
+      renameError = "";
+      migrations = 1;
 
       // Failed migration on a new hash: does not create the cached template and cleans up staging.
       writeFileSync(join(firstMigration, "migration.sql"), "CREATE TABLE a (id bigint);\n");
