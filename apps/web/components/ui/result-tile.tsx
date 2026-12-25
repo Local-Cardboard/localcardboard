@@ -10,12 +10,14 @@ type ResultTileProps = {
   printing?: string;
   /** The card image's address, already resolved against the API's reply. */
   image?: string;
+  /** One of the first two, which every screen shows at once. Its card image loads before the rest. */
+  first?: boolean;
   /** The card modal's own link. */
   href?: string;
   prices: ShopPrice[];
 };
 
-export function ResultTile({ name, printing, image, href, prices }: ResultTileProps) {
+export function ResultTile({ name, printing, image, first, href, prices }: ResultTileProps) {
   return (
     <article className="relative flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-surface-raised p-2 transition-colors duration-feedback ease-feedback has-[h3>a:hover]:border-border-strong md:p-3">
       {image ? (
@@ -23,7 +25,8 @@ export function ResultTile({ name, printing, image, href, prices }: ResultTilePr
         <img
           src={image}
           alt=""
-          loading="lazy"
+          loading={first ? "eager" : "lazy"}
+          fetchPriority={first ? "high" : undefined}
           className="aspect-63/88 w-full rounded-card-image bg-surface-sunken object-contain"
         />
       ) : (

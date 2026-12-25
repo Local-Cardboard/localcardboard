@@ -29,7 +29,8 @@
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },
     "apps/web": {
-      "entry": ["scripts/{ds-theme,ds-rules,ds-validate}.ts!"],
+      // Components added with shadcn import `cn` from lib/utils.ts (components.json).
+      "entry": ["scripts/{ds-theme,ds-rules,ds-validate}.ts!", "lib/utils.ts!"],
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,css}!", "!test/**!"],
     },
   },

@@ -1,0 +1,103 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useEffect, useState } from "react";
+import type { CardModalProps } from "./context";
+
+let content: typeof import("./content").Content | undefined;
+
+/** The browser forgets a failed load, so the next call asks again. */
+const loadContent = () =>
+  import("./content").then(
+    (code) => {
+      content = code.Content;
+    },
+    () => {},
+  );
+
+// Start as soon as the page's own code runs. The page answers taps without waiting for this, and
+// naming it in the HTML could make it arrive first and hold the page up.
+if (typeof window !== "undefined") void loadContent();
+
+/**
+ * Draws nothing. Put it on a page that opens with a card, which needs this code at once. Next names
+ * the code it imports in the page's HTML, so it comes with the page's own.
+ */
+export const ContentAhead = dynamic(
+  () => {
+    void import("./content").catch(() => {});
+    // Never wait for the code here. React would hold every tap back until it came.
+    return Promise.resolve(() => null);
+  },
+  { loading: () => null },
+);
+
+const PATIENCE = 10_000;
+const pageAnswers = () =>
+  fetch(location.href, { method: "HEAD" }).then(
+    ({ ok }) => ok,
+    () => false,
+  );
+const reloaded = () =>
+  performance
+    .getEntriesByType("navigation")
+    .some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
+
+/** The code for a card that is here, and what the modal shows if only that code didn't load. */
+export function useContent(given: CardModalProps) {
+  const [Content, setContent] = useState(() => content);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const { details } = given;
+  const needed = details !== undefined;
+
+  useEffect(() => {
+    if (Content) return;
+    let closed = false;
+    const load = async () => {
+      await loadContent();
+      if (closed) return;
+      if (content) setContent(() => content);
+      // Without the card's details, wait for them. They say so themselves if they fail.
+      else if (needed) await recover(true);
+    };
+    /** The site sent the card's details but not this code, as after a new version of the site. */
+    const recover = async (gone: boolean) => {
+      // The card's address opens in the new version. Reload by itself only once, and never without
+      // a connection or while the code can still come.
+      const reload = attempt > 0 || (gone && !reloaded());
+      const answers = reload && (await pageAnswers());
+      if (closed || content) return;
+      if (answers) location.reload();
+      else setFailed(true);
+    };
+    void load();
+    const timer = needed ? setTimeout(() => void recover(false), PATIENCE) : undefined;
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [Content, needed, attempt]);
+
+  const props: CardModalProps =
+    details && failed && !Content
+      ? {
+          ...given,
+          name: details.card.name,
+          details: undefined,
+          status: "failed",
+          message: undefined,
+          onRetry: () => {
+            setFailed(false);
+            setAttempt((count) => count + 1);
+          },
+        }
+      : {
+          ...given,
+          onRetry: () => {
+            if (!Content) void loadContent();
+            given.onRetry();
+          },
+        };
+  return { Content, props };
+}
