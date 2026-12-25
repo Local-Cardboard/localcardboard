@@ -178,7 +178,7 @@ fail() {
   failed+=("$1")
   echo "FAIL  $1: $2"
   # A CI runner's files are gone once its job ends.
-  if [ -n "${CI:-}" ] && [[ $2 == *"see ${log:-}" ]]; then tail -n 300 "$log"; fi
+  if [ -n "${CI:-}" ] && [[ $2 == *"see ${log:-}" ]]; then tail -n 300 "${3:-$log}"; fi
 }
 
 for name in "${z3[@]}"; do
@@ -201,33 +201,47 @@ cpus=$(getconf _NPROCESSORS_ONLN)
 tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
 tlc_heap=${TLC_HEAP:-4g}
 
+# shellcheck source=../verify-search-fallback/tlc-passes.sh
 . "$here/../verify-search-fallback/tlc-passes.sh"
+if [ ${#configs[@]} -gt 0 ]; then
+  tlc_init_tools "$java" "$jar"
+fi
 
-# tlc <config> <log> [old new]: checks a scratch copy, with old replaced by new in the model.
-# Leaves the key for tlc_keep in key, and in reused whether the log is a kept one.
+# tlc <config> <out> [property old new]: checks a scratch copy (with old replaced by new in the
+# model for a mutant), writing only to private <out>. Reuses a kept pass only when it proves
+# what this check expects; otherwise runs TLC fresh. Leaves key and reused set for the caller.
 tlc() {
-  local config=$1 log=$2 model dir
+  local config=$1 out=$2 model dir
   model=$(model_for "$config")
   dir=$(mktemp -d "$work/model.XXXXXX")
   cp "$here/tla/$model.tla" "$here/tla/$config" "$dir/"
   reused=0
-  if [ $# = 4 ] && ! python3 -I -c '
+  if [ $# = 5 ] && ! python3 -I -c '
 import sys
 path, old, new = sys.argv[1:]
 text = open(path).read()
 if text.count(old) != 1:
     sys.exit(f"{old!r} is in the model {text.count(old)} times, not once")
-open(path, "w").write(text.replace(old, new))' "$dir/$model.tla" "$3" "$4" >"$log" 2>&1; then
+open(path, "w").write(text.replace(old, new))' "$dir/$model.tla" "$4" "$5" >"$out" 2>&1; then
+    rm -rf "$dir"
     return 1
   fi
   key=$(tlc_key "$dir" "$config" "$model.tla")
-  if tlc_reuse "$key" "$log"; then
-    reused=1
-    rm -rf "$dir"
-    return
+  if tlc_reuse "$key" "$out"; then
+    if [ $# = 2 ]; then
+      if holds "$out"; then
+        reused=1
+        rm -rf "$dir"
+        return 0
+      fi
+    elif broke "$out" "$3" "$here/tla/$config"; then
+      reused=1
+      rm -rf "$dir"
+      return 0
+    fi
   fi
   (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" -cleanup \
-    -metadir "$dir/states" -config "$config" "$model.tla") >"$log" 2>&1 || true
+    -metadir "$dir/states" -config "$config" "$model.tla") >"$out" 2>&1 || true
   rm -rf "$dir"
 }
 holds() { grep -q "Model checking completed. No error has been found." "$1"; }
@@ -239,24 +253,28 @@ broke() {
 
 tlc_pass() {
   if [ "$reused" = 1 ]; then
-    echo "PASS  $1 (unchanged since it $(tlc_ran "$log"))"
+    echo "PASS  $1 (unchanged since it $(tlc_ran "$2"))"
   else
-    tlc_keep "$key" "$log"
+    tlc_keep "$key" "$2"
     pass "$1" $((SECONDS - started))
   fi
 }
 
 for config in "${configs[@]}"; do
   log=$(log_for "tla/$config")
+  out=$(mktemp "$work/tlc.XXXXXX")
   started=$SECONDS
-  tlc "$config" "$log"
-  if holds "$log"; then
+  tlc "$config" "$out"
+  if holds "$out"; then
     baseline=1
-    tlc_pass "tla/$config"
+    tlc_pass "tla/$config" "$out"
+    tlc_publish "$out" "$log"
   else
     baseline=0
-    fail "tla/$config" "see $log"
+    tlc_publish "$out" "$log"
+    fail "tla/$config" "see $log" "$out"
   fi
+  rm -f "$out"
   for row in "${mutants[@]}"; do
     IFS=$'\t' read -r of property mutant old new <<<"$row"
     [ "$of" = "$config" ] || continue
@@ -266,14 +284,19 @@ for config in "${configs[@]}"; do
       continue
     fi
     log=$(log_for "$name")
+    out=$(mktemp "$work/tlc.XXXXXX")
     started=$SECONDS
-    if ! tlc "$config" "$log" "$old" "$new"; then
-      fail "$name" "stale: $(tail -1 "$log")"
-    elif broke "$log" "$property" "$here/tla/$config"; then
-      tlc_pass "$name"
+    if ! tlc "$config" "$out" "$property" "$old" "$new"; then
+      tlc_publish "$out" "$log"
+      fail "$name" "stale: $(tail -1 "$out")"
+    elif broke "$out" "$property" "$here/tla/$config"; then
+      tlc_pass "$name" "$out"
+      tlc_publish "$out" "$log"
     else
-      fail "$name" "TLC didn't report $property broken, see $log"
+      tlc_publish "$out" "$log"
+      fail "$name" "TLC didn't report $property broken, see $log" "$out"
     fi
+    rm -f "$out"
   done
 done
 for name in "${orphans[@]}"; do fail "$name" "no such config"; done

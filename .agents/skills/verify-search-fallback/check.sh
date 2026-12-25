@@ -18,6 +18,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 cache="${LCB_VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-search-fallback}"
+# shellcheck source=tlc-passes.sh
 . "$here/tlc-passes.sh"
 CONFIGS=(SearchSnapshots.cfg Paths.cfg Mint.cfg Publication.cfg)
 
@@ -121,6 +122,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 install_tools
 [ "${1:-}" != "--install" ] || exit 0
+tlc_init_tools "$java" "$jar"
 
 if [ "${1:-}" = "--mutants" ]; then
   mapfile -t configs < <(awk -F'\t' '!/^#/ && NF >= 5 { print $5 }' "$here/mutants.tsv" | sort -u)
@@ -218,36 +220,38 @@ for config in "${CONFIGS[@]}"; do
   log="$cache/last-tlc-${config%.cfg}.out"
   echo "Running TLC $TLA_VERSION on $(model_for "$config") with $config (full output: $log)"
   dir=$(scratch_copy "$config")
+  out="$dir/tlc.out"
   key=$(tlc_key "$dir" "$config" "$(model_for "$config")")
-  if tlc_reuse "$key" "$log" && passed "$log"; then
-    took="without a run, as the model, config and TLC are unchanged since it $(tlc_ran "$log")"
+  if tlc_reuse "$key" "$out" && passed "$out"; then
+    took="without a run, as the model, config and TLC are unchanged since it $(tlc_ran "$out")"
   else
     started=$SECONDS
-    tlc "$dir" "$config" "$log"
+    tlc "$dir" "$config" "$out"
     seconds=$((SECONDS - started))
     took="in ${seconds}s"
-    if passed "$log"; then tlc_keep "$key" "$log"; fi
+    if passed "$out"; then tlc_keep "$key" "$out"; fi
   fi
+  tlc_publish "$out" "$log"
 
-  if passed "$log"; then
-    counts=$(grep -E "distinct states found" "$log" | tail -1 || true)
-    depth=$(grep -E "depth of the complete state graph" "$log" | sed 's/.* is \([0-9]*\).*/\1/' || true)
+  if passed "$out"; then
+    counts=$(grep -E "distinct states found" "$out" | tail -1 || true)
+    depth=$(grep -E "depth of the complete state graph" "$out" | sed 's/.* is \([0-9]*\).*/\1/' || true)
     echo "PASS $took: every invariant holds. $counts Depth $depth."
     continue
   fi
 
-  broken=$(grep -E "^Error: (Invariant .* is violated|Deadlock reached)" "$log" | head -1 || true)
+  broken=$(grep -E "^Error: (Invariant .* is violated|Deadlock reached)" "$out" | head -1 || true)
   if [ -n "$broken" ]; then
     echo "FAIL in ${seconds}s: ${broken#Error: }"
     echo "Shortest path to it, one step per line:"
-    grep -E "^State [0-9]+: " "$log" |
+    grep -E "^State [0-9]+: " "$out" |
       sed -E 's/^State ([0-9]+): <([A-Za-z0-9_]+).*/  \1. \2/; s/^State ([0-9]+): .*/  \1. (start)/'
     echo "Each step's values are in $log."
     exit 1
   fi
 
   echo "check.sh: TLC stopped without a result. The end of $log:" >&2
-  tail -20 "$log" >&2
+  tail -20 "$out" >&2
   exit 3
 done
 
