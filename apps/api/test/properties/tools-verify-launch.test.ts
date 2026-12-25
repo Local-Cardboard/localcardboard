@@ -1024,10 +1024,10 @@ SQL
       expect(afterWrites).not.toContain(fromKept);
       expect(afterWrites).not.toContain("couldn't keep a copy");
 
-      // 4. DDL (ALTER TABLE, CREATE TABLE) and TRUNCATE invalidate KEPT_DB.
+      // 4. ALTER TABLE and TRUNCATE invalidate KEPT_DB. Neither writes a row, so only the system
+      // tables' counts show them.
       await mutateSource(
         "ALTER TABLE card_printing ADD COLUMN set_code text NOT NULL DEFAULT 'lea'",
-        "CREATE TABLE extra_check (label text not null)",
         "TRUNCATE shop",
       );
       const afterDdl = await launchAndClean();

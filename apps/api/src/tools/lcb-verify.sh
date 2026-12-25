@@ -265,7 +265,9 @@ create_database() {
 # written to each of its tables, read before the dump. The system's tables count too, so a
 # migration shows, but not the planner's statistics, which autovacuum rewrites on its own. Losing
 # the counts, as a crash does, moves one of the reset times. An idle connection can take ten
-# seconds to report its last write.
+# seconds to report its last write. One in a transaction or a long statement doesn't report until
+# that ends, so no copy is reused while another session has been in one for ten seconds. Postgres
+# shows a role only its own sessions' transactions, unless it may read all statistics.
 #
 # It takes Postgres 18, which can clone files. That needs a filesystem such as XFS or btrfs to
 # take a tenth of a second and no space. On ext4 Postgres copies the files, in a few seconds.
@@ -283,7 +285,10 @@ source_cluster() {
 source_version() {
   local answer
   answer=$(in_postgres -d "$SOURCE_DB" -c "SELECT version, EXISTS (SELECT FROM pg_database
-        WHERE datname = '$KEPT_DB' AND shobj_description(oid, 'pg_database') = version),
+        WHERE datname = '$KEPT_DB' AND shobj_description(oid, 'pg_database') = version)
+        AND NOT EXISTS (SELECT FROM pg_stat_activity
+          WHERE datname = current_database() AND backend_type = 'client backend'
+            AND xact_start < now() - interval '10 seconds'),
       EXISTS (SELECT FROM pg_settings WHERE name = 'file_copy_method' AND 'clone' = ANY (enumvals)),
       EXISTS (SELECT FROM pg_stat_activity
         WHERE datname = current_database() AND pid <> pg_backend_pid()
