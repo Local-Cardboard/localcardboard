@@ -148,8 +148,10 @@ async function ensureCachedTemplate(base: string, root: string, cachedName: stri
     try {
       await sql`ALTER DATABASE ${sql.identifier(staging)} RENAME TO ${sql.identifier(cachedName)}`;
     } catch (error) {
-      // duplicate_database: a run going at the same time made it first. Teardown drops ours.
-      if ((error as { code?: string }).code !== "42P04") throw error;
+      // A run going at the same time made it first. Teardown drops ours. Postgres says
+      // duplicate_database, or unique_violation when both rename at the same moment.
+      const { code } = error as { code?: string };
+      if (code !== "42P04" && code !== "23505") throw error;
     }
   });
 }

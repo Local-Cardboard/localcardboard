@@ -70,6 +70,10 @@ as_agent "$RUST_VERSION" <<'SH'
   sh -s -- -y --profile minimal --default-toolchain "$1" -c clippy -c rustfmt
 SH
 
+# On the PATH of commands sent over SSH too, which read no login profile.
+for tool in cargo cargo-clippy cargo-fmt clippy-driver rustc rustfmt rustup; do ln -sfn "$home/.cargo/bin/$tool" "/usr/local/bin/$tool"; done
+ln -sfn "$home/.local/bin/claude" /usr/local/bin/claude
+
 step "Postgres"
 # Agents' databases here are copies, so a crash may lose the last moments of writes.
 cat >/etc/postgresql/18/main/conf.d/localcardboard-agents.conf <<'CONF'
@@ -108,7 +112,6 @@ ufw --force enable
 
 step "Done"
 as_agent <<'SH'
-export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 for tool in node bun cargo claude codex gh psql; do printf '%-7s %s\n' "$tool" "$("$tool" --version | head -1)"; done
 psql -XAtc "SELECT 'Postgres answers as ' || current_user" postgres
 SH
