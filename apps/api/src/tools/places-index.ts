@@ -22,6 +22,7 @@ import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { mapConcurrent } from "@/lib/concurrency";
 import { createHttpClient } from "@/lib/http-client";
 import { findPlaces, photonReady } from "@/lib/photon";
 import { placeLines } from "./place-file";
@@ -66,15 +67,21 @@ const downloads = join(out, "downloads");
 mkdirSync(downloads, { recursive: true, mode: 0o700 });
 
 // A saved download is used again, so a stopped run can continue. Delete the folder to refresh.
+// None of these files are from Scryfall or MTGJSON; download a few in parallel.
 const client = createHttpClient();
-for (const [name, { url, sha256 }] of Object.entries(FILES)) {
-  const path = join(downloads, name);
-  if (existsSync(path)) continue;
-  console.log(`Downloading ${url}`);
-  if (sha256) await client.download(url, `${path}.part`, { sha256, maxBytes: 120_000_000 });
-  else writeFileSync(`${path}.part`, await client.getBytes(url, "*/*"));
-  renameSync(`${path}.part`, path);
-}
+const DOWNLOAD_CONCURRENCY = 4;
+await mapConcurrent(
+  Object.entries(FILES),
+  DOWNLOAD_CONCURRENCY,
+  async ([name, { url, sha256 }]) => {
+    const path = join(downloads, name);
+    if (existsSync(path)) return;
+    console.log(`Downloading ${url}`);
+    if (sha256) await client.download(url, `${path}.part`, { sha256, maxBytes: 120_000_000 });
+    else writeFileSync(`${path}.part`, await client.getBytes(url, "*/*"));
+    renameSync(`${path}.part`, path);
+  },
+);
 
 async function* rows(file: string, { member = "", separator = "\t", skip = 0 } = {}) {
   const path = join(downloads, file);
@@ -145,17 +152,21 @@ const photon = spawn("java", [...java, ...args, ...listen], { cwd: build, stdio:
 const exited = once(photon, "exit");
 try {
   for (let tries = 0; !(await photonReady(url).catch(() => false)); tries++) {
-    if (tries === 60 || photon.exitCode !== null) throw new Error("The new build didn't start");
-    await delay(500);
+    if (tries === 300 || photon.exitCode !== null) throw new Error("The new build didn't start");
+    await delay(100);
   }
-  for (const [typed, expected] of LOOKUPS) {
-    const [first] = await findPlaces(url, typed);
-    const got = first && [first.name, first.city, first.state].filter(Boolean).join(", ");
-    if (got !== expected) throw new Error(`${typed} found ${got}, not ${expected}`);
-  }
-  const butlers = (await findPlaces(url, "Butler, OK")).filter(({ name }) => name === "Butler");
-  if (new Set(butlers.map(({ county }) => county)).size < 2)
-    throw new Error("The two Butlers in Oklahoma need their counties");
+  await Promise.all([
+    ...LOOKUPS.map(async ([typed, expected]) => {
+      const [first] = await findPlaces(url, typed);
+      const got = first && [first.name, first.city, first.state].filter(Boolean).join(", ");
+      if (got !== expected) throw new Error(`${typed} found ${got}, not ${expected}`);
+    }),
+    (async () => {
+      const butlers = (await findPlaces(url, "Butler, OK")).filter(({ name }) => name === "Butler");
+      if (new Set(butlers.map(({ county }) => county)).size < 2)
+        throw new Error("The two Butlers in Oklahoma need their counties");
+    })(),
+  ]);
 } finally {
   photon.kill();
   await exited;

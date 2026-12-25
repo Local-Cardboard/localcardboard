@@ -10,6 +10,7 @@ import { search } from "@/db/search/engine";
 import { extraPrinting } from "@/db/search/extras";
 import { cardsAnswerReads, suggest } from "@/db/search/suggest";
 import { cardKey, isShown } from "@/db/shown-printings";
+import { mapConcurrent, readConcurrency } from "@/lib/concurrency";
 import { errorMessage } from "@/lib/error-message";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
 
@@ -253,9 +254,11 @@ export async function scoreSuggest<G extends string>(
   entries: readonly EvalEntry[],
   suggest: Suggest,
   groups: Readonly<Record<G, string>>,
+  concurrency = 1,
 ): Promise<Report<G>> {
-  const outcomes: Outcome[] = [];
-  for (const entry of entries) outcomes.push(outcomeOf(entry, await suggest(entry.text)));
+  const outcomes = await mapConcurrent(entries, concurrency, async (entry) =>
+    outcomeOf(entry, await suggest(entry.text)),
+  );
   const tuning = outcomes.filter(({ entry }) => !entry.heldOut);
   const byGroup = (Object.keys(groups) as G[]).map((group): [G, Scores] => [
     group,
@@ -342,10 +345,14 @@ async function printingNamed(db: Db, name: string): Promise<boolean> {
   return (await count(db, named)) > 0;
 }
 
-export async function checkNames(db: Db, entries: readonly EvalEntry[]): Promise<NameProblem[]> {
-  const problems: NameProblem[] = [];
-  for (const entry of entries) {
+export async function checkNames(
+  db: Db,
+  entries: readonly EvalEntry[],
+  concurrency = 1,
+): Promise<NameProblem[]> {
+  const perEntry = await mapConcurrent(entries, concurrency, async (entry) => {
     const { text } = entry;
+    const problems: NameProblem[] = [];
     for (const name of rightNames(entry)) {
       if (!(await searchShowsCardNamed(db, name))) {
         problems.push({ text, problem: `search shows no card named ${name}` });
@@ -358,8 +365,9 @@ export async function checkNames(db: Db, entries: readonly EvalEntry[]): Promise
         problems.push({ text, problem: `no printing is named ${name}` });
       }
     }
-  }
-  return problems;
+    return problems;
+  });
+  return perEntry.flat();
 }
 
 const TEST_CARDS = new URL("../../test/fixtures/suggest-cards.jsonl", import.meta.url);
@@ -441,10 +449,13 @@ function textList(values: readonly string[]) {
   return sql`SELECT jsonb_array_elements_text(${JSON.stringify(values)}::text::jsonb)`;
 }
 
-async function writeCards(db: Db, entries: readonly EvalEntry[]) {
+async function writeCards(db: Db, entries: readonly EvalEntry[], concurrency = 1) {
+  const readLists = await mapConcurrent(entries, concurrency, (entry) =>
+    cardsAnswerReads(db, entry.text),
+  );
   const answered = new Set<string>();
-  for (const entry of entries) {
-    for (const key of await cardsAnswerReads(db, entry.text)) answered.add(key);
+  for (const keys of readLists) {
+    for (const key of keys) answered.add(key);
   }
   const keys = textList([...answered]);
   const names = textList(entries.flatMap(rightNames));
@@ -481,8 +492,12 @@ async function writeCards(db: Db, entries: readonly EvalEntry[]) {
   return { printings: lines.length, sets: sets.length };
 }
 
-async function printNameProblems(db: Db, entries: readonly EvalEntry[]): Promise<number> {
-  const problems = await checkNames(db, entries);
+async function printNameProblems(
+  db: Db,
+  entries: readonly EvalEntry[],
+  concurrency = 1,
+): Promise<number> {
+  const problems = await checkNames(db, entries, concurrency);
   for (const { text, problem } of problems) console.log(`${JSON.stringify(text)}: ${problem}`);
   const checked = entries.flatMap((entry) => [...rightNames(entry), ...neverSuggested(entry)]);
   console.log(`${checked.length} names checked, ${problems.length} problems`);
@@ -507,9 +522,15 @@ async function main(): Promise<number> {
       suite: { type: "string", default: "golden" },
       "check-names": { type: "boolean", default: false },
       "write-cards": { type: "boolean", default: false },
+      concurrency: { type: "string" },
     },
   });
+  const defaultConcurrency = process.env.LCB_SEARCH_SOCKET ? 4 : 8;
+  const concurrency = readConcurrency(values.concurrency, defaultConcurrency);
   const suites = readSuites(values.suite, values["write-cards"]);
+  if (process.env.DATABASE_POOL_MAX === undefined) {
+    process.env.DATABASE_POOL_MAX = String(concurrency);
+  }
   const db = getDb();
   try {
     let problems = 0;
@@ -520,12 +541,17 @@ async function main(): Promise<number> {
       const heldOut = entries.filter((entry) => entry.heldOut).length;
       console.log(`${entries.length} entries, ${heldOut} held out (test/fixtures/${file})`);
       if (values["write-cards"]) {
-        const written = await writeCards(db, entries);
+        const written = await writeCards(db, entries, concurrency);
         console.log(`${written.printings} printings and ${written.sets} sets written`);
       } else if (values["check-names"]) {
-        problems += await printNameProblems(db, entries);
+        problems += await printNameProblems(db, entries, concurrency);
       } else {
-        const report = await scoreSuggest(entries, (text) => suggest(db, text), groups);
+        const report = await scoreSuggest(
+          entries,
+          (text) => suggest(db, text),
+          groups,
+          concurrency,
+        );
         console.log(formatReport(report, groups).join("\n"));
       }
     }

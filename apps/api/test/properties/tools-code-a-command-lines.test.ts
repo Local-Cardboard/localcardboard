@@ -88,7 +88,7 @@ const COMMANDS: Command[] = [
   {
     name: "side-by-side",
     file: "src/tools/side-by-side.ts",
-    texts: ["only"],
+    texts: ["only", "concurrency"],
     switches: ["ours", "ask-again"],
     searches: false,
   },

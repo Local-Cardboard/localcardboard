@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { getDb } from "@/db/client";
 import { search } from "@/db/search/engine";
 import { readSearchList, runOursOnly, runSideBySide } from "@/db/search/side-by-side";
+import { readConcurrency } from "@/lib/concurrency";
 import { createHttpClient } from "@/lib/http-client";
 import { savingSearch } from "@/lib/scryfall/saved-answers";
 import { errorMessage } from "@/lib/error-message";
@@ -15,8 +16,11 @@ try {
       only: { type: "string" },
       ours: { type: "boolean" },
       "ask-again": { type: "boolean", default: false },
+      concurrency: { type: "string" },
     },
   });
+  const defaultConcurrency = process.env.LCB_SEARCH_SOCKET ? 4 : 8;
+  const concurrency = readConcurrency(values.concurrency, defaultConcurrency);
   const listed = readSearchList(
     await readFile(new URL("./side-by-side.txt", import.meta.url), "utf8"),
   );
@@ -25,11 +29,14 @@ try {
   if (unknown?.length) throw new Error(`--only names ${unknown.join(", ")}, not on the list`);
   const searches = only ? listed.filter(({ label }) => only.includes(label)) : listed;
 
+  if (process.env.DATABASE_POOL_MAX === undefined) {
+    process.env.DATABASE_POOL_MAX = String(concurrency);
+  }
   const db = getDb();
   const scryfall = savingSearch(createHttpClient(), { askAgain: values["ask-again"] });
   try {
     const ours = (text: string) => search(db, { text, area: NO_SHOP_AREA });
-    if (values.ours) await runOursOnly(searches, ours, (line) => console.log(line));
+    if (values.ours) await runOursOnly(searches, ours, (line) => console.log(line), concurrency);
     else {
       let saved = 0;
       await runSideBySide(
@@ -43,6 +50,8 @@ try {
           },
         },
         (line) => console.log(line),
+        new Date(),
+        concurrency,
       );
       console.log(
         `Scryfall: ${searches.length - saved} sent, ${saved} answered from saved answers ` +

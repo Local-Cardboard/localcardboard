@@ -8,12 +8,16 @@ description: Monitor a pull request through review and CI. Use when the user ask
 ## Waiting
 
 Use one T3 Code watcher per PR. Never write your own polling or `sleep` loop.
-Handle current checks and comments first, then call `watch_pull_request` and
-end your turn. Call `unwatch_pull_request` before handing off, blocking, or
-asking the user a question.
+Read current PR state, checks, unresolved threads and `main`'s latest `ci.yml`
+run in one request with [`tools/pr-status.mjs`](../../../tools/pr-status.mjs)
+(`tools/pr-status.mjs <pr>`, `--main`, or `--open`), then handle anything due
+before calling `watch_pull_request` and ending your turn. Call
+`unwatch_pull_request` before handing off, blocking, or asking the user a
+question. When waiting from the shell without `watch_pull_request`, use
+`gh event listen --resource <pr-url>` instead of polling.
 
 If a wake needs no action, end your turn silently (never post "still waiting").
-If watching fails on GitHub rate limits, check
+If watching or `tools/pr-status.mjs` fails on GitHub rate limits, check
 `gh api rate_limit --jq .resources.graphql` and use REST endpoints
 (`gh api repos/<owner>/<repo>/pulls/<n>` and `.../commits/<sha>/check-runs`)
 when GraphQL is low.
