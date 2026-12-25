@@ -35,12 +35,11 @@ when GraphQL is low.
 
 ## Base branch and merge
 
-- Run `git fetch` and check `main` before calling the PR ready or merging
-  (`watch_pull_request` alerts on conflicts, not `BEHIND`). If behind or in conflict,
-  merge `origin/main` into the PR branch, resolve conflicts, push without force
-  and wait for CI again. Follow [Git and CI](../../../docs/agents/git.md)
-  for the final check of main.
+- If the PR conflicts with `main`, merge `origin/main` into its branch, resolve
+  the conflicts, push without force and wait for CI again. A branch that is only
+  behind needs no update.
 - If another PR makes this one obsolete, unwatch, report it, and ask before
   closing unless closure was authorized.
-- Squash-merge the PR only with explicit maintainer approval. Otherwise
-  unwatch and report that the PR is ready.
+- Add the PR to the [merge queue](../../../docs/agents/git.md#merging-through-the-queue)
+  only with explicit maintainer approval. Otherwise unwatch and report that the
+  PR is ready.

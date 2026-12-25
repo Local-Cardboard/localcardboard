@@ -27,22 +27,36 @@ Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.gi
 
 ## Pushing and merging
 
-- Get explicit approval from the maintainer before merging.
-- GitHub requires a PR, a passing `CI` check and a squash merge. There is no merge queue.
-- The `protect-main` ruleset requires the PR branch to be up to date with `main` before merging. If the branch falls behind, fetch and merge `origin/main` into it, push without force and wait for `CI` to pass again.
+- Get explicit approval from the maintainer before merging. Adding a PR to the merge queue counts as merging.
+- GitHub requires a PR and a passing `CI` check. Every PR lands through the [merge queue](#merging-through-the-queue), which squashes it.
+- Don't update a branch only because it is behind `main`. The queue tests it on the latest `main`. For a conflict, fetch and merge `origin/main` into it and push without force.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
 - Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage.
 - For changes to pricing, stock, privacy, migrations or deployment, test failure cases and show evidence of recovery where applicable.
 - Verify performance gains with the same inputs and setup.
 
-## Recheck main before merging
+## Merging through the queue
 
-GitHub checks that the PR branch is current and refuses the merge if `main` has moved. The latest push to `main` has its own workflow, which can still fail. Once the PR's `CI` is green, the agent merging it reads the latest `ci.yml` push run on `main` once. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail.
+The queue runs every check on the PR combined with `main` and the PRs ahead of it. If they pass, that exact commit lands on `main`.
 
-- **It passed.** Merge. Don't compare SHAs or read the run again. If `main` moved in the meantime, GitHub refuses the merge. Then update the PR, wait for green PR CI and read the new run.
-- **It is still running.** Wait for it. It usually finishes within a minute.
-- **It was cancelled, is missing or can't be read.** Retry or verify it in Actions. Never count an unknown result as green.
-- **It failed.** Inspect the failed job. Record the SHA, run link, cause, owner, and corrective action on the PR. Fix any failure this PR introduces or worsens. An unrelated existing advisory can be fixed in a separate PR without holding up a green PR.
+1. Read the warnings on the PR's own `CI` run. Steps that only warn can't stop the queue.
+2. Once `CI` is green, add the PR to the queue with the head SHA you checked. Then leave its branch alone.
+
+   ```sh
+   gh api graphql -f id="$(gh pr view <number> --json id --jq .id)" -f head=<full head SHA> -f query='
+     mutation($id: ID!, $head: GitObjectID!) {
+       enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) { mergeQueueEntry { position state } }
+     }'
+   ```
+
+   `gh pr merge` [fails here](https://github.com/cli/cli/issues/13398) because the repository has auto-merge off.
+3. After it lands, read the `ci.yml` push run on `main` for that commit. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail. Never count a cancelled or missing run as green. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR.
+
+If the queue removes the PR, read its `merge_group` run in Actions.
+
+- **The PR caused it.** Fix the branch, or merge `origin/main` into it for a conflict. Wait for green `CI` and add the PR again.
+- **A new `bun audit` advisory.** It stops every PR. Its fix goes through the queue first, in a PR of its own.
+- **A failed download or GitHub API call.** Add the PR again unchanged.
 
 ## CI
 
@@ -54,7 +68,7 @@ When selecting checks, CI considers both paths of a rename.
 
 - Changes confined to `apps/web/` run the [web checks](../../README.md#player-frontend) without starting Postgres. Whenever selected, web lint, typecheck, tests and build must all pass.
 - Backend checks start Postgres. A separate list of paths selects the Rust daemon checks, which currently warn on failure.
-- Changes to the contract source, generator, generated types, `packages/contracts/`, shared configuration or `bun.lock` check both apps. Unknown paths, empty or unavailable diffs and nightly runs select everything.
+- Changes to the contract source, generator, generated types, `packages/contracts/`, shared configuration or `bun.lock` check both apps. Unknown paths, empty or unavailable diffs, merge queue runs and nightly runs select everything.
 - Changes confined to listed prose paths skip both apps and the dependency install. This guide qualifies. So do the `verify-localcardboard` recipes and each skill's `SKILL.md` and `agents/openai.yaml`. Any other skill file runs every check. `docs/api/README.md` triggers backend tests because contract tests read it. The secret scan and guide check still run as warnings on prose changes, and CI records the tested tree.
 
 On pushes to `main`, Tree check can reuse passing PR results for the same tree and base commit. In that case the separate Audit job runs instead of `CI`.
@@ -69,12 +83,12 @@ GitHub emails a failed run to whoever last edited that workflow's `cron` line, i
 ### Changing CI
 
 - Ready PRs target under 4 minutes at p90 from workflow creation to the last job's completion. Include queue time and checks selected by the changed files. Measure a CI change by its runs' times.
-- The `CI` job's execution timeout is 5 minutes on PRs and 10 minutes on `main` and nightly runs. Queue time does not count toward this timeout.
+- The `CI` job's execution timeout is 5 minutes on PRs and 10 minutes on `main`, merge queue and nightly runs. Queue time does not count toward this timeout.
 - The $15 a month limit is on hold. We chose the 4-CPU runner on Dec 5, 2026, knowing it can cost more than the 2-CPU one. A new limit comes with a week of its real numbers.
 - A new check starts as a warning that can't block a merge, and blocks only once proven. The design rules in web lint are an exception. The code already passed them, so they block from the start.
 - Keep the secret scan at warning level until it has two clean weeks. Install gitleaks with `sudo agent-pkg-install gitleaks`. Explain each false positive in the allowlist in `.gitleaks.toml`.
 - Keep lint, typecheck, tests and the build in one job. With billing rounded up to whole minutes per job, splitting them costs more than the estimated 30 seconds it saves.
-- When `bun audit` fails on `main` or in the nightly run, run `bun audit fix` in a PR of its own.
+- When `bun audit` fails on `main`, in the merge queue or in the nightly run, run `bun audit fix` in a PR of its own.
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
 - To test draft handling, push to a draft and immediately mark it ready. In Actions, compare the head and job names on `synchronize` and `ready_for_review`. A skipped draft must leave the ready run alone and never post a check named `CI`. Require a real `CI` pass on the latest head before merging.
