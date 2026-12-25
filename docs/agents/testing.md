@@ -4,17 +4,29 @@
 
 - **Any change.** Run the tests it affects.
 - **Behavior, data or migrations.** Then follow the [player journey](journeys.md) it touches with [verify-localcardboard](../../.agents/skills/verify-localcardboard/SKILL.md) on your own disposable copy. Keep tests outside that copy. They reset the tables they touch.
+- **The Linear skill.** After changing its rules, run its [practice cases](../../.agents/skills/linear/evals/) from `.agents/skills/linear`. They send nothing to Linear. One run of all four takes about a minute and cost about $5 on Opus. `--no-publish` keeps the report off claude.ai.
+
+  ```sh
+  claude plugin eval . --ablation none --runs 1 -j 4 --allow-tools Write Edit --no-publish
+  ```
+
 - **Read-only work.** Leave the repository and shared data unchanged. You can still run tests and use a disposable copy, for example to confirm a problem before filing it.
 
 Report evidence, failures and blocked player actions.
 
 ## Running tests
 
-A nonempty `DATABASE_URL` takes precedence over `TEST_DATABASE=pglite`. To use PGlite, clear the URL for this run only.
+```sh
+npm test
+```
+
+With `DATABASE_URL` unset, tests use this machine's Postgres and fall back to PGlite when there is none. Keep to Postgres where you have it. A PGlite run takes several times the CPU and about 1 GB of memory per worker, up to 8 GB, and skips the tests that need a real server. Use PGlite to check PGlite itself or when no Postgres is running. A nonempty `DATABASE_URL` takes precedence over `TEST_DATABASE=pglite`, so clear it for that run only:
 
 ```sh
-DATABASE_URL= TEST_DATABASE=pglite npm test
+DATABASE_URL= TEST_DATABASE=pglite npm test -- <test file>
 ```
+
+- A run on local Postgres waits for any other on it, and a run on PGlite for any other on PGlite, in every worktree. Both print a line while they wait. Don't start a second run to get around it.
 
 - On a Mac, the tests of `lcb-verify.sh`, `deploy/check/box.sh` and the dev machine's updater skip, because those scripts need Linux. The run names each file.
 - For Postgres, point `DATABASE_URL` at a dedicated throwaway database. Use a different base for each concurrent run. The runner keeps the explicit base, but setup and teardown can drop any database named `<base>_w<number>`, including the `_w0` template.
@@ -22,6 +34,15 @@ DATABASE_URL= TEST_DATABASE=pglite npm test
 - While holding the local Postgres lock, setup also drops stale `lcb_test_` databases owned by the current role. It protects the running base, this clone’s listed worktrees (including their older folder-only names) and their workers. Another clone’s databases can look stale because `git worktree list` omits that clone.
 - The search daemon tests need `lcb-search` and local Postgres. If either is missing, they skip after one line that says why. Build the binary with `npm run searchd:build`. Set `LCB_SEARCH_DAEMON_TESTS=required` to make that skip fail the run instead.
 - Stage new guides and link targets so the guide check can see them. Check the instructions against what players see.
+
+## Sharing the machine
+
+Many agents work on one machine at once, each in its own worktree. When it is overloaded, everyone's runs slow down and timing tests fail for no real reason.
+
+- Put Rust builds and tests, benchmarks, proofs and repeated test runs behind [`tools/heavy.sh`](../../tools/heavy.sh), such as `tools/heavy.sh npm run searchd:build`. Two run at a time across all worktrees and the rest wait, so run it in the background. A single `npm test` on local Postgres has a queue of its own and doesn't need it.
+- While you work, run only the test files your change affects. Run the full suite once at the end, and again only if the code, inputs or setup changed.
+- When a run fails, rerun the failed files, not the suite. Check `uptime` first. A timing test that fails while the load average is above the number of CPUs proves nothing until it is rerun on a quieter machine.
+- Keep build output, such as a `CARGO_TARGET_DIR`, out of `/tmp`. It is held in memory on many Linux machines. Use the worktree's own `target`, or `/var/tmp`, and delete what you put there.
 
 ## Writing and debugging tests
 

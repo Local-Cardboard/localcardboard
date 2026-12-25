@@ -9,7 +9,8 @@
 # the rest. A config's mutants stay with it, as they need its own run too.
 #
 # Z3PY is a Python with z3-solver. JAVA and TLA_JAR default to the copies that
-# verify-search-fallback/check.sh downloads. Logs go to LCB_VERIFY_LOGS.
+# verify-search-fallback/check.sh downloads. Logs go to LCB_VERIFY_LOGS. TLC_WORKERS and TLC_HEAP
+# replace its limits of 8 workers and 4 GB (4g), for a model that needs more.
 #
 # Exit 0: every check did what it should. Exit 1: one didn't. Exit 2: nothing ran.
 set -euo pipefail
@@ -150,7 +151,8 @@ fi
 
 logs=${LCB_VERIFY_LOGS:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-invariants}
 mkdir -p "$logs"
-work=$(mktemp -d "${TMPDIR:-/tmp}/verify-invariants.XXXXXX")
+# Not /tmp, which can be held in memory: TLC writes the states it has yet to check here.
+work=$(mktemp -d "${TMPDIR:-/var/tmp}/verify-invariants.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 failed=()
 
@@ -176,6 +178,13 @@ for name in "${z3[@]}"; do
   fi
 done
 
+# TLC takes a worker per CPU and Java a quarter of the memory unless told otherwise, so two runs at
+# once could fill the dev machine. More than 8 workers saved almost no time. CI's runners have 4
+# CPUs and 16 GB, so they get what they always did.
+cpus=$(getconf _NPROCESSORS_ONLN)
+tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
+tlc_heap=${TLC_HEAP:-4g}
+
 # tlc <config> <log> [old new]: checks a scratch copy, with old replaced by new in the model.
 tlc() {
   local config=$1 log=$2 model dir
@@ -191,7 +200,7 @@ if text.count(old) != 1:
 open(path, "w").write(text.replace(old, new))' "$dir/$model.tla" "$3" "$4" >"$log" 2>&1; then
     return 1
   fi
-  (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
+  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" \
     -metadir "$dir/states" -config "$config" "$model.tla") >"$log" 2>&1 || true
   rm -rf "$dir"
 }
