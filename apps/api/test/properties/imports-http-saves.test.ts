@@ -10,7 +10,7 @@ import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { hasRealPostgres, resetScryfall } from "../db";
 import { dayAfter, withTestDatabase } from "../import-helpers";
-import { fakeScryfall, fixtureSetList, fixtureSymbolList, ids, line } from "../scryfall-fixtures";
+import { fakeScryfall, fixtureSetList, ids, line } from "../scryfall-fixtures";
 import { runs } from "./runs";
 
 const database = withTestDatabase(resetScryfall);
@@ -59,7 +59,6 @@ describe("the types t: knows", () => {
         const fake = fakeScryfall({
           lines: [line(ids.bolt)],
           sets: fixtureSetList.data.slice(0, 2),
-          symbols: fixtureSymbolList.data.slice(0, 2),
         });
         const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
         const stored = async () =>

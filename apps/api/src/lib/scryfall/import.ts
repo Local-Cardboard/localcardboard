@@ -17,7 +17,7 @@ import {
 } from "@/db/scryfall";
 import { drainRows, type ImportDb, type Stager } from "@/db/staging";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
-import { fetchBulkListing, fetchSets, fetchSymbols, fetchTypeCatalogs, typeCounts } from "./api";
+import { fetchBulkListing, fetchSets, fetchTypeCatalogs, typeCounts } from "./api";
 import { PrintingTally, readPrintings, type ReadingCounts } from "./printings";
 import type { BulkListing } from "./shapes";
 
@@ -46,7 +46,6 @@ function scryfallReader(client: HttpClient) {
         ...file,
         listing,
         sets: await fetchSets(client),
-        symbols: await fetchSymbols(client),
         typeCatalogs: await fetchTypeCatalogs(client),
       };
     },
@@ -85,7 +84,6 @@ export interface CheckReport extends ReadingCounts {
   fileUpdatedAt: string;
   compressedBytes: number;
   sets: number;
-  symbols: number;
   types: Record<string, number>;
   setsNotListed: string[];
   peakMemoryMb: number;
@@ -102,7 +100,6 @@ export async function checkScryfall(client: HttpClient): Promise<CheckReport> {
     compressedBytes: file.listing.compressed_size,
     ...tally.summary(),
     sets: file.sets.length,
-    symbols: file.symbols.length,
     types: typeCounts(file.typeCatalogs),
     setsNotListed: [...tally.setCodes].filter((code) => !listed.has(code)).sort(),
     peakMemoryMb: peakMemoryMb(),

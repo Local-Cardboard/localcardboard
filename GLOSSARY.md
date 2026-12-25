@@ -147,7 +147,7 @@ _Avoid_: in-stock printing
 A flag from Scryfall advising against displaying a **printing**.
 
 **Missing**:
-A **printing**, **set** or **card symbol** that Scryfall previously supplied and has since dropped. A **shop** can still have **copies** of a missing **printing**.
+A **printing** or **set** that Scryfall previously supplied and has since dropped. A **shop** can still have **copies** of a missing **printing**.
 
 **Set**:
 A collection of **printings** with its own **Scryfall ID**. Codes can be reused, and tokens, promos and Commander decks can have sets of their own.

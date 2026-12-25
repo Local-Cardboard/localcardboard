@@ -1,8 +1,8 @@
-// Scryfall's paged lists, read whole or refused before anything is saved.
+// Scryfall's paged set list, read whole or refused before anything is saved.
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { HttpClient } from "@/lib/http-client";
-import { fetchSets, fetchSymbols } from "@/lib/scryfall/api";
+import { fetchSets } from "@/lib/scryfall/api";
 import { runs } from "./runs";
 
 type Page = { data: unknown[]; has_more: boolean; next_page?: string | null };
@@ -41,31 +41,6 @@ const setOf = (n: number, changes: Record<string, unknown> = {}) => ({
   digital: false,
   ...changes,
 });
-const symbolOf = (n: number, changes: Record<string, unknown> = {}) => ({
-  object: "card_symbol",
-  symbol: `{${n}}`,
-  english: `${n} mana`,
-  svg_uri: `https://svgs.scryfall.io/card-symbols/${n}.svg`,
-  represents_mana: true,
-  ...changes,
-});
-
-interface List {
-  path: string;
-  fetch: (client: HttpClient) => Promise<unknown[]>;
-  entry: (n: number, changes?: Record<string, unknown>) => Record<string, unknown>;
-  what: string;
-}
-const LISTS: Record<"sets" | "symbols", List> = {
-  sets: { path: "/sets", fetch: fetchSets, entry: setOf, what: "Scryfall set list" },
-  symbols: {
-    path: "/symbology",
-    fetch: fetchSymbols,
-    entry: symbolOf,
-    what: "Scryfall symbol list",
-  },
-};
-const anyList = fc.constantFrom(...Object.values(LISTS));
 
 // Ways to write one page's address. The first page's has no query to be empty.
 const written = fc.constantFrom(
@@ -77,7 +52,7 @@ const written = fc.constantFrom(
   (url: string) => (url.includes("?") ? url : `${url}?#x`),
 );
 
-describe("a paged list", () => {
+describe("the paged set list", () => {
   // A list whose second page led back to its first was once read without end (#801).
   it("is read page by page, each once, and refused at the first link back", async () => {
     const seen = { loops: 0, runs: 0 };
@@ -95,9 +70,9 @@ describe("a paged list", () => {
       ),
     );
     await fc.assert(
-      fc.asyncProperty(anyList, pages, async ({ path, fetch, entry, what }, links) => {
+      fc.asyncProperty(pages, async (links) => {
         const address = (page: number) =>
-          `https://api.scryfall.com${path}${page === 0 ? "" : `?page=${page + 1}`}`;
+          `https://api.scryfall.com/sets${page === 0 ? "" : `?page=${page + 1}`}`;
         const follows = links.map(({ next }, page) => {
           if (next === "none") return undefined;
           if (next !== "following") return next;
@@ -108,7 +83,7 @@ describe("a paged list", () => {
           if (page === -1) return undefined;
           const next = follows[page];
           return {
-            data: [entry(page)],
+            data: [setOf(page)],
             has_more: next !== undefined,
             next_page: next === undefined ? null : links[page]!.write(address(next)),
           };
@@ -120,13 +95,13 @@ describe("a paged list", () => {
           walk.push(page);
           page = follows[page];
         }
-        const outcome = await settled(fetch(client));
+        const outcome = await settled(fetchSets(client));
         expect(asked).toEqual(walk.map(address));
         if (page === undefined) {
-          expect(outcome).toEqual({ value: walk.map((each) => entry(each)) });
+          expect(outcome).toEqual({ value: walk.map((each) => setOf(each)) });
         } else {
           expect(outcome).toEqual({
-            error: `${what}: page ${walk.length} links back to ${address(page)}, already read`,
+            error: `Scryfall set list: page ${walk.length} links back to ${address(page)}, already read`,
           });
           seen.loops++;
         }
@@ -216,29 +191,20 @@ const place = fc.oneof(
   })),
 );
 
-describe("text Postgres can't store in a list", () => {
+describe("text Postgres can't store in the set list", () => {
   // Half a surrogate pair in a set's name reached Postgres, whose error named nothing (#797).
   it("is refused naming the entry and the field, and ignored on a digital-only set", async () => {
     await fc.assert(
       fc.asyncProperty(
-        anyList,
         fc.integer({ min: 1, max: 5 }),
         fc.nat(),
         place,
         badText,
         fc.boolean(),
-        async (list, count, pick, where, bad, digital) => {
-          const isSets = list === LISTS.sets;
+        async (count, pick, where, bad, digital) => {
           const at = pick % count;
-          const field =
-            "field" in where
-              ? isSets
-                ? where.field
-                : where.field === "code"
-                  ? "symbol"
-                  : "english"
-              : undefined;
-          const changes: Record<string, unknown> = isSets && digital ? { digital: true } : {};
+          const field = "field" in where ? where.field : undefined;
+          const changes: Record<string, unknown> = digital ? { digital: true } : {};
           let path: string;
           if (field) {
             changes[field] = bad;
@@ -251,7 +217,7 @@ describe("text Postgres can't store in a list", () => {
             path = [...names, ...(asKey ? [JSON.stringify(bad)] : [])].join(".");
           }
           const entries = Array.from({ length: count }, (_, i) =>
-            list.entry(i, i === at ? changes : {}),
+            setOf(i, i === at ? changes : {}),
           );
           const half = Math.ceil(count / 2);
           const { client } = answering((url) =>
@@ -260,19 +226,18 @@ describe("text Postgres can't store in a list", () => {
               : {
                   data: entries.slice(0, half),
                   has_more: true,
-                  next_page: `https://api.scryfall.com${list.path}?page=2`,
+                  next_page: "https://api.scryfall.com/sets?page=2",
                 },
           );
 
-          const outcome = await settled(list.fetch(client));
-          if (isSets && digital) {
+          const outcome = await settled(fetchSets(client));
+          if (digital) {
             expect(outcome).toEqual({ value: entries.filter((_, i) => i !== at) });
             return;
           }
-          const key = isSets ? "code" : "symbol";
-          const named = field === key ? JSON.stringify(bad) : `'${isSets ? `s${at}` : `{${at}}`}'`;
+          const named = field === "code" ? JSON.stringify(bad) : `'s${at}'`;
           expect(outcome).toEqual({
-            error: `${list.what}: ${isSets ? "set" : "symbol"} ${named}: ${path}: has U+0000 or half of a surrogate pair, which Postgres can't store`,
+            error: `Scryfall set list: set ${named}: ${path}: has U+0000 or half of a surrogate pair, which Postgres can't store`,
           });
           expect((outcome as { error: string }).error).not.toMatch(BAD);
         },
