@@ -3,8 +3,8 @@ name: Proofs
 # The verify-invariants skill's proofs at the full bounds they claim, once a day on main.
 # CI runs the tests among them at smaller bounds, and none of the Z3, TLA+ or Kani checks.
 #
-# Apart from Nightly, whose flex job can wait most of a day to start and hold back the next
-# run. Only its schedule starts it, for the reason nightly.yml gives. Its runs are all on main,
+# Apart from Nightly, so a rerun or failure in one doesn't hold back the other.
+# Only its schedule starts it, for the reason nightly.yml gives. Its runs are all on main,
 # so none can hold up a merge.
 #
 # GitHub's runners, as they cost nothing for a public repository and have 4 CPUs and 16 GB.
@@ -43,7 +43,7 @@ jobs:
           POSTGRES_PASSWORD: ci
           POSTGRES_DB: ci
           # Nothing here outlasts the job, and some proofs commit thousands of times.
-          POSTGRES_INITDB_ARGS: -c fsync=off
+          POSTGRES_INITDB_ARGS: -c fsync=off -c full_page_writes=off
         ports:
           - 5432:5432
         options: >-
@@ -71,7 +71,24 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Exact-hash cache for the release binary (no restore-keys, so an older tree can
+      # never be reused). On a hit, all API proof shards skip rustup, Cargo and building.
+      - name: Restore search daemon binary cache
+        id: searchd-bin
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/api/searchd/target/release/lcb-search
+          key: proofs-searchd-bin-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/**', '!apps/api/searchd/target/**') }}
+
+      - name: Restore Rustup cache
+        if: steps.searchd-bin.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.rustup
+          key: proofs-rustup-${{ runner.os }}-${{ env.RUST_VERSION }}
+
       - name: Restore Cargo cache
+        if: steps.searchd-bin.outputs.cache-hit != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -82,10 +99,15 @@ jobs:
           restore-keys: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       - name: Build the search daemon
+        if: steps.searchd-bin.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rm -f apps/api/searchd/target/debug/lcb-search apps/api/searchd/target/release/lcb-search
+          if ! compgen -G "$HOME/.rustup/toolchains/${RUST_VERSION}-*/bin/rustc" >/dev/null; then
+            rustup toolchain install "$RUST_VERSION" --profile minimal
+          fi
           rustup default "$RUST_VERSION"
           npm run searchd:build
+          test -x apps/api/searchd/target/release/lcb-search
 
       - name: Prove
         timeout-minutes: 60
@@ -142,6 +164,8 @@ jobs:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
           POSTGRES_DB: ci
+          # Nothing here outlasts the job.
+          POSTGRES_INITDB_ARGS: -c fsync=off -c full_page_writes=off
         options: >-
           --health-cmd "pg_isready -U ci"
           --health-interval 2s
@@ -152,6 +176,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Restore Rustup cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.rustup
+          key: proofs-rustup-${{ runner.os }}-${{ env.RUST_VERSION }}
 
       - name: Restore Cargo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -169,7 +199,9 @@ jobs:
           LCB_PROOFS: full
         working-directory: apps/api/searchd
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal
+          if ! compgen -G "$HOME/.rustup/toolchains/${RUST_VERSION}-*/bin/rustc" >/dev/null; then
+            rustup toolchain install "$RUST_VERSION" --profile minimal
+          fi
           rustup default "$RUST_VERSION"
           cargo test --release --locked -- --skip against_postgres
 
@@ -194,6 +226,8 @@ jobs:
     runs-on: ubuntu-24.04
     # 22 s.
     timeout-minutes: 10
+    env:
+      Z3_VERSION: 5.5.0.0
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -215,14 +249,25 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Restore Z3 cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/lcb-z3-venv
+          key: proofs-z3-${{ runner.os }}-${{ env.Z3_VERSION }}
+
       - name: Install Z3
         run: |
-          python3 -m venv "$RUNNER_TEMP/z3"
-          "$RUNNER_TEMP/z3/bin/pip" install z3-solver==5.5.0.0
+          if [ -x "$HOME/.cache/lcb-z3-venv/bin/python" ] &&
+            "$HOME/.cache/lcb-z3-venv/bin/python" -c 'import z3' >/dev/null 2>&1; then
+            exit 0
+          fi
+          rm -rf "$HOME/.cache/lcb-z3-venv"
+          python3 -m venv "$HOME/.cache/lcb-z3-venv"
+          "$HOME/.cache/lcb-z3-venv/bin/pip" install "z3-solver==$Z3_VERSION"
 
       - name: Prove
         timeout-minutes: 5
-        run: Z3PY="$RUNNER_TEMP/z3/bin/python" bash .agents/skills/verify-invariants/check.sh z3/
+        run: Z3PY="$HOME/.cache/lcb-z3-venv/bin/python" bash .agents/skills/verify-invariants/check.sh z3/
 
   tla:
     name: TLA+ (${{ matrix.shard }} of ${{ strategy.job-total }})
@@ -238,6 +283,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Cache only the pinned JRE and tla2tools.jar, never TLC states or pass records, so
+      # daily model checks always run fresh.
+      - name: Restore Java and TLC cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/lcb-verify-search-fallback/jre-*
+            ~/.cache/lcb-verify-search-fallback/tla2tools-*.jar
+          key: proofs-tla-tools-${{ runner.os }}-${{ hashFiles('.agents/skills/verify-search-fallback/check.sh') }}
 
       - name: Install Java and TLC
         run: bash .agents/skills/verify-search-fallback/check.sh --install
@@ -265,6 +320,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # Cache the installed kani-verifier binaries, unpacked bundle and Kani's pinned
+      # rustup toolchain together: ~/.kani/kani-<version>/toolchain symlinks into ~/.rustup.
+      - name: Restore Kani and Rustup cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+            ~/.kani
+            ~/.rustup
+          key: proofs-kani-tools-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-${{ env.KANI_SHA256 }}
+
       - name: Restore Cargo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -278,6 +345,13 @@ jobs:
       # Setup would download the bundle itself, but checks no checksum.
       - name: Install Kani
         run: |
+          if [ -x "$HOME/.cargo/bin/cargo-kani" ] &&
+            [ -x "$HOME/.cargo/bin/kani" ] &&
+            [ -x "$HOME/.kani/kani-$KANI_VERSION/bin/kani-driver" ] &&
+            [ -x "$HOME/.kani/kani-$KANI_VERSION/toolchain/bin/rustc" ] &&
+            cargo kani --version; then
+            exit 0
+          fi
           cargo install --locked kani-verifier --version "$KANI_VERSION"
           curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --speed-limit 1000000 --speed-time 30 \
             -o "$RUNNER_TEMP/kani.tar.gz" \

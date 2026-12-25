@@ -4,10 +4,9 @@ name: Nightly
 # job (ci.yml, called), the every-word check on a fresh load of Scryfall's card file, and the
 # tests on PGlite.
 #
-# PGlite runs on flex, which Blacksmith starts within 24 hours and its price page puts at
-# 60% of the price, so a break it finds can show up a day late. timeout-minutes
-# counts from a job's start, so it can be the job's measured time with margin: no push
-# waits on it.
+# PGlite runs on GitHub's free 4-CPU runner instead of Blacksmith flex, avoiding
+# multi-hour flex queues at zero runner cost. timeout-minutes counts from a job's
+# start, so it can be the job's measured time with margin: no push waits on it.
 #
 # Only its schedule starts it, and GitHub runs a scheduled workflow on the default branch, so
 # every run is on main. No workflow_dispatch: a run by hand can pick any branch, and a guard on github.ref can't hold
@@ -20,8 +19,8 @@ on:
 permissions:
   contents: read
 
-# One run at a time, the next queued. A flex job can wait most of a day to start and a failed
-# job can be rerun, so two runs can overlap. The called CI workflow groups only PR runs.
+# One run at a time, the next queued. A failed job can be rerun, so two runs can
+# overlap. The called CI workflow groups only PR runs.
 concurrency:
   group: nightly-run-${{ github.ref }}
   cancel-in-progress: false
@@ -94,9 +93,12 @@ jobs:
 
   pglite:
     name: PGlite
-    runs-on: blacksmith-4vcpu-ubuntu-2404;scheduling=flex
-    # 310 s on this runner in the planted run (Nov 30, 2026).
-    timeout-minutes: 7
+    # GitHub's runner: 4 CPUs and 16 GB RAM at $0 for a public repository, avoiding
+    # Blacksmith flex queue delays.
+    runs-on: ubuntu-24.04
+    # 271 s p50 / 313 s p90 on Blacksmith 4-vCPU before shared PGlite (#1195); give
+    # generous margin for GitHub's slower CPUs.
+    timeout-minutes: 15
     env:
       TEST_DATABASE: pglite
     steps:
