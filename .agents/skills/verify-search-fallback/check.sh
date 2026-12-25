@@ -6,6 +6,9 @@
 #                       in mutants.tsv makes TLC fail under its config
 #   check.sh --install  download Java and TLC, and check nothing
 #
+# A model that passed before and hasn't changed since isn't run again (tlc-passes.sh). Set
+# LCB_TLC_FRESH=1 to run it anyway. The code facts are always compared.
+#
 # Exit 0: every property holds and every code fact matches the code (or every mutant failed).
 # Exit 1: TLC found a broken property or a deadlock (or a config failed unmutated, or a mutant passed).
 # Exit 2: every property holds, but a code fact no longer matches the code.
@@ -15,6 +18,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 cache="${LCB_VERIFY_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-search-fallback}"
+. "$here/tlc-passes.sh"
 CONFIGS=(SearchSnapshots.cfg Paths.cfg Mint.cfg Publication.cfg)
 
 # v1.8.0 of tla2tools.jar is a rolling build, so this stays on v1.7.4.
@@ -99,14 +103,16 @@ scratch_root() {
   fi
 }
 
+# scratch_copy <config>: only what tlc_key covers.
 scratch_copy() {
   local dir
   dir=$(mktemp -d "$work/model.XXXXXX")
-  cp "$here"/*.tla "$here"/*.cfg "$dir/"
+  cp "$here/$(model_for "$1")" "$here/$1" "$dir/"
   echo "$dir"
 }
 
 passed() { grep -q "Model checking completed. No error has been found." "$1"; }
+caught() { grep -q "^Error: Invariant $1 is violated" "$2"; }
 first_result() { grep -E '^Error: |No error has been found' "$1" | head -1 || true; }
 
 work=$(mktemp -d "$(scratch_root)/verify-search-fallback.XXXXXX")
@@ -119,13 +125,19 @@ install_tools
 if [ "${1:-}" = "--mutants" ]; then
   mapfile -t configs < <(awk -F'\t' '!/^#/ && NF >= 5 { print $5 }' "$here/mutants.tsv" | sort -u)
   for config in "${configs[@]}"; do
-    dir=$(scratch_copy)
+    dir=$(scratch_copy "$config")
     started=$SECONDS
+    key=$(tlc_key "$dir" "$config" "$(model_for "$config")")
+    if tlc_reuse "$key" "$dir/tlc.out" && passed "$dir/tlc.out"; then
+      echo "  passes  $config with no mutant (unchanged since it $(tlc_ran "$dir/tlc.out"))"
+      continue
+    fi
     tlc "$dir" "$config" "$dir/tlc.out"
     if ! passed "$dir/tlc.out"; then
       echo "  BROKEN  $config fails with no mutant, so its mutants prove nothing: $(first_result "$dir/tlc.out")"
       exit 1
     fi
+    tlc_keep "$key" "$dir/tlc.out"
     echo "  passes  $config with no mutant ($((SECONDS - started))s)"
   done
   missed=0
@@ -136,7 +148,7 @@ if [ "${1:-}" = "--mutants" ]; then
       missed=1
       continue
     fi
-    dir=$(scratch_copy)
+    dir=$(scratch_copy "$config")
     model=$(model_for "$config")
     if ! node -e '
       const fs = require("node:fs");
@@ -150,8 +162,14 @@ if [ "${1:-}" = "--mutants" ]; then
       continue
     fi
     started=$SECONDS
+    key=$(tlc_key "$dir" "$config" "$model")
+    if tlc_reuse "$key" "$dir/tlc.out" && caught "$expected" "$dir/tlc.out"; then
+      echo "  caught  $name: $expected broke under $config (unchanged since it $(tlc_ran "$dir/tlc.out"))"
+      continue
+    fi
     tlc "$dir" "$config" "$dir/tlc.out"
-    if grep -q "^Error: Invariant $expected is violated" "$dir/tlc.out"; then
+    if caught "$expected" "$dir/tlc.out"; then
+      tlc_keep "$key" "$dir/tlc.out"
       echo "  caught  $name: $expected broke under $config ($((SECONDS - started))s)"
     else
       echo "  MISSED  $name: expected $expected to break under $config, got: $(first_result "$dir/tlc.out")"
@@ -199,14 +217,22 @@ fi
 for config in "${CONFIGS[@]}"; do
   log="$cache/last-tlc-${config%.cfg}.out"
   echo "Running TLC $TLA_VERSION on $(model_for "$config") with $config (full output: $log)"
-  started=$SECONDS
-  tlc "$(scratch_copy)" "$config" "$log"
-  seconds=$((SECONDS - started))
+  dir=$(scratch_copy "$config")
+  key=$(tlc_key "$dir" "$config" "$(model_for "$config")")
+  if tlc_reuse "$key" "$log" && passed "$log"; then
+    took="without a run, as the model, config and TLC are unchanged since it $(tlc_ran "$log")"
+  else
+    started=$SECONDS
+    tlc "$dir" "$config" "$log"
+    seconds=$((SECONDS - started))
+    took="in ${seconds}s"
+    if passed "$log"; then tlc_keep "$key" "$log"; fi
+  fi
 
   if passed "$log"; then
     counts=$(grep -E "distinct states found" "$log" | tail -1 || true)
     depth=$(grep -E "depth of the complete state graph" "$log" | sed 's/.* is \([0-9]*\).*/\1/' || true)
-    echo "PASS in ${seconds}s: every invariant holds. $counts Depth $depth."
+    echo "PASS $took: every invariant holds. $counts Depth $depth."
     continue
   fi
 

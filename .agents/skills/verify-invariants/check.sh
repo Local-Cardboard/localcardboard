@@ -10,7 +10,9 @@
 #
 # Z3PY is a Python with z3-solver. JAVA and TLA_JAR default to the copies that
 # verify-search-fallback/check.sh downloads. Logs go to LCB_VERIFY_LOGS. TLC_WORKERS and TLC_HEAP
-# replace its limits of 8 workers and 4 GB (4g), for a model that needs more.
+# replace its limits of 8 workers and 4 GB (4g), for a model that needs more. A TLA+ check that
+# passed before and hasn't changed since isn't run again (verify-search-fallback/tlc-passes.sh).
+# LCB_TLC_FRESH=1 runs it anyway.
 #
 # Exit 0: every check did what it should. Exit 1: one didn't. Exit 2: nothing ran.
 set -euo pipefail
@@ -199,12 +201,16 @@ cpus=$(getconf _NPROCESSORS_ONLN)
 tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
 tlc_heap=${TLC_HEAP:-4g}
 
+. "$here/../verify-search-fallback/tlc-passes.sh"
+
 # tlc <config> <log> [old new]: checks a scratch copy, with old replaced by new in the model.
+# Leaves the key for tlc_keep in key, and in reused whether the log is a kept one.
 tlc() {
   local config=$1 log=$2 model dir
   model=$(model_for "$config")
   dir=$(mktemp -d "$work/model.XXXXXX")
-  cp "$here"/tla/*.tla "$here/tla/$config" "$dir/"
+  cp "$here/tla/$model.tla" "$here/tla/$config" "$dir/"
+  reused=0
   if [ $# = 4 ] && ! python3 -I -c '
 import sys
 path, old, new = sys.argv[1:]
@@ -213,6 +219,12 @@ if text.count(old) != 1:
     sys.exit(f"{old!r} is in the model {text.count(old)} times, not once")
 open(path, "w").write(text.replace(old, new))' "$dir/$model.tla" "$3" "$4" >"$log" 2>&1; then
     return 1
+  fi
+  key=$(tlc_key "$dir" "$config" "$model.tla")
+  if tlc_reuse "$key" "$log"; then
+    reused=1
+    rm -rf "$dir"
+    return
   fi
   (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" -cleanup \
     -metadir "$dir/states" -config "$config" "$model.tla") >"$log" 2>&1 || true
@@ -225,13 +237,22 @@ broke() {
   grep -qw "$2" <<<"$(sed -n '/^PROPERT/,$p' "$3")" && grep -q "Temporal properties were violated" "$1"
 }
 
+tlc_pass() {
+  if [ "$reused" = 1 ]; then
+    echo "PASS  $1 (unchanged since it $(tlc_ran "$log"))"
+  else
+    tlc_keep "$key" "$log"
+    pass "$1" $((SECONDS - started))
+  fi
+}
+
 for config in "${configs[@]}"; do
   log=$(log_for "tla/$config")
   started=$SECONDS
   tlc "$config" "$log"
   if holds "$log"; then
     baseline=1
-    pass "tla/$config" $((SECONDS - started))
+    tlc_pass "tla/$config"
   else
     baseline=0
     fail "tla/$config" "see $log"
@@ -249,7 +270,7 @@ for config in "${configs[@]}"; do
     if ! tlc "$config" "$log" "$old" "$new"; then
       fail "$name" "stale: $(tail -1 "$log")"
     elif broke "$log" "$property" "$here/tla/$config"; then
-      pass "$name" $((SECONDS - started))
+      tlc_pass "$name"
     else
       fail "$name" "TLC didn't report $property broken, see $log"
     fi

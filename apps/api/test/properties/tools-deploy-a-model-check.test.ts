@@ -1,8 +1,9 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   accessSync,
   constants,
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -121,7 +122,8 @@ async function report(commits: Commit[], depth: number | null) {
   for (const folder of [skill, join(repo, ".git/objects"), join(repo, ".git/refs")])
     mkdirSync(folder, { recursive: true });
   writeFileSync(join(repo, ".git/HEAD"), "ref: refs/heads/main\n");
-  copyFileSync(join(ROOT, SKILL, "check.sh"), join(skill, "check.sh"));
+  for (const file of ["check.sh", "tlc-passes.sh"])
+    copyFileSync(join(ROOT, SKILL, file), join(skill, file));
   for (const file of ["Any.tla", "Any.cfg"]) writeFileSync(join(skill, file), "");
   for (const [path, content] of Object.entries(filesAt(commits, commits.length - 1))) {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
@@ -315,4 +317,91 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
       expect(metadir.startsWith(`/tmp/${script.prefix}`)).toBe(true);
     });
   }
+});
+
+describe("a model check that passed before", { timeout: 60_000 }, () => {
+  const INVARIANTS = ".agents/skills/verify-invariants";
+  const MODEL = `${INVARIANTS}/tla/SearchSlots.tla`;
+  const CONFIG = `${INVARIANTS}/tla/SearchSlots.cfg`;
+  const PASSED = "Model checking completed. No error has been found.";
+  const FINISHED = "Finished in 07s at (2026-12-25 00:45:18)";
+  const FALLBACK = ["SearchSnapshots.cfg", "Paths.cfg", "Mint.cfg", "Publication.cfg"];
+
+  /** Both skills in a repository of their own, with a Java that counts TLC runs and says what it's told. */
+  function checkout() {
+    const repo = mkdtempSync(join(dir, "passes-"));
+    const file = (path: string) => join(repo, path);
+    for (const skill of [SKILL, INVARIANTS])
+      cpSync(join(ROOT, skill), file(skill), { recursive: true });
+    execFileSync("git", ["init", "-q", "--template=", repo], { env });
+    execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "base"], { cwd: repo, env });
+    const java = `#!/bin/sh
+case "$*" in *tlc2.TLC*) ;; *) echo "\${JAVA_SAYS:-21}"; exit ;; esac
+echo run >>"${file("runs")}"
+cat "${file("says")}"
+`;
+    writeFileSync(file("java"), java, { mode: 0o755 });
+    writeFileSync(file("tla2tools-1.7.4.jar"), "jar");
+    writeFileSync(file("runs"), "");
+    const says = (text: string) => writeFileSync(file("says"), `${text}\n${FINISHED}\n`);
+    says(PASSED);
+    /** Runs one script. Returns how many times it started TLC, and what it printed. */
+    function check(script: string, args: string[] = [], more: Record<string, string> = {}) {
+      const before = readFileSync(file("runs"), "utf8").length;
+      const own = { ...env, CI: "", LCB_TLC_FRESH: "", LCB_VERIFY_CACHE: repo, ...more };
+      const { stdout } = spawnSync("bash", [file(`${script}/check.sh`), ...args], {
+        env: { ...own, LCB_VERIFY_LOGS: file("logs"), JAVA: file("java"), TLA_JAR: "" },
+        encoding: "utf8",
+      });
+      return { runs: (readFileSync(file("runs"), "utf8").length - before) / 4, stdout };
+    }
+    const edit = (path: string) =>
+      writeFileSync(file(path), `${readFileSync(file(path), "utf8")}\n`);
+    return { check, edit, says };
+  }
+
+  it("runs again only once its model, config, TLC or Java has changed", () => {
+    const { check, edit } = checkout();
+    const slots = (more?: Record<string, string>) =>
+      check(INVARIANTS, ["tla/SearchSlots.cfg"], more).runs;
+    expect([slots(), slots()]).toEqual([1, 0]);
+    for (const path of [MODEL, CONFIG]) {
+      edit(path);
+      expect([slots(), slots()], path).toEqual([1, 0]);
+    }
+    edit(`${INVARIANTS}/tla/DeckGate.tla`);
+    expect(slots()).toBe(0);
+    edit("tla2tools-1.7.4.jar");
+    expect([slots(), slots()]).toEqual([1, 0]);
+    expect(slots({ JAVA_SAYS: "22" })).toBe(1);
+  });
+
+  it("always runs in CI and with LCB_TLC_FRESH=1", () => {
+    const { check } = checkout();
+    const slots = (more?: Record<string, string>) =>
+      check(INVARIANTS, ["tla/SearchSlots.cfg"], more).runs;
+    expect(slots({ CI: "true" })).toBe(1);
+    expect(slots()).toBe(1);
+    expect([slots({ CI: "true" }), slots({ LCB_TLC_FRESH: "1" }), slots()]).toEqual([1, 1, 0]);
+  });
+
+  it("is reused only for a pass, and says so with when it ran", () => {
+    const { check, says } = checkout();
+    says("Error: Invariant Safe is violated.");
+    for (const script of [SKILL, INVARIANTS]) {
+      const args = script === SKILL ? [] : ["tla/SearchSlots.cfg"];
+      const failed = [check(script, args), check(script, args)];
+      expect(failed.map(({ runs }) => runs)).toEqual([1, 1]);
+      expect(failed[1]!.stdout).toContain("FAIL");
+    }
+    says(PASSED);
+    expect(check(SKILL).runs).toBe(FALLBACK.length);
+    const again = check(SKILL);
+    expect(again.runs).toBe(0);
+    expect(again.stdout).toContain("ran 2026-12-25 00:45:18, took 07s");
+    // A mutant is another model, so the pass above never stands in for it.
+    const mutants = check(INVARIANTS, ["mutant/SearchSlots.cfg/"]);
+    expect(mutants.runs).toBeGreaterThan(1);
+    expect(mutants.stdout).toContain("FAIL  mutant/SearchSlots.cfg/");
+  });
 });
