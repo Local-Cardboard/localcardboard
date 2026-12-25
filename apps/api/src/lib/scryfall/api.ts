@@ -6,11 +6,9 @@ import {
   catalogShape,
   listPageShape,
   setShape,
-  symbolShape,
   type BulkListing,
   type ListPage,
   type ScryfallSet,
-  type ScryfallSymbol,
 } from "./shapes";
 
 const API = "https://api.scryfall.com";
@@ -54,14 +52,6 @@ function checkCodes(sets: readonly ScryfallSet[]): void {
     throw new Error(
       `Scryfall set list: set ${notLower.id} has code '${notLower.code}', not in lower case`,
     );
-}
-
-export async function fetchSymbols(client: HttpClient): Promise<ScryfallSymbol[]> {
-  const symbols = await fetchList(client, `${API}/symbology`, "Scryfall symbol list");
-  return symbols.map((value, index) => {
-    const what = `Scryfall symbol list: ${label(value, index)}`;
-    return storableOrThrow(parseOrThrow(symbolShape, value, what), what);
-  });
 }
 
 export const TYPE_CATALOGS = [
@@ -114,9 +104,8 @@ async function fetchList(client: HttpClient, url: string, what: string): Promise
 }
 
 function label(value: unknown, index: number): string {
-  const entry = value as { code?: unknown; symbol?: unknown } | null;
+  const entry = value as { code?: unknown } | null;
   const named = (text: string) => (isStorableText(text) ? `'${text}'` : JSON.stringify(text));
   if (typeof entry?.code === "string") return `set ${named(entry.code)}`;
-  if (typeof entry?.symbol === "string") return `symbol ${named(entry.symbol)}`;
   return `entry ${index + 1}`;
 }

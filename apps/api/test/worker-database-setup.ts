@@ -30,13 +30,28 @@ afterAll(() => {
 const { closeOpenTestDatabases, markDatabaseMigrated } = await import("./db");
 if (workerDatabaseUrlCreated) markDatabaseMigrated(workerDatabaseUrlCreated);
 
+const DECK_SUBMISSIONS = Symbol.for("localcardboard.deckSubmissions");
+
 // A beforeAll's cleanup runs once every afterAll and later cleanup in the file has run, so a
-// database the file closes in one of those counts as closed.
+// database or kept deck answer the file clears in one of those counts as clean.
 beforeAll(() => async () => {
+  const leaks: string[] = [];
   const open = await closeOpenTestDatabases();
   if (open.length > 0) {
-    throw new Error(
+    leaks.push(
       `Test file left ${open.length} test database(s) open; close each in its afterAll:\n${open.join("\n\n")}`,
     );
   }
+  if (DECK_SUBMISSIONS in globalThis) {
+    const { keptDeckSubmissions, resetDeckSubmissions } =
+      await import("@/lib/deck/same-submission");
+    const { answers } = keptDeckSubmissions();
+    resetDeckSubmissions();
+    if (answers > 0) {
+      leaks.push(
+        `Test file left ${answers} kept deck submission answer(s); call resetDeckSubmissions() in afterEach/afterAll`,
+      );
+    }
+  }
+  if (leaks.length > 0) throw new Error(leaks.join("\n\n"));
 });

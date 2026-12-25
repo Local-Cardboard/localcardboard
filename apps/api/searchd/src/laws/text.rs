@@ -97,33 +97,34 @@ fn looking_for_a_literal_first_never_changes_an_answer() {
     let (_dir, loaded) = open(card, stock);
     let mut next = random(67);
     let (mut read, mut literal, mut twins) = (0, 0, 0);
-    asking(&loaded, |q| {
-        for case in cases(2 * 15usize.pow(4), 300) {
-            let places: [usize; 4] = digits(case / 2, 15);
-            // The last digit stands for nothing there, at the end only.
-            let end = places.iter().position(|&at| at == 14).unwrap_or(4);
-            if places[end..].iter().any(|&at| at != 14) {
-                continue;
-            }
-            let pattern: String = places[..end].iter().map(|&at| PIECES[at]).collect();
-            let icase = case % 2 == 1;
-            let Ok(translated) = translate(&pattern, icase) else {
-                continue;
-            };
-            let Ok(engine) = Engine::compile(&translated) else {
-                continue;
-            };
-            read += 1;
-            literal += usize::from(translated.literal.is_some());
-            twins += usize::from(translated.linear_twin().is_some());
-            let answers: Vec<bool> = (texts.iter())
-                .map(|text| engine.is_match(text.as_bytes()).unwrap())
-                .collect();
-            let m = json!({ "k": "re", "src": pattern, "icase": icase, "minus": false });
+    for case in cases(2 * 15usize.pow(4), 300) {
+        let places: [usize; 4] = digits(case / 2, 15);
+        // The last digit stands for nothing there, at the end only.
+        let end = places.iter().position(|&at| at == 14).unwrap_or(4);
+        if places[end..].iter().any(|&at| at != 14) {
+            continue;
+        }
+        let pattern: String = places[..end].iter().map(|&at| PIECES[at]).collect();
+        let icase = case % 2 == 1;
+        let Ok(translated) = translate(&pattern, icase) else {
+            continue;
+        };
+        let Ok(engine) = Engine::compile(&translated) else {
+            continue;
+        };
+        read += 1;
+        literal += usize::from(translated.literal.is_some());
+        twins += usize::from(translated.linear_twin().is_some());
+        let answers: Vec<bool> = (texts.iter())
+            .map(|text| engine.is_match(text.as_bytes()).unwrap())
+            .collect();
+        let m = json!({ "k": "re", "src": pattern, "icase": icase, "minus": false });
+        // Each pattern is its own search, with a fresh pattern budget.
+        asking(&loaded, |q| {
             let op = Op::read(q, &json!({ "op": "strcol", "col": "name", "m": m })).unwrap();
             check(q, &op, &mut next, |i| tri(answers[i]));
-        }
-    });
+        });
+    }
     assert!(
         read > 30 && literal > 10 && twins > 10,
         "{read} {literal} {twins}"

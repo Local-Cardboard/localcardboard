@@ -8,7 +8,7 @@ Make a database with `createdb --template=template0 --locale=C.UTF-8`. [`db:migr
 
 Check the [data terms](data-sources.md) and [Scryfall 429 rule](data-sources.md#scryfall-and-mtgjson) before changing or running imports. `--check` downloads and reads files without a database. It cannot compare against earlier runs or stored rows, exercise safety brakes, save or publish.
 
-- [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets, symbols and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. Symbol changes alone don't. When the set list gives a set a new code before the card file does, the set's printings take the new code that night. When the card file is unchanged, `import_run.counts.setCodesUpdated` counts them.
+- [Cards](../../apps/api/src/imports/scryfall.ts) can still [refresh sets and types](../../apps/api/src/lib/scryfall/import.ts) on an `unchanged` run. Set or type changes need a full build. When the set list gives a set a new code before the card file does, the set's printings take the new code that night. When the card file is unchanged, `import_run.counts.setCodesUpdated` counts them.
 - [Tags](../../apps/api/src/imports/tags.ts) commit per file. Inspect both runs in `import_run` on exit 1. One file can succeed and publish even if the other fails.
 - [Rulings](../../apps/api/src/imports/rulings.ts) are stored by oracle ID, including cards with no printing here. A card with an odd line keeps its stored rulings unchanged, or has none if none were stored, until a file has all its lines in order. Search doesn't read rulings, so they need no build.
 - [Set symbols](../../apps/api/src/imports/set-symbols.ts) come after cards. Each one we lack is its own request, so the first run takes about six minutes. A run stops after ten problems, and the next asks for symbols that haven't failed first. The import has no `--check` and removes nothing. Search doesn't read symbols, so they need no build.
@@ -28,7 +28,7 @@ A file dated over a day ahead fails, even with `--force`, as loading it would ke
 
 | Import | When the brake stops the save |
 | --- | --- |
-| Cards | At least 5 and over 1% of present printings, sets or symbols would become missing, measured separately |
+| Cards | At least 5 and over 1% of present printings or sets would become missing, measured separately |
 | Tags | Over 5% of stored tags or taggings of that kind would go, even if others replace them |
 | Rulings | Over 5% of cards would lose all their rulings, or the file holds over 5% fewer rulings than are stored |
 | Prices | TCGplayer row count drops over 5% from the last success, or at least 10 and over 1% of current rows link to no printing, even on a first load |

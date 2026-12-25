@@ -137,8 +137,25 @@ export async function testSearch(reader: SearchDaemon, deadline: number, generat
   if (!result.ok) throw new Error(`the test search was refused as ${result.refusal}`);
 }
 
+const MOST_SHORT_TERMS = 4;
+const MOST_SHORT_WORDS = 30;
+
 const searchesPattern = ({ terms }: SearchReading) =>
   terms.some(({ form, treatment }) => form === "regex" && treatment.kind === "searched");
+
+/**
+ * One with a pattern, or with more terms than most players type. Words of a name have a limit of
+ * their own, above the longest card name's. An exact name is a term like any other.
+ */
+export function isLongSearch(reading: SearchReading): boolean {
+  const searched = reading.terms.filter(({ treatment }) => treatment.kind === "searched");
+  const words = searched.filter(({ word, exact }) => word === "name" && !exact).length;
+  return (
+    searchesPattern(reading) ||
+    searched.length - words > MOST_SHORT_TERMS ||
+    words > MOST_SHORT_WORDS
+  );
+}
 
 interface Leaf {
   p: Op;
@@ -174,6 +191,8 @@ class Query {
     const read = readText(text);
     if (!("reading" in read)) return read;
     const { reading, displayOptions } = read;
+    // Before any term is marked as ignored, as the endpoint counts them.
+    const long = isLongSearch(reading);
     let kept: SearchWarning[] = [];
     try {
       await this.markIgnoredTerms(reading);
@@ -188,6 +207,7 @@ class Query {
       const area = this.area;
       const reply = await this.send({
         op: "search",
+        long,
         today: this.today,
         hidden: this.hiddenTags,
         leaves: this.leaves,

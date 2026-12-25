@@ -15,6 +15,7 @@ import { GET as shops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
 import { closeDbs } from "@/db/client";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { inContract } from "../contract-check";
 import { hasRealPostgres } from "../db";
 import { runs } from "./runs";
@@ -57,6 +58,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  resetDeckSubmissions();
   closeSearchDaemons();
   await closeDbs();
 });

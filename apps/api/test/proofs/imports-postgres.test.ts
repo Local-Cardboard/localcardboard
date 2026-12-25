@@ -26,7 +26,7 @@ import { applyTags, TAG_STAGING } from "@/db/tags";
 import { MtgjsonTally } from "@/lib/mtgjson/csv";
 import { TYPE_CATALOGS, type TypeCatalogs } from "@/lib/scryfall/api";
 import { PrintingTally, processPrintingLine, type StagedPrinting } from "@/lib/scryfall/printings";
-import { printingShape, type ScryfallSet, type ScryfallSymbol } from "@/lib/scryfall/shapes";
+import { printingShape, type ScryfallSet } from "@/lib/scryfall/shapes";
 import { TagTally, type TagRead } from "@/lib/scryfall/tags";
 import { hasRealPostgres, resetScryfall, resetTags } from "../db";
 import { withTestDatabase } from "../import-helpers";
@@ -131,11 +131,10 @@ function readCards(lines: readonly string[]) {
 interface Night {
   cards: readonly string[] | null;
   sets?: ScryfallSet[];
-  symbols?: ScryfallSymbol[];
   newType?: string;
 }
 
-async function saveNight(tx: Db, { cards, sets = [], symbols = [], newType }: Night) {
+async function saveNight(tx: Db, { cards, sets = [], newType }: Night) {
   await forgetLastSave(tx);
   await createStaging(tx, SCRYFALL_STAGING);
   const read = cards && readCards(cards);
@@ -155,7 +154,7 @@ async function saveNight(tx: Db, { cards, sets = [], symbols = [], newType }: Ni
   ) as TypeCatalogs;
   return saveSnapshot(
     tx,
-    { sets, symbols, typeCatalogs, cardFile: read?.tally ?? null },
+    { sets, typeCatalogs, cardFile: read?.tally ?? null },
     { allowMissing: true },
   );
 }
@@ -206,20 +205,11 @@ describe("saving a night's card file, sets and types", () => {
       "a dropped set": [one],
     },
     types: { same: undefined, "a new type": "A new type" },
-    symbols: {
-      same: [],
-      "a symbol": [{ symbol: "{T}", english: "tap", represents_mana: true }],
-    },
   };
-  type Changes = [
-    keyof typeof ways.cards,
-    keyof typeof ways.sets,
-    keyof typeof ways.types,
-    keyof typeof ways.symbols,
-  ];
-  const nightOf = ([cards, sets, types, symbols]: Changes): Night => ({
+  type Changes = [keyof typeof ways.cards, keyof typeof ways.sets, keyof typeof ways.types];
+  const nightOf = ([cards, sets, types]: Changes): Night => ({
     ...{ cards: ways.cards[cards], sets: ways.sets[sets] },
-    ...{ newType: ways.types[types], symbols: ways.symbols[symbols] },
+    ...{ newType: ways.types[types] },
   });
 
   // Saves each later night on the first one's tables, twice.
@@ -235,8 +225,8 @@ describe("saving a night's card file, sets and types", () => {
         if (!refresh && changed.length > 0) wrong.push(`${what}: changed ${changed.join(", ")}`);
         const second = await saveNight(again, night);
         const moved = changedTables(saved, await searched(again));
-        const { sets, symbols, printings } = second.counts;
-        const counted = [sets, symbols, printings ?? {}].flatMap((each) => Object.values(each));
+        const { sets, printings } = second.counts;
+        const counted = [sets, printings ?? {}].flatMap((each) => Object.values(each));
         if (second.refresh || moved.length > 0 || counted.some(Boolean)) {
           wrong.push(`${what}, the second time: ${JSON.stringify(second)} ${moved.join(", ")}`);
         }
@@ -245,30 +235,27 @@ describe("saving a night's card file, sets and types", () => {
     return wrong;
   }
 
-  // Bounds: every night that differs from the first in any of these ways (224). A normal run
-  // takes six, one for each place the save looks for a change.
+  // Bounds: every night that differs from the first in any of these ways (112). A normal run
+  // takes five, one for each place the save looks for a change.
   it("asks for a search refresh whenever it changed what search reads, and changes nothing the second time", async () => {
     const keysOf = <T extends object>(of: T) => Object.keys(of) as (keyof T)[];
     const all = keysOf(ways.cards).flatMap((cards) =>
       keysOf(ways.sets).flatMap((sets) =>
-        keysOf(ways.types).flatMap((types) =>
-          keysOf(ways.symbols).map((symbols): Changes => [cards, sets, types, symbols]),
-        ),
+        keysOf(ways.types).map((types): Changes => [cards, sets, types]),
       ),
     );
-    expect(all).toHaveLength(224);
+    expect(all).toHaveLength(112);
     const some: Changes[] = [
-      ["same", "same", "same", "a symbol"],
-      ["a printing's fields", "same", "same", "same"],
-      ["a digital keyword", "same", "same", "same"],
-      ["a digital print count", "same", "same", "same"],
-      ["an unchanged card file", "a set's name", "same", "same"],
-      ["an unchanged card file", "same", "a new type", "same"],
+      ["a printing's fields", "same", "same"],
+      ["a digital keyword", "same", "same"],
+      ["a digital print count", "same", "same"],
+      ["an unchanged card file", "a set's name", "same"],
+      ["an unchanged card file", "same", "a new type"],
     ];
     const nights = (full ? all : some).map(
       (changes) => [changes.join(", "), nightOf(changes)] as const,
     );
-    const first = nightOf(["same", "same", "same", "same"]);
+    const first = nightOf(["same", "same", "same"]);
     expect(await inUndoneSession((tx) => checkNights(tx, first, nights))).toEqual([]);
   }, 300_000);
 

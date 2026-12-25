@@ -231,4 +231,4 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 - LCB-302 replaced clock-based generations with random names and limited the ordering in `NoOlderThanServed` to each path.
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 25, 2026. Reviewed the covered files at `0567896071decc65563bc0d4f062622a8afba32e`, plus the new release steps, which publish through a temporary daemon to a file of their own. `Publication.tla` gained `StartRelease`, `MoveRelease` and `ReleaseKeepsFile`. The publisher and the other models didn't change. The covered files' changes since the last sync (flavor names, a typed error for searches nested too deep, a shortcut in suggestion scores and separate workers for slow pattern searches) don't change which snapshot may answer.
+- Synced: Dec 25, 2026. Reviewed the covered files at `98ae8bf61770abd580fe12e6da01149a188e592c`, plus the plain shop distances. The models didn't change. The one covered change since the last sync (`LoadedSnapshot` no longer holds coordinates worked out ahead for each shop) doesn't change which snapshot may answer.

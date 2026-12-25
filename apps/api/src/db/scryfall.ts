@@ -6,7 +6,7 @@ import type {
   ReadingCounts,
   StagedPrinting,
 } from "@/lib/scryfall/printings";
-import type { ScryfallSet, ScryfallSymbol } from "@/lib/scryfall/shapes";
+import type { ScryfallSet } from "@/lib/scryfall/shapes";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { refreshCardNames } from "./card-names";
 import { newestSuccessWith, type ImportSave } from "./import-run";
@@ -25,11 +25,6 @@ export const SCRYFALL_STAGING = {
   sets: {
     name: "scryfall_set_staging",
     columns: { key: "uuid", data: "jsonb" },
-    primaryKey: "key",
-  },
-  symbols: {
-    name: "scryfall_symbol_staging",
-    columns: { key: "text", data: "jsonb" },
     primaryKey: "key",
   },
 } as const satisfies Record<string, StagingTable>;
@@ -58,13 +53,6 @@ const SET_TABLE: TableSpec = {
   staging: SCRYFALL_STAGING.sets.name,
 };
 
-const SYMBOL_TABLE: TableSpec = {
-  label: "symbols",
-  target: "card_symbol",
-  key: "symbol",
-  staging: SCRYFALL_STAGING.symbols.name,
-};
-
 export interface TableCounts {
   added: number;
   changed: number;
@@ -77,7 +65,6 @@ export interface TableCounts {
 export type ScryfallCounts = Partial<ReadingCounts> & {
   printings: TableCounts | null;
   sets: TableCounts;
-  symbols: TableCounts;
   brakeOverridden?: BrakeShare[];
   keywords?: number;
   digitalKept?: number;
@@ -107,7 +94,6 @@ export function stagePrintings(
 
 export interface ScryfallSnapshot {
   sets: ScryfallSet[];
-  symbols: ScryfallSymbol[];
   typeCatalogs: TypeCatalogs;
   cardFile: PrintingTally | null;
 }
@@ -122,11 +108,6 @@ export async function saveSnapshot(
     tx,
     SCRYFALL_STAGING.sets,
     snapshot.sets.map((set) => [set.id, JSON.stringify(set)]),
-  );
-  await insertRows(
-    tx,
-    SCRYFALL_STAGING.symbols,
-    snapshot.symbols.map((symbol) => [symbol.symbol, JSON.stringify(symbol)]),
   );
   const oddIds = (cardFile?.oddRecords ?? []).flatMap((odd) => (odd.id ? [odd.id] : []));
   if (cardFile) await keepSkippedPrintings(tx, oddIds);
@@ -145,7 +126,6 @@ export async function saveSnapshot(
   };
 
   const sets = await merge(SET_TABLE);
-  const symbols = await merge(SYMBOL_TABLE);
   const printings = cardFile ? await merge(PRINTING_TABLE) : null;
   const mergedChanges = [sets, printings].some(
     (table) => table && Object.values(table).some(Boolean),
@@ -173,7 +153,6 @@ export async function saveSnapshot(
   const setCodesUpdated = await takeCurrentSetCodes(tx);
   const counts = {
     sets,
-    symbols,
     printings,
     ...rebuiltCounts,
     types: await replaceTypes(tx, snapshot.typeCatalogs),

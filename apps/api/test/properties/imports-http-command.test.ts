@@ -375,7 +375,6 @@ const REPORTS = {
       digitalSkipped: n,
       withoutTcgplayerProductId: n,
       sets: n,
-      symbols: n,
       types,
       setsNotListed: fc.array(fc.constantFrom("abc", "xyz"), { maxLength: 3 }),
       peakMemoryMb: n,
@@ -383,7 +382,6 @@ const REPORTS = {
     counts: fc.record({
       printings: fc.option(table),
       sets: table,
-      symbols: table,
       types,
       keywords: fc.option(n, { nil: undefined }),
       digitalKept: fc.option(n, { nil: undefined }),
@@ -393,9 +391,9 @@ const REPORTS = {
     }),
     labels: [
       ...["file", "lines read", "kept", "repeated", "digital-only", "no TCGplayer", "odd records"],
-      ...["sets", "symbols", "types", "sets not listed"],
+      ...["sets", "types", "sets not listed"],
     ],
-    runLabels: ["printings", "sets", "symbols", "types", "keywords", "digital"],
+    runLabels: ["printings", "sets", "types", "keywords", "digital"],
   },
   "import:rulings": {
     check: fc.record({ fileUri, compressedBytes: n, rulings: n, peakMemoryMb: n }),

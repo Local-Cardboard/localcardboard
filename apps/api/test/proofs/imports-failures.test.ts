@@ -27,7 +27,6 @@ import {
   fakeScryfall,
   fixtureLines,
   fixtureSetList,
-  fixtureSymbolList,
   syntheticId,
   syntheticPrinting,
 } from "../scryfall-fixtures";
@@ -295,10 +294,6 @@ describe("text no Postgres column can store", () => {
     for (const set of spoiled(fixtureSetList.data[0]!, 1)) {
       const sets = [set, ...fixtureSetList.data.slice(1)];
       ended.add(await expectLogged(JSON.stringify(set), run({ sets })));
-    }
-    for (const symbol of spoiled(fixtureSymbolList.data[0]!, 1)) {
-      const symbols = [symbol, ...fixtureSymbolList.data.slice(1)];
-      ended.add(await expectLogged(JSON.stringify(symbol), run({ symbols })));
     }
     // Some runs go on without what is odd, and others stop.
     expect([...ended].sort()).toEqual(["failed", "succeeded"]);

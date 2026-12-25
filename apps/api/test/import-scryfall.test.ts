@@ -1,14 +1,7 @@
 import { hash } from "node:crypto";
 import { asc, eq, isNotNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import {
-  cardKeyword,
-  cardPrinting,
-  cardSet,
-  cardSymbol,
-  digitalPrinting,
-  importRun,
-} from "@/db/schema";
+import { cardKeyword, cardPrinting, cardSet, digitalPrinting, importRun } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { findWrittenCards } from "@/db/written-cards";
 import { userAgent, createHttpClient } from "@/lib/http-client";
@@ -22,13 +15,11 @@ import {
   type FakeScryfallState,
   fixtureLines,
   fixtureSetList,
-  fixtureSymbolList,
   fixtureTypeCatalogs,
   ids,
   line,
   PAPER_PRINTINGS,
   PAPER_SETS,
-  SYMBOLS,
   syntheticId,
   syntheticPrinting,
 } from "./scryfall-fixtures";
@@ -67,11 +58,9 @@ const printing = async (id: string) =>
 const sets = () => database.db.select().from(cardSet).orderBy(asc(cardSet.scryfallId));
 const setsCoded = (code: string) =>
   database.db.select().from(cardSet).where(eq(cardSet.code, code));
-const tapSymbol = async () =>
-  (await database.db.select().from(cardSymbol).where(eq(cardSymbol.symbol, "{T}")))[0];
 const stored = async () => ({ printings: await printings(), sets: await sets() });
 const runs = () => database.db.select().from(importRun).orderBy(asc(importRun.id));
-const missingCount = async (table: typeof cardPrinting | typeof cardSet | typeof cardSymbol) =>
+const missingCount = async (table: typeof cardPrinting | typeof cardSet) =>
   (await database.db.select().from(table).where(isNotNull(table.missingSince))).length;
 const keywords = async () =>
   (await database.db.select().from(cardKeyword)).map((row) => row.keyword).sort();
@@ -147,13 +136,12 @@ const accountedFor = (counts: {
   (counts.oddRecords?.length ?? 0);
 
 describe("importScryfall", () => {
-  it("loads every paper printing, set and symbol on the first run", async () => {
+  it("loads every paper printing and set on the first run", async () => {
     const result = await load(fakeScryfall());
     expect(result.status).toBe("succeeded");
     expect(result.counts).toMatchObject({
       printings: only({ added: PAPER_PRINTINGS }),
       sets: only({ added: PAPER_SETS }),
-      symbols: only({ added: SYMBOLS }),
       lines: 18,
       kept: PAPER_PRINTINGS,
       digitalSkipped: 2,
@@ -206,15 +194,8 @@ describe("importScryfall", () => {
     // Stored as objects, not as JSON text wrapped in a string.
     const kinds = await database.rows<{ kind: string }>(sql`
       SELECT DISTINCT jsonb_typeof(data) AS kind FROM card_printing
-      UNION SELECT DISTINCT jsonb_typeof(data) FROM card_set
-      UNION SELECT DISTINCT jsonb_typeof(data) FROM card_symbol`);
+      UNION SELECT DISTINCT jsonb_typeof(data) FROM card_set`);
     expect(kinds).toEqual([{ kind: "object" }]);
-
-    expect(await tapSymbol()).toMatchObject({
-      english: "tap this permanent",
-      svgUri: "https://svgs.scryfall.io/card-symbols/T.svg",
-      representsMana: false,
-    });
 
     const [logged] = await runs();
     expect(logged).toMatchObject({
@@ -298,11 +279,6 @@ describe("importScryfall", () => {
       tcgplayer_id: 3,
       icon_svg_uri: "https://svgs.scryfall.io/sets/changed.svg",
     });
-    await change("card_symbol", "symbol", "{T}", {
-      english: "tap it",
-      svg_uri: null,
-      represents_mana: true,
-    });
 
     expect(await printing(ids.bolt)).toMatchObject({
       scryfallId: ids.bolt,
@@ -326,11 +302,6 @@ describe("importScryfall", () => {
       tcgplayerId: 3,
       iconSvgUri: "https://svgs.scryfall.io/sets/changed.svg",
     });
-    expect(await tapSymbol()).toMatchObject({
-      english: "tap it",
-      svgUri: null,
-      representsMana: true,
-    });
   });
 
   it("finds the set of every printing", async () => {
@@ -349,7 +320,6 @@ describe("importScryfall", () => {
     expect((await load(fake, { force: true })).counts).toMatchObject({
       printings: nothing,
       sets: nothing,
-      symbols: nothing,
     });
     expect(await printings()).toEqual(before);
     await expectPublication(database, 1n, 1n);
@@ -385,14 +355,10 @@ describe("importScryfall", () => {
     await expectPublication(database, 3n, 3n);
   });
 
-  it("leaves an unchanged card file unread, but still refreshes sets, symbols and types, and logs the run as unchanged", async () => {
+  it("leaves an unchanged card file unread, but still refreshes sets and types, and logs the run as unchanged", async () => {
     const fake = fakeScryfall();
     await run(fake);
     const before = await printings();
-    fake.state.symbols = [
-      ...fixtureSymbolList.data,
-      { symbol: "{NEW}", english: "a new symbol", represents_mana: false, svg_uri: null },
-    ];
     fake.state.sets = fixtureSetList.data.map((set) =>
       set.code === "m11" ? { ...set, name: "Magic 2011 (renamed)" } : set,
     );
@@ -408,7 +374,6 @@ describe("importScryfall", () => {
     const counts = {
       printings: null,
       sets: only({ changed: 1 }),
-      symbols: only({ added: 1 }),
       types: expect.objectContaining({ "battle-types": 1 }),
       peakMemoryMb: expect.any(Number),
     };
@@ -602,16 +567,17 @@ describe("importScryfall", () => {
 
 // The limit itself is in safety-brake.test.ts's table.
 describe("the safety brake", () => {
-  it("doesn't trip on one vanished symbol, but does on five", async () => {
+  it("leaves sets already missing out of the share", async () => {
     const fake = await loaded();
-    const oneGone = await load(nextFile(fake, { symbols: fixtureSymbolList.data.slice(1) }));
-    expect(oneGone.counts.symbols.markedMissing).toBe(1);
+    const paper = fixtureSetList.data.filter((set) => !set.digital);
+    const oneGone = await load(nextFile(fake, { sets: paper.slice(1) }));
+    expect(oneGone.counts.sets.markedMissing).toBe(1);
 
-    expect(await run(nextFile(fake, { symbols: fixtureSymbolList.data.slice(6) }))).toMatchObject({
+    expect(await run(nextFile(fake, { sets: paper.slice(6) }))).toMatchObject({
       status: "failed",
-      error: expect.stringMatching(/^safety brake: 5 of 83 symbols/),
+      error: expect.stringMatching(/^safety brake: 5 of 15 sets/),
     });
-    expect(await missingCount(cardSymbol)).toBe(1);
+    expect(await missingCount(cardSet)).toBe(1);
   });
 
   it("stops a run that would mark 5 of 16 printings missing, changing nothing and logging what would have gone; --allow-missing lets it through", async () => {
@@ -1214,14 +1180,12 @@ describe("failures", () => {
     const fake = fakeScryfall();
     await run(fake);
     fake.state.lines = [...fixtureLines.slice(1), ...bad(11)];
-    fake.state.symbols = fixtureSymbolList.data.slice(1);
 
     expect(await run(fake, { force: true })).toMatchObject({
       status: "failed",
       error: expect.stringMatching(/more than 10 odd records.*default-cards\.jsonl line 18/),
     });
     expect(await missingCount(cardPrinting)).toBe(0);
-    expect(await missingCount(cardSymbol)).toBe(0);
     const [, failed] = await runs();
     expect((failed?.counts as { oddRecords: unknown[] }).oddRecords).toHaveLength(11);
   });
@@ -1252,8 +1216,8 @@ describe("failures", () => {
 });
 
 // Postgres's jsonb refuses U+0000 and half of a surrogate pair wherever they are, in a
-// key as in a string. A printing holding one is an odd record; a set, symbol, type or
-// listing holding one fails the run, as those lists have no odd records.
+// key as in a string. A printing holding one is an odd record; a set, type or listing
+// holding one fails the run, as those lists have no odd records.
 describe("text Postgres can't store", () => {
   const refused = "has U+0000 or half of a surrogate pair, which Postgres can't store";
   const unstorable = [
@@ -1401,7 +1365,6 @@ describe("--check", () => {
         { file: "default-cards.jsonl", line: 21, problem: expect.stringMatching(/^id: /) },
       ],
       sets: PAPER_SETS,
-      symbols: SYMBOLS,
       types: TYPE_COUNTS,
       setsNotListed: ["aaa", "zzz"],
     });
@@ -1411,7 +1374,6 @@ describe("--check", () => {
     expect(fake.requests.map((request) => request.url)).toEqual([
       "https://api.scryfall.com/bulk-data/default_cards",
       "https://api.scryfall.com/sets",
-      "https://api.scryfall.com/symbology",
       ...TYPE_CATALOGS.map((name) => `https://api.scryfall.com/catalog/${name}`),
       report.fileUri,
     ]);

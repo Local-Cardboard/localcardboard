@@ -42,7 +42,8 @@ const phrase = fc
     text: fc.constantFrom(PHRASE, TOOLS_PHRASE),
     capitals: fc.array(fc.boolean(), { minLength: 5, maxLength: 5 }),
     gap: fc.constantFrom(" ", "\n", "  \n"),
-    dropped: fc.option(fc.nat(9)),
+    // Null half the time, so PHRASE is often whole; fc.option's default leaves it whole only 1 time in 6.
+    dropped: fc.option(fc.nat(9), { freq: 2 }),
   })
   .map(({ text, capitals, gap, dropped }) => {
     const words = text.split(" ");

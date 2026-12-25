@@ -684,6 +684,8 @@ export const cardSet = pgTable(
   ],
 );
 
+// Nothing reads or writes this. It stays so that a rollback to a release whose card import
+// still saves symbols works (LCB-506).
 export const cardSymbol = pgTable("card_symbol", {
   symbol: text()
     .primaryKey()

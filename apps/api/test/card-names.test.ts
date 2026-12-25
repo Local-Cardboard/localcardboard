@@ -101,7 +101,7 @@ function nextFile(fake: ReturnType<typeof fakeScryfall>, lines: string[]) {
 }
 
 async function load(lines: string[]) {
-  const fake = fakeScryfall({ lines, sets, symbols: [] });
+  const fake = fakeScryfall({ lines, sets });
   const outcome = await importRun(fake);
   if (outcome.status !== "succeeded") throw new Error(`import ${outcome.status}`);
   return fake;

@@ -311,7 +311,6 @@ const clientFor = (fake: ReturnType<typeof fakeScryfall>) =>
 const quickScryfall = (state: Parameters<typeof fakeScryfall>[0]) =>
   fakeScryfall({
     sets: fixtureSetList.data.filter(({ code }) => code === "m11" || code === "m21"),
-    symbols: [],
     catalogs: Object.fromEntries(
       Object.entries(fixtureTypeCatalogs).map(([name, { data }]) => [
         name,

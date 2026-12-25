@@ -2,10 +2,12 @@ import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import nextConfig from "../../next.config";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { readJsonBody } from "@/lib/json-body";
 import { runs } from "./runs";
 
 afterEach(() => {
+  resetDeckSubmissions();
   vi.unstubAllEnvs();
 });
 

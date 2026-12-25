@@ -10,6 +10,7 @@ import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
 import { visitorFrom } from "@/lib/visitor";
 import { within } from "./daemon-connection";
+import { isLongSearch } from "./daemon-search";
 import {
   lastPage,
   searchWithTimeLimit,
@@ -25,8 +26,6 @@ const DAEMON_SLOTS = 24;
 const POSTGRES_SLOTS = 4;
 const MAX_WAIT_MS = 4_000;
 const MAX_WAITING = 480;
-const MOST_SHORT_TERMS = 4;
-const MOST_SHORT_WORDS = 30;
 // One visitor's searches at a time on the daemon. A long search, or any while Postgres answers
 // some, runs alone. The rest wait their turn.
 const SLOTS_PER_VISITOR = 6;
@@ -118,20 +117,6 @@ async function visitorTurn(
   return { visitor, searching: false, end };
 }
 
-// One with a pattern, or with more terms than most players type. Words of a name have a limit
-// of their own, above the longest card name's. An exact name is a term like any other.
-function isLong(text: string): boolean {
-  const read = readText(text);
-  if (!("reading" in read)) return false;
-  const searched = read.reading.terms.filter(({ treatment }) => treatment.kind === "searched");
-  const words = searched.filter(({ word, exact }) => word === "name" && !exact).length;
-  return (
-    searched.some(({ form }) => form === "regex") ||
-    searched.length - words > MOST_SHORT_TERMS ||
-    words > MOST_SHORT_WORDS
-  );
-}
-
 const busyAnswer = () =>
   refuse({
     refusal: "busy",
@@ -160,7 +145,8 @@ export async function answerSearch(
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return refuse({ refusal: "bad-request", message: asked.error });
   const started = performance.now();
-  const long = isLong(asked.text);
+  const read = readText(asked.text);
+  const long = "reading" in read && isLongSearch(read.reading);
   const slots = long ? longSlots : otherSlots;
   const from = long ? longSearchDb(db) : db;
   const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
