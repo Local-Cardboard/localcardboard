@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
@@ -14,6 +16,7 @@ import {
   databaseName,
   LOCAL_SOCKET_DIRECTORY,
   MAX_DATABASE_NAME_BYTES,
+  MIGRATED_TEMPLATE_PREFIX,
   staleTestDatabases,
   type TestDatabaseChoice,
 } from "./test-database.js";
@@ -104,6 +107,46 @@ export function templateDatabaseName(base: string): string {
   return databaseName(new URL(templateUrl(base)));
 }
 
+// Stable digest of every Drizzle migration file so local Postgres runs can reuse one
+// pre-migrated template database across runs until migrations change.
+export function migrationsDigest(migrationsFolder: string): string | undefined {
+  if (!existsSync(migrationsFolder)) return undefined;
+  const entries = readdirSync(migrationsFolder, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (entries.length === 0) return undefined;
+  const hash = createHash("sha256");
+  let counted = 0;
+  for (const entry of entries) {
+    const sqlPath = join(migrationsFolder, entry.name, "migration.sql");
+    if (!existsSync(sqlPath)) continue;
+    hash.update(entry.name).update("\0").update(readFileSync(sqlPath)).update("\0");
+    counted++;
+  }
+  return counted > 0 ? hash.digest("hex").slice(0, 24) : undefined;
+}
+
+export function cachedTemplateDatabaseName(root: string): string | undefined {
+  const digest = migrationsDigest(join(root, "drizzle"));
+  return digest ? `${MIGRATED_TEMPLATE_PREFIX}${digest}` : undefined;
+}
+
+async function ensureCachedTemplate(base: string, root: string, cachedName: string): Promise<void> {
+  let exists = false;
+  await onBase(base, async (sql) => {
+    const [found] = await sql`SELECT 1 FROM pg_database WHERE datname = ${cachedName}`;
+    exists = Boolean(found);
+  });
+  if (exists) return;
+  // Migrate into this run's _w0 first, then rename atomically so an interrupted migration
+  // never leaves a half-migrated cached template behind.
+  await migrateTemplate(base, root);
+  const staging = templateDatabaseName(base);
+  await onBase(base, async (sql) => {
+    await sql`ALTER DATABASE ${sql.identifier(staging)} RENAME TO ${sql.identifier(cachedName)}`;
+  });
+}
+
 // Vitest's project root holds the backend migrations, even when it's below the Git root.
 async function migrateTemplate(base: string, root: string): Promise<void> {
   const url = templateUrl(base);
@@ -188,7 +231,11 @@ export function listedCheckouts(root: string): string[] | undefined {
 // A run killed before its teardown leaves its databases, and only a later run in the same
 // folder drops them, so a removed worktree's stay for good (LOC-133). The run holding the
 // local Postgres lock drops those, as no other run is going.
-export async function dropStaleTestDatabases(base: string, root: string): Promise<void> {
+export async function dropStaleTestDatabases(
+  base: string,
+  root: string,
+  activeTemplate?: string,
+): Promise<void> {
   const checkouts = listedCheckouts(root);
   if (!checkouts) {
     process.stderr.write(
@@ -200,7 +247,7 @@ export async function dropStaleTestDatabases(base: string, root: string): Promis
     const owned = await sql<{ datname: string }[]>`
       SELECT datname FROM pg_database WHERE pg_get_userbyid(datdba) = current_user`;
     const names = owned.map(({ datname }) => datname);
-    const stale = staleTestDatabases(names, checkouts, databaseName(new URL(base)));
+    const stale = staleTestDatabases(names, checkouts, databaseName(new URL(base)), activeTemplate);
     if (stale.length === 0) return;
     process.stderr.write(`Dropping test databases of removed checkouts: ${stale.join(", ")}\n`);
     for (const name of stale) await dropDatabase(sql, name);
@@ -228,8 +275,11 @@ export default async function setup(project: TestProject) {
     }
   }
   const lock = local ? await acquireLocalPostgresLock() : undefined;
+  const previousTemplate = process.env.LCB_TEST_TEMPLATE_DB;
   const teardown = async () => {
     try {
+      if (previousTemplate === undefined) delete process.env.LCB_TEST_TEMPLATE_DB;
+      else process.env.LCB_TEST_TEMPLATE_DB = previousTemplate;
       await dropWorkerDatabases(base);
       if (testDatabase.kind === "local") await dropLocalBase(base);
     } finally {
@@ -239,8 +289,18 @@ export default async function setup(project: TestProject) {
   try {
     if (testDatabase.kind === "local") await createLocalBase(base);
     await dropWorkerDatabases(base);
-    if (lock?.held) await dropStaleTestDatabases(base, project.config.root);
-    await migrateTemplate(base, project.config.root);
+    const cachedTemplate =
+      testDatabase.kind === "local" && lock?.held
+        ? cachedTemplateDatabaseName(project.config.root)
+        : undefined;
+    if (lock?.held) await dropStaleTestDatabases(base, project.config.root, cachedTemplate);
+    if (cachedTemplate) {
+      await ensureCachedTemplate(base, project.config.root, cachedTemplate);
+      process.env.LCB_TEST_TEMPLATE_DB = cachedTemplate;
+    } else {
+      delete process.env.LCB_TEST_TEMPLATE_DB;
+      await migrateTemplate(base, project.config.root);
+    }
   } catch (error) {
     // A migration that fails here would leave the template and a local base behind. Throws
     // the first error, as a setup that failed earlier may have made no base to drop.

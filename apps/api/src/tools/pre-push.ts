@@ -109,12 +109,46 @@ function bin(name: string): string {
   return path;
 }
 
-function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks: Check[] } {
+// Changes confined to one app check only that app, matching .github/workflows/ci.yml.
+const SHARED_CONTRACT = new Set([
+  "apps/api/src/lib/contract.ts",
+  "apps/api/src/tools/contract-types.ts",
+]);
+
+function checkTargets(
+  changed: Set<string> | "all",
+  apiDir: string,
+  webDir: string,
+): { checkApi: boolean; checkWeb: boolean } {
+  if (!webDir) return { checkApi: true, checkWeb: false };
+  if (changed === "all" || apiDir !== "apps/api") return { checkApi: true, checkWeb: true };
+  let checkApi = false;
+  let checkWeb = false;
+  for (const path of changed) {
+    if (!isCode(path)) continue;
+    if (SHARED_CONTRACT.has(path)) return { checkApi: true, checkWeb: true };
+    if (path.startsWith("apps/web/")) checkWeb = true;
+    else if (path.startsWith("apps/api/")) checkApi = true;
+    else return { checkApi: true, checkWeb: true };
+  }
+  return { checkApi, checkWeb };
+}
+
+function chooseChecks(
+  changed: Set<string> | "all",
+  apiDir: string,
+  webDir: string,
+): { typegen: string[]; checks: Check[] } {
   const all = changed === "all";
   const paths = all ? [] : [...changed];
   const settings = paths.map((path) => path.replace(/^(?:apps|packages)\/[^/]+\//, ""));
   const present = paths.filter((path) => existsSync(path));
   const code = all || paths.some(isCode);
+  const { checkApi, checkWeb } = code
+    ? checkTargets(changed, apiDir, webDir)
+    : { checkApi: false, checkWeb: false };
+  const apiOnly = Boolean(webDir) && checkApi && !checkWeb;
+  const webOnly = checkWeb && !checkApi;
   const checks: Check[] = [];
 
   if (all || settings.some((path) => FORMAT_SETTINGS.has(path))) {
@@ -129,7 +163,8 @@ function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks:
 
   const lint = ["--type-aware", "--max-warnings", "0"];
   if (all || settings.some((path) => TYPESCRIPT.test(path) || LINT_SETTINGS.has(path))) {
-    checks.push({ name: "lint", command: bin("oxlint"), args: lint });
+    const scopeArgs = apiOnly ? ["--ignore-pattern", "apps/web"] : webOnly ? ["apps/web"] : [];
+    checks.push({ name: "lint", command: bin("oxlint"), args: [...lint, ...scopeArgs] });
   } else {
     const scripts = present.filter((path) => JAVASCRIPT.test(path));
     if (scripts.length > 0) {
@@ -141,24 +176,43 @@ function chooseChecks(changed: Set<string> | "all"): { typegen: boolean; checks:
     }
   }
 
+  const typegen: string[] = [];
   if (code) {
     const args = ["check", "--no-script"];
-    checks.push({ name: "typecheck", command: "bun", args });
-    for (const project of projects) {
+    // API proof tests import website modules (e.g. loadCard, listingsOf), so web-only pushes
+    // still run API typegen and typecheck (~0.3 s) while lint and knip stay scoped to apps/web.
+    if (checkApi || checkWeb) {
+      typegen.push(apiDir || ".");
+      checks.push({ name: "typecheck", command: "bun", args });
+      if (apiDir) {
+        checks.push({
+          name: `typecheck ${apiDir}`,
+          command: "bun",
+          args: [...args, "--project", apiDir],
+        });
+      }
+    }
+    if (checkWeb) {
+      typegen.push(webDir);
       checks.push({
-        name: `typecheck ${project}`,
+        name: `typecheck ${webDir}`,
         command: "bun",
-        args: [...args, "--project", project],
+        args: [...args, "--project", webDir],
       });
     }
-    checks.push({ name: "knip", command: bin("knip"), args: ["--no-progress"] });
+    const workspace = apiOnly
+      ? ["--workspace", "!apps/web"]
+      : webOnly
+        ? ["--workspace", "apps/web"]
+        : [];
+    checks.push({ name: "knip", command: bin("knip"), args: ["--no-progress", ...workspace] });
     checks.push({
       name: "knip:production",
       command: bin("knip"),
-      args: ["--production", "--no-progress"],
+      args: ["--production", "--no-progress", ...workspace],
     });
   }
-  return { typegen: code, checks };
+  return { typegen, checks };
 }
 
 function run(
@@ -190,9 +244,8 @@ process.chdir(git("rev-parse", "--show-toplevel").trim());
 const api = relative(process.cwd(), join(import.meta.dirname, "../.."));
 // By any tracked file, so deleting only the website's package.json fails its checks.
 const web = tryGit("ls-files", "--", "apps/web") ? "apps/web" : "";
-const projects = [api, web].filter(Boolean);
 const changed = changedPaths(parsePushedRefs(readFileSync(0, "utf8")), remote);
-const { typegen, checks } = chooseChecks(changed);
+const { typegen, checks } = chooseChecks(changed, api, web);
 if (checks.length === 0) {
   console.log("pre-push: nothing to check.");
   process.exit(0);
@@ -212,13 +265,20 @@ const names = checks.map((check) => check.name).join(", ");
 console.log(`pre-push: ${names} on ${scope}`);
 // Bun and Oxlint's type-aware rules read the route types next typegen writes.
 const results = [];
-if (typegen) {
+if (typegen.length > 0) {
   // With CI set, next typegen reports a package it finds incomplete and never installs one.
   const next = { command: bin("next"), env: { CI: "1" } };
   results.push(
-    await run({ ...next, name: "next typegen", args: api ? ["typegen", api] : ["typegen"] }),
+    ...(await Promise.all(
+      typegen.map((target) =>
+        run({
+          ...next,
+          name: target === web ? "web typegen" : "next typegen",
+          args: target === "." ? ["typegen"] : ["typegen", target],
+        }),
+      ),
+    )),
   );
-  if (web) results.push(await run({ ...next, name: "web typegen", args: ["typegen", web] }));
 }
 if (results.every((result) => result.ok)) results.push(...(await Promise.all(checks.map(run))));
 for (const { check, ok, output, seconds } of results) {

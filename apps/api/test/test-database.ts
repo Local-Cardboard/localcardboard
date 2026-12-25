@@ -19,6 +19,7 @@ export const LOCAL_SOCKET = `${LOCAL_SOCKET_DIRECTORY}/.s.PGSQL.5432`;
 export const MAX_DATABASE_NAME_BYTES = 63;
 const MAX_BASE_NAME = MAX_DATABASE_NAME_BYTES - 4;
 const PREFIX = "lcb_test_";
+export const MIGRATED_TEMPLATE_PREFIX = `${PREFIX}tpl_`;
 
 function folderDatabaseName(root: string): string {
   const safe = basename(root)
@@ -45,9 +46,11 @@ export function staleTestDatabases(
   databases: string[],
   checkouts: string[],
   runningBase: string,
+  activeTemplate?: string,
 ): string[] {
   const kept = new Set([
     runningBase,
+    ...(activeTemplate ? [activeTemplate] : []),
     ...checkouts.map(localBaseDatabaseName),
     ...checkouts.map(folderDatabaseName), // Older worktrees still use the folder alone.
   ]);

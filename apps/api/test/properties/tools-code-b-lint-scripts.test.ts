@@ -151,19 +151,32 @@ describe("a page's route types, which the lint rules about promises need", SLOW,
       ],
     ];
     const UNLINTED = ["README.md", "apps/web/app/theme.css", "docs/new.md"];
+    const expectedAppsFor = (paths: string[]) => {
+      let api = false;
+      let web = false;
+      for (const path of paths) {
+        if (/\.md$/i.test(path)) continue;
+        if (path.startsWith("apps/web/")) web = true;
+        else if (path.startsWith("apps/api/")) api = true;
+        else return APPS;
+      }
+      // Web-only pushes also run API typegen + typecheck because API proof tests import apps/web.
+      return web ? APPS : api ? ["apps/api"] : [];
+    };
     fc.assert(
       fc.property(
         fc.subarray(LINTED, { minLength: 1, maxLength: 3 }),
         fc.subarray(UNLINTED),
         fc.constantFrom("none", "none", ...APPS),
         (linted, others, fails) => {
-          for (const path of [...linted, ...others]) write(path, `new ${path}\n`);
+          const allPaths = [...linted, ...others];
+          for (const path of allPaths) write(path, `new ${path}\n`);
           git("add", "-A");
           git("commit", "-qm", "change");
           const refs = `refs/heads/new ${git("rev-parse", "HEAD")} refs/heads/new ${start}\n`;
           try {
             const pushed = run("/bin/sh", ["tools/git-hooks/pre-push", "origin"], fails, refs);
-            expectTypesFirst(pushed, "oxlint --type-aware", APPS, fails);
+            expectTypesFirst(pushed, "oxlint --type-aware", expectedAppsFor(allPaths), fails);
           } finally {
             git("reset", "-q", "--hard", start);
           }
@@ -174,6 +187,9 @@ describe("a page's route types, which the lint rules about promises need", SLOW,
         examples: [
           [["apps/web/app/page.tsx"], [], "none"],
           [["apps/api/src/app/new/page.tsx"], ["README.md"], "apps/web"],
+          [["apps/api/src/app/new/page.tsx"], ["README.md"], "apps/api"],
+          [["apps/web/app/page.tsx"], ["README.md"], "apps/web"],
+          [["oxlint.config.ts"], [], "apps/web"],
         ],
       },
     );
