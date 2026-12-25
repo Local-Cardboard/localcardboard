@@ -14,6 +14,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
+    "incremental": true,
     "esModuleInterop": true
   },
   "include": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", ".github/**/*", ".agents/**/*"],

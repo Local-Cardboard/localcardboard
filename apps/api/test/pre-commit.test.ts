@@ -257,3 +257,80 @@ describe("hooks installed by another worktree", () => {
     expect(hookPath("pre-push")).toBe(join(realpathSync(dir), "repo/.git/lcb-hooks/pre-push"));
   });
 });
+
+describe("fast-path tools/pre-commit.ts", () => {
+  function setupFastCheckout() {
+    const env = gitFixtureEnv();
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: checkout, env });
+    install([...DEPENDENCIES, ".bin/oxfmt", ".bin/oxlint"]);
+    for (const file of [
+      "tools/git-hooks/pre-commit",
+      "tools/pre-commit.ts",
+      "tools/ensure-typegen.ts",
+      ".oxfmtrc.jsonc",
+    ]) {
+      mkdirSync(dirname(join(checkout, file)), { recursive: true });
+      cpSync(join(root, file), join(checkout, file));
+    }
+    write("apps/api/src/tools/pre-push.ts", "export {};\n");
+    write("apps/web/package.json", "{}\n");
+    write(
+      "tools/check-guides.ts",
+      `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(called)}, "guides\\n");\n`,
+    );
+    write(".gitignore", "node_modules/\n");
+    write("README.md", "# Title\n");
+    write("apps/api/src/lib/a.ts", "export const a = 1;\n");
+    write("apps/web/app/page.tsx", "export default function P() { return null; }\n");
+    git("add", "-A");
+    git("commit", "--no-verify", "-qm", "base");
+    return { git };
+  }
+
+  function runFastCommit() {
+    rmSync(called, { force: true });
+    const result = runHook("pre-commit");
+    const log = existsSync(called) ? readFileSync(called, "utf8").trim().split(/ *\n/) : [];
+    return { ...result, log };
+  }
+
+  it("skips typegen, lint-staged, oxlint, and oxfmt on docs-only commits while running check-guides", () => {
+    const { git } = setupFastCheckout();
+    write("README.md", "# Updated\n");
+    git("add", "README.md");
+    const result = runFastCommit();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.log).toEqual(["guides"]);
+  });
+
+  it("runs direct oxfmt and oxlint in parallel for clean-staged API edits without lint-staged or guides", () => {
+    const { git } = setupFastCheckout();
+    write("apps/api/src/lib/a.ts", "export const a = 2;\n");
+    git("add", "apps/api/src/lib/a.ts");
+    const result = runFastCommit();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.log[0]).toBe(".bin/next typegen apps/api");
+    expect(result.log.slice(1).toSorted()).toEqual([
+      ".bin/oxfmt --check --no-error-on-unmatched-pattern apps/api/src/lib/a.ts",
+      ".bin/oxlint --type-aware --max-warnings 0 --no-error-on-unmatched-pattern apps/api/src/lib/a.ts",
+    ]);
+  });
+
+  it("runs check-guides when any code file is deleted or renamed", () => {
+    const { git } = setupFastCheckout();
+    git("rm", "-q", "apps/api/src/lib/a.ts");
+    const result = runFastCommit();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.log).toContain("guides");
+  });
+
+  it("falls back to lint-staged whenever a staged file also has unstaged edits", () => {
+    const { git } = setupFastCheckout();
+    write("apps/api/src/lib/a.ts", "export const a = 2;\n");
+    git("add", "apps/api/src/lib/a.ts");
+    write("apps/api/src/lib/a.ts", "export const a = 3;\n");
+    const result = runFastCommit();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.log).toEqual([".bin/next typegen apps/api", ".bin/lint-staged"]);
+  });
+});

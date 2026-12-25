@@ -5,7 +5,7 @@
       "entry": [
         "docs/api/card-trip.ts!",
         ".github/dev-sync-alert.ts!",
-        "tools/{check-guides,install-git-hooks,linear-skill-hook}.ts!",
+        "tools/{check-guides,ensure-typegen,install-git-hooks,linear-skill-hook,pre-commit,run-lint,run-typecheck}.ts!",
         "deploy/dev/check.mjs!",
         "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load,idle-post,alert-receiver}.mjs!",
       ],
@@ -13,6 +13,7 @@
         "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!",
         "!.agents/skills/**",
         "!.agents/skills/**!",
+        "!tools/lint/oxlint-shared.ts!",
       ],
     },
     "apps/api": {

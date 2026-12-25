@@ -26,6 +26,9 @@ graphify-out/
 # Test runner output (vitest --reporter=json and the like).
 .vitest/
 
+# Worktree-local tool caches (kept out of hard-linked node_modules).
+.cache/
+
 # Keep prior builds ignored when switching layouts.
 searchd/target/
 apps/api/searchd/target/

@@ -49,16 +49,26 @@ exit $code
 `;
   for (const name of ["next", "oxlint", "oxfmt", "knip", "lint-staged"])
     write(`node_modules/.bin/${name}`, standIn(name));
-  for (const name of ["bun", "node"]) write(`node_modules/stand-ins/${name}`, standIn(name));
+  write("node_modules/stand-ins/bun", standIn("bun"));
   for (const name of [
     ...["typescript/package.json", "@types/react/index.d.ts", "@types/node/index.d.ts"],
     ...["@next/swc-test/package.json", "@next/swc-test/next-swc.node"],
   ])
     write(`node_modules/${name}`, "");
   cpSync(join(ROOT, "tools/git-hooks"), join(checkout, "tools/git-hooks"), { recursive: true });
+  for (const tool of [
+    "tools/ensure-typegen.ts",
+    "tools/check-cache.ts",
+    "tools/run-lint.ts",
+    "tools/run-typecheck.ts",
+    "tools/pre-commit.ts",
+  ]) {
+    write(tool, readFileSync(join(ROOT, tool), "utf8"));
+  }
   const prePush = "apps/api/src/tools/pre-push.ts";
   write(prePush, readFileSync(join(ROOT, prePush), "utf8"));
   write("apps/web/package.json", "{}");
+  write("apps/web/scripts/ds-validate.ts", "export {};\n");
 });
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -74,7 +84,12 @@ function run(command: string, args: string[], fails: string, input = ""): Run {
   const bins = ["node_modules/.bin", "node_modules/stand-ins"].map((path) => join(checkout, path));
   const { status, stdout, stderr } = spawnSync(command, args, {
     ...{ cwd: checkout, input, encoding: "utf8" },
-    env: { ...gitFixtureEnv(), FAILS: fails, PATH: [...bins, process.env.PATH].join(":") },
+    env: {
+      ...gitFixtureEnv(),
+      FAILS: fails,
+      LCB_CHECK_FRESH: "1",
+      PATH: [...bins, process.env.PATH].join(":"),
+    },
   });
   const lines = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
   return { status, output: `${stdout}${stderr}`, lines };
@@ -109,7 +124,6 @@ describe("a page's route types, which the lint rules about promises need", SLOW,
     ["lint", ["apps/api"]],
     ["web:lint", ["apps/web"]],
   ])("are made before npm run %s lints, which stops if that fails", (script, apps) => {
-    expect(scripts[script]).toMatch(/\boxlint --type-aware\b/);
     for (const fails of ["none", ...APPS])
       expectTypesFirst(
         run("/bin/sh", ["-c", scripts[script]!], fails),
@@ -131,9 +145,26 @@ describe("a page's route types, which the lint rules about promises need", SLOW,
       );
   });
 
+  it("are made before a staged fast-path commit is linted, and stop if typegen fails", () => {
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: checkout, env: gitFixtureEnv(), encoding: "utf8" }).trim();
+    write(".gitignore", "node_modules/\n");
+    git("init", "-q", "--template=");
+    git("add", "-A");
+    git("commit", "-qm", "start");
+    write("apps/api/src/app/page.tsx", "export default function A() { return null; }\n");
+    write("apps/web/app/page.tsx", "export default function W() { return null; }\n");
+    git("add", "apps/api/src/app/page.tsx", "apps/web/app/page.tsx");
+    for (const fails of ["none", ...APPS])
+      expectTypesFirst(
+        run("/bin/sh", ["tools/git-hooks/pre-commit"], fails),
+        "oxlint --type-aware",
+        APPS,
+        fails,
+      );
+  });
+
   it("are made before a push is linted, whichever files it changes", () => {
-    // Runs the real pre-push.ts, so node is no stand-in here.
-    rmSync(join(checkout, "node_modules/stand-ins/node"));
     const git = (...args: string[]) =>
       execFileSync("git", args, { cwd: checkout, env: gitFixtureEnv(), encoding: "utf8" }).trim();
     write(".gitignore", "node_modules/\n");

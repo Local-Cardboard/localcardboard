@@ -127,6 +127,8 @@ describe("the kitchen sink", () => {
     vi.stubEnv("NODE_ENV", "development");
     expect(KitchenSink()).toBeTruthy();
     // `next build` sets production for every page, whatever is in the environment.
-    expect(JSON.parse(read("package.json"))).toMatchObject({ scripts: { build: "next build" } });
+    expect(JSON.parse(read("package.json"))).toMatchObject({
+      scripts: { build: expect.stringMatching(/^(?:NEXT_TELEMETRY_DISABLED=1 )?next build$/) },
+    });
   });
 });

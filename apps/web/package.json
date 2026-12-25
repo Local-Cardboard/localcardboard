@@ -5,10 +5,10 @@
   "scripts": {
     "dev": "next dev -H 127.0.0.1 -p 3001",
     "lint": "cd ../.. && npm run web:lint",
-    "typecheck": "next typegen && bun check --no-script",
+    "typecheck": "node ../../tools/ensure-typegen.ts apps/web && bun check --no-script",
     "test": "vitest run",
     "theme": "node scripts/ds-theme.ts",
-    "build": "next build",
+    "build": "NEXT_TELEMETRY_DISABLED=1 next build",
     "start": "next start -H 127.0.0.1 -p 3001"
   },
   "dependencies": {
