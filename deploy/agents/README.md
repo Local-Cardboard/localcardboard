@@ -38,6 +38,16 @@ T3 Code runs as the `t3code.service` user service and listens on `127.0.0.1` onl
 
 If the load average stays above the number of CPUs, lower them.
 
+## Security updates
+
+Security updates install by themselves, but they don't restart Postgres, as that would end the test runs going. Postgres keeps its old libraries until it restarts, and new versions of Postgres itself wait for you. After booting the server and before starting agents, or once they are done, apply both and reboot:
+
+```sh
+ssh root@SERVER 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && reboot'
+```
+
+The reboot stops every agent. Automatic updates leave T3 Code and its agents running, on the old libraries until then.
+
 ## End a session
 
 Push every branch first. As `agent`, list worktrees with uncommitted files, commits that are on no remote (those of detached worktrees too) and stashes. No output means nothing is left behind:

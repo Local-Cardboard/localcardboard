@@ -33,7 +33,16 @@ apt-get update -q
 apt-get install -yq --no-install-recommends \
   build-essential ca-certificates curl dbus-user-session gh git iproute2 jq libatomic1 libpam-systemd \
   openssh-server pkg-config \
-  postgresql-18 postgresql-18-postgis-3 procps ripgrep rsync shellcheck sudo ufw unzip util-linux xz-utils
+  needrestart postgresql-18 postgresql-18-postgis-3 procps ripgrep rsync shellcheck sudo ufw \
+  unattended-upgrades unzip util-linux xz-utils
+
+step "Security updates"
+# Updates still install by themselves, but restarting Postgres would end the test runs going.
+# needrestart restarts it after a library update, and its own packages stop it to upgrade.
+install -d /etc/needrestart/conf.d
+# shellcheck disable=SC2016  # Perl's variable, not the shell's
+echo '$nrconf{override_rc}{qr(^postgresql)} = 0;' >/etc/needrestart/conf.d/60-localcardboard.conf
+echo 'Unattended-Upgrade::Package-Blacklist { "^postgresql-"; };' >/etc/apt/apt.conf.d/60localcardboard
 
 step "The $AGENT account"
 id "$AGENT" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$AGENT"
