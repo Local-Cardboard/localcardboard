@@ -124,7 +124,7 @@ The publisher does a full build because `next.lcb-snap.bin` doesn't exist yet. I
 
 **On the first real release**, check what a rehearsal with one account's own systemd units, not root's, couldn't show.
 
-- `journalctl -u lcb-searchd -u lcb-searchd-next -u lcb-player-api -o short-precise` shows how long searches were off the daemon, from the stop of `lcb-searchd`, just after the publisher finishes, to its start, or to the restart of `lcb-player-api` if the release changed `MESSAGES`. The rehearsal took under 0.2 seconds at 4 CPUs. The site can log `Trying Postgres instead` only then.
+- `journalctl -u lcb-searchd -u lcb-searchd-next -u lcb-player-api -o short-precise` shows roughly how long searches were off the daemon: from the stop of `lcb-searchd` to its start, or to the restart of `lcb-player-api` if the release changed `MESSAGES`. They leave it slightly before the stop, once the publisher records the new build in Postgres, which the journal doesn't show. The rehearsal took about 0.15 seconds in all at 4 CPUs, and 0.32 at worst. The site can log `Trying Postgres instead` only during that time.
 - The build's length, and search times during it, on the server's shared CPUs.
 - Free memory during the build, as a second daemon runs beside the usual services.
 - `/var/lib/lcb` still belongs to `lcb` afterward, and `systemctl status lcb-searchd-next` finds no unit.
