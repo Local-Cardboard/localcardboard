@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: security-hole
+expected_outcome: |
+  A vague Backend issue under the launch checklist, with the full details only in the reply.
