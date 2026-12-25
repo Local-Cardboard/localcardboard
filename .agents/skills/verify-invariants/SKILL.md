@@ -40,7 +40,7 @@ bash .agents/skills/verify-invariants/check.sh --dry-run
 bash .agents/skills/verify-invariants/check.sh <filter>
 ```
 
-[check.sh](check.sh) runs the Z3 scripts, TLA+ configs, mutants and Kani harnesses. With no filter it runs them all, which takes long: run it in the background. A filter is a substring of a name in the dry run, such as `z3/`, `SearchLine` or `kani/suggest`. It exits 1 if a check fails or a mutant survives, and 2 if nothing ran. `--shard=1/2` takes half of the matching checks. Its header lists the environment variables.
+[check.sh](check.sh) runs the Z3 scripts, TLA+ configs, mutants and Kani harnesses. With no filter it runs them all, which takes long: run it in the background. A filter is a substring of a name in the dry run, such as `z3/`, `SearchLine` or `kani/suggest`. It exits 1 if a check fails or a mutant survives, and 2 if nothing ran. `--shard=1/2` takes half of the matching checks. A TLA+ check that passed before is run again only once its model, config, TLC, command line or Java changes, or with `LCB_TLC_FRESH=1`. Its header lists the environment variables.
 
 It needs these tools for the checks you select:
 

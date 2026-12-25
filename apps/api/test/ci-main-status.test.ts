@@ -91,7 +91,7 @@ it.each([
     expect(output).toContain(state);
     expect(output).toContain(sha);
     expect(output).toContain(link);
-    expect(output).toMatch(/recheck/i);
+    expect(output).toContain("merge queue");
   }
 });
 

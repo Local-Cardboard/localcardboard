@@ -26,6 +26,8 @@ Check the run folder and database. `MISSING` (exit 1) is normal before first lau
 $V launch --daemon --web
 ```
 
+While the dev site is connected to `localcardboard`, the first launch after its data changes takes about a minute and keeps a second copy, `lcb_verify_kept_<hash>`. Later launches clone that copy in under a second. It belongs to every run, so leave it alone. A write made in the 20 seconds before launch can be missing, or an older one if another Postgres role's session is still in a transaction.
+
 Start each recipe from this baseline unless its preconditions say otherwise. Launch ends with doctor. Require exit 0. Check migrations, commit changes, card file date and row counts. Use real cards and made-up stock at pilot shops.
 
 Check `search` for the PID and socket of this run's daemon. It should say `answered a stats probe`. Confirm `dev site` says `search configured for daemon`. That records the API server's settings at startup. [Prove the search path](#prove-the-search-path) separately.

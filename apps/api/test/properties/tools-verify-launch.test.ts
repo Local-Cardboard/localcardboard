@@ -1,10 +1,27 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import fc from "fast-check";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { migrationStatus } from "@/tools/migration-status";
+import { hasRealPostgres } from "../db";
 import { onLinux } from "../linux-only";
+import { copyVerificationTools } from "../verify-checkout";
+import { dropDatabase } from "../worker-databases";
 import { runs } from "./runs";
 import {
   type Copy,
@@ -101,6 +118,132 @@ describe.runIf(linux)("lcb-verify launch's copy of the card database", SLOW, () 
         ],
       },
     );
+  });
+
+  // The dev site is always connected to the card database, so every launch waited for it and
+  // then dumped it, about a minute each time.
+  it("is made from the copy a dump kept, until the card database changes", async () => {
+    const copy = tool.copy();
+    refuse(copy, 8);
+    const launch = async (env?: Record<string, string>) => {
+      copy.clearSteps();
+      const result = await copy.start(["launch"], env);
+      expect(result.code, result.stderr).toBe(0);
+      const steps = copy.steps();
+      expect((await copy.start(["cleanup"])).code).toBe(0);
+      return steps.filter((step) => /^(create from|dump|keep)/.test(step));
+    };
+    const tries = Array.from({ length: 4 }, () => "create from localcardboard");
+    const dumped = [...tries, "dump", "keep"];
+    const kept = [expect.stringMatching(/^create from lcb_verify_kept_[0-9a-f]{16}$/)];
+
+    // The stand-in counts tries since the steps were last cleared, so each launch is refused.
+    const dumps = (steps: string[]) => steps.filter((step) => step !== "create from template1");
+    expect(dumps(await launch())).toEqual(dumped);
+    expect(await launch()).toEqual(kept);
+    expect(await launch()).toEqual(kept);
+    copy.write("version", "1 2 3 5\n");
+    expect(dumps(await launch())).toEqual(dumped);
+    expect(await launch()).toEqual(kept);
+    // Without clones, a kept copy would cost the disk another whole database.
+    copy.write("version", "1 2 3 6\n");
+    expect(dumps(await launch({ CAN_CLONE: "f" }))).toEqual([...tries, "dump"]);
+  });
+
+  it("is still made when the copy for the next launch can't be", async () => {
+    const copy = tool.copy();
+    refuse(copy, 4);
+    const stop: Stop = { step: "keep", nth: 1, how: "fail" };
+    const launch = await copy.start(["launch"], { STOP_CODE: "1", STOP_TEXT: "disk full" }, stop);
+    expect(launch.code, launch.stderr).toBe(0);
+    expect(launch.stdout).toContain("couldn't keep a copy for the next launch");
+    expect(copy.read("kept")).toBeUndefined();
+  });
+
+  // Two checkouts with different LCB_VERIFY_HOME folders share KEPT_DB on Postgres, so a lock
+  // inside $VERIFY_HOME let one drop KEPT_DB after the other accepted it.
+  it("shares the source copy lock across different LCB_VERIFY_HOME folders", async () => {
+    const held = verifier({
+      pg_dump: `#!/bin/sh
+step=dump
+. "$FAKE_BIN/step"
+echo "$*" >"$FAKE_PG/dump"
+echo started >"$FAKE_PG/dump.started"
+while [ ! -f "$FAKE_PG/dump.release" ]; do /bin/sleep 0.02; done
+echo "SELECT 1;"
+stop_at after
+`,
+    });
+    const cluster = `${process.pid}${Date.now()}`;
+    const keptDb = `lcb_verify_kept_${createHash("sha256").update("localcardboard").digest("hex").slice(0, 16)}`;
+    const lockFile = join(
+      `/tmp/localcardboard-verify-locks-${process.getuid!()}`,
+      `${cluster}-${keptDb}.lock`,
+    );
+    try {
+      const first = held.copy(join(held.root, "home-a"));
+      const second = held.copy(join(held.root, "home-b"));
+      // Unset LCB_VERIFY_LOCKS to exercise the real shared /tmp lock directory.
+      const sharedEnv = { LCB_VERIFY_LOCKS: "", FAKE_CLUSTER: cluster };
+      const firstRun = first.start(["launch"], { ...sharedEnv, FAKE_HELD: "t" });
+      for (let i = 0; i < 200 && !existsSync(join(first.pg, "dump.started")); i++) {
+        await delay(20);
+      }
+      expect(existsSync(join(first.pg, "dump.started"))).toBe(true);
+
+      const secondRun = second.start(["launch"], sharedEnv);
+      for (let i = 0; i < 100 && !second.steps().includes("look for localcardboard"); i++) {
+        await delay(20);
+      }
+      await delay(100);
+      // Still blocked in lock_source: must not inspect source_version until first releases.
+      expect(second.steps()).not.toContain("source version");
+
+      writeFileSync(join(first.pg, "dump.release"), "go\n");
+      const [a, b] = await Promise.all([firstRun, secondRun]);
+      expect(a.code, a.stderr).toBe(0);
+      expect(b.code, b.stderr).toBe(0);
+      expect(b.stdout).toContain("waiting for another launch to finish copying localcardboard");
+      expect(second.steps()).toContain("source version");
+    } finally {
+      rmSync(lockFile, { force: true });
+      held.cleanup();
+    }
+  });
+
+  it("falls back to the source when a kept copy vanishes before it is cloned", async () => {
+    const keptDb = `lcb_verify_kept_${createHash("sha256").update("localcardboard").digest("hex").slice(0, 16)}`;
+    for (const held of ["f", "t"] as const) {
+      const copy = tool.copy();
+      copy.write("kept", "1 2 3 4\n");
+      copy.write(
+        `create from ${keptDb} 1`,
+        `ERROR:  template database "${keptDb}" does not exist\n`,
+      );
+      const launch = await copy.start(["launch"], { FAKE_HELD: held });
+      expect(launch.code, launch.stderr).toBe(0);
+      const steps = copy.steps();
+      expect(steps).toContain(`create from ${keptDb}`);
+      expect(steps).toContain(held === "t" ? "dump" : "create from localcardboard");
+      expect(copy.database()).toBe("7:8:9");
+    }
+  });
+
+  it("skips retrying the source when a long-lived session already holds it", async () => {
+    const copy = tool.copy();
+    const first = await copy.start(["launch"], { FAKE_HELD: "t" });
+    expect(first.code, first.stderr).toBe(0);
+    expect(copy.steps().filter((step) => step === "create from localcardboard")).toEqual([]);
+    expect(copy.steps()).toContain("dump");
+    expect(copy.steps()).toContain("keep");
+    expect((await copy.start(["cleanup"])).code).toBe(0);
+
+    copy.clearSteps();
+    const second = await copy.start(["launch"], { FAKE_HELD: "t" });
+    expect(second.code, second.stderr).toBe(0);
+    expect(copy.steps().filter((step) => /^(create from|dump|keep)/.test(step))).toEqual([
+      expect.stringMatching(/^create from lcb_verify_kept_[0-9a-f]{16}$/),
+    ]);
   });
 
   const WAYS = {
@@ -665,3 +808,241 @@ describe.runIf(linux)("lcb-verify and a database it may not own", SLOW, () => {
     });
   });
 });
+
+function pgEnvFromUrl(raw: string): Record<string, string> {
+  const url = new URL(raw);
+  const host = url.searchParams.get("host") || url.hostname;
+  const env: Record<string, string> = {};
+  if (host) env.PGHOST = host;
+  if (url.port) env.PGPORT = url.port;
+  if (url.username) env.PGUSER = decodeURIComponent(url.username);
+  if (url.password) env.PGPASSWORD = decodeURIComponent(url.password);
+  return env;
+}
+
+const hasPsql = spawnSync("sh", ["-c", "command -v psql"], { stdio: "ignore" }).status === 0;
+
+describe.runIf(linux && hasRealPostgres && hasPsql)(
+  "lcb-verify launch's kept copy on real Postgres",
+  SLOW,
+  () => {
+    const given = inject("testDatabase");
+    const base = given.kind === "pglite" ? "" : given.url;
+    const urlOf = (database: string) => {
+      const url = new URL(base);
+      url.searchParams.delete("database");
+      url.pathname = `/${encodeURIComponent(database)}`;
+      return url.href;
+    };
+
+    const suffix = `${process.pid}_${Date.now().toString(36)}`;
+    const srcDb = `lcb_test_vsrc_${suffix}`;
+    const keptDb = `lcb_verify_kept_${createHash("sha256").update(srcDb).digest("hex").slice(0, 16)}`;
+
+    let admin: postgres.Sql;
+    let holder: postgres.Sql;
+    let root: string;
+    let bin: string;
+    let home: string;
+    let repo: string;
+    let api: string;
+    let script: string;
+    let db: string;
+    let clusterId: string;
+    let canClone = false;
+    let canResetStats = false;
+    let pgEnv: Record<string, string>;
+
+    const runVerify = (args: string[]) =>
+      new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+        const env: NodeJS.ProcessEnv = {
+          NODE_ENV: "test",
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          HOME: root,
+          LCB_VERIFY_HOME: home,
+          LCB_VERIFY_SOURCE_DB: srcDb,
+          FAKE_REPO: repo,
+          ...pgEnv,
+        };
+        if (process.env.NODE_OPTIONS) env.NODE_OPTIONS = process.env.NODE_OPTIONS;
+        const child = spawn("bash", [script, ...args], {
+          cwd: api,
+          stdio: ["ignore", "pipe", "pipe"],
+          env,
+        });
+        const out: Buffer[] = [];
+        const err: Buffer[] = [];
+        child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+        child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+        child.on("error", reject);
+        child.on("close", (code) =>
+          resolve({
+            code,
+            stdout: Buffer.concat(out).toString(),
+            stderr: Buffer.concat(err).toString(),
+          }),
+        );
+      });
+
+    const mutateSource = async (...statements: string[]) => {
+      const writer = postgres(urlOf(srcDb), { max: 1, onnotice: () => {} });
+      try {
+        await writer`SELECT pg_stat_force_next_flush()`;
+        for (const stmt of statements) await writer.unsafe(stmt);
+        await writer`SELECT pg_stat_force_next_flush()`;
+      } finally {
+        await writer.end();
+      }
+    };
+
+    beforeAll(async () => {
+      pgEnv = pgEnvFromUrl(base);
+      admin = postgres(urlOf("postgres"), { max: 1, onnotice: () => {} });
+      const [caps] = await admin<
+        {
+          can_clone: boolean;
+          can_reset: boolean;
+          cluster: string;
+        }[]
+      >`
+      SELECT EXISTS (
+          SELECT FROM pg_settings WHERE name = 'file_copy_method' AND 'clone' = ANY (enumvals)
+        ) AS can_clone,
+        has_function_privilege('pg_stat_reset()', 'EXECUTE') AS can_reset,
+        system_identifier::text AS cluster
+      FROM pg_control_system()`;
+      canClone = caps!.can_clone;
+      canResetStats = caps!.can_reset;
+      clusterId = caps!.cluster;
+      if (!canClone) return;
+
+      root = realpathSync(mkdtempSync(join(tmpdir(), "lcb-verify-realpg-")));
+      bin = join(root, "bin");
+      home = join(root, "home");
+      repo = join(root, "checkout");
+      api = join(repo, "apps/api");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "git"),
+        '#!/bin/sh\ncase "$*" in *--show-toplevel) printf "%s\\n" "$FAKE_REPO" ;; *HEAD) echo abcdef ;; *) exit 1 ;; esac\n',
+      );
+      chmodSync(join(bin, "git"), 0o755);
+      writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(bin, "npm"), 0o755);
+      // Stub only pg_dump so real psql executes lcb-verify.sh's source_version SQL against real
+      // Postgres without depending on the host's pg_dump matching the server major version.
+      writeFileSync(
+        join(bin, "pg_dump"),
+        `#!/bin/sh
+cat <<'SQL'
+CREATE TABLE card_printing (id int);
+INSERT INTO card_printing VALUES (1);
+CREATE TABLE shop (id int);
+CREATE TABLE stock_line (id int);
+CREATE TABLE import_run (source text, status text, file_updated_at timestamptz);
+SQL
+`,
+      );
+      chmodSync(join(bin, "pg_dump"), 0o755);
+
+      script = copyVerificationTools(api);
+      mkdirSync(join(api, "drizzle"), { recursive: true });
+
+      const env = await runVerify(["env"]);
+      expect(env.code, env.stderr + env.stdout).toBe(0);
+      db = /DATABASE_URL=postgresql:\/\/\/(\S+)/.exec(env.stdout)![1]!;
+
+      await admin`CREATE DATABASE ${admin.identifier(srcDb)}`;
+      await mutateSource(
+        "CREATE TABLE card_printing (id int primary key, name text not null)",
+        "CREATE TABLE shop (id int primary key, name text not null)",
+        "INSERT INTO card_printing VALUES (1, 'Lightning Bolt')",
+        "INSERT INTO shop VALUES (1, 'Pilot Shop')",
+      );
+      // Hold the source database open like the local dev API so launch takes the pg_dump + kept-copy path.
+      holder = postgres(urlOf(srcDb), {
+        max: 1,
+        onnotice: () => {},
+        connection: { application_name: "localcardboard-health" },
+      });
+      await holder`SELECT 1`;
+    });
+
+    afterAll(async () => {
+      try {
+        await holder?.end({ timeout: 0 });
+      } finally {
+        if (admin) {
+          for (const name of [db, keptDb, srcDb].filter(Boolean)) {
+            await dropDatabase(admin, name).catch(() => {});
+          }
+          await admin.end({ timeout: 0 });
+        }
+        if (clusterId) {
+          rmSync(
+            join(
+              `/tmp/localcardboard-verify-locks-${process.getuid!()}`,
+              `${clusterId}-${keptDb}.lock`,
+            ),
+            { force: true },
+          );
+        }
+        if (root) rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it("reuses a kept copy across ANALYZE/VACUUM and invalidates on writes, DDL, TRUNCATE, and pg_stat_reset()", async (context) => {
+      context.skip(!canClone, "Keeping a clone needs Postgres 18 file_copy_method = clone");
+      const fromKept = `(from ${keptDb}, as ${srcDb} hasn't changed since that was made)`;
+      const launchAndClean = async () => {
+        const result = await runVerify(["launch"]);
+        expect(result.code, result.stderr + result.stdout).toBe(0);
+        const cleaned = await runVerify(["cleanup"]);
+        expect(cleaned.code, cleaned.stderr + cleaned.stdout).toBe(0);
+        return result.stdout;
+      };
+
+      // 1. Cold launch dumps the held source and saves KEPT_DB.
+      const cold = await launchAndClean();
+      expect(cold).toContain(`copied ${srcDb} to ${db} with pg_dump`);
+      expect(cold).not.toContain("couldn't keep a copy");
+
+      // 2. ANALYZE and VACUUM do not invalidate KEPT_DB.
+      await mutateSource("ANALYZE card_printing", "VACUUM card_printing");
+      const afterAnalyze = await launchAndClean();
+      expect(afterAnalyze).toContain(fromKept);
+      expect(afterAnalyze).not.toContain("with pg_dump");
+
+      // 3. Row writes (INSERT, UPDATE, DELETE) invalidate KEPT_DB.
+      await mutateSource(
+        "INSERT INTO card_printing VALUES (2, 'Counterspell')",
+        "UPDATE card_printing SET name = 'Lightning Bolt (LEA)' WHERE id = 1",
+        "DELETE FROM card_printing WHERE id = 2",
+      );
+      const afterWrites = await launchAndClean();
+      expect(afterWrites).toContain(`copied ${srcDb} to ${db} with pg_dump`);
+      expect(afterWrites).not.toContain(fromKept);
+      expect(afterWrites).not.toContain("couldn't keep a copy");
+
+      // 4. ALTER TABLE and TRUNCATE invalidate KEPT_DB. Neither writes a row, so only the system
+      // tables' counts show them.
+      await mutateSource(
+        "ALTER TABLE card_printing ADD COLUMN set_code text NOT NULL DEFAULT 'lea'",
+        "TRUNCATE shop",
+      );
+      const afterDdl = await launchAndClean();
+      expect(afterDdl).toContain(`copied ${srcDb} to ${db} with pg_dump`);
+      expect(afterDdl).not.toContain(fromKept);
+      expect(afterDdl).not.toContain("couldn't keep a copy");
+
+      // 5. pg_stat_reset() invalidates KEPT_DB when the role can call it.
+      if (canResetStats) {
+        await mutateSource("SELECT pg_stat_reset()");
+        const afterReset = await launchAndClean();
+        expect(afterReset).toContain(`copied ${srcDb} to ${db} with pg_dump`);
+        expect(afterReset).not.toContain(fromKept);
+        expect(afterReset).not.toContain("couldn't keep a copy");
+      }
+    });
+  },
+);
