@@ -112,7 +112,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
           />
         ))}
       </div>
-      <OpenCard cards={cards ?? []} mode={live ? "live" : "mock"} />
+      <OpenCard
+        // Everything passed here is sent to the browser again, so leave out the shops and printing.
+        cards={cards?.map(({ cardKey, name }) => ({ cardKey, name })) ?? []}
+        mode={live ? "live" : "mock"}
+      />
     </main>
   );
 }

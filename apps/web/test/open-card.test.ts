@@ -1,8 +1,8 @@
 import type { CardFound } from "@localcardboard/contracts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
 import { askApi } from "./ask-api";
-import { found, gone, openCardOnce } from "./tiny-browser";
+import { found, gone, openCard, openCardOnce } from "./tiny-browser";
 
 describe("a card opened from a link", () => {
   // Search syntax has no escape for a quote mark. A reversible printing's name repeats a face, so
@@ -88,6 +88,22 @@ describe("a card opened from a link", () => {
 });
 
 describe("the printing a player chose", () => {
+  // Result tiles link to a printing, so a wait there would slow down every card opened.
+  it("is asked for at once when a card opens, and once the player stops when they step", async () => {
+    const page = await openCard("/?card=bolt&printing=a");
+    onTestFinished(page.close);
+    await page.wait(40);
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a"]);
+    page.asked[0]!.answer(found("a", ["a", "b", "c", "d"]));
+    await page.wait();
+    for (const id of ["b", "c", "d"]) {
+      page.shown().onPrintingChange(id);
+      await page.wait(40);
+    }
+    await page.wait(80);
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "d"]);
+  });
+
   // React stops the last request only after it has drawn the new choice.
   it("stays chosen when the last one's reply arrives as they swipe on", async () => {
     const page = await openCardOnce("/?card=bolt&printing=a", { strip: true });
@@ -184,4 +200,111 @@ it("loads on through a page of printings already in the list", async () => {
   page.asked[1]!.answer(found("a", ["a"], { nextCursor: "a" }));
   await page.wait(1000);
   expect(page.asked.map(({ cursor }) => cursor)).toEqual([null, "b", "a"]);
+});
+
+describe("the next printing the way the player is stepping", () => {
+  const opened = async () => {
+    const page = await openCardOnce("/?card=bolt&printing=b");
+    page.asked[0]!.answer(found("b", ["a", "b", "c", "d", "e"]));
+    await page.wait(400);
+    return page;
+  };
+  type Page = Awaited<ReturnType<typeof opened>>;
+  type Asked = Page["asked"][number];
+  const ids = ({ asked }: Page) => asked.map(({ printing }) => printing);
+  const stepTo = async (page: Page, id: string) => {
+    page.shown().onPrintingChange(id);
+    await page.wait(160);
+  };
+  /** Steps to c, which loads, so d is on its way. */
+  const onC = async () => {
+    const page = await opened();
+    await stepTo(page, "c");
+    page.asked[1]!.answer(found("c", ["a"]));
+    await page.wait(160);
+    return page;
+  };
+
+  it("is loaded only after a step has loaded, once each, and shows without a wait", async () => {
+    const page = await opened();
+    expect(ids(page)).toEqual(["b"]);
+    await stepTo(page, "c");
+    expect(ids(page)).toEqual(["b", "c"]);
+    page.asked[1]!.answer(found("c", ["a"]));
+    await page.wait(160);
+    expect(ids(page)).toEqual(["b", "c", "d"]);
+    page.asked[2]!.answer(found("d", ["a"]));
+    await page.wait(400);
+    // Its shops join the list only when the player gets there.
+    expect(page.shown().printings[3]!.shopCount).toBe(0);
+    page.shown().onPrintingChange("d");
+    await page.wait();
+    expect(page.shown()).toMatchObject({ status: "ready", printing: "d" });
+    expect(page.shown().details!.printing.scryfallId).toBe("d");
+    expect(page.shown().printings[3]!.shopCount).toBe(1);
+    await page.wait(160);
+    page.asked[3]!.answer(found("e", ["a"]));
+    // The other way now. Nothing here is asked for twice.
+    for (const id of ["c", "b", "c", "b", "c", "d", "e"]) {
+      await stepTo(page, id);
+      if (page.asked.length === 5 && !page.asked[4]!.over) {
+        page.asked[4]!.answer(found("a", ["a"]));
+        await page.wait();
+      }
+    }
+    expect(ids(page)).toEqual(["b", "c", "d", "e", "a"]);
+  });
+
+  it("isn't asked for beside every printing passed quickly", async () => {
+    const page = await onC();
+    page.asked[2]!.answer(found("d", ["a"]));
+    await page.wait();
+    for (const id of ["d", "c", "b", "c", "d"]) {
+      page.shown().onPrintingChange(id);
+      await page.wait(40);
+    }
+    expect(ids(page)).toEqual(["b", "c", "d"]);
+    await page.wait(80);
+    expect(ids(page)).toEqual(["b", "c", "d", "e"]);
+  });
+
+  it("isn't asked for twice when the player gets there first", async () => {
+    const page = await onC();
+    await stepTo(page, "d");
+    expect(page.shown().status).toBe("loading");
+    page.asked[2]!.answer(found("d", ["a"]));
+    await page.wait();
+    expect(page.shown()).toMatchObject({ status: "ready", printing: "d" });
+    await page.wait(160);
+    expect(ids(page)).toEqual(["b", "c", "d", "e"]);
+  });
+
+  it("is dropped when the player goes elsewhere or closes the card", async () => {
+    const page = await onC();
+    expect(page.asked[2]!.over).toBe(false);
+    page.shown().onPrintingChange("b");
+    expect(page.asked[2]!.over).toBe(true);
+    await page.wait(160);
+    expect(ids(page)).toEqual(["b", "c", "d", "a"]);
+    expect(page.asked[3]!.over).toBe(false);
+    await page.close();
+    expect(page.asked[3]!.over).toBe(true);
+  });
+
+  it.each([
+    ["it's gone", (asked: Asked) => asked.answer(gone(["a"]))],
+    ["the connection drops", (asked: Asked) => asked.drop()],
+  ])("says nothing when %s, until the player steps there", async (_, fail) => {
+    const page = await onC();
+    const before = page.shown();
+    fail(page.asked[2]!);
+    await page.wait(400);
+    expect(page.shown()).toMatchObject({ status: "ready", printing: "c" });
+    expect(page.shown().printings).toBe(before.printings);
+    await stepTo(page, "d");
+    expect(ids(page)).toEqual(["b", "c", "d", "d"]);
+    fail(page.asked[3]!);
+    await page.wait();
+    expect(page.shown().status).not.toMatch(/ready|loading/);
+  });
 });

@@ -52,7 +52,7 @@ afterEach(() => {
 // The type makes a new pool join this list.
 const POOLS = Object.keys({
   ...{ main: 0, cards: 0, deck: 0, search: 0, suggest: 0, health: 0, shops: 0, moxfield: 0 },
-  ...{ publication: 0, claims: 0 },
+  ...{ publication: 0, claims: 0, patterns: 0 },
 } satisfies Record<PoolName, 0>) as PoolName[];
 
 describe("every database pool", () => {
@@ -253,6 +253,7 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
   let decks = 0;
   const requests = {
     search: () => at(`/api/search?q=bolt&${AREA}`),
+    "pattern search": () => at(`/api/search?q=o:/damage/&${AREA}`),
     suggest: () => at("/api/suggest?q=bolt"),
     card: () => at(`/api/cards/${CARD}?${AREA}`),
     printing: () => at(`/api/printings/${BOLT}?${AREA}`),
@@ -273,6 +274,7 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
   const names = Object.keys(requests) as Asked[];
   const routes: Record<Asked, () => Promise<Response>> = {
     search: () => search(requests.search()),
+    "pattern search": () => search(requests["pattern search"]()),
     suggest: () => suggest(requests.suggest()),
     card: () => card(requests.card(), { params: Promise.resolve({ cardKey: CARD }) }),
     printing: () =>
@@ -287,6 +289,7 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
   // The only pool each route needs. Cards share one with printings, and shops with symbols.
   const NEEDS: Record<Asked, PoolName> = {
     search: "search",
+    "pattern search": "patterns",
     suggest: "suggest",
     card: "cards",
     printing: "cards",
@@ -320,6 +323,7 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
   it("gets a connection while every pool it doesn't need is full (LCB-307, #895)", async () => {
     const known: Record<Asked, unknown> = {
       search: { status: 200, body: { ok: true, total: 1 } },
+      "pattern search": { status: 200, body: { ok: true, total: 1 } },
       suggest: {
         status: 200,
         body: {
@@ -366,6 +370,8 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
     const NOW = new Date("2026-12-23T18:00:00Z");
     const limited = (timeLimitMs?: number): Record<Asked, () => Promise<Answer>> => ({
       search: () => answerSearch(getDb("search"), requests.search(), timeLimitMs),
+      "pattern search": () =>
+        answerSearch(getDb("search"), requests["pattern search"](), timeLimitMs),
       suggest: () => answerSuggest(getDb("suggest"), requests.suggest()),
       card: () => answerCard(getDb("cards"), requests.card(), { cardKey: CARD }, timeLimitMs),
       printing: () =>
