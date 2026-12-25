@@ -84,6 +84,7 @@ describe("the live services", () => {
       LCB_DECK_CLIENT_SOURCE: "needs its own check first",
       LCB_SEARCH_STANDBY_SOCKET: "the live server has one daemon",
       DATABASE_POOL_MAX: "the default suits one server",
+      NEXT_RUNTIME: "Next.js sets it itself",
     };
     const names = readBySite.map(([name]) => name).toSorted();
     expect(names).toEqual(expect.arrayContaining(["LCB_DB_IDLE_CONNECTIONS", "LCB_PHOTON_URL"]));
