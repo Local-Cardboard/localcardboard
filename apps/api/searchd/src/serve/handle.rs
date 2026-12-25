@@ -15,7 +15,7 @@ use crate::suggest;
 /// The version of the messages, sent in every reply. The website reads only the version it was
 /// built with, so an older daemon can't answer it wrongly while a release replaces both. Raise it
 /// here and in daemon-connection.ts when a request, a reply or a row in one changes.
-pub const MESSAGES: u32 = 1;
+pub const MESSAGES: u32 = 2;
 
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 const MAX_TIME_LIMIT_MS: f64 = 60_000.0;
@@ -106,6 +106,11 @@ pub fn has_pattern(req: &Value) -> bool {
         Some("regex_check") => true,
         _ => false,
     }
+}
+
+/// Whether the website marked a search as long: one with a pattern or many terms.
+pub fn is_long(req: &Value) -> bool {
+    req.get("long").is_some_and(|long| long == true)
 }
 
 pub fn work(state: &State, req: &Value, queued: Instant) -> Vec<u8> {

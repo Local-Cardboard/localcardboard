@@ -113,6 +113,21 @@ describe("a request to the search daemon", () => {
   });
 });
 
+describe("a search the client sends", () => {
+  const SIX_EXACT_NAMES = Array.from({ length: 6 }, (_, n) => `-!"name ${n}"`).join(" ");
+  it.each([
+    ["bolt", false],
+    ["-t:elf c:g mv<=3 o:draw", false],
+    ["-t:elf c:g mv<=3 o:draw o:card", true],
+    [SIX_EXACT_NAMES, true],
+    ["bolt o:/damage/", true],
+  ])("says whether it is long: %s", async (text, long) => {
+    const asked = recordRequests();
+    await search(standInDatabase(), { text });
+    expect(asked.filter(({ op }) => op === "search")).toMatchObject([{ long }]);
+  });
+});
+
 describe("a text read twice", () => {
   const partsOf = (part: Part | null): Part[] =>
     part === null ? [] : [part, ...(part.type === "group" ? part.parts.flatMap(partsOf) : [])];
