@@ -250,9 +250,14 @@ it("runs all checks when Git cannot read the commit under test", () => {
   expect(checks("HEAD", "0".repeat(40))).toEqual(all);
 });
 
-it("combines independent changes and never narrows a nightly run", () => {
+it("starts for the merge queue", () => {
+  expect(workflow).toMatch(/^on:\n(?: .*\n)*  merge_group:\n    types: \[checks_requested\]\n/m);
+});
+
+it("combines independent changes and never narrows a merge queue or nightly run", () => {
   edit("apps/web/app/layout.tsx");
   expect(checks("HEAD^", "HEAD", "push")).toEqual(web);
+  expect(checks("HEAD^", "HEAD", "merge_group")).toEqual(all);
   expect(checks("HEAD^", "HEAD", "schedule")).toEqual(all);
   edit("README.md");
   expect(checks("HEAD~2")).toEqual(web);

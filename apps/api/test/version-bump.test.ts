@@ -148,7 +148,9 @@ it("checks both sides of Git renames and reads exemptions only from the PR or co
 });
 
 describe("this change", () => {
-  it.skipIf(process.env.GITHUB_EVENT_NAME === "push")(
+  // A merge queue run carries no PR body, so it can't see an exemption written there. The PR's
+  // own run made this check.
+  it.skipIf(["push", "merge_group"].includes(process.env.GITHUB_EVENT_NAME ?? ""))(
     "raises the API version when it changes how we talk to Scryfall or MTGJSON",
     ({ skip }) => {
       const comparison = thisChange();

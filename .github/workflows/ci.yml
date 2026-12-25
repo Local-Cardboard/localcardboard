@@ -3,7 +3,7 @@ name: CI
 # Ready PRs target under 4 minutes at p90 from run creation to the last job's
 # completion, including queue time and checks selected by the changed files.
 # The CI job's execution timeout excludes queue time. It is 5 minutes on PRs
-# and 10 minutes on main and nightly runs.
+# and 10 minutes on main, merge queue and nightly runs.
 # The $15 a month limit is on hold while the 4-CPU runner is measured
 # (docs/agents/git.md). CI is main's only required check (ruleset protect-main), so keep
 # this job's name and add no path filter. A new check warns first and blocks
@@ -15,6 +15,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # A merge queue on main waits for CI on the commit it is about to land. GitHub sends
+  # this event only from a queue. The run always selects every check.
+  merge_group:
+    types: [checks_requested]
   # The nightly run (nightly.yml) calls this file for its full CI job, so the two never
   # drift apart. Tree check only runs on pushes.
   workflow_call:
