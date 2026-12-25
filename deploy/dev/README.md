@@ -189,22 +189,23 @@ The API reads the setting when the updater next restarts it. An older release ig
 - **Free disk space.** Each build uses about 60 MB. Delete folders in `builds` that neither `current` nor `previous` names.
 - **Turn lookups off.** Delete the installed `places.conf`, reload systemd and restart the API. Health then reports `places` as `unused`. Updates stop too, because each release must find a city.
 
-## Node scheduling priority
+## Node and Bun scheduling priority
 
-If the Linux dev machine runs `ananicy-cpp`, its default `BG_CPUIO` rule puts every `node` process in the kernel's idle CPU and I/O scheduling class (`nice 16`, `SCHED_IDLE`, `idle` I/O), which starves the dev API, builds and test runs whenever the machine is busy.
+If the Linux dev machine runs `ananicy-cpp`, its default `BG_CPUIO` rules put every `node` and `bun` process in the kernel's idle CPU and I/O scheduling class (`nice 16`, `SCHED_IDLE`, `idle` I/O), which starves the dev API, builds, typechecks, installs and test runs whenever the machine is busy.
 
-Override that rule locally so Node runs at normal priority, then restart `ananicy-cpp` (its `--reload` does not replace the loaded rule) and restart `lcb-player-api.service`:
+Override those rules locally so Node and Bun run at normal priority, then restart `ananicy-cpp` (its `--reload` does not replace the loaded rules) and restart `lcb-player-api.service`:
 
 ```bash
 sudo tee /etc/ananicy.d/99-local-node.rules >/dev/null <<'EOF'
-# Exempt Node.js from 00-default's BG_CPUIO rule so the dev API, builds and tests run at normal priority.
+# Exempt Node.js and Bun from 00-default's BG_CPUIO rules so the dev API, builds, typechecks, installs and tests run at normal priority.
 { "name": "node", "nice": 0, "sched": "normal", "ioclass": "best-effort", "ionice": 4 }
+{ "name": "bun", "nice": 0, "sched": "normal", "ioclass": "best-effort", "ionice": 4 }
 EOF
 sudo systemctl restart ananicy-cpp
 systemctl --user restart lcb-player-api.service
 ```
 
-Verify that `ananicy-cpp dump rules` shows `sched: "normal"` for `"node"` and that a new Node process and `lcb-player-api.service` report `SCHED_OTHER` (`TS`) and nice `0` via `chrt -p <pid>` and `ps -o pid,ni,cls,comm -p <pid>`.
+Verify that `ananicy-cpp dump rules` shows `sched: "normal"` for `"node"` and `"bun"`, and that new Node and Bun processes plus `lcb-player-api.service` report `SCHED_OTHER` (`TS`) and nice `0` via `chrt -p <pid>` and `ps -o pid,ni,cls,comm -p <pid>`.
 
 ## Troubleshoot the Linear alert
 
