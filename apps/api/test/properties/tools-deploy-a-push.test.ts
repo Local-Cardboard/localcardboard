@@ -49,14 +49,15 @@ const FILES = [
 const isMarkdown = (path: string) => path.endsWith(".md") && path !== DESIGN;
 
 /** Each command of npm run lint, without what keeps it to the API. The hook covers both apps. */
-const LINT_STEPS = (
-  JSON.parse(readRoot("package.json")) as { scripts: { lint: string } }
-).scripts.lint
-  .split("&&")
+const { scripts } = JSON.parse(readRoot("package.json")) as { scripts: Record<string, string> };
+const LINT_STEPS = Object.keys(scripts)
+  .filter((name) => /^lint(?::|$)/.test(name))
+  .flatMap((name) => scripts[name]!.split("&&"))
   .map((step) =>
     step
       .trim()
-      .replace(" --ignore-pattern apps/web", "")
+      .replace("RAYON_NUM_THREADS=4 ", "")
+      .replace(" --threads=4 --ignore-pattern apps/web", "")
       .replace(/ (?:--workspace )?'!apps\/web(?:\/\*\*)?'/, ""),
   );
 const lintStep = (tool: string) => LINT_STEPS.find((step) => step.startsWith(`${tool} `))!;
