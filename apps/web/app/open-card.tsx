@@ -85,6 +85,9 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   const current = printing ? found.get(printing) : undefined;
   const params = { card, mode, ...(printing && { printing }) };
 
+  /** Asks for one printing's own details, without the list. */
+  const askOne = (id: string, signal: AbortSignal) =>
+    ask({ card, mode, printing: id, size: "1" }, signal);
   const keep = (details: CardFound) => {
     const id = details.printing.scryfallId;
     setFound((old) => new Map(old).set(id, details));
@@ -108,7 +111,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     const reply =
       ahead?.status === "found"
         ? ahead
-        : await ask(listed ? { ...params, size: "1" } : params, signal);
+        : await (listed && printing ? askOne(printing, signal) : ask(params, signal));
     if (signal.aborted) return;
     if (reply.status !== "found") {
       if (reply.status === "gone") {
@@ -148,21 +151,21 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     printings.findIndex(({ scryfallId }) => scryfallId === id);
   const beside = loaded ? printings[placeOf(printing) + way]?.scryfallId : undefined;
   const next = beside && !found.has(beside) ? beside : undefined;
-  // Loads the next printing the way the player is stepping, so another step shows it at once.
+  /** Loads the next printing the way the player is stepping, so another step shows it at once. */
+  const loadAhead = useEffectEvent(async (id: string) => {
+    if (early.current.has(id)) return;
+    const stop = new AbortController();
+    const reply = askOne(id, stop.signal);
+    coming.current = { id, stop, reply };
+    const answer = await reply;
+    if (answer.status === "found") early.current.set(id, answer.details);
+  });
   useEffect(() => {
     if (!next) return;
     // Stepping quickly passes printings that are already here. Don't ask for one beside each.
-    const timer = setTimeout(() => {
-      if (early.current.has(next)) return;
-      const stop = new AbortController();
-      const reply = ask({ card, mode, printing: next, size: "1" }, stop.signal);
-      coming.current = { id: next, stop, reply };
-      void reply.then((answer) => {
-        if (answer.status === "found") early.current.set(next, answer.details);
-      });
-    }, 80);
+    const timer = setTimeout(() => void loadAhead(next), 80);
     return () => clearTimeout(timer);
-  }, [card, mode, next]);
+  }, [next]);
   useEffect(() => () => coming.current?.stop.abort(), []);
 
   const choose = (id: string | undefined) => {
