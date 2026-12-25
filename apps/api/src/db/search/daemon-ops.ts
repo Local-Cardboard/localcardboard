@@ -254,7 +254,7 @@ export function dayOfIso(iso: string): number {
 
 // As pg_trgm splits a text: ² and ½ are no part of a word, and a vowel mark that Unicode
 // counts as alphabetic is.
-function trigramSet(text: string): Set<string> {
+export function trigramSet(text: string): Set<string> {
   const out = new Set<string>();
   for (const [word] of text.toLowerCase().matchAll(/[\p{Alphabetic}\p{Nd}]+/gu)) {
     const characters = [" ", " ", ...word, " "];
@@ -263,12 +263,14 @@ function trigramSet(text: string): Set<string> {
   return out;
 }
 
-export function similarity(a: string, b: string): number {
-  const [x, y] = [trigramSet(a), trigramSet(b)];
-  if (x.size === 0 || y.size === 0) return 0;
+// Takes the typed text's trigrams, so scoring many names builds them once. A search can hold
+// thousands, so only the name's are walked.
+export function similarity(typed: ReadonlySet<string>, name: string): number {
+  const other = trigramSet(name);
+  if (typed.size === 0 || other.size === 0) return 0;
   let shared = 0;
-  for (const t of x) if (y.has(t)) shared++;
-  return Math.fround(shared / (x.size + y.size - shared));
+  for (const t of other) if (typed.has(t)) shared++;
+  return Math.fround(shared / (typed.size + other.size - shared));
 }
 
 export function setsOf(
