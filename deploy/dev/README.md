@@ -22,7 +22,7 @@ deploy/dev/test-upgrade.sh
 deploy/dev/test-sync.sh
 deploy/dev/test-tell.sh
 deploy/dev/test-search.sh
-DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync.test.ts test/dev-sync-alert.test.ts
+DATABASE_URL= TEST_DATABASE=pglite npm test -- test/dev-sync
 ```
 
 ## Upgrade an existing installation

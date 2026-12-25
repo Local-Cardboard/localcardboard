@@ -74,9 +74,16 @@ model_for() {
   esac
 }
 
+# TLC takes a worker per CPU and Java a quarter of the memory unless told otherwise, so two runs at
+# once could fill the dev machine. More than 8 workers saved almost no time. CI's runners have 4
+# CPUs and 16 GB, so they get what they always did.
+cpus=$(getconf _NPROCESSORS_ONLN)
+tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
+tlc_heap=${TLC_HEAP:-4g}
+
 tlc() {
   local dir=$1 config=$2 out=$3
-  (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
+  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" \
     -metadir "$dir/states" -config "$config" "$(model_for "$config")") >"$out" 2>&1 || true
 }
 
@@ -90,7 +97,8 @@ scratch_copy() {
 passed() { grep -q "Model checking completed. No error has been found." "$1"; }
 first_result() { grep -E '^Error: |No error has been found' "$1" | head -1 || true; }
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/verify-search-fallback.XXXXXX")
+# Not /tmp, which can be held in memory: TLC writes the states it has yet to check here.
+work=$(mktemp -d "${TMPDIR:-/var/tmp}/verify-search-fallback.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 install_tools
 [ "${1:-}" != "--install" ] || exit 0
