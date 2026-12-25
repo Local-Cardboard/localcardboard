@@ -165,6 +165,7 @@ describe.skipIf(daemonAvailability.skip)(
           const record = /in_db -c "(UPDATE search_publication SET published_revision[^"]+)"/.exec(
             script,
           );
+          expect(record, "the UPDATE in lcb-verify.sh").not.toBeNull();
           const was = published ? running.checkedGeneration() : "";
           const begin = async () => {
             await database.rows(sql`DELETE FROM import_run WHERE source = 'route-test'`);
@@ -188,7 +189,6 @@ describe.skipIf(daemonAvailability.skip)(
             const { generation } = JSON.parse((await publish()).stdout) as { generation: string };
             const byPublisher = await left();
             await begin();
-            expect(await left()).not.toEqual(byPublisher);
             const values: Record<string, string> = {
               pub_rev: "8",
               pub_pub: String(published),

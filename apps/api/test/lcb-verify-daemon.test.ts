@@ -511,8 +511,8 @@ describe.runIf(linux)("lcb-verify's single-build publication", () => {
       psql: `#!/bin/sh
 sql="$*"
 case "$sql" in
-*"FROM search_publication WHERE id = 1"*) cat "$FAKE_PG/pub_row" ;;
-*"UPDATE search_publication"*) printf '%s' "$sql" | tr '\n' ' ' >>"$FAKE_PG/sql_updates"; printf '\n' >>"$FAKE_PG/sql_updates" ;;
+*"SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))"*"FROM search_publication WHERE id = 1"*) cat "$FAKE_PG/pub_row" ;;
+*"UPDATE search_publication"*) [ ! -e "$FAKE_PG/update_fails" ] || exit 1; printf '%s' "$sql" | tr '\n' ' ' >>"$FAKE_PG/sql_updates"; printf '\n' >>"$FAKE_PG/sql_updates" ;;
 *) echo 1 ;;
 esac
 `,
@@ -546,6 +546,21 @@ fi
         : [];
     return { harness, npmCalls, sqlUpdates };
   }
+
+  it("leaves the first record to the publisher when its own fails", () => {
+    const { harness, npmCalls, sqlUpdates } = snapshotHarness();
+    writeFileSync(join(harness.pg, "pub_row"), `4|3|${OLD_GEN}\n`);
+    writeFileSync(join(harness.pg, "update_fails"), "");
+    try {
+      const start = harness.verify("daemon", "start");
+      expect(start.code, start.out).toBe(0);
+      expect(sqlUpdates()).toEqual([]);
+      expect(npmCalls().filter((line) => line.includes("run -s searchd:publish"))).toHaveLength(1);
+    } finally {
+      harness.verify("daemon", "stop");
+      harness.cleanup();
+    }
+  });
 
   it.each([
     { state: "already published", row: `3|3|${OLD_GEN}\n`, was: OLD_GEN },
