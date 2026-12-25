@@ -241,7 +241,7 @@ for config in "${CONFIGS[@]}"; do
       sed -E 's/^State ([0-9]+): <([A-Za-z0-9_]+).*/  \1. \2/; s/^State ([0-9]+): .*/  \1. (start)/'
     echo "Each step's values are in $log."
     # A CI runner's files are gone once its job ends.
-    if [ -n "${CI:-}" ]; then tail -n 300 "$out"; fi
+    if [ -n "${CI:-}" ]; then sed -n '/^Error:/,$p' "$out"; fi
     exit 1
   fi
 

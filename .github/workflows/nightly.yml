@@ -97,7 +97,8 @@ jobs:
     # Blacksmith flex queue delays.
     runs-on: ubuntu-24.04
     # The earlier 271 s p50 / 313 s p90 Blacksmith 4-vCPU runs predate 199 new
-    # proofs/properties/counterexamples files; tighten after the first ubuntu-24.04 run.
+    # proofs/properties/counterexamples files; tighten this and the test step's limit after
+    # the first ubuntu-24.04 run.
     timeout-minutes: 30
     env:
       TEST_DATABASE: pglite
