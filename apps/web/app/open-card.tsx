@@ -167,6 +167,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
       // It's gone. Loading it again says so, and offers another.
       coming.current = undefined;
       early.current.delete(id);
+      setLatest(undefined);
       setFound((old) => new Map([...old].filter(([one]) => one !== id)));
     }
   });

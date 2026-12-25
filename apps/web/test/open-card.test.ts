@@ -352,17 +352,23 @@ describe("an open card when the player comes back to the page", () => {
     expect(page.asked).toHaveLength(5);
   });
 
-  it("says when the printing is gone", async () => {
+  it("says when the printing is gone, and never shows its old price if that takes another try", async () => {
     const page = await openCardOnce("/?card=one&printing=a");
     page.asked[0]!.answer(priced("a", "1.00"));
     await comeBack(page);
     page.asked[1]!.answer(gone(["b"]));
     await page.wait(80);
-    page.asked[2]!.answer(gone(["b"]));
+    expect(page.shown()).toMatchObject({ status: "loading", details: undefined });
+    page.asked[2]!.drop();
+    await page.wait();
+    expect(page.shown()).toMatchObject({ status: "failed", details: undefined });
+    page.shown().onRetry();
+    await page.wait(80);
+    page.asked[3]!.answer(gone(["b"]));
     await page.wait(80);
     expect(page.shown().status).toBe("gone");
     expect(page.shown().printings.map(({ scryfallId }) => scryfallId)).toEqual(["b"]);
-    expect(page.asked).toHaveLength(3);
+    expect(page.asked).toHaveLength(4);
   });
 
   // It loaded before the player stepped to it, so its old details are here twice.
