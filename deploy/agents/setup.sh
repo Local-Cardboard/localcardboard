@@ -10,16 +10,18 @@ AGENT=${LCB_AGENT_USER:-agent}
 NODE_MAJOR=26
 BUN_VERSION=1.5.0
 RUST_VERSION=1.100.1
-# Sized for 48 CPUs and 192 GB.
-HEAVY_SLOTS=${LCB_HEAVY_SLOTS:-4}
-TEST_RUNS=${LCB_TEST_RUNS:-6}
+# The dev machine follows nightly too, and T3 Code wants linked machines on close versions.
+T3_CHANNEL=${LCB_T3_CHANNEL:-nightly}
+# Estimated for 32 CPUs and 64 GB.
+HEAVY_SLOTS=${LCB_HEAVY_SLOTS:-2}
+TEST_RUNS=${LCB_TEST_RUNS:-4}
 
 [ "$(id -u)" = 0 ] || { echo "setup.sh: run this as root" >&2; exit 2; }
 # shellcheck source=/dev/null
 . /etc/os-release
 [ "$ID $VERSION_ID" = "ubuntu 26.04" ] || { echo "setup.sh: this needs Ubuntu 26.04, not $PRETTY_NAME" >&2; exit 2; }
 # Runs a script from standard input as the agents' account.
-as_agent() { sudo -iu "$AGENT" bash -euo pipefail -s -- "$@"; }
+as_agent() { sudo -iu "$AGENT" XDG_RUNTIME_DIR="/run/user/$(id -u "$AGENT")" bash -euo pipefail -s -- "$@"; }
 step() { printf '\n== %s\n' "$*"; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -29,7 +31,8 @@ step "Packages"
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 apt-get update -q
 apt-get install -yq --no-install-recommends \
-  build-essential ca-certificates curl gh git iproute2 jq libatomic1 openssh-server pkg-config \
+  build-essential ca-certificates curl dbus-user-session gh git iproute2 jq libatomic1 libpam-systemd \
+  openssh-server pkg-config \
   postgresql-18 postgresql-18-postgis-3 procps ripgrep rsync shellcheck sudo ufw unzip util-linux xz-utils
 
 step "The $AGENT account"
@@ -67,8 +70,9 @@ SH
 
 step "Rust $RUST_VERSION"
 as_agent "$RUST_VERSION" <<'SH'
-[ -x ~/.cargo/bin/rustup ] || curl -fsSL https://sh.rustup.rs |
-  sh -s -- -y --profile minimal --default-toolchain "$1" -c clippy -c rustfmt
+[ -x ~/.cargo/bin/rustup ] || curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+~/.cargo/bin/rustup toolchain install "$1" --profile minimal --component clippy --component rustfmt --no-self-update
+~/.cargo/bin/rustup default "$1"
 SH
 
 # On the PATH of commands sent over SSH too, which read no login profile.
@@ -109,6 +113,23 @@ printf 'LCB_HEAVY_SLOTS=%s\nLCB_TEST_RUNS=%s\n' "$HEAVY_SLOTS" "$TEST_RUNS" >/et
 printf 'fs.inotify.max_user_watches = 1048576\nfs.inotify.max_user_instances = 8192\n' >/etc/sysctl.d/60-localcardboard.conf
 sysctl -q -p /etc/sysctl.d/60-localcardboard.conf || echo "setup.sh: could not raise the file watch limits" >&2
 
+step "T3 Code"
+# After the limits, as the service and every agent it starts take them from the user manager.
+# It answers on this machine only. `t3 pair --tailscale` publishes it to the tailnet.
+systemctl start "user@$(id -u "$AGENT").service"
+as_agent "$T3_CHANNEL" <<'SH'
+systemctl --user daemon-reload
+[ -x ~/.local/bin/t3 ] || curl -fsSL https://t3.codes/install.sh | T3CODE_CHANNEL=$1 sh
+install -d -m 700 ~/.t3
+touch ~/.t3/service.env
+chmod 600 ~/.t3/service.env
+sed -i '/^T3CODE_HOST=/d; /^T3CODE_PORT=/d; /^T3CODE_LAN=/d' ~/.t3/service.env
+printf 'T3CODE_HOST=127.0.0.1\nT3CODE_PORT=3773\n' >>~/.t3/service.env
+# Installing again could restart it and stop running agents.
+systemctl --user is-active -q t3code.service || ~/.local/bin/t3 service install
+SH
+ln -sfn "$home/.local/bin/t3" /usr/local/bin/t3
+
 step "Tailscale and the firewall"
 command -v tailscale >/dev/null || { curl -fsSL https://tailscale.com/install.sh -o "$work/tailscale.sh" && sh "$work/tailscale.sh"; }
 ufw default deny incoming >/dev/null
@@ -118,6 +139,7 @@ ufw --force enable
 
 step "Done"
 as_agent <<'SH'
-for tool in node bun cargo claude codex gh psql; do printf '%-7s %s\n' "$tool" "$("$tool" --version | head -1)"; done
+for tool in node bun cargo claude codex t3 gh psql; do printf '%-7s %s\n' "$tool" "$("$tool" --version | head -1)"; done
 psql -XAtc "SELECT 'Postgres answers as ' || current_user" postgres
 SH
+echo "Limits: $TEST_RUNS test runs and $HEAVY_SLOTS heavy commands at a time"
