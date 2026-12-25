@@ -124,6 +124,8 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Test on PGlite
+        # Under the job's limit, so a hung test fails the job rather than cancelling it.
+        timeout-minutes: 25
         # PGlite runs Postgres in WebAssembly several times slower than a native server,
         # especially on GitHub's hosted CPUs.
         run: npm test -- --testTimeout=25000

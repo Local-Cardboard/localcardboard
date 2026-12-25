@@ -240,6 +240,8 @@ for config in "${CONFIGS[@]}"; do
     grep -E "^State [0-9]+: " "$out" |
       sed -E 's/^State ([0-9]+): <([A-Za-z0-9_]+).*/  \1. \2/; s/^State ([0-9]+): .*/  \1. (start)/'
     echo "Each step's values are in $log."
+    # A CI runner's files are gone once its job ends.
+    if [ -n "${CI:-}" ]; then tail -n 300 "$out"; fi
     exit 1
   fi
 

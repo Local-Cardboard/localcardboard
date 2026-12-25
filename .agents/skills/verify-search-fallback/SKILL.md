@@ -33,7 +33,7 @@ the JRE and TLC jar versions and checksums. It reuses cached tools without reche
 override the default `${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-search-fallback`.
 
 A model, mutant or config that passed before isn't run again until it, TLC, its command line or Java changes. The line then says when it ran. The
-code facts and commits are compared every time. The daily [Proofs](../../../.github/workflows/proofs.yml) run always checks them afresh, but only on `main`. Set `LCB_TLC_FRESH=1` to run
+code facts and commits are compared every time. The daily [Proofs](../../../.github/workflows/proofs.yml) run checks the four configs and the code facts afresh on `main`. Set `LCB_TLC_FRESH=1` to run
 everything instead of reusing a pass.
 
 ## Read the result

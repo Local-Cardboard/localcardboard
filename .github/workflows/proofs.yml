@@ -208,8 +208,6 @@ jobs:
     runs-on: ubuntu-24.04
     # 22 s.
     timeout-minutes: 10
-    env:
-      Z3_VERSION: 5.5.0.0
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -231,31 +229,20 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Restore Z3 cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/lcb-z3-venv
-          key: proofs-z3-${{ runner.os }}-${{ env.Z3_VERSION }}
-
       - name: Install Z3
         run: |
-          if [ -x "$HOME/.cache/lcb-z3-venv/bin/python" ] &&
-            "$HOME/.cache/lcb-z3-venv/bin/python" -c 'import z3' >/dev/null 2>&1; then
-            exit 0
-          fi
-          rm -rf "$HOME/.cache/lcb-z3-venv"
-          python3 -m venv "$HOME/.cache/lcb-z3-venv"
-          "$HOME/.cache/lcb-z3-venv/bin/pip" install "z3-solver==$Z3_VERSION"
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install z3-solver==5.5.0.0
 
       - name: Prove
         timeout-minutes: 5
-        run: Z3PY="$HOME/.cache/lcb-z3-venv/bin/python" bash .agents/skills/verify-invariants/check.sh z3/
+        run: Z3PY="$RUNNER_TEMP/z3/bin/python" bash .agents/skills/verify-invariants/check.sh z3/
 
   tla:
     name: TLA+ (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
-    # 21 min, and 26 with the search fallback models. Above the sum of its steps' limits, so a
-    # step that runs out of time fails the job before the job itself is cancelled.
+    # 21 min, and an estimated 26 with the search fallback models. Above the sum of its steps'
+    # limits, so a step that runs out of time fails the job before the job itself is cancelled.
     timeout-minutes: 115
     strategy:
       fail-fast: false
@@ -286,7 +273,8 @@ jobs:
         run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} .cfg
 
       # The four models of how a search reaches the daemon's snapshots, and their code facts. On the
-      # shorter shard, and even if a model above failed. About 12 min.
+      # shorter shard, and even if a model above failed. Estimated at 12 min, not yet run to
+      # the end.
       - name: Check the search fallback models
         if: ${{ !cancelled() && matrix.shard == 2 }}
         timeout-minutes: 40
@@ -310,18 +298,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Cache the installed kani-verifier binaries, unpacked bundle and Kani's pinned
-      # rustup toolchain together: ~/.kani/kani-<version>/toolchain symlinks into ~/.rustup.
-      - name: Restore Kani and Rustup cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/bin/cargo-kani
-            ~/.cargo/bin/kani
-            ~/.kani
-            ~/.rustup
-          key: proofs-kani-tools-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-${{ env.KANI_SHA256 }}
-
       - name: Restore Cargo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -335,13 +311,6 @@ jobs:
       # Setup would download the bundle itself, but checks no checksum.
       - name: Install Kani
         run: |
-          if [ -x "$HOME/.cargo/bin/cargo-kani" ] &&
-            [ -x "$HOME/.cargo/bin/kani" ] &&
-            [ -x "$HOME/.kani/kani-$KANI_VERSION/bin/kani-driver" ] &&
-            [ -x "$HOME/.kani/kani-$KANI_VERSION/toolchain/bin/rustc" ] &&
-            cargo kani --version; then
-            exit 0
-          fi
           cargo install --locked kani-verifier --version "$KANI_VERSION"
           curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --speed-limit 1000000 --speed-time 30 \
             -o "$RUNNER_TEMP/kani.tar.gz" \

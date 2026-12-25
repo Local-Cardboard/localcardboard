@@ -205,7 +205,7 @@ export async function undone<T>(database: TestDatabase, work: (tx: Db) => Promis
 // The test file's database, holding testShops and nothing else.
 export function emptyCatalogue(): { readonly database: TestDatabase } {
   // PGlite runs Postgres in WebAssembly several times slower than a native server.
-  // Match databaseRuns's 20 s interrupt limit in sql-results-model.ts without changing vitest.config.ts.
+  // Stay above databaseRuns's 20 s interrupt limit in sql-results-model.ts.
   if (!hasRealPostgres && process.env.LCB_PROOFS !== "full") {
     vi.setConfig({ testTimeout: 25_000 });
   }
