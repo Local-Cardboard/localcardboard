@@ -522,12 +522,13 @@ echo '{"version":"2.0.0"}' > node_modules/example/package.json
     },
   );
 
-  it("attempts only STALE migrations and stops on failure without printing child output", async () => {
+  it("attempts only STALE migrations and stops on failure without printing child output", () => {
     const folder = join(origin, "drizzle", "20990101000000_new");
     mkdirSync(folder);
     writeFileSync(join(folder, "migration.sql"), "SELECT 1;\n");
     commit(origin);
-    const { code, out } = await drift("--fix", "--restart");
+    // Run as a subprocess so raw child stderr is checked for leaked DATABASE_URL.
+    const { code, out } = driftSubprocess("--fix", "--restart");
     expect(code, out).toBe(1);
     expect(out).toContain("Migrations: STALE 1 to apply");
     expect(out).toContain("npm run db:migrate failed. Run it yourself");
