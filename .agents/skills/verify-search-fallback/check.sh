@@ -74,9 +74,16 @@ model_for() {
   esac
 }
 
+# TLC takes a worker per CPU and Java a quarter of the memory unless told otherwise, so two runs at
+# once could fill the dev machine. More than 8 workers saved almost no time. CI's runners have 4
+# CPUs and 16 GB, so they get what they always did.
+cpus=$(getconf _NPROCESSORS_ONLN)
+tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
+tlc_heap=${TLC_HEAP:-4g}
+
 tlc() {
   local dir=$1 config=$2 out=$3
-  (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -cleanup \
+  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" -cleanup \
     -metadir "$dir/states" -config "$config" "$(model_for "$config")") >"$out" 2>&1 || true
 }
 
