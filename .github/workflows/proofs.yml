@@ -283,6 +283,13 @@ jobs:
         timeout-minutes: 65
         run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} .cfg
 
+      # The four models of how a search reaches the daemon's snapshots, and their code facts. On the
+      # shorter shard, and even if a model above failed.
+      - name: Check the search fallback models
+        if: ${{ !cancelled() && matrix.shard == 2 }}
+        timeout-minutes: 30
+        run: bash .agents/skills/verify-search-fallback/check.sh
+
   kani:
     name: Kani (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
