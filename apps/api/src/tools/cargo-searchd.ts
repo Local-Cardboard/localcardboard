@@ -1,20 +1,43 @@
 import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
+import { hash } from "node:crypto";
 import {
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 const MAX_LOCAL_JOBS = 8;
 const API_ROOT = resolve(import.meta.dirname, "../..");
 const PACKAGE_NAME = "lcb-search";
+// About 6 MB each.
+const MAX_SAVED_BUILDS = 20;
+const SAVED_BUILD_FILE = /^[0-9a-f]{64}-[0-9a-f]{64}$/;
+const BUILD_ENV_VAR = /^(CARGO|RUST|CC|CXX|CFLAGS|CPPFLAGS|CXXFLAGS|LDFLAGS|LD|AR)/;
+const NON_BUILD_ENV_VAR =
+  /^(?:CARGO_BUILD_JOBS|CARGO_TARGET_DIR|CARGO_LOG|CARGO_TERM_.*|CARGO_NET_.*|CARGO_HTTP_.*|RUST_BACKTRACE|RUST_LIB_BACKTRACE|RUST_LOG|RUST_LOG_STYLE|RUST_TEST_.*|RUSTDOC.*)$/;
+const CACHEABLE_BUILD_ARGS = new Set(["--locked", "--quiet", "-q"]);
+let stagedCounter = 0;
+
+/** @internal Exported for tests. */
+export function isBuildEnvVar(name: string): boolean {
+  return BUILD_ENV_VAR.test(name) && !NON_BUILD_ENV_VAR.test(name);
+}
+
+/** @internal Exported for tests. */
+export function isCacheableBuildArgs(extraArgs: readonly string[]): boolean {
+  return extraArgs.every((arg) => CACHEABLE_BUILD_ARGS.has(arg));
+}
 
 /** @internal Exported for tests. */
 export interface CargoPlan {
@@ -74,25 +97,26 @@ export function resolveCargoPlan(
   };
 }
 
-function findGitCommonDir(cwd: string): string | undefined {
+/** The .git folder all worktrees share, and whether this checkout is a linked worktree. */
+function findGitFolder(cwd: string): { common?: string; linked: boolean } {
   try {
-    const out = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return out || undefined;
+    const [common, own] = execFileSync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"],
+      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).split("\n");
+    return { common: common || undefined, linked: Boolean(common && own && common !== own) };
   } catch {
-    return undefined;
+    return { linked: false };
   }
 }
 
 /** @internal Exported for tests. */
 export function installBinaryAtomically(source: string, destination: string): void {
   mkdirSync(dirname(destination), { recursive: true });
-  const staged = `${destination}.tmp.${process.pid}`;
+  const staged = `${destination}.tmp.${process.pid}.${++stagedCounter}`;
   try {
-    copyFileSync(source, staged);
+    copyFileSync(source, staged, constants.COPYFILE_FICLONE);
     renameSync(staged, destination);
   } catch (error) {
     rmSync(staged, { force: true });
@@ -100,7 +124,171 @@ export function installBinaryAtomically(source: string, destination: string): vo
   }
 }
 
-interface BuildLock {
+interface BuildInputs {
+  key: string;
+  /** The crate's files the key covers, as absolute paths. */
+  files: Set<string>;
+  /** When each file last changed, which also shows an edit that was undone again. */
+  changed: string;
+}
+
+// All that decides what a plain release build makes: the crate's files as they are now (committed
+// or not), the compiler, and Cargo's settings. Paths are relative, so worktrees share a key.
+// It doesn't cover the system's linker and libraries: after upgrading those, delete the saved builds.
+function buildInputs(
+  apiRoot: string,
+  env: Record<string, string | undefined>,
+): BuildInputs | undefined {
+  const crate = join(realpathSync(apiRoot), "searchd");
+  const read = (path: string) => (existsSync(path) ? hash("sha256", readFileSync(path)) : "none");
+  const run = (command: string, args: string[], cwd: string) =>
+    execFileSync(command, args, {
+      cwd,
+      env: env as NodeJS.ProcessEnv,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  try {
+    const listed = run("git", ["ls-files", "-z", "-co", "--exclude-standard"], crate);
+    const names = [...new Set(listed.split("\0"))]
+      .filter((name) => name !== "" && !name.startsWith("target/"))
+      .sort();
+    const settings: string[] = [];
+    for (let folder = resolve(apiRoot); ; folder = dirname(folder)) {
+      settings.push(join(folder, ".cargo/config.toml"), join(folder, ".cargo/config"));
+      if (folder === dirname(folder)) break;
+    }
+    const cargoHome = env.CARGO_HOME ?? join(homedir(), ".cargo");
+    settings.push(join(cargoHome, "config.toml"), join(cargoHome, "config"));
+    const paths = [...settings, ...names.map((name) => join(crate, name))];
+    // Read before the contents, so an edit between the two shows up as a change later.
+    const changed = paths.map((path) =>
+      String(statSync(path, { bigint: true, throwIfNoEntry: false })?.ctimeNs),
+    );
+    const variables = Object.entries(env)
+      .filter(([name, value]) => value !== undefined && isBuildEnvVar(name))
+      .sort(([a], [b]) => (a < b ? -1 : 1));
+    const inputs = [
+      run("rustc", ["-vV"], apiRoot),
+      variables,
+      settings.map(read).filter((content) => content !== "none"),
+      names.map((name) => [name, read(join(crate, name))]),
+    ];
+    return {
+      key: hash("sha256", JSON.stringify(inputs)),
+      files: new Set(names.map((name) => join(crate, name))),
+      changed: changed.join(" "),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function isEnoent(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+function touch(path: string): void {
+  const now = new Date();
+  utimesSync(path, now, now);
+}
+
+// A saved build is named <key>-<its own hash>, so one cut short by a crash is never used. The .tmp
+// file such a crash leaves is never deleted.
+function savedBuild(folder: string, key: string): string | undefined {
+  let entries: string[];
+  try {
+    entries = readdirSync(folder);
+  } catch (error) {
+    if (isEnoent(error)) return undefined;
+    throw error;
+  }
+  const prefix = `${key}-`;
+  for (const name of entries) {
+    if (!name.startsWith(prefix) || !SAVED_BUILD_FILE.test(name)) continue;
+    const path = join(folder, name);
+    try {
+      if (name !== `${key}-${hash("sha256", readFileSync(path))}`) {
+        rmSync(path, { force: true });
+        continue;
+      }
+      touch(path);
+      return path;
+    } catch {
+      // Another worktree's build removed it as the oldest.
+    }
+  }
+  return undefined;
+}
+
+function installSavedBuild(
+  folder: string,
+  key: string,
+  destination: string,
+  install: (source: string, dest: string) => void,
+): string | undefined {
+  const saved = savedBuild(folder, key);
+  if (!saved) return undefined;
+  try {
+    install(saved, destination);
+    return saved;
+  } catch (error) {
+    // Another worktree's build may have evicted the file between selection and copy.
+    if (isEnoent(error)) return undefined;
+    throw error;
+  }
+}
+
+// Cargo's .d file: "<binary>: <source> <source>", with spaces in a path escaped.
+function builtFrom(depFile: string): string[] {
+  const [line = ""] = readFileSync(depFile, "utf8").split("\n");
+  return line
+    .slice(line.indexOf(": ") + 2)
+    .split(/(?<!\\) /)
+    .filter(Boolean)
+    .map((path) => path.replaceAll("\\ ", " "));
+}
+
+/** @internal Exported for tests. */
+export function evictOldSavedBuilds(
+  folder: string,
+  keepPath?: string,
+  maxSavedBuilds = MAX_SAVED_BUILDS,
+  stat: (path: string) => { mtimeMs: number } | undefined = (path) =>
+    statSync(path, { throwIfNoEntry: false }),
+): void {
+  const byAge = readdirSync(folder)
+    .filter((name) => SAVED_BUILD_FILE.test(name))
+    .map((name) => join(folder, name))
+    .flatMap((path) => {
+      try {
+        const entry = stat(path);
+        return entry ? [{ path, used: entry.mtimeMs }] : [];
+      } catch (error) {
+        if (isEnoent(error)) return [];
+        throw error;
+      }
+    })
+    .sort((a, b) => {
+      if (a.path === keepPath) return -1;
+      if (b.path === keepPath) return 1;
+      return b.used - a.used;
+    });
+  for (const { path } of byAge.slice(maxSavedBuilds)) rmSync(path, { force: true });
+}
+
+function saveBuild(folder: string, built: string, inputs: BuildInputs, apiRoot: string): void {
+  // A file from outside the crate, or the worktree's own path in the binary, isn't in the key.
+  if (!builtFrom(`${built}.d`).every((path) => inputs.files.has(path))) return;
+  const binary = readFileSync(built);
+  if (binary.includes(realpathSync(apiRoot))) return;
+  const savedPath = join(folder, `${inputs.key}-${hash("sha256", binary)}`);
+  installBinaryAtomically(built, savedPath);
+  evictOldSavedBuilds(folder, savedPath);
+}
+
+/** @internal Exported for tests. */
+export interface BuildLock {
   held: boolean;
   release(): Promise<void>;
 }
@@ -186,17 +374,25 @@ function spawnCargo(
 export async function runCargo(
   subcommand: "build" | "test",
   extraArgs: string[],
-  options: { apiRoot?: string; env?: Record<string, string | undefined> } = {},
+  options: {
+    apiRoot?: string;
+    env?: Record<string, string | undefined>;
+    installBinary?: (source: string, destination: string) => void;
+    acquireLock?: (lockPath: string) => Promise<BuildLock>;
+  } = {},
 ): Promise<number> {
   const apiRoot = options.apiRoot ?? API_ROOT;
   const baseEnv = options.env ?? process.env;
+  const installBinary = options.installBinary ?? installBinaryAtomically;
+  const acquireLock = options.acquireLock ?? acquireBuildLock;
   const localTarget = join(apiRoot, "searchd", "target");
+  const destination = join(localTarget, "release", PACKAGE_NAME);
   const baseArgs =
     subcommand === "build"
       ? ["build", "--manifest-path", "searchd/Cargo.toml", "--release", ...extraArgs]
       : ["test", "--manifest-path", "searchd/Cargo.toml", ...extraArgs];
 
-  const gitCommonDir = findGitCommonDir(apiRoot);
+  const { common: gitCommonDir, linked } = findGitFolder(apiRoot);
   const plan = resolveCargoPlan(
     baseEnv,
     gitCommonDir,
@@ -205,6 +401,27 @@ export async function runCargo(
     subcommand,
   );
 
+  // Most worktrees hold a crate some other worktree has built already. Only linked worktrees save
+  // builds or use saved ones, as a server runs what a plain clone builds. Only a plain build (with
+  // optional flags like --locked or --quiet that cannot change the binary) is saved, as arguments
+  // such as --features make another binary.
+  const builds = gitCommonDir && join(gitCommonDir, "lcb-search-builds");
+  const reusable = linked && plan.copyReleaseBinary && isCacheableBuildArgs(extraArgs);
+  const quiet = extraArgs.includes("--quiet") || extraArgs.includes("-q");
+  const copySaved = (key: string): boolean => {
+    if (!builds) return false;
+    const saved = installSavedBuild(builds, key, destination, installBinary);
+    if (!saved) return false;
+    if (!quiet) {
+      console.log(
+        `cargo-searchd: this crate is already built. Copied ${PACKAGE_NAME} from ${saved}`,
+      );
+    }
+    return true;
+  };
+  let inputs = reusable ? buildInputs(apiRoot, baseEnv) : undefined;
+  if (inputs && copySaved(inputs.key)) return 0;
+
   // Hold a shared lock across clean, build, and copying `lcb-search` into this worktree so
   // another worktree cannot reuse stale artifacts or replace the shared binary before we copy it.
   let lock: BuildLock = NO_LOCK;
@@ -212,7 +429,7 @@ export async function runCargo(
   let shouldCopy =
     subcommand === "build" && plan.copyReleaseBinary && Boolean(plan.sharedTargetDir);
   if (shouldCopy && plan.sharedTargetDir) {
-    lock = await acquireBuildLock(`${plan.sharedTargetDir}.lock`);
+    lock = await acquireLock(`${plan.sharedTargetDir}.lock`);
     if (!lock.held) {
       // Without flock (e.g. macOS), build directly in this worktree's target dir so
       // concurrent builds can never race on a shared output binary.
@@ -222,18 +439,33 @@ export async function runCargo(
     }
   }
 
+  let compiledAfresh = false;
   try {
-    if (shouldCopy && plan.sharedTargetDir) {
+    if (lock.held && builds && reusable) {
+      // Re-check under the lock: another worktree may have just finished building and saving
+      // this exact crate while we waited.
+      inputs = buildInputs(apiRoot, baseEnv);
+      if (inputs && copySaved(inputs.key)) return 0;
+    }
+
+    const built = plan.sharedTargetDir
+      ? join(plan.sharedTargetDir, "release", PACKAGE_NAME)
+      : undefined;
+    const markerPath = plan.sharedTargetDir
+      ? join(plan.sharedTargetDir, ".lcb-last-worktree")
+      : undefined;
+    const currentWorktree = existsSync(apiRoot) ? realpathSync(apiRoot) : resolve(apiRoot);
+
+    if (shouldCopy && plan.sharedTargetDir && built && markerPath) {
       // Cargo judges crate freshness by mtime across worktrees sharing CARGO_TARGET_DIR.
       // Record which worktree last built in the shared target: skip `cargo clean` when the
-      // same worktree rebuilds (avoiding ~40 s LTO rebuilds on unchanged sources), and clean
-      // only `lcb-search` when switching worktrees so compiled dependencies stay cached.
-      const markerPath = join(plan.sharedTargetDir, ".lcb-last-worktree");
-      const currentWorktree = existsSync(apiRoot) ? realpathSync(apiRoot) : resolve(apiRoot);
+      // same worktree rebuilds an existing binary (avoiding ~40 s LTO rebuilds on unchanged
+      // sources), and clean only `lcb-search` when switching worktrees or when no prior
+      // `lcb-search` binary exists so compiled dependencies stay cached and clean builds save.
       const lastWorktree = existsSync(markerPath)
         ? readFileSync(markerPath, "utf8").trim()
         : undefined;
-      if (lastWorktree !== currentWorktree) {
+      if (lastWorktree !== currentWorktree || !existsSync(built)) {
         rmSync(markerPath, { force: true });
         const cleaned = await spawnCargo(
           ["clean", "--manifest-path", "searchd/Cargo.toml", "--release", "-p", PACKAGE_NAME],
@@ -241,23 +473,35 @@ export async function runCargo(
           apiRoot,
         );
         if (cleaned !== 0) return cleaned;
-        mkdirSync(plan.sharedTargetDir, { recursive: true });
-        writeFileSync(markerPath, `${currentWorktree}\n`);
+        compiledAfresh = true;
       }
     }
 
     const status = await spawnCargo(baseArgs, effectiveEnv, apiRoot);
     if (status !== 0) return status;
 
-    if (shouldCopy && plan.sharedTargetDir) {
-      const built = join(plan.sharedTargetDir, "release", PACKAGE_NAME);
-      const destination = join(localTarget, "release", PACKAGE_NAME);
+    if (shouldCopy && plan.sharedTargetDir && built && markerPath) {
       if (!existsSync(built)) {
         console.error(`cargo-searchd: expected built binary at ${built}`);
         return 1;
       }
+      if (compiledAfresh) {
+        mkdirSync(plan.sharedTargetDir, { recursive: true });
+        writeFileSync(markerPath, `${currentWorktree}\n`);
+      }
       if (resolve(built) !== resolve(destination)) {
-        installBinaryAtomically(built, destination);
+        installBinary(built, destination);
+      }
+      // Without the clean above, Cargo can take a file with an old date for one it has compiled,
+      // and an outdated binary would reach every worktree. Nor is a build saved if a file changed
+      // while Cargo was reading it, even if it was changed back.
+      const after = compiledAfresh && inputs ? buildInputs(apiRoot, baseEnv) : undefined;
+      if (builds && inputs && after?.key === inputs.key && after.changed === inputs.changed) {
+        try {
+          saveBuild(builds, built, inputs, apiRoot);
+        } catch (error) {
+          console.error(`cargo-searchd: built, but couldn't save the build: ${String(error)}`);
+        }
       }
     }
     return 0;

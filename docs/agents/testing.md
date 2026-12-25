@@ -32,7 +32,7 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- <test file>
 - For Postgres, point `DATABASE_URL` at a dedicated throwaway database. Use a different base for each concurrent run. The runner keeps the explicit base, but setup and teardown can drop any database named `<base>_w<number>`, including the `_w0` template.
 - Automatic local Postgres names include a hash of the Git worktree's full path. Moving Vitest into `apps/api` keeps the same base. Outside Git, the config directory supplies the path.
 - While holding the local Postgres lock, setup also drops stale `lcb_test_` databases owned by the current role. It protects the running base, this clone’s listed worktrees (including their older folder-only names) and their workers. Another clone’s databases can look stale because `git worktree list` omits that clone.
-- The search daemon tests need `lcb-search` and local Postgres. If either is missing, they skip after one line that says why. Build the binary with `npm run searchd:build`. Set `LCB_SEARCH_DAEMON_TESTS=required` to make that skip fail the run instead.
+- The search daemon tests need `lcb-search` and local Postgres. If either is missing, they skip after one line that says why. Build the binary with `npm run searchd:build`. A linked worktree copies the binary if another has built the same crate with the same compiler. A plain clone never uses or saves a shared build. Set `LCB_SEARCH_DAEMON_TESTS=required` to make that skip fail the run instead.
 - Stage new guides and link targets so the guide check can see them. Check the instructions against what players see.
 
 ## Sharing the machine
