@@ -120,13 +120,14 @@ export async function answerCard(
         const prepared = await prepareSqlSearch(nested, quote.text, {
           area: asked.area,
           hiddenTags: hiddenTagIds(),
+          oneCard: true,
         });
         if (!prepared.ok) {
           const { refusal, message, warnings } = prepared;
           if (refusal === "timed-out") return TIMED_OUT;
           return { ok: false, refusal, message, warnings };
         }
-        const { pair, printing, result, extras, preference, warnings } = prepared;
+        const { pair, printing, result, extras, taggings, preference, warnings } = prepared;
         const offer = {
           plans: offerPlansFor(db),
           shop: quote.shop,
@@ -134,6 +135,7 @@ export async function answerCard(
           condition: pair ?? printing,
           result,
           extras,
+          taggings,
           preference,
           warnings,
         };
