@@ -6,7 +6,6 @@
         "docs/api/card-trip.ts!",
         ".github/dev-sync-alert.ts!",
         "tools/{check-guides,install-git-hooks,linear-skill-hook}.ts!",
-        "tools/pr-status.mjs!",
         "deploy/dev/check.mjs!",
         "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load,idle-post,alert-receiver}.mjs!",
       ],
