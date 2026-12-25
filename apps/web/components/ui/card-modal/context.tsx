@@ -22,6 +22,10 @@ export type CardDetails = Omit<CardFound, "printings"> & { printings: ModalPrint
 export type CardModalProps = {
   /** Shown until the card's own details arrive. */
   name?: string;
+  /** The result tile's card image, if it pictures the selected printing. It shows until the large one is here. */
+  picture?: string;
+  /** The large card image to load next, once the selected printing's is here. */
+  nextPicture?: string;
   /**
    * The last details that loaded. They can belong to the printing the player just left, so the
    * card stays readable while the next one loads.
