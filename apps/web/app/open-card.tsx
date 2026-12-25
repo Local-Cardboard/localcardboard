@@ -74,14 +74,44 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   const [attempt, setAttempt] = useState(0);
   const paging = useRef(false);
   const asking = useRef<AbortController>(undefined);
+  /** Which way the player last stepped through the list: 1, -1, or 0 before their first step. */
+  const [way, setWay] = useState(0);
+  /** Printings loaded before the player stepped to them, and the one on its way. */
+  const early = useRef(new Map<string, CardFound>());
+  const coming = useRef<{ id: string; stop: AbortController; reply: Promise<CardReply> }>(
+    undefined,
+  );
 
   const current = printing ? found.get(printing) : undefined;
   const params = { card, mode, ...(printing && { printing }) };
 
+  /** Asks for one printing's own details, without the list. */
+  const askOne = (id: string, signal: AbortSignal) =>
+    ask({ card, mode, printing: id, size: "1" }, signal);
+  const keep = (details: CardFound) => {
+    const id = details.printing.scryfallId;
+    setFound((old) => new Map(old).set(id, details));
+    setLatest(details);
+    const own = summarize(details);
+    setPrintings((old) => {
+      const list = old.length > 0 ? old : details.printings;
+      const at = list.findIndex(({ scryfallId }) => scryfallId === id);
+      // The selected printing can be on a later page. If it's here, its stock can have changed
+      // since the list loaded.
+      return at < 0 ? [own, ...list] : list.with(at, own);
+    });
+  };
+
   const load = useEffectEvent(async (signal: AbortSignal) => {
     // Once the list is here, another printing needs only its own details.
     const listed = printings.length > 0;
-    const reply = await ask(listed ? { ...params, size: "1" } : params, signal);
+    // It can already be on its way. If that fails, ask again, as the player never saw it fail.
+    const ahead = coming.current?.id === printing ? await coming.current?.reply : undefined;
+    if (signal.aborted) return;
+    const reply =
+      ahead?.status === "found"
+        ? ahead
+        : await (listed && printing ? askOne(printing, signal) : ask(params, signal));
     if (signal.aborted) return;
     if (reply.status !== "found") {
       if (reply.status === "gone") {
@@ -99,18 +129,8 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
       return;
     }
     const { details } = reply;
-    const id = details.printing.scryfallId;
-    setFound((old) => new Map(old).set(id, details));
-    setLatest(details);
-    setPrinting(id);
-    const own = summarize(details);
-    setPrintings((old) => {
-      const list = listed ? old : details.printings;
-      const at = list.findIndex(({ scryfallId }) => scryfallId === id);
-      // The selected printing can be on a later page. If it's here, its stock can have changed
-      // since the list loaded.
-      return at < 0 ? [own, ...list] : list.with(at, own);
-    });
+    keep(details);
+    setPrinting(details.printing.scryfallId);
     if (!listed) setCursor(details.nextCursor);
   });
 
@@ -120,22 +140,49 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     const stop = new AbortController();
     asking.current = stop;
     // Stepping quickly passes several printings. Ask only for the one it stops on.
-    const timer = setTimeout(() => void load(stop.signal), attempt === 0 && !printing ? 0 : 80);
+    const timer = setTimeout(() => void load(stop.signal), attempt === 0 ? 0 : 80);
     return () => {
       clearTimeout(timer);
       stop.abort();
     };
   }, [printing, loaded, attempt]);
 
+  const placeOf = (id: string | undefined) =>
+    printings.findIndex(({ scryfallId }) => scryfallId === id);
+  const beside = loaded ? printings[placeOf(printing) + way]?.scryfallId : undefined;
+  const next = beside && !found.has(beside) ? beside : undefined;
+  /** Loads the next printing the way the player is stepping, so another step shows it at once. */
+  const loadAhead = useEffectEvent(async (id: string) => {
+    if (early.current.has(id)) return;
+    const stop = new AbortController();
+    const reply = askOne(id, stop.signal);
+    coming.current = { id, stop, reply };
+    const answer = await reply;
+    if (answer.status === "found") early.current.set(id, answer.details);
+  });
+  useEffect(() => {
+    if (!next) return;
+    // Stepping quickly passes printings that are already here. Don't ask for one beside each.
+    const timer = setTimeout(() => void loadAhead(next), 80);
+    return () => clearTimeout(timer);
+  }, [next]);
+  useEffect(() => () => coming.current?.stop.abort(), []);
+
   const choose = (id: string | undefined) => {
     // The last request's reply could still arrive before React draws this choice, and undo it.
     asking.current?.abort();
+    if (coming.current?.id !== id) coming.current?.stop.abort();
+    const from = placeOf(printing);
+    const to = placeOf(id);
+    if (from >= 0 && to >= 0 && from !== to) setWay(Math.sign(to - from));
     setProblem(undefined);
     setPrinting(id);
     // Asks again even when this printing was already the chosen one.
     setAttempt((count) => count + 1);
     const kept = id && found.get(id);
+    const ahead = id && early.current.get(id);
     if (kept) setLatest(kept);
+    else if (ahead) keep(ahead);
   };
   const loadMore = async () => {
     if (!cursor || paging.current) return;
