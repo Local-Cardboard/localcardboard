@@ -389,7 +389,9 @@ describe("a single search that loses its connection", () => {
   });
 });
 
-describe("searches with a pattern and all others", () => {
+describe("long searches and all others", () => {
+  const FIVE_TERMS = "-t:elf c:g mv<=3 r:rare f:modern";
+  const nameWords = (count: number) => Array.from({ length: count }, (_, n) => `w${n}`).join(" ");
   it.each([
     ["on Postgres", 4],
     ["on the daemon", 24],
@@ -406,17 +408,21 @@ describe("searches with a pattern and all others", () => {
         await held;
         return timedOut([]);
       });
-    const fill = (q: string) => Array.from({ length: places }, () => get({ q }));
+    const fill = (q: string, count = places) => Array.from({ length: count }, () => get({ q }));
     const statuses = async (answers: ReturnType<typeof get>[]) =>
       (await Promise.all(answers)).map(({ status }) => status);
     try {
-      const patterns = fill("bolt o:/damage/");
-      expect((await get({ q: "o:/draw/" })).status).toBe(503);
-      const others = fill("bolt");
+      const long = fill("bolt o:/damage/");
+      for (const q of ["o:/draw/", FIVE_TERMS, nameWords(31)]) {
+        expect((await get({ q })).status).toBe(503);
+      }
+      // Four terms with the longest name still find a place among the others.
+      const short = ["-t:elf c:g mv<=3 r:rare", `${nameWords(30)} -t:elf c:g mv<=3 r:rare`];
+      const others = [...short.map((q) => get({ q })), ...fill("bolt", places - short.length)];
       expect((await get({ q: "shock" })).status).toBe(503);
       release();
       const all = Array<number>(places).fill(200);
-      expect(await statuses(patterns)).toEqual(all);
+      expect(await statuses(long)).toEqual(all);
       expect(await statuses(others)).toEqual(all);
     } finally {
       release();

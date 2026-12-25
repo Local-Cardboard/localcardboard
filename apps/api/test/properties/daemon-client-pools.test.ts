@@ -52,7 +52,7 @@ afterEach(() => {
 // The type makes a new pool join this list.
 const POOLS = Object.keys({
   ...{ main: 0, cards: 0, deck: 0, search: 0, suggest: 0, health: 0, shops: 0, moxfield: 0 },
-  ...{ publication: 0, claims: 0, patterns: 0 },
+  ...{ publication: 0, claims: 0, longSearch: 0 },
 } satisfies Record<PoolName, 0>) as PoolName[];
 
 describe("every database pool", () => {
@@ -289,7 +289,7 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
   // The only pool each route needs. Cards share one with printings, and shops with symbols.
   const NEEDS: Record<Asked, PoolName> = {
     search: "search",
-    "pattern search": "patterns",
+    "pattern search": "longSearch",
     suggest: "suggest",
     card: "cards",
     printing: "cards",

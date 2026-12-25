@@ -27,12 +27,12 @@ const LONGEST_WAIT = 4_000;
 const LONGEST_STALL = 200;
 const BUDGET = 5_000;
 
-// Each address in every spelling the tunnel could send.
+// Each visitor in every spelling the tunnel could send. An IPv6 one can use any address of its /64.
 const ADDRESSES = [
   ["192.0.2.7", "::ffff:192.0.2.7", "::FFFF:c000:207"],
   ["198.51.100.20", "::ffff:c633:6414"],
-  ["2001:db8::1", "2001:DB8:0:0:0:0:0:1", "2001:0db8::0001"],
-  ["2001:db8::1:0", "2001:db8:0:0:0:0:1:0"],
+  ["2001:db8::1", "2001:DB8:0:0:0:0:0:1", "2001:0db8::0001", "2001:db8::a:b:c:d"],
+  ["2001:db8:0:1::1", "2001:db8:0:1:0:0:1:0"],
 ];
 
 interface Post {

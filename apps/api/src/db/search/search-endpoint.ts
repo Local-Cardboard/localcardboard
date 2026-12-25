@@ -1,4 +1,4 @@
-import { patternDb } from "@/db/client";
+import { longSearchDb } from "@/db/client";
 import { goPath } from "@/db/go-endpoint";
 import { DeadlineExceeded, lostConnection, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
@@ -24,24 +24,32 @@ const DAEMON_SLOTS = 24;
 const POSTGRES_SLOTS = 4;
 const MAX_WAIT_MS = 4_000;
 const MAX_WAITING = 480;
+const MOST_SHORT_TERMS = 4;
+const MOST_SHORT_WORDS = 30;
 
 const KEY = Symbol.for("localcardboard.searchRequests");
-const PATTERNS_KEY = Symbol.for("localcardboard.patternSearchRequests");
+const LONG_KEY = Symbol.for("localcardboard.longSearchRequests");
 type Slots = { line: RequestLine; postgres: number };
-const holder = globalThis as typeof globalThis & { [KEY]?: Slots; [PATTERNS_KEY]?: Slots };
+const holder = globalThis as typeof globalThis & { [KEY]?: Slots; [LONG_KEY]?: Slots };
 const newSlots = (): Slots => ({ line: new RequestLine(MAX_WAITING), postgres: 0 });
-// Searches with a pattern and all others each have a line and places of their own, whichever
-// of the daemon and Postgres answers.
+// Long searches and all others each have a line and places of their own, whichever of the
+// daemon and Postgres answers.
 const otherSlots = (holder[KEY] ??= newSlots());
-const patternSlots = (holder[PATTERNS_KEY] ??= newSlots());
+const longSlots = (holder[LONG_KEY] ??= newSlots());
 
 const activeLimit = (slots: Slots) => (slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS);
 
-function searchesPattern(text: string): boolean {
+// One with a pattern, or with more terms than most players type. Words of a name have a limit
+// of their own, above the longest card name's.
+function isLong(text: string): boolean {
   const read = readText(text);
   if (!("reading" in read)) return false;
-  return read.reading.terms.some(
-    ({ form, treatment }) => form === "regex" && treatment.kind === "searched",
+  const searched = read.reading.terms.filter(({ treatment }) => treatment.kind === "searched");
+  const words = searched.filter(({ word }) => word === "name").length;
+  return (
+    searched.some(({ form }) => form === "regex") ||
+    searched.length - words > MOST_SHORT_TERMS ||
+    words > MOST_SHORT_WORDS
   );
 }
 
@@ -73,9 +81,9 @@ export async function answerSearch(
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return refuse({ refusal: "bad-request", message: asked.error });
   const started = performance.now();
-  const hasPattern = searchesPattern(asked.text);
-  const slots = hasPattern ? patternSlots : otherSlots;
-  const from = hasPattern ? patternDb(db) : db;
+  const long = isLong(asked.text);
+  const slots = long ? longSlots : otherSlots;
+  const from = long ? longSearchDb(db) : db;
   const caller = { deadline: started + timeLimitMs, signal: request.signal };
   for (;;) {
     const result = slots.line.take(activeLimit(slots))
