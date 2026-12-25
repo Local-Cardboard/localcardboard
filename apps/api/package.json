@@ -6,10 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
-    "build": "NEXT_TELEMETRY_DISABLED=1 next build",
+    "build": "next build",
     "start": "next start -H 127.0.0.1",
     "lint": "cd ../.. && npm run lint",
-    "typecheck": "node ../../tools/ensure-typegen.ts apps/api && bun check --no-script",
+    "typecheck": "next typegen && bun check --no-script",
     "test": "vitest run",
     "contract:types": "tsx src/tools/contract-types.ts",
     "db:generate": "drizzle-kit generate",

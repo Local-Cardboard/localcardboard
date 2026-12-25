@@ -1,13 +1,31 @@
 import { defineConfig } from "oxlint";
-import {
-  at,
-  computedImport,
-  pageExports,
-  restrictedImports,
-  syntax,
-  testExports,
-  type ImportBans,
-} from "./tools/lint/oxlint-shared.ts";
+
+// Each rule named in a list, at one level.
+const at = (level: "error" | "warn", rules: string) =>
+  Object.fromEntries(
+    rules
+      .trim()
+      .split(/\s+/)
+      .map((rule) => [rule, level]),
+  );
+
+const nestedSql = {
+  selector:
+    "TaggedTemplateExpression[tag.name='sql'] > TemplateLiteral > CallExpression CallExpression",
+  message:
+    "Name a piece before putting it inside a query: build the value list or condition as a const first.",
+};
+
+const joinedInPlace = {
+  selector:
+    "TemplateLiteral > CallExpression[callee.property.name='join'][callee.object.type!='Identifier'][callee.object.type!='MemberExpression']",
+  message: "Name the list before joining it inside a template literal: build it as a const first.",
+};
+
+const computedImport = {
+  selector: "ImportExpression[source.type!='Literal']",
+  message: "Import a module by its name written out, so lint can check what it is.",
+};
 
 const stagingSql = String.raw`/CREATE\s+TEMP(ORARY)?\s+TABLE\s+IF\s+NOT\s+EXISTS|^\s*COPY\s/`;
 const ownStaging = {
@@ -16,18 +34,28 @@ const ownStaging = {
     "Stage rows through apps/api/src/db/staging.ts: createStaging makes the tables, and the run's stager fills them (COPY on Postgres, inserts on PGlite).",
 };
 
+// local/restricted-syntax's option for a file, as an override's option replaces the
+// option of an override before it.
+type Selector = { selector: string; message: string };
+const syntax = (...more: Selector[]): ["error", ...Selector[]] => [
+  "error",
+  nestedSql,
+  joinedInPlace,
+  ...more,
+];
+
 const FETCH_MESSAGE =
   "Fetch through createHttpClient (apps/api/src/lib/http-client/index.ts): it sends our User-Agent and Accept header and keeps to the rate limits.";
 
 const NETWORK_MESSAGE =
   "Send through createHttpClient (apps/api/src/lib/http-client/index.ts), or to Moxfield through getMoxfieldDeck (apps/api/src/lib/moxfield/deck.ts): Node's network modules stay in the transports, apps/api/src/lib/http-client/moxfield.ts and scryfall-transport.ts.";
-const NETWORK_IMPORTS: ImportBans = {
+const NETWORK_IMPORTS = {
   paths: ["http", "https", "http2", "tls", "net", "undici"]
     .flatMap((name) => [name, `node:${name}`])
     .map((name) => ({ name, message: NETWORK_MESSAGE })),
   patterns: [{ group: ["undici/**"], message: NETWORK_MESSAGE }],
 };
-const MOXFIELD_IMPORTS: ImportBans = {
+const MOXFIELD_IMPORTS = {
   paths: [],
   patterns: [
     {
@@ -38,6 +66,20 @@ const MOXFIELD_IMPORTS: ImportBans = {
     },
   ],
 };
+type ImportBans = {
+  paths: { name: string; importNames?: string[]; message: string }[];
+  patterns: { group: string[]; allowTypeImports?: boolean; message: string }[];
+};
+
+// One no-restricted-imports rule from several bans, as an override's option replaces the
+// option of an override before it.
+const restrictedImports = (...bans: ImportBans[]): ["error", ImportBans] => [
+  "error",
+  {
+    paths: bans.flatMap((ban) => ban.paths),
+    patterns: bans.flatMap((ban) => ban.patterns),
+  },
+];
 
 // The files that send to Moxfield or Scryfall themselves, or to the search daemon's local
 // socket, and the bans each keeps. Everywhere else in src keeps all of them.
@@ -64,7 +106,7 @@ const NON_HTTP_SERVER_IMPORTS: ImportBans = {
 
 const COMMAND_MESSAGE =
   "Go through runImportCommand (apps/api/src/imports/command.ts): it reads the flags, gives the job its import handle, and prints a failed run as one line and exits 1.";
-const COMMAND_IMPORTS: ImportBans = {
+const COMMAND_IMPORTS = {
   paths: [
     { name: "node:util", importNames: ["parseArgs"], message: COMMAND_MESSAGE },
     { name: "postgres", message: COMMAND_MESSAGE },
@@ -152,14 +194,50 @@ const dbBoundaries = [
   },
 ];
 
-// Website-specific JS plugins (@shadcn/lint and apps/web/scripts/ds-rules.ts) live in
-// apps/web/oxlint.config.ts so linting apps/api and root files never loads them.
+// What Next reads from a page or layout besides its default export
+// (node_modules/next/dist/docs/01-app/03-api-reference: metadata, generate-viewport,
+// generate-static-params, route-segment-config). Knip leaves those files' exports
+// alone, so anything else exported there is unused and stays unreported.
+const NEXT_EXPORTS =
+  "metadata|generateMetadata|viewport|generateViewport|generateStaticParams|dynamic|dynamicParams|revalidate|fetchCache|runtime|preferredRegion|maxDuration|ensureStatic|prefetch|instant";
+const pageExports = [
+  "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > Identifier.id",
+  "ExportNamedDeclaration > :matches(FunctionDeclaration, ClassDeclaration, TSTypeAliasDeclaration, TSInterfaceDeclaration, TSEnumDeclaration) > Identifier.id",
+  "ExportNamedDeclaration > ExportSpecifier > Identifier.exported",
+]
+  .map((path) => `${path}[name!=/^(default|${NEXT_EXPORTS})$/]`)
+  .concat(
+    "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > :matches(ObjectPattern, ArrayPattern).id",
+    "ExportAllDeclaration",
+  )
+  .map((selector) => ({
+    selector,
+    message:
+      "A page or layout exports only what Next reads; move anything else to a module of its own.",
+  }));
+
+// Knip leaves a test file's exports alone too: a shared helper goes in a module the
+// tests import, where Knip checks it.
+const testExports = {
+  selector: "ExportNamedDeclaration, ExportDefaultDeclaration, ExportAllDeclaration",
+  message: "A test file exports nothing; put a shared helper in a module of its own.",
+};
+
 export default defineConfig({
   plugins: ["typescript", "import"],
-  jsPlugins: ["./tools/lint/oxlint-local-rules.mjs"],
+  jsPlugins: [
+    "./tools/lint/oxlint-local-rules.mjs",
+    "@shadcn/lint",
+    "./apps/web/scripts/ds-rules.ts",
+  ],
   categories: { correctness: "off" },
   env: { browser: true, node: true, es2024: true },
   options: { reportUnusedDisableDirectives: "warn" },
+  settings: {
+    shadcn: {
+      note: "Tailwind's own colors, text sizes, corners and shadows are removed here. Use the names in apps/web/DESIGN.md, and add new ones there. The component's .meta.ts says what to use instead.",
+    },
+  },
   ignorePatterns: [
     ".agents/skills/**",
     ".claude/skills/**",
@@ -229,7 +307,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["apps/api/src/**", "tools/**"],
+      files: ["apps/api/src/**", "apps/web/**", "tools/**"],
       rules: {
         ...at("error", "local/no-bare-pipe local/scryfall-image-links local/public-env"),
         "local/restricted-syntax": syntax(computedImport),
@@ -238,6 +316,65 @@ export default defineConfig({
     {
       files: ["apps/api/src/**", "tools/**"],
       rules: { "local/db-boundaries": ["error", ...dbBoundaries] },
+    },
+    {
+      files: ["apps/web/**"],
+      rules: {
+        "no-restricted-imports": restrictedImports({
+          paths: [
+            {
+              name: "cn",
+              message:
+                "Import cn from apps/web/lib/utils.ts. The package doesn't know our token names and drops text-title.",
+            },
+          ],
+          patterns: [
+            {
+              group: [
+                "@localcardboard/api",
+                "@localcardboard/api/**",
+                "**/../api/**",
+                "**/apps/api/**",
+                "**/docs/api/**",
+              ],
+              message: "Use @localcardboard/contracts for player API types.",
+            },
+            {
+              group: ["drizzle-orm", "pg", "pg-copy-streams", "postgres"].flatMap((name) => [
+                name,
+                `${name}/**`,
+              ]),
+              message: "Keep database access in apps/api.",
+            },
+          ],
+        }),
+        // The design system's rules (apps/web/DESIGN.md).
+        "shadcn/no-restyle": ["error", { allow: ["layout"] }],
+        "shadcn/no-raw-colors": ["error", { allow: [], deny: ["*-white", "*-black"] }],
+        ...at(
+          "error",
+          "shadcn/no-arbitrary-values shadcn/no-unknown-classes shadcn/no-inline-styles",
+        ),
+      },
+    },
+    {
+      // Tests and scripts can name colors and classes.
+      files: ["apps/web/{app,components}/**"],
+      rules: at("error", "design/use-component design/limits design/tokens"),
+    },
+    {
+      // Components style themselves.
+      files: ["apps/web/components/ui/**"],
+      rules: {
+        "shadcn/no-restyle": "off",
+        "shadcn/no-arbitrary-values": "off",
+        "design/use-component": "off",
+      },
+    },
+    {
+      // Shows raw colors, which have no classes.
+      files: ["apps/web/app/kitchen-sink/color.tsx"],
+      rules: { "shadcn/no-inline-styles": "off" },
     },
     {
       files: ["apps/api/src/**", "tools/**"],
@@ -301,7 +438,10 @@ export default defineConfig({
       },
     },
     {
-      files: ["apps/api/src/app/**/{page,layout,template,default}.tsx"],
+      files: [
+        "apps/api/src/app/**/{page,layout,template,default}.tsx",
+        "apps/web/app/**/{page,layout,template,default}.tsx",
+      ],
       rules: { "local/restricted-syntax": syntax(computedImport, ...pageExports) },
     },
     {
@@ -309,7 +449,11 @@ export default defineConfig({
       rules: { "local/restricted-syntax": syntax(testExports) },
     },
     {
-      files: ["apps/api/test/**"],
+      files: ["apps/web/test/**/*.test.{ts,tsx}"],
+      rules: { "local/restricted-syntax": syntax(computedImport, testExports) },
+    },
+    {
+      files: ["apps/{api,web}/test/**"],
       rules: { "local/exit-code-only": "error" },
     },
   ],

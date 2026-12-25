@@ -1,17 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import {
-  hasReceipt,
-  isCodePath,
-  knipCacheArgs,
-  readCheckContext,
-  uncommittedCode,
-  writeReceipt,
-  type CheckScope,
-} from "../../../../tools/check-cache.ts";
-import { ensureTypegen } from "../../../../tools/ensure-typegen.ts";
 
 type PushedRef = { localRef: string; localSha: string; remoteSha: string };
 type Check = { name: string; command: string; args: string[]; env?: Record<string, string> };
@@ -27,7 +16,6 @@ const LINT_SETTINGS = new Set([
   ".gitignore",
   "oxlint.config.ts",
   "tools/lint/oxlint-local-rules.mjs",
-  "tools/lint/oxlint-shared.ts",
   "tsconfig.json",
   "package.json",
   "bun.lock",
@@ -43,6 +31,10 @@ function tryGit(...args: string[]): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function isCode(path: string): boolean {
+  return !path.endsWith(".md") || path === `apps/web/${DESIGN}`;
 }
 
 function stop(message: string): never {
@@ -98,6 +90,19 @@ function changedPaths(refs: PushedRef[], remote: string): Set<string> | "all" {
   return all ? "all" : paths;
 }
 
+function uncommittedCode(): string[] {
+  const fields = git("status", "--porcelain=v1", "-z", "--untracked-files=all").split("\0");
+  const paths: string[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    const entry = fields[i];
+    if (!entry) continue;
+    paths.push(entry.slice(3));
+    // A rename or copy is followed by its old path.
+    if (/^[RC]|^.[RC]/.test(entry)) paths.push(fields[++i] ?? "");
+  }
+  return paths.filter((path) => path !== "" && isCode(path));
+}
+
 function bin(name: string): string {
   const path = join("node_modules", ".bin", name);
   if (!existsSync(path)) stop(`${path} is missing: run bun install --frozen-lockfile.`);
@@ -120,7 +125,7 @@ function checkTargets(
   let checkApi = false;
   let checkWeb = false;
   for (const path of changed) {
-    if (!isCodePath(path)) continue;
+    if (!isCode(path)) continue;
     if (SHARED_CONTRACT.has(path)) return { checkApi: true, checkWeb: true };
     if (path.startsWith("apps/web/")) checkWeb = true;
     else if (path.startsWith("apps/api/")) checkApi = true;
@@ -129,22 +134,16 @@ function checkTargets(
   return { checkApi, checkWeb };
 }
 
-type Plan = {
-  code: boolean;
-  checkApi: boolean;
-  checkWeb: boolean;
-  apiOnly: boolean;
-  webOnly: boolean;
-  typegen: string[];
-  checks: Check[];
-};
-
-function chooseChecks(changed: Set<string> | "all", apiDir: string, webDir: string): Plan {
+function chooseChecks(
+  changed: Set<string> | "all",
+  apiDir: string,
+  webDir: string,
+): { typegen: string[]; checks: Check[] } {
   const all = changed === "all";
   const paths = all ? [] : [...changed];
   const settings = paths.map((path) => path.replace(/^(?:apps|packages)\/[^/]+\//, ""));
   const present = paths.filter((path) => existsSync(path));
-  const code = all || paths.some(isCodePath);
+  const code = all || paths.some(isCode);
   const { checkApi, checkWeb } = code
     ? checkTargets(changed, apiDir, webDir)
     : { checkApi: false, checkWeb: false };
@@ -206,19 +205,14 @@ function chooseChecks(changed: Set<string> | "all", apiDir: string, webDir: stri
       : webOnly
         ? ["--workspace", "apps/web"]
         : [];
-    const knipScope: CheckScope = apiOnly ? "api" : webOnly ? "web" : "all";
-    checks.push({
-      name: "knip",
-      command: bin("knip"),
-      args: ["--no-progress", ...workspace, ...knipCacheArgs(knipScope, "dev")],
-    });
+    checks.push({ name: "knip", command: bin("knip"), args: ["--no-progress", ...workspace] });
     checks.push({
       name: "knip:production",
       command: bin("knip"),
-      args: ["--production", "--no-progress", ...workspace, ...knipCacheArgs(knipScope, "prod")],
+      args: ["--production", "--no-progress", ...workspace],
     });
   }
-  return { code, checkApi, checkWeb, apiOnly, webOnly, typegen, checks };
+  return { typegen, checks };
 }
 
 function run(
@@ -243,19 +237,6 @@ function run(
   });
 }
 
-function planReceiptName(plan: Plan): string {
-  const digest = createHash("sha256")
-    .update(
-      JSON.stringify({
-        typegen: plan.typegen,
-        checks: plan.checks.map((check) => [check.name, check.args]),
-      }),
-    )
-    .digest("hex")
-    .slice(0, 16);
-  return `pre-push:${digest}`;
-}
-
 const remote = process.argv[2] ?? "origin";
 process.chdir(git("rev-parse", "--show-toplevel").trim());
 // Git paths and checks for the whole repository stay rooted here. This script
@@ -264,12 +245,12 @@ const api = relative(process.cwd(), join(import.meta.dirname, "../.."));
 // By any tracked file, so deleting only the website's package.json fails its checks.
 const web = tryGit("ls-files", "--", "apps/web") ? "apps/web" : "";
 const changed = changedPaths(parsePushedRefs(readFileSync(0, "utf8")), remote);
-const plan = chooseChecks(changed, api, web);
-if (plan.checks.length === 0) {
+const { typegen, checks } = chooseChecks(changed, api, web);
+if (checks.length === 0) {
   console.log("pre-push: nothing to check.");
   process.exit(0);
 }
-const dirty = uncommittedCode(process.cwd());
+const dirty = uncommittedCode();
 if (dirty.length > 0) {
   const list = dirty.join("\n  ");
   stop(
@@ -280,107 +261,29 @@ if (dirty.length > 0) {
 
 const started = performance.now();
 const scope = changed === "all" ? "every file" : `${changed.size} changed path(s)`;
-const names = plan.checks.map((check) => check.name).join(", ");
-
-// Reuse verified Tree-SHA pass receipts when HEAD is clean and caching is enabled.
-const ctx = plan.code ? readCheckContext(process.cwd()) : undefined;
-const pushReceipt = plan.code ? planReceiptName(plan) : "";
-
-if (ctx && hasReceipt(ctx, pushReceipt)) {
-  const elapsed = ((performance.now() - started) / 1000).toFixed(2);
-  console.log(`pre-push: cached pass (${ctx.tree.slice(0, 9)}) for ${names} (${elapsed} s)`);
-  process.exit(0);
-}
-
-let remainingChecks = plan.checks;
-let remainingTypegen = plan.typegen;
-const cachedNames: string[] = [];
-
-if (ctx && api === "apps/api") {
-  const hasLintApi = hasReceipt(ctx, "lint:api");
-  const hasLintWeb = hasReceipt(ctx, "lint:web");
-  const hasTypecheckApi = hasReceipt(ctx, "typecheck:api");
-  const hasTypecheckWeb = hasReceipt(ctx, "typecheck:web");
-  const lintCovered = plan.apiOnly
-    ? hasLintApi
-    : plan.webOnly
-      ? hasLintWeb
-      : plan.checkApi && plan.checkWeb
-        ? hasLintApi && hasLintWeb
-        : false;
-  const apiTypecheckCovered = hasTypecheckApi;
-  const webTypecheckCovered = hasTypecheckWeb;
-
-  remainingChecks = plan.checks.filter((check) => {
-    const covered =
-      (["format", "lint", "knip", "knip:production"].includes(check.name) && lintCovered) ||
-      ((check.name === "typecheck" || check.name === `typecheck ${api}`) && apiTypecheckCovered) ||
-      (web !== "" && check.name === `typecheck ${web}` && webTypecheckCovered);
-    if (covered) cachedNames.push(check.name);
-    return !covered;
-  });
-
-  if (remainingChecks.length === 0) {
-    writeReceipt(ctx, pushReceipt);
-    const elapsed = ((performance.now() - started) / 1000).toFixed(2);
-    console.log(`pre-push: cached pass (${ctx.tree.slice(0, 9)}) for ${names} (${elapsed} s)`);
-    process.exit(0);
-  }
-
-  const stillNeedsLint = remainingChecks.some((check) => check.name === "lint");
-  const stillNeedsApiTypes =
-    stillNeedsLint && !plan.webOnly
-      ? true
-      : remainingChecks.some(
-          (check) => check.name === "typecheck" || check.name === `typecheck ${api}`,
-        );
-  const stillNeedsWebTypes =
-    web !== "" &&
-    ((stillNeedsLint && !plan.apiOnly) ||
-      remainingChecks.some((check) => check.name === `typecheck ${web}`));
-  remainingTypegen = plan.typegen.filter(
-    (target) => (target === web && stillNeedsWebTypes) || (target !== web && stillNeedsApiTypes),
+const names = checks.map((check) => check.name).join(", ");
+console.log(`pre-push: ${names} on ${scope}`);
+// Bun and Oxlint's type-aware rules read the route types next typegen writes.
+const results = [];
+if (typegen.length > 0) {
+  // With CI set, next typegen reports a package it finds incomplete and never installs one.
+  const next = { command: bin("next"), env: { CI: "1" } };
+  results.push(
+    ...(await Promise.all(
+      typegen.map((target) =>
+        run({
+          ...next,
+          name: target === web ? "web typegen" : "next typegen",
+          args: target === "." ? ["typegen"] : ["typegen", target],
+        }),
+      ),
+    )),
   );
 }
-
-console.log(`pre-push: ${names} on ${scope}`);
-for (const name of cachedNames) console.log(`ok   ${name} (cached)`);
-
-// Bun and Oxlint's type-aware rules read the route types next typegen writes.
-const results: { name: string; ok: boolean; output: string; seconds: number }[] = [];
-if (remainingTypegen.length > 0) {
-  const typegenResults = await ensureTypegen(remainingTypegen, { rootDir: process.cwd() });
-  for (const result of typegenResults) {
-    if (!result.ran && result.ok) continue;
-    results.push({
-      name: result.target === web ? "web typegen" : "next typegen",
-      ok: result.ok,
-      output: result.output,
-      seconds: result.seconds,
-    });
-  }
-}
-if (results.every((result) => result.ok)) {
-  const checkResults = await Promise.all(remainingChecks.map(run));
-  for (const { check, ok, output, seconds } of checkResults) {
-    results.push({ name: check.name, ok, output, seconds });
-  }
-}
-for (const { name, ok, output, seconds } of results) {
-  console.log(`${ok ? "ok  " : "FAIL"} ${name} (${seconds.toFixed(1)} s)`);
+if (results.every((result) => result.ok)) results.push(...(await Promise.all(checks.map(run))));
+for (const { check, ok, output, seconds } of results) {
+  console.log(`${ok ? "ok  " : "FAIL"} ${check.name} (${seconds.toFixed(1)} s)`);
   if (!ok) console.log(output.trimEnd());
 }
-const allOk = results.every((result) => result.ok);
-if (allOk && ctx) {
-  writeReceipt(ctx, pushReceipt);
-  if (api === "apps/api") {
-    if (remainingChecks.some((check) => check.name === `typecheck ${api}`)) {
-      writeReceipt(ctx, "typecheck:api");
-    }
-    if (web && remainingChecks.some((check) => check.name === `typecheck ${web}`)) {
-      writeReceipt(ctx, "typecheck:web");
-    }
-  }
-}
 console.log(`pre-push: ${((performance.now() - started) / 1000).toFixed(1)} s`);
-process.exit(allOk ? 0 : 1);
+process.exit(results.every((result) => result.ok) ? 0 : 1);

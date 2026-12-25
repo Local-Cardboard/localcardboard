@@ -24,9 +24,6 @@ else
   echo 'Cannot verify this checkout. Missing src/tools/pre-push.ts at the root and in apps/api.' >&2
   exit 1
 fi
-if [ -f tools/pre-commit.ts ]; then
-  exec node tools/pre-commit.ts "$api"
-fi
 guides=tools/check-guides.ts
 [ -f "$guides" ] || guides="$api/src/tools/check-guides.ts"
 

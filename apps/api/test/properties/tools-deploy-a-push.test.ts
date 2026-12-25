@@ -16,7 +16,6 @@ import { text } from "node:stream/consumers";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import oxlintConfig from "../../../../oxlint.config";
-import webOxlintConfig from "../../../web/oxlint.config";
 import { gitFixtureEnv } from "../git-fixture";
 import { runs } from "./runs";
 import { readRoot, ROOT } from "./tools-deploy-a-selector";
@@ -35,12 +34,7 @@ const DESIGN = "apps/web/DESIGN.md";
 const LINTS = [
   "DESIGN.md",
   ...[".gitignore", "oxlint.config.ts", "tsconfig.json", "package.json", "bun.lock"],
-  "tools/lint/oxlint-shared.ts",
   ...oxlintConfig.jsPlugins!.map(String).filter((path) => path.startsWith("./")),
-  ...webOxlintConfig
-    .jsPlugins!.map(String)
-    .filter((path) => path.startsWith("./"))
-    .map((path) => `apps/web/${path.slice(2)}`),
 ].map((path) => path.replace("./", ""));
 
 const FILES = [
@@ -54,23 +48,19 @@ const FILES = [
 ];
 const isMarkdown = (path: string) => path.endsWith(".md") && path !== DESIGN;
 
-/** Each command of npm run lint, without what keeps it to one app. The hook covers both apps. */
-const LINT_STEPS = [
-  "next typegen",
-  "oxlint --type-aware --max-warnings 0",
-  "oxfmt --check .",
-  "knip --no-progress",
-  "knip --production --no-progress",
-];
+/** Each command of npm run lint, without what keeps it to the API. The hook covers both apps. */
+const { scripts } = JSON.parse(readRoot("package.json")) as { scripts: Record<string, string> };
+const LINT_STEPS = Object.keys(scripts)
+  .filter((name) => /^lint(?::|$)/.test(name))
+  .flatMap((name) => scripts[name]!.split("&&"))
+  .map((step) =>
+    step
+      .trim()
+      .replace("RAYON_NUM_THREADS=4 ", "")
+      .replace(" --threads=4 --ignore-pattern apps/web", "")
+      .replace(/ (?:--workspace )?'!apps\/web(?:\/\*\*)?'/, ""),
+  );
 const lintStep = (tool: string) => LINT_STEPS.find((step) => step.startsWith(`${tool} `))!;
-
-// Keep LINT_STEPS aligned with tools/run-lint.ts.
-const runLintSource = readRoot("tools/run-lint.ts");
-for (const flag of ["--type-aware", "--max-warnings", "--check", "--no-progress", "--production"]) {
-  if (!runLintSource.includes(flag)) {
-    throw new Error(`tools/run-lint.ts no longer includes ${flag}`);
-  }
-}
 
 type Edit = { path: string; kind: "edited" | "deleted" | "moved" | "added" };
 type Push = { edits: Edit[]; dirty?: Edit[]; other?: boolean; base?: string; fails?: string };
@@ -94,10 +84,6 @@ beforeAll(() => {
   }
   mkdirSync(join(first, dirname(HOOK)), { recursive: true });
   copyFileSync(join(ROOT, HOOK), join(first, HOOK));
-  mkdirSync(join(first, "tools"), { recursive: true });
-  for (const helper of ["tools/check-cache.ts", "tools/ensure-typegen.ts"]) {
-    copyFileSync(join(ROOT, helper), join(first, helper));
-  }
   mkdirSync(join(first, "node_modules/.bin"), { recursive: true });
   for (const tool of TOOLS) {
     const stub = `#!/bin/sh\necho "${tool} $*" >>"$TOOL_LOG"\n[ "$FAILS" != ${tool} ]\n`;
@@ -153,7 +139,7 @@ async function push(
   const path = `${join(checkout(copy), "node_modules/.bin")}:${process.env.PATH}`;
   const hook = spawn(process.execPath, [HOOK, "origin"], {
     cwd: checkout(copy),
-    env: { ...env, PATH: path, TOOL_LOG: log, FAILS: fails, LCB_CHECK_FRESH: "1" },
+    env: { ...env, PATH: path, TOOL_LOG: log, FAILS: fails },
   });
   hook.stdin.end(`refs/heads/feature ${pushed} refs/heads/feature ${base}\n`);
   const [[code], out, err] = await Promise.all([
