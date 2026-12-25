@@ -347,10 +347,10 @@ describe("a model check that passed before", { timeout: 60_000 }, () => {
 case "$*" in
   *tlc2.TLC*)
     echo run >>"${file("runs")}"
+    cat "${file("says")}"
     if [ -n "\${CLOBBER_LOG:-}" ]; then
       printf '%s\\n%s\\n' "${PASSED}" "${FINISHED}" >"\$CLOBBER_LOG"
     fi
-    cat "${file("says")}"
     ;;
   *)
     echo ver >>"${file("versions")}"
