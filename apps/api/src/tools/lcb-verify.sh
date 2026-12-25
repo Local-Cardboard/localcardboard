@@ -119,6 +119,22 @@ web_alive() { runs_from_checkout "$(state WEB_PID)"; }
 daemon_alive() { runs_from_checkout "$(state DAEMON_PID)"; }
 uses_daemon() { [ "$(state SEARCH_VIA)" = daemon ]; }
 
+# Sleeps in short steps first (50 ms -> 100 ms -> 200 ms) so quick startups and exits
+# avoid full-second polling delays while keeping the same total timeout budget.
+sleep_backoff() {
+  local elapsed_ms=$1
+  if [ "$elapsed_ms" -lt 500 ]; then
+    sleep 0.05
+    REPLY=50
+  elif [ "$elapsed_ms" -lt 1500 ]; then
+    sleep 0.1
+    REPLY=100
+  else
+    sleep 0.2
+    REPLY=200
+  fi
+}
+
 # Starts a command in a session of its own, whose leader writes its PID before becoming
 # the command, so cleanup can stop that whole process group and nothing else. Every
 # output goes to the log: a copy of this script's stdout left open would keep a pipe
@@ -131,11 +147,11 @@ spawn() {
     cd "$ROOT"
     PID_FILE="$pid_file" exec setsid nohup sh -c 'echo $$ >"$PID_FILE"; exec "$@"' sh "$@"
   ) >"$log" 2>&1 </dev/null 9<&- &
-  local waited=0
+  local elapsed_ms=0
   until [ -s "$pid_file" ]; do
-    sleep 0.2
-    waited=$((waited + 1))
-    [ "$waited" -lt 50 ] || die "couldn't start $(basename "$log" .log): see $log"
+    sleep_backoff "$elapsed_ms"
+    elapsed_ms=$((elapsed_ms + REPLY))
+    [ "$elapsed_ms" -lt 10000 ] || die "couldn't start $(basename "$log" .log): see $log"
   done
   cat "$pid_file"
   rm -f "$pid_file"
@@ -143,10 +159,10 @@ spawn() {
 
 stop_group() {
   kill -TERM -- "-$1" 2>/dev/null || true
-  local waited=0
-  while pgrep -g "$1" >/dev/null && [ "$waited" -lt 50 ]; do
-    sleep 0.2
-    waited=$((waited + 1))
+  local elapsed_ms=0
+  while pgrep -g "$1" >/dev/null && [ "$elapsed_ms" -lt 10000 ]; do
+    sleep_backoff "$elapsed_ms"
+    elapsed_ms=$((elapsed_ms + REPLY))
   done
   if pgrep -g "$1" >/dev/null; then
     kill -KILL -- "-$1" 2>/dev/null || true
@@ -364,6 +380,15 @@ free_port() {
     tryNext();' "$@"
 }
 
+NEXT_CMD=()
+resolve_next() {
+  if [ -x "$CHECKOUT/node_modules/.bin/next" ]; then
+    NEXT_CMD=("$CHECKOUT/node_modules/.bin/next")
+  else
+    NEXT_CMD=(npx next)
+  fi
+}
+
 start_site() {
   command -v ss >/dev/null || die "checking the site's port needs ss from iproute2"
   local mode=$1 pair setting_names=()
@@ -372,6 +397,7 @@ start_site() {
   local next=dev
   [ "$mode" = dev ] || next=start
   app_env
+  resolve_next
   set_state WEB_MODE "$mode"
   set_state WEB_SETTING_NAMES "${setting_names[*]}"
   if [[ " ${setting_names[*]} " == *" LCB_SEARCH_SOCKET "* ]]; then
@@ -384,7 +410,7 @@ start_site() {
   while :; do
     port=$(free_port "$old_port" "${tried[@]}")
     [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
-    set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
+    set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" "${NEXT_CMD[@]}" "$next" -H 127.0.0.1 -p "$port")"
     set_state WEB_PORT "$port"
     site_answers "$port" 120 && break
     if web_alive || ! grep -q EADDRINUSE "$RUN_DIR/web.log"; then
@@ -428,7 +454,7 @@ site_listens_on() {
 }
 
 site_answers() {
-  local port=$1 tries=${2:-1} code
+  local port=$1 wait_seconds=${2:-0} code elapsed_ms=0
   while :; do
     if site_listens_on "$port"; then
       code=$(curl -qs --noproxy 127.0.0.1 -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
@@ -436,9 +462,9 @@ site_answers() {
         site_listens_on "$port" && return 0
       fi
     fi
-    tries=$((tries - 1))
-    [ "$tries" -gt 0 ] && web_alive || return 1
-    sleep 1
+    [ "$elapsed_ms" -lt $((wait_seconds * 1000)) ] && web_alive || return 1
+    sleep_backoff "$elapsed_ms"
+    elapsed_ms=$((elapsed_ms + REPLY))
   done
 }
 
@@ -481,18 +507,28 @@ web() {
     web_status
     ;;
   prod)
-    [ $# -eq 1 ] || die "web prod takes nothing more"
+    local force=0
+    if [ "${2:-}" = --force ] && [ $# -eq 2 ]; then
+      force=1
+    elif [ $# -ne 1 ]; then
+      die "web prod takes only --force"
+    fi
     need_launch
     stop_web
-    say "building the production site"
-    set_state BUILD_ID ""
-    local inputs
-    inputs=$(build_inputs)
-    app_env
-    (cd "$ROOT" && env "${APP_ENV[@]}" npx next build) >"$RUN_DIR/build.log" 2>&1 ||
-      die "next build failed: see $RUN_DIR/build.log"
-    set_state BUILD_ID "$(cat "$ROOT/.next/BUILD_ID")"
-    set_state BUILD_INPUTS "$inputs"
+    if [ "$force" = 0 ] && [ -f "$ROOT/.next/BUILD_ID" ] && [ -z "$(stale_build)" ]; then
+      say "reusing current production build in $ROOT/.next"
+    else
+      say "building the production site"
+      set_state BUILD_ID ""
+      local inputs
+      inputs=$(build_inputs)
+      app_env
+      resolve_next
+      (cd "$ROOT" && env "${APP_ENV[@]}" "${NEXT_CMD[@]}" build) >"$RUN_DIR/build.log" 2>&1 ||
+        die "next build failed: see $RUN_DIR/build.log"
+      set_state BUILD_ID "$(cat "$ROOT/.next/BUILD_ID")"
+      set_state BUILD_INPUTS "$inputs"
+    fi
     start_site prod
     ;;
   dev)
@@ -560,6 +596,125 @@ our_daemon() {
   return 1
 }
 
+checked_snapshot_info() {
+  local out
+  out=$("$ROOT/searchd/target/release/lcb-search" check --snapshot "$1" 2>/dev/null) || return 1
+  node -e '
+    const d = JSON.parse(process.argv[1]);
+    const gen = d?.generation;
+    const c = d?.counts;
+    if (typeof gen !== "string" || !/^[0-9a-f]{64}$/.test(gen)) process.exit(1);
+    const fields = [c?.printings, c?.names, c?.shops, c?.lines];
+    if (!fields.every((n) => Number.isSafeInteger(n) && n >= 0)) process.exit(1);
+    console.log([gen, ...fields].join("|"));
+  ' "$out"
+}
+
+snapshot_inputs() {
+  local dirty searchd_tree drizzle_tree plan plan_hash
+  dirty=$(git -C "$ROOT" status --porcelain -- searchd drizzle 2>/dev/null) || return 1
+  [ -z "$dirty" ] || return 1
+  searchd_tree=$(git -C "$ROOT" rev-parse HEAD:./searchd 2>/dev/null) || return 1
+  drizzle_tree=$(git -C "$ROOT" rev-parse HEAD:./drizzle 2>/dev/null) || return 1
+  if command -v bun >/dev/null 2>&1; then
+    plan=$(cd "$ROOT" && bun src/db/search/closed-sql.ts 2>/dev/null) || return 1
+  else
+    plan=$(cd "$ROOT" && npm run -s searchd:closed-sql 2>/dev/null) || return 1
+  fi
+  plan_hash=$(git hash-object --stdin <<<"$plan" 2>/dev/null) || return 1
+  printf '%s %s %s\n' "$searchd_tree" "$drizzle_tree" "$plan_hash"
+}
+
+read_publication_row() {
+  local row
+  row=$(in_db -c "SELECT concat_ws('|', revision, full_revision, published_revision, coalesce(generation, ''))
+    FROM search_publication WHERE id = 1" 2>/dev/null) || return 1
+  if [ -z "$row" ]; then
+    local has_pub
+    has_pub=$(in_db -c "SELECT to_regclass('search_publication') IS NOT NULL" 2>/dev/null) || return 1
+    [ "$has_pub" = t ] || return 1
+    in_db -c "INSERT INTO search_publication (id, revision, full_revision) VALUES (1, 0, 0) ON CONFLICT DO NOTHING" >/dev/null 2>&1 || return 1
+    row=$(in_db -c "SELECT concat_ws('|', revision, full_revision, published_revision, coalesce(generation, ''))
+      FROM search_publication WHERE id = 1" 2>/dev/null) || return 1
+  fi
+  [[ "$row" =~ ^[0-9]+\|[0-9]+\|[0-9]+\|([0-9a-f]{64})?$ ]] || return 1
+  printf '%s\n' "$row"
+}
+
+try_reuse_dev_snapshot() {
+  local pub_rev=$1 pub_full=$2 pub_pub=$3 pub_gen=$4
+  local dev_snap="${LCB_VERIFY_DEV_SNAPSHOT-$HOME/.local/share/localcardboard/search/search.lcb-snap.bin}"
+  [ -n "$dev_snap" ] && [ -f "$dev_snap" ] && [ -r "$dev_snap" ] || return 1
+  [ -n "$pub_gen" ] && [ "$pub_full" -le "$pub_pub" ] || return 1
+
+  local built_file
+  built_file="$(dirname "$dev_snap")/built"
+  if [ -z "${LCB_VERIFY_DEV_SNAPSHOT+set}" ]; then
+    [ "$(state MODE)" = clone ] && [ "$SOURCE_DB" = localcardboard ] || return 1
+    [ -f "$built_file" ] || return 1
+  fi
+  if [ -f "$built_file" ]; then
+    local expected_inputs current_inputs
+    expected_inputs=$(cat "$built_file" 2>/dev/null) || return 1
+    current_inputs=$(snapshot_inputs) || return 1
+    [ "$expected_inputs" = "$current_inputs" ] || return 1
+  fi
+
+  local tmp_snap="$SNAPSHOT.reuse.$$"
+  if ! cp --reflink=auto "$dev_snap" "$tmp_snap" 2>/dev/null && ! cp "$dev_snap" "$tmp_snap" 2>/dev/null; then
+    rm -f "$tmp_snap"
+    return 1
+  fi
+
+  local info snap_gen snap_printings snap_names snap_shops snap_lines
+  if ! info=$(checked_snapshot_info "$tmp_snap"); then
+    rm -f "$tmp_snap"
+    return 1
+  fi
+  IFS='|' read -r snap_gen snap_printings snap_names snap_shops snap_lines <<<"$info"
+  if [ "$snap_gen" != "$pub_gen" ]; then
+    rm -f "$tmp_snap"
+    return 1
+  fi
+
+  # Guard against direct SQL edits to this copy that bypassed search_publication.
+  local db_info db_printings db_names db_shops db_lines card_mut stock_mut
+  if ! db_info=$(in_db -c "SELECT concat_ws('|',
+      (SELECT count(*) FROM card_printing),
+      (SELECT count(*) FROM card_name_index),
+      (SELECT count(*) FROM shop),
+      (SELECT count(*) FROM stock_line WHERE in_stock),
+      (SELECT coalesce(sum(n_tup_upd + n_tup_del), 0) FROM pg_stat_user_tables
+        WHERE schemaname = 'public'
+          AND relname IN ('card_printing','card_set','card_type','card_keyword','tag','tagging',
+            'card_name_index','card_name_vocab','card_name_vkey','card_name_mwkey')),
+      (SELECT coalesce(sum(n_tup_upd + n_tup_del), 0) FROM pg_stat_user_tables
+        WHERE schemaname = 'public' AND relname IN ('shop','stock_line','stock_arrival'))
+    )" 2>/dev/null); then
+    rm -f "$tmp_snap"
+    return 1
+  fi
+  if [[ ! "$db_info" =~ ^[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+$ ]]; then
+    rm -f "$tmp_snap"
+    return 1
+  fi
+  IFS='|' read -r db_printings db_names db_shops db_lines card_mut stock_mut <<<"$db_info"
+  if [ "$card_mut" != 0 ] || [ "$db_printings" != "$snap_printings" ] || [ "$db_names" != "$snap_names" ]; then
+    rm -f "$tmp_snap"
+    return 1
+  fi
+  if [ "$pub_rev" = "$pub_pub" ] && { [ "$stock_mut" != 0 ] || [ "$db_shops" != "$snap_shops" ] || [ "$db_lines" != "$snap_lines" ]; }; then
+    rm -f "$tmp_snap"
+    return 1
+  fi
+
+  mv -f "$tmp_snap" "$SNAPSHOT" || {
+    rm -f "$tmp_snap"
+    return 1
+  }
+  say "reusing matching search snapshot from $dev_snap"
+}
+
 start_daemon() {
   local answered
   if [ -S "$SOCKET" ] && answered=$(daemon_ask stats pid 2>/dev/null); then
@@ -576,24 +731,57 @@ start_daemon() {
   say "building the search daemon and its snapshot of $DB"
   (cd "$ROOT" && npm run -s searchd:build) >"$RUN_DIR/searchd-build.log" 2>&1 9<&- ||
     die "searchd:build failed: see $RUN_DIR/searchd-build.log"
-  (cd "$ROOT" && DATABASE_URL="$URL" npm run -s searchd:snapshot -- --out "$SNAPSHOT") \
-    >"$RUN_DIR/snapshot.log" 2>&1 || die "searchd:snapshot failed: see $RUN_DIR/snapshot.log"
+  local pub_row="" pub_rev="" pub_full="" pub_pub="" pub_gen="" reused=0
+  if pub_row=$(read_publication_row); then
+    IFS='|' read -r pub_rev pub_full pub_pub pub_gen <<<"$pub_row"
+  fi
+  if [ -n "$pub_gen" ] && try_reuse_dev_snapshot "$pub_rev" "$pub_full" "$pub_pub" "$pub_gen"; then
+    reused=1
+    rm -f "$RUN_DIR/snapshot.log"
+  else
+    (cd "$ROOT" && DATABASE_URL="$URL" LCB_SNAPSHOT_JOBS="${LCB_SNAPSHOT_JOBS:-4}" \
+      npm run -s searchd:snapshot -- --out "$SNAPSHOT") \
+      >"$RUN_DIR/snapshot.log" 2>&1 || die "searchd:snapshot failed: see $RUN_DIR/snapshot.log"
+  fi
   set_state DAEMON_PID "$(spawn "$RUN_DIR/searchd.log" \
     searchd/target/release/lcb-search serve --snapshot "$SNAPSHOT" --socket "$SOCKET")"
   set_state DAEMON_SINCE "$since"
-  local waited=0
+  local elapsed_ms=0
   until answered=$(daemon_ask stats pid 2>/dev/null); do
     daemon_alive || die "the search daemon stopped: see $RUN_DIR/searchd.log"
-    sleep 0.2
-    waited=$((waited + 1))
-    [ "$waited" -lt 50 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
+    sleep_backoff "$elapsed_ms"
+    elapsed_ms=$((elapsed_ms + REPLY))
+    [ "$elapsed_ms" -lt 10000 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
   done
   if ! our_daemon "$answered"; then
     stop_daemon
     die "this run's daemon can't listen there. Nothing was published"
   fi
   set_state SEARCH_VIA daemon
-  run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
+  if [ "$reused" = 0 ] && [ -n "$pub_rev" ]; then
+    local served_gen built_info built_gen
+    if served_gen=$(daemon_ask ping generation 2>/dev/null) &&
+      [[ "$served_gen" =~ ^[0-9a-f]{64}$ ]] &&
+      built_info=$(checked_snapshot_info "$SNAPSHOT") &&
+      built_gen=${built_info%%|*} &&
+      [ "$built_gen" = "$served_gen" ]; then
+      if [ -n "$pub_gen" ]; then
+        in_db -c "UPDATE search_publication
+          SET published_revision = $pub_rev, generation = '$built_gen'
+          WHERE id = 1 AND published_revision = $pub_pub AND generation = '$pub_gen'
+            AND pg_try_advisory_xact_lock('search_publication'::regclass::int, 1)" >/dev/null ||
+          die "couldn't record the initial snapshot generation in $DB"
+      else
+        in_db -c "UPDATE search_publication
+          SET published_revision = $pub_rev, generation = '$built_gen'
+          WHERE id = 1 AND published_revision = $pub_pub AND generation IS NULL
+            AND pg_try_advisory_xact_lock('search_publication'::regclass::int, 1)" >/dev/null ||
+          die "couldn't record the initial snapshot generation in $DB"
+      fi
+    fi
+  fi
+  LCB_SNAPSHOT_JOBS="${LCB_SNAPSHOT_JOBS:-4}" \
+    run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
     die "initial publication failed"
   say "search daemon ready on $SOCKET (snapshot generation $(daemon_ask ping generation))"
 }
@@ -663,7 +851,8 @@ daemon() {
     else
       sql mark-full 'UPDATE search_publication SET revision = revision + 1, full_revision = revision + 1'
     fi
-    run publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET"
+    LCB_SNAPSHOT_JOBS="${LCB_SNAPSHOT_JOBS:-4}" \
+      run publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET"
     ;;
   *) die "daemon takes status, start, stop or snapshot, not $1" ;;
   esac
@@ -876,7 +1065,7 @@ lcb-verify.sh daemon [status|start|stop]        the run's search daemon
 lcb-verify.sh daemon snapshot [--stock-only]    reload the daemon from the run's database
 lcb-verify.sh web [status]                      the run's site
 lcb-verify.sh web check-prod <url>              check the run's database and production site for a probe
-lcb-verify.sh web prod                          build, then serve the production site
+lcb-verify.sh web prod [--force]                build (if needed), then serve the production site
 lcb-verify.sh web dev                           serve the dev site
 lcb-verify.sh web start [prod] [NAME=value…]    start the site again with no build; pairs hold for this start
 lcb-verify.sh web stop                          stop only the site

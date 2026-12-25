@@ -124,4 +124,65 @@ describe.runIf(linux)("lcb-verify's production site", () => {
     writeFileSync(join(copy.checkout, "src/page.ts"), "export const page = 3;\n");
     passes("web", "status");
   });
+
+  it("reuses an unchanged production build unless --force is given or inputs change", () => {
+    const page = join(copy.checkout, "src/page.ts");
+    const buildIdPath = join(copy.checkout, ".next/BUILD_ID");
+    writeFileSync(page, "export const page = 1;\n");
+
+    const first = copy.verify("web", "prod");
+    expect(first.code, first.out).toBe(0);
+    expect(first.out).toContain("building the production site");
+    const firstId = readFileSync(buildIdPath, "utf8");
+
+    const repeat = copy.verify("web", "prod");
+    expect(repeat.code, repeat.out).toBe(0);
+    expect(repeat.out).toContain("reusing current production build");
+    expect(repeat.out).not.toContain("building the production site");
+    expect(readFileSync(buildIdPath, "utf8")).toBe(firstId);
+
+    const forced = copy.verify("web", "prod", "--force");
+    expect(forced.code, forced.out).toBe(0);
+    expect(forced.out).toContain("building the production site");
+    expect(readFileSync(buildIdPath, "utf8")).not.toBe(firstId);
+
+    const forcedId = readFileSync(buildIdPath, "utf8");
+    writeFileSync(page, "export const page = 2;\n");
+    const afterEdit = copy.verify("web", "prod");
+    expect(afterEdit.code, afterEdit.out).toBe(0);
+    expect(afterEdit.out).toContain("building the production site");
+    expect(readFileSync(buildIdPath, "utf8")).not.toBe(forcedId);
+  });
+
+  it("calls the workspace next binary directly instead of npx when available", () => {
+    const repoNextDir = join(copy.checkout, "../../node_modules/.bin");
+    const repoNext = join(repoNextDir, "next");
+    const log = join(copy.checkout, "direct-next.log");
+    mkdirSync(repoNextDir, { recursive: true });
+    writeFileSync(
+      repoNext,
+      `#!/bin/sh
+echo "direct $*" >>"${log}"
+case $1 in
+build) mkdir -p .next && echo "direct-$$" >.next/BUILD_ID ;;
+*)
+  for port; do :; done
+  exec node -e 'require("node:http").createServer((_, res) => res.end()).listen(+process.argv[1], "127.0.0.1")' "$port"
+  ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    try {
+      const prod = copy.verify("web", "prod");
+      expect(prod.code, prod.out).toBe(0);
+      const calls = readFileSync(log, "utf8");
+      expect(calls).toContain("direct build");
+      expect(calls).toContain("direct start -H 127.0.0.1 -p ");
+    } finally {
+      copy.verify("web", "stop");
+      rmSync(join(copy.checkout, "../../node_modules"), { recursive: true, force: true });
+      rmSync(log, { force: true });
+    }
+  });
 });

@@ -24,15 +24,26 @@ export function runSnapshot(argv: string[]): number {
   return run.status ?? 1;
 }
 
+function snapshotJobs(socket: string | undefined): string[] {
+  const configured = process.env.LCB_SNAPSHOT_JOBS;
+  if (configured !== undefined && configured !== "") {
+    if (!/^[1-9]\d*$/.test(configured)) {
+      throw new Error(`LCB_SNAPSHOT_JOBS must be a positive integer, not ${configured}`);
+    }
+    return ["--jobs", configured];
+  }
+  // An online rebuild shares the CPUs with searches and deck checks. We chose one
+  // reader on the older 2-CPU, 4 GB rehearsal box.
+  return socket === undefined ? [] : ["--jobs", "1"];
+}
+
 export function buildSnapshot(
   values: { out: string; socket?: string; binary: string; "stock-only": boolean },
   lock?: number,
 ) {
   const databaseUrl = getDatabaseUrl();
   const socket = values.socket === undefined ? [] : ["--socket", values.socket];
-  // An online rebuild shares the CPUs with searches and deck checks. We chose one
-  // reader on the older 2-CPU, 4 GB rehearsal box.
-  const readers = values.socket === undefined ? [] : ["--jobs", "1"];
+  const readers = snapshotJobs(values.socket);
   // Pass the plan through a temp file instead of stdin: if lcb-search exits early
   // (missing or damaged snapshot, bad flags) before reading stdin, spawnSync can hit EPIPE.
   const workDir = lock === undefined ? tmpdir() : dirname(values.out);
