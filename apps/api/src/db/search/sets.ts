@@ -31,14 +31,21 @@ export const setWords: WordGroup = {
     st: (term) => setTypeIs(canonicalValue("st", term.value)!),
     oracleid: (term) =>
       sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`,
-    b: (term) => sql`${cardPrinting.setCode} IN (${blockSetCodes(term)})`,
-    g: (term) => sql`${cardPrinting.setCode} IN (${groupSetCodes(term)})`,
+    b: (term) => inListedSets(blockSetCodes(term)),
+    g: (term) => inListedSets(groupSetCodes(term)),
     in: (term) => cardsWhose(sql`bool_or(${printedIn(term)})`),
   },
   checks: {
     in: (term) => setCheck(asRead(term), term.value),
   },
 };
+
+// Keep ARRAY. It makes Postgres list the sets once. Without it, when Postgres expects few
+// printings, it can look the sets up again for each one. Comparing with the array itself, by
+// ANY, made leaving out a big block slower, as each printing is compared with every set.
+function inListedSets(codes: SQL): SQL {
+  return sql`${cardPrinting.setCode} IN (SELECT unnest(ARRAY(${codes})))`;
+}
 
 function setCodeCondition(term: Term): SQL {
   return setsNamedBy(readValue(setsNamed(term.value), "s"));
