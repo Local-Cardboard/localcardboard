@@ -80,8 +80,7 @@ model_for() {
 }
 
 # TLC takes a worker per CPU and Java a quarter of the memory unless told otherwise, so two runs at
-# once could fill the dev machine. More than 8 workers saved almost no time. CI's runners have 4
-# CPUs and 16 GB, so they get what they always did.
+# once could fill the dev machine. More than 8 workers saved almost no time.
 cpus=$(getconf _NPROCESSORS_ONLN)
 tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
 tlc_heap=${TLC_HEAP:-4g}

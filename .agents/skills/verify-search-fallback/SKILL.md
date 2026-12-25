@@ -215,7 +215,7 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 1. [Review drift](#investigate-drift) since the sync commit, including changes the snippets missed. Trace each affected action and invariant.
 2. Model the new behavior at the code's atomic boundaries. For example, split `SendsCall` if the daemon loads `State.current` twice so a reload
    can intervene. Update `code-facts.tsv` to match. [CI path tests](../../../apps/api/test/ci-change-detection.test.ts) also use the file column to check
-   daemon test selection. CI does not run TLC.
+   daemon test selection. No workflow runs these models.
 3. Change a property only when the promise changes deliberately. Record both versions and evidence in a guide, test or commit message.
 4. Update affected mutants so each still introduces its named mistake. Run both modes in order. Only after both pass and you confirm the models
    still match production, update the `- Synced:` line below, even if the models needed no edits. Commit it with the covered change or afterward.
