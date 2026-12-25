@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 const MAX_LOCAL_JOBS = 8;
 const API_ROOT = resolve(import.meta.dirname, "../..");
-const LOCAL_TARGET = join(API_ROOT, "searchd", "target");
+const PACKAGE_NAME = "lcb-search";
 
 /** @internal Exported for tests. */
 export interface CargoPlan {
@@ -43,16 +43,18 @@ export function resolveCargoPlan(
   gitCommonDir: string | undefined,
   cpus: number,
   extraArgs: readonly string[] = [],
+  subcommand: "build" | "test" = "build",
 ): CargoPlan {
   const next: Record<string, string | undefined> = { ...env };
   let sharedTargetDir: string | undefined;
   const isCi = Boolean(env.CI && env.CI !== "0" && env.CI !== "false");
   const { hasTargetDir, hasCustomOutput } = parseCargoOverrides(extraArgs);
 
-  // Share compiled Cargo dependencies across linked worktrees of the same clone,
-  // avoiding repeated 1+ GB cold builds per worktree. Leave CI and explicit target
+  // Share compiled Cargo dependencies across linked worktrees for release builds, avoiding
+  // repeated 1+ GB cold builds per worktree. Keep `test` on the worktree's own target so
+  // debug test binaries never collide across worktrees, and leave CI / explicit target
   // directory overrides (env or CLI) untouched.
-  if (!isCi && !env.CARGO_TARGET_DIR && !hasTargetDir && gitCommonDir) {
+  if (subcommand === "build" && !isCi && !env.CARGO_TARGET_DIR && !hasTargetDir && gitCommonDir) {
     sharedTargetDir = join(gitCommonDir, "lcb-cargo-target");
     next.CARGO_TARGET_DIR = sharedTargetDir;
   }
@@ -65,7 +67,7 @@ export function resolveCargoPlan(
   return {
     env: next,
     sharedTargetDir,
-    copyReleaseBinary: Boolean(sharedTargetDir) && !hasCustomOutput,
+    copyReleaseBinary: subcommand === "build" && Boolean(sharedTargetDir) && !hasCustomOutput,
   };
 }
 
@@ -142,11 +144,15 @@ function heldBy(holder: ChildProcessWithoutNullStreams): BuildLock {
   return { held: true, release: () => (released ??= release()) };
 }
 
-function spawnCargo(args: string[], env: Record<string, string | undefined>): Promise<number> {
+function spawnCargo(
+  args: string[],
+  env: Record<string, string | undefined>,
+  cwd: string,
+): Promise<number> {
   return new Promise((resolveExit) => {
     const child = spawn("cargo", args, {
-      cwd: API_ROOT,
-      env: { ...process.env, ...env },
+      cwd,
+      env: env as NodeJS.ProcessEnv,
       stdio: "inherit",
     });
     const forward = (signal: NodeJS.Signals) => {
@@ -173,17 +179,31 @@ function spawnCargo(args: string[], env: Record<string, string | undefined>): Pr
   });
 }
 
-async function runCargo(subcommand: string, extraArgs: string[]): Promise<number> {
+/** @internal Exported for tests. */
+export async function runCargo(
+  subcommand: "build" | "test",
+  extraArgs: string[],
+  options: { apiRoot?: string; env?: Record<string, string | undefined> } = {},
+): Promise<number> {
+  const apiRoot = options.apiRoot ?? API_ROOT;
+  const baseEnv = options.env ?? process.env;
+  const localTarget = join(apiRoot, "searchd", "target");
   const baseArgs =
     subcommand === "build"
       ? ["build", "--manifest-path", "searchd/Cargo.toml", "--release", ...extraArgs]
       : ["test", "--manifest-path", "searchd/Cargo.toml", ...extraArgs];
 
-  const gitCommonDir = findGitCommonDir(API_ROOT);
-  const plan = resolveCargoPlan(process.env, gitCommonDir, availableParallelism(), extraArgs);
+  const gitCommonDir = findGitCommonDir(apiRoot);
+  const plan = resolveCargoPlan(
+    baseEnv,
+    gitCommonDir,
+    availableParallelism(),
+    extraArgs,
+    subcommand,
+  );
 
-  // Hold a shared lock across BOTH `cargo build` and copying `lcb-search` into this
-  // worktree so another worktree's build cannot replace the shared binary before we copy it.
+  // Hold a shared lock across clean, build, and copying `lcb-search` into this worktree so
+  // another worktree cannot reuse stale artifacts or replace the shared binary before we copy it.
   let lock: BuildLock = NO_LOCK;
   let effectiveEnv = plan.env;
   let shouldCopy =
@@ -200,12 +220,24 @@ async function runCargo(subcommand: string, extraArgs: string[]): Promise<number
   }
 
   try {
-    const status = await spawnCargo(baseArgs, effectiveEnv);
+    if (shouldCopy && plan.sharedTargetDir) {
+      // Cargo judges crate freshness by mtime across worktrees sharing CARGO_TARGET_DIR.
+      // Cleaning only lcb-search keeps compiled dependencies cached while ensuring this
+      // worktree's own sources are always compiled, even when older than the previous build.
+      const cleaned = await spawnCargo(
+        ["clean", "--manifest-path", "searchd/Cargo.toml", "--release", "-p", PACKAGE_NAME],
+        effectiveEnv,
+        apiRoot,
+      );
+      if (cleaned !== 0) return cleaned;
+    }
+
+    const status = await spawnCargo(baseArgs, effectiveEnv, apiRoot);
     if (status !== 0) return status;
 
     if (shouldCopy && plan.sharedTargetDir) {
-      const built = join(plan.sharedTargetDir, "release", "lcb-search");
-      const destination = join(LOCAL_TARGET, "release", "lcb-search");
+      const built = join(plan.sharedTargetDir, "release", PACKAGE_NAME);
+      const destination = join(localTarget, "release", PACKAGE_NAME);
       if (existsSync(built) && resolve(built) !== resolve(destination)) {
         installBinaryAtomically(built, destination);
       }

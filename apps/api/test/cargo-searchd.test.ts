@@ -1,10 +1,16 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
-import { acquireBuildLock, installBinaryAtomically, resolveCargoPlan } from "@/tools/cargo-searchd";
+import {
+  acquireBuildLock,
+  installBinaryAtomically,
+  resolveCargoPlan,
+  runCargo,
+} from "@/tools/cargo-searchd";
+import { gitFixtureEnv } from "./git-fixture";
 
 describe("resolveCargoPlan", () => {
   it("shares CARGO_TARGET_DIR under git common dir and caps CARGO_BUILD_JOBS locally", () => {
@@ -61,6 +67,14 @@ describe("resolveCargoPlan", () => {
     const afterSeparator = resolveCargoPlan({}, "/repo/.git", 16, ["--", "--target-dir", "x"]);
     expect(afterSeparator.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
     expect(afterSeparator.copyReleaseBinary).toBe(true);
+  });
+
+  it("keeps searchd:test on the worktree target while still capping local jobs", () => {
+    const plan = resolveCargoPlan({}, "/repo/.git", 16, [], "test");
+    expect(plan.sharedTargetDir).toBeUndefined();
+    expect(plan.env.CARGO_TARGET_DIR).toBeUndefined();
+    expect(plan.env.CARGO_BUILD_JOBS).toBe("8");
+    expect(plan.copyReleaseBinary).toBe(false);
   });
 
   it("falls back cleanly outside a git repository", () => {
@@ -134,6 +148,84 @@ describe("acquireBuildLock", () => {
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+const hasCargo = spawnSync("cargo", ["--version"]).status === 0;
+
+describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }, () => {
+  it("rebuilds lcb-search for a second worktree whose sources are older and different", async () => {
+    const root = mkdtempSync(join(tmpdir(), "lcb-cargo-wt-"));
+    const mainWt = join(root, "main");
+    const otherWt = join(root, "other");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: root, env: gitFixtureEnv(), stdio: "pipe" });
+    const manifest = `[package]
+name = "lcb-search"
+version = "0.1.0"
+edition = "2021"
+`;
+    const sourceFor = (label: string) =>
+      `fn main() { println!("${label}"); }\n#[test] fn checks_label() { assert_eq!("${label}", std::env::var("EXPECTED").unwrap()); }\n`;
+
+    try {
+      mkdirSync(join(mainWt, "searchd/src"), { recursive: true });
+      writeFileSync(join(mainWt, "searchd/Cargo.toml"), manifest);
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("from-other"));
+      git("init", "-q", "-b", "main", "--template=", mainWt);
+      git("-C", mainWt, "add", "-A");
+      git("-C", mainWt, "commit", "-qm", "base");
+      git("-C", mainWt, "worktree", "add", "-q", "-b", "other", otherWt);
+
+      // Give `other`'s source an older mtime than `main`'s subsequent build.
+      const past = new Date(Date.now() - 120_000);
+      utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
+      utimesSync(join(otherWt, "searchd/Cargo.toml"), past, past);
+
+      // Edit and build `main` first so the shared target holds newer `from-main` artifacts.
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("from-main"));
+      const cleanEnv = { ...process.env };
+      delete cleanEnv.CI;
+      delete cleanEnv.CARGO_TARGET_DIR;
+
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(
+        execFileSync(join(mainWt, "searchd/target/release/lcb-search"), {
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("from-main");
+
+      // Now build `other` (whose sources are older). Cleaning `-p lcb-search` under the lock
+      // ensures `other` compiles its own binary instead of copying `main`'s newer build.
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(
+        execFileSync(join(otherWt, "searchd/target/release/lcb-search"), {
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("from-other");
+      // And `main`'s local binary remains isolated.
+      expect(
+        execFileSync(join(mainWt, "searchd/target/release/lcb-search"), {
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("from-main");
+
+      // `searchd:test` stays on each worktree's own target and runs each worktree's own code.
+      expect(
+        await runCargo("test", [], {
+          apiRoot: mainWt,
+          env: { ...cleanEnv, EXPECTED: "from-main" },
+        }),
+      ).toBe(0);
+      expect(
+        await runCargo("test", [], {
+          apiRoot: otherWt,
+          env: { ...cleanEnv, EXPECTED: "from-other" },
+        }),
+      ).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
