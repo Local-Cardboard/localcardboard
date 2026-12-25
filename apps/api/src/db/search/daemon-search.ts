@@ -71,6 +71,7 @@ import {
   T,
   termKey,
   textMatcher,
+  trigramSet,
   truthTable,
   unaccentedLower,
   type Op,
@@ -726,12 +727,15 @@ function suggestCorrection(
 }
 
 function bestFace(typedWords: string, names: string[]): string | undefined {
-  const typed = unaccentedLower(nameLettersAsRead(typedWords));
+  const typed = trigramSet(unaccentedLower(nameLettersAsRead(typedWords)));
   let best: { face: string; score: number; folded: string } | undefined;
   for (const name of names) {
     const faces = name.includes(" // ") ? [...name.split(" // "), name] : [name];
     for (const face of faces) {
-      const score = similarity(typed, unaccentedLower(nameLettersAsRead(face)));
+      const letters = unaccentedLower(nameLettersAsRead(face));
+      // A text has at most one trigram more than it has characters, so this face is too short.
+      if (letters.length + 1 < typed.size * SUGGESTION_SIMILARITY) continue;
+      const score = similarity(typed, letters);
       if (score < SUGGESTION_SIMILARITY) continue;
       const folded = foldName(face);
       const sooner =

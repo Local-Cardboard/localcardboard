@@ -129,6 +129,20 @@ describe("the live services", () => {
     expect(given).toBeGreaterThanOrEqual(4);
   });
 
+  // tsx runs whatever compiled code it finds in /tmp, which every account on the server can write.
+  it("run tsx only with a /tmp of their own", () => {
+    const runners = [...units].filter(([, { command }]) => command.includes("tsx"));
+    expect(runners.length).toBeGreaterThanOrEqual(3);
+    for (const [name, { last }] of runners) expect(last("PrivateTmp"), name).toBe("yes");
+
+    const guide = repoFile("docs/agents/server.md").replaceAll(/\\\n\s*/g, " ");
+    const commands = guide
+      .split("\n")
+      .filter((line) => /^systemd-run .*User=lcb\b.* tsx /.test(line));
+    expect(commands.length).toBeGreaterThanOrEqual(2);
+    for (const command of commands) expect(command).toContain(" -p PrivateTmp=yes ");
+  });
+
   // The recovery rehearsal accepts the site only if its health is fully ok, and it has no Photon.
   it("keep their settings in a rehearsal, apart from the ones its copy changes", () => {
     const recover = repoFile("deploy/check/recover.sh");

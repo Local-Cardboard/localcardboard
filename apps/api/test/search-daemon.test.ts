@@ -625,6 +625,29 @@ describe("with a daemon that offers two names alike but for their capitals", () 
   });
 });
 
+describe("with a daemon that offers thousands of names for a long search", () => {
+  // Splitting the typed text again for each name held up every other request for seconds.
+  it("scores them all without splitting the typed text for each", async () => {
+    const others = String.fromCodePoint(...Array.from({ length: 998 }, (_, k) => 0xac00 + k * 11));
+    const names = Array.from({ length: 5_000 }, (_, k) => `Elder Number ${k} // Other ${k}er`);
+    const nothing = { total: 0, leftOut: 0, rows: [], images: [], areaShops: [], dym: names };
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async () => {
+        vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+        // The first search on a daemon also reads its tables.
+        await search(database.db, { text: "er" });
+        const start = performance.now();
+        const found = await search(database.db, { text: `er${others}` });
+        expect(performance.now() - start).toBeLessThan(1_000);
+        expect(found).toMatchObject({ ok: true, total: 0 });
+        expect(found).not.toHaveProperty("didYouMean");
+      },
+      { search: nothing },
+    );
+  });
+});
+
 // With more searches than it can run, the daemon counts each one's wait in its time.
 describe("with a daemon that gives up on its half of the time", () => {
   const givesUp = { ok: false, timedOut: true };

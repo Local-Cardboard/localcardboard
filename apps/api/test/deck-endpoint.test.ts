@@ -604,6 +604,21 @@ describe("POST /api/deck", () => {
     });
   });
 
+  it("names only the first wrong section of an include that fills the body", async () => {
+    const include = ["maybe", ...Array.from({ length: 99_000 }, () => 1)];
+    const { response } = await answerDeck(
+      () => expect.unreachable("a refused body asks no database"),
+      request(json({ list: LIST, include })),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      ok: false,
+      refusal: "bad-request",
+      message:
+        'The deck check\'s body can\'t be read: include.1: Invalid option: expected one of "maybe"|"tokens"|"planes"|"schemes"',
+    });
+  });
+
   it.each([
     ["holding NUL", "1 Shock\0", "it holds a NUL character"],
     [

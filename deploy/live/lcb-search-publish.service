@@ -20,4 +20,6 @@ ExecStart=/usr/local/bin/node --import tsx src/db/publish-search.ts --out ${LCB_
 TimeoutStartSec=10min
 Restart=on-failure
 RestartSec=5min
+# tsx runs whatever compiled code it finds in /tmp, where another account on the server could put some.
+PrivateTmp=yes
 UMask=0077
