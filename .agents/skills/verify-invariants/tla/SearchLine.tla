@@ -2,7 +2,7 @@
 \* Claim: the search line counts exactly the lookups that run, leaves nobody waiting while one
 \* more may run, and answers players waiting with one search from one lookup.
 \* Bounds: five players with two different searches, two lookups on Postgres and four in all.
-\* The site allows 4 and 24. Each step is one turn of Node. Players let in come back from
+\* The site allows 4 and 24, for searches with a pattern and again for all others. Each step is one turn of Node. Players let in come back from
 \* their wait before the next turn, as promises do, and in any order.
 \* Stands for: src/db/search/search-endpoint.ts and src/db/request-line.ts (both in apps/api).
 \*   Arrive       answerSearch: take, and waitForSearch when it finds no place
