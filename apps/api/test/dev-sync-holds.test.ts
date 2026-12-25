@@ -13,13 +13,13 @@ const script =
     await run("../../deploy/dev/test-sync.sh", [part], { signal });
   };
 
-it.runIf(linux)(
+it.runIf(linux).concurrent(
   "updates across API layouts and uses up a contract check once",
   script("layouts"),
   60_000,
 );
 
-it.runIf(linux)(
+it.runIf(linux).concurrent(
   "holds a failed release until its inputs change, then refreshes search and queues upgrades",
   script("holds"),
   60_000,

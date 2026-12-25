@@ -32,9 +32,9 @@ starts_updater() {
 # Runs the updater and kills it right after this mv.
 killed_after_mv() {
   cat >bin/mv <<SH
-#!/bin/bash
+#!/bin/sh
 /usr/bin/mv "\$@" || exit
-if [[ \$* == '$*' ]]; then kill -s KILL "\$PPID"; fi
+if [ "\$*" = '$*' ]; then kill -s KILL "\$PPID"; fi
 SH
   chmod +x bin/mv
   bash -c 'bin/sync.sh >log 2>&1; exit' 2>/dev/null || true
@@ -50,12 +50,12 @@ moved_history() {
   echo branch >branch/apps/api/drizzle/20260301000000_branch/migration.sql
   mv bin/gh bin/gh.real
   cat >bin/gh <<'SH'
-#!/bin/bash
-if [[ -f $HOME/asked && ! -f $HOME/moved ]]; then
-  touch "$HOME/moved"
+#!/bin/sh
+if [ -f "$HOME/asked" ] && [ ! -f "$HOME/moved" ]; then
+  : >"$HOME/moved"
   (cd "$HOME/branch/apps/api" && node src/db/migrate.ts) >&2
 fi
-touch "$HOME/asked"
+: >"$HOME/asked"
 exec "$HOME/bin/gh.real" "$@"
 SH
   chmod +x bin/gh
@@ -90,8 +90,8 @@ another_build() {
 migrate_after_wait() {
   offer_change
   cat >bin/flock <<'SH'
-#!/bin/bash
-if [[ $1 == -w ]]; then
+#!/bin/sh
+if [ "$1" = -w ]; then
   cd "$HOME/api" || exit
   git rm -rqf apps/api/drizzle/20260201000000_b
   mkdir -p apps/api/drizzle/20260202000000_c
@@ -144,7 +144,7 @@ record_after_wait() {
     if printf '%s\n' "$F" "$T" | flock "$root/sync.lock" bash -c "$(block "$at")" >block.log 2>&1; then kept=broken; fi
     grep -q 'An update is running' block.log || kept=broken
     if {
-      sleep 1
+      sleep 0.5
       ln -s "$R1" "$root/pending"
       printf '%s\n' "$F" "$T"
     } | bash -c "$(block "$at")" >block.log 2>&1; then kept=broken; fi
@@ -160,7 +160,7 @@ rollback_beside_run() {
   backend M2
   mv bin/bun bin/bun.real
   cat >bin/bun <<'SH'
-#!/bin/bash
+#!/bin/sh
 echo "$(bash "$HOME/rollback" 9>&- 2>&1 && echo 'rolled back')" >"$HOME/rollback.log"
 exec "$HOME/bin/bun.real" "$@"
 SH
@@ -181,7 +181,7 @@ broken_on_hold() {
   backend M2
   killed_after_mv -Tf verified.next verified
   must test "$(running) $(link pending) $(held)" == 'M2 none M2'
-  sed -i '1a [[ $(cat src/endpoint.ts) != M2 ]] || exit 1' bin/check.sh
+  sed -i '1a [ "$(cat src/endpoint.ts)" != M2 ] || exit 1' bin/check.sh
   backend M3
   local status=0 kept=kept
   sync || status=$?
