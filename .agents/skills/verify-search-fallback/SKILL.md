@@ -100,6 +100,9 @@ lock. If it reads revision 4 and a shop changes a price at revision 5 during the
   at the first confirmed publication covering it. Failures and earlier revisions leave it undated. Replay preserves that date.
 - **AuthorizedAnswer.** Tables and answers from either reader, including direct name lookups, must match the verified generation read when
   `revision = published_revision`. A later import cannot revoke an earlier read.
+- **ReleaseKeepsFile.** The [release steps](../../../docs/agents/server.md#the-live-services) run the same publisher on a file and a temporary
+  daemon of their own. Until it confirms, the site's file stays as it was, so the site's daemon can restart from it and still answer, unless the release
+  changed the snapshot format or the daemon's message version.
 - **FallbackPolicy.** If publication is still pending or unverified, or the lookup ultimately fails, the model selects `postgres` by default or
   `unavailable` with `LCB_SEARCH_FALLBACK=off`.
 
@@ -107,6 +110,10 @@ lock. If it reads revision 4 and a shop changes a price at revision 5 during the
 replay and legacy advances. Generation zero means unverified in this model. Fresh generations identify builds. `confirmations` records targets
 and prior revision matches. Attempt numbers stand in for dates. `permitted` remembers one request's final publication read. The model allows
 either reader's reply and either fallback setting. It omits polling, reader races and elapsed time.
+
+`StartRelease` starts the temporary daemon on the site's file or, after a format change, on a direct build. `aside` marks a publisher working
+through it. No request in the model asks that daemon. `MoveRelease` puts the new file in the site's place under that path's lock, which every
+publisher to that path holds throughout. Without the lock, the move could swap the file under a stock refresh that already checked it.
 
 The publisher tries to bring the other reader up to date from the installed path after publication or on an idle run. Failure leaves publication intact.
 
@@ -224,4 +231,4 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 - LCB-302 replaced clock-based generations with random names and limited the ordering in `NoOlderThanServed` to each path.
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 23, 2026. Reviewed the covered files at `42c221972bf3c00f7c06c22902d1f729922e6737`, plus these changes. The publication read has its own pool. Replies carry a message version, and one from another release counts as a failed reader. With fallback off, a daemon too busy to answer in time counts as out of time. The daemon serves its clients in turns, retries a failed accept and always answers a failed reload with its id. None of them changes which snapshot may answer, when a generation is checked or how many reloads run at once, and the models leave out elapsed time. The models needed no edits.
+- Synced: Dec 25, 2026. Reviewed the covered files at `0567896071decc65563bc0d4f062622a8afba32e`, plus the new release steps, which publish through a temporary daemon to a file of their own. `Publication.tla` gained `StartRelease`, `MoveRelease` and `ReleaseKeepsFile`. The publisher and the other models didn't change. The covered files' changes since the last sync (flavor names, a typed error for searches nested too deep, a shortcut in suggestion scores and separate workers for slow pattern searches) don't change which snapshot may answer.

@@ -10,9 +10,9 @@ build uses the clock on unreadable header	GenerationNamesOneSnapshot	BuildGenera
 build uses the clock on missing header	GenerationNamesOneSnapshot	BuildGeneration(w, now, header, prior) == Mint(w)	BuildGeneration(w, now, header, prior) == IF header = "missing" THEN MutantGen(now) ELSE Mint(w)	Mint.cfg
 reloads run at once	NoOlderThanServed	ReloadsOneAtATime == TRUE	ReloadsOneAtATime == FALSE	Paths.cfg
 stock refresh after a full change	CompatibleStock	stock == compatible /\ change.full <= base	stock == compatible	Publication.cfg
-stock from an unverified base	CompatibleStock	change.generation = live /\ disk = live	disk = live	Publication.cfg
-move an unconfirmed candidate	ConfirmedReload	stage = "loaded" /\ observed' = live /\ live = candidate	stage = "loaded" /\ observed' = live	Publication.cfg
-accept an unconfirmed installation	ConfirmedReload	stage = "reloaded" /\ observed' = live /\ live = candidate	stage = "reloaded" /\ observed' = live	Publication.cfg
+stock from an unverified base	CompatibleStock	change.generation = reader /\ file = reader	file = reader	Publication.cfg
+move an unconfirmed candidate	ConfirmedReload	stage = "loaded" /\ observed' = reader /\ reader = candidate	stage = "loaded" /\ observed' = reader	Publication.cfg
+accept an unconfirmed installation	ConfirmedReload	stage = "reloaded" /\ observed' = reader /\ reader = candidate	stage = "reloaded" /\ observed' = reader	Publication.cfg
 acknowledge a concurrent import	VerifiedRevision	published' = target	published' = revision	Publication.cfg
 overwrite another publisher	VerifiedRevision	stage = "verified" /\ published = base	stage = "verified"	Publication.cfg
 reuse an old generation on a legacy advance	VerifiedRevision	generation' = 0	generation' = generation	Publication.cfg
@@ -27,3 +27,5 @@ fall back when disabled	FallbackPolicy	IF off THEN "unavailable" ELSE "postgres"
 promote an unconfirmed standby	AuthorizedPromotion	change.generation = standby /\ disk = standby	disk = standby	Publication.cfg
 promote a standby on another file	AuthorizedPromotion	change.generation = standby /\ disk = standby	change.generation = standby	Publication.cfg
 accept a stale standby answer	AuthorizedAnswer	IF used = standby THEN "answered" ELSE Refused	"answered"	Publication.cfg
+move a release's file without the path lock	CompatibleStock	stage = "idle" /\ next # 0	stage \in {"idle", "stock"} /\ next # 0	Publication.cfg
+a release builds over the site's file	ReleaseKeepsFile	disk' = IF aside THEN disk ELSE candidate	disk' = candidate	Publication.cfg

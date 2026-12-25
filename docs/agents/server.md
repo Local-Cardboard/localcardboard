@@ -87,7 +87,47 @@ Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds
 
 **Other commands.** tsx keeps compiled code in the shared `/tmp` and runs what it finds there. Run any other repository command on the server as `lcb` through `systemd-run` with `-p PrivateTmp=yes`, as above.
 
-**Releasing an update.** After installing and building the release and migrating, [rebuild the search snapshot](database.md#build-a-snapshot-directly) with the `systemd-run` command above. Stop and start `lcb-searchd.service` and wait for its socket with the `timeout` line above. After a `restart` the old socket file is still there, so that line wouldn't wait. Then restart `lcb-player-api.service` and start `lcb-search-publish.service`. Do it on every release. A release can change a land list or what an `is:` word finds without changing the data, and publishing alone then says `idle` and leaves the daemon on the old answers.
+**Releasing an update.** Do this on every release. A release can change a land list or what an `is:` word finds without changing the data, and publishing alone then says `idle` and leaves the daemon on the old answers. After installing and building the release and migrating, run this as root.
+
+```bash
+(
+  set -eu
+  app=/opt/localcardboard/current/apps/api
+  site=/var/lib/lcb/search.lcb-snap.bin
+  next=/var/lib/lcb/next.lcb-snap.bin
+  rm -f "$next" /run/lcb/next.sock
+  trap 'systemctl stop lcb-searchd-next || true' EXIT
+  systemd-run --collect --unit=lcb-searchd-next -p User=lcb -p UMask=0077 \
+    "$app/searchd/target/release/lcb-search" serve \
+    --snapshot "${START:-$site}" --socket /run/lcb/next.sock --threads 1
+  timeout 10 bash -c 'until test -S /run/lcb/next.sock; do sleep 0.2; done'
+  systemd-run --wait --pipe --collect -p User=lcb -p PrivateTmp=yes -p UMask=0077 \
+    -p EnvironmentFile=/etc/lcb/database.env -p Environment=LCB_SEARCH_SOCKET=/run/lcb/next.sock \
+    -p WorkingDirectory="$app" \
+    /usr/local/bin/node --import tsx src/db/publish-search.ts --out "$next" --socket /run/lcb/next.sock
+  runuser -u lcb -- flock "$site.lock" mv "$next" "$site"
+  systemctl stop lcb-searchd.service
+  systemctl start lcb-searchd.service
+  timeout 10 bash -c 'until test -S /run/lcb/search.sock; do sleep 0.2; done'
+  systemctl restart lcb-player-api.service
+  systemctl start lcb-search-publish.service
+)
+```
+
+The publisher does a full build because `next.lcb-snap.bin` doesn't exist yet. It confirms the build on a temporary daemon from the new release, so the site's daemon keeps answering from the old file until Postgres records the new generation. Only the move and the restart come after that. The old site runs on the migrated database until then, about half a minute in a rehearsal. Expect `"refresh":"full"` from the publisher, then `ok: true` and `searches: "daemon"` from `/api/health` after six seconds.
+
+- **The first `timeout` fails.** Read `journalctl -u lcb-searchd-next`. If it says `not an LCBNAT`, the release changed the snapshot format. Run the `systemd-run` build command above with `--out /var/lib/lcb/start.lcb-snap.bin`, then the block again in a shell with `START=/var/lib/lcb/start.lcb-snap.bin` set. Delete that file afterward.
+- **It stops before the publisher prints `published`.** The site's daemon and file are unchanged, so searches stay on it, unless it or the site restarts after a release that changed the snapshot format or the daemon's message version (`MESSAGES`). Fix the cause and run the block again. If the publisher says another one is running, wait for that one first.
+- **It stops later.** Searches use Postgres until the site's daemon serves the new file. Set `site` and `next` as above and run the remaining lines yourself, starting with the one that failed. If anything has published since, delete `$next` and skip the `mv` line. If that doesn't work, start `lcb-search-publish.service`, which does another full build.
+- **An import finishes meanwhile.** Its changes wait, so searches use Postgres until the last line publishes them. Its own publication can exit 1. Changed stock then takes about a second, but changed cards, tags or market prices need another full build. Don't release while an import or a delivery is due.
+- **With a [standby](#check-the-search-standby).** Keep `LCB_SEARCH_STANDBY_SOCKET` out of the block. Restart the standby once the primary's socket is back.
+
+**On the first real release**, check what a rehearsal with one account's own systemd units, not root's, couldn't show.
+
+- `journalctl -u lcb-searchd -u lcb-searchd-next -u lcb-player-api -o short-precise` shows how long searches were off the daemon, from the publisher's `published` line to the start of `lcb-searchd`, or to the restart of `lcb-player-api` if the release changed `MESSAGES`. The rehearsal took under 0.2 seconds at 4 CPUs. The site can log `Trying Postgres instead` only then.
+- The build's length, and search times during it, on the server's shared CPUs.
+- Free memory during the build, as a second daemon runs beside the usual services.
+- `/var/lib/lcb` still belongs to `lcb` afterward, and `systemctl status lcb-searchd-next` finds no unit.
 
 **Nightly imports.** No schedule exists yet. Make each one a `Type=oneshot` service with `Before=lcb-search-publish.service`, `PrivateTmp=yes` and a `TimeoutStartSec`. The publisher then waits for an import that is still running, whether it succeeds or exits 1. Finish them before 4:30 am. Daytime imports still hold a full build.
 
@@ -141,7 +181,7 @@ Require `places` to be `ok` in `/api/health`, and [look up a city and a ZIP code
 
 **Memory budget (8 GiB, no swap).** The site opens at most 16 Postgres connections (`deck` 2, `search` 2, `longSearch` 2 for searches with a pattern or many terms, `suggest` 2, `cards` 1, `shops` 1, `main` 1, `health` 1, `moxfield` 1, plus `publication` 2 and `claims` 1 for single-row statements). Nightly `lcb-search-publish` uses `--jobs 1` with up to 2 parallel workers on `printingRanks`, and each shop runs its own `lcb-stock-check@<slug>` every five minutes ([spread over three minutes](#stock-alerts), ~72 MiB and 1 Postgres connection per shop for about a second; with 16 shops on the rehearsal box at most two overlapped and used up to 181 MiB with file cache, against 637 MiB when all 16 started together).
 
-- **Expected peak:** On the rehearsal box with all four services, a varied deck rush, concurrent searches, suggestions, offers, place lookups, shop visits, a full search build and a 5,461-line stock import running together, whole-box peak memory was 2.11 GiB (with 759 MiB of `shared_buffers` populated), 0 swap and 0 out-of-memory kills. Summed sort and hash memory per query measured ~1.7 MiB per 1,000-entry deck check, ~24 MiB per broad SQL search, ~0.5 MiB per SQL suggestion and ~39 MiB for `printingRanks` (~90 MiB combined across active pools). Combining a full 2,048 MiB `shared_buffers`, the highest peak seen per service across runs (API 641, Photon 620, publish 461, stock import 140 MiB), 860 MiB for the search daemon, ~90 MiB active `work_mem`, and allowances for Postgres backends (~300 MiB, plus ~125 MiB for the 2 pattern search connections), autovacuum (384 MiB) and the OS (~200 MiB) gives ~5.7 GiB, or ~5.9 GiB with two stock checks that happen to overlap (excluding catalog imports). The 2.11 GiB peak, the service peaks and the ~90 MiB were measured before pattern searches had 2 connections of their own. The ~125 MiB is how much those raised median Postgres backend memory (244 to 370 MiB, 6 runs each) with every pool busy, on 4 CPUs and 8 GiB with the live Postgres settings. The API's figure comes from 20 s rushes of 40 to 80 deck checks a second: 641 MiB before the deck waiting line and 623 MiB with it. The search daemon's 860 MiB is an allowance for four large searches at once, not a measurement: with `--threads 2` it runs two workers for ordinary searches and two for slow ones.
+- **Expected peak:** On the rehearsal box with all four services, a varied deck rush, concurrent searches, suggestions, offers, place lookups, shop visits, a full search build and a 5,461-line stock import running together, whole-box peak memory was 2.11 GiB (with 759 MiB of `shared_buffers` populated), 0 swap and 0 out-of-memory kills. Summed sort and hash memory per query measured ~1.7 MiB per 1,000-entry deck check, ~24 MiB per broad SQL search, ~0.5 MiB per SQL suggestion and ~39 MiB for `printingRanks` (~90 MiB combined across active pools). Combining a full 2,048 MiB `shared_buffers`, the highest peak seen per service across runs (API 641, Photon 620, publish 461, stock import 140 MiB), 860 MiB for the search daemon, ~90 MiB active `work_mem`, and allowances for Postgres backends (~300 MiB, plus ~125 MiB for the 2 pattern search connections), autovacuum (384 MiB) and the OS (~200 MiB) gives ~5.7 GiB, or ~5.9 GiB with two stock checks that happen to overlap (excluding catalog imports). A release also runs a temporary daemon that answers no searches. It peaked at 174 MiB on a development machine, for ~6.1 GiB in all. The 2.11 GiB peak, the service peaks and the ~90 MiB were measured before pattern searches had 2 connections of their own. The ~125 MiB is how much those raised median Postgres backend memory (244 to 370 MiB, 6 runs each) with every pool busy, on 4 CPUs and 8 GiB with the live Postgres settings. The API's figure comes from 20 s rushes of 40 to 80 deck checks a second: 641 MiB before the deck waiting line and 623 MiB with it. The search daemon's 860 MiB is an allowance for four large searches at once, not a measurement: with `--threads 2` it runs two workers for ordinary searches and two for slow ones.
 - **Theoretical ceiling:** Multiplying every `Sort`, `Hash`, `Memoize` and hashed `Aggregate` node in each API pool's heaviest query plus `printingRanks` by `work_mem` (`hash_mem_multiplier = 2.0`, including parallel workers) gives ~5.1 GiB for `work_mem` alone (816 MiB/deck × 2, 592 MiB/search × 2, 592 MiB/long search × 2, 448 MiB/suggest × 2, 176 MiB/cards, 32 MiB/shops, 80 MiB/`printingRanks`), putting a literal node-by-node ceiling around 10.4 GiB+ including one stock import, before other importers and per-shop stock checks. Most of those nodes run over small bounded inputs (16 shops, 1,008 sets or one card per `LATERAL` row) and cannot approach `16MB`, which is why `16MB` fits while `32MB` would double the ceiling unnecessarily.
 
 **Check that the settings are applied** after installing or rebooting. Require every row to show `configuration file`, the drop-in path and `pending_restart = f`.
