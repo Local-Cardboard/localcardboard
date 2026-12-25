@@ -73,8 +73,6 @@ const idOf = (pair: number, place: number) => syntheticId(10_000 + 2 * pair + pl
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  // As the site's own reads do (readsBefore). Compiling this statement can take longer than a test may.
-  await database.rows(sql`SET jit = off`);
   await resetScryfall(database);
   await loadSets(database, [
     setLine("own"),
