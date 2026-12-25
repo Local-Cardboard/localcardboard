@@ -59,24 +59,29 @@ function searchedTags(kind: TagKind, term: Term, { hiddenTags, oneCard }: Search
 // table (SearchContext's oneCard). Each is listed under every tag the search names that
 // reaches it, by the walk searchedTags describes. Card pages share one connection, so
 // this walks the tags and reads their taggings once, however many tag terms a search
-// repeats and however each spells its tag. A tag no term's namedTags gives, such as a
-// hidden one, is never looked up. ARRAY, IS NOT NULL and IS TRUE are as in
-// artTagCondition. Without DISTINCT, a database with no statistics expected too many
-// taggings to hash, and each printing read them all again for each term.
+// repeats and however each spells its tag. It starts from the tags namedTags gives for
+// the terms that are searched, so an ignored term costs nothing. ARRAY, IS NOT NULL and
+// IS TRUE are as in artTagCondition. Without DISTINCT, a database with no statistics
+// expected too many taggings to hash, and each printing read them all again for each term.
 export function cardTaggings(
   terms: readonly Term[],
   { hiddenTags, oneCard }: SearchContext,
 ): SQL | undefined {
-  const values = terms.filter(({ word }) => word === "function" || word === "art");
-  if (!oneCard || values.length === 0) return undefined;
-  const typed = sql.join(
-    [...new Set(values.map(({ value }) => value))].map((value) => sql`${value}::text`),
-    sql`, `,
-  );
-  const names = sql`ARRAY(SELECT ${squashed(sql`name`)} FROM unnest(ARRAY[${typed}]) AS name)`;
+  const named = (["function", "art"] as const).flatMap((kind) => {
+    const asked = terms.filter((term) => term.word === kind && term.treatment.kind === "searched");
+    if (asked.length === 0) return [];
+    const typed = sql.join(
+      [...new Set(asked.map(({ value }) => value))].map((value) => sql`${value}::text`),
+      sql`, `,
+    );
+    const names = sql`ARRAY(SELECT ${squashed(sql`name`)} FROM unnest(ARRAY[${typed}]) AS name)`;
+    return [sql`(${tag.kind} = ${kind} AND ${tag.squashedNames} && ${names})`];
+  });
+  if (!oneCard || named.length === 0) return undefined;
   const reached = sql`SELECT id FROM searched_tag WHERE ${notHidden(sql`id`, hiddenTags)}`;
   return sql`WITH RECURSIVE searched_tag (named_id, id) AS (
-      SELECT ${tag.id}, ${tag.id} FROM ${tag} WHERE ${tag.squashedNames} && ${names}
+      SELECT ${tag.id}, ${tag.id} FROM ${tag}
+      WHERE (${sql.join(named, sql` OR `)}) AND ${notHidden(tag.id, hiddenTags)}
       UNION
       SELECT searched_tag.named_id, unnest(${tag.childIds})
       FROM ${tag} JOIN searched_tag ON ${tag.id} = searched_tag.id

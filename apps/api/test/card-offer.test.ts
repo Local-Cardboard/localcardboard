@@ -637,7 +637,7 @@ it("reads the taggings once however many tag terms a price check repeats", async
       "-art:Echo-Verse",
       "-otag:sacrificematters",
     ];
-    const q = Array.from({ length: 56 }, (_, n) => spelled[n % spelled.length]).join(" ");
+    const repeated = Array.from({ length: 56 }, (_, n) => spelled[n % spelled.length]).join(" ");
     const readSoFar = async (tx: Db) => {
       const [counted] = await rows<{ total: number }>(
         tx,
@@ -647,15 +647,22 @@ it("reads the taggings once however many tag terms a price check repeats", async
       );
       return counted!.total;
     };
-    const { offer, read } = await database.db.transaction(async (tx) => {
-      const before = await readSoFar(tx);
-      const opened = await open({ ...selection, q }, tx);
-      return { offer: opened.offer, read: (await readSoFar(tx)) - before };
-    });
+    const check = (q: string) =>
+      database.db.transaction(async (tx) => {
+        const before = await readSoFar(tx);
+        const { offer } = await open({ ...selection, q }, tx);
+        return { offer, read: (await readSoFar(tx)) - before };
+      });
+    const { offer, read } = await check(repeated);
     expect(offer).toMatchObject({ status: "unchanged", currentPrice: "1.23", warnings: [] });
     // Once for each kind of tag at most.
     expect(read).toBeGreaterThan(0);
     expect(read).toBeLessThanOrEqual(2 * (ART_TAGGINGS + FUNCTION_TAGGINGS));
+    // Echoverse is no function tag, so that term is ignored, and its art tag's taggings stay unread.
+    const alone = await check("-art:hexhaven");
+    const withIgnored = await check("-art:hexhaven function:echoverse");
+    expect(withIgnored.offer).toMatchObject({ warnings: [expect.anything()] });
+    expect(withIgnored.read).toBe(alone.read);
   } finally {
     await resetTags(database);
   }
