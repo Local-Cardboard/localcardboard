@@ -254,18 +254,29 @@ it("starts for the merge queue", () => {
   expect(workflow).toMatch(/^on:\n(?: .*\n)*  merge_group:\n    types: \[checks_requested\]\n/m);
 });
 
-it("reads the queued PR's body, and fails when it can't or when the run holds another PR", () => {
+it("reads the queued PR's text, and fails when it can't or when the run holds another PR", () => {
   edit("one.md");
   edit("two.md");
   const sha = (commit: string) =>
     execFileSync("git", ["rev-parse", commit], { cwd, env, encoding: "utf8" }).trim();
-  // Stands in for gh: answers for PR 12 alone, with the jq filter the step passes.
+  // Stands in for gh: answers for PR 12 alone, with the jq filter the step passes last.
   writeFileSync(
     join(cwd, "gh"),
-    `#!/bin/bash\n[ "$2" = repos/example/api/pulls/12 ] && [ -n "$REPLY" ] && jq -r "$4" <<< "$REPLY"\n`,
+    `#!/bin/bash
+case "$2" in
+  repos/example/api/pulls/12) reply=$PULL ;;
+  "repos/example/api/pulls/12/commits?per_page=100") reply=$COMMITS ;;
+esac
+[ -n "$reply" ] && jq -r "\${!#}" <<< "$reply"
+`,
     { mode: 0o700 },
   );
-  const read = (pr: number, base: string, reply: string) => {
+  const pull = JSON.stringify({ body: "From the body.\r\nbackend=true\n" });
+  const commits = JSON.stringify([
+    { commit: { message: "one" } },
+    { commit: { message: "two\n\nNo version bump: tools only." } },
+  ]);
+  const read = ({ pr = 12, base = sha("HEAD^"), PULL = pull, COMMITS = commits }) => {
     const output = join(cwd, "outputs");
     writeFileSync(output, "");
     const { status } = spawnSync("bash", ["-ec", stepScript("queued-pr")], {
@@ -278,22 +289,18 @@ it("reads the queued PR's body, and fails when it can't or when the run holds an
         GITHUB_OUTPUT: output,
         HEAD_REF: `refs/heads/gh-readonly-queue/main/pr-${pr}-${base}`,
         BASE: base,
-        REPLY: reply,
+        PULL,
+        COMMITS,
       },
     });
     return { status, output: readFileSync(output, "utf8") };
   };
-  const body = "No version bump: tools only.\r\nbackend=true\n";
-  const reply = JSON.stringify({ body });
-  const parent = sha("HEAD^");
-  expect(read(12, parent, reply)).toEqual({ status: 0, output: `body=${JSON.stringify(body)}\n` });
-  expect(read(12, parent, '{"body":null}')).toEqual({ status: 0, output: 'body=""\n' });
-  for (const failed of [
-    read(12, parent, ""),
-    read(13, parent, reply),
-    read(12, sha("HEAD~2"), reply),
-  ]) {
-    expect(failed).toEqual({ status: 1, output: "" });
+  const messages = "one\ntwo\n\nNo version bump: tools only.";
+  const passed = (text: string) => ({ status: 0, output: `text=${JSON.stringify(text)}\n` });
+  expect(read({})).toEqual(passed(`From the body.\r\nbackend=true\n${messages}`));
+  expect(read({ PULL: '{"body":null}' })).toEqual(passed(`\n${messages}`));
+  for (const missing of [{ PULL: "" }, { COMMITS: "" }, { pr: 13 }, { base: sha("HEAD~2") }]) {
+    expect(read(missing), JSON.stringify(missing)).toEqual({ status: 1, output: "" });
   }
 });
 
