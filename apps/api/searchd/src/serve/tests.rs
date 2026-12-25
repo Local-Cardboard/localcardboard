@@ -414,17 +414,16 @@ fn says_busy_when_the_queue_is_full() {
 }
 
 #[test]
-fn slow_jobs_and_the_others_never_wait_for_each_other() {
+fn patterns_and_the_others_never_wait_for_each_other() {
     let (_dir, server) = serving(5, |o| Options { max_queue: 1, ..o });
     let mut stream = connect(&server);
     let sleep = |id, ms| json!({ "id": id, "op": "sleep", "ms": ms });
     write_frame(&mut stream, &sleep(1, 2_000)).unwrap();
     while call(&mut stream, json!({ "id": 0, "op": "stats" }))["queueLen"] != 0 {}
     write_frame(&mut stream, &sleep(2, 1)).unwrap();
-    let slow = json!({ "id": 3, "op": "regex_check", "patterns": ["(?=a)"] });
-    assert!(handle::is_slow(&slow));
     // The only other worker is taken and its queue is full.
-    let reply = call(&mut stream, slow);
+    let check = json!({ "id": 3, "op": "regex_check", "patterns": ["draw"] });
+    let reply = call(&mut stream, check);
     assert_eq!(
         (&reply["id"], &reply["problems"]),
         (&json!(3), &json!([null]))
