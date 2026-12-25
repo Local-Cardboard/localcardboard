@@ -122,7 +122,8 @@ describe("a search the client sends", () => {
     [SIX_EXACT_NAMES, true],
     ["bolt o:/damage/", true],
   ])("says whether it is long: %s", async (text, long) => {
-    const asked = recordRequests();
+    // A pattern the daemon can't read is ignored, but still counts, as it does in the endpoint.
+    const asked = recordRequests({}, { regex_check: { problems: ["bad"] } });
     await search(standInDatabase(), { text });
     expect(asked.filter(({ op }) => op === "search")).toMatchObject([{ long }]);
   });

@@ -191,6 +191,8 @@ class Query {
     const read = readText(text);
     if (!("reading" in read)) return read;
     const { reading, displayOptions } = read;
+    // Before any term is marked as ignored, as the endpoint counts them.
+    const long = isLongSearch(reading);
     let kept: SearchWarning[] = [];
     try {
       await this.markIgnoredTerms(reading);
@@ -205,7 +207,7 @@ class Query {
       const area = this.area;
       const reply = await this.send({
         op: "search",
-        long: isLongSearch(reading),
+        long,
         today: this.today,
         hidden: this.hiddenTags,
         leaves: this.leaves,
