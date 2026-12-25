@@ -11,6 +11,7 @@ import {
   type Term,
   unclosedOf,
 } from "@/lib/search/reader";
+import { readNumberValue } from "@/lib/search/stats";
 import { canonicalValue, valueAsRead } from "@/lib/search/words";
 
 function read(text: string): SearchReading {
@@ -752,6 +753,18 @@ describe("search words", () => {
       });
     }
     expect(only("pow=2461449600.0.1").treatment).toEqual({ kind: "searched" });
+  });
+
+  // A pattern that tries each place the number could end takes seconds on each value, as its
+  // time grows with the square of the digits. A search reads such a value many times over.
+  it.each([
+    ["digits", "1".repeat(100_000)],
+    ["a minus sign and digits", `-${"1".repeat(100_000)}`],
+    ["digits on both sides of a dot", `${"1".repeat(50_000)}.${"1".repeat(50_000)}`],
+  ])("finds no number in under 50 ms where a letter follows %s", (_, run) => {
+    const start = performance.now();
+    expect(readNumberValue(`${run}b`).ok).toBe(false);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 
   it("reads is=, has= and not= as is:, has: and not:, as Scryfall does", () => {

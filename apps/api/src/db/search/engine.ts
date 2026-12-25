@@ -45,7 +45,7 @@ import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
 import { picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
 import { termPattern } from "./sql-helpers";
-import { tagWords } from "./tags";
+import { cardTaggings, tagWords } from "./tags";
 import { textWords } from "./text";
 import {
   KEPT_TERM_WARNINGS,
@@ -237,6 +237,7 @@ async function prepareSearch(
       displayOptions,
       reading,
       extras,
+      taggings: cardTaggings(reading.terms, context),
       warnings,
     };
   } catch (error) {

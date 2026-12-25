@@ -116,8 +116,13 @@ fn ci_finder(needle: &[u8]) -> Res<CiFinder> {
 fn compiled<'e>(
     cell: &'e OnceCell<Result<Engine, CompileError>>,
     t: &Translated,
+    clock: &mut Clock,
 ) -> Res<&'e Engine> {
-    match cell.get_or_init(|| Engine::compile(t)) {
+    if cell.get().is_none() {
+        // A big pattern takes a tenth of a second.
+        clock.check()?;
+    }
+    match cell.get_or_init(|| Engine::compile_within(t, &mut clock.patterns)) {
         Ok(engine) => Ok(engine),
         Err(CompileError::TooBig) => Err(Stop::TimedOut),
         Err(CompileError::Invalid(message)) => fail(format!("pattern doesn't compile: {message}")),
@@ -148,19 +153,16 @@ impl Re {
 
     fn test(&self, clock: &mut Clock, text: &[u8], ascii: bool) -> Res<bool> {
         let re = self.compile()?;
-        clock.tick()?;
+        // Not every few texts, as a pattern with many repeats takes a tenth of a second on one.
+        clock.check()?;
         let engine = match &re.twin {
             Some((twin, cell)) if ascii || !regex_engine::words_differ(text) => {
-                compiled(cell, twin)?
+                compiled(cell, twin, clock)?
             }
-            _ => compiled(&re.engine, &re.translated)?,
+            _ => compiled(&re.engine, &re.translated, clock)?,
         };
-        if matches!(engine, Engine::Backtracking(_)) {
-            // One text can take a millisecond or two.
-            clock.check()?;
-        }
         engine
-            .is_match(text)
+            .is_match_by(text, Some(clock.deadline()))
             .map_err(|regex_engine::TooSlow| Stop::TimedOut)
     }
 }
@@ -258,5 +260,60 @@ pub fn matches_raw(clock: &mut Clock, m: &Matcher, text: &[u8]) -> Res<bool> {
         Matcher::Re(re) => re.test(clock, text, text.is_ascii()),
         Matcher::False => Ok(false),
         _ => fail("matcher can't test a joined text"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::testing::{blank_sections, open};
+
+    #[test]
+    fn a_searchs_patterns_share_a_budget_and_its_clock() {
+        let (card, stock) = blank_sections(1);
+        let (_dir, loaded) = open(card, stock);
+        let (card, stock) = (loaded.card_view(), loaded.stock());
+        let clock = || Clock::new(Duration::from_secs(60));
+        let q = Q::new(&loaded, &card, &stock, &json!({ "today": 0 }), clock()).unwrap();
+        let read = |src: &str| Matcher::read(&q, &json!({ "k": "re", "src": src })).unwrap();
+        let big = || read(r"(?in)\w{250}x");
+        let answer = |clock: &mut Clock, m: &Matcher| matches_raw(clock, m, b"draw a card");
+
+        let mut first = clock();
+        let kept = big();
+        assert_eq!(answer(&mut first, &kept), Ok(false));
+        assert_eq!(answer(&mut first, &kept), Ok(false));
+        assert_eq!(answer(&mut first, &big()), Ok(false));
+        assert_eq!(answer(&mut first, &big()), Err(Stop::TimedOut));
+        assert_eq!(answer(&mut clock(), &big()), Ok(false));
+
+        let mut expired = Clock::new(Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(answer(&mut expired, &read("draw")), Err(Stop::TimedOut));
+        assert_eq!(answer(&mut expired, &kept), Err(Stop::TimedOut));
+    }
+
+    #[test]
+    fn ends_one_long_match_at_the_deadline() {
+        let m = Matcher::Re(Box::new(Re {
+            source: r"(?:(?!zq)[^¬])*(?:[^¬]{0,250}){8}¬".into(),
+            icase: true,
+            minus: false,
+            lit: None,
+            compiled: OnceCell::new(),
+        }));
+        // Compiling the pattern can take longer than the time limit below.
+        let mut clock = Clock::new(Duration::from_secs(60));
+        assert!(matches!(matches_raw(&mut clock, &m, b"Exile"), Ok(false)));
+        let text = "Exile target creature. ".repeat(43);
+        let started = Instant::now();
+        let mut clock = Clock::new(Duration::from_millis(50));
+        let outcome = matches_raw(&mut clock, &m, text.as_bytes());
+        assert!(matches!(outcome, Err(Stop::TimedOut)));
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 }
