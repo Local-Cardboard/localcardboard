@@ -429,12 +429,7 @@ pub fn cents(text: &str) -> Result<i64> {
     let whole: i64 = whole
         .parse()
         .map_err(|_| Error(format!("price {text:?} is too large")))?;
-    let fraction: i64 = match fraction.as_bytes() {
-        [] => 0,
-        [a] => i64::from(a - b'0') * 10,
-        [a, b] => i64::from(a - b'0') * 10 + i64::from(b - b'0'),
-        _ => unreachable!(),
-    };
+    let fraction: i64 = format!("{fraction:0<2}").parse().unwrap_or(0);
     whole
         .checked_mul(100)
         .and_then(|c| c.checked_add(fraction))

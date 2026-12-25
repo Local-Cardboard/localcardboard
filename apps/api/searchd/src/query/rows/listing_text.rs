@@ -6,10 +6,10 @@
 //! each power of ten above that.
 //! `cents` reads the same text back (`db::proofs`), and test/proofs/shops-stock-prices.test.ts
 //! compares it with Postgres.
-//! Stands for `line_text` and `write_listing` (src/query/rows.rs).
+//! Stands for `line_text` and `written` (src/query/rows.rs).
 //! Run: `LCB_PROOFS=full cargo test --release --lib rows::listing_text`.
 
-use super::{PRICE_BYTES, TOO_LONG, line_text, write_listing, written};
+use super::{TOO_LONG, line_text, written};
 use crate::db::cents;
 use crate::testing::proof_threads;
 
@@ -24,7 +24,6 @@ fn kept(shop: u32, cents: i64) -> Option<Vec<u8>> {
 fn writes_exactly(from: u64, to: u64, step: usize) -> u64 {
     let mut checked = 0;
     let mut buf = [0u8; 32];
-    let mut out = [0u8; PRICE_BYTES];
     buf[..4].copy_from_slice(b",7,\"");
     for dollars in (from..to).step_by(step) {
         // Not the writer's own digit helpers, so a fault in those can't hide here.
@@ -44,7 +43,7 @@ fn writes_exactly(from: u64, to: u64, step: usize) -> u64 {
                 assert_eq!(text[15] as usize, end, "{price}");
                 assert_eq!(&text[..end], wanted, "{price}");
             } else {
-                assert_eq!(write_listing(&mut out, 7, price), wanted, "{price}");
+                assert_eq!(written(7, price).as_bytes(), wanted, "{price}");
             }
             checked += 1;
         }

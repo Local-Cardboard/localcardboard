@@ -82,12 +82,8 @@ pub fn write(
                     room.put_some(text, usize::from(text[15]));
                 } else {
                     let line = s.priced_lines[rank as usize] as usize;
-                    let mut text = [0u8; PRICE_BYTES];
-                    room.put(write_listing(
-                        &mut text,
-                        s.stock_shop[line],
-                        s.stock_price_cents[line],
-                    ));
+                    let text = written(s.stock_shop[line], s.stock_price_cents[line]);
+                    room.put(text.as_bytes());
                 }
             }
             room.put_some(b"],", 2);
@@ -114,11 +110,10 @@ pub const TOO_LONG: u8 = 16;
 
 /// A listing's shop and price as a row holds them, then how long that text is.
 pub fn line_text(shop: u32, cents: i64) -> [u8; 16] {
-    let mut text = [0u8; PRICE_BYTES];
-    let text = write_listing(&mut text, shop, cents);
+    let text = written(shop, cents);
     let mut out = [0; 16];
     if text.len() < out.len() {
-        out[..text.len()].copy_from_slice(text);
+        out[..text.len()].copy_from_slice(text.as_bytes());
         out[15] = text.len() as u8;
     } else {
         out[15] = TOO_LONG;
@@ -126,43 +121,11 @@ pub fn line_text(shop: u32, cents: i64) -> [u8; 16] {
     out
 }
 
-/// Formats a listing's shop and price into `buf` without heap allocation, returning the
-/// written bytes. Always fits in `PRICE_BYTES` (longest is 34 bytes).
-fn write_listing(buf: &mut [u8; PRICE_BYTES], shop: u32, cents: i64) -> &[u8] {
-    let mut digits = [0u8; 20];
-    let mut at = 0;
-    buf[at] = b',';
-    at += 1;
-    let shop_bytes = crate::json_out::digits_into(&mut digits, u64::from(shop), 1);
-    buf[at..at + shop_bytes.len()].copy_from_slice(shop_bytes);
-    at += shop_bytes.len();
-    match u64::try_from(cents) {
-        Ok(cents) => {
-            buf[at..at + 2].copy_from_slice(b",\"");
-            at += 2;
-            let whole = crate::json_out::digits_into(&mut digits, cents / 100, 1);
-            buf[at..at + whole.len()].copy_from_slice(whole);
-            at += whole.len();
-            buf[at] = b'.';
-            let frac = crate::json_out::pair((cents % 100) as u8);
-            buf[at + 1..at + 3].copy_from_slice(&frac);
-            buf[at + 3] = b'"';
-            at += 4;
-        }
-        Err(_) => {
-            buf[at..at + 5].copy_from_slice(b",null");
-            at += 5;
-        }
-    }
-    &buf[..at]
-}
-
-#[cfg(test)]
 fn written(shop: u32, cents: i64) -> String {
-    let mut buf = [0u8; PRICE_BYTES];
-    std::str::from_utf8(write_listing(&mut buf, shop, cents))
-        .unwrap()
-        .to_owned()
+    match u64::try_from(cents) {
+        Ok(cents) => format!(",{shop},\"{}.{:02}\"", cents / 100, cents % 100),
+        Err(_) => format!(",{shop},null"),
+    }
 }
 
 /// A result on the page.
