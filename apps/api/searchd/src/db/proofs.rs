@@ -15,7 +15,6 @@ use std::cmp::Ordering;
 use serde_json::json;
 
 use super::{cents, number};
-use crate::json_out::{digits_into, pair};
 use crate::query::decimal::ExactNumber;
 use crate::testing::proof_threads;
 
@@ -25,16 +24,15 @@ const WHOLE_DOLLARS: u64 = 100_000_000;
 fn reads_exactly(from: u64, to: u64, step: usize) -> u64 {
     let mut read = 0;
     let mut buf = [0u8; 32];
-    let mut digits = [0u8; 20];
     for dollars in (from..to).step_by(step) {
-        let whole = digits_into(&mut digits, dollars, 1);
+        let whole = dollars.to_string();
         let point = whole.len();
-        buf[..point].copy_from_slice(whole);
+        buf[..point].copy_from_slice(whole.as_bytes());
         buf[point] = b'.';
         let end = point + 3;
         let base = (dollars * 100) as i64;
         for part in 0..100u8 {
-            buf[point + 1..end].copy_from_slice(&pair(part));
+            buf[point + 1..end].copy_from_slice(&[b'0' + part / 10, b'0' + part % 10]);
             let wanted = base + i64::from(part);
             let price = std::str::from_utf8(&buf[..end]).unwrap();
             assert_eq!(cents(price).ok(), Some(wanted), "{price}");
@@ -47,7 +45,7 @@ fn reads_exactly(from: u64, to: u64, step: usize) -> u64 {
 #[test]
 fn every_price_reads_as_its_cents() {
     let full = std::env::var("LCB_PROOFS").is_ok_and(|v| v == "full");
-    let threads = (proof_threads() as u64).min(WHOLE_DOLLARS);
+    let threads = proof_threads() as u64;
     let step = if full { 1 } else { 99_991 };
     let read: u64 = std::thread::scope(|scope| {
         let parts: Vec<_> = (0..threads)

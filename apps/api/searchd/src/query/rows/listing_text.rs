@@ -2,7 +2,8 @@
 //! is kept in the snapshot or made for the page, and a listing with no price says null.
 //! Bounds: with LCB_PROOFS=full, all 10,000,000,000 prices a `numeric(10,2)` holds from
 //! `0.00` through `99999999.99`. Otherwise about 100,000 of them, spread out. Each price
-//! is checked at a shop ID of one digit, and the spread at the shortest and longest IDs too.
+//! is checked at a shop ID of one digit. Shop IDs are checked from 0 through 100,000 and around
+//! each power of ten above that.
 //! `cents` reads the same text back (`db::proofs`), and test/proofs/shops-stock-prices.test.ts
 //! compares it with Postgres.
 //! Stands for `line_text` and `write_listing` (src/query/rows.rs).
@@ -54,7 +55,7 @@ fn writes_exactly(from: u64, to: u64, step: usize) -> u64 {
 #[test]
 fn every_price_is_written_as_postgres_writes_it() {
     let full = std::env::var("LCB_PROOFS").is_ok_and(|v| v == "full");
-    let threads = (proof_threads() as u64).min(WHOLE_DOLLARS);
+    let threads = proof_threads() as u64;
     let step = if full { 1 } else { 99_991 };
     let checked: u64 = std::thread::scope(|scope| {
         let parts: Vec<_> = (0..threads)
@@ -90,8 +91,12 @@ fn a_text_is_kept_whole_or_not_at_all() {
                 fits[usize::from(whole.len() < 16)] += 1;
             }
         }
-        // A listing without a price is -1 cent.
-        assert_eq!(written(shop, -1), format!(",{shop},null"));
     }
     assert!(fits[0] > 0 && fits[1] > 0, "{fits:?}");
+    // A listing without a price is -1 cent. The shop IDs are every one up to 100,000, and those
+    // around each power of ten.
+    let edges = (6..10).flat_map(|digits| 10_u32.pow(digits) - 1..=10_u32.pow(digits) + 1);
+    for shop in (0..=100_000).chain(edges).chain([4_000_000_000, u32::MAX]) {
+        assert_eq!(written(shop, -1), format!(",{shop},null"));
+    }
 }
