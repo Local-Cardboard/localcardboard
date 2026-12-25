@@ -228,7 +228,7 @@ Pages can pass a component layout classes only, such as margin and width. `npm r
 
 It also checks this file and the `.meta.ts` files against the site: tokens that don't exist, `dark:`, plain elements a component replaces, component limits, an out-of-date theme and components missing from the kitchen sink. Claude Code runs the same checks after each edit.
 
-Button and the card modal start from shadcn/ui and use Base UI for behavior. After `npx shadcn add`, swap its colors, sizes and `dark:` classes for the roles above. Import `cn` from `lib/utils.ts` instead of the `cn` package. The package doesn't know our names, so it takes `text-title` for a color and drops it. Add new type, radius, shadow and motion names to `lib/utils.ts`.
+Button and the card modal start from shadcn/ui and use Base UI for behavior. After `npx shadcn add`, swap its colors, sizes and `dark:` classes for the roles above. Import `cn` from `lib/utils.ts` instead of the `cn` package. The package doesn't know our names, so it takes `text-title` for a color and drops it. Add new type, radius, shadow and motion names to `lib/utils.ts`. `cn` adds 27 KB to a page, so use it only where a caller's class must replace one of the component's own. Button takes layout classes only and joins them without it.
 
 ### Card modal
 
