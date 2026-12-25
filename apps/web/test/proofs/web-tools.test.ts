@@ -109,10 +109,13 @@ describe("an open card", () => {
     await page.wait(80);
     const said: Said = { missing: new Set(), last: false };
     let before: string[] = [];
+    let stepped = false;
     for (const move of path) {
+      const { printing } = page.shown();
       before = page.shown().printings.map(({ scryfallId }) => scryfallId);
       moves(page, said)[move]!();
       await page.wait(80);
+      stepped ||= printing !== undefined && page.shown().printing !== printing;
     }
     const { status, details, printing, printings, more } = page.shown();
     const listed = printings.map(({ scryfallId }) => scryfallId);
@@ -137,15 +140,21 @@ describe("an open card", () => {
       expect(current).toBe(own ? details : undefined);
       expect(shops.map(({ slug }) => slug)).toEqual(own ? [printing] : []);
     }
-    const waiting = page.asked.filter(({ over, cursor }) => !over && !cursor);
-    const loading = status === "loading" ? [printing ?? null] : [];
-    expect(waiting.map((one) => one.printing)).toEqual(loading);
+    const waiting = page.asked
+      .filter(({ over, cursor }) => !over && !cursor)
+      .map((one) => one.printing);
+    if (status === "ready" && waiting.length) {
+      // After a step, one printing beside the chosen one can be on its way.
+      expect(stepped).toBe(true);
+      expect(waiting).toHaveLength(1);
+      expect(Math.abs(listed.indexOf(waiting[0]!) - listed.indexOf(printing!))).toBe(1);
+    } else expect(waiting).toEqual(status === "loading" ? [printing ?? null] : []);
     const next = moves(page, said).length;
     await page.close();
     return next;
   }
 
-  it("lists the selected printing once, with its own shops, and loads just while it is asked for", async () => {
+  it("lists the selected printing once, with its own shops, and loads just that and one beside it", async () => {
     const steps = full ? 6 : 3;
     let paths = 0;
     const explore = async (address: string, path: number[]) => {
