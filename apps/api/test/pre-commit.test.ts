@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { gitFixtureEnv, worktreeRoot } from "./git-fixture";
 
 const root = worktreeRoot(join(import.meta.dirname, ".."));
@@ -30,9 +30,47 @@ const TYPES = [
 ];
 const DEPENDENCIES = [".bin/next", ".bin/lint-staged", ...TYPES];
 
+let sharedDir: string;
+let sharedCheckout: string;
+let sharedCalled: string;
 let dir: string;
 let checkout: string;
 let called: string;
+let ownDir: string | undefined;
+
+function makeFixtureRepo() {
+  const folder = mkdtempSync(join(tmpdir(), "lcb-git-hooks-"));
+  const worktree = join(folder, "checkout");
+  const log = join(folder, "called");
+  const repo = join(folder, "repo");
+  const env = gitFixtureEnv();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env });
+  mkdirSync(repo);
+  git("init", "-q", "--template=");
+  git("commit", "--allow-empty", "-qm", "start");
+  git("worktree", "add", "-q", "--detach", worktree);
+  for (const path of ["package.json", "tools/install-git-hooks.ts", "tools/git-hooks"]) {
+    cpSync(join(root, path), join(repo, path), { recursive: true });
+  }
+  execFileSync(process.execPath, ["tools/install-git-hooks.ts"], { cwd: repo, env });
+  mkdirSync(join(folder, "stubs"));
+  for (const tool of DOWNLOADERS) {
+    writeFileSync(
+      join(folder, "stubs", tool),
+      `#!/bin/sh\necho "${tool} $*" >> "${log}"\nexit 1\n`,
+    );
+    chmodSync(join(folder, "stubs", tool), 0o755);
+  }
+  return { folder, worktree, log };
+}
+
+function useFreshRepo(): void {
+  const fresh = makeFixtureRepo();
+  ownDir = fresh.folder;
+  dir = fresh.folder;
+  checkout = fresh.worktree;
+  called = fresh.log;
+}
 
 function hookPath(hook: string): string {
   return execFileSync(
@@ -66,33 +104,30 @@ function install(dependencies = DEPENDENCIES): void {
   }
 }
 
+beforeAll(() => {
+  const shared = makeFixtureRepo();
+  sharedDir = shared.folder;
+  sharedCheckout = shared.worktree;
+  sharedCalled = shared.log;
+});
+
+afterAll(() => {
+  rmSync(sharedDir, { recursive: true, force: true });
+});
+
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "lcb-git-hooks-"));
-  checkout = join(dir, "checkout");
-  called = join(dir, "called");
-  const repo = join(dir, "repo");
-  const env = gitFixtureEnv();
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env });
-  mkdirSync(repo);
-  git("init", "-q", "--template=");
-  git("commit", "--allow-empty", "-qm", "start");
-  git("worktree", "add", "-q", "--detach", checkout);
-  for (const path of ["package.json", "tools/install-git-hooks.ts", "tools/git-hooks"]) {
-    cpSync(join(root, path), join(repo, path), { recursive: true });
-  }
-  execFileSync(process.execPath, ["tools/install-git-hooks.ts"], { cwd: repo, env });
-  mkdirSync(join(dir, "stubs"));
-  for (const tool of DOWNLOADERS) {
-    writeFileSync(
-      join(dir, "stubs", tool),
-      `#!/bin/sh\necho "${tool} $*" >> "${called}"\nexit 1\n`,
-    );
-    chmodSync(join(dir, "stubs", tool), 0o755);
+  ownDir = undefined;
+  dir = sharedDir;
+  checkout = sharedCheckout;
+  called = sharedCalled;
+  rmSync(sharedCalled, { force: true });
+  for (const entry of readdirSync(sharedCheckout)) {
+    if (entry !== ".git") rmSync(join(sharedCheckout, entry), { recursive: true, force: true });
   }
 });
 
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+  if (ownDir) rmSync(ownDir, { recursive: true, force: true });
 });
 
 describe("the pre-commit hook in a checkout without installed dependencies", () => {
@@ -190,6 +225,7 @@ describe("hooks installed by another worktree", () => {
   });
 
   it("makes an installed hook executable again and names a hook of the user's that stops", () => {
+    useFreshRepo();
     const env = gitFixtureEnv();
     const repo = join(dir, "repo");
     chmodSync(hookPath("pre-push"), 0o644);
@@ -209,6 +245,7 @@ describe("hooks installed by another worktree", () => {
   });
 
   it("names the user's own pre-commit, but not a hook an older commit installed", () => {
+    useFreshRepo();
     const env = gitFixtureEnv();
     const repo = join(dir, "repo");
     const own = join(dir, "own-hooks");
@@ -231,6 +268,7 @@ describe("hooks installed by another worktree", () => {
   });
 
   it("installs where hooks were turned off by pointing Git at a file", () => {
+    useFreshRepo();
     const env = gitFixtureEnv();
     const repo = join(dir, "repo");
     execFileSync("git", ["config", "--unset-all", "include.path"], { cwd: repo, env });

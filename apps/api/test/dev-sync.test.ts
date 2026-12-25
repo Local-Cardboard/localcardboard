@@ -23,16 +23,22 @@ const script =
     await run(`../../deploy/dev/test-${name}.sh`, part, { signal });
   };
 
-it.runIf(linux)(
+it.runIf(linux).concurrent(
   "alerts on the first failed update and at most once a day until recovery",
   script("tell"),
 );
 
-it.runIf(linux)("publishes saved data and direct edits", script("search", "publishing"));
+it.runIf(linux).concurrent("publishes saved data and direct edits", script("search", "publishing"));
 
-it.runIf(linux)("rebuilds the search daemon for the running release", script("search", "rebuilds"));
+it.runIf(linux).concurrent(
+  "rebuilds the search daemon for the running release",
+  script("search", "rebuilds"),
+);
 
-it.runIf(linux)("keeps the saved data while the daemon recovers", script("search", "recovery"));
+it.runIf(linux).concurrent(
+  "keeps the saved data while the daemon recovers",
+  script("search", "recovery"),
+);
 
 // Only the route check touches the database, so the shell tests above avoid booting PGlite.
 describe("dev updater route checker", () => {

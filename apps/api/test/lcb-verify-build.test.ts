@@ -9,13 +9,21 @@ const linux = onLinux("lcb-verify-build.test.ts", "lcb-verify.sh");
 const FAKES: Record<string, string> = {
   psql: '#!/bin/sh\ncase "$*" in *to_regclass*) echo t ;; *__drizzle_migrations*) ;; *) echo 1 ;; esac\n',
   curl: "#!/bin/sh\nprintf 200\n",
+  // drizzle/ is always empty in these build-staleness tests; avoid booting Node+Drizzle on every doctor.
+  node: `#!/bin/sh
+if [ "$1" = src/tools/migration-status.ts ] && [ -f "$1" ]; then
+  printf 'database   %s (%s), migrations 0 applied of 0 in this checkout\\n' "$2" "$3"
+  exit 0
+fi
+exec "${process.execPath}" "$@"
+`,
   npx: `#!/bin/sh
 [ "$1" = next ] || exit 1
 case $2 in
 build) mkdir -p .next && echo "$$" >.next/BUILD_ID ;;
 *)
   for port; do :; done
-  exec node -e 'require("node:http").createServer((_, res) => res.end()).listen(+process.argv[1], "127.0.0.1")' "$port"
+  exec "${process.execPath}" -e 'require("node:http").createServer((_, res) => res.end()).listen(+process.argv[1], "127.0.0.1")' "$port"
   ;;
 esac
 `,

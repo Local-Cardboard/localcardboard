@@ -1,10 +1,12 @@
 // No test, and no command a test runs, reaches Scryfall, MTGJSON or Moxfield. Nothing here
 // can reach them either: where the refusal is under test, a pretend lookup lies beneath it.
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { Socket } from "node:net";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { refusalFor } from "../refuse-scryfall-lookups";
+import { isScryfall } from "@/lib/http-client/scryfall-pace";
+import { REFUSAL, refusalFor, SCRYFALL_ROOTS } from "../refuse-scryfall-lookups";
 import { runs } from "./runs";
 
 afterEach(() => {
@@ -81,6 +83,23 @@ describe("a request from a test", () => {
       return { url: `${scheme}://${user}${spelled}${port}${path}`, service };
     });
 
+  it("keeps the preload's Scryfall host list in sync with scryfall-pace.ts", () => {
+    const source = readFileSync(
+      new URL("../../src/lib/http-client/scryfall-pace.ts", import.meta.url),
+      "utf8",
+    );
+    const match = /const SCRYFALL_ROOTS = \[([^\]]+)\];/.exec(source);
+    expect(match).not.toBeNull();
+    const paceRoots = [...match![1]!.matchAll(/"([^"]+)"/g)].map(([, root]) => root);
+    expect(SCRYFALL_ROOTS).toEqual(paceRoots);
+    for (const root of paceRoots) {
+      expect(isScryfall(`https://${root}/`)).toBe(true);
+      expect(refusalFor(`https://${root}/`)).toBe(REFUSAL);
+      expect(isScryfall(`https://api.${root}/`)).toBe(true);
+      expect(refusalFor(`https://api.${root}/`)).toBe(REFUSAL);
+    }
+  });
+
   // Only Scryfall was refused. A test that forgot its fake network could still ask MTGJSON
   // (#904), and later Moxfield (LCB-58).
   it("is refused exactly when its host is one of theirs, however the address is written", () => {
@@ -88,6 +107,7 @@ describe("a request from a test", () => {
     fc.assert(
       fc.property(address, ({ url, service }) => {
         const refusal = refusalFor(url);
+        expect(refusal === REFUSAL, url).toBe(URL.canParse(url) && isScryfall(url));
         if (service)
           expect(refusal ?? "let through", url).toContain(`no test sends to ${service} `);
         else expect(refusal, url).toBeUndefined();

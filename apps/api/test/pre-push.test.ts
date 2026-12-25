@@ -19,18 +19,24 @@ const NO_COMMIT = "0".repeat(40);
 const TOOLS = ["oxfmt", "oxlint", "bun", "knip", "next"];
 const TYPECHECK = "bun check --no-script";
 const root = worktreeRoot(join(import.meta.dirname, ".."));
-const LINT_STEPS = (
-  JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-    scripts: { lint: string };
-  }
-).scripts.lint
-  // The hook runs these same tools across all workspaces.
-  .replace("next typegen apps/api", "next typegen")
-  .replace(" --ignore-pattern apps/web", "")
-  .replace(" '!apps/web/**'", "")
-  .replaceAll(" --workspace '!apps/web'", "")
-  .split("&&")
-  .map((step) => step.trim());
+const { scripts } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+  scripts: Record<string, string>;
+};
+// npm run lint and the lint: scripts it runs side by side.
+const LINT_STEPS = Object.keys(scripts)
+  .filter((name) => /^lint(?::|$)/.test(name))
+  .flatMap((name) => scripts[name]!.split("&&"))
+  .map((step) => step.trim())
+  .filter((step) => !step.startsWith("bun run --parallel"))
+  // The hook runs these same tools across all workspaces, on as many threads as they like.
+  .map((step) =>
+    step
+      .replace("next typegen apps/api", "next typegen")
+      .replace("RAYON_NUM_THREADS=4 ", "")
+      .replace(" --threads=4 --ignore-pattern apps/web", "")
+      .replace(" '!apps/web/**'", "")
+      .replace(" --workspace '!apps/web'", ""),
+  );
 const EXAMPLE = "docs/api/card-trip.ts";
 const FILES = [
   EXAMPLE,

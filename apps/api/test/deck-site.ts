@@ -1,7 +1,9 @@
 import { closeDbs, getDb } from "@/db/client";
 import type { Db } from "@/db/query";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
+import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 
 // One site process for deck-submission.test.ts, which forks two and talks to them over
 // IPC. It reads links only from the stand-in the test names.
@@ -15,8 +17,11 @@ export interface DeckSitePost {
   hang?: boolean;
 }
 
+export type DeckSiteCommand = DeckSitePost | { reset: true };
+
 export type DeckSiteEvent =
   | { event: "ready" }
+  | { event: "reset" }
   | { event: "check" }
   | { event: "reply"; number: number; status: number; body: { refusal?: string } };
 
@@ -37,6 +42,14 @@ async function answer({ number, headers, body, endpoint, hang }: DeckSitePost) {
   tell({ event: "reply", number, status: response.status, body: await response.json() });
 }
 
-process.on("message", (post: DeckSitePost) => void answer(post));
+process.on("message", (message: DeckSiteCommand) => {
+  if ("reset" in message) {
+    resetDeckSubmissions();
+    resetMoxfieldGate();
+    tell({ event: "reset" });
+    return;
+  }
+  void answer(message);
+});
 process.on("disconnect", () => void closeDbs().then(() => process.exit()));
 tell({ event: "ready" });

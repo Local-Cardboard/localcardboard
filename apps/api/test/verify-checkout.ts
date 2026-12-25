@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   mkdirSync,
@@ -10,6 +11,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// Clamp lcb-verify.sh's short polling sleeps (0.2s / 1s) in test stand-ins while
+// leaving long sleeps (e.g. `sleep 60` in lock holders) untouched.
+export const FAST_VERIFY_SLEEP =
+  '#!/bin/sh\ncase "$1" in 0.*) exec /bin/sleep 0.015 ;; 1) exec /bin/sleep 0.03 ;; *) exec /bin/sleep "$@" ;; esac\n';
 
 export function copyVerificationTools(checkout: string) {
   const tools = join(checkout, "src/tools");
@@ -31,6 +37,7 @@ export function verificationCheckout(commands: Record<string, string>) {
   const checkout = join(repo, "apps/api");
   const bin = join(root, "bin");
   const pg = join(root, "pg");
+  const verifyHome = join(root, "run's home $(printf wrong) &;");
   const script = copyVerificationTools(checkout);
   writeFileSync(join(repo, "package.json"), "{}");
   writeFileSync(join(repo, "bun.lock"), "");
@@ -40,7 +47,12 @@ export function verificationCheckout(commands: Record<string, string>) {
   const psql = `#!/bin/sh
 case "$*" in *pg_control_system*) echo 1:2:3; exit 0 ;; esac
 ${commands.psql}`;
-  for (const [name, body] of Object.entries({ git, ...commands, psql })) {
+  for (const [name, body] of Object.entries({
+    git,
+    sleep: FAST_VERIFY_SLEEP,
+    ...commands,
+    psql,
+  })) {
     writeFileSync(join(bin, name), body, { mode: 0o755 });
   }
   function verifyWith(env: Record<string, string | undefined>, ...args: string[]) {
@@ -49,7 +61,7 @@ ${commands.psql}`;
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
-        LCB_VERIFY_HOME: join(root, "run's home $(printf wrong) &;"),
+        LCB_VERIFY_HOME: verifyHome,
         FAKE_PG: pg,
         FAKE_REPO: repo,
         ...env,
@@ -59,7 +71,32 @@ ${commands.psql}`;
     return { code: result.status, out: result.stdout + result.stderr, stdout: result.stdout };
   }
   const verify = (...args: string[]) => verifyWith({}, ...args);
-  const runFolder = /^run folder (.+)$/m.exec(verify("doctor").out)![1]!;
+  function verifyAsync(...args: string[]) {
+    return new Promise<{ code: number | null; out: string; stdout: string }>((resolve) => {
+      execFile(
+        "bash",
+        [script, ...args],
+        {
+          cwd: checkout,
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            LCB_VERIFY_HOME: verifyHome,
+            FAKE_PG: pg,
+            FAKE_REPO: repo,
+          },
+          encoding: "utf8",
+        },
+        (error, stdout, stderr) => {
+          const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
+          resolve({ code, out: stdout + stderr, stdout });
+        },
+      );
+    });
+  }
+  // Matches lcb-verify.sh's NAME="${FOLDER:0:24}-$(sha256(CHECKOUT):0:16)" for FOLDER="checkout".
+  const runName = `checkout-${createHash("sha256").update(repo).digest("hex").slice(0, 16)}`;
+  const runFolder = join(verifyHome, runName);
   const state = join(runFolder, "state");
   mkdirSync(runFolder, { recursive: true });
   const writeState = (fields: string) => writeFileSync(state, "DB_ID=1:2:3\n" + fields);
@@ -70,6 +107,7 @@ ${commands.psql}`;
     state,
     writeState,
     verify,
+    verifyAsync,
     verifyWith,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   };

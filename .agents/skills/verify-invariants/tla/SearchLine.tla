@@ -12,13 +12,15 @@
 \*   Finish       lookUp's finally block, which counts the lookup off Postgres and then
 \*                gives its place back
 \* apps/api/test/proofs/daemon-client-lines.test.ts plays the same steps on the real code.
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS Players, Texts, PostgresSlots, DaemonSlots, None
 
 VARIABLES state, text, leader, onPostgres, line, active, postgres
 
 vars == <<state, text, leader, onPostgres, line, active, postgres>>
+
+Alike == Permutations(Players) \cup Permutations(Texts)
 
 States == {"out", "waiting", "let in", "reading", "joined", "done"}
 In(s) == {p \in Players : state[p] = s}

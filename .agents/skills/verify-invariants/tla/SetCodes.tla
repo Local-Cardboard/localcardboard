@@ -10,7 +10,7 @@
 \* card_set_current_code_idx in apps/api/src/db/schema.ts. Postgres checks a unique index
 \* after each row, so every row is its own step here. importRunLock (import-run.ts) runs one
 \* set import at a time, so nothing else writes between the steps.
-EXTENDS Naturals, Sequences
+EXTENDS Naturals, Sequences, TLC
 
 CONSTANTS Sets, Codes, None
 
@@ -22,6 +22,8 @@ VARIABLES
     held      \* every code each set has had, to check former codes against
 
 vars == <<rows, staged, step, todo, held>>
+
+Alike == Permutations(Sets) \cup Permutations(Codes)
 
 \* A set's own UUID, which no set code equals.
 Own(x) == <<x>>
