@@ -45,6 +45,7 @@ impl Loop {
             state,
             pool: Pool::new(1, 1, |_, _: Job| {}).unwrap(),
             pattern_pool: Pool::new(1, 1, |_, _: Job| {}).unwrap(),
+            long_pool: Pool::new(1, 1, |_, _: Job| {}).unwrap(),
             replies: Replies { tx, waker },
             clients: HashMap::new(),
             chunk: vec![0; 1 << 10].into(),

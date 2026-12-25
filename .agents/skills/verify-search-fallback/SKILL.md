@@ -231,4 +231,4 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 - LCB-302 replaced clock-based generations with random names and limited the ordering in `NoOlderThanServed` to each path.
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 25, 2026. Reviewed the covered files at `0567896071decc65563bc0d4f062622a8afba32e`, plus the new release steps, which publish through a temporary daemon to a file of their own. `Publication.tla` gained `StartRelease`, `MoveRelease` and `ReleaseKeepsFile`. The publisher and the other models didn't change. The covered files' changes since the last sync (flavor names, a typed error for searches nested too deep, a shortcut in suggestion scores and separate workers for slow pattern searches) don't change which snapshot may answer.
+- Synced: Dec 25, 2026. Reviewed the covered files at `f8c6f6ff7be63a87632bfc124acdbee67a665138`, plus workers of their own for long searches. The models didn't change. The covered files' changes since the last sync (separate workers for every search with a pattern, then for other long ones, and a comment in the schema) don't change which snapshot may answer.

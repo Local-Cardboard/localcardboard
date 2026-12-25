@@ -314,7 +314,7 @@ fn lets_other_users_search_but_not_reload_or_stop_when_allowed() {
         let reply = call(&mut stream, json!({ "id": 1, "op": op }));
         assert_eq!(
             reply,
-            json!({ "id": 1, "ok": false, "error": "forbidden", "messages": 1, "us": reply["us"] })
+            json!({ "id": 1, "ok": false, "error": "forbidden", "messages": handle::MESSAGES, "us": reply["us"] })
         );
     }
     assert!(pings(&mut stream, 2));
@@ -414,22 +414,30 @@ fn says_busy_when_the_queue_is_full() {
 }
 
 #[test]
-fn patterns_and_the_others_never_wait_for_each_other() {
+fn patterns_long_searches_and_the_others_never_wait_for_each_other() {
     let (_dir, server) = serving(5, |o| Options { max_queue: 1, ..o });
     let mut stream = connect(&server);
-    let sleep = |id, ms| json!({ "id": id, "op": "sleep", "ms": ms });
-    write_frame(&mut stream, &sleep(1, 2_000)).unwrap();
+    let sleep = |id, ms, long| json!({ "id": id, "op": "sleep", "ms": ms, "long": long });
+    write_frame(&mut stream, &sleep(1, 2_000, false)).unwrap();
+    write_frame(&mut stream, &sleep(2, 2_000, true)).unwrap();
     while call(&mut stream, json!({ "id": 0, "op": "stats" }))["queueLen"] != 0 {}
-    write_frame(&mut stream, &sleep(2, 1)).unwrap();
-    // The only other worker is taken and its queue is full.
-    let check = json!({ "id": 3, "op": "regex_check", "patterns": ["draw"] });
+    write_frame(&mut stream, &sleep(3, 1, false)).unwrap();
+    write_frame(&mut stream, &sleep(4, 1, true)).unwrap();
+    // Both of their workers are taken and both queues are full.
+    let check = json!({ "id": 5, "op": "regex_check", "patterns": ["draw"] });
     let reply = call(&mut stream, check);
     assert_eq!(
         (&reply["id"], &reply["problems"]),
-        (&json!(3), &json!([null]))
+        (&json!(5), &json!([null]))
     );
-    assert_eq!(read_frame(&mut stream).unwrap()["id"], 1);
-    assert_eq!(read_frame(&mut stream).unwrap()["id"], 2);
+    for long in [false, true] {
+        assert_eq!(call(&mut stream, sleep(6, 1, long))["busy"], true);
+    }
+    let mut rest: Vec<i64> = (0..4)
+        .map(|_| read_frame(&mut stream).unwrap()["id"].as_i64().unwrap())
+        .collect();
+    rest.sort_unstable();
+    assert_eq!(rest, [1, 2, 3, 4]);
     stop(server);
 }
 
