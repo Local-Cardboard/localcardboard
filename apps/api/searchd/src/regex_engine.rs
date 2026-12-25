@@ -5,7 +5,8 @@
 //! unless it needs what only a backtracking engine has: a back reference, a lookaround,
 //! or a word constraint (`\m`, `\M`, `\y`, `\Y`, which become lookarounds). Those run on
 //! `fancy_regex` with a cap on backtracking steps, so a catastrophic pattern stops early
-//! and the search says it timed out. `regex`'s own word boundaries count a few more
+//! and the search says it timed out. One step can search the rest of the text, so a match
+//! also ends at the search's deadline. `regex`'s own word boundaries count a few more
 //! characters as word characters than PostgreSQL does (marks that aren't letters, joiners,
 //! and connector signs other than `_`), so a pattern whose only lookarounds are word
 //! constraints also gets a linear twin with them, exact on any text without those few.
@@ -24,15 +25,29 @@
 //! group's part of the pattern repeats. `fancy_regex` tries every way and forgets nothing, so
 //! it could find more. A back reference where that may matter is refused as too complex.
 
+use std::cell::Cell;
 use std::fmt::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use fancy_regex::CompileError::{DfaBuildError, InnerError};
 use fancy_regex::ParseError::RecursionExceeded;
 
+mod budget;
+
+pub use budget::Budget;
+use budget::Parts;
+
 pub const BACKTRACK_LIMIT: usize = 50_000;
 const SIZE_LIMIT: usize = 16 << 20;
 const DFA_SIZE_LIMIT: usize = 4 << 20;
+/// The most items (see `Translated`) a backtracking pattern may have. A search by a part of it
+/// that needs no backtracking can't be stopped. The slowest found with this many took 0.25 s on
+/// 1,000 characters of rules text and 0.4 s on 1,000 that aren't ASCII, in a release build.
+/// A smaller pattern may read the text more often between two looks at the clock, in
+/// proportion, so it's no later.
+const MOST_ITEMS: u32 = 10_000;
 
 const WORD: &str = r"[\p{Alphabetic}\p{Nd}_]";
 const NOT_WORD: &str = r"[^\p{Alphabetic}\p{Nd}_]";
@@ -48,6 +63,10 @@ const ALPHA_BODY: &str = r"\p{Alphabetic}[\p{Nd}--0-9]";
 const PRINT_BODY: &str = r"\p{Cc}\p{Cn}\x{2028}\x{2029}";
 /// A class no character is in, for one PostgreSQL reads that isn't Unicode's.
 const NEVER: &str = r"[^\x00-\x{10FFFF}]";
+/// Matches the empty text anywhere, but reads the text to do so. It stands in an empty branch
+/// and after what repeats no times. `fancy_regex` would pass those without reading the text,
+/// which is when a match looks at the clock.
+const NOTHING: &str = r"[^\x00-\x{10FFFF}]?";
 const WORD_START: &str = r"\b{start}";
 const WORD_END: &str = r"\b{end}";
 /// PostgreSQL's most repetitions in a bound (DUPMAX).
@@ -130,6 +149,9 @@ pub struct Translated {
     pub linear_words: Option<String>,
     pub literal: Option<String>,
     pub pure: bool,
+    /// How many characters, constraints, groups and branches the pattern has with its repeats
+    /// written out.
+    items: u32,
 }
 
 pub type Problem = &'static str;
@@ -166,6 +188,7 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         unsure: false,
         around: 0,
         depth: 0,
+        items: 0,
         literal: Literal::default(),
     };
     let mut quoted = false;
@@ -200,7 +223,8 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
     if parser.unsure {
         return Err(COMPLEX);
     }
-    let icase = parser.icase;
+    parser.name_groups();
+    let (icase, items) = (parser.icase, parser.items);
     let linear_words = parser.linear_words();
     let (literal, pure) = parser.literal.finish(icase);
     Ok(Translated {
@@ -209,6 +233,7 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         linear_words,
         literal,
         pure,
+        items,
     })
 }
 
@@ -264,6 +289,10 @@ enum Holds {
 struct Group {
     width: Width,
     holds: Holds,
+    /// Where it starts in the result, after its parenthesis.
+    start: usize,
+    /// Whether a back reference names it.
+    named: bool,
 }
 
 enum Atom {
@@ -352,6 +381,7 @@ struct Parser<'p> {
     unsure: bool,
     around: usize,
     depth: usize,
+    items: u32,
     literal: Literal,
 }
 
@@ -416,13 +446,15 @@ impl Parser<'_> {
     fn branch(&mut self) -> Result<(Width, bool), Problem> {
         let mut width = Width::NONE;
         let mut varied = 0;
+        let from = self.out.len();
+        self.items = self.items.saturating_add(1);
         loop {
             self.skip_comments();
             match self.peek() {
-                None | Some('|') => return Ok((width, varied < 2)),
-                Some(')') => {
-                    if self.depth == 0 {
-                        return Err(PARENS);
+                Some(')') if self.depth == 0 => return Err(PARENS),
+                None | Some('|' | ')') => {
+                    if self.out.len() == from {
+                        self.out.push_str(NOTHING);
                     }
                     return Ok((width, varied < 2));
                 }
@@ -435,7 +467,9 @@ impl Parser<'_> {
                 out: self.out.len(),
                 groups: self.groups.len(),
                 back_references: self.back_references,
+                items: self.items,
             };
+            self.items = self.items.saturating_add(1);
             let Atom::Item {
                 width: mut item,
                 names,
@@ -499,8 +533,13 @@ impl Parser<'_> {
         if item.most > 0 {
             match high {
                 u32::MAX => write!(self.out, "{{{low},}}").unwrap(),
+                0 => write!(self.out, "{{0}}{NOTHING}").unwrap(),
                 _ => write!(self.out, "{{{low},{high}}}").unwrap(),
             }
+            let copies = if high == u32::MAX { low.max(1) } else { high };
+            self.items = (self.items - start.items)
+                .saturating_mul(copies)
+                .saturating_add(start.items);
         } else if low == 0 {
             // `fancy_regex` can't repeat what only ever matches nothing.
             self.out.insert_str(start.out, "(?:");
@@ -510,12 +549,15 @@ impl Parser<'_> {
                     *range = range.start + 3..range.end + 3;
                 }
             }
+            for group in self.groups[start.groups..].iter_mut().flatten() {
+                group.start += 3;
+            }
         }
         match names {
             // PostgreSQL fails a back reference to a group that holds nothing even where it
             // may repeat no times. This passes only if the group holds something.
             Some(number) if low == 0 && high > 0 => {
-                write!(self.out, "(?({number}))").unwrap();
+                write!(self.out, "(?(<g{number}>))").unwrap();
             }
             Some(_) => {}
             // It also fails other items with a back reference in them if the last of the
@@ -658,6 +700,7 @@ impl Parser<'_> {
             capture = true;
             self.out.push('(');
         }
+        let start = self.out.len();
         let own = self.groups.len();
         if capture {
             self.groups.push(None);
@@ -682,6 +725,8 @@ impl Parser<'_> {
             self.groups[own] = Some(Group {
                 width,
                 holds: Holds::Text,
+                start,
+                named: false,
             });
         }
         Ok(if lookaround {
@@ -769,10 +814,12 @@ impl Parser<'_> {
     }
 
     fn back_reference(&mut self, number: usize) -> Result<Atom, Problem> {
-        let group = self.groups.get(number - 1).copied().flatten();
+        let group = self.groups.get_mut(number - 1).and_then(Option::as_mut);
         let Some(group) = group.filter(|_| self.around == 0) else {
             return Err(BACKREF);
         };
+        group.named = true;
+        let group = *group;
         self.end_literal();
         self.backtracking = true;
         self.hard = true;
@@ -783,11 +830,30 @@ impl Parser<'_> {
             Holds::Unsure => self.unsure = true,
         }
         let options = if self.icase { "i" } else { "" };
-        write!(self.out, r"(?{options}:\{number})").unwrap();
+        write!(self.out, r"(?{options}:\k<g{number}>)").unwrap();
         Ok(Atom::Item {
             width: group.width,
             names: Some(number),
         })
+    }
+
+    /// Names each group a back reference names, and makes the others plain. An engine keeps
+    /// room in every state for each group it has, which takes gigabytes for a few hundred.
+    fn name_groups(&mut self) {
+        for (k, group) in self.groups.iter().enumerate().rev() {
+            let Some(group) = group else { continue };
+            let opener = if group.named {
+                format!("?<g{}>", k + 1)
+            } else {
+                "?:".to_string()
+            };
+            self.out.insert_str(group.start, &opener);
+            for (range, _) in &mut self.words {
+                if range.start >= group.start {
+                    *range = range.start + opener.len()..range.end + opener.len();
+                }
+            }
+        }
     }
 
     /// Reads digits as PostgreSQL does, which lets a long number wrap around.
@@ -1020,6 +1086,7 @@ struct Start {
     out: usize,
     groups: usize,
     back_references: usize,
+    items: u32,
 }
 
 enum Item {
@@ -1065,7 +1132,8 @@ pub fn words_differ(text: &[u8]) -> bool {
 
 pub enum Engine {
     Linear(regex::bytes::Regex),
-    Backtracking(fancy_regex::Regex),
+    /// With how many times a match may read the text between two looks at the clock.
+    Backtracking(fancy_regex::Regex, u32),
 }
 
 #[derive(Debug, PartialEq)]
@@ -1077,37 +1145,108 @@ pub enum CompileError {
 #[derive(Debug, PartialEq)]
 pub struct TooSlow;
 
-impl Engine {
-    pub fn compile(t: &Translated) -> Result<Engine, CompileError> {
-        if t.backtracking {
-            fancy_regex::RegexBuilder::new(&t.source)
-                .backref_fold(Some(lower))
-                .backtrack_limit(BACKTRACK_LIMIT)
-                .delegate_size_limit(SIZE_LIMIT)
-                .delegate_dfa_size_limit(DFA_SIZE_LIMIT)
-                .build()
-                .map(Engine::Backtracking)
-                .map_err(|e| match e {
-                    fancy_regex::Error::CompileError(ref inner)
-                        if matches!(&**inner, InnerError(e) if e.size_limit().is_some())
-                            || matches!(**inner, DfaBuildError(..)) =>
-                    {
-                        CompileError::TooBig
-                    }
-                    fancy_regex::Error::ParseError(_, RecursionExceeded) => {
-                        CompileError::Invalid(COMPLEX.into())
-                    }
-                    e => CompileError::Invalid(e.to_string()),
-                })
-        } else {
-            Engine::linear(&t.source)
+/// A text that ends the match reading it once the time is up. `fancy_regex` has no way to stop
+/// a match, so this unwinds out of it.
+struct Timed<'t> {
+    text: &'t str,
+    deadline: Option<Instant>,
+    /// How many times to read the text between two looks at the clock.
+    every: u32,
+    left: Cell<u32>,
+}
+
+struct TimeUp;
+
+impl Timed<'_> {
+    #[cold]
+    fn look_at_the_clock(&self) {
+        self.left.set(self.every);
+        if self.deadline.is_some_and(|end| Instant::now() > end) {
+            resume_unwind(Box::new(TimeUp));
         }
     }
+}
 
-    fn linear(source: &str) -> Result<Engine, CompileError> {
+impl fancy_regex::Input for Timed<'_> {
+    type Match<'m>
+        = ()
+    where
+        Self: 'm;
+
+    fn len(&self) -> usize {
+        self.text.len()
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        let left = self.left.get() - 1;
+        self.left.set(left);
+        if left == 0 {
+            self.look_at_the_clock();
+        }
+        self.text.as_bytes()
+    }
+
+    fn is_char_boundary(&self, at: usize) -> bool {
+        self.text.is_char_boundary(at)
+    }
+
+    fn is_ascii(&self) -> bool {
+        self.text.is_ascii()
+    }
+
+    fn prev_codepoint_ix(&self, at: usize) -> usize {
+        fancy_regex::Input::prev_codepoint_ix(self.text, at)
+    }
+
+    fn make_match(&self, _: usize, _: usize) {}
+
+    fn advance_position(&self, at: usize) -> usize {
+        fancy_regex::Input::advance_position(self.text, at)
+    }
+}
+
+impl Engine {
+    pub fn compile(t: &Translated) -> Result<Engine, CompileError> {
+        Engine::compile_within(t, &mut Budget::default())
+    }
+
+    /// Compiles one of the patterns of a search, which share a budget.
+    pub fn compile_within(t: &Translated, budget: &mut Budget) -> Result<Engine, CompileError> {
+        if !t.backtracking {
+            let limits = budget.take(Parts::linear(&t.source))?;
+            return Engine::linear(&t.source, limits.size, limits.dfa_size);
+        }
+        if t.items > MOST_ITEMS {
+            return Err(CompileError::TooBig);
+        }
+        let refused = |e| match e {
+            fancy_regex::Error::CompileError(ref inner)
+                if matches!(&**inner, InnerError(e) if e.size_limit().is_some())
+                    || matches!(**inner, DfaBuildError(..)) =>
+            {
+                CompileError::TooBig
+            }
+            fancy_regex::Error::ParseError(_, RecursionExceeded) => {
+                CompileError::Invalid(COMPLEX.into())
+            }
+            e => CompileError::Invalid(e.to_string()),
+        };
+        let limits = budget.take(Parts::backtracking(&t.source).map_err(refused)?)?;
+        fancy_regex::RegexBuilder::new(&t.source)
+            .backref_fold(Some(lower))
+            .backtrack_limit(BACKTRACK_LIMIT)
+            .delegate_size_limit(limits.size)
+            .delegate_dfa_size_limit(limits.dfa_size)
+            .build()
+            .map(|re| Engine::Backtracking(re, MOST_ITEMS / t.items.max(1)))
+            .map_err(refused)
+    }
+
+    fn linear(source: &str, size: usize, dfa_size: usize) -> Result<Engine, CompileError> {
         regex::bytes::RegexBuilder::new(source)
-            .size_limit(SIZE_LIMIT)
-            .dfa_size_limit(DFA_SIZE_LIMIT)
+            .size_limit(size)
+            .dfa_size_limit(dfa_size)
             .build()
             .map(Engine::Linear)
             .map_err(|e| match e {
@@ -1124,17 +1263,33 @@ impl Engine {
             lowering_to(c).for_each(|c| push_char(&mut source, c));
             source.push(']');
         }
-        Engine::linear(&source)
+        Engine::linear(&source, SIZE_LIMIT, DFA_SIZE_LIMIT)
     }
 
+    /// For a linear pattern, or where time doesn't matter.
     pub fn is_match(&self, text: &[u8]) -> Result<bool, TooSlow> {
+        self.is_match_by(text, None)
+    }
+
+    /// Whether the pattern matches a text. A backtracking one gives up soon after the deadline.
+    pub fn is_match_by(&self, text: &[u8], deadline: Option<Instant>) -> Result<bool, TooSlow> {
         match self {
             Engine::Linear(re) => Ok(re.is_match(text)),
-            Engine::Backtracking(re) => {
+            &Engine::Backtracking(ref re, every) => {
                 let Ok(text) = std::str::from_utf8(text) else {
                     return Ok(false);
                 };
-                re.is_match(text).map_err(|_| TooSlow)
+                let text = Timed {
+                    text,
+                    deadline,
+                    every,
+                    left: Cell::new(every),
+                };
+                match catch_unwind(AssertUnwindSafe(|| re.is_match(&text))) {
+                    Ok(found) => found.map_err(|_| TooSlow),
+                    Err(panic) if panic.is::<TimeUp>() => Err(TooSlow),
+                    Err(panic) => resume_unwind(panic),
+                }
             }
         }
     }

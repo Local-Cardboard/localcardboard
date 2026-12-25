@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::layout::{CardView, StockView};
 use crate::loaded::{self, LoadedSnapshot};
+use crate::regex_engine::Budget;
 
 pub use crate::layout::{TRI_FALSE as F, TRI_NULL as NUL, TRI_TRUE as T};
 
@@ -63,6 +64,8 @@ pub fn fail<T>(message: impl Into<String>) -> Res<T> {
 pub struct Clock {
     deadline: Instant,
     ticks: u32,
+    /// What the search's patterns may still take.
+    pub patterns: Budget,
 }
 
 impl Clock {
@@ -70,6 +73,7 @@ impl Clock {
         Clock {
             deadline: Instant::now() + limit,
             ticks: 0,
+            patterns: Budget::default(),
         }
     }
 
@@ -81,6 +85,7 @@ impl Clock {
         Clock {
             deadline: self.deadline.min(Instant::now() + limit),
             ticks: 0,
+            patterns: Budget::default(),
         }
     }
 
