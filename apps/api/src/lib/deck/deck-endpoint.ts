@@ -133,11 +133,21 @@ function createDeckAdmission(client: string | undefined, budget = DECK_TIME_LIMI
   return { waitBeforeReading, reservePlace, excludeTime, excludeUpload, timeLeftMs };
 }
 
+const optionalSections: ReadonlySet<unknown> = new Set(OPTIONAL_SECTIONS);
+
+// zod describes every wrong section, and one body can hold 100,000 of them. Drop what follows
+// the first, so refusing the body doesn't hold up the site's one thread.
+function upToFirstWrongSection(include: unknown): unknown {
+  if (!Array.isArray(include)) return include;
+  const wrong = include.findIndex((section) => !optionalSections.has(section));
+  return wrong === -1 ? include : include.slice(0, wrong + 1);
+}
+
 const deckRequest = z.strictObject({
   list: z.string().optional(),
   link: z.string().optional(),
   mode: z.enum(PRINTING_MODES).optional(),
-  include: z.array(z.enum(OPTIONAL_SECTIONS)).optional(),
+  include: z.preprocess(upToFirstWrongSection, z.array(z.enum(OPTIONAL_SECTIONS))).optional(),
   area: z
     .strictObject({
       place: z
