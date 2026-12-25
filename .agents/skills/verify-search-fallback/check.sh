@@ -103,7 +103,9 @@ passed() { grep -q "Model checking completed. No error has been found." "$1"; }
 first_result() { grep -E '^Error: |No error has been found' "$1" | head -1 || true; }
 
 work=$(mktemp -d "$(scratch_root)/verify-search-fallback.XXXXXX")
-trap 'rm -rf "$work"' EXIT INT TERM
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 install_tools
 [ "${1:-}" != "--install" ] || exit 0
 

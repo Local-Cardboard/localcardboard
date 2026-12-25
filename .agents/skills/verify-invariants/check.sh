@@ -164,7 +164,9 @@ scratch_root() {
 logs=${LCB_VERIFY_LOGS:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-invariants}
 mkdir -p "$logs"
 work=$(mktemp -d "$(scratch_root)/verify-invariants.XXXXXX")
-trap 'rm -rf "$work"' EXIT INT TERM
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 failed=()
 
 log_for() { echo "$logs/${1//[^A-Za-z0-9._-]/_}.log"; }
