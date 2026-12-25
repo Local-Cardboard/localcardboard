@@ -32,6 +32,10 @@ unpacks Temurin with `tar`. On other platforms, or to supply your own Java, set 
 the JRE and TLC jar versions and checksums. It reuses cached tools without rechecking them. Set `LCB_VERIFY_CACHE` to an absolute directory to
 override the default `${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-search-fallback`.
 
+A model, mutant or config that passed before isn't run again until it, TLC, its command line or Java changes. The line then says when it ran. The
+code facts and commits are compared every time. The daily [Proofs](../../../.github/workflows/proofs.yml) run always checks them afresh, but only on `main`. Set `LCB_TLC_FRESH=1` to run
+everything instead of reusing a pass.
+
 ## Read the result
 
 **Normal mode** saves `last-tlc-<config>.out` in the cache (omit `.cfg`). Use the printed path. Logs for configs after a failure may be stale.
@@ -211,8 +215,7 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 1. [Review drift](#investigate-drift) since the sync commit, including changes the snippets missed. Trace each affected action and invariant.
 2. Model the new behavior at the code's atomic boundaries. For example, split `SendsCall` if the daemon loads `State.current` twice so a reload
    can intervene. Update `code-facts.tsv` to match. [CI path tests](../../../apps/api/test/ci-change-detection.test.ts) also use the file column to check
-   daemon test selection. CI does not run TLC. The daily
-   [Proofs](../../../.github/workflows/proofs.yml) run does, on `main`.
+   daemon test selection. The daily [Proofs](../../../.github/workflows/proofs.yml) run checks these models on `main`, without the mutants.
 3. Change a property only when the promise changes deliberately. Record both versions and evidence in a guide, test or commit message.
 4. Update affected mutants so each still introduces its named mistake. Run both modes in order. Only after both pass and you confirm the models
    still match production, update the `- Synced:` line below, even if the models needed no edits. Commit it with the covered change or afterward.

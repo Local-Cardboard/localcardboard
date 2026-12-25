@@ -1,6 +1,7 @@
 name: Proofs
 
-# The verify-invariants skill's proofs at the full bounds they claim, once a day on main.
+# The verify-invariants skill's proofs at the full bounds they claim and the
+# verify-search-fallback skill's models, once a day on main.
 # CI runs the tests among them at smaller bounds, and none of the Z3, TLA+ or Kani checks.
 #
 # Apart from Nightly, so a rerun or failure in one doesn't hold back the other.
@@ -253,8 +254,9 @@ jobs:
   tla:
     name: TLA+ (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
-    # 21 and 14 min.
-    timeout-minutes: 75
+    # 21 min, and 26 with the search fallback models. Above the sum of its steps' limits, so a
+    # step that runs out of time fails the job before the job itself is cancelled.
+    timeout-minutes: 115
     strategy:
       fail-fast: false
       matrix:
@@ -284,10 +286,10 @@ jobs:
         run: bash .agents/skills/verify-invariants/check.sh --shard=${{ matrix.shard }}/${{ strategy.job-total }} .cfg
 
       # The four models of how a search reaches the daemon's snapshots, and their code facts. On the
-      # shorter shard, and even if a model above failed.
+      # shorter shard, and even if a model above failed. About 12 min.
       - name: Check the search fallback models
         if: ${{ !cancelled() && matrix.shard == 2 }}
-        timeout-minutes: 30
+        timeout-minutes: 40
         run: bash .agents/skills/verify-search-fallback/check.sh
 
   kani:
