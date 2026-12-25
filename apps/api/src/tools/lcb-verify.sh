@@ -15,6 +15,7 @@ OLD_STATE="$VERIFY_HOME/$FOLDER/state"
 EVIDENCE="$RUN_DIR/evidence"
 STATE="$RUN_DIR/state"
 SOURCE_DB="${LCB_VERIFY_SOURCE_DB:-localcardboard}"
+KEPT_DB="lcb_verify_kept_$(printf %s "$SOURCE_DB" | sha256sum | cut -c1-16)"
 export PGHOST="${PGHOST:-/var/run/postgresql}"
 URL="postgresql:///$DB"
 SOCKET="$RUN_DIR/search.sock"
@@ -223,7 +224,12 @@ daemon_activity() {
 # created it. A busy template waits up to five seconds per attempt before we fall back to
 # pg_dump.
 create_database() {
-  local template=${1:-template1} error="$RUN_DIR/create.log" planned oid
+  local template=${1:-template1} error="$RUN_DIR/create.log" planned oid strategy=""
+  local before=()
+  if [ $# = 1 ] && [ "$CAN_CLONE" = t ]; then
+    before+=(-c "SET file_copy_method = clone")
+    strategy=" STRATEGY FILE_COPY"
+  fi
   planned=$(in_postgres -c "SELECT concat_ws(':', system_identifier,
       16384 + floor(random() * (4294967296 - 16384))::bigint, pg_roles.oid)
     FROM pg_control_system(), pg_roles WHERE rolname = current_user") || die "couldn't ask Postgres which server this is (its error is above)"
@@ -233,9 +239,13 @@ create_database() {
   oid=${oid%:*}
   set_state DB_ID "$planned" || ownership_error
   for _ in 1 2 3 4; do
-    if DB_ID=$(in_postgres -c "CREATE DATABASE \"$DB\" TEMPLATE \"${template//\"/\"\"}\" OID $oid" -c "$DB_ID_SQL" 2>"$error"); then
+    if DB_ID=$(in_postgres "${before[@]}" -c "CREATE DATABASE \"$DB\" TEMPLATE \"${template//\"/\"\"}\" OID $oid$strategy" -c "$DB_ID_SQL" 2>"$error"); then
       [ "$DB_ID" = "$planned" ] || ownership_error
       return 0
+    fi
+    if [ $# = 1 ] && [ "$template" = "$KEPT_DB" ] && grep -q 'does not exist' "$error"; then
+      if DB_ID=$(in_postgres -c "$DB_ID_SQL") && [ -z "$DB_ID" ]; then forget_database; fi
+      return 1
     fi
     if [ $# = 0 ] || ! grep -q 'is being accessed by other users' "$error"; then
       cat "$error" >&2
@@ -247,6 +257,76 @@ create_database() {
   return 1
 }
 
+# Postgres can't copy a database that anyone is connected to, and the dev site always is to the
+# card database. So a launch that had to dump it keeps a second copy, $KEPT_DB, which nobody
+# connects to. Later launches copy that one, until the card database changes.
+#
+# Its comment is what it was made from: the card database's ID, and how many rows were ever
+# written to each of its tables, read before the dump. The system's tables count too, so a
+# migration shows, but not the planner's statistics, which autovacuum rewrites on its own. Losing
+# the counts, as a crash does, moves one of the reset times. An idle connection can take ten
+# seconds to report its last write. One in a transaction or a long statement doesn't report until
+# that ends, so no copy is reused while another session has been in one for ten seconds. Together
+# that hides a write for up to 20 seconds. Postgres shows a role only its own sessions' state,
+# unless it may read all statistics, so another role's open transaction can hide one for longer.
+#
+# It takes Postgres 18, which can clone files. That needs a filesystem such as XFS or btrfs to
+# take a tenth of a second and no space. On ext4 Postgres copies the files, in a few seconds.
+CAN_CLONE=f
+SOURCE_HELD=f
+CLUSTER_ID=""
+source_cluster() {
+  CLUSTER_ID=$(in_postgres -c "SELECT system_identifier FROM pg_database, pg_control_system()
+    WHERE datname = '$SOURCE_DB'") ||
+    die "couldn't ask Postgres whether $SOURCE_DB is there (psql's error is above)"
+  [ -n "$CLUSTER_ID" ] || return 1
+  [[ "$CLUSTER_ID" =~ ^[0-9]+$ ]] ||
+    die "couldn't verify which Postgres server holds $SOURCE_DB (got '$CLUSTER_ID')"
+}
+source_version() {
+  local answer
+  answer=$(in_postgres -d "$SOURCE_DB" -c "SELECT version, EXISTS (SELECT FROM pg_database
+        WHERE datname = '$KEPT_DB' AND shobj_description(oid, 'pg_database') = version)
+        AND NOT EXISTS (SELECT FROM pg_stat_activity
+          WHERE datname = current_database() AND backend_type = 'client backend'
+            AND state <> 'idle' AND least(xact_start, query_start) < now() - interval '10 seconds'),
+      EXISTS (SELECT FROM pg_settings WHERE name = 'file_copy_method' AND 'clone' = ANY (enumvals)),
+      EXISTS (SELECT FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid()
+          AND (application_name = 'localcardboard-health'
+            OR (backend_type = 'client backend' AND backend_start < now() - interval '10 seconds')))
+    FROM (SELECT concat_ws(' ', max(datid), max(d.stats_reset), max(w.stats_reset), md5(string_agg(
+          concat_ws(' ', relid, n_tup_ins, n_tup_upd, n_tup_del), ',' ORDER BY relid))) AS version
+      FROM pg_stat_all_tables, pg_stat_wal w, pg_stat_database d
+      WHERE datname = current_database()
+        AND relid NOT IN (SELECT unnest(ARRAY[oid, reltoastrelid]) FROM pg_class WHERE relisshared
+          OR relname IN ('pg_statistic', 'pg_statistic_ext_data'))) source") ||
+    die "couldn't ask Postgres whether $SOURCE_DB has changed (psql's error is above)"
+  IFS='|' read -r SOURCE_VERSION KEPT CAN_CLONE SOURCE_HELD <<<"$answer"
+}
+# One launch at a time copies the card database, so the ones that waited for a dump can use it.
+# Kept under /tmp (not $VERIFY_HOME or $TMPDIR) and named for the Postgres cluster's system ID,
+# so checkouts with different LCB_VERIFY_HOME or PGHOST settings on the same server share one lock.
+lock_source() {
+  local dir="${LCB_VERIFY_LOCKS:-/tmp/localcardboard-verify-locks-$(id -u)}"
+  if [ ! -e "$dir" ]; then (umask 077 && mkdir -p "$dir"); fi
+  [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] ||
+    die "won't use lock folder $dir: expected a folder owned by $(id -un)"
+  exec 8>"$dir/$CLUSTER_ID-$KEPT_DB.lock"
+  flock -n 8 && return
+  say "waiting for another launch to finish copying $SOURCE_DB"
+  flock 8
+}
+unlock_source() { exec 8>&-; }
+keep_copy() {
+  [ "$CAN_CLONE" = t ] || return 0
+  # The comment comes last, so a copy cut short never matches. Not keeping one only costs time.
+  in_postgres -c "DROP DATABASE IF EXISTS \"$KEPT_DB\"" -c "SET file_copy_method = clone" \
+    -c "CREATE DATABASE \"$KEPT_DB\" TEMPLATE \"$DB\" STRATEGY FILE_COPY" \
+    -c "COMMENT ON DATABASE \"$KEPT_DB\" IS '$SOURCE_VERSION'" 2>"$RUN_DIR/keep.log" ||
+    say "couldn't keep a copy for the next launch, which will be slow too: see $RUN_DIR/keep.log"
+}
+
 check_socket_path() {
   local LC_ALL=C
   [ "${#SOCKET}" -le 107 ] ||
@@ -254,7 +334,7 @@ check_socket_path() {
 }
 
 launch() {
-  local mode=clone web=0 daemon=0
+  local mode=clone web=0 daemon=0 dumped=0
   for arg in "$@"; do
     case "$arg" in
     --empty) mode=empty ;;
@@ -272,11 +352,14 @@ launch() {
   elif [ -s "$STATE" ]; then
     die "no database $DB, but an earlier run left its state: run 'cleanup', then 'launch'"
   else
-    if [ "$mode" = clone ] && ! db_exists "$SOURCE_DB"; then
-      die "no database $SOURCE_DB to copy: use --fresh (downloads the card data) or --empty"
-    fi
     if [ "$mode" = clone ]; then
-      if create_database "$SOURCE_DB"; then
+      source_cluster ||
+        die "no database $SOURCE_DB to copy: use --fresh (downloads the card data) or --empty"
+      lock_source
+      source_version
+      if [ "$KEPT" = t ] && create_database "$KEPT_DB"; then
+        say "copied $SOURCE_DB to $DB (from $KEPT_DB, as $SOURCE_DB hasn't changed since that was made)"
+      elif [ "$SOURCE_HELD" != t ] && create_database "$SOURCE_DB"; then
         say "copied $SOURCE_DB to $DB"
       else
         say "$SOURCE_DB is in use, so launch copies it with pg_dump (1 to 1.5 minutes). Connected to it:"
@@ -295,6 +378,7 @@ launch() {
           forget_database
           die "pg_dump couldn't copy $SOURCE_DB (its error is above); dropped the unfinished $DB"
         fi
+        dumped=1
         say "copied $SOURCE_DB to $DB with pg_dump (the source was in use)"
       fi
     else
@@ -303,6 +387,8 @@ launch() {
     fi
     psql -X -q -d "$DB" -c "COMMENT ON DATABASE \"$DB\" IS 'development'"
     set_state MODE "$mode"
+    if [ "$dumped" = 1 ]; then keep_copy; fi
+    if [ "$mode" = clone ]; then unlock_source; fi
   fi
   if ! check_migrations launch >"$RUN_DIR/migrations.log"; then
     cat "$RUN_DIR/migrations.log" >&2
