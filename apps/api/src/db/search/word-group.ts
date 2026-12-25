@@ -56,6 +56,9 @@ export interface SearchContext {
   narrowedByName?: boolean;
   hiddenTags: readonly string[];
   area?: Area | undefined;
+  // For a statement about one card that reads cardTaggings (tags.ts) in place of the
+  // tagging table: each tag word looks its tags up there instead of walking the tags.
+  oneCard?: boolean;
 }
 
 export interface ValueCheck {
