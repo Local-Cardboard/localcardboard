@@ -1,3 +1,4 @@
+import { mapConcurrent } from "@/lib/concurrency";
 import { inPaper, readUnique, type SearchAnswer, type Unique } from "@/lib/scryfall/search";
 import { unclosedOf } from "@/lib/search/reader";
 import { isKeptWarning, type SearchResult } from "./engine";
@@ -64,6 +65,7 @@ export async function runSideBySide(
   sides: Sides,
   print: (line: string) => void,
   ranAt = new Date(),
+  concurrency = 1,
 ): Promise<void> {
   const width = Math.max("search".length, ...searches.map((listed) => shown(listed).length));
   const labelWidth = Math.max("label".length, ...searches.map(({ label }) => label.length));
@@ -80,10 +82,14 @@ export async function runSideBySide(
 
   print(`Run on ${localTime(ranAt)}`);
   print(row("label", "search", "ours", "Scryfall", "difference"));
+  // Only our local search runs concurrently. Scryfall stays strictly serial and paced.
+  const ourResults = await mapConcurrent(searches, concurrency, (listed) =>
+    sides.ours(ourSearchText(listed)),
+  );
   let different = 0;
   let refused = 0;
-  for (const listed of searches) {
-    const ours = await sides.ours(ourSearchText(listed));
+  for (const [index, listed] of searches.entries()) {
+    const ours = ourResults[index]!;
     const { unique, includeExtras } = listed;
     const theirs = await sides.scryfall(inPaper(listed.query), { unique, includeExtras });
     const difference = ours.ok && !theirs.refused ? ours.total - theirs.total : undefined;
@@ -110,10 +116,15 @@ export async function runOursOnly(
   searches: ListedSearch[],
   ours: Sides["ours"],
   print: (line: string) => void,
+  concurrency = 1,
 ): Promise<void> {
+  if (searches.length === 0) return;
   const labelWidth = Math.max(...searches.map(({ label }) => label.length));
-  for (const listed of searches) {
-    const result = await ours(ourSearchText(listed));
+  const results = await mapConcurrent(searches, concurrency, (listed) =>
+    ours(ourSearchText(listed)),
+  );
+  for (const [index, listed] of searches.entries()) {
+    const result = results[index]!;
     const answer = result.ok ? count(result.total) : `refused (${result.refusal})`;
     print(`${listed.label.padEnd(labelWidth)}  ${answer}`);
   }
