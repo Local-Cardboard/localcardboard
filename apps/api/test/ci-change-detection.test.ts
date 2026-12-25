@@ -296,14 +296,12 @@ beforeAll(async () => {
       const tmp = join(cwd, `w${worker}`);
       mkdirSync(tmp);
       const manifest = bucket
-        .map(
-          ([, { base, head, event = "pull_request" }], idx) => `${idx}\t${base}\t${head}\t${event}`,
-        )
+        .map(([, { base, head, event = "pull_request" }], idx) => `${idx}|${base}|${head}|${event}`)
         .join("\n");
-      const manifestPath = join(tmp, "cases.tsv");
+      const manifestPath = join(tmp, "cases.txt");
       writeFileSync(manifestPath, `${manifest}\n`);
       const runner = `
-while IFS=$'\\t' read -r idx base head event; do
+while IFS='|' read -r idx base head event; do
   out="${tmp}/out-$idx"
   : > "$out"
   (
