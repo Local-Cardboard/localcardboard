@@ -476,13 +476,6 @@ describe.runIf(linux)("lcb-verify env", () => {
 const SNAPSHOT_DAEMON = `#!/usr/bin/env node
 const fs = require("node:fs");
 const net = require("node:net");
-if (process.argv[2] === "check") {
-  const snap = process.argv[process.argv.indexOf("--snapshot") + 1];
-  const data = JSON.parse(fs.readFileSync(snap, "utf8"));
-  if (data.corrupt) process.exit(1);
-  console.log(JSON.stringify(data));
-  process.exit(0);
-}
 const snap = process.argv[process.argv.indexOf("--snapshot") + 1];
 const path = process.argv[process.argv.indexOf("--socket") + 1];
 const generation = JSON.parse(fs.readFileSync(snap, "utf8")).generation;
@@ -524,9 +517,9 @@ case "$sql" in
 esac
 `,
       npm: `#!/bin/sh
-echo "LCB_SNAPSHOT_JOBS=\${LCB_SNAPSHOT_JOBS:-} $*" >>"$FAKE_PG/npm_calls"
+echo "$*" >>"$FAKE_PG/npm_calls"
 if [ "$3" = searchd:snapshot ]; then
-  printf '%s' '{"generation":"${BUILT_GEN}","counts":{"printings":10,"names":5,"shops":2,"lines":8}}' >"$6"
+  printf '%s' '{"generation":"${BUILT_GEN}"}' >"$6"
 fi
 `,
       npx: "#!/bin/sh\nexit 1\n",
@@ -553,9 +546,9 @@ fi
   }
 
   it.each([
-    { state: "already published", row: `3|3|${OLD_GEN}\n`, was: `generation = '${OLD_GEN}'` },
-    { state: "waiting to be published", row: `4|3|${OLD_GEN}\n`, was: `generation = '${OLD_GEN}'` },
-    { state: "never published", row: "1|0|\n", was: "generation IS NULL" },
+    { state: "already published", row: `3|3|${OLD_GEN}\n`, was: OLD_GEN },
+    { state: "waiting to be published", row: `4|3|${OLD_GEN}\n`, was: OLD_GEN },
+    { state: "never published", row: "1|0|\n", was: "" },
   ])("builds and records its own snapshot when the copy's data was $state", ({ row, was }) => {
     const { harness, npmCalls, sqlUpdates } = snapshotHarness();
     writeFileSync(join(harness.pg, "pub_row"), row);
@@ -564,17 +557,17 @@ fi
       const start = harness.verify("daemon", "start");
       expect(start.code, start.out).toBe(0);
       expect(start.out).toContain(`snapshot generation ${BUILT_GEN}`);
-      expect(npmCalls().filter((line) => line.includes("run -s searchd:snapshot"))).toEqual([
-        expect.stringContaining("LCB_SNAPSHOT_JOBS=4 "),
-      ]);
-      expect(npmCalls().filter((line) => line.includes("run -s searchd:publish"))).toEqual([
-        expect.stringContaining("LCB_SNAPSHOT_JOBS=4 "),
-      ]);
+      expect(npmCalls().filter((line) => line.includes("run -s searchd:snapshot"))).toHaveLength(1);
+      expect(npmCalls().filter((line) => line.includes("run -s searchd:publish"))).toHaveLength(1);
       expect(sqlUpdates()).toHaveLength(1);
       expect(sqlUpdates()[0]).toContain(
         `published_revision = ${revision}, generation = '${BUILT_GEN}'`,
       );
-      expect(sqlUpdates()[0]).toContain(`published_revision = ${published} AND ${was}`);
+      expect(sqlUpdates()[0]).toMatch(
+        new RegExp(
+          `published_revision = ${published}\\s+AND generation IS NOT DISTINCT FROM NULLIF\\('${was}', ''\\)`,
+        ),
+      );
       expect(sqlUpdates()[0]).toContain("pg_try_advisory_xact_lock");
     } finally {
       harness.verify("daemon", "stop");

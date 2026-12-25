@@ -682,36 +682,6 @@ our_daemon() {
   return 1
 }
 
-checked_snapshot_info() {
-  local out
-  out=$("$ROOT/searchd/target/release/lcb-search" check --snapshot "$1" 2>/dev/null) || return 1
-  node -e '
-    const d = JSON.parse(process.argv[1]);
-    const gen = d?.generation;
-    const c = d?.counts;
-    if (typeof gen !== "string" || !/^[0-9a-f]{64}$/.test(gen)) process.exit(1);
-    const fields = [c?.printings, c?.names, c?.shops, c?.lines];
-    if (!fields.every((n) => Number.isSafeInteger(n) && n >= 0)) process.exit(1);
-    console.log([gen, ...fields].join("|"));
-  ' "$out"
-}
-
-read_publication_row() {
-  local row
-  row=$(in_db -c "SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))
-    FROM search_publication WHERE id = 1" 2>/dev/null) || return 1
-  if [ -z "$row" ]; then
-    local has_pub
-    has_pub=$(in_db -c "SELECT to_regclass('search_publication') IS NOT NULL" 2>/dev/null) || return 1
-    [ "$has_pub" = t ] || return 1
-    in_db -c "INSERT INTO search_publication (id, revision, full_revision) VALUES (1, 0, 0) ON CONFLICT DO NOTHING" >/dev/null 2>&1 || return 1
-    row=$(in_db -c "SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))
-      FROM search_publication WHERE id = 1" 2>/dev/null) || return 1
-  fi
-  [[ "$row" =~ ^[0-9]+\|[0-9]+\|([0-9a-f]{64})?$ ]] || return 1
-  printf '%s\n' "$row"
-}
-
 start_daemon() {
   local answered
   if [ -S "$SOCKET" ] && answered=$(daemon_ask stats pid 2>/dev/null); then
@@ -728,12 +698,12 @@ start_daemon() {
   say "building the search daemon and its snapshot of $DB"
   (cd "$ROOT" && npm run -s searchd:build) >"$RUN_DIR/searchd-build.log" 2>&1 9<&- ||
     die "searchd:build failed: see $RUN_DIR/searchd-build.log"
-  local pub_row="" pub_rev="" pub_pub="" pub_gen=""
-  if pub_row=$(read_publication_row); then
-    IFS='|' read -r pub_rev pub_pub pub_gen <<<"$pub_row"
-  fi
-  (cd "$ROOT" && DATABASE_URL="$URL" LCB_SNAPSHOT_JOBS="${LCB_SNAPSHOT_JOBS:-4}" \
-    npm run -s searchd:snapshot -- --out "$SNAPSHOT") \
+  # Read before the build. Recorded once the daemon serves that build, so publishing below
+  # doesn't build it again.
+  local published pub_rev pub_pub pub_gen
+  published=$(in_db -c "SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))
+    FROM search_publication WHERE id = 1" 2>/dev/null) || published=""
+  (cd "$ROOT" && DATABASE_URL="$URL" npm run -s searchd:snapshot -- --out "$SNAPSHOT") \
     >"$RUN_DIR/snapshot.log" 2>&1 || die "searchd:snapshot failed: see $RUN_DIR/snapshot.log"
   set_state DAEMON_PID "$(spawn "$RUN_DIR/searchd.log" \
     searchd/target/release/lcb-search serve --snapshot "$SNAPSHOT" --socket "$SOCKET")"
@@ -750,30 +720,17 @@ start_daemon() {
     die "this run's daemon can't listen there. Nothing was published"
   fi
   set_state SEARCH_VIA daemon
-  if [ -n "$pub_rev" ]; then
-    local served_gen built_info built_gen
-    if served_gen=$(daemon_ask ping generation 2>/dev/null) &&
-      [[ "$served_gen" =~ ^[0-9a-f]{64}$ ]] &&
-      built_info=$(checked_snapshot_info "$SNAPSHOT") &&
-      built_gen=${built_info%%|*} &&
-      [ "$built_gen" = "$served_gen" ]; then
-      if [ -n "$pub_gen" ]; then
-        in_db -c "UPDATE search_publication
-          SET published_revision = $pub_rev, generation = '$built_gen'
-          WHERE id = 1 AND published_revision = $pub_pub AND generation = '$pub_gen'
-            AND pg_try_advisory_xact_lock('search_publication'::regclass::int, 1)" >/dev/null ||
-          die "couldn't record the initial snapshot generation in $DB"
-      else
-        in_db -c "UPDATE search_publication
-          SET published_revision = $pub_rev, generation = '$built_gen'
-          WHERE id = 1 AND published_revision = $pub_pub AND generation IS NULL
-            AND pg_try_advisory_xact_lock('search_publication'::regclass::int, 1)" >/dev/null ||
-          die "couldn't record the initial snapshot generation in $DB"
-      fi
-    fi
+  local served
+  if [[ "$published" =~ ^[0-9]+\|[0-9]+\|([0-9a-f]{64})?$ ]] &&
+    served=$(daemon_ask ping generation 2>/dev/null) && [[ "$served" =~ ^[0-9a-f]{64}$ ]]; then
+    IFS='|' read -r pub_rev pub_pub pub_gen <<<"$published"
+    in_db -c "UPDATE search_publication SET published_revision = $pub_rev, generation = '$served'
+      WHERE id = 1 AND published_revision = $pub_pub
+        AND generation IS NOT DISTINCT FROM NULLIF('$pub_gen', '')
+        AND pg_try_advisory_xact_lock('search_publication'::regclass::int, 1)" >/dev/null ||
+      die "couldn't record the initial snapshot generation in $DB"
   fi
-  LCB_SNAPSHOT_JOBS="${LCB_SNAPSHOT_JOBS:-4}" \
-    run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
+  run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
     die "initial publication failed"
   say "search daemon ready on $SOCKET (snapshot generation $(daemon_ask ping generation))"
 }
@@ -843,8 +800,7 @@ daemon() {
     else
       sql mark-full 'UPDATE search_publication SET revision = revision + 1, full_revision = revision + 1'
     fi
-    LCB_SNAPSHOT_JOBS="${LCB_SNAPSHOT_JOBS:-4}" \
-      run publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET"
+    run publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET"
     ;;
   *) die "daemon takes status, start, stop or snapshot, not $1" ;;
   esac

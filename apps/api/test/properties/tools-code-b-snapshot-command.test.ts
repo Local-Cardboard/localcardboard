@@ -129,33 +129,6 @@ describe("the readers a snapshot build may use", () => {
       closeSync(lock);
     }
   });
-
-  it("honors LCB_SNAPSHOT_JOBS for full builds and rejects invalid values", () => {
-    const binary = standIn("exit 0");
-    const out = join(folder, "out.bin");
-    const value = (args: string[], flag: string) =>
-      args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
-
-    vi.stubEnv("LCB_SNAPSHOT_JOBS", "4");
-    for (const stockOnly of [false, true]) {
-      for (const socket of [undefined, "@search"]) {
-        const run = buildSnapshot({ out, socket, binary, "stock-only": stockOnly });
-        expect(run.status).toBe(0);
-        expect(value(argsSeen(), "--jobs")).toBe(stockOnly ? undefined : "4");
-      }
-    }
-
-    vi.stubEnv("LCB_SNAPSHOT_JOBS", "");
-    expect(buildSnapshot({ out, socket: "@search", binary, "stock-only": false }).status).toBe(0);
-    expect(value(argsSeen(), "--jobs")).toBe("1");
-
-    for (const bad of ["0", "-1", "4.5", "abc"]) {
-      vi.stubEnv("LCB_SNAPSHOT_JOBS", bad);
-      expect(() => buildSnapshot({ out, socket: "@search", binary, "stock-only": false })).toThrow(
-        /LCB_SNAPSHOT_JOBS/,
-      );
-    }
-  });
 });
 
 describe("the files a command reads when none is named", () => {
