@@ -97,16 +97,17 @@ export function resolveCargoPlan(
   };
 }
 
-function findGitCommonDir(cwd: string): string | undefined {
+/** The .git folder all worktrees share, and whether this checkout is a linked worktree. */
+function findGitFolder(cwd: string): { common?: string; linked: boolean } {
   try {
-    const out = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return out || undefined;
+    const [common, own] = execFileSync(
+      "git",
+      ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"],
+      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).split("\n");
+    return { common: common || undefined, linked: Boolean(common && own && common !== own) };
   } catch {
-    return undefined;
+    return { linked: false };
   }
 }
 
@@ -127,10 +128,13 @@ interface BuildInputs {
   key: string;
   /** The crate's files the key covers, as absolute paths. */
   files: Set<string>;
+  /** When each file last changed, which also shows an edit that was undone again. */
+  changed: string;
 }
 
 // All that decides what a plain release build makes: the crate's files as they are now (committed
 // or not), the compiler, and Cargo's settings. Paths are relative, so worktrees share a key.
+// It doesn't cover the system's linker and libraries: after upgrading those, delete the saved builds.
 function buildInputs(
   apiRoot: string,
   env: Record<string, string | undefined>,
@@ -156,6 +160,11 @@ function buildInputs(
     }
     const cargoHome = env.CARGO_HOME ?? join(homedir(), ".cargo");
     settings.push(join(cargoHome, "config.toml"), join(cargoHome, "config"));
+    const paths = [...settings, ...names.map((name) => join(crate, name))];
+    // Read before the contents, so an edit between the two shows up as a change later.
+    const changed = paths.map((path) =>
+      String(statSync(path, { bigint: true, throwIfNoEntry: false })?.ctimeNs),
+    );
     const variables = Object.entries(env)
       .filter(([name, value]) => value !== undefined && isBuildEnvVar(name))
       .sort(([a], [b]) => (a < b ? -1 : 1));
@@ -168,6 +177,7 @@ function buildInputs(
     return {
       key: hash("sha256", JSON.stringify(inputs)),
       files: new Set(names.map((name) => join(crate, name))),
+      changed: changed.join(" "),
     };
   } catch {
     return undefined;
@@ -183,7 +193,8 @@ function touch(path: string): void {
   utimesSync(path, now, now);
 }
 
-// A saved build is named <key>-<its own hash>, so one cut short by a crash is never used.
+// A saved build is named <key>-<its own hash>, so one cut short by a crash is never used. The .tmp
+// file such a crash leaves is never deleted.
 function savedBuild(folder: string, key: string): string | undefined {
   let entries: string[];
   try {
@@ -381,7 +392,7 @@ export async function runCargo(
       ? ["build", "--manifest-path", "searchd/Cargo.toml", "--release", ...extraArgs]
       : ["test", "--manifest-path", "searchd/Cargo.toml", ...extraArgs];
 
-  const gitCommonDir = findGitCommonDir(apiRoot);
+  const { common: gitCommonDir, linked } = findGitFolder(apiRoot);
   const plan = resolveCargoPlan(
     baseEnv,
     gitCommonDir,
@@ -390,11 +401,13 @@ export async function runCargo(
     subcommand,
   );
 
-  // Most worktrees hold a crate some other worktree has built already. Only a plain build (with
+  // Most worktrees hold a crate some other worktree has built already. Only linked worktrees save
+  // builds or use saved ones: a server runs what a plain clone builds, so that always compiles its
+  // own. Only a plain build (with
   // optional flags like --locked or --quiet that cannot change the binary) is saved, as arguments
   // such as --features make another binary.
   const builds = gitCommonDir && join(gitCommonDir, "lcb-search-builds");
-  const reusable = plan.copyReleaseBinary && isCacheableBuildArgs(extraArgs);
+  const reusable = linked && plan.copyReleaseBinary && isCacheableBuildArgs(extraArgs);
   const quiet = extraArgs.includes("--quiet") || extraArgs.includes("-q");
   const copySaved = (key: string): boolean => {
     if (!builds) return false;
@@ -482,8 +495,9 @@ export async function runCargo(
       }
       // Without the clean above, Cargo can take a file with an old date for one it has compiled,
       // and an outdated binary would reach every worktree. Nor is a build saved if a file changed
-      // while Cargo was reading it.
-      if (compiledAfresh && builds && inputs && buildInputs(apiRoot, baseEnv)?.key === inputs.key) {
+      // while Cargo was reading it, even if it was changed back.
+      const after = compiledAfresh && inputs ? buildInputs(apiRoot, baseEnv) : undefined;
+      if (builds && inputs && after?.key === inputs.key && after.changed === inputs.changed) {
         try {
           saveBuild(builds, built, inputs, apiRoot);
         } catch (error) {
