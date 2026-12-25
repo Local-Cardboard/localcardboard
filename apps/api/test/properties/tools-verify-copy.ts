@@ -17,8 +17,11 @@ import { verificationCheckout } from "../verify-checkout";
 
 // Each stand-in logs its step, and one named step can fail or be cut off by a kill of the
 // whole script, before or after the step does its work.
-const STEP = `echo "$step" >>"$FAKE_PG/steps"
-count() { nth=$(grep -cxF -e "$step" "$FAKE_PG/steps"); }
+const STEP = `printf '%s\\n' "$step" >>"$FAKE_PG/steps"
+count() {
+  nth=0
+  while IFS= read -r _s; do [ "$_s" = "$step" ] && nth=$((nth + 1)); done <"$FAKE_PG/steps"
+}
 stop_at() {
   [ "$STOP_STEP" = "$step" ] && [ "$STOP_HOW" = "$1" ] || return 0
   [ -n "$nth" ] || count
@@ -136,7 +139,7 @@ step="npx $*"
 . "$FAKE_BIN/step"
 exit 1
 `,
-  sleep: "#!/bin/sh\nexec /bin/sleep 0.03\n",
+  sleep: "#!/bin/sh\nexec /bin/sleep 0.005\n",
 };
 
 /**

@@ -26,8 +26,8 @@ if (!existsSync(other)) {
   const wait = setInterval(() => {
     if (!existsSync(other)) return;
     clearInterval(wait);
-    setTimeout(serve, 1000);
-  }, 20);
+    setTimeout(serve, 150);
+  }, 10);
 } else if (existsSync(process.env.FAKE_PG + "/crash")) process.exit(1);
 else serve();
 `;

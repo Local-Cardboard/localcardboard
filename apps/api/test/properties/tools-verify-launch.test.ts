@@ -25,7 +25,7 @@ const FILLS = ["import:scryfall", "import:prices", "import:tags", "dev-stock"];
 let tool: ReturnType<typeof verifier>;
 
 beforeAll(() => {
-  tool = verifier({ tr: TURKISH_TR });
+  tool = verifier();
 });
 
 afterAll(() => {
@@ -356,7 +356,16 @@ describe.runIf(linux)("lcb-verify's record of the copy", SLOW, () => {
     writeFileSync(
       trap,
       `set -T
-trap 'case " \${FUNCNAME[*]} " in *" set_state "*) step=record sh "$FAKE_BIN/step" ;; esac' DEBUG
+_record_step() {
+  case " \${FUNCNAME[*]} " in *" set_state "*) ;; *) return 0 ;; esac
+  printf 'record\\n' >>"$FAKE_PG/steps"
+  [ "\${STOP_STEP:-}" = record ] && [ "\${STOP_HOW:-}" = before ] || return 0
+  local _n=0 _s
+  while IFS= read -r _s; do [ "$_s" = record ] && _n=$((_n + 1)); done <"$FAKE_PG/steps"
+  [ "\${STOP_NTH:-}" = "$_n" ] || return 0
+  kill -KILL 0
+}
+trap _record_step DEBUG
 `,
     );
     const start = (stop?: Stop) => {
@@ -525,9 +534,16 @@ describe.runIf(linux)("lcb-verify's names for a checkout", SLOW, () => {
   // Two worktrees with one folder name shared a database, and one's cleanup dropped the
   // other's. A long name was cut by Postgres, so two met there as well (LCB-325).
   it("differ for every two paths, fit Postgres, and are the same in every locale", async () => {
+    const trBin = join(tool.root, "tr-bin");
+    mkdirSync(trBin, { recursive: true });
+    writeFileSync(join(trBin, "tr"), TURKISH_TR, { mode: 0o755 });
     const home = join(tool.root, "names");
     const named = async (path: string, LC_ALL: string) => {
-      const { stdout } = await tool.copy(home).start(["doctor"], { FAKE_REPO: path, LC_ALL });
+      const { stdout } = await tool.copy(home).start(["doctor"], {
+        FAKE_REPO: path,
+        LC_ALL,
+        PATH: `${trBin}:${tool.bin}:${process.env.PATH}`,
+      });
       return {
         database: /^database {3}MISSING: (\S+) /m.exec(stdout)![1]!,
         run: /^run folder (.+)$/m.exec(stdout)![1]!,
