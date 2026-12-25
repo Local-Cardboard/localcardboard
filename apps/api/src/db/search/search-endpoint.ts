@@ -40,12 +40,12 @@ const longSlots = (holder[LONG_KEY] ??= newSlots());
 const activeLimit = (slots: Slots) => (slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS);
 
 // One with a pattern, or with more terms than most players type. Words of a name have a limit
-// of their own, above the longest card name's.
+// of their own, above the longest card name's. An exact name is a term like any other.
 function isLong(text: string): boolean {
   const read = readText(text);
   if (!("reading" in read)) return false;
   const searched = read.reading.terms.filter(({ treatment }) => treatment.kind === "searched");
-  const words = searched.filter(({ word }) => word === "name").length;
+  const words = searched.filter(({ word, exact }) => word === "name" && !exact).length;
   return (
     searched.some(({ form }) => form === "regex") ||
     searched.length - words > MOST_SHORT_TERMS ||

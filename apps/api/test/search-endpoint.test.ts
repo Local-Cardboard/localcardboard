@@ -391,6 +391,7 @@ describe("a single search that loses its connection", () => {
 
 describe("long searches and all others", () => {
   const FIVE_TERMS = "-t:elf c:g mv<=3 r:rare f:modern";
+  const EIGHT_EXACT_NAMES = Array.from({ length: 8 }, (_, n) => `-!"name ${n}"`).join(" ");
   const nameWords = (count: number) => Array.from({ length: count }, (_, n) => `w${n}`).join(" ");
   it.each([
     ["on Postgres", 4],
@@ -413,7 +414,7 @@ describe("long searches and all others", () => {
       (await Promise.all(answers)).map(({ status }) => status);
     try {
       const long = fill("bolt o:/damage/");
-      for (const q of ["o:/draw/", FIVE_TERMS, nameWords(31)]) {
+      for (const q of ["o:/draw/", FIVE_TERMS, EIGHT_EXACT_NAMES, nameWords(31)]) {
         expect((await get({ q })).status).toBe(503);
       }
       // Four terms with the longest name still find a place among the others.
