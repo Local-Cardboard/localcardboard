@@ -88,6 +88,28 @@ fn time_left(req: &Value, queued: Instant) -> Res<Duration> {
     Ok(left)
 }
 
+/// Whether a request is a search with a pattern that needs the backtracking engine. One with a
+/// linear twin hardly uses it.
+pub fn is_slow(req: &Value) -> bool {
+    fn holds_slow_pattern(value: &Value) -> bool {
+        match value {
+            Value::Object(fields) if fields.get("k").is_some_and(|k| k == "re") => {
+                (fields.get("src").and_then(Value::as_str)).is_some_and(needs_backtracking)
+            }
+            Value::Object(fields) => fields.values().any(holds_slow_pattern),
+            Value::Array(items) => items.iter().any(holds_slow_pattern),
+            _ => false,
+        }
+    }
+    let is_search = req.get("op").is_some_and(|op| op == "search");
+    is_search && req.get("leaves").is_some_and(holds_slow_pattern)
+}
+
+fn needs_backtracking(pattern: &str) -> bool {
+    regex_engine::translate(pattern, false)
+        .is_ok_and(|t| t.backtracking && t.linear_words.is_none())
+}
+
 pub fn work(state: &State, req: &Value, queued: Instant) -> Vec<u8> {
     let began = Instant::now();
     let mut out = begin(req.get("id"));
@@ -239,5 +261,40 @@ mod tests {
         assert!(left <= Duration::from_millis(600), "{left:?}");
         let over = time_left(&json!({ "timeLimitMs": 300 }), queued);
         assert_eq!(over, Err(Stop::TimedOut));
+    }
+
+    #[test]
+    fn calls_a_search_slow_if_a_pattern_has_no_linear_engine() {
+        let with = |p: Value| json!({ "op": "search", "leaves": [{ "p": { "op": "const" } }, { "p": p }] });
+        let re = |src: &str| json!({ "op": "strcol", "m": { "k": "re", "src": src } });
+        for slow in [
+            r"(?in)(a)\1",
+            r"(?in)\y(a)\1",
+            "(?in)(?=a)b",
+            "(?in)(?<!a)b",
+        ] {
+            assert!(is_slow(&with(re(slow))), "{slow}");
+            assert!(
+                is_slow(&with(json!({ "op": "cardsWhose", "sub": re(slow) }))),
+                "{slow}"
+            );
+            assert!(
+                !is_slow(&json!({ "op": "regex_check", "patterns": [slow] })),
+                "{slow}"
+            );
+        }
+        for quick in [
+            "(?in)draw .* cards?",
+            r"(?in)\ydraw\y",
+            r"(?in)\1(a)",
+            r"(?in)(a",
+            "(?q)(?=a)",
+        ] {
+            assert!(!is_slow(&with(re(quick))), "{quick}");
+        }
+        assert!(!is_slow(&with(
+            json!({ "op": "strcol", "m": { "k": "ilike", "s": r"(a)\1" } })
+        )));
+        assert!(!is_slow(&json!({ "op": "search" })));
     }
 }

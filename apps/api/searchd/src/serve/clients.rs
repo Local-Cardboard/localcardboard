@@ -443,17 +443,21 @@ impl Clients {
                     ),
                 }
             }
-            _ => match self.pool.submit(Job {
-                to: token,
-                req,
-                queued: Instant::now(),
-            }) {
-                Ok(()) => self.wait_on(token),
-                Err(Busy(job)) => self.answer(
-                    token,
-                    &error_reply(job.req.get("id"), "busy", ",\"busy\":true"),
-                ),
-            },
+            _ => {
+                let slow = handle::is_slow(&req);
+                let job = Job {
+                    to: token,
+                    req,
+                    queued: Instant::now(),
+                };
+                match self.pool.submit(job, slow) {
+                    Ok(()) => self.wait_on(token),
+                    Err(Busy(job)) => self.answer(
+                        token,
+                        &error_reply(job.req.get("id"), "busy", ",\"busy\":true"),
+                    ),
+                }
+            }
         }
     }
 
