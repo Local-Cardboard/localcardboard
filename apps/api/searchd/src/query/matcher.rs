@@ -153,17 +153,14 @@ impl Re {
 
     fn test(&self, clock: &mut Clock, text: &[u8], ascii: bool) -> Res<bool> {
         let re = self.compile()?;
-        clock.tick()?;
+        // Not every few texts, as a pattern with many repeats takes a tenth of a second on one.
+        clock.check()?;
         let engine = match &re.twin {
             Some((twin, cell)) if ascii || !regex_engine::words_differ(text) => {
                 compiled(cell, twin, clock)?
             }
             _ => compiled(&re.engine, &re.translated, clock)?,
         };
-        if matches!(engine, Engine::Backtracking(..)) {
-            // A match looks at the clock itself, but a short one ends before it does.
-            clock.check()?;
-        }
         engine
             .is_match_by(text, Some(clock.deadline()))
             .map_err(|regex_engine::TooSlow| Stop::TimedOut)
@@ -297,6 +294,7 @@ mod tests {
         let mut expired = Clock::new(Duration::ZERO);
         std::thread::sleep(Duration::from_millis(2));
         assert_eq!(answer(&mut expired, &read("draw")), Err(Stop::TimedOut));
+        assert_eq!(answer(&mut expired, &kept), Err(Stop::TimedOut));
     }
 
     #[test]
