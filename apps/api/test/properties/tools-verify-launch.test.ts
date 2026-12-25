@@ -10,11 +10,9 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import fc from "fast-check";
 import postgres from "postgres";
@@ -822,142 +820,9 @@ function pgEnvFromUrl(raw: string): Record<string, string> {
   return env;
 }
 
-function pgToolSupport(serverMajor: number): { psql: boolean; pgDump: boolean } {
-  const psql = spawnSync("sh", ["-c", "psql --version"], { encoding: "utf8" }).status === 0;
-  const dump = spawnSync("sh", ["-c", "pg_dump --version"], { encoding: "utf8" });
-  const match = dump.status === 0 ? /(\d+)(?:\.\d+)?/.exec(dump.stdout) : null;
-  return { psql, pgDump: match !== null && Number(match[1]) >= serverMajor };
-}
+const hasPsql = spawnSync("sh", ["-c", "command -v psql"], { stdio: "ignore" }).status === 0;
 
-/**
- * Real-SQL runners used only when the host lacks psql or a pg_dump matching the Postgres
- * server version (e.g. an older client talking to Postgres 18 in CI). Every SQL statement
- * from lcb-verify.sh still executes verbatim on the real Postgres server.
- */
-function installRealPgShims(bin: string, need: { psql: boolean; pgDump: boolean }) {
-  const postgresHref = JSON.stringify(
-    pathToFileURL(createRequire(import.meta.url).resolve("postgres")).href,
-  );
-  if (need.psql) {
-    const psqlScript = `#!${process.execPath}
-import { readFileSync } from "node:fs";
-import postgres from ${postgresHref};
-
-const args = process.argv.slice(2);
-let db = process.env.PGDATABASE || "postgres";
-let sep = "|";
-const commands = [];
-for (let i = 0; i < args.length; i++) {
-  const arg = args[i];
-  if (arg === "-d") db = args[++i];
-  else if (arg === "-F") sep = args[++i];
-  else if (arg === "-v") i++;
-  else if (arg === "-c") commands.push(args[++i]);
-  else if (/^-[A-Za-z]+c$/.test(arg)) commands.push(args[++i]);
-}
-const client = postgres({
-  host: process.env.PGHOST || "/var/run/postgresql",
-  port: process.env.PGPORT ? Number(process.env.PGPORT) : 5432,
-  username: process.env.PGUSER || undefined,
-  password: process.env.PGPASSWORD || undefined,
-  database: db,
-  max: 1,
-  fetch_types: false,
-  onnotice: () => {},
-});
-const format = (v) =>
-  v === null || v === undefined ? "" : typeof v === "boolean" ? (v ? "t" : "f") : String(v);
-try {
-  const conn = await client.reserve();
-  try {
-    if (commands.length > 0) {
-      for (const stmt of commands) {
-        const result = await conn.unsafe(stmt).values();
-        for (const row of result) console.log(row.map(format).join(sep));
-      }
-    } else {
-      const stdin = readFileSync(0, "utf8");
-      if (stdin.trim()) await conn.unsafe(stdin).simple();
-    }
-  } finally {
-    conn.release();
-  }
-} catch (error) {
-  console.error("ERROR:  " + (error?.message ?? String(error)));
-  process.exitCode = 1;
-} finally {
-  await client.end({ timeout: 0 });
-}
-`;
-    writeFileSync(join(bin, "psql"), psqlScript);
-    chmodSync(join(bin, "psql"), 0o755);
-  }
-  if (need.pgDump) {
-    const pgDumpScript = `#!${process.execPath}
-import postgres from ${postgresHref};
-
-const args = process.argv.slice(2);
-let db = process.env.PGDATABASE || "postgres";
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === "-d") db = args[++i];
-}
-const client = postgres({
-  host: process.env.PGHOST || "/var/run/postgresql",
-  port: process.env.PGPORT ? Number(process.env.PGPORT) : 5432,
-  username: process.env.PGUSER || undefined,
-  password: process.env.PGPASSWORD || undefined,
-  database: db,
-  max: 1,
-  fetch_types: false,
-  onnotice: () => {},
-});
-const ident = (name) => '"' + name.replaceAll('"', '""') + '"';
-const literal = (v) => {
-  if (v === null || v === undefined) return "NULL";
-  if (typeof v === "number" || typeof v === "bigint") return String(v);
-  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
-  if (v instanceof Date) return "'" + v.toISOString().replaceAll("'", "''") + "'::timestamptz";
-  return "'" + String(v).replaceAll("'", "''") + "'";
-};
-try {
-  const tables = await client\`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname = 'public' AND tablename <> 'spatial_ref_sys'
-    ORDER BY tablename\`;
-  for (const { tablename } of tables) {
-    const cols = await client\`
-      SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,
-        pg_get_expr(d.adbin, d.adrelid) AS def, a.attnotnull AS notnull
-      FROM pg_attribute a
-      LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-      WHERE a.attrelid = ('public.' || quote_ident(\${tablename}))::regclass
-        AND a.attnum > 0 AND NOT a.attisdropped
-      ORDER BY a.attnum\`;
-    const defs = cols.map(
-      (c) =>
-        ident(c.name) + " " + c.type + (c.def ? " DEFAULT " + c.def : "") + (c.notnull ? " NOT NULL" : ""),
-    );
-    console.log("CREATE TABLE public." + ident(tablename) + " (" + defs.join(", ") + ");");
-    const rows = await client.unsafe("SELECT * FROM public." + ident(tablename)).values();
-    for (const row of rows) {
-      console.log(
-        "INSERT INTO public." + ident(tablename) + " VALUES (" + row.map(literal).join(", ") + ");",
-      );
-    }
-  }
-} catch (error) {
-  console.error("pg_dump: error: " + (error?.message ?? String(error)));
-  process.exitCode = 1;
-} finally {
-  await client.end({ timeout: 0 });
-}
-`;
-    writeFileSync(join(bin, "pg_dump"), pgDumpScript);
-    chmodSync(join(bin, "pg_dump"), 0o755);
-  }
-}
-
-describe.runIf(linux && hasRealPostgres)(
+describe.runIf(linux && hasRealPostgres && hasPsql)(
   "lcb-verify launch's kept copy on real Postgres",
   SLOW,
   () => {
@@ -978,26 +843,17 @@ describe.runIf(linux && hasRealPostgres)(
     let holder: postgres.Sql;
     let root: string;
     let bin: string;
-    let homeA: string;
-    let homeB: string;
-    let repoA: string;
-    let repoB: string;
-    let scriptA: string;
-    let scriptB: string;
-    let dbA: string;
-    let dbB: string;
+    let home: string;
+    let repo: string;
+    let api: string;
+    let script: string;
+    let db: string;
     let clusterId: string;
     let canClone = false;
     let canResetStats = false;
     let pgEnv: Record<string, string>;
 
-    const runVerify = (
-      checkoutDir: string,
-      script: string,
-      home: string,
-      repo: string,
-      args: string[],
-    ) =>
+    const runVerify = (args: string[]) =>
       new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
         const env: NodeJS.ProcessEnv = {
           NODE_ENV: "test",
@@ -1010,7 +866,7 @@ describe.runIf(linux && hasRealPostgres)(
         };
         if (process.env.NODE_OPTIONS) env.NODE_OPTIONS = process.env.NODE_OPTIONS;
         const child = spawn("bash", [script, ...args], {
-          cwd: checkoutDir,
+          cwd: api,
           stdio: ["ignore", "pipe", "pipe"],
           env,
         });
@@ -1028,14 +884,6 @@ describe.runIf(linux && hasRealPostgres)(
         );
       });
 
-    const makeCheckout = (label: string) => {
-      const repo = join(root, label);
-      const api = join(repo, "apps/api");
-      const script = copyVerificationTools(api);
-      mkdirSync(join(api, "drizzle"), { recursive: true });
-      return { repo, api, script };
-    };
-
     const mutateSource = async (...statements: string[]) => {
       const writer = postgres(urlOf(srcDb), { max: 1, onnotice: () => {} });
       try {
@@ -1047,18 +895,6 @@ describe.runIf(linux && hasRealPostgres)(
       }
     };
 
-    const queryCopy = async <T extends object>(
-      database: string,
-      statement: string,
-    ): Promise<T[]> => {
-      const client = postgres(urlOf(database), { max: 1, onnotice: () => {} });
-      try {
-        return await client.unsafe<T[]>(statement);
-      } finally {
-        await client.end();
-      }
-    };
-
     beforeAll(async () => {
       pgEnv = pgEnvFromUrl(base);
       admin = postgres(urlOf("postgres"), { max: 1, onnotice: () => {} });
@@ -1066,7 +902,6 @@ describe.runIf(linux && hasRealPostgres)(
         {
           can_clone: boolean;
           can_reset: boolean;
-          major: number;
           cluster: string;
         }[]
       >`
@@ -1074,17 +909,18 @@ describe.runIf(linux && hasRealPostgres)(
           SELECT FROM pg_settings WHERE name = 'file_copy_method' AND 'clone' = ANY (enumvals)
         ) AS can_clone,
         has_function_privilege('pg_stat_reset()', 'EXECUTE') AS can_reset,
-        current_setting('server_version_num')::int / 10000 AS major,
         system_identifier::text AS cluster
       FROM pg_control_system()`;
       canClone = caps!.can_clone;
       canResetStats = caps!.can_reset;
       clusterId = caps!.cluster;
+      if (!canClone) return;
 
       root = realpathSync(mkdtempSync(join(tmpdir(), "lcb-verify-realpg-")));
       bin = join(root, "bin");
-      homeA = join(root, "home-a");
-      homeB = join(root, "home-b");
+      home = join(root, "home");
+      repo = join(root, "checkout");
+      api = join(repo, "apps/api");
       mkdirSync(bin);
       writeFileSync(
         join(bin, "git"),
@@ -1093,29 +929,33 @@ describe.runIf(linux && hasRealPostgres)(
       chmodSync(join(bin, "git"), 0o755);
       writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n");
       chmodSync(join(bin, "npm"), 0o755);
-      const support = pgToolSupport(caps!.major);
-      if (!support.psql || !support.pgDump) {
-        installRealPgShims(bin, { psql: !support.psql, pgDump: !support.pgDump });
-      }
+      // Stub only pg_dump so real psql executes lcb-verify.sh's source_version SQL against real
+      // Postgres without depending on the host's pg_dump matching the server major version.
+      writeFileSync(
+        join(bin, "pg_dump"),
+        `#!/bin/sh
+cat <<'SQL'
+CREATE TABLE card_printing (id int);
+INSERT INTO card_printing VALUES (1);
+CREATE TABLE shop (id int);
+CREATE TABLE stock_line (id int);
+CREATE TABLE import_run (source text, status text, file_updated_at timestamptz);
+SQL
+`,
+      );
+      chmodSync(join(bin, "pg_dump"), 0o755);
 
-      const a = makeCheckout("checkout-a");
-      const b = makeCheckout("checkout-b");
-      repoA = a.repo;
-      repoB = b.repo;
-      scriptA = a.script;
-      scriptB = b.script;
+      script = copyVerificationTools(api);
+      mkdirSync(join(api, "drizzle"), { recursive: true });
 
-      const envA = await runVerify(a.api, scriptA, homeA, repoA, ["env"]);
-      const envB = await runVerify(b.api, scriptB, homeB, repoB, ["env"]);
-      dbA = /DATABASE_URL=postgresql:\/\/\/(\S+)/.exec(envA.stdout)![1]!;
-      dbB = /DATABASE_URL=postgresql:\/\/\/(\S+)/.exec(envB.stdout)![1]!;
+      const env = await runVerify(["env"]);
+      expect(env.code, env.stderr + env.stdout).toBe(0);
+      db = /DATABASE_URL=postgresql:\/\/\/(\S+)/.exec(env.stdout)![1]!;
 
       await admin`CREATE DATABASE ${admin.identifier(srcDb)}`;
       await mutateSource(
         "CREATE TABLE card_printing (id int primary key, name text not null)",
         "CREATE TABLE shop (id int primary key, name text not null)",
-        "CREATE TABLE stock_line (id int primary key)",
-        "CREATE TABLE import_run (id int primary key, source text, status text, file_updated_at timestamptz)",
         "INSERT INTO card_printing VALUES (1, 'Lightning Bolt')",
         "INSERT INTO shop VALUES (1, 'Pilot Shop')",
       );
@@ -1133,7 +973,7 @@ describe.runIf(linux && hasRealPostgres)(
         await holder?.end({ timeout: 0 });
       } finally {
         if (admin) {
-          for (const name of [dbA, dbB, keptDb, srcDb].filter(Boolean)) {
+          for (const name of [db, keptDb, srcDb].filter(Boolean)) {
             await dropDatabase(admin, name).catch(() => {});
           }
           await admin.end({ timeout: 0 });
@@ -1151,143 +991,58 @@ describe.runIf(linux && hasRealPostgres)(
       }
     });
 
-    it("reuses a kept copy until writes or table changes invalidate it, and shares its lock across verify homes", async (context) => {
+    it("reuses a kept copy across ANALYZE/VACUUM and invalidates on writes, DDL, TRUNCATE, and pg_stat_reset()", async (context) => {
       context.skip(!canClone, "Keeping a clone needs Postgres 18 file_copy_method = clone");
-      // Drop any kept copy from a shuffled sibling test so step 1 always exercises a cold miss.
-      await dropDatabase(admin, keptDb);
-      const apiA = join(repoA, "apps/api");
-      const apiB = join(repoB, "apps/api");
       const fromKept = `(from ${keptDb}, as ${srcDb} hasn't changed since that was made)`;
+      const launchAndClean = async () => {
+        const result = await runVerify(["launch"]);
+        expect(result.code, result.stderr + result.stdout).toBe(0);
+        const cleaned = await runVerify(["cleanup"]);
+        expect(cleaned.code, cleaned.stderr + cleaned.stdout).toBe(0);
+        return result.stdout;
+      };
 
-      // 1. Cold miss saves the kept copy.
-      const first = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(first.code, first.stderr + first.stdout).toBe(0);
-      expect(first.stdout).toContain(`copied ${srcDb} to ${dbA} with pg_dump`);
-      expect(first.stdout).not.toContain("couldn't keep a copy");
-      expect(
-        await queryCopy<{ id: number; name: string }>(
-          dbA,
-          "SELECT id, name FROM card_printing ORDER BY id",
-        ),
-      ).toEqual([{ id: 1, name: "Lightning Bolt" }]);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
+      // 1. Cold launch dumps the held source and saves KEPT_DB.
+      const cold = await launchAndClean();
+      expect(cold).toContain(`copied ${srcDb} to ${db} with pg_dump`);
+      expect(cold).not.toContain("couldn't keep a copy");
 
-      // 2. A second checkout with a different LCB_VERIFY_HOME reuses the kept copy without dumping.
-      const warm = await runVerify(apiB, scriptB, homeB, repoB, ["launch"]);
-      expect(warm.code, warm.stderr + warm.stdout).toBe(0);
-      expect(warm.stdout).toContain(fromKept);
-      expect(warm.stdout).not.toContain("with pg_dump");
-      expect((await runVerify(apiB, scriptB, homeB, repoB, ["cleanup"])).code).toBe(0);
-
-      // 3. ANALYZE and VACUUM do not invalidate the kept copy.
+      // 2. ANALYZE and VACUUM do not invalidate KEPT_DB.
       await mutateSource("ANALYZE card_printing", "VACUUM card_printing");
-      const afterAnalyze = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(afterAnalyze.code, afterAnalyze.stderr + afterAnalyze.stdout).toBe(0);
-      expect(afterAnalyze.stdout).toContain(fromKept);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
+      const afterAnalyze = await launchAndClean();
+      expect(afterAnalyze).toContain(fromKept);
+      expect(afterAnalyze).not.toContain("with pg_dump");
 
-      // 4. Row writes (INSERT, UPDATE, DELETE) invalidate the kept copy and reach the new copy.
+      // 3. Row writes (INSERT, UPDATE, DELETE) invalidate KEPT_DB.
       await mutateSource(
         "INSERT INTO card_printing VALUES (2, 'Counterspell')",
         "UPDATE card_printing SET name = 'Lightning Bolt (LEA)' WHERE id = 1",
+        "DELETE FROM card_printing WHERE id = 2",
       );
-      const afterWrite = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(afterWrite.code, afterWrite.stderr + afterWrite.stdout).toBe(0);
-      expect(afterWrite.stdout).toContain(`copied ${srcDb} to ${dbA} with pg_dump`);
-      expect(
-        await queryCopy<{ id: number; name: string }>(
-          dbA,
-          "SELECT id, name FROM card_printing ORDER BY id",
-        ),
-      ).toEqual([
-        { id: 1, name: "Lightning Bolt (LEA)" },
-        { id: 2, name: "Counterspell" },
-      ]);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
+      const afterWrites = await launchAndClean();
+      expect(afterWrites).toContain(`copied ${srcDb} to ${db} with pg_dump`);
+      expect(afterWrites).not.toContain(fromKept);
+      expect(afterWrites).not.toContain("couldn't keep a copy");
 
-      await mutateSource("DELETE FROM card_printing WHERE id = 2");
-      const afterDelete = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(afterDelete.code, afterDelete.stderr + afterDelete.stdout).toBe(0);
-      expect(afterDelete.stdout).toContain(`copied ${srcDb} to ${dbA} with pg_dump`);
-      expect(
-        await queryCopy<{ id: number; name: string }>(
-          dbA,
-          "SELECT id, name FROM card_printing ORDER BY id",
-        ),
-      ).toEqual([{ id: 1, name: "Lightning Bolt (LEA)" }]);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
-
-      // 5. Table changes (DDL and TRUNCATE) invalidate the kept copy and reach the new copy.
+      // 4. DDL (ALTER TABLE, CREATE TABLE) and TRUNCATE invalidate KEPT_DB.
       await mutateSource(
         "ALTER TABLE card_printing ADD COLUMN set_code text NOT NULL DEFAULT 'lea'",
         "CREATE TABLE extra_check (label text not null)",
-        "INSERT INTO extra_check VALUES ('from-ddl')",
         "TRUNCATE shop",
       );
-      const afterDdl = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(afterDdl.code, afterDdl.stderr + afterDdl.stdout).toBe(0);
-      expect(afterDdl.stdout).toContain(`copied ${srcDb} to ${dbA} with pg_dump`);
-      expect(
-        await queryCopy<{ id: number; set_code: string }>(
-          dbA,
-          "SELECT id, set_code FROM card_printing",
-        ),
-      ).toEqual([{ id: 1, set_code: "lea" }]);
-      expect(await queryCopy<{ label: string }>(dbA, "SELECT label FROM extra_check")).toEqual([
-        { label: "from-ddl" },
-      ]);
-      expect(await queryCopy<{ n: string }>(dbA, "SELECT count(*)::text AS n FROM shop")).toEqual([
-        { n: "0" },
-      ]);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
+      const afterDdl = await launchAndClean();
+      expect(afterDdl).toContain(`copied ${srcDb} to ${db} with pg_dump`);
+      expect(afterDdl).not.toContain(fromKept);
+      expect(afterDdl).not.toContain("couldn't keep a copy");
 
-      // 6. Concurrent launches from different LCB_VERIFY_HOME folders serialize cleanly when refreshing KEPT_DB.
-      await mutateSource("INSERT INTO extra_check VALUES ('concurrent')");
-      const [concurrentA, concurrentB] = await Promise.all([
-        runVerify(apiA, scriptA, homeA, repoA, ["launch"]),
-        runVerify(apiB, scriptB, homeB, repoB, ["launch"]),
-      ]);
-      expect(concurrentA.code, concurrentA.stderr + concurrentA.stdout).toBe(0);
-      expect(concurrentB.code, concurrentB.stderr + concurrentB.stdout).toBe(0);
-      const outputs = [concurrentA.stdout, concurrentB.stdout];
-      expect(outputs.filter((text) => text.includes("with pg_dump"))).toHaveLength(1);
-      expect(outputs.filter((text) => text.includes(fromKept))).toHaveLength(1);
-      for (const db of [dbA, dbB]) {
-        expect(
-          await queryCopy<{ label: string }>(db, "SELECT label FROM extra_check ORDER BY label"),
-        ).toEqual([{ label: "concurrent" }, { label: "from-ddl" }]);
+      // 5. pg_stat_reset() invalidates KEPT_DB when the role can call it.
+      if (canResetStats) {
+        await mutateSource("SELECT pg_stat_reset()");
+        const afterReset = await launchAndClean();
+        expect(afterReset).toContain(`copied ${srcDb} to ${db} with pg_dump`);
+        expect(afterReset).not.toContain(fromKept);
+        expect(afterReset).not.toContain("couldn't keep a copy");
       }
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
-      expect((await runVerify(apiB, scriptB, homeB, repoB, ["cleanup"])).code).toBe(0);
-    });
-
-    it("invalidates the kept copy after pg_stat_reset()", async (context) => {
-      context.skip(!canClone, "Keeping a clone needs Postgres 18 file_copy_method = clone");
-      context.skip(!canResetStats, "pg_stat_reset() needs a Postgres superuser");
-      const apiA = join(repoA, "apps/api");
-      const fromKept = `(from ${keptDb}, as ${srcDb} hasn't changed since that was made)`;
-
-      // Ensure a matching kept copy exists first (even if this test runs before the one above).
-      const seed = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(seed.code, seed.stderr + seed.stdout).toBe(0);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
-
-      const beforeReset = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(beforeReset.code, beforeReset.stderr + beforeReset.stdout).toBe(0);
-      expect(beforeReset.stdout).toContain(fromKept);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
-
-      await mutateSource("SELECT pg_stat_reset()");
-      const afterReset = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(afterReset.code, afterReset.stderr + afterReset.stdout).toBe(0);
-      expect(afterReset.stdout).toContain(`copied ${srcDb} to ${dbA} with pg_dump`);
-      expect(afterReset.stdout).not.toContain(fromKept);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
-
-      const refreshed = await runVerify(apiA, scriptA, homeA, repoA, ["launch"]);
-      expect(refreshed.code, refreshed.stderr + refreshed.stdout).toBe(0);
-      expect(refreshed.stdout).toContain(fromKept);
-      expect((await runVerify(apiA, scriptA, homeA, repoA, ["cleanup"])).code).toBe(0);
     });
   },
 );

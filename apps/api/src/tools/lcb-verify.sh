@@ -288,7 +288,7 @@ source_version() {
       EXISTS (SELECT FROM pg_stat_activity
         WHERE datname = current_database() AND pid <> pg_backend_pid()
           AND (application_name = 'localcardboard-health'
-            OR backend_start < now() - interval '10 seconds'))
+            OR (backend_type = 'client backend' AND backend_start < now() - interval '10 seconds')))
     FROM (SELECT concat_ws(' ', max(datid), max(d.stats_reset), max(w.stats_reset), md5(string_agg(
           concat_ws(' ', relid, n_tup_ins, n_tup_upd, n_tup_del), ',' ORDER BY relid))) AS version
       FROM pg_stat_all_tables, pg_stat_wal w, pg_stat_database d
