@@ -389,6 +389,43 @@ describe("a single search that loses its connection", () => {
   });
 });
 
+describe("searches with a pattern and all others", () => {
+  it.each([
+    ["on Postgres", 4],
+    ["on the daemon", 24],
+  ])("each have places of their own %s", async (where, places) => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "");
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const lookup = vi
+      .spyOn(engine, "searchWithTimeLimit")
+      .mockImplementation(async (_, _asked, _ms, admit) => {
+        const full = where === "on Postgres" ? admit!() : undefined;
+        if (full !== undefined) return full;
+        await held;
+        return timedOut([]);
+      });
+    const fill = (q: string) => Array.from({ length: places }, () => get({ q }));
+    const statuses = async (answers: ReturnType<typeof get>[]) =>
+      (await Promise.all(answers)).map(({ status }) => status);
+    try {
+      const patterns = fill("bolt o:/damage/");
+      expect((await get({ q: "o:/draw/" })).status).toBe(503);
+      const others = fill("bolt");
+      expect((await get({ q: "shock" })).status).toBe(503);
+      release();
+      const all = Array<number>(places).fill(200);
+      expect(await statuses(patterns)).toEqual(all);
+      expect(await statuses(others)).toEqual(all);
+    } finally {
+      release();
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe("players waiting for the same search", () => {
   const empty: engine.SearchResult = {
     ok: true,

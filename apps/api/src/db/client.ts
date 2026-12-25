@@ -29,6 +29,8 @@ const POOL_SIZES = {
   cards: 1,
   deck: 2,
   search: 2,
+  // Searches with a pattern have connections of their own.
+  patterns: 2,
   // Suggest gets its own pool, so typing never waits behind slow searches.
   suggest: 2,
   // The health route runs one set of checks at a time. Its own pool keeps a busy site
@@ -91,8 +93,15 @@ export function getDb(name: PoolName = "main"): Db {
 
 // Where a lookup on this pool reads the published generation. Tests and tools bring their own.
 export function publicationDb(db: PgDb): PgDb {
-  const lookups = db === pools.get("search") || db === pools.get("suggest");
+  const lookups = (["search", "patterns", "suggest"] as const).some(
+    (name) => db === pools.get(name),
+  );
   return lookups ? getDb("publication") : db;
+}
+
+// Where a search with a pattern reads Postgres. Tests and tools bring their own.
+export function patternDb(db: PgDb): PgDb {
+  return db === pools.get("search") ? getDb("patterns") : db;
 }
 
 // Ends every pool. The next getDb opens a new one.
