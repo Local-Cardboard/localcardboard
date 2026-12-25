@@ -20,8 +20,9 @@ export function setCodesOf(values: readonly string[], related: SQL): SQL {
 }
 
 // Whether one of the sets has one of `which`. Lists the sets, then looks each one up through
-// the set code index. Keep ARRAY and OFFSET 0: they stop Postgres from joining the two, when it
-// can read every printing instead. Without ARRAY, most b: and g: checks took ten times as long.
+// the set code index. Keep both ARRAY and OFFSET 0. ARRAY makes Postgres pick the named sets
+// first. Without it, most b: and g: checks took ten times as long, as every set was checked.
+// OFFSET 0 stops Postgres from joining the two, when it can read every printing instead.
 export function anyPrintingInSets(codes: SQL, which: SQL): SQL {
   return sql`EXISTS (SELECT FROM unnest(ARRAY(${codes})) AS listed(code)
     WHERE EXISTS (SELECT FROM ${cardPrinting}
