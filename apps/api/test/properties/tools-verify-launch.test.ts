@@ -103,6 +103,46 @@ describe.runIf(linux)("lcb-verify launch's copy of the card database", SLOW, () 
     );
   });
 
+  // The dev site is always connected to the card database, so every launch waited for it and
+  // then dumped it, about a minute each time.
+  it("is made from the copy a dump kept, until the card database changes", async () => {
+    const copy = tool.copy();
+    refuse(copy, 8);
+    const launch = async (env?: Record<string, string>) => {
+      copy.clearSteps();
+      const result = await copy.start(["launch"], env);
+      expect(result.code, result.stderr).toBe(0);
+      const steps = copy.steps();
+      expect((await copy.start(["cleanup"])).code).toBe(0);
+      return steps.filter((step) => /^(create from|dump|keep)/.test(step));
+    };
+    const tries = Array.from({ length: 4 }, () => "create from localcardboard");
+    const dumped = [...tries, "dump", "keep"];
+    const kept = [expect.stringMatching(/^create from lcb_verify_kept_[0-9a-f]{16}$/)];
+
+    // The stand-in counts tries since the steps were last cleared, so each launch is refused.
+    const dumps = (steps: string[]) => steps.filter((step) => step !== "create from template1");
+    expect(dumps(await launch())).toEqual(dumped);
+    expect(await launch()).toEqual(kept);
+    expect(await launch()).toEqual(kept);
+    copy.write("version", "1 2 3 5\n");
+    expect(dumps(await launch())).toEqual(dumped);
+    expect(await launch()).toEqual(kept);
+    // Without clones, a kept copy would cost the disk another whole database.
+    copy.write("version", "1 2 3 6\n");
+    expect(dumps(await launch({ CAN_CLONE: "f" }))).toEqual([...tries, "dump"]);
+  });
+
+  it("is still made when the copy for the next launch can't be", async () => {
+    const copy = tool.copy();
+    refuse(copy, 4);
+    const stop: Stop = { step: "keep", nth: 1, how: "fail" };
+    const launch = await copy.start(["launch"], { STOP_CODE: "1", STOP_TEXT: "disk full" }, stop);
+    expect(launch.code, launch.stderr).toBe(0);
+    expect(launch.stdout).toContain("couldn't keep a copy for the next launch");
+    expect(copy.read("kept")).toBeUndefined();
+  });
+
   const WAYS = {
     clone: { args: ["launch"], busy: 0 },
     dump: { args: ["launch"], busy: 4 },

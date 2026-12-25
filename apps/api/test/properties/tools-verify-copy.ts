@@ -37,6 +37,8 @@ all="$*"
 named() { rest=\${all#*"$1"}; echo "\${rest%%"$2"*}"; }
 db="$FAKE_PG/copy"
 case "$all" in
+*pg_stat_database*) step="source version" ;;
+*"DROP DATABASE IF EXISTS"*) step=keep ;;
 *concat_ws*pg_control_system*) step=plan ;;
 *pg_stat_activity*pg_control_system*) step=server ;;
 *"CREATE DATABASE"*) step="create from $(named 'TEMPLATE "' '"')" ;;
@@ -61,6 +63,11 @@ case "$step" in
   echo 7:8:9 >"$db"; echo 7:8:9 ;;
 drop)
   case "$all" in *"IS DISTINCT FROM '$(cat "$db")'"*) rm "$db" ;; *) echo "ownership changed" >&2; exit 1 ;; esac ;;
+"source version")
+  now=$(cat "$FAKE_PG/version" 2>/dev/null || echo "1 2 3 4")
+  if [ "$(cat "$FAKE_PG/kept" 2>/dev/null)" = "$now" ]; then kept=t; else kept=f; fi
+  echo "$now|$kept|\${CAN_CLONE:-t}" ;;
+keep) named " IS '" "'" >"$FAKE_PG/kept" ;;
 plan) echo 7:8:9 ;;
 server)
   if [ -n "$FINISH" ]; then echo 7:8:9 >"$db"; fi
