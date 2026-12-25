@@ -140,7 +140,7 @@ export async function readCardPage(
           ${cardPrinting.scryfallId} AS scryfall_id, ${representativeColumns}
         FROM ${cardPrinting} WHERE ${isShown} AND ${isOfCard(key)}
       ), listed AS ${countedShops({ area })},
-      stocked AS (${stockedPrintings(sql`SELECT scryfall_id FROM candidates`, listed)}),
+      stocked AS (${stockedPrintings(sql`SELECT scryfall_id FROM candidates`, listed, area)}),
       -- A printing a counted shop has comes first, as search picks its picture
       -- (representative.ts). A plain search leaves extras out, so its picture can differ.
       ranked AS (
