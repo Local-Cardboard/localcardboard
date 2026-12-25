@@ -182,6 +182,7 @@ from the same load of `State.current`.
 
 - Socket wait errors can trigger fallback. So can a daemon that gives up on its half of the time, as it does with more searches
   than it can run. A search with a regular expression then stays `too-slow`, as four slow ones would hold every place on Postgres.
+  So does any search nested too deep for the daemon to read, which would otherwise always run on Postgres.
   `throughDaemon` rethrows errors matching `isTimedOut` unless the paired reader budget was shortened
   and request time remains. With fallback enabled this lets [suggestions](../../../apps/api/src/db/search/suggest-endpoint.ts) try Postgres within 200 ms.
   Timeouts can yield empty suggestions or `too-slow` on search. The snapshot model separates timeout from fallback without measuring time.

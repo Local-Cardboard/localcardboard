@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { OfferMatch, ShopOffer } from "@/lib/contract";
 import { goPath } from "./go-endpoint";
 import { marketPricesForSearch, printingMarketPrice } from "./prices";
-import { cardPrinting, digitalPrinting } from "./schema";
+import { cardPrinting, digitalPrinting, tagging } from "./schema";
 import { isOfCard } from "./shown-printings";
 import {
   picksByMarketPrice,
@@ -18,11 +18,13 @@ export interface OfferSelection {
   condition: SQL;
   result: SQL;
   extras: SQL;
+  // What the condition's tag words read (cardTaggings), if it was prepared with oneCard.
+  taggings?: SQL | undefined;
   preference: string | undefined;
 }
 
 export function offerMatches(
-  { shop, condition, result, extras, preference }: OfferSelection,
+  { shop, condition, result, extras, taggings, preference }: OfferSelection,
   key: string | SQL,
   selected: SQL,
 ): SQL {
@@ -34,12 +36,13 @@ export function offerMatches(
   const market = picksByMarketPrice(preference)
     ? sql`, ${printingMarketPrice(cardPrinting)} AS market_price`
     : sql``;
+  const cardTags = taggings ? sql`, ${tagging} AS MATERIALIZED (${taggings})` : sql``;
   const lowestForCard = sql`
     WITH ${cardPrinting} AS NOT MATERIALIZED (
       SELECT * FROM ${cardPrinting} WHERE ${isOfCard(key)}
     ), ${digitalPrinting} AS NOT MATERIALIZED (
       SELECT * FROM ${digitalPrinting} WHERE ${isOfCard(key, digitalPrinting)}
-    ), ${marketPricesForSearch(printings)}
+    ), ${marketPricesForSearch(printings)}${cardTags}
     SELECT stock_copy.* FROM eligible stock_copy
     JOIN ${cardPrinting} USING (scryfall_id)
     WHERE ${condition}
