@@ -41,5 +41,5 @@ when GraphQL is low.
 - If another PR makes this one obsolete, unwatch, report it, and ask before
   closing unless closure was authorized.
 - Add the PR to the [merge queue](../../../docs/agents/git.md#merging-through-the-queue)
-  only with explicit maintainer approval. Otherwise unwatch and report that the
-  PR is ready.
+  only with explicit maintainer approval, and keep watching until it lands or the
+  queue removes it. Otherwise unwatch and report that the PR is ready.

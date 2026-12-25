@@ -9,7 +9,7 @@ Every commit subject and PR title must use Conventional Commits with a scope in 
 
 The [PR title check](../../.github/workflows/pr-title.yml) warns on opens, edits, pushes, reopens and transitions to ready for review. Use a lowercase type and a scope made of lowercase letters or digits, with optional hyphens between words. Breaking changes can use `feat(api)!: description`.
 
-GitHub defaults the squash commit subject to the PR title. Keep that title when merging. Check individual commit subjects yourself.
+GitHub defaults the squash commit subject to the PR title. Check the title before adding the PR to the merge queue. Check individual commit subjects yourself.
 
 Use the [`pr` skill](../../.agents/skills/pr/SKILL.md) when writing PR descriptions.
 
@@ -29,7 +29,7 @@ Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.gi
 
 - Get explicit approval from the maintainer before merging. Adding a PR to the merge queue counts as merging.
 - GitHub requires a PR and a passing `CI` check. Every PR lands through the [merge queue](#merging-through-the-queue), which squashes it.
-- Don't update a branch only because it is behind `main`. The queue tests it on the latest `main`. For a conflict, fetch and merge `origin/main` into it and push without force.
+- Don't update a branch only because it is behind `main`. For a conflict, fetch and merge `origin/main` into it and push without force.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
 - Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage.
 - For changes to pricing, stock, privacy, migrations or deployment, test failure cases and show evidence of recovery where applicable.
@@ -39,7 +39,7 @@ Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.gi
 
 The queue runs every check on the PR combined with `main` and the PRs ahead of it. If they pass, that exact commit lands on `main`.
 
-1. Read the warnings on the PR's own `CI` run. Steps that only warn can't stop the queue.
+1. Read the warnings on the PR's own `CI` run. Steps that only warn can't stop the queue. Ignore the advice there to recheck `main`, as the queue tests that.
 2. Once `CI` is green, add the PR to the queue with the head SHA you checked. Then leave its branch alone.
 
    ```sh
@@ -50,13 +50,13 @@ The queue runs every check on the PR combined with `main` and the PRs ahead of i
    ```
 
    `gh pr merge` [fails here](https://github.com/cli/cli/issues/13398) because the repository has auto-merge off.
-3. After it lands, read the `ci.yml` push run on `main` for that commit. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail. Never count a cancelled or missing run as green. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR.
+3. After it lands, wait for the `ci.yml` push run on `main` for that commit. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail. Never count a cancelled or missing run as green. Rerun it. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR. Fix anything this PR broke in a new PR.
 
-If the queue removes the PR, read its `merge_group` run in Actions.
+If the queue removes the PR, read its `merge_group` run in Actions. A conflict may leave no run.
 
-- **The PR caused it.** Fix the branch, or merge `origin/main` into it for a conflict. Wait for green `CI` and add the PR again.
-- **A new `bun audit` advisory.** It stops every PR. Its fix goes through the queue first, in a PR of its own.
-- **A failed download or GitHub API call.** Add the PR again unchanged.
+- **The PR conflicts, or fails only in the queue.** Merge `origin/main` into it and fix it there. Wait for green `CI` and add the PR again.
+- **A new `bun audit` advisory.** It stops every PR. Its fix goes through the queue first.
+- **A failure unrelated to the PR**, such as a failed download or GitHub API call. Add the PR again unchanged once. If it fails again, report it.
 
 ## CI
 
