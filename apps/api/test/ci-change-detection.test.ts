@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,10 +12,10 @@ const read = (path: string) => readFileSync(join("../..", path), "utf8");
 const workflow = read(".github/workflows/ci.yml");
 const steps = workflow.split(/^ {6}- /m);
 
-function changesScript() {
-  const changes = steps.find((step) => /^ {8}id: changes$/m.test(step));
-  const block = changes?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-  if (!block) throw new Error("Read the changes step's Bash from .github/workflows/ci.yml");
+function stepScript(id: string) {
+  const step = steps.find((step) => step.includes(`\n        id: ${id}\n`));
+  const block = step?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
+  if (!block) throw new Error(`Read the ${id} step's Bash from .github/workflows/ci.yml`);
   return block.replace(/^ {10}/gm, "");
 }
 
@@ -44,7 +44,7 @@ it("gates database startup and each application step on the selector", () => {
   }
 });
 
-const script = changesScript();
+const script = stepScript("changes");
 const env = gitFixtureEnv();
 
 // Quote paths that contain newlines, quotes, or backslashes per git fast-import syntax.
@@ -262,6 +262,10 @@ beforeAll(async () => {
   commit("refs/cases/comb-4", cApi, [addFile("unknown.file")]);
   pending.push(
     ["comb:web-push", { base: "refs/heads/main", head: "refs/cases/comb-1", event: "push" }],
+    [
+      "comb:web-queue",
+      { base: "refs/heads/main", head: "refs/cases/comb-1", event: "merge_group" },
+    ],
     ["comb:web-sched", { base: "refs/heads/main", head: "refs/cases/comb-1", event: "schedule" }],
     ["comb:web-readme", { base: "refs/heads/main", head: "refs/cases/comb-2" }],
     ["comb:both", { base: "refs/heads/main", head: "refs/cases/comb-3" }],
@@ -350,8 +354,63 @@ it("runs all checks when Git cannot read the commit under test", () => {
   expect(results.get("unreadable")).toEqual(all);
 });
 
-it("combines independent changes and never narrows a nightly run", () => {
+it("starts for the merge queue", () => {
+  expect(workflow).toMatch(/^on:\n(?: .*\n)*  merge_group:\n    types: \[checks_requested\]\n/m);
+});
+
+it("reads the queued PR's text, and fails when it can't or when the run holds another PR", () => {
+  // main, then two commits that beforeAll made on it.
+  const head = "refs/cases/comb-2";
+  const sha = (commit: string) =>
+    execFileSync("git", ["rev-parse", commit], { cwd, env, encoding: "utf8" }).trim();
+  // Stands in for gh: answers for PR 12 alone, with the jq filter the step passes last.
+  writeFileSync(
+    join(cwd, "gh"),
+    `#!/bin/bash
+case "$2" in
+  repos/example/api/pulls/12) reply=$PULL ;;
+  "repos/example/api/pulls/12/commits?per_page=100") reply=$COMMITS ;;
+esac
+[ -n "$reply" ] && jq -r "\${!#}" <<< "$reply"
+`,
+    { mode: 0o700 },
+  );
+  const pull = JSON.stringify({ body: "From the body.\r\nbackend=true\n" });
+  const commits = JSON.stringify([
+    { commit: { message: "one" } },
+    { commit: { message: "two\n\nNo version bump: tools only." } },
+  ]);
+  const read = ({ pr = 12, base = sha(`${head}^`), PULL = pull, COMMITS = commits }) => {
+    const output = join(cwd, "outputs");
+    writeFileSync(output, "");
+    const { status } = spawnSync("bash", ["-ec", stepScript("queued-pr")], {
+      cwd,
+      env: {
+        ...env,
+        PATH: `${cwd}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "example/api",
+        GITHUB_SHA: sha(head),
+        GITHUB_OUTPUT: output,
+        HEAD_REF: `refs/heads/gh-readonly-queue/main/pr-${pr}-${base}`,
+        BASE: base,
+        PULL,
+        COMMITS,
+      },
+    });
+    return { status, output: readFileSync(output, "utf8") };
+  };
+  const messages = "one\ntwo\n\nNo version bump: tools only.";
+  const passed = (text: string) => ({ status: 0, output: `text=${JSON.stringify(text)}\n` });
+  expect(read({})).toEqual(passed(`From the body.\r\nbackend=true\n${messages}`));
+  expect(read({ PULL: '{"body":null}' })).toEqual(passed(`\n${messages}`));
+  for (const missing of [{ PULL: "" }, { COMMITS: "" }, { pr: 13 }, { base: sha(`${head}~2`) }]) {
+    expect(read(missing), JSON.stringify(missing)).toEqual({ status: 1, output: "" });
+  }
+});
+
+it("combines independent changes and never narrows a merge queue or nightly run", () => {
   expect(results.get("comb:web-push")).toEqual(web);
+  expect(results.get("comb:web-queue")).toEqual(all);
   expect(results.get("comb:web-sched")).toEqual(all);
   expect(results.get("comb:web-readme")).toEqual(web);
   expect(results.get("comb:both")).toEqual(both);

@@ -16,6 +16,8 @@ The [search tests](test-search.sh) use stand-ins for the build, database, API an
 The upgrade, failure and search scripts can also run one part alone, such as `deploy/dev/test-sync.sh holds`. The API tests run each part as its own test, so a busy machine can't stretch one past its time limit. If you add checks to a part that already takes long, start a new part.
 The [route tests](../../apps/api/test/dev-sync.test.ts) also send incomplete and incorrectly cached replies to the real checker.
 
+Use the ShellCheck version pinned in [CI](../../.github/workflows/ci.yml). Older ones report notes it doesn't.
+
 ```sh
 shellcheck deploy/dev/*.sh
 deploy/dev/test-upgrade.sh

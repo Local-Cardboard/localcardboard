@@ -1,12 +1,15 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   accessSync,
   constants,
   copyFileSync,
+  cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,7 +127,8 @@ async function report(commits: Commit[], depth: number | null) {
   for (const folder of [skill, join(repo, ".git/objects"), join(repo, ".git/refs")])
     mkdirSync(folder, { recursive: true });
   writeFileSync(join(repo, ".git/HEAD"), "ref: refs/heads/main\n");
-  copyFileSync(join(ROOT, SKILL, "check.sh"), join(skill, "check.sh"));
+  for (const file of ["check.sh", "tlc-passes.sh"])
+    copyFileSync(join(ROOT, SKILL, file), join(skill, file));
   for (const file of ["Any.tla", "Any.cfg"]) writeFileSync(join(skill, file), "");
   for (const [path, content] of Object.entries(filesAt(commits, commits.length - 1))) {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
@@ -337,4 +341,231 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
       expect(metadir.startsWith(`/tmp/${script.prefix}`)).toBe(true);
     });
   }
+});
+
+describe("a model check that passed before", { timeout: 60_000 }, () => {
+  const INVARIANTS = ".agents/skills/verify-invariants";
+  const MODEL = `${INVARIANTS}/tla/SearchSlots.tla`;
+  const CONFIG = `${INVARIANTS}/tla/SearchSlots.cfg`;
+  const PASSED = "Model checking completed. No error has been found.";
+  const FINISHED = "Finished in 07s at (2026-12-25 00:45:18)";
+  const FALLBACK = ["SearchSnapshots.cfg", "Paths.cfg", "Mint.cfg", "Publication.cfg"];
+
+  /** Both skills in a repository of their own, with a Java that counts TLC runs and says what it's told. */
+  function checkout() {
+    const repo = mkdtempSync(join(dir, "passes-"));
+    const file = (path: string) => join(repo, path);
+    for (const skill of [SKILL, INVARIANTS])
+      cpSync(join(ROOT, skill), file(skill), { recursive: true });
+    mkdirSync(file("src"), { recursive: true });
+    writeFileSync(file("src/fact.ts"), "fact\n");
+    writeFileSync(
+      file(`${SKILL}/code-facts.tsv`),
+      "# Part, file and code.\nPart\tsrc/fact.ts\tfact\n",
+    );
+    execFileSync("git", ["init", "-q", "--template=", repo], { env });
+    execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "base"], { cwd: repo, env });
+    const java = `#!/bin/sh
+case "$*" in
+  *tlc2.TLC*)
+    echo run >>"${file("runs")}"
+    cat "${file("says")}"
+    if [ -n "\${CLOBBER_LOG:-}" ]; then
+      printf '%s\\n%s\\n' "${PASSED}" "${FINISHED}" >"\$CLOBBER_LOG"
+    fi
+    ;;
+  *)
+    echo ver >>"${file("versions")}"
+    echo "\${JAVA_SAYS:-21}"
+    ;;
+esac
+`;
+    writeFileSync(file("java"), java, { mode: 0o755 });
+    writeFileSync(file("tla2tools-1.7.4.jar"), "jar");
+    writeFileSync(file("runs"), "");
+    writeFileSync(file("versions"), "");
+    const says = (text: string) => writeFileSync(file("says"), `${text}\n${FINISHED}\n`);
+    says(PASSED);
+    /** Runs one script. Returns exit status, run counts, and captured output. */
+    function check(script: string, args: string[] = [], more: Record<string, string> = {}) {
+      const beforeRuns = readFileSync(file("runs"), "utf8").length;
+      const beforeVersions = readFileSync(file("versions"), "utf8").length;
+      const own = { ...env, CI: "", LCB_TLC_FRESH: "", LCB_VERIFY_CACHE: repo, ...more };
+      const { status, stdout, stderr } = spawnSync("bash", [file(`${script}/check.sh`), ...args], {
+        env: { ...own, LCB_VERIFY_LOGS: file("logs"), JAVA: file("java"), TLA_JAR: "" },
+        encoding: "utf8",
+      });
+      return {
+        status,
+        runs: (readFileSync(file("runs"), "utf8").length - beforeRuns) / 4,
+        versionRuns: (readFileSync(file("versions"), "utf8").length - beforeVersions) / 4,
+        stdout,
+        stderr,
+      };
+    }
+    const detail = (res: ReturnType<typeof check>) =>
+      `status=${String(res.status)}\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`;
+    const edit = (path: string) =>
+      writeFileSync(file(path), `${readFileSync(file(path), "utf8")}\n`);
+    return { check, detail, edit, file, says };
+  }
+
+  it("runs again only once its model, config, TLC, flags or Java has changed", () => {
+    const { check, detail, edit, file } = checkout();
+    const slots = (more?: Record<string, string>) => {
+      const res = check(INVARIANTS, ["tla/SearchSlots.cfg"], more);
+      expect(res.status, detail(res)).toBe(0);
+      return res.runs;
+    };
+    expect([slots(), slots()]).toEqual([1, 0]);
+    for (const path of [MODEL, CONFIG]) {
+      edit(path);
+      expect([slots(), slots()], path).toEqual([1, 0]);
+    }
+    edit(`${INVARIANTS}/tla/DeckGate.tla`);
+    expect(slots()).toBe(0);
+    edit("tla2tools-1.7.4.jar");
+    expect([slots(), slots()]).toEqual([1, 0]);
+    expect(slots({ JAVA_SAYS: "22" })).toBe(1);
+    const passes = file(`${SKILL}/tlc-passes.sh`);
+    const flagged = readFileSync(passes, "utf8").replace("-cleanup ", "-cleanup -deadlock ");
+    writeFileSync(passes, flagged);
+    expect([slots(), slots()], "a new TLC flag").toEqual([1, 0]);
+  });
+
+  it("always runs in CI and with LCB_TLC_FRESH=1", () => {
+    const { check, detail } = checkout();
+    const slots = (more?: Record<string, string>) => {
+      const res = check(INVARIANTS, ["tla/SearchSlots.cfg"], more);
+      expect(res.status, detail(res)).toBe(0);
+      return res.runs;
+    };
+    expect(slots({ CI: "true" })).toBe(1);
+    expect(slots()).toBe(1);
+    expect([slots({ CI: "true" }), slots({ LCB_TLC_FRESH: "1" }), slots()]).toEqual([1, 1, 0]);
+  });
+
+  it("is forgotten once a fresh run fails", () => {
+    const { check, detail, says } = checkout();
+    for (const script of [SKILL, INVARIANTS]) {
+      const args = script === SKILL ? [] : ["tla/SearchSlots.cfg"];
+      says(PASSED);
+      const passed = check(script, args);
+      expect(passed.status, detail(passed)).toBe(0);
+      says("Error: Invariant Safe is violated.");
+      for (const LCB_TLC_FRESH of ["1", ""]) {
+        const failed = check(script, args, { LCB_TLC_FRESH });
+        expect(failed.status, detail(failed)).toBe(1);
+        expect(failed.runs, detail(failed)).toBe(1);
+      }
+    }
+  });
+
+  it("is reused only for a pass, and says so with when it ran", () => {
+    const { check, detail, says } = checkout();
+    says("Error: Invariant Safe is violated.");
+    for (const script of [SKILL, INVARIANTS]) {
+      const args = script === SKILL ? [] : ["tla/SearchSlots.cfg"];
+      const failed = [check(script, args), check(script, args)];
+      for (const res of failed) expect(res.status, detail(res)).toBe(1);
+      expect(failed.map(({ runs }) => runs)).toEqual([1, 1]);
+      expect(failed[1]!.stdout, detail(failed[1]!)).toContain("FAIL");
+    }
+    says(PASSED);
+    const fresh = check(SKILL);
+    expect(fresh.status, detail(fresh)).toBe(0);
+    expect(fresh.runs, detail(fresh)).toBe(FALLBACK.length);
+    const again = check(SKILL);
+    expect(again.status, detail(again)).toBe(0);
+    expect(again.runs, detail(again)).toBe(0);
+    expect(again.stdout, detail(again)).toContain("ran 2026-12-25 00:45:18, took 07s");
+    // A mutant is another model, so the pass above never stands in for it.
+    const mutants = check(INVARIANTS, ["mutant/SearchSlots.cfg/"]);
+    expect(mutants.status, detail(mutants)).toBe(1);
+    expect(mutants.runs, detail(mutants)).toBeGreaterThan(1);
+    expect(mutants.stdout, detail(mutants)).toContain("FAIL  mutant/SearchSlots.cfg/");
+  });
+
+  it("precomputes java version once per invocation across multiple checks", () => {
+    const { check, detail } = checkout();
+    const fallbackFresh = check(SKILL);
+    expect(fallbackFresh.status, detail(fallbackFresh)).toBe(0);
+    expect(fallbackFresh.runs, detail(fallbackFresh)).toBe(FALLBACK.length);
+    expect(fallbackFresh.versionRuns, detail(fallbackFresh)).toBe(1);
+
+    const fallbackReused = check(SKILL);
+    expect(fallbackReused.status, detail(fallbackReused)).toBe(0);
+    expect(fallbackReused.runs, detail(fallbackReused)).toBe(0);
+    expect(fallbackReused.versionRuns, detail(fallbackReused)).toBe(1);
+
+    const invariantsRun = check(INVARIANTS, ["SearchSlots.cfg"]);
+    expect(invariantsRun.status, detail(invariantsRun)).toBe(1);
+    expect(invariantsRun.versionRuns, detail(invariantsRun)).toBe(1);
+  });
+
+  it("isolates each TLC run from concurrent overwrites of the shared log path", () => {
+    const { check, detail, file, says } = checkout();
+    says("Error: Invariant Safe is violated.");
+    const targets = [
+      { script: SKILL, args: [] as string[], sharedLog: file("last-tlc-SearchSnapshots.out") },
+      {
+        script: INVARIANTS,
+        args: ["tla/SearchSlots.cfg"],
+        sharedLog: file("logs/tla_SearchSlots.cfg.log"),
+      },
+    ];
+    for (const { script, args, sharedLog } of targets) {
+      const first = check(script, args, { CLOBBER_LOG: sharedLog });
+      expect(first.status, detail(first)).toBe(1);
+      expect(first.runs, detail(first)).toBe(1);
+      expect(readFileSync(sharedLog, "utf8")).toContain("Error: Invariant Safe is violated.");
+      // No false pass was cached under the failing model's key.
+      const second = check(script, args);
+      expect(second.status, detail(second)).toBe(1);
+      expect(second.runs, detail(second)).toBe(1);
+    }
+  });
+
+  it("reruns a mutant when a cached log does not prove its expected property, and prunes stale passes", () => {
+    const { check, detail, file, says } = checkout();
+    const mutantFilter = "mutant/SearchSlots.cfg/the place is given back";
+    const mutantsFile = file(`${INVARIANTS}/tla/SearchSlots.mutants.tsv`);
+
+    // Cache the unmodified baseline first, then cache the mutant proving NoIdlePlace.
+    const baseline = check(INVARIANTS, ["tla/SearchSlots.cfg"]);
+    expect(baseline.status, detail(baseline)).toBe(0);
+
+    says("Error: Invariant NoIdlePlace is violated.");
+    const first = check(INVARIANTS, [mutantFilter]);
+    expect(first.status, detail(first)).toBe(0);
+    expect(first.runs, detail(first)).toBe(1);
+    const reused = check(INVARIANTS, [mutantFilter]);
+    expect(reused.status, detail(reused)).toBe(0);
+    expect(reused.runs, detail(reused)).toBe(0);
+
+    // Change only the expected property (same mutant text => same tlc_key); cached log must miss and rerun.
+    writeFileSync(
+      mutantsFile,
+      readFileSync(mutantsFile, "utf8").replace(
+        "SearchSlots.cfg\tNoIdlePlace\t",
+        "SearchSlots.cfg\tOtherInvariant\t",
+      ),
+    );
+    says("Error: Invariant OtherInvariant is violated.");
+    const rerun = check(INVARIANTS, [mutantFilter]);
+    expect(rerun.status, detail(rerun)).toBe(0);
+    expect(rerun.runs, detail(rerun)).toBe(1);
+    const reusedNew = check(INVARIANTS, [mutantFilter]);
+    expect(reusedNew.status, detail(reusedNew)).toBe(0);
+    expect(reusedNew.runs, detail(reusedNew)).toBe(0);
+
+    // Stale (>30 days) cached pass files are pruned on invocation.
+    const stale = file("tlc-passes/stale.log");
+    writeFileSync(stale, `${PASSED}\n${FINISHED}\n`);
+    const oldDate = new Date(Date.now() - 32 * 24 * 60 * 60 * 1000);
+    utimesSync(stale, oldDate, oldDate);
+    const afterPrune = check(INVARIANTS, ["tla/SearchSlots.cfg"]);
+    expect(afterPrune.status, detail(afterPrune)).toBe(0);
+    expect(existsSync(stale)).toBe(false);
+  });
 });
