@@ -1,12 +1,18 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, beforeAll, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { search, type SearchCard, type SearchRequest } from "@/db/search/engine";
 import type { Finish } from "@/db/schema";
 import { loadShops } from "@/db/shops";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import { setShape } from "@/lib/scryfall/shapes";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
+import {
+  hasRealPostgres,
+  openTestDatabase,
+  resetScryfall,
+  resetShops,
+  type TestDatabase,
+} from "../db";
 import { testShops } from "../search-fixtures";
 
 // Small made-up catalogues for the property tests of search results. Each is written in a
@@ -198,6 +204,11 @@ export async function undone<T>(database: TestDatabase, work: (tx: Db) => Promis
 
 // The test file's database, holding testShops and nothing else.
 export function emptyCatalogue(): { readonly database: TestDatabase } {
+  // PGlite runs Postgres in WebAssembly several times slower than a native server.
+  // Match databaseRuns's 20 s interrupt limit in sql-results-model.ts without changing vitest.config.ts.
+  if (!hasRealPostgres && process.env.LCB_PROOFS !== "full") {
+    vi.setConfig({ testTimeout: 25_000 });
+  }
   const held: { database?: TestDatabase } = {};
   beforeAll(async () => {
     held.database = await openTestDatabase();

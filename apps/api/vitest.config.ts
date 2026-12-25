@@ -25,14 +25,8 @@ export default defineConfig(async () => {
       // that order.
       isolate: false,
       sequence: { shuffle: true },
-      // Vitest's own 5 s is too short for some proofs at full bounds, and PGlite
-      // runs Postgres in WebAssembly several times slower than a native server.
-      testTimeout:
-        process.env.LCB_PROOFS === "full"
-          ? 60_000
-          : testDatabase.kind === "pglite"
-            ? 25_000
-            : 5_000,
+      // Vitest's own 5 s is too short for some proofs at full bounds.
+      testTimeout: process.env.LCB_PROOFS === "full" ? 60_000 : 5_000,
       // Starting PGlite with PostGIS takes several seconds.
       hookTimeout: 60_000,
       // On Postgres each worker gets a database of its own (test/worker-databases.ts);
