@@ -63,7 +63,8 @@ or bare "add a test" asks are nits no matter how they are labeled.
   adding helpers, caches, or options) and prove it works. Keep a permanent test
   only if it clears the repo's testing bar.
 - **Disagree:** Reply with concrete evidence (`file:line`, test, or output).
-- **Nit or out of scope:** Decline in one line and note it as a follow-up.
+- **Nit or out of scope:** Decline in one line. If it's a confirmed problem with
+  real impact, file it with the [linear](../linear/SKILL.md) skill.
 
 Re-run checks and `git diff --shortstat <base>`. If the PR grew meaningfully
 from review changes, stop immediately and check with the user before doing more.
@@ -90,4 +91,4 @@ a PR, add above the model blurb:
 `Reviewed with opus-loop: <N> rounds with <model display name>. Verdict: approved.`
 
 Summarize: rounds, model used, diff size before/after, what changed, declined
-findings, and whether you pushed.
+findings (with any filed LCB numbers), and whether you pushed.

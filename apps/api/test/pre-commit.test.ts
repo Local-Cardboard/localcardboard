@@ -80,7 +80,7 @@ beforeEach(() => {
   for (const path of ["package.json", "tools/install-git-hooks.ts", "tools/git-hooks"]) {
     cpSync(join(root, path), join(repo, path), { recursive: true });
   }
-  execFileSync("npm", ["run", "prepare"], { cwd: repo, env });
+  execFileSync(process.execPath, ["tools/install-git-hooks.ts"], { cwd: repo, env });
   mkdirSync(join(dir, "stubs"));
   for (const tool of DOWNLOADERS) {
     writeFileSync(
@@ -200,7 +200,11 @@ describe("hooks installed by another worktree", () => {
     mkdirSync(join(repo, ".git/hooks"), { recursive: true });
     writeFileSync(join(repo, ".git/hooks/post-checkout"), "#!/bin/sh\n", { mode: 0o755 });
     symlinkSync("gone", join(repo, ".git/hooks/pre-rebase"));
-    const again = spawnSync("npm", ["run", "prepare"], { cwd: repo, env, encoding: "utf8" });
+    const again = spawnSync(process.execPath, ["tools/install-git-hooks.ts"], {
+      cwd: repo,
+      env,
+      encoding: "utf8",
+    });
     expect(again.stderr).toMatch(/These in .*\/\.git\/hooks stop: post-checkout\n/);
   });
 
@@ -217,7 +221,7 @@ describe("hooks installed by another worktree", () => {
     const config = join(dir, "global-config");
     writeFileSync(config, `[core]\n\thooksPath = ${own}\n`);
 
-    const again = spawnSync("npm", ["run", "prepare"], {
+    const again = spawnSync(process.execPath, ["tools/install-git-hooks.ts"], {
       cwd: repo,
       env: { ...env, GIT_CONFIG_GLOBAL: config },
       encoding: "utf8",
@@ -232,7 +236,11 @@ describe("hooks installed by another worktree", () => {
     execFileSync("git", ["config", "--unset-all", "include.path"], { cwd: repo, env });
     execFileSync("git", ["config", "core.hooksPath", "/dev/null"], { cwd: repo, env });
 
-    const again = spawnSync("npm", ["run", "prepare"], { cwd: repo, env, encoding: "utf8" });
+    const again = spawnSync(process.execPath, ["tools/install-git-hooks.ts"], {
+      cwd: repo,
+      env,
+      encoding: "utf8",
+    });
 
     expect(again.status, again.stderr).toBe(0);
     expect(hookPath("pre-push")).toBe(join(realpathSync(dir), "repo/.git/lcb-hooks/pre-push"));

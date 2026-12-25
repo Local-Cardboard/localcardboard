@@ -11,7 +11,7 @@ Install with Bun (`bun install --frozen-lockfile`). Run scripts from the root wi
 - Preserve others' edits and commit only yours. Get explicit approval from the maintainer before merging.
 - Use the [glossary](GLOSSARY.md)'s terms. If “make the cards smaller” could mean the [result tiles or just the card images](GLOSSARY.md#search-results), ask which before editing.
 - Challenge assumptions and back recommendations with evidence. Mark skipped or uncertain checks unverified and say why.
-- When you confirm a problem you won't fix, file it in Linear without asking, even if you were only asked to look into it or the session is read-only, unless you're told not to write to Linear. Use the [linear](.agents/skills/linear/SKILL.md) skill.
+- Read the [linear](.agents/skills/linear/SKILL.md) skill before any Linear tool call. When you confirm a problem with real impact that you won't fix, file it in Linear without asking, even if you were only asked to look into it or the session is read-only, unless you're told not to write to Linear.
 - When briefing another agent, point it to AGENTS.md instead of restating its rules, and include task-specific context, requirements and restrictions.
 
 ## Read the guide before you
