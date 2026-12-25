@@ -151,7 +151,9 @@ discard_release() {
   fi
   # A link to any folder in a release keeps all of it. -ef also finds one whose api/ has moved.
   for app in "$active" "$fallback"; do
-    if [[ $app/ == "$(realpath -e "$dir")"/* || $app -ef $dir/api/apps/api ]]; then return 0; fi
+    if [[ $app/ == "$(realpath -e "$dir")"/* || $app -ef $dir/api || $app -ef $dir/api/apps/api ]]; then
+      return 0
+    fi
   done
   if [[ -f $dir/verifying ]]; then finish_verification "$dir"; fi
   rm -rf -- "$dir"

@@ -630,11 +630,19 @@ echo "$served built" >"$root/verified"
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
 
 # A link to another folder of a release, such as an old build with its API at the root, still
-# keeps that release. The updater cleans up around it, then stops if it is the running build.
-for link in previous current; do
+# keeps that release, even when its api/ alone has moved elsewhere. The updater cleans up around
+# it, then stops if it is the running build.
+for state in 'previous here api' 'previous moved api' 'previous moved api/apps/api' \
+  'current here api' 'current moved api'; do
+  read -r link place folder <<<"$state"
   target=$(realpath -e "$root/$link")
+  release=${target%/api/apps/api}
+  if [[ $place == moved ]]; then
+    mv -T "$release/api" "$sandbox/moved"
+    ln -sT "$sandbox/moved" "$release/api"
+  fi
   mkdir -p "$root/release.leftover/api"
-  ln -sfnT "${target%/apps/api}" "$root/$link"
+  ln -sfnT "$release/$folder" "$root/$link"
   ln -sT "$root/release.leftover" "$root/staged"
   if [[ $link == current ]]; then
     refuse "current must point to a build's apps/api"
@@ -642,6 +650,10 @@ for link in previous current; do
     bin/sync.sh | grep 'Already checked main'
   fi
   [[ -d $target && ! -e $root/release.leftover && ! -L $root/staged ]]
+  if [[ $place == moved ]]; then
+    rm "$release/api"
+    mv -T "$sandbox/moved" "$release/api"
+  fi
   ln -sfnT "$target" "$root/$link"
 done
 [[ $(wc -l <restarts) == 18 && $(cat running) == "$active" ]]
