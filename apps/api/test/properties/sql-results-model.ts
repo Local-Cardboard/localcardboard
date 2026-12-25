@@ -1,4 +1,5 @@
 import type { Finish } from "@/db/schema";
+import { hasRealPostgres } from "../db";
 import { runs } from "./runs";
 import { setIdFor, type Catalogue, type MadePrinting, type MadeSet } from "./sql-results-catalogue";
 
@@ -8,9 +9,12 @@ import { setIdFor, type Catalogue, type MadePrinting, type MadeSet } from "./sql
 
 // A failing property tries many smaller catalogues. Stop before the test's own time limit,
 // so it reports the smallest one found. One stopped before it tried them all fails too.
+// PGlite runs in WebAssembly with a 25 s Vitest limit, so give it 20 s instead of 4 s.
+const DATABASE_TIME_LIMIT_MS = hasRealPostgres ? 4_000 : 20_000;
+
 export const databaseRuns = (count: number) => ({
   ...runs(count),
-  interruptAfterTimeLimit: 4_000 * runs(1).numRuns,
+  interruptAfterTimeLimit: DATABASE_TIME_LIMIT_MS * runs(1).numRuns,
   markInterruptAsFailure: true,
 });
 

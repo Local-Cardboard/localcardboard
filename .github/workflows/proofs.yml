@@ -78,14 +78,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/api/searchd/target/release/lcb-search
-          key: proofs-searchd-bin-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/**', '!apps/api/searchd/target/**') }}
-
-      - name: Restore Rustup cache
-        if: steps.searchd-bin.outputs.cache-hit != 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.rustup
-          key: proofs-rustup-${{ runner.os }}-${{ env.RUST_VERSION }}
+          key: proofs-searchd-bin-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/**', '!apps/api/searchd/target/**', 'apps/api/src/tools/cargo-searchd.ts') }}
 
       - name: Restore Cargo cache
         if: steps.searchd-bin.outputs.cache-hit != 'true'
@@ -101,13 +94,9 @@ jobs:
       - name: Build the search daemon
         if: steps.searchd-bin.outputs.cache-hit != 'true'
         run: |
-          rm -f apps/api/searchd/target/debug/lcb-search apps/api/searchd/target/release/lcb-search
-          if ! compgen -G "$HOME/.rustup/toolchains/${RUST_VERSION}-*/bin/rustc" >/dev/null; then
-            rustup toolchain install "$RUST_VERSION" --profile minimal
-          fi
+          rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
           npm run searchd:build
-          test -x apps/api/searchd/target/release/lcb-search
 
       - name: Prove
         timeout-minutes: 60
@@ -177,12 +166,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore Rustup cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.rustup
-          key: proofs-rustup-${{ runner.os }}-${{ env.RUST_VERSION }}
-
       - name: Restore Cargo cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -199,9 +182,7 @@ jobs:
           LCB_PROOFS: full
         working-directory: apps/api/searchd
         run: |
-          if ! compgen -G "$HOME/.rustup/toolchains/${RUST_VERSION}-*/bin/rustc" >/dev/null; then
-            rustup toolchain install "$RUST_VERSION" --profile minimal
-          fi
+          rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
           cargo test --release --locked -- --skip against_postgres
 

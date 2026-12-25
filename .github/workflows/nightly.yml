@@ -96,9 +96,9 @@ jobs:
     # GitHub's runner: 4 CPUs and 16 GB RAM at $0 for a public repository, avoiding
     # Blacksmith flex queue delays.
     runs-on: ubuntu-24.04
-    # 271 s p50 / 313 s p90 on Blacksmith 4-vCPU before shared PGlite (#1195); give
-    # generous margin for GitHub's slower CPUs.
-    timeout-minutes: 15
+    # The earlier 271 s p50 / 313 s p90 Blacksmith 4-vCPU runs predate 199 new
+    # proofs/properties/counterexamples files; tighten after the first ubuntu-24.04 run.
+    timeout-minutes: 30
     env:
       TEST_DATABASE: pglite
     steps:
