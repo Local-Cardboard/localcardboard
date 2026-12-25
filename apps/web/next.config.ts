@@ -15,6 +15,12 @@ const config: NextConfig = {
   agentRules: false,
   experimental: { agentUpgrade: false },
   poweredByHeader: false,
+  async headers() {
+    // Next sends no-store by default, so browsers load the results again when a player comes back.
+    // This lets the player's own browser keep them, on disk too, but no shared cache. ReloadOldResults
+    // limits their age. If a page ever shows where the player is, such as distances, bring no-store back.
+    return [{ source: "/", headers: [{ key: "Cache-Control", value: "private, no-cache" }] }];
+  },
 };
 
 export default config;

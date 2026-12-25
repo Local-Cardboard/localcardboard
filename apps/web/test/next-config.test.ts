@@ -11,4 +11,12 @@ describe("a page", () => {
     const { default: config } = await import("../next.config");
     expect(config.poweredByHeader).toBe(false);
   });
+
+  it("lets the player's own browser keep the results, but no shared cache or other page", async () => {
+    vi.stubEnv("API_BASE_URL", "http://127.0.0.1:1");
+    const { default: config } = await import("../next.config");
+    expect(await config.headers?.()).toEqual([
+      { source: "/", headers: [{ key: "Cache-Control", value: "private, no-cache" }] },
+    ]);
+  });
 });

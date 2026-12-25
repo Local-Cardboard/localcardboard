@@ -8,14 +8,15 @@ import type { ShopContact } from "../components/ui/card-modal/context";
 import { SearchBar } from "../components/ui/search-bar";
 import { listingsOf } from "./card-details/listings";
 import type { CardReply } from "./card-details/load";
+import { request } from "./request";
 
 type Mode = "live" | "mock";
 type Shown = { cardKey: string; name: string };
 
 async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<CardReply> {
   try {
-    const response = await fetch(`/card-details?${new URLSearchParams(params)}`, { signal });
-    if (response.ok) return await response.json();
+    const reply = await request<CardReply>(`/card-details?${new URLSearchParams(params)}`, signal);
+    if (reply) return reply;
   } catch {
     // Also when the player moved on, and then nobody reads this.
   }
@@ -221,10 +222,8 @@ function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode 
 
   useEffect(() => {
     const stop = new AbortController();
-    fetch(`/shop-contacts?mode=${mode}`, { signal: stop.signal })
-      .then(async (response) => {
-        if (response.ok) setContacts(await response.json());
-      })
+    request<Record<string, ShopContact>>(`/shop-contacts?mode=${mode}`, stop.signal)
+      .then((found) => found && setContacts(found))
       // The modal leaves out the contacts it doesn't have.
       .catch(() => {});
     return () => stop.abort();
