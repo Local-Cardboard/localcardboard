@@ -29,7 +29,7 @@ T3 Code runs as the `t3code.service` user service and listens on `127.0.0.1` onl
 
 ## Limits
 
-`setup.sh` writes these to `/etc/environment`. They are an estimate for 32 CPUs and 64 GB. To change them, run `ssh root@SERVER LCB_TEST_RUNS=4 LCB_HEAVY_SLOTS=2 ./setup.sh` with your numbers and restart the server. Agents that are already running keep the old ones.
+`setup.sh` writes these to `/etc/environment`. They are an estimate for 32 CPUs and 64 GB. To change them, run `ssh root@SERVER LCB_TEST_RUNS=4 LCB_HEAVY_SLOTS=2 ./setup.sh` with your numbers. T3 Code and its agents keep the old limits until you run `t3 service restart` as `agent`, which stops running agents.
 
 | Setting | Server | Without it |
 | --- | --- | --- |

@@ -143,3 +143,12 @@ for tool in node bun cargo claude codex t3 gh psql; do printf '%-7s %s\n' "$tool
 psql -XAtc "SELECT 'Postgres answers as ' || current_user" postgres
 SH
 echo "Limits: $TEST_RUNS test runs and $HEAVY_SLOTS heavy commands at a time"
+# A running T3 Code keeps the limits it started with, and restarting it stops its agents.
+as_agent "LCB_HEAVY_SLOTS=$HEAVY_SLOTS" "LCB_TEST_RUNS=$TEST_RUNS" <<'SH'
+pid=$(systemctl --user show -P MainPID t3code.service)
+for limit in "$@"; do
+  grep -qzxF -- "$limit" "/proc/$pid/environ" && continue
+  echo "T3 Code is still using its old limits. Once its agents are done, run this as $USER: t3 service restart"
+  break
+done
+SH
