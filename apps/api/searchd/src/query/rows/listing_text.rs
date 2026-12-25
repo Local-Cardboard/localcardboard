@@ -2,8 +2,9 @@
 //! is kept in the snapshot or made for the page, and a listing with no price says null.
 //! Bounds: with LCB_PROOFS=full, all 10,000,000,000 prices a `numeric(10,2)` holds from
 //! `0.00` through `99999999.99`. Otherwise about 100,000 of them, spread out. Each price
-//! is checked at a shop ID of one digit. Shop IDs are checked from 0 through 100,000 and around
-//! each power of ten above that.
+//! is checked at a shop ID of one digit, and those around each power of ten at the shortest and
+//! longest IDs too. Every shop ID from 0 through 100,000, and those around each larger power of
+//! ten, is checked with one price and with none.
 //! `cents` reads the same text back (`db::proofs`), and test/proofs/shops-stock-prices.test.ts
 //! compares it with Postgres.
 //! Stands for `line_text` and `written` (src/query/rows.rs).
@@ -26,7 +27,6 @@ fn writes_exactly(from: u64, to: u64, step: usize) -> u64 {
     let mut buf = [0u8; 32];
     buf[..4].copy_from_slice(b",7,\"");
     for dollars in (from..to).step_by(step) {
-        // Not the writer's own digit helpers, so a fault in those can't hide here.
         let whole = dollars.to_string();
         let point = 4 + whole.len();
         buf[4..point].copy_from_slice(whole.as_bytes());
@@ -92,10 +92,11 @@ fn a_text_is_kept_whole_or_not_at_all() {
         }
     }
     assert!(fits[0] > 0 && fits[1] > 0, "{fits:?}");
-    // A listing without a price is -1 cent. The shop IDs are every one up to 100,000, and those
-    // around each power of ten.
     let edges = (6..10).flat_map(|digits| 10_u32.pow(digits) - 1..=10_u32.pow(digits) + 1);
     for shop in (0..=100_000).chain(edges).chain([4_000_000_000, u32::MAX]) {
-        assert_eq!(written(shop, -1), format!(",{shop},null"));
+        let id = shop.to_string();
+        assert_eq!(written(shop, 50), [",", &id, ",\"0.50\""].concat());
+        // A listing without a price is -1 cent.
+        assert_eq!(written(shop, -1), [",", &id, ",null"].concat());
     }
 }

@@ -23,8 +23,7 @@ use crate::suggest::index as suggest_index;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-/// Default cap for multi-threaded exhaustive proofs so local runs scale across cores without
-/// starving other worktrees sharing the machine.
+/// Most threads an exhaustive proof uses, to leave room for other worktrees on the machine.
 const MAX_PROOF_THREADS: usize = 8;
 
 /// Thread count for multi-threaded exhaustive proofs.

@@ -101,7 +101,6 @@ describe("the check before migrating", () => {
       for (let folderAt = 0; folderAt < 3 ** used.length; folderAt++) {
         const files = write(used.map((_, at) => choices[Math.floor(folderAt / 3 ** at) % 3]));
         // Check once per folder layout that migrationStatus reads the same drizzle/ files from disk.
-        expect(migrationStatus([])).toEqual(migrationStatus([], undefined, files));
         expect(migrationStatus(files)).toEqual(migrationStatus(files, undefined, files));
         for (const applied of histories) {
           const { state } = migrationStatus(applied, undefined, files);

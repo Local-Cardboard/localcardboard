@@ -11,7 +11,7 @@ interface Comparison {
   detail: string;
 }
 
-function compare(applied: Migration[], files: readonly Migration[]): Comparison {
+function compare(applied: Migration[], files: Migration[]): Comparison {
   for (const [i, { name, hash }] of applied.entries()) {
     const file = files[i];
     if (!name) {
