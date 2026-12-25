@@ -220,8 +220,13 @@ mod tests {
         let (started_tx, started) = mpsc::channel::<&str>();
         let (release, release_rx) = mpsc::channel::<()>();
         let release_rx = Mutex::new(release_rx);
+        let (go, go_rx) = mpsc::channel::<()>();
+        let go_rx = Mutex::new(go_rx);
         let pool = Pool::new(2, 3, move |_, job: &str| {
             started_tx.send(job).unwrap();
+            if job == "quick 1" {
+                go_rx.lock().unwrap().recv().unwrap();
+            }
             if job.starts_with("slow") {
                 release_rx.lock().unwrap().recv().unwrap();
                 assert_ne!(job, "slow 1", "a slow job that panics");
@@ -234,10 +239,11 @@ mod tests {
         assert_eq!(next(), "slow 1");
         assert!(pool.submit("slow 2", true).is_ok());
         assert!(pool.submit("slow 3", true).is_ok());
-        for _ in 0..20 {
-            assert!(pool.submit("quick", false).is_ok());
-            assert_eq!(next(), "quick");
-        }
+        assert!(pool.submit("quick 1", false).is_ok());
+        assert_eq!(next(), "quick 1");
+        assert!(pool.submit("quick 2", false).is_ok());
+        go.send(()).unwrap();
+        assert_eq!(next(), "quick 2");
         release.send(()).unwrap();
         assert_eq!(next(), "slow 2");
         assert_eq!(pool.queued(), 1);
