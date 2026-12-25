@@ -243,6 +243,10 @@ create_database() {
       [ "$DB_ID" = "$planned" ] || ownership_error
       return 0
     fi
+    if [ $# = 1 ] && [ "$template" = "$KEPT_DB" ] && grep -q 'does not exist' "$error"; then
+      if DB_ID=$(in_postgres -c "$DB_ID_SQL") && [ -z "$DB_ID" ]; then forget_database; fi
+      return 1
+    fi
     if [ $# = 0 ] || ! grep -q 'is being accessed by other users' "$error"; then
       cat "$error" >&2
       # Unless Postgres made it before the error, there is nothing to keep a record of.
@@ -266,11 +270,25 @@ create_database() {
 # It takes Postgres 18, which can clone files. That needs a filesystem such as XFS or btrfs to
 # take a tenth of a second and no space. On ext4 Postgres copies the files, in a few seconds.
 CAN_CLONE=f
+SOURCE_HELD=f
+CLUSTER_ID=""
+source_cluster() {
+  CLUSTER_ID=$(in_postgres -c "SELECT system_identifier FROM pg_database, pg_control_system()
+    WHERE datname = '$SOURCE_DB'") ||
+    die "couldn't ask Postgres whether $SOURCE_DB is there (psql's error is above)"
+  [ -n "$CLUSTER_ID" ] || return 1
+  [[ "$CLUSTER_ID" =~ ^[0-9]+$ ]] ||
+    die "couldn't verify which Postgres server holds $SOURCE_DB (got '$CLUSTER_ID')"
+}
 source_version() {
   local answer
   answer=$(in_postgres -d "$SOURCE_DB" -c "SELECT version, EXISTS (SELECT FROM pg_database
         WHERE datname = '$KEPT_DB' AND shobj_description(oid, 'pg_database') = version),
-      EXISTS (SELECT FROM pg_settings WHERE name = 'file_copy_method' AND 'clone' = ANY (enumvals))
+      EXISTS (SELECT FROM pg_settings WHERE name = 'file_copy_method' AND 'clone' = ANY (enumvals)),
+      EXISTS (SELECT FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid()
+          AND (application_name = 'localcardboard-health'
+            OR backend_start < now() - interval '10 seconds'))
     FROM (SELECT concat_ws(' ', max(datid), max(d.stats_reset), max(w.stats_reset), md5(string_agg(
           concat_ws(' ', relid, n_tup_ins, n_tup_upd, n_tup_del), ',' ORDER BY relid))) AS version
       FROM pg_stat_all_tables, pg_stat_wal w, pg_stat_database d
@@ -278,11 +296,17 @@ source_version() {
         AND relid NOT IN (SELECT unnest(ARRAY[oid, reltoastrelid]) FROM pg_class WHERE relisshared
           OR relname IN ('pg_statistic', 'pg_statistic_ext_data'))) source") ||
     die "couldn't ask Postgres whether $SOURCE_DB has changed (psql's error is above)"
-  IFS='|' read -r SOURCE_VERSION KEPT CAN_CLONE <<<"$answer"
+  IFS='|' read -r SOURCE_VERSION KEPT CAN_CLONE SOURCE_HELD <<<"$answer"
 }
 # One launch at a time copies the card database, so the ones that waited for a dump can use it.
+# Kept under /tmp (not $VERIFY_HOME or $TMPDIR) and named for the Postgres cluster's system ID,
+# so checkouts with different LCB_VERIFY_HOME or PGHOST settings on the same server share one lock.
 lock_source() {
-  exec 8>"$VERIFY_HOME/$KEPT_DB.lock"
+  local dir="${LCB_VERIFY_LOCKS:-/tmp/localcardboard-verify-locks-$(id -u)}"
+  if [ ! -e "$dir" ]; then (umask 077 && mkdir -p "$dir"); fi
+  [ -d "$dir" ] && [ ! -L "$dir" ] && [ -O "$dir" ] ||
+    die "won't use lock folder $dir: expected a folder owned by $(id -un)"
+  exec 8>"$dir/$CLUSTER_ID-$KEPT_DB.lock"
   flock -n 8 && return
   say "waiting for another launch to finish copying $SOURCE_DB"
   flock 8
@@ -322,15 +346,14 @@ launch() {
   elif [ -s "$STATE" ]; then
     die "no database $DB, but an earlier run left its state: run 'cleanup', then 'launch'"
   else
-    if [ "$mode" = clone ] && ! db_exists "$SOURCE_DB"; then
-      die "no database $SOURCE_DB to copy: use --fresh (downloads the card data) or --empty"
-    fi
     if [ "$mode" = clone ]; then
+      source_cluster ||
+        die "no database $SOURCE_DB to copy: use --fresh (downloads the card data) or --empty"
       lock_source
       source_version
       if [ "$KEPT" = t ] && create_database "$KEPT_DB"; then
         say "copied $SOURCE_DB to $DB (from $KEPT_DB, as $SOURCE_DB hasn't changed since that was made)"
-      elif create_database "$SOURCE_DB"; then
+      elif [ "$SOURCE_HELD" != t ] && create_database "$SOURCE_DB"; then
         say "copied $SOURCE_DB to $DB"
       else
         say "$SOURCE_DB is in use, so launch copies it with pg_dump (1 to 1.5 minutes). Connected to it:"

@@ -38,6 +38,11 @@ case "$*" in
 *pg_stat_activity*pg_control_system*)
   case $FAKE_PG in */pg) echo 1 ;; *) echo 2 ;; esac
   exit 0 ;;
+*"SELECT system_identifier FROM pg_database"*)
+  all="$*"
+  name=\${all#*"datname = '"}
+  [ ! -d "$FAKE_PG/\${name%%"'"*}" ] || echo 1
+  exit 0 ;;
 *pg_control_system*)
   name="$*"
   name=\${name#*"datname = '"}
@@ -125,6 +130,7 @@ function checkout(path: string) {
         ...gitFixtureEnv(),
         PATH: `${bin}:${process.env.PATH}`,
         LCB_VERIFY_HOME: home,
+        LCB_VERIFY_LOCKS: join(root, "locks"),
         FAKE_PG: pg,
         ...options.env,
       },

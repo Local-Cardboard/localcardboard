@@ -43,6 +43,7 @@ case "$all" in
 *pg_stat_activity*pg_control_system*) step=server ;;
 *"CREATE DATABASE"*) step="create from $(named 'TEMPLATE "' '"')" ;;
 *"DROP DATABASE"*) step=drop ;;
+*"SELECT system_identifier FROM pg_database"*) step="look for $(named "datname = '" "'")" ;;
 *pg_control_system*) step=identity ;;
 *"FROM pg_database WHERE datname"*) step="look for $(named "datname = '" "'")" ;;
 *pg_stat_activity*) step=sessions ;;
@@ -66,7 +67,7 @@ drop)
 "source version")
   now=$(cat "$FAKE_PG/version" 2>/dev/null || echo "1 2 3 4")
   if [ "$(cat "$FAKE_PG/kept" 2>/dev/null)" = "$now" ]; then kept=t; else kept=f; fi
-  echo "$now|$kept|\${CAN_CLONE:-t}" ;;
+  echo "$now|$kept|\${CAN_CLONE:-t}|\${FAKE_HELD:-f}" ;;
 keep) named " IS '" "'" >"$FAKE_PG/kept" ;;
 plan) echo 7:8:9 ;;
 server)
@@ -79,7 +80,7 @@ identity)
 "look for the ledger") if [ -f "$FAKE_PG/ledger" ]; then echo t; else echo f; fi ;;
 "read the ledger") cat "$FAKE_PG/ledger" ;;
 "look for table "*) if [ -f "$FAKE_PG/count \${step#look for table }" ]; then echo t; else echo f; fi ;;
-"look for "*) echo 1 ;;
+"look for "*) echo "\${FAKE_CLUSTER:-1}" ;;
 sessions) if [ -f "$FAKE_PG/sessions" ]; then cat "$FAKE_PG/sessions"; fi ;;
 "count "*)
   if [ ! -f "$FAKE_PG/$step" ]; then echo "relation \\"$table\\" does not exist" >&2; exit 1; fi
@@ -210,6 +211,7 @@ export function verifier(standIns: Record<string, string> = {}) {
           PATH: `${bin}:${process.env.PATH}`,
           HOME: root,
           LCB_VERIFY_HOME: home,
+          LCB_VERIFY_LOCKS: join(pg, "locks"),
           FAKE_BIN: bin,
           FAKE_PG: pg,
           FAKE_REPO: join(checkout, "../.."),
