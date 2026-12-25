@@ -1,15 +1,8 @@
 import { spawnSync } from "node:child_process";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { evaluateLinearSkillHook } from "../../../tools/linear-skill-hook";
 
 const SKILL_BODY = [
@@ -39,7 +32,6 @@ function jsonl(entries: unknown[]): string {
 }
 
 afterEach(() => {
-  vi.unstubAllEnvs();
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -173,8 +165,6 @@ describe("linear-skill-hook", () => {
 
   it("ignores compact_boundary text in normal messages and non-message fields, and handles split reads across large chunks", () => {
     const root = setupTempProject();
-    const cacheDir = join(root, ".cache");
-    vi.stubEnv("LCB_LINEAR_SKILL_CACHE_DIR", cacheDir);
     const transcript = join(root, "edge.jsonl");
     const lines = SKILL_BODY.split("\n");
     const firstHalf = lines.slice(0, 4).join("\n");
@@ -210,79 +200,6 @@ describe("linear-skill-hook", () => {
         { type: "user", message: { content: secondHalf } },
       ]),
     );
-    expect(
-      evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })?.hookSpecificOutput
-        .permissionDecision,
-    ).toBe("deny");
-  });
-
-  it("caches large transcripts across appends and invalidates on rewrite, truncation, compaction, and skill edits", () => {
-    const root = setupTempProject();
-    const cacheDir = join(root, ".cache");
-    vi.stubEnv("LCB_LINEAR_SKILL_CACHE_DIR", cacheDir);
-    const transcript = join(root, "large.jsonl");
-    const filler = jsonl(
-      Array.from({ length: 40 }, (_, i) => ({
-        type: "assistant",
-        message: { content: `turn ${i} ${"x".repeat(2000)}` },
-      })),
-    );
-    const skillEntry = jsonl([{ type: "user", message: { content: SKILL_BODY } }]);
-    const emptyEntry = jsonl([{ type: "user", message: { content: "" } }]);
-    const sameLengthNonSkill = jsonl([
-      {
-        type: "user",
-        message: {
-          content: "y".repeat(Buffer.byteLength(skillEntry) - Buffer.byteLength(emptyEntry)),
-        },
-      },
-    ]);
-    expect(Buffer.byteLength(sameLengthNonSkill)).toBe(Buffer.byteLength(skillEntry));
-
-    // Cold scan populates the cache on >=64 KB transcripts.
-    writeFileSync(transcript, `${filler}${skillEntry}${filler}`);
-    expect(evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })).toBeNull();
-    expect(readdirSync(cacheDir).filter((f) => f.endsWith(".json"))).toHaveLength(1);
-
-    // Same-size in-place rewrite removing the skill must invalidate the cache immediately.
-    writeFileSync(transcript, `${filler}${sameLengthNonSkill}${filler}`);
-    expect(
-      evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })?.hookSpecificOutput
-        .permissionDecision,
-    ).toBe("deny");
-
-    // Append-only growth: still denied after ordinary append, allowed once skill is appended.
-    appendFileSync(transcript, jsonl([{ type: "assistant", message: { content: "more work" } }]));
-    expect(
-      evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })?.hookSpecificOutput
-        .permissionDecision,
-    ).toBe("deny");
-    appendFileSync(transcript, skillEntry);
-    expect(evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })).toBeNull();
-
-    // Appending a real compact_boundary invalidates the cached allow; re-attaching allows again.
-    appendFileSync(transcript, jsonl([{ type: "system", subtype: "compact_boundary" }]));
-    expect(
-      evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })?.hookSpecificOutput
-        .permissionDecision,
-    ).toBe("deny");
-    appendFileSync(
-      transcript,
-      jsonl([{ type: "attachment", attachment: { type: "invoked_skills", content: SKILL_BODY } }]),
-    );
-    expect(evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })).toBeNull();
-
-    // Truncating to a smaller transcript without the skill must deny.
-    writeFileSync(transcript, jsonl([{ type: "user", message: { content: "fresh short file" } }]));
-    expect(
-      evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })?.hookSpecificOutput
-        .permissionDecision,
-    ).toBe("deny");
-
-    // Editing SKILL.md invalidates the cached allow on a large transcript.
-    writeFileSync(transcript, `${filler}${skillEntry}${filler}`);
-    expect(evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })).toBeNull();
-    appendFileSync(join(root, ".agents/skills/linear/SKILL.md"), "\nNever skip this new rule.\n");
     expect(
       evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })?.hookSpecificOutput
         .permissionDecision,

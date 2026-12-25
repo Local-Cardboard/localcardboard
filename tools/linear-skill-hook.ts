@@ -1,20 +1,6 @@
 // PreToolUse hook: a Linear call runs only once the whole linear skill is in this agent's context.
-import { createHash } from "node:crypto";
-import {
-  type BigIntStats,
-  closeSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { join } from "node:path";
 
 type HookInput = {
   cwd?: string;
@@ -30,41 +16,13 @@ type HookDecision = {
   };
 };
 
-type LineProof = {
-  offset: number;
-  length: number;
-  hash: string;
-};
-
-type TranscriptCache = {
-  version: 1;
-  skillHash: string;
-  dev: string;
-  ino: string;
-  scannedSize: number;
-  headHash: string;
-  midOffset: number;
-  midHash: string;
-  tailHash: string;
-  mtimeNs: string;
-  ctimeNs: string;
-  hasSkill: boolean;
-  boundaryOffset: number;
-  missingSentinelIndex: number | null;
-  proofs: LineProof[];
-};
-
 type LineMatch = {
   lineOffset: number;
-  lineLength: number;
   afterLineOffset: number;
   bytes: Buffer;
 };
 
 const CHUNK_SIZE = 1024 * 1024;
-const SAMPLE_BYTES = 4096;
-const CACHE_MIN_BYTES = 64 * 1024;
-const DEFAULT_CACHE_DIR = join(tmpdir(), "lcb-linear-skill-hook-cache");
 const COMPACT_NEEDLE = Buffer.from("compact_boundary");
 // Printable ASCII excluding characters that JSON encoders may escape (", &, /, <, >, \).
 const SAFE_ASCII = /^[\x20\x21\x23-\x25\x27-\x2e\x30-\x3b\x3d\x3f-\x5b\x5d-\x7e]+$/;
@@ -95,10 +53,6 @@ function stripFrontmatter(text: string): string {
     .trim();
 }
 
-function sha256(data: string | Buffer): string {
-  return createHash("sha256").update(data).digest("hex");
-}
-
 function readInto(fd: number, buf: Buffer, offset: number, length: number): Buffer {
   let filled = 0;
   while (filled < length) {
@@ -107,18 +61,6 @@ function readInto(fd: number, buf: Buffer, offset: number, length: number): Buff
     filled += n;
   }
   return buf.subarray(0, length);
-}
-
-function readExact(fd: number, offset: number, length: number): Buffer {
-  return readInto(fd, Buffer.allocUnsafe(length), offset, length);
-}
-
-function hashSlice(fd: number, offset: number, length: number): string {
-  return length <= 0 ? "" : sha256(readExact(fd, offset, length));
-}
-
-function endsWithNewline(fd: number, fileSize: number): boolean {
-  return fileSize > 0 && readExact(fd, fileSize - 1, 1)[0] === 0x0a;
 }
 
 function pickSentinelIndex(required: string[], remaining: Set<number>): number {
@@ -225,7 +167,6 @@ function* candidateLinesBackward(
 
       yield {
         lineOffset: completeFileOffset + lineStart,
-        lineLength: lineEnd - lineStart,
         afterLineOffset: completeFileOffset + (nextNl === -1 ? lineEnd : nextNl + 1),
         bytes: complete.subarray(lineStart, lineEnd),
       };
@@ -233,34 +174,18 @@ function* candidateLinesBackward(
   }
 }
 
-function findLastCompactBoundary(fd: number, startOffset: number, endOffset: number): number {
-  for (const line of candidateLinesBackward(fd, startOffset, endOffset, COMPACT_NEEDLE, null)) {
-    const record = parseRecord(line.bytes);
-    if (record?.subtype === "compact_boundary") return line.afterLineOffset;
-  }
-  return startOffset;
-}
-
-type ScanOutcome = {
-  hasSkill: boolean;
-  boundaryOffset: number;
-  missingSentinelIndex: number | null;
-  proofs: LineProof[];
-};
-
 function scanRangeForSkill(
   fd: number,
   startOffset: number,
   endOffset: number,
   required: string[],
-): ScanOutcome {
+): boolean {
   const remaining = new Set<number>(required.map((_, i) => i));
   const firstSentinelIdx = pickSentinelIndex(required, remaining);
   const firstSentinelNeedle = needleForLine(required[firstSentinelIdx]!);
-  const proofs: LineProof[] = [];
+  const seenOffsets = new Set<number>();
   let boundaryOffset = startOffset;
   let foundFirstSentinel = false;
-  let earliestMatchedOffset = endOffset;
 
   // Pass 1: single backward scan from EOF looking for compact_boundary or the first sentinel.
   for (const line of candidateLinesBackward(
@@ -277,36 +202,17 @@ function scanRangeForSkill(
       break;
     }
     if (matchRecord(record, required, remaining)) {
-      proofs.push({
-        offset: line.lineOffset,
-        length: line.lineLength,
-        hash: sha256(line.bytes),
-      });
-      earliestMatchedOffset = line.lineOffset;
+      seenOffsets.add(line.lineOffset);
       if (!remaining.has(firstSentinelIdx)) foundFirstSentinel = true;
-      if (remaining.size === 0) {
-        return { hasSkill: true, boundaryOffset: startOffset, missingSentinelIndex: null, proofs };
-      }
+      if (remaining.size === 0) return true;
     }
   }
 
-  if (!foundFirstSentinel) {
-    return {
-      hasSkill: false,
-      boundaryOffset,
-      missingSentinelIndex: firstSentinelIdx,
-      proofs: [],
-    };
-  }
+  if (!foundFirstSentinel) return false;
 
-  // Split-read fallback: the first sentinel matched, but other required lines were not on that
-  // entry. Locate the real compact_boundary before earliestMatchedOffset, then search [boundary, end)
-  // for each remaining sentinel until either all match or one is proven absent.
-  if (boundaryOffset === startOffset && earliestMatchedOffset > startOffset) {
-    boundaryOffset = findLastCompactBoundary(fd, startOffset, earliestMatchedOffset);
-  }
-  const seenOffsets = new Set(proofs.map((p) => p.offset));
-
+  // Split-read fallback: Pass 1 walked back to boundaryOffset (or startOffset if no compaction),
+  // so search [boundaryOffset, endOffset) for each remaining sentinel until all match or one is
+  // proven absent.
   while (remaining.size > 0) {
     const sentinelIdx = pickSentinelIndex(required, remaining);
     const sentinel = required[sentinelIdx]!;
@@ -328,136 +234,13 @@ function scanRangeForSkill(
       if (!record || record.subtype === "compact_boundary") continue;
       if (matchRecord(record, required, remaining)) {
         seenOffsets.add(line.lineOffset);
-        proofs.push({
-          offset: line.lineOffset,
-          length: line.lineLength,
-          hash: sha256(line.bytes),
-        });
-        if (remaining.size === 0) {
-          return { hasSkill: true, boundaryOffset, missingSentinelIndex: null, proofs };
-        }
+        if (remaining.size === 0) return true;
       }
     }
-    if (remaining.has(sentinelIdx)) {
-      return {
-        hasSkill: false,
-        boundaryOffset,
-        missingSentinelIndex: sentinelIdx,
-        proofs: [],
-      };
-    }
+    if (remaining.has(sentinelIdx)) return false;
   }
 
-  return { hasSkill: true, boundaryOffset, missingSentinelIndex: null, proofs };
-}
-
-function cacheDir(): string {
-  return process.env.LCB_LINEAR_SKILL_CACHE_DIR || DEFAULT_CACHE_DIR;
-}
-
-function cachePathFor(transcriptPath: string): string {
-  return join(cacheDir(), `${sha256(resolve(transcriptPath)).slice(0, 32)}.json`);
-}
-
-function readCache(cachePath: string): TranscriptCache | null {
-  try {
-    const parsed = JSON.parse(readFileSync(cachePath, "utf8")) as Partial<TranscriptCache>;
-    if (
-      parsed.version !== 1 ||
-      typeof parsed.skillHash !== "string" ||
-      typeof parsed.dev !== "string" ||
-      typeof parsed.ino !== "string" ||
-      typeof parsed.scannedSize !== "number" ||
-      typeof parsed.headHash !== "string" ||
-      typeof parsed.midOffset !== "number" ||
-      typeof parsed.midHash !== "string" ||
-      typeof parsed.tailHash !== "string" ||
-      typeof parsed.mtimeNs !== "string" ||
-      typeof parsed.ctimeNs !== "string" ||
-      typeof parsed.hasSkill !== "boolean" ||
-      typeof parsed.boundaryOffset !== "number" ||
-      (parsed.missingSentinelIndex !== null && typeof parsed.missingSentinelIndex !== "number") ||
-      !Array.isArray(parsed.proofs)
-    ) {
-      return null;
-    }
-    return parsed as TranscriptCache;
-  } catch {
-    return null;
-  }
-}
-
-function writeCache(cachePath: string, entry: TranscriptCache): void {
-  const tmpPath = `${cachePath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  try {
-    mkdirSync(cacheDir(), { recursive: true });
-    writeFileSync(tmpPath, JSON.stringify(entry));
-    renameSync(tmpPath, cachePath);
-  } catch {
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // Cache failures are harmless; the hook falls back to direct scanning.
-    }
-  }
-}
-
-function verifyPrefixAndProofs(fd: number, fileSize: number, cached: TranscriptCache): boolean {
-  if (cached.scannedSize <= 0 || cached.scannedSize > fileSize) return false;
-  const headLen = Math.min(SAMPLE_BYTES, cached.scannedSize);
-  if (hashSlice(fd, 0, headLen) !== cached.headHash) return false;
-  const midLen = Math.min(SAMPLE_BYTES, Math.max(0, cached.scannedSize - cached.midOffset));
-  if (hashSlice(fd, cached.midOffset, midLen) !== cached.midHash) return false;
-  const tailStart = Math.max(0, cached.scannedSize - SAMPLE_BYTES);
-  if (hashSlice(fd, tailStart, cached.scannedSize - tailStart) !== cached.tailHash) return false;
-  if (cached.hasSkill) {
-    if (cached.proofs.length === 0) return false;
-    for (const proof of cached.proofs) {
-      if (
-        !proof ||
-        typeof proof.offset !== "number" ||
-        typeof proof.length !== "number" ||
-        typeof proof.hash !== "string" ||
-        proof.offset < 0 ||
-        proof.length <= 0 ||
-        proof.offset + proof.length > cached.scannedSize
-      ) {
-        return false;
-      }
-      if (hashSlice(fd, proof.offset, proof.length) !== proof.hash) return false;
-    }
-  }
   return true;
-}
-
-function buildCacheEntry(
-  fd: number,
-  stat: BigIntStats,
-  skillHash: string,
-  scannedSize: number,
-  outcome: ScanOutcome,
-): TranscriptCache {
-  const headLen = Math.min(SAMPLE_BYTES, scannedSize);
-  const midOffset = Math.floor(scannedSize / 2);
-  const midLen = Math.min(SAMPLE_BYTES, Math.max(0, scannedSize - midOffset));
-  const tailStart = Math.max(0, scannedSize - SAMPLE_BYTES);
-  return {
-    version: 1,
-    skillHash,
-    dev: stat.dev.toString(),
-    ino: stat.ino.toString(),
-    scannedSize,
-    headHash: hashSlice(fd, 0, headLen),
-    midOffset,
-    midHash: hashSlice(fd, midOffset, midLen),
-    tailHash: hashSlice(fd, tailStart, scannedSize - tailStart),
-    mtimeNs: stat.mtimeNs.toString(),
-    ctimeNs: stat.ctimeNs.toString(),
-    hasSkill: outcome.hasSkill,
-    boundaryOffset: outcome.boundaryOffset,
-    missingSentinelIndex: outcome.missingSentinelIndex,
-    proofs: outcome.proofs,
-  };
 }
 
 function hasFullSkillInFile(transcriptPath: string, skillBody: string): boolean {
@@ -473,123 +256,9 @@ function hasFullSkillInFile(transcriptPath: string, skillBody: string): boolean 
 
   const fd = openSync(transcriptPath, "r");
   try {
-    const stat = fstatSync(fd, { bigint: true });
-    const fileSize = Number(stat.size);
+    const fileSize = fstatSync(fd).size;
     if (fileSize === 0) return false;
-
-    if (fileSize < CACHE_MIN_BYTES) {
-      return scanRangeForSkill(fd, 0, fileSize, required).hasSkill;
-    }
-
-    const skillHash = sha256(skillBody);
-    const cachePath = cachePathFor(transcriptPath);
-    const cached = readCache(cachePath);
-    const dev = stat.dev.toString();
-    const ino = stat.ino.toString();
-    const mtimeNs = stat.mtimeNs.toString();
-    const ctimeNs = stat.ctimeNs.toString();
-
-    if (
-      cached &&
-      cached.skillHash === skillHash &&
-      cached.dev === dev &&
-      cached.ino === ino &&
-      cached.scannedSize <= fileSize
-    ) {
-      // Exact unchanged file hit.
-      if (
-        cached.scannedSize === fileSize &&
-        cached.mtimeNs === mtimeNs &&
-        cached.ctimeNs === ctimeNs &&
-        verifyPrefixAndProofs(fd, fileSize, cached)
-      ) {
-        return cached.hasSkill;
-      }
-
-      // Append-only growth: inspect only the newly appended bytes [cached.scannedSize, fileSize).
-      if (fileSize > cached.scannedSize && verifyPrefixAndProofs(fd, fileSize, cached)) {
-        if (cached.hasSkill) {
-          const deltaBoundary = findLastCompactBoundary(fd, cached.scannedSize, fileSize);
-          const outcome: ScanOutcome =
-            deltaBoundary === cached.scannedSize
-              ? {
-                  hasSkill: true,
-                  boundaryOffset: cached.boundaryOffset,
-                  missingSentinelIndex: null,
-                  proofs: cached.proofs,
-                }
-              : scanRangeForSkill(fd, deltaBoundary, fileSize, required);
-          if (endsWithNewline(fd, fileSize)) {
-            writeCache(cachePath, buildCacheEntry(fd, stat, skillHash, fileSize, outcome));
-          }
-          return outcome.hasSkill;
-        }
-
-        // Previously denied: check whether the proven-missing sentinel appeared in the appended delta.
-        const sentinelIdx = cached.missingSentinelIndex;
-        if (
-          sentinelIdx !== null &&
-          sentinelIdx >= 0 &&
-          sentinelIdx < required.length &&
-          SAFE_ASCII.test(required[sentinelIdx]!)
-        ) {
-          const sentinelNeedle = needleForLine(required[sentinelIdx]!);
-          let deltaBoundary = cached.scannedSize;
-          let sentinelAppeared = false;
-          for (const line of candidateLinesBackward(
-            fd,
-            cached.scannedSize,
-            fileSize,
-            COMPACT_NEEDLE,
-            sentinelNeedle,
-          )) {
-            const record = parseRecord(line.bytes);
-            if (!record) continue;
-            if (record.subtype === "compact_boundary") {
-              deltaBoundary = line.afterLineOffset;
-              break;
-            }
-            const check = new Set([sentinelIdx]);
-            if (matchRecord(record, required, check)) {
-              sentinelAppeared = true;
-              break;
-            }
-          }
-
-          if (!sentinelAppeared) {
-            const outcome: ScanOutcome = {
-              hasSkill: false,
-              boundaryOffset:
-                deltaBoundary > cached.scannedSize ? deltaBoundary : cached.boundaryOffset,
-              missingSentinelIndex: sentinelIdx,
-              proofs: [],
-            };
-            if (endsWithNewline(fd, fileSize)) {
-              writeCache(cachePath, buildCacheEntry(fd, stat, skillHash, fileSize, outcome));
-            }
-            return false;
-          }
-
-          // Sentinel appeared in the delta: check the delta first (99.9% full skill is right there),
-          // falling back to [cached.boundaryOffset, fileSize) only for a split read across scannedSize.
-          let outcome = scanRangeForSkill(fd, deltaBoundary, fileSize, required);
-          if (!outcome.hasSkill && deltaBoundary === cached.scannedSize) {
-            outcome = scanRangeForSkill(fd, cached.boundaryOffset, fileSize, required);
-          }
-          if (endsWithNewline(fd, fileSize)) {
-            writeCache(cachePath, buildCacheEntry(fd, stat, skillHash, fileSize, outcome));
-          }
-          return outcome.hasSkill;
-        }
-      }
-    }
-
-    // Cold scan or invalidated cache.
-    const outcome = scanRangeForSkill(fd, 0, fileSize, required);
-    if (endsWithNewline(fd, fileSize)) {
-      writeCache(cachePath, buildCacheEntry(fd, stat, skillHash, fileSize, outcome));
-    }
-    return outcome.hasSkill;
+    return scanRangeForSkill(fd, 0, fileSize, required);
   } finally {
     closeSync(fd);
   }
