@@ -120,7 +120,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     const stop = new AbortController();
     asking.current = stop;
     // Stepping quickly passes several printings. Ask only for the one it stops on.
-    const timer = setTimeout(() => void load(stop.signal), attempt === 0 && !printing ? 0 : 80);
+    const timer = setTimeout(() => void load(stop.signal), attempt === 0 ? 0 : 80);
     return () => {
       clearTimeout(timer);
       stop.abort();
