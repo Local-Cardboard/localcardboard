@@ -55,7 +55,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "input=$(cat); case \"$input\" in *apps/web/*|*apps\\\\/web\\\\/*) cd \"$CLAUDE_PROJECT_DIR\" && printf '%s' \"$input\" | node apps/web/scripts/ds-validate.ts --hook ;; esac",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && node apps/web/scripts/ds-validate.ts --hook",
             "timeout": 30
           }
         ]

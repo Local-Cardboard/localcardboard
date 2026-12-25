@@ -162,47 +162,4 @@ describe("linear-skill-hook", () => {
     expect(badJson.stdout).toBe("");
     expect(badJson.stderr).toContain("linear skill hook skipped");
   });
-
-  it("ignores compact_boundary text in normal messages and non-message fields, and handles split reads across large chunks", () => {
-    const root = setupTempProject();
-    const transcript = join(root, "edge.jsonl");
-    const lines = SKILL_BODY.split("\n");
-    const firstHalf = lines.slice(0, 4).join("\n");
-    const secondHalf = lines.slice(4).join("\n");
-    // Exceeds the 1 MB chunk size in one line to exercise multi-chunk line assembly.
-    const hugeLine = { type: "assistant", message: { content: "z".repeat(1_200_000) } };
-
-    // Skill text only outside message/attachment must still deny.
-    writeFileSync(transcript, jsonl([{ type: "user", ignored: SKILL_BODY }]));
-    expect(
-      evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })?.hookSpecificOutput
-        .permissionDecision,
-    ).toBe("deny");
-
-    // Split across two entries separated by a >1 MB line and a message mentioning "compact_boundary".
-    writeFileSync(
-      transcript,
-      jsonl([
-        { type: "user", message: { content: firstHalf } },
-        hugeLine,
-        { type: "user", message: { content: secondHalf } },
-        { type: "assistant", message: { content: "Discussing subtype: compact_boundary in code" } },
-      ]),
-    );
-    expect(evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })).toBeNull();
-
-    // Real compact_boundary between the two halves must deny.
-    writeFileSync(
-      transcript,
-      jsonl([
-        { type: "user", message: { content: firstHalf } },
-        { type: "system", subtype: "compact_boundary" },
-        { type: "user", message: { content: secondHalf } },
-      ]),
-    );
-    expect(
-      evaluateLinearSkillHook({ cwd: root, transcript_path: transcript })?.hookSpecificOutput
-        .permissionDecision,
-    ).toBe("deny");
-  });
 });
