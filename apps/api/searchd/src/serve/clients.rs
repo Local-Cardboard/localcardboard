@@ -193,6 +193,9 @@ fn write_some(mut stream: &UnixStream, bytes: &[u8]) -> io::Result<usize> {
 struct Clients {
     state: Arc<State>,
     pool: Pool<Job>,
+    /// As many workers again, for the jobs `handle::is_slow` finds. They can't keep the others
+    /// waiting, and have as many workers as if they were alone.
+    slow_pool: Pool<Job>,
     replies: Replies,
     clients: HashMap<Token, Client>,
     /// What a read lands in on its way to a client's inbox.
@@ -217,7 +220,7 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
         tx,
         waker: Arc::new(Waker::new(poll.registry(), WAKER)?),
     };
-    let pool = {
+    let pool = || {
         let (state, replies) = (state.clone(), replies.clone());
         Pool::new(state.threads, state.max_queue, move |_, job: Job| {
             let reply = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -226,11 +229,13 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
             .unwrap_or_else(|_| error_reply(job.req.get("id"), "internal error", ""));
             state.served.fetch_add(1, Ordering::Relaxed);
             replies.send(job.to, reply);
-        })?
+        })
     };
+    let (pool, slow_pool) = (pool()?, pool()?);
     let mut clients = Clients {
         state: state.clone(),
         pool,
+        slow_pool,
         replies,
         clients: HashMap::new(),
         chunk: vec![0; 16 << 10].into(),
@@ -281,6 +286,7 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
     }
     clients.clients.clear();
     clients.pool.stop();
+    clients.slow_pool.stop();
     Ok(())
 }
 
@@ -445,13 +451,17 @@ impl Clients {
             }
             _ => {
                 let queued = Instant::now();
-                let slow = handle::is_slow(&req);
+                let pool = if handle::is_slow(&req) {
+                    &self.slow_pool
+                } else {
+                    &self.pool
+                };
                 let job = Job {
                     to: token,
                     req,
                     queued,
                 };
-                match self.pool.submit(job, slow) {
+                match pool.submit(job) {
                     Ok(()) => self.wait_on(token),
                     Err(Busy(job)) => self.answer(
                         token,
@@ -492,7 +502,7 @@ impl Clients {
                 write!(
                     out,
                     ",\"queueLen\":{},\"maxQueue\":{},\"builtAtMs\":{},\"stockAtMs\":{}",
-                    self.pool.queued(),
+                    self.pool.queued() + self.slow_pool.queued(),
                     self.state.max_queue,
                     json_ms(loaded.built_at_ms),
                     json_ms(loaded.stock_at_ms),

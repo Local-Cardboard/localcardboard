@@ -6,9 +6,4 @@ DaemonPool.cfg	NoLostWake	a job is handed over without a word	THEN woken \cup {w
 DaemonPool.cfg	NoLostWake	a stop wakes nobody	woken' = {w \in Workers : at[w] = "asleep"}	woken' = woken
 DaemonPool.cfg	RunOnce	a job stays with its worker	handed' = [handed EXCEPT ![w] = NoJob]	handed' = handed
 DaemonPool.cfg	RunOnce	a stop forgets the queue	cleared' = cleared \cup Members(queue)	cleared' = cleared
-DaemonPool.cfg	Liveness	a worker ends while jobs wait	job == IF handed[w] # NoJob THEN handed[w]	job == IF stopping THEN NoJob ELSE IF handed[w] # NoJob THEN handed[w]
-DaemonPool.cfg	SlowCounted	a slow job goes to any idle worker	IF idle # <<>> /\ MayRun(next, slowOn)	IF idle # <<>>
-DaemonPool.cfg	SlowCounted	a slow job ends and still counts	LET on == IF w \in uncounted THEN slowOn - 1 ELSE slowOn	LET on == slowOn
-DaemonPool.cfg	NoIdleWait	a slow job at the head holds up the queue	may == {i \in 1..Len(queue) : MayRun(queue[i], on)}	may == {i \in 1..Len(queue) : i = 1 /\ MayRun(queue[i], on)}
-DaemonPool.cfg	NoIdleWait	a worker looks before it takes its slow job off the count	may == {i \in 1..Len(queue) : MayRun(queue[i], on)}	may == {i \in 1..Len(queue) : MayRun(queue[i], slowOn)}
-DaemonPoolOne.cfg	Liveness	a lone worker leaves slow jobs waiting	THEN Cardinality(Workers) - 1 ELSE 1	THEN Cardinality(Workers) - 1 ELSE 0
+DaemonPool.cfg	Liveness	a worker ends while jobs wait	LET job == IF handed[w] # NoJob THEN handed[w]	LET job == IF stopping THEN NoJob ELSE IF handed[w] # NoJob THEN handed[w]
