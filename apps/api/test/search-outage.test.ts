@@ -14,6 +14,7 @@ import { GET as suggest } from "@/app/api/suggest/route";
 import { closeDbs, getDb } from "@/db/client";
 import { causeWithCode, DeadlineExceeded, readsBefore } from "@/db/query";
 import { closeSearchDaemons, DaemonUnavailable } from "@/db/search/daemon-client";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { inContract } from "./contract-check";
 import { hasRealPostgres } from "./db";
 import { privateLatitude, privatePlace } from "./fixtures";
@@ -114,6 +115,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  resetDeckSubmissions();
   await resetSearchClients();
 });
 

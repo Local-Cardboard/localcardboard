@@ -21,6 +21,7 @@ import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { MADE_UP_SOURCE } from "@/db/stock";
 import { cardKey, isOfCard, isOfCards, isShown } from "@/db/shown-printings";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import type { CardResponse, ShopsResponse } from "@/lib/contract";
 import { checkDeck } from "@/lib/deck/check";
 import type { DeckList } from "@/lib/deck/deck-list";
@@ -110,7 +111,10 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
   beforeEach(() => {
     vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
-    return () => vi.unstubAllEnvs();
+    return () => {
+      vi.unstubAllEnvs();
+      resetDeckSubmissions();
+    };
   });
 
   async function onPostgres<T>(work: () => Promise<T>): Promise<T> {

@@ -12,6 +12,7 @@ import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { answerShops } from "@/db/shops-endpoint";
 import { RESPONSES, type Refusal } from "@/lib/contract";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
+import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { moneyFromCents } from "@/lib/money";
 import { findPlaces } from "@/lib/photon";
 import { answerPlaces } from "@/lib/places-endpoint";
@@ -24,6 +25,7 @@ import { inContract } from "../contract-check";
 import { runs } from "./runs";
 
 afterEach(() => {
+  resetDeckSubmissions();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
