@@ -154,6 +154,57 @@ describe.skipIf(daemonAvailability.skip)(
         expect((await running.ask({ op: "ping" })).generation).toBe(after.generation);
       });
 
+      // lcb-verify.sh records its first snapshot itself, so that publishing doesn't build it again.
+      it.each([
+        { start: "an import waits", published: 7 },
+        { start: "nothing was ever published", published: 0 },
+      ])(
+        "leaves the rows that lcb-verify.sh's own record does when $start",
+        async ({ published }) => {
+          const script = readFileSync("src/tools/lcb-verify.sh", "utf8");
+          const record = /in_db -c "(UPDATE search_publication SET published_revision[^"]+)"/.exec(
+            script,
+          );
+          expect(record, "the UPDATE in lcb-verify.sh").not.toBeNull();
+          const was = published ? running.checkedGeneration() : "";
+          const begin = async () => {
+            await database.rows(sql`DELETE FROM import_run WHERE source = 'route-test'`);
+            await database.rows(sql`INSERT INTO import_run
+            (source, status, started_at, finished_at, search_revision, counts)
+            SELECT 'route-test', 'succeeded', now(), now(), revision, '{}'
+            FROM generate_series(7, 8) revision`);
+            await database.rows(sql`DELETE FROM search_publication`);
+            await database.rows(sql`INSERT INTO search_publication
+              (id, revision, full_revision, published_revision, generation)
+              VALUES (1, 8, 7, ${published}, NULLIF(${was}, ''))`);
+          };
+          // Whole rows, so a column added later is compared too. Only the time of day may differ.
+          const left = () =>
+            database.rows(sql`SELECT to_jsonb(p) AS row FROM search_publication p
+            UNION ALL (SELECT to_jsonb(r) - 'id' - 'started_at' - 'finished_at'
+              || jsonb_build_object('published_at', r.published_at IS NOT NULL)
+              FROM import_run r WHERE source = 'route-test' ORDER BY search_revision)`);
+          try {
+            await begin();
+            const { generation } = JSON.parse((await publish()).stdout) as { generation: string };
+            const byPublisher = await left();
+            await begin();
+            const values: Record<string, string> = {
+              pub_rev: "8",
+              pub_pub: String(published),
+              pub_gen: was,
+              served: generation,
+            };
+            await database.rows(
+              sql.raw(record![1]!.replace(/\$(\w+)/g, (_, name: string) => values[name]!)),
+            );
+            expect(await left()).toEqual(byPublisher);
+          } finally {
+            await database.rows(sql`DELETE FROM import_run WHERE source = 'route-test'`);
+          }
+        },
+      );
+
       it("keeps a standby on the installed file for stock and full builds, and repairs it on idle", async () => {
         const standby = await startSearchDaemon(running.binary, "lcb-standby-");
         try {

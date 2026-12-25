@@ -97,7 +97,7 @@ Run `$V doctor` after a failure. Relaunch keeps a verified copy, uses the flags 
 
 ### API server
 
-Build with `$V web prod` and rebuild on `STALE`. Use this local production build of the API for all timings and for HTTP checks unless the recipe specifies dev. Read `BASE` from doctor's `prod site` line and `RUN` from `run folder` for the journey examples.
+Build with `$V web prod` and run it again on `STALE`. It reuses this run's build while the source, bundled data and build settings are unchanged. Use `$V web prod --force` for a fresh build, for example to time one or after adding an `.env` file, which it doesn't check. Use this local production build of the API for all timings and for HTTP checks unless the recipe specifies dev. Read `BASE` from doctor's `prod site` line and `RUN` from `run folder` for the journey examples.
 
 The suggestion benchmark also overwrites `apps/api/.next`. Run `$V web stop` before `$V run bench -- npm run bench:suggest`, then rebuild.
 

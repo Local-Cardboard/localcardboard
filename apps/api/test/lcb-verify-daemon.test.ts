@@ -565,3 +565,123 @@ describe.runIf(linux)("lcb-verify env", () => {
     expect(env.out).toContain(`NOT OURS: pid ${other.pid}`);
   });
 });
+
+const SNAPSHOT_DAEMON = `#!/usr/bin/env node
+const fs = require("node:fs");
+const net = require("node:net");
+const snap = process.argv[process.argv.indexOf("--snapshot") + 1];
+const path = process.argv[process.argv.indexOf("--socket") + 1];
+const generation = JSON.parse(fs.readFileSync(snap, "utf8")).generation;
+let served = 0;
+const serve = () => net.createServer((conn) => {
+  let got = Buffer.alloc(0);
+  conn.on("data", (chunk) => {
+    got = Buffer.concat([got, chunk]);
+    while (got.length >= 4 && got.length >= 4 + got.readUInt32LE(0)) {
+      const req = JSON.parse(got.toString("utf8", 4, 4 + got.readUInt32LE(0)));
+      got = got.subarray(4 + got.readUInt32LE(0));
+      const fields = req.op === "stats" ? { pid: process.pid, snapshotBytes: 1048576, served } : {};
+      const reply = { id: req.id, ok: true, ...fields, generation };
+      const body = Buffer.from(JSON.stringify(reply));
+      const head = Buffer.alloc(4);
+      head.writeUInt32LE(body.length);
+      served++;
+      conn.write(Buffer.concat([head, body]));
+    }
+  });
+}).listen(path);
+net.connect({ path })
+  .on("connect", () => process.exit(1))
+  .on("error", () => { fs.rmSync(path, { force: true }); serve(); });
+`;
+
+describe.runIf(linux)("lcb-verify's single-build publication", () => {
+  const OLD_GEN = "a".repeat(64);
+  const BUILT_GEN = "b".repeat(64);
+
+  function snapshotHarness() {
+    const harness = verificationCheckout({
+      psql: `#!/bin/sh
+sql="$*"
+case "$sql" in
+*"SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))"*"FROM search_publication WHERE id = 1"*) cat "$FAKE_PG/pub_row" ;;
+*"UPDATE search_publication"*) [ ! -e "$FAKE_PG/update_fails" ] || exit 1; printf '%s' "$sql" | tr '\n' ' ' >>"$FAKE_PG/sql_updates"; printf '\n' >>"$FAKE_PG/sql_updates" ;;
+*) echo 1 ;;
+esac
+`,
+      npm: `#!/bin/sh
+echo "$*" >>"$FAKE_PG/npm_calls"
+if [ "$3" = searchd:snapshot ]; then
+  printf '%s' '{"generation":"${BUILT_GEN}"}' >"$6"
+  # An import during the build. Only what was there before the build may be recorded.
+  echo "9|9|${"c".repeat(64)}" >"$FAKE_PG/pub_row"
+fi
+`,
+      npx: "#!/bin/sh\nexit 1\n",
+    });
+    mkdirSync(harness.pg, { recursive: true });
+    for (const file of ["card-database-tests.mjs", "call.mjs"]) {
+      copyFileSync(
+        new URL(`../src/tools/${file}`, import.meta.url),
+        join(harness.checkout, "src/tools", file),
+      );
+    }
+    const bin = join(harness.checkout, "searchd/target/release/lcb-search");
+    mkdirSync(dirname(bin), { recursive: true });
+    writeFileSync(bin, SNAPSHOT_DAEMON, { mode: 0o755 });
+    const npmCalls = () =>
+      existsSync(join(harness.pg, "npm_calls"))
+        ? readFileSync(join(harness.pg, "npm_calls"), "utf8").trim().split("\n")
+        : [];
+    const sqlUpdates = () =>
+      existsSync(join(harness.pg, "sql_updates"))
+        ? readFileSync(join(harness.pg, "sql_updates"), "utf8").trim().split("\n")
+        : [];
+    return { harness, npmCalls, sqlUpdates };
+  }
+
+  it("leaves the first record to the publisher when its own fails", () => {
+    const { harness, npmCalls, sqlUpdates } = snapshotHarness();
+    writeFileSync(join(harness.pg, "pub_row"), `4|3|${OLD_GEN}\n`);
+    writeFileSync(join(harness.pg, "update_fails"), "");
+    try {
+      const start = harness.verify("daemon", "start");
+      expect(start.code, start.out).toBe(0);
+      expect(sqlUpdates()).toEqual([]);
+      expect(npmCalls().filter((line) => line.includes("run -s searchd:publish"))).toHaveLength(1);
+    } finally {
+      harness.verify("daemon", "stop");
+      harness.cleanup();
+    }
+  });
+
+  it.each([
+    { state: "already published", row: `3|3|${OLD_GEN}\n`, was: OLD_GEN },
+    { state: "waiting to be published", row: `4|3|${OLD_GEN}\n`, was: OLD_GEN },
+    { state: "never published", row: "1|0|\n", was: "" },
+  ])("builds and records its own snapshot when the copy's data was $state", ({ row, was }) => {
+    const { harness, npmCalls, sqlUpdates } = snapshotHarness();
+    writeFileSync(join(harness.pg, "pub_row"), row);
+    const [revision, published] = row.split("|");
+    try {
+      const start = harness.verify("daemon", "start");
+      expect(start.code, start.out).toBe(0);
+      expect(start.out).toContain(`snapshot generation ${BUILT_GEN}`);
+      expect(npmCalls().filter((line) => line.includes("run -s searchd:snapshot"))).toHaveLength(1);
+      expect(npmCalls().filter((line) => line.includes("run -s searchd:publish"))).toHaveLength(1);
+      expect(sqlUpdates()).toHaveLength(1);
+      expect(sqlUpdates()[0]).toContain(
+        `published_revision = ${revision}, generation = '${BUILT_GEN}'`,
+      );
+      expect(sqlUpdates()[0]).toMatch(
+        new RegExp(
+          `published_revision = ${published}\\s+AND generation IS NOT DISTINCT FROM NULLIF\\('${was}', ''\\)`,
+        ),
+      );
+      expect(sqlUpdates()[0]).toContain("pg_try_advisory_xact_lock");
+    } finally {
+      harness.verify("daemon", "stop");
+      harness.cleanup();
+    }
+  });
+});

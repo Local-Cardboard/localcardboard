@@ -120,6 +120,22 @@ web_alive() { runs_from_checkout "$(state WEB_PID)"; }
 daemon_alive() { runs_from_checkout "$(state DAEMON_PID)"; }
 uses_daemon() { [ "$(state SEARCH_VIA)" = daemon ]; }
 
+# Sleeps in short steps first (50 ms -> 100 ms -> 200 ms) so quick startups and exits
+# avoid full-second polling delays while keeping the same total timeout budget.
+sleep_backoff() {
+  local elapsed_ms=$1
+  if [ "$elapsed_ms" -lt 500 ]; then
+    sleep 0.05
+    REPLY=50
+  elif [ "$elapsed_ms" -lt 1500 ]; then
+    sleep 0.1
+    REPLY=100
+  else
+    sleep 0.2
+    REPLY=200
+  fi
+}
+
 # Starts a command in a session of its own, whose leader writes its PID before becoming
 # the command, so cleanup can stop that whole process group and nothing else. Every
 # output goes to the log: a copy of this script's stdout left open would keep a pipe
@@ -132,11 +148,11 @@ spawn() {
     cd "$ROOT"
     PID_FILE="$pid_file" exec setsid nohup sh -c 'echo $$ >"$PID_FILE"; exec "$@"' sh "$@"
   ) >"$log" 2>&1 </dev/null 9<&- &
-  local waited=0
+  local elapsed_ms=0
   until [ -s "$pid_file" ]; do
-    sleep 0.2
-    waited=$((waited + 1))
-    [ "$waited" -lt 50 ] || die "couldn't start $(basename "$log" .log): see $log"
+    sleep_backoff "$elapsed_ms"
+    elapsed_ms=$((elapsed_ms + REPLY))
+    [ "$elapsed_ms" -lt 10000 ] || die "couldn't start $(basename "$log" .log): see $log"
   done
   cat "$pid_file"
   rm -f "$pid_file"
@@ -144,10 +160,10 @@ spawn() {
 
 stop_group() {
   kill -TERM -- "-$1" 2>/dev/null || true
-  local waited=0
-  while pgrep -g "$1" >/dev/null && [ "$waited" -lt 50 ]; do
-    sleep 0.2
-    waited=$((waited + 1))
+  local elapsed_ms=0
+  while pgrep -g "$1" >/dev/null && [ "$elapsed_ms" -lt 10000 ]; do
+    sleep_backoff "$elapsed_ms"
+    elapsed_ms=$((elapsed_ms + REPLY))
   done
   if pgrep -g "$1" >/dev/null; then
     kill -KILL -- "-$1" 2>/dev/null || true
@@ -450,6 +466,15 @@ free_port() {
     tryNext();' "$@"
 }
 
+NEXT_CMD=()
+resolve_next() {
+  if [ -x "$CHECKOUT/node_modules/.bin/next" ]; then
+    NEXT_CMD=("$CHECKOUT/node_modules/.bin/next")
+  else
+    NEXT_CMD=(npx next)
+  fi
+}
+
 start_site() {
   command -v ss >/dev/null || die "checking the site's port needs ss from iproute2"
   local mode=$1 pair setting_names=()
@@ -458,6 +483,7 @@ start_site() {
   local next=dev
   [ "$mode" = dev ] || next=start
   app_env
+  resolve_next
   set_state WEB_MODE "$mode"
   set_state WEB_SETTING_NAMES "${setting_names[*]}"
   if [[ " ${setting_names[*]} " == *" LCB_SEARCH_SOCKET "* ]]; then
@@ -470,7 +496,7 @@ start_site() {
   while :; do
     port=$(free_port "$old_port" "${tried[@]}")
     [ -z "$old_port" ] || [ "$port" = "$old_port" ] || say "port $old_port is taken, so the site moves to $port"
-    set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" npx next "$next" -H 127.0.0.1 -p "$port")"
+    set_state WEB_PID "$(spawn "$RUN_DIR/web.log" env "${APP_ENV[@]}" "$@" "${NEXT_CMD[@]}" "$next" -H 127.0.0.1 -p "$port")"
     set_state WEB_PORT "$port"
     site_answers "$port" 120 && break
     if web_alive || ! grep -q EADDRINUSE "$RUN_DIR/web.log"; then
@@ -514,7 +540,7 @@ site_listens_on() {
 }
 
 site_answers() {
-  local port=$1 tries=${2:-1} code
+  local port=$1 wait_seconds=${2:-0} code elapsed_ms=0
   while :; do
     if site_listens_on "$port"; then
       code=$(curl -qs --noproxy 127.0.0.1 -o /dev/null -w '%{http_code}' --max-time 60 "http://127.0.0.1:$port/api/suggest?q=") || true
@@ -522,9 +548,9 @@ site_answers() {
         site_listens_on "$port" && return 0
       fi
     fi
-    tries=$((tries - 1))
-    [ "$tries" -gt 0 ] && web_alive || return 1
-    sleep 1
+    [ "$elapsed_ms" -lt $((wait_seconds * 1000)) ] && web_alive || return 1
+    sleep_backoff "$elapsed_ms"
+    elapsed_ms=$((elapsed_ms + REPLY))
   done
 }
 
@@ -567,18 +593,28 @@ web() {
     web_status
     ;;
   prod)
-    [ $# -eq 1 ] || die "web prod takes nothing more"
+    local force=0
+    if [ "${2:-}" = --force ] && [ $# -eq 2 ]; then
+      force=1
+    elif [ $# -ne 1 ]; then
+      die "web prod takes only --force"
+    fi
     need_launch
     stop_web
-    say "building the production site"
-    set_state BUILD_ID ""
-    local inputs
-    inputs=$(build_inputs)
-    app_env
-    (cd "$ROOT" && env "${APP_ENV[@]}" npx next build) >"$RUN_DIR/build.log" 2>&1 ||
-      die "next build failed: see $RUN_DIR/build.log"
-    set_state BUILD_ID "$(cat "$ROOT/.next/BUILD_ID")"
-    set_state BUILD_INPUTS "$inputs"
+    if [ "$force" = 0 ] && [ -f "$ROOT/.next/BUILD_ID" ] && [ -z "$(stale_build)" ]; then
+      say "reusing current production build in $ROOT/.next"
+    else
+      say "building the production site"
+      set_state BUILD_ID ""
+      local inputs
+      inputs=$(build_inputs)
+      app_env
+      resolve_next
+      (cd "$ROOT" && env "${APP_ENV[@]}" "${NEXT_CMD[@]}" build) >"$RUN_DIR/build.log" 2>&1 ||
+        die "next build failed: see $RUN_DIR/build.log"
+      set_state BUILD_ID "$(cat "$ROOT/.next/BUILD_ID")"
+      set_state BUILD_INPUTS "$inputs"
+    fi
     start_site prod
     ;;
   dev)
@@ -662,23 +698,37 @@ start_daemon() {
   say "building the search daemon and its snapshot of $DB"
   (cd "$ROOT" && npm run -s searchd:build) >"$RUN_DIR/searchd-build.log" 2>&1 9<&- ||
     die "searchd:build failed: see $RUN_DIR/searchd-build.log"
+  # Read before the build. Recorded once the daemon serves that build, so publishing below
+  # doesn't build it again. If it can't be recorded, publishing builds and records its own.
+  local published pub_rev pub_pub pub_gen
+  published=$(in_db -c "SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))
+    FROM search_publication WHERE id = 1" 2>/dev/null) || published=""
   (cd "$ROOT" && DATABASE_URL="$URL" npm run -s searchd:snapshot -- --out "$SNAPSHOT") \
     >"$RUN_DIR/snapshot.log" 2>&1 || die "searchd:snapshot failed: see $RUN_DIR/snapshot.log"
   set_state DAEMON_PID "$(spawn "$RUN_DIR/searchd.log" \
     searchd/target/release/lcb-search serve --snapshot "$SNAPSHOT" --socket "$SOCKET")"
   set_state DAEMON_SINCE "$since"
-  local waited=0
+  local elapsed_ms=0
   until answered=$(daemon_ask stats pid 2>/dev/null); do
     daemon_alive || die "the search daemon stopped: see $RUN_DIR/searchd.log"
-    sleep 0.2
-    waited=$((waited + 1))
-    [ "$waited" -lt 50 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
+    sleep_backoff "$elapsed_ms"
+    elapsed_ms=$((elapsed_ms + REPLY))
+    [ "$elapsed_ms" -lt 10000 ] || die "the search daemon didn't answer on $SOCKET: see $RUN_DIR/searchd.log"
   done
   if ! our_daemon "$answered"; then
     stop_daemon
     die "this run's daemon can't listen there. Nothing was published"
   fi
   set_state SEARCH_VIA daemon
+  local served
+  if [[ "$published" =~ ^[0-9]+\|[0-9]+\|([0-9a-f]{64})?$ ]] &&
+    served=$(daemon_ask ping generation 2>/dev/null) && [[ "$served" =~ ^[0-9a-f]{64}$ ]]; then
+    IFS='|' read -r pub_rev pub_pub pub_gen <<<"$published"
+    in_db -c "UPDATE search_publication SET published_revision = $pub_rev, generation = '$served'
+      WHERE id = 1 AND published_revision = $pub_pub
+        AND generation IS NOT DISTINCT FROM NULLIF('$pub_gen', '')
+        AND pg_try_advisory_xact_lock('search_publication'::regclass::int, 1)" >/dev/null || true
+  fi
   run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
     die "initial publication failed"
   say "search daemon ready on $SOCKET (snapshot generation $(daemon_ask ping generation))"
@@ -962,7 +1012,7 @@ lcb-verify.sh daemon [status|start|stop]        the run's search daemon
 lcb-verify.sh daemon snapshot [--stock-only]    reload the daemon from the run's database
 lcb-verify.sh web [status]                      the run's site
 lcb-verify.sh web check-prod <url>              check the run's database and production site for a probe
-lcb-verify.sh web prod                          build, then serve the production site
+lcb-verify.sh web prod [--force]                build (if needed), then serve the production site
 lcb-verify.sh web dev                           serve the dev site
 lcb-verify.sh web start [prod] [NAME=value…]    start the site again with no build; pairs hold for this start
 lcb-verify.sh web stop                          stop only the site
