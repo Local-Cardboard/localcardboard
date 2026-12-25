@@ -4,6 +4,7 @@ import { getDb } from "@/db/client";
 import { search } from "@/db/search/engine";
 import { readSearchList, runOursOnly, runSideBySide } from "@/db/search/side-by-side";
 import { readConcurrency } from "@/lib/concurrency";
+import { getDatabasePoolMax } from "@/lib/env";
 import { createHttpClient } from "@/lib/http-client";
 import { savingSearch } from "@/lib/scryfall/saved-answers";
 import { errorMessage } from "@/lib/error-message";
@@ -20,7 +21,7 @@ try {
     },
   });
   const defaultConcurrency = process.env.LCB_SEARCH_SOCKET ? 4 : 8;
-  const concurrency = readConcurrency(values.concurrency, defaultConcurrency);
+  let concurrency = readConcurrency(values.concurrency, defaultConcurrency);
   const listed = readSearchList(
     await readFile(new URL("./side-by-side.txt", import.meta.url), "utf8"),
   );
@@ -31,6 +32,8 @@ try {
 
   if (process.env.DATABASE_POOL_MAX === undefined) {
     process.env.DATABASE_POOL_MAX = String(concurrency);
+  } else {
+    concurrency = Math.min(concurrency, getDatabasePoolMax());
   }
   const db = getDb();
   const scryfall = savingSearch(createHttpClient(), { askAgain: values["ask-again"] });

@@ -11,6 +11,7 @@ import { extraPrinting } from "@/db/search/extras";
 import { cardsAnswerReads, suggest } from "@/db/search/suggest";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { mapConcurrent, readConcurrency } from "@/lib/concurrency";
+import { getDatabasePoolMax } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
 
@@ -526,10 +527,12 @@ async function main(): Promise<number> {
     },
   });
   const defaultConcurrency = process.env.LCB_SEARCH_SOCKET ? 4 : 8;
-  const concurrency = readConcurrency(values.concurrency, defaultConcurrency);
+  let concurrency = readConcurrency(values.concurrency, defaultConcurrency);
   const suites = readSuites(values.suite, values["write-cards"]);
   if (process.env.DATABASE_POOL_MAX === undefined) {
     process.env.DATABASE_POOL_MAX = String(concurrency);
+  } else {
+    concurrency = Math.min(concurrency, getDatabasePoolMax());
   }
   const db = getDb();
   try {

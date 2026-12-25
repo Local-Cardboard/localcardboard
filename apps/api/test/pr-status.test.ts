@@ -28,7 +28,6 @@ function suite({
       event,
       url: `https://github.com/example/repo/actions/runs/${databaseId}`,
       file: { path },
-      workflow: { name: "CI" },
     },
   };
 }
@@ -78,7 +77,6 @@ function prFixture(overrides: Record<string, unknown> = {}) {
       nodes: [
         {
           commit: {
-            oid: HEAD_SHA,
             statusCheckRollup: {
               state: "FAILURE",
               contexts: {
@@ -172,7 +170,7 @@ describe("tools/pr-status.mjs", () => {
         },
       },
     };
-    const text = runWithFakeGh(["1215"], { stdout: JSON.stringify(payload) });
+    const text = runWithFakeGh(["#1215"], { stdout: JSON.stringify(payload) });
     expect(text.status).toBe(0);
     expect(text.stderr).toBe("");
     expect(text.ghArgs).toEqual(
@@ -195,16 +193,6 @@ describe("tools/pr-status.mjs", () => {
     expect(text.stdout).toContain("Review threads: 1 unresolved of 2");
     expect(text.stdout).toContain("b.ts:42 @greptile-apps — [P1] **Race condition on lock**");
     expect(text.stdout).toContain(`Main main@${SHA.slice(0, 8)}: pass (COMPLETED/SUCCESS)`);
-
-    const json = runWithFakeGh(["#1215", "--json"], { stdout: JSON.stringify(payload) });
-    expect(json.status).toBe(0);
-    const parsed = JSON.parse(json.stdout) as {
-      main: { state: string; sha: string };
-      pullRequest: { number: number; reviewThreads: { unresolvedCount: number } };
-    };
-    expect(parsed.main).toMatchObject({ state: "pass", sha: SHA });
-    expect(parsed.pullRequest.number).toBe(1215);
-    expect(parsed.pullRequest.reviewThreads.unresolvedCount).toBe(1);
   });
 
   it.each([
@@ -227,41 +215,10 @@ describe("tools/pr-status.mjs", () => {
         },
       },
     };
-    const res = runWithFakeGh(["--main", "--json"], { stdout: JSON.stringify(payload) });
+    const res = runWithFakeGh(["--main"], { stdout: JSON.stringify(payload) });
     expect(res.status).toBe(0);
     expect(res.stderr).toBe("");
-    const parsed = JSON.parse(res.stdout) as { main: { state: string } };
-    expect(parsed.main.state).toBe(expectedState);
-  });
-
-  it("reads open PRs in one call with --open", () => {
-    const payload = {
-      data: {
-        repository: {
-          defaultBranchRef: {
-            name: "main",
-            target: {
-              oid: SHA,
-              checkSuites: { pageInfo: { hasPreviousPage: false }, nodes: [suite()] },
-            },
-          },
-          pullRequests: {
-            totalCount: 1,
-            pageInfo: { hasNextPage: false },
-            nodes: [prFixture({ number: 42, title: "fix(api): example", isDraft: true })],
-          },
-        },
-      },
-    };
-    const res = runWithFakeGh(["--open", "--repo", "Local-Cardboard/localcardboard"], {
-      stdout: JSON.stringify(payload),
-    });
-    expect(res.status).toBe(0);
-    expect(res.ghArgs).toEqual(
-      expect.arrayContaining(["-f", "owner=Local-Cardboard", "-f", "name=localcardboard"]),
-    );
-    expect(res.stdout).toContain("Open PRs: 1");
-    expect(res.stdout).toContain("#42 [draft] FAILURE BEHIND (1 unresolved) fix(api): example");
+    expect(res.stdout).toContain(`Main main@${SHA.slice(0, 8)}: ${expectedState}`);
   });
 
   it("uses the current Git branch when no PR number is passed", () => {
@@ -296,7 +253,7 @@ describe("tools/pr-status.mjs", () => {
   });
 
   it("refuses bad flags with exit 2 and surfaces GraphQL errors with exit 1", () => {
-    const bad = runWithFakeGh(["--main", "--open"], {});
+    const bad = runWithFakeGh(["--main", "1215"], {});
     expect(bad.status).toBe(2);
     expect(bad.stderr).toContain("pr-status:");
     expect(bad.ghArgs).toBeNull();

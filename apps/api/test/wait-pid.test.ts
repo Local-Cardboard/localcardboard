@@ -2,9 +2,13 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const WAIT_PID = join(import.meta.dirname, "../../../tools/wait-pid.sh");
+const WAIT_PID = join(import.meta.dirname, "../../../tools/wait-pid.py");
+const canWait =
+  process.platform === "linux" &&
+  spawnSync("python3", ["-c", "import os, select; assert hasattr(os, 'pidfd_open')"]).status === 0;
 
 interface RunResult {
   status: number;
@@ -27,7 +31,7 @@ function runWaitPid(args: string[]): Promise<RunResult> {
   });
 }
 
-describe("tools/wait-pid.sh", () => {
+describe.runIf(canWait)("tools/wait-pid.py", () => {
   let folder: string;
 
   beforeAll(() => {
@@ -41,45 +45,63 @@ describe("tools/wait-pid.sh", () => {
   it("wakes quickly when a single background process exits and prints log tail", async () => {
     const log = join(folder, "fast.log");
     writeFileSync(log, "line 1\nline 2\nline 3\n");
-    const job = spawn("sleep", ["0.12"], { stdio: "ignore" });
+    const job = spawn("sleep", ["10"], { stdio: "ignore" });
     try {
-      const result = await runWaitPid(["--log", log, "--tail", "2", String(job.pid)]);
+      const waiting = runWaitPid(["--log", log, "--tail", "2", String(job.pid)]);
+      await delay(120);
+      const killedAt = performance.now();
+      job.kill("SIGTERM");
+      const result = await waiting;
+      const wakeupMs = performance.now() - killedAt;
       expect(result.status).toBe(0);
       expect(result.stderr).toBe("");
       expect(result.stdout).toContain(`wait-pid: pid ${job.pid} exited`);
       expect(result.stdout).toContain("line 2\nline 3");
       expect(result.stdout).not.toContain("line 1");
       // Proves wakeup doesn't sleep for GNU tail's 1 s default interval.
-      expect(result.elapsedMs).toBeLessThan(900);
+      expect(wakeupMs).toBeLessThan(800);
     } finally {
       job.kill("SIGKILL");
     }
   });
 
   it("waits for all PIDs by default and for the first PID with --any", async () => {
-    const fast = spawn("sleep", ["0.08"], { stdio: "ignore" });
-    const slower = spawn("sleep", ["0.22"], { stdio: "ignore" });
+    const first = spawn("sleep", ["10"], { stdio: "ignore" });
+    const second = spawn("sleep", ["10"], { stdio: "ignore" });
     try {
-      const all = await runWaitPid([String(fast.pid), String(slower.pid)]);
-      expect(all.status).toBe(0);
-      expect(all.stderr).toBe("");
-      expect(all.stdout).toContain(`pid ${fast.pid} exited`);
-      expect(all.stdout).toContain(`pid ${slower.pid} exited`);
-      expect(all.elapsedMs).toBeGreaterThanOrEqual(180);
+      let settled = false;
+      const all = runWaitPid([String(first.pid), String(second.pid)]).then((result) => {
+        settled = true;
+        return result;
+      });
+      await delay(100);
+      first.kill("SIGTERM");
+      await delay(80);
+      expect(settled).toBe(false);
+      second.kill("SIGTERM");
+      const result = await all;
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toContain(`pid ${first.pid} exited`);
+      expect(result.stdout).toContain(`pid ${second.pid} exited`);
     } finally {
-      fast.kill("SIGKILL");
-      slower.kill("SIGKILL");
+      first.kill("SIGKILL");
+      second.kill("SIGKILL");
     }
 
-    const quick = spawn("sleep", ["0.08"], { stdio: "ignore" });
+    const quick = spawn("sleep", ["10"], { stdio: "ignore" });
     const long = spawn("sleep", ["10"], { stdio: "ignore" });
     try {
-      const any = await runWaitPid(["--any", String(quick.pid), String(long.pid)]);
-      expect(any.status).toBe(0);
-      expect(any.stderr).toBe("");
-      expect(any.stdout).toContain(`pid ${quick.pid} exited`);
-      expect(any.stdout).not.toContain(`pid ${long.pid} exited`);
-      expect(any.elapsedMs).toBeLessThan(2000);
+      const any = runWaitPid(["--any", String(quick.pid), String(long.pid)]);
+      await delay(100);
+      const killedAt = performance.now();
+      quick.kill("SIGTERM");
+      const result = await any;
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toContain(`pid ${quick.pid} exited`);
+      expect(result.stdout).not.toContain(`pid ${long.pid} exited`);
+      expect(performance.now() - killedAt).toBeLessThan(800);
       expect(long.exitCode).toBeNull();
     } finally {
       quick.kill("SIGKILL");
@@ -144,7 +166,14 @@ wait "$pid"`,
   });
 
   it("refuses invalid arguments with exit 2", async () => {
-    for (const args of [[], ["0"], ["abc"], ["--timeout", "0", "1"], ["--nope", "1"]]) {
+    for (const args of [
+      [],
+      ["0"],
+      ["abc"],
+      ["--timeout", "0", "1"],
+      ["--timeout", "inf", "1"],
+      ["--nope", "1"],
+    ]) {
       const result = await runWaitPid(args);
       expect(result.status, args.join(" ")).toBe(2);
       expect(result.stderr, args.join(" ")).toMatch(/^wait-pid: /);

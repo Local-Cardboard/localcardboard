@@ -152,21 +152,17 @@ const photon = spawn("java", [...java, ...args, ...listen], { cwd: build, stdio:
 const exited = once(photon, "exit");
 try {
   for (let tries = 0; !(await photonReady(url).catch(() => false)); tries++) {
-    if (tries === 300 || photon.exitCode !== null) throw new Error("The new build didn't start");
-    await delay(100);
+    if (tries === 60 || photon.exitCode !== null) throw new Error("The new build didn't start");
+    await delay(500);
   }
-  await Promise.all([
-    ...LOOKUPS.map(async ([typed, expected]) => {
-      const [first] = await findPlaces(url, typed);
-      const got = first && [first.name, first.city, first.state].filter(Boolean).join(", ");
-      if (got !== expected) throw new Error(`${typed} found ${got}, not ${expected}`);
-    }),
-    (async () => {
-      const butlers = (await findPlaces(url, "Butler, OK")).filter(({ name }) => name === "Butler");
-      if (new Set(butlers.map(({ county }) => county)).size < 2)
-        throw new Error("The two Butlers in Oklahoma need their counties");
-    })(),
-  ]);
+  for (const [typed, expected] of LOOKUPS) {
+    const [first] = await findPlaces(url, typed);
+    const got = first && [first.name, first.city, first.state].filter(Boolean).join(", ");
+    if (got !== expected) throw new Error(`${typed} found ${got}, not ${expected}`);
+  }
+  const butlers = (await findPlaces(url, "Butler, OK")).filter(({ name }) => name === "Butler");
+  if (new Set(butlers.map(({ county }) => county)).size < 2)
+    throw new Error("The two Butlers in Oklahoma need their counties");
 } finally {
   photon.kill();
   await exited;

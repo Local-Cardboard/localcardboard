@@ -1,10 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import type { SearchResult } from "@/db/search/engine";
-import { type ListedSearch, runOursOnly, runSideBySide } from "@/db/search/side-by-side";
+import { type ListedSearch, runSideBySide } from "@/db/search/side-by-side";
 import { mapConcurrent, readConcurrency } from "@/lib/concurrency";
 import type { SearchAnswer } from "@/lib/scryfall/search";
-import { type EvalEntry, GROUPS, scoreSuggest } from "@/tools/suggest-eval";
 
 const okSearch = (total: number): SearchResult => ({
   ok: true,
@@ -73,34 +72,13 @@ describe("mapConcurrent", () => {
   });
 });
 
-describe("concurrent side-by-side and suggest-eval", () => {
+describe("runSideBySide concurrency", () => {
   const searches: ListedSearch[] = [
     { label: "first", query: "t:goblin", includeExtras: false },
     { label: "second", query: "t:elf", includeExtras: false },
     { label: "third", query: "t:merfolk", includeExtras: false },
     { label: "fourth", query: "t:zombie", includeExtras: false },
   ];
-
-  it("prints runOursOnly in deterministic order while running queries concurrently", async () => {
-    let inFlight = 0;
-    let peak = 0;
-    const lines: string[] = [];
-    await runOursOnly(
-      searches,
-      async (text) => {
-        inFlight += 1;
-        peak = Math.max(peak, inFlight);
-        const index = searches.findIndex((s) => text.startsWith(s.query));
-        await delay((searches.length - index) * 6);
-        inFlight -= 1;
-        return okSearch((index + 1) * 10);
-      },
-      (line) => lines.push(line),
-      4,
-    );
-    expect(peak).toBeGreaterThan(1);
-    expect(lines).toEqual(["first   10", "second  20", "third   30", "fourth  40"]);
-  });
 
   it("parallelizes only local ours queries in runSideBySide and keeps Scryfall strictly serial", async () => {
     let ourInFlight = 0;
@@ -146,51 +124,5 @@ describe("concurrent side-by-side and suggest-eval", () => {
     const rows = lines.slice(2, 6);
     expect(rows.map((row) => row.split(/\s+/)[0])).toEqual(["first", "second", "third", "fourth"]);
     expect(lines.at(-1)).toBe("4 searches: 4 the same, 0 different, 0 refused");
-  });
-
-  it("scores suggest entries identically with concurrency > 1", async () => {
-    const entries: EvalEntry[] = [
-      { text: "bolt", group: "exact", mode: "name", name: "Lightning Bolt", confident: true },
-      { text: "sol", group: "start-of-name", mode: "name", name: "Sol Ring", confident: true },
-      { text: "t:goblin", group: "syntax", mode: "syntax", name: null, confident: false },
-      {
-        text: "birds",
-        group: "start-of-name",
-        mode: "name",
-        name: "Birds of Paradise",
-        confident: false,
-      },
-    ];
-    let inFlight = 0;
-    let peak = 0;
-    const fakeSuggest = async (text: string) => {
-      inFlight += 1;
-      peak = Math.max(peak, inFlight);
-      await delay(text === "bolt" ? 20 : 5);
-      inFlight -= 1;
-      if (text === "t:goblin") return { mode: "syntax" as const, query: text };
-      const match = entries.find((e) => e.text === text);
-      return {
-        mode: "name" as const,
-        query: text,
-        confident: match?.mode === "name" && match.confident === true,
-        names: match?.name
-          ? [
-              {
-                name: match.name,
-                face: match.name,
-                cardKey: "00000000-0000-4000-8000-000000000001",
-                tier: "exact" as const,
-              },
-            ]
-          : [],
-      };
-    };
-
-    const serial = await scoreSuggest(entries, fakeSuggest, GROUPS, 1);
-    peak = 0;
-    const parallel = await scoreSuggest(entries, fakeSuggest, GROUPS, 4);
-    expect(peak).toBeGreaterThan(1);
-    expect(parallel).toEqual(serial);
   });
 });

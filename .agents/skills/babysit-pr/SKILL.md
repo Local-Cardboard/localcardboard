@@ -8,13 +8,15 @@ description: Monitor a pull request through review and CI. Use when the user ask
 ## Waiting
 
 Use one T3 Code watcher per PR. Never write your own polling or `sleep` loop.
-Read current PR state, checks, unresolved threads and `main`'s latest `ci.yml`
-run in one request with [`tools/pr-status.mjs`](../../../tools/pr-status.mjs)
-(`tools/pr-status.mjs <pr>`, `--main`, or `--open`), then handle anything due
+Read current PR state, checks, unresolved review threads and `main`'s latest
+`ci.yml` run in one request with [`tools/pr-status.mjs`](../../../tools/pr-status.mjs)
+(`tools/pr-status.mjs <pr>` or `--main`); it omits PR comments and review
+bodies; read those with `gh pr view <pr> --comments`. Handle anything due
 before calling `watch_pull_request` and ending your turn. Call
 `unwatch_pull_request` before handing off, blocking, or asking the user a
 question. When waiting from the shell without `watch_pull_request`, use
-`gh event listen --resource <pr-url>` instead of polling.
+`gh event listen --resource <pr-url> --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1,com.github.pull_request.check_suite.status.changed.v1 --timeout 30m`
+instead of polling, and read the PR once it is listening.
 
 If a wake needs no action, end your turn silently (never post "still waiting").
 If watching or `tools/pr-status.mjs` fails on GitHub rate limits, check
