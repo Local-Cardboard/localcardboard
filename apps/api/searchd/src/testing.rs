@@ -23,6 +23,27 @@ use crate::suggest::index as suggest_index;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
+/// Default cap for multi-threaded exhaustive proofs so local runs scale across cores without
+/// starving other worktrees sharing the machine.
+const MAX_PROOF_THREADS: usize = 8;
+
+/// Thread count for multi-threaded exhaustive proofs. Respects `LCB_PROOF_THREADS` when set
+/// to a positive integer; otherwise scales with `available_parallelism()` up to
+/// `MAX_PROOF_THREADS`.
+pub fn proof_threads() -> usize {
+    if let Some(threads) = std::env::var("LCB_PROOF_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+    {
+        return threads.min(256);
+    }
+    std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(4)
+        .clamp(1, MAX_PROOF_THREADS)
+}
+
 /// A name no other test in this process uses.
 pub fn unique(what: &str) -> String {
     let next = NEXT.fetch_add(1, Ordering::SeqCst);

@@ -11,7 +11,7 @@ interface Comparison {
   detail: string;
 }
 
-function compare(applied: Migration[], files: Migration[]): Comparison {
+function compare(applied: Migration[], files: readonly Migration[]): Comparison {
   for (const [i, { name, hash }] of applied.entries()) {
     const file = files[i];
     if (!name) {
@@ -37,8 +37,11 @@ function compare(applied: Migration[], files: Migration[]): Comparison {
   return missing ? { state: "STALE", detail: `${missing} to apply` } : { state: "OK", detail: "" };
 }
 
-export function migrationStatus(applied: Migration[], tracked?: Set<string>) {
-  const all = readMigrationFiles({ migrationsFolder: "drizzle" });
+export function migrationStatus(
+  applied: Migration[],
+  tracked?: Set<string>,
+  all = readMigrationFiles({ migrationsFolder: "drizzle" }),
+) {
   const files = tracked
     ? all.filter(({ name }) => tracked.has(`drizzle/${name}/migration.sql`))
     : all;

@@ -20,16 +20,40 @@ const MINUTE = 60_000;
 const start = Date.parse("2026-11-01T12:00:00Z");
 const slug = "test-downtown";
 
-let directory: string;
+/**
+ * Keep throwaway alert files in RAM on Linux when /dev/shm is writable (matching proofs.yml's
+ * TMPDIR=/dev/shm), since replaceFile writes and fsyncs thousands of tiny files.
+ */
+function makeTempDirectory(): string {
+  if (process.platform === "linux") {
+    try {
+      if (fs.statSync("/dev/shm").isDirectory()) {
+        fs.accessSync("/dev/shm", fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
+        return fs.mkdtempSync(join("/dev/shm", "stock-proofs-"));
+      }
+    } catch {
+      // Fall back to os.tmpdir() when /dev/shm is absent or not writable.
+    }
+  }
+  return fs.mkdtempSync(join(tmpdir(), "stock-proofs-"));
+}
+
+let directory = "";
 beforeEach(() => {
-  directory = fs.mkdtempSync(join(tmpdir(), "stock-proofs-"));
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
+  directory = makeTempDirectory();
 });
 afterEach(() => {
-  vi.restoreAllMocks();
-  syncBuiltinESMExports();
-  fs.rmSync(directory, { recursive: true, force: true });
+  try {
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+  } finally {
+    if (directory) {
+      fs.rmSync(directory, { recursive: true, force: true });
+      directory = "";
+    }
+  }
 });
 
 /** The named exports of a Node module follow its default export only when asked. */
@@ -121,8 +145,13 @@ describe("a shop's notices", () => {
           if (end.renames) rename(from, to);
           if (end.dies) died();
         });
-        const { good, received } = await send(start + (run + 1) * 5 * MINUTE, end.answer);
-        restore();
+        let good: boolean;
+        let received: Notice[];
+        try {
+          ({ good, received } = await send(start + (run + 1) * 5 * MINUTE, end.answer));
+        } finally {
+          restore();
+        }
         expect(good).toBe(!(end.dies && received.length > 0));
         // A refused notice was not accepted. After a lost answer it was.
         if (end !== ENDS.refused) heard.push(...received.map(placeOf));

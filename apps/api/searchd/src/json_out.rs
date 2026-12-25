@@ -51,20 +51,33 @@ pub fn integer(out: &mut Vec<u8>, n: u64) {
     digits(out, n, 1);
 }
 
-/// Writes `n`, with zeros before it to fill `width` digits.
-fn digits(out: &mut Vec<u8>, mut n: u64, width: usize) {
-    let mut text = [b'0'; 20];
-    let mut at = text.len();
+/// Formats `n` in ASCII base 10 at the end of `buf` (at least `width` digits, 1..=20).
+#[inline]
+pub(crate) fn digits_into(buf: &mut [u8; 20], mut n: u64, width: usize) -> &[u8] {
+    *buf = [b'0'; 20];
+    let mut at = buf.len();
     while n >= 10 {
         at -= 2;
-        text[at..at + 2].copy_from_slice(&PAIRS[(n % 100) as usize]);
+        buf[at..at + 2].copy_from_slice(&PAIRS[(n % 100) as usize]);
         n /= 100;
     }
     if n > 0 {
         at -= 1;
-        text[at] = b'0' + n as u8;
+        buf[at] = b'0' + n as u8;
     }
-    out.extend_from_slice(&text[at.min(text.len() - width)..]);
+    &buf[at.min(buf.len() - width)..]
+}
+
+/// The two ASCII digits of a number below 100.
+#[inline]
+pub(crate) fn pair(n: u8) -> [u8; 2] {
+    PAIRS[usize::from(n)]
+}
+
+/// Writes `n`, with zeros before it to fill `width` digits.
+fn digits(out: &mut Vec<u8>, n: u64, width: usize) {
+    let mut text = [0; 20];
+    out.extend_from_slice(digits_into(&mut text, n, width));
 }
 
 /// The two digits of each number below 100.

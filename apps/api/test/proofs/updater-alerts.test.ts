@@ -100,8 +100,11 @@ describe("the check before migrating", () => {
       const choices = [undefined, ...texts];
       for (let folderAt = 0; folderAt < 3 ** used.length; folderAt++) {
         const files = write(used.map((_, at) => choices[Math.floor(folderAt / 3 ** at) % 3]));
+        // Check once per folder layout that migrationStatus reads the same drizzle/ files from disk.
+        expect(migrationStatus([])).toEqual(migrationStatus([], undefined, files));
+        expect(migrationStatus(files)).toEqual(migrationStatus(files, undefined, files));
         for (const applied of histories) {
-          const { state } = migrationStatus(applied);
+          const { state } = migrationStatus(applied, undefined, files);
           const isPrefix = applied.every(
             ({ name, hash }, at) => files[at]?.name === name && files[at].hash === hash,
           );
@@ -112,7 +115,7 @@ describe("the check before migrating", () => {
           const after = [...applied, ...toRun.map(({ name, hash }) => ({ name, hash }))];
           const right =
             isPrefix === ["OK", "STALE"].includes(state) &&
-            isPrefix === (migrationStatus(after).state === "OK") &&
+            isPrefix === (migrationStatus(after, undefined, files).state === "OK") &&
             (state === "OK") === (isPrefix && applied.length === files.length);
           if (!right) wrong.push({ files, applied, state });
           pairs++;
