@@ -6,7 +6,7 @@ import type { CardModalProps } from "./context";
 
 let content: typeof import("./content").Content | undefined;
 
-/** The browser forgets a failed load, so the next call asks again. */
+/** Next's loader retries a failed load once, then forgets it, so the next call asks again. */
 const loadContent = () =>
   import("./content").then(
     (code) => {
@@ -34,7 +34,7 @@ export const ContentAhead = dynamic(
 
 const PATIENCE = 10_000;
 const pageAnswers = () =>
-  fetch(location.href, { method: "HEAD" }).then(
+  fetch(location.href, { method: "HEAD", signal: AbortSignal.timeout(PATIENCE) }).then(
     ({ ok }) => ok,
     () => false,
   );
@@ -63,8 +63,8 @@ export function useContent(given: CardModalProps) {
     };
     /** The site sent the card's details but not this code, as after a new version of the site. */
     const recover = async (gone: boolean) => {
-      // The card's address opens in the new version. Reload by itself only once, and never without
-      // a connection or while the code can still come.
+      // The card's address opens in the new version. Reload only if the page answers. Without
+      // "Try again", also reload only once, and never while the code can still come.
       const reload = attempt > 0 || (gone && !reloaded());
       const answers = reload && (await pageAnswers());
       if (closed || content) return;
