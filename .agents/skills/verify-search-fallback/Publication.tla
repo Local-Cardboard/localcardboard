@@ -5,10 +5,12 @@ CONSTANTS MaxChanges, MaxAttempts
 
 VARIABLES revision, full, published, generation, dated, confirmations,
           stage, change, observed, attempt, disk, live, standby,
+          aside, next, side,
           client, permitted, used, off
 
 database == <<revision, full, published, generation, dated, confirmations>>
-publisher == <<stage, change, observed, attempt, disk, live, standby>>
+publisher == <<stage, change, observed, attempt, disk, live, standby, aside, next, side>>
+release == <<aside, next, side>>
 request == <<client, permitted, used, off>>
 vars == <<database, publisher, request>>
 
@@ -19,7 +21,12 @@ Revisions == 0..MaxChanges
 Attempts == 0..MaxAttempts
 Gen(n) == n + 1
 candidate == Gen(attempt)
-Generations == {0} \cup {Gen(n) : n \in Attempts}
+\* A release publishes to a file of its own through a reader of its own. No player asks that reader.
+\* Zero means no such file or reader. A direct build starts the reader when the format changed.
+Direct == Gen(MaxAttempts) + 1
+file == IF aside THEN next ELSE disk
+reader == IF aside THEN side ELSE live
+Generations == {0, Direct} \cup {Gen(n) : n \in Attempts}
 Refused == IF off THEN "unavailable" ELSE "postgres"
 
 Init ==
@@ -28,8 +35,9 @@ Init ==
     /\ dated = [i \in Revisions |-> 0]
     /\ confirmations = {}
     /\ stage = "idle" /\ observed = 0
-    /\ change = [revision |-> 0, published |-> 0, full |-> 0, generation |-> 0]
+    /\ change = [revision |-> 0, published |-> 0, full |-> 0, generation |-> 0, disk |-> 0]
     /\ attempt = 0 /\ disk = Gen(0) /\ live = Gen(0) /\ standby = Gen(0)
+    /\ aside = FALSE /\ next = 0 /\ side = 0
     /\ client = "new" /\ permitted = {} /\ used = 0 /\ off \in BOOLEAN
 
 SaveImport ==
@@ -44,55 +52,67 @@ LegacyAdvance ==
     /\ generation' = 0
     /\ UNCHANGED <<revision, full, dated, confirmations, publisher, request>>
 
+StartRelease ==
+    /\ stage = "idle"
+    /\ next' = 0 /\ side' \in {disk, Direct}
+    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, live, standby, aside, request>>
+
 ReadChange ==
     /\ stage = "idle" /\ attempt < MaxAttempts
+    /\ aside' \in {FALSE, side # 0}
     /\ change' = [revision |-> revision, published |-> published,
-                  full |-> full, generation |-> generation]
+                  full |-> full, generation |-> generation, disk |-> disk]
     /\ attempt' = attempt + 1 /\ stage' = "read"
-    /\ UNCHANGED <<database, observed, disk, live, standby, request>>
+    /\ UNCHANGED <<database, observed, disk, live, standby, next, side, request>>
 
 ChooseStandby ==
-    /\ stage = "read"
+    /\ stage = "read" /\ ~aside
     /\ change.generation = standby /\ disk = standby
     /\ live' = standby /\ standby' = live
     /\ observed' = standby /\ stage' = "promoted"
-    /\ UNCHANGED <<database, change, attempt, disk, request>>
+    /\ UNCHANGED <<database, change, attempt, disk, release, request>>
 
 CheckBase ==
     /\ stage \in {"read", "promoted"}
-    /\ observed' = live
-    /\ LET compatible == change.generation = live /\ disk = live
+    /\ observed' = reader
+    /\ LET compatible == change.generation = reader /\ file = reader
            stock == compatible /\ change.full <= base
        IN \E allowFull \in BOOLEAN :
             stage' = IF compatible /\ target = base THEN "idle"
                      ELSE IF stock THEN "stock"
                      ELSE IF allowFull THEN "full" ELSE "idle"
-    /\ UNCHANGED <<database, change, attempt, disk, live, standby, request>>
+    /\ UNCHANGED <<database, change, attempt, disk, live, standby, release, request>>
 
 LoadCandidate ==
     /\ stage \in {"stock", "full"}
-    /\ live' = candidate /\ stage' = "loaded"
-    /\ UNCHANGED <<database, change, observed, attempt, disk, standby, request>>
+    /\ live' = IF aside THEN live ELSE candidate
+    /\ side' = IF aside THEN candidate ELSE side
+    /\ stage' = "loaded"
+    /\ UNCHANGED <<database, change, observed, attempt, disk, standby, aside, next, request>>
 
 CheckCandidate ==
-    /\ stage = "loaded" /\ observed' = live /\ live = candidate
+    /\ stage = "loaded" /\ observed' = reader /\ reader = candidate
     /\ stage' = "checked"
-    /\ UNCHANGED <<database, change, attempt, disk, live, standby, request>>
+    /\ UNCHANGED <<database, change, attempt, disk, live, standby, release, request>>
 
 Install ==
     /\ stage = "checked"
-    /\ disk' = candidate /\ stage' = "installed"
-    /\ UNCHANGED <<database, change, observed, attempt, live, standby, request>>
+    /\ disk' = IF aside THEN disk ELSE candidate
+    /\ next' = IF aside THEN candidate ELSE next
+    /\ stage' = "installed"
+    /\ UNCHANGED <<database, change, observed, attempt, live, standby, aside, side, request>>
 
 ReloadInstalled ==
     /\ stage = "installed"
-    /\ live' = disk /\ stage' = "reloaded"
-    /\ UNCHANGED <<database, change, observed, attempt, disk, standby, request>>
+    /\ live' = IF aside THEN live ELSE disk
+    /\ side' = IF aside THEN next ELSE side
+    /\ stage' = "reloaded"
+    /\ UNCHANGED <<database, change, observed, attempt, disk, standby, aside, next, request>>
 
 CheckInstalled ==
-    /\ stage = "reloaded" /\ observed' = live /\ live = candidate
+    /\ stage = "reloaded" /\ observed' = reader /\ reader = candidate
     /\ stage' = "verified"
-    /\ UNCHANGED <<database, change, attempt, disk, live, standby, request>>
+    /\ UNCHANGED <<database, change, attempt, disk, live, standby, release, request>>
 
 Acknowledge ==
     /\ stage = "verified" /\ published = base
@@ -103,27 +123,33 @@ Acknowledge ==
     /\ confirmations' = confirmations \cup
          {[rev |-> target, at |-> attempt, matched |-> published = base]}
     /\ stage' = "idle"
-    /\ UNCHANGED <<revision, full, change, observed, attempt, disk, live, standby, request>>
+    /\ UNCHANGED <<revision, full, change, observed, attempt, disk, live, standby, release, request>>
 
 StopPublisher ==
     /\ stage # "idle"
     /\ stage' = "idle"
-    /\ UNCHANGED <<database, change, observed, attempt, disk, live, standby, request>>
+    /\ UNCHANGED <<database, change, observed, attempt, disk, live, standby, release, request>>
+
+\* The move waits for the lock on the site's file, which a publisher to that file holds throughout.
+MoveRelease ==
+    /\ stage = "idle" /\ next # 0
+    /\ disk' = next /\ next' = 0
+    /\ UNCHANGED <<database, stage, change, observed, attempt, live, standby, aside, side, request>>
 
 OwnerReload ==
     /\ live # Gen(0)
     /\ live' = Gen(0)
-    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, standby, request>>
+    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, standby, release, request>>
 
 Restart ==
     /\ live # disk
     /\ live' = disk
-    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, standby, request>>
+    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, standby, release, request>>
 
 RestartStandby ==
     /\ standby # disk
     /\ standby' = disk
-    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, live, request>>
+    /\ UNCHANGED <<database, stage, change, observed, attempt, disk, live, release, request>>
 
 ReadPublication ==
     /\ client = "new"
@@ -165,7 +191,7 @@ Next ==
     \/ SaveImport \/ LegacyAdvance \/ ReadChange \/ ChooseStandby \/ CheckBase
     \/ LoadCandidate \/ CheckCandidate \/ Install \/ ReloadInstalled
     \/ CheckInstalled \/ Acknowledge \/ StopPublisher \/ Restart \/ OwnerReload
-    \/ RestartStandby
+    \/ RestartStandby \/ StartRelease \/ MoveRelease
     \/ ReadPublication \/ UseTables \/ DaemonCall \/ StandbyCall \/ DaemonFailure \/ Finished
 
 Spec == Init /\ [][Next]_vars
@@ -177,7 +203,8 @@ TypeOK ==
     /\ target \in 0..revision /\ base \in 0..target /\ change.full \in 0..target
     /\ change.generation \in Generations /\ observed \in Generations
     /\ attempt \in Attempts /\ disk \in Generations \ {0} /\ live \in Generations \ {0}
-    /\ standby \in Generations \ {0}
+    /\ standby \in Generations \ {0} /\ change.disk \in Generations
+    /\ aside \in BOOLEAN /\ next \in Generations /\ side \in Generations
     /\ stage \in {"idle","read","promoted","stock","full","loaded","checked","installed","reloaded","verified"}
     /\ client \in {"new","ready","compiled","answered","postgres","unavailable"}
     /\ permitted \subseteq Generations /\ used \in Generations /\ off \in BOOLEAN
@@ -186,7 +213,11 @@ AuthorizedPromotion ==
     stage = "promoted" => observed = change.generation /\ observed = disk
 
 CompatibleStock ==
-    stage = "stock" => change.full <= base /\ change.generation = disk /\ observed = disk
+    stage = "stock" => change.full <= base /\ change.generation = file /\ observed = file
+
+\* Until its publication is confirmed, a release leaves the file that the site's daemon starts from.
+ReleaseKeepsFile ==
+    aside /\ stage # "idle" => disk = change.disk
 
 ConfirmedReload ==
     stage \in {"checked", "verified"} => observed = candidate

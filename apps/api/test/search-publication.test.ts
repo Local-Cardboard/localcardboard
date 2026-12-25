@@ -412,6 +412,38 @@ describe.skipIf(daemonAvailability.skip)(
         15_000,
       );
 
+      // The release steps in docs/agents/server.md depend on this.
+      it("lets the site's daemon answer until a release has published to a file of its own", async () => {
+        await database.db.execute(sql`UPDATE search_publication SET revision = 7`);
+        const before = running.checkedGeneration();
+        const fresh = await startSearchDaemon(running.binary, "lcb-release-");
+        const next = join(running.folder, "next.lcb-snap.bin");
+        const other = postgres(process.env.DATABASE_URL!, { max: 1 });
+        try {
+          await fresh.ask({ op: "reload", path: running.snapshot });
+          let release: ReturnType<typeof publish> | undefined;
+          await other.begin(async (tx) => {
+            await tx.unsafe("LOCK TABLE stock_line IN ACCESS EXCLUSIVE MODE");
+            vi.stubEnv("LCB_SEARCH_SOCKET", fresh.socket);
+            release = publish("--out", next, "--socket", fresh.socket);
+            vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
+            await waitingOnStockLine(tx, release);
+            expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+          });
+          const { refresh, generation } = JSON.parse((await release!).stdout);
+          expect(refresh).toBe("full");
+          expect(running.checkedGeneration()).toBe(before);
+          await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/published generation/);
+          renameSync(next, running.snapshot);
+          expect((await running.ask({ op: "reload" })).generation).toBe(generation);
+          expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+          expect(JSON.parse((await publish()).stdout)).toEqual({ status: "idle" });
+        } finally {
+          await other.end();
+          await fresh.stop();
+        }
+      }, 15_000);
+
       it("leaves a committed revision pending if killed after reload and before acknowledgement", async () => {
         const before = running.checkedGeneration();
         const fail = join(running.folder, "interrupt.sh");
