@@ -88,7 +88,8 @@ fn time_left(req: &Value, queued: Instant) -> Res<Duration> {
     Ok(left)
 }
 
-/// Whether a request is a search with a pattern that may need the backtracking engine.
+/// Whether a request is a search with a pattern that may need the backtracking engine, or a
+/// check of one, which compiles it.
 pub fn is_slow(req: &Value) -> bool {
     fn holds_slow_pattern(value: &Value) -> bool {
         match value {
@@ -100,8 +101,12 @@ pub fn is_slow(req: &Value) -> bool {
             _ => false,
         }
     }
-    let is_search = req.get("op").is_some_and(|op| op == "search");
-    is_search && req.get("leaves").is_some_and(holds_slow_pattern)
+    match req.get("op").and_then(Value::as_str) {
+        Some("search") => req.get("leaves").is_some_and(holds_slow_pattern),
+        Some("regex_check") => (req.get("patterns").and_then(Value::as_array))
+            .is_some_and(|all| all.iter().filter_map(Value::as_str).any(may_backtrack)),
+        _ => false,
+    }
 }
 
 /// Whether a pattern holds what may be a back reference or a lookaround. Without either it runs
@@ -281,9 +286,9 @@ mod tests {
         assert!(is_slow(&with(
             json!({ "op": "cardsWhose", "sub": re(slow) })
         )));
-        assert!(!is_slow(
-            &json!({ "op": "regex_check", "patterns": [slow] })
-        ));
+        let check = |patterns: Value| json!({ "op": "regex_check", "patterns": patterns });
+        assert!(is_slow(&check(json!(["(?in)draw", slow]))));
+        assert!(!is_slow(&check(json!(["(?in)draw", 5]))));
         assert!(!is_slow(&with(
             json!({ "op": "strcol", "m": { "k": "ilike", "s": slow } })
         )));
