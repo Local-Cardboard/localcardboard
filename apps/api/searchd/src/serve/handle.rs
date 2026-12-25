@@ -168,6 +168,12 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
             Ok(())
         }
         #[cfg(test)]
+        "hold" => {
+            super::tests::hold(need_num(req, "gate")? as u64);
+            out.extend_from_slice(b"\"ok\":true");
+            Ok(())
+        }
+        #[cfg(test)]
         "panic" => panic!("a request that panics"),
         _ => fail("unknown op"),
     }

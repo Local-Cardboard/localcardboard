@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::UnixDatagram;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Condvar, OnceLock, mpsc};
 use std::thread;
 
 use serde_json::{Value, json};
@@ -390,23 +392,105 @@ fn keeps_a_request_to_its_time_limit() {
     stop(server);
 }
 
+type GateEntry = (mpsc::Sender<()>, Arc<(Mutex<bool>, Condvar)>);
+
+fn gates() -> &'static Mutex<HashMap<u64, GateEntry>> {
+    static GATES: OnceLock<Mutex<HashMap<u64, GateEntry>>> = OnceLock::new();
+    GATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct Gate {
+    id: u64,
+    entered: mpsc::Receiver<()>,
+    release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Gate {
+    fn new() -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let (entered_tx, entered) = mpsc::channel();
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        gates()
+            .lock()
+            .unwrap()
+            .insert(id, (entered_tx, release.clone()));
+        Self {
+            id,
+            entered,
+            release,
+        }
+    }
+
+    fn wait_entered(&self) {
+        self.entered
+            .recv_timeout(Duration::from_secs(10))
+            .expect("worker didn't start held request");
+    }
+
+    fn release(&self) {
+        let (released, cvar) = &*self.release;
+        *released.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        if let Ok(mut map) = gates().lock() {
+            map.remove(&self.id);
+        }
+        let (released, cvar) = &*self.release;
+        if let Ok(mut guard) = released.lock() {
+            *guard = true;
+            cvar.notify_all();
+        }
+    }
+}
+
+pub(super) fn hold(id: u64) {
+    let Some((entered_tx, release)) = gates().lock().unwrap().remove(&id) else {
+        return;
+    };
+    let _ = entered_tx.send(());
+    let (released, cvar) = &*release;
+    let guard = released.lock().unwrap();
+    let _ = cvar.wait_timeout_while(guard, Duration::from_secs(10), |done| !*done);
+}
+
 #[test]
 fn says_busy_when_the_queue_is_full() {
     let (_dir, server) = serving(4, |o| Options { max_queue: 1, ..o });
     let mut stream = connect(&server);
-    let sleep = |id, ms| json!({ "id": id, "op": "sleep", "ms": ms });
-    // Long enough for a busy machine to fill the queue meanwhile.
-    write_frame(&mut stream, &sleep(1, 2_000)).unwrap();
-    // The queue has room for the second only once the worker has taken the first.
-    while call(&mut stream, json!({ "id": 0, "op": "stats" }))["queueLen"] != 0 {}
-    write_frame(&mut stream, &sleep(2, 1)).unwrap();
-    write_frame(&mut stream, &sleep(3, 1)).unwrap();
+    let gate = Gate::new();
+    write_frame(
+        &mut stream,
+        &json!({ "id": 1, "op": "hold", "gate": gate.id }),
+    )
+    .unwrap();
+    // Wait until the single worker holds request 1 so the 1-slot queue is empty and deterministic.
+    gate.wait_entered();
+    assert_eq!(
+        call(&mut stream, json!({ "id": 0, "op": "stats" }))["queueLen"],
+        0
+    );
+    write_frame(&mut stream, &json!({ "id": 2, "op": "tags", "keys": [] })).unwrap();
+    write_frame(&mut stream, &json!({ "id": 3, "op": "tags", "keys": [] })).unwrap();
     let first = read_frame(&mut stream).unwrap();
     assert_eq!(first["id"], 3, "{first}");
     assert_eq!(first["busy"], true);
     assert_eq!(first["error"], "busy");
+    assert_eq!(
+        call(&mut stream, json!({ "id": 4, "op": "stats" }))["queueLen"],
+        1
+    );
+    gate.release();
     let mut rest: Vec<i64> = (0..2)
-        .map(|_| read_frame(&mut stream).unwrap()["id"].as_i64().unwrap())
+        .map(|_| {
+            let reply = read_frame(&mut stream).unwrap();
+            assert_eq!(reply["ok"], true, "{reply}");
+            reply["id"].as_i64().unwrap()
+        })
         .collect();
     rest.sort_unstable();
     assert_eq!(rest, [1, 2]);

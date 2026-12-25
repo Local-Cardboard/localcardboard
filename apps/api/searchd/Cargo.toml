@@ -8,6 +8,7 @@ description = "Local Cardboard's search snapshot builder and daemon"
 [[bin]]
 name = "lcb-search"
 path = "src/main.rs"
+test = false
 
 [dependencies]
 aho-corasick = "1.1.5"
@@ -33,9 +34,28 @@ serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
+# Keep line numbers for backtraces while cutting debug build size and link time roughly in half.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
+# Fast incremental release builds for local development, tests and verification.
+# Live server and load-rehearsal builds use [profile.production] below.
 [profile.release]
-codegen-units = 1
+opt-level = 2
+lto = false
+codegen-units = 256
+incremental = true
+
+# Full optimization for the live server and load rehearsals.
+[profile.production]
+inherits = "release"
+opt-level = 3
 lto = "thin"
+codegen-units = 1
+incremental = false
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

@@ -6,7 +6,7 @@ The local box uses **4 CPUs, 8 GiB and no swap** to expose contention and test r
 
 ## The rehearsal box
 
-Use rootless Podman (`sudo agent-pkg-install podman` if missing). Run examples from the checkout root in one Bash session unless marked otherwise. For application rehearsals, install dependencies and build the production site and release daemon before `up`.
+Use rootless Podman (`sudo agent-pkg-install podman` if missing). Run examples from the checkout root in one Bash session unless marked otherwise. For application rehearsals, install dependencies and build the production site and [production search daemon](#the-live-services) before `up`.
 
 ```bash
 B=deploy/check/box.sh
@@ -65,6 +65,13 @@ podman network rm "$OLD-net"
 | `lcb-search-publish.timer` | [Publishes pending imports](database.md#publish-pending-imports) at 4:30 am America/Chicago, including full builds that imports held |
 
 They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. Name the server, user and database in it, as in `postgresql://lcb@/localcardboard?host=/run/postgresql`. The snapshot builder [refuses an address](../../apps/api/searchd/src/db.rs) when the site or its imports could fill in a missing part differently. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first. [Build the place lookup data](#place-lookup-data) before enabling its service.
+
+Build the live search daemon with the `production` profile (full ThinLTO and one codegen unit; the default `release` profile trades those for fast incremental local builds) and install it where the unit and snapshot tools look:
+
+```bash
+cargo build --profile production --locked --manifest-path apps/api/searchd/Cargo.toml
+install -Dm 755 apps/api/searchd/target/production/lcb-search apps/api/searchd/target/release/lcb-search
+```
 
 ```bash
 install -m 644 -o postgres -g postgres \
