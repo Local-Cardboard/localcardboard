@@ -11,7 +11,7 @@ const FAKES: Record<string, string> = {
   curl: "#!/bin/sh\nprintf 200\n",
   // drizzle/ is always empty in these build-staleness tests; avoid booting Node+Drizzle on every doctor.
   node: `#!/bin/sh
-if [ "$1" = src/tools/migration-status.ts ]; then
+if [ "$1" = src/tools/migration-status.ts ] && [ -f "$1" ]; then
   printf 'database   %s (%s), migrations 0 applied of 0 in this checkout\\n' "$2" "$3"
   exit 0
 fi
