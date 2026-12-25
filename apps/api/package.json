@@ -40,8 +40,7 @@
     "eval:suggest": "tsx src/tools/suggest-eval.ts",
     "bench:suggest": "tsx src/tools/suggest-bench.ts",
     "bench:search": "tsx src/tools/search-bench.ts",
-    "bench:deck": "tsx src/tools/deck-bench.ts",
-    "audit:tests": "tsx src/tools/test-audit.ts"
+    "bench:deck": "tsx src/tools/deck-bench.ts"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.5",

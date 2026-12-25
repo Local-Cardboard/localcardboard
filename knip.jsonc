@@ -24,7 +24,7 @@
         "src/db/{publish-search,search-edits}.ts!",
         "src/db/search/{command,suggest-command,dev-stock,closed-sql}.ts!",
         "src/lib/deck/command.ts!",
-        "src/tools/{cargo-searchd,check-stock,contract-types,deck-bench,dev-assets-server,dev-drift,places-index,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,send-stock-alerts,side-by-side,suggest-bench,suggest-eval,test-audit}.ts!",
+        "src/tools/{cargo-searchd,check-stock,contract-types,deck-bench,dev-assets-server,dev-drift,places-index,pre-push,scryfall-get,scryfall-search,search-bench,searchd-snapshot,send-stock-alerts,side-by-side,suggest-bench,suggest-eval}.ts!",
       ],
       "project": ["**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}!", "!test/**!"],
     },

@@ -32,7 +32,6 @@ const NODE_CODE = /^(?:-p?e|-p|--eval|--print)(?:=|$)/;
 // Only as Bun's first word: `bun --eval=1 test` and `bun run -e 1 test` run the tests.
 const BUN_CODE = /^(?:-e|-p|--eval|--print)$/;
 
-const TEST_SCRIPTS = new Set(["test", "audit:tests"]);
 // npm's other names for a command, and how short each can be cut.
 const NPM_NAMES = [
   ["test", "tes"],
@@ -53,10 +52,10 @@ const EXEC = new Set("exec x dlx".split(" "));
 
 const programName = (word) => (word ?? "").replace(/^.*\//s, "");
 const isTestProgram = (word) =>
-  /^(?:.*\/)?(?:vitest(?:\.mjs|\/dist\/cli\.js)?(?:@[^/]*)?|test-audit\.ts)$/s.test(word ?? "");
+  /^(?:.*\/)?vitest(?:\.mjs|\/dist\/cli\.js)?(?:@[^/]*)?$/s.test(word ?? "");
 // Text that only the shell or env can fill in. It could be anything, so it counts as the tests.
 const isUnknown = (word) => /[$\0]/.test(word ?? "");
-const isTestScript = (word) => TEST_SCRIPTS.has(word) || isUnknown(word);
+const isTestScript = (word) => word === "test" || isUnknown(word);
 
 // Every index from `start` where the first word that is neither a flag nor a flag's value can be.
 function operands(words, start, { alone, values }) {
@@ -101,8 +100,6 @@ function managerRunsTests(program, words) {
     }
     if (TESTS.has(name)) return true;
     if (SHORT_TESTS.has(name) && (program === "npm" || program === "pnpm")) return true;
-    // Only npm needs `run` before a script's name.
-    if (TEST_SCRIPTS.has(name) && program !== "npm") return true;
     if (EXEC.has(name)) return executes(words, at + 1);
     if (!RUN.has(name)) return runs(words, at);
     return operands(words, at + 1, known).some(
