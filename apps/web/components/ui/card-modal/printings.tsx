@@ -53,8 +53,8 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
   const [front, back] = large && current ? current.printing.images : [];
   const small = front?.urls.thumb ?? printing.thumbnail;
   // If the large one fails, the browser draws a broken picture and the card's name in its place.
-  // These then go over it.
-  const under = `${image} backface-hidden ${front && state === "failed" ? "z-1" : ""}`;
+  // These then go over it, but not over the back once the card is turned.
+  const under = `${image} backface-hidden ${front && side === 0 && state === "failed" ? "z-1" : ""}`;
   return (
     <span className="grid w-full rounded-card-image bg-surface-sunken">
       <span

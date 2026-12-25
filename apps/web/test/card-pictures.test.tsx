@@ -119,8 +119,14 @@ it("shows no other image for a card opened from a link", async () => {
 
 it("covers a broken large picture with the good ones, until it loads after all", async () => {
   const page = await opened({ fromResults: true, picture: urls("a").grid });
-  page.asked[0]!.answer(card("a", ["a"]));
+  const images = ["a", "back"].map((id, face) => ({ face, name: "Bolt", urls: urls(id) }));
+  page.asked[0]!.answer(found("a", ["a"], { images }));
   await page.wait();
+  const turn = async () => {
+    const button = page.page.all().find(({ textContent }) => textContent === "Turn over")!;
+    button.props.onClick!();
+    await page.wait();
+  };
   const raised = () =>
     pictures(page)
       .filter(({ className }) => className.split(" ").includes("z-1"))
@@ -128,6 +134,11 @@ it("covers a broken large picture with the good ones, until it loads after all",
   expect(raised()).toEqual([]);
   large(page).onError();
   await page.wait();
+  expect(raised()).toEqual(["thumb/a", "grid/a"]);
+  // On top while the card is turned over, Firefox and Safari would draw them mirrored, over the back.
+  await turn();
+  expect(raised()).toEqual([]);
+  await turn();
   expect(raised()).toEqual(["thumb/a", "grid/a"]);
   await arrive(page);
   expect(raised()).toEqual([]);

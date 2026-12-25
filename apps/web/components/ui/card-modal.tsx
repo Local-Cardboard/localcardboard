@@ -12,8 +12,8 @@ import { Loading } from "./card-modal/loading";
 function Waiting({ picture }: { picture?: string }) {
   return (
     <div className={body}>
-      <div className="grid content-start justify-center px-6 pt-17.5 pb-6 xl:col-start-2 xl:border-s xl:border-transparent xl:pt-[42.2px]">
-        <div className="grid aspect-63/88 w-46.5 md:w-[217.5px] lg:w-60">
+      <div className="grid content-start justify-center px-6 pt-[calc(3.75rem+10px)] pb-6 xl:col-start-2 xl:border-s xl:border-transparent xl:pt-[calc(2.1375rem+8px)]">
+        <div className="grid aspect-63/88 w-[186px] md:w-[217.5px] lg:w-[240px]">
           <div className="col-start-1 row-start-1 rounded-card-image bg-surface-sunken motion-safe:animate-pulse" />
           {picture && (
             // The title above already names the card. Without z-1, the pulsing box covers this.
