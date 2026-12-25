@@ -23,6 +23,16 @@ use crate::suggest::index as suggest_index;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
+/// Most threads an exhaustive proof uses, to leave room for other worktrees on the machine.
+const MAX_PROOF_THREADS: usize = 8;
+
+/// Thread count for multi-threaded exhaustive proofs.
+pub fn proof_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .min(MAX_PROOF_THREADS)
+}
+
 /// A name no other test in this process uses.
 pub fn unique(what: &str) -> String {
     let next = NEXT.fetch_add(1, Ordering::SeqCst);
