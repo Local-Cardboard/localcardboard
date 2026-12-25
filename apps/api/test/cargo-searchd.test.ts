@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -44,24 +52,29 @@ describe("resolveCargoPlan", () => {
     expect(customPlan.copyReleaseBinary).toBe(false);
   });
 
-  it("honors CLI --target-dir, --profile, and --target overrides", () => {
-    for (const args of [["--target-dir", "searchd/target"], ["--target-dir=searchd/target"]]) {
-      const plan = resolveCargoPlan({}, "/repo/.git", 16, args);
-      expect(plan.sharedTargetDir).toBeUndefined();
-      expect(plan.env.CARGO_TARGET_DIR).toBeUndefined();
-      expect(plan.copyReleaseBinary).toBe(false);
-    }
-
+  it("honors CLI --target-dir, --profile, --target and CARGO_BUILD_TARGET overrides", () => {
     for (const args of [
+      ["--target-dir", "searchd/target"],
+      ["--target-dir=searchd/target"],
       ["--profile", "dev"],
       ["--profile=dev"],
       ["--target", "x86_64-unknown-linux-gnu"],
       ["--target=x86_64-unknown-linux-gnu"],
     ]) {
       const plan = resolveCargoPlan({}, "/repo/.git", 16, args);
-      expect(plan.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
+      expect(plan.sharedTargetDir).toBeUndefined();
+      expect(plan.env.CARGO_TARGET_DIR).toBeUndefined();
       expect(plan.copyReleaseBinary).toBe(false);
     }
+
+    const envTargetPlan = resolveCargoPlan(
+      { CARGO_BUILD_TARGET: "x86_64-unknown-linux-gnu" },
+      "/repo/.git",
+      16,
+    );
+    expect(envTargetPlan.sharedTargetDir).toBeUndefined();
+    expect(envTargetPlan.env.CARGO_TARGET_DIR).toBeUndefined();
+    expect(envTargetPlan.copyReleaseBinary).toBe(false);
 
     // Arguments after `--` belong to the test binary, not Cargo.
     const afterSeparator = resolveCargoPlan({}, "/repo/.git", 16, ["--", "--target-dir", "x"]);
@@ -196,8 +209,8 @@ edition = "2021"
         }).trim(),
       ).toBe("from-main");
 
-      // Now build `other` (whose sources are older). Cleaning `-p lcb-search` under the lock
-      // ensures `other` compiles its own binary instead of copying `main`'s newer build.
+      // Now build `other` (whose sources are older). Switching worktrees cleans `-p lcb-search`
+      // under the lock so `other` compiles its own binary instead of copying `main`'s newer build.
       expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
       expect(
         execFileSync(join(otherWt, "searchd/target/release/lcb-search"), {
@@ -210,6 +223,23 @@ edition = "2021"
           encoding: "utf8",
         }).trim(),
       ).toBe("from-main");
+
+      // A repeat unchanged build in the same worktree skips `cargo clean` and does not recompile.
+      const sharedBin = join(mainWt, ".git/lcb-cargo-target/release/lcb-search");
+      const beforeRepeat = statSync(sharedBin);
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      const afterRepeat = statSync(sharedBin);
+      expect(afterRepeat.ino).toBe(beforeRepeat.ino);
+      expect(afterRepeat.mtimeMs).toBe(beforeRepeat.mtimeMs);
+
+      // Switching back to `main` recompiles `main`'s own code.
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(
+        execFileSync(join(mainWt, "searchd/target/release/lcb-search"), {
+          encoding: "utf8",
+        }).trim(),
+      ).toBe("from-main");
+      expect(statSync(sharedBin).ino).not.toBe(beforeRepeat.ino);
 
       // `searchd:test` stays on each worktree's own target and runs each worktree's own code.
       expect(

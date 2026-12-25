@@ -1,5 +1,14 @@
 import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -14,27 +23,21 @@ export interface CargoPlan {
   copyReleaseBinary: boolean;
 }
 
-function parseCargoOverrides(extraArgs: readonly string[]): {
-  hasTargetDir: boolean;
-  hasCustomOutput: boolean;
-} {
-  let hasTargetDir = false;
-  let hasCustomOutput = false;
+function hasCustomOutputArg(extraArgs: readonly string[]): boolean {
   for (const arg of extraArgs) {
     if (arg === "--") break;
-    if (arg === "--target-dir" || arg.startsWith("--target-dir=")) {
-      hasTargetDir = true;
-      hasCustomOutput = true;
-    } else if (
+    if (
+      arg === "--target-dir" ||
+      arg.startsWith("--target-dir=") ||
       arg === "--profile" ||
       arg.startsWith("--profile=") ||
       arg === "--target" ||
       arg.startsWith("--target=")
     ) {
-      hasCustomOutput = true;
+      return true;
     }
   }
-  return { hasTargetDir, hasCustomOutput };
+  return false;
 }
 
 /** @internal Exported for tests. */
@@ -48,13 +51,13 @@ export function resolveCargoPlan(
   const next: Record<string, string | undefined> = { ...env };
   let sharedTargetDir: string | undefined;
   const isCi = Boolean(env.CI && env.CI !== "0" && env.CI !== "false");
-  const { hasTargetDir, hasCustomOutput } = parseCargoOverrides(extraArgs);
+  const customOutput = hasCustomOutputArg(extraArgs) || Boolean(env.CARGO_BUILD_TARGET);
 
-  // Share compiled Cargo dependencies across linked worktrees for release builds, avoiding
-  // repeated 1+ GB cold builds per worktree. Keep `test` on the worktree's own target so
-  // debug test binaries never collide across worktrees, and leave CI / explicit target
-  // directory overrides (env or CLI) untouched.
-  if (subcommand === "build" && !isCi && !env.CARGO_TARGET_DIR && !hasTargetDir && gitCommonDir) {
+  // Share compiled Cargo dependencies across linked worktrees for standard release builds,
+  // avoiding repeated 1+ GB cold builds per worktree. Keep `test` and custom target/profile
+  // builds on the worktree's own target so binaries never collide across worktrees, and leave
+  // CI / explicit CARGO_TARGET_DIR untouched.
+  if (subcommand === "build" && !isCi && !env.CARGO_TARGET_DIR && !customOutput && gitCommonDir) {
     sharedTargetDir = join(gitCommonDir, "lcb-cargo-target");
     next.CARGO_TARGET_DIR = sharedTargetDir;
   }
@@ -67,7 +70,7 @@ export function resolveCargoPlan(
   return {
     env: next,
     sharedTargetDir,
-    copyReleaseBinary: subcommand === "build" && Boolean(sharedTargetDir) && !hasCustomOutput,
+    copyReleaseBinary: Boolean(sharedTargetDir),
   };
 }
 
@@ -222,14 +225,25 @@ export async function runCargo(
   try {
     if (shouldCopy && plan.sharedTargetDir) {
       // Cargo judges crate freshness by mtime across worktrees sharing CARGO_TARGET_DIR.
-      // Cleaning only lcb-search keeps compiled dependencies cached while ensuring this
-      // worktree's own sources are always compiled, even when older than the previous build.
-      const cleaned = await spawnCargo(
-        ["clean", "--manifest-path", "searchd/Cargo.toml", "--release", "-p", PACKAGE_NAME],
-        effectiveEnv,
-        apiRoot,
-      );
-      if (cleaned !== 0) return cleaned;
+      // Record which worktree last built in the shared target: skip `cargo clean` when the
+      // same worktree rebuilds (avoiding ~40 s LTO rebuilds on unchanged sources), and clean
+      // only `lcb-search` when switching worktrees so compiled dependencies stay cached.
+      const markerPath = join(plan.sharedTargetDir, ".lcb-last-worktree");
+      const currentWorktree = existsSync(apiRoot) ? realpathSync(apiRoot) : resolve(apiRoot);
+      const lastWorktree = existsSync(markerPath)
+        ? readFileSync(markerPath, "utf8").trim()
+        : undefined;
+      if (lastWorktree !== currentWorktree) {
+        rmSync(markerPath, { force: true });
+        const cleaned = await spawnCargo(
+          ["clean", "--manifest-path", "searchd/Cargo.toml", "--release", "-p", PACKAGE_NAME],
+          effectiveEnv,
+          apiRoot,
+        );
+        if (cleaned !== 0) return cleaned;
+        mkdirSync(plan.sharedTargetDir, { recursive: true });
+        writeFileSync(markerPath, `${currentWorktree}\n`);
+      }
     }
 
     const status = await spawnCargo(baseArgs, effectiveEnv, apiRoot);
@@ -238,7 +252,11 @@ export async function runCargo(
     if (shouldCopy && plan.sharedTargetDir) {
       const built = join(plan.sharedTargetDir, "release", PACKAGE_NAME);
       const destination = join(localTarget, "release", PACKAGE_NAME);
-      if (existsSync(built) && resolve(built) !== resolve(destination)) {
+      if (!existsSync(built)) {
+        console.error(`cargo-searchd: expected built binary at ${built}`);
+        return 1;
+      }
+      if (resolve(built) !== resolve(destination)) {
         installBinaryAtomically(built, destination);
       }
     }
