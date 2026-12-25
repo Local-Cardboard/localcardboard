@@ -150,6 +150,26 @@ async function push(
   return { code, said: out + err, started, changed, present, web, left };
 }
 
+const SHARED_CONTRACT = new Set([
+  "apps/api/src/lib/contract.ts",
+  "apps/api/src/tools/contract-types.ts",
+]);
+
+function checkTargets(changed: string[] | "all", web: boolean) {
+  if (!web) return { checkApi: true, checkWeb: false };
+  if (changed === "all") return { checkApi: true, checkWeb: true };
+  let checkApi = false;
+  let checkWeb = false;
+  for (const path of changed) {
+    if (isMarkdown(path)) continue;
+    if (SHARED_CONTRACT.has(path)) return { checkApi: true, checkWeb: true };
+    if (path.startsWith("apps/web/")) checkWeb = true;
+    else if (path.startsWith("apps/api/")) checkApi = true;
+    else return { checkApi: true, checkWeb: true };
+  }
+  return { checkApi, checkWeb };
+}
+
 /**
  * The commands a push needs, by what it changed. "all" when what it changed is unknown. The
  * website is checked for as long as any file of it is left.
@@ -157,20 +177,35 @@ async function push(
 function commandsFor(changed: string[] | "all", present: string[], web: boolean) {
   const all = changed === "all";
   const names = all ? [] : changed.map((path) => path.replace(/^(?:apps|packages)\/[^/]+\//, ""));
+  const code = all || !changed.every(isMarkdown);
+  const { checkApi, checkWeb } = code
+    ? checkTargets(changed, web)
+    : { checkApi: false, checkWeb: false };
+  const apiOnly = web && checkApi && !checkWeb;
+  const webOnly = checkWeb && !checkApi;
   const commands: string[] = [];
   const some = "--no-error-on-unmatched-pattern";
   if (all || names.some((name) => FORMATS.includes(name))) commands.push(lintStep("oxfmt"));
   else if (present.length > 0) commands.push(["oxfmt --check", some, ...present.sort()].join(" "));
 
   const scripts = present.filter((path) => /\.[cm]?jsx?$/.test(path)).sort();
-  if (all || names.some((name) => LINTS.includes(name) || /\.[cm]?tsx?$/.test(name)))
-    commands.push(lintStep("oxlint"));
-  else if (scripts.length > 0) commands.push([lintStep("oxlint"), some, ...scripts].join(" "));
+  if (all || names.some((name) => LINTS.includes(name) || /\.[cm]?tsx?$/.test(name))) {
+    const scope = apiOnly ? " --ignore-pattern apps/web" : webOnly ? " apps/web" : "";
+    commands.push(`${lintStep("oxlint")}${scope}`);
+  } else if (scripts.length > 0) commands.push([lintStep("oxlint"), some, ...scripts].join(" "));
 
-  if (all || !changed.every(isMarkdown)) {
-    commands.push(...LINT_STEPS.filter((step) => !/^ox/.test(step)));
-    commands.push("bun check --no-script", "bun check --no-script --project apps/api");
-    if (web) commands.push("next typegen apps/web", "bun check --no-script --project apps/web");
+  if (code) {
+    const workspace = apiOnly ? " --workspace !apps/web" : webOnly ? " --workspace apps/web" : "";
+    commands.push(`knip --no-progress${workspace}`, `knip --production --no-progress${workspace}`);
+    if (checkApi || checkWeb) {
+      commands.push(
+        "next typegen apps/api",
+        "bun check --no-script",
+        "bun check --no-script --project apps/api",
+      );
+    }
+    if (checkWeb)
+      commands.push("next typegen apps/web", "bun check --no-script --project apps/web");
   }
   return commands.sort();
 }

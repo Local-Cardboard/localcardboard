@@ -177,6 +177,72 @@ describe("the pre-push hook", () => {
     );
   });
 
+  it("scopes monorepo checks to the changed app, and checks both apps on shared contracts", () => {
+    mkdirSync(join(checkout, "apps/api"), { recursive: true });
+    mkdirSync(join(checkout, "apps/web/app"), { recursive: true });
+    git("mv", "src", "apps/api/");
+    writeFileSync(join(checkout, "apps/api/package.json"), "{}");
+    writeFileSync(join(checkout, "apps/api/tsconfig.json"), "{}");
+    writeFileSync(join(checkout, "apps/api/src/lib/contract.ts"), "export type X = 1;\n");
+    writeFileSync(join(checkout, "apps/web/package.json"), "{}");
+    writeFileSync(join(checkout, "apps/web/tsconfig.json"), "{}");
+    writeFileSync(join(checkout, "apps/web/app/page.tsx"), "export default function P() {}\n");
+    git("add", "apps");
+    git("commit", "-qm", "monorepo layout");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    try {
+      commit("apps/api/src/lib/cards.ts");
+      const apiOnly = push(`apps/api/${HOOK}`);
+      expect(apiOnly.status, apiOnly.stdout + apiOnly.stderr).toBe(0);
+      expect(apiOnly.started).toEqual(
+        [
+          "bun check --no-script",
+          "bun check --no-script --project apps/api",
+          "knip --no-progress --workspace !apps/web",
+          "knip --production --no-progress --workspace !apps/web",
+          "next typegen apps/api",
+          "oxfmt --check --no-error-on-unmatched-pattern apps/api/src/lib/cards.ts",
+          "oxlint --type-aware --max-warnings 0 --ignore-pattern apps/web",
+        ].sort(),
+      );
+
+      git("switch", "--discard-changes", "-C", "feature", "origin/main");
+      commit("apps/web/app/page.tsx");
+      const webOnly = push(`apps/api/${HOOK}`);
+      expect(webOnly.status, webOnly.stdout + webOnly.stderr).toBe(0);
+      expect(webOnly.started).toEqual(
+        [
+          "bun check --no-script",
+          "bun check --no-script --project apps/api",
+          "bun check --no-script --project apps/web",
+          "knip --no-progress --workspace apps/web",
+          "knip --production --no-progress --workspace apps/web",
+          "next typegen apps/api",
+          "next typegen apps/web",
+          "oxfmt --check --no-error-on-unmatched-pattern apps/web/app/page.tsx",
+          "oxlint --type-aware --max-warnings 0 apps/web",
+        ].sort(),
+      );
+
+      git("switch", "--discard-changes", "-C", "feature", "origin/main");
+      commit("apps/api/src/lib/contract.ts");
+      const shared = push(`apps/api/${HOOK}`);
+      expect(shared.status, shared.stdout + shared.stderr).toBe(0);
+      expect(shared.started).toEqual(
+        expect.arrayContaining([
+          "next typegen apps/api",
+          "next typegen apps/web",
+          "bun check --no-script --project apps/api",
+          "bun check --no-script --project apps/web",
+          "knip --no-progress",
+          "oxlint --type-aware --max-warnings 0",
+        ]),
+      );
+    } finally {
+      git("update-ref", "refs/remotes/origin/main", "main");
+    }
+  });
+
   it("checks the API and the whole repo after moving the backend", () => {
     mkdirSync(join(checkout, "apps/api"), { recursive: true });
     git("mv", "src", "apps/api/");
