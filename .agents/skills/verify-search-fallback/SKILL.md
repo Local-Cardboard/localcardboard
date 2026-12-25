@@ -102,7 +102,7 @@ lock. If it reads revision 4 and a shop changes a price at revision 5 during the
   `revision = published_revision`. A later import cannot revoke an earlier read.
 - **ReleaseKeepsFile.** The [release steps](../../../docs/agents/server.md#the-live-services) run the same publisher on a file and a temporary
   daemon of their own. Until it confirms, the site's file stays as it was, so the site's daemon can restart from it and still answer, unless the release
-  changed the snapshot format.
+  changed the snapshot format or the daemon's message version.
 - **FallbackPolicy.** If publication is still pending or unverified, or the lookup ultimately fails, the model selects `postgres` by default or
   `unavailable` with `LCB_SEARCH_FALLBACK=off`.
 
@@ -231,4 +231,4 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 - LCB-302 replaced clock-based generations with random names and limited the ordering in `NoOlderThanServed` to each path.
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 25, 2026. Reviewed the covered files at `db62709fadad0aa98be28aa95de97621574e1689`, plus the new release steps, which publish through a temporary daemon to a file of their own. `Publication.tla` gained `StartRelease`, `MoveRelease` and `ReleaseKeepsFile`. The publisher and the other models didn't change. The covered files' changes since the last sync (flavor names, a typed error for searches nested too deep and a shortcut in suggestion scores) don't change which snapshot may answer.
+- Synced: Dec 25, 2026. Reviewed the covered files at `0567896071decc65563bc0d4f062622a8afba32e`, plus the new release steps, which publish through a temporary daemon to a file of their own. `Publication.tla` gained `StartRelease`, `MoveRelease` and `ReleaseKeepsFile`. The publisher and the other models didn't change. The covered files' changes since the last sync (flavor names, a typed error for searches nested too deep, a shortcut in suggestion scores and separate workers for slow pattern searches) don't change which snapshot may answer.
