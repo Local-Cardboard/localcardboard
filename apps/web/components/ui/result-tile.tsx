@@ -1,3 +1,6 @@
+// A client component, so the page sends each tile's props after its HTML instead of all its elements.
+"use client";
+
 import { CardLink } from "./card-modal/card-link";
 import { type ShopPrice, ShopPrices } from "./shop-prices";
 

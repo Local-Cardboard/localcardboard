@@ -8,6 +8,12 @@ export const MESSAGES = 1;
 // The daemon reads each request with serde_json, which refuses JSON nested 128 levels deep.
 const MOST_NESTING = 127;
 
+export class RequestTooDeep extends Error {
+  constructor() {
+    super(`the search daemon can't read a request nested over ${MOST_NESTING} levels`);
+  }
+}
+
 export type Reply = Record<string, unknown> & {
   id: number;
   ok: boolean;
@@ -36,9 +42,7 @@ export class DaemonConnection {
 
   async call(body: Record<string, unknown>, waitMs: number): Promise<Reply> {
     // The daemon's reply to a request it can't read carries no id, so it is refused here.
-    if (nestedDeeper(body, MOST_NESTING)) {
-      throw new Error(`the search daemon can't read a request nested over ${MOST_NESTING} levels`);
-    }
+    if (nestedDeeper(body, MOST_NESTING)) throw new RequestTooDeep();
     const until = performance.now() + waitMs;
     const late = () => new Error(`the search daemon didn't answer in ${Math.round(waitMs)} ms`);
     const socket = await within((this.opening ??= this.open()), waitMs, late);

@@ -22,8 +22,8 @@ Environment=LCB_PHOTON_URL=http://127.0.0.1:2322
 ExecStart=/usr/local/bin/node ../../node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000 --keepAliveTimeout 120000
 # Next.js reports 143 when systemd stops it.
 SuccessExitStatus=143
-# A request in progress at a restart keeps its connection, and so the old process, open for the
-# whole keep-alive time. Give it time to answer, then stop, so the site is not down for longer.
+# A stopping site answers the requests in progress and then exits. A client that sent only half a
+# request would hold it open, so stop it after this long and keep the site from being down longer.
 TimeoutStopSec=15
 Restart=on-failure
 RestartSec=1
