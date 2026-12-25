@@ -166,6 +166,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
     } else {
       // It's gone. Loading it again says so, and offers another.
       coming.current = undefined;
+      early.current.delete(id);
       setFound((old) => new Map([...old].filter(([one]) => one !== id)));
     }
   });

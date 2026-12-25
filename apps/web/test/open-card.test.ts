@@ -365,6 +365,53 @@ describe("an open card when the player comes back to the page", () => {
     expect(page.asked).toHaveLength(3);
   });
 
+  // It loaded before the player stepped to it, so its old details are here twice.
+  it("doesn't bring a gone printing's old price back when the player steps back to it", async () => {
+    const page = await openCardOnce("/?card=one&printing=a");
+    page.asked[0]!.answer(found("a", ["a", "b", "c"]));
+    await page.wait();
+    page.shown().onPrintingChange("b");
+    await page.wait(80);
+    page.asked[1]!.answer(found("b", ["a"]));
+    await page.wait(80);
+    page.asked[2]!.answer(priced("c", "1.00"));
+    await page.wait();
+    page.shown().onPrintingChange("c");
+    await page.wait(80);
+    expect([page.shown().status, price(page)]).toEqual(["ready", "1.00"]);
+
+    await comeBack(page);
+    page.asked[3]!.answer(gone(["a", "b"]));
+    await page.wait(80);
+    page.asked[4]!.drop();
+    await page.wait();
+    page.shown().onPrintingChange("b");
+    await page.wait(80);
+    page.shown().onPrintingChange("c");
+    await page.wait(80);
+    expect(page.shown()).toMatchObject({ status: "loading", printing: "c" });
+    expect(page.asked.at(-1)).toMatchObject({ printing: "c", over: false });
+  });
+
+  it("shows the shops' new contacts, and keeps the old ones if none come", async () => {
+    const page = await openCardOnce("/?card=one&printing=a");
+    page.asked[0]!.answer(priced("a", "1.00"));
+    const before = { a: { phone: "555-0100", address: "1 Old St" } };
+    const after = { a: { phone: "555-0199", address: "2 New St" } };
+    page.contacts[0]!(before);
+    await page.wait();
+    for (const [reply, shown] of [
+      [{}, before],
+      [after, after],
+    ]) {
+      await comeBack(page);
+      page.contacts.at(-1)!(reply);
+      await page.wait();
+      expect(page.shown().contacts).toEqual(shown);
+    }
+    expect(page.contacts).toHaveLength(3);
+  });
+
   it("follows a player who steps while it refreshes, and refreshes a printing from before when they step to it", async () => {
     const page = await openCardOnce("/?card=one&printing=a");
     page.asked[0]!.answer(priced("a", "1.00"));
