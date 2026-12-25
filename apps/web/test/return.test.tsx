@@ -23,10 +23,13 @@ function load({ type = "navigate", path = "/", clockAhead = 0 } = {}) {
     });
     vi.stubGlobal("scrollY", 0);
     vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
+    vi.stubGlobal("dispatchEvent", page.dispatchEvent.bind(page));
+    const returned = vi.fn();
+    page.addEventListener("return", returned);
     new Function(script)();
     const send = (name: string, more = {}) =>
       page.dispatchEvent(Object.assign(new Event(name), more));
-    return { send, reload, reset, style };
+    return { send, reload, reset, returned, style };
   };
 }
 
@@ -42,10 +45,12 @@ it("keeps results from memory for three minutes after they loaded, whatever the 
   page.send("pageshow", { persisted: true });
   expect(page.reload).not.toHaveBeenCalled();
   expect(page.reset).toHaveBeenCalledOnce();
+  expect(page.returned).toHaveBeenCalledOnce();
 
   vi.advanceTimersByTime(1);
   page.send("pageshow", { persisted: true });
   expect(page.reload).toHaveBeenCalledOnce();
+  expect(page.returned).toHaveBeenCalledOnce();
   expect(page.style.visibility).toBe("hidden");
 });
 

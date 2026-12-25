@@ -8,7 +8,7 @@ import type { ShopContact } from "../components/ui/card-modal/context";
 import { SearchBar } from "../components/ui/search-bar";
 import { listingsOf } from "./card-details/listings";
 import type { CardReply } from "./card-details/load";
-import { request } from "./request";
+import { request, requestAgain, useReturns } from "./request";
 
 type Mode = "live" | "mock";
 type Shown = { cardKey: string; name: string };
@@ -65,7 +65,7 @@ const merge = (old: PrintingSummary[], page: PrintingSummary[]) => [
 ];
 
 /** Loads one card and whichever printing the player is on. Keeps replies only while it's open. */
-function useCardDetails(card: string, first: string | undefined, mode: Mode) {
+function useCardDetails(card: string, first: string | undefined, mode: Mode, returns: number) {
   const [printing, setPrinting] = useState(first);
   const [found, setFound] = useState<ReadonlyMap<string, CardFound>>(new Map());
   const [latest, setLatest] = useState<CardFound>();
@@ -82,6 +82,8 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   const coming = useRef<{ id: string; stop: AbortController; reply: Promise<CardReply> }>(
     undefined,
   );
+  /** Printings that loaded since the player last came back to the page. */
+  const fresh = useRef(new Set<string>());
 
   const current = printing ? found.get(printing) : undefined;
   const params = { card, mode, ...(printing && { printing }) };
@@ -130,6 +132,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
       return;
     }
     const { details } = reply;
+    fresh.current.add(details.printing.scryfallId);
     keep(details);
     setPrinting(details.printing.scryfallId);
     if (!listed) setCursor(details.nextCursor);
@@ -148,6 +151,37 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     };
   }, [printing, loaded, attempt]);
 
+  /** Swaps in what changed while the player was away. If that can't load, the card stays as it is. */
+  const refresh = useEffectEvent(async (id: string, signal: AbortSignal) => {
+    const wanted = new URLSearchParams({ card, mode, printing: id });
+    const reply = await requestAgain<CardReply>(`/card-details?${wanted}`, signal);
+    if (signal.aborted || !reply || reply.status === "failed") return;
+    fresh.current.add(id);
+    if (reply.status === "found") {
+      const { details } = reply;
+      setPrintings((old) =>
+        old.map((one) => details.printings.find((p) => p.scryfallId === one.scryfallId) ?? one),
+      );
+      keep(details);
+    } else {
+      // It's gone. Loading it again says so, and offers another.
+      coming.current = undefined;
+      setFound((old) => new Map([...old].filter(([one]) => one !== id)));
+    }
+  });
+  useEffect(() => fresh.current.clear(), [returns]);
+  useEffect(() => {
+    if (returns === 0 || !loaded || !printing || fresh.current.has(printing)) return;
+    const stop = new AbortController();
+    asking.current = stop;
+    // Stepping back through printings from before asks only for the one it stops on.
+    const timer = setTimeout(() => void refresh(printing, stop.signal), 80);
+    return () => {
+      clearTimeout(timer);
+      stop.abort();
+    };
+  }, [returns, printing, loaded]);
+
   const placeOf = (id: string | undefined) =>
     printings.findIndex(({ scryfallId }) => scryfallId === id);
   const beside = loaded ? printings[placeOf(printing) + way]?.scryfallId : undefined;
@@ -159,7 +193,9 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     const reply = askOne(id, stop.signal);
     coming.current = { id, stop, reply };
     const answer = await reply;
-    if (answer.status === "found") early.current.set(id, answer.details);
+    if (answer.status !== "found") return;
+    fresh.current.add(id);
+    early.current.set(id, answer.details);
   });
   useEffect(() => {
     if (!next) return;
@@ -213,10 +249,12 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
 function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode }) {
   const router = useRouter();
   const params = useSearchParams();
+  const returns = useReturns();
   const { choose, retry, ...shown } = useCardDetails(
     card,
     params.get("printing") ?? undefined,
     mode,
+    returns,
   );
   const [contacts, setContacts] = useState<Record<string, ShopContact>>({});
 
@@ -228,6 +266,16 @@ function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode 
       .catch(() => {});
     return () => stop.abort();
   }, [mode]);
+  useEffect(() => {
+    if (returns === 0) return;
+    const stop = new AbortController();
+    const address = `/shop-contacts?mode=${mode}`;
+    void requestAgain<Record<string, ShopContact>>(address, stop.signal).then((found) => {
+      // They come back empty when the site couldn't load them. Keep the ones here.
+      if (found && Object.keys(found).length > 0) setContacts(found);
+    });
+    return () => stop.abort();
+  }, [mode, returns]);
 
   // Keep the address on the selected printing. Browsers limit how often it can change, and a held
   // arrow key would pass that, so wait for a pause.

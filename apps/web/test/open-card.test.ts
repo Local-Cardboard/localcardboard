@@ -308,3 +308,82 @@ describe("the next printing the way the player is stepping", () => {
     expect(page.shown().status).not.toMatch(/ready|loading/);
   });
 });
+
+describe("an open card when the player comes back to the page", () => {
+  const comeBack = async (page: Awaited<ReturnType<typeof openCardOnce>>) => {
+    dispatchEvent(new Event("return"));
+    await page.wait(80);
+  };
+  const priced = (id: string, shopPrice: string) => {
+    const reply = found(id, ["a", "b"]);
+    reply.details.shops[0]!.lines[0]!.shopPrice = shopPrice;
+    return reply;
+  };
+  const price = (page: Awaited<ReturnType<typeof openCardOnce>>) =>
+    page.shown().details?.shops[0]?.lines[0]?.shopPrice;
+
+  it("shows the new price without a loading view, and keeps the old one if it can't load", async () => {
+    const page = await openCardOnce("/?card=one&printing=a");
+    page.asked[0]!.answer(priced("a", "1.00"));
+    await page.wait(80);
+    expect(page.asked).toHaveLength(1);
+
+    for (const fail of [
+      () => page.asked.at(-1)!.drop(),
+      () => page.asked.at(-1)!.answer({ status: "failed" }),
+      () => page.asked.at(-1)!.answer({ status: "missing" }, false),
+    ]) {
+      await comeBack(page);
+      fail();
+      await page.wait(80);
+      expect([page.shown().status, price(page)]).toEqual(["ready", "1.00"]);
+    }
+
+    await comeBack(page);
+    expect(page.asked).toHaveLength(5);
+    expect(page.shown().status).toBe("ready");
+    const changed = priced("a", "2.00");
+    changed.details.printings[1]!.shopCount = 3;
+    page.asked[4]!.answer(changed);
+    await page.wait(80);
+    expect([page.shown().status, price(page)]).toEqual(["ready", "2.00"]);
+    const [own, other] = page.shown().printings;
+    expect([own!.shopCount, other!.shopCount]).toEqual([1, 3]);
+    expect(page.asked).toHaveLength(5);
+  });
+
+  it("says when the printing is gone", async () => {
+    const page = await openCardOnce("/?card=one&printing=a");
+    page.asked[0]!.answer(priced("a", "1.00"));
+    await comeBack(page);
+    page.asked[1]!.answer(gone(["b"]));
+    await page.wait(80);
+    page.asked[2]!.answer(gone(["b"]));
+    await page.wait(80);
+    expect(page.shown().status).toBe("gone");
+    expect(page.shown().printings.map(({ scryfallId }) => scryfallId)).toEqual(["b"]);
+    expect(page.asked).toHaveLength(3);
+  });
+
+  it("follows a player who steps while it refreshes, and refreshes a printing from before when they step to it", async () => {
+    const page = await openCardOnce("/?card=one&printing=a");
+    page.asked[0]!.answer(priced("a", "1.00"));
+    await page.wait();
+    page.shown().onPrintingChange("b");
+    await page.wait(80);
+    page.asked[1]!.answer(priced("b", "1.00"));
+    await page.wait(80);
+    await comeBack(page);
+    expect(page.asked.at(-1)).toMatchObject({ printing: "b", over: false });
+
+    page.shown().onPrintingChange("a");
+    await page.wait(80);
+    expect(page.asked[2]!.over).toBe(true);
+    // The old price shows at once, and the new one follows.
+    expect([page.shown().status, price(page)]).toEqual(["ready", "1.00"]);
+    expect(page.asked).toHaveLength(4);
+    page.asked[3]!.answer(priced("a", "2.00"));
+    await page.wait(80);
+    expect([page.shown().printing, price(page)]).toEqual(["a", "2.00"]);
+  });
+});

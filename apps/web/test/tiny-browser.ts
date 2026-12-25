@@ -136,6 +136,9 @@ export async function draw(content: ReactNode, globals: Record<string, unknown> 
     },
     ...globals,
   };
+  const events = new EventTarget();
+  for (const name of ["addEventListener", "removeEventListener", "dispatchEvent"] as const)
+    vi.stubGlobal(name, events[name].bind(events));
   for (const [name, value] of Object.entries(browser)) vi.stubGlobal(name, value);
 
   let broken: unknown;

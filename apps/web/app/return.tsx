@@ -16,7 +16,7 @@ const guard = (rendered: number) => `(() => {
     if (!persisted) return;
     // Show this page's search again, not the one that followed it.
     document.querySelectorAll("[role=search]").forEach((form) => form.reset());
-    if (!old()) return;
+    if (!old()) return dispatchEvent(new Event("return"));
     hide();
     reload();
   });
@@ -34,6 +34,8 @@ const guard = (rendered: number) => `(() => {
  *
  * It's inline so it works after a deploy removes the page's other files. It holds back the first
  * drawing, so an old price never flashes up, but not the rest of the page's loading.
+ *
+ * For a page that isn't too old, it says "return", so an open card can ask for its stock again.
  */
 export function ReloadOldResults() {
   return (
