@@ -699,7 +699,7 @@ start_daemon() {
   (cd "$ROOT" && npm run -s searchd:build) >"$RUN_DIR/searchd-build.log" 2>&1 9<&- ||
     die "searchd:build failed: see $RUN_DIR/searchd-build.log"
   # Read before the build. Recorded once the daemon serves that build, so publishing below
-  # doesn't build it again.
+  # doesn't build it again. If it can't be recorded, publishing builds and records its own.
   local published pub_rev pub_pub pub_gen
   published=$(in_db -c "SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))
     FROM search_publication WHERE id = 1" 2>/dev/null) || published=""
@@ -727,8 +727,7 @@ start_daemon() {
     in_db -c "UPDATE search_publication SET published_revision = $pub_rev, generation = '$served'
       WHERE id = 1 AND published_revision = $pub_pub
         AND generation IS NOT DISTINCT FROM NULLIF('$pub_gen', '')
-        AND pg_try_advisory_xact_lock('search_publication'::regclass::int, 1)" >/dev/null ||
-      die "couldn't record the initial snapshot generation in $DB"
+        AND pg_try_advisory_xact_lock('search_publication'::regclass::int, 1)" >/dev/null || true
   fi
   run initial-publish -- npm run -s searchd:publish -- --out "$SNAPSHOT" --socket "$SOCKET" ||
     die "initial publication failed"

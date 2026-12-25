@@ -520,6 +520,8 @@ esac
 echo "$*" >>"$FAKE_PG/npm_calls"
 if [ "$3" = searchd:snapshot ]; then
   printf '%s' '{"generation":"${BUILT_GEN}"}' >"$6"
+  # An import during the build. Only what was there before the build may be recorded.
+  echo "9|9|${"c".repeat(64)}" >"$FAKE_PG/pub_row"
 fi
 `,
       npx: "#!/bin/sh\nexit 1\n",
