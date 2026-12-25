@@ -1,18 +1,28 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TestProject } from "vitest/node";
 import { openTestDatabase } from "./db";
 import { gitFixtureEnv } from "./git-fixture";
+import { loadCopy } from "./properties/collected-tests";
 import {
   assertSafeTestDatabase,
   chooseTestDatabase,
   databaseName,
   localBaseDatabaseName,
+  MIGRATED_TEMPLATE_PREFIX,
   staleTestDatabases,
+  type TestDatabaseChoice,
 } from "./test-database";
-import { listedCheckouts, workerDatabaseUrl } from "./worker-databases";
+import type * as WorkerDatabases from "./worker-databases";
+import {
+  cachedTemplateDatabaseName,
+  listedCheckouts,
+  migrationsDigest,
+  workerDatabaseUrl,
+} from "./worker-databases";
 
 const refusal = (name: string) => `never point DATABASE_URL at ${name}.`;
 
@@ -196,5 +206,146 @@ describe("staleTestDatabases", () => {
   it("keeps the running base and its workers when no checkout is named for it", () => {
     const databases = ["lcb_test_mine", "lcb_test_mine_w1", removed];
     expect(staleTestDatabases(databases, checkouts, "lcb_test_mine")).toEqual([removed]);
+  });
+
+  it("keeps the active migration template and drops obsolete ones", () => {
+    const active = `${MIGRATED_TEMPLATE_PREFIX}${"a".repeat(24)}`;
+    const older = `${MIGRATED_TEMPLATE_PREFIX}${"b".repeat(24)}`;
+    expect(staleTestDatabases([active, older, running], checkouts, running, active)).toEqual([
+      older,
+    ]);
+  });
+});
+
+describe("cachedTemplateDatabaseName", () => {
+  it("changes when a migration is added, edited or renamed, and fits Postgres's name limit", () => {
+    const root = mkdtempSync(join(tmpdir(), "lcb-tpl-digest-"));
+    try {
+      expect(migrationsDigest(join(root, "drizzle"))).toBeUndefined();
+      expect(cachedTemplateDatabaseName(root)).toBeUndefined();
+      const first = join(root, "drizzle/20260101000000_init");
+      mkdirSync(first, { recursive: true });
+      writeFileSync(join(first, "migration.sql"), "CREATE TABLE a (id int);\n");
+      const name1 = cachedTemplateDatabaseName(root)!;
+      expect(name1).toMatch(new RegExp(`^${MIGRATED_TEMPLATE_PREFIX}[0-9a-f]{24}$`));
+      expect(Buffer.byteLength(name1)).toBeLessThanOrEqual(63);
+
+      writeFileSync(join(first, "migration.sql"), "CREATE TABLE a (id bigint);\n");
+      const name2 = cachedTemplateDatabaseName(root)!;
+      expect(name2).not.toBe(name1);
+
+      const second = join(root, "drizzle/20260102000000_next");
+      mkdirSync(second, { recursive: true });
+      writeFileSync(join(second, "migration.sql"), "CREATE TABLE b (id int);\n");
+      const name3 = cachedTemplateDatabaseName(root)!;
+      expect(name3).not.toBe(name2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("caches the migrated template on a cold miss, skips migration on a warm hit, and cleans up on migration failure", async () => {
+    const root = mkdtempSync(join(tmpdir(), "lcb-tpl-setup-"));
+    const firstMigration = join(root, "drizzle/20260101000000_init");
+    mkdirSync(firstMigration, { recursive: true });
+    writeFileSync(join(firstMigration, "migration.sql"), "CREATE TABLE a (id int);\n");
+
+    const databases = new Set<string>(["postgres", "template1"]);
+    let migrations = 0;
+    let failMigration = false;
+    const pretend = () => {
+      const query = async (text: TemplateStringsArray, ...values: string[]) => {
+        const sqlText = text.join("?").replaceAll(/\s+/g, " ").trim();
+        if (sqlText.startsWith("SELECT 1 FROM pg_database WHERE datname =")) {
+          return databases.has(values[0]!) ? [{ "?column?": 1 }] : [];
+        }
+        if (sqlText.startsWith("SELECT datname FROM pg_database WHERE starts_with")) {
+          return [...databases]
+            .filter((name) => name.startsWith(values[0]!))
+            .map((datname) => ({ datname }));
+        }
+        if (sqlText.startsWith("SELECT datname FROM pg_database WHERE pg_get_userbyid")) {
+          return [...databases].map((datname) => ({ datname }));
+        }
+        if (sqlText.startsWith("CREATE DATABASE")) {
+          databases.add(values[0]!);
+          return [];
+        }
+        if (sqlText.startsWith("ALTER DATABASE") && sqlText.includes("RENAME TO")) {
+          databases.delete(values[0]!);
+          databases.add(values[1]!);
+          return [];
+        }
+        if (sqlText.startsWith("DROP DATABASE IF EXISTS")) {
+          databases.delete(values[0]!);
+          return [];
+        }
+        return [];
+      };
+      return Object.assign(query, { identifier: (name: string) => name, end: async () => {} });
+    };
+
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      const { default: setup } = await loadCopy<typeof WorkerDatabases>("../worker-databases.ts", {
+        postgres: { default: pretend },
+        "drizzle-orm/postgres-js": { drizzle: () => ({}) },
+        "drizzle-orm/postgres-js/migrator": {
+          migrate: async () => {
+            migrations++;
+            if (failMigration) throw new Error("bad migration");
+          },
+        },
+        "./local-postgres-lock.js": {
+          needsLocalPostgresLock: (choice: TestDatabaseChoice) => choice.kind === "local",
+          acquireLocalPostgresLock: async () => ({ held: true, release: async () => {} }),
+        },
+      });
+      const testProject = {
+        getProvidedContext: () => ({
+          testDatabase: {
+            kind: "local",
+            url: "postgresql:///lcb_test_cache_check?host=/var/run/postgresql",
+          } satisfies TestDatabaseChoice,
+          allowedLocalWorkers: 4,
+        }),
+        config: { maxWorkers: 2, root },
+      } as unknown as TestProject;
+
+      const cached1 = cachedTemplateDatabaseName(root)!;
+      const beforeEnv = process.env.LCB_TEST_TEMPLATE_DB;
+
+      // Cold miss: migrates once, renames _w0 to the cached template, exposes it to workers.
+      const teardown1 = await setup(testProject);
+      expect(migrations).toBe(1);
+      expect(databases.has(cached1)).toBe(true);
+      expect(databases.has("lcb_test_cache_check_w0")).toBe(false);
+      expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(cached1);
+      await teardown1?.();
+      expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(beforeEnv);
+      expect(databases.has(cached1)).toBe(true);
+
+      // Warm hit: reuses the cached template and skips migrate().
+      const teardown2 = await setup(testProject);
+      expect(migrations).toBe(1);
+      expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(cached1);
+      await teardown2?.();
+      expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(beforeEnv);
+
+      // Failed migration on a new hash: does not create the cached template and cleans up staging.
+      writeFileSync(join(firstMigration, "migration.sql"), "CREATE TABLE a (id bigint);\n");
+      const cached2 = cachedTemplateDatabaseName(root)!;
+      expect(cached2).not.toBe(cached1);
+      failMigration = true;
+      await expect(setup(testProject)).rejects.toThrow("bad migration");
+      expect(migrations).toBe(2);
+      expect(databases.has(cached2)).toBe(false);
+      expect(databases.has("lcb_test_cache_check_w0")).toBe(false);
+      expect(databases.has("lcb_test_cache_check")).toBe(false);
+      expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(beforeEnv);
+    } finally {
+      stderr.mockRestore();
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
