@@ -691,6 +691,43 @@ describe("with a daemon that gives up on its half of the time", () => {
   });
 });
 
+// The daemon can't read 63 brackets inside each other, so each such search would take a place on
+// Postgres however idle the daemon is.
+describe("with a search nested too deep for the daemon", () => {
+  const nested = (depth: number) => `${"(a ".repeat(depth)}a${")".repeat(depth)}`;
+  const orPostgres = (text: string) =>
+    searchWithTimeLimit(database.db, { text }, TIME_LIMIT_MS, () => "postgres");
+  const answers = {
+    regex_check: { problems: [null] },
+    search: { total: 0, leftOut: 0, rows: [], images: [], areaShops: [] },
+  };
+
+  it.each([
+    ["with a pattern", String.raw`o:/\b(\w{3,}) .*\1.*\1/ or ${nested(63)}`],
+    ["without one", nested(63)],
+  ])("keeps it off Postgres, %s", async (_, text) => {
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async (received) => {
+        expect(await orPostgres(text)).toMatchObject({ ok: false, refusal: "timed-out" });
+        expect(received).not.toContain("search");
+      },
+      answers,
+    );
+  });
+
+  it("still asks the daemon for the deepest search it reads", async () => {
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async (received) => {
+        expect(await orPostgres(nested(62))).toMatchObject({ ok: true });
+        expect(received.at(-1)).toBe("search");
+      },
+      answers,
+    );
+  });
+});
+
 // deploy/dev/sync.sh restarts the API on the new release before search.sh stops the old daemon.
 describe("with a daemon from another release", () => {
   const sol = SOL_RING_STOCK.scryfallId;

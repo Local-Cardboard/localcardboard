@@ -36,6 +36,7 @@ import {
   type Send,
   type Tables,
 } from "./daemon-client";
+import { RequestTooDeep } from "./daemon-connection";
 import {
   aSetNamed,
   blockRelated,
@@ -238,7 +239,10 @@ class Query {
       // A pattern too slow for the daemon is usually too slow for Postgres. Four of those would
       // hold all of its places, and every other search would be turned away until they ended.
       const isSlowPattern = error instanceof DaemonOutOfTime && searchesPattern(reading);
-      if (!isSlowPattern && !isTimedOut(error)) throw error;
+      // A search nested too deep for the daemon would always run on Postgres, so four of those
+      // could hold its places too, with a pattern or without.
+      const staysOffPostgres = isSlowPattern || error instanceof RequestTooDeep;
+      if (!staysOffPostgres && !isTimedOut(error)) throw error;
       return timedOut(warningsFor(reading, kept));
     }
   }
