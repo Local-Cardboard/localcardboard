@@ -520,7 +520,7 @@ sql="$*"
 case "$sql" in
 *"FROM search_publication WHERE id = 1"*) cat "$FAKE_PG/pub_row" ;;
 *"pg_stat_user_tables"*) cat "$FAKE_PG/db_info" ;;
-*"UPDATE search_publication"*) echo "$sql" >>"$FAKE_PG/sql_updates" ;;
+*"UPDATE search_publication"*) printf '%s' "$sql" | tr '\n' ' ' >>"$FAKE_PG/sql_updates"; printf '\n' >>"$FAKE_PG/sql_updates" ;;
 *) echo 1 ;;
 esac
 `,
