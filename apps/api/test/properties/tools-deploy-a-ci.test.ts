@@ -105,8 +105,8 @@ describe("CI's choice of checks", { timeout: 60_000 }, () => {
     );
     const unreadable = ["", "0".repeat(40), "2".repeat(40), "no-such-branch", blob, cut];
     const commits = ["older", "newer", ...unreadable];
-    const cases = ["pull_request", "push", "schedule", "workflow_dispatch"].flatMap((event) =>
-      commits.flatMap((base) => commits.map((head) => ({ event, base, head }))),
+    const cases = ["pull_request", "push", "merge_group", "schedule", "workflow_dispatch"].flatMap(
+      (event) => commits.flatMap((base) => commits.map((head) => ({ event, base, head }))),
     );
     const chosen = ci.compare(cases);
     expect(cases.map((each, k) => ({ ...each, ...chosen[k] }))).toEqual(
@@ -141,7 +141,7 @@ describe("CI's choice of checks", { timeout: 60_000 }, () => {
           checks.includes("rust_dependencies"),
         ]),
       );
-      for (const event of ["push", "schedule"]) {
+      for (const event of ["push", "merge_group", "schedule"]) {
         expect(audited(event).flat()).not.toContain(false);
       }
     }
