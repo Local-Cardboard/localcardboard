@@ -50,13 +50,13 @@ export function changeOf({
   };
 }
 
-// The check on this change itself: on a PR, against main as CI passes it; on a checkout,
+// The check on this change itself: on a PR or in the merge queue, against the base CI passes; on a checkout,
 // the working tree against where it left main. A push to main is a PR already checked, and
 // a squash merge keeps no PR body to read.
 export function thisChange(): RepoComparison | undefined {
-  if (process.env.GITHUB_EVENT_NAME === "pull_request") {
+  if (["pull_request", "merge_group"].includes(process.env.GITHUB_EVENT_NAME ?? "")) {
     const base = process.env.VERSION_BUMP_BASE;
-    if (!base) throw new Error("CI passes VERSION_BUMP_BASE on a PR (.github/workflows/ci.yml)");
+    if (!base) throw new Error("CI passes VERSION_BUMP_BASE for a PR (.github/workflows/ci.yml)");
     return { base, head: "HEAD", prBody: process.env.PR_BODY };
   }
   for (const trunk of ["origin/main", "main"]) {
