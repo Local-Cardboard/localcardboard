@@ -25,7 +25,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 step "Packages"
-export DEBIAN_FRONTEND=noninteractive
+# Postgres takes its text encoding from the locale it is installed under.
+export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 apt-get update -q
 apt-get install -yq --no-install-recommends \
   build-essential ca-certificates curl gh git iproute2 jq libatomic1 openssh-server pkg-config \
@@ -75,13 +76,17 @@ for tool in cargo cargo-clippy cargo-fmt clippy-driver rustc rustfmt rustup; do 
 ln -sfn "$home/.local/bin/claude" /usr/local/bin/claude
 
 step "Postgres"
-# Agents' databases here are copies, so a crash may lose the last moments of writes.
+# Every database here is a copy, so Postgres doesn't wait for the disk. Each wait is slow on a
+# network disk, and with many test runs going it timed tests out. A crash can damage the
+# databases: README.md says how to make them again.
 cat >/etc/postgresql/18/main/conf.d/localcardboard-agents.conf <<'CONF'
 max_connections = 300
 shared_buffers = 8GB
 maintenance_work_mem = 256MB
 max_wal_size = 8GB
 synchronous_commit = off
+fsync = off
+full_page_writes = off
 CONF
 # Ask for less on a small server, such as the cheap one used to try this out.
 if [ "$(awk '/MemTotal/ {print int($2 / 1048576)}' /proc/meminfo)" -lt 32 ]; then
@@ -90,6 +95,7 @@ fi
 systemctl enable -q postgresql
 systemctl restart postgresql
 as_postgres() { (cd / && sudo -u postgres "$@"); }
+[ "$(as_postgres psql -XAtqc "SHOW server_encoding")" = UTF8 ] || { echo "setup.sh: Postgres must use UTF8. Make it again as README.md says" >&2; exit 1; }
 # A superuser, as migrations add extensions and one daemon test needs it (LCB-485).
 [ "$(as_postgres psql -XAtqc "SELECT 1 FROM pg_roles WHERE rolname = '$AGENT'")" = 1 ] ||
   as_postgres createuser --superuser "$AGENT"

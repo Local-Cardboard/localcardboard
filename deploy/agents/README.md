@@ -46,7 +46,17 @@ done
 git log --branches --not --remotes --oneline
 ```
 
-Shut the server down, then destroy it and keep its disk. A server that is only stopped still costs money, and so does the disk. Delete both when you are finished for good.
+Shut the server down with `ssh root@SERVER poweroff` and wait for it to stop. Then destroy it and keep its disk. A server that is only stopped still costs money, and so does the disk. Delete both when you are finished for good.
+
+## If Postgres is damaged
+
+Postgres here doesn't wait for the disk, so a crash or a server destroyed while running can damage its databases. They are all copies. As root, make an empty server, run `setup.sh` again and repeat the card database step above.
+
+```sh
+pg_dropcluster --stop 18 main
+pg_createcluster --locale C.UTF-8 --encoding UTF8 18 main
+./setup.sh
+```
 
 ## Undo
 
