@@ -297,7 +297,7 @@ jobs:
             apps/api/src/imports/ apps/api/src/lib/parse.ts apps/api/src/lib/{shop,stock}-{file,import}.ts apps/api/test/import-command.test.ts \
             apps/api/src/lib/scryfall/import.ts apps/api/src/lib/scryfall/tag-import.ts apps/api/src/lib/mtgjson/import.ts \
             apps/api/src/lib/scryfall/{api,languages,printings,shapes,tags}.ts apps/api/src/lib/search-area.ts \
-            apps/api/src/lib/{crawler,error-message,gzip-lines,odd-records,safety-brake,schedule,version}.ts \
+            apps/api/src/lib/{crawler,error-message,gzip-lines,odd-records,safety-brake,schedule,version,visitor}.ts \
             apps/api/src/lib/http-client/ apps/api/src/lib/mtgjson/{csv,files}.ts \
             apps/api/src/lib/search/ apps/api/src/lib/health/ apps/api/src/lib/env.ts apps/api/src/lib/refusal.ts \
             apps/api/data/hidden-tags.json apps/api/src/lib/hidden-tag-file.ts apps/api/data/land-lists.json apps/api/src/lib/land-list-file.ts \
