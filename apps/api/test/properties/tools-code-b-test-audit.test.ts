@@ -2,9 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import fc from "fast-check";
-import { API } from "typescript/sync";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { runTestAudit } from "@/tools/test-audit";
 import { runs } from "./runs";
 
 const HEAD = 'import { expect, it } from "vitest";\n';
@@ -39,7 +37,7 @@ interface Entry {
 let checkout: string;
 let reportPath: string;
 let auditPath: string;
-let parser: API;
+let imports = 0;
 
 const writeFiles = (files: Record<string, string>) => {
   rmSync(join(checkout, "test"), { recursive: true, force: true });
@@ -48,42 +46,45 @@ const writeFiles = (files: Record<string, string>) => {
     writeFileSync(join(checkout, `test/${name}.test.ts`), HEAD + body);
 };
 
-beforeAll(() => {
+beforeAll(async () => {
   checkout = realpathSync(mkdtempSync(join(tmpdir(), "lcb-audit-laws-")));
   reportPath = join(checkout, "report.json");
   auditPath = join(checkout, "audit.json");
   writeFiles(FILES);
-  parser = new API();
   // The first run loads TypeScript, which can take seconds on a busy computer.
-  audit("--static-only");
+  await audit("--static-only");
 });
 
 beforeEach(() => writeFiles(FILES));
 
-afterAll(() => {
-  try {
-    parser?.[Symbol.dispose]();
-  } finally {
-    rmSync(checkout, { recursive: true, force: true });
-  }
-});
+afterAll(() => rmSync(checkout, { recursive: true, force: true }));
 
-/** Runs the audit as a command started in the checkout. An error it doesn't handle throws. */
-function audit(...args: string[]) {
+/** Runs the audit as a command started in the checkout. An error it doesn't handle rejects. */
+async function audit(...args: string[]) {
+  const { argv, exitCode } = process;
+  const cwd = process.cwd();
   const printed = { stdout: "", stderr: "" };
   const spies = [
     vi.spyOn(console, "log").mockImplementation((line) => void (printed.stdout += `${line}\n`)),
     vi.spyOn(console, "error").mockImplementation((line) => void (printed.stderr += `${line}\n`)),
   ];
+  process.exitCode = undefined;
+  process.argv = [argv[0]!, "test-audit.ts", ...args];
+  process.chdir(checkout);
   try {
-    const status = runTestAudit(args, { root: checkout, parser });
-    return { ...printed, status };
+    // The audit runs as it is imported, so each run imports a copy of its own.
+    const tool = new URL(`../../src/tools/test-audit.ts?run=${++imports}`, import.meta.url);
+    await import(tool.href);
+    return { ...printed, status: process.exitCode ?? 0 };
   } finally {
+    process.chdir(cwd);
+    process.argv = argv;
+    process.exitCode = exitCode;
     for (const spy of spies) spy.mockRestore();
   }
 }
 
-function auditReport(report: string | object) {
+async function auditReport(report: string | object) {
   rmSync(auditPath, { force: true });
   writeFileSync(reportPath, typeof report === "string" ? report : JSON.stringify(report));
   return audit("--timings", reportPath, "--json", auditPath);
@@ -119,13 +120,13 @@ const someFiles = (minLength: number) =>
 
 describe("the test audit's reading of a saved report", { timeout: 60_000 }, () => {
   // Bug: a file that failed to load, or in afterAll, has no failed test, and passed (LCB-322).
-  it("fails if the report marks a failure anywhere, and names a failed file and its reason", () => {
+  it("fails if the report marks a failure anywhere, and names a failed file and its reason", async () => {
     const MARKS = ["success", "tests", "files", "file", "test"] as const;
     const everySet = Array.from({ length: 2 ** MARKS.length }, (_, bits) =>
       MARKS.filter((_, n) => bits & (1 << n)),
     );
-    fc.assert(
-      fc.property(someFiles(1), fc.nat(), (results, at) => {
+    await fc.assert(
+      fc.asyncProperty(someFiles(1), fc.nat(), async (results, at) => {
         for (const marks of everySet) {
           const report = reportOf(structuredClone(results));
           const file = report.testResults[at % results.length]!;
@@ -140,7 +141,7 @@ describe("the test audit's reading of a saved report", { timeout: 60_000 }, () =
             file.assertionResults.push({ title: "breaks", status: "failed", duration: 1 });
             report.numTotalTests++;
           }
-          const run = auditReport(report);
+          const run = await auditReport(report);
           expect(run.status, marks.join()).toBe(marks.length === 0 ? 0 : 1);
           if (marks.length === 0) expect(run.stderr).toBe("");
           const name = file.name.slice(checkout.length + 1);
@@ -154,7 +155,7 @@ describe("the test audit's reading of a saved report", { timeout: 60_000 }, () =
   });
 
   // Bug: another checkout's report showed every file at 0 ms and passed (LCB-322).
-  it("uses the time of every file in it, or refuses it and names one it can't place", () => {
+  it("uses the time of every file in it, or refuses it and names one it can't place", async () => {
     const strays = {
       gone: () => join(checkout, "test/gone.test.ts"),
       sibling: () => join(`${checkout}-sibling`, NAMES[0]!),
@@ -163,13 +164,13 @@ describe("the test audit's reading of a saved report", { timeout: 60_000 }, () =
     };
     const kinds = Object.keys(strays) as (keyof typeof strays)[];
     const stray = fc.option(fc.constantFrom(...kinds), { freq: 2 });
-    fc.assert(
-      fc.property(someFiles(1), stray, fc.nat(), (results, kind, at) => {
+    await fc.assert(
+      fc.asyncProperty(someFiles(1), stray, fc.nat(), async (results, kind, at) => {
         const files = [...results];
         const one = files[at % files.length]!;
         const name = kind === null ? undefined : (strays[kind]?.() ?? one.name);
         if (name) files.splice(at % (files.length + 1), 0, { ...one, name });
-        const run = auditReport(reportOf(files));
+        const run = await auditReport(reportOf(files));
         if (name) {
           expect(run).toMatchObject({ status: 1, stdout: "" });
           expect(run.stderr).toContain(
@@ -196,7 +197,7 @@ describe("the test audit's reading of a saved report", { timeout: 60_000 }, () =
   });
 
   // Bug: a cut-off file or a missing time printed NaN or a stack trace (LCB-322).
-  it("prints only real numbers, or refuses a damaged report in one line that names it", () => {
+  it("prints only real numbers, or refuses a damaged report in one line that names it", async () => {
     type Json = Record<string, unknown> | unknown[];
     /** Every place in the report, as the object that holds it and its key there. */
     const placesIn = (value: unknown): [Json, string][] =>
@@ -218,8 +219,8 @@ describe("the test audit's reading of a saved report", { timeout: 60_000 }, () =
       fc.record({ kind: fc.constant("cut" as const), at: fc.nat() }),
       fc.record({ kind: fc.constantFrom("backwards" as const, "count" as const), at: fc.nat() }),
     );
-    fc.assert(
-      fc.property(someFiles(1), damage, (results, harm) => {
+    await fc.assert(
+      fc.asyncProperty(someFiles(1), damage, async (results, harm) => {
         const report = reportOf(structuredClone(results));
         let text: string | undefined;
         if (harm.kind === "value") {
@@ -234,7 +235,7 @@ describe("the test audit's reading of a saved report", { timeout: 60_000 }, () =
           file.endTime = file.startTime - 1;
         } else report.numTotalTests += 1 + (harm.at % 3);
 
-        const run = auditReport(text ?? report);
+        const run = await auditReport(text ?? report);
         const refused = run.stdout === "";
         if (harm.kind !== "value") expect(refused, JSON.stringify(harm)).toBe(true);
         if (refused) {
@@ -253,10 +254,10 @@ describe("the test audit's reading of a saved report", { timeout: 60_000 }, () =
   });
 
   // Bug: a file the report leaves out showed as 0 tests in 0 ms (LCB-323).
-  it("calls a file untimed exactly when the report leaves it out, and gives it no test count", () => {
-    fc.assert(
-      fc.property(fc.option(someFiles(0), { freq: 6 }), (results) => {
-        const run = results ? auditReport(reportOf(results)) : audit("--static-only");
+  it("calls a file untimed exactly when the report leaves it out, and gives it no test count", async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.option(someFiles(0), { freq: 6 }), async (results) => {
+        const run = results ? await auditReport(reportOf(results)) : await audit("--static-only");
         expect(run.status, run.stderr).toBe(0);
         for (const name of NAMES) {
           const row = run.stdout.split("\n").find((line) => line.includes(` ${name} `))!;
@@ -309,13 +310,13 @@ describe("the test audit's advice about a file", { timeout: 60_000 }, () => {
 
   // Bugs: a slow test that runs commands was to be deleted because it imports no shipped code,
   // and one that reads three files scored as if it scanned the repository (LCB-323).
-  it("depends on its cost and its text, but on no import and no number of files it reads", () => {
-    fc.assert(
-      fc.property(
+  it("depends on its cost and its text, but on no import and no number of files it reads", async () => {
+    await fc.assert(
+      fc.asyncProperty(
         fc.array(measured, { minLength: 1, maxLength: 4 }),
         fc.shuffledSubarray(IMPORTS, { minLength: 2, maxLength: 2 }),
         fc.array(fc.constantFrom(...READS), { minLength: 1, maxLength: 20 }),
-        (files, [first, second], reads) => {
+        async (files, [first, second], reads) => {
           const variants = files.flatMap(({ lines, ms, slowest }, n) => {
             const body = (start: string, end: string) => [start, ...lines, end, ""].join("\n");
             const calls = reads.map((read) => `${read}(".");`).join(" ");
@@ -327,7 +328,7 @@ describe("the test audit's advice about a file", { timeout: 60_000 }, () => {
           });
           writeFiles(Object.fromEntries(variants.map(({ name, text }) => [name, text])));
           const report = reportOf(variants.map(({ name, ms, slowest }) => slow(name, ms, slowest)));
-          const run = auditReport(report);
+          const run = await auditReport(report);
           expect(run.status, run.stderr).toBe(0);
           const byFile = new Map(entries().map((entry) => [entry.file, entry]));
           for (const n of files.keys()) {

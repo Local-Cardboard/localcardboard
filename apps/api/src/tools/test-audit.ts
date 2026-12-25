@@ -8,9 +8,7 @@ import { API } from "typescript/sync";
 import { z } from "zod";
 import { apiBin } from "./api-paths.ts";
 
-function defaultRoot(): string {
-  return existsSync("apps/api/package.json") ? resolve("apps/api") : process.cwd();
-}
+const ROOT = existsSync("apps/api/package.json") ? resolve("apps/api") : process.cwd();
 
 const USAGE = `Usage: npm run audit:tests -- [options]
 
@@ -137,8 +135,8 @@ const DB_IDENTIFIERS = new Set([
   "hasRealPostgres",
 ]);
 
-function analyzeStatic(parser: API, root: string, file: string): StaticMetrics {
-  const text = readFileSync(join(root, file), "utf8");
+function analyzeStatic(parser: API, file: string): StaticMetrics {
+  const text = readFileSync(join(ROOT, file), "utf8");
   const lines = text.split("\n").length;
   using parsed = parser.createSourceFile(file, text);
 
@@ -359,7 +357,7 @@ function fileFailure(file: string, message: string, failedTests: number): string
   return `${file}: ${parts.length > 0 ? parts.join("; ") : "failed"}`;
 }
 
-function runVitestTimings(root: string): {
+function runVitestTimings(): {
   report: VitestReport;
   exitStatus: number;
 } {
@@ -370,7 +368,7 @@ function runVitestTimings(root: string): {
     const result = spawnSync(
       apiBin("vitest"),
       ["run", "--reporter=json", `--outputFile=${jsonPath}`],
-      { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
+      { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] },
     );
     if (!existsSync(jsonPath)) {
       throw new AuditRefusal(
@@ -439,167 +437,145 @@ function printReport(entries: AuditEntry[], totalTests: number | undefined): voi
   }
 }
 
-export function runTestAudit(
-  args: string[] = process.argv.slice(2),
-  options: { root?: string; parser?: API } = {},
-): number {
-  const { values } = parseArgs({
-    args,
-    options: {
-      timings: { type: "string" },
-      "static-only": { type: "boolean", default: false },
-      json: { type: "string" },
-      help: { type: "boolean", short: "h", default: false },
-    },
-    strict: true,
-  });
+const { values } = parseArgs({
+  options: {
+    timings: { type: "string" },
+    "static-only": { type: "boolean", default: false },
+    json: { type: "string" },
+    help: { type: "boolean", short: "h", default: false },
+  },
+  strict: true,
+});
 
-  if (values.help) {
-    console.log(USAGE);
-    return 0;
-  }
-
-  const root = options.root ?? defaultRoot();
-  const testFiles = globSync("test/**/*.test.{ts,tsx}", { cwd: root }).sort();
-  let vitestReport: VitestReport | undefined;
-  let vitestExitStatus = 0;
-
-  try {
-    if (values.timings) {
-      vitestReport = readReport(values.timings);
-    } else if (!values["static-only"]) {
-      const run = runVitestTimings(root);
-      vitestReport = run.report;
-      vitestExitStatus = run.exitStatus;
-    }
-
-    const runtimeByFile = new Map<string, RuntimeMetrics>();
-    const failures: string[] = [];
-    if (vitestReport) {
-      const knownFiles = new Set(testFiles);
-      const unknownFiles: string[] = [];
-      for (const result of vitestReport.testResults) {
-        const rel = relative(root, result.name).replaceAll("\\", "/");
-        if (!knownFiles.has(rel)) {
-          unknownFiles.push(result.name);
-          continue;
-        }
-        if (runtimeByFile.has(rel)) {
-          throw new AuditRefusal(
-            `${values.timings ?? "Vitest's report"} names ${rel} twice. Use a report that measures each file once.`,
-          );
-        }
-        const durationMs = Math.round(result.endTime - result.startTime);
-        const assertions = result.assertionResults;
-        let passedCount = 0;
-        let failedCount = 0;
-        let skippedCount = 0;
-        let slowestTestMs = 0;
-        const slowTests: SlowTest[] = [];
-        for (const assertion of assertions) {
-          if (assertion.status === "passed") passedCount++;
-          if (assertion.status === "failed") failedCount++;
-          if (
-            assertion.status === "pending" ||
-            assertion.status === "skipped" ||
-            assertion.status === "todo"
-          )
-            skippedCount++;
-          const ms = Math.round(assertion.duration ?? 0);
-          if (ms > slowestTestMs) slowestTestMs = ms;
-          if (ms >= 500) {
-            slowTests.push({
-              file: rel,
-              title: assertion.fullName ?? assertion.title ?? "",
-              durationMs: ms,
-            });
-          }
-        }
-        runtimeByFile.set(rel, {
-          timed: true,
-          durationMs,
-          testCount: assertions.length,
-          passedCount,
-          failedCount,
-          skippedCount,
-          slowestTestMs,
-          slowTests,
-        });
-        if (result.status === "failed" || failedCount > 0) {
-          failures.push(fileFailure(rel, result.message ?? "", failedCount));
-        }
-      }
-      if (unknownFiles.length > 0) {
-        throw new AuditRefusal(
-          `${values.timings ?? "Vitest's report"} times ${unknownFiles.length} test file(s) this checkout does not have, such as ${unknownFiles[0]}. It may come from another checkout, or the files moved since it was saved. Run the audit in the checkout that saved it, or run it without --timings to time this checkout.`,
-        );
-      }
-      if (
-        failures.length === 0 &&
-        (!vitestReport.success ||
-          vitestReport.numFailedTests > 0 ||
-          vitestReport.numFailedTestSuites > 0)
-      ) {
-        failures.push("Vitest marked the run failed without naming a failed test file.");
-      }
-    }
-    if (failures.length === 0 && vitestExitStatus !== 0) {
-      failures.push(`Vitest exited with status ${vitestExitStatus}.`);
-    }
-
-    const emptyRuntime: RuntimeMetrics = {
-      timed: false,
-      durationMs: 0,
-      testCount: 0,
-      passedCount: 0,
-      failedCount: 0,
-      skippedCount: 0,
-      slowestTestMs: 0,
-      slowTests: [],
-    };
-
-    // Starts the compiler as a child process when the caller didn't provide one.
-    let ownedParser: API | undefined;
-    let entries: AuditEntry[];
-    try {
-      const parser = options.parser ?? (ownedParser = new API());
-      entries = testFiles
-        .map((file) =>
-          scoreEntry(
-            file,
-            analyzeStatic(parser, root, file),
-            runtimeByFile.get(file) ?? emptyRuntime,
-          ),
-        )
-        .sort((a, b) => b.score - a.score || b.runtime.durationMs - a.runtime.durationMs);
-    } finally {
-      ownedParser?.[Symbol.dispose]();
-    }
-
-    const totalTests = vitestReport?.numTotalTests ?? 0;
-    if (values.json) {
-      writeFileSync(
-        values.json,
-        JSON.stringify({ totalFiles: entries.length, totalTests, failures, entries }, null, 2),
-      );
-    }
-    printReport(entries, vitestReport?.numTotalTests);
-
-    if (failures.length > 0) {
-      const lines = failures.map((failure) => `  ${failure}`);
-      console.error(
-        `\nVitest reported a failed run. Fix it and audit again before trusting these timings:\n${lines.join("\n")}`,
-      );
-      return 1;
-    }
-    return 0;
-  } catch (error) {
-    if (!(error instanceof AuditRefusal)) throw error;
-    console.error(error.message);
-    return 1;
-  }
+if (values.help) {
+  console.log(USAGE);
+  process.exit(0);
 }
 
-if (import.meta.main) {
-  process.exitCode = runTestAudit(process.argv.slice(2));
+const testFiles = globSync("test/**/*.test.{ts,tsx}", { cwd: ROOT }).sort();
+let vitestReport: VitestReport | undefined;
+let vitestExitStatus = 0;
+
+try {
+  if (values.timings) {
+    vitestReport = readReport(values.timings);
+  } else if (!values["static-only"]) {
+    const run = runVitestTimings();
+    vitestReport = run.report;
+    vitestExitStatus = run.exitStatus;
+  }
+
+  const runtimeByFile = new Map<string, RuntimeMetrics>();
+  const failures: string[] = [];
+  if (vitestReport) {
+    const knownFiles = new Set(testFiles);
+    const unknownFiles: string[] = [];
+    for (const result of vitestReport.testResults) {
+      const rel = relative(ROOT, result.name).replaceAll("\\", "/");
+      if (!knownFiles.has(rel)) {
+        unknownFiles.push(result.name);
+        continue;
+      }
+      if (runtimeByFile.has(rel)) {
+        throw new AuditRefusal(
+          `${values.timings ?? "Vitest's report"} names ${rel} twice. Use a report that measures each file once.`,
+        );
+      }
+      const durationMs = Math.round(result.endTime - result.startTime);
+      const assertions = result.assertionResults;
+      let passedCount = 0;
+      let failedCount = 0;
+      let skippedCount = 0;
+      let slowestTestMs = 0;
+      const slowTests: SlowTest[] = [];
+      for (const assertion of assertions) {
+        if (assertion.status === "passed") passedCount++;
+        if (assertion.status === "failed") failedCount++;
+        if (
+          assertion.status === "pending" ||
+          assertion.status === "skipped" ||
+          assertion.status === "todo"
+        )
+          skippedCount++;
+        const ms = Math.round(assertion.duration ?? 0);
+        if (ms > slowestTestMs) slowestTestMs = ms;
+        if (ms >= 500) {
+          slowTests.push({
+            file: rel,
+            title: assertion.fullName ?? assertion.title ?? "",
+            durationMs: ms,
+          });
+        }
+      }
+      runtimeByFile.set(rel, {
+        timed: true,
+        durationMs,
+        testCount: assertions.length,
+        passedCount,
+        failedCount,
+        skippedCount,
+        slowestTestMs,
+        slowTests,
+      });
+      if (result.status === "failed" || failedCount > 0) {
+        failures.push(fileFailure(rel, result.message ?? "", failedCount));
+      }
+    }
+    if (unknownFiles.length > 0) {
+      throw new AuditRefusal(
+        `${values.timings ?? "Vitest's report"} times ${unknownFiles.length} test file(s) this checkout does not have, such as ${unknownFiles[0]}. It may come from another checkout, or the files moved since it was saved. Run the audit in the checkout that saved it, or run it without --timings to time this checkout.`,
+      );
+    }
+    if (
+      failures.length === 0 &&
+      (!vitestReport.success ||
+        vitestReport.numFailedTests > 0 ||
+        vitestReport.numFailedTestSuites > 0)
+    ) {
+      failures.push("Vitest marked the run failed without naming a failed test file.");
+    }
+  }
+  if (failures.length === 0 && vitestExitStatus !== 0) {
+    failures.push(`Vitest exited with status ${vitestExitStatus}.`);
+  }
+
+  const emptyRuntime: RuntimeMetrics = {
+    timed: false,
+    durationMs: 0,
+    testCount: 0,
+    passedCount: 0,
+    failedCount: 0,
+    skippedCount: 0,
+    slowestTestMs: 0,
+    slowTests: [],
+  };
+
+  // Starts the compiler as a child process. Leaving this block, even by an error, stops it.
+  using parser = new API();
+  const entries = testFiles
+    .map((file) =>
+      scoreEntry(file, analyzeStatic(parser, file), runtimeByFile.get(file) ?? emptyRuntime),
+    )
+    .sort((a, b) => b.score - a.score || b.runtime.durationMs - a.runtime.durationMs);
+
+  const totalTests = vitestReport?.numTotalTests ?? 0;
+  if (values.json) {
+    writeFileSync(
+      values.json,
+      JSON.stringify({ totalFiles: entries.length, totalTests, failures, entries }, null, 2),
+    );
+  }
+  printReport(entries, vitestReport?.numTotalTests);
+
+  if (failures.length > 0) {
+    const lines = failures.map((failure) => `  ${failure}`);
+    console.error(
+      `\nVitest reported a failed run. Fix it and audit again before trusting these timings:\n${lines.join("\n")}`,
+    );
+    process.exitCode = 1;
+  }
+} catch (error) {
+  if (!(error instanceof AuditRefusal)) throw error;
+  console.error(error.message);
+  process.exitCode = 1;
 }

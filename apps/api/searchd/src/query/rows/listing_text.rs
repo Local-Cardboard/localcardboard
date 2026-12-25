@@ -10,7 +10,6 @@
 
 use super::{PRICE_BYTES, TOO_LONG, line_text, write_listing, written};
 use crate::db::cents;
-use crate::json_out::{digits_into, pair};
 use crate::testing::proof_threads;
 
 const WHOLE_DOLLARS: u64 = 100_000_000;
@@ -24,19 +23,19 @@ fn kept(shop: u32, cents: i64) -> Option<Vec<u8>> {
 fn writes_exactly(from: u64, to: u64, step: usize) -> u64 {
     let mut checked = 0;
     let mut buf = [0u8; 32];
-    let mut digits = [0u8; 20];
     let mut out = [0u8; PRICE_BYTES];
     buf[..4].copy_from_slice(b",7,\"");
     for dollars in (from..to).step_by(step) {
-        let whole = digits_into(&mut digits, dollars, 1);
+        // Not the writer's own digit helpers, so a fault in those can't hide here.
+        let whole = dollars.to_string();
         let point = 4 + whole.len();
-        buf[4..point].copy_from_slice(whole);
+        buf[4..point].copy_from_slice(whole.as_bytes());
         buf[point] = b'.';
         buf[point + 3] = b'"';
         let end = point + 4;
         let base = (dollars * 100) as i64;
         for part in 0..100u8 {
-            buf[point + 1..point + 3].copy_from_slice(&pair(part));
+            buf[point + 1..point + 3].copy_from_slice(&[b'0' + part / 10, b'0' + part % 10]);
             let wanted = &buf[..end];
             let price = base + i64::from(part);
             if step == 1 && end < 16 {
