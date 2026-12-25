@@ -444,11 +444,12 @@ impl Clients {
                 }
             }
             _ => {
+                let queued = Instant::now();
                 let slow = handle::is_slow(&req);
                 let job = Job {
                     to: token,
                     req,
-                    queued: Instant::now(),
+                    queued,
                 };
                 match self.pool.submit(job, slow) {
                     Ok(()) => self.wait_on(token),
