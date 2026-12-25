@@ -72,6 +72,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  resetDeckSubmissions();
   resetMoxfieldGate();
   vi.stubEnv("MOXFIELD_USER_AGENT", "LocalCardboardTest/1.0");
   standIn.asked.length = 0;
@@ -1440,11 +1441,21 @@ describe("POST /api/deck with checks in progress", () => {
     const held = Array.from({ length: count }, () =>
       post(json({ list: `${++heldId} Shock` }), { db: pool.db, headers }),
     );
-    await pool.startedAll(count);
     const free = async () => {
       pool.failHeld();
       await Promise.allSettled(held);
     };
+    const settledEarly = held.map((asked) =>
+      asked.then((answer) => {
+        throw new Error(`held request answered ${answer.status} early`);
+      }),
+    );
+    try {
+      await Promise.race([pool.startedAll(count), ...settledEarly]);
+    } catch (error) {
+      await free();
+      throw error;
+    }
     return { pool, free };
   }
 
