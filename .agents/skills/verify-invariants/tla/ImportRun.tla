@@ -47,6 +47,7 @@ vars == <<date, force, pc, backend, asked, lock, rows, stored, saves, revLock, r
 
 Source(r) == IF r \in OneSource THEN "one" ELSE "other"
 Sources == {Source(r) : r \in Runs}
+(* Runs of one source are alike. A run of another source is not, so this isn't Permutations(Runs). *)
 Alike == Permutations(OneSource)
 Free == [run |-> NoOne, session |-> "none"]
 Held(r, session) == [run |-> r, session |-> session]
