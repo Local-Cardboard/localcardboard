@@ -1,4 +1,5 @@
 import type { CardFound, CardImage, PrintingSummary, Reply } from "@localcardboard/contracts";
+import { UNCOMPRESSED } from "../uncompressed";
 import { sampleCard } from "./samples";
 
 /** What the card modal can show for one request. Links and pictures are full addresses. */
@@ -35,6 +36,7 @@ export async function loadCard(
     const timeout = AbortSignal.timeout(8000);
     const response = await fetch(url, {
       cache: "no-store",
+      headers: UNCOMPRESSED,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     const reply: Reply<"GET /api/cards/{cardKey}"> = await response.json();

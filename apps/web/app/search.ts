@@ -1,4 +1,5 @@
 import type { Reply, SearchCard } from "@localcardboard/contracts";
+import { UNCOMPRESSED } from "./uncompressed";
 
 type Result = Pick<SearchCard, "name" | "cardKey" | "shops"> & {
   printing?: undefined;
@@ -33,7 +34,11 @@ export async function search(query: string, origin?: string) {
   try {
     const url = new URL("/api/search", origin);
     url.searchParams.set("q", query);
-    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    const response = await fetch(url, {
+      cache: "no-store",
+      headers: UNCOMPRESSED,
+      signal: AbortSignal.timeout(8000),
+    });
     const reply: Reply<"GET /api/search"> = await response.json();
     if (reply.ok === false && typeof reply.message === "string") {
       // Only a reply about the search itself carries warnings.
