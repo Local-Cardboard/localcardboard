@@ -37,12 +37,12 @@ Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.gi
 
 ## Recheck main before merging
 
-GitHub checks that the PR branch is current. The latest push to `main` has its own workflow, which can still fail. The agent merging the PR must check that run immediately before merging.
+GitHub checks that the PR branch is current and refuses the merge if `main` has moved. The latest push to `main` has its own workflow, which can still fail. Once the PR's `CI` is green, the agent merging it reads the latest `ci.yml` push run on `main` once. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail.
 
-1. Read the current `main` SHA on GitHub. Check the latest `ci.yml` push run on `main` for that exact SHA. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail.
-2. If the run is pending, wait and recheck. If the result is unavailable, retry or verify it in Actions. Never count an unknown result or an older pass as green.
-3. If `main` failed, inspect the failed job. Record the SHA, run link, cause, owner, and corrective action on the PR. Fix any failure this PR introduces or worsens. An unrelated existing advisory can be fixed in a separate PR without holding up a green PR.
-4. Confirm `main` still points to that SHA. If it moved, update the PR, wait for green PR CI, and repeat the check.
+- **It passed.** Merge. Don't compare SHAs or read the run again. If `main` moved in the meantime, GitHub refuses the merge. Then update the PR, wait for green PR CI and read the new run.
+- **It is still running.** Wait for it. It usually finishes within a minute.
+- **It was cancelled, is missing or can't be read.** Retry or verify it in Actions. Never count an unknown result as green.
+- **It failed.** Inspect the failed job. Record the SHA, run link, cause, owner, and corrective action on the PR. Fix any failure this PR introduces or worsens. An unrelated existing advisory can be fixed in a separate PR without holding up a green PR.
 
 ## CI
 
