@@ -31,42 +31,47 @@ commit() { git -C api add . && git -C api commit -qm "$1"; }
 echo schema > api/drizzle/schema
 echo contract > api/docs/api/contract.ts
 cat >api/src/tools/lcb-verify.sh <<'SH'
-#!/bin/bash
+#!/bin/sh
 set -eu
-checkout=$(git rev-parse --show-toplevel)
-[[ -d drizzle && -f $checkout/installed ]]
-[[ ${LCB_VERIFY_HOME:-} == "${checkout%/api}/verify" ]] || { echo 'wrong verification home'; exit 1; }
-if [[ $1 == launch && $2 == --empty ]]; then
-  pwd -P >"$HOME/disposable"
-  touch "$LCB_VERIFY_HOME/evidence"
+here_p=$(pwd -P)
+if [ -d .git ]; then checkout=$here_p; else checkout=${here_p%/apps/api}; fi
+[ -d "$checkout/.git" ] || checkout=$(git rev-parse --show-toplevel)
+[ -d drizzle ] && [ -f "$checkout/installed" ]
+[ "${LCB_VERIFY_HOME:-}" = "${checkout%/api}/verify" ] || { echo 'wrong verification home'; exit 1; }
+if [ "$1" = launch ] && [ "${2:-}" = --empty ]; then
+  printf '%s\n' "$here_p" >"$HOME/disposable"
+  : >"$LCB_VERIFY_HOME/evidence"
 fi
-if [[ $1 == run ]]; then
-  [[ $(cat "$HOME/disposable") == "$(pwd -P)" ]]
-  if [[ $2 == places ]]; then
-    [[ $3 == -- && $5 == --candidate ]]
+if [ "$1" = run ]; then
+  IFS= read -r d <"$HOME/disposable"
+  [ "$d" = "$here_p" ]
+  if [ "$2" = places ]; then
+    [ "$3" = -- ] && [ "$5" = --candidate ]
     "$4" "$5"
   fi
 fi
-if [[ $1 == cleanup ]]; then
-  [[ $(cat "$HOME/disposable") == "$(pwd -P)" ]]
-  if [[ -f $HOME/fail-cleanup ]]; then echo 'cleanup failed'; exit 1; fi
+if [ "$1" = cleanup ]; then
+  IFS= read -r d <"$HOME/disposable"
+  [ "$d" = "$here_p" ]
+  if [ -f "$HOME/fail-cleanup" ]; then echo 'cleanup failed'; exit 1; fi
   rm "$HOME/disposable"
 fi
-if [[ $1 == run && $2 == build ]]; then
-  [[ $* == 'run build -- npm run -s dev:drift -- --fix' ]]
-  git rev-parse HEAD >>"$HOME/builds"
-  if [[ -f $HOME/fail-build ]]; then echo 'build failed'; exit "${BUILD_STATUS:-1}"; fi
-  if [[ -f $HOME/late-failure ]]; then touch "$HOME/red"; fi
-  if [[ -f $HOME/move-api ]]; then
+if [ "$1" = run ] && [ "$2" = build ]; then
+  [ "$*" = 'run build -- npm run -s dev:drift -- --fix' ]
+  head_sha=$(git rev-parse HEAD)
+  printf '%s\n' "$head_sha" >>"$HOME/builds"
+  if [ -f "$HOME/fail-build" ]; then echo 'build failed'; exit "${BUILD_STATUS:-1}"; fi
+  if [ -f "$HOME/late-failure" ]; then : >"$HOME/red"; fi
+  if [ -f "$HOME/move-api" ]; then
     git -C "$HOME/api" rev-parse HEAD >"$HOME/pinned"
     git -C "$HOME/api" commit -q --allow-empty -m moved
-    pinned=$(git rev-parse HEAD)
+    pinned=$head_sha
     git fetch -q origin main
-    [[ $(git rev-parse FETCH_HEAD) == "$pinned" ]] || { echo 'fetched unchecked main'; exit 1; }
+    [ "$(git rev-parse FETCH_HEAD)" = "$pinned" ] || { echo 'fetched unchecked main'; exit 1; }
   fi
   mkdir .next
   echo built >.next/BUILD_ID
-  echo "built $(git rev-parse HEAD) hash" >.next/lcb-dev-build
+  echo "built $head_sha hash" >.next/lcb-dev-build
 fi
 SH
 chmod +x api/src/tools/lcb-verify.sh
@@ -78,69 +83,74 @@ echo "first $(git -C api rev-parse HEAD) hash" >bootstrap/.next/lcb-dev-build
 ln -s "$HOME/bootstrap" "$root/current"
 
 cat >bin/journalctl <<'SH'
-#!/bin/bash
+#!/bin/sh
 cat "$HOME/log"
 SH
 cat >bin/gh <<'SH'
-#!/bin/bash
-if [[ $1 == workflow && $2 == run && $3 == dev-sync-alert.yml ]]; then
-  echo "$*" >>"$HOME/alerts"
+#!/bin/sh
+if [ "$1" = workflow ] && [ "$2" = run ] && [ "$3" = dev-sync-alert.yml ]; then
+  printf '%s\n' "$*" >>"$HOME/alerts"
   exit 0
 fi
-sha=$(git -C "$HOME/api" rev-parse HEAD)
-if [[ -f $HOME/pinned ]]; then sha=$(cat "$HOME/pinned"); fi
+if [ -f "$HOME/pinned" ]; then
+  IFS= read -r sha <"$HOME/pinned"
+elif [ -f "$HOME/api/.git/refs/heads/main" ]; then
+  IFS= read -r sha <"$HOME/api/.git/refs/heads/main"
+else
+  sha=$(git -C "$HOME/api" rev-parse HEAD)
+fi
 path=repos/Local-Cardboard/localcardboard/actions/workflows/ci.yml/runs
-[[ $1 == api && $2 == "$path?branch=main&event=push&head_sha=$sha&per_page=1" ]] || exit 1
-[[ ! -f $HOME/red ]] || exit 1
-[[ ! -f $HOME/empty ]] || exit 0
-if [[ -f $HOME/no-run ]]; then echo '{"workflow_runs":[]}'; exit 0; fi
-if [[ -f $HOME/stale ]]; then sha=older; fi
+[ "$1" = api ] && [ "$2" = "$path?branch=main&event=push&head_sha=$sha&per_page=1" ] || exit 1
+[ ! -f "$HOME/red" ] || exit 1
+[ ! -f "$HOME/empty" ] || exit 0
+if [ -f "$HOME/no-run" ]; then printf '{"workflow_runs":[]}'; exit 0; fi
+if [ -f "$HOME/stale" ]; then sha=older; fi
 printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"%s","conclusion":"%s"}]}' "$sha" "${CI_STATUS:-completed}" "${CI_RESULT:-success}"
 SH
 cat >bin/systemctl <<'SH'
-#!/bin/bash
+#!/bin/sh
 set -e
 case $* in
   '--user is-active --quiet lcb-dev-upgrade.path') exit 0 ;;
-  '--user is-enabled --quiet lcb-searchd.service') [[ -f $HOME/search-on ]] ;;
+  '--user is-enabled --quiet lcb-searchd.service') [ -f "$HOME/search-on" ] ;;
   *MainPID*) echo 123 ;;
   *WorkingDirectory*) echo "$HOME/.local/share/localcardboard/dev/current" ;;
   *restart*)
-    [[ $* == "--user restart lcb-player-api.service lcb-dev-assets.service" ]] || exit 1
+    [ "$*" = "--user restart lcb-player-api.service lcb-dev-assets.service" ] || exit 1
     cd "$root/current"
-    [[ -x src/tools/lcb-verify.sh && -f .next/lcb-dev-build ]]
-    pwd -P >"$HOME/running"
-    cat "$HOME/running" >>"$HOME/restarts"
-    if [[ -f $HOME/fail-restart ]]; then rm "$HOME/fail-restart"; exit 1; fi ;;
+    [ -x src/tools/lcb-verify.sh ] && [ -f .next/lcb-dev-build ]
+    running=$(pwd -P)
+    printf '%s\n' "$running" >"$HOME/running"
+    printf '%s\n' "$running" >>"$HOME/restarts"
+    if [ -f "$HOME/fail-restart" ]; then rm "$HOME/fail-restart"; exit 1; fi ;;
   *) exit 1 ;;
 esac
 SH
 cat >bin/readlink <<'SH'
-#!/bin/bash
-if [[ $* == *"/proc/123/cwd" ]]; then cat "$HOME/running"; else /usr/bin/readlink "$@"; fi
-SH
-cat >bin/realpath <<'SH'
-#!/bin/bash
-if [[ $* == "-e current" && -f $HOME/fail-path && -f $root/verified ]]; then exit 1; fi
-exec /usr/bin/realpath "$@"
+#!/bin/sh
+case $* in
+  *"/proc/123/cwd") IFS= read -r r <"$HOME/running"; printf '%s\n' "$r" ;;
+  *) exec /usr/bin/readlink "$@" ;;
+esac
 SH
 cat >bin/check.sh <<'SH'
-#!/bin/bash
-[[ -x src/tools/lcb-verify.sh && -f .next/BUILD_ID ]] || exit 1
-if [[ $1 == --candidate ]]; then
-  [[ ! -f $HOME/fail-candidate ]] || { echo 'candidate failed'; exit 1; }
+#!/bin/sh
+[ -x src/tools/lcb-verify.sh ] && [ -f .next/BUILD_ID ] || exit 1
+if [ "${1:-}" = --candidate ]; then
+  [ ! -f "$HOME/fail-candidate" ] || { echo 'candidate failed'; exit 1; }
   exit 0
 fi
-if [[ -f $HOME/move-live ]]; then git -C "$HOME/api" commit -q --allow-empty -m moved; fi
+if [ -f "$HOME/move-live" ]; then git -C "$HOME/api" commit -q --allow-empty -m moved; fi
 # fail-live fails every build but the one it names, or the first checkout when it is empty.
-[[ ! -f $HOME/fail-live ]] && exit 0
-good=$(cat "$HOME/fail-live")
-[[ $(realpath "$root/current") == "${good:-$HOME/bootstrap}" ]]
+[ ! -f "$HOME/fail-live" ] && exit 0
+IFS= read -r good <"$HOME/fail-live" || good=
+[ "$(realpath "$root/current")" = "${good:-$HOME/bootstrap}" ]
 SH
 cat >bin/curl <<'SH'
-#!/bin/bash
-[[ ${!#} == http://127.0.0.1:3011/health ]] || exit 1
-if [[ -f $HOME/fail-assets ]]; then
+#!/bin/sh
+for last; do :; done
+[ "$last" = http://127.0.0.1:3011/health ] || exit 1
+if [ -f "$HOME/fail-assets" ]; then
   rm "$HOME/fail-assets"
   echo '{"ok":false}'
 else
@@ -148,23 +158,28 @@ else
 fi
 SH
 cat >bin/node <<'SH'
-#!/bin/bash
+#!/bin/sh
 # The dev database has the migrations named in this file. The real check compares each one.
-if [[ -f $HOME/applied && $(git rev-parse HEAD:./drizzle) != "$(cat "$HOME/applied")" ]]; then
-  echo 'Migrations: STALE 1 to apply'
-  exit 1
+if [ -f "$HOME/applied" ]; then
+  IFS= read -r applied <"$HOME/applied" || applied=
+  if [ "$(git rev-parse HEAD:./drizzle)" != "$applied" ]; then
+    echo 'Migrations: STALE 1 to apply'
+    exit 1
+  fi
 fi
 # The socket is set but empty, or Node would read an old value from the private file.
-[[ -z ${DATABASE_URL:-} && ${LCB_SEARCH_SOCKET-file} == '' && $1 == --env-file=* &&
-   ${*:2} == '--import tsx src/tools/dev-drift.ts --no-fetch' && -f .next/lcb-dev-build ]]
+first=$1; shift
+case $first in --env-file=*) ;; *) exit 1 ;; esac
+[ -z "${DATABASE_URL:-}" ] && [ "${LCB_SEARCH_SOCKET-file}" = '' ] &&
+  [ "$*" = '--import tsx src/tools/dev-drift.ts --no-fetch' ] && [ -f .next/lcb-dev-build ]
 SH
 cat >bin/bun <<'SH'
-#!/bin/bash
-[[ $* == 'install --frozen-lockfile' && -d .git ]] || exit 1
-touch installed
+#!/bin/sh
+[ "$*" = 'install --frozen-lockfile' ] && [ -d .git ] || exit 1
+: >installed
 SH
 export DATABASE_URL=wrong LCB_SEARCH_SOCKET=wrong
-chmod +x bin/{systemctl,readlink,realpath,curl,check.sh,gh,journalctl,node,bun}
+chmod +x bin/{systemctl,readlink,curl,check.sh,gh,journalctl,node,bun}
 realpath "$root/current" >running
 : >restarts
 refuse() {
@@ -323,10 +338,16 @@ refuse 'Restoring'
 check_alert failure
 [[ $(wc -l <restarts) == 4 && ! -L $root/pending ]]
 git -C api commit -q --allow-empty -m retry
+cat >bin/realpath <<'SH'
+#!/bin/sh
+if [ "$*" = "-e current" ] && [ -f "$HOME/fail-path" ] && [ -f "$root/verified" ]; then exit 1; fi
+exec /usr/bin/realpath "$@"
+SH
+chmod +x bin/realpath
 touch fail-path
 if bin/sync.sh >log 2>&1; then exit 1; fi
 grep -q 'cannot identify the active release' log
-rm fail-path
+rm fail-path bin/realpath
 first=$(realpath "$root/current")
 [[ -f ${first%/api}/verify/evidence ]]
 [[ -d $first && $first != "$HOME/bootstrap" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
@@ -449,8 +470,8 @@ rm fail-live "$root/failed"
 # The record is used up as soon as the live check passes. A run stopped before it keeps the
 # old build for rollback goes back, and needs a new record.
 cat >bin/mv <<'SH'
-#!/bin/bash
-[[ ! -f $HOME/fail-mv || $* != "-Tf pending previous" ]] || exit 1
+#!/bin/sh
+[ ! -f "$HOME/fail-mv" ] || [ "$*" != "-Tf pending previous" ] || exit 1
 exec /usr/bin/mv "$@"
 SH
 chmod +x bin/mv
@@ -581,11 +602,11 @@ CI_RESULT=failure refuse 'no successful main CI'
 export real_git
 real_git=$(command -v git)
 cat >bin/git <<'SH'
-#!/bin/bash
-if [[ $1 == clone && -f $HOME/move-clone ]]; then
+#!/bin/sh
+if [ "$1" = clone ] && [ -f "$HOME/move-clone" ]; then
   "$real_git" -C "$HOME/api" commit -q --allow-empty -m moved
 fi
-if [[ $3 == ls-tree ]]; then printf 'partial\0'; exit 1; fi
+if [ "${3:-}" = ls-tree ]; then printf 'partial\0'; exit 1; fi
 exec "$real_git" "$@"
 SH
 chmod +x bin/git
@@ -777,10 +798,13 @@ deploy_once
 # Refresh the search daemon from the release being served, on every normal run.
 mkdir -p api/deploy/dev
 cat >api/deploy/dev/search.sh <<'SH'
-#!/bin/bash
+#!/bin/sh
 revision=$(git -C "$(dirname "$0")" rev-parse HEAD)
-echo "$revision" >>"$HOME/refreshes"
-[[ ! -f $HOME/fail-search || $(cat "$HOME/fail-search") != "$revision" ]]
+printf '%s\n' "$revision" >>"$HOME/refreshes"
+if [ -f "$HOME/fail-search" ]; then
+  IFS= read -r failed <"$HOME/fail-search" || failed=
+  [ "$failed" != "$revision" ]
+fi
 SH
 chmod +x api/deploy/dev/search.sh
 commit search

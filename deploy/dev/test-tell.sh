@@ -15,23 +15,24 @@ cd "$HOME"
 
 # Only this run's lines of this unit, as the real query returns them.
 cat >bin/journalctl <<'SH'
-#!/bin/bash
-if [[ $* == *_SYSTEMD_INVOCATION_ID=path ]]; then
-  echo "Dev update stopped: a unit is not running from $HOME/release.X/api"
-fi
-[[ $* == "--user -u lcb-dev-sync.service -o cat _SYSTEMD_INVOCATION_ID=this" ]] || exit 0
+#!/bin/sh
+case $* in
+  *_SYSTEMD_INVOCATION_ID=path)
+    echo "Dev update stopped: a unit is not running from $HOME/release.X/api" ;;
+esac
+[ "$*" = "--user -u lcb-dev-sync.service -o cat _SYSTEMD_INVOCATION_ID=this" ] || exit 0
 echo 'Checking API fixture'
 echo 'Dev update stopped: main moved during checks'
 echo 'Dev update stopped: contract changes need a compatibility check'
 SH
 cat >bin/git <<SH
-#!/bin/bash
-[[ ! -f \$HOME/git-fails ]] || exit 1
-[[ \$* == "ls-remote --exit-code https://github.com/Local-Cardboard/localcardboard.git refs/heads/main" ]] && printf '%s\trefs/heads/main\n' $api
+#!/bin/sh
+[ ! -f "\$HOME/git-fails" ] || exit 1
+[ "\$*" = "ls-remote --exit-code https://github.com/Local-Cardboard/localcardboard.git refs/heads/main" ] && printf '%s\trefs/heads/main\n' $api
 SH
 cat >bin/gh <<'SH'
-#!/bin/bash
-[[ ! -f $HOME/gh-fails ]] || exit 1
+#!/bin/sh
+[ ! -f "$HOME/gh-fails" ] || exit 1
 printf '%s\n' "$@" -- >>"$HOME/sent"
 SH
 chmod +x bin/{journalctl,git,gh}
