@@ -6,13 +6,13 @@ import type { Part, Term } from "@/lib/search/reader";
 import { asNameWord, canonicalValue, setsNamed } from "@/lib/search/words";
 import {
   anyPrintingInSetsNamedByCode,
-  blockCondition,
+  blockSetCodes,
   collectorNumberCompared,
-  setGroupCondition,
+  groupSetCodes,
 } from "./sets";
 import { inList, layoutIn, token } from "./sql-helpers";
 import { funnyPrinting, hasJokePrinting } from "./card-printings";
-import { setTypeIs } from "./set-lookup";
+import { anyPrintingInSets, setTypeIs } from "./set-lookup";
 
 // Extras are left out of results unless the search names them, as on Scryfall
 // (research note §2, "Extras"), or says include:extras, which the engine reads (#99).
@@ -116,8 +116,8 @@ const EXTRA_WORDS = new Set(["wm", "a", "layout"]);
 // extra printing, negated too (b:dmu); s: is setCodesShow (#167).
 const SET_WORDS: Record<ExtrasSetTerm["kind"], (term: Term) => SQL> = {
   s: (term) => setCodesShow(term.value),
-  b: (term) => hasExtra(blockCondition(term)),
-  g: (term) => hasExtra(setGroupCondition(term)),
+  b: (term) => anyPrintingInSets(blockSetCodes(term), extraPrinting),
+  g: (term) => anyPrintingInSets(groupSetCodes(term), extraPrinting),
 };
 
 // A set word's term, which shows extras when a set it names has an extra printing.
@@ -180,10 +180,6 @@ function termShows(term: Term, negated: boolean): true | ExtrasSetTerm[] {
   const kind = term.word;
   if ((kind === "s" || kind === "b" || kind === "g") && plain) return [{ kind, term }];
   return [];
-}
-
-function hasExtra(matches: SQL): SQL {
-  return sql`EXISTS (SELECT FROM ${cardPrinting} WHERE (${matches}) AND ${extraPrinting})`;
 }
 
 // s: shows the extras of each set it names (setsNamed) by its code as typed, never by its

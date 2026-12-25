@@ -71,10 +71,11 @@ enum Command {
         /// A socket path (made with mode 0600), or @name for a Linux abstract socket.
         #[arg(long)]
         socket: String,
-        /// Workers running searches at once; by default the cores, at most 8.
+        /// Workers running searches at once, and as many again for slow ones; by default the
+        /// cores, at most 8.
         #[arg(long)]
         threads: Option<usize>,
-        /// Requests waiting for a worker before more are answered "busy".
+        /// Requests waiting for either kind of worker before more are answered "busy".
         #[arg(long = "max-queue", default_value_t = 256)]
         max_queue: usize,
         /// Stop after this many seconds with no connection; 0 never stops.

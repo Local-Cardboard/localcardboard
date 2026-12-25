@@ -7,10 +7,12 @@ import { readNumberValue, type StatValue } from "@/lib/search/stats";
 import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
 import { cardsWhose } from "./card-printings";
 import {
+  anyPrintingInSets,
   aSetNamed,
   isCurrent,
   member,
   named,
+  setCodesOf,
   setLookupValue,
   setsOf,
   setTypeIs,
@@ -29,8 +31,8 @@ export const setWords: WordGroup = {
     st: (term) => setTypeIs(canonicalValue("st", term.value)!),
     oracleid: (term) =>
       sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`,
-    b: blockCondition,
-    g: setGroupCondition,
+    b: (term) => sql`${cardPrinting.setCode} IN (${blockSetCodes(term)})`,
+    g: (term) => sql`${cardPrinting.setCode} IN (${groupSetCodes(term)})`,
     in: (term) => cardsWhose(sql`bool_or(${printedIn(term)})`),
   },
   checks: {
@@ -66,25 +68,19 @@ export function anyPrintingInSetsNamedByCode(
     return sql`(lower(${value}), lower(${printingCode}), lower(${code}), ${name}::text, ${nicknameCode ?? null}::text)`;
   });
   const inputs = sql.join(values, sql`, `);
-  return sql`EXISTS (
-    WITH eligible AS MATERIALIZED (
+  const codes = sql`WITH eligible AS MATERIALIZED (
       SELECT input.* FROM (VALUES ${inputs}) AS input
         (typed_code, printing_code, set_code, set_name, nickname_code)
       WHERE EXISTS (SELECT FROM ${cardSet} WHERE ${cardSet.code} = input.typed_code AND ${isCurrent(cardSet)})
         OR EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setCode} = input.typed_code)
     )
-    SELECT FROM ${cardPrinting}
-    WHERE EXISTS (SELECT FROM eligible) AND (${printingCondition}) AND (
-      ${cardPrinting.setCode} IN (SELECT printing_code FROM eligible)
-      OR ${cardPrinting.setCode} IN (
-        SELECT ${cardSet.code} FROM ${cardSet} WHERE ${isCurrent(cardSet)} AND (
-          ${cardSet.code} IN (SELECT set_code FROM eligible)
-          OR ${squashedName(cardSet)} IN (SELECT set_name FROM eligible)
-          OR ${cardSet.code} IN (SELECT nickname_code FROM eligible)
-        )
-      )
-    )
-  )`;
+    SELECT printing_code FROM eligible
+    UNION SELECT ${cardSet.code} FROM ${cardSet} WHERE ${isCurrent(cardSet)} AND (
+      ${cardSet.code} IN (SELECT set_code FROM eligible)
+      OR ${squashedName(cardSet)} IN (SELECT set_name FROM eligible)
+      OR ${cardSet.code} IN (SELECT nickname_code FROM eligible)
+    )`;
+  return anyPrintingInSets(codes, printingCondition);
 }
 
 // `cn` compares numbers when its value is a plain number, as Scryfall does: a collector
@@ -111,8 +107,8 @@ const collectorNumberValue = sql`coalesce(nullif(regexp_replace(${cardPrinting.c
 
 // `b:wwk` finds the printings of every set in Worldwake's block. A set in no block stands
 // for itself and its parent, but not its children, as on Scryfall.
-export function blockCondition(term: Term): SQL {
-  return setsOf(
+export function blockSetCodes(term: Term): SQL {
+  return setCodesOf(
     [term.value],
     sql`${member.blockCode} = ${named.blockCode}
       OR (${named.blockCode} IS NULL AND ${member.code} IN (${named.code}, ${named.parentSetCode}))`,
@@ -121,8 +117,8 @@ export function blockCondition(term: Term): SQL {
 
 // `g:ecc` finds the set, its parent, its siblings and its children, but neither a
 // grandchild nor a grandparent, as on Scryfall.
-export function setGroupCondition(term: Term): SQL {
-  return setsOf(
+export function groupSetCodes(term: Term): SQL {
+  return setCodesOf(
     [term.value],
     sql`${member.code} IN (${named.code}, ${named.parentSetCode})
       OR ${member.parentSetCode} IN (${named.code}, ${named.parentSetCode})`,
