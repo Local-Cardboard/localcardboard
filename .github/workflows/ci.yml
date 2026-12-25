@@ -195,10 +195,10 @@ jobs:
           case "$state" in
             pass) level=notice; action="" ;;
             failure) action="Check the failed job and record the owner and fix. " ;;
-            pending) action="Wait for the run to finish. " ;;
+            pending) action="" ;;
             unavailable) action="Verify the latest push in Actions. " ;;
           esac
-          message="Main CI $state${revision:+ at $revision}. ${action}Recheck live main immediately before merge."
+          message="Main CI $state${revision:+ at $revision}. ${action}The merge queue tests this PR on the latest main."
           link=${run:+"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"}
           echo "::$level title=Main CI::$message${link:+ $link}"
           echo "$message${link:+ [View run]($link)}" >> "$GITHUB_STEP_SUMMARY"
