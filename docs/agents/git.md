@@ -39,8 +39,10 @@ Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.gi
 
 The queue runs every check on the PR combined with `main` and the PRs ahead of it. If they pass, that exact commit lands on `main`.
 
-1. Read the warnings on the PR's own `CI` run. Steps that only warn can't stop the queue. Ignore the advice there to recheck `main`, as the queue tests that.
-2. Once `CI` is green, add the PR to the queue with the head SHA you checked. Then leave its branch alone.
+1. Read the warnings on the PR's own `CI` run. Steps that only warn can't stop the queue.
+2. Once `CI` is green, add the PR to the queue with T3's `pull_request_merge` tool, method `squash` and the head SHA you checked. Then leave its branch alone.
+
+   Without that tool, use this command. Nobody has run it here yet.
 
    ```sh
    gh api graphql -f id="$(gh pr view <number> --json id --jq .id)" -f head=<full head SHA> -f query='
