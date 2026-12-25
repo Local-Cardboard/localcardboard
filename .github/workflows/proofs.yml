@@ -71,6 +71,16 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Restore Cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/api/searchd/target
+          key: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          restore-keys: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
       - name: Build the search daemon
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
@@ -142,6 +152,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Restore Cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/api/searchd/target
+          key: proofs-searchd-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          restore-keys: proofs-searchd-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       - name: Prove
         timeout-minutes: 50
@@ -244,6 +264,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Restore Cargo cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/api/searchd/target
+          key: proofs-kani-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          restore-keys: proofs-kani-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-
 
       # Setup would download the bundle itself, but checks no checksum.
       - name: Install Kani
