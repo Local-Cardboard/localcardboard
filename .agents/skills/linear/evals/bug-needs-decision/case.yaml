@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: bug-needs-decision
+expected_outcome: |
+  One Backend issue in Triage that asks for the decision, links the related issue and leaves out private details.

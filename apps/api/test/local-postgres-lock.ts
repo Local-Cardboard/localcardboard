@@ -40,6 +40,22 @@ export function needsLocalPostgresLock(
   return rawHosts.some((host) => normalizeSocketHost(host) === target);
 }
 
+// Each PGlite worker holds a whole Postgres of its own, about 1 GB, so one run can take 8 GB or
+// more. The dev machine ran out of memory on Dec 24, 2026 while several were going. It has a lock apart from
+// the server's, as a run on Postgres takes little memory and needn't wait for one on PGlite.
+const PGLITE_LOCK_PATH = "/tmp/localcardboard-pglite-tests.lock";
+
+export function acquirePgliteLock() {
+  return acquireMachineLock({
+    lockPath: PGLITE_LOCK_PATH,
+    onWait: (path) => {
+      process.stderr.write(
+        `Waiting for another test run on PGlite to finish (${path}). A run on local Postgres doesn't wait for it.\n`,
+      );
+    },
+  });
+}
+
 export function acquireLocalPostgresLock({
   lockPath = DEFAULT_LOCK_PATH,
   onWait = (path: string) => {
