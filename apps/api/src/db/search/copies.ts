@@ -9,7 +9,7 @@ import {
   type FoundShopJson,
 } from "@/db/shops";
 import { cardKey, isShown } from "@/db/shown-printings";
-import { stockSummaryOfShown } from "@/db/stock";
+import { stockSummaryByShopCount, stockSummaryOfShown } from "@/db/stock";
 import { representativeColumns } from "./representative";
 
 export const copy = {
@@ -37,17 +37,19 @@ export function matchingAndFitting(search: FittingSearch): SQL {
   const fittingColumns = sql`stock_copy.shop_id, stock_copy.shop_price`;
   const matchingColumns = printingColumns(result, search.orderColumns);
   if (!pair) {
-    const matchingCopies = joinCopies(sql`matching.scryfall_id`, area);
-    return sql`matching AS (
+    const fitting = stockSummaryByShopCount(sql`counted_shop`).map(
+      (copies) => sql`SELECT matching.card, matching.result, matching.scryfall_id, ${fittingColumns}
+      FROM matching
+      ${joinCopies(copies, sql`matching.scryfall_id`)}`,
+    );
+    return sql`counted_shop AS (SELECT listed.id FROM ${countedShops({ area })} AS listed),
+    matching AS (
       SELECT ${matchingColumns} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
     ),
-    fitting AS (
-      SELECT matching.card, matching.result, matching.scryfall_id, ${fittingColumns}
-      FROM matching
-      ${matchingCopies}
-    )`;
+    fitting AS (${sql.join(fitting, sql` UNION ALL `)})`;
   }
-  const printingCopies = joinCopies(cardPrinting.scryfallId, area);
+  // Not in two parts by shop count, as above: `e:mkm usd>0` took a third longer.
+  const printingCopies = joinCopies(stockSummaryOfShown({ area }), cardPrinting.scryfallId);
   // The printings that match and those with a fitting copy are found apart: tested
   // together, (printing) OR a fitting copy, every printing was read and no index helped.
   // IS TRUE keeps the IN a test of one hashed list, as shownShops does: as a join,
@@ -68,8 +70,7 @@ export function matchingAndFitting(search: FittingSearch): SQL {
     )`;
 }
 
-function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
-  const copies = stockSummaryOfShown({ area });
+function joinCopies(copies: SQL, printingId: SQL | typeof cardPrinting.scryfallId): SQL {
   return sql`JOIN ${copies} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
 }
 

@@ -9,6 +9,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
+import { testShop } from "./fixtures";
 import { cardNames } from "./search-data";
 import {
   copyLines,
@@ -178,5 +179,36 @@ describe("a card's shops", () => {
       ["test-downtown", "0.25"],
       ["test-midtown", "0.30"],
     ]);
+  });
+
+  // The search reads stock one way for few counted shops and another for many (FEW_SHOPS in
+  // stock.ts). Every other test shop list is short.
+  it("are found once each on both sides of the switch from few shops to many", async () => {
+    const slugs = Array.from(
+      { length: 27 },
+      (_, n) => `test-row-${String(n + 1).padStart(2, "0")}`,
+    );
+    // About a mile apart, going north.
+    const location = (n: number) =>
+      ({
+        lat: testArea.place.lat + (n + 1) / 69,
+        lng: testArea.place.lng,
+        source: "manual",
+      }) as const;
+    const row = slugs.map((slug, n) => testShop(slug, { location: location(n) }));
+    await loadShops(database.db, [...testShops, ...row]);
+    // The second shop has none left.
+    await loadStock(
+      database,
+      slugs.map((shop, n) => ({ shop, scryfallId: shock, quantity: n === 1 ? 0 : 1 })),
+    );
+    // Two more counted shops, downtown and midtown, have no stock.
+    for (const near of [21, 22, 23, 26]) {
+      const area = { ...testArea, miles: near + 0.5 };
+      const { cards, coverage } = await find("shock", { area });
+      expect(coverage.countedShops).toBe(near + 2);
+      const expected = slugs.slice(0, near).filter((_, n) => n !== 1);
+      expect(cards.map((card) => card.shops.map(({ slug }) => slug))).toEqual([expected]);
+    }
   });
 });

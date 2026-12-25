@@ -405,13 +405,32 @@ function inStockAt(shops: SQL): SQL {
       AND EXISTS (${counted})`;
 }
 
-export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
-  const available = inStockAt(countedShops({ area }));
-  return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
+const stockSummary = (available: SQL): SQL =>
+  sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price
     FROM ${stockLine}
     WHERE ${available})`;
+
+export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
+  return stockSummary(inStockAt(countedShops({ area })));
+}
+
+// The same summary in two parts, of which only the one that fits the number of shops has rows.
+// Postgres plans for ten counted shops, however many there are. With more, looking up each
+// printing at each shop through the primary key can run past the time limit: `is:etb` near
+// 89 shops took 2 million index lookups. The IN tests one hashed list, which that index can't
+// serve. That is quicker from about 24 shops, and slower with fewer. Compared as a number,
+// Postgres expects it to keep few lines. As a plain IN it expected half of all stock, planned
+// the rest of the search for that, and `-bolt` at 500 shops ran past the limit.
+const FEW_SHOPS = 24;
+export function stockSummaryByShopCount(shops: SQL): SQL[] {
+  const howMany = sql`(SELECT count(*) FROM ${shops} AS counted)`;
+  const few = sql`${inStockAt(shops)} AND ${howMany} <= ${FEW_SHOPS}`;
+  const many = sql`${stockLine.inStock}
+      AND (${stockLine.shopId} IN (SELECT counted.id FROM ${shops} AS counted))::int = 1
+      AND ${howMany} > ${FEW_SHOPS}`;
+  return [few, many].map(stockSummary);
 }
 
 export interface CardStockLine {
