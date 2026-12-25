@@ -787,6 +787,7 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
       expect(relay.frozen).toBe(true);
       expect(performance.now() - started).toBeLessThan(2_000);
       expect(answers.map(({ status }) => status)).toEqual([asked.during, asked.during]);
+      vi.useRealTimers();
       relay.thaw();
       const back = performance.now();
       expect((await asked.ask()).status).toBe(asked.after);

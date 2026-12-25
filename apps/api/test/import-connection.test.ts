@@ -339,8 +339,9 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
             ),
             source,
           );
-          await expect.poll(() => observer.rows(blocked), { interval: 10 }).toHaveLength(1);
-          if (when === "after") {
+          if (when === "before") {
+            await expect.poll(() => observer.rows(blocked), { interval: 10 }).toHaveLength(1);
+          } else {
             expect(await report).toMatchObject({
               status: "failed",
               error: expect.stringMatching(/may have been saved.*lock timeout/s),

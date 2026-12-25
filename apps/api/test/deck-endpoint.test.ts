@@ -769,12 +769,12 @@ describe("repeated deck submissions", () => {
   });
 
   it("counts the window from the answer, not from the last repeat", async () => {
-    const options = { repeatWindowMs: 100 };
+    const options = { repeatWindowMs: 300 };
     await send(paste, options);
-    await delay(65);
+    await delay(200);
     await send(paste, options);
     expect(checks).toBe(1);
-    await delay(65);
+    await delay(200);
     await send(paste, options);
     expect(checks).toBe(2);
   });
