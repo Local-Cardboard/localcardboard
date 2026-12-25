@@ -163,6 +163,8 @@ async function report(commits: Commit[], depth: number | null) {
           ? resolve(stdout)
           : reject(new Error(`git ${args.join(" ")} failed (${code}): ${stderr}`)),
       );
+      // git log can end before this is written. Its exit code says whether it worked.
+      child.stdin.on("error", () => {});
       child.stdin.end(input);
     });
   await git(["fast-import", "--quiet", "--force"], stream.join(""));
