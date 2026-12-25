@@ -100,16 +100,19 @@ export function hasJokePrinting(when: SQL): SQL {
 }
 
 // is:funny's test, never null: false for a printing with no oracle ID,
-// and no null in the list, so -is:funny keeps every other printing. The IN can then be
-// a join on the oracle ID index, which COALESCE around it rules out.
+// and no null in the list, so -is:funny keeps every other printing. The same list twice: the
+// array lets the oracle ID index find just these cards' printings, and the hashed IN, first
+// and kept a test by IS TRUE, rules out the rest where no index can serve, as in -is:funny.
+// As a join, Postgres could go over the whole list again for each printing.
 const jokeCardsWithIds = jokeCards(sql`${joke.oracleId} IS NOT NULL AND ${jokePrinting}`);
-export const funnyCard: SQL = sql`(${cardPrinting.oracleId} IS NOT NULL
-  AND ${cardPrinting.oracleId} IN (${jokeCardsWithIds}))`;
+export const funnyCard: SQL = sql`((${cardPrinting.oracleId} IN (${jokeCardsWithIds})) IS TRUE
+  AND ${cardPrinting.oracleId} = ANY(ARRAY(${jokeCardsWithIds})))`;
 
 // Every printing of a card one of whose shown printings lists related cards, as Scryfall's
-// is:related finds. EXISTS, not IN: a printing with no oracle ID would put a
-// null in the list, and -is:related would find nothing.
+// is:related finds. IS TRUE keeps the IN a test of one hashed list, as cardsWhose does. No null
+// in the list and never null, as funnyCard, so -is:related keeps every other printing.
 const related = alias(cardPrinting, "related");
-export const relatedCard = sql`EXISTS (SELECT FROM ${cardPrinting} AS related
-  WHERE ${related.oracleId} = ${cardPrinting.oracleId} AND ${isShownPrinting(related)}
-    AND ${related.presentFields} @> ARRAY['all_parts']::text[])`;
+export const relatedCard: SQL = sql`(${cardPrinting.oracleId} IN (
+  SELECT ${related.oracleId} FROM ${cardPrinting} AS related
+  WHERE ${related.oracleId} IS NOT NULL AND ${isShownPrinting(related)}
+    AND ${related.presentFields} @> ARRAY['all_parts']::text[])) IS TRUE`;
