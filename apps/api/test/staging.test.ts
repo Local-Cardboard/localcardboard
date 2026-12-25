@@ -41,7 +41,7 @@ async function roundTrip(db: Db, stage: Stager) {
 }
 
 describe("staging", () => {
-  // Real Postgres also stages the Scryfall sets and symbols by inserts.
+  // Real Postgres also stages the Scryfall sets by inserts.
   it("stages text and JSON exactly as given by inserts", async () => {
     const staged = await database.db.withSession((db) =>
       roundTrip(db, (table, rows) => insertRows(db, table, rows)),

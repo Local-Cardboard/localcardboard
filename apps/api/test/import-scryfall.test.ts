@@ -567,6 +567,19 @@ describe("importScryfall", () => {
 
 // The limit itself is in safety-brake.test.ts's table.
 describe("the safety brake", () => {
+  it("leaves sets already missing out of the share", async () => {
+    const fake = await loaded();
+    const paper = fixtureSetList.data.filter((set) => !set.digital);
+    const oneGone = await load(nextFile(fake, { sets: paper.slice(1) }));
+    expect(oneGone.counts.sets.markedMissing).toBe(1);
+
+    expect(await run(nextFile(fake, { sets: paper.slice(6) }))).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^safety brake: 5 of 15 sets/),
+    });
+    expect(await missingCount(cardSet)).toBe(1);
+  });
+
   it("stops a run that would mark 5 of 16 printings missing, changing nothing and logging what would have gone; --allow-missing lets it through", async () => {
     const fake = await loaded();
     const before = await stored();
@@ -1203,8 +1216,8 @@ describe("failures", () => {
 });
 
 // Postgres's jsonb refuses U+0000 and half of a surrogate pair wherever they are, in a
-// key as in a string. A printing holding one is an odd record; a set, symbol, type or
-// listing holding one fails the run, as those lists have no odd records.
+// key as in a string. A printing holding one is an odd record; a set, type or listing
+// holding one fails the run, as those lists have no odd records.
 describe("text Postgres can't store", () => {
   const refused = "has U+0000 or half of a surrogate pair, which Postgres can't store";
   const unstorable = [
