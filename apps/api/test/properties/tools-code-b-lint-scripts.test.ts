@@ -121,23 +121,37 @@ describe("a page's route types, which the lint rules about promises need", SLOW,
       );
   });
 
-  it.each(["lint", "web:lint"])("npm run %s fails when any one check does", (script) => {
+  // The whole commands, so that dropping a check or one of its options fails here.
+  it.each([
+    [
+      "lint",
+      [
+        "knip --no-progress --workspace !apps/web",
+        "knip --production --no-progress --workspace !apps/web",
+        "next typegen apps/api",
+        "oxfmt --check . !apps/web/**",
+        "oxlint --type-aware --max-warnings 0 --threads=4 --ignore-pattern apps/web",
+      ],
+    ],
+    [
+      "web:lint",
+      [
+        "knip --no-progress --workspace apps/web",
+        "knip --production --no-progress --workspace apps/web",
+        "next typegen apps/web",
+        "node apps/web/scripts/ds-validate.ts",
+        "oxfmt --check apps/web",
+        "oxlint --type-aware --max-warnings 0 --threads=4 apps/web",
+      ],
+    ],
+  ])("npm run %s fails when any one check does", (script, checks) => {
     rmSync(join(checkout, "node_modules/stand-ins/bun"));
     write("package.json", JSON.stringify({ scripts }));
     const lint = (fails: string) => run("/bin/sh", ["-c", scripts[script]!], fails);
     const { status, output, lines } = lint("none");
     expect(status, output).toBe(0);
-    const checks = lines
-      .filter((line) => line.startsWith("start "))
-      .map((line) => line.slice("start ".length));
-    const tools = checks.map((check) => check.split(" ")[0]);
-    expect(tools.filter((tool) => tool !== "node").toSorted()).toEqual([
-      "knip",
-      "knip",
-      "next",
-      "oxfmt",
-      "oxlint",
-    ]);
+    const started = lines.filter((line) => line.startsWith("start "));
+    expect(started.toSorted()).toEqual(checks.map((check) => `start ${check}`));
     for (const check of checks) expect(lint(check).status, check).not.toBe(0);
   });
 
