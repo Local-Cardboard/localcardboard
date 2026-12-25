@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   mkdirSync,
@@ -18,10 +18,10 @@ const read = (path: string) => readFileSync(join("../..", path), "utf8");
 const workflow = read(".github/workflows/ci.yml");
 const steps = workflow.split(/^ {6}- /m);
 
-function changesScript() {
-  const changes = steps.find((step) => /^ {8}id: changes$/m.test(step));
-  const block = changes?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-  if (!block) throw new Error("Read the changes step's Bash from .github/workflows/ci.yml");
+function stepScript(id: string) {
+  const step = steps.find((step) => step.includes(`\n        id: ${id}\n`));
+  const block = step?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
+  if (!block) throw new Error(`Read the ${id} step's Bash from .github/workflows/ci.yml`);
   return block.replace(/^ {10}/gm, "");
 }
 
@@ -50,7 +50,7 @@ it("gates database startup and each application step on the selector", () => {
   }
 });
 
-const script = changesScript();
+const script = stepScript("changes");
 const env = gitFixtureEnv();
 let cwd: string;
 
@@ -252,6 +252,49 @@ it("runs all checks when Git cannot read the commit under test", () => {
 
 it("starts for the merge queue", () => {
   expect(workflow).toMatch(/^on:\n(?: .*\n)*  merge_group:\n    types: \[checks_requested\]\n/m);
+});
+
+it("reads the queued PR's body, and fails when it can't or when the run holds another PR", () => {
+  edit("one.md");
+  edit("two.md");
+  const sha = (commit: string) =>
+    execFileSync("git", ["rev-parse", commit], { cwd, env, encoding: "utf8" }).trim();
+  // Stands in for gh: answers for PR 12 alone, with the jq filter the step passes.
+  writeFileSync(
+    join(cwd, "gh"),
+    `#!/bin/bash\n[ "$2" = repos/example/api/pulls/12 ] && [ -n "$REPLY" ] && jq -r "$4" <<< "$REPLY"\n`,
+    { mode: 0o700 },
+  );
+  const read = (pr: number, base: string, reply: string) => {
+    const output = join(cwd, "outputs");
+    writeFileSync(output, "");
+    const { status } = spawnSync("bash", ["-ec", stepScript("queued-pr")], {
+      cwd,
+      env: {
+        ...env,
+        PATH: `${cwd}:${process.env.PATH}`,
+        GITHUB_REPOSITORY: "example/api",
+        GITHUB_SHA: sha("HEAD"),
+        GITHUB_OUTPUT: output,
+        HEAD_REF: `refs/heads/gh-readonly-queue/main/pr-${pr}-${base}`,
+        BASE: base,
+        REPLY: reply,
+      },
+    });
+    return { status, output: readFileSync(output, "utf8") };
+  };
+  const body = "No version bump: tools only.\r\nbackend=true\n";
+  const reply = JSON.stringify({ body });
+  const parent = sha("HEAD^");
+  expect(read(12, parent, reply)).toEqual({ status: 0, output: `body=${JSON.stringify(body)}\n` });
+  expect(read(12, parent, '{"body":null}')).toEqual({ status: 0, output: 'body=""\n' });
+  for (const failed of [
+    read(12, parent, ""),
+    read(13, parent, reply),
+    read(12, sha("HEAD~2"), reply),
+  ]) {
+    expect(failed).toEqual({ status: 1, output: "" });
+  }
 });
 
 it("combines independent changes and never narrows a merge queue or nightly run", () => {

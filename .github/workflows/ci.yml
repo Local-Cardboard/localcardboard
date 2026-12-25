@@ -144,6 +144,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       RUST_VERSION: "1.100.1"
@@ -464,6 +465,29 @@ jobs:
           DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
         run: npm run db:migrate
 
+      # A merge_group event has no PR body, and Test needs it for the version bump exemption.
+      # The body is JSON so that it stays on one line. A failed read fails the job.
+      - name: Read the queued PR's body
+        id: queued-pr
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          if ! [[ "$HEAD_REF" =~ /pr-([0-9]+)-[0-9a-f]{40}$ ]]; then
+            echo "::error::No PR number in $HEAD_REF"
+            exit 1
+          fi
+          number=${BASH_REMATCH[1]}
+          # The body explains one PR's change, so the queue's commit must hold only that PR.
+          if [ "$(git rev-parse "$GITHUB_SHA^1")" != "$BASE" ]; then
+            echo "::error::This queue run holds more than PR #$number"
+            exit 1
+          fi
+          body=$(timeout 20 gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.body // "" | tojson')
+          echo "body=$body" >> "$GITHUB_OUTPUT"
+
       - name: Test
         if: steps.changes.outputs.backend == 'true'
         env:
@@ -473,9 +497,9 @@ jobs:
           # apps/api/test/version-bump.test.ts compares a PR with main as it is now, the base
           # Detect what changed uses, and reads its body for the version bump exemption.
           # The body is the one the event carried, so an edited body counts from the
-          # next push.
-          VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || '' }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          # next push. A merge queue run compares with main plus the PRs ahead in the queue.
+          VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.merge_group.base_sha }}
+          PR_BODY: ${{ github.event_name == 'merge_group' && fromJSON(steps.queued-pr.outputs.body) || github.event.pull_request.body }}
         # Naming a reporter drops Vitest's two defaults, default and github-actions, so this
         # names them again. The third warns for each test file over 60 s on this runner
         # (apps/api/test/test-file-tripwire.ts) and, once loaded, never changes the step's result.
