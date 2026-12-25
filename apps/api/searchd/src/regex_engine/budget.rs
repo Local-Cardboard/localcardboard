@@ -18,8 +18,11 @@ use super::{CompileError, DFA_SIZE_LIMIT, SIZE_LIMIT};
 
 /// The most all the patterns of a search may take.
 const SEARCH_SIZE_LIMIT: usize = 2 * SIZE_LIMIT;
-/// The most the engines of a search may keep of what they work out while matching, about.
+/// The most the engines of a search may keep of what they work out while matching, besides
+/// `LEAST_DFA_SIZE` each.
 const SEARCH_DFA_SIZE_LIMIT: usize = 16 * DFA_SIZE_LIMIT;
+/// What an engine may keep once little is left. With less it matches far more slowly.
+const LEAST_DFA_SIZE: usize = 64 << 10;
 /// What an engine takes however small its part of the pattern is.
 const ENGINE_SIZE: usize = 12 << 10;
 /// What an item takes in `fancy_regex`'s own program, besides the class it may hold.
@@ -32,14 +35,14 @@ const TABLE_SIZE: usize = 1 << 20;
 /// What the patterns of a search may still take.
 pub struct Budget {
     size: usize,
-    engines: usize,
+    dfa_size: usize,
 }
 
 impl Default for Budget {
     fn default() -> Budget {
         Budget {
             size: SEARCH_SIZE_LIMIT,
-            engines: 0,
+            dfa_size: SEARCH_DFA_SIZE_LIMIT,
         }
     }
 }
@@ -69,8 +72,10 @@ impl Budget {
             left -= most;
         }
         self.size -= budget - left;
-        self.engines += parts.engines.len();
-        let dfa_size = DFA_SIZE_LIMIT.min(SEARCH_DFA_SIZE_LIMIT / self.engines.max(1));
+        // A pattern gets at most half of what's left, so later ones get some too.
+        let engines = parts.engines.len().max(1);
+        let dfa_size = (self.dfa_size / 2 / engines).clamp(LEAST_DFA_SIZE, DFA_SIZE_LIMIT);
+        self.dfa_size = self.dfa_size.saturating_sub(dfa_size * engines);
         Ok(Limits { size, dfa_size })
     }
 }
@@ -224,5 +229,29 @@ fn size(expr: &Expr) -> usize {
             once.saturating_mul(times.max(1))
         }
         _ => once,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_what_all_the_engines_of_a_search_keep_together() {
+        for engines in [1, 3, 40] {
+            let mut budget = Budget::default();
+            let (mut count, mut kept) = (0, 0);
+            let parts = || Parts {
+                engines: vec![0; engines],
+                rest: 0,
+            };
+            while let Ok(limits) = budget.take(parts()) {
+                assert!(limits.dfa_size >= LEAST_DFA_SIZE);
+                count += engines;
+                kept += engines * limits.dfa_size;
+            }
+            assert!(count > 1_000, "{count}");
+            assert!(kept <= SEARCH_DFA_SIZE_LIMIT + count * LEAST_DFA_SIZE);
+        }
     }
 }
