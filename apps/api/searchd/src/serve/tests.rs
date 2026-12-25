@@ -414,6 +414,27 @@ fn says_busy_when_the_queue_is_full() {
 }
 
 #[test]
+fn slow_jobs_and_the_others_never_wait_for_each_other() {
+    let (_dir, server) = serving(5, |o| Options { max_queue: 1, ..o });
+    let mut stream = connect(&server);
+    let sleep = |id, ms| json!({ "id": id, "op": "sleep", "ms": ms });
+    write_frame(&mut stream, &sleep(1, 2_000)).unwrap();
+    while call(&mut stream, json!({ "id": 0, "op": "stats" }))["queueLen"] != 0 {}
+    write_frame(&mut stream, &sleep(2, 1)).unwrap();
+    let slow = json!({ "id": 3, "op": "regex_check", "patterns": ["(?=a)"] });
+    assert!(handle::is_slow(&slow));
+    // The only other worker is taken and its queue is full.
+    let reply = call(&mut stream, slow);
+    assert_eq!(
+        (&reply["id"], &reply["problems"]),
+        (&json!(3), &json!([null]))
+    );
+    assert_eq!(read_frame(&mut stream).unwrap()["id"], 1);
+    assert_eq!(read_frame(&mut stream).unwrap()["id"], 2);
+    stop(server);
+}
+
+#[test]
 fn answers_a_client_that_stopped_sending() {
     let (_dir, server) = serving(6, |o| o);
     let mut stream = connect(&server);

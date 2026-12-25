@@ -44,6 +44,7 @@ impl Loop {
         let clients = Clients {
             state,
             pool: Pool::new(1, 1, |_, _: Job| {}).unwrap(),
+            slow_pool: Pool::new(1, 1, |_, _: Job| {}).unwrap(),
             replies: Replies { tx, waker },
             clients: HashMap::new(),
             chunk: vec![0; 1 << 10].into(),
