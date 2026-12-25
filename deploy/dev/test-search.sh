@@ -26,49 +26,55 @@ commit base
 
 # Files hold the state. status is what health reports, and publishing sets it to ok.
 cat >bin/curl <<'SH'
-#!/bin/bash
-[[ ${!#} == http://127.0.0.1:3000/api/health && ! -f $HOME/api-down ]] || exit 7
-printf '{"checks":[{"name":"postgres","status":"ok"},{"name":"daemon","status":"%s"}]}' "$(cat "$HOME/status")"
+#!/bin/sh
+for last; do :; done
+[ "$last" = http://127.0.0.1:3000/api/health ] && [ ! -f "$HOME/api-down" ] || exit 7
+IFS= read -r st <"$HOME/status"
+printf '{"checks":[{"name":"postgres","status":"ok"},{"name":"daemon","status":"%s"}]}' "$st"
 SH
 cat >bin/systemctl <<'SH'
-#!/bin/bash
-[[ $* == '--user start lcb-searchd.service' || $* == '--user stop lcb-searchd.service' ]] || exit 1
-echo "$2" >>"$HOME/log"
+#!/bin/sh
+[ "$*" = '--user start lcb-searchd.service' ] || [ "$*" = '--user stop lcb-searchd.service' ] || exit 1
+printf '%s\n' "$2" >>"$HOME/log"
 SH
 # Like Cargo with an older checkout, keep the last binary until it is cleaned.
 cat >bin/cargo <<'SH'
-#!/bin/bash
+#!/bin/sh
 built="$CARGO_TARGET_DIR/release/lcb-search"
 case $* in
   'clean --release --locked -p lcb-search --manifest-path searchd/Cargo.toml') rm -f "$built" ;;
   'build --release --locked --manifest-path searchd/Cargo.toml')
     echo build >>"$HOME/log"
-    [[ ! -f $HOME/fail-build ]] || exit 1
+    [ ! -f "$HOME/fail-build" ] || exit 1
     mkdir -p "${built%/*}"
-    [[ -f $built ]] || cp searchd/main.rs "$built" ;;
+    [ -f "$built" ] || cp searchd/main.rs "$built" ;;
   *) exit 1 ;;
 esac
 SH
 cat >bin/node <<'SH'
-#!/bin/bash
+#!/bin/sh
 search="$HOME/.local/share/localcardboard/search"
-[[ $1 == "--env-file=$HOME/.config/systemd/user/lcb-player-api.env" && "$2 $3" == '--import tsx' ]] || exit 1
+[ "$1" = "--env-file=$HOME/.config/systemd/user/lcb-player-api.env" ] && [ "$2 $3" = '--import tsx' ] || exit 1
 # Set but empty, or Node would read an old value from the private file.
-[[ ${LCB_SEARCH_SNAPSHOT-file}${LCB_SEARCH_STANDBY_SOCKET-file} == '' ]] || exit 1
-[[ -z ${DATABASE_URL:-} && $USER == "$(id -un)" && $LCB_SEARCH_SOCKET == "$search/search.sock" ]] || exit 1
-case $4 in
+[ "${LCB_SEARCH_SNAPSHOT-file}${LCB_SEARCH_STANDBY_SOCKET-file}" = '' ] || exit 1
+[ -z "${DATABASE_URL:-}" ] && [ "$USER" = "$(id -un)" ] && [ "$LCB_SEARCH_SOCKET" = "$search/search.sock" ] || exit 1
+tool=$4
+shift 4
+case $tool in
   src/db/search/closed-sql.ts) cat "$HOME/plan" ;;
   src/db/search-edits.ts)
-    cmp -s "$HOME/data" - <<<"$5" || echo stale >"$HOME/status"
-    cat "$HOME/data" ;;
+    IFS= read -r d <"$HOME/data" || d=
+    [ "$d" = "${1:-}" ] || echo stale >"$HOME/status"
+    printf '%s\n' "$d" ;;
   src/tools/searchd-snapshot.ts)
-    [[ ${*:5} == "--binary $search/lcb-search --out $search/next.bin" ]] || exit 1
+    [ "$*" = "--binary $search/lcb-search --out $search/next.bin" ] || exit 1
     echo snapshot >>"$HOME/log"
-    echo "built by $(cat "$6")" >"$search/next.bin" ;;
+    IFS= read -r bin_src <"$2"
+    printf 'built by %s\n' "$bin_src" >"$search/next.bin" ;;
   src/db/publish-search.ts)
-    [[ ${*:5} == "--binary $search/lcb-search --out $search/search.lcb-snap.bin --socket $search/search.sock" ]] || exit 1
+    [ "$*" = "--binary $search/lcb-search --out $search/search.lcb-snap.bin --socket $search/search.sock" ] || exit 1
     echo publish >>"$HOME/log"
-    if [[ -s $HOME/busy ]]; then sed -i 1d "$HOME/busy"; exit 1; fi
+    if [ -s "$HOME/busy" ]; then sed -i 1d "$HOME/busy"; exit 1; fi
     echo ok >"$HOME/status" ;;
   *) exit 1 ;;
 esac

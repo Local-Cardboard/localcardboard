@@ -21,7 +21,7 @@ import {
   resetShops,
   type TestDatabase,
 } from "./db";
-import type { DeckSiteEvent, DeckSitePost } from "./deck-site";
+import type { DeckSiteCommand, DeckSiteEvent, DeckSitePost } from "./deck-site";
 import {
   DECK_LINK,
   moxfieldDeck,
@@ -699,6 +699,7 @@ describe.runIf(hasRealPostgres)("two site processes", () => {
     checks = 0;
     private replies = new Map<number, (reply: { status: number; refusal?: string }) => void>();
     private onCheck = () => {};
+    private onReset = () => {};
     private sent = 0;
 
     private constructor(private readonly child: ChildProcess) {
@@ -706,6 +707,9 @@ describe.runIf(hasRealPostgres)("two site processes", () => {
         if (message.event === "check") {
           this.checks++;
           this.onCheck();
+        }
+        if (message.event === "reset") {
+          this.onReset();
         }
         if (message.event === "reply") {
           const { refusal } = message.body;
@@ -717,9 +721,23 @@ describe.runIf(hasRealPostgres)("two site processes", () => {
       });
     }
 
+    get alive(): boolean {
+      return this.child.exitCode === null && this.child.signalCode === null;
+    }
+
+    async reset(): Promise<void> {
+      this.checks = 0;
+      this.replies.clear();
+      this.onCheck = () => {};
+      const done = new Promise<void>((resolve) => (this.onReset = resolve));
+      this.child.send({ reset: true } satisfies DeckSiteCommand);
+      await done;
+    }
+
     static async start() {
       const child = fork(fileURLToPath(new URL("./deck-site.ts", import.meta.url)), {
         execArgv: ["--import", "tsx"],
+        env: { ...process.env, MOXFIELD_USER_AGENT: "LocalCardboardTest/1.0" },
         // Keeps the stand-in's certificate a Buffer.
         serialization: "advanced",
       });
@@ -760,10 +778,14 @@ describe.runIf(hasRealPostgres)("two site processes", () => {
   let one: Site;
   let two: Site;
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     [one, two] = await Promise.all([Site.start(), Site.start()]);
   });
-  afterEach(() => Promise.all([one.stop(), two.stop()]));
+  beforeEach(async () => {
+    one = one.alive ? (await one.reset(), one) : await Site.start();
+    two = two.alive ? (await two.reset(), two) : await Site.start();
+  });
+  afterAll(() => Promise.all([one?.stop(), two?.stop()]));
 
   it.each([
     ["list", PASTE, 0, 10],

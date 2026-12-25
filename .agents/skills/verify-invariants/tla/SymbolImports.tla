@@ -20,7 +20,7 @@
      Kill        the process dies. Postgres notices later (EndSession)
      LoseSession Postgres ends the session of a run that goes on
    Left out: the pace between requests, the limit of ten problems and the run log. *)
-EXTENDS FiniteSets, Naturals
+EXTENDS FiniteSets, Naturals, TLC
 
 CONSTANTS Runs, Symbols, Nobody
 
@@ -33,6 +33,8 @@ VARIABLES stored, owner, at, open, wanted, asked, got, saving, askedForStored,
           late     \* how many symbols each run asked for without a session
 
 vars == <<stored, owner, at, open, wanted, asked, got, saving, askedForStored, checked, late>>
+
+Alike == Permutations(Runs) \cup Permutations(Symbols)
 
 TypeOK ==
     /\ stored \subseteq Symbols

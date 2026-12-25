@@ -195,10 +195,10 @@ jobs:
           case "$state" in
             pass) level=notice; action="" ;;
             failure) action="Check the failed job and record the owner and fix. " ;;
-            pending) action="Wait for the run to finish. " ;;
+            pending) action="" ;;
             unavailable) action="Verify the latest push in Actions. " ;;
           esac
-          message="Main CI $state${revision:+ at $revision}. ${action}Recheck live main immediately before merge."
+          message="Main CI $state${revision:+ at $revision}. ${action}The merge queue tests this PR on the latest main."
           link=${run:+"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"}
           echo "::$level title=Main CI::$message${link:+ $link}"
           echo "$message${link:+ [View run]($link)}" >> "$GITHUB_STEP_SUMMARY"
@@ -338,8 +338,8 @@ jobs:
           # A later --log-opts replaces the one in package.json.
           npm run scan:secrets -- "--log-opts=$COMMITS"
 
-      # Bun installs the dependencies, audits them and checks the types; Node
-      # runs everything else.
+      # Bun installs the dependencies, audits them, checks the types and starts the linters
+      # side by side; Node runs everything else.
       - name: Set up Bun
         if: github.event_name != 'pull_request' || steps.changes.outputs.docs_only != 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

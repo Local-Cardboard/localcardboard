@@ -446,9 +446,6 @@ pub fn number(text: Option<&str>) -> Result<f64> {
 }
 
 #[cfg(test)]
-mod exhaustive;
-
-#[cfg(test)]
 mod proofs;
 
 #[cfg(test)]

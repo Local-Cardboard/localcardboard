@@ -17,8 +17,11 @@ import { verificationCheckout } from "../verify-checkout";
 
 // Each stand-in logs its step, and one named step can fail or be cut off by a kill of the
 // whole script, before or after the step does its work.
-const STEP = `echo "$step" >>"$FAKE_PG/steps"
-count() { nth=$(grep -cxF -e "$step" "$FAKE_PG/steps"); }
+const STEP = `printf '%s\\n' "$step" >>"$FAKE_PG/steps"
+count() {
+  nth=0
+  while IFS= read -r _s; do [ "$_s" = "$step" ] && nth=$((nth + 1)); done <"$FAKE_PG/steps"
+}
 stop_at() {
   [ "$STOP_STEP" = "$step" ] && [ "$STOP_HOW" = "$1" ] || return 0
   [ -n "$nth" ] || count
@@ -37,10 +40,13 @@ all="$*"
 named() { rest=\${all#*"$1"}; echo "\${rest%%"$2"*}"; }
 db="$FAKE_PG/copy"
 case "$all" in
+*pg_stat_database*) step="source version" ;;
+*"DROP DATABASE IF EXISTS"*) step=keep ;;
 *concat_ws*pg_control_system*) step=plan ;;
 *pg_stat_activity*pg_control_system*) step=server ;;
 *"CREATE DATABASE"*) step="create from $(named 'TEMPLATE "' '"')" ;;
 *"DROP DATABASE"*) step=drop ;;
+*"SELECT system_identifier FROM pg_database"*) step="look for $(named "datname = '" "'")" ;;
 *pg_control_system*) step=identity ;;
 *"FROM pg_database WHERE datname"*) step="look for $(named "datname = '" "'")" ;;
 *pg_stat_activity*) step=sessions ;;
@@ -61,6 +67,11 @@ case "$step" in
   echo 7:8:9 >"$db"; echo 7:8:9 ;;
 drop)
   case "$all" in *"IS DISTINCT FROM '$(cat "$db")'"*) rm "$db" ;; *) echo "ownership changed" >&2; exit 1 ;; esac ;;
+"source version")
+  now=$(cat "$FAKE_PG/version" 2>/dev/null || echo "1 2 3 4")
+  if [ "$(cat "$FAKE_PG/kept" 2>/dev/null)" = "$now" ]; then kept=t; else kept=f; fi
+  echo "$now|$kept|\${CAN_CLONE:-t}|\${FAKE_HELD:-f}" ;;
+keep) named " IS '" "'" >"$FAKE_PG/kept" ;;
 plan) echo 7:8:9 ;;
 server)
   if [ -n "$FINISH" ]; then echo 7:8:9 >"$db"; fi
@@ -72,7 +83,7 @@ identity)
 "look for the ledger") if [ -f "$FAKE_PG/ledger" ]; then echo t; else echo f; fi ;;
 "read the ledger") cat "$FAKE_PG/ledger" ;;
 "look for table "*) if [ -f "$FAKE_PG/count \${step#look for table }" ]; then echo t; else echo f; fi ;;
-"look for "*) echo 1 ;;
+"look for "*) echo "\${FAKE_CLUSTER:-1}" ;;
 sessions) if [ -f "$FAKE_PG/sessions" ]; then cat "$FAKE_PG/sessions"; fi ;;
 "count "*)
   if [ ! -f "$FAKE_PG/$step" ]; then echo "relation \\"$table\\" does not exist" >&2; exit 1; fi
@@ -136,7 +147,7 @@ step="npx $*"
 . "$FAKE_BIN/step"
 exit 1
 `,
-  sleep: "#!/bin/sh\nexec /bin/sleep 0.03\n",
+  sleep: "#!/bin/sh\nexec /bin/sleep 0.005\n",
 };
 
 /**
@@ -203,6 +214,7 @@ export function verifier(standIns: Record<string, string> = {}) {
           PATH: `${bin}:${process.env.PATH}`,
           HOME: root,
           LCB_VERIFY_HOME: home,
+          LCB_VERIFY_LOCKS: join(pg, "locks"),
           FAKE_BIN: bin,
           FAKE_PG: pg,
           FAKE_REPO: join(checkout, "../.."),

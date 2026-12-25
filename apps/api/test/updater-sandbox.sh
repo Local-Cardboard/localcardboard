@@ -15,7 +15,7 @@ real_node=$(command -v node)
 source <(sed -e "s|^here=.*|here=$repo/deploy/dev|" -e '/^if runs recovery; then$/,$d' "$repo/deploy/dev/test-sync.sh") all
 
 cat >bin/node <<SH
-#!/bin/bash
+#!/bin/sh
 case "\$*" in
   *src/tools/dev-drift.ts*) exec "$real_node" "$history" drift ;;
   *src/db/migrate.ts*) exec "$real_node" "$history" migrate ;;
@@ -23,19 +23,18 @@ esac
 exit 97
 SH
 cat >bin/bun <<'SH'
-#!/bin/bash
-[[ $* == 'install --frozen-lockfile' ]] || exit 1
-touch "$(git rev-parse --show-toplevel)/installed"
+#!/bin/sh
+[ "$*" = 'install --frozen-lockfile' ] || exit 1
+: >"$(git rev-parse --show-toplevel)/installed"
 SH
 
 # The guide's rollback swaps two links with mv --exchange. The dev machine's mv has it, CI's (coreutils
 # 9.4) doesn't, so there this one swaps them in three steps.
 if ! mv --help | grep -q -- --exchange; then
   cat >bin/mv <<'SH'
-#!/bin/bash
-PATH=${PATH//"$HOME/bin:"/}
-[[ "$1 $2" == '-T --exchange' ]] || exec mv "$@"
-mv -T "$3" "$3.swap" && mv -T "$4" "$3" && mv -T "$3.swap" "$4"
+#!/bin/sh
+[ "$1 $2" = '-T --exchange' ] || exec /usr/bin/mv "$@"
+/usr/bin/mv -T "$3" "$3.swap" && /usr/bin/mv -T "$4" "$3" && /usr/bin/mv -T "$3.swap" "$4"
 SH
   chmod +x bin/mv
 fi
@@ -58,9 +57,9 @@ git -C api mv src drizzle apps/api/
 git -C api rm -qf apps/api/drizzle/schema
 migration 20260101000000_a
 # As the real script does, cleaning up before anything was launched succeeds.
-sed -i '/^if \[\[ $1 == cleanup \]\]; then$/a\  [[ -e $HOME/disposable ]] || exit 0' api/apps/api/src/tools/lcb-verify.sh
+sed -i '/^if \[ "\$1" = cleanup \]; then$/a\  [ -e "$HOME/disposable" ] || exit 0' api/apps/api/src/tools/lcb-verify.sh
 # Runs only where a case turns the search daemon on.
-printf '#!/bin/bash\n' >api/deploy/dev/search.sh
+printf '#!/bin/sh\n' >api/deploy/dev/search.sh
 chmod +x api/deploy/dev/search.sh
 backend R0
 mkdir "$HOME/dev-storage/release.00000000"

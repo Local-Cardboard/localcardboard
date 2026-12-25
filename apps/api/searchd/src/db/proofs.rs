@@ -1,8 +1,9 @@
 //! Claims: `cents` reads every price Postgres can store exactly, and the daemon compares a
 //! collector number of any length with a typed number as Postgres does.
-//! Bounds: with LCB_PROOFS=full (about 2.5 minutes in release), all 9,999,999,999 values of a
-//! `numeric(10,2)` above 0, the only ones card_price_price and stock_line_shop_price
-//! (apps/api/src/db/schema.ts) let in. Otherwise a spread of 100,000 of them. Collector
+//! Bounds: with LCB_PROOFS=full, all 10,000,000,000 values of a `numeric(10,2)` from `0.00`
+//! through `99999999.99` (covering every price `card_price_price` and `stock_line_shop_price`
+//! in apps/api/src/db/schema.ts let in). Otherwise every price below `$1,000`, those around
+//! each power of ten and the top edge, plus a spread of 100,000 across the range. Collector
 //! numbers are 280,000 random pairs, beside the proof for all of them in
 //! .agents/skills/verify-invariants/smt/schema.py.
 //! Stands for `cents` and `number` (src/db.rs), `p_collector_value`
@@ -15,20 +16,25 @@ use serde_json::json;
 
 use super::{cents, number};
 use crate::query::decimal::ExactNumber;
+use crate::testing::proof_threads;
 
 const WHOLE_DOLLARS: u64 = 100_000_000;
 
 /// Reads each price from `from` to `to` dollars as Postgres writes it, such as `0.50`.
 fn reads_exactly(from: u64, to: u64, step: usize) -> u64 {
     let mut read = 0;
+    let mut buf = [0u8; 32];
     for dollars in (from..to).step_by(step) {
-        let mut text = format!("{dollars}.00").into_bytes();
-        let point = text.len() - 3;
-        for part in 0..100 {
-            text[point + 1] = b'0' + part / 10;
-            text[point + 2] = b'0' + part % 10;
-            let wanted = (dollars * 100) as i64 + i64::from(part);
-            let price = std::str::from_utf8(&text).unwrap();
+        let whole = dollars.to_string();
+        let point = whole.len();
+        buf[..point].copy_from_slice(whole.as_bytes());
+        buf[point] = b'.';
+        let end = point + 3;
+        let base = (dollars * 100) as i64;
+        for part in 0..100u8 {
+            buf[point + 1..end].copy_from_slice(&[b'0' + part / 10, b'0' + part % 10]);
+            let wanted = base + i64::from(part);
+            let price = std::str::from_utf8(&buf[..end]).unwrap();
             assert_eq!(cents(price).ok(), Some(wanted), "{price}");
             read += 1;
         }
@@ -39,16 +45,29 @@ fn reads_exactly(from: u64, to: u64, step: usize) -> u64 {
 #[test]
 fn every_price_reads_as_its_cents() {
     let full = std::env::var("LCB_PROOFS").is_ok_and(|v| v == "full");
-    let threads = 4;
-    let share = WHOLE_DOLLARS / threads;
+    let threads = proof_threads() as u64;
     let step = if full { 1 } else { 99_991 };
     let read: u64 = std::thread::scope(|scope| {
         let parts: Vec<_> = (0..threads)
-            .map(|part| scope.spawn(move || reads_exactly(part * share, (part + 1) * share, step)))
+            .map(|part| {
+                let start = WHOLE_DOLLARS * part / threads;
+                let end = WHOLE_DOLLARS * (part + 1) / threads;
+                scope.spawn(move || reads_exactly(start, end, step))
+            })
             .collect();
         parts.into_iter().map(|part| part.join().unwrap()).sum()
     });
-    assert!(read >= if full { WHOLE_DOLLARS * 100 } else { 100_000 });
+    if full {
+        assert_eq!(read, WHOLE_DOLLARS * 100);
+    } else {
+        assert!(read >= 100_000);
+        // Also cover every price below $1,000, around each power of ten, and at the top edge.
+        reads_exactly(0, 1_000, 1);
+        for power in 3..8 {
+            reads_exactly(10u64.pow(power) - 2, 10u64.pow(power) + 2, 1);
+        }
+        reads_exactly(WHOLE_DOLLARS - 2, WHOLE_DOLLARS, 1);
+    }
     // Any sum of fewer than 900,000 of the dearest prices stays exact as a JavaScript number.
     const { assert!(WHOLE_DOLLARS * 100 * 900_000 < 1 << 53) };
     // The daemon keeps a listing without a price as -1 cent, which no text reads as.

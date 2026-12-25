@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,7 +17,7 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
 import { onLinux } from "./linux-only";
-import { copyVerificationTools } from "./verify-checkout";
+import { copyVerificationTools, FAST_VERIFY_SLEEP } from "./verify-checkout";
 
 const linux = onLinux("lcb-verify-isolation.test.ts", "lcb-verify.sh");
 
@@ -37,6 +38,11 @@ case "$*" in
 *concat_ws*) echo 1:42:10; exit 0 ;;
 *pg_stat_activity*pg_control_system*)
   case $FAKE_PG in */pg) echo 1 ;; *) echo 2 ;; esac
+  exit 0 ;;
+*"SELECT system_identifier FROM pg_database"*)
+  all="$*"
+  name=\${all#*"datname = '"}
+  [ ! -d "$FAKE_PG/\${name%%"'"*}" ] || echo 1
   exit 0 ;;
 *pg_control_system*)
   name="$*"
@@ -82,6 +88,15 @@ echo 1:42:10 >"$FAKE_PG/$name/id"
 `,
   dropdb: '#!/bin/sh\nrm -r "$FAKE_PG/$1"\n',
   npm: "#!/bin/sh\npwd -P\n",
+  sleep: FAST_VERIFY_SLEEP,
+  // These isolation tests always leave drizzle/ empty; avoid booting Node+Drizzle on every launch/doctor.
+  node: `#!/bin/sh
+if [ "$1" = src/tools/migration-status.ts ] && [ -f "$1" ]; then
+  printf 'database   %s (%s), migrations 0 applied of 0 in this checkout\\n' "$2" "$3"
+  exit 0
+fi
+exec "${process.execPath}" "$@"
+`,
 };
 
 const LINUX_SOCKET_PATH_BYTES = 107;
@@ -90,6 +105,7 @@ let root: string;
 let pg: string;
 let home: string;
 let bin: string;
+let templateGit: string;
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "lcb-verify-")));
@@ -101,6 +117,13 @@ beforeAll(() => {
   for (const [name, body] of Object.entries(FAKES)) {
     writeFileSync(join(bin, name), body, { mode: 0o755 });
   }
+  const templateRepo = join(root, "_git-template");
+  mkdirSync(templateRepo);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: templateRepo, env: gitFixtureEnv(), stdio: "ignore" });
+  git("init", "-q", "--template=");
+  git("commit", "-q", "--allow-empty", "-m", "fixture");
+  templateGit = join(templateRepo, ".git");
 });
 
 afterAll(() => {
@@ -113,10 +136,7 @@ function checkout(path: string) {
   const folder = join(root, path);
   copyVerificationTools(folder);
   mkdirSync(join(folder, "drizzle"));
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: folder, env: gitFixtureEnv(), stdio: "ignore" });
-  git("init", "-q", "--template=");
-  git("commit", "-q", "--allow-empty", "-m", "fixture");
+  cpSync(templateGit, join(folder, ".git"), { recursive: true });
 
   function verify(args: string[], options: Options = {}) {
     const result = spawnSync("bash", [options.script ?? "src/tools/lcb-verify.sh", ...args], {
@@ -125,6 +145,7 @@ function checkout(path: string) {
         ...gitFixtureEnv(),
         PATH: `${bin}:${process.env.PATH}`,
         LCB_VERIFY_HOME: home,
+        LCB_VERIFY_LOCKS: join(root, "locks"),
         FAKE_PG: pg,
         ...options.env,
       },

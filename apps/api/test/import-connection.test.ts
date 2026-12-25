@@ -222,7 +222,8 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
             rows(
               blocker,
               sql`SELECT 1 FROM pg_locks
-          WHERE relation = 'import_run'::regclass AND mode = 'RowExclusiveLock' AND NOT granted`,
+          WHERE relation = 'import_run'::regclass AND mode = 'RowExclusiveLock' AND NOT granted
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
             ),
           )
           .toHaveLength(1);

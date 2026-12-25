@@ -26,7 +26,7 @@
 (* runs the real gate for that. The configs keep the real order,           *)
 (* ClaimWait + Timeout + Gap <= Lease.                                     *)
 (***************************************************************************)
-EXTENDS Naturals
+EXTENDS Naturals, TLC
 
 CONSTANTS Procs, Nobody, Unsent, Gap, Lease, ClaimWait, Timeout, Pause,
           SavesInTime    \* Whether each call's end is stored before its reservation runs out.
@@ -40,6 +40,8 @@ VARIABLES row,      \* Time left on the reservation, the gap and the pause, and 
           broken    \* The laws a step has broken.
 
 vars == <<row, proc, save, since, asked, stored, broken>>
+
+Alike == Permutations(Procs)
 
 Max(a, b) == IF a > b THEN a ELSE b
 Less(a) == IF a > 0 THEN a - 1 ELSE 0

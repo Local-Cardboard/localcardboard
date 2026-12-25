@@ -28,84 +28,83 @@ git -C api commit -qm base
 git clone -q api source
 
 cat >bin/gh <<'SH'
-#!/bin/bash
-if [[ $1 == workflow ]]; then echo "$*" >>"$HOME/alerts"; exit 0; fi
-sha=$(git -C "$HOME/api" rev-parse HEAD)
-[[ $1 == api && $2 == "repos/Local-Cardboard/localcardboard/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" ]] || exit 1
-if [[ -f $HOME/move ]]; then git -C "$HOME/api" commit -q --allow-empty -m moved; fi
-if [[ -f $HOME/move-next ]]; then mv "$HOME/move-next" "$HOME/move"; fi
+#!/bin/sh
+if [ "$1" = workflow ]; then printf '%s\n' "$*" >>"$HOME/alerts"; exit 0; fi
+if [ -f "$HOME/api/.git/refs/heads/main" ]; then
+  IFS= read -r sha <"$HOME/api/.git/refs/heads/main"
+else
+  sha=$(git -C "$HOME/api" rev-parse HEAD)
+fi
+[ "$1" = api ] && [ "$2" = "repos/Local-Cardboard/localcardboard/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$sha&per_page=1" ] || exit 1
+if [ -f "$HOME/move" ]; then git -C "$HOME/api" commit -q --allow-empty -m moved; fi
+if [ -f "$HOME/move-next" ]; then mv "$HOME/move-next" "$HOME/move"; fi
 printf '{"workflow_runs":[{"head_sha":"%s","head_branch":"main","event":"push","status":"%s","conclusion":"success"}]}' "$sha" "${RUN_STATUS:-completed}"
 SH
 cat >bin/systemctl <<'SH'
-#!/bin/bash
+#!/bin/sh
 set -eu
 case "$*" in
   '--user disable --now lcb-dev-sync.timer')
     echo inactive >"$HOME/active"
     echo disabled >"$HOME/enabled" ;;
   '--user show lcb-dev-sync.timer -p Triggers --value')
-    if [[ -f $HOME/wrong-target ]]; then echo other.service; else echo lcb-dev-sync.service; fi ;;
-  '--user show lcb-dev-sync.timer -p ActiveState --value') cat "$HOME/active" ;;
-  '--user show lcb-dev-sync.timer -p UnitFileState --value') cat "$HOME/enabled" ;;
+    if [ -f "$HOME/wrong-target" ]; then echo other.service; else echo lcb-dev-sync.service; fi ;;
+  '--user show lcb-dev-sync.timer -p ActiveState --value') IFS= read -r v <"$HOME/active"; printf '%s\n' "$v" ;;
+  '--user show lcb-dev-sync.timer -p UnitFileState --value') IFS= read -r v <"$HOME/enabled"; printf '%s\n' "$v" ;;
   '--user show lcb-dev-sync.service -p ActiveState --value')
-    if [[ -e $HOME/busy ]]; then exec sleep 5; fi
-    if [[ -e $HOME/sync-active ]]; then echo active; else echo inactive; fi ;;
+    if [ -e "$HOME/busy" ]; then exec sleep 5; fi
+    if [ -e "$HOME/sync-active" ]; then echo active; else echo inactive; fi ;;
   '--user stop lcb-dev-sync.service')
-    if [[ -e $HOME/hang-stop ]]; then exec sleep 5; fi
+    if [ -e "$HOME/hang-stop" ]; then exec sleep 5; fi
     rm -f "$HOME/sync-active" ;;
-  '--user enable --now lcb-dev-upgrade.path') touch "$HOME/watching" ;;
+  '--user enable --now lcb-dev-upgrade.path') : >"$HOME/watching" ;;
   '--user is-active --quiet lcb-dev-upgrade.path') test -e "$HOME/watching" ;;
-  '--user is-active --quiet lcb-dev-sync.timer') grep -qx active "$HOME/active" ;;
+  '--user is-active --quiet lcb-dev-sync.timer') IFS= read -r v <"$HOME/active"; [ "$v" = active ] ;;
   '--user daemon-reload')
     echo reload >>"$HOME/events"
-    if [[ -f $HOME/edit ]]; then echo changed >>"$HOME/source/deploy/dev/check.sh"; fi
-    if [[ -f $HOME/fail-reload ]]; then rm "$HOME/fail-reload"; exit 1; fi ;;
+    if [ -f "$HOME/edit" ]; then echo changed >>"$HOME/source/deploy/dev/check.sh"; fi
+    if [ -f "$HOME/fail-reload" ]; then rm "$HOME/fail-reload"; exit 1; fi ;;
   '--user start lcb-dev-upgrade.service') exec "$root/guard.sh" apply ;;
   '--user start lcb-dev-sync.service')
     # A timer elapse has no effect while the last invocation is still active.
-    [[ ! -e $HOME/sync-active ]] || exit 0
-    if [[ ! -e $root/updater-pending/probe ]]; then
+    [ ! -e "$HOME/sync-active" ] || exit 0
+    if [ ! -e "$root/updater-pending/probe" ]; then
       echo deploy >>"$HOME/events"
-      if [[ -f $HOME/fail-deploy ]]; then echo 'deployment failed'; exit 1; fi
+      if [ -f "$HOME/fail-deploy" ]; then echo 'deployment failed'; exit 1; fi
       exit 0
     fi
     echo probe >>"$HOME/events"
-    if [[ -f $HOME/kill ]]; then kill -KILL "$GUARD_PID"; exit 1; fi
-    if [[ -f $HOME/term ]]; then kill -TERM "$GUARD_PID"; exit 1; fi
-    if [[ -f $HOME/hang-start || -f $HOME/hang-stop ]]; then exec sleep 5; fi
-    if [[ -f $HOME/fail-start ]]; then touch "$HOME/fail-reload"; exit 1; fi
+    if [ -f "$HOME/kill" ]; then kill -KILL "$GUARD_PID"; exit 1; fi
+    if [ -f "$HOME/term" ]; then kill -TERM "$GUARD_PID"; exit 1; fi
+    if [ -f "$HOME/hang-start" ] || [ -f "$HOME/hang-stop" ]; then exec sleep 5; fi
+    if [ -f "$HOME/fail-start" ]; then : >"$HOME/fail-reload"; exit 1; fi
     "$root/bin/sync.sh"
     if grep -qx RemainAfterExit=yes "$HOME/.config/systemd/user/lcb-dev-sync.service"; then
-      touch "$HOME/sync-active"
+      : >"$HOME/sync-active"
       exit 0
     fi
     SERVICE_RESULT=success "$root/bin/tell.sh" ;;
   '--user restart lcb-dev-sync.timer')
     echo restart >>"$HOME/events"
-    if [[ -f $HOME/fail-timer ]]; then rm "$HOME/fail-timer"; echo inactive >"$HOME/active"; exit 1; fi
+    if [ -f "$HOME/fail-timer" ]; then rm "$HOME/fail-timer"; echo inactive >"$HOME/active"; exit 1; fi
     echo active >"$HOME/active" ;;
   *) exit 1 ;;
 esac
 SH
 cat >bin/timeout <<'SH'
-#!/bin/bash
+#!/bin/sh
 # Exercise real timeouts on the blocked calls without a minute's wait.
-if [[ $4 == systemctl && ( -e $HOME/busy || -e $HOME/hang-start || -e $HOME/hang-stop ) ]]; then
-  exec /usr/bin/timeout -k 1 0.2 "${@:4}"
+if [ "${4:-}" = systemctl ] && { [ -e "$HOME/busy" ] || [ -e "$HOME/hang-start" ] || [ -e "$HOME/hang-stop" ]; }; then
+  shift 3
+  exec /usr/bin/timeout -k 1 0.2 "$@"
 fi
 exec /usr/bin/timeout "$@"
 SH
 cat >bin/systemd-analyze <<'SH'
-#!/bin/bash
+#!/bin/sh
 echo verify >>"$HOME/events"
-[[ -f $3 && -f $4 && ! -f $HOME/fail-verify ]]
+[ -f "$3" ] && [ -f "$4" ] && [ ! -f "$HOME/fail-verify" ]
 SH
-cat >bin/install <<'SH'
-#!/bin/bash
-if [[ -e $HOME/fail-install && $3 == updater-pending/tell.sh ]]; then exit 1; fi
-exec /usr/bin/install "$@"
-SH
-chmod +x bin/install
 ln -s /usr/bin/true bin/journalctl
 chmod +x bin/{systemctl,systemd-analyze,gh,timeout}
 
@@ -317,6 +316,14 @@ for fault in "${faults[@]}"; do
     early-exit) sed -i '2i exit 0' deploy/dev/sync.sh ;;
     no-post) sed -i '2i exit 0' deploy/dev/tell.sh ;;
     no-start) sed -i '1c #!/missing/interpreter' deploy/dev/sync.sh ;;
+    fail-install)
+      cat >"$HOME/bin/install" <<'SH'
+#!/bin/sh
+if [ -e "$HOME/fail-install" ] && [ "${3:-}" = updater-pending/tell.sh ]; then exit 1; fi
+exec /usr/bin/install "$@"
+SH
+      chmod +x "$HOME/bin/install"
+      touch "$HOME/$fault" ;;
     *) touch "$HOME/$fault" ;;
   esac
   save
@@ -354,7 +361,7 @@ for fault in "${faults[@]}"; do
     [[ ! -e $HOME/sync-active && $(cat "$HOME/active") == inactive && $(cat "$HOME/enabled") == disabled ]]
     timer active enabled
   fi
-  rm -f "$HOME/$fault"
+  rm -f "$HOME/$fault" "$HOME/bin/install"
   echo "$fault" >>README.md
   save
   if offer; then exit 1; fi
