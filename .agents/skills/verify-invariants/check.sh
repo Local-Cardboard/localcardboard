@@ -149,11 +149,25 @@ if [ ${#kani[@]} -gt 0 ]; then
   cargo kani --version >/dev/null 2>&1 || missing "cargo kani is not installed"
 fi
 
+# TLC spills its state queue to -metadir on disk; avoid RAM-backed /tmp tmpfs when /var/tmp is real disk.
+scratch_root() {
+  if [ -n "${TMPDIR:-}" ]; then
+    echo "$TMPDIR"
+  elif [ -d /var/tmp ] && [ -w /var/tmp ] &&
+    [ "$(stat -f -c %T /tmp 2>/dev/null || true)" = tmpfs ] &&
+    [ "$(stat -f -c %T /var/tmp 2>/dev/null || true)" != tmpfs ]; then
+    echo /var/tmp
+  else
+    echo /tmp
+  fi
+}
+
 logs=${LCB_VERIFY_LOGS:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-invariants}
 mkdir -p "$logs"
-# Not /tmp, which can be held in memory: TLC writes the states it has yet to check here.
-work=$(mktemp -d "${TMPDIR:-/var/tmp}/verify-invariants.XXXXXX")
+work=$(mktemp -d "$(scratch_root)/verify-invariants.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 failed=()
 
 log_for() { echo "$logs/${1//[^A-Za-z0-9._-]/_}.log"; }
@@ -200,7 +214,7 @@ if text.count(old) != 1:
 open(path, "w").write(text.replace(old, new))' "$dir/$model.tla" "$3" "$4" >"$log" 2>&1; then
     return 1
   fi
-  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" \
+  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" -cleanup \
     -metadir "$dir/states" -config "$config" "$model.tla") >"$log" 2>&1 || true
   rm -rf "$dir"
 }

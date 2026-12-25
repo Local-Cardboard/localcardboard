@@ -1,5 +1,14 @@
 import { execFile, execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import fc from "fast-check";
@@ -199,4 +208,111 @@ describe("the search model check's report of changed code", { timeout: 60_000 },
       },
     );
   });
+});
+
+function hasWritableVarTmp(): boolean {
+  try {
+    accessSync("/var/tmp", constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_000 }, () => {
+  const scripts = [
+    {
+      name: "verify-invariants",
+      run: (runEnv: NodeJS.ProcessEnv) =>
+        execFileSync(
+          "bash",
+          [join(ROOT, ".agents/skills/verify-invariants/check.sh"), "tla/SearchSlots.cfg"],
+          { env: runEnv, encoding: "utf8" },
+        ),
+      prefix: "verify-invariants.",
+    },
+    {
+      name: "verify-search-fallback",
+      run: (runEnv: NodeJS.ProcessEnv) =>
+        execFileSync("bash", [join(ROOT, SKILL, "check.sh"), "Mint.cfg"], {
+          env: runEnv,
+          encoding: "utf8",
+        }),
+      prefix: "verify-search-fallback.",
+    },
+  ];
+
+  function invokeWithStubs(
+    script: (typeof scripts)[number],
+    { tmpDir, statScript }: { tmpDir?: string; statScript: string },
+  ): string {
+    const caseDir = mkdtempSync(join(tmpdir(), "lcb-tlc-scratch-"));
+    try {
+      const binDir = join(caseDir, "bin");
+      const logsDir = join(caseDir, "logs");
+      const javaArgsFile = join(caseDir, "java.args");
+      mkdirSync(binDir, { recursive: true });
+      mkdirSync(logsDir, { recursive: true });
+      const jar = join(caseDir, "tla2tools-1.7.4.jar");
+      writeFileSync(jar, "");
+      const javaStub = join(caseDir, "java");
+      writeFileSync(
+        javaStub,
+        `#!/bin/sh\nprintf '%s\\n' "$@" > "${javaArgsFile}"\necho "Model checking completed. No error has been found."\n`,
+        { mode: 0o755 },
+      );
+      writeFileSync(join(binDir, "stat"), statScript, { mode: 0o755 });
+      const runEnv: NodeJS.ProcessEnv = {
+        ...gitFixtureEnv(),
+        PATH: `${binDir}:${process.env.PATH}`,
+        LCB_VERIFY_CACHE: caseDir,
+        LCB_VERIFY_LOGS: logsDir,
+        JAVA: javaStub,
+        TLA_JAR: jar,
+      };
+      if (tmpDir === undefined) delete runEnv.TMPDIR;
+      else runEnv.TMPDIR = tmpDir;
+      script.run(runEnv);
+      return readFileSync(javaArgsFile, "utf8");
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+    }
+  }
+
+  for (const script of scripts) {
+    it(`${script.name}: honors explicit TMPDIR and passes -cleanup`, () => {
+      const explicit = mkdtempSync(join(tmpdir(), "lcb-tlc-explicit-"));
+      try {
+        const args = invokeWithStubs(script, {
+          tmpDir: explicit,
+          statScript: "#!/bin/sh\nexit 1\n",
+        }).split("\n");
+        expect(args).toContain("-cleanup");
+        const metadir = args[args.indexOf("-metadir") + 1] ?? "";
+        expect(metadir.startsWith(`${explicit}/${script.prefix}`)).toBe(true);
+      } finally {
+        rmSync(explicit, { recursive: true, force: true });
+      }
+    });
+
+    it.runIf(hasWritableVarTmp())(
+      `${script.name}: chooses /var/tmp when /tmp is tmpfs and /var/tmp is disk`,
+      () => {
+        const args = invokeWithStubs(script, {
+          statScript:
+            '#!/bin/sh\ncase "$*" in */var/tmp*) echo ext4 ;; */tmp*) echo tmpfs ;; *) exit 1 ;; esac\n',
+        }).split("\n");
+        const metadir = args[args.indexOf("-metadir") + 1] ?? "";
+        expect(metadir.startsWith(`/var/tmp/${script.prefix}`)).toBe(true);
+      },
+    );
+
+    it(`${script.name}: falls back to /tmp when stat fails`, () => {
+      const args = invokeWithStubs(script, {
+        statScript: "#!/bin/sh\nexit 1\n",
+      }).split("\n");
+      const metadir = args[args.indexOf("-metadir") + 1] ?? "";
+      expect(metadir.startsWith(`/tmp/${script.prefix}`)).toBe(true);
+    });
+  }
 });

@@ -83,8 +83,20 @@ tlc_heap=${TLC_HEAP:-4g}
 
 tlc() {
   local dir=$1 config=$2 out=$3
-  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" \
+  (cd "$dir" && "$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers" -cleanup \
     -metadir "$dir/states" -config "$config" "$(model_for "$config")") >"$out" 2>&1 || true
+}
+
+scratch_root() {
+  if [ -n "${TMPDIR:-}" ]; then
+    echo "$TMPDIR"
+  elif [ -d /var/tmp ] && [ -w /var/tmp ] &&
+    [ "$(stat -f -c %T /tmp 2>/dev/null || true)" = tmpfs ] &&
+    [ "$(stat -f -c %T /var/tmp 2>/dev/null || true)" != tmpfs ]; then
+    echo /var/tmp
+  else
+    echo /tmp
+  fi
 }
 
 scratch_copy() {
@@ -97,9 +109,10 @@ scratch_copy() {
 passed() { grep -q "Model checking completed. No error has been found." "$1"; }
 first_result() { grep -E '^Error: |No error has been found' "$1" | head -1 || true; }
 
-# Not /tmp, which can be held in memory: TLC writes the states it has yet to check here.
-work=$(mktemp -d "${TMPDIR:-/var/tmp}/verify-search-fallback.XXXXXX")
+work=$(mktemp -d "$(scratch_root)/verify-search-fallback.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 install_tools
 [ "${1:-}" != "--install" ] || exit 0
 
