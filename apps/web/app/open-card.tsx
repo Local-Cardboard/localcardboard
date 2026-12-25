@@ -74,7 +74,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   /** Which way the player last stepped through the list: 1, -1, or 0 before their first step. */
   const [way, setWay] = useState(0);
   /** Printings loaded before the player stepped to them, and the one on its way. */
-  const early = useRef(new Map<string, CardDetails>());
+  const [early, setEarly] = useState<ReadonlyMap<string, CardDetails>>(new Map());
   const coming = useRef<{ id: string; stop: AbortController; reply: Promise<CardReply> }>(
     undefined,
   );
@@ -150,12 +150,12 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   const next = beside && !found.has(beside) ? beside : undefined;
   /** Loads the next printing the way the player is stepping, so another step shows it at once. */
   const loadAhead = useEffectEvent(async (id: string) => {
-    if (early.current.has(id)) return;
+    if (early.has(id)) return;
     const stop = new AbortController();
     const reply = askOne(id, stop.signal);
     coming.current = { id, stop, reply };
     const answer = await reply;
-    if (answer.status === "found") early.current.set(id, answer.details);
+    if (answer.status === "found") setEarly((old) => new Map(old).set(id, answer.details));
   });
   useEffect(() => {
     if (!next) return;
@@ -177,7 +177,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     // Asks again even when this printing was already the chosen one.
     setAttempt((count) => count + 1);
     const kept = id && found.get(id);
-    const ahead = id && early.current.get(id);
+    const ahead = id && early.get(id);
     if (kept) setLatest(kept);
     else if (ahead) keep(ahead);
   };
@@ -198,6 +198,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
     more: cursor !== null,
     onMore: () => void loadMore(),
     details: latest,
+    nextPicture: beside && early.get(beside)?.printing.images[0]?.urls.display,
     status: loaded ? ("ready" as const) : (problem?.status ?? ("loading" as const)),
     message: problem?.status === "failed" ? problem.message : undefined,
     name: problem?.status === "gone" ? problem.name : undefined,
@@ -209,11 +210,13 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
 function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode }) {
   const router = useRouter();
   const params = useSearchParams();
-  const { choose, retry, ...shown } = useCardDetails(
-    card,
-    params.get("printing") ?? undefined,
-    mode,
-  );
+  const first = params.get("printing") ?? undefined;
+  const { choose, retry, ...shown } = useCardDetails(card, first, mode);
+  /** The result tile that opened this card, if one did. */
+  const [tile] = useState<{ printing?: string; picture?: string }>(() => ({
+    printing: first,
+    picture: typeof history === "undefined" ? undefined : history.state?.picture,
+  }));
   const [contacts, setContacts] = useState<Record<string, ShopContact>>({});
 
   useEffect(() => {
@@ -238,7 +241,8 @@ function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode 
       if (url.searchParams.get("card") !== card || url.searchParams.get("printing") === printing)
         return;
       url.searchParams.set("printing", printing);
-      history.replaceState(history.state, "", url);
+      // The result tile pictured the printing the address named before.
+      history.replaceState({ ...history.state, picture: undefined }, "", url);
     }, 150);
     return () => clearTimeout(timer);
   }, [card, printing]);
@@ -267,6 +271,7 @@ function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode 
     <CardModal
       {...shown}
       name={shown.name ?? name}
+      picture={printing === tile.printing ? tile.picture : undefined}
       contacts={contacts}
       link={`/?${link}`}
       search={<SearchBar action="/" query={shown.name} keep={{ mode }} />}

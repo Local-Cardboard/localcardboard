@@ -1,0 +1,189 @@
+import { createElement, type ReactElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vitest";
+import type { CardModalProps } from "../components/ui/card-modal/context";
+import { ResultTile } from "../components/ui/result-tile";
+import { draw, found, openCardOnce } from "./tiny-browser";
+
+// The dialog only draws in a real page.
+vi.mock("@base-ui/react/dialog", () => {
+  const part = ({ children }: { children?: ReactNode }) => children;
+  const names = ["Root", "Portal", "Viewport", "Popup", "Title", "Close"];
+  return {
+    Dialog: { ...Object.fromEntries(names.map((name) => [name, part])), Backdrop: () => null },
+  };
+});
+
+// Vitest gets Next's link for the pages router, which this site doesn't use.
+vi.mock("next/link", () => ({
+  default: ({ onNavigate }: { onNavigate: (event: { preventDefault: () => void }) => void }) =>
+    createElement("a", { onClick: () => onNavigate({ preventDefault() {} }) }),
+}));
+
+type Page = Awaited<ReturnType<typeof openCardOnce>>;
+type Handlers = { onLoad: (event: unknown) => void; onError: () => void };
+
+const urls = (id: string) => ({
+  thumb: `https://img.test/thumb/${id}`,
+  grid: `https://img.test/grid/${id}`,
+  display: `https://img.test/display/${id}`,
+});
+const card = (id: string, list: string[]) =>
+  found(id, list, { images: [{ face: 0, name: "Bolt", urls: urls(id) }] });
+/** The pictures on the selected card, such as "grid/a", from the bottom up. */
+const pictures = (page: Page) =>
+  page.page
+    .all()
+    .filter(({ tagName }) => tagName === "IMG")
+    .map(({ props }) => props as unknown as { src: string; className: string } & Handlers)
+    .map((props) => ({ ...props, name: props.src.replace("https://img.test/", "") }));
+const names = (page: Page) => pictures(page).map(({ name }) => name);
+const large = (page: Page) => pictures(page).find(({ name }) => name.startsWith("display/"))!;
+/** The large picture arrives and is ready to draw. */
+const arrive = async (page: Page) => {
+  large(page).onLoad({ currentTarget: { decode: () => Promise.resolve() } });
+  await page.wait();
+};
+
+/** Taps a result tile whose picture is in this state, and returns what the history then holds. */
+async function tap(image: { complete: boolean; naturalWidth: number }) {
+  const pushState = vi.fn<(state: { fromResults: boolean; picture?: string }) => void>();
+  const tile = createElement(ResultTile, {
+    name: "Bolt",
+    image: urls("a").grid,
+    href: "/?card=bolt&printing=a",
+    prices: [],
+  });
+  const page = await draw(tile, { history: { pushState } });
+  const find = (name: string) => page.page.all().find(({ tagName }) => tagName === name)!;
+  Object.assign(find("IMG"), image, { src: urls("a").grid });
+  find("A").props.onClick!();
+  await page.close();
+  return pushState.mock.calls[0]![0];
+}
+
+const opened = (state: unknown) => openCardOnce("/?card=bolt&printing=a", { strip: true, state });
+
+it("hands over the result tile's card image, unless it failed and would be asked for again", async () => {
+  const picture = urls("a").grid;
+  expect(await tap({ complete: true, naturalWidth: 488 })).toEqual({ fromResults: true, picture });
+  expect(await tap({ complete: false, naturalWidth: 0 })).toEqual({ fromResults: true, picture });
+  expect(await tap({ complete: true, naturalWidth: 0 })).toEqual({ fromResults: true });
+});
+
+it("shows that image while the card loads", async () => {
+  const { CardModal } = await vi.importActual<{
+    CardModal: (props: CardModalProps) => ReactElement;
+  }>("../components/ui/card-modal");
+  const loading = (picture?: string) =>
+    renderToStaticMarkup(
+      <CardModal
+        picture={picture}
+        printings={[]}
+        status="loading"
+        link="/"
+        onRetry={() => {}}
+        onPrintingChange={() => {}}
+        onClose={() => {}}
+      />,
+    );
+  expect(loading(urls("a").grid)).toContain(`<img src="${urls("a").grid}" alt=""`);
+  expect(loading()).not.toContain("<img");
+});
+
+it("keeps that image under the large one until that can be drawn, for its own printing only", async () => {
+  const page = await opened({ fromResults: true, picture: urls("a").grid });
+  expect(page.shown().picture).toBe(urls("a").grid);
+  page.asked[0]!.answer(card("a", ["a", "b"]));
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/a", "grid/a", "display/a"]);
+  await arrive(page);
+  expect(names(page)).toEqual(["thumb/a", "display/a"]);
+
+  page.shown().onPrintingChange("b");
+  await page.wait(80);
+  expect(page.shown().picture).toBeUndefined();
+  page.asked[1]!.answer(card("b", ["b"]));
+  await page.wait(200);
+  expect(names(page)).toEqual(["thumb/a", "thumb/b", "display/b"]);
+  // Going back and forward opens b from this entry.
+  expect(page.history.state).toEqual({ fromResults: true });
+});
+
+it("shows no other image for a card opened from a link", async () => {
+  const page = await opened(null);
+  page.asked[0]!.answer(card("a", ["a"]));
+  await page.wait();
+  expect(names(page)).toEqual(["thumb/a", "display/a"]);
+});
+
+it("covers a broken large picture with the good ones, until it loads after all", async () => {
+  const page = await opened({ fromResults: true, picture: urls("a").grid });
+  page.asked[0]!.answer(card("a", ["a"]));
+  await page.wait();
+  const raised = () =>
+    pictures(page)
+      .filter(({ className }) => className.split(" ").includes("z-1"))
+      .map(({ name }) => name);
+  expect(raised()).toEqual([]);
+  large(page).onError();
+  await page.wait();
+  expect(raised()).toEqual(["thumb/a", "grid/a"]);
+  await arrive(page);
+  expect(raised()).toEqual([]);
+});
+
+/** Opens b, then steps to c, whose details and the next printing's then load. */
+async function stepped(connection?: { saveData: boolean }) {
+  const loads: { src: string; fetchPriority?: string }[] = [];
+  vi.stubGlobal("navigator", { connection });
+  vi.stubGlobal(
+    "Image",
+    class {
+      src = "";
+      constructor() {
+        loads.push(this);
+      }
+    },
+  );
+  const page = await openCardOnce("/?card=bolt&printing=b", { strip: true });
+  page.asked[0]!.answer(card("b", ["a", "b", "c", "d"]));
+  await page.wait();
+  await arrive(page);
+  await page.wait(400);
+  expect(loads).toEqual([]);
+  page.shown().onPrintingChange("c");
+  await page.wait(160);
+  page.asked[1]!.answer(card("c", ["c"]));
+  await page.wait(160);
+  page.asked[2]!.answer(card("d", ["d"]));
+  await page.wait(400);
+  return { page, loads };
+}
+
+it("loads the next large picture ahead only after a step, once the one on screen is here", async () => {
+  const { page, loads } = await stepped();
+  expect(loads).toEqual([]);
+  await arrive(page);
+  expect(loads).toEqual([{ src: urls("d").display, fetchPriority: "low" }]);
+});
+
+it("stops loading it when the player steps elsewhere or closes the card", async () => {
+  const { page, loads } = await stepped();
+  await arrive(page);
+  page.shown().onPrintingChange("b");
+  await page.wait();
+  expect(loads.map(({ src }) => src)).toEqual([""]);
+  page.shown().onPrintingChange("c");
+  await page.wait();
+  expect(loads.map(({ src }) => src)).toEqual(["", urls("d").display]);
+  await page.close();
+  expect(loads.map(({ src }) => src)).toEqual(["", ""]);
+});
+
+it("never loads it when the player's browser asks to save data", async () => {
+  const { page, loads } = await stepped({ saveData: true });
+  await arrive(page);
+  expect(names(page)).toContain("display/c");
+  expect(loads).toEqual([]);
+});

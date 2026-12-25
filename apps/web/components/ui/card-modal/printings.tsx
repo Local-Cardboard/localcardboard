@@ -31,24 +31,37 @@ export function useMedia(query: string) {
   );
 }
 
+/** Loads a picture the player may want next. Stops when they go elsewhere. */
+function LoadAhead({ src }: { src: string }) {
+  useEffect(() => {
+    const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
+    if (connection?.saveData) return;
+    const image = new Image();
+    image.fetchPriority = "low";
+    image.src = src;
+    return () => {
+      image.src = "";
+    };
+  }, [src]);
+  return null;
+}
+
 /** The large picture sits over the small one, which is there first. */
 function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean }) {
-  const { current, side } = useCard();
+  const { current, side, picture, nextPicture } = useCard();
+  const [state, setState] = useState<"loading" | "drawn" | "failed">("loading");
   const [front, back] = large && current ? current.printing.images : [];
   const small = front?.urls.thumb ?? printing.thumbnail;
+  // If the large one fails, the browser draws a broken picture and the card's name in its place.
+  // These then go over it.
+  const under = `${image} backface-hidden ${front && state === "failed" ? "z-1" : ""}`;
   return (
     <span className="grid w-full rounded-card-image bg-surface-sunken">
       <span
         className={`col-start-1 row-start-1 grid ${back ? flip : ""} ${back && side === 1 ? "rotate-y-180" : ""}`}
       >
         {small ? (
-          <img
-            src={small}
-            alt=""
-            draggable={false}
-            loading="lazy"
-            className={`${image} backface-hidden`}
-          />
+          <img src={small} alt="" draggable={false} loading="lazy" className={under} />
         ) : (
           <span
             className={`${image} grid place-content-center text-center text-label text-content-tertiary`}
@@ -56,9 +69,20 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
             {large && "No card image"}
           </span>
         )}
+        {/* It leaves once the large one is drawn, or their edges would blend. */}
+        {front && state !== "drawn" && picture && (
+          <img src={picture} alt="" draggable={false} className={under} />
+        )}
         {front && (
           <img
             src={front.urls.display}
+            onLoad={({ currentTarget }) => {
+              void currentTarget.decode().then(
+                () => setState("drawn"),
+                () => {},
+              );
+            }}
+            onError={() => setState("failed")}
             alt={front.name}
             aria-hidden={side === 1}
             draggable={false}
@@ -75,6 +99,7 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
           />
         )}
       </span>
+      {front && state === "drawn" && nextPicture && <LoadAhead src={nextPicture} />}
     </span>
   );
 }

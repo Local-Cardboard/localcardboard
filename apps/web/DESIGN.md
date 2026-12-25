@@ -224,6 +224,8 @@ Both tokens start fast and settle gently. Players who ask for reduced motion get
 
 Reusable components live in `components/ui`. Each has a `.meta.ts` file beside it that says when to use something else. Read it before using the component.
 
+The oldest browsers the site supports are Chrome, Edge and Firefox 111 and Safari 16.4, which is Next.js's default.
+
 Pages can pass a component layout classes only, such as margin and width. `npm run web:lint` checks this, along with raw colors, one-off values, inline styles and classes that do nothing.
 
 It also checks this file and the `.meta.ts` files against the site: tokens that don't exist, `dark:`, plain elements a component replaces, component limits, an out-of-date theme and components missing from the kitchen sink. Claude Code runs the same checks after each edit.
@@ -239,6 +241,7 @@ Button and the card modal start from shadcn/ui and use Base UI for behavior. Aft
 - **Bar.** The previous and next buttons and the set stay in view while the page scrolls.
 - **One choice.** Swiping, the list, the arrows and the arrow keys all choose the same printing. It changes 120ms after a swipe rests, so shops don't load for every card that passes.
 - **Sizes.** Cards are 124px wide on phones and 150px from 48rem. The selected one grows 1.5, 1.45 and 1.6 times on phones, from 48rem and from 64rem. The window is 760px tall below its header from 64rem, so it doesn't resize between printings.
+- **Loading.** The result tile's card image shows where the card will be until the large one is there, and stays if that one fails.
 - **Missing prices.** Result tiles and the card modal show a muted `$—` where the price would be. Screen readers hear “Price unknown”. If neither the printing nor any shop has the chosen finish, the card modal says the printing doesn’t come in it.
 
 The maintainer chose this on December 22, 2026 from working prototypes. These were turned down:
