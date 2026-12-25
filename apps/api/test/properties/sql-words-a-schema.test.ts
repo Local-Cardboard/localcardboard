@@ -230,7 +230,7 @@ describe("Scryfall's set list", () => {
     await fc.assert(
       fc.asyncProperty(lists, async (sequence) => {
         await resetScryfall(database);
-        const fake = fakeScryfall({ lines: [JSON.stringify(madeUp(1, {}))], symbols: [] });
+        const fake = fakeScryfall({ lines: [JSON.stringify(madeUp(1, {}))] });
         const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
         const seen = new Set<string>();
         const steps = sequence.flatMap((sets, n) =>

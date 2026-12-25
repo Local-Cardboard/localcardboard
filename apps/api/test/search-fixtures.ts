@@ -168,11 +168,10 @@ export function setIdOf(code: string): string {
 
 // Loads a snapshot of sets and printings by running the Scryfall import through the fake
 // Scryfall, with Scryfall's type catalogs (#426): printings, sets, keywords, types and
-// digital-only printings are what the import stores. No card symbols: no search reads
-// them, and merging 84 of them before every search test cost about 6 ms a test on
-// Postgres (Nov 14, 2026). The digital-only printings are lines of the same card file
-// (#427). Every printing must be kept but those: a line the import would skip, as an odd
-// record or as not in paper, fails the load, as does a digital line the import keeps.
+// digital-only printings are what the import stores. The digital-only printings are lines
+// of the same card file (#427). Every printing must be kept but those: a line the import
+// would skip, as an odd record or as not in paper, fails the load, as does a digital line
+// the import keeps.
 export async function importSnapshot(
   database: TestDatabase,
   snapshot: { sets?: string[]; printings: string[]; digitalPrintings?: string[] },
@@ -181,7 +180,6 @@ export async function importSnapshot(
   const fake = fakeScryfall({
     lines: [...snapshot.printings, ...digital],
     sets: (snapshot.sets ?? []).map((line) => JSON.parse(line) as Record<string, unknown>),
-    symbols: [],
   });
   const client = createHttpClient({
     fetch: fake.fetch,

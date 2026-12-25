@@ -314,14 +314,6 @@ export const setShape = z.looseObject({
   digital: z.boolean(),
 });
 
-export const symbolShape = z.looseObject({
-  symbol: z.string().min(1),
-  english: z.string().min(1),
-  svg_uri: z.url().nullish(),
-  represents_mana: z.boolean(),
-});
-
 export type BulkListing = z.infer<ReturnType<typeof bulkListingShape>>;
 export type ListPage = z.infer<typeof listPageShape>;
 export type ScryfallSet = z.infer<typeof setShape>;
-export type ScryfallSymbol = z.infer<typeof symbolShape>;

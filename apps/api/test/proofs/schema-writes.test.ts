@@ -247,7 +247,7 @@ describe("a Scryfall import", () => {
                 await tx.execute(sql`INSERT INTO digital_printing (scryfall_id, set_code, variation)
                   VALUES (${id}, 'm21', false)`);
             }
-            const snapshot = { sets: [], symbols: [], typeCatalogs, cardFile };
+            const snapshot = { sets: [], typeCatalogs, cardFile };
             await saveSnapshot(tx, snapshot, { allowMissing: true });
             return rows<{ id: string; paper: boolean; digital: boolean }>(
               tx,
@@ -311,7 +311,6 @@ describe("a Scryfall import", () => {
               VALUES ${sql.join(stored, sql`, `)}`);
           const snapshot = {
             sets: list.map(({ id, code }) => set(id, code)),
-            symbols: [],
             typeCatalogs,
           };
           await saveSnapshot(tx, { ...snapshot, cardFile: null }, { allowMissing: true });
@@ -360,13 +359,12 @@ describe("a Scryfall import", () => {
     const fileOf = (given: string[], name: string) => ({
       lines: given.map((id) => editedLine(searchLine("Shock"), 1, { id, name })),
       sets: given.map((id, i) => ({ ...set(id, `s${i}`), name })),
-      symbols: [{ symbol: "{T}", english: name, svg_uri: null, represents_mana: false }],
     });
     const stored = () =>
       database.rows<{ key: string; name: string; row: string }>(sql`
         SELECT scryfall_id::text AS key, name, created_at::text AS row FROM card_printing
         UNION ALL SELECT scryfall_id::text, name, created_at::text FROM card_set
-        UNION ALL SELECT symbol, english, created_at::text FROM card_symbol ORDER BY key`);
+        ORDER BY key`);
     const fake = fakeScryfall(fileOf(ids, "Old"));
     await importing(fake);
     const before = await stored();
@@ -374,7 +372,7 @@ describe("a Scryfall import", () => {
       updatedAt: dayAfter(fake.state.updatedAt),
     });
     await importing(fake);
-    expect(before).toHaveLength(5);
+    expect(before).toHaveLength(4);
     expect(await stored()).toEqual(before.map((row) => ({ ...row, name: "New" })));
   });
 });

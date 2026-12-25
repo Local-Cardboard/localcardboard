@@ -1,15 +1,15 @@
-// npm run import:scryfall  Load printings, sets, symbols and types.
+// npm run import:scryfall  Load printings, sets and types.
 // Daily production runs are planned. A card file no newer than the newest success
-// is skipped before download. Sets, symbols and types still refresh.
+// is skipped before download. Sets and types still refresh.
 // Digital-only printings supply keywords and print counts.
 // The importer checks that Postgres can store the text it keeps. When image_uris
 // is present, it validates thumb, grid and display URLs without fetching images.
 // Up to 10 odd printings are skipped and reported. A usable ID protects a stored
-// printing. An 11th odd printing or an invalid set, symbol or type fails the run.
+// printing. An 11th odd printing or an invalid set or type fails the run.
 // npm run import:scryfall -- --force          Reread even an older card file.
 // It can mark newer printings missing. A file dated over a day ahead fails even so.
 // npm run import:scryfall -- --allow-missing  Override the brake for this run only
-// after a person verifies the missing printings, sets or symbols.
+// after a person verifies the missing printings or sets.
 // npm run import:scryfall -- --check          Fetch and read without a database.
 import type { TableCounts } from "@/db/scryfall";
 import { createHttpClient } from "@/lib/http-client";
@@ -31,7 +31,6 @@ await runImportCommand("import:scryfall", {
       ["no TCGplayer", report.withoutTcgplayerProductId],
       oddRecordsLine(report.oddRecords),
       ["sets", `${report.sets} (digital-only left out)`],
-      ["symbols", report.symbols],
       ["types", describeTypes(report.types)],
       [
         "sets not listed",
@@ -55,7 +54,6 @@ await runImportCommand("import:scryfall", {
       );
     }
     printRunReportLine("sets", describe(counts.sets));
-    printRunReportLine("symbols", describe(counts.symbols));
     printRunReportLine("types", describeTypes(counts.types));
     if (counts.keywords !== undefined) {
       printRunReportLine("keywords", `${counts.keywords} known to kw:`);

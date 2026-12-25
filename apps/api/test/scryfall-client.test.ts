@@ -4,13 +4,13 @@ import { connect, createServer, type AddressInfo, type LookupFunction } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchBulkListing, fetchSets, fetchSymbols } from "@/lib/scryfall/api";
+import { fetchBulkListing, fetchSets } from "@/lib/scryfall/api";
 import { createHttpClient, userAgent } from "@/lib/http-client";
 import { SCRYFALL_GAP_MS, scryfallPace } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport } from "@/lib/http-client/scryfall-transport";
 import { appVersion } from "@/lib/version";
 import { fakeMachine, gaps, paceFolder, paceOn, type FakeMachine } from "./fake-machine";
-import { fakeScryfall, PAPER_SETS, SYMBOLS } from "./scryfall-fixtures";
+import { fakeScryfall, PAPER_SETS } from "./scryfall-fixtures";
 
 function scripted(responses: (() => Response | Promise<Response>)[]) {
   const calls: string[] = [];
@@ -41,9 +41,9 @@ const url = "https://api.scryfall.com/bulk-data/default_cards";
 
 describe("Scryfall client", () => {
   it("names the app, its version and a contact in the User-Agent", () => {
-    expect(appVersion).toBe("0.5.11");
+    expect(appVersion).toBe("0.5.12");
     expect(userAgent).toBe(
-      "LocalCardboard/0.5.11 (+https://localcardboard.com; contact@localcardboard.com)",
+      "LocalCardboard/0.5.12 (+https://localcardboard.com; contact@localcardboard.com)",
     );
   });
 
@@ -75,7 +75,6 @@ describe("Scryfall client", () => {
     ]);
     expect(sets).toHaveLength(PAPER_SETS);
     expect(sets.some((set) => set.code === "yone")).toBe(false);
-    expect(await fetchSymbols(client)).toHaveLength(SYMBOLS);
   });
 
   const slowDown =

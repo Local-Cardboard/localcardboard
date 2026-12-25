@@ -51,7 +51,6 @@ export const ids = {
 
 export const PAPER_PRINTINGS = 16;
 export const PAPER_SETS = 16;
-export const SYMBOLS = 84;
 
 export function line(id: string): string {
   const found = fixtureLines.find((candidate) => candidate.includes(`"id":"${id}"`));
@@ -84,7 +83,6 @@ export function syntheticLines(count: number, seed = 0): string[] {
 export interface FakeScryfallState {
   lines: string[];
   sets: Record<string, unknown>[];
-  symbols: Record<string, unknown>[];
   updatedAt: string;
   // Each type catalog's answer, by name.
   catalogs: Record<string, unknown>;
@@ -107,7 +105,6 @@ export function fakeScryfall(overrides: Partial<FakeScryfallState> = {}) {
   const state: FakeScryfallState = {
     lines: fixtureLines,
     sets: fixtureSetList.data,
-    symbols: fixtureSymbolList.data,
     updatedAt: "2026-10-28T09:05:49.381+00:00",
     catalogs: fixtureTypeCatalogs,
     cardsPerPage: 175,
@@ -146,9 +143,6 @@ export function fakeScryfall(overrides: Partial<FakeScryfallState> = {}) {
     }
     if (url === "https://api.scryfall.com/sets?page=2") {
       return json({ object: "list", has_more: false, data: state.sets.slice(half) });
-    }
-    if (url === "https://api.scryfall.com/symbology") {
-      return json({ object: "list", has_more: false, data: state.symbols });
     }
     if (url.startsWith("https://api.scryfall.com/cards/search?")) {
       const page = Number(new URL(url).searchParams.get("page") ?? "1");
