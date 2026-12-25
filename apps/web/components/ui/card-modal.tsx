@@ -12,15 +12,15 @@ import { Loading } from "./card-modal/loading";
 function Waiting({ picture }: { picture?: string }) {
   return (
     <div className={body}>
-      <div className="grid content-start justify-center px-6 pt-17.5 pb-6 xl:col-start-2 xl:pt-10.5">
+      <div className="grid content-start justify-center px-6 pt-17.5 pb-6 xl:col-start-2 xl:border-s xl:border-transparent xl:pt-[42.2px]">
         <div className="grid aspect-63/88 w-46.5 md:w-[217.5px] lg:w-60">
           <div className="col-start-1 row-start-1 rounded-card-image bg-surface-sunken motion-safe:animate-pulse" />
           {picture && (
-            // The title above already names the card.
+            // The title above already names the card. Without z-1, the pulsing box covers this.
             <img
               src={picture}
               alt=""
-              className="col-start-1 row-start-1 size-full rounded-card-image object-contain"
+              className="z-1 col-start-1 row-start-1 size-full rounded-card-image object-contain"
             />
           )}
         </div>

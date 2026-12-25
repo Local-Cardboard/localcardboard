@@ -31,7 +31,7 @@ export function useMedia(query: string) {
   );
 }
 
-/** Loads a picture the player may want next. Stops when they go elsewhere. */
+/** Loads a picture the player may want next. Stops when they go elsewhere, but WebKit still finishes it. */
 function LoadAhead({ src }: { src: string }) {
   useEffect(() => {
     const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
