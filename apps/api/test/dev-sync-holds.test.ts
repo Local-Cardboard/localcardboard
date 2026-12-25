@@ -14,8 +14,8 @@ const script =
   };
 
 it.runIf(linux).concurrent(
-  "updates across API layouts and uses up a contract check once",
-  script("layouts"),
+  "uses up each recorded check once and rolls back an unhealthy release",
+  script("records"),
   60_000,
 );
 

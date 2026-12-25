@@ -70,15 +70,15 @@ const MIGRATION = "migration-checked";
 async function buildSandbox() {
   const setup = `${cut(repoFile(TEST_SCRIPT), "#!", "if runs recovery; then")}
     trap - EXIT
-    printf %s "$VERIFY" >api/src/tools/lcb-verify.sh
+    printf %s "$VERIFY" >api/apps/api/src/tools/lcb-verify.sh
     mkdir copies
     commit tools
     bin/sync.sh
     served=$(realpath "$root/current")
-    cp -a "\${served%/api}" dev-storage/release.fallback
-    ln -sfnT "$HOME/dev-storage/release.fallback/api" "$root/previous"
+    cp -a "\${served%/api/apps/api}" dev-storage/release.fallback
+    ln -sfnT "$HOME/dev-storage/release.fallback/api/apps/api" "$root/previous"
     git -C api tag served
-    echo new | tee api/docs/api/contract.ts >api/drizzle/schema
+    echo new | tee api/docs/api/contract.ts >api/apps/api/drizzle/schema
     commit change
     git -C api tag change
     cp -a dev-storage saved
@@ -198,10 +198,10 @@ async function commandsOf(sandbox: Sandbox): Promise<Point[]> {
 async function approved(sandbox: Sandbox) {
   await sandbox.reset("change");
   const records = await sandbox.ok(`
-    git -C api rev-parse change:drizzle >applied
+    git -C api rev-parse change:apps/api/drizzle >applied
     mkdir -p lcb-verify/api-other/evidence copies
     touch lcb-verify/api-other/state copies/api-other
-    for path in docs/api/contract.ts drizzle; do
+    for path in docs/api/contract.ts apps/api/drizzle; do
       echo "$(git -C api rev-parse served:$path) $(git -C api rev-parse change:$path)"
     done`);
   const [contract, migration] = records.split("\n").map((line) => `${line}\n`);
@@ -344,7 +344,7 @@ describe.runIf(linux)("the dev updater", () => {
             rm -r dev-storage/staged/verify`);
         }
 
-        await sandbox.ok(`rm -f fail-*; git -C api rev-parse change:drizzle >applied`);
+        await sandbox.ok(`rm -f fail-*; git -C api rev-parse change:apps/api/drizzle >applied`);
         const webNext = "at" in given && given.webNext === true;
         if (webNext) {
           await sandbox.ok(`cd api; mkdir -p apps/web/app; echo page >apps/web/app/page.tsx
@@ -356,7 +356,10 @@ describe.runIf(linux)("the dev updater", () => {
         expect(after.running).toBe(after.current);
         expect(after.releases).toEqual([after.current, after.previous].toSorted());
         for (const name of after.releases) {
-          expect(existsSync(join(sandbox.dev, name, "api/.next/lcb-dev-build")), name).toBe(true);
+          expect(
+            existsSync(join(sandbox.dev, name, "api/apps/api/.next/lcb-dev-build")),
+            name,
+          ).toBe(true);
         }
         const switched = after.current !== before.current;
         // A release with no receipt yet is no base for skipping, so the web page is released over it.
@@ -380,7 +383,7 @@ describe.runIf(linux)("the dev updater", () => {
   it("holds a failed release until its backend inputs change or an empty commit follows it", async () => {
     // What the API is built from, and what the web app and the guides alone use.
     const backend = [
-      "src/endpoint.ts",
+      "apps/api/src/endpoint.ts",
       "package.json",
       "docs/api/README.md",
       "apps/web/package.json",
@@ -486,7 +489,7 @@ describe.runIf(linux)("the dev updater", () => {
       async (sandbox, { steps, hold }) => {
         await sandbox.reset("served");
         const failed: Files = new Map([
-          ["src/endpoint.ts", "644 broken"],
+          ["apps/api/src/endpoint.ts", "644 broken"],
           ["README.md", "644 one"],
           ["apps/web/app/style.css", "644 one"],
         ]);
@@ -525,21 +528,18 @@ describe.runIf(linux)("the dev updater", () => {
     const section = cut(guide, "**Record and release.**", "\n## ");
     const recordStep = cut(section, "```bash\n", "\n```").slice("```bash\n".length);
     const change = fc.record({
-      moved: fc.boolean(),
       schema: fc.stringMatching(/^[a-z]{1,8}$/),
       record: fc.constantFrom("missing", "swapped", "older"),
     });
 
     await inSandboxes(
       change,
-      { times: 1, examples: [{ moved: false, schema: "table", record: "missing" }] },
-      async (sandbox, { moved, schema, record }) => {
+      { times: 1, examples: [{ schema: "table", record: "missing" }] },
+      async (sandbox, { schema, record }) => {
         await sandbox.reset("served");
-        const drizzle = moved ? "apps/api/drizzle" : "drizzle";
         await sandbox.ok(`cd api
-          ${moved ? "mkdir -p apps/api; git mv src drizzle apps/api/" : ""}
-          echo ${schema} >${drizzle}/table; git add .; git commit -qm migration
-          git rev-parse HEAD:${drizzle} >../applied
+          echo ${schema} >apps/api/drizzle/table; git add .; git commit -qm migration
+          git rev-parse HEAD:apps/api/drizzle >../applied
           cat >../bin/systemctl.new <<'SH'
 #!/bin/bash
 if [[ $* == '--user start lcb-dev-sync.service' ]]; then exec "$HOME/bin/sync.sh"; fi
