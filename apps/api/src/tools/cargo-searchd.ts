@@ -402,8 +402,7 @@ export async function runCargo(
   );
 
   // Most worktrees hold a crate some other worktree has built already. Only linked worktrees save
-  // builds or use saved ones: a server runs what a plain clone builds, so that always compiles its
-  // own. Only a plain build (with
+  // builds or use saved ones, as a server runs what a plain clone builds. Only a plain build (with
   // optional flags like --locked or --quiet that cannot change the binary) is saved, as arguments
   // such as --features make another binary.
   const builds = gitCommonDir && join(gitCommonDir, "lcb-search-builds");
