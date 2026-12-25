@@ -6,7 +6,11 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import type { TestProject } from "vitest/node";
-import { acquireLocalPostgresLock, needsLocalPostgresLock } from "./local-postgres-lock.js";
+import {
+  acquireLocalPostgresLock,
+  acquirePgliteLock,
+  needsLocalPostgresLock,
+} from "./local-postgres-lock.js";
 import type { LocalWorkerCapacity } from "./local-postgres-workers.js";
 import {
   databaseName,
@@ -23,7 +27,8 @@ import {
 // worker 0's name (ci_w0), and each worker's database is a copy of it, so the migrations run
 // once a run, not once a worker. The base database only holds the connection that makes and
 // drops them. A "local" run makes its base too, and drops it.
-// A run on this machine's Postgres waits for any other to finish (local-postgres-lock.ts).
+// A run on this machine's Postgres waits for any other to finish, and a run on PGlite for any
+// other on PGlite (local-postgres-lock.ts).
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -252,7 +257,10 @@ export async function dropStaleTestDatabases(
 // Vitest's globalSetup: runs once before the workers start, and its return after they end.
 export default async function setup(project: TestProject) {
   const { testDatabase, allowedLocalWorkers, localWorkerCapacity } = project.getProvidedContext();
-  if (testDatabase.kind === "pglite") return;
+  if (testDatabase.kind === "pglite") {
+    const { release } = await acquirePgliteLock();
+    return release;
+  }
   const base = testDatabase.url;
   const local = needsLocalPostgresLock(testDatabase, process.env);
   // Before the lock, so a refused run doesn't wait for another to finish.
