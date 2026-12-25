@@ -17,18 +17,21 @@ const NO_LOCK: MachineLock = { held: false, release: async () => {} };
 export function acquireMachineLock({
   lockPath,
   flockBin = "flock",
+  flags = [],
   notifyAfterMs = 1500,
   onWait,
 }: {
   lockPath: string;
   flockBin?: string;
+  // flock's own: --shared, or --nonblock, which rejects when the lock is taken.
+  flags?: string[];
   notifyAfterMs?: number;
   onWait: (lockPath: string) => void;
 }): Promise<MachineLock> {
   // In a process group of its own: a Ctrl+C or a SIGTERM to the caller's group would end
   // flock at once, and Node closes the pipe when flock ends, so the lock would be free
   // while the caller may still be cleaning up.
-  const holder = spawn(flockBin, [lockPath, "sh", "-c", "echo ready; read -r _"], {
+  const holder = spawn(flockBin, [...flags, lockPath, "sh", "-c", "echo ready; read -r _"], {
     detached: true,
   });
   const notice = setTimeout(() => onWait(lockPath), notifyAfterMs).unref();

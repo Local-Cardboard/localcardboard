@@ -16,14 +16,23 @@ describe.runIf(canQueue)("the heavy queue", () => {
   beforeAll(() => {
     folder = mkdtempSync(join(tmpdir(), "lcb-heavy-"));
     log = join(folder, "log");
-    env = { ...process.env, LCB_HEAVY_LOCKS: join(folder, "slot"), LCB_HEAVY_SLOT: "", LOG: log };
+    env = {
+      ...process.env,
+      LCB_HEAVY_LOCKS: join(folder, "slot"),
+      LCB_HEAVY_SLOT: "",
+      LCB_HEAVY_SLOTS: "",
+      LOG: log,
+    };
   });
   afterAll(() => rmSync(folder, { force: true, recursive: true }));
 
-  const heavy = (...command: string[]) =>
+  const heavyWith = (extra: Record<string, string>, ...command: string[]) =>
     new Promise<number>((resolve) => {
-      const child = execFile(HEAVY, command, { env }, () => resolve(child.exitCode ?? -1));
+      const child = execFile(HEAVY, command, { env: { ...env, ...extra } }, () =>
+        resolve(child.exitCode ?? -1),
+      );
     });
+  const heavy = (...command: string[]) => heavyWith({}, ...command);
 
   it("runs two commands at a time and passes on how each ended", async () => {
     writeFileSync(log, "");
@@ -37,6 +46,16 @@ describe.runIf(canQueue)("the heavy queue", () => {
       going += event === "start" ? 1 : -1;
       expect(going).toBeLessThanOrEqual(2);
     }
+  });
+
+  it("runs as many at a time as LCB_HEAVY_SLOTS says, and refuses a bad count", async () => {
+    // Each job ends only once all three have started, so two slots would never finish.
+    const all = join(folder, "all-");
+    const job = `echo >"${all}$$"; for i in $(seq 100); do [ $(ls "${all}"* | wc -l) = 3 ] && exit 0; sleep 0.03; done; exit 9`;
+    const three = [1, 2, 3].map(() => heavyWith({ LCB_HEAVY_SLOTS: "3" }, "sh", "-c", job));
+    expect(await Promise.all(three)).toEqual([0, 0, 0]);
+    expect(await heavyWith({ LCB_HEAVY_SLOTS: "0" }, "true")).toBe(2);
+    expect(await heavyWith({ LCB_HEAVY_SLOTS: "many" }, "true")).toBe(2);
   });
 
   const free = (slot: number) =>

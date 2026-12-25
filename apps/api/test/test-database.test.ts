@@ -299,6 +299,7 @@ describe("cachedTemplateDatabaseName", () => {
         "./local-postgres-lock.js": {
           needsLocalPostgresLock: (choice: TestDatabaseChoice) => choice.kind === "local",
           acquireLocalPostgresLock: async () => ({ held: true, release: async () => {} }),
+          parallelTestRuns: () => 1,
         },
       });
       const testProject = {

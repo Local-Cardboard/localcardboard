@@ -9,7 +9,9 @@ import type { TestProject } from "vitest/node";
 import {
   acquireLocalPostgresLock,
   acquirePgliteLock,
+  acquireSharedPostgresLock,
   needsLocalPostgresLock,
+  parallelTestRuns,
 } from "./local-postgres-lock.js";
 import type { LocalWorkerCapacity } from "./local-postgres-workers.js";
 import {
@@ -28,7 +30,7 @@ import {
 // once a run, not once a worker. The base database only holds the connection that makes and
 // drops them. A "local" run makes its base too, and drops it.
 // A run on this machine's Postgres waits for any other to finish, and a run on PGlite for any
-// other on PGlite (local-postgres-lock.ts).
+// other on PGlite (local-postgres-lock.ts). LCB_TEST_RUNS lets several share the server.
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -143,7 +145,12 @@ async function ensureCachedTemplate(base: string, root: string, cachedName: stri
   await migrateTemplate(base, root);
   const staging = templateDatabaseName(base);
   await onBase(base, async (sql) => {
-    await sql`ALTER DATABASE ${sql.identifier(staging)} RENAME TO ${sql.identifier(cachedName)}`;
+    try {
+      await sql`ALTER DATABASE ${sql.identifier(staging)} RENAME TO ${sql.identifier(cachedName)}`;
+    } catch (error) {
+      // duplicate_database: a run going at the same time made it first. Teardown drops ours.
+      if ((error as { code?: string }).code !== "42P04") throw error;
+    }
   });
 }
 
@@ -274,7 +281,20 @@ export default async function setup(project: TestProject) {
       );
     }
   }
-  const lock = local ? await acquireLocalPostgresLock() : undefined;
+  const template =
+    testDatabase.kind === "local" ? cachedTemplateDatabaseName(project.config.root) : undefined;
+  // Read only for a local run, as the setting is about this machine's Postgres.
+  const runs = local ? parallelTestRuns(process.env) : 1;
+  const dropStale = () => dropStaleTestDatabases(base, project.config.root, template);
+  const lock = !local
+    ? undefined
+    : runs === 1
+      ? await acquireLocalPostgresLock()
+      : await acquireSharedPostgresLock({
+          runs,
+          base: databaseName(new URL(base)),
+          whenAlone: dropStale,
+        });
   const previousTemplate = process.env.LCB_TEST_TEMPLATE_DB;
   const teardown = async () => {
     try {
@@ -289,11 +309,8 @@ export default async function setup(project: TestProject) {
   try {
     if (testDatabase.kind === "local") await createLocalBase(base);
     await dropWorkerDatabases(base);
-    const cachedTemplate =
-      testDatabase.kind === "local" && lock?.held
-        ? cachedTemplateDatabaseName(project.config.root)
-        : undefined;
-    if (lock?.held) await dropStaleTestDatabases(base, project.config.root, cachedTemplate);
+    const cachedTemplate = lock?.held ? template : undefined;
+    if (lock?.held && runs === 1) await dropStale();
     if (cachedTemplate) {
       await ensureCachedTemplate(base, project.config.root, cachedTemplate);
       process.env.LCB_TEST_TEMPLATE_DB = cachedTemplate;

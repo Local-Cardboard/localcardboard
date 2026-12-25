@@ -40,6 +40,7 @@ export default defineConfig(async () => {
       env: {
         REFUSE_SCRYFALL: "1",
         LCB_DB_IDLE_CONNECTIONS: "",
+        LCB_TEST_RUNS: "",
         LCB_DECK_CLIENT_SOURCE: "",
         LCB_SEARCH_STANDBY_SOCKET: "",
         // Every Node process a test starts with its environment, and each worker, loads this
