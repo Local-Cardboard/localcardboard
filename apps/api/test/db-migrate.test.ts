@@ -60,6 +60,19 @@ async function cardNameIndexState(database: TestDatabase) {
 
 const refreshCardName = sql`REFRESH MATERIALIZED VIEW ${cardName}`;
 
+// Run src/db/migrate.ts directly through tsx (skipping npm+sh wrapper overhead) for repeated
+// invocations; the first test below still exercises `npm run db:migrate` end-to-end.
+function runMigrate(
+  args: string[] = [],
+  options: { stdio?: "pipe"; env?: NodeJS.ProcessEnv } = {},
+) {
+  return execFileSync(process.execPath, ["--import", "tsx", "src/db/migrate.ts", ...args], {
+    encoding: "utf8",
+    timeout: 20_000,
+    ...options,
+  });
+}
+
 it.skipIf(!hasRealPostgres)(
   "db:migrate restores visibility after a committed printing rewrite and on --retry-vacuum",
   { timeout: 25_000 },
@@ -81,10 +94,7 @@ it.skipIf(!hasRealPostgres)(
         { test_folded_name: "lightning bolt" },
       ]);
 
-      execFileSync("npm", ["run", "db:migrate", "--", "--retry-vacuum"], {
-        encoding: "utf8",
-        timeout: 20_000,
-      });
+      runMigrate(["--retry-vacuum"]);
       const retried = await printingStats(database);
       expect(retried?.vacuum_count).toBe((repaired?.vacuum_count ?? 0) + 1);
       expect(retried?.analyze_count).toBe(repaired?.analyze_count);
@@ -102,13 +112,9 @@ it.skipIf(!hasRealPostgres)(
         await reader`SELECT 1`;
         await database.rows(rewritePrintings);
 
-        expect(() =>
-          execFileSync("npm", ["run", "db:migrate"], {
-            encoding: "utf8",
-            stdio: "pipe",
-            timeout: 20_000,
-          }),
-        ).toThrow(/A transaction that started before the migration may still be open/);
+        expect(() => runMigrate([], { stdio: "pipe" })).toThrow(
+          /A transaction that started before the migration may still be open/,
+        );
         expect((await printingStats(database))?.relallvisible).toBe(0);
       } finally {
         await reader.end();
@@ -124,12 +130,12 @@ it.skipIf(!hasRealPostgres)(
       await database.rows(refreshCardName);
       expect(await cardNameIndexState(database)).toMatchObject({ rows: 0, version: null });
 
-      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+      runMigrate();
       const built = await cardNameIndexState(database);
       expect(built).toMatchObject({ rows: 1, version: CARD_NAME_INDEX_VERSION });
 
       // Leaves a current version alone without rewriting.
-      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+      runMigrate();
       expect(await cardNameIndexState(database)).toEqual(built);
 
       // Rebuilds when an older index_version built it.
@@ -138,7 +144,7 @@ it.skipIf(!hasRealPostgres)(
       await database.rows(
         sql`UPDATE ${cardNameIndex} SET ${sql.identifier(cardNameIndex.indexVersion.name)} = ${CARD_NAME_INDEX_VERSION - 1}`,
       );
-      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", timeout: 20_000 });
+      runMigrate();
       const rebuilt = await cardNameIndexState(database);
       expect(rebuilt).toMatchObject({ rows: 1, version: CARD_NAME_INDEX_VERSION });
       expect(rebuilt.writer).not.toBe(beforeDowngrade.writer);
@@ -156,7 +162,11 @@ it.skipIf(!hasRealPostgres)(
       let migration: Promise<unknown> | undefined;
       try {
         await drizzle({ client: importing }).execute(sql`SELECT pg_advisory_lock(${lock})`);
-        migration = promisify(execFile)("npm", ["run", "db:migrate"], { timeout: 20_000 });
+        migration = promisify(execFile)(
+          process.execPath,
+          ["--import", "tsx", "src/db/migrate.ts"],
+          { timeout: 20_000 },
+        );
         await vi.waitFor(
           async () =>
             expect(
@@ -196,8 +206,7 @@ it.skipIf(!hasRealPostgres)(
       LOCALE_PROVIDER libc LOCALE 'C'`;
     url.pathname = `/${name}`;
     const env = { ...process.env, DATABASE_URL: url.href };
-    const migrate = () =>
-      execFileSync("npm", ["run", "db:migrate"], { encoding: "utf8", stdio: "pipe", env });
+    const migrate = () => runMigrate([], { stdio: "pipe", env });
     expect(migrate).toThrow(/lowers only A to Z.*--locale=C\.UTF-8\. Nothing was migrated\./);
 
     const other = postgres(url.href, { max: 1 });

@@ -67,6 +67,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 process.exitCode = 0;`;
 
 let driverDir: string;
+let templateDir: string;
+let templateOrigin: string;
 let driverTool: {
   run(args: string[], callEnv: NodeJS.ProcessEnv): Promise<{ code: number; out: string }>;
   stop(): Promise<void>;
@@ -99,8 +101,50 @@ beforeAll(() => {
       child.stdin.end();
       if (child.exitCode === null) await once(child, "exit");
       rmSync(driverDir, { force: true, recursive: true });
+      rmSync(templateDir, { force: true, recursive: true });
     },
   };
+
+  // Build the origin + cloned checkout template (with all migrations) once instead of
+  // running cpSync("drizzle") + git init/add/commit/clone before every test.
+  templateDir = mkdtempSync(join(tmpdir(), "dev-drift-template-"));
+  templateOrigin = join(templateDir, "origin");
+  const templateCheckout = join(templateDir, "local checkout");
+  const templateEnv = gitFixtureEnv();
+  const templateGit = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, env: templateEnv, encoding: "utf8" }).trim();
+  mkdirSync(join(templateOrigin, "src/app"), { recursive: true });
+  mkdirSync(join(templateOrigin, "src/tools"));
+  writeFileSync(join(templateOrigin, "src/tools/lcb-verify.sh"), "");
+  writeFileSync(join(templateOrigin, INPUT), "first\n");
+  writeFileSync(join(templateOrigin, ".gitignore"), ".next/\nnode_modules/\n");
+  writeFileSync(
+    join(templateOrigin, "bun.lock"),
+    JSON.stringify({ workspaces: { "": { dependencies: { example: "1.0.0" } } } }),
+  );
+  writeFileSync(
+    join(templateOrigin, "package.json"),
+    JSON.stringify({
+      scripts: {
+        build: 'echo build >> "$CALLS" && mkdir -p .next && echo $$ > .next/BUILD_ID',
+        "db:migrate": 'echo migrate >> "$CALLS" && echo "$DATABASE_URL" >&2 && exit 1',
+        "searchd:publish": 'echo publish >> "$CALLS"',
+      },
+    }),
+  );
+  cpSync("drizzle", join(templateOrigin, "drizzle"), { recursive: true });
+  templateGit(templateOrigin, "init", "-q", "-b", "main", "--template=");
+  templateGit(templateOrigin, "add", "-A");
+  templateGit(templateOrigin, "commit", "-qm", "change");
+  templateGit(templateDir, "clone", "-q", "--template=", templateOrigin, templateCheckout);
+  mkdirSync(join(templateCheckout, "node_modules/example"), { recursive: true });
+  writeFileSync(join(templateCheckout, "node_modules/example/package.json"), '{"version":"1.0.0"}');
+  writeFileSync(join(templateDir, "calls"), "");
+  writeFileSync(
+    join(templateDir, "systemctl"),
+    '#!/bin/sh\nif [ "$2" = show ]; then echo "$SERVED"; exit; fi\necho "systemctl $*" >> "$CALLS"\n[ ! -e "$CALLS.fail" ]\n',
+    { mode: 0o755 },
+  );
 });
 
 afterAll(() => driverTool.stop());
@@ -139,8 +183,11 @@ function calls() {
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "dev-drift-"));
+  cpSync(templateDir, dir, { recursive: true });
   origin = join(dir, "origin");
   checkout = join(dir, "local checkout");
+  const gitConfig = join(checkout, ".git/config");
+  writeFileSync(gitConfig, readFileSync(gitConfig, "utf8").replaceAll(templateOrigin, origin));
   env = {
     ...gitFixtureEnv(),
     LCB_SEARCH_SOCKET: "",
@@ -148,37 +195,6 @@ beforeEach(() => {
     SERVED: checkout,
     PATH: `${dir}:${process.env.PATH}`,
   };
-  writeFileSync(join(dir, "calls"), "");
-  writeFileSync(
-    join(dir, "systemctl"),
-    '#!/bin/sh\nif [ "$2" = show ]; then echo "$SERVED"; exit; fi\necho "systemctl $*" >> "$CALLS"\n[ ! -e "$CALLS.fail" ]\n',
-    { mode: 0o755 },
-  );
-  mkdirSync(join(origin, "src/app"), { recursive: true });
-  mkdirSync(join(origin, "src/tools"));
-  writeFileSync(join(origin, "src/tools/lcb-verify.sh"), "");
-  writeFileSync(join(origin, INPUT), "first\n");
-  writeFileSync(join(origin, ".gitignore"), ".next/\nnode_modules/\n");
-  writeFileSync(
-    join(origin, "bun.lock"),
-    JSON.stringify({ workspaces: { "": { dependencies: { example: "1.0.0" } } } }),
-  );
-  writeFileSync(
-    join(origin, "package.json"),
-    JSON.stringify({
-      scripts: {
-        build: 'echo build >> "$CALLS" && mkdir -p .next && echo $$ > .next/BUILD_ID',
-        "db:migrate": 'echo migrate >> "$CALLS" && echo "$DATABASE_URL" >&2 && exit 1',
-        "searchd:publish": 'echo publish >> "$CALLS"',
-      },
-    }),
-  );
-  cpSync("drizzle", join(origin, "drizzle"), { recursive: true });
-  git(origin, "init", "-q", "-b", "main", "--template=");
-  commit(origin);
-  git(dir, "clone", "-q", "--template=", origin, checkout);
-  mkdirSync(join(checkout, "node_modules/example"), { recursive: true });
-  writeFileSync(join(checkout, "node_modules/example/package.json"), '{"version":"1.0.0"}');
 });
 
 afterEach(() => rmSync(dir, { force: true, recursive: true }));
