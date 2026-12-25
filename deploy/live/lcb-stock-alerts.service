@@ -13,4 +13,6 @@ StateDirectory=lcb-stock
 StateDirectoryMode=0700
 ExecStart=/usr/local/bin/node --import tsx src/tools/send-stock-alerts.ts
 TimeoutStartSec=2min
+# tsx runs whatever compiled code it finds in /tmp, where another account on the server could put some.
+PrivateTmp=yes
 UMask=0077
