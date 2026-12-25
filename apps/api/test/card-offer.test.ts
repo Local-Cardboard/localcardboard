@@ -28,7 +28,14 @@ import {
   testShops,
   testArea,
 } from "./search-fixtures";
-import { artTagLines, changedTagLine, fakeScryfallTags, tagIds } from "./tag-fixtures";
+import {
+  ART_TAGGINGS,
+  artTagLines,
+  changedTagLine,
+  fakeScryfallTags,
+  FUNCTION_TAGGINGS,
+  tagIds,
+} from "./tag-fixtures";
 
 const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";
 const printing = syntheticId(1);
@@ -611,6 +618,49 @@ it("keeps tag names and child links current for search and price checks across t
   }
 });
 
+// The card's page has one connection, so terms that each read their tag's taggings again
+// could keep it busy for everyone.
+it("reads the taggings once however many tag terms a price check repeats", async () => {
+  await resetTags(database);
+  const fake = fakeScryfallTags();
+  const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
+  try {
+    for (const kind of ["art", "function"] as const) {
+      const imported = await importTagFile({ kind, db: database.db, client });
+      expect(imported.status).toBe("succeeded");
+    }
+    await loadStock(database, [cheap]);
+    // The card has neither tag, so every term is tested.
+    const spelled = [
+      "-art:echoverse",
+      "-atag:ECHOVERSE",
+      "-art:Echo-Verse",
+      "-otag:sacrificematters",
+    ];
+    const q = Array.from({ length: 56 }, (_, n) => spelled[n % spelled.length]).join(" ");
+    const readSoFar = async (tx: Db) => {
+      const [counted] = await rows<{ total: number }>(
+        tx,
+        sql`SELECT sum(pg_stat_get_xact_tuples_returned(relation))::int AS total
+            FROM (SELECT 'tagging'::regclass::oid UNION ALL
+              SELECT indexrelid FROM pg_index WHERE indrelid = 'tagging'::regclass) AS r (relation)`,
+      );
+      return counted!.total;
+    };
+    const { offer, read } = await database.db.transaction(async (tx) => {
+      const before = await readSoFar(tx);
+      const opened = await open({ ...selection, q }, tx);
+      return { offer: opened.offer, read: (await readSoFar(tx)) - before };
+    });
+    expect(offer).toMatchObject({ status: "unchanged", currentPrice: "1.23", warnings: [] });
+    // Once for each kind of tag at most.
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThanOrEqual(2 * (ART_TAGGINGS + FUNCTION_TAGGINGS));
+  } finally {
+    await resetTags(database);
+  }
+});
+
 it("honours hidden tags in price checks, including hidden parents and shared names", async () => {
   await resetTags(database);
   const art30 = syntheticId(30);
@@ -658,7 +708,8 @@ it("honours hidden tags in price checks, including hidden parents and shared nam
   const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });
   const checkOffer = async (q: string, hiddenTags: string[]) => {
     const read = readsBefore(database.db, performance.now() + 5_000);
-    const prepared = await prepareSqlSearch(read, q, { area: testArea, hiddenTags });
+    const context = { area: testArea, hiddenTags, oneCard: true };
+    const prepared = await prepareSqlSearch(read, q, context);
     if (!prepared.ok) return prepared;
     return readCardPage(
       database.db,
@@ -675,6 +726,7 @@ it("honours hidden tags in price checks, including hidden parents and shared nam
           condition: prepared.pair ?? prepared.printing,
           result: prepared.result,
           extras: prepared.extras,
+          taggings: prepared.taggings,
           preference: prepared.preference,
           warnings: prepared.warnings,
         },

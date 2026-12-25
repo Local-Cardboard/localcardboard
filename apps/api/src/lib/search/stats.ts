@@ -56,7 +56,9 @@ export function leadingNumber(value: string): string | undefined {
 // A lone star, X, Y, Z or dot reads as 0 in every number word, as the lookup columns
 // read a * or X stat (src/db/schema.ts): pow=* and pow=x give pow=0's cards (LOC-142).
 const ZERO = /^[*.xyz]$/i;
-const NUMBER = /^(-?)(\d+(?:\.\d*)?|\.\d+|(?=\.))[\d.]*$/;
+// The (?!\d) lets the leading number end only where its digits do. Without it, a long run of
+// digits before a letter is tried at every split, in time that grows with its square.
+const NUMBER = /^(-?)(\d+(?:\.\d*)?|\.\d+|(?=\.))(?!\d)[\d.]*$/;
 
 function readNumber(typed: string): string | undefined {
   if (ZERO.test(typed)) return "0";

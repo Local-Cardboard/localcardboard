@@ -16,8 +16,8 @@ export const tagWords: WordGroup = {
   },
 };
 
-function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
-  const searched = searchedTags("function", term, hiddenTags);
+function functionTagCondition(term: Term, context: SearchContext): SQL {
+  const searched = searchedTags("function", term, context);
   return sql`(${cardPrinting.oracleId} IN (SELECT ${tagging.oracleId} FROM ${tagging}
     WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} = ANY(ARRAY(${searched})))) IS TRUE`;
 }
@@ -29,8 +29,8 @@ function functionTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
 // ARRAY finds the tags' IDs once, before the list. With them as a second IN, a database
 // with no statistics on tag names expected too many pictures to hash and timed out
 // (LCB-343).
-function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
-  const searched = searchedTags("art", term, hiddenTags);
+function artTagCondition(term: Term, context: SearchContext): SQL {
+  const searched = searchedTags("art", term, context);
   return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
     WHERE (picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
       WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
@@ -43,8 +43,9 @@ function artTagCondition(term: Term, { hiddenTags }: SearchContext): SQL {
 // their parent's kind, so this serves function and art tags alike. A hidden tag is
 // walked through but not listed (#122): its own taggings drop out, and the tags under
 // it still count, so art:animal reaches squirrel through a hidden mammal.
-function searchedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]): SQL {
+function searchedTags(kind: TagKind, term: Term, { hiddenTags, oneCard }: SearchContext): SQL {
   const named = namedTags(kind, term, hiddenTags);
+  if (oneCard) return named; // cardTaggings has walked the tags.
   const shown = notHidden(sql`id`, hiddenTags);
   return sql`WITH RECURSIVE searched_tag (id) AS (
       ${named}
@@ -52,6 +53,45 @@ function searchedTags(kind: TagKind, term: Term, hiddenTags: readonly string[]):
       SELECT unnest(${tag.childIds}) FROM ${tag} JOIN searched_tag ON ${tag.id} = searched_tag.id
     )
     SELECT id FROM searched_tag WHERE ${shown}`;
+}
+
+// The taggings of the card whose printings are in scope, to read in place of the tagging
+// table (SearchContext's oneCard). Each is listed under every tag the search names that
+// reaches it, by the walk searchedTags describes. Card pages share one connection, so
+// this walks the tags and reads their taggings once, however many tag terms a search
+// repeats and however each spells its tag. A tag no term's namedTags gives, such as a
+// hidden one, is never looked up. ARRAY, IS NOT NULL and IS TRUE are as in
+// artTagCondition. Without DISTINCT, a database with no statistics expected too many
+// taggings to hash, and each printing read them all again for each term.
+export function cardTaggings(
+  terms: readonly Term[],
+  { hiddenTags, oneCard }: SearchContext,
+): SQL | undefined {
+  const values = terms.filter(({ word }) => word === "function" || word === "art");
+  if (!oneCard || values.length === 0) return undefined;
+  const typed = sql.join(
+    [...new Set(values.map(({ value }) => value))].map((value) => sql`${value}::text`),
+    sql`, `,
+  );
+  const names = sql`ARRAY(SELECT ${squashed(sql`name`)} FROM unnest(ARRAY[${typed}]) AS name)`;
+  const reached = sql`SELECT id FROM searched_tag WHERE ${notHidden(sql`id`, hiddenTags)}`;
+  return sql`WITH RECURSIVE searched_tag (named_id, id) AS (
+      SELECT ${tag.id}, ${tag.id} FROM ${tag} WHERE ${tag.squashedNames} && ${names}
+      UNION
+      SELECT searched_tag.named_id, unnest(${tag.childIds})
+      FROM ${tag} JOIN searched_tag ON ${tag.id} = searched_tag.id
+    )
+    SELECT DISTINCT searched_tag.named_id AS tag_id, of_card.oracle_id, of_card.illustration_id
+    FROM (
+      SELECT ${tagging.tagId}, ${tagging.oracleId}, NULL::uuid AS illustration_id FROM ${tagging}
+      WHERE ${tagging.tagId} = ANY(ARRAY(${reached})) AND ${tagging.oracleId} IS NOT NULL
+        AND (${tagging.oracleId} IN (SELECT ${cardPrinting.oracleId} FROM ${cardPrinting})) IS TRUE
+      UNION ALL
+      SELECT ${tagging.tagId}, NULL, ${tagging.illustrationId} FROM ${tagging}
+      WHERE ${tagging.tagId} = ANY(ARRAY(${reached})) AND ${tagging.illustrationId} IS NOT NULL
+        AND (${tagging.illustrationId} IN (
+          SELECT unnest(${cardPrinting.illustrationIds}) FROM ${cardPrinting})) IS TRUE
+    ) AS of_card JOIN searched_tag ON searched_tag.id = of_card.tag_id`;
 }
 
 // The IDs of the tags of `kind` the term's value names (#120): those with a slug, label
