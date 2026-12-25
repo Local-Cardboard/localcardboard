@@ -161,7 +161,8 @@ it.skipIf(!hasRealPostgres)(
           async () =>
             expect(
               await database.rows(
-                sql`SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`,
+                sql`SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
               ),
             ).toHaveLength(1),
           { timeout: 15_000, interval: 20 },
