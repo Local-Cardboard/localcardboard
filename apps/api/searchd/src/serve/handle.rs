@@ -88,36 +88,24 @@ fn time_left(req: &Value, queued: Instant) -> Res<Duration> {
     Ok(left)
 }
 
-/// Whether a request is a search with a pattern that may need the backtracking engine, or a
-/// check of one, which compiles it.
-pub fn is_slow(req: &Value) -> bool {
-    fn holds_slow_pattern(value: &Value) -> bool {
+/// Whether a request searches or checks a pattern that a player typed. The site writes the
+/// patterns of `typeKnown` itself, for an ordinary search such as `t:elf`.
+pub fn has_pattern(req: &Value) -> bool {
+    fn holds_pattern(value: &Value) -> bool {
         match value {
-            Value::Object(fields) if fields.get("k").is_some_and(|k| k == "re") => {
-                (fields.get("src").and_then(Value::as_str)).is_some_and(may_backtrack)
+            Value::Object(fields) => {
+                let is = |key, name| fields.get(key).is_some_and(|v| v == name);
+                is("k", "re") || (!is("op", "typeKnown") && fields.values().any(holds_pattern))
             }
-            Value::Object(fields) => fields.values().any(holds_slow_pattern),
-            Value::Array(items) => items.iter().any(holds_slow_pattern),
+            Value::Array(items) => items.iter().any(holds_pattern),
             _ => false,
         }
     }
     match req.get("op").and_then(Value::as_str) {
-        Some("search") => req.get("leaves").is_some_and(holds_slow_pattern),
-        Some("regex_check") => (req.get("patterns").and_then(Value::as_array))
-            .is_some_and(|all| all.iter().filter_map(Value::as_str).any(may_backtrack)),
+        Some("search") => req.get("leaves").is_some_and(holds_pattern),
+        Some("regex_check") => true,
         _ => false,
     }
-}
-
-/// Whether a pattern holds what may be a back reference or a lookaround. Without either it runs
-/// on the linear engine, or has a linear twin. The thread that serves every client asks this, so
-/// it only looks for their first characters and doesn't translate the pattern. A few others pass
-/// too, such as an escaped backslash with a digit after it.
-fn may_backtrack(pattern: &str) -> bool {
-    let bytes = pattern.as_bytes();
-    let back_reference = |at: &[u8]| matches!(at, [b'\\', b'1'..=b'9']);
-    let lookaround = |at: &[u8]| matches!(at, [b'(', b'?', b'=' | b'!' | b'<']);
-    bytes.windows(2).any(back_reference) || bytes.windows(3).any(lookaround)
 }
 
 pub fn work(state: &State, req: &Value, queued: Instant) -> Vec<u8> {
@@ -235,13 +223,9 @@ fn tags(loaded: &LoadedSnapshot, c: &CardView, req: &Value, out: &mut Vec<u8>) -
 
 #[cfg(test)]
 mod tests {
-    use proptest::collection::vec;
-    use proptest::prelude::*;
-    use proptest::sample::select;
     use serde_json::json;
 
     use super::*;
-    use crate::property_helpers::runs;
 
     fn left(ms: Value) -> Res<Duration> {
         time_left(&json!({ "timeLimitMs": ms }), Instant::now())
@@ -278,47 +262,26 @@ mod tests {
     }
 
     #[test]
-    fn finds_a_slow_pattern_anywhere_in_a_search() {
+    fn finds_a_pattern_anywhere_in_a_search() {
         let with = |p: Value| json!({ "op": "search", "leaves": [{ "p": { "op": "const" } }, { "p": p }] });
-        let re = |src: &str| json!({ "op": "strcol", "m": { "k": "re", "src": src } });
-        let slow = r"(?in)(a)\1";
-        assert!(is_slow(&with(re(slow))));
-        assert!(is_slow(&with(
-            json!({ "op": "cardsWhose", "sub": re(slow) })
-        )));
-        let check = |patterns: Value| json!({ "op": "regex_check", "patterns": patterns });
-        assert!(is_slow(&check(json!(["(?in)draw", slow]))));
-        assert!(!is_slow(&check(json!(["(?in)draw", 5]))));
-        assert!(!is_slow(&with(
-            json!({ "op": "strcol", "m": { "k": "ilike", "s": slow } })
-        )));
-        assert!(!is_slow(&json!({ "op": "search" })));
-        for quick in [
-            "(?in)draw .* cards?",
-            r"(?in)\ydraw\y",
-            r"(?in)(?:a|\(b\)) \d\+",
+        let re = json!({ "k": "re", "src": "(?in)draw" });
+        for p in [
+            json!({ "op": "strcol", "m": re }),
+            json!({ "op": "faces", "m": re }),
+            json!({ "op": "flavorRegex", "m": re }),
+            json!({ "op": "cardsWhose", "sub": { "op": "strcol", "m": re } }),
         ] {
-            assert!(!is_slow(&with(re(quick))), "{quick}");
+            assert!(has_pattern(&with(p.clone())), "{p}");
         }
-    }
-
-    proptest! {
-        #![proptest_config(runs(20_000))]
-
-        #[test]
-        fn calls_no_pattern_quick_that_needs_the_backtracking_engine(
-            options in select(vec!["", "(?in)", "(?i)", "(?c)", "(?q)", "(?x)", "(?in)(?#a)"]),
-            parts in vec(select(PARTS.split_whitespace().collect::<Vec<_>>()), 1..9),
-            icase: bool,
-        ) {
-            let pattern = format!("{options}{}", parts.concat());
-            let needs = regex_engine::translate(&pattern, icase)
-                .is_ok_and(|t| t.backtracking && t.linear_words.is_none());
-            prop_assert!(!needs || may_backtrack(&pattern), "{}", pattern);
+        assert!(has_pattern(
+            &json!({ "op": "regex_check", "patterns": ["draw"] })
+        ));
+        for p in [
+            json!({ "op": "faces", "m": { "k": "ilike", "s": "/(?in)draw/" } }),
+            json!({ "op": "typeKnown", "line": re, "given": re }),
+        ] {
+            assert!(!has_pattern(&with(p.clone())), "{p}");
         }
+        assert!(!has_pattern(&json!({ "op": "search" })));
     }
-
-    const PARTS: &str = r"a é 1 = ! < | ( ) (?: (a) ((a)b) (?:(a)|b) (?= (?! (?<= (?<! (?=a) (?!a) (?<=a)
-        (?<!a) (?# (?#\) \1 \2 \9 \12 \01 \\ \ \( \c \x5c \y \m \w [ ] [(?=] [\] [[:<:]] * {1,2}
-        (a)(b)(c)(d)(e)(f)(g)(h)(i)\9";
 }

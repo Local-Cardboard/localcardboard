@@ -71,8 +71,8 @@ enum Command {
         /// A socket path (made with mode 0600), or @name for a Linux abstract socket.
         #[arg(long)]
         socket: String,
-        /// Workers running searches at once, and as many again for slow ones; by default the
-        /// cores, at most 8.
+        /// Workers running searches at once, and as many again for those with a pattern; by
+        /// default the cores, at most 8.
         #[arg(long)]
         threads: Option<usize>,
         /// Requests waiting for either kind of worker before more are answered "busy".

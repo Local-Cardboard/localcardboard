@@ -193,9 +193,9 @@ fn write_some(mut stream: &UnixStream, bytes: &[u8]) -> io::Result<usize> {
 struct Clients {
     state: Arc<State>,
     pool: Pool<Job>,
-    /// As many workers again, for the jobs `handle::is_slow` finds. They can't keep the others
+    /// As many workers again, for the jobs `handle::has_pattern` finds. They can't keep the others
     /// waiting, and have as many workers as if they were alone.
-    slow_pool: Pool<Job>,
+    pattern_pool: Pool<Job>,
     replies: Replies,
     clients: HashMap<Token, Client>,
     /// What a read lands in on its way to a client's inbox.
@@ -231,11 +231,11 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
             replies.send(job.to, reply);
         })
     };
-    let (pool, slow_pool) = (pool()?, pool()?);
+    let (pool, pattern_pool) = (pool()?, pool()?);
     let mut clients = Clients {
         state: state.clone(),
         pool,
-        slow_pool,
+        pattern_pool,
         replies,
         clients: HashMap::new(),
         chunk: vec![0; 16 << 10].into(),
@@ -286,7 +286,7 @@ pub fn serve(state: &Arc<State>, listener: StdListener, idle_exit: Duration) -> 
     }
     clients.clients.clear();
     clients.pool.stop();
-    clients.slow_pool.stop();
+    clients.pattern_pool.stop();
     Ok(())
 }
 
@@ -451,8 +451,8 @@ impl Clients {
             }
             _ => {
                 let queued = Instant::now();
-                let pool = if handle::is_slow(&req) {
-                    &self.slow_pool
+                let pool = if handle::has_pattern(&req) {
+                    &self.pattern_pool
                 } else {
                     &self.pool
                 };
@@ -502,7 +502,7 @@ impl Clients {
                 write!(
                     out,
                     ",\"queueLen\":{},\"maxQueue\":{},\"builtAtMs\":{},\"stockAtMs\":{}",
-                    self.pool.queued() + self.slow_pool.queued(),
+                    self.pool.queued() + self.pattern_pool.queued(),
                     self.state.max_queue,
                     json_ms(loaded.built_at_ms),
                     json_ms(loaded.stock_at_ms),
