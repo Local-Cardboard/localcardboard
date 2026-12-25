@@ -1,4 +1,3 @@
-import type { CardFound } from "@localcardboard/contracts";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { CardModalProps } from "../components/ui/card-modal/context";
 import { draw, found } from "./tiny-browser";
@@ -17,7 +16,7 @@ async function open(type: "navigate" | "reload", online: boolean) {
   const net = { online };
   const reload = vi.fn<() => void>();
   const { useContent } = await import("../components/ui/card-modal/load-content");
-  const { details }: { details: CardFound } = found("a", ["a"]);
+  const { details } = found("a", ["a"]);
   let shown: ReturnType<typeof useContent>;
   const given = { details, status: "ready", printings: [], link: "/" } as unknown as CardModalProps;
   const Modal = () => {

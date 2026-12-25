@@ -1,6 +1,6 @@
 // The real card page and its printings strip in a browser small enough to control: React draws
 // into plain objects, time passes only when a test says so, and the test answers every request.
-import type { CardFound, PrintingSummary, StockLine } from "@localcardboard/contracts";
+import type { CardFound, StockLine } from "@localcardboard/contracts";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { createElement, type ReactNode } from "react";
@@ -9,7 +9,12 @@ import { onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
 import { sampleCard } from "../app/card-details/samples";
 import { OpenCard } from "../app/open-card";
-import { type CardModalProps, CardProvider } from "../components/ui/card-modal/context";
+import {
+  type CardDetails,
+  type CardModalProps,
+  CardProvider,
+  type ModalPrinting,
+} from "../components/ui/card-modal/context";
 import { Printings } from "../components/ui/card-modal/printings";
 
 // What the modal was last given. It draws the printings without the dialog around them.
@@ -167,7 +172,7 @@ export async function draw(content: ReactNode, globals: Record<string, unknown> 
   return { page, wait, close };
 }
 
-export const summaryOf = (id: string): PrintingSummary => ({
+export const summaryOf = (id: string): ModalPrinting => ({
   scryfallId: id,
   setCode: "set",
   setName: null,
@@ -178,7 +183,6 @@ export const summaryOf = (id: string): PrintingSummary => ({
   thumbnail: null,
   // Its details have a shop, as if one reported it after the list loaded.
   shopCount: 0,
-  listings: [],
 });
 
 /** What /card-details answers for one printing. Its only shop is named after it. */
@@ -204,7 +208,7 @@ export function found(
     lastUpdated: "2026-12-01T00:00:00.000Z",
   };
   const shop = { slug: id, name: id, openNow: "unknown" as const, goPath: "/go", lines: [line] };
-  const changed: Partial<CardFound> = {
+  const changed: Partial<CardDetails> = {
     card: { ...details.card, name },
     printing: { ...details.printing, scryfallId: id, ...printing },
     shops: [shop],

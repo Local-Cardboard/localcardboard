@@ -3,7 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { sampleCard } from "../app/card-details/samples";
 import { MarketPrices } from "../components/ui/card-modal/card-info";
-import { type CardModalProps, CardProvider } from "../components/ui/card-modal/context";
+import {
+  type CardDetails,
+  type CardModalProps,
+  CardProvider,
+} from "../components/ui/card-modal/context";
 import {
   filterOptions,
   label,
@@ -16,14 +20,14 @@ import { askApi } from "./ask-api";
 
 beforeEach(() => vi.stubGlobal("localStorage", { getItem: () => null }));
 
-function bolt(printing: Partial<CardFound["printing"]> = {}): CardFound {
+function bolt(printing: Partial<CardFound["printing"]> = {}): CardDetails {
   const sample = sampleCard("bolt");
   if (sample.status !== "found") throw new Error("The sample is missing");
   return { ...sample.details, printing: { ...sample.details.printing, ...printing } };
 }
 
 // What a player reads beside the card, with each element's text set apart.
-function read(details: CardFound, props: Partial<CardModalProps> = {}) {
+function read(details: CardDetails, props: Partial<CardModalProps> = {}) {
   const html = renderToStaticMarkup(
     <CardProvider
       details={details}

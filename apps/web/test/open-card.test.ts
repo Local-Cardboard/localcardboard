@@ -188,7 +188,6 @@ describe("the printing a player chose", () => {
       ["b", 1],
       ["c", 0],
     ]);
-    expect(page.shown().printings[1]!.listings).toHaveLength(1);
   });
 });
 

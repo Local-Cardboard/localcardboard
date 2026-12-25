@@ -1,12 +1,10 @@
 "use client";
 
-import type { CardFound, PrintingSummary } from "@localcardboard/contracts";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CardModal } from "../components/ui/card-modal";
-import type { ShopContact } from "../components/ui/card-modal/context";
+import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/card-modal/context";
 import { SearchBar } from "../components/ui/search-bar";
-import { listingsOf } from "./card-details/listings";
 import type { CardReply } from "./card-details/load";
 
 type Mode = "live" | "mock";
@@ -22,7 +20,7 @@ async function ask(params: Record<string, string>, signal?: AbortSignal): Promis
   return { status: "failed" };
 }
 
-const summarize = ({ printing, shops }: CardFound): PrintingSummary => ({
+const summarize = ({ printing, shops }: CardDetails): ModalPrinting => ({
   scryfallId: printing.scryfallId,
   setCode: printing.setCode,
   setName: printing.setName,
@@ -32,11 +30,10 @@ const summarize = ({ printing, shops }: CardFound): PrintingSummary => ({
   language: printing.language,
   thumbnail: printing.images[0]?.urls.thumb ?? null,
   shopCount: shops.length,
-  listings: listingsOf(shops),
 });
 
 /** A search for a card, showing its printings. Without its printing, only the name is known. */
-function searchFor(name: string, printing?: CardFound["printing"]) {
+function searchFor(name: string, printing?: CardDetails["printing"]) {
   // A reversible printing's name repeats a face, such as Sol Ring // Sol Ring. The card's other
   // printings don't have that name, but they all have the front face's. An art card's name can
   // repeat a face too, but its front face's name is another card's.
@@ -58,7 +55,7 @@ function searchFor(name: string, printing?: CardFound["printing"]) {
 }
 
 /** Adds a page of printings. Stock changes can move one between pages, so some repeat. */
-const merge = (old: PrintingSummary[], page: PrintingSummary[]) => [
+const merge = (old: ModalPrinting[], page: ModalPrinting[]) => [
   ...old,
   ...page.filter((one) => !old.some(({ scryfallId }) => scryfallId === one.scryfallId)),
 ];
@@ -66,9 +63,9 @@ const merge = (old: PrintingSummary[], page: PrintingSummary[]) => [
 /** Loads one card and whichever printing the player is on. Keeps replies only while it's open. */
 function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   const [printing, setPrinting] = useState(first);
-  const [found, setFound] = useState<ReadonlyMap<string, CardFound>>(new Map());
-  const [latest, setLatest] = useState<CardFound>();
-  const [printings, setPrintings] = useState<PrintingSummary[]>([]);
+  const [found, setFound] = useState<ReadonlyMap<string, CardDetails>>(new Map());
+  const [latest, setLatest] = useState<CardDetails>();
+  const [printings, setPrintings] = useState<ModalPrinting[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [problem, setProblem] = useState<Exclude<CardReply, { status: "found" }>>();
   const [attempt, setAttempt] = useState(0);
@@ -77,7 +74,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   /** Which way the player last stepped through the list: 1, -1, or 0 before their first step. */
   const [way, setWay] = useState(0);
   /** Printings loaded before the player stepped to them, and the one on its way. */
-  const early = useRef(new Map<string, CardFound>());
+  const early = useRef(new Map<string, CardDetails>());
   const coming = useRef<{ id: string; stop: AbortController; reply: Promise<CardReply> }>(
     undefined,
   );
@@ -88,7 +85,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode) {
   /** Asks for one printing's own details, without the list. */
   const askOne = (id: string, signal: AbortSignal) =>
     ask({ card, mode, printing: id, size: "1" }, signal);
-  const keep = (details: CardFound) => {
+  const keep = (details: CardDetails) => {
     const id = details.printing.scryfallId;
     setFound((old) => new Map(old).set(id, details));
     setLatest(details);

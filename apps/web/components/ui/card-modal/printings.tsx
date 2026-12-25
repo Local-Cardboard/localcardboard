@@ -1,6 +1,5 @@
 "use client";
 
-import type { PrintingSummary } from "@localcardboard/contracts";
 import {
   type ReactNode,
   useEffect,
@@ -13,7 +12,7 @@ import {
 } from "react";
 import { Button } from "../button";
 import { Credit, SetLine, shopCount } from "./card-info";
-import { useCard } from "./context";
+import { type ModalPrinting, useCard } from "./context";
 import { label as nameOf, plural } from "./listings";
 
 const image = "col-start-1 row-start-1 aspect-63/88 w-full rounded-card-image object-contain";
@@ -33,7 +32,7 @@ export function useMedia(query: string) {
 }
 
 /** The large picture sits over the small one, which is there first. */
-function Picture({ printing, large }: { printing: PrintingSummary; large?: boolean }) {
+function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean }) {
   const { current, side } = useCard();
   const [front, back] = large && current ? current.printing.images : [];
   const small = front?.urls.thumb ?? printing.thumbnail;
@@ -87,7 +86,7 @@ function Choice({
   className,
   children,
 }: {
-  printing: PrintingSummary;
+  printing: ModalPrinting;
   name: string;
   className: string;
   children: ReactNode;
@@ -107,7 +106,7 @@ function Choice({
   );
 }
 
-const label = (one: PrintingSummary) => `${one.setCode.toUpperCase()} #${one.collectorNumber}`;
+const label = (one: ModalPrinting) => `${one.setCode.toUpperCase()} #${one.collectorNumber}`;
 
 /** Loads more printings as it comes into view. Pressing it works too, such as after a failure. */
 function More({ className }: { className: string }) {
@@ -134,7 +133,7 @@ function More({ className }: { className: string }) {
   );
 }
 
-function Slide({ printing, name }: { printing: PrintingSummary; name: string }) {
+function Slide({ printing, name }: { printing: ModalPrinting; name: string }) {
   const { printing: selected } = useCard();
   return (
     <Choice

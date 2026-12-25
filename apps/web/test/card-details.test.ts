@@ -30,6 +30,7 @@ function found() {
     name: "Lightning Bolt",
     urls: { thumb: "/i/t.webp?v=2", grid: "/i/g.webp?v=2", display: "/i/d.webp?v=2" },
   };
+  const listing = { shop: "lantern", finish: "foil", condition: "damaged", language: "ja" };
   const face = { ...details.card, artist: null, flavorText: null };
   return {
     ...details,
@@ -40,8 +41,8 @@ function found() {
     ],
     shops: [{ ...shop, goPath: "/api/go?shop=lantern&from=card&printing=one" }],
     printings: [
-      { ...summary, setSymbol: SYMBOL, thumbnail: "/i/t.webp?v=2" },
-      { ...summary, setSymbol: null, thumbnail: null },
+      { ...summary, setSymbol: SYMBOL, thumbnail: "/i/t.webp?v=2", listings: [listing] },
+      { ...summary, setSymbol: null, thumbnail: null, listings: [] },
     ],
   };
 }
@@ -116,6 +117,19 @@ it("offers the card's printings when only the printing's ID is damaged", async (
     status: "failed",
     message: "Try again soon",
   });
+});
+
+// The API sends every listing of up to 48 printings, and nothing in the modal reads them.
+it("leaves each printing's listings out of what the player downloads", async () => {
+  const { printings } = found();
+  const gone = { ok: false, refusal: "printing-unavailable", name: "Lightning Bolt", printings };
+  stubApi(Response.json(found()), Response.json(gone, { status: 409 }));
+  const { details } = await (await ask("card=bolt")).json();
+  const others = await (await ask("card=bolt&printing=old")).json();
+  for (const one of [...details.printings, ...others.printings]) {
+    expect(one).toMatchObject({ setCode: "clu", shopCount: 2 });
+    expect(one).not.toHaveProperty("listings");
+  }
 });
 
 it("never lets a card's ID choose another address on the API", async () => {

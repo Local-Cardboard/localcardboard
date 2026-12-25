@@ -1,6 +1,5 @@
 import type { CardFound, PrintingShop, StockLine } from "@localcardboard/contracts";
 import type { ShopContact } from "../../components/ui/card-modal/context";
-import { listingsOf } from "./listings";
 import type { CardReply } from "./load";
 
 // For working offline, so there are no card images. The card facts are real. Every shop, price
@@ -176,7 +175,6 @@ export function sampleCard(cardKey: string, wanted?: string): CardReply {
     language: "en",
     thumbnail: null,
     shopCount: one.shops.length,
-    listings: listingsOf(one.shops),
   }));
   const selected = sample.printings.find((one) => !wanted || id(cardKey, one) === wanted);
   if (!selected) return { status: "gone", name: sample.card.name, printings, nextCursor: null };

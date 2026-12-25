@@ -1,12 +1,13 @@
-import type { CardFound, CardImage, PrintingSummary, Reply } from "@localcardboard/contracts";
+import type { CardImage, PrintingSummary, Reply } from "@localcardboard/contracts";
+import type { CardDetails, ModalPrinting } from "../../components/ui/card-modal/context";
 import { UNCOMPRESSED } from "../uncompressed";
 import { sampleCard } from "./samples";
 
 /** What the card modal can show for one request. Links and pictures are full addresses. */
 export type CardReply =
-  | { status: "found"; details: CardFound }
+  | { status: "found"; details: CardDetails }
   /** The card exists, but the link's printing doesn't. */
-  | { status: "gone"; name: string; printings: PrintingSummary[]; nextCursor: string | null }
+  | { status: "gone"; name: string; printings: ModalPrinting[]; nextCursor: string | null }
   | { status: "missing" }
   | { status: "failed"; message?: string };
 
@@ -50,7 +51,7 @@ export async function loadCard(
       },
     });
     const resolvePrintings = (printings: PrintingSummary[]) =>
-      printings.map((one) => ({
+      printings.map(({ listings: _listings, ...one }) => ({
         ...one,
         setSymbol: one.setSymbol && resolve(one.setSymbol),
         thumbnail: one.thumbnail && resolve(one.thumbnail),

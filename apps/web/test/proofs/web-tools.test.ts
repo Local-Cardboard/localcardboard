@@ -15,7 +15,12 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadCard } from "../../app/card-details/load";
 import { sampleCard } from "../../app/card-details/samples";
 import { CardLink } from "../../components/ui/card-modal/card-link";
-import { type CardModalProps, CardProvider, useCard } from "../../components/ui/card-modal/context";
+import {
+  type CardDetails,
+  type CardModalProps,
+  CardProvider,
+  useCard,
+} from "../../components/ui/card-modal/context";
 import {
   age,
   filterOptions,
@@ -43,7 +48,7 @@ const line = (details: Partial<StockLine>): StockLine => ({
 });
 
 /** What the modal's parts read, for these props. */
-function read(props: CardModalProps & { details: CardFound }) {
+function read(props: CardModalProps & { details: CardDetails }) {
   let card: ReturnType<typeof useCard> | undefined;
   const Read = () => {
     card = useCard();
