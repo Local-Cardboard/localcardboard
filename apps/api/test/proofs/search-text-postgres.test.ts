@@ -39,8 +39,8 @@ import { full, LONG, type Printing, printingsIn, textsOf } from "./search-text-c
 //   src/lib/search/patterns.ts).
 // - The player's own groups keep their numbers after a \smr, which adds one.
 // - Numbers, dates before the year 1 and the deepest search are ones Postgres takes.
-// - The daemon gives the page Postgres gives for each display option, and leaves a search it
-//   can't read to Postgres (src/db/search/order.ts, representative.ts and daemon-search.ts).
+// - The daemon gives the page Postgres gives for each display option, and a search it can't
+//   read is refused (src/db/search/order.ts, representative.ts and daemon-search.ts).
 
 const dialect = new PgDialect();
 const gate = daemonTestGate("test/proofs/search-text-postgres.test.ts");
@@ -479,18 +479,13 @@ describe.skipIf(gate.skip)("the search daemon", () => {
     }
   });
 
-  it("leaves a search nested deeper than it reads to Postgres", async () => {
+  it("keeps a search nested deeper than it reads off Postgres", async () => {
     // Each level is an object in an array, inside the request's own object.
     const answers: boolean[] = [];
     for (const levels of [0, 1, 30, 60, 61, 62, 63, 64, 100, 332]) {
-      const answered = await onDaemon(nested(levels)).then(
-        ({ ok }) => ok,
-        (error: Error) => {
-          expect(error.message).toContain("nested over 127 levels");
-          return false;
-        },
-      );
-      answers.push(answered);
+      const answer = await onDaemon(nested(levels));
+      if (!answer.ok) expect(answer.refusal).toBe("timed-out");
+      answers.push(answer.ok);
       // The connection is still good for the next search.
       expect(await onDaemon("shock")).toMatchObject({ ok: true });
     }
@@ -498,7 +493,6 @@ describe.skipIf(gate.skip)("the search daemon", () => {
     expect(answers.slice(0, 4)).toEqual([true, true, true, true]);
     expect(answers.at(-1)).toBe(false);
 
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await onDaemon(nested(100), "")).toEqual(await onPostgres("a"));
+    expect(await onDaemon(nested(100), "")).toMatchObject({ ok: false, refusal: "timed-out" });
   });
 });

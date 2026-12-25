@@ -71,8 +71,16 @@ describe("the jit setting a benchmark prints", () => {
         expect(await readJit(db)).toBe(await seenByReads(db));
       } finally {
         await client.end();
-        await change("RESET jit");
+        // Not RESET. Later files share this database, and createDatabase turned jit off in it.
+        await change("SET jit = off");
       }
+      const [left] = await rows<{ settings: string[] }>(
+        database.db,
+        sql`SELECT setconfig AS settings FROM pg_db_role_setting
+          JOIN pg_database ON pg_database.oid = setdatabase
+          WHERE datname = current_database() AND setrole = 0`,
+      );
+      expect(left?.settings).toContain("jit=off");
     },
   );
 });
