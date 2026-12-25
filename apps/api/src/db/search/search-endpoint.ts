@@ -3,11 +3,12 @@ import { goPath } from "@/db/go-endpoint";
 import { DeadlineExceeded, lostConnection, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import type { SearchResponse } from "@/lib/contract";
-import { getSearchDaemon } from "@/lib/env";
+import { countsSearchVisitors, getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { BUSY_SECONDS, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
+import { visitorFrom } from "@/lib/visitor";
 import { within } from "./daemon-connection";
 import {
   lastPage,
@@ -26,18 +27,96 @@ const MAX_WAIT_MS = 4_000;
 const MAX_WAITING = 480;
 const MOST_SHORT_TERMS = 4;
 const MOST_SHORT_WORDS = 30;
+// One visitor's searches at a time on the daemon. A long search, or any while Postgres answers
+// some, runs alone. The rest wait their turn.
+const SLOTS_PER_VISITOR = 6;
+const MAX_WAITING_PER_VISITOR = 20;
 
 const KEY = Symbol.for("localcardboard.searchRequests");
 const LONG_KEY = Symbol.for("localcardboard.longSearchRequests");
-type Slots = { line: RequestLine; postgres: number };
+interface Visitor {
+  line: RequestLine;
+  onPostgres: boolean;
+}
+interface Slots {
+  line: RequestLine;
+  postgres: number;
+  mostPerVisitor: number;
+  // By address, only while a visitor's searches wait or run.
+  visitors: Map<string, Visitor>;
+  waitingForTurn: number;
+}
 const holder = globalThis as typeof globalThis & { [KEY]?: Slots; [LONG_KEY]?: Slots };
-const newSlots = (): Slots => ({ line: new RequestLine(MAX_WAITING), postgres: 0 });
+const newSlots = (mostPerVisitor: number): Slots => ({
+  line: new RequestLine(MAX_WAITING),
+  postgres: 0,
+  mostPerVisitor,
+  visitors: new Map(),
+  waitingForTurn: 0,
+});
 // Long searches and all others each have a line and places of their own, whichever of the
 // daemon and Postgres answers.
-const otherSlots = (holder[KEY] ??= newSlots());
-const longSlots = (holder[LONG_KEY] ??= newSlots());
+const otherSlots = (holder[KEY] ??= newSlots(SLOTS_PER_VISITOR));
+const longSlots = (holder[LONG_KEY] ??= newSlots(1));
 
 const activeLimit = (slots: Slots) => (slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS);
+
+const visitorLimit = (slots: Slots) => (slots.postgres > 0 ? 1 : slots.mostPerVisitor);
+
+let toldOfNoAddress = false;
+
+function visitorKey(headers: Headers): string | undefined {
+  if (!countsSearchVisitors()) return undefined;
+  const key = visitorFrom(headers);
+  if (!key && !toldOfNoAddress) {
+    toldOfNoAddress = true;
+    console.error("Some searches came without one valid CF-Connecting-IP. They aren't limited.");
+  }
+  return key;
+}
+
+interface Turn {
+  visitor: Visitor;
+  // A search can outlast the player who started it, while others wait for it. It then ends
+  // the turn itself.
+  searching: boolean;
+  end(): void;
+}
+
+// A visitor's turn to search, or undefined if it doesn't come in time.
+async function visitorTurn(
+  slots: Slots,
+  key: string,
+  signal: AbortSignal,
+  until: number,
+  started: number,
+): Promise<Turn | undefined> {
+  const visitor = slots.visitors.get(key) ?? {
+    line: new RequestLine(MAX_WAITING_PER_VISITOR),
+    onPostgres: false,
+  };
+  const { line } = visitor;
+  slots.visitors.set(key, visitor);
+  const forgetIfIdle = () => {
+    if (line.idle && slots.visitors.get(key) === visitor) slots.visitors.delete(key);
+  };
+  if (!line.take(visitorLimit(slots))) {
+    const place = slots.waitingForTurn < MAX_WAITING && line.wait(signal, until, started);
+    if (!place) return undefined;
+    slots.waitingForTurn++;
+    const admitted = await place;
+    slots.waitingForTurn--;
+    if (!admitted) {
+      forgetIfIdle();
+      return undefined;
+    }
+  }
+  const end = () => {
+    line.release(visitorLimit(slots));
+    forgetIfIdle();
+  };
+  return { visitor, searching: false, end };
+}
 
 // One with a pattern, or with more terms than most players type. Words of a name have a limit
 // of their own, above the longest card name's. An exact name is a term like any other.
@@ -84,11 +163,22 @@ export async function answerSearch(
   const long = isLong(asked.text);
   const slots = long ? longSlots : otherSlots;
   const from = long ? longSearchDb(db) : db;
-  const caller = { deadline: started + timeLimitMs, signal: request.signal };
+  const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
+  const visitor = visitorKey(request.headers);
+  const caller: Caller = { deadline: started + timeLimitMs, signal: request.signal };
   for (;;) {
-    const result = slots.line.take(activeLimit(slots))
-      ? await lookUp(from, slots, asked, caller.deadline, [caller])
-      : await waitForSearch(from, slots, asked, caller, started, timeLimitMs);
+    if (visitor) {
+      caller.turn = await visitorTurn(slots, visitor, request.signal, until, started);
+      if (!caller.turn) return busyAnswer();
+    }
+    let result: SearchResult | "full" | "busy";
+    try {
+      result = slots.line.take(activeLimit(slots))
+        ? await lookUp(from, slots, asked, caller, caller.deadline, [caller])
+        : await waitForSearch(from, slots, asked, caller, started, until, timeLimitMs);
+    } finally {
+      if (!caller.turn?.searching) caller.turn?.end();
+    }
     if (result === "full") continue;
     if (result === "busy") return busyAnswer();
     if (result.ok) {
@@ -101,21 +191,24 @@ export async function answerSearch(
   }
 }
 
-type Caller = { deadline: number; signal: AbortSignal };
+type Caller = { deadline: number; signal: AbortSignal; turn?: Turn };
 
 async function lookUp(
   db: Db,
   slots: Slots,
   asked: SearchRequest,
+  { turn }: Caller,
   deadline: number,
   callers: Caller[],
 ) {
+  if (turn) turn.searching = true;
   let postgres = false;
   const read = (ms: number) =>
     searchWithTimeLimit(db, asked, ms, () => {
       if (postgres) return undefined;
-      if (slots.postgres >= POSTGRES_SLOTS) return "full" as const;
+      if (slots.postgres >= POSTGRES_SLOTS || turn?.visitor.onPostgres) return "full" as const;
       slots.postgres++;
+      if (turn) turn.visitor.onPostgres = true;
       postgres = true;
       return undefined;
     });
@@ -130,8 +223,12 @@ async function lookUp(
     return await read(remaining);
   } finally {
     // Count this search off Postgres first. The last one to leave it makes room for more.
-    if (postgres) slots.postgres--;
+    if (postgres) {
+      slots.postgres--;
+      if (turn) turn.visitor.onPostgres = false;
+    }
     slots.line.release(activeLimit(slots));
+    turn?.end();
   }
 }
 
@@ -169,12 +266,12 @@ async function waitForSearch(
   asked: SearchRequest,
   caller: Caller,
   started: number,
+  until: number,
   timeLimitMs: number,
 ): Promise<SearchResult | "full" | "busy"> {
   if (!getSearchDaemon()?.standby) return "busy";
   let searches = waiting.get(db);
   if (!searches) waiting.set(db, (searches = new Map()));
-  const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
   const { signal } = caller;
   const key = JSON.stringify([asked, timeLimitMs]);
   const batch: WaitingSearch = searches.get(key) ?? {
@@ -198,7 +295,7 @@ async function waitForSearch(
     searches.delete(key);
     const callers = [caller, ...batch.waiting];
     const deadline = Math.max(...callers.map((other) => other.deadline));
-    batch.read = { deadline, result: lookUp(db, slots, asked, deadline, callers) };
+    batch.read = { deadline, result: lookUp(db, slots, asked, caller, deadline, callers) };
     batch.started.abort();
   }
   return answerBy(batch.read, caller.deadline);

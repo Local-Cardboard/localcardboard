@@ -12,6 +12,7 @@ import { runs } from "../properties/runs";
 
 const DAEMON_SLOTS = 24;
 const POSTGRES_SLOTS = 4;
+const SLOTS_PER_VISITOR = 6;
 const LONGEST_WAIT_MS = 4_000;
 const TIME_LIMIT_MS = 5_000;
 // A timer of the page's own time limit may fire this long after it.
@@ -72,6 +73,8 @@ const RARE = [
 interface Held {
   line: { active: number; waiting: Set<unknown> };
   postgres: number;
+  visitors: Map<string, { line: Held["line"]; onPostgres: boolean }>;
+  waitingForTurn: number;
 }
 const held = () =>
   (globalThis as unknown as Record<symbol, Held>)[Symbol.for("localcardboard.searchRequests")]!;
@@ -89,110 +92,140 @@ afterEach(() => {
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-it("answers every player in time, and gets back every place a search held", async () => {
-  await fc.assert(
-    fc.asyncProperty(
-      fc.array(visit, { minLength: 10, maxLength: 60 }),
-      fc.array(work, { minLength: SEARCHES, maxLength: SEARCHES }),
-      async (visits: Visit[], works: Work[]) => {
-        // A schedule that failed may have left places held.
-        vi.clearAllTimers();
-        held().line.active = 0;
-        held().line.waiting.clear();
-        held().postgres = 0;
-        const running = new Set<{ postgres: boolean; again: boolean }>();
-        const dropped = new Set<number>();
-        vi.spyOn(engine, "searchWithTimeLimit").mockImplementation((async (
-          _db: unknown,
-          { text }: { text: string },
-          limitMs: number,
-          beforePostgres: () => "full" | undefined,
-        ) => {
-          const start = performance.now();
-          const search = Number(text);
-          const { ms, silentMs, losesConnection } = works[search]!;
-          const place = { postgres: false, again: dropped.has(search) };
-          running.add(place);
-          try {
-            if (silentMs !== undefined) {
-              if (silentMs > 0) await pause(silentMs);
-              const refused = beforePostgres();
-              if (refused) return refused;
-              place.postgres = true;
+const VISITORS = 4;
+it.each([
+  ["", "counting nobody"],
+  ["cloudflare-tunnel", "with a share for each visitor"],
+])(
+  "answers every player in time, and gets back every place a search held (%j, %s)",
+  async (source) => {
+    vi.stubEnv("LCB_SEARCH_CLIENT_SOURCE", source);
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(visit, { minLength: 10, maxLength: 60 }),
+        fc.array(work, { minLength: SEARCHES, maxLength: SEARCHES }),
+        async (visits: Visit[], works: Work[]) => {
+          // A schedule that failed may have left places held.
+          vi.clearAllTimers();
+          held().line.active = 0;
+          held().line.waiting.clear();
+          held().postgres = 0;
+          held().visitors.clear();
+          held().waitingForTurn = 0;
+          const running = new Set<{ postgres: boolean; again: boolean }>();
+          const dropped = new Set<number>();
+          vi.spyOn(engine, "searchWithTimeLimit").mockImplementation((async (
+            _db: unknown,
+            { text }: { text: string },
+            limitMs: number,
+            beforePostgres: () => "full" | undefined,
+          ) => {
+            const start = performance.now();
+            const search = Number(text);
+            const { ms, silentMs, losesConnection } = works[search]!;
+            const place = { postgres: false, again: dropped.has(search) };
+            running.add(place);
+            try {
+              if (silentMs !== undefined) {
+                if (silentMs > 0) await pause(silentMs);
+                const refused = beforePostgres();
+                if (refused) return refused;
+                place.postgres = true;
+              }
+              if (losesConnection && !dropped.has(search)) {
+                dropped.add(search);
+                await pause(Math.min(ms, 40));
+                throw Object.assign(new Error("lost"), { code: "ECONNRESET" });
+              }
+              const left = limitMs - (performance.now() - start);
+              await pause(Math.min(ms, left));
+              if (ms >= left) {
+                return { ok: false, refusal: "timed-out", message: "", warnings: [] };
+              }
+              return { ok: true, cards: [], total: search, pageSize: 1, warnings: [] };
+            } finally {
+              running.delete(place);
             }
-            if (losesConnection && !dropped.has(search)) {
-              dropped.add(search);
-              await pause(Math.min(ms, 40));
-              throw Object.assign(new Error("lost"), { code: "ECONNRESET" });
-            }
-            const left = limitMs - (performance.now() - start);
-            await pause(Math.min(ms, left));
-            if (ms >= left) {
-              return { ok: false, refusal: "timed-out", message: "", warnings: [] };
-            }
-            return { ok: true, cards: [], total: search, pageSize: 1, warnings: [] };
-          } finally {
-            running.delete(place);
-          }
-        }) as unknown as typeof engine.searchWithTimeLimit);
+          }) as unknown as typeof engine.searchWithTimeLimit);
 
-        const checkPlaces = () => {
-          const { line, postgres } = held();
-          expect(line.active).toBe(running.size);
-          const onPostgres = [...running].filter((place) => place.postgres).length;
-          // A read tried again after a lost connection keeps its place on Postgres.
-          const mayBe = [...running].filter((place) => place.postgres || place.again).length;
-          expect(postgres).toBeGreaterThanOrEqual(onPostgres);
-          expect(postgres).toBeLessThanOrEqual(mayBe);
-          expect(postgres).toBeLessThanOrEqual(POSTGRES_SLOTS);
-          expect(line.active).toBeLessThanOrEqual(DAEMON_SLOTS);
-          if (line.waiting.size > 0) {
-            const most = postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS;
-            expect(line.active).toBeGreaterThanOrEqual(most);
-          }
-        };
-        const database = {} as Parameters<typeof answerSearch>[0];
-        const answers = visits.map(async ({ search, leavesAfter }, i) => {
-          await pause(visits.slice(0, i + 1).reduce((sum, { after }) => sum + after, 0));
-          const start = performance.now();
-          const leaving = new AbortController();
-          if (leavesAfter !== undefined) setTimeout(() => leaving.abort(), leavesAfter);
-          const url = `https://test.invalid/api/search?q=${search}`;
-          const request = new Request(url, { signal: leaving.signal });
-          const answer = await answerSearch(database, request, TIME_LIMIT_MS).catch((error) => {
-            // A lost connection isn't tried again for players who all left.
-            if (!leaving.signal.aborted) throw error;
+          const checkPlaces = () => {
+            const { line, postgres } = held();
+            expect(line.active).toBe(running.size);
+            const onPostgres = [...running].filter((place) => place.postgres).length;
+            // A read tried again after a lost connection keeps its place on Postgres.
+            const mayBe = [...running].filter((place) => place.postgres || place.again).length;
+            expect(postgres).toBeGreaterThanOrEqual(onPostgres);
+            expect(postgres).toBeLessThanOrEqual(mayBe);
+            expect(postgres).toBeLessThanOrEqual(POSTGRES_SLOTS);
+            expect(line.active).toBeLessThanOrEqual(DAEMON_SLOTS);
+            if (line.waiting.size > 0) {
+              const most = postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS;
+              expect(line.active).toBeGreaterThanOrEqual(most);
+            }
+            const visitors = [...held().visitors.values()];
+            // One who waits, or whose search is on Postgres, always has a search that will end.
+            for (const { line, onPostgres } of visitors) {
+              expect(line.active).toBeGreaterThanOrEqual(1);
+              expect(line.active).toBeLessThanOrEqual(SLOTS_PER_VISITOR);
+              if (onPostgres) expect(postgres).toBeGreaterThanOrEqual(1);
+            }
+            if (source) {
+              expect(visitors.filter(({ onPostgres }) => onPostgres)).toHaveLength(postgres);
+            } else expect(visitors).toEqual([]);
+            const waiting = visitors.reduce((sum, { line }) => sum + line.waiting.size, 0);
+            expect(held().waitingForTurn).toBe(waiting);
+          };
+          const database = {} as Parameters<typeof answerSearch>[0];
+          const answers = visits.map(async ({ search, leavesAfter }, i) => {
+            await pause(visits.slice(0, i + 1).reduce((sum, { after }) => sum + after, 0));
+            const start = performance.now();
+            const leaving = new AbortController();
+            if (leavesAfter !== undefined) setTimeout(() => leaving.abort(), leavesAfter);
+            const url = `https://test.invalid/api/search?q=${search}`;
+            const headers = { "CF-Connecting-IP": `192.0.2.${i % VISITORS}` };
+            const request = new Request(url, { headers, signal: leaving.signal });
+            const answer = await answerSearch(database, request, TIME_LIMIT_MS).catch((error) => {
+              // A lost connection isn't tried again for players who all left.
+              if (!leaving.signal.aborted) throw error;
+            });
+            if (!answer) return;
+            const { response } = answer;
+            const took = performance.now() - start;
+            const body = (await response.json()) as {
+              ok: boolean;
+              total?: number;
+              refusal?: string;
+            };
+            expect(took).toBeLessThanOrEqual(TIME_LIMIT_MS + TICK_MS);
+            // Nobody is given another search's answer, or turned away before their time is up
+            // because someone else left.
+            if (body.ok) {
+              expect(body.total).toBe(search);
+              return;
+            }
+            expect(["busy", "too-slow"]).toContain(body.refusal);
+            if (leavesAfter !== undefined) return;
+            const allowed = body.refusal === "busy" ? LONGEST_WAIT_MS : TIME_LIMIT_MS;
+            expect(took).toBeGreaterThanOrEqual(allowed);
           });
-          if (!answer) return;
-          const { response } = answer;
-          const took = performance.now() - start;
-          const body = (await response.json()) as { ok: boolean; total?: number; refusal?: string };
-          expect(took).toBeLessThanOrEqual(TIME_LIMIT_MS + TICK_MS);
-          // Nobody is given another search's answer, or turned away before their time is up
-          // because someone else left.
-          if (body.ok) {
-            expect(body.total).toBe(search);
-            return;
+          const everyone = Promise.all(answers);
+          // Watched as it goes, so a failed check below isn't an unhandled rejection too.
+          everyone.catch(() => {});
+          const total = visits.reduce((sum, { after }) => sum + after, 0) + 2 * TIME_LIMIT_MS;
+          for (let ms = 0; ms <= total; ms += ms < 50 ? 1 : 150) {
+            await vi.advanceTimersByTimeAsync(ms < 50 ? 1 : 150);
+            checkPlaces();
           }
-          expect(["busy", "too-slow"]).toContain(body.refusal);
-          if (leavesAfter !== undefined) return;
-          const allowed = body.refusal === "busy" ? LONGEST_WAIT_MS : TIME_LIMIT_MS;
-          expect(took).toBeGreaterThanOrEqual(allowed);
-        });
-        const everyone = Promise.all(answers);
-        // Watched as it goes, so a failed check below isn't an unhandled rejection too.
-        everyone.catch(() => {});
-        const total = visits.reduce((sum, { after }) => sum + after, 0) + 2 * TIME_LIMIT_MS;
-        for (let ms = 0; ms <= total; ms += ms < 50 ? 1 : 150) {
-          await vi.advanceTimersByTimeAsync(ms < 50 ? 1 : 150);
-          checkPlaces();
-        }
-        await everyone;
-        expect(held().line.active).toBe(0);
-        expect(held().postgres).toBe(0);
-        expect(held().line.waiting.size).toBe(0);
-      },
-    ),
-    { ...runs(40), examples: RARE },
-  );
-}, 600_000);
+          await everyone;
+          expect(held().line.active).toBe(0);
+          expect(held().postgres).toBe(0);
+          expect(held().line.waiting.size).toBe(0);
+          expect(held().visitors.size).toBe(0);
+          expect(held().waitingForTurn).toBe(0);
+        },
+      ),
+      { ...runs(40), examples: RARE },
+    );
+  },
+  600_000,
+);

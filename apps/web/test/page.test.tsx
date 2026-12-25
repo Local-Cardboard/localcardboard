@@ -18,6 +18,9 @@ const linksIn = (html: string) =>
     name,
   }));
 
+const requestHeaders = vi.hoisted(() => vi.fn<() => Promise<Headers>>());
+vi.mock("next/headers", () => ({ headers: requestHeaders }));
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -117,4 +120,25 @@ it("explains a search that can't run beside the search bar", async () => {
   const html = await render({ q: "(t:elf" });
   const described = /aria-invalid="true" aria-describedby="([^"]+)"/.exec(html)?.[1];
   expect(html).toContain(`<p id="${described}" role="alert" class="text-danger">Close the bracket`);
+});
+
+// A visitor's address may go only to an API on the same machine, and only once turned on.
+it.each([
+  ["cloudflare-tunnel", "http://127.0.0.1:3000", "192.0.2.1"],
+  ["cloudflare-tunnel", "http://[::1]:3000", "192.0.2.1"],
+  ["cloudflare-tunnel", "https://example.test", undefined],
+  ["cloudflare-tunnel", "http://127.0.0.1.example.test", undefined],
+  ["", "http://127.0.0.1:3000", undefined],
+  ["another", "http://127.0.0.1:3000", undefined],
+])("with the source %j, tells the API at %s the address %s", async (source, origin, sent) => {
+  vi.stubEnv("LCB_SEARCH_CLIENT_SOURCE", source);
+  vi.stubEnv("API_BASE_URL", origin);
+  requestHeaders.mockResolvedValue(new Headers({ "CF-Connecting-IP": "192.0.2.1" }));
+  const request = vi.fn().mockRejectedValue(new Error("offline"));
+  vi.stubGlobal("fetch", request);
+  expect(await render({ q: "Fire" })).not.toContain("192.0.2.1");
+  const [url, init] = request.mock.calls[0]!;
+  expect(new Headers(init.headers).get("CF-Connecting-IP") ?? undefined).toBe(sent);
+  expect(init.redirect).toBe(sent ? "error" : "follow");
+  expect(String(url)).not.toContain("192.0.2.1");
 });

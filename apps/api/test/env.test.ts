@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  countsSearchVisitors,
   getDatabaseIdleConnections,
   getDatabasePoolMax,
   getDatabaseUrl,
@@ -100,6 +101,12 @@ describe("getSearchDaemon", () => {
   });
 });
 
+it("counts search visitors only when told where addresses come from", () => {
+  expect(countsSearchVisitors({})).toBe(false);
+  expect(countsSearchVisitors({ LCB_SEARCH_CLIENT_SOURCE: "" })).toBe(false);
+  expect(countsSearchVisitors({ LCB_SEARCH_CLIENT_SOURCE: "cloudflare-tunnel" })).toBe(true);
+});
+
 it("throws InvalidSetting for each bad setting, so search can answer 503", () => {
   expect(() => getDatabaseUrl({ DATABASE_URL: "" })).toThrow(InvalidSetting);
   expect(() => getDatabasePoolMax({ DATABASE_POOL_MAX: "0" })).toThrow(InvalidSetting);
@@ -109,4 +116,5 @@ it("throws InvalidSetting for each bad setting, so search can answer 503", () =>
   expect(() => getSearchDaemon({ LCB_SEARCH_SOCKET: "@s", LCB_SEARCH_FALLBACK: "of" })).toThrow(
     InvalidSetting,
   );
+  expect(() => countsSearchVisitors({ LCB_SEARCH_CLIENT_SOURCE: "on" })).toThrow(InvalidSetting);
 });

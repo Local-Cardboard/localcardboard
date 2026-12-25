@@ -82,6 +82,7 @@ describe("the live services", () => {
       DATABASE_URL: "a secret, in /etc/lcb/database.env",
       MOXFIELD_USER_AGENT: "a secret, in /etc/lcb/moxfield.env",
       LCB_DECK_CLIENT_SOURCE: "needs its own check first",
+      LCB_SEARCH_CLIENT_SOURCE: "needs its own check first",
       LCB_SEARCH_STANDBY_SOCKET: "the live server has one daemon",
       DATABASE_POOL_MAX: "the default suits one server",
       NEXT_RUNTIME: "Next.js sets it itself",
