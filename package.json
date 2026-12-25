@@ -56,7 +56,6 @@
     "bench:suggest": "npm --prefix apps/api run bench:suggest --",
     "bench:search": "npm --prefix apps/api run bench:search --",
     "bench:deck": "npm --prefix apps/api run bench:deck --",
-    "audit:tests": "npm --prefix apps/api run audit:tests --",
     "web:dev": "npm --prefix apps/web run dev --",
     "web:lint": "next typegen apps/web && node apps/web/scripts/ds-validate.ts && oxfmt --check apps/web && bun run --parallel --no-exit-on-error 'web:lint:*'",
     "web:lint:code": "RAYON_NUM_THREADS=4 oxlint --type-aware --max-warnings 0 --threads=4 apps/web",

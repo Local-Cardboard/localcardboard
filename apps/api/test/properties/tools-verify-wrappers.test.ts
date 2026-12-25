@@ -388,10 +388,8 @@ describe("a package manager's command", () => {
   it.each([
     ...["npm exec vitest run", "npm exec -- vitest run", "npm x vitest run", "npx vitest@latest"],
     ...["npm it", "npm cit", "npm install-test", "npm tes", "npm rum test", "npm run-s test"],
-    ...["npm run audit:tests", "npx tsx src/tools/test-audit.ts", "node --run test"],
-    ...["bun audit:tests", "bun --bun audit:tests", "pnpm audit:tests", "yarn audit:tests"],
-    ...["bun --eval=1 test", "bun run -e 1 test", "bun --no-install test"],
-    ...["node --run=test -- pools", "node --enable-source-maps --run audit:tests"],
+    ...["bun --bun test", "bun --eval=1 test", "bun run -e 1 test", "bun --no-install test"],
+    ...["node --run test", "node --run=test -- pools", "node --enable-source-maps --run test"],
     ...["bunx vitest run", "bunx --bun vitest run", "bun x vitest run", "bun vitest run"],
     ...["bun run vitest run", "bun run --bun test", "bun ./node_modules/vitest/vitest.mjs"],
     ...["npx tsx node_modules/vitest/vitest.mjs run", "tsx node_modules/vitest/vitest.mjs run"],
@@ -428,7 +426,7 @@ describe("a package manager's command", () => {
     const scripts = ["package.json", "apps/api/package.json"].flatMap((file) =>
       Object.keys((JSON.parse(repoFile(file)) as { scripts: object }).scripts),
     );
-    const others = scripts.filter((name) => name !== "test" && name !== "audit:tests");
+    const others = scripts.filter((name) => name !== "test");
     expect(others.length).toBeGreaterThan(40);
     for (const name of others) {
       for (const start of ["npm run", "npm run -s", "npm --prefix apps/api run", "bun run"]) {
