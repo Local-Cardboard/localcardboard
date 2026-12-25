@@ -30,3 +30,6 @@ graphify-out/
 searchd/target/
 apps/api/searchd/target/
 *.lcb-snap.bin
+
+# Reports from running a skill's evals.
+.agents/skills/*/evals/results/

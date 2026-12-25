@@ -4,6 +4,12 @@
 
 - **Any change.** Run the tests it affects.
 - **Behavior, data or migrations.** Then follow the [player journey](journeys.md) it touches with [verify-localcardboard](../../.agents/skills/verify-localcardboard/SKILL.md) on your own disposable copy. Keep tests outside that copy. They reset the tables they touch.
+- **The Linear skill.** After changing its rules, run its [practice cases](../../.agents/skills/linear/evals/) from `.agents/skills/linear`. They send nothing to Linear. One run of all four takes about a minute and cost about $5 on Opus. `--no-publish` keeps the report off claude.ai.
+
+  ```sh
+  claude plugin eval . --ablation none --runs 1 -j 4 --allow-tools Write Edit --no-publish
+  ```
+
 - **Read-only work.** Leave the repository and shared data unchanged. You can still run tests and use a disposable copy, for example to confirm a problem before filing it.
 
 Report evidence, failures and blocked player actions.
