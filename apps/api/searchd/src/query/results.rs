@@ -276,11 +276,9 @@ pub fn lines_by_art(q: &Q, found: &Found, area: &Area, rows: &[usize]) -> Vec<Ve
         .collect();
     let mut lines = vec![Vec::new(); rows.len()];
     if !row_of.is_empty() {
-        for l in found.lines(s, area, 0..s.stock_printing.len()) {
-            if let Some(x) =
-                art_of(c, s.stock_printing[l] as usize).and_then(|art| row_of.get(&art))
-            {
-                lines[*x].push(l);
+        for i in ones(&found.in_stock) {
+            if let Some(&x) = art_of(c, i).and_then(|art| row_of.get(&art)) {
+                lines[x].extend(found.lines(s, area, lines_of(s, i)));
             }
         }
     }

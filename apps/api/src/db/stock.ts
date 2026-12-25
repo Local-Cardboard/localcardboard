@@ -463,9 +463,19 @@ export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
         AND ${stockLine.scryfallId} = ANY(ARRAY(${printings}))) AS line`;
 }
 
-export function stockedPrintings(printings: SQL, shops: SQL): SQL {
-  return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
-    WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
+// Without an area, most stock is at a counted shop, so each printing stops at its first
+// line there. OFFSET 0 and IS TRUE keep Postgres from turning either subquery into a join,
+// which can read far more lines. Few shops can be in an area, so read only their lines.
+export function stockedPrintings(printings: SQL, shops: SQL, area?: Area): SQL {
+  if (area) {
+    return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
+      WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
+  }
+  return sql`SELECT printing.scryfall_id FROM (${printings}) AS printing WHERE EXISTS (
+      SELECT FROM ${stockLine}
+      WHERE ${stockLine.scryfallId} = printing.scryfall_id AND ${stockLine.inStock}
+        AND (${stockLine.shopId} IN (SELECT counted.id FROM ${shops} AS counted)) IS TRUE
+      OFFSET 0)`;
 }
 
 // Every listing of one printing at these shops, for the card page to filter by.
