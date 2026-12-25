@@ -139,7 +139,8 @@ describe.runIf(hasRealPostgres)("a search the daemon reads as Postgres would", (
       const apart = rows.filter(
         ({ t, known, score }) =>
           // Node and this Postgres can each know letters the other doesn't yet.
-          known === /\P{Cn}/u.test(t) && client.similarity(letters(`ab${t}cd`), "ab cd") !== score,
+          known === /\P{Cn}/u.test(t) &&
+          client.similarity(client.trigramSet(letters(`ab${t}cd`)), "ab cd") !== score,
       );
       expect(apart).toEqual([]);
     }
