@@ -11,7 +11,7 @@
 (*                                                                         *)
 (* Stands for apps/api/src/db/search/search-endpoint.ts (answerSearch,     *)
 (* lookUp, waitForSearch) and apps/api/src/db/request-line.ts (take, wait, *)
-(* release). Searches with a pattern have a line and places of their own,  *)
+(* release). Long searches have a line and places of their own,             *)
 (* apart from all others. The model holds for each of the two, and neither *)
 (* takes a place from the other.                                           *)
 (* JavaScript runs each step below without a pause. The steps              *)

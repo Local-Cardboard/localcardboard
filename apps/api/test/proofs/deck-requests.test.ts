@@ -700,7 +700,8 @@ describe("the client a deck check counts for", () => {
           ]);
         }
       }
-      // Every IPv6 address of these groups, with each run of zeros shortened in turn.
+      // Every IPv6 address of these groups, with each run of zeros shortened in turn. Those that
+      // share their first four groups are one client.
       const values = full ? [0, 1, 0xabcd] : [0, 0xabcd];
       for (let n = 0; n < values.length ** 8; n++) {
         const groups = Array.from(
@@ -719,7 +720,7 @@ describe("the client a deck check counts for", () => {
         );
         const padded = plain.map((group) => group.padStart(4, "0")).join(":");
         const some = full ? shortened : shortened.slice(0, 1);
-        await same(plain.join(":"), [plain.join(":"), padded.toUpperCase(), ...some]);
+        await same(plain.slice(0, 4).join(":"), [plain.join(":"), padded.toUpperCase(), ...some]);
       }
       expect(spellings).toBeGreaterThan(full ? 40_000 : 500);
       for (const refused of [

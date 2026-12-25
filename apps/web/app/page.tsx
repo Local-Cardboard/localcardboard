@@ -1,10 +1,11 @@
+import { ContentAhead } from "../components/ui/card-modal/load-content";
 import { Logo } from "../components/ui/logo";
 import { ResultTile } from "../components/ui/result-tile";
 import { SearchBar } from "../components/ui/search-bar";
 import { OpenCard } from "./open-card";
 import { search } from "./search";
 
-type Params = { q?: string | string[]; mode?: string | string[] };
+type Params = { q?: string | string[]; mode?: string | string[]; card?: string | string[] };
 
 const link = "text-content-primary underline underline-offset-4";
 
@@ -12,7 +13,7 @@ const link = "text-content-primary underline underline-offset-4";
 const MAX_SEARCH_CHARACTERS = 1000;
 
 export default async function Home({ searchParams }: { searchParams: Promise<Params> }) {
-  const { q, mode } = await searchParams;
+  const { q, mode, card } = await searchParams;
   const query = typeof q === "string" ? q : "Lightning Bolt";
   const origin = process.env.API_BASE_URL?.trim();
   const live = Boolean(origin) && mode !== "mock";
@@ -92,12 +93,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
         )}
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-5">
-        {cards?.map(({ cardKey, name, printing, image, shops }) => (
+        {cards?.map(({ cardKey, name, printing, image, shops }, index) => (
           <ResultTile
             key={printing?.scryfallId ?? cardKey}
             name={name}
             printing={printing && `${printing.setCode.toUpperCase()} #${printing.collectorNumber}`}
             image={image}
+            first={index < 2}
             href={`/?${new URLSearchParams({
               ...(typeof q === "string" && { q }),
               mode: live ? "live" : "mock",
@@ -117,6 +119,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
         cards={cards?.map(({ cardKey, name }) => ({ cardKey, name })) ?? []}
         mode={live ? "live" : "mock"}
       />
+      {card && <ContentAhead />}
     </main>
   );
 }

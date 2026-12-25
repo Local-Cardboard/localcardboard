@@ -1,6 +1,5 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
-import { cn } from "../../lib/utils";
 
 const buttonClasses = cva(
   "inline-flex h-11 shrink-0 items-center justify-center px-4 font-semibold whitespace-nowrap transition duration-feedback ease-feedback select-none disabled:bg-surface-sunken disabled:text-content-tertiary motion-safe:active:not-disabled:scale-98",
@@ -28,7 +27,5 @@ type ButtonProps = Omit<ButtonPrimitive.Props, "className" | "style"> &
   };
 
 export function Button({ variant = "primary", inField = false, className, ...props }: ButtonProps) {
-  return (
-    <ButtonPrimitive className={cn(buttonClasses({ variant, inField }), className)} {...props} />
-  );
+  return <ButtonPrimitive className={buttonClasses({ variant, inField, className })} {...props} />;
 }

@@ -1726,6 +1726,7 @@ describe("POST /api/deck with checks in progress", () => {
   it.each([
     ["IPv4", "192.0.2.1", "192.0.2.1"],
     ["IPv6", "2001:0DB8:0:0:0:0:0:1", "2001:db8::1"],
+    ["IPv6 /64", "2001:db8:0:7::1", "2001:db8:0:7:a:b:c:d"],
     ["IPv4-mapped IPv6", "192.0.2.1", "::ffff:c000:201"],
     ["IPv4-mapped dotted IPv6", "::ffff:192.0.2.1", "192.0.2.1"],
   ])(

@@ -18,12 +18,12 @@ import {
   SORTS,
   summary,
 } from "./listings";
+import { area, Loading } from "./loading";
 
 const popup =
   "max-w-[min(320px,calc(100vw-16px))] origin-(--transform-origin) rounded-control border border-border bg-surface-raised text-content-primary shadow-menu transition-[opacity,transform] duration-feedback ease-feedback data-ending-style:opacity-0 data-starting-style:opacity-0 motion-safe:data-ending-style:scale-97 motion-safe:data-starting-style:scale-97";
 const item =
   "flex min-h-11 min-w-45 cursor-pointer items-center gap-2.5 px-3.5 outline-none select-none first:rounded-t-[7px] last:rounded-b-[7px] data-highlighted:bg-surface-raised-hover";
-const area = "rounded-control bg-surface-shops text-content-on-shops";
 const rule = "not-first:border-t not-first:border-content-on-shops/14";
 
 function FilterMenu({ name, title }: { name: FilterName; title: string }) {
@@ -387,23 +387,5 @@ export function Shops() {
         <Loading />
       )}
     </section>
-  );
-}
-
-export function Loading() {
-  return (
-    <div role="status" className={area}>
-      <span className="sr-only">Loading shop stock…</span>
-      {[0, 1, 2].map((row) => (
-        <div
-          key={row}
-          aria-hidden="true"
-          className={`grid gap-2 px-4 py-3 motion-safe:animate-pulse ${row > 0 ? "border-t border-content-on-shops/14" : ""}`}
-        >
-          <span className="h-4.5 w-1/2 rounded-inner bg-content-on-shops/12" />
-          <span className="h-4.5 w-4/5 rounded-inner bg-content-on-shops/12" />
-        </div>
-      ))}
-    </div>
   );
 }

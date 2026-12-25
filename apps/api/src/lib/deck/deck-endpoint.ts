@@ -163,6 +163,20 @@ const badRequest = (message: string) => refuse({ refusal: "bad-request", message
 // Map IPv4 to IPv6 first, so URL gives both spellings of the same address one key.
 const clientAddress = z.union([z.ipv4().transform((ip) => `::ffff:${ip}`), z.ipv6()]);
 
+// One home or phone usually has a whole /64 of IPv6 addresses and can send from any of them,
+// so an IPv6 visitor counts by its first four groups. `address` is as URL writes it.
+function visitorOf(address: string): string {
+  if (address.startsWith("[::ffff:")) return address;
+  const [before = "", after] = address.slice(1, -1).split("::");
+  const groups = before ? before.split(":") : [];
+  if (after !== undefined) {
+    const last = after ? after.split(":") : [];
+    groups.push(...Array<string>(8 - groups.length - last.length).fill("0"), ...last);
+  }
+  const network = groups.slice(0, 4).join(":");
+  return `[${network}::]`;
+}
+
 function deckClient(headers: Headers): string | undefined | Answer {
   const source = process.env.LCB_DECK_CLIENT_SOURCE;
   if (!source) return undefined;
@@ -171,7 +185,7 @@ function deckClient(headers: Headers): string | undefined | Answer {
   } else {
     const address = clientAddress.safeParse(headers.get("CF-Connecting-IP"));
     const key = address.success && URL.parse(`http://[${address.data}]`)?.hostname;
-    if (key) return key;
+    if (key) return visitorOf(key);
     console.error("Deck checks need one valid CF-Connecting-IP from the tunnel");
   }
   return refuse({ refusal: "unavailable", message: "Deck checks are temporarily unavailable" });
