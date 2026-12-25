@@ -63,16 +63,7 @@ flock -n -E 75 9 || {
 [[ ! -d updater-pending ]] || defer 'updater installation pending'
 
 # Each release contains a whole checkout in api/. Service links point directly
-# at its backend, so a switch or rollback also selects the right .next and tools.
-api_directory() {
-  local tool=src/tools/lcb-verify.sh path
-  path=$(git -C "$1" ls-files -- "$tool" "apps/api/$tool") || stop "cannot identify API in $1"
-  case $path in
-    "$tool") echo "$1" ;;
-    "apps/api/$tool") echo "$1/apps/api" ;;
-    *) stop "expected one API checkout in $1" ;;
-  esac
-}
+# at its apps/api, so a switch or rollback also selects the right .next and tools.
 
 # Use a fresh link and rename it on the same filesystem. Keep both targets for rollback.
 point_to() {
@@ -143,9 +134,7 @@ recover() {
 }
 
 finish_verification() (
-  local app
-  app=$(api_directory "$1/api")
-  cd "$app"
+  cd "$1/api/apps/api"
   # An interrupted release from the old updater still uses the default home.
   if [[ -d $1/verify ]]; then export LCB_VERIFY_HOME="$1/verify"; fi
   src/tools/lcb-verify.sh cleanup
@@ -160,8 +149,9 @@ discard_release() {
   if [[ -L previous ]]; then
     fallback=$(realpath -e previous) || stop 'cannot identify the rollback release'
   fi
-  for app in "$dir/api" "$dir/api/apps/api"; do
-    if [[ $app == "$active" || $app == "$fallback" || $app -ef $active || $app -ef $fallback ]]; then
+  # A link to any folder in a release keeps all of it. -ef also finds one whose api/ has moved.
+  for app in "$active" "$fallback"; do
+    if [[ $app/ == "$(realpath -e "$dir")"/* || $app -ef $dir/api || $app -ef $dir/api/apps/api ]]; then
       return 0
     fi
   done
@@ -203,7 +193,7 @@ if [[ -L pending || -L staged ]]; then
 fi
 old=$(realpath -e current)
 old_checkout=$(git -C "$old" rev-parse --show-toplevel)
-[[ $(api_directory "$old_checkout") == "$old" ]] || stop 'current does not point to the API directory'
+[[ $old == "$old_checkout/apps/api" ]] || stop "current must point to a build's apps/api, not $old"
 read -r id served _ <current/.next/lcb-dev-build
 check_current
 if [[ $# == 0 ]]; then refresh_search; fi
@@ -265,7 +255,7 @@ else
   if [[ $# == 0 ]]; then
     ./guard.sh offer "$checkout" "$api" || exit $?
   fi
-  candidate=$(api_directory "$checkout")
+  candidate=$checkout/apps/api
   # Compare the two Git trees even if someone pulls during the build. Only an operator's
   # record of this exact pair of contract blobs releases a change: one line, byte for byte.
   from=$(git -C "$old_checkout" rev-parse --verify "$served:docs/api/contract.ts")
@@ -276,7 +266,6 @@ else
       stop "contract changes need a compatibility check, from $from to $to." \
         'See docs/agents/local-dev.md#check-a-changed-contract'
   fi
-  # Git resolves :./ relative to each API directory, even across a move.
   from=$(git -C "$old" rev-parse --verify "$served:./drizzle")
   to=$(git -C "$candidate" rev-parse --verify "$api:./drizzle")
   # An operator's record says the running build works on the migrated database, so rollback

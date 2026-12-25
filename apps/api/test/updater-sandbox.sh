@@ -52,8 +52,7 @@ guide() { local label=$1; shift; printf '%s\n' "$@" | bash -c "$(block "$label")
 # Stops the script, so a case that no longer reaches its state can't pass for a broken law.
 must() { "$@" || { echo "The case needs: $*" >&2; [[ ! -f log ]] || cat log >&2; exit 1; }; }
 
-mkdir -p api/apps/api api/deploy/dev "$root/bin"
-git -C api mv src drizzle apps/api/
+mkdir -p api/deploy/dev "$root/bin"
 git -C api rm -qf apps/api/drizzle/schema
 migration 20260101000000_a
 # As the real script does, cleaning up before anything was launched succeeds.

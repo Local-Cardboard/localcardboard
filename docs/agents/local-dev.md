@@ -11,7 +11,7 @@ For a held or interrupted updater, [check the upgrade journal and recovery files
 
 The [updater](../../deploy/dev/sync.sh) watches only `Local-Cardboard/localcardboard`.
 Before and after verification it requires a successful `ci.yml` push run for the exact commit and checks that `main` still points to it.
-The updater compares each API directory's `drizzle` tree. Moving it intact is safe. Changes to its contents need [a separate rollout](#release-a-database-change). Changes to the published API contract need [a recorded check](#check-a-changed-contract).
+The updater compares the `apps/api/drizzle` trees. A change needs [a separate rollout](#release-a-database-change). Changes to the published API contract need [a recorded check](#check-a-changed-contract).
 For a backend update, the updater builds and tests a candidate against a disposable database. It checks the dev database for drift without migrating it.
 After switching both services, it checks API health, place lookup, nearby shops and asset health. Health passes if Postgres answers searches while the daemon is behind.
 Every normal run also [refreshes the search daemon](../../deploy/dev/README.md#search-daemon) if installed.
@@ -50,7 +50,7 @@ for unit in lcb-player-api.service lcb-dev-assets.service; do
 done
 ```
 
-The links `current`, `previous` and `pending` each select the API directory of one build. That can be the checkout root or its `apps/api` directory. Use `git -C "$root/current" rev-parse --show-toplevel` to find the repository root.
+The links `current`, `previous` and `pending` each select the `apps/api` directory of one build. If `current` names another folder, updates stop and delete nothing it selects. Use `git -C "$root/current" rev-parse --show-toplevel` to find the repository root.
 Both process directories must resolve to `current`. The stamp's first two fields must match the build ID and Git commit respectively.
 `$root/verified` records the API commit and build ID. It can lag a switch or manual rollback.
 A managed build already serving `main` with a matching receipt needs no restart or rebuild.
@@ -89,7 +89,7 @@ Confirm asset health reports `ok: true` and recheck both process directories.
 The block removes recorded [contract](#check-a-changed-contract) and [database](#release-a-database-change) checks because they were made with the other build. Before you resume, repeat a check that the next release still needs with the build now running.
 Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready to take updates again.
 
-Keep the installed updater when rolling back across layouts. A root-only updater can remove a nested release it fails to recognize. An older updater that expects two commit IDs ignores a one-commit hold and can retry a rejected build.
+Keep the installed updater when you roll back. One from before #1097 can delete a release that runs from `apps/api`. An older updater that expects two commit IDs ignores a one-commit hold and can retry a rejected build.
 If you restore those older scripts, keep the timer disabled and do not start the service until you [install an updater that understands the hold](../../deploy/dev/README.md#upgrade-an-existing-installation).
 
 ## Check a changed contract
@@ -128,7 +128,7 @@ Stop if either object is unavailable, either compiler run fails or the compariso
 ```
 
 **Review meaning even when declarations match.** Compare comments, server behavior and published examples.
-From the repository root, use `git diff "$running" origin/main -- src apps/api/src` with `running` set to the API commit from the active stamp.
+From the repository root, use `git diff "$running" origin/main -- apps/api/src` with `running` set to the API commit from the active stamp.
 Can callers still act on new replies? Can they finish the same action after an API rollback?
 Extra fields are safe only if older consumers tolerate them and newer clients handle their absence.
 Check changed types, missing fields and unfamiliar refusals. Stage incompatible changes and withhold approval if either direction is uncertain.

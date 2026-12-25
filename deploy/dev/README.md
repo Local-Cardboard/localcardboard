@@ -5,12 +5,12 @@ It needs Node 26, Bun, Git, the GitHub CLI with read access to `Local-Cardboard/
 The GitHub CLI must also be able to start a workflow in this repository, which takes the `repo` scope on a classic token or Actions write access on a fine-grained one. See [alert troubleshooting](#troubleshoot-the-linear-alert).
 Start both services from their working directory using their package scripts.
 Hardcoded paths under `./node_modules` can break when Bun installs tools such as `tsx` at the repository root above `apps/api`.
-The original checkout needs a working build stamped by `dev:drift` in the API directory (the repository root or `apps/api`).
+The original checkout needs a working build stamped by `dev:drift` in `apps/api`.
 Keep its commit and tracked files unchanged through the first switch so the updater can restart it on failure.
 
 Run these checks from the repository root. The [upgrade tests](test-upgrade.sh) use a disposable installation and stand-ins for systemd and GitHub.
 The [failure tests](test-sync.sh) use one local repository and stand-ins for CI, builds and services.
-They check both layouts, documentation and web skips, missed backend changes, CI, receipts, holds, contract and migration checks, failed builds, moving branches, rollback and interruption.
+They check documentation and web skips, missed backend changes, CI, receipts, holds, contract and migration checks, failed builds, moving branches, rollback and interruption.
 The [alert tests](test-tell.sh) use a fake journal, Git and GitHub to check dispatch, retries and recovery offline.
 The [search tests](test-search.sh) use stand-ins for the build, database, API and daemon. They check rebuilds, publication, retries and failed builds.
 The upgrade, failure and search scripts can also run one part alone, such as `deploy/dev/test-sync.sh holds`. The API tests run each part as its own test, so a busy machine can't stretch one past its time limit. If you add checks to a part that already takes long, start a new part.
@@ -94,9 +94,7 @@ Run the following in Bash from a clean, separate checkout of the latest API `mai
     fi
   }
   link_once "$(dirname "$(realpath "$(command -v node)")")" "$root/node-bin"
-  api="$HOME/localcardboard"
-  if [[ -x $api/apps/api/src/tools/lcb-verify.sh ]]; then api+=/apps/api; fi
-  link_once "$api" "$root/current"
+  link_once "$HOME/localcardboard/apps/api" "$root/current"
   deploy/dev/sync.sh --check-main "$(git rev-parse HEAD)"
   install -m 700 deploy/dev/{sync.sh,tell.sh,check.sh,check.mjs} "$root/bin/"
   install -m 700 deploy/dev/guard.sh "$root/"

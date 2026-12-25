@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Real Git and release directories, with no network, database or user services.
-# Name a part (recovery, layouts, skips or holds) to run it alone, as the API tests do. Without one,
+# Name a part (recovery, records, skips or holds) to run it alone, as the API tests do. Without one,
 # all four run on the same releases, each where the last left off.
 set -euo pipefail
 part=${1:-all}
-[[ $part =~ ^(all|recovery|layouts|skips|holds)$ ]] || { echo "Unknown part $part"; exit 2; }
+[[ $part =~ ^(all|recovery|records|skips|holds)$ ]] || { echo "Unknown part $part"; exit 2; }
 runs() { [[ $part == all || $part == "$1" ]]; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 sandbox=$(mktemp -d)
@@ -13,7 +13,7 @@ export HOME="$sandbox" PATH="$sandbox/bin:$PATH" GIT_CONFIG_NOSYSTEM=1
 export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL="$sandbox/.gitconfig"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export root="$HOME/.local/share/localcardboard/dev"
-mkdir -p "$root" "$HOME/bin" "$HOME/api/docs/api" "$HOME/api/src/tools" "$HOME/api/drizzle"
+mkdir -p "$root" "$HOME/bin" "$HOME/api/docs/api" "$HOME"/api/apps/api/{src/tools,drizzle}
 # The user can put the large builds on another disk.
 mv "$root" "$HOME/dev-storage"
 ln -sT "$HOME/dev-storage" "$root"
@@ -28,14 +28,13 @@ git config --global maintenance.auto false
 git init -qb main api
 git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard.git
 commit() { git -C api add . && git -C api commit -qm "$1"; }
-echo schema > api/drizzle/schema
+echo schema >api/apps/api/drizzle/schema
 echo contract > api/docs/api/contract.ts
-cat >api/src/tools/lcb-verify.sh <<'SH'
+cat >api/apps/api/src/tools/lcb-verify.sh <<'SH'
 #!/bin/sh
 set -eu
 here_p=$(pwd -P)
-if [ -d .git ]; then checkout=$here_p; else checkout=${here_p%/apps/api}; fi
-[ -d "$checkout/.git" ] || checkout=$(git rev-parse --show-toplevel)
+checkout=${here_p%/apps/api}
 [ -d drizzle ]
 [ -f "$checkout/installed" ]
 [ "${LCB_VERIFY_HOME:-}" = "${checkout%/api}/verify" ] || { echo 'wrong verification home'; exit 1; }
@@ -76,13 +75,14 @@ if [ "$1" = run ] && [ "$2" = build ]; then
   echo "built $head_sha hash" >.next/lcb-dev-build
 fi
 SH
-chmod +x api/src/tools/lcb-verify.sh
+chmod +x api/apps/api/src/tools/lcb-verify.sh
 commit base
 cp -R api bootstrap
-mkdir bootstrap/.next
-echo first >bootstrap/.next/BUILD_ID
-echo "first $(git -C api rev-parse HEAD) hash" >bootstrap/.next/lcb-dev-build
-ln -s "$HOME/bootstrap" "$root/current"
+export bootstrap="$HOME/bootstrap/apps/api"
+mkdir "$bootstrap/.next"
+echo first >"$bootstrap/.next/BUILD_ID"
+echo "first $(git -C api rev-parse HEAD) hash" >"$bootstrap/.next/lcb-dev-build"
+ln -s "$bootstrap" "$root/current"
 
 cat >bin/journalctl <<'SH'
 #!/bin/sh
@@ -147,7 +147,7 @@ if [ -f "$HOME/move-live" ]; then git -C "$HOME/api" commit -q --allow-empty -m 
 # fail-live fails every build but the one it names, or the first checkout when it is empty.
 [ ! -f "$HOME/fail-live" ] && exit 0
 IFS= read -r good <"$HOME/fail-live" || good=
-[ "$(realpath "$root/current")" = "${good:-$HOME/bootstrap}" ]
+[ "$(realpath "$root/current")" = "${good:-$bootstrap}" ]
 SH
 cat >bin/curl <<'SH'
 #!/bin/sh
@@ -248,9 +248,9 @@ for contents in '' "$offered" "$offered $offered" $'bad\n' "$offered"$'\nextra\n
 done
 rm "$root/failed"
 [[ ! -s restarts ]]
-echo wrong >bootstrap/.next/BUILD_ID
+echo wrong >"$bootstrap/.next/BUILD_ID"
 refuse 'unexpected build ID'
-echo first >bootstrap/.next/BUILD_ID
+echo first >"$bootstrap/.next/BUILD_ID"
 echo different >api/docs/api/contract.ts
 commit incompatible
 from=$(git -C bootstrap rev-parse HEAD:docs/api/contract.ts)
@@ -284,10 +284,10 @@ refuse 'checkout differs from the running build'
 git -C bootstrap switch -q --detach "$original"
 echo contract >api/docs/api/contract.ts
 commit restore
-echo changed >api/drizzle/schema
+echo changed >api/apps/api/drizzle/schema
 commit migration
 refuse 'database changes'
-echo schema >api/drizzle/schema
+echo schema >api/apps/api/drizzle/schema
 commit restored
 touch fail-build
 refuse 'build failed'
@@ -320,11 +320,11 @@ bin/sync.sh --check
 [[ ! -s restarts && ! -e $root/verified ]]
 # The initial checkout can already serve the right commit, outside the release directory.
 git -C bootstrap pull -q --ff-only "$HOME/api" main
-echo "first $(git -C api rev-parse HEAD) hash" >bootstrap/.next/lcb-dev-build
+echo "first $(git -C api rev-parse HEAD) hash" >"$bootstrap/.next/lcb-dev-build"
 touch fail-live
 refuse 'Restoring'
 check_alert failure
-[[ $(wc -l <restarts) == 2 && $(tail -1 restarts) == "$HOME/bootstrap" && ! -e $root/verified ]]
+[[ $(wc -l <restarts) == 2 && $(tail -1 restarts) == "$bootstrap" && ! -e $root/verified ]]
 rm fail-live
 api=$(git -C api rev-parse HEAD)
 [[ $(cat "$root/failed") == "$api" ]]
@@ -352,8 +352,8 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 grep -q 'cannot identify the active release' log
 rm fail-path bin/realpath
 first=$(realpath "$root/current")
-[[ -f ${first%/api}/verify/evidence ]]
-[[ -d $first && $first != "$HOME/bootstrap" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
+[[ -f ${first%/api/apps/api}/verify/evidence ]]
+[[ -d $first && $first != "$bootstrap" && $(realpath "$root/previous") == "$bootstrap" ]]
 [[ ! -e $root/failed ]]
 bin/sync.sh
 [[ -d $first && $(realpath "$root/current") == "$first" && ! -L $root/staged ]]
@@ -378,12 +378,12 @@ rm "$root/contract-checked"
 
 # Simulate an abrupt stop just after switching, then a run without GitHub access.
 abandoned=$(mktemp -d "$(realpath "$root")/release.XXXXXXXX")
-mkdir "$abandoned/api"
+mkdir -p "$abandoned/api/apps/api"
 git -C api commit -q --allow-empty -m interrupted
 echo "$(git -C api rev-parse HEAD) $legacy" >"$root/failed"
 ln -sT "$abandoned" "$root/staged"
 ln -sT "$first" "$root/pending"
-ln -sfnT "$abandoned/api" "$root/current"
+ln -sfnT "$abandoned/api/apps/api" "$root/current"
 if bin/sync.sh --check >log 2>&1; then exit 1; fi
 [[ -L $root/pending && $(wc -l <restarts) == 5 ]]
 mv api offline
@@ -393,14 +393,14 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 grep -q 'holding a failed release' log
 [[ ! -L $root/pending && $(tail -1 restarts) == "$first" && $(wc -l <restarts) == 6 ]]
 [[ ! -e $abandoned && ! -L $root/staged ]]
-[[ $(realpath "$root/current") == "$first" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
+[[ $(realpath "$root/current") == "$first" && $(realpath "$root/previous") == "$bootstrap" ]]
 
 # No switch at all if the next receipt cannot be staged.
 mkdir "$root/verified.next"
 git -C api commit -q --allow-empty -m update
 if bin/sync.sh >log 2>&1; then exit 1; fi
 rmdir "$root/verified.next"
-[[ $(realpath "$root/current") == "$first" && $(realpath "$root/previous") == "$HOME/bootstrap" ]]
+[[ $(realpath "$root/current") == "$first" && $(realpath "$root/previous") == "$bootstrap" ]]
 [[ $(wc -l <restarts) == 6 ]]
 # Nothing links to the release of an update that was killed as it began. The next one deletes it.
 mkdir -p "$root/release.leftover/api"
@@ -424,7 +424,7 @@ bin/sync.sh | grep 'Only web or documentation changes'
 rm "$root/observed"
 fi
 
-if [[ $part == layouts ]]; then
+if [[ $part == records ]]; then
   # Start with two checked releases. Later counts include the restarts recovery makes first.
   printf 'recovery\n%.0s' {1..6} >restarts
   for n in 1 2; do
@@ -434,26 +434,8 @@ if [[ $part == layouts ]]; then
   done
 fi
 
-if runs layouts; then
-# Move the API, leaving the published contract in the repository root.
+if runs records; then
 before=$(realpath "$root/current")
-mkdir -p api/apps/api
-cp -R api/src api/apps/api/
-commit ambiguous
-refuse 'expected one API checkout'
-git -C api rm -qr src
-git -C api mv drizzle apps/api/
-echo changed >api/apps/api/drizzle/schema
-commit migration
-refuse 'database changes need a separate rollout'
-[[ $(realpath "$root/current") == "$before" && $(wc -l <restarts) == 8 ]]
-echo schema >api/apps/api/drizzle/schema
-commit move
-touch fail-candidate
-refuse 'candidate failed'
-[[ ! -e disposable && ! -L $root/staged ]]
-rm fail-candidate
-
 # A recorded check releases a contract change. A dry run keeps the record, and the switch uses it up.
 from=$(git -C api rev-parse HEAD:docs/api/contract.ts)
 echo checked >api/docs/api/contract.ts
@@ -466,7 +448,7 @@ bin/sync.sh --check
 # A failed switch goes back and keeps the record for the retry.
 echo "$before" >fail-live
 refuse Restoring
-[[ $(tail -2 restarts | head -1) == */api/apps/api && $(cat running) == "$before" ]]
+[[ $(tail -2 restarts | head -1) != "$before" && $(cat running) == "$before" ]]
 [[ -f $root/contract-checked && $(realpath "$root/current") == "$before" ]]
 [[ ! -L $root/pending && ! -L $root/staged ]]
 rm fail-live "$root/failed"
@@ -493,17 +475,17 @@ rm -r "$root/verified"
 bin/sync.sh
 [[ -f $root/verified && ! -e $root/failed ]]
 [[ $(wc -l <restarts) == 13 ]]
-first_nested=$(realpath -e "$root/current")
-[[ $first_nested == */api/apps/api && $(realpath -e "$root/previous") == "$before" ]]
+fallback=$(realpath -e "$root/current")
+[[ $(realpath -e "$root/previous") == "$before" ]]
 bin/sync.sh | grep 'Already serving'
-echo wrong >"$first_nested/.next/BUILD_ID"
+echo wrong >"$fallback/.next/BUILD_ID"
 refuse 'unexpected build ID'
-echo built >"$first_nested/.next/BUILD_ID"
-git -C api commit -q --allow-empty -m nested
+echo built >"$fallback/.next/BUILD_ID"
+git -C api commit -q --allow-empty -m next
 bin/sync.sh
 before=$(realpath -e "$root/current")
-[[ $before == */api/apps/api && $before != "$first_nested" ]]
-[[ $(realpath -e "$root/previous") == "$first_nested" && $(wc -l <restarts) == 14 ]]
+[[ $before != "$fallback" ]]
+[[ $(realpath -e "$root/previous") == "$fallback" && $(wc -l <restarts) == 14 ]]
 
 # A recorded check releases a database change, but only once its migrations are applied.
 from=$(git -C api rev-parse HEAD:apps/api/drizzle)
@@ -548,22 +530,22 @@ bin/sync.sh --check
 # A failed switch goes back to the build that was running and keeps the record for the retry.
 echo "$before" >fail-live
 refuse Restoring
-[[ $(cat running) == "$before" && $(realpath -e "$root/previous") == "$first_nested" ]]
+[[ $(cat running) == "$before" && $(realpath -e "$root/previous") == "$fallback" ]]
 [[ -f $root/migration-checked && $(wc -l <restarts) == $((switches+2)) ]]
 rm fail-live "$root/failed"
 bin/sync.sh
 [[ ! -e $root/migration-checked && $(realpath -e "$root/previous") == "$before" ]]
 [[ $(git -C "$root/current" rev-parse HEAD:./drizzle) == "$to" ]]
 rm applied
-first_nested=$before
+fallback=$before
 before=$(realpath -e "$root/current")
 # The later counts leave these switches out.
 head -n "$switches" restarts >kept
 mv kept restarts
 
 # An unhealthy asset service rolls both services back. The legacy hold survives a retry.
-git -C api mv apps/api/{src,drizzle} .
-commit return
+echo unhealthy >"$endpoint"
+commit unhealthy
 touch fail-assets
 refuse Restoring
 check_alert failure
@@ -572,24 +554,23 @@ echo "$(git -C api rev-parse HEAD) $legacy" >"$root/failed"
 refuse 'holding a failed release'
 [[ $(wc -l <restarts) == 16 && $(cat running) == "$before" ]]
 
-# A killed update left the root build selected. Restore the nested build offline.
+# A killed update left its own build selected. Restore the one before it offline.
 abandoned=$(mktemp -d "$(realpath "$root")/release.XXXXXXXX")
 cp -R bootstrap "$abandoned/api"
 ln -sT "$abandoned" "$root/staged"
 ln -sT "$before" "$root/pending"
-ln -sfnT "$abandoned/api" "$root/current"
+ln -sfnT "$abandoned/api/apps/api" "$root/current"
 mv api offline
 if bin/sync.sh >log 2>&1; then exit 1; fi
 mv offline api
 [[ $(cat running) == "$before" && $(realpath -e "$root/current") == "$before" ]]
 [[ ! -L $root/pending && ! -L $root/staged && ! -d $abandoned && -f $root/failed ]]
-[[ $(realpath -e "$root/previous") == "$first_nested" && $(wc -l <restarts) == 17 ]]
+[[ $(realpath -e "$root/previous") == "$fallback" && $(wc -l <restarts) == 17 ]]
 
 git -C api commit -q --allow-empty -m retry
 bin/sync.sh
-[[ $(realpath -e "$root/current") == "$(git -C "$root/current" rev-parse --show-toplevel)" ]]
 [[ $(wc -l <restarts) == 18 && ! -e $root/failed ]]
-[[ $(realpath -e "$root/previous") == "$before" && ! -d $first_nested ]]
+[[ $(realpath -e "$root/previous") == "$before" && ! -d $fallback ]]
 
 # A checked web change keeps the deployed identity and rollback target. Dry
 # runs, red CI, failed health and a race with main cannot cache a comparison.
@@ -646,27 +627,46 @@ refuse 'build failed'
 rm fail-build
 echo "$served built" >"$root/verified"
 
-# A pure move needs no approval. Both builds remain usable for a manual rollback.
-before=$(realpath -e "$root/current")
-git -C api rm -q apps/web/app/style.css
-mkdir -p api/apps/api
-git -C api mv src drizzle apps/api/
-commit move
-bin/sync.sh
-[[ $(cat running) == */api/apps/api && $(realpath -e "$root/previous") == "$before" ]]
-[[ $(cat "$root/verified") == "$(git -C api rev-parse HEAD) built" && $(wc -l <restarts) == 19 ]]
 [[ $(find -H "$root" -maxdepth 1 -type d -name 'release.*' | wc -l) == 2 ]]
+
+# A link to another folder of a release, such as an old build with its API at the root, still
+# keeps that release, even when its api/ alone has moved elsewhere. The updater cleans up around
+# it, then stops if it is the running build.
+for state in 'previous here api' 'previous moved api' 'previous moved api/apps/api' \
+  'current here api' 'current moved api'; do
+  read -r link place folder <<<"$state"
+  target=$(realpath -e "$root/$link")
+  release=${target%/api/apps/api}
+  if [[ $place == moved ]]; then
+    mv -T "$release/api" "$sandbox/moved"
+    ln -sT "$sandbox/moved" "$release/api"
+  fi
+  mkdir -p "$root/release.leftover/api"
+  ln -sfnT "$release/$folder" "$root/$link"
+  ln -sT "$root/release.leftover" "$root/staged"
+  if [[ $link == current ]]; then
+    refuse "current must point to a build's apps/api"
+  else
+    bin/sync.sh | grep 'Already checked main'
+  fi
+  [[ -d $target && ! -e $root/release.leftover && ! -L $root/staged ]]
+  if [[ $place == moved ]]; then
+    rm "$release/api"
+    mv -T "$sandbox/moved" "$release/api"
+  fi
+  ln -sfnT "$target" "$root/$link"
+done
+[[ $(wc -l <restarts) == 18 && $(cat running) == "$active" ]]
 fi
 
 if [[ $part == skips || $part == holds ]]; then
-  # Start from a nested build with a root one behind it, and count the earlier restarts.
-  printf 'earlier\n%.0s' {1..18} >restarts
+  # Start from a checked release with another build behind it, and count the earlier restarts.
+  printf 'earlier\n%.0s' {1..17} >restarts
   before=$(realpath -e "$root/current")
-  mkdir -p "$web" api/docs api/apps/api
+  mkdir -p "$web" api/docs
   echo start >"$web/start.tsx"
   echo start >api/docs/architecture.md
-  git -C api mv src drizzle apps/api/
-  commit move
+  commit start
   bin/sync.sh
 fi
 
@@ -700,7 +700,7 @@ if bin/sync.sh >log 2>&1; then exit 1; fi
 [[ ! -e fail-assets && $(cat "$root/observed") != "$(git -C api rev-parse HEAD) $served built" ]]
 bin/sync.sh
 [[ $(cat "$root/observed") == "$(git -C api rev-parse HEAD) $served built" ]]
-[[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 19 ]]
+[[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 18 ]]
 echo more >>api/README.md
 mkdir -p "$web"
 echo page >"$web/page.tsx"
@@ -709,7 +709,7 @@ bin/sync.sh
 [[ $(cat "$root/observed") == "$(git -C api rev-parse HEAD) $served built" ]]
 [[ $(cat "$root/verified") == "$served built" && $(cat running) == "$active" ]]
 [[ $(realpath -e "$root/previous") == "$before" && $(realpath -e "$root/current") == "$active" ]]
-[[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 19 ]]
+[[ $(wc -l <builds) == "$count" && $(wc -l <restarts) == 18 ]]
 echo new >"$endpoint"
 commit missed
 echo update >>api/README.md
@@ -862,4 +862,4 @@ if [[ $part != all ]]; then
   echo "Passed the $part checks."
   exit 0
 fi
-echo 'Passed both layouts, web and documentation skips, search refreshes, immediate alerts, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'
+echo 'Passed web and documentation skips, search refreshes, immediate alerts, missed and mixed changes, CI, contract, migration, build, moving main, dry run, rollback, holds, recovery, retry and retention checks.'
