@@ -179,7 +179,7 @@ function chooseChecks(
   const typegen: string[] = [];
   if (code) {
     const args = ["check", "--no-script"];
-    // API proof tests import website modules (e.g. loadCard, listingsOf), so web-only pushes
+    // API proof tests import website modules (e.g. loadCard), so web-only pushes
     // still run API typegen and typecheck (~0.3 s) while lint and knip stay scoped to apps/web.
     if (checkApi || checkWeb) {
       typegen.push(apiDir || ".");

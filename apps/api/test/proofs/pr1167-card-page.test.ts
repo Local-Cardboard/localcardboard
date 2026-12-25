@@ -134,12 +134,12 @@ describe("a card page's listings", () => {
     ),
   ).map((line, i) => ({
     ...line,
-    price: [null, "0.01", "12.50"][i % 3],
+    // Moves on by one every three lines, so a price never goes with a language.
+    price: [null, "0.01", "12.50"][(i + Math.floor(i / 3)) % 3],
     source: i % 4 === 0 ? "made-up" : "test",
   }));
 
-  // The website shows one or the other, and builds the listings of a printing off the first
-  // page from its shops (apps/web/app/card-details/listings.ts).
+  // A client can show one or the other.
   async function expectSameTwice(query: string, printings = PRINTINGS) {
     let same: CardFound["printings"][number]["listings"] = [];
     for (const printing of printings) {

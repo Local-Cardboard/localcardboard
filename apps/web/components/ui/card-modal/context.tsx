@@ -14,6 +14,11 @@ import {
 
 export type ShopContact = { phone: string | null; address: string };
 
+/** A printing in the modal's list. The API also sends its listings, which the website doesn't use. */
+export type ModalPrinting = Omit<PrintingSummary, "listings">;
+/** What the API sends for one card, with that list. */
+export type CardDetails = Omit<CardFound, "printings"> & { printings: ModalPrinting[] };
+
 export type CardModalProps = {
   /** Shown until the card's own details arrive. */
   name?: string;
@@ -21,9 +26,9 @@ export type CardModalProps = {
    * The last details that loaded. They can belong to the printing the player just left, so the
    * card stays readable while the next one loads.
    */
-  details?: CardFound;
+  details?: CardDetails;
   /** Every printing loaded so far. */
-  printings: PrintingSummary[];
+  printings: ModalPrinting[];
   /** There are printings still to load. */
   more?: boolean;
   /** Load more printings. */
@@ -78,7 +83,7 @@ type Face = Pick<
 >;
 
 /** The faces one picture shows. A split card has two on its only side. */
-function facesOn({ card, printing, faces }: CardFound, side: number): Face[] {
+function facesOn({ card, printing, faces }: CardDetails, side: number): Face[] {
   if (faces.length === 0) {
     return [{ ...card, artist: printing.artist, flavorText: printing.flavorText }];
   }
@@ -86,7 +91,7 @@ function facesOn({ card, printing, faces }: CardFound, side: number): Face[] {
   return faces.slice(printing.images[side]?.face, printing.images[side + 1]?.face);
 }
 
-function useModal(props: CardModalProps & { details: CardFound }) {
+function useModal(props: CardModalProps & { details: CardDetails }) {
   const { details, printing, printings } = props;
   const [filters, setFilters] = useState(NO_FILTERS);
   // Only ever runs in the browser, because the modal renders in a portal.
@@ -130,7 +135,7 @@ const Context = createContext<ReturnType<typeof useModal> | null>(null);
 export function CardProvider({
   children,
   ...props
-}: CardModalProps & { details: CardFound; children: ReactNode }) {
+}: CardModalProps & { details: CardDetails; children: ReactNode }) {
   return <Context value={useModal(props)}>{children}</Context>;
 }
 

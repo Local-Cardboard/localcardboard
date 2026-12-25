@@ -33,14 +33,12 @@ import { z } from "zod";
 import type { CardFound } from "@localcardboard/contracts";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/client";
-import { conditions, finishes } from "@/db/schema";
 import { loadShops } from "@/db/shops";
 import { deckRequest, deckSubmissionHeaders, placesRequest, RESPONSES } from "@/lib/contract";
 import { STOCK_ALERT_DIRECTORY } from "@/lib/stock-alert-file";
 import { apiBin } from "@/tools/api-paths";
 import { checkStock } from "@/tools/check-stock";
 import { migrationStatus } from "@/tools/migration-status";
-import { listingsOf } from "../../../web/app/card-details/listings";
 import {
   hasRealPostgres,
   openTestDatabase,
@@ -49,7 +47,7 @@ import {
   type TestDatabase,
 } from "../db";
 import { onLinux } from "../linux-only";
-import { loadPrintings, searchLine, testArea, testShops } from "../search-fixtures";
+import { loadPrintings, searchLine, testShops } from "../search-fixtures";
 import { createDatabase, dropDatabase, workerDatabaseUrl } from "../worker-databases";
 
 const full = process.env.LCB_PROOFS === "full";
@@ -550,29 +548,5 @@ describe("a card's reply", () => {
       }
     }
     expect(links).toBe(full ? 300 : 100);
-  });
-
-  // Every finish, condition and three languages at every shop, in stock and not, with and without
-  // a price. Both lists sort by facts of one line, so one reply settles the order of each pair.
-  it("lists a printing's stock as the website does from the printing's shops", async () => {
-    await database.rows(sql`
-      INSERT INTO stock_line (shop_id, scryfall_id, finish, condition, lang, in_stock, shop_price, source)
-      SELECT shop.id, ${printing}::uuid, finish, condition, lang,
-        (shop.id + length(finish || condition || lang)) % 4 <> 0,
-        CASE WHEN length(finish || condition) % 3 <> 0 THEN 1.50 END,
-        CASE WHEN length(condition) % 2 = 0 THEN 'made-up' ELSE 'test' END
-      FROM shop, unnest(${sql.param([...finishes])}::text[]) AS finish,
-        unnest(${sql.param([...conditions])}::text[]) AS condition,
-        unnest(ARRAY['en', 'ja', 'de']) AS lang`);
-    const { lat, lng } = testArea.place;
-    const near = { place: `${lat},${lng}`, miles: String(testArea.miles) };
-    for (const [area, shops] of [[{}, 3] as const, [near, 2] as const]) {
-      const reply = (await ask(cardKey, area)) as CardFound;
-      const entry = reply.printings.find(({ scryfallId }) => scryfallId === printing)!;
-      expect(entry.listings.length).toBeGreaterThan(shops * 20);
-      expect(entry.listings).toEqual(listingsOf(reply.shops));
-      expect(reply.shops).toHaveLength(shops);
-      expect(entry.shopCount).toBe(shops);
-    }
   });
 });
