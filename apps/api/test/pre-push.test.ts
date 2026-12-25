@@ -212,9 +212,12 @@ describe("the pre-push hook", () => {
       expect(webOnly.status, webOnly.stdout + webOnly.stderr).toBe(0);
       expect(webOnly.started).toEqual(
         [
+          "bun check --no-script",
+          "bun check --no-script --project apps/api",
           "bun check --no-script --project apps/web",
           "knip --no-progress --workspace apps/web",
           "knip --production --no-progress --workspace apps/web",
+          "next typegen apps/api",
           "next typegen apps/web",
           "oxfmt --check --no-error-on-unmatched-pattern apps/web/app/page.tsx",
           "oxlint --type-aware --max-warnings 0 apps/web",

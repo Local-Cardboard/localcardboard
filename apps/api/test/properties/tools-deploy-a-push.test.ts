@@ -197,7 +197,7 @@ function commandsFor(changed: string[] | "all", present: string[], web: boolean)
   if (code) {
     const workspace = apiOnly ? " --workspace !apps/web" : webOnly ? " --workspace apps/web" : "";
     commands.push(`knip --no-progress${workspace}`, `knip --production --no-progress${workspace}`);
-    if (checkApi) {
+    if (checkApi || checkWeb) {
       commands.push(
         "next typegen apps/api",
         "bun check --no-script",

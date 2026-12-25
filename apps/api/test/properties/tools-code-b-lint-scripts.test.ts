@@ -160,7 +160,8 @@ describe("a page's route types, which the lint rules about promises need", SLOW,
         else if (path.startsWith("apps/api/")) api = true;
         else return APPS;
       }
-      return APPS.filter((app) => (app === "apps/api" ? api : web));
+      // Web-only pushes also run API typegen + typecheck because API proof tests import apps/web.
+      return web ? APPS : api ? ["apps/api"] : [];
     };
     fc.assert(
       fc.property(
