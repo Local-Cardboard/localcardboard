@@ -1,8 +1,8 @@
 import type { CardFound } from "@localcardboard/contracts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
 import { askApi } from "./ask-api";
-import { found, gone, openCardOnce } from "./tiny-browser";
+import { found, gone, openCard, openCardOnce } from "./tiny-browser";
 
 describe("a card opened from a link", () => {
   // Search syntax has no escape for a quote mark. A reversible printing's name repeats a face, so
@@ -88,6 +88,22 @@ describe("a card opened from a link", () => {
 });
 
 describe("the printing a player chose", () => {
+  // Result tiles link to a printing, so a wait there would slow down every card opened.
+  it("is asked for at once when a card opens, and once the player stops when they step", async () => {
+    const page = await openCard("/?card=bolt&printing=a");
+    onTestFinished(page.close);
+    await page.wait(40);
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a"]);
+    page.asked[0]!.answer(found("a", ["a", "b", "c", "d"]));
+    await page.wait();
+    for (const id of ["b", "c", "d"]) {
+      page.shown().onPrintingChange(id);
+      await page.wait(40);
+    }
+    await page.wait(80);
+    expect(page.asked.map(({ printing }) => printing)).toEqual(["a", "d"]);
+  });
+
   // React stops the last request only after it has drawn the new choice.
   it("stays chosen when the last one's reply arrives as they swipe on", async () => {
     const page = await openCardOnce("/?card=bolt&printing=a", { strip: true });
