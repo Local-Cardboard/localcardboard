@@ -76,8 +76,20 @@ model_for() {
 
 tlc() {
   local dir=$1 config=$2 out=$3
-  (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto \
+  (cd "$dir" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -cleanup \
     -metadir "$dir/states" -config "$config" "$(model_for "$config")") >"$out" 2>&1 || true
+}
+
+scratch_root() {
+  if [ -n "${TMPDIR:-}" ]; then
+    echo "$TMPDIR"
+  elif [ -d /var/tmp ] && [ -w /var/tmp ] &&
+    [ "$(stat -f -c %T /tmp 2>/dev/null || true)" = tmpfs ] &&
+    [ "$(stat -f -c %T /var/tmp 2>/dev/null || true)" != tmpfs ]; then
+    echo /var/tmp
+  else
+    echo /tmp
+  fi
 }
 
 scratch_copy() {
@@ -90,8 +102,8 @@ scratch_copy() {
 passed() { grep -q "Model checking completed. No error has been found." "$1"; }
 first_result() { grep -E '^Error: |No error has been found' "$1" | head -1 || true; }
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/verify-search-fallback.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d "$(scratch_root)/verify-search-fallback.XXXXXX")
+trap 'rm -rf "$work"' EXIT INT TERM
 install_tools
 [ "${1:-}" != "--install" ] || exit 0
 
