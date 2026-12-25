@@ -127,6 +127,13 @@ regexes = [
 ]
 paths = ['''^(apps/api/)?test/search-outage\.test\.ts$''']
 
+[[rules.allowlists]]
+description = "The outage tests connect to a stand-in TCP server on 127.0.0.1 that refuses each Postgres login or statement, using the same made-up test password."
+condition = "AND"
+regexTarget = "line"
+regexes = ['''^\s*await work\(`postgresql://lcb:s3cret@127\.0\.0\.1:\$\{port\}/lcb_private`\);$''']
+paths = ['''^apps/api/test/search-outage\.test\.ts$''']
+
 # No entry for postgres://localcardboard:x@, which test/search-stock.test.ts held until b5ecacf:
 # gitleaks' own allowlist already passes a password that is one letter, or one letter repeated.
 
