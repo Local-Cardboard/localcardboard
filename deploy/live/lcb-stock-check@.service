@@ -16,4 +16,6 @@ StateDirectoryMode=0700
 ExecStart=/usr/local/bin/node --import tsx src/tools/check-stock.ts %i ${FIRST_DAY}
 # A stuck check ends before the next one is due.
 TimeoutStartSec=4min
+# tsx runs whatever compiled code it finds in /tmp, where another account on the server could put some.
+PrivateTmp=yes
 UMask=0077
