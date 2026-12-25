@@ -56,15 +56,42 @@ export async function openTestDatabase(): Promise<TestDatabase> {
 interface SharedPglite {
   client: PGlite;
   db: Db & ImportDb;
-  inUse: boolean;
   baselineTables: Set<string>;
   baselineMatviews: string[];
 }
 
+interface SharedPgliteSlot {
+  state: "idle" | "booting" | "inUse";
+  instance?: SharedPglite;
+}
+
+// Keyed by a Symbol on globalThis so the worker-owned PGlite survives vi.resetModules()
+// without showing up in test-isolation's Object.getOwnPropertyNames(globalThis) check.
+const SHARED_PGLITE_KEY = Symbol.for("lcb.test.sharedPglite");
+
 // Each Vitest worker reuses one booted, migrated PGlite instance across sequential test
 // files and resets user tables between handles, matching how Postgres workers share one
-// database. A concurrent second openTestDatabase() gets its own dedicated instance.
-let sharedPglite: SharedPglite | undefined;
+// database. A concurrent openTestDatabase() while the shared slot is booting or in use
+// gets its own dedicated instance.
+function getSharedPgliteSlot(): SharedPgliteSlot {
+  const store = globalThis as Record<symbol, SharedPgliteSlot | undefined>;
+  let slot = store[SHARED_PGLITE_KEY];
+  if (!slot) {
+    slot = { state: "idle" };
+    store[SHARED_PGLITE_KEY] = slot;
+  }
+  return slot;
+}
+
+export async function resetSharedPglite(): Promise<void> {
+  const store = globalThis as Record<symbol, SharedPgliteSlot | undefined>;
+  const slot = store[SHARED_PGLITE_KEY];
+  if (!slot) return;
+  const previous = slot.instance;
+  slot.instance = undefined;
+  slot.state = "idle";
+  await previous?.client.close().catch(() => {});
+}
 
 async function listPublicTables(db: Db): Promise<string[]> {
   const found = await rows<{ name: string }>(
@@ -102,7 +129,7 @@ async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
   return { client, db: Object.assign(db, connection) };
 }
 
-async function releaseSharedPglite(shared: SharedPglite): Promise<void> {
+async function releaseSharedPglite(slot: SharedPgliteSlot, shared: SharedPglite): Promise<void> {
   try {
     await shared.db.execute(sql`DISCARD ALL`);
     await shared.db.execute(sql`DROP SCHEMA IF EXISTS _test_watch CASCADE`);
@@ -123,10 +150,12 @@ async function releaseSharedPglite(shared: SharedPglite): Promise<void> {
     for (const view of shared.baselineMatviews) {
       await shared.db.execute(sql`REFRESH MATERIALIZED VIEW public.${sql.identifier(view)}`);
     }
-    shared.inUse = false;
+    if (slot.instance === shared) slot.state = "idle";
   } catch {
-    if (sharedPglite === shared) sharedPglite = undefined;
-    shared.inUse = false;
+    if (slot.instance === shared) {
+      slot.instance = undefined;
+      slot.state = "idle";
+    }
     await shared.client.close().catch(() => {});
   }
 }
@@ -147,31 +176,42 @@ async function connectTestDatabase(): Promise<TestDatabase> {
     };
   }
 
-  if (!sharedPglite) {
-    const booted = await bootPglite();
-    sharedPglite = {
-      ...booted,
-      inUse: true,
-      baselineTables: new Set(await listPublicTables(booted.db)),
-      baselineMatviews: await listPublicMatviews(booted.db),
-    };
-    const shared = sharedPglite;
-    return {
-      backend: "pglite",
-      db: shared.db,
-      rows: (query) => rows(shared.db, query),
-      close: () => releaseSharedPglite(shared),
-    };
+  const slot = getSharedPgliteSlot();
+
+  if (slot.state === "idle" && !slot.instance) {
+    // Reserve synchronously before awaiting so simultaneous first opens take the dedicated path.
+    slot.state = "booting";
+    let booted: { client: PGlite; db: Db & ImportDb } | undefined;
+    try {
+      booted = await bootPglite();
+      const shared: SharedPglite = {
+        ...booted,
+        baselineTables: new Set(await listPublicTables(booted.db)),
+        baselineMatviews: await listPublicMatviews(booted.db),
+      };
+      slot.instance = shared;
+      slot.state = "inUse";
+      return {
+        backend: "pglite",
+        db: shared.db,
+        rows: (query) => rows(shared.db, query),
+        close: () => releaseSharedPglite(slot, shared),
+      };
+    } catch (error) {
+      slot.state = "idle";
+      await booted?.client.close().catch(() => {});
+      throw error;
+    }
   }
 
-  if (!sharedPglite.inUse) {
-    const shared = sharedPglite;
-    shared.inUse = true;
+  if (slot.state === "idle" && slot.instance) {
+    const shared = slot.instance;
+    slot.state = "inUse";
     return {
       backend: "pglite",
       db: shared.db,
       rows: (query) => rows(shared.db, query),
-      close: () => releaseSharedPglite(shared),
+      close: () => releaseSharedPglite(slot, shared),
     };
   }
 

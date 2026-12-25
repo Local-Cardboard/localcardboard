@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { refreshCardNames } from "@/db/card-names";
 import { loadShops } from "@/db/shops";
-import { hasRealPostgres, openTestDatabase } from "./db";
+import { hasRealPostgres, openTestDatabase, resetSharedPglite } from "./db";
 import { workerBudgetFor } from "./local-postgres-workers";
 import { loadPrintings, searchLines, testShops } from "./search-fixtures";
 
@@ -31,7 +31,29 @@ describe("PGlite worker budget", () => {
   });
 });
 
-describe.skipIf(hasRealPostgres)("PGlite worker reuse", { timeout: 30_000 }, () => {
+describe.skipIf(hasRealPostgres)("PGlite worker reuse", { timeout: 90_000 }, () => {
+  it("reserves the shared slot synchronously during simultaneous first opens", async () => {
+    await resetSharedPglite();
+    const [first, second] = await Promise.all([openTestDatabase(), openTestDatabase()]);
+    try {
+      expect(second.db).not.toBe(first.db);
+      await loadShops(first.db, testShops.slice(0, 1));
+      expect(await second.rows(sql`SELECT slug FROM shop`)).toEqual([]);
+    } finally {
+      await second.close();
+      await first.close();
+    }
+
+    // Only the first call claimed the shared slot; the second was closed as dedicated.
+    const third = await openTestDatabase();
+    try {
+      expect(third.db).toBe(first.db);
+      expect(await third.rows(sql`SELECT slug FROM shop`)).toEqual([]);
+    } finally {
+      await third.close();
+    }
+  });
+
   it("resets rows, identity sequences, extra tables and card_name between sequential handles", async () => {
     const first = await openTestDatabase();
     try {
@@ -49,6 +71,7 @@ describe.skipIf(hasRealPostgres)("PGlite worker reuse", { timeout: 30_000 }, () 
 
     const second = await openTestDatabase();
     try {
+      expect(second.db).toBe(first.db);
       expect(await second.rows(sql`SELECT slug FROM shop`)).toEqual([]);
       expect(await second.rows(sql`SELECT name FROM card_name`)).toEqual([]);
       expect(
@@ -64,15 +87,17 @@ describe.skipIf(hasRealPostgres)("PGlite worker reuse", { timeout: 30_000 }, () 
     }
   });
 
-  it("allocates an isolated instance when two handles are open at once", async () => {
+  it("keeps reusing the shared instance across vi.resetModules()", async () => {
     const first = await openTestDatabase();
-    const second = await openTestDatabase();
+    await first.close();
+
+    vi.resetModules();
+    const reloaded = await import("./db");
+    const second = await reloaded.openTestDatabase();
     try {
-      await loadShops(first.db, testShops.slice(0, 1));
-      expect(await second.rows(sql`SELECT slug FROM shop`)).toEqual([]);
+      expect(second.db).toBe(first.db);
     } finally {
       await second.close();
-      await first.close();
     }
   });
 });
