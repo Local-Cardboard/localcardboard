@@ -72,7 +72,11 @@ async function clock(session: Session): Promise<number> {
 }
 
 // Waits, from the session that holds the lock, until the read waits for it.
-async function waitingForLock(session: Session, reading: Promise<unknown>): Promise<void> {
+async function waitingForLock(
+  session: Session,
+  table: string,
+  reading: Promise<unknown>,
+): Promise<void> {
   let ended = false;
   void reading.then(
     () => (ended = true),
@@ -81,9 +85,13 @@ async function waitingForLock(session: Session, reading: Promise<unknown>): Prom
   for (;;) {
     const [lock] = await session.unsafe<{ waiting: boolean }[]>(
       `SELECT EXISTS (
-        SELECT FROM pg_locks WHERE locktype = 'relation' AND NOT granted
+        SELECT FROM pg_locks
+        WHERE locktype = 'relation' AND NOT granted
+          AND relation = $1::regclass
           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
       ) AS waiting`,
+      [table],
     );
     if (lock!.waiting) return;
     if (ended) throw new Error(`the read ended before it waited: ${await reading}`);
@@ -175,7 +183,7 @@ describe.skipIf(daemonAvailability.skip)("a snapshot's read times", () => {
         await writer.begin(async (tx) => {
           await tx.unsafe(`LOCK TABLE ${read.locked} IN ACCESS EXCLUSIVE MODE`);
           reading = run(read.command, read.jobs);
-          await waitingForLock(tx, reading);
+          await waitingForLock(tx, read.locked, reading);
           missed.push(await clock(tx));
           for (let n = 0; n < read.during; n += 1) await list(tx);
           await delay(read.heldMs);
