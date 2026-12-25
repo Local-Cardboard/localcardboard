@@ -509,8 +509,8 @@ net.connect({ path })
   .on("error", () => { fs.rmSync(path, { force: true }); serve(); });
 `;
 
-describe.runIf(linux)("lcb-verify's snapshot reuse and single-build publication", () => {
-  const DEV_GEN = "a".repeat(64);
+describe.runIf(linux)("lcb-verify's single-build publication", () => {
+  const OLD_GEN = "a".repeat(64);
   const BUILT_GEN = "b".repeat(64);
 
   function snapshotHarness() {
@@ -519,7 +519,6 @@ describe.runIf(linux)("lcb-verify's snapshot reuse and single-build publication"
 sql="$*"
 case "$sql" in
 *"FROM search_publication WHERE id = 1"*) cat "$FAKE_PG/pub_row" ;;
-*"pg_stat_user_tables"*) cat "$FAKE_PG/db_info" ;;
 *"UPDATE search_publication"*) printf '%s' "$sql" | tr '\n' ' ' >>"$FAKE_PG/sql_updates"; printf '\n' >>"$FAKE_PG/sql_updates" ;;
 *) echo 1 ;;
 esac
@@ -542,16 +541,6 @@ fi
     const bin = join(harness.checkout, "searchd/target/release/lcb-search");
     mkdirSync(dirname(bin), { recursive: true });
     writeFileSync(bin, SNAPSHOT_DAEMON, { mode: 0o755 });
-    const devSnap = join(harness.pg, "dev.lcb-snap.bin");
-    writeFileSync(
-      devSnap,
-      JSON.stringify({
-        generation: DEV_GEN,
-        counts: { printings: 10, names: 5, shops: 2, lines: 8 },
-      }),
-    );
-    writeFileSync(join(harness.pg, "pub_row"), `3|3|3|${DEV_GEN}\n`);
-    writeFileSync(join(harness.pg, "db_info"), "10|5|2|8|0|0\n");
     const npmCalls = () =>
       existsSync(join(harness.pg, "npm_calls"))
         ? readFileSync(join(harness.pg, "npm_calls"), "utf8").trim().split("\n")
@@ -560,91 +549,32 @@ fi
       existsSync(join(harness.pg, "sql_updates"))
         ? readFileSync(join(harness.pg, "sql_updates"), "utf8").trim().split("\n")
         : [];
-    return { harness, devSnap, npmCalls, sqlUpdates };
+    return { harness, npmCalls, sqlUpdates };
   }
 
-  it("reuses a matching dev snapshot without running searchd:snapshot", () => {
-    const { harness, devSnap, npmCalls, sqlUpdates } = snapshotHarness();
-    try {
-      const start = harness.verifyWith({ LCB_VERIFY_DEV_SNAPSHOT: devSnap }, "daemon", "start");
-      expect(start.code, start.out).toBe(0);
-      expect(start.out).toContain(`reusing matching search snapshot from ${devSnap}`);
-      expect(start.out).toContain(`snapshot generation ${DEV_GEN}`);
-      expect(npmCalls().some((line) => line.includes("searchd:snapshot"))).toBe(false);
-      expect(
-        npmCalls().some((line) => line.includes("LCB_SNAPSHOT_JOBS=4 run -s searchd:publish")),
-      ).toBe(true);
-      expect(sqlUpdates()).toEqual([]);
-    } finally {
-      harness.verify("daemon", "stop");
-      harness.cleanup();
-    }
-  });
-
-  it("reuses a matching dev snapshot when only stock changed since publication", () => {
-    const { harness, devSnap, npmCalls } = snapshotHarness();
-    writeFileSync(join(harness.pg, "pub_row"), `4|3|3|${DEV_GEN}\n`);
-    writeFileSync(join(harness.pg, "db_info"), "10|5|3|12|0|5\n");
-    try {
-      const start = harness.verifyWith({ LCB_VERIFY_DEV_SNAPSHOT: devSnap }, "daemon", "start");
-      expect(start.code, start.out).toBe(0);
-      expect(start.out).toContain("reusing matching search snapshot");
-      expect(npmCalls().some((line) => line.includes("searchd:snapshot"))).toBe(false);
-    } finally {
-      harness.verify("daemon", "stop");
-      harness.cleanup();
-    }
-  });
-
   it.each([
-    {
-      reason: "full rebuild is pending",
-      setup: (pg: string) => writeFileSync(join(pg, "pub_row"), `4|4|3|${DEV_GEN}\n`),
-      env: (devSnap: string) => ({ LCB_VERIFY_DEV_SNAPSHOT: devSnap }),
-    },
-    {
-      reason: "direct SQL mutated a card table",
-      setup: (pg: string) => writeFileSync(join(pg, "db_info"), "10|5|2|8|1|0\n"),
-      env: (devSnap: string) => ({ LCB_VERIFY_DEV_SNAPSHOT: devSnap }),
-    },
-    {
-      reason: "direct SQL mutated stock without bumping revision",
-      setup: (pg: string) => writeFileSync(join(pg, "db_info"), "10|5|2|8|0|1\n"),
-      env: (devSnap: string) => ({ LCB_VERIFY_DEV_SNAPSHOT: devSnap }),
-    },
-    {
-      reason: "dev snapshot generation differs",
-      setup: (_pg: string, devSnap: string) =>
-        writeFileSync(
-          devSnap,
-          JSON.stringify({
-            generation: "c".repeat(64),
-            counts: { printings: 10, names: 5, shops: 2, lines: 8 },
-          }),
-        ),
-      env: (devSnap: string) => ({ LCB_VERIFY_DEV_SNAPSHOT: devSnap }),
-    },
-    {
-      reason: "LCB_VERIFY_DEV_SNAPSHOT is empty",
-      setup: () => {},
-      env: () => ({ LCB_VERIFY_DEV_SNAPSHOT: "" }),
-    },
-  ])("builds once at LCB_SNAPSHOT_JOBS=4 and records generation when $reason", ({ setup, env }) => {
-    const { harness, devSnap, npmCalls, sqlUpdates } = snapshotHarness();
-    setup(harness.pg, devSnap);
+    { state: "already published", row: `3|3|${OLD_GEN}\n`, was: `generation = '${OLD_GEN}'` },
+    { state: "waiting to be published", row: `4|3|${OLD_GEN}\n`, was: `generation = '${OLD_GEN}'` },
+    { state: "never published", row: "1|0|\n", was: "generation IS NULL" },
+  ])("builds and records its own snapshot when the copy's data was $state", ({ row, was }) => {
+    const { harness, npmCalls, sqlUpdates } = snapshotHarness();
+    writeFileSync(join(harness.pg, "pub_row"), row);
+    const [revision, published] = row.split("|");
     try {
-      const start = harness.verifyWith(env(devSnap), "daemon", "start");
+      const start = harness.verify("daemon", "start");
       expect(start.code, start.out).toBe(0);
-      expect(start.out).not.toContain("reusing matching search snapshot");
       expect(start.out).toContain(`snapshot generation ${BUILT_GEN}`);
-      expect(
-        npmCalls().some((line) => line.includes("LCB_SNAPSHOT_JOBS=4 run -s searchd:snapshot")),
-      ).toBe(true);
-      expect(
-        npmCalls().some((line) => line.includes("LCB_SNAPSHOT_JOBS=4 run -s searchd:publish")),
-      ).toBe(true);
+      expect(npmCalls().filter((line) => line.includes("run -s searchd:snapshot"))).toEqual([
+        expect.stringContaining("LCB_SNAPSHOT_JOBS=4 "),
+      ]);
+      expect(npmCalls().filter((line) => line.includes("run -s searchd:publish"))).toEqual([
+        expect.stringContaining("LCB_SNAPSHOT_JOBS=4 "),
+      ]);
       expect(sqlUpdates()).toHaveLength(1);
-      expect(sqlUpdates()[0]).toContain(`generation = '${BUILT_GEN}'`);
+      expect(sqlUpdates()[0]).toContain(
+        `published_revision = ${revision}, generation = '${BUILT_GEN}'`,
+      );
+      expect(sqlUpdates()[0]).toContain(`published_revision = ${published} AND ${was}`);
       expect(sqlUpdates()[0]).toContain("pg_try_advisory_xact_lock");
     } finally {
       harness.verify("daemon", "stop");

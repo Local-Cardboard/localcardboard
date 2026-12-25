@@ -610,109 +610,20 @@ checked_snapshot_info() {
   ' "$out"
 }
 
-snapshot_inputs() {
-  local dirty searchd_tree drizzle_tree plan plan_hash
-  dirty=$(git -C "$ROOT" status --porcelain -- searchd drizzle 2>/dev/null) || return 1
-  [ -z "$dirty" ] || return 1
-  searchd_tree=$(git -C "$ROOT" rev-parse HEAD:./searchd 2>/dev/null) || return 1
-  drizzle_tree=$(git -C "$ROOT" rev-parse HEAD:./drizzle 2>/dev/null) || return 1
-  if command -v bun >/dev/null 2>&1; then
-    plan=$(cd "$ROOT" && bun src/db/search/closed-sql.ts 2>/dev/null) || return 1
-  else
-    plan=$(cd "$ROOT" && npm run -s searchd:closed-sql 2>/dev/null) || return 1
-  fi
-  plan_hash=$(git hash-object --stdin <<<"$plan" 2>/dev/null) || return 1
-  printf '%s %s %s\n' "$searchd_tree" "$drizzle_tree" "$plan_hash"
-}
-
 read_publication_row() {
   local row
-  row=$(in_db -c "SELECT concat_ws('|', revision, full_revision, published_revision, coalesce(generation, ''))
+  row=$(in_db -c "SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))
     FROM search_publication WHERE id = 1" 2>/dev/null) || return 1
   if [ -z "$row" ]; then
     local has_pub
     has_pub=$(in_db -c "SELECT to_regclass('search_publication') IS NOT NULL" 2>/dev/null) || return 1
     [ "$has_pub" = t ] || return 1
     in_db -c "INSERT INTO search_publication (id, revision, full_revision) VALUES (1, 0, 0) ON CONFLICT DO NOTHING" >/dev/null 2>&1 || return 1
-    row=$(in_db -c "SELECT concat_ws('|', revision, full_revision, published_revision, coalesce(generation, ''))
+    row=$(in_db -c "SELECT concat_ws('|', revision, published_revision, coalesce(generation, ''))
       FROM search_publication WHERE id = 1" 2>/dev/null) || return 1
   fi
-  [[ "$row" =~ ^[0-9]+\|[0-9]+\|[0-9]+\|([0-9a-f]{64})?$ ]] || return 1
+  [[ "$row" =~ ^[0-9]+\|[0-9]+\|([0-9a-f]{64})?$ ]] || return 1
   printf '%s\n' "$row"
-}
-
-try_reuse_dev_snapshot() {
-  local pub_rev=$1 pub_full=$2 pub_pub=$3 pub_gen=$4
-  local dev_snap="${LCB_VERIFY_DEV_SNAPSHOT-$HOME/.local/share/localcardboard/search/search.lcb-snap.bin}"
-  [ -n "$dev_snap" ] && [ -f "$dev_snap" ] && [ -r "$dev_snap" ] || return 1
-  [ -n "$pub_gen" ] && [ "$pub_full" -le "$pub_pub" ] || return 1
-
-  local built_file
-  built_file="$(dirname "$dev_snap")/built"
-  if [ -z "${LCB_VERIFY_DEV_SNAPSHOT+set}" ]; then
-    [ "$(state MODE)" = clone ] && [ "$SOURCE_DB" = localcardboard ] || return 1
-    [ -f "$built_file" ] || return 1
-  fi
-  if [ -f "$built_file" ]; then
-    local expected_inputs current_inputs
-    expected_inputs=$(cat "$built_file" 2>/dev/null) || return 1
-    current_inputs=$(snapshot_inputs) || return 1
-    [ "$expected_inputs" = "$current_inputs" ] || return 1
-  fi
-
-  local tmp_snap="$SNAPSHOT.reuse.$$"
-  if ! cp --reflink=auto "$dev_snap" "$tmp_snap" 2>/dev/null && ! cp "$dev_snap" "$tmp_snap" 2>/dev/null; then
-    rm -f "$tmp_snap"
-    return 1
-  fi
-
-  local info snap_gen snap_printings snap_names snap_shops snap_lines
-  if ! info=$(checked_snapshot_info "$tmp_snap"); then
-    rm -f "$tmp_snap"
-    return 1
-  fi
-  IFS='|' read -r snap_gen snap_printings snap_names snap_shops snap_lines <<<"$info"
-  if [ "$snap_gen" != "$pub_gen" ]; then
-    rm -f "$tmp_snap"
-    return 1
-  fi
-
-  # Guard against direct SQL edits to this copy that bypassed search_publication.
-  local db_info db_printings db_names db_shops db_lines card_mut stock_mut
-  if ! db_info=$(in_db -c "SELECT concat_ws('|',
-      (SELECT count(*) FROM card_printing),
-      (SELECT count(*) FROM card_name_index),
-      (SELECT count(*) FROM shop),
-      (SELECT count(*) FROM stock_line WHERE in_stock),
-      (SELECT coalesce(sum(n_tup_upd + n_tup_del), 0) FROM pg_stat_user_tables
-        WHERE schemaname = 'public'
-          AND relname IN ('card_printing','card_set','card_type','card_keyword','tag','tagging',
-            'card_name_index','card_name_vocab','card_name_vkey','card_name_mwkey')),
-      (SELECT coalesce(sum(n_tup_upd + n_tup_del), 0) FROM pg_stat_user_tables
-        WHERE schemaname = 'public' AND relname IN ('shop','stock_line','stock_arrival'))
-    )" 2>/dev/null); then
-    rm -f "$tmp_snap"
-    return 1
-  fi
-  if [[ ! "$db_info" =~ ^[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+\|[0-9]+$ ]]; then
-    rm -f "$tmp_snap"
-    return 1
-  fi
-  IFS='|' read -r db_printings db_names db_shops db_lines card_mut stock_mut <<<"$db_info"
-  if [ "$card_mut" != 0 ] || [ "$db_printings" != "$snap_printings" ] || [ "$db_names" != "$snap_names" ]; then
-    rm -f "$tmp_snap"
-    return 1
-  fi
-  if [ "$pub_rev" = "$pub_pub" ] && { [ "$stock_mut" != 0 ] || [ "$db_shops" != "$snap_shops" ] || [ "$db_lines" != "$snap_lines" ]; }; then
-    rm -f "$tmp_snap"
-    return 1
-  fi
-
-  mv -f "$tmp_snap" "$SNAPSHOT" || {
-    rm -f "$tmp_snap"
-    return 1
-  }
-  say "reusing matching search snapshot from $dev_snap"
 }
 
 start_daemon() {
@@ -731,18 +642,13 @@ start_daemon() {
   say "building the search daemon and its snapshot of $DB"
   (cd "$ROOT" && npm run -s searchd:build) >"$RUN_DIR/searchd-build.log" 2>&1 9<&- ||
     die "searchd:build failed: see $RUN_DIR/searchd-build.log"
-  local pub_row="" pub_rev="" pub_full="" pub_pub="" pub_gen="" reused=0
+  local pub_row="" pub_rev="" pub_pub="" pub_gen=""
   if pub_row=$(read_publication_row); then
-    IFS='|' read -r pub_rev pub_full pub_pub pub_gen <<<"$pub_row"
+    IFS='|' read -r pub_rev pub_pub pub_gen <<<"$pub_row"
   fi
-  if [ -n "$pub_gen" ] && try_reuse_dev_snapshot "$pub_rev" "$pub_full" "$pub_pub" "$pub_gen"; then
-    reused=1
-    rm -f "$RUN_DIR/snapshot.log"
-  else
-    (cd "$ROOT" && DATABASE_URL="$URL" LCB_SNAPSHOT_JOBS="${LCB_SNAPSHOT_JOBS:-4}" \
-      npm run -s searchd:snapshot -- --out "$SNAPSHOT") \
-      >"$RUN_DIR/snapshot.log" 2>&1 || die "searchd:snapshot failed: see $RUN_DIR/snapshot.log"
-  fi
+  (cd "$ROOT" && DATABASE_URL="$URL" LCB_SNAPSHOT_JOBS="${LCB_SNAPSHOT_JOBS:-4}" \
+    npm run -s searchd:snapshot -- --out "$SNAPSHOT") \
+    >"$RUN_DIR/snapshot.log" 2>&1 || die "searchd:snapshot failed: see $RUN_DIR/snapshot.log"
   set_state DAEMON_PID "$(spawn "$RUN_DIR/searchd.log" \
     searchd/target/release/lcb-search serve --snapshot "$SNAPSHOT" --socket "$SOCKET")"
   set_state DAEMON_SINCE "$since"
@@ -758,7 +664,7 @@ start_daemon() {
     die "this run's daemon can't listen there. Nothing was published"
   fi
   set_state SEARCH_VIA daemon
-  if [ "$reused" = 0 ] && [ -n "$pub_rev" ]; then
+  if [ -n "$pub_rev" ]; then
     local served_gen built_info built_gen
     if served_gen=$(daemon_ask ping generation 2>/dev/null) &&
       [[ "$served_gen" =~ ^[0-9a-f]{64}$ ]] &&
