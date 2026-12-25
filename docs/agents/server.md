@@ -95,7 +95,7 @@ Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds
   app=/opt/localcardboard/current/apps/api
   site=/var/lib/lcb/search.lcb-snap.bin
   next=/var/lib/lcb/next.lcb-snap.bin
-  rm -f "$next"
+  rm -f "$next" /run/lcb/next.sock
   trap 'systemctl stop lcb-searchd-next || true' EXIT
   systemd-run --collect --unit=lcb-searchd-next -p User=lcb -p UMask=0077 \
     "$app/searchd/target/release/lcb-search" serve \
@@ -117,8 +117,8 @@ Require `ok: true` and `searches: "daemon"` from `/api/health` after six seconds
 The publisher does a full build because `next.lcb-snap.bin` doesn't exist yet. It confirms the build on a temporary daemon from the new release, so the site's daemon keeps answering from the old file until Postgres records the new generation. Only the move and the restart come after that. The old site runs on the migrated database until then, about half a minute in a rehearsal. Expect `"refresh":"full"` from the publisher, then `ok: true` and `searches: "daemon"` from `/api/health` after six seconds.
 
 - **The first `timeout` fails.** Read `journalctl -u lcb-searchd-next`. If it says `not an LCBNAT`, the release changed the snapshot format. Run the `systemd-run` build command above with `--out /var/lib/lcb/start.lcb-snap.bin`, then the block again in a shell with `START=/var/lib/lcb/start.lcb-snap.bin` set. Delete that file afterward.
-- **It stops before the publisher prints `published`.** The site's daemon and file are unchanged. Fix the cause and run the block again. If the publisher says another one is running, wait for that one first.
-- **It stops later.** Searches use Postgres until the site's daemon serves the new file. Set `site` and `next` as above and run the remaining lines yourself, starting with the one that failed. If that doesn't work, start `lcb-search-publish.service`, which does another full build.
+- **It stops before the publisher prints `published`.** The site's daemon and file are unchanged, so searches stay on it unless it restarts after a format change. Fix the cause and run the block again. If the publisher says another one is running, wait for that one first.
+- **It stops later.** Searches use Postgres until the site's daemon serves the new file. Set `site` and `next` as above and run the remaining lines yourself, starting with the one that failed. If anything has published since, delete `$next` and skip the `mv` line. If that doesn't work, start `lcb-search-publish.service`, which does another full build.
 - **An import finishes meanwhile.** Its changes wait, so searches use Postgres until the last line publishes them. Its own publication can exit 1. Changed stock then takes about a second, but changed cards, tags or market prices need another full build. Don't release while an import or a delivery is due.
 - **With a [standby](#check-the-search-standby).** Keep `LCB_SEARCH_STANDBY_SOCKET` out of the block. Restart the standby once the primary's socket is back.
 

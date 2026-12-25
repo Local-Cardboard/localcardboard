@@ -101,7 +101,8 @@ lock. If it reads revision 4 and a shop changes a price at revision 5 during the
 - **AuthorizedAnswer.** Tables and answers from either reader, including direct name lookups, must match the verified generation read when
   `revision = published_revision`. A later import cannot revoke an earlier read.
 - **ReleaseKeepsFile.** The [release steps](../../../docs/agents/server.md#the-live-services) run the same publisher on a file and a temporary
-  daemon of their own. Until it confirms, the site's file stays as it was, so the site's daemon can restart from it and still answer.
+  daemon of their own. Until it confirms, the site's file stays as it was, so the site's daemon can restart from it and still answer, unless the release
+  changed the snapshot format.
 - **FallbackPolicy.** If publication is still pending or unverified, or the lookup ultimately fails, the model selects `postgres` by default or
   `unavailable` with `LCB_SEARCH_FALLBACK=off`.
 
