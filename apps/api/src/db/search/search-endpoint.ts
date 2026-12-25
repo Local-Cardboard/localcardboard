@@ -1,3 +1,4 @@
+import { patternDb } from "@/db/client";
 import { goPath } from "@/db/go-endpoint";
 import { DeadlineExceeded, lostConnection, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
@@ -15,7 +16,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from "./engine";
-import { timedOut } from "./refusals";
+import { readText, timedOut } from "./refusals";
 
 const MOST_CARDS_A_PAGE = 175;
 
@@ -25,11 +26,24 @@ const MAX_WAIT_MS = 4_000;
 const MAX_WAITING = 480;
 
 const KEY = Symbol.for("localcardboard.searchRequests");
+const PATTERNS_KEY = Symbol.for("localcardboard.patternSearchRequests");
 type Slots = { line: RequestLine; postgres: number };
-const holder = globalThis as typeof globalThis & { [KEY]?: Slots };
-const slots = (holder[KEY] ??= { line: new RequestLine(MAX_WAITING), postgres: 0 });
+const holder = globalThis as typeof globalThis & { [KEY]?: Slots; [PATTERNS_KEY]?: Slots };
+const newSlots = (): Slots => ({ line: new RequestLine(MAX_WAITING), postgres: 0 });
+// Searches with a pattern and all others each have a line and places of their own, whichever
+// of the daemon and Postgres answers.
+const otherSlots = (holder[KEY] ??= newSlots());
+const patternSlots = (holder[PATTERNS_KEY] ??= newSlots());
 
-const activeLimit = () => (slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS);
+const activeLimit = (slots: Slots) => (slots.postgres > 0 ? POSTGRES_SLOTS : DAEMON_SLOTS);
+
+function searchesPattern(text: string): boolean {
+  const read = readText(text);
+  if (!("reading" in read)) return false;
+  return read.reading.terms.some(
+    ({ form, treatment }) => form === "regex" && treatment.kind === "searched",
+  );
+}
 
 const busyAnswer = () =>
   refuse({
@@ -59,11 +73,14 @@ export async function answerSearch(
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return refuse({ refusal: "bad-request", message: asked.error });
   const started = performance.now();
+  const hasPattern = searchesPattern(asked.text);
+  const slots = hasPattern ? patternSlots : otherSlots;
+  const from = hasPattern ? patternDb(db) : db;
   const caller = { deadline: started + timeLimitMs, signal: request.signal };
   for (;;) {
-    const result = slots.line.take(activeLimit())
-      ? await lookUp(db, asked, caller.deadline, [caller])
-      : await waitForSearch(db, asked, caller, started, timeLimitMs);
+    const result = slots.line.take(activeLimit(slots))
+      ? await lookUp(from, slots, asked, caller.deadline, [caller])
+      : await waitForSearch(from, slots, asked, caller, started, timeLimitMs);
     if (result === "full") continue;
     if (result === "busy") return busyAnswer();
     if (result.ok) {
@@ -78,7 +95,13 @@ export async function answerSearch(
 
 type Caller = { deadline: number; signal: AbortSignal };
 
-async function lookUp(db: Db, asked: SearchRequest, deadline: number, callers: Caller[]) {
+async function lookUp(
+  db: Db,
+  slots: Slots,
+  asked: SearchRequest,
+  deadline: number,
+  callers: Caller[],
+) {
   let postgres = false;
   const read = (ms: number) =>
     searchWithTimeLimit(db, asked, ms, () => {
@@ -100,7 +123,7 @@ async function lookUp(db: Db, asked: SearchRequest, deadline: number, callers: C
   } finally {
     // Count this search off Postgres first. The last one to leave it makes room for more.
     if (postgres) slots.postgres--;
-    slots.line.release(activeLimit());
+    slots.line.release(activeLimit(slots));
   }
 }
 
@@ -134,6 +157,7 @@ const waiting = new WeakMap<Db, Map<string, WaitingSearch>>();
 
 async function waitForSearch(
   db: Db,
+  slots: Slots,
   asked: SearchRequest,
   caller: Caller,
   started: number,
@@ -157,7 +181,7 @@ async function waitForSearch(
   const admitted = await place;
   batch.waiting.delete(caller);
   if (batch.read) {
-    if (admitted) slots.line.release(activeLimit());
+    if (admitted) slots.line.release(activeLimit(slots));
     if (signal.aborted || performance.now() >= until) return "busy";
   } else if (!admitted) {
     if (!batch.waiting.size) searches.delete(key);
@@ -166,7 +190,7 @@ async function waitForSearch(
     searches.delete(key);
     const callers = [caller, ...batch.waiting];
     const deadline = Math.max(...callers.map((other) => other.deadline));
-    batch.read = { deadline, result: lookUp(db, asked, deadline, callers) };
+    batch.read = { deadline, result: lookUp(db, slots, asked, deadline, callers) };
     batch.started.abort();
   }
   return answerBy(batch.read, caller.deadline);
