@@ -64,7 +64,7 @@ podman network rm "$OLD-net"
 | `lcb-photon.service` | City and ZIP [lookup](#place-lookup-data), on loopback port 2322 |
 | `lcb-search-publish.timer` | [Publishes pending imports](database.md#publish-pending-imports) at 4:30 am America/Chicago, including full builds that imports held |
 
-They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. Name the server, user and database in it, as in `postgresql://lcb@/localcardboard?host=/run/postgresql`. The snapshot builder [refuses an address](../../apps/api/searchd/src/db.rs) when the site or its imports could fill in a missing part differently. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE`, which needs [its own check](#per-client-deck-check-limit) first. [Build the place lookup data](#place-lookup-data) before enabling its service.
+They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. Name the server, user and database in it, as in `postgresql://lcb@/localcardboard?host=/run/postgresql`. The snapshot builder [refuses an address](../../apps/api/searchd/src/db.rs) when the site or its imports could fill in a missing part differently. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE` and `LCB_SEARCH_CLIENT_SOURCE`. Each needs its own check first, for [deck checks](#per-client-deck-check-limit) and [searches](#per-visitor-search-share). [Build the place lookup data](#place-lookup-data) before enabling its service.
 
 ```bash
 install -m 644 -o postgres -g postgres \
@@ -231,9 +231,24 @@ Leave `LCB_DECK_CLIENT_SOURCE` empty in development and anywhere the backend acc
 
 Set `LCB_DECK_CLIENT_SOURCE=cloudflare-tunnel` and restart the backend. Before opening traffic, use two browsers on separate networks with different public addresses. Send distinct pasted lists to the same process. While two checks from one address run or wait in line, expect `503 busy` for a third and a result for the other network. Swap roles and repeat. Players behind one IPv4 address, or one IPv6 /64, share two places, including places in the waiting line. One player with enough addresses can still fill the line.
 
-This setting covers deck checks only. The website's own server sends every player's searches, so counting searches by address would treat all of them as one visitor.
+This setting covers deck checks only. Searches have [a setting of their own](#per-visitor-search-share), because the website's own server sends them.
 
 For `unavailable`, check the server log for the setting or header name. **If verification fails or routing changes**, clear `LCB_DECK_CLIENT_SOURCE` and restart to restore the global limit alone.
+
+## Per-visitor search share
+
+`LCB_SEARCH_CLIENT_SOURCE` stops one visitor from taking every search place. It is off while empty. The website's own server sends players' searches, so it must pass each visitor's address to the API. [Privacy](../architecture.md#6-privacy-and-shop-clicks) limits what may happen to that address.
+
+Before turning it on, check the same route rules as for [deck checks](#per-client-deck-check-limit) for both the website and the API. Also confirm these two.
+
+- `API_BASE_URL` on the website is a loopback address such as `http://127.0.0.1:3000`. The website passes no address anywhere else. Through the tunnel, the API would count every player as the website's own server.
+- No proxy, error reporter or debug log on the machine records request headers.
+
+Set `LCB_SEARCH_CLIENT_SOURCE=cloudflare-tunnel` on the website and the API, then restart both. One visitor then runs up to six ordinary searches at once, and one long search. While Postgres answers any ordinary search, each visitor runs one of those at a time. Up to 20 more of each kind wait their turn for up to four seconds, then get `503 busy`. Players behind one IPv4 address, or one IPv6 /64, count as one visitor. Someone with many addresses can still fill the places.
+
+To verify, use two networks with different public addresses. From one, send 30 different pattern searches at once. While they run, a pattern search from the other must still get an answer. Swap roles and repeat. Then search the site's logs and the database for both addresses and expect none.
+
+If the API logs `Some searches came without one valid CF-Connecting-IP`, those searches are answered without a share. Check the setting and `API_BASE_URL` on the website. **If verification fails or routing changes**, clear the setting on both and restart.
 
 ## Rehearse a missed stock delivery
 

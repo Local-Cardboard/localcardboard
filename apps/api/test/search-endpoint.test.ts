@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import * as engine from "@/db/search/engine";
 import { timedOut } from "@/db/search/refusals";
@@ -430,6 +430,88 @@ describe("long searches and all others", () => {
       lookup.mockRestore();
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("each visitor's share of the search places", () => {
+  const A = "192.0.2.1";
+  const B = "2001:db8::1";
+  let release!: () => void;
+  let running: string[];
+  let onPostgres: boolean;
+  let logged: string[];
+
+  beforeEach(() => {
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_CLIENT_SOURCE", "cloudflare-tunnel");
+    const held = new Promise<void>((resolve) => (release = resolve));
+    running = [];
+    onPostgres = false;
+    logged = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation((...said) => void logged.push(said.join(" ")));
+    }
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }, _ms, admit) => {
+      // The daemon takes a moment to fail.
+      if (onPostgres) await new Promise((resolve) => setImmediate(resolve));
+      const full = onPostgres ? admit!() : undefined;
+      if (full !== undefined) return full;
+      running.push(text);
+      await held;
+      return timedOut([]);
+    });
+  });
+  afterEach(() => {
+    release();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  const ask = async (q: string, address?: string) => {
+    const headers = new Headers(address === undefined ? {} : { "CF-Connecting-IP": address });
+    const asked = new Request(searchRequest({ q }), { headers });
+    return (await answerSearch(database.db, asked)).response.status;
+  };
+  const askMany = (count: number, kind: string, address?: string) =>
+    Array.from({ length: count }, (_, n) => ask(`${kind}${n}`, address));
+  const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+  it.each([
+    ["long searches on the daemon", "o:/a/ ", false, 1],
+    ["long searches on Postgres", "o:/a/ ", true, 1],
+    ["other searches on the daemon", "bolt", false, 6],
+    ["other searches on Postgres", "bolt", true, 1],
+  ])("lets one visitor run only some %s, and the rest wait", async (_, kind, postgres, most) => {
+    onPostgres = postgres;
+    const first = askMany(most + 20, kind, A);
+    await settled();
+    expect(running).toHaveLength(most);
+    expect(await ask(`${kind} one more`, A)).toBe(503);
+    const other = ask(`${kind} other`, B);
+    await settled();
+    expect(running).toHaveLength(most + 1);
+    release();
+    expect(await Promise.all([...first, other])).toEqual(Array(most + 21).fill(200));
+    expect(logged.join("\n")).not.toMatch(/192\.0\.2|2001:db8/);
+  });
+
+  it("answers searches without an address, unlimited, and says so once", async () => {
+    const asked = [...askMany(12, "bolt"), ...askMany(12, "shock", "192.0.2.300")];
+    await settled();
+    expect(running).toHaveLength(24);
+    release();
+    expect(await Promise.all(asked)).toEqual(Array(24).fill(200));
+    expect(logged).toEqual([expect.stringContaining("CF-Connecting-IP")]);
+    expect(logged[0]).not.toContain("192.0.2.300");
+  });
+
+  it("counts nobody while the setting is off", async () => {
+    vi.stubEnv("LCB_SEARCH_CLIENT_SOURCE", "");
+    const asked = askMany(24, "bolt", A);
+    await settled();
+    expect(running).toHaveLength(24);
+    release();
+    expect(await Promise.all(asked)).toEqual(Array(24).fill(200));
   });
 });
 

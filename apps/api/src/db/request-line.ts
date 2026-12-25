@@ -9,6 +9,10 @@ export class RequestLine {
     private readonly maxStallMs?: number,
   ) {}
 
+  get idle() {
+    return this.active === 0 && this.waiting.size === 0;
+  }
+
   full(limit: number) {
     return this.active >= limit;
   }

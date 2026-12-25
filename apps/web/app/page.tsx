@@ -1,9 +1,10 @@
+import { headers } from "next/headers";
 import { ContentAhead } from "../components/ui/card-modal/load-content";
 import { Logo } from "../components/ui/logo";
 import { ResultTile } from "../components/ui/result-tile";
 import { SearchBar } from "../components/ui/search-bar";
 import { OpenCard } from "./open-card";
-import { search } from "./search";
+import { search, visitorAddress } from "./search";
 
 type Params = { q?: string | string[]; mode?: string | string[]; card?: string | string[] };
 
@@ -17,7 +18,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
   const query = typeof q === "string" ? q : "Lightning Bolt";
   const origin = process.env.API_BASE_URL?.trim();
   const live = Boolean(origin) && mode !== "mock";
-  const result = await search(query, live ? origin : undefined);
+  const api = live ? origin : undefined;
+  const result = await search(query, api, await visitorAddress(api, headers));
   const { coverage, leftOut, cards } = result;
   const switchParams = new URLSearchParams({ mode: live ? "mock" : "live", q: query });
   const wider = "include:unstocked " + query;

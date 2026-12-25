@@ -23,7 +23,20 @@ const samples: Result[] = [
   { name: "Lightning Strike", cardKey: "strike", shops: [] },
 ];
 
-export async function search(query: string, origin?: string) {
+const ADDRESS_HEADER = "CF-Connecting-IP";
+const ON_THIS_MACHINE = ["127.0.0.1", "localhost", "[::1]"];
+
+/**
+ * The visitor's address, for the API to share out its search places. Undefined unless
+ * LCB_SEARCH_CLIENT_SOURCE is on and the API runs on this machine, so it never travels further.
+ */
+export async function visitorAddress(origin: string | undefined, read: () => Promise<Headers>) {
+  if (process.env.LCB_SEARCH_CLIENT_SOURCE !== "cloudflare-tunnel" || !origin) return undefined;
+  if (!ON_THIS_MACHINE.includes(URL.parse(origin)?.hostname ?? "")) return undefined;
+  return (await read()).get(ADDRESS_HEADER) ?? undefined;
+}
+
+export async function search(query: string, origin?: string, visitor?: string) {
   if (!origin) {
     const cards = samples.filter((card) =>
       card.name.toLowerCase().includes(query.trim().toLowerCase()),
@@ -36,7 +49,9 @@ export async function search(query: string, origin?: string) {
     url.searchParams.set("q", query);
     const response = await fetch(url, {
       cache: "no-store",
-      headers: UNCOMPRESSED,
+      headers: { ...UNCOMPRESSED, ...(visitor && { [ADDRESS_HEADER]: visitor }) },
+      // A redirect could take the address to another machine.
+      redirect: visitor ? "error" : "follow",
       signal: AbortSignal.timeout(8000),
     });
     const reply: Reply<"GET /api/search"> = await response.json();

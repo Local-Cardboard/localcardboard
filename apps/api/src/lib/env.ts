@@ -65,6 +65,17 @@ export function getSearchDaemon(
   return { socket, fallback, standby: standby || undefined };
 }
 
+/** Whether each visitor gets a share of the search places, counted by their address. */
+export function countsSearchVisitors(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const source = env.LCB_SEARCH_CLIENT_SOURCE;
+  if (source && source !== "cloudflare-tunnel") {
+    throw new InvalidSetting("LCB_SEARCH_CLIENT_SOURCE must be cloudflare-tunnel or empty");
+  }
+  return Boolean(source);
+}
+
 /** Where our own Photon server answers place lookups, or undefined to turn them off. */
 export function getPhotonUrl(
   env: Record<string, string | undefined> = process.env,
