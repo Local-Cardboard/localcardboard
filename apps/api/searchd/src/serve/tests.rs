@@ -837,6 +837,17 @@ fn same_inode_reload_reuses_snapshot_and_updates_stored_path() {
     assert_eq!(r4["generation"], g2.as_str());
     assert!(!Arc::ptr_eq(&loaded_candidate, &state.current.load_full()));
 
+    // Asked for the whole file, a reload opens it even when it is the one already served.
+    let loaded_copy = state.current.load_full();
+    let whole = parse(reload(
+        &state,
+        &json!({ "id": 6, "op": "reload", "path": copied.to_str().unwrap(), "whole": true }),
+    ));
+    assert_eq!(whole["generation"], g2.as_str(), "{whole}");
+    let reopened = state.current.load_full();
+    assert!(!Arc::ptr_eq(&loaded_copy, &reopened));
+    assert!(!reopened.shares_card_part_with(&loaded_copy));
+
     // Replacing `installed` with a new generation takes the full open path.
     padded_snapshot(&installed, g3.clone(), 0);
     let r5 = parse(reload(

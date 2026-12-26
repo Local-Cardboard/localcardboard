@@ -37,7 +37,7 @@ const PRIMARY_PROBE_MS = 100;
 
 async function daemonGeneration(
   socket: string,
-  request: { op: "ping" } | { op: "reload"; path?: string } = { op: "ping" },
+  request: { op: "ping" } | { op: "reload"; path: string; whole: boolean } = { op: "ping" },
   waitMs = request.op === "reload" ? 30_000 : 5_000,
 ) {
   const connection = new DaemonConnection(socket, () => {});
@@ -71,13 +71,15 @@ async function publicationReader(target: Target, published: string | null): Prom
   return { ...target, before: primary, other: standby };
 }
 
-async function catchUp({ other, out }: Reader, expected: string) {
+async function catchUp({ other, out, before }: Reader, expected: string, reopen: boolean) {
   if (!other) return;
   try {
-    if ((await daemonGeneration(other, { op: "ping" }, READER_PROBE_MS)) === expected) return;
-    if (
-      (await daemonGeneration(other, { op: "reload", path: out }, READER_PROBE_MS)) !== expected
-    ) {
+    const serving = await daemonGeneration(other, { op: "ping" }, READER_PROBE_MS);
+    if (serving === expected && !reopen) return;
+    // A reader on another generation may have missed the repair of the card data it holds.
+    const whole = reopen || serving !== before;
+    const reload = { op: "reload", path: out, whole } as const;
+    if ((await daemonGeneration(other, reload, READER_PROBE_MS)) !== expected) {
       console.warn(
         "The two search daemons loaded different files. Check the primary and standby snapshot paths.",
       );
@@ -89,13 +91,23 @@ async function catchUp({ other, out }: Reader, expected: string) {
   }
 }
 
-function checkedGeneration(binary: string, path: string, wholeFile = false) {
+type Check = { generation?: string; refused?: string; unfinished?: string };
+
+function checkSnapshot(binary: string, path: string, wholeFile: boolean): Check {
   const depth = wholeFile ? [] : ["--header-only"];
   const check = spawnSync(binary, ["check", ...depth, "--snapshot", path], { encoding: "utf8" });
   if (check.error) throw check.error;
-  if (check.status !== 0) return undefined;
-  return generation.parse(JSON.parse(check.stdout).generation);
+  if (check.status === 0) {
+    return { generation: generation.parse(JSON.parse(check.stdout).generation) };
+  }
+  const reason = check.status === 1 && /^lcb-search: (.+)/m.exec(check.stderr)?.[1];
+  if (reason) return { refused: `${path} fails lcb-search check: ${reason}` };
+  const end = check.signal ?? `exit ${check.status}`;
+  return { unfinished: `lcb-search check of ${path} didn't finish (${end})` };
 }
+
+const checkedGeneration = (binary: string, path: string) =>
+  checkSnapshot(binary, path, false).generation;
 
 function removeBuildDirectory(dir: string) {
   rmSync(join(dir, "build"), { recursive: true, force: true });
@@ -128,9 +140,20 @@ async function replaceSnapshot(
   if (base && !base.isFile()) throw new Error(`not a snapshot file: ${out}`);
   // Nothing else reads all of a file that sits on disk before a daemon starts from it. A run
   // that may build in full reads it, as only that run can replace a damaged one.
-  const compatible =
-    change.generation === before && checkedGeneration(binary, out, allowFull) === before;
-  if (compatible && change.revision === change.publishedRevision) return undefined;
+  const check: Check =
+    base && change.generation === before ? checkSnapshot(binary, out, allowFull) : {};
+  const problem = check.refused ?? check.unfinished;
+  if (problem) console.warn(`${problem}. It needs a full build.`);
+  const compatible = check.generation === before;
+  // The reader can hold card data from an older file, which that check didn't read, and a stock
+  // refresh keeps it. So the same runs have the reader open the installed file whole.
+  const installed = { op: "reload", path: out, whole: allowFull } as const;
+  if (compatible && change.revision === change.publishedRevision) {
+    if (allowFull && (await daemonGeneration(socket, installed)) !== before) {
+      throw new Error(`the daemon at ${socket} left generation ${before}`);
+    }
+    return undefined;
+  }
   const stock = compatible && change.fullRevision <= change.publishedRevision;
   if (!stock && !allowFull) {
     throw new Error("full build held. Run searchd:publish in a quiet window");
@@ -143,9 +166,8 @@ async function replaceSnapshot(
     if (stock) linkSync(out, candidate);
     const run = buildSnapshot({ out: candidate, socket, binary, "stock-only": stock }, lock);
     if (run.status !== 0) {
-      if (stock && checkedGeneration(binary, out, true) !== before) {
-        throw new Error(`${out} is damaged. Run searchd:publish in a quiet window`);
-      }
+      const { refused } = stock ? checkSnapshot(binary, out, true) : {};
+      if (refused) throw new Error(`${refused}. Run searchd:publish in a quiet window`);
       throw new Error("snapshot build or reload failed");
     }
     const built = report.parse(JSON.parse(run.stdout));
@@ -163,8 +185,8 @@ async function replaceSnapshot(
     } finally {
       closeSync(parent);
     }
-    const installed = await daemonGeneration(socket, { op: "reload", path: out });
-    if (installed !== built.generation || (await daemonGeneration(socket)) !== built.generation) {
+    const loaded = await daemonGeneration(socket, installed);
+    if (loaded !== built.generation || (await daemonGeneration(socket)) !== built.generation) {
       throw new Error(`the daemon at ${socket} left generation ${built.generation}`);
     }
     return { refresh: stock ? "stock" : "full", generation: built.generation };
@@ -223,7 +245,7 @@ async function publish({ out, socket, binary }: Target, automatic = false) {
       const { revision, publishedRevision } = change;
       const built = await replaceSnapshot(target, change, lock, allowFull);
       if (!built) {
-        await catchUp(target, target.before);
+        await catchUp(target, target.before, allowFull);
         return { status: "idle" };
       }
       const [saved] = await db
@@ -232,7 +254,7 @@ async function publish({ out, socket, binary }: Target, automatic = false) {
         .where(eq(searchPublication.publishedRevision, publishedRevision))
         .returning({ latest: searchPublication.revision });
       if (!saved) throw new Error(`could not acknowledge revision ${revision}`);
-      await catchUp(target, built.generation);
+      await catchUp(target, built.generation, allowFull);
       return {
         status: "published",
         revision: String(revision),

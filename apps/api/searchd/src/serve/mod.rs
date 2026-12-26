@@ -216,18 +216,26 @@ fn reload(state: &State, req: &Value) -> Vec<u8> {
         Some(path) => PathBuf::from(path),
         None => current_path.clone(),
     };
-    // One decision for every reload. The file already served: nothing to load. The same
-    // card part with new stock: `LoadedSnapshot::reload` keeps the card part and makes
-    // everything that reads stock again. Anything else: it opens and checks the whole file.
+    // One decision for every reload. Asked for the whole file: open and check all of it. The
+    // file already served: nothing to load. The same card part with new stock:
+    // `LoadedSnapshot::reload` keeps the card part and makes everything that reads stock again.
+    // Anything else: it opens and checks the whole file. Only `whole` drops a card part whose
+    // file was damaged after this daemon checked it, as the checksums it is known by still match.
+    let whole = req.get("whole") == Some(&Value::Bool(true));
     let current = state.current.load();
-    if same_snapshot(&path, &current) {
+    if !whole && same_snapshot(&path, &current) {
         *current_path = path;
         let mut out = handle::begin(id);
         out.extend_from_slice(b"\"ok\":true,\"generation\":");
         json_out::str(&mut out, current.generation().as_str().as_bytes());
         return handle::finish(out, began);
     }
-    match LoadedSnapshot::reload(Path::new(&path), &current) {
+    let loaded = if whole {
+        LoadedSnapshot::open(&path)
+    } else {
+        LoadedSnapshot::reload(&path, &current)
+    };
+    match loaded {
         Ok(fresh) => {
             let mut out = handle::begin(id);
             out.extend_from_slice(b"\"ok\":true,\"generation\":");
