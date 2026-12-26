@@ -62,7 +62,7 @@ If the queue removes the PR, read its `merge_group` run in Actions. A conflict m
 
 ## CI
 
-The [CI job](../../.github/workflows/ci.yml) skips draft PRs. Each draft run has its own concurrency group and a different check name. A late draft event can neither cancel the ready PR's run nor satisfy its required `CI` check.
+[CI](../../.github/workflows/ci.yml) runs Checks, Search daemon and four shards of Tests side by side. The `CI` job passes once all of them did, and it is the only check `main` requires. CI skips draft PRs. Each draft run has its own concurrency group and a different check name. A late draft event can neither cancel the ready PR's run nor satisfy its required `CI` check.
 
 If GitHub handles `ready_for_review` on the previous commit, the new head still needs `CI`. Once the PR shows the new head, return it to draft and mark it ready again to run the check.
 
@@ -73,11 +73,11 @@ When selecting checks, CI considers both paths of a rename.
 - Changes to the contract source, generator, generated types, `packages/contracts/`, shared configuration or `bun.lock` check both apps. Unknown paths, empty or unavailable diffs, merge queue runs and nightly runs select everything.
 - Changes confined to listed prose paths skip both apps and the dependency install. This guide qualifies. So do the `verify-localcardboard` recipes and each skill's `SKILL.md` and `agents/openai.yaml`. Any other skill file runs every check. `docs/api/README.md` triggers backend tests because contract tests read it. The secret scan and guide check still run as warnings on prose changes, and CI records the tested tree.
 
-On pushes to `main`, Tree check can reuse a passing result for the same tree and base commit, from the merge queue's run or the PR's own. In that case the separate Audit job runs instead of `CI`.
+On pushes to `main`, Tree check can reuse a passing result for the same tree and base commit, from the merge queue's run or the PR's own. In that case the separate Audit job runs instead of the others.
 
 Two more workflows run daily on `main`. Neither can block a merge.
 
-- [Nightly](../../.github/workflows/nightly.yml) runs the whole CI job, searches every word of a fresh Scryfall card file and runs the tests on PGlite.
+- [Nightly](../../.github/workflows/nightly.yml) runs all of CI, searches every word of a fresh Scryfall card file and runs the tests on PGlite.
 - [Proofs](../../.github/workflows/proofs.yml) runs the [verify-invariants](../../.agents/skills/verify-invariants/SKILL.md) proofs at their full bounds.
 
 GitHub emails a failed run to whoever last edited that workflow's `cron` line, if their notification settings allow it. The [Weekly health report](../../.github/weekly_health.py) links failed runs and counts each job's results by name.
@@ -85,11 +85,13 @@ GitHub emails a failed run to whoever last edited that workflow's `cron` line, i
 ### Changing CI
 
 - Ready PRs target under 4 minutes at p90 from workflow creation to the last job's completion. Include queue time and checks selected by the changed files. Measure a CI change by its runs' times.
-- The `CI` job's execution timeout is 5 minutes on PRs and 10 minutes on `main`, merge queue and nightly runs. Queue time does not count toward this timeout.
+- Each checking job's execution timeout is 5 minutes on PRs and 10 minutes on `main`, merge queue and nightly runs. Queue time does not count toward this timeout.
 - The $15 a month limit is on hold. We chose the 4-CPU runner on Dec 5, 2026, knowing it can cost more than the 2-CPU one. A new limit comes with a week of its real numbers.
 - A new check starts as a warning that can't block a merge, and blocks only once proven. The design rules in web lint are an exception. The code already passed them, so they block from the start.
 - Keep the secret scan at warning level until it has two clean weeks. Install gitleaks with `sudo agent-pkg-install gitleaks`. Explain each false positive in the allowlist in `.gitleaks.toml`.
-- Keep lint, typecheck, tests and the build in one job. With billing rounded up to whole minutes per job, splitting them costs more than the estimated 30 seconds it saves.
+- Billing rounds each job up to a whole minute, so keep each shard of Tests under 60 seconds. When one passes that, or one test file takes most of it, split the file or add a shard. The number of shards is in `ci.yml` and the [Weekly health report](../../.github/weekly_health.py).
+- Put every new checking job in the `needs` of the `CI` job, or its failure can't stop a merge.
+- When a test file takes over about 9 seconds in CI, add it to the [slow files](../../apps/api/test/slow-files-first.ts), which start first.
 - When `bun audit` fails on `main`, in the merge queue or in the nightly run, run `bun audit fix` in a PR of its own.
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
