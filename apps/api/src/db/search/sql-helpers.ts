@@ -225,9 +225,12 @@ export function layoutIn(layouts: string[]): SQL {
 // The printings with one of these layouts, or with a face of one, as Scryfall's layout
 // words match them (#103): is:reversible is:adventure finds the reversible Omens.
 export function layoutOrFaceLayoutIn(layouts: string[]): SQL {
-  const ownLayout = layoutIn(layouts);
+  const own = layoutIn(layouts);
+  const ownLayout = layouts.includes("normal")
+    ? own
+    : sql`(${cardPrinting.layout} <> 'normal' AND ${own})`;
   const layoutList = inList(layouts);
-  return sql`(${ownLayout} OR ${cardPrinting.faceLayouts} ?| ARRAY[${layoutList}]::text[])`;
+  return sql`(${ownLayout} OR (${cardPrinting.faceLayouts} <> '[]'::jsonb AND ${cardPrinting.faceLayouts} ?| ARRAY[${layoutList}]::text[]))`;
 }
 
 // A token or double-faced token layout (an emblem's own layout isn't one).
@@ -240,6 +243,9 @@ export const token: SQL = sql`(${tokenLayout}
   OR ${cardPrinting.typeLine} COLLATE "C" ILIKE '%token%')`;
 
 export function inFrames(editions: string[]): SQL {
+  if (editions.length === 1 && editions[0] === "future") {
+    return sql`${cardPrinting.frame} = 'future'`;
+  }
   const editionList = inList(editions);
   return sql`${cardPrinting.frame} IN (${editionList})`;
 }
