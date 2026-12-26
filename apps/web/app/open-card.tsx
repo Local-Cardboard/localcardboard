@@ -33,6 +33,17 @@ const summarize = ({ printing, shops }: CardDetails): ModalPrinting => ({
   shopCount: shops.length,
 });
 
+const samePrinting = (a: ModalPrinting, b: ModalPrinting) =>
+  a.scryfallId === b.scryfallId &&
+  a.setCode === b.setCode &&
+  a.setName === b.setName &&
+  a.setSymbol === b.setSymbol &&
+  a.collectorNumber === b.collectorNumber &&
+  a.releasedAt === b.releasedAt &&
+  a.language === b.language &&
+  a.thumbnail === b.thumbnail &&
+  a.shopCount === b.shopCount;
+
 /** A search for a card, showing its printings. Without its printing, only the name is known. */
 function searchFor(name: string, printing?: CardDetails["printing"]) {
   // A reversible printing's name repeats a face, such as Sol Ring // Sol Ring. The card's other
@@ -98,7 +109,8 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
       const at = list.findIndex(({ scryfallId }) => scryfallId === id);
       // The selected printing can be on a later page. If it's here, its stock can have changed
       // since the list loaded.
-      return at < 0 ? [own, ...list] : list.with(at, own);
+      if (at < 0) return [own, ...list];
+      return samePrinting(list[at]!, own) ? list : list.with(at, own);
     });
   };
 
@@ -156,9 +168,16 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
     fresh.current.add(id);
     if (reply.status === "found") {
       const { details } = reply;
-      setPrintings((old) =>
-        old.map((one) => details.printings.find((p) => p.scryfallId === one.scryfallId) ?? one),
-      );
+      setPrintings((old) => {
+        let changed = false;
+        const next = old.map((one) => {
+          const updated = details.printings.find((p) => p.scryfallId === one.scryfallId);
+          if (!updated || samePrinting(one, updated)) return one;
+          changed = true;
+          return updated;
+        });
+        return changed ? next : old;
+      });
       keep(details);
     } else {
       // It's gone. Loading it again says so, and offers another.

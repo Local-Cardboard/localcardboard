@@ -36,20 +36,40 @@ const SLIDE = 100;
 class Box {
   childNodes: Box[] = [];
   parentNode: Box | null = null;
-  style = {};
+  style: Record<string, unknown> & {
+    setProperty: (name: string, value: string) => void;
+    getPropertyValue: (name: string) => string;
+    removeProperty: (name: string) => void;
+  };
   scrollLeft = 0;
+  scrollTop = 0;
   clientWidth = SLIDE;
+  clientHeight = 760;
   offsetWidth = SLIDE;
+  offsetHeight = 78;
+  checked = false;
+  scrolledIntoView = 0;
   namespaceURI = "http://www.w3.org/1999/xhtml";
-  ownerDocument: unknown;
+  ownerDocument: { activeElement: Box | null };
   nodeName: string;
   nodeType: number;
   nodeValue: string;
-  constructor(ownerDocument: unknown, nodeName: string, text?: string) {
+  attributes = new Map<string, string>();
+  constructor(ownerDocument: { activeElement: Box | null }, nodeName: string, text?: string) {
     this.ownerDocument = ownerDocument;
     this.nodeName = nodeName;
     this.nodeType = text === undefined ? 1 : 3;
     this.nodeValue = text ?? "";
+    const props = new Map<string, string>();
+    this.style = Object.assign(Object.create(null), {
+      setProperty: (name: string, value: string) => {
+        props.set(name, String(value));
+      },
+      getPropertyValue: (name: string) => props.get(name) ?? "",
+      removeProperty: (name: string) => {
+        props.delete(name);
+      },
+    });
   }
   get tagName() {
     return this.nodeName;
@@ -60,8 +80,12 @@ class Box {
   get firstChild(): Box | null {
     return this.childNodes[0] ?? null;
   }
+  get firstElementChild(): Box | null {
+    return this.children[0] ?? null;
+  }
   get offsetLeft() {
-    return (this.parentNode?.children.indexOf(this) ?? 0) * SLIDE;
+    const before = Number(this.parentNode?.style.getPropertyValue("--before") || 0);
+    return (before + (this.parentNode?.children.indexOf(this) ?? 0)) * SLIDE;
   }
   get textContent(): string {
     return this.nodeValue + this.childNodes.map((one) => one.textContent).join("");
@@ -83,18 +107,39 @@ class Box {
     child.parentNode = null;
     return child;
   }
-  setAttribute() {}
-  removeAttribute() {}
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, String(value));
+  }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
+  }
+  removeAttribute(name: string) {
+    this.attributes.delete(name);
+  }
   addEventListener() {}
   removeEventListener() {}
   matches() {
     return false;
   }
-  querySelector() {
+  closest(selector: string): Box | null {
+    if (selector === "label" && this.nodeName === "LABEL") return this;
+    return this.parentNode ? this.parentNode.closest(selector) : null;
+  }
+  querySelector(selector: string): Box | null {
+    if (selector === ":checked" || selector === 'input[type="radio"]:checked') {
+      return this.all().find((one) => one.nodeName === "INPUT" && one.checked) ?? null;
+    }
     return null;
   }
-  scrollTo({ left }: { left: number }) {
-    this.scrollLeft = left;
+  scrollIntoView() {
+    this.scrolledIntoView++;
+  }
+  focus() {
+    this.ownerDocument.activeElement = this;
+  }
+  scrollTo({ left, top }: { left?: number; top?: number }) {
+    if (left !== undefined) this.scrollLeft = left;
+    if (top !== undefined) this.scrollTop = top;
   }
   /** What React gave this element, such as its handlers. */
   get props(): Record<string, () => void> {
@@ -108,7 +153,7 @@ class Box {
 /** Draws with the real React. `wait` lets it and every answered request finish, then `ms` pass. */
 export async function draw(content: ReactNode, globals: Record<string, unknown> = {}) {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const document = { nodeType: 9, activeElement: null, addEventListener() {} };
+  const document = { nodeType: 9, activeElement: null as Box | null, addEventListener() {} };
   const quiet = { addEventListener() {}, removeEventListener() {} };
   const element = (name: string) => new Box(document, name.toUpperCase());
   Object.assign(document, {
@@ -243,7 +288,10 @@ export interface Asked {
 }
 
 /** Opens the page at an address such as "/?card=bolt&printing=a", with the strip if asked. */
-export async function openCard(address: string, { strip = false, state = null as unknown } = {}) {
+export async function openCard(
+  address: string,
+  { strip = false, state = null as unknown, wide = false } = {},
+) {
   withStrip = strip;
   const asked: Asked[] = [];
   /** Answers each request for the shops' contacts. */
@@ -285,13 +333,24 @@ export async function openCard(address: string, { strip = false, state = null as
   const replace = vi.fn<(address: string) => void>();
   const mode = location.searchParams.get("mode") === "mock" ? "mock" : "live";
   const page = createElement(OpenCard, { cards: [], mode });
+  const quiet = { addEventListener() {}, removeEventListener() {} };
   const drawn = await draw(
     createElement(
       AppRouterContext,
       { value: { replace } as never },
       createElement(SearchParamsContext, { value: new URL(location).searchParams }, page),
     ),
-    { location, history, fetch },
+    {
+      location,
+      history,
+      fetch,
+      ...(wide && {
+        matchMedia: (query: string) => ({
+          matches: query.includes("80rem") || query.includes("64rem"),
+          ...quiet,
+        }),
+      }),
+    },
   );
   return {
     ...drawn,

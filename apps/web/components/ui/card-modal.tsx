@@ -96,7 +96,7 @@ export function CardModal(given: CardModalProps) {
         <Dialog.Backdrop className="fixed inset-0 bg-backdrop transition-opacity duration-modal ease-modal data-ending-style:opacity-0 starting:opacity-0" />
         <Dialog.Viewport className="fixed inset-0 flex items-center justify-center p-2 md:p-4">
           <Dialog.Popup
-            className={`flex max-h-full w-full flex-col overflow-hidden rounded-panel border border-border bg-surface-raised text-content-primary shadow-modal outline-none transition duration-modal ease-modal data-ending-style:opacity-0 motion-safe:data-ending-style:scale-97 starting:opacity-0 motion-safe:starting:scale-97 ${lost ? "max-w-xl" : "max-w-7xl"}`}
+            className={`flex max-h-full w-full flex-col overflow-hidden rounded-panel border border-border bg-surface-raised text-content-primary shadow-modal outline-none transition-[opacity,scale] duration-modal ease-modal data-ending-style:opacity-0 motion-safe:data-ending-style:scale-97 starting:opacity-0 motion-safe:starting:scale-97 ${lost ? "max-w-xl" : "max-w-7xl"}`}
           >
             {lost ? (
               <Problem {...props} />

@@ -198,3 +198,60 @@ it("never loads it when the player's browser asks to save data", async () => {
   expect(names(page)).toContain("display/c");
   expect(loads).toEqual([]);
 });
+
+it("prioritizes the front card image and holds off on the back face until it draws or turns over", async () => {
+  const images = ["front", "back"].map((id, face) => ({ face, name: id, urls: urls(id) }));
+  const page = await opened(null);
+  page.asked[0]!.answer(found("a", ["a"], { images }));
+  await page.wait();
+
+  const imgProps = () =>
+    page.page
+      .all()
+      .filter(({ tagName }) => tagName === "IMG")
+      .map(({ props }) => props as unknown as { src: string; fetchPriority?: string } & Handlers);
+
+  // Front loads with high priority; back does not compete before front draws or the player turns it.
+  expect(
+    imgProps().map(({ src, fetchPriority }) => [
+      src.replace("https://img.test/", ""),
+      fetchPriority,
+    ]),
+  ).toEqual([
+    ["thumb/front", undefined],
+    ["display/front", "high"],
+  ]);
+
+  // Turning over before front finishes mounts the back immediately with high priority.
+  const turn = async () => {
+    const button = page.page.all().find(({ textContent }) => textContent === "Turn over")!;
+    button.props.onClick!();
+    await page.wait();
+  };
+  await turn();
+  expect(
+    imgProps().map(({ src, fetchPriority }) => [
+      src.replace("https://img.test/", ""),
+      fetchPriority,
+    ]),
+  ).toEqual([
+    ["thumb/front", undefined],
+    ["display/front", "high"],
+    ["display/back", "high"],
+  ]);
+
+  // Turning back before front draws hides the back again; once front draws, back loads at low priority.
+  await turn();
+  expect(names(page)).toEqual(["thumb/front", "display/front"]);
+  await arrive(page);
+  expect(
+    imgProps().map(({ src, fetchPriority }) => [
+      src.replace("https://img.test/", ""),
+      fetchPriority,
+    ]),
+  ).toEqual([
+    ["thumb/front", undefined],
+    ["display/front", "high"],
+    ["display/back", "low"],
+  ]);
+});

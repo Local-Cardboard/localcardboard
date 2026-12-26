@@ -1,7 +1,11 @@
 "use client";
 
 import {
+  type CSSProperties,
+  type KeyboardEvent,
+  memo,
   type ReactNode,
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
@@ -18,6 +22,46 @@ import { label as nameOf, plural } from "./listings";
 const image = "col-start-1 row-start-1 aspect-63/88 w-full rounded-card-image object-contain";
 const flip =
   "transform-3d transition-transform duration-[400ms] ease-modal motion-reduce:transition-none";
+
+const LIST_WINDOW_MIN = 32;
+const LIST_ROW_HEIGHT = 78;
+const LIST_OVERSCAN = 6;
+const LIST_MARGIN = 3;
+
+const STRIP_WINDOW_MIN = 24;
+const STRIP_OVERSCAN = 5;
+const STRIP_MARGIN = 2;
+
+type Window = { start: number; end: number };
+
+function windowAround(index: number, count: number, visible: number, overscan: number): Window {
+  const half = Math.ceil(visible / 2);
+  return {
+    start: Math.max(0, index - half - overscan),
+    end: Math.min(count, index + half + overscan + 1),
+  };
+}
+
+function windowFromScroll(
+  firstVisible: number,
+  visible: number,
+  count: number,
+  overscan: number,
+): Window {
+  return {
+    start: Math.max(0, firstVisible - overscan),
+    end: Math.min(count, firstVisible + visible + overscan),
+  };
+}
+
+/** Keeps a callback's identity steady so memoized items don't re-render when the parent does. */
+function useStableCallback<Args extends unknown[]>(fn: (...args: Args) => void) {
+  const latest = useRef(fn);
+  useLayoutEffect(() => {
+    latest.current = fn;
+  });
+  return useCallback((...args: Args) => latest.current(...args), []);
+}
 
 export function useMedia(query: string) {
   return useSyncExternalStore(
@@ -46,15 +90,46 @@ function LoadAhead({ src }: { src: string }) {
   return null;
 }
 
+/** A plain thumbnail for unselected slides and the printing list, without context or state hooks. */
+function Thumbnail({ src }: { src: string | null }) {
+  return (
+    <span className="grid w-full rounded-card-image bg-surface-sunken">
+      {src ? (
+        <img src={src} alt="" draggable={false} loading="lazy" className={image} />
+      ) : (
+        <span className={image} />
+      )}
+    </span>
+  );
+}
+
 /** The large picture sits over the small one, which is there first. */
-function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean }) {
+function Picture({
+  printing,
+  isDrawn,
+  onDrawn,
+}: {
+  printing: ModalPrinting;
+  isDrawn: (src: string) => boolean;
+  onDrawn: (src: string) => void;
+}) {
   const { current, side, picture, nextPicture } = useCard();
-  const [state, setState] = useState<"loading" | "drawn" | "failed">("loading");
-  const [front, back] = large && current ? current.printing.images : [];
+  const [front, back] = current ? current.printing.images : [];
+  const frontSrc = front?.urls.display;
+  const [state, setState] = useState<"loading" | "drawn" | "failed">(() =>
+    frontSrc && isDrawn(frontSrc) ? "drawn" : "loading",
+  );
+  const [lastSrc, setLastSrc] = useState(frontSrc);
+  if (frontSrc !== lastSrc) {
+    setLastSrc(frontSrc);
+    setState(frontSrc && isDrawn(frontSrc) ? "drawn" : "loading");
+  }
   const small = front?.urls.thumb ?? printing.thumbnail;
   // If the large one fails, the browser draws a broken picture and the card's name in its place.
   // These then go over it, but not over the back once the card is turned.
   const under = `${image} backface-hidden ${front && side === 0 && state === "failed" ? "z-1" : ""}`;
+  // Hold off on the back face until the player turns the card or the front has drawn.
+  const showBack = back && (side === 1 || state === "drawn");
   return (
     <span className="grid w-full rounded-card-image bg-surface-sunken">
       <span
@@ -66,7 +141,7 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
           <span
             className={`${image} grid place-content-center text-center text-label text-content-tertiary`}
           >
-            {large && "No card image"}
+            No card image
           </span>
         )}
         {/* It leaves once the large one is drawn, or their edges would blend. */}
@@ -76,9 +151,13 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
         {front && (
           <img
             src={front.urls.display}
+            fetchPriority="high"
             onLoad={({ currentTarget }) => {
               void currentTarget.decode().then(
-                () => setState("drawn"),
+                () => {
+                  onDrawn(front.urls.display);
+                  setState("drawn");
+                },
                 () => {},
               );
             }}
@@ -89,9 +168,10 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
             className={`${image} backface-hidden`}
           />
         )}
-        {back && (
+        {showBack && (
           <img
             src={back.urls.display}
+            fetchPriority={side === 1 ? "high" : "low"}
             alt={back.name}
             aria-hidden={side === 0}
             draggable={false}
@@ -108,23 +188,32 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
 function Choice({
   printing: one,
   name,
+  selected,
+  position,
+  total,
+  onSelect,
   className,
   children,
 }: {
   printing: ModalPrinting;
   name: string;
+  selected: boolean;
+  position?: number;
+  total?: number;
+  onSelect: (id: string) => void;
   className: string;
   children: ReactNode;
 }) {
-  const { printing, onPrintingChange } = useCard();
   return (
-    <label className={className}>
+    <label data-selected={selected || undefined} className={className}>
       <input
         type="radio"
         name={name}
         className="sr-only"
-        checked={one.scryfallId === printing}
-        onChange={() => onPrintingChange(one.scryfallId)}
+        checked={selected}
+        aria-posinset={position}
+        aria-setsize={total}
+        onChange={() => onSelect(one.scryfallId)}
       />
       {children}
     </label>
@@ -158,24 +247,113 @@ function More({ className }: { className: string }) {
   );
 }
 
-function Slide({ printing, name }: { printing: ModalPrinting; name: string }) {
-  const { printing: selected } = useCard();
+const Slide = memo(function Slide({
+  printing,
+  name,
+  selected,
+  position,
+  total,
+  onSelect,
+  isDrawn,
+  onDrawn,
+}: {
+  printing: ModalPrinting;
+  name: string;
+  selected: boolean;
+  position?: number;
+  total?: number;
+  onSelect: (id: string) => void;
+  isDrawn: (src: string) => boolean;
+  onDrawn: (src: string) => void;
+}) {
   return (
     <Choice
       printing={printing}
       name={name}
-      className="group/slide relative shrink-0 basis-(--slide) cursor-pointer touch-manipulation snap-center text-center has-checked:cursor-default"
+      selected={selected}
+      position={position}
+      total={total}
+      onSelect={onSelect}
+      className={`group/slide relative shrink-0 basis-(--slide) touch-manipulation snap-center text-center ${selected ? "cursor-default" : "cursor-pointer"}`}
     >
-      <span className="block rounded-card-image outline-offset-2 outline-border-strong duration-modal ease-modal group-has-checked/slide:scale-(--grow) group-has-focus-visible/slide:outline-2 motion-safe:transition-transform">
-        <Picture printing={printing} large={printing.scryfallId === selected} />
+      <span
+        className={`block rounded-card-image outline-offset-2 outline-border-strong duration-modal ease-modal group-has-focus-visible/slide:outline-2 motion-safe:transition-transform ${selected ? "scale-(--grow)" : ""}`}
+      >
+        {selected ? (
+          <Picture printing={printing} isDrawn={isDrawn} onDrawn={onDrawn} />
+        ) : (
+          <Thumbnail src={printing.thumbnail} />
+        )}
       </span>
       {/* The chosen card grows over its own note. The bar below says the same. */}
-      <span className="block min-h-[calc(var(--reach)+4px)] pt-2 text-label group-has-checked/slide:invisible">
+      <span
+        className={`block min-h-[calc(var(--reach)+4px)] pt-2 text-label ${selected ? "invisible" : ""}`}
+      >
         {label(printing)}
         <span className="block text-content-tertiary">{shopCount(printing.shopCount)}</span>
       </span>
     </Choice>
   );
+});
+
+const PrintingRow = memo(function PrintingRow({
+  printing,
+  name,
+  selected,
+  position,
+  total,
+  onSelect,
+}: {
+  printing: ModalPrinting;
+  name: string;
+  selected: boolean;
+  position?: number;
+  total?: number;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <Choice
+      printing={printing}
+      name={name}
+      selected={selected}
+      position={position}
+      total={total}
+      onSelect={onSelect}
+      className={`relative grid cursor-pointer touch-manipulation scroll-my-2 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 rounded-control p-2 -outline-offset-2 outline-border-strong hover:bg-surface-raised-hover has-focus-visible:outline-2 ${selected ? "bg-surface-sunken" : ""}`}
+    >
+      <span
+        className={`rounded-card-image outline-offset-1 outline-border-strong ${selected ? "outline-2" : ""}`}
+      >
+        <Thumbnail src={printing.thumbnail} />
+      </span>
+      <span className="wrap-anywhere">
+        {label(printing)}
+        <span className="block text-label text-content-tertiary">
+          {printing.releasedAt.slice(0, 4)}
+          {printing.language !== "en" && ` · ${nameOf("language", printing.language)}`}
+        </span>
+      </span>
+      <span className="text-end text-label text-content-tertiary tabular-nums">
+        {shopCount(printing.shopCount)}
+      </span>
+    </Choice>
+  );
+});
+
+/** Picks a jump target for Home, End, and wrap-around across a windowed radiogroup. */
+function radioJump(
+  event: KeyboardEvent<HTMLElement>,
+  at: number,
+  count: number,
+  windowed: boolean,
+) {
+  if (count <= 1) return undefined;
+  if (event.key === "Home") return 0;
+  if (event.key === "End") return count - 1;
+  if (!windowed) return undefined;
+  if ((event.key === "ArrowLeft" || event.key === "ArrowUp") && at === 0) return count - 1;
+  if ((event.key === "ArrowRight" || event.key === "ArrowDown") && at === count - 1) return 0;
+  return undefined;
 }
 
 /** The swiping strip: which card is chosen, and moving to one from anywhere. */
@@ -185,31 +363,82 @@ function useStrip() {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const swiped = useRef(false);
   const started = useRef(false);
+  const pendingFocus = useRef(false);
   /** True while the strip is on its way to a card chosen by a button, tap or key. */
   const driven = useRef(false);
+  const count = printings.length;
+  const windowed = count > STRIP_WINDOW_MIN;
   const at = printings.findIndex((one) => one.scryfallId === printing);
   /** The last card asked for, so quick presses add up. */
   const asked = useRef(at);
+  const prevAt = useRef(at);
+
+  const [range, setRange] = useState<Window>(() =>
+    windowAround(Math.max(0, at), count, 5, STRIP_OVERSCAN),
+  );
+  const [lastAt, setLastAt] = useState(at);
+  const [lastCount, setLastCount] = useState(count);
+  if (windowed && at !== lastAt) {
+    setLastAt(at);
+    setLastCount(count);
+    if (at >= 0) {
+      const nearStart = at < range.start + STRIP_MARGIN && range.start > 0;
+      const nearEnd = at > range.end - 1 - STRIP_MARGIN && range.end < count;
+      const outOfRange = at < range.start || at >= range.end;
+      if (outOfRange || nearStart || nearEnd) {
+        setRange(windowAround(at, count, 5, STRIP_OVERSCAN));
+      }
+    }
+  } else if (windowed && count !== lastCount) {
+    setLastCount(count);
+    if (count > lastCount && range.end >= lastCount) {
+      setRange({ start: range.start, end: Math.min(count, range.end + STRIP_OVERSCAN) });
+    }
+  }
+
+  const start = windowed ? Math.min(range.start, Math.max(0, count - 1)) : 0;
+  const end = windowed ? Math.min(count, Math.max(range.end, start + 1)) : count;
+
+  /** Distance from one slide's left edge to the next. */
+  const pitch = (box: HTMLElement) => {
+    const first = box.children[0];
+    const second = box.children[1];
+    if (first instanceof HTMLElement && second instanceof HTMLElement) {
+      const delta = second.offsetLeft - first.offsetLeft;
+      if (delta > 0) return delta;
+    }
+    return first instanceof HTMLElement && first.offsetWidth > 0 ? first.offsetWidth : 1;
+  };
 
   /** How far to scroll to put a card in the middle. */
   const middle = (box: HTMLElement, index: number) => {
-    const slide = box.children[index];
-    return slide instanceof HTMLElement
-      ? slide.offsetLeft + slide.offsetWidth / 2 - box.clientWidth / 2
-      : 0;
+    if (!windowed) {
+      const slide = box.children[index];
+      return slide instanceof HTMLElement
+        ? slide.offsetLeft + slide.offsetWidth / 2 - box.clientWidth / 2
+        : 0;
+    }
+    return index * pitch(box);
   };
 
   // Bring the chosen card to the middle, unless a swipe already put it there.
   useLayoutEffect(() => {
+    const jumped = Math.abs(at - prevAt.current) > STRIP_OVERSCAN;
+    prevAt.current = at;
     asked.current = at;
     const box = strip.current;
     if (!box || at < 0) return;
+    if (pendingFocus.current) {
+      pendingFocus.current = false;
+      box.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+    }
     if (swiped.current) {
       swiped.current = false;
       return;
     }
     const still =
       !started.current ||
+      jumped ||
       // Arrow keys repeat quickly, and a hidden strip has nothing to show.
       document.activeElement?.matches("input[type=radio]:focus-visible") ||
       box.matches("[inert]") ||
@@ -249,18 +478,47 @@ function useStrip() {
 
   // Choose once the strip rests, so the shops don't change for every card that passes.
   const onScroll = () => {
+    const box = strip.current;
+    if (windowed && box && !driven.current) {
+      const stepPx = pitch(box);
+      const approx = Math.max(0, Math.min(count - 1, Math.round(box.scrollLeft / stepPx)));
+      const visible = Math.max(1, Math.ceil((box.clientWidth || stepPx) / stepPx));
+      setRange((old) => {
+        const needStart = approx < old.start + STRIP_MARGIN && old.start > 0;
+        const needEnd = approx > old.end - 1 - STRIP_MARGIN && old.end < count;
+        if (!needStart && !needEnd) return old;
+        return windowAround(approx, count, visible, STRIP_OVERSCAN);
+      });
+    }
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      const box = strip.current;
-      if (!box) return;
-      const away = printings.map((_, index) => Math.abs(middle(box, index) - box.scrollLeft));
-      const nearest = away.indexOf(Math.min(...away));
+      const current = strip.current;
+      if (!current) return;
+      const nearest = windowed
+        ? Math.max(0, Math.min(count - 1, Math.round(current.scrollLeft / pitch(current))))
+        : (() => {
+            const away = printings.map((_, index) =>
+              Math.abs(middle(current, index) - current.scrollLeft),
+            );
+            return away.indexOf(Math.min(...away));
+          })();
       if (nearest === at) driven.current = false;
       const next = printings[nearest];
       if (!next || nearest === at || driven.current) return;
       swiped.current = true;
       onPrintingChange(next.scryfallId);
     }, 120);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = radioJump(event, at, count, windowed);
+    if (target === undefined) return;
+    const next = printings[target];
+    if (!next) return;
+    event.preventDefault();
+    pendingFocus.current = true;
+    if (more && target >= count - 1) onMore?.();
+    onPrintingChange(next.scryfallId);
   };
 
   const step = (by: number) => {
@@ -278,9 +536,13 @@ function useStrip() {
   return {
     at,
     step,
+    windowed,
+    start,
+    end,
     strip: {
       ref: strip,
       onScroll,
+      onKeyDown,
       onPointerDown: takeOver,
       onTouchStart: takeOver,
       onWheel: takeOver,
@@ -289,24 +551,127 @@ function useStrip() {
 }
 
 function PrintingList({ className, labelled }: { className: string; labelled?: boolean }) {
-  const { printings, printing, more, filtering } = useCard();
+  const { printings, printing, more, onMore, filtering, onPrintingChange } = useCard();
+  const onSelect = useStableCallback(onPrintingChange);
   const name = useId();
   const list = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLParagraphElement>(null);
+  const items = useRef<HTMLDivElement>(null);
+  const [rowHeight, setRowHeight] = useState(LIST_ROW_HEIGHT);
+  const pendingFocus = useRef(false);
+  const count = printings.length;
+  const windowed = count > LIST_WINDOW_MIN;
+  const at = printings.findIndex((one) => one.scryfallId === printing);
+
+  const [range, setRange] = useState<Window>(() =>
+    windowAround(Math.max(0, at), count, 10, LIST_OVERSCAN),
+  );
+  const [lastAt, setLastAt] = useState(at);
+  const [lastCount, setLastCount] = useState(count);
+  if (windowed && at !== lastAt) {
+    setLastAt(at);
+    setLastCount(count);
+    if (at >= 0) {
+      const nearStart = at < range.start + LIST_MARGIN && range.start > 0;
+      const nearEnd = at > range.end - 1 - LIST_MARGIN && range.end < count;
+      const outOfRange = at < range.start || at >= range.end;
+      if (outOfRange || nearStart || nearEnd) {
+        const visible = Math.max(1, Math.ceil((list.current?.clientHeight || 760) / rowHeight));
+        setRange(windowAround(at, count, visible, LIST_OVERSCAN));
+      }
+    }
+  } else if (windowed && count !== lastCount) {
+    setLastCount(count);
+    if (count > lastCount && range.end >= lastCount) {
+      setRange({ start: range.start, end: Math.min(count, range.end + LIST_OVERSCAN) });
+    }
+  }
+
+  const start = windowed ? Math.min(range.start, Math.max(0, count - 1)) : 0;
+  const end = windowed ? Math.min(count, Math.max(range.end, start + 1)) : count;
+  const visibleRows = windowed ? printings.slice(start, end) : printings;
+
   // Keeps the chosen printing visible when it's chosen from somewhere else.
   useLayoutEffect(() => {
-    list.current
-      ?.querySelector(":checked")
-      ?.closest("label")
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [printing]);
+    const first = items.current?.firstElementChild;
+    if (first instanceof HTMLElement && first.offsetHeight > 0) {
+      const measured = first.offsetHeight;
+      if (Math.abs(measured - rowHeight) > 1) {
+        setRowHeight(measured);
+        return;
+      }
+    }
+    const box = list.current;
+    if (!box) return;
+    const input = box.querySelector<HTMLInputElement>('input[type="radio"]:checked');
+    if (pendingFocus.current && input) {
+      pendingFocus.current = false;
+      input.focus();
+    }
+    const row = input?.closest("label");
+    if (row) {
+      row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [printing, rowHeight]);
+
+  const onScroll = () => {
+    if (!windowed) return;
+    const box = list.current;
+    if (!box) return;
+    const offset = header.current?.offsetHeight ?? 0;
+    const scroll = Math.max(0, box.scrollTop - offset);
+    const visible = Math.max(1, Math.ceil((box.clientHeight || 760) / rowHeight));
+    const first = Math.floor(scroll / rowHeight);
+    const last = Math.min(count - 1, first + visible);
+    setRange((old) => {
+      const needStart = first < old.start + LIST_MARGIN && old.start > 0;
+      const needEnd = last > old.end - 1 - LIST_MARGIN && old.end < count;
+      if (!needStart && !needEnd) return old;
+      return windowFromScroll(first, visible, count, LIST_OVERSCAN);
+    });
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = radioJump(event, at, count, windowed);
+    if (target === undefined) return;
+    const next = printings[target];
+    if (!next) return;
+    event.preventDefault();
+    pendingFocus.current = true;
+    if (more && target >= count - 1) onMore?.();
+    onPrintingChange(next.scryfallId);
+  };
+
+  const rows = visibleRows.map((one, offset) => (
+    <PrintingRow
+      key={one.scryfallId}
+      printing={one}
+      name={name}
+      selected={one.scryfallId === printing}
+      position={windowed ? start + offset + 1 : undefined}
+      total={windowed ? count : undefined}
+      onSelect={onSelect}
+    />
+  ));
+
+  const spacerStyle = windowed
+    ? ({
+        "--before": `${start * rowHeight}px`,
+        "--after": `${(count - end) * rowHeight}px`,
+      } as CSSProperties)
+    : undefined;
+
   return (
     <div
       ref={list}
       role="radiogroup"
       aria-labelledby={`${name}-label`}
+      onScroll={windowed ? onScroll : undefined}
+      onKeyDown={onKeyDown}
       className={`overflow-y-auto overscroll-contain [scrollbar-width:thin] ${className}`}
     >
       <p
+        ref={header}
         id={`${name}-label`}
         className="px-2 pt-1 pb-2 text-label text-content-tertiary empty:hidden"
       >
@@ -317,29 +682,14 @@ function PrintingList({ className, labelled }: { className: string; labelled?: b
         </span>
         {filtering && "Shop counts here ignore your filters."}
       </p>
-      {printings.map((one) => (
-        <Choice
-          key={one.scryfallId}
-          printing={one}
-          name={name}
-          className="relative grid cursor-pointer touch-manipulation scroll-my-2 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 rounded-control p-2 -outline-offset-2 outline-border-strong hover:bg-surface-raised-hover has-checked:bg-surface-sunken has-focus-visible:outline-2"
-        >
-          <span className="rounded-card-image outline-offset-1 outline-border-strong in-[:has(>:checked)]:outline-2">
-            <Picture printing={one} />
-          </span>
-          <span className="wrap-anywhere">
-            {label(one)}
-            <span className="block text-label text-content-tertiary">
-              {one.releasedAt.slice(0, 4)}
-              {one.language !== "en" && ` · ${nameOf("language", one.language)}`}
-            </span>
-          </span>
-          <span className="text-end text-label text-content-tertiary tabular-nums">
-            {shopCount(one.shopCount)}
-          </span>
-        </Choice>
-      ))}
-      <More className="grid place-items-center p-2" />
+      {windowed ? (
+        <div ref={items} style={spacerStyle} className="pt-(--before) pb-(--after)">
+          {rows}
+        </div>
+      ) : (
+        rows
+      )}
+      {end === count && <More className="grid place-items-center p-2" />}
     </div>
   );
 }
@@ -379,12 +729,23 @@ function Switch({ view, onChange }: { view: View; onChange: (view: View) => void
  * others. Its two parts sit straight in the modal's layout.
  */
 export function Printings({ children }: { children: ReactNode }) {
-  const { printings, more, details, turn } = useCard();
-  const { at, step, strip } = useStrip();
+  const { printings, printing, more, details, turn, onPrintingChange } = useCard();
+  const onSelect = useStableCallback(onPrintingChange);
+  const drawn = useRef(new Set<string>());
+  const isDrawn = useCallback((src: string) => drawn.current.has(src), []);
+  const onDrawn = useCallback((src: string) => {
+    drawn.current.add(src);
+  }, []);
+  const { at, step, windowed, start, end, strip } = useStrip();
   const [view, setView] = useState<View>("Cards");
   const listBeside = useMedia("(min-width: 80rem)");
   const listed = !listBeside && view === "List";
   const name = useId();
+  const count = printings.length;
+  const visibleSlides = windowed ? printings.slice(start, end) : printings;
+  const stripStyle = windowed
+    ? ({ "--before": start, "--after": count - end } as CSSProperties)
+    : undefined;
   return (
     <>
       {listBeside && <PrintingList labelled className="p-3" />}
@@ -404,12 +765,23 @@ export function Printings({ children }: { children: ReactNode }) {
             role="radiogroup"
             aria-labelledby={`${name}-label`}
             inert={listed}
-            className="relative flex snap-x snap-mandatory gap-11 overflow-x-auto overflow-y-hidden overscroll-x-contain px-[calc(50%-var(--slide)/2)] pt-[calc(var(--reach)+8px)] pb-3 [scrollbar-width:none] [--grow:1.5] [--reach:calc(var(--slide)*88/63*(var(--grow)-1)/2)] [--slide:124px] inert:invisible md:gap-13 md:[--grow:1.45] md:[--slide:150px] lg:gap-15 lg:[--grow:1.6]"
+            style={stripStyle}
+            className="relative flex snap-x snap-mandatory gap-(--gap) overflow-x-auto overflow-y-hidden overscroll-x-contain ps-[calc(50%-var(--slide)/2+var(--before,0)*(var(--slide)+var(--gap)))] pe-[calc(50%-var(--slide)/2+var(--after,0)*(var(--slide)+var(--gap)))] pt-[calc(var(--reach)+8px)] pb-3 [scrollbar-width:none] [--gap:2.75rem] [--grow:1.5] [--reach:calc(var(--slide)*88/63*(var(--grow)-1)/2)] [--slide:124px] inert:invisible md:[--gap:3.25rem] md:[--grow:1.45] md:[--slide:150px] lg:[--gap:3.75rem] lg:[--grow:1.6]"
           >
-            {printings.map((one) => (
-              <Slide key={one.scryfallId} printing={one} name={name} />
+            {visibleSlides.map((one, offset) => (
+              <Slide
+                key={one.scryfallId}
+                printing={one}
+                name={name}
+                selected={one.scryfallId === printing}
+                position={windowed ? start + offset + 1 : undefined}
+                total={windowed ? count : undefined}
+                onSelect={onSelect}
+                isDrawn={isDrawn}
+                onDrawn={onDrawn}
+              />
             ))}
-            <More className="grid shrink-0 place-items-center" />
+            {end === count && <More className="grid shrink-0 place-items-center" />}
           </div>
           {listed && <PrintingList className="absolute inset-0 bottom-3 px-2" />}
         </div>
