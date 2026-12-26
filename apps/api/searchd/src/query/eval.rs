@@ -8,18 +8,18 @@ use memchr::memmem;
 use super::bits;
 use super::decimal::ExactNumber;
 use super::indexes::KwPosting;
-use super::matcher::{Matcher, matches, matches_raw};
+use super::matcher::{Matcher, ReFastPath, matches, matches_raw};
 use super::ops::{
-    Against, By, Cmp, FLAVOR_TEXT, FULL_ORACLE_TEXT, LangFilter, MANA_CAP, NumCol, ORACLE_TEXT, Op,
-    STR_COLLECTOR_NUMBER, STR_FOLDED_KEYWORDS, STR_NAME, STR_TYPE_LINE, Side,
-    TILDE_FULL_ORACLE_TEXT, TILDE_ORACLE_TEXT, colour_bit,
+    Against, By, Cmp, FLAVOR_TEXT, FULL_ORACLE_TEXT, GAMES, LangFilter, MANA_CAP, NumCol,
+    ORACLE_TEXT, Op, STR_COLLECTOR_NUMBER, STR_FOLDED_ARTIST, STR_FOLDED_KEYWORDS, STR_NAME,
+    STR_TYPE_LINE, Side, TILDE_FULL_ORACLE_TEXT, TILDE_ORACLE_TEXT, WATERMARKS, colour_bit,
 };
 use super::results::shop_rows;
 use super::texts::{Texts, Trigrams};
 use super::{Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, and3, fail, get, ones, or3, set, tri};
 use crate::layout::{
-    COLOUR_MASKS, CardIndex, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, LineIndex, PRICE_STEPS,
-    StockView,
+    COLOUR_MASKS, CardIndex, CardView, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, LineIndex,
+    PRICE_STEPS, StockView,
 };
 use crate::loaded::{self, Marks};
 
@@ -195,7 +195,7 @@ fn compare_cents(q: &Q, by: &By, i: usize, cents: i64) -> u8 {
 
 /// Counts the braced symbols holding one of the colours in `mask`, as Postgres's
 /// `regexp_count(cost, '\{[^}]*[colours][^}]*\}')` does.
-fn devotion_count(cost: &[u8], mask: u8) -> i64 {
+pub(crate) fn devotion_count(cost: &[u8], mask: u8) -> i64 {
     let (mut count, mut at) = (0, 0);
     while let Some(open) = memchr::memchr(b'{', &cost[at..]) {
         let inside = at + open + 1;
@@ -647,7 +647,7 @@ fn oracle_word_part<'a>(q: &Q<'a>, part: &[u8], dom: &[u64], want: bool) -> Cow<
 }
 
 /// The oracle-word posting terms whose word holds `part`.
-fn oracle_terms_for(c: &crate::layout::CardView, part: &[u8]) -> Vec<usize> {
+fn oracle_terms_for(c: &CardView, part: &[u8]) -> Vec<usize> {
     let words = Texts {
         off: c.oracle_off,
         bytes: c.oracle_bytes,
@@ -667,6 +667,171 @@ fn oracle_terms_for(c: &crate::layout::CardView, part: &[u8]) -> Vec<usize> {
             .collect()
     };
     found.into_iter().map(|word| first + word).collect()
+}
+
+/// The oracle-word posting terms of the words that are exactly one of `words`.
+fn oracle_exact_word_terms(c: &CardView<'_>, words: &[&str]) -> Vec<usize> {
+    let first = c.postings().terms(CardIndex::Oracle as usize).start;
+    let mut buf = Vec::new();
+    let mut terms = Vec::with_capacity(words.len());
+    for &word in words {
+        buf.clear();
+        buf.extend_from_slice(word.as_bytes());
+        buf.push(0);
+        if let Some(id) = loaded::pool_find(c.oracle_off, c.oracle_bytes, &buf) {
+            terms.push(first + id as usize);
+        }
+    }
+    terms.sort_unstable();
+    terms.dedup();
+    terms
+}
+
+/// The oracle-word posting terms whose word holds any of `parts`.
+fn oracle_substr_terms(c: &CardView<'_>, parts: &[&str]) -> Vec<usize> {
+    let mut terms: Vec<usize> = parts
+        .iter()
+        .flat_map(|part| oracle_terms_for(c, part.as_bytes()))
+        .collect();
+    terms.sort_unstable();
+    terms.dedup();
+    terms
+}
+
+/// The printings a pattern of whole words or of plain parts of words finds in oracle text,
+/// read from the postings. None for any other pattern.
+fn eval_oracle_re<'a>(
+    q: &mut Q<'a>,
+    col: &[i32],
+    at: usize,
+    m: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Res<Option<Cow<'a, [u64]>>> {
+    let Some(fp) = m.alnum_fast_path()? else {
+        return Ok(None);
+    };
+    q.clock.check()?;
+    let c = q.c;
+    match fp {
+        ReFastPath::ExactWords(words) => {
+            let terms = oracle_exact_word_terms(c, &words);
+            match q.loaded.oracle_word_edge_special() {
+                None => Ok(Some(printings(q, terms, None, dom, want))),
+                Some(special) => {
+                    let special_dom = bits::both(dom, special);
+                    let normal_dom = without(dom, special);
+                    let mut out = printings(q, terms, None, &normal_dom, want).into_owned();
+                    bits::and(&mut out, &normal_dom);
+                    if special_dom.iter().any(|&w| w != 0) {
+                        let sub_terms = oracle_substr_terms(c, &words);
+                        let sub_cand = c.postings().any(sub_terms);
+                        let scan_dom = bits::both(&special_dom, &sub_cand);
+                        let extra = eval_faces_scan(q, col, at, m, &scan_dom, want)?;
+                        bits::or(&mut out, &extra);
+                        if !want {
+                            let rest = without(&special_dom, &sub_cand);
+                            bits::or(&mut out, &rest);
+                        }
+                    }
+                    Ok(Some(Cow::Owned(out)))
+                }
+            }
+        }
+        ReFastPath::ExactAlnumSubstrs(parts) => {
+            let terms = oracle_substr_terms(c, &parts);
+            match q.loaded.oracle_lowers_to_ascii() {
+                None => Ok(Some(printings(q, terms, None, dom, want))),
+                Some(special) => {
+                    let special_dom = bits::both(dom, special);
+                    let normal_dom = without(dom, special);
+                    let mut out = printings(q, terms, None, &normal_dom, want).into_owned();
+                    bits::and(&mut out, &normal_dom);
+                    if special_dom.iter().any(|&w| w != 0) {
+                        let extra = eval_faces_scan(q, col, at, m, &special_dom, want)?;
+                        bits::or(&mut out, &extra);
+                    }
+                    Ok(Some(Cow::Owned(out)))
+                }
+            }
+        }
+    }
+}
+
+fn eval_artist_col<'a>(
+    q: &mut Q<'a>,
+    m: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Res<Option<Cow<'a, [u64]>>> {
+    let idx = q.loaded.artist_index();
+    if let Some((needle, finder)) = m.inc_needle() {
+        if needle.is_empty() {
+            return Ok(Some(if want {
+                Cow::Borrowed(&idx.non_null)
+            } else {
+                Cow::Owned(q.zeros())
+            }));
+        }
+        let mut out = if want {
+            q.zeros()
+        } else if idx.all_non_null {
+            dom.to_vec()
+        } else {
+            bits::both(dom, &idx.non_null)
+        };
+        let apply = |out: &mut [u64], k: usize| {
+            if want {
+                for &p in idx.printings(k) {
+                    set(out, p as usize);
+                }
+            } else {
+                for &p in idx.printings(k) {
+                    out[p as usize >> 6] &= !(1u64 << (p & 63));
+                }
+            }
+        };
+        if !needle.contains(&0) {
+            let texts = Texts {
+                off: &idx.off,
+                bytes: &idx.bytes,
+            };
+            for k in texts.holding(finder) {
+                apply(&mut out, k);
+            }
+        } else {
+            for (k, &sid) in idx.str_ids.iter().enumerate() {
+                if finder.find(q.text(sid as usize)).is_some() {
+                    apply(&mut out, k);
+                }
+            }
+        }
+        return Ok(Some(Cow::Owned(out)));
+    }
+    if !broad(q, dom) {
+        return Ok(None);
+    }
+    let mut out = if want {
+        q.zeros()
+    } else if idx.all_non_null {
+        dom.to_vec()
+    } else {
+        bits::both(dom, &idx.non_null)
+    };
+    for (k, &sid) in idx.str_ids.iter().enumerate() {
+        if matches(q.c, &mut q.clock, &mut q.scratch, m, sid as usize)? {
+            if want {
+                for &p in idx.printings(k) {
+                    set(&mut out, p as usize);
+                }
+            } else {
+                for &p in idx.printings(k) {
+                    out[p as usize >> 6] &= !(1u64 << (p & 63));
+                }
+            }
+        }
+    }
+    Ok(Some(Cow::Owned(out)))
 }
 
 fn broad_for_prefilter(dom: &[u64]) -> bool {
@@ -1100,6 +1265,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
         }
         Op::NameExact { matched, folded } => {
             let mut dom = Cow::Borrowed(dom);
+            let mut failed: Option<Bits> = None;
             if want {
                 let Some(matched) = *matched else {
                     return Ok(Cow::Owned(q.zeros()));
@@ -1113,11 +1279,30 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     let held = super::name_index::plain(q, &letters, false, &dom, want)?;
                     dom = bits::both(&dom, &held).into();
                 }
+            } else if let Some(matched) = *matched {
+                let mut letters = q.text(matched as usize).to_vec();
+                letters.retain(|&b| super::name_index::character(b).is_some());
+                if super::name_index::fits(&letters, false, false, &dom) {
+                    let mut guaranteed_f =
+                        super::name_index::plain(q, &letters, false, &dom, false)?.into_owned();
+                    if let Some(special) = q.loaded.name_exact_special() {
+                        bits::and_not(&mut guaranteed_f, special);
+                    }
+                    dom = without(&dom, &guaranteed_f).into();
+                    failed = Some(guaranteed_f);
+                }
+            } else {
+                let guaranteed_f = match q.loaded.name_exact_special() {
+                    Some(special) => without(&dom, special),
+                    None => dom.to_vec(),
+                };
+                dom = without(&dom, &guaranteed_f).into();
+                failed = Some(guaranteed_f);
             }
             let dom = &*dom;
             // Neighbouring printings mostly share their names.
             let (mut names, mut is_name) = (-1, NUL);
-            Cow::Owned(each(w, end, dom, want, |i| {
+            let mut found = each(w, end, dom, want, |i| {
                 let t = c.p_exact_names[i];
                 if t != names {
                     names = t;
@@ -1136,7 +1321,11 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     }),
                 );
                 Ok(or3(is_name, in_flavor))
-            })?)
+            })?;
+            if let Some(failed) = failed {
+                bits::or(&mut found, &failed);
+            }
+            Cow::Owned(found)
         }
         Op::NameQuoted {
             folded,
@@ -1304,6 +1493,11 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 }
                 _ => {}
             }
+            if *at == STR_FOLDED_ARTIST
+                && let Some(res) = eval_artist_col(q, m, dom, want)?
+            {
+                return Ok(res);
+            }
             let loaded = q.loaded;
             let val = if broad(q, dom) {
                 let marks =
@@ -1320,6 +1514,11 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             if let Some(printings) = eval_faces_indexed(q, col, *at, m, dom, want)? {
                 printings
             } else {
+                if *at == ORACLE_TEXT
+                    && let Some(printings) = eval_oracle_re(q, col, *at, m, dom, want)?
+                {
+                    return Ok(printings);
+                }
                 if *at == ORACLE_TEXT
                     && broad_for_prefilter(dom)
                     && let Some(clauses) = m.re_required()?
@@ -1434,11 +1633,56 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             Some(words) => type_words(q, &words, dom, want),
             None => Cow::Owned(eval_type_known_scan(q, line, given, dom, want)?),
         },
-        Op::TupleHas { col, id } => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(of_id(col[i], |t| {
-                id.is_some_and(|id| q.tuple(t).contains(&id))
-            }))
-        })?),
+        Op::TupleHas { col, at, id } => match *at {
+            WATERMARKS => {
+                let idx = q.loaded.watermarks_index();
+                if want {
+                    let mut out = q.zeros();
+                    if let Some(sid) = *id {
+                        for &p in idx.get(sid) {
+                            set(&mut out, p as usize);
+                        }
+                    }
+                    Cow::Owned(out)
+                } else {
+                    let mut out = if idx.all_non_null {
+                        dom.to_vec()
+                    } else {
+                        bits::both(dom, &idx.non_null)
+                    };
+                    if let Some(sid) = *id {
+                        for &p in idx.get(sid) {
+                            out[p as usize >> 6] &= !(1u64 << (p & 63));
+                        }
+                    }
+                    Cow::Owned(out)
+                }
+            }
+            GAMES => {
+                let idx = q.loaded.games_index();
+                if want {
+                    match (*id).and_then(|sid| idx.get(sid)) {
+                        Some(bits) => Cow::Borrowed(bits),
+                        None => Cow::Owned(q.zeros()),
+                    }
+                } else {
+                    let mut out = if idx.all_non_null {
+                        dom.to_vec()
+                    } else {
+                        bits::both(dom, &idx.non_null)
+                    };
+                    if let Some(bits) = (*id).and_then(|sid| idx.get(sid)) {
+                        bits::and_not(&mut out, bits);
+                    }
+                    Cow::Owned(out)
+                }
+            }
+            _ => Cow::Owned(each(w, end, dom, want, |i| {
+                Ok(of_id(col[i], |t| {
+                    id.is_some_and(|id| q.tuple(t).contains(&id))
+                }))
+            })?),
+        },
         Op::Colours(index, table) => colours(q, *index, table, dom, want),
         Op::Mana {
             cmp,
@@ -1684,34 +1928,72 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
         }
         Op::CardsWhose(sub) => {
             let r = eval_op(q, sub, c.bits_shown, true)?;
-            let mut passes = vec![false; c.card_key.len()];
-            for i in ones(&r) {
-                if get(c.bits_shown, i) {
-                    passes[c.p_card[i] as usize] = true;
-                }
-            }
-            Cow::Owned(each(w, end, dom, want, |i| {
-                Ok(tri(passes[c.p_card[i] as usize]))
-            })?)
+            let shown_hits = bits::both(&r, c.bits_shown);
+            let spread = q.loaded.cards.runs.spread(&shown_hits);
+            Cow::Owned(rows_that(spread, dom, want))
         }
-        Op::OwnSetIn(sets) => Cow::Owned(each(w, end, dom, want, |i| {
-            let set = c.p_own_set[i];
-            Ok(tri(set >= 0 && sets.get(set as usize) == Some(&true)))
-        })?),
+        Op::OwnSetIn(sets) => {
+            let idx = q.loaded.own_set_index();
+            if want {
+                let mut out = q.zeros();
+                for &s in sets {
+                    for &p in idx.get(s as i32) {
+                        set(&mut out, p as usize);
+                    }
+                }
+                Cow::Owned(out)
+            } else {
+                let mut out = dom.to_vec();
+                for &s in sets {
+                    for &p in idx.get(s as i32) {
+                        out[p as usize >> 6] &= !(1u64 << (p & 63));
+                    }
+                }
+                Cow::Owned(out)
+            }
+        }
         Op::RarityIn {
             rarity,
             sld,
             left_out,
-        } => Cow::Owned(each(w, end, dom, want, |i| {
-            let r = c.p_rarity[i];
-            if *rarity != Some(r) {
-                return Ok(if r < 0 { NUL } else { F });
+        } => {
+            let r_idx = q.loaded.rarity_index();
+            let Some(rarity_bits) = (*rarity).and_then(|r| r_idx.get(r)) else {
+                return Ok(Cow::Owned(if want {
+                    q.zeros()
+                } else if r_idx.all_non_null {
+                    dom.to_vec()
+                } else {
+                    bits::both(dom, &r_idx.non_null)
+                }));
+            };
+            let mut hits = rarity_bits.to_vec();
+            if let Some(sld_id) = *sld {
+                let s_idx = q.loaded.set_code_index();
+                for &p in s_idx.map.get(&sld_id).map_or(&[][..], |rows| rows) {
+                    hits[p as usize >> 6] &= !(1u64 << (p & 63));
+                }
             }
-            let set = c.p_own_set[i];
-            let out = *sld == Some(c.p_set_code[i])
-                || (set >= 0 && left_out.get(set as usize) == Some(&true));
-            Ok(tri(!out))
-        })?),
+            if !left_out.is_empty() {
+                let o_idx = q.loaded.own_set_index();
+                for &s in left_out {
+                    for &p in o_idx.get(s as i32) {
+                        hits[p as usize >> 6] &= !(1u64 << (p & 63));
+                    }
+                }
+            }
+            if want {
+                Cow::Owned(hits)
+            } else {
+                let mut out = if r_idx.all_non_null {
+                    dom.to_vec()
+                } else {
+                    bits::both(dom, &r_idx.non_null)
+                };
+                bits::and_not(&mut out, &hits);
+                Cow::Owned(out)
+            }
+        }
         Op::Tag { art, key } => {
             let named = named_tags(q, key);
             if *art {
@@ -1758,12 +2040,37 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
         Op::Price { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(compare_cents(q, by, i, col[i]))
         })?),
-        Op::OracleId(want_id) => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(tri(c.p_oracle_null[i] == 0
-                && want_id.is_some_and(|u| {
-                    c.card_key[c.p_card[i] as usize] == u
-                })))
-        })?),
+        Op::OracleId(want_id) => {
+            let Some(u) = want_id else {
+                return Ok(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+            };
+            let idx = q.loaded.oracle_id_index();
+            let ranges = idx.ranges(u);
+            if want {
+                let mut out = q.zeros();
+                for &(start, end) in ranges {
+                    let (start, end) = (start as usize, end as usize);
+                    for (off, &is_null) in c.p_oracle_null[start..end].iter().enumerate() {
+                        if is_null == 0 {
+                            set(&mut out, start + off);
+                        }
+                    }
+                }
+                Cow::Owned(out)
+            } else {
+                let mut out = dom.to_vec();
+                for &(start, end) in ranges {
+                    let (start, end) = (start as usize, end as usize);
+                    for (off, &is_null) in c.p_oracle_null[start..end].iter().enumerate() {
+                        if is_null == 0 {
+                            let i = start + off;
+                            out[i >> 6] &= !(1u64 << (i & 63));
+                        }
+                    }
+                }
+                Cow::Owned(out)
+            }
+        }
         Op::Lang(want_lang) => match want_lang {
             LangFilter::Any => Cow::Owned(if want { dom.to_vec() } else { q.zeros() }),
             LangFilter::Unknown => Cow::Owned(if want {

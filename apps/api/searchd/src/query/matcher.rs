@@ -4,7 +4,7 @@ use memchr::memmem;
 use serde_json::Value;
 
 use super::{Clock, Q, Res, Stop, fail, flag, need_str};
-use crate::ci_find::CiFinder;
+use crate::ci_find::{CiFinder, MultiCiFinder};
 use crate::layout::{CardView, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII};
 use crate::loaded;
 use crate::regex_engine::{self, CompileError, Engine, ExactNegKind, ExactNegLiteral, Translated};
@@ -26,6 +26,12 @@ pub struct Re {
     compiled: OnceCell<Result<CompiledRe, Stop>>,
 }
 
+struct Prefilter {
+    translated: Translated,
+    has_words: bool,
+    engine: OnceCell<Result<Engine, CompileError>>,
+}
+
 struct CompiledNegBypass {
     ascii_words_only: bool,
     pos_ci: Option<CiFinder>,
@@ -41,9 +47,58 @@ struct CompiledRe {
     translated: Translated,
     engine: OnceCell<Result<Engine, CompileError>>,
     twin: Option<(Translated, OnceCell<Result<Engine, CompileError>>)>,
+    backref_prefilter: Option<Prefilter>,
     neg_bypass: Option<CompiledNegBypass>,
     literal: Option<CiFinder>,
     pure: bool,
+    alt_finder: Option<MultiCiFinder>,
+    alt_pure: bool,
+    /// The clauses `re_required` gives, empty when the pattern has no usable ones.
+    required: Vec<Vec<Vec<u8>>>,
+}
+
+/// The fewest bytes a literal from inside a group needs before a text without it is ruled
+/// out unmatched. A shorter one, like the `z` of `(.|.)+\1xx?z`, would answer before the
+/// pattern runs out of backtracking steps, and that search must time out.
+const SHORTEST_REJECTING: usize = 3;
+
+/// The required runs to narrow candidates by: the pattern's own, or else one clause holding
+/// the longest run of letters and digits of each branch's literal, which sees through groups.
+fn required_clauses(t: &Translated) -> Vec<Vec<Vec<u8>>> {
+    if t.has_backref {
+        return Vec::new();
+    }
+    let usable = |clause: &Vec<Vec<u8>>| !clause.is_empty() && clause.iter().all(|l| l.len() >= 2);
+    if t.required.iter().any(usable) {
+        return t.required.clone();
+    }
+    let Some(branches) = t.alt_literals.as_deref().filter(|b| !b.is_empty()) else {
+        return t.required.clone();
+    };
+    let mut clause: Vec<Vec<u8>> = Vec::with_capacity(branches.len());
+    for branch in branches {
+        let run = branch
+            .text
+            .as_bytes()
+            .split(|b| !b.is_ascii_alphanumeric())
+            .filter(|run| run.len() >= SHORTEST_REJECTING)
+            .max_by_key(|run| run.len());
+        let Some(run) = run else {
+            return t.required.clone();
+        };
+        let run = run.to_ascii_lowercase();
+        if !clause.contains(&run) {
+            clause.push(run);
+        }
+    }
+    vec![clause]
+}
+
+pub enum ReFastPath<'a> {
+    /// Every branch is `\m<word>\M` or `\y<word>\y` (icase, ASCII alphanumeric).
+    ExactWords(Vec<&'a str>),
+    /// Every branch is a pure ASCII alphanumeric substring (icase).
+    ExactAlnumSubstrs(Vec<&'a str>),
 }
 
 pub struct Ilike {
@@ -106,6 +161,20 @@ impl Matcher {
         }
     }
 
+    pub fn alnum_fast_path(&self) -> Res<Option<ReFastPath<'_>>> {
+        let Matcher::Re(re) = self else {
+            return Ok(None);
+        };
+        re.alnum_fast_path()
+    }
+
+    pub fn inc_needle(&self) -> Option<(&[u8], &memmem::Finder<'static>)> {
+        let Matcher::Inc(inc) = self else {
+            return None;
+        };
+        Some((&inc.needle, inc.finder()))
+    }
+
     /// Required lowercase ASCII alphanumeric CNF clauses for a regex matcher without
     /// backreferences, or `None` if this isn't a regex or has no usable prefilter clauses.
     pub fn re_required(&self) -> Res<Option<&[Vec<Vec<u8>>]>> {
@@ -113,10 +182,10 @@ impl Matcher {
             return Ok(None);
         };
         let compiled = re.compile()?;
-        if compiled.translated.has_backref || compiled.translated.required.is_empty() {
+        if compiled.required.is_empty() {
             return Ok(None);
         }
-        Ok(Some(&compiled.translated.required))
+        Ok(Some(&compiled.required))
     }
 
     /// The lowercase text this finds in any case, if it's letters and digits alone, so
@@ -165,14 +234,47 @@ fn compiled<'e>(
 impl Re {
     fn compile(&self) -> Res<&CompiledRe> {
         let state = self.compiled.get_or_init(|| {
-            let translated = regex_engine::translate(&self.source, self.icase)
+            let mut raw = regex_engine::translate(&self.source, self.icase)
                 .map_err(|problem| Stop::Fail(format!("invalid pattern: {problem}")))?;
+            let translated = raw.expanded.take().map(|b| *b).unwrap_or(raw);
             let mut literal = translated.literal.clone().map(String::into_bytes);
             let mut pure = translated.pure;
+            let mut alt_finder = None;
+            let mut alt_pure = false;
             if let Some(lit) = &self.lit {
                 literal = Some(lit.to_ascii_lowercase().into_bytes());
                 pure = false;
+            } else if literal.is_none()
+                && let Some(branches) = &translated.alt_literals
+            {
+                // A branch that is its literal and nothing else needs no engine, so it can't
+                // time out, and a literal of any length answers for it.
+                let exact = branches.iter().all(|b| b.exact_substr);
+                let long = branches.iter().all(|b| b.text.len() >= SHORTEST_REJECTING);
+                match branches.as_slice() {
+                    [] => {}
+                    _ if !exact && !long => {}
+                    [one] => {
+                        literal = Some(one.text.as_bytes().to_vec());
+                        pure = exact;
+                    }
+                    many => {
+                        let texts: Vec<&str> = many.iter().map(|b| b.text.as_str()).collect();
+                        let ac = MultiCiFinder::new(&texts)
+                            .map_err(|e| Stop::Fail(format!("pattern doesn't compile: {e}")))?;
+                        alt_finder = Some(ac);
+                        alt_pure = exact;
+                    }
+                }
             }
+            let backref_prefilter =
+                translated
+                    .backref_prefilter_translated()
+                    .map(|(translated, has_words)| Prefilter {
+                        translated,
+                        has_words,
+                        engine: OnceCell::new(),
+                    });
             let neg_bypass = translated
                 .neg_bypass
                 .as_ref()
@@ -191,17 +293,55 @@ impl Re {
                 .transpose()?;
             Ok(CompiledRe {
                 twin: translated.linear_twin().map(|t| (t, OnceCell::new())),
+                required: required_clauses(&translated),
+                backref_prefilter,
                 neg_bypass,
                 translated,
                 engine: OnceCell::new(),
                 literal: literal.map(|l| ci_finder(&l)).transpose()?,
                 pure,
+                alt_finder,
+                alt_pure,
             })
         });
         state.as_ref().map_err(Clone::clone)
     }
 
-    fn test(&self, clock: &mut Clock, text: &[u8], ascii: bool) -> Res<bool> {
+    pub fn alnum_fast_path(&self) -> Res<Option<ReFastPath<'_>>> {
+        if self.lit.is_some() {
+            return Ok(None);
+        }
+        let re = self.compile()?;
+        let Some(branches) = re.translated.alt_literals.as_deref() else {
+            return Ok(None);
+        };
+        if branches.is_empty() {
+            return Ok(None);
+        }
+        if branches.iter().all(|b| b.exact_word) {
+            return Ok(Some(ReFastPath::ExactWords(
+                branches.iter().map(|b| b.text.as_str()).collect(),
+            )));
+        }
+        if branches.iter().all(|b| {
+            b.exact_substr
+                && !b.text.is_empty()
+                && b.text.bytes().all(|c| c.is_ascii_alphanumeric())
+        }) {
+            return Ok(Some(ReFastPath::ExactAlnumSubstrs(
+                branches.iter().map(|b| b.text.as_str()).collect(),
+            )));
+        }
+        Ok(None)
+    }
+
+    fn test(
+        &self,
+        clock: &mut Clock,
+        text: &[u8],
+        ascii: bool,
+        lowers_to_ascii: bool,
+    ) -> Res<bool> {
         let re = self.compile()?;
         // Sound negative-lookaround bypass:
         // 1) If the linear positive skeleton R_pos does NOT match, P cannot match -> false.
@@ -277,6 +417,16 @@ impl Re {
         }
         // Not every few texts, as a pattern with many repeats takes a tenth of a second on one.
         clock.check()?;
+        if let Some(pre) = &re.backref_prefilter
+            && !lowers_to_ascii
+            && (ascii || !pre.has_words || !regex_engine::words_differ(text))
+            && let Ok(engine) = compiled(&pre.engine, &pre.translated, clock)
+            && !engine
+                .is_match_by(text, Some(clock.deadline()))
+                .map_err(|regex_engine::TooSlow| Stop::TimedOut)?
+        {
+            return Ok(false);
+        }
         let engine = match &re.twin {
             Some((twin, cell)) if ascii || !regex_engine::words_differ(text) => {
                 compiled(cell, twin, clock)?
@@ -362,8 +512,20 @@ pub fn matches(
                 if !found || compiled_re.pure {
                     return Ok(found);
                 }
+            } else if let Some(alt) = &compiled_re.alt_finder {
+                clock.tick()?;
+                let found = alt.is_match(text);
+                if !found || compiled_re.alt_pure {
+                    return Ok(found);
+                }
             }
-            re.test(clock, text, c.str_flags[id] & STR_NOT_ASCII == 0)
+            let flags = c.str_flags[id];
+            re.test(
+                clock,
+                text,
+                flags & STR_NOT_ASCII == 0,
+                flags & STR_LOWERS_TO_ASCII != 0,
+            )
         }
         Matcher::Ilike(like) => {
             let compiled_like = like.compile()?;
@@ -383,7 +545,10 @@ pub fn matches(
 
 pub fn matches_raw(clock: &mut Clock, m: &Matcher, text: &[u8]) -> Res<bool> {
     match m {
-        Matcher::Re(re) => re.test(clock, text, text.is_ascii()),
+        Matcher::Re(re) => {
+            let ascii = text.is_ascii();
+            re.test(clock, text, ascii, !ascii)
+        }
         Matcher::False => Ok(false),
         _ => fail("matcher can't test a joined text"),
     }
