@@ -1,59 +1,75 @@
 import { headers } from "next/headers";
+import { Suspense } from "react";
 import { ContentAhead } from "../components/ui/card-modal/load-content";
 import { Logo } from "../components/ui/logo";
 import { ResultTile } from "../components/ui/result-tile";
-import { SearchBar } from "../components/ui/search-bar";
 import { OpenCard } from "./open-card";
 import { search, visitorAddress } from "./search";
+import { RefusalAlert, SearchShell, ShellSearchBar } from "./search-refusal";
 
 type Params = { q?: string | string[]; mode?: string | string[]; card?: string | string[] };
+type SearchResult = Awaited<ReturnType<typeof search>>;
 
 const link = "text-content-primary underline underline-offset-4";
 
 /** The player API refuses a longer search. It counts an emoji as one character. */
 const MAX_SEARCH_CHARACTERS = 1000;
 
-export default async function Home({ searchParams }: { searchParams: Promise<Params> }) {
-  const { q, mode, card } = await searchParams;
-  const query = typeof q === "string" ? q : "Lightning Bolt";
-  const origin = process.env.API_BASE_URL?.trim();
-  const live = Boolean(origin) && mode !== "mock";
-  const api = live ? origin : undefined;
-  const result = await search(query, api, await visitorAddress(api, headers));
+function ModeLine({
+  live,
+  origin,
+  switchParams,
+}: {
+  live: boolean;
+  origin?: string;
+  switchParams: URLSearchParams;
+}) {
+  return (
+    <p className="text-label text-content-tertiary">
+      {live ? "Live API" : "Mock data · Sample shops and prices only."}{" "}
+      {origin && (
+        <a href={`/?${switchParams}`} className={link}>
+          Switch to {live ? "mock data" : "live API"}
+        </a>
+      )}
+    </p>
+  );
+}
+
+async function SearchRefusal({ pending }: { pending: Promise<SearchResult> }) {
+  const { refused } = await pending;
+  return refused ? <RefusalAlert message={refused} /> : null;
+}
+
+async function SearchResults({
+  pending,
+  q,
+  query,
+  live,
+  origin,
+  switchParams,
+}: {
+  pending: Promise<SearchResult>;
+  q?: string | string[];
+  query: string;
+  live: boolean;
+  origin?: string;
+  switchParams: URLSearchParams;
+}) {
+  const result = await pending;
   const { coverage, leftOut, cards } = result;
-  const switchParams = new URLSearchParams({ mode: live ? "mock" : "live", q: query });
   const wider = "include:unstocked " + query;
   const hidden = `${leftOut} ${leftOut === 1 ? "match" : "matches"} with no matching copies reported`;
 
   return (
-    <main className="grid grid-cols-1 gap-4 px-4 py-6 md:px-6">
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-8">
-        <h1>
-          <Logo className="w-48 md:w-64" />
-        </h1>
-        <div className="min-w-0 grow">
-          <SearchBar
-            action="/"
-            query={query}
-            keep={{ mode: live ? "live" : "mock" }}
-            error={result.refused}
-          />
-        </div>
-      </div>
+    <>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         {cards && cards.length > 0 && (
           <p className="bg-accent px-2 font-semibold text-content-on-accent">
             {result.total} {result.total === 1 ? "match" : "matches"}
           </p>
         )}
-        <p className="text-label text-content-tertiary">
-          {live ? "Live API" : "Mock data · Sample shops and prices only."}{" "}
-          {origin && (
-            <a href={`/?${switchParams}`} className={link}>
-              Switch to {live ? "mock data" : "live API"}
-            </a>
-          )}
-        </p>
+        <ModeLine live={live} origin={origin} switchParams={switchParams} />
       </div>
       <div className="grid gap-1 text-content-secondary empty:hidden">
         {result.warnings?.map((warning) => (
@@ -121,7 +137,61 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
         cards={cards?.map(({ cardKey, name }) => ({ cardKey, name })) ?? []}
         mode={live ? "live" : "mock"}
       />
-      {card && <ContentAhead />}
-    </main>
+    </>
+  );
+}
+
+export default async function Home({ searchParams }: { searchParams: Promise<Params> }) {
+  const { q, mode, card } = await searchParams;
+  const query = typeof q === "string" ? q : "Lightning Bolt";
+  const origin = process.env.API_BASE_URL?.trim();
+  const live = Boolean(origin) && mode !== "mock";
+  const api = live ? origin : undefined;
+  const visitor = await visitorAddress(api, headers);
+  const pending = search(query, api, visitor);
+  const switchParams = new URLSearchParams({ mode: live ? "mock" : "live", q: query });
+
+  return (
+    <SearchShell>
+      <main className="grid grid-cols-1 gap-4 px-4 py-6 md:px-6">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-8">
+          <h1>
+            <Logo className="w-48 md:w-64" />
+          </h1>
+          <div className="min-w-0 grow">
+            <ShellSearchBar
+              action="/"
+              query={query}
+              keep={{ mode: live ? "live" : "mock" }}
+              alert={
+                <Suspense fallback={null}>
+                  <SearchRefusal pending={pending} />
+                </Suspense>
+              }
+            />
+          </div>
+        </div>
+        <Suspense
+          fallback={
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <p role="status" className="text-label text-content-tertiary">
+                Searching…
+              </p>
+              <ModeLine live={live} origin={origin} switchParams={switchParams} />
+            </div>
+          }
+        >
+          <SearchResults
+            pending={pending}
+            q={q}
+            query={query}
+            live={live}
+            origin={origin}
+            switchParams={switchParams}
+          />
+        </Suspense>
+        {card && <ContentAhead />}
+      </main>
+    </SearchShell>
   );
 }

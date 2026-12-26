@@ -14,6 +14,17 @@ const HOUR_MS = 60 * 60_000;
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
+interface MomentCache {
+  aMs: number;
+  a?: LocalMoment;
+  bMs: number;
+  b?: LocalMoment;
+}
+
+// Keep the two most recent timestamps per time zone so formatting a batch of shops at
+// one `now` (and `now - HOUR_MS` for the fall-back check) runs formatToParts twice total.
+const momentCache = new Map<string, MomentCache>();
+
 function formatterFor(timeZone: string): Intl.DateTimeFormat {
   let formatter = formatters.get(timeZone);
   if (!formatter) {
@@ -34,16 +45,61 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat {
 }
 
 function localMoment(timeZone: string, moment: Date): LocalMoment {
-  const parts = Object.fromEntries(
-    formatterFor(timeZone)
-      .formatToParts(moment)
-      .map((part) => [part.type, part.value]),
-  );
-  return {
-    date: Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)),
-    day: parts.weekday!.toLowerCase() as Weekday,
-    time: `${parts.hour}:${parts.minute}:${parts.second}`,
+  const ms = moment.getTime();
+  let cached = momentCache.get(timeZone);
+  if (cached) {
+    if (cached.a && cached.aMs === ms) return cached.a;
+    if (cached.b && cached.bMs === ms) return cached.b;
+  }
+  let year = 0;
+  let month = 0;
+  let dayNum = 0;
+  let weekday = "";
+  let hour = "";
+  let minute = "";
+  let second = "";
+  for (const part of formatterFor(timeZone).formatToParts(moment)) {
+    switch (part.type) {
+      case "year":
+        year = Number(part.value);
+        break;
+      case "month":
+        month = Number(part.value);
+        break;
+      case "day":
+        dayNum = Number(part.value);
+        break;
+      case "weekday":
+        weekday = part.value.toLowerCase();
+        break;
+      case "hour":
+        hour = part.value;
+        break;
+      case "minute":
+        minute = part.value;
+        break;
+      case "second":
+        second = part.value;
+        break;
+      default:
+        break;
+    }
+  }
+  const computed: LocalMoment = {
+    date: Date.UTC(year, month - 1, dayNum),
+    day: weekday as Weekday,
+    time: `${hour}:${minute}:${second}`,
   };
+  if (!cached) {
+    cached = { aMs: ms, a: computed, bMs: Number.NaN };
+    momentCache.set(timeZone, cached);
+  } else {
+    cached.bMs = cached.aMs;
+    cached.b = cached.a;
+    cached.aMs = ms;
+    cached.a = computed;
+  }
+  return computed;
 }
 
 export function openAt(schedule: Schedule, moment: Date): "open" | "closed" | "unknown" {

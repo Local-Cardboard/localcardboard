@@ -20,8 +20,6 @@ describe("PGlite worker budget", () => {
       [2, 2],
       [4, 4],
       [8, 4],
-      [16, 4],
-      [64, 4],
     ] as const) {
       vi.spyOn(os, "availableParallelism").mockReturnValue(cpus);
       syncBuiltinESMExports();

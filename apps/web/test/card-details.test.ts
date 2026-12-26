@@ -55,7 +55,9 @@ afterEach(() => {
 it("makes the API's pictures, set symbols and shop links absolute, and keeps the reply out of caches", async () => {
   const request = stubApi(Response.json(found()));
   const response = await ask("card=bolt&printing=one&mode=live");
-  expect(request.mock.calls[0]?.[0].href).toBe(`${API}/api/cards/bolt?pageSize=48&printing=one`);
+  expect(request.mock.calls[0]?.[0].href).toBe(
+    `${API}/api/cards/bolt?pageSize=48&printingListings=none&printing=one`,
+  );
   expect(response.headers.get("cache-control")).toBe("no-store");
   const { details } = await response.json();
   const urls = {
@@ -119,14 +121,36 @@ it("offers the card's printings when only the printing's ID is damaged", async (
   });
 });
 
-// The API sends every listing of up to 48 printings, and nothing in the modal reads them.
-it("leaves each printing's listings out of what the player downloads", async () => {
-  const { printings } = found();
-  const gone = { ok: false, refusal: "printing-unavailable", name: "Lightning Bolt", printings };
-  stubApi(Response.json(found()), Response.json(gone, { status: 409 }));
-  const { details } = await (await ask("card=bolt")).json();
-  const others = await (await ask("card=bolt&printing=old")).json();
-  for (const one of [...details.printings, ...others.printings]) {
+// The API sends every listing of up to 48 printings unless opted out, and nothing in the modal reads them.
+it("leaves each printing's listings out of what the player downloads, for both old and compact API replies", async () => {
+  const legacy = found();
+  const compact = {
+    ...legacy,
+    printings: legacy.printings.map((printing) => ({ ...printing, listings: [] })),
+  };
+  const gone = {
+    ok: false,
+    refusal: "printing-unavailable",
+    name: "Lightning Bolt",
+    printings: legacy.printings,
+  };
+  const compactGone = {
+    ...gone,
+    printings: compact.printings,
+  };
+  stubApi(
+    Response.json(legacy),
+    Response.json(compact),
+    Response.json(gone, { status: 409 }),
+    Response.json(compactGone, { status: 409 }),
+  );
+  const fromLegacy = await (await ask("card=bolt")).json();
+  const fromCompact = await (await ask("card=bolt")).json();
+  const goneLegacy = await (await ask("card=bolt&printing=old")).json();
+  const goneCompact = await (await ask("card=bolt&printing=old")).json();
+  expect(fromCompact).toEqual(fromLegacy);
+  expect(goneCompact).toEqual(goneLegacy);
+  for (const one of [...fromLegacy.details.printings, ...goneLegacy.printings]) {
     expect(one).toMatchObject({ setCode: "clu", shopCount: 2 });
     expect(one).not.toHaveProperty("listings");
   }

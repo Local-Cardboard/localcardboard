@@ -206,10 +206,14 @@ describe("opening a card without shop stock", () => {
       "pageSize=49",
       "pageSize=1.5",
       "pageSize=1&pageSize=2",
+      "printingListings=",
+      "printingListings=compact",
+      "printingListings=all&printingListings=none",
     ]) {
       expect(await open(card, query, 400)).toHaveProperty("refusal", "bad-request");
     }
     await open({ printingId: delverId }, `printing=${delverId}`, 400);
+    await open({ printingId: delverId }, "printingListings=bad", 400);
     await open({ cardKey: "no" }, "", 400);
     await open({ printingId: "no" }, "", 400);
   });

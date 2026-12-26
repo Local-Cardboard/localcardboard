@@ -285,8 +285,12 @@ fn mask(items: &[Value], size: usize, what: &str) -> Res<Vec<bool>> {
 
 pub const STR_COLUMNS: usize = 6;
 pub const FACE_COLUMNS: usize = 7;
-/// Where `fOracle` is among the face columns.
+/// Positions of the face text columns in `Op::Faces`.
 pub const ORACLE_TEXT: usize = 0;
+pub const FULL_ORACLE_TEXT: usize = 1;
+pub const TILDE_ORACLE_TEXT: usize = 2;
+pub const TILDE_FULL_ORACLE_TEXT: usize = 3;
+pub const FLAVOR_TEXT: usize = 4;
 
 fn column<'a, const N: usize>(
     cols: [(&str, &'a [i32]); N],

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   type ReactNode,
   useEffect,
   useEffectEvent,
@@ -12,7 +13,7 @@ import {
 } from "react";
 import { Button } from "../button";
 import { Credit, SetLine, shopCount } from "./card-info";
-import { type ModalPrinting, useCard } from "./context";
+import { type ModalPrinting, useCardFace, useCardSelection, useCardShops } from "./context";
 import { label as nameOf, plural } from "./listings";
 
 const image = "col-start-1 row-start-1 aspect-63/88 w-full rounded-card-image object-contain";
@@ -31,26 +32,35 @@ export function useMedia(query: string) {
   );
 }
 
-/** Loads a picture the player may want next. Stops when they go elsewhere, but WebKit still finishes it. */
-function LoadAhead({ src }: { src: string }) {
-  useEffect(() => {
-    const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
-    if (connection?.saveData) return;
-    const image = new Image();
-    image.fetchPriority = "low";
-    image.src = src;
-    return () => {
-      image.src = "";
-    };
-  }, [src]);
-  return null;
+/** Lightweight thumbnail for non-selected slides and printing rows; uses no hooks or context. */
+function Thumbnail({ src }: { src: string | null }) {
+  return (
+    <span className="grid w-full rounded-card-image bg-surface-sunken">
+      <span className="col-start-1 row-start-1 grid">
+        {src ? (
+          <img
+            src={src}
+            alt=""
+            draggable={false}
+            loading="lazy"
+            className={`${image} backface-hidden`}
+          />
+        ) : (
+          <span
+            className={`${image} backface-hidden grid place-content-center text-center text-label text-content-tertiary`}
+          />
+        )}
+      </span>
+    </span>
+  );
 }
 
-/** The large picture sits over the small one, which is there first. */
-function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean }) {
-  const { current, side, picture, nextPicture } = useCard();
+/** The large picture sits over the small one, which is there first. Mounted only for the selected slide. */
+function SelectedPicture({ printing }: { printing: ModalPrinting }) {
+  const { current, picture, onPictureDrawn } = useCardSelection();
+  const { side } = useCardFace();
   const [state, setState] = useState<"loading" | "drawn" | "failed">("loading");
-  const [front, back] = large && current ? current.printing.images : [];
+  const [front, back] = current ? current.printing.images : [];
   const small = front?.urls.thumb ?? printing.thumbnail;
   // If the large one fails, the browser draws a broken picture and the card's name in its place.
   // These then go over it, but not over the back once the card is turned.
@@ -66,7 +76,7 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
           <span
             className={`${image} grid place-content-center text-center text-label text-content-tertiary`}
           >
-            {large && "No card image"}
+            No card image
           </span>
         )}
         {/* It leaves once the large one is drawn, or their edges would blend. */}
@@ -78,7 +88,10 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
             src={front.urls.display}
             onLoad={({ currentTarget }) => {
               void currentTarget.decode().then(
-                () => setState("drawn"),
+                () => {
+                  setState("drawn");
+                  onPictureDrawn?.(printing.scryfallId);
+                },
                 () => {},
               );
             }}
@@ -99,7 +112,6 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
           />
         )}
       </span>
-      {front && state === "drawn" && nextPicture && <LoadAhead src={nextPicture} />}
     </span>
   );
 }
@@ -108,23 +120,26 @@ function Picture({ printing, large }: { printing: ModalPrinting; large?: boolean
 function Choice({
   printing: one,
   name,
+  selected,
+  onSelect,
   className,
   children,
 }: {
   printing: ModalPrinting;
   name: string;
+  selected: boolean;
+  onSelect: (id: string) => void;
   className: string;
   children: ReactNode;
 }) {
-  const { printing, onPrintingChange } = useCard();
   return (
     <label className={className}>
       <input
         type="radio"
         name={name}
         className="sr-only"
-        checked={one.scryfallId === printing}
-        onChange={() => onPrintingChange(one.scryfallId)}
+        checked={selected}
+        onChange={() => onSelect(one.scryfallId)}
       />
       {children}
     </label>
@@ -135,7 +150,7 @@ const label = (one: ModalPrinting) => `${one.setCode.toUpperCase()} #${one.colle
 
 /** Loads more printings as it comes into view. Pressing it works too, such as after a failure. */
 function More({ className }: { className: string }) {
-  const { more, onMore, printings } = useCard();
+  const { more, onMore, printings } = useCardSelection();
   const box = useRef<HTMLDivElement>(null);
   const load = useEffectEvent(() => onMore?.());
   useEffect(() => {
@@ -158,16 +173,31 @@ function More({ className }: { className: string }) {
   );
 }
 
-function Slide({ printing, name }: { printing: ModalPrinting; name: string }) {
-  const { printing: selected } = useCard();
+const Slide = memo(function Slide({
+  printing,
+  name,
+  selected,
+  onSelect,
+}: {
+  printing: ModalPrinting;
+  name: string;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}) {
   return (
     <Choice
       printing={printing}
       name={name}
+      selected={selected}
+      onSelect={onSelect}
       className="group/slide relative shrink-0 basis-(--slide) cursor-pointer touch-manipulation snap-center text-center has-checked:cursor-default"
     >
       <span className="block rounded-card-image outline-offset-2 outline-border-strong duration-modal ease-modal group-has-checked/slide:scale-(--grow) group-has-focus-visible/slide:outline-2 motion-safe:transition-transform">
-        <Picture printing={printing} large={printing.scryfallId === selected} />
+        {selected ? (
+          <SelectedPicture printing={printing} />
+        ) : (
+          <Thumbnail src={printing.thumbnail} />
+        )}
       </span>
       {/* The chosen card grows over its own note. The bar below says the same. */}
       <span className="block min-h-[calc(var(--reach)+4px)] pt-2 text-label group-has-checked/slide:invisible">
@@ -176,11 +206,65 @@ function Slide({ printing, name }: { printing: ModalPrinting; name: string }) {
       </span>
     </Choice>
   );
+});
+
+/** Finds the slide nearest the middle of the strip using O(1) uniform stride math. */
+function nearestSlide(box: HTMLElement, count: number): number {
+  if (count <= 1) return 0;
+  const first = box.children[0];
+  const second = box.children[1];
+  if (!(first instanceof HTMLElement) || !(second instanceof HTMLElement)) return 0;
+  const scrollLeft = box.scrollLeft;
+  const halfBox = box.clientWidth / 2;
+  const centerAt = (index: number) => {
+    const slide = box.children[index];
+    return slide instanceof HTMLElement ? slide.offsetLeft + slide.offsetWidth / 2 - halfBox : 0;
+  };
+  const firstLeft = first.offsetLeft;
+  const firstCenter = firstLeft + first.offsetWidth / 2 - halfBox;
+  const stride = second.offsetLeft - firstLeft;
+  if (stride > 0) {
+    const guess = Math.max(0, Math.min(count - 1, Math.round((scrollLeft - firstCenter) / stride)));
+    const guessDist = Math.abs((guess === 0 ? firstCenter : centerAt(guess)) - scrollLeft);
+    // For uniform slides, strictly within half a stride guarantees no other slide is closer.
+    if (guessDist < stride / 2) return guess;
+    let best = guess;
+    let bestDist = guessDist;
+    if (guess > 0) {
+      const prevDist = Math.abs((guess - 1 === 0 ? firstCenter : centerAt(guess - 1)) - scrollLeft);
+      if (prevDist <= bestDist) {
+        best = guess - 1;
+        bestDist = prevDist;
+      }
+    }
+    if (guess + 1 < count) {
+      const nextDist = Math.abs(centerAt(guess + 1) - scrollLeft);
+      if (nextDist < bestDist) {
+        best = guess + 1;
+        bestDist = nextDist;
+      }
+    }
+    if (bestDist <= stride) return best;
+  } else if (stride === 0) {
+    return 0;
+  }
+  // Safe binary search fallback if slide widths ever vary non-uniformly.
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (centerAt(mid) < scrollLeft) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0 && Math.abs(centerAt(lo - 1) - scrollLeft) <= Math.abs(centerAt(lo) - scrollLeft)) {
+    return lo - 1;
+  }
+  return lo;
 }
 
 /** The swiping strip: which card is chosen, and moving to one from anywhere. */
 function useStrip() {
-  const { printings, printing, onPrintingChange, more, onMore } = useCard();
+  const { printings, printing, onPrintingChange, more, onMore } = useCardSelection();
   const strip = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const swiped = useRef(false);
@@ -253,8 +337,7 @@ function useStrip() {
     timer.current = setTimeout(() => {
       const box = strip.current;
       if (!box) return;
-      const away = printings.map((_, index) => Math.abs(middle(box, index) - box.scrollLeft));
-      const nearest = away.indexOf(Math.min(...away));
+      const nearest = nearestSlide(box, printings.length);
       if (nearest === at) driven.current = false;
       const next = printings[nearest];
       if (!next || nearest === at || driven.current) return;
@@ -288,8 +371,66 @@ function useStrip() {
   };
 }
 
-function PrintingList({ className, labelled }: { className: string; labelled?: boolean }) {
-  const { printings, printing, more, filtering } = useCard();
+const PrintingRow = memo(function PrintingRow({
+  printing,
+  name,
+  selected,
+  onSelect,
+}: {
+  printing: ModalPrinting;
+  name: string;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <Choice
+      printing={printing}
+      name={name}
+      selected={selected}
+      onSelect={onSelect}
+      className="relative grid cursor-pointer touch-manipulation scroll-my-2 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 rounded-control p-2 -outline-offset-2 outline-border-strong hover:bg-surface-raised-hover has-checked:bg-surface-sunken has-focus-visible:outline-2"
+    >
+      <span className="rounded-card-image outline-offset-1 outline-border-strong in-[:has(>:checked)]:outline-2">
+        <Thumbnail src={printing.thumbnail} />
+      </span>
+      <span className="wrap-anywhere">
+        {label(printing)}
+        <span className="block text-label text-content-tertiary">
+          {printing.releasedAt.slice(0, 4)}
+          {printing.language !== "en" && ` · ${nameOf("language", printing.language)}`}
+        </span>
+      </span>
+      <span className="text-end text-label text-content-tertiary tabular-nums">
+        {shopCount(printing.shopCount)}
+      </span>
+    </Choice>
+  );
+});
+
+/** Isolated so toggling shop filters or sort never re-renders the printing rows. */
+function PrintingListHeader({ id, labelled }: { id: string; labelled?: boolean }) {
+  const { printings, more } = useCardSelection();
+  const { filtering } = useCardShops();
+  return (
+    <p id={id} className="px-2 pt-1 pb-2 text-label text-content-tertiary empty:hidden">
+      <span className={labelled ? "" : "sr-only"}>
+        {plural(printings.length, "printing")}
+        {more && " so far"}
+        {filtering && ". "}
+      </span>
+      {filtering && "Shop counts here ignore your filters."}
+    </p>
+  );
+}
+
+const PrintingList = memo(function PrintingList({
+  className,
+  labelled,
+}: {
+  className: string;
+  labelled?: boolean;
+}) {
+  const { printings, printing, onPrintingChange } = useCardSelection();
   const name = useId();
   const list = useRef<HTMLDivElement>(null);
   // Keeps the chosen printing visible when it's chosen from somewhere else.
@@ -306,43 +447,20 @@ function PrintingList({ className, labelled }: { className: string; labelled?: b
       aria-labelledby={`${name}-label`}
       className={`overflow-y-auto overscroll-contain [scrollbar-width:thin] ${className}`}
     >
-      <p
-        id={`${name}-label`}
-        className="px-2 pt-1 pb-2 text-label text-content-tertiary empty:hidden"
-      >
-        <span className={labelled ? "" : "sr-only"}>
-          {plural(printings.length, "printing")}
-          {more && " so far"}
-          {filtering && ". "}
-        </span>
-        {filtering && "Shop counts here ignore your filters."}
-      </p>
+      <PrintingListHeader id={`${name}-label`} labelled={labelled} />
       {printings.map((one) => (
-        <Choice
+        <PrintingRow
           key={one.scryfallId}
           printing={one}
           name={name}
-          className="relative grid cursor-pointer touch-manipulation scroll-my-2 grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 rounded-control p-2 -outline-offset-2 outline-border-strong hover:bg-surface-raised-hover has-checked:bg-surface-sunken has-focus-visible:outline-2"
-        >
-          <span className="rounded-card-image outline-offset-1 outline-border-strong in-[:has(>:checked)]:outline-2">
-            <Picture printing={one} />
-          </span>
-          <span className="wrap-anywhere">
-            {label(one)}
-            <span className="block text-label text-content-tertiary">
-              {one.releasedAt.slice(0, 4)}
-              {one.language !== "en" && ` · ${nameOf("language", one.language)}`}
-            </span>
-          </span>
-          <span className="text-end text-label text-content-tertiary tabular-nums">
-            {shopCount(one.shopCount)}
-          </span>
-        </Choice>
+          selected={one.scryfallId === printing}
+          onSelect={onPrintingChange}
+        />
       ))}
       <More className="grid place-items-center p-2" />
     </div>
   );
-}
+});
 
 const VIEWS = ["Cards", "List"] as const;
 type View = (typeof VIEWS)[number];
@@ -374,12 +492,23 @@ function Switch({ view, onChange }: { view: View; onChange: (view: View) => void
   );
 }
 
+/** Isolated so flipping a double-faced card doesn't re-render the printings strip or list. */
+function TurnOverButton() {
+  const { hasBack, turn } = useCardFace();
+  if (!hasBack) return null;
+  return (
+    <Button variant="secondary" onClick={turn}>
+      Turn over
+    </Button>
+  );
+}
+
 /**
  * The cards to swipe through, with the list beside them on wide windows and behind a switch on
  * others. Its two parts sit straight in the modal's layout.
  */
-export function Printings({ children }: { children: ReactNode }) {
-  const { printings, more, details, turn } = useCard();
+export const Printings = memo(function Printings({ children }: { children: ReactNode }) {
+  const { printings, printing, more, onPrintingChange } = useCardSelection();
   const { at, step, strip } = useStrip();
   const [view, setView] = useState<View>("Cards");
   const listBeside = useMedia("(min-width: 80rem)");
@@ -407,7 +536,13 @@ export function Printings({ children }: { children: ReactNode }) {
             className="relative flex snap-x snap-mandatory gap-11 overflow-x-auto overflow-y-hidden overscroll-x-contain px-[calc(50%-var(--slide)/2)] pt-[calc(var(--reach)+8px)] pb-3 [scrollbar-width:none] [--grow:1.5] [--reach:calc(var(--slide)*88/63*(var(--grow)-1)/2)] [--slide:124px] inert:invisible md:gap-13 md:[--grow:1.45] md:[--slide:150px] lg:gap-15 lg:[--grow:1.6]"
           >
             {printings.map((one) => (
-              <Slide key={one.scryfallId} printing={one} name={name} />
+              <Slide
+                key={one.scryfallId}
+                printing={one}
+                name={name}
+                selected={one.scryfallId === printing}
+                onSelect={onPrintingChange}
+              />
             ))}
             <More className="grid shrink-0 place-items-center" />
           </div>
@@ -415,11 +550,7 @@ export function Printings({ children }: { children: ReactNode }) {
         </div>
         <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 px-4 pb-3 text-center">
           <Credit />
-          {details.printing.images.length > 1 && (
-            <Button variant="secondary" onClick={turn}>
-              Turn over
-            </Button>
-          )}
+          <TurnOverButton />
         </div>
         <div className="sticky top-0 z-1 grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 border-y border-border bg-surface-raised px-4 py-3 md:px-6">
           <Button
@@ -444,4 +575,4 @@ export function Printings({ children }: { children: ReactNode }) {
       </div>
     </>
   );
-}
+});
