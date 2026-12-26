@@ -37,7 +37,7 @@ import { extraPrinting } from "@/db/search/extras";
 import { colourPlace } from "@/db/search/order";
 import {
   defaultPrinting,
-  representativeColumns,
+  representativeColumnsFor,
   representativeOrder,
 } from "@/db/search/representative";
 import { frontStat, rarityPlace, universesBeyond } from "@/db/search/sql-helpers";
@@ -702,7 +702,7 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
         const ordered = await rows<{ sid: string; card: string }>(sql`
           SELECT scryfall_id AS sid, card FROM (
             SELECT scryfall_id, ${cardKey} AS card, false AS in_stock, NULL::numeric AS market_price,
-              ${representativeColumns} FROM ${cardPrinting}) AS matching
+              ${representativeColumnsFor()} FROM ${cardPrinting}) AS matching
           ORDER BY card, ${representativeOrder(preference)}, scryfall_id`);
         const places = ordered.map(({ sid, card }) => ({ card, i: place.get(sid)! }));
         const want = places.map(({ card, i }) => `${card} ${sids[i]}`);

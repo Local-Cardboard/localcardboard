@@ -205,6 +205,14 @@ describe("searching flavour names", () => {
       expect(await prints(text), text).toEqual([emptyOwnId]);
     }
   });
+
+  it("checks single-faced, multi-faced, and card/face flavour names in checkExactNames", async () => {
+    const result = await checkExactNames(database.db);
+    expect(result.missed).toEqual([]);
+    // Counts every printing's own name, face names, and flavour names (including face-only).
+    expect(result.names).toBeGreaterThanOrEqual(20);
+    expect(result.checked).toBeGreaterThanOrEqual(result.names);
+  });
 });
 
 // "Did you mean" (#49): a name search that finds no card at all suggests

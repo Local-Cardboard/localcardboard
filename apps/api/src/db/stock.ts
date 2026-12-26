@@ -836,19 +836,73 @@ export async function cardsStock(
   return stock.read(found!.stock);
 }
 
+export type DeckStockNeeds =
+  | {
+      mode: "any";
+      needed: SQL;
+      requestedPrintings: SQL;
+    }
+  | {
+      mode: "exact";
+      needed: SQL;
+    };
+
+interface DeckStockSource {
+  column: "card_key" | "scryfall_id";
+  ids: SQL;
+  needs?: DeckStockNeeds;
+}
+
 // `column` is the stock_line column the deck's uuid array names: card_key for any printing of
 // each card, scryfall_id for exactly the named printings.
-function deckStockJson(
-  column: "card_key" | "scryfall_id",
-  ids: SQL,
+function shopFirstStockJson(
+  { column, ids, needs }: DeckStockSource,
   { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
 ): { json: SQL; read: (json: string) => CardsStock } {
+  const key = sql.raw(column);
+  // With needs, prunes each shop's listings per card (or per printing in exact mode) in a
+  // narrow WindowAgg before the line cap. GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+  // keeps every listing in the cutoff shop_price tier so named-printing tie-breaking and
+  // quantity-unknown flags stay exact; `OR is_req` keeps requested printings in `any` mode so
+  // `hasExactPrinting` stays exact.
+  const neededCtes = needs
+    ? sql`needed AS MATERIALIZED (${needs.needed}),
+    ${
+      needs.mode === "any"
+        ? sql`req_printing AS MATERIALIZED (
+      SELECT ARRAY(SELECT r.scryfall_id FROM (${needs.requestedPrintings}) AS r) AS list
+    ),`
+        : sql``
+    }`
+    : sql``;
+  const pruneColumns = needs
+    ? sql`, n.needed_qty,
+            COALESCE(
+              SUM(COALESCE(line.quantity, 1)::bigint) OVER (
+                PARTITION BY line.${key}
+                ORDER BY line.shop_price ASC NULLS LAST
+                GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+              ),
+              0
+            ) AS prev_tier_qty${
+              needs.mode === "any"
+                ? sql`, line.scryfall_id = ANY((SELECT list FROM req_printing)::uuid[]) AS is_req`
+                : sql``
+            }`
+    : sql``;
+  const pruneJoin = needs ? sql`JOIN needed AS n ON n.${key} = line.${key}` : sql``;
+  const keepRow = !needs
+    ? sql``
+    : needs.mode === "any"
+      ? sql`WHERE line.prev_tier_qty < line.needed_qty OR line.is_req`
+      : sql`WHERE line.prev_tier_qty < line.needed_qty`;
   // Order counted shops first, then probe each shop's in-stock listings directly by
   // (shop_id, card_key) or (shop_id, scryfall_id) via LATERAL so LIMIT stops after `most + 1`
   // rows without scanning remaining shops or fanning out each card key across all of its
   // printings.
   const json = sql`(
-    WITH keys AS MATERIALIZED (
+    WITH ${neededCtes}
+    keys AS MATERIALIZED (
       SELECT ${ids} AS list
     ),
     counted AS (
@@ -863,19 +917,26 @@ function deckStockJson(
       FROM counted
       CROSS JOIN LATERAL (
         SELECT counted.slug AS shop, line.card_key::text AS card_key,
-          line.scryfall_id::text AS scryfall_id, ${cardPrinting.setCode} AS set_code,
-          ${cardPrinting.collectorNumber} AS collector_number, line.finish,
-          line.condition, line.lang, line.quantity,
+          line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number,
+          line.finish, line.condition, line.lang, line.quantity,
           (line.shop_price * 100)::float8 AS shop_price_cents,
           ${lastUpdatedText} AS last_updated,
           line.source = ${MADE_UP_SOURCE} AS made_up
-        FROM ${stockLine} AS line
-        JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = line.scryfall_id
-        WHERE line.shop_id = counted.id
-          AND line.${sql.raw(column)} = ANY((SELECT list FROM keys)::uuid[])
-          AND line.in_stock
-          AND ${isShown}
-        ORDER BY ${cardPrinting.setCode}, ${cardPrinting.collectorNumber},
+        FROM (
+          SELECT line.card_key, line.scryfall_id, line.finish, line.condition, line.lang,
+            line.quantity, line.shop_price, line.updated_at, line.source,
+            ${cardPrinting.setCode} AS set_code,
+            ${cardPrinting.collectorNumber} AS collector_number${pruneColumns}
+          FROM ${stockLine} AS line
+          JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = line.scryfall_id
+          ${pruneJoin}
+          WHERE line.shop_id = counted.id
+            AND line.${key} = ANY((SELECT list FROM keys)::uuid[])
+            AND line.in_stock
+            AND ${isShown}
+        ) AS line
+        ${keepRow}
+        ORDER BY line.set_code, line.collector_number,
           ${finishOrder}, ${conditionOrder}, line.lang
         OFFSET 0
       ) AS per_shop
@@ -922,15 +983,18 @@ export function cardsStockJson(
   cardKeys: SQL,
   options: { area?: Area; most?: number } = {},
 ): { json: SQL; read: (json: string) => CardsStock } {
-  return deckStockJson("card_key", cardKeys, options);
+  return shopFirstStockJson({ column: "card_key", ids: cardKeys }, options);
 }
 
-// Only the named printings' listings, for a deck check that counts exact printings.
-export function printingsStockJson(
-  printingIds: SQL,
+// The deck check's stock: `any` mode reads every printing of each needed card, `exact` mode
+// only the named printings' listings, and both keep per shop only the listings a cover can use.
+export function deckStockJson(
+  needs: DeckStockNeeds,
   options: { area?: Area; most?: number } = {},
 ): { json: SQL; read: (json: string) => CardsStock } {
-  return deckStockJson("scryfall_id", printingIds, options);
+  const column = needs.mode === "exact" ? "scryfall_id" : "card_key";
+  const ids = sql`ARRAY(SELECT ${sql.raw(column)} FROM needed)`;
+  return shopFirstStockJson({ column, ids, needs }, options);
 }
 
 export type NoStockYet = { noStockYet: boolean };
