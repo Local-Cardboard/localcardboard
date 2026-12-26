@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{PRINTING_BATCH, set_bit, tri};
 use crate::db::{self, Uuid};
-use crate::intern::{Interner, Strings};
+use crate::intern::Interner;
 use crate::json_out;
 use crate::layout::CardSections;
 use crate::plan::Plan;
@@ -69,9 +69,26 @@ impl Sets {
     }
 }
 
+#[derive(Default)]
+pub struct StringTable(Interner<u8>);
+
+impl StringTable {
+    pub fn intern(&mut self, text: &str) -> i32 {
+        self.0.intern(text.as_bytes()) as i32
+    }
+
+    pub fn opt(&mut self, text: Option<&str>) -> i32 {
+        text.map_or(-1, |text| self.intern(text))
+    }
+
+    pub fn into_parts(self) -> (Vec<u8>, Vec<u32>) {
+        self.0.into_parts()
+    }
+}
+
 pub struct Printings {
     pub sections: CardSections,
-    pub strings: Strings,
+    pub strings: StringTable,
     pub tuples: Interner<i32>,
     pub numbers: Interner<u64>,
     pub cards: Vec<Uuid>,
@@ -80,7 +97,7 @@ pub struct Printings {
 }
 
 pub fn string_tuple(
-    strings: &mut Strings,
+    strings: &mut StringTable,
     tuples: &mut Interner<i32>,
     items: Option<Vec<Option<&str>>>,
 ) -> i32 {
@@ -120,7 +137,7 @@ pub fn read_printings(
     let words = n.div_ceil(64);
     let mut out = Printings {
         sections: CardSections::default(),
-        strings: Strings::default(),
+        strings: StringTable::default(),
         tuples: Interner::default(),
         numbers: Interner::default(),
         cards: Vec::new(),
@@ -139,7 +156,7 @@ pub fn read_printings(
             held_by_code.insert(code, i as i32);
         }
     }
-    let mut art_keys = Strings::default();
+    let mut art_keys = StringTable::default();
     let c = &mut out.sections;
     c.bits_shown = vec![0; words];
     c.bits_extra = vec![0; words];

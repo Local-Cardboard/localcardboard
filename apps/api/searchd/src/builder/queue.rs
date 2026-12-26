@@ -2,6 +2,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as Atomic};
 
 use postgres::{Row, Transaction};
 
+use super::tables::{
+    RawCardNames, RawNameKeys, RawNameWordKeys, RawNameWords, RawTaggings, read_card_names,
+    read_name_keys, read_name_word_keys, read_name_words, read_taggings,
+};
 use super::{ROW_BATCH, set_bit};
 use crate::db::{self, Uuid};
 use crate::plan::Plan;
@@ -14,6 +18,11 @@ pub enum Task {
     PrintCounts,
     IllustrationCounts,
     Tags,
+    Taggings,
+    CardNames,
+    NameWords,
+    NameWordKeys,
+    NameKeys,
     CardTypes,
     Keywords,
     Stock,
@@ -37,6 +46,11 @@ pub enum Done {
     PrintCounts(Vec<(Uuid, Vec<i32>)>),
     IllustrationCounts(Vec<(Uuid, i32)>),
     Tags(Vec<TagRow>),
+    Taggings(RawTaggings),
+    CardNames(Box<RawCardNames>),
+    NameWords(RawNameWords),
+    NameWordKeys(RawNameWordKeys),
+    NameKeys(RawNameKeys),
     CardTypes(Vec<String>),
     Keywords(Vec<String>),
     Stock(stock::Lines),
@@ -153,6 +167,11 @@ impl Work<'_> {
                     })
                     .collect::<Result<_>>()?,
             ),
+            Task::Taggings => Done::Taggings(read_taggings(transaction, self.plan)?),
+            Task::CardNames => Done::CardNames(Box::new(read_card_names(transaction, self.plan)?)),
+            Task::NameWords => Done::NameWords(read_name_words(transaction, self.plan)?),
+            Task::NameWordKeys => Done::NameWordKeys(read_name_word_keys(transaction, self.plan)?),
+            Task::NameKeys => Done::NameKeys(read_name_keys(transaction, self.plan)?),
             Task::CardTypes => Done::CardTypes(texts(transaction, &queries.card_types)?),
             Task::Keywords => Done::Keywords(texts(transaction, &queries.keywords)?),
             Task::Stock => Done::Stock(stock::read(transaction, &queries.stock, self.sids)?),
@@ -217,6 +236,11 @@ pub struct Gathered {
     pub print_counts: Vec<(Uuid, Vec<i32>)>,
     pub illustration_counts: Vec<(Uuid, i32)>,
     pub tags: Vec<TagRow>,
+    pub taggings: Option<RawTaggings>,
+    pub card_names: Option<RawCardNames>,
+    pub name_words: Option<RawNameWords>,
+    pub name_word_keys: Option<RawNameWordKeys>,
+    pub name_keys: Option<RawNameKeys>,
     pub card_types: Vec<String>,
     pub keywords: Vec<String>,
     pub stock: Option<stock::Lines>,
@@ -230,6 +254,11 @@ impl Gathered {
             Done::PrintCounts(rows) => self.print_counts = rows,
             Done::IllustrationCounts(rows) => self.illustration_counts = rows,
             Done::Tags(rows) => self.tags = rows,
+            Done::Taggings(rows) => self.taggings = Some(rows),
+            Done::CardNames(rows) => self.card_names = Some(*rows),
+            Done::NameWords(rows) => self.name_words = Some(rows),
+            Done::NameWordKeys(rows) => self.name_word_keys = Some(rows),
+            Done::NameKeys(rows) => self.name_keys = Some(rows),
             Done::CardTypes(rows) => self.card_types = rows,
             Done::Keywords(rows) => self.keywords = rows,
             Done::Stock(stock) => self.stock = Some(stock),
