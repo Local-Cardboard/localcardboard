@@ -529,14 +529,14 @@ describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wr
         performance.now() + 2_000,
         undefined,
         cancel.signal,
-      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`));
+      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`)).catch((e: unknown) => e);
       await vi.waitFor(async () => {
         const [row] = await admin`SELECT state FROM pg_stat_activity WHERE pid = ${second!.pid}`;
         expect(row?.state).toBe("active");
       });
       cancel.abort();
       await admin`SELECT pg_terminate_backend(${second!.pid})`;
-      const abortedErr = await abortedSleep.catch((e: unknown) => e);
+      const abortedErr = await abortedSleep;
       expect(isAborted(abortedErr) || lostConnection(abortedErr)).toBe(true);
 
       // The cancel and the terminate race. When the cancel wins, the read settles as aborted
