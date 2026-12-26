@@ -96,6 +96,31 @@ pub fn plain<'a>(
     })
 }
 
+/// Printings whose `p_folded_name` holds any of `words` (each non-empty lowercase ASCII
+/// alphanumeric). Exact on all printings with `p_folded_name >= 0`.
+pub fn names_any<'a>(q: &Q<'a>, words: &[&[u8]]) -> Cow<'a, [u64]> {
+    let c = q.c;
+    let postings = c.postings();
+    let first_char = postings.terms(CardIndex::NameCharacters as usize).start;
+    let first_name = postings.terms(CardIndex::Names as usize).start;
+    let mut terms = Vec::new();
+    for &word in words {
+        if let [one] = word
+            && let Some(ch) = character(*one)
+        {
+            terms.push(first_char + ch);
+        } else {
+            let finder = memmem::Finder::new(word);
+            for name in names_holding(c, word, &finder) {
+                terms.push(first_name + name);
+            }
+        }
+    }
+    terms.sort_unstable();
+    terms.dedup();
+    postings.any(terms)
+}
+
 /// The names of CardIndex::Names that hold `folded`, which `finder` finds.
 fn names_holding(c: &CardView, folded: &[u8], finder: &memmem::Finder) -> Vec<usize> {
     let names = Texts {

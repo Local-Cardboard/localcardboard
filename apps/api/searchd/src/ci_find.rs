@@ -90,6 +90,121 @@ impl CiFinder {
     }
 }
 
+pub struct MultiCiFinder {
+    needles: Vec<Vec<u8>>,
+    how: MultiFinding,
+}
+
+enum MultiFinding {
+    Packed(aho_corasick::packed::Searcher, usize),
+    Ac(aho_corasick::AhoCorasick),
+}
+
+impl MultiCiFinder {
+    pub fn new(needles: &[&str]) -> Result<MultiCiFinder, aho_corasick::BuildError> {
+        let needles: Vec<Vec<u8>> = needles
+            .iter()
+            .map(|s| s.as_bytes().to_ascii_lowercase())
+            .collect();
+        let how = match Self::packed(&needles) {
+            Some(packed) => packed,
+            None => MultiFinding::Ac(
+                aho_corasick::AhoCorasickBuilder::new()
+                    .ascii_case_insensitive(true)
+                    .kind(Some(aho_corasick::AhoCorasickKind::DFA))
+                    .build(&needles)?,
+            ),
+        };
+        Ok(MultiCiFinder { needles, how })
+    }
+
+    fn packed(needles: &[Vec<u8>]) -> Option<MultiFinding> {
+        let min_len = needles.iter().map(Vec::len).min().unwrap_or(0);
+        if min_len == 0 || needles.len() > 32 {
+            return None;
+        }
+        // Choose the longest common prefix length (1..=min_len.min(4)) whose total case
+        // expansions across all needles fit within Teddy's 64-pattern sweet spot.
+        let mut best_prefix = 0usize;
+        for plen in 1..=min_len.min(4) {
+            let mut total = 0usize;
+            for n in needles {
+                let letters = n[..plen].iter().filter(|b| b.is_ascii_alphabetic()).count();
+                total = total.saturating_add(1usize.checked_shl(letters as u32)?);
+            }
+            if total <= 64 {
+                best_prefix = plen;
+            } else {
+                break;
+            }
+        }
+        if best_prefix == 0 {
+            return None;
+        }
+        let mut prefixes: Vec<Vec<u8>> = Vec::new();
+        for n in needles {
+            let mut cases = vec![Vec::with_capacity(best_prefix)];
+            for &b in &n[..best_prefix] {
+                let lo = b.to_ascii_lowercase();
+                let hi = b.to_ascii_uppercase();
+                if lo == hi {
+                    for c in &mut cases {
+                        c.push(lo);
+                    }
+                } else {
+                    let mut next = Vec::with_capacity(cases.len() * 2);
+                    for c in cases {
+                        let mut a = c.clone();
+                        a.push(lo);
+                        next.push(a);
+                        let mut b_case = c;
+                        b_case.push(hi);
+                        next.push(b_case);
+                    }
+                    cases = next;
+                }
+            }
+            prefixes.extend(cases);
+        }
+        prefixes.sort_unstable();
+        prefixes.dedup();
+        if prefixes.len() > 64 {
+            return None;
+        }
+        let mut builder = aho_corasick::packed::Config::new().builder();
+        for p in &prefixes {
+            builder.add(p);
+        }
+        builder
+            .build()
+            .map(|searcher| MultiFinding::Packed(searcher, best_prefix))
+    }
+
+    pub fn is_match(&self, hay: &[u8]) -> bool {
+        match &self.how {
+            MultiFinding::Ac(ac) => ac.is_match(hay),
+            MultiFinding::Packed(searcher, prefix) => {
+                let mut from = 0;
+                while from + *prefix <= hay.len() {
+                    let span = aho_corasick::Span::from(from..hay.len());
+                    let Some(found) = searcher.find_in(hay, span) else {
+                        return false;
+                    };
+                    let at = found.start();
+                    let rest = &hay[at..];
+                    for n in &self.needles {
+                        if rest.len() >= n.len() && rest[..n.len()].eq_ignore_ascii_case(n) {
+                            return true;
+                        }
+                    }
+                    from = at + 1;
+                }
+                false
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

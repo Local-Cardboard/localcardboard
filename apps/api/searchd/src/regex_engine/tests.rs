@@ -529,3 +529,42 @@ fn keeps_only_the_groups_a_back_reference_names() {
     assert!(runs(r"(?in)^(x)(?:(a)|b\2?)$", "xa"));
     assert!(!runs(r"(?in)^(x)(?:(a)|b\2?)$", "xb"));
 }
+
+#[test]
+fn backref_prefilter_and_finite_expansion_compile_and_match() {
+    let finite = translate(r"(?in)(\{[WUBRG]\})\1\1", false).unwrap();
+    let exp = finite.expanded.as_ref().expect("finite expansion");
+    assert!(!exp.backtracking);
+    assert_eq!(exp.alt_literals.as_ref().map(Vec::len), Some(5));
+    let eng = Engine::compile(exp).unwrap();
+    assert!(eng.is_match(b"{W}{W}{W}").unwrap());
+    assert!(!eng.is_match(b"{W}{U}{W}").unwrap());
+
+    let alpha = translate(r"(?in)([a-z])\1\1", false).unwrap();
+    let exp_a = alpha.expanded.as_ref().expect("alpha expansion");
+    assert!(!exp_a.backtracking);
+    assert_eq!(exp_a.alt_literals.as_ref().map(Vec::len), Some(26));
+
+    for pat in [
+        r"(?in)([0-9]+)/([0-9]+).*\1/\2",
+        r"(?in)\m([a-z]{4,})\M.*\m\1\M",
+        r"(?in)(\w+) \1",
+    ] {
+        let t = translate(pat, false).unwrap();
+        let (pre, _) = t
+            .backref_prefilter_translated()
+            .unwrap_or_else(|| panic!("expected backref_prefilter for {pat}"));
+        let pre_eng = Engine::compile(&pre).unwrap_or_else(|e| {
+            panic!(
+                "prefilter failed to compile for {pat}: {e:?} ({})",
+                pre.source
+            )
+        });
+        assert!(matches!(pre_eng, Engine::Linear(_)));
+    }
+
+    // Catastrophic quantified capture group must NOT get expanded or prefiltered.
+    let cat = translate(r"(?in)(.|.)+\1xx?z", false).unwrap();
+    assert!(cat.expanded.is_none());
+    assert!(cat.backref_prefilter.is_none());
+}

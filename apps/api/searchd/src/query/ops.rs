@@ -153,6 +153,7 @@ pub enum Op<'a> {
     },
     TupleHas {
         col: &'a [i32],
+        at: usize,
         id: Option<i32>,
     },
     /// The colour values a truth table allows.
@@ -186,11 +187,11 @@ pub enum Op<'a> {
     },
     SetIn(Vec<i32>),
     CardsWhose(Box<Op<'a>>),
-    OwnSetIn(Vec<bool>),
+    OwnSetIn(Vec<u32>),
     RarityIn {
         rarity: Option<i32>,
         sld: Option<i32>,
-        left_out: Vec<bool>,
+        left_out: Vec<u32>,
     },
     Tag {
         art: bool,
@@ -283,10 +284,29 @@ fn mask(items: &[Value], size: usize, what: &str) -> Res<Vec<bool>> {
     Ok(out)
 }
 
+fn set_ids(items: &[Value]) -> Res<Vec<u32>> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let at = number(Some(item))?;
+        if !(0.0..32768.0).contains(&at) {
+            return fail("bad set index");
+        }
+        out.push(at as u32);
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
 pub const STR_COLUMNS: usize = 6;
 pub const FACE_COLUMNS: usize = 7;
-/// Where `fOracle` is among the face columns.
+/// Where `name` and `foldedArtist` are among the string columns.
+pub const NAME_COL: usize = 0;
+pub const FOLDED_ARTIST: usize = 3;
+/// Where `fOracle`, `watermarks` and `games` are among the face columns.
 pub const ORACLE_TEXT: usize = 0;
+pub const WATERMARKS: usize = 5;
+pub const GAMES: usize = 6;
 
 fn column<'a, const N: usize>(
     cols: [(&str, &'a [i32]); N],
@@ -373,10 +393,14 @@ impl<'a> Op<'a> {
                 line: Matcher::read(q, need(j, "line")?)?,
                 given: Matcher::read(q, need(j, "given")?)?,
             },
-            "tupleHas" => Op::TupleHas {
-                col: face_col(need_str(j, "col")?)?.0,
-                id: sid("s")?,
-            },
+            "tupleHas" => {
+                let (col, at) = face_col(need_str(j, "col")?)?;
+                Op::TupleHas {
+                    col,
+                    at,
+                    id: sid("s")?,
+                }
+            }
             "colourId" => Op::Colours(CardIndex::Identity, table(j.get("table"))?),
             "colourFaces" => Op::Colours(CardIndex::FaceColours, table(j.get("table"))?),
             "produced" => Op::Colours(CardIndex::Mana, table(j.get("table"))?),
@@ -446,11 +470,11 @@ impl<'a> Op<'a> {
                 Op::SetIn(ids)
             }
             "cardsWhose" => Op::CardsWhose(Box::new(Op::read(q, need(j, "sub")?)?)),
-            "ownSetIn" => Op::OwnSetIn(mask(need_arr(j, "sets")?, 32768, "set")?),
+            "ownSetIn" => Op::OwnSetIn(set_ids(need_arr(j, "sets")?)?),
             "rarityIn" => Op::RarityIn {
                 rarity: sid("rarity")?,
                 sld: q.loaded.sld,
-                left_out: mask(need_arr(j, "leftOut")?, 32768, "set")?,
+                left_out: set_ids(need_arr(j, "leftOut")?)?,
             },
             "tag" => Op::Tag {
                 art: need_str(j, "kind")? != "function",
