@@ -349,12 +349,34 @@ export function indexedRulesText(printing: { faceOracleText: SQLWrapper }): SQL 
   return sql`(${sql.join(faces, sql` || ' ' || `)})`;
 }
 
+export function indexedFlavorText(printing: { faceFlavorText: SQLWrapper }): SQL {
+  const faces = Array.from({ length: MOST_FACES }, (_, number) => {
+    const index = sql.raw(String(number + 1));
+    return sql`coalesce((${printing.faceFlavorText})[${index}], '')`;
+  });
+  return sql`(${sql.join(faces, sql` || ' ' || `)})`;
+}
+
 export function mightGiveType(printing: { faceTildeOracleText: SQLWrapper }): SQL {
   const faces = Array.from({ length: MOST_FACES }, (_, number) => {
     const index = sql.raw(String(number + 1));
     return sql`(${printing.faceTildeOracleText})[${index}] LIKE '%~ is also a%'`;
   });
   return sql`(${sql.join(faces, sql` OR `)})`;
+}
+
+// A Phyrexian symbol ends in /P ({W/P}, {G/U/P}), which the paw print {P} doesn't.
+// Expanded across each face so card_printing_phyrexian_idx can index it directly.
+export function isPhyrexian(printing: {
+  faceManaCost: SQLWrapper;
+  faceFullOracleText: SQLWrapper;
+}): SQL {
+  const frontCost = sql`COALESCE(${printing.faceManaCost}->>0, '') ~* '/P\\}'`;
+  const faces = Array.from({ length: MOST_FACES }, (_, number) => {
+    const index = sql.raw(String(number + 1));
+    return sql`COALESCE((${printing.faceFullOracleText})[${index}], '') ~* '/P\\}'`;
+  });
+  return sql`(${frontCost} OR ${sql.join(faces, sql` OR `)})`;
 }
 
 // Highest stat value across the card and its first two faces (shapes.ts restricts stats to
@@ -630,6 +652,10 @@ export const cardPrinting = pgTable(
     index("card_printing_tcgplayer_id_idx").on(table.tcgplayerId),
     index("card_printing_tcgplayer_etched_id_idx").on(table.tcgplayerEtchedId),
     index("card_printing_set_number_idx").on(table.setCode, table.collectorNumber),
+    index("card_printing_set_lower_number_idx").on(
+      table.setCode,
+      sql`lower(${table.collectorNumber})`,
+    ),
     index("card_printing_set_id_idx").on(table.setId),
     index("card_printing_oracle_id_idx").on(table.oracleId),
     index("card_printing_folded_name_idx").using("gin", table.foldedName.op("gin_trgm_ops")),
@@ -653,7 +679,18 @@ export const cardPrinting = pgTable(
       "gin",
       sql`${indexedRulesText(table)} gin_trgm_ops`,
     ),
+    index("card_printing_flavor_text_idx")
+      .using("gin", sql`${indexedFlavorText(table)} gin_trgm_ops`)
+      .where(sql`cardinality(${table.faceFlavorText}) > 0`),
+    index("card_printing_illustration_ids_idx").using("gin", table.illustrationIds),
     index("card_printing_given_type_idx").on(table.scryfallId).where(mightGiveType(table)),
+    index("card_printing_phyrexian_idx").on(table.scryfallId).where(isPhyrexian(table)),
+    index("card_printing_non_en_lang_idx")
+      .on(table.lang)
+      .where(sql`${table.lang} <> 'en'`),
+    index("card_printing_etched_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.finishes} ? 'etched'`),
     index("card_printing_folded_keywords_idx").using(
       "gin",
       table.foldedKeywords.op("gin_trgm_ops"),
@@ -979,6 +1016,12 @@ export const cardPrice = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.scryfallId, table.provider, table.finish] }),
+    index("card_price_provider_finish_price_idx").on(
+      table.provider,
+      table.finish,
+      table.price,
+      table.scryfallId,
+    ),
     check("card_price_finish", sql`${table.finish} IN (${finishList})`),
     // Postgres sorts NaN above every number, so `> 0` alone lets it in (#583). The
     // column's precision already refuses Infinity.
@@ -1029,10 +1072,25 @@ export const stockLine = pgTable(
     primaryKey({
       columns: [table.shopId, table.scryfallId, table.finish, table.condition, table.lang],
     }),
+    // Superseded for every in_stock read by stock_line_in_stock_scryfall_shop_idx.
+    // Kept in this additive migration so rollout/rollback never locks stock_line;
+    // drop in a follow-up migration once the covering index is live.
     index("stock_line_scryfall_id_idx").on(table.scryfallId),
-    index("stock_line_in_stock_shop_price_idx")
-      .on(table.shopPrice)
+    index("stock_line_made_up_shop_id_idx")
+      .on(table.shopId)
+      .where(sql`${table.source} = 'made-up'`),
+    index("stock_line_in_stock_scryfall_shop_idx")
+      .on(table.scryfallId, table.shopPrice, table.shopId, table.finish, table.lang)
+      .where(sql`${table.inStock}`),
+    index("stock_line_in_stock_price_idx")
+      .on(table.shopPrice, table.shopId, table.scryfallId)
       .where(sql`${table.inStock} AND ${table.shopPrice} IS NOT NULL`),
+    index("stock_line_in_stock_finish_idx")
+      .on(table.finish, table.scryfallId, table.shopId, table.shopPrice)
+      .where(sql`${table.inStock} AND ${table.finish} <> 'nonfoil'`),
+    index("stock_line_in_stock_lang_idx")
+      .on(table.lang, table.scryfallId, table.shopId, table.shopPrice)
+      .where(sql`${table.inStock} AND ${table.lang} <> 'en'`),
     index("stock_line_shop_card_key_in_stock_idx")
       .on(table.shopId, table.cardKey, table.shopPrice.asc().nullsLast())
       .where(sql`${table.inStock} AND ${table.cardKey} IS NOT NULL`),

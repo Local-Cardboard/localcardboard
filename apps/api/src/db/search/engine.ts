@@ -33,7 +33,7 @@ import {
   type FittingSearch,
   type SearchShop,
 } from "./copies";
-import { copyWords } from "./copy-words";
+import { copyWords, isSelectiveCopyTerm } from "./copy-words";
 import { searchWithDaemon } from "./daemon-search";
 import { extrasCheck, extrasCondition } from "./extras";
 import { isWords } from "./is-words";
@@ -154,10 +154,21 @@ export async function searchWithTimeLimit<Refused = never>(
   const lookUp = async (step: TimedRead) => {
     const prepared = await prepareSearch(step, typed, context, kept);
     if (!prepared.ok) return { prepared, found: undefined };
-    const { printing, pair, preference, order, displayOptions, extras } = prepared;
+    const {
+      printing,
+      printingCanMatch,
+      selectiveCopy,
+      pair,
+      preference,
+      order,
+      displayOptions,
+      extras,
+    } = prepared;
     const fitting = {
-      printing: sql`${printing} AND ${extras}`,
-      pair: pair && sql`${pair} AND ${extras}`,
+      printing: pair && !printingCanMatch ? undefined : printing,
+      pair,
+      selectiveCopy,
+      extras,
       area,
       result: prepared.result,
       orderColumns: order.printingColumns,
@@ -224,7 +235,7 @@ async function prepareSearch(
   if (!("reading" in typed)) return typed;
   const { reading, displayOptions } = typed;
   try {
-    await markIgnoredTerms(read, reading, context);
+    const checkExtras = await markIgnoredTerms(read, reading, context);
     await collectKeptWarnings(read, reading, context, kept);
     const warnings = warningsFor(reading, kept);
     const filter = searchedPart(reading, displayOptions, warnings);
@@ -239,21 +250,28 @@ async function prepareSearch(
     const typeCandidates = collectOrTypeCandidates(filter);
     const knownTypes =
       typeCandidates.size > 0 ? await readKnownTypes(read, [...typeCandidates]) : undefined;
-    const match = {
+    const narrowedByName = requiresNameFragment(filter) || Boolean(context.oneCard);
+    const match: SearchContext = {
       ...context,
-      narrowedByName: requiresNameFragment(filter) || Boolean(context.oneCard),
+      narrowedByName,
       ...(knownTypes && { knownTypes }),
+      ...(checkExtras.narrowArtTags.size > 0 && { narrowArtTags: checkExtras.narrowArtTags }),
+      ...(checkExtras.narrowFunctionTags.size > 0 && {
+        narrowFunctionTags: checkExtras.narrowFunctionTags,
+      }),
     };
     const extraTerms = displayOptions.extrasShown ? true : extrasCheck(filter);
     const defaultExtras = extraTerms !== true && extraTerms.length === 0;
-    const extras = displayOptions.extrasShown
-      ? sql`true`
-      : extrasCondition(filter, match.narrowedByName);
+    const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter, narrowedByName);
     const printing = condition(filter, "printing", match);
     const pair = hasCopyWord(filter) ? condition(filter, "pair", match) : undefined;
+    const printingCanMatch = pair ? printingTruth(filter).t : true;
+    const selectiveCopy = pair ? hasSelectiveCopyFilter(filter) : false;
     return {
       ok: true as const,
       printing,
+      printingCanMatch,
+      selectiveCopy,
       pair,
       result: resultKey(displayOptions.unique),
       preference,
@@ -295,6 +313,11 @@ function termChecks(term: Term, context: SearchContext) {
   return [groupChecks[searched.word]?.(searched, context) ?? []].flat();
 }
 
+interface CheckExtras {
+  narrowArtTags: Set<string>;
+  narrowFunctionTags: Set<string>;
+}
+
 // The checks only the database can make, each ignoring its term with a warning, as on
 // Scryfall: a pattern PostgreSQL can't read, in PostgreSQL's own words, and a value the
 // database doesn't know (a word group's checks), such as a kw: keyword no printing lists.
@@ -303,9 +326,28 @@ async function markIgnoredTerms(
   read: TimedRead,
   reading: SearchReading,
   context: SearchContext,
-): Promise<void> {
+): Promise<CheckExtras> {
   const checkedPatterns = new Map<string, string | undefined>();
   const checkedValues = new Map<string, Treatment | undefined>();
+  const narrowArtTags = new Set<string>();
+  const narrowFunctionTags = new Set<string>();
+  // Skip evaluating tag-size extra checks when every occurrence of a tag is negated.
+  const positiveTagKeys = new Set<string>();
+  const markPositiveTags = (part: Part | null | undefined, underNegation: boolean): void => {
+    if (!part) return;
+    const nextNegated = part.negated ? !underNegation : underNegation;
+    if (part.type === "term") {
+      if (!nextNegated && part.treatment.kind === "searched") {
+        if (part.word === "art" || part.word === "function") {
+          positiveTagKeys.add(`${part.word}\0${part.value}`);
+        }
+      }
+      return;
+    }
+    for (const child of part.parts) markPositiveTags(child, nextNegated);
+  };
+  markPositiveTags(reading.root, false);
+
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
     if (term.form === "regex") {
@@ -327,21 +369,42 @@ async function markIgnoredTerms(
       if (checkedValues.has(key)) {
         ignored = checkedValues.get(key);
       } else {
+        const wantExtra = positiveTagKeys.has(key);
         for (const check of checks) {
-          if (await read((tx) => isKnown(tx, check.known))) continue;
-          ignored = { kind: "unknown", reason: check.reason };
-          break;
+          const result = await read((tx) =>
+            checkValue(tx, check.known, wantExtra ? check.extra : undefined),
+          );
+          if (!result.known) {
+            ignored = { kind: "unknown", reason: check.reason };
+            break;
+          }
+          if (result.extra) {
+            if (searched.word === "art") narrowArtTags.add(searched.value);
+            else if (searched.word === "function") narrowFunctionTags.add(searched.value);
+          }
         }
         checkedValues.set(key, ignored);
       }
       if (ignored) term.treatment = { ...ignored };
     }
   }
+  return { narrowArtTags, narrowFunctionTags };
 }
 
-async function isKnown(db: Db, known: SQL): Promise<boolean> {
-  const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${known} AS known`);
-  return row?.known === true;
+async function checkValue(
+  db: Db,
+  known: SQL,
+  extra?: SQL,
+): Promise<{ known: boolean; extra: boolean }> {
+  if (!extra) {
+    const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${known} AS known`);
+    return { known: row?.known === true, extra: false };
+  }
+  const [row] = await rows<{ known: boolean; extra: boolean }>(
+    db,
+    sql`SELECT ${known} AS known, CASE WHEN ${known} THEN (${extra}) ELSE false END AS extra`,
+  );
+  return { known: row?.known === true, extra: row?.extra === true };
 }
 
 async function readKnownTypes(
@@ -479,8 +542,13 @@ function dedupeParts(parts: readonly Part[]): Part[] {
 }
 
 function condition(part: Part, side: Side, context: SearchContext): SQL {
+  const innerContext = part.negated
+    ? { ...context, underNegation: !context.underNegation }
+    : context;
   const test =
-    part.type === "term" ? termCondition(part, side, context) : groupCondition(part, side, context);
+    part.type === "term"
+      ? termCondition(part, side, innerContext)
+      : groupCondition(part, side, innerContext);
   return part.negated ? sql`NOT (${test})` : test;
 }
 
@@ -547,13 +615,73 @@ function groupEntry<T>(
   return value === undefined ? undefined : byIsValue[value];
 }
 
-function copyConditionMaker(term: Term): ((term: Term) => CopyCondition) | undefined {
+function copyConditionMaker(
+  term: Term,
+): ((term: Term, context: SearchContext) => CopyCondition) | undefined {
   return groupEntry(term, groupCopyConditions, groupCopyIsWords);
 }
 
 function hasCopyWord(part: Part): boolean {
   if (part.type === "group") return part.parts.some(hasCopyWord);
   return copyConditionMaker(asNameWord(part) ?? part) !== undefined;
+}
+
+function hasSelectiveCopyFilter(part: Part): boolean {
+  if (part.negated) return false;
+  if (part.type === "group") return part.join === "and" && part.parts.some(hasSelectiveCopyFilter);
+  const searched = asNameWord(part) ?? part;
+  if (readsNoNumber(searched)) return false;
+  return isSelectiveCopyTerm(searched);
+}
+
+// Possible SQL truth values of a part on the printing side (True, False, Null).
+// A NEEDS_A_COPY term is NULL on the printing side, so a top-level AND with one
+// (such as `shopprice>100` or `shop:slug t:creature`) can never evaluate to TRUE.
+// Computing the full 3VL set keeps negated groups like `-(shopprice>100 t:creature)`
+// where NOT(NULL AND FALSE) = TRUE.
+type TruthSet = { t: boolean; f: boolean; n: boolean };
+const ANY_TRUTH: TruthSet = { t: true, f: true, n: true };
+const ONLY_NULL: TruthSet = { t: false, f: false, n: true };
+
+function negateTruth({ t, f, n }: TruthSet): TruthSet {
+  return { t: f, f: t, n };
+}
+
+function andTruth(a: TruthSet, b: TruthSet): TruthSet {
+  return {
+    t: a.t && b.t,
+    f: a.f || b.f,
+    n: (a.n && (b.t || b.n)) || (b.n && (a.t || a.n)),
+  };
+}
+
+function orTruth(a: TruthSet, b: TruthSet): TruthSet {
+  return {
+    t: a.t || b.t,
+    f: a.f && b.f,
+    n: (a.n && (b.f || b.n)) || (b.n && (a.f || a.n)),
+  };
+}
+
+function printingTruth(part: Part): TruthSet {
+  let inner: TruthSet;
+  if (part.type === "term") {
+    const searched = asNameWord(part) ?? part;
+    if (readsNoNumber(searched)) {
+      inner = { t: false, f: true, n: false };
+    } else {
+      const makeCopy = copyConditionMaker(searched);
+      inner =
+        makeCopy && makeCopy(searched, { hiddenTags: [] }).printing === NEEDS_A_COPY
+          ? ONLY_NULL
+          : ANY_TRUTH;
+    }
+  } else {
+    inner = part.parts
+      .map(printingTruth)
+      .reduce((acc, next) => (part.join === "and" ? andTruth(acc, next) : orTruth(acc, next)));
+  }
+  return part.negated ? negateTruth(inner) : inner;
 }
 
 function copySide(copyCondition: CopyCondition, side: Side): SQL {
@@ -568,7 +696,7 @@ export function termCondition(term: Term, side: Side, context: SearchContext): S
   if (nameWord) return termCondition(nameWord, side, context);
   if (readsNoNumber(term)) return sql`false`;
   const makeCopyCondition = copyConditionMaker(term);
-  if (makeCopyCondition) return copySide(makeCopyCondition(term), side);
+  if (makeCopyCondition) return copySide(makeCopyCondition(term, context), side);
   const makeCondition = groupEntry(term, groupConditions, groupIsWords);
   if (makeCondition) return makeCondition(term, context);
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);

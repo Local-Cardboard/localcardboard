@@ -851,6 +851,20 @@ const SEARCHES: SearchRequest[] = [
     ...["s:İKO", "b:İNV", "in:İKO", "date=İKO", "border:sİlver"],
     // pg_trgm takes ² for no part of a word.
     "sol² rin²",
+    // 3VL copy-word combinations and indexed copy/set/rarity/flavor/flag predicates.
+    ...["(shopprice<5 OR usd<5)", "(shopprice<5 OR usd<5) include:unstocked"],
+    ...["-(is:foil shopprice<5)", "-(is:foil shopprice<5) include:unstocked"],
+    ...["-(shopprice>100 t:creature) include:unstocked", "-shopprice>100 include:unstocked"],
+    ...["lang:ja -is:etched", "lang:ja -is:etched include:unstocked"],
+    ...["is:etched -lang:ja include:unstocked", "shop:downtown OR s:dmr"],
+    ...["shop:downtown OR s:dmr include:unstocked", "shop:downtown OR is:foil include:unstocked"],
+    ...["(lang:ja OR shopprice<5) -is:foil include:unstocked", "usd>5 include:unstocked"],
+    ...["usdfoil>5 include:unstocked", "r>=rare", "r!=common", "in:dmr", "s:dmr,lea"],
+    ...[
+      "is:phyrexian include:unstocked",
+      "is:gamechanger include:unstocked",
+      "is:reserved include:unstocked",
+    ],
   ].map((text) => ({ text })),
   ...[
     ...["sol ring", "is:foil", "shop:downtown", "shop:okc", "shopprice<3 lang:en"],
