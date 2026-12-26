@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldAeLigature, foldName, holdsControlCharacter } from "@/db/fold";
+import { foldAeLigature, foldName, holdsControlCharacter, lettersLowered } from "@/db/fold";
 import { joinableMarketPrice } from "@/db/prices";
 import { cardPrinting, cardSet, type Finish } from "@/db/schema";
 import { cardKey, isShown } from "@/db/shown-printings";
@@ -56,9 +56,8 @@ export const printingWords: WordGroup = {
     a: artistCondition,
     artists: artistCountCondition,
     wm: watermarkCondition,
-    border: (term) => sql`${cardPrinting.borderColor} = lower(${term.value})`,
-    // A printing with no stamp still matches -stamp:oval on Scryfall.
-    stamp: (term) => sql`coalesce(${cardPrinting.securityStamp} = lower(${term.value}), false)`,
+    border: borderCondition,
+    stamp: stampCondition,
     frame: frameCondition,
     // layout: reads a face's layout too, as the is: words do.
     layout: (term) => layoutOrFaceLayoutIn([canonicalValue("layout", term.value)!]),
@@ -135,8 +134,23 @@ function frameCondition(term: Term): SQL {
   return hasFrameEffect(canonicalValue(term.word, term.value) ?? term.value);
 }
 
+// A printing with no stamp still matches -stamp:oval on Scryfall, so no stamp is false, not
+// null. Written with IS NOT NULL so Postgres probes card_printing_security_stamp_idx. Oval
+// is 3 stamped printings in 4, and reading that many through the index took a fifth longer
+// than the parallel scan, so stamp:oval keeps the form the index can't answer.
+function stampCondition(term: Term): SQL {
+  const stamp = sql`${cardPrinting.securityStamp} = lower(${term.value})`;
+  if (lettersLowered(term.value) === "oval") return sql`coalesce(${stamp}, false)`;
+  return sql`(${cardPrinting.securityStamp} IS NOT NULL AND ${stamp})`;
+}
+
+function borderCondition(term: Term): SQL {
+  if (lettersLowered(term.value) === "black") return sql`${cardPrinting.borderColor} = 'black'`;
+  return sql`(${cardPrinting.borderColor} <> 'black' AND ${cardPrinting.borderColor} = lower(${term.value}))`;
+}
+
 function meldRoleIs(role: "meld_part" | "meld_result"): () => SQL {
-  return () => sql`${cardPrinting.meldRole} IS NOT DISTINCT FROM ${role}`;
+  return () => sql`(${cardPrinting.meldRole} IS NOT NULL AND ${cardPrinting.meldRole} = ${role})`;
 }
 
 function layoutIs(...layouts: string[]): () => SQL {

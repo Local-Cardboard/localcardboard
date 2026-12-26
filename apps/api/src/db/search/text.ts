@@ -13,6 +13,7 @@ import {
   cardPrinting,
   cardType,
   indexedFlavorText,
+  indexedFullRulesText,
   indexedRulesText,
 } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
@@ -65,8 +66,9 @@ function typeCondition(term: Term, { narrowedByName, knownTypes }: SearchContext
 // with it, so a pattern can't run from one face into the other.
 function rulesTextCondition(term: Term, { narrowedByName, underNegation }: SearchContext): SQL {
   const matches = someFaceMatches(rulesTextFaces(term), term);
-  if (narrowedByName || term.negated || underNegation || term.word !== "o") return matches;
+  if (narrowedByName || term.negated || underNegation) return matches;
   if (term.form === "regex") {
+    if (term.word !== "o") return matches;
     const prefilter = rulesRegexPrefilter(term.value);
     if (!prefilter) return matches;
     return sql`(${indexedRulesText(cardPrinting)} ~ ${prefilter} AND ${matches})`;
@@ -77,9 +79,12 @@ function rulesTextCondition(term: Term, { narrowedByName, underNegation }: Searc
     .find((piece) => /[a-z0-9]{3}/i.test(piece));
   if (!literal) return matches;
   // A hyphen in `o:` matches both `-` and Unicode `−`, so the trigram prefilter widens
-  // `-` to LIKE's single-character `_` while keeping every trigram around it.
+  // `-` to LIKE's single-character `_` while keeping every trigram around it. `fo:` reads
+  // a hyphen as written, and its text with reminder text has an index of its own.
   const pattern = minus ? likeEscaped(literal).replaceAll("-", "_") : likeEscaped(literal);
-  return sql`(${indexedRulesText(cardPrinting)} ILIKE ${`%${pattern}%`} AND ${matches})`;
+  const indexed =
+    term.word === "fo" ? indexedFullRulesText(cardPrinting) : indexedRulesText(cardPrinting);
+  return sql`(${indexed} ILIKE ${`%${pattern}%`} AND ${matches})`;
 }
 
 const REGEX_SHORTHAND = /^\\(?:smr|smh|smp|smm|spt|spp|sm|sc|ss)/;

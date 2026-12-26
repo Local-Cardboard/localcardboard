@@ -341,10 +341,20 @@ export function exactNamesOf(
   return sql`(string_to_array(${nameAsMatched(faces)}, ${FACE_BREAK}) || ${nameAsMatched(sql`${printing.name}`)})`;
 }
 
+export const STANDARD_CARD_BACK = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
+
 export function indexedRulesText(printing: { faceOracleText: SQLWrapper }): SQL {
   const faces = Array.from({ length: MOST_FACES }, (_, number) => {
     const index = sql.raw(String(number + 1));
     return sql`coalesce((${printing.faceOracleText})[${index}], '')`;
+  });
+  return sql`(${sql.join(faces, sql` || ' ' || `)})`;
+}
+
+export function indexedFullRulesText(printing: { faceFullOracleText: SQLWrapper }): SQL {
+  const faces = Array.from({ length: MOST_FACES }, (_, number) => {
+    const index = sql.raw(String(number + 1));
+    return sql`coalesce((${printing.faceFullOracleText})[${index}], '')`;
   });
   return sql`(${sql.join(faces, sql` || ' ' || `)})`;
 }
@@ -355,6 +365,14 @@ export function indexedFlavorText(printing: { faceFlavorText: SQLWrapper }): SQL
     return sql`coalesce((${printing.faceFlavorText})[${index}], '')`;
   });
   return sql`(${sql.join(faces, sql` || ' ' || `)})`;
+}
+
+export function isFinalFantasy(printing: { promoTypes: SQLWrapper }): SQL {
+  return sql`jsonb_path_exists(${printing.promoTypes}, '$[*] ? (@ like_regex "^ff[ivx]+$")')`;
+}
+
+export function hasRestrictedLegality(printing: { legalities: SQLWrapper }): SQL {
+  return sql`jsonb_path_exists(${printing.legalities}, '$.* ? (@ == "banned" || @ == "restricted")')`;
 }
 
 export function mightGiveType(printing: { faceTildeOracleText: SQLWrapper }): SQL {
@@ -559,6 +577,21 @@ export const cardPrinting = pgTable(
     previewedAt: date("previewed_at", { mode: "string" }).generatedAlwaysAs(
       isoDate("data->'preview'->>'previewed_at'"),
     ),
+    // Previewed by Scryfall on a card page of its own, stored so is:scryfallpreview
+    // doesn't read TOASTed card data for every previewed printing.
+    scryfallPreview: boolean("scryfall_preview")
+      .notNull()
+      .generatedAlwaysAs(
+        sql`COALESCE(data->'preview'->>'previewed_at' IS NOT NULL
+          AND data->'preview'->>'source' = 'Scryfall'
+          AND data->'preview'->>'source_uri' LIKE 'https://scryfall.com/card/%', false)`,
+      ),
+    // Creature (non-land) whose every rules-text line starts with a keyword ability
+    // other than Plot, computed by public.is_french_vanilla(data) on write so
+    // is:frenchvanilla probes a tiny partial index instead of splitting lines per row.
+    frenchVanilla: boolean("french_vanilla")
+      .notNull()
+      .generatedAlwaysAs(sql`is_french_vanilla(data)`),
     // Scryfall's own list: no built-in function turns it into a text[].
     finishes: jsonb()
       .$type<string[]>()
@@ -679,6 +712,46 @@ export const cardPrinting = pgTable(
       "gin",
       sql`${indexedRulesText(table)} gin_trgm_ops`,
     ),
+    index("card_printing_full_rules_text_idx").using(
+      "gin",
+      sql`${indexedFullRulesText(table)} gin_trgm_ops`,
+    ),
+    index("card_printing_scryfall_preview_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.scryfallPreview}`),
+    index("card_printing_french_vanilla_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.frenchVanilla}`),
+    index("card_printing_story_spotlight_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.storySpotlight}`),
+    index("card_printing_meld_role_idx")
+      .on(table.meldRole)
+      .where(sql`${table.meldRole} IS NOT NULL`),
+    index("card_printing_ff_idx").on(table.scryfallId).where(isFinalFantasy(table)),
+    index("card_printing_nonstandard_back_idx")
+      .on(table.scryfallId)
+      .where(
+        sql`${table.cardBackId} IS NOT NULL AND ${table.cardBackId} <> '${sql.raw(STANDARD_CARD_BACK)}'::uuid`,
+      ),
+    index("card_printing_future_frame_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.frame} = 'future'`),
+    index("card_printing_nonblack_border_idx")
+      .on(table.borderColor)
+      .where(sql`${table.borderColor} <> 'black'`),
+    index("card_printing_security_stamp_idx")
+      .on(table.securityStamp)
+      .where(sql`${table.securityStamp} IS NOT NULL`),
+    index("card_printing_nonnormal_layout_idx")
+      .on(table.layout)
+      .where(sql`${table.layout} <> 'normal'`),
+    index("card_printing_face_layouts_idx")
+      .using("gin", table.faceLayouts)
+      .where(sql`${table.faceLayouts} <> '[]'::jsonb`),
+    index("card_printing_restricted_legalities_idx")
+      .using("gin", table.legalities.op("jsonb_path_ops"))
+      .where(hasRestrictedLegality(table)),
     index("card_printing_flavor_text_idx")
       .using("gin", sql`${indexedFlavorText(table)} gin_trgm_ops`)
       .where(sql`cardinality(${table.faceFlavorText}) > 0`),
@@ -971,6 +1044,21 @@ export const importRun = pgTable(
     index("import_run_pending_idx")
       .on(table.searchRevision)
       .where(sql`${table.searchRevision} IS NOT NULL AND ${table.publishedAt} IS NULL`),
+    index("import_run_source_saved_idx")
+      .on(
+        table.source,
+        table.fileUpdatedAt.desc().nullsFirst(),
+        table.searchRevision.desc().nullsLast(),
+        table.id,
+      )
+      .where(sql`${table.status} = 'succeeded' AND ${table.fileUpdatedAt} IS NOT NULL`),
+    index("import_run_source_failed_idx")
+      .on(table.source, table.id.desc().nullsFirst())
+      .where(sql`${table.status} = 'failed' AND ${table.fileUpdatedAt} IS NOT NULL`),
+    index("import_run_source_started_at_idx").on(table.source, table.startedAt.desc().nullsFirst()),
+    index("import_run_source_published_at_idx")
+      .on(table.source, table.publishedAt.desc().nullsFirst())
+      .where(sql`${table.publishedAt} IS NOT NULL`),
   ],
 );
 
