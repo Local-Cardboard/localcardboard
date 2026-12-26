@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isDistance, isOnEarth } from "@/db/geography";
 import { goPath } from "@/db/go-endpoint";
-import type { Db } from "@/db/query";
+import { isAborted, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import { deckSubmissionHeaders, type DeckChecked, type DeckRequest } from "@/lib/contract";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
@@ -13,7 +13,7 @@ import {
 import { moneyFromCents } from "@/lib/money";
 import { readJsonBody } from "@/lib/json-body";
 import { describeProblem } from "@/lib/parse";
-import { BUSY_SECONDS, refuse, refuseTooLarge } from "@/lib/refusal";
+import { BUSY_SECONDS, clientLeft, refuse, refuseTooLarge } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { visitorFrom } from "@/lib/visitor";
 import { checkDeck, DECK_TIME_LIMIT_MS, type DeckCheck } from "./check";
@@ -21,6 +21,7 @@ import { PRINTING_MODES } from "./cover";
 import { OPTIONAL_SECTIONS, type DeckEntry, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
 import {
+  acceptsGzip,
   answerOnce,
   isKnownSubmission,
   jsonReply,
@@ -32,13 +33,13 @@ import { submissionAttempt } from "./submission-claims";
 
 const MOST_BODY_BYTES = 200_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
-const CLIENT_LEFT = 499;
 // Two Postgres connections run deck checks and two more wait at the pool gate. Up to 44
 // more can wait in line while places keep opening, sharing the five-second check budget.
 const SLOTS = 4;
 const SLOTS_PER_CLIENT = 2;
 const MAX_WAIT_MS = 4_000;
-const MAX_STALL_MS = 200;
+// Slow 200-300 ms deck checks should not evict waiting players; keep under the 1 s claim limit.
+const MAX_STALL_MS = 800;
 const MAX_WAITING = 44;
 // If reading a body after waiting in line takes longer than this, release the place so
 // slow uploads cannot hold active check slots.
@@ -235,11 +236,69 @@ const written = ({ lang, ...entry }: DeckEntry) =>
   lang === undefined ? entry : { ...entry, language: lang };
 
 export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true }>): DeckChecked {
-  const entryIndex = new Map(check.entries.map(({ entry }, index) => [entry, index]));
-  const checked = new Set([...check.entries, ...check.basicLands].map(({ entry }) => entry));
+  const entryIndex = new Map<DeckEntry, number>();
+  const checked = new Set<DeckEntry>();
+  for (let i = 0; i < check.entries.length; i++) {
+    const { entry } = check.entries[i]!;
+    entryIndex.set(entry, i);
+    checked.add(entry);
+  }
+  for (let i = 0; i < check.basicLands.length; i++) checked.add(check.basicLands[i]!.entry);
   const answered = ({ entry, card }: (typeof check.entries)[number]) => ({
     entry: written(entry),
     card,
+  });
+  const isoCache = new Map<Date, string>();
+  const isoOf = (date: Date) => {
+    let cached = isoCache.get(date);
+    if (cached === undefined) {
+      cached = date.toISOString();
+      isoCache.set(date, cached);
+    }
+    return cached;
+  };
+  // Every shop covers the same list of needs in the same order, so resolve entry indexes once.
+  const firstNeeds = check.cover.shops[0]?.needs;
+  const needEntries = firstNeeds?.map(({ need }) => entryIndex.get(need.entry)!);
+  const shops = check.cover.shops.map(({ pricedSubtotalCents, needs: coverNeeds, ...cover }) => {
+    const shopGoPath = goPath(cover.shop.slug, "deck");
+    const lineGoPrefix = `${shopGoPath}&printing=`;
+    const mappedNeeds = new Array<DeckChecked["shops"][number]["needs"][number]>(coverNeeds.length);
+    for (let i = 0; i < coverNeeds.length; i++) {
+      const { need, lines: srcLines, ...covered } = coverNeeds[i]!;
+      const entry =
+        needEntries && firstNeeds![i]?.need.entry === need.entry
+          ? needEntries[i]!
+          : entryIndex.get(need.entry)!;
+      let lines: DeckChecked["shops"][number]["needs"][number]["lines"];
+      if (srcLines.length === 0) {
+        lines = [];
+      } else {
+        lines = new Array(srcLines.length);
+        for (let j = 0; j < srcLines.length; j++) {
+          const { lang, shopPriceCents, lastUpdated, madeUp, ...line } = srcLines[j]!;
+          lines[j] = {
+            ...line,
+            language: lang,
+            shopPrice: shopPriceCents === null ? null : moneyFromCents(shopPriceCents),
+            lastUpdated: isoOf(lastUpdated),
+            ...(madeUp && { madeUp }),
+            goPath: `${lineGoPrefix}${line.scryfallId}`,
+          };
+        }
+      }
+      mappedNeeds[i] = {
+        entry,
+        ...covered,
+        lines,
+      };
+    }
+    return {
+      ...cover,
+      pricedSubtotal: moneyFromCents(pricedSubtotalCents),
+      goPath: shopGoPath,
+      needs: mappedNeeds,
+    };
   });
   return {
     ok: true,
@@ -248,23 +307,7 @@ export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true 
     notCounted: deck.entries.filter((entry) => !checked.has(entry)).map(written),
     leftOut: deck.leftOut,
     exactShortfall: check.cover.exactShortfall,
-    shops: check.cover.shops.map(({ pricedSubtotalCents, needs, ...cover }) => ({
-      ...cover,
-      pricedSubtotal: moneyFromCents(pricedSubtotalCents),
-      goPath: goPath(cover.shop.slug, "deck"),
-      needs: needs.map(({ need, lines, ...covered }) => ({
-        entry: entryIndex.get(need.entry)!,
-        ...covered,
-        lines: lines.map(({ lang, shopPriceCents, lastUpdated, madeUp, ...line }) => ({
-          ...line,
-          language: lang,
-          shopPrice: shopPriceCents === null ? null : moneyFromCents(shopPriceCents),
-          lastUpdated: lastUpdated.toISOString(),
-          ...(madeUp && { madeUp }),
-          goPath: goPath(cover.shop.slug, "deck", line.scryfallId),
-        })),
-      })),
-    })),
+    shops,
     shopsLeftOut: check.shopsLeftOut,
   };
 }
@@ -316,14 +359,7 @@ export async function answerDeck(
   if (body.kind !== "json") {
     releaseReserved();
     if (body.kind === "left") {
-      // 499 is the status nginx logs for a client that closed its request. It is
-      // not a 5xx, so the request log does not count it as our failure. No one
-      // gets this answer, since the connection is gone.
-      const refusal = { ok: false, refusal: "left", message: "The body stopped before its end" };
-      return {
-        response: Response.json(refusal, { status: CLIENT_LEFT, headers: NOT_KEPT }),
-        late: false,
-      };
+      return clientLeft("The body stopped before its end");
     }
     if (body.kind === "too-large") {
       const message = `The deck check's body holds at most ${MOST_BODY_BYTES} bytes`;
@@ -398,12 +434,21 @@ export async function answerDeck(
         attempt.started = true;
       }
       const include = new Set(asked.data.include);
-      const check = await checkDeck(dbFor("deck"), deck, {
-        include,
-        mode,
-        area,
-        timeLimitMs: admission.timeLeftMs(),
-      });
+      let check: DeckCheck;
+      try {
+        check = await checkDeck(dbFor("deck"), deck, {
+          include,
+          mode,
+          area,
+          timeLimitMs: admission.timeLeftMs(),
+          // A link has spent its Moxfield read, so finish it for any retry; a pasted list
+          // cancels its Postgres query as soon as every connected caller leaves.
+          signal: list !== undefined ? signal : undefined,
+        });
+      } catch (error) {
+        if (isAborted(error)) return { aborted: true as const };
+        throw error;
+      }
       if (!check.ok) {
         const message = "The deck check took longer than its time limit";
         return refuse({ refusal: check.refusal, message }, true);
@@ -416,5 +461,6 @@ export async function answerDeck(
   return answerOnce(body.bytes, request.signal, checkSubmission, limits, {
     submission,
     onReuse: releaseReserved,
+    acceptsGzip: acceptsGzip(request.headers.get("accept-encoding")),
   });
 }

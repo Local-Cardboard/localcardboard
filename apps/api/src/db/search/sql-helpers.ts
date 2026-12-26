@@ -36,6 +36,68 @@ export function compared(left: SQLWrapper, comparison: Comparison, value: StatVa
   return sql`(${left} ${compare} ANY(${valuesOf(value.stat)})) IS TRUE`;
 }
 
+export interface IntegerRange {
+  min: bigint;
+  max: bigint;
+}
+
+export const INT2_RANGE: IntegerRange = { min: -32_768n, max: 32_767n };
+export const INT4_RANGE: IntegerRange = { min: -2_147_483_648n, max: 2_147_483_647n };
+
+// Exact decomposition of a decimal string from readNumber() into its integer floor and whether
+// it has a non-zero fractional part. Never uses floating-point arithmetic.
+export function splitDecimal(number: string): { floor: bigint; hasFraction: boolean } {
+  const negative = number.startsWith("-");
+  const unsigned = negative ? number.slice(1) : number;
+  const [whole = "0", fraction = ""] = unsigned.split(".");
+  const absWhole = BigInt(whole || "0");
+  const hasFraction = /[1-9]/.test(fraction);
+  if (absWhole === 0n && !hasFraction) return { floor: 0n, hasFraction: false };
+  if (!negative) return { floor: absWhole, hasFraction };
+  return { floor: hasFraction ? -(absWhole + 1n) : -absWhole, hasFraction };
+}
+
+// Rewrites an integer column comparison against a decimal string into a sargable integer
+// comparison: never casts the column to numeric, never overflows the column's integer type,
+// and normalizes `>` to `>= n + 1` so partial indexes like `artist_count >= 2` match `artists>1`.
+export function compareInteger(
+  column: SQLWrapper,
+  comparison: Comparison,
+  number: string,
+  range: IntegerRange,
+  nullable = false,
+): SQL {
+  const { floor, hasFraction } = splitDecimal(number);
+  const present = nullable ? sql`${column} IS NOT NULL` : sql`true`;
+  const guard = (condition: SQL) =>
+    nullable ? sql`(${column} IS NOT NULL AND ${condition})` : condition;
+  const literal = (value: bigint) => sql.raw(String(value));
+
+  switch (comparison) {
+    case ":":
+    case "=":
+      if (hasFraction || floor < range.min || floor > range.max) return sql`false`;
+      return guard(sql`${column} = ${literal(floor)}`);
+    case "!=":
+      if (hasFraction || floor < range.min || floor > range.max) return present;
+      return guard(sql`${column} <> ${literal(floor)}`);
+    case "<":
+    case "<=": {
+      const upper = comparison === "<" && !hasFraction ? floor - 1n : floor;
+      if (upper < range.min) return sql`false`;
+      if (upper >= range.max) return present;
+      return guard(sql`${column} <= ${literal(upper)}`);
+    }
+    case ">":
+    case ">=": {
+      const lower = comparison === ">" || hasFraction ? floor + 1n : floor;
+      if (lower > range.max) return sql`false`;
+      if (lower <= range.min) return present;
+      return guard(sql`${column} >= ${literal(lower)}`);
+    }
+  }
+}
+
 export function valuesOf(side: Side): SQL {
   if (side === "pow") return sql`${cardPrinting.facePower}`;
   if (side === "tou") return sql`${cardPrinting.faceToughness}`;

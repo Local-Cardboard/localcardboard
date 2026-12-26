@@ -53,10 +53,12 @@ export function coverDeck<S extends Shop>(
   shops: readonly S[],
   mode: PrintingMode,
 ): DeckCover<S> {
-  const exactShortfall =
-    mode === "exact"
-      ? needs.reduce((sum, need) => sum + (need.printing === null ? need.entry.quantity : 0), 0)
-      : 0;
+  let exactShortfall = 0;
+  let hasNamedPrinting = false;
+  for (let i = 0; i < needs.length; i++) {
+    if (needs[i]!.printing !== null) hasNamedPrinting = true;
+    else if (mode === "exact") exactShortfall += needs[i]!.entry.quantity;
+  }
   // The entries that share copies, the first to be served last, to drop once it is covered.
   // An entry naming a printing is served before those naming none.
   const lastServedFirst = [...needs.keys()].sort(
@@ -68,7 +70,7 @@ export function coverDeck<S extends Shop>(
   });
   const copiesAt = grouped(copies, (line) => line.shop);
   const covers = shops.map((shop) =>
-    coverAtShop(shop, needs, sharing, copiesAt.get(shop.slug) ?? [], mode),
+    coverAtShop(shop, needs, sharing, copiesAt.get(shop.slug) ?? [], mode, hasNamedPrinting),
   );
   return { exactShortfall, shops: covers.sort(byCover) };
 }
@@ -84,20 +86,62 @@ function coverAtShop<S extends Shop>(
   sharing: ReadonlyMap<string | null, readonly number[]>,
   lines: readonly CopiesAtShop[],
   mode: PrintingMode,
+  hasNamedPrinting: boolean,
 ): ShopCover<S> {
-  // Sort and group the lines once, not again for each entry: every other request waits while a
-  // cover is worked out.
-  const poolOf = (line: CopiesAtShop) => (mode === "exact" ? line.scryfallId : line.cardKey);
-  const left = lines.map((line) => ({ line, left: line.quantity ?? 1 })).sort(cheapestFirst);
-  const pools = grouped(left, ({ line }) => poolOf(line));
-  const uncounted = new Set(lines.filter(({ quantity }) => quantity === null).map(poolOf));
-  const printings = new Set(lines.map(({ scryfallId }) => scryfallId));
-  const covers = needs.map((need): NeedCover => {
-    const hasExactPrinting = need.printing !== null && printings.has(need.printing);
-    return { need, covered: 0, mayHaveMore: false, hasExactPrinting, lines: [] };
-  });
+  if (lines.length === 0) {
+    const covers = new Array<NeedCover>(needs.length);
+    for (let i = 0; i < needs.length; i++) {
+      covers[i] = {
+        need: needs[i]!,
+        covered: 0,
+        mayHaveMore: false,
+        hasExactPrinting: false,
+        lines: [],
+      };
+    }
+    return {
+      shop,
+      covered: 0,
+      mayHaveMore: false,
+      pricedSubtotalCents: 0n,
+      unpricedCopies: 0,
+      needs: covers,
+    };
+  }
+  // Group lines per card/printing first and sort only the pools that have more than one
+  // listing, avoiding a full-shop sort and unnecessary Sets when no entry names a printing.
+  const isExact = mode === "exact";
+  const pools = new Map<string, LineLeft[]>();
+  let uncounted: Set<string> | undefined;
+  let printings: Set<string> | undefined;
+  if (hasNamedPrinting) printings = new Set<string>();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const scryfallId = line.scryfallId;
+    if (printings) printings.add(scryfallId);
+    const key = isExact ? scryfallId : line.cardKey;
+    const quantity = line.quantity;
+    if (quantity === null) {
+      uncounted ??= new Set<string>();
+      uncounted.add(key);
+    }
+    if (!sharing.has(key)) continue;
+    const entry: LineLeft = { line, left: quantity ?? 1 };
+    const pool = pools.get(key);
+    if (pool) pool.push(entry);
+    else pools.set(key, [entry]);
+  }
+  const covers = new Array<NeedCover>(needs.length);
+  for (let i = 0; i < needs.length; i++) {
+    const need = needs[i]!;
+    const hasExactPrinting =
+      printings !== undefined && need.printing !== null && printings.has(need.printing);
+    covers[i] = { need, covered: 0, mayHaveMore: false, hasExactPrinting, lines: [] };
+  }
   let pricedSubtotalCents = 0n;
   let unpricedCopies = 0;
+  let totalCovered = 0;
+  let anyMayHaveMore = false;
   const giveTo = (short: NeedCover[] | undefined, copies: LineLeft) => {
     while (copies.left > 0) {
       const cover = nextShort(short);
@@ -105,31 +149,67 @@ function coverAtShop<S extends Shop>(
       const taken = Math.min(copies.left, cover.need.entry.quantity - cover.covered);
       copies.left -= taken;
       cover.covered += taken;
-      const { shop: _shop, cardKey: _cardKey, quantity: _quantity, ...line } = copies.line;
-      const { shopPriceCents } = line;
-      cover.lines.push({ ...line, copies: taken });
+      totalCovered += taken;
+      const src = copies.line;
+      const { shopPriceCents } = src;
+      cover.lines.push({
+        scryfallId: src.scryfallId,
+        setCode: src.setCode,
+        collectorNumber: src.collectorNumber,
+        finish: src.finish,
+        condition: src.condition,
+        lang: src.lang,
+        shopPriceCents,
+        lastUpdated: src.lastUpdated,
+        madeUp: src.madeUp,
+        copies: taken,
+      });
       if (shopPriceCents === null) unpricedCopies += taken;
       else pricedSubtotalCents += BigInt(taken) * BigInt(shopPriceCents);
     }
   };
   for (const [key, pool] of pools) {
-    const short = sharing.get(key)?.map((place) => covers[place]!);
-    const naming = grouped(short ?? [], ({ need }) => need.printing);
+    if (pool.length > 1) pool.sort(cheapestFirst);
+    const places = sharing.get(key)!;
+    const short = new Array<NeedCover>(places.length);
+    let naming: Map<string | null, NeedCover[]> | undefined;
+    for (let i = 0; i < places.length; i++) {
+      const cover = covers[places[i]!]!;
+      short[i] = cover;
+      if (hasNamedPrinting && cover.need.printing !== null) {
+        naming ??= new Map<string | null, NeedCover[]>();
+        const group = naming.get(cover.need.printing);
+        if (group) group.push(cover);
+        else naming.set(cover.need.printing, [cover]);
+      }
+    }
     for (let next = 0; next < pool.length && nextShort(short);) {
       const start = next;
       while (next < pool.length && cheapestFirst(pool[start]!, pool[next]!) === 0) next++;
       // Among copies at one shop price, every entry takes the printing it names before any
       // entry takes another.
-      const samePrice = pool.slice(start, next);
-      for (const copies of samePrice) giveTo(naming.get(copies.line.scryfallId), copies);
-      for (const copies of samePrice) giveTo(short, copies);
+      if (naming) {
+        for (let i = start; i < next; i++) {
+          const copies = pool[i]!;
+          giveTo(naming.get(copies.line.scryfallId), copies);
+        }
+      }
+      for (let i = start; i < next; i++) giveTo(short, pool[i]!);
     }
-    for (const cover of short ?? []) cover.mayHaveMore = uncounted.has(key) && isShort(cover);
+    if (uncounted?.has(key)) {
+      for (let i = 0; i < places.length; i++) {
+        const cover = covers[places[i]!]!;
+        if (isShort(cover)) {
+          cover.mayHaveMore = true;
+          anyMayHaveMore = true;
+        }
+      }
+    }
   }
   return {
     shop,
-    covered: covers.reduce((sum, cover) => sum + cover.covered, 0),
-    mayHaveMore: covers.some((cover) => cover.mayHaveMore),
+    covered: totalCovered,
+    mayHaveMore: anyMayHaveMore,
     pricedSubtotalCents,
     unpricedCopies,
     needs: covers,

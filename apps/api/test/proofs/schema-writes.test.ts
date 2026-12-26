@@ -234,7 +234,11 @@ describe("a Scryfall import", () => {
         for (const batch of batches) {
           const cardFile = new PrintingTally();
           writeFileSync(path, gzipSync(batch.flatMap(({ lines }) => lines).join("\n")));
-          await db.execute(sql.raw(`TRUNCATE ${SCRYFALL_STAGING.printings.name}`));
+          await db.execute(
+            sql.raw(
+              `TRUNCATE ${SCRYFALL_STAGING.seenKeys.name}, ${SCRYFALL_STAGING.changedPrintings.name}`,
+            ),
+          );
           await stagePrintings(stage, readPrintings(path, cardFile));
           const after = await undone(db, async (tx) => {
             for (const { state, n } of batch) {

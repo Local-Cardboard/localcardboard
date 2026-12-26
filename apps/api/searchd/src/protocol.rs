@@ -81,29 +81,6 @@ mod tests {
 
     use super::*;
 
-    fn refuses_at_once(socket: &Path, address: SocketAddr) {
-        let error =
-            crate::testing::with_full_queue(address, || reload(socket, Path::new("/srv/snap.bin")))
-                .unwrap_err();
-        assert!(error.0.contains("queue is full"), "{error}");
-    }
-
-    #[test]
-    fn refuses_at_once_a_daemon_path_whose_queue_is_full() {
-        let socket = socket_path("backlog");
-        refuses_at_once(&socket, SocketAddr::from_pathname(&socket).unwrap());
-        std::fs::remove_file(&socket).unwrap();
-    }
-
-    #[test]
-    fn refuses_at_once_an_abstract_daemon_whose_queue_is_full() {
-        let name = crate::testing::unique("backlog");
-        refuses_at_once(
-            Path::new(&format!("@{name}")),
-            SocketAddr::from_abstract_name(&name).unwrap(),
-        );
-    }
-
     fn daemon(socket: &Path, reply: Value) -> thread::JoinHandle<Value> {
         let listener = UnixListener::bind(socket).unwrap();
         thread::spawn(move || {

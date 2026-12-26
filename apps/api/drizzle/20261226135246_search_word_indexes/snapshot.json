@@ -1,0 +1,890 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "ff91768f-b493-4c20-a2ef-8991309d70ea",
+  "prevIds": [
+    "c1b07034-90a7-40b0-b61a-75b4d379c194"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_high_rarity_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_high_rarity_idx",
+        "n|idx|public.card_printing_high_rarity_idx",
+        "e|idx|public.card_printing_high_rarity_idx",
+        "n|rel|public.card_printing_high_rarity_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.rarity"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_max_power_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_max_power_idx",
+        "n|idx|public.card_printing_max_power_idx",
+        "e|idx|public.card_printing_max_power_idx",
+        "n|rel|public.card_printing_max_power_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_max_toughness_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_max_toughness_idx",
+        "n|idx|public.card_printing_max_toughness_idx",
+        "e|idx|public.card_printing_max_toughness_idx",
+        "n|rel|public.card_printing_max_toughness_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_max_loyalty_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_max_loyalty_idx",
+        "n|idx|public.card_printing_max_loyalty_idx",
+        "e|idx|public.card_printing_max_loyalty_idx",
+        "n|rel|public.card_printing_max_loyalty_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_face_mana_cost_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_face_mana_cost_idx",
+        "n|idx|public.card_printing_face_mana_cost_idx",
+        "e|idx|public.card_printing_face_mana_cost_idx",
+        "n|rel|public.card_printing_face_mana_cost_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.face_mana_cost"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_non_canonical_mana_cost_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_non_canonical_mana_cost_idx",
+        "n|idx|public.card_printing_non_canonical_mana_cost_idx",
+        "e|idx|public.card_printing_non_canonical_mana_cost_idx",
+        "n|rel|public.card_printing_non_canonical_mana_cost_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_multi_artist_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_multi_artist_idx",
+        "n|idx|public.card_printing_multi_artist_idx",
+        "e|idx|public.card_printing_multi_artist_idx",
+        "n|rel|public.card_printing_multi_artist_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.artist_count"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_collector_digits_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_collector_digits_idx",
+        "n|idx|public.card_printing_collector_digits_idx",
+        "e|idx|public.card_printing_collector_digits_idx",
+        "n|rel|public.card_printing_collector_digits_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.collector_digits"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_released_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_released_at_idx",
+        "n|idx|public.card_printing_released_at_idx",
+        "e|idx|public.card_printing_released_at_idx",
+        "n|rel|public.card_printing_released_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.released_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_modal_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_modal_idx",
+        "n|idx|public.card_printing_modal_idx",
+        "e|idx|public.card_printing_modal_idx",
+        "n|rel|public.card_printing_modal_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_edhrec_rank_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_edhrec_rank_idx",
+        "n|idx|public.card_printing_edhrec_rank_idx",
+        "e|idx|public.card_printing_edhrec_rank_idx",
+        "n|rel|public.card_printing_edhrec_rank_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.edhrec_rank"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_promo_types_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_promo_types_idx",
+        "n|idx|public.card_printing_promo_types_idx",
+        "e|idx|public.card_printing_promo_types_idx",
+        "n|rel|public.card_printing_promo_types_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.promo_types"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_frame_effects_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_frame_effects_idx",
+        "n|idx|public.card_printing_frame_effects_idx",
+        "e|idx|public.card_printing_frame_effects_idx",
+        "n|rel|public.card_printing_frame_effects_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.frame_effects"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_non_2015_frame_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_non_2015_frame_idx",
+        "n|idx|public.card_printing_non_2015_frame_idx",
+        "e|idx|public.card_printing_non_2015_frame_idx",
+        "n|rel|public.card_printing_non_2015_frame_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.frame"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_variation_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_variation_idx",
+        "n|idx|public.card_printing_variation_idx",
+        "e|idx|public.card_printing_variation_idx",
+        "n|rel|public.card_printing_variation_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_oversized_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_oversized_idx",
+        "n|idx|public.card_printing_oversized_idx",
+        "e|idx|public.card_printing_oversized_idx",
+        "n|rel|public.card_printing_oversized_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_textless_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_textless_idx",
+        "n|idx|public.card_printing_textless_idx",
+        "e|idx|public.card_printing_textless_idx",
+        "n|rel|public.card_printing_textless_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_game_changer_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_game_changer_idx",
+        "n|idx|public.card_printing_game_changer_idx",
+        "e|idx|public.card_printing_game_changer_idx",
+        "n|rel|public.card_printing_game_changer_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_reserved_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_reserved_idx",
+        "n|idx|public.card_printing_reserved_idx",
+        "e|idx|public.card_printing_reserved_idx",
+        "n|rel|public.card_printing_reserved_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "stock_line",
+        "stock_line_in_stock_shop_price_idx"
+      ],
+      "writes": [
+        "s|idx|public.stock_line_in_stock_shop_price_idx",
+        "n|idx|public.stock_line_in_stock_shop_price_idx",
+        "e|idx|public.stock_line_in_stock_shop_price_idx",
+        "n|rel|public.stock_line_in_stock_shop_price_idx"
+      ],
+      "reads": [
+        "n|tbl|public.stock_line",
+        "n|sch|public",
+        "n|col|public.stock_line.shop_price"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_high_rarity_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "rarity",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"rarity\" IN ('mythic', 'special', 'bonus')",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_max_power_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "(GREATEST((\"face_power\")[1], (\"face_power\")[2], (\"face_power\")[3]))",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_max_toughness_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "(GREATEST((\"face_toughness\")[1], (\"face_toughness\")[2], (\"face_toughness\")[3]))",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_max_loyalty_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "(GREATEST((\"face_loyalty\")[1], (\"face_loyalty\")[2], (\"face_loyalty\")[3]))",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_face_mana_cost_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "face_mana_cost",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_non_canonical_mana_cost_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "((COALESCE(\"face_mana_cost\"->>0, '') || E'\\x1f' || COALESCE(\"face_mana_cost\"->>1, '') || E'\\x1f' || COALESCE(\"face_mana_cost\"->>2, '') || E'\\x1f' || COALESCE(\"face_mana_cost\"->>3, '') || E'\\x1f' || COALESCE(\"face_mana_cost\"->>4, '')) ~ '(\\}[^\\x1f]*\\{[0-9]+\\}|\\{0[0-9]+\\}|\\{0\\}\\{|\\}\\{0\\})')",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_multi_artist_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "artist_count",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"artist_count\" >= 2",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_collector_digits_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "collector_digits",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_released_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "released_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_modal_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "((COALESCE((\"face_full_oracle_text\")[1], '') || E'\\n' || COALESCE((\"face_full_oracle_text\")[2], '') || E'\\n' || COALESCE((\"face_full_oracle_text\")[3], '') || E'\\n' || COALESCE((\"face_full_oracle_text\")[4], '') || E'\\n' || COALESCE((\"face_full_oracle_text\")[5], '')) ~ '(^|\\n)(•|\\+ \\{|(\\{P\\})+ —)')",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_edhrec_rank_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "edhrec_rank",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"edhrec_rank\" IS NOT NULL",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_promo_types_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "promo_types",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_frame_effects_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "frame_effects",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_non_2015_frame_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "frame",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"frame\" <> '2015'",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_variation_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"variation\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_oversized_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"oversized\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_textless_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"textless\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_game_changer_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"game_changer\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_reserved_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"reserved\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_line",
+        "name": "stock_line_in_stock_shop_price_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "shop_price",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"in_stock\" AND \"shop_price\" IS NOT NULL",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

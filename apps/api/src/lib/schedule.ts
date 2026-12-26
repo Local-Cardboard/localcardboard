@@ -12,38 +12,93 @@ interface LocalMoment {
 
 const HOUR_MS = 60 * 60_000;
 
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatterFor(timeZone: string): Intl.DateTimeFormat {
-  let formatter = formatters.get(timeZone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      weekday: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    });
-    formatters.set(timeZone, formatter);
-  }
-  return formatter;
+interface CachedMoment {
+  readonly second: number;
+  readonly value: LocalMoment;
 }
 
+interface TimeZoneCache {
+  readonly formatter: Intl.DateTimeFormat;
+  last?: CachedMoment;
+  prev?: CachedMoment;
+}
+
+const timeZones = new Map<string, TimeZoneCache>();
+
+function timeZoneCacheFor(timeZone: string): TimeZoneCache {
+  let cache = timeZones.get(timeZone);
+  if (!cache) {
+    cache = {
+      formatter: new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      }),
+    };
+    timeZones.set(timeZone, cache);
+  }
+  return cache;
+}
+
+// Keep the last two distinct seconds per time zone so openAt(now), openAt(now - 1h) and
+// eventsThisWeek(now) across every shop in a request share one Intl format per second.
 function localMoment(timeZone: string, moment: Date): LocalMoment {
-  const parts = Object.fromEntries(
-    formatterFor(timeZone)
-      .formatToParts(moment)
-      .map((part) => [part.type, part.value]),
-  );
-  return {
-    date: Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)),
-    day: parts.weekday!.toLowerCase() as Weekday,
-    time: `${parts.hour}:${parts.minute}:${parts.second}`,
+  const cache = timeZoneCacheFor(timeZone);
+  const second = Math.floor(moment.getTime() / 1000);
+  if (!Number.isNaN(second)) {
+    if (cache.last?.second === second) return cache.last.value;
+    if (cache.prev?.second === second) return cache.prev.value;
+  }
+  let year = 0;
+  let month = 0;
+  let dayNum = 0;
+  let weekday = "";
+  let hour = "";
+  let minute = "";
+  let sec = "";
+  for (const part of cache.formatter.formatToParts(moment)) {
+    switch (part.type) {
+      case "year":
+        year = Number(part.value);
+        break;
+      case "month":
+        month = Number(part.value);
+        break;
+      case "day":
+        dayNum = Number(part.value);
+        break;
+      case "weekday":
+        weekday = part.value;
+        break;
+      case "hour":
+        hour = part.value;
+        break;
+      case "minute":
+        minute = part.value;
+        break;
+      case "second":
+        sec = part.value;
+        break;
+      default:
+        break;
+    }
+  }
+  const value: LocalMoment = {
+    date: Date.UTC(year, month - 1, dayNum),
+    day: weekday.toLowerCase() as Weekday,
+    time: `${hour}:${minute}:${sec}`,
   };
+  if (!Number.isNaN(second)) {
+    cache.prev = cache.last;
+    cache.last = { second, value };
+  }
+  return value;
 }
 
 export function openAt(schedule: Schedule, moment: Date): "open" | "closed" | "unknown" {

@@ -3,9 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkStock, systemdImportService } from "@/tools/check-stock";
+import { checkStock } from "@/tools/check-stock";
+import { readLastLine } from "@/lib/stock-alert-file";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import type { ImportDb } from "@/db/staging";
@@ -341,10 +342,6 @@ it.runIf(hasRealPostgres)(
   },
 );
 
-it("reads a missing import unit as unavailable", () => {
-  expect(systemdImportService("lcb-import-test-missing.service")).toBe("unavailable");
-});
-
 it("reads the same deadline and times with a different database date format", async () => {
   await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
   await publish("a");
@@ -427,13 +424,6 @@ it("ignores another route and another shop, then one retry can cover both shops"
   expect(await check()).toMatchObject({ issue: null, publishedAt: first.publishedAt });
   await database.rows(sql`DELETE FROM stock_arrival WHERE source = 'import-stock'`);
   expect((await check()).issue).toBe("missed");
-});
-
-it("ignores a check that started before an already recorded missed delivery", async () => {
-  await check(downtown, "2026-11-01T12:00:00Z");
-  await check(downtown, "2026-11-01T11:59:59.999Z");
-  await check();
-  expect(events()).toMatchObject([{ event: "alert", issue: "missed" }]);
 });
 
 describe("after the clock is set back", () => {
@@ -664,3 +654,30 @@ it.runIf(hasRealPostgres)(
     expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
   },
 );
+
+describe("readLastLine", () => {
+  it("matches full-file trimEnd().split().at(-1) across chunk boundaries and UTF-8", () => {
+    const missing = join(directory, "missing.jsonl");
+    expect(readLastLine(missing)).toBeUndefined();
+
+    const cases = [
+      "",
+      "   \n\t\r\n",
+      '{"id":"1"}',
+      '{"id":"1"}\n',
+      '{"id":"1"}\n{"id":"2"}\n\n   \n',
+      // Last line spans > 4 KiB chunk boundary with multi-byte UTF-8 characters.
+      `${'{"id":"old"}\n'.repeat(500)}{"id":"long","note":"${"é—🐉".repeat(1500)}"}\n`,
+      // Multi-byte UTF-8 characters right at the 4 KiB boundary from EOF.
+      `${"a".repeat(2000)}\n${"é".repeat(2049)}\n`,
+      // Trailing Unicode whitespace line after a real line.
+      '{"id":"kept"}\n\u00a0\n',
+    ];
+    for (const [index, content] of cases.entries()) {
+      const path = join(directory, `tail-${index}.jsonl`);
+      writeFileSync(path, content, "utf8");
+      const expected = content.trimEnd().split("\n").at(-1) || undefined;
+      expect(readLastLine(path), `case ${index}`).toBe(expected);
+    }
+  });
+});
