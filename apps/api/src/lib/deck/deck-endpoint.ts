@@ -234,11 +234,69 @@ const written = ({ lang, ...entry }: DeckEntry) =>
   lang === undefined ? entry : { ...entry, language: lang };
 
 export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true }>): DeckChecked {
-  const entryIndex = new Map(check.entries.map(({ entry }, index) => [entry, index]));
-  const checked = new Set([...check.entries, ...check.basicLands].map(({ entry }) => entry));
+  const entryIndex = new Map<DeckEntry, number>();
+  const checked = new Set<DeckEntry>();
+  for (let i = 0; i < check.entries.length; i++) {
+    const { entry } = check.entries[i]!;
+    entryIndex.set(entry, i);
+    checked.add(entry);
+  }
+  for (let i = 0; i < check.basicLands.length; i++) checked.add(check.basicLands[i]!.entry);
   const answered = ({ entry, card }: (typeof check.entries)[number]) => ({
     entry: written(entry),
     card,
+  });
+  const isoCache = new Map<Date, string>();
+  const isoOf = (date: Date) => {
+    let cached = isoCache.get(date);
+    if (cached === undefined) {
+      cached = date.toISOString();
+      isoCache.set(date, cached);
+    }
+    return cached;
+  };
+  // Every shop covers the same list of needs in the same order, so resolve entry indexes once.
+  const firstNeeds = check.cover.shops[0]?.needs;
+  const needEntries = firstNeeds?.map(({ need }) => entryIndex.get(need.entry)!);
+  const shops = check.cover.shops.map(({ pricedSubtotalCents, needs: coverNeeds, ...cover }) => {
+    const shopGoPath = goPath(cover.shop.slug, "deck");
+    const lineGoPrefix = `${shopGoPath}&printing=`;
+    const mappedNeeds = new Array<DeckChecked["shops"][number]["needs"][number]>(coverNeeds.length);
+    for (let i = 0; i < coverNeeds.length; i++) {
+      const { need, lines: srcLines, ...covered } = coverNeeds[i]!;
+      const entry =
+        needEntries && firstNeeds![i]?.need.entry === need.entry
+          ? needEntries[i]!
+          : entryIndex.get(need.entry)!;
+      let lines: DeckChecked["shops"][number]["needs"][number]["lines"];
+      if (srcLines.length === 0) {
+        lines = [];
+      } else {
+        lines = new Array(srcLines.length);
+        for (let j = 0; j < srcLines.length; j++) {
+          const { lang, shopPriceCents, lastUpdated, madeUp, ...line } = srcLines[j]!;
+          lines[j] = {
+            ...line,
+            language: lang,
+            shopPrice: shopPriceCents === null ? null : moneyFromCents(shopPriceCents),
+            lastUpdated: isoOf(lastUpdated),
+            ...(madeUp && { madeUp }),
+            goPath: `${lineGoPrefix}${line.scryfallId}`,
+          };
+        }
+      }
+      mappedNeeds[i] = {
+        entry,
+        ...covered,
+        lines,
+      };
+    }
+    return {
+      ...cover,
+      pricedSubtotal: moneyFromCents(pricedSubtotalCents),
+      goPath: shopGoPath,
+      needs: mappedNeeds,
+    };
   });
   return {
     ok: true,
@@ -247,23 +305,7 @@ export function deckAnswer(deck: DeckList, check: Extract<DeckCheck, { ok: true 
     notCounted: deck.entries.filter((entry) => !checked.has(entry)).map(written),
     leftOut: deck.leftOut,
     exactShortfall: check.cover.exactShortfall,
-    shops: check.cover.shops.map(({ pricedSubtotalCents, needs, ...cover }) => ({
-      ...cover,
-      pricedSubtotal: moneyFromCents(pricedSubtotalCents),
-      goPath: goPath(cover.shop.slug, "deck"),
-      needs: needs.map(({ need, lines, ...covered }) => ({
-        entry: entryIndex.get(need.entry)!,
-        ...covered,
-        lines: lines.map(({ lang, shopPriceCents, lastUpdated, madeUp, ...line }) => ({
-          ...line,
-          language: lang,
-          shopPrice: shopPriceCents === null ? null : moneyFromCents(shopPriceCents),
-          lastUpdated: lastUpdated.toISOString(),
-          ...(madeUp && { madeUp }),
-          goPath: goPath(cover.shop.slug, "deck", line.scryfallId),
-        })),
-      })),
-    })),
+    shops,
     shopsLeftOut: check.shopsLeftOut,
   };
 }

@@ -352,20 +352,35 @@ async function firstRefusedInputs(
 export const MADE_UP_SOURCE = "made-up";
 
 function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
-  return sql`WITH line AS MATERIALIZED (
+  return sql`WITH target_printings AS MATERIALIZED (
+      SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${cardKey} AS card_key,
+        ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number
+      FROM ${cardPrinting}
+      WHERE ${isShown} AND ${printings}
+    ),
+    printing_ids AS MATERIALIZED (
+      SELECT array_agg(scryfall_id ORDER BY scryfall_id) AS ids FROM target_printings
+    ),
+    counted_shops AS MATERIALIZED (
+      SELECT * FROM ${counted} AS counted
+    )
+    SELECT ${columns}
+    FROM printing_ids
+    CROSS JOIN counted_shops AS counted
+    CROSS JOIN LATERAL (
       SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
         ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
         ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
         ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
         ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
-        ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
-        ${cardPrinting.collectorNumber} AS collector_number
-      FROM ${cardPrinting}
-      JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
-      WHERE ${stockLine.inStock} AND ${isShown} AND ${printings}
-    )
-    SELECT ${columns}
-    FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
+        p.card_key, p.set_code, p.collector_number
+      FROM ${stockLine}
+      JOIN target_printings AS p ON p.scryfall_id = ${stockLine.scryfallId}
+      WHERE printing_ids.ids IS NOT NULL
+        AND ${stockLine.shopId} = counted.id
+        AND ${stockLine.inStock}
+        AND ${stockLine.scryfallId} = ANY(printing_ids.ids)
+    ) AS line`;
 }
 
 function hasArrival(shopId: SQLWrapper): SQL {
@@ -541,53 +556,188 @@ export async function cardsStock(
   return stock.read(found!.stock);
 }
 
-export function cardsStockJson(
-  cardKeys: SQL,
+const FINISH_RANK: Readonly<Record<Finish, number>> = Object.fromEntries(
+  finishes.map((finish, index) => [finish, index]),
+) as Readonly<Record<Finish, number>>;
+
+const CONDITION_RANK: Readonly<Record<Condition, number>> = Object.fromEntries(
+  conditions.map((condition, index) => [condition, index]),
+) as Readonly<Record<Condition, number>>;
+
+type PackedPrinting = [cardKey: string, setCode: string, collectorNumber: string, place: number];
+type PackedLine = [
+  shopPos: number,
+  scryfallId: string,
+  finish: Finish,
+  condition: Condition,
+  lang: string,
+  quantity: number | null,
+  shopPriceCents: number | null,
+  lastUpdated: string,
+  madeUp: boolean,
+];
+interface PackedCardsStock {
+  shops: string[];
+  printings: Record<string, PackedPrinting>;
+  lines: PackedLine[];
+}
+
+function deckStockJson(
+  printingsFilter: SQL,
   { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
 ): { json: SQL; read: (json: string) => CardsStock } {
-  const columns = sql`counted.slug AS shop, line.card_key::text AS card_key,
-    line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
-    line.condition, line.lang, line.quantity,
-    (line.shop_price * 100)::float8 AS shop_price_cents, ${lastUpdatedText} AS last_updated,
-    line.made_up,
-    row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
-  const lines = countingLines(isOfCards(cardKeys), countedShops({ area }), columns);
-  const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
-    FROM (${lines} ORDER BY ${cardStockOrder} LIMIT ${most + 1}) AS found)`;
+  const counted = countedShops({ area });
+  // With a search area, probe stock_line_pkey shop-by-shop in countedShopOrder so shops
+  // outside the area are never read and LIMIT stops early without sorting all rows. Without
+  // an area every listed shop counts, so probing stock_line_scryfall_id_idx once and sorting
+  // only by the compact shop_pos keeps the top-N heapsort in memory with no disk spill.
+  const pickedLines = area
+    ? sql`SELECT counted.shop_pos, sl.scryfall_id, sl.finish, sl.condition, sl.lang,
+          sl.quantity, sl.shop_price, sl.updated_at, sl.source = ${MADE_UP_SOURCE} AS made_up
+        FROM printing_ids
+        CROSS JOIN LATERAL (
+          SELECT counted.shop_pos, sl.*
+          FROM ordered_shops AS counted
+          CROSS JOIN LATERAL (
+            SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.finish} AS finish,
+              ${stockLine.condition} AS condition, ${stockLine.lang} AS lang,
+              ${stockLine.quantity} AS quantity, ${stockLine.shopPrice} AS shop_price,
+              ${stockLine.updatedAt} AS updated_at, ${stockLine.source} AS source
+            FROM ${stockLine}
+            WHERE printing_ids.ids IS NOT NULL
+              AND ${stockLine.shopId} = counted.id
+              AND ${stockLine.inStock}
+              AND ${stockLine.scryfallId} = ANY(printing_ids.ids)
+          ) AS sl
+          LIMIT ${most + 1}
+        ) AS sl(shop_pos, scryfall_id, finish, condition, lang, quantity, shop_price, updated_at, source)
+        CROSS JOIN LATERAL (SELECT sl.shop_pos) AS counted(shop_pos)`
+    : sql`SELECT counted.shop_pos, ${stockLine.scryfallId} AS scryfall_id,
+          ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
+          ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
+          ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
+          ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up
+        FROM target_printings AS p
+        JOIN ${stockLine} ON ${stockLine.scryfallId} = p.scryfall_id
+        JOIN ordered_shops AS counted ON counted.id = ${stockLine.shopId}
+        WHERE ${stockLine.inStock}
+        ORDER BY counted.shop_pos
+        LIMIT ${most + 1}`;
+  const printingIdsCte = area
+    ? sql`, printing_ids AS MATERIALIZED (
+        SELECT array_agg(scryfall_id ORDER BY scryfall_id) AS ids FROM target_printings
+      )`
+    : sql``;
+  const json = sql`(WITH target_printings AS MATERIALIZED (
+        SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${cardKey}::text AS card_key,
+          ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number,
+          dense_rank() OVER (ORDER BY ${cardPrinting.setCode}, ${cardPrinting.collectorNumber})::int AS place
+        FROM ${cardPrinting}
+        WHERE ${isShown} AND ${printingsFilter}
+      )${printingIdsCte},
+      ordered_shops AS MATERIALIZED (
+        SELECT id, slug, row_number() OVER (ORDER BY ${countedShopOrder})::int AS shop_pos
+        FROM ${counted} AS counted
+      )
+      SELECT json_build_object(
+        'shops', (SELECT COALESCE(json_agg(slug ORDER BY shop_pos), '[]'::json) FROM ordered_shops),
+        'printings', (SELECT COALESCE(
+          json_object_agg(scryfall_id::text, json_build_array(card_key, set_code, collector_number, place)),
+          '{}'::json) FROM target_printings),
+        'lines', (SELECT COALESCE(json_agg(json_build_array(
+            found.shop_pos, found.scryfall_id, found.finish, found.condition, found.lang,
+            found.quantity, found.shop_price_cents, found.last_updated, found.made_up
+          )), '[]'::json)
+          FROM (
+            SELECT line.shop_pos, line.scryfall_id::text AS scryfall_id, line.finish,
+              line.condition, line.lang, line.quantity,
+              (line.shop_price * 100)::float8 AS shop_price_cents,
+              ${lastUpdatedText} AS last_updated, line.made_up
+            FROM (${pickedLines}) AS line
+          ) AS found)
+      )::text)`;
   const read = (text: string): CardsStock => {
-    const found = JSON.parse(text) as {
-      shop: string;
-      card_key: string;
-      scryfall_id: string;
-      set_code: string;
-      collector_number: string;
-      finish: Finish;
-      condition: Condition;
-      lang: string;
-      quantity: number | null;
-      shop_price_cents: number | null;
-      last_updated: string;
-      made_up: boolean;
-    }[];
-    const cut = found[most]?.shop;
-    const kept = cut === undefined ? found : found.filter(({ shop }) => shop !== cut);
-    const copies = kept.map((line) => ({
-      shop: line.shop,
-      cardKey: line.card_key,
-      scryfallId: line.scryfall_id,
-      setCode: line.set_code,
-      collectorNumber: line.collector_number,
-      finish: line.finish,
-      condition: line.condition,
-      lang: line.lang,
-      quantity: line.quantity,
-      shopPriceCents: line.shop_price_cents,
-      lastUpdated: new Date(line.last_updated),
-      madeUp: line.made_up,
-    }));
-    return { copies, firstShopLeftOut: cut ?? null };
+    const parsed = JSON.parse(text) as PackedCardsStock | unknown[];
+    if (Array.isArray(parsed)) return { copies: [], firstShopLeftOut: null };
+    const { shops, printings, lines } = parsed;
+    const cutPos = lines[most]?.[0];
+    let keptLength = lines.length;
+    if (cutPos !== undefined) {
+      while (keptLength > 0 && lines[keptLength - 1]![0] === cutPos) keptLength--;
+    }
+    if (keptLength === 0) {
+      return { copies: [], firstShopLeftOut: cutPos === undefined ? null : shops[cutPos - 1]! };
+    }
+    // Sort within each shop's contiguous slice using Postgres's own (set_code, collector_number)
+    // rank, then finish, condition and ASCII language code to match cardStockOrder identically.
+    const compareWithinShop = (a: PackedLine, b: PackedLine) => {
+      const rankDiff = printings[a[1]]![3] - printings[b[1]]![3];
+      if (rankDiff !== 0) return rankDiff;
+      const finishDiff = FINISH_RANK[a[2]] - FINISH_RANK[b[2]];
+      if (finishDiff !== 0) return finishDiff;
+      const conditionDiff = CONDITION_RANK[a[3]] - CONDITION_RANK[b[3]];
+      if (conditionDiff !== 0) return conditionDiff;
+      return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0;
+    };
+    const dateCache = new Map<string, Date>();
+    const toDate = (iso: string) => {
+      let cached = dateCache.get(iso);
+      if (cached === undefined) {
+        cached = new Date(iso);
+        dateCache.set(iso, cached);
+      }
+      return cached;
+    };
+    const copies = new Array<CopiesAtShop>(keptLength);
+    let writeAt = 0;
+    let start = 0;
+    while (start < keptLength) {
+      const shopPos = lines[start]![0];
+      let end = start + 1;
+      while (end < keptLength && lines[end]![0] === shopPos) end++;
+      const shopSlug = shops[shopPos - 1]!;
+      const group =
+        end - start === 1 ? [lines[start]!] : lines.slice(start, end).sort(compareWithinShop);
+      for (let i = 0; i < group.length; i++) {
+        const line = group[i]!;
+        const printing = printings[line[1]]!;
+        copies[writeAt++] = {
+          shop: shopSlug,
+          cardKey: printing[0],
+          scryfallId: line[1],
+          setCode: printing[1],
+          collectorNumber: printing[2],
+          finish: line[2],
+          condition: line[3],
+          lang: line[4],
+          quantity: line[5],
+          shopPriceCents: line[6],
+          lastUpdated: toDate(line[7]),
+          madeUp: line[8],
+        };
+      }
+      start = end;
+    }
+    return {
+      copies,
+      firstShopLeftOut: cutPos === undefined ? null : shops[cutPos - 1]!,
+    };
   };
   return { json, read };
+}
+
+export function cardsStockJson(
+  cardKeys: SQL,
+  options: { area?: Area; most?: number } = {},
+): { json: SQL; read: (json: string) => CardsStock } {
+  return deckStockJson(isOfCards(cardKeys), options);
+}
+
+export function printingsStockJson(
+  printingIds: SQL,
+  options: { area?: Area; most?: number } = {},
+): { json: SQL; read: (json: string) => CardsStock } {
+  return deckStockJson(sql`${cardPrinting.scryfallId} = ANY(${printingIds})`, options);
 }
 
 export type NoStockYet = { noStockYet: boolean };

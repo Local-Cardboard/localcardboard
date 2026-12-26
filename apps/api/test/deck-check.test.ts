@@ -315,6 +315,28 @@ describe("checking a deck", () => {
     expect(check.shopsLeftOut).toBe(1);
   });
 
+  it("with exact printings, reads no listings of other printings and does not count them toward the limit", async () => {
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea"), quantity: 2 },
+      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "m11"), quantity: 1 },
+      { shop: "test-midtown", scryfallId: printingId("Lightning Bolt", "lea"), quantity: 3 },
+      { shop: "test-oklahoma-city", scryfallId: printingId("Lightning Bolt", "m11"), quantity: 1 },
+    ]);
+    const exactBolt = deckOf([
+      {
+        section: "main",
+        quantity: 1,
+        name: "Lightning Bolt",
+        scryfallId: printingId("Lightning Bolt", "m11"),
+      },
+    ]);
+    // Only the two m11 listings count; the lea listings are never read, so mostStockLines: 2
+    // reaches every counted shop with zero left out.
+    const check = await checked({ mode: "exact", mostStockLines: 2 }, database.db, exactBolt);
+    expect(check.shopsLeftOut).toBe(0);
+    expect(covering(check)).toEqual(["test-downtown 1", "test-oklahoma-city 1", "test-midtown 0"]);
+  });
+
   it("runs inside the caller's transaction, leaving its timeout in place", async () => {
     await database.db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL statement_timeout = '9s'`);
