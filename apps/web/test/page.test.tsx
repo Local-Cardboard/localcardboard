@@ -1,8 +1,10 @@
+import { startTransition, use, useState } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import NotFound from "../app/not-found";
 import Home from "../app/page";
 import { RefusalAlert, SearchShell, ShellSearchBar } from "../app/search-refusal";
+import { Wait } from "../app/wait";
 import { askApi } from "./ask-api";
 import { draw } from "./tiny-browser";
 
@@ -218,6 +220,39 @@ it("sends quick results with the page instead of streaming them in", async () =>
     expect(html).not.toContain("Searching…");
     // Streamed content arrives in a hidden block that a script moves into place.
     expect(html).not.toMatch(/<div hidden id="S:|\$RC\(/);
+  }
+});
+
+// Closing a card renders the page again, and its search can take longer than the first one did.
+it("keeps the results on screen while the page is rendered again", async () => {
+  let again!: (ready: boolean, results: Promise<string>) => void;
+  function Results({ results }: { results: Promise<string> }) {
+    return <p>{use(results)}</p>;
+  }
+  const quick = { ready: true, results: Promise.resolve("Test Shop") };
+  function Page() {
+    const [shown, show] = useState(quick);
+    again = (ready, results) => startTransition(() => show({ ready, results }));
+    return (
+      <Wait ready={shown.ready} fallback={<p role="status">Searching…</p>}>
+        <Results results={shown.results} />
+      </Wait>
+    );
+  }
+  const mounted = await draw(<Page />);
+  try {
+    const first = mounted.page.all().find((node) => node.tagName === "P");
+    expect(mounted.page.textContent).toBe("Test Shop");
+    let answer!: (results: string) => void;
+    again(false, new Promise((resolve) => (answer = resolve)));
+    await mounted.wait(400);
+    expect(mounted.page.textContent).toBe("Test Shop");
+    answer("Other Shop");
+    await mounted.wait(400);
+    expect(mounted.page.textContent).toBe("Other Shop");
+    expect(mounted.page.all().find((node) => node.tagName === "P")).toBe(first);
+  } finally {
+    await mounted.close();
   }
 });
 
