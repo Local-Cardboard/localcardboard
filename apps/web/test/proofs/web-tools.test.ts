@@ -19,7 +19,9 @@ import {
   type CardDetails,
   type CardModalProps,
   CardProvider,
-  useCard,
+  useCardFace,
+  useCardSelection,
+  useCardShops,
 } from "../../components/ui/card-modal/context";
 import {
   age,
@@ -49,9 +51,9 @@ const line = (details: Partial<StockLine>): StockLine => ({
 
 /** What the modal's parts read, for these props. */
 function read(props: CardModalProps & { details: CardDetails }) {
-  let card: ReturnType<typeof useCard> | undefined;
+  let card: (ReturnType<typeof useCardSelection> & ReturnType<typeof useCardShops>) | undefined;
   const Read = () => {
-    card = useCard();
+    card = { ...useCardSelection(), ...useCardShops() };
     return null;
   };
   const children = createElement(Read);
@@ -299,9 +301,9 @@ describe("a printing's faces", () => {
     const sample = sampleCard("bolt");
     if (sample.status !== "found") throw new Error("The sample is missing");
     const { details } = sample;
-    let card: ReturnType<typeof useCard> | undefined;
+    let card: ReturnType<typeof useCardFace> | undefined;
     const Read = () => {
-      card = useCard();
+      card = useCardFace();
       return null;
     };
     for (let count = 1; count <= 5; count++) {
