@@ -35,6 +35,10 @@ Agents file in Web, Backend and Tooling. The design project is the maintainer's:
   `selectByType` with `description`, `comments`, `relations`, `parentIssue` and
   `attachments`. Linked GitHub PRs are in `attachments`, even when
   `pullRequests` is empty.
+- Filters in `linear:ListIssues` name a field and an operator:
+  `{ "status": { "$is": "Triage" }, "labels": { "$is": "Needs decision" } }`.
+  Use `statusType` for a whole category, such as `"started"`, and an array for
+  several values. `linear:DescribeEntityTypes` lists the fields.
 - A list filtered to backlog, todo or active work leaves out Triage, where new
   findings are. Search with no status filter to include it.
 - Linear archives closed issues after about a month. To find them, pass

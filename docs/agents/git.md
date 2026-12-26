@@ -31,6 +31,7 @@ Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.gi
 - GitHub requires a PR and a passing `CI` check. Every PR lands through the [merge queue](#merging-through-the-queue), which squashes it.
 - Don't update a branch only because it is behind `main`. For a conflict, fetch and merge `origin/main` into it and push without force.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
+- Claude Code refuses `git branch -D`, force pushes and `--no-verify`, along with the whole command they are in. To delete a branch that isn't merged, give the maintainer the line to run.
 - Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage.
 - For changes to pricing, stock, privacy, migrations or deployment, test failure cases and show evidence of recovery where applicable.
 - Verify performance gains with the same inputs and setup.
@@ -52,7 +53,7 @@ The queue runs every check on the PR combined with `main` and the PRs ahead of i
    ```
 
    `gh pr merge` [fails here](https://github.com/cli/cli/issues/13398) because the repository has auto-merge off.
-3. After it lands, wait for the `ci.yml` push run on `main` for that commit. Use the whole workflow result. When Tree check reuses a result, Audit can still fail. Never count a cancelled or missing run as green. Rerun it. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR. Fix anything this PR broke in a new PR.
+3. After it lands, wait for the `ci.yml` push run on `main` for that commit, with `gh run watch <run id>` in the background. It takes under a minute when it reuses the queue's result and about 3 minutes otherwise. Use the whole workflow result. When Tree check reuses a result, Audit can still fail. Never count a cancelled or missing run as green. Rerun it. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR. Fix anything this PR broke in a new PR.
 
 If the queue removes the PR, read its `merge_group` run in Actions. A conflict may leave no run.
 
