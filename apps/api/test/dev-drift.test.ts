@@ -280,6 +280,26 @@ it.each(["--no-fetch", "--fix"])(
   },
 );
 
+it("reports untracked files across the repository from apps/api", async () => {
+  moveApi();
+  commit(origin);
+  git(checkout, "pull", "-q", "--ff-only");
+  const root = checkout;
+  checkout = join(root, "apps/api");
+  mkdirSync(join(root, "apps/web"));
+  const paths = ["notes.txt", "apps/api/local file.txt", "apps/web/draft.tsx"];
+  for (const path of paths) writeFileSync(join(root, path), "mine");
+  writeFileSync(join(origin, "notes.txt"), "upstream");
+  commit(origin);
+
+  const { code, out } = await drift("--fix");
+  expect(code, out).toBe(1);
+  for (const path of paths) expect(out).toContain(`Untracked: "${path}"`);
+  expect(out).not.toContain("node_modules");
+  expect(readFileSync(join(root, "notes.txt"), "utf8")).toBe("mine");
+  expect(calls()).toEqual([]);
+});
+
 it("never repairs against a cached remote", () => {
   // Runs as a standalone tsx subprocess to verify the CLI entrypoint end-to-end.
   const { code, out } = driftSubprocess("--no-fetch", "--fix");
