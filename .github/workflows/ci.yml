@@ -492,6 +492,10 @@ jobs:
       contents: read
     env:
       RUST_VERSION: &rust "1.100.1"
+      # Tests start and rebuild with lcb-search many times. Level 1 takes about 10 s off each of
+      # the two slowest test files and keeps the debug assertions. The Cargo cache's
+      # keys name it, so change them together.
+      CARGO_PROFILE_DEV_OPT_LEVEL: &rust-opt "1"
     steps:
       - *checkout
 
@@ -505,8 +509,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+          key: cargo-o${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          restore-keys: cargo-o${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       # A new check warns first. continue-on-error shows a failure as an
       # annotation and leaves the job green. Added Dec 7,
@@ -550,6 +554,7 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       RUST_VERSION: *rust
+      CARGO_PROFILE_DEV_OPT_LEVEL: *rust-opt
     steps:
       - *checkout
 
@@ -557,13 +562,16 @@ jobs:
 
       # Job services start before change detection. Start PostGIS only for backend checks, and
       # before the setup steps, so that it gets ready while they run.
+      # The database goes when the job ends, so it never waits for the disk. Leave
+      # synchronous_commit alone: tests read it, and VACUUM needs it on (LCB-301).
       - name: Start PostgreSQL
         id: postgres
         if: steps.changes.outputs.backend == 'true'
         run: |
           container=$(docker run --detach --rm \
             -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=ci \
-            -p 127.0.0.1:5432:5432 postgis/postgis:18-3.6)
+            -p 127.0.0.1:5432:5432 postgis/postgis:18-3.6 \
+            -c fsync=off -c full_page_writes=off)
           echo "container=$container" >> "$GITHUB_OUTPUT"
 
       - *node
@@ -580,7 +588,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/api/searchd/target/debug/lcb-search
-          key: lcb-search-debug-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.*', 'apps/api/searchd/src/**') }}
+          key: lcb-search-debug-o${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.*', 'apps/api/searchd/src/**') }}
 
       - name: Restore Cargo cache for the build
         if: steps.changes.outputs.rust == 'true' && steps.daemon-cache.outputs.cache-hit != 'true'
@@ -590,8 +598,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+          key: cargo-o${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          restore-keys: cargo-o${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       # The Cargo cache can bring back an lcb-search built from an older tree, and Test's
       # daemon tests use any lcb-search they find. So this step deletes it first. A failed build
