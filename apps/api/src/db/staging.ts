@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { escapeIdentifier, type Client } from "pg";
+import { Client, escapeIdentifier } from "pg";
 import { from as copyFrom } from "pg-copy-streams";
 import type { Db } from "./query";
 
@@ -42,6 +42,34 @@ export interface ImportDb {
 export const drainRows: Stager = async (_table, rows) => {
   for await (const row of rows) void row;
 };
+
+export type CopyLines = (
+  table: string,
+  columns: readonly string[],
+  lines: Iterable<string> | AsyncIterable<string>,
+) => Promise<void>;
+
+export function copyText(client: Client): CopyLines {
+  return async (table, columns, lines) => {
+    const target = escapeIdentifier(table);
+    const columnList = columns.map(escapeIdentifier).join(", ");
+    const writable = client.query(copyFrom(`COPY ${target} (${columnList}) FROM STDIN`));
+    await pipeline(Readable.from(lines), writable);
+  };
+}
+
+// Extracts a streaming COPY writer when `db` is backed by a node-postgres Client
+// (including inside a Drizzle transaction on that client). Returns undefined for
+// postgres.js and PGlite, which fall back to driver-agnostic batched SQL writes.
+export function copyFor(db: Db): CopyLines | undefined {
+  const handle = db as unknown as { $client?: unknown; session?: { client?: unknown } };
+  const client = handle.session?.client ?? handle.$client;
+  return client instanceof Client ? copyText(client) : undefined;
+}
+
+export function copyEscapeValue(value: string): string {
+  return value.replace(/[\\\t\n\r]/g, copyEscape);
+}
 
 export function copyRows(client: Client): Stager {
   return async (table, rows) => {

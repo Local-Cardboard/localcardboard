@@ -123,6 +123,8 @@ export function connectForImport(): ImportDb {
       });
       try {
         await client.connect();
+        // Background import scans cross jit_above_cost; disable LLVM JIT defensively per session.
+        await client.query("SET jit = off");
         return await work(drizzlePg({ client }), copyRows(client));
       } catch (error) {
         if (disconnect && error instanceof DrizzleQueryError) throw disconnect;

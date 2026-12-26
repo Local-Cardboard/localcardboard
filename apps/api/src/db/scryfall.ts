@@ -12,7 +12,14 @@ import { refreshCardNames } from "./card-names";
 import { newestSuccessWith, type ImportSave } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardSet, cardType, digitalPrinting } from "./schema";
-import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
+import {
+  copyFor,
+  insertRows,
+  toRows,
+  type CopyLines,
+  type Stager,
+  type StagingTable,
+} from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
 
@@ -102,6 +109,7 @@ export async function saveSnapshot(
   tx: Db,
   snapshot: ScryfallSnapshot,
   { allowMissing }: { allowMissing: boolean },
+  copy: CopyLines | null | undefined = copyFor(tx),
 ): Promise<ImportSave<ScryfallCounts>> {
   const { cardFile } = snapshot;
   await insertRows(
@@ -161,7 +169,7 @@ export async function saveSnapshot(
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
   };
-  await refreshCardNames(tx);
+  await refreshCardNames(tx, copy);
   if (mergedChanges || setCodesUpdated > 0) return { counts, refresh: "full" };
   for (const { before, after } of compare) {
     const differences = await count(

@@ -321,7 +321,7 @@ const FNV_PRIME_LOW = 0x1b3;
 const TWO_TO_32 = 0x100000000;
 const UTF8 = new TextEncoder();
 
-function keyHalves(kind: KeyKind, text: string): { high: number; low: number } {
+export function keyHalves(kind: KeyKind, text: string): { high: number; low: number } {
   const ascii = /^[\x00-\x7f]*$/.test(text);
   const bytes = ascii ? null : UTF8.encode(text);
   const length = bytes ? bytes.length : text.length;
@@ -358,41 +358,203 @@ export function keyRange(kind: KeyKind, text: string, bits: number): [string, st
   return [low.toString(), (low | below).toString()];
 }
 
-function keyText(high: number, low: number): string {
+export function keyText(high: number, low: number): string {
   return ((BigInt(high) << 32n) | BigInt(low)).toString();
 }
 
-const CHUNK_PAIRS = 65_536;
+const INITIAL_KIND_CAPACITY = 4096;
+const INSERTION_SORT_CUTOFF = 24;
 
-interface PairChunk {
+interface KindBuffer {
   high: Int32Array;
   low: Uint32Array;
   ids: Int32Array;
-  ranks: Int32Array;
+  ranks: Int32Array | null;
+  length: number;
+  capacity: number;
+}
+
+function createKindBuffer(withRanks: boolean): KindBuffer {
+  return {
+    high: new Int32Array(INITIAL_KIND_CAPACITY),
+    low: new Uint32Array(INITIAL_KIND_CAPACITY),
+    ids: new Int32Array(INITIAL_KIND_CAPACITY),
+    ranks: withRanks ? new Int32Array(INITIAL_KIND_CAPACITY) : null,
+    length: 0,
+    capacity: INITIAL_KIND_CAPACITY,
+  };
+}
+
+function growKindBuffer(buf: KindBuffer): void {
+  const next = buf.capacity * 2;
+  const high = new Int32Array(next);
+  const low = new Uint32Array(next);
+  const ids = new Int32Array(next);
+  high.set(buf.high);
+  low.set(buf.low);
+  ids.set(buf.ids);
+  buf.high = high;
+  buf.low = low;
+  buf.ids = ids;
+  if (buf.ranks) {
+    const ranks = new Int32Array(next);
+    ranks.set(buf.ranks);
+    buf.ranks = ranks;
+  }
+  buf.capacity = next;
+}
+
+function comparePair(
+  high: Int32Array,
+  low: Uint32Array,
+  ids: Int32Array,
+  ranks: Int32Array | null,
+  a: number,
+  b: number,
+): number {
+  const dh = high[a]! - high[b]!;
+  if (dh !== 0) return dh;
+  const dl = low[a]! - low[b]!;
+  if (dl !== 0) return dl;
+  if (ranks) {
+    const dr = ranks[a]! - ranks[b]!;
+    if (dr !== 0) return dr;
+  }
+  return ids[a]! - ids[b]!;
+}
+
+function swapPair(
+  high: Int32Array,
+  low: Uint32Array,
+  ids: Int32Array,
+  ranks: Int32Array | null,
+  a: number,
+  b: number,
+): void {
+  const h = high[a]!;
+  high[a] = high[b]!;
+  high[b] = h;
+  const l = low[a]!;
+  low[a] = low[b]!;
+  low[b] = l;
+  const id = ids[a]!;
+  ids[a] = ids[b]!;
+  ids[b] = id;
+  if (ranks) {
+    const r = ranks[a]!;
+    ranks[a] = ranks[b]!;
+    ranks[b] = r;
+  }
+}
+
+function sortKindBuffer(buf: KindBuffer): void {
+  const { high, low, ids, ranks, length } = buf;
+  if (length <= 1) return;
+  const stackLo: number[] = [0];
+  const stackHi: number[] = [length - 1];
+  while (stackLo.length > 0) {
+    let lo = stackLo.pop()!;
+    let hi = stackHi.pop()!;
+    while (hi - lo > INSERTION_SORT_CUTOFF) {
+      const mid = (lo + hi) >>> 1;
+      if (comparePair(high, low, ids, ranks, mid, lo) < 0) swapPair(high, low, ids, ranks, lo, mid);
+      if (comparePair(high, low, ids, ranks, hi, lo) < 0) swapPair(high, low, ids, ranks, lo, hi);
+      if (comparePair(high, low, ids, ranks, hi, mid) < 0) swapPair(high, low, ids, ranks, mid, hi);
+      const pHigh = high[mid]!;
+      const pLow = low[mid]!;
+      const pRank = ranks ? ranks[mid]! : 0;
+      const pId = ids[mid]!;
+      let i = lo;
+      let j = hi;
+      for (;;) {
+        while (
+          high[i]! < pHigh ||
+          (high[i] === pHigh &&
+            (low[i]! < pLow ||
+              (low[i] === pLow &&
+                (ranks
+                  ? ranks[i]! < pRank || (ranks[i] === pRank && ids[i]! < pId)
+                  : ids[i]! < pId))))
+        ) {
+          i++;
+        }
+        while (
+          high[j]! > pHigh ||
+          (high[j] === pHigh &&
+            (low[j]! > pLow ||
+              (low[j] === pLow &&
+                (ranks
+                  ? ranks[j]! > pRank || (ranks[j] === pRank && ids[j]! > pId)
+                  : ids[j]! > pId))))
+        ) {
+          j--;
+        }
+        if (i >= j) break;
+        swapPair(high, low, ids, ranks, i, j);
+        i++;
+        j--;
+      }
+      // Push larger partition, loop on smaller to bound stack depth at O(log N).
+      if (j - lo < hi - j) {
+        stackLo.push(j + 1);
+        stackHi.push(hi);
+        hi = j;
+      } else {
+        stackLo.push(lo);
+        stackHi.push(j);
+        lo = j + 1;
+      }
+    }
+    for (let i = lo + 1; i <= hi; i++) {
+      const h = high[i]!;
+      const l = low[i]!;
+      const id = ids[i]!;
+      const r = ranks ? ranks[i]! : 0;
+      let j = i - 1;
+      while (
+        j >= lo &&
+        (high[j]! > h ||
+          (high[j] === h &&
+            (low[j]! > l ||
+              (low[j] === l &&
+                (ranks ? ranks[j]! > r || (ranks[j] === r && ids[j]! > id) : ids[j]! > id)))))
+      ) {
+        high[j + 1] = high[j]!;
+        low[j + 1] = low[j]!;
+        ids[j + 1] = ids[j]!;
+        if (ranks) ranks[j + 1] = ranks[j]!;
+        j--;
+      }
+      high[j + 1] = h;
+      low[j + 1] = l;
+      ids[j + 1] = id;
+      if (ranks) ranks[j + 1] = r;
+    }
+  }
 }
 
 // A full catalog has about a million keys, too many for one object each in the Scryfall
-// import's 256 MB heap, so they go in typed arrays a chunk at a time.
+// import's 256 MB heap, so they go in compact per-kind typed arrays.
 export class KeyPostings {
-  private chunks: PairChunk[] = [];
+  private byKind: (KindBuffer | undefined)[] = [];
+  private readonly withRanks: boolean;
   length = 0;
 
+  constructor(withRanks = true) {
+    this.withRanks = withRanks;
+  }
+
   add(kind: KeyKind, text: string, id: number, rank = id): void {
-    const at = this.length++ % CHUNK_PAIRS;
-    if (at === 0) {
-      this.chunks.push({
-        high: new Int32Array(CHUNK_PAIRS),
-        low: new Uint32Array(CHUNK_PAIRS),
-        ids: new Int32Array(CHUNK_PAIRS),
-        ranks: new Int32Array(CHUNK_PAIRS),
-      });
-    }
-    const chunk = this.chunks.at(-1)!;
+    let buf = this.byKind[kind];
+    if (!buf) this.byKind[kind] = buf = createKindBuffer(this.withRanks);
+    if (buf.length === buf.capacity) growKindBuffer(buf);
     const { high, low } = keyHalves(kind, text);
-    chunk.high[at] = high;
-    chunk.low[at] = low;
-    chunk.ids[at] = id;
-    chunk.ranks[at] = rank;
+    const at = buf.length++;
+    buf.high[at] = high;
+    buf.low[at] = low;
+    buf.ids[at] = id;
+    if (buf.ranks) buf.ranks[at] = rank;
+    this.length++;
   }
 
   // All pairs of one key land in the same part, so each part's keys can be grouped on
@@ -403,15 +565,47 @@ export class KeyPostings {
       const keys: string[] = [];
       const ids: number[] = [];
       const ranks: number[] = [];
-      for (let at = 0; at < this.length; at++) {
-        const chunk = this.chunks[Math.floor(at / CHUNK_PAIRS)]!;
-        const i = at % CHUNK_PAIRS;
-        if (chunk.low[i]! % count !== part) continue;
-        keys.push(keyText(chunk.high[i]!, chunk.low[i]!));
-        ids.push(chunk.ids[i]!);
-        ranks.push(chunk.ranks[i]!);
+      for (const buf of this.byKind) {
+        if (!buf) continue;
+        for (let i = 0; i < buf.length; i++) {
+          if (buf.low[i]! % count !== part) continue;
+          keys.push(keyText(buf.high[i]!, buf.low[i]!));
+          const id = buf.ids[i]!;
+          ids.push(id);
+          ranks.push(buf.ranks ? buf.ranks[i]! : id);
+        }
       }
       if (keys.length > 0) yield { keys, ids, ranks };
+    }
+  }
+
+  // Sorts each kind in place and streams deduplicated (key, ids) in strictly ascending k
+  // order so Postgres inserts sequentially into the primary-key B-tree, releasing each
+  // kind's typed arrays immediately after streaming it.
+  *sortedGroups(): Generator<{ key: string; idsLiteral: string }> {
+    for (let kind = 0; kind < this.byKind.length; kind++) {
+      const buf = this.byKind[kind];
+      if (!buf || buf.length === 0) continue;
+      this.byKind[kind] = undefined;
+      sortKindBuffer(buf);
+      const { high, low, ids, length } = buf;
+      let i = 0;
+      while (i < length) {
+        const h = high[i]!;
+        const l = low[i]!;
+        let lastId = ids[i]!;
+        let idsStr = String(lastId);
+        i++;
+        while (i < length && high[i] === h && low[i] === l) {
+          const nextId = ids[i]!;
+          if (nextId !== lastId) {
+            idsStr += `,${nextId}`;
+            lastId = nextId;
+          }
+          i++;
+        }
+        yield { key: keyText(h, l), idsLiteral: `{${idsStr}}` };
+      }
     }
   }
 }

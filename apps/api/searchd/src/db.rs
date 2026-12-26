@@ -313,7 +313,9 @@ fn decoded(text: &str) -> String {
 pub fn connect(url: &str) -> Result<Client> {
     let mut config = config(url)?;
     config.application_name("lcb-search");
-    Ok(config.connect(NoTls)?)
+    let mut client = config.connect(NoTls)?;
+    client.batch_execute("SET jit = off")?;
+    Ok(client)
 }
 
 pub fn read_only(client: &mut Client) -> Result<Transaction<'_>> {
