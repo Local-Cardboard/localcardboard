@@ -821,6 +821,18 @@ export const digitalPrinting = pgTable(
   (table) => [index("digital_printing_oracle_id_idx").on(table.oracleId)],
 );
 
+// Hash of the Scryfall card-file line and set-code override that last produced each
+// paper printing, plus its tally metadata, so unchanged printings skip validation and
+// staging on later runs. Kept beside card_printing so backfilling or refreshing hashes
+// never rewrites card_printing's packed heap pages or its 17 GIN and B-tree indexes.
+export const cardPrintingHash = pgTable("card_printing_hash", {
+  scryfallId: uuid("scryfall_id")
+    .primaryKey()
+    .references(() => cardPrinting.scryfallId, { onDelete: "cascade" }),
+  setId: uuid("set_id").notNull(),
+  sourceHash: text("source_hash").notNull(),
+});
+
 // The types in Scryfall's type catalogs (/catalog/card-types, supertypes, creature-types
 // and the rest), which t: matches only whole: t:land doesn't find a Lander, t:legend
 // finds Legendary (research note §2, "t: and the types Scryfall knows"). Each run of
@@ -999,6 +1011,11 @@ export const stockLine = pgTable(
     scryfallId: uuid("scryfall_id")
       .notNull()
       .references(() => cardPrinting.scryfallId),
+    // Denormalized COALESCE(oracle_id, scryfall_id) from card_printing so deck checks read
+    // each shop's cards directly without fanning out through every printing. Kept nullable
+    // in DDL so an older API during rollout or rollback can insert without it while triggers
+    // keep it populated.
+    cardKey: uuid("card_key"),
     finish: text().$type<Finish>().notNull(),
     condition: text().$type<Condition>().notNull(),
     lang: text().notNull(),
@@ -1016,6 +1033,9 @@ export const stockLine = pgTable(
     index("stock_line_in_stock_shop_price_idx")
       .on(table.shopPrice)
       .where(sql`${table.inStock} AND ${table.shopPrice} IS NOT NULL`),
+    index("stock_line_shop_card_key_in_stock_idx")
+      .on(table.shopId, table.cardKey, table.shopPrice.asc().nullsLast())
+      .where(sql`${table.inStock} AND ${table.cardKey} IS NOT NULL`),
     check("stock_line_finish", sql`${table.finish} IN (${finishList})`),
     check("stock_line_condition", sql`${table.condition} IN (${conditionList})`),
     check("stock_line_lang", sql`${table.lang} IN (${languageList})`),

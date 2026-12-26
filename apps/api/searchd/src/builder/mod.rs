@@ -1,10 +1,12 @@
 pub(crate) mod assemble;
+mod fold;
 pub mod index;
 pub mod order;
 mod printings;
 mod queue;
 mod tables;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as Atomic};
@@ -14,8 +16,8 @@ use postgres::Transaction;
 use serde_json::json;
 
 use self::assemble::assemble;
-use self::printings::{Printings, Sets, read_printings};
-use self::queue::{Done, Gathered, Queue, Task, Work};
+use self::printings::{Sets, merge_printings};
+use self::queue::{Done, Gathered, Queue, Work, build_tasks};
 use self::tables::{card_names, name_keys, tag_tables};
 use crate::db::{self, Uuid};
 use crate::format::{self, Counts, Generation};
@@ -96,6 +98,18 @@ pub fn build(options: &Options) -> Result<Report> {
     } else {
         None
     };
+    let printing_pages: u64 = if options.jobs > 1 {
+        let pages: i64 = transaction
+            .query_one(
+                "SELECT (pg_relation_size('card_printing'::regclass) \
+                 / current_setting('block_size')::bigint)::bigint",
+                &[],
+            )?
+            .get(0);
+        pages.max(0) as u64
+    } else {
+        0
+    };
     let sids = read_sids(&mut transaction, &plan.queries.printing_ids)?;
     if sids.is_empty() {
         bail!("card_printing is empty");
@@ -103,31 +117,32 @@ pub fn build(options: &Options) -> Result<Report> {
     let sets = Sets::read(&mut transaction, &plan.queries.sets)?;
     lap(&mut phases, "ids_and_sets");
 
-    let mut tasks: Vec<Task> = (0..plan.terms.len())
-        .step_by(options.batch)
-        .map(Task::Closed)
+    let set_by_id: HashMap<Uuid, i32> = sets
+        .id
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, i as i32))
         .collect();
-    tasks.extend([
-        Task::Ranks,
-        Task::PrintCounts,
-        Task::IllustrationCounts,
-        Task::Tags,
-        Task::CardTypes,
-        Task::Keywords,
-        Task::Stock,
-    ]);
+    let mut held_by_code: HashMap<&str, i32> = HashMap::new();
+    for (i, code) in sets.code.iter().enumerate() {
+        if sets.held_alone[i] {
+            held_by_code.insert(code, i as i32);
+        }
+    }
+
     let queue = Queue {
-        tasks,
+        tasks: build_tasks(&plan, options.jobs, options.batch, printing_pages),
         next: AtomicUsize::new(0),
         stop: AtomicBool::new(false),
     };
     let work = Work {
         plan: &plan,
         sids: &sids,
-        batch: options.batch,
+        set_by_id: &set_by_id,
+        held_by_code: &held_by_code,
     };
     let gathered = Mutex::new(Gathered::default());
-    let printings = std::thread::scope(|scope| -> Result<Printings> {
+    std::thread::scope(|scope| -> Result<()> {
         let workers: Vec<_> = (1..options.jobs)
             .map(|_| {
                 let (work, queue, gathered, exported) = (&work, &queue, &gathered, &exported);
@@ -150,26 +165,29 @@ pub fn build(options: &Options) -> Result<Report> {
                 })
             })
             .collect();
-        let printings = read_printings(&mut transaction, &plan, &sids, &sets);
-        if printings.is_err() {
+        let own = work.run(&mut transaction, &queue);
+        if own.is_err() {
             queue.stop.store(true, Atomic::Relaxed);
-        }
-        if options.jobs == 1 {
-            let done = work.run(&mut transaction, &queue)?;
-            let mut gathered = gathered.lock().unwrap();
-            done.into_iter().for_each(|d| gathered.add(d));
         }
         for worker in workers {
             worker
                 .join()
                 .map_err(|_| Error("a build connection panicked".into()))??;
         }
-        printings
+        let own = own?;
+        let mut gathered = gathered.lock().unwrap();
+        own.into_iter().for_each(|d| gathered.add(d));
+        Ok(())
     })?;
     let mut gathered = gathered.into_inner().unwrap();
+    let card_prices = gathered
+        .card_prices
+        .take()
+        .ok_or_else(|| Error("card prices weren't read".into()))?;
+    let mut printings =
+        merge_printings(std::mem::take(&mut gathered.printings), &card_prices, &sids)?;
     lap(&mut phases, "printings_and_queue");
 
-    let mut printings = printings;
     let tags = tag_tables(&mut transaction, &plan, &mut printings, &gathered.tags)?;
     card_names(&mut transaction, &plan, &mut printings)?;
     name_keys(&mut transaction, &plan, &mut printings)?;

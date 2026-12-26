@@ -1,9 +1,8 @@
 import { isTimedOut, lostConnection, readsBefore, type Db } from "@/db/query";
 import type { SuggestResponse as Suggested } from "@/lib/contract";
 import type { Answer } from "@/lib/request-log";
-import { readSearch } from "@/lib/search/reader";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
-import { suggestFromDaemon, suggestWhileTyping } from "./suggest";
+import { immediateSuggest, suggestFromDaemon, suggestWhileTyping } from "./suggest";
 
 const TIME_LIMIT_MS = 200;
 const PAIRED_READER_BUDGET_MS = TIME_LIMIT_MS / 3;
@@ -72,8 +71,9 @@ function joinLookup(db: Db, text: string, deadline: number): WaitingNames {
 
 export async function answerSuggest(db: Db, request: Request): Promise<Answer> {
   const text = new URL(request.url).searchParams.get("q") ?? "";
+  const immediate = immediateSuggest(text);
+  if (immediate) return answer(immediate, false);
   const noNames: SuggestResponse = { mode: "name", query: text, names: [], confident: false };
-  if (!readSearch(text).ok) return answer(noNames, false);
   const deadline = performance.now() + TIME_LIMIT_MS;
   try {
     const names =

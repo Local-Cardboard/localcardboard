@@ -10,9 +10,21 @@
   claude plugin eval . --ablation none --runs 1 -j 4 --allow-tools Write Edit --no-publish
   ```
 
+- **Other agent instructions, hooks or settings.** Compare the [agent evals](../../tools/agent-evals/README.md) on `origin/main` and on your change.
 - **Read-only work.** Leave the repository and shared data unchanged. You can still run tests and use a disposable copy, for example to confirm a problem before filing it.
 
 Report evidence, failures and blocked player actions.
+
+## Attack your change before you call it done
+
+Reviews confirmed 105 bugs in 54 merged PRs after the agent had called the work done, with its tests passing. Most were one of these. Attack the finished change in each way that could apply, by running it, and fix what breaks. Say in your report what you tried.
+
+- **Make its tests fail.** Undo or break each behavior a new test guards, and see that test fail. A test that still passes proves nothing. Run the rest of its file with it failing: what a failed test leaves locked, running or on disk must not fail the next one.
+- **Stop it halfway.** Send `TERM` to a command while its children and grandchildren work, and `kill -9` between two steps that belong together. Whatever it started must end, whatever it holds must stay held until then, and the next run must recover.
+- **Run two at once**, from two worktrees with different inputs. Any shared file can vanish, change or be half-written between looking at it and using it. A run must never take another's unfinished file or log for its own.
+- **Break each thing it depends on**: missing, refused, cancelled, empty, cut off, unwritable. A failed or unknown answer never counts as success, and losing something optional, such as a cache, never stops the work. Then supply the fix and run it again, because a failed step must not block the change that repairs it.
+- **Feed it the largest and strangest input** it can get. It stops reading at its limit, not after it, and its time grows in step with the input.
+- **Try what already worked.** Run the old version and the new one on the same varied inputs, and explain every difference.
 
 ## Running tests
 
@@ -40,7 +52,7 @@ DATABASE_URL= TEST_DATABASE=pglite npm test -- <test file>
 Many agents work on one machine at once, each in its own worktree. When it is overloaded, everyone's runs slow down and timing tests fail for no real reason.
 
 - Put Rust builds and tests, benchmarks, proofs and repeated test runs behind [`tools/heavy.sh`](../../tools/heavy.sh), such as `tools/heavy.sh npm run searchd:build`. Two run at a time across all worktrees, or as many as the machine's `LCB_HEAVY_SLOTS` says, and the rest wait, so run it in the background. A single `npm test` on local Postgres has a queue of its own and doesn't need it.
-- Don't wait for a background job with `sleep` or a polling loop. If a script or subagent must wait, use `wait "$pid"` in the shell that started it, or `timeout 300 tail --pid="$pid" -f /dev/null` from another. The second doesn't report the job's exit status, so have the job log it.
+- Let the harness wake you when a background job ends, instead of holding the thread with `sleep` or a polling loop. In Claude Code, start the job with `run_in_background: true` and without `nohup` or `&`. A [hook](../../tools/foreground-wait-hook.ts) refuses long sleeps in the foreground. If a script or subagent must wait, use `wait "$pid"` in the shell that started it, or `timeout 300 tail --pid="$pid" -f /dev/null` from another. The second doesn't report the job's exit status, so have the job log it.
 - Leave `LCB_HEAVY_SLOTS` and `LCB_TEST_RUNS` to whoever runs the machine. They belong in `/etc/environment`, so every session has the same limits. Unset them to go back to two heavy commands and one test run. [The agent server](../../deploy/agents/README.md) sets both.
 - While you work, run only the test files your change affects. Run the full suite once at the end, and again only if the code, inputs or setup changed.
 - When a run fails, rerun the failed files, not the suite. Check `uptime` first. A timing test that fails while the load average is above the number of CPUs proves nothing until it is rerun on a quieter machine.

@@ -3,7 +3,6 @@ import {
   acronymsOf,
   britishNormalize,
   consonantSkeleton,
-  deletes1,
   firstCharMask,
   indexRows,
   KEY_KIND,
@@ -76,21 +75,6 @@ describe("britishNormalize", () => {
     expect(britishNormalize("brainstorm")).toBeNull();
     expect(britishNormalize("ore")).toBeNull();
     expect(britishNormalize(`colour${"s".repeat(59)}`)).toBeNull();
-  });
-});
-
-describe("deletes1", () => {
-  it("drops each letter in turn, the first of a double only", () => {
-    expect(deletes1("boot")).toEqual(["oot", "bot", "boo"]);
-    expect(deletes1("middle")).toEqual(["iddle", "mddle", "midle", "midde", "middl"]);
-  });
-
-  it("reads only a word's first 64 letters", () => {
-    const long = "abcdefghij".repeat(7);
-    const deletes = deletes1(long);
-    expect(deletes).toHaveLength(64);
-    expect(deletes[0]).toBe(long.slice(1, 64));
-    expect(deletes.at(-1)).toBe(long.slice(0, 63));
   });
 });
 
@@ -167,7 +151,18 @@ describe("suggestKey", () => {
     expect(fnv1a("a")).toBe(0xaf63dc4c8601ec8cn);
     expect(fnv1a("foobar")).toBe(0x85944171f73967e8n);
     expect(suggestKey(KEY_KIND.trigram, "a")).toBe("460453808145820812");
-    const texts = [...ENCODED.flat(), "", "é", "z".repeat(200)];
+    const texts = [
+      ...ENCODED.flat(),
+      "",
+      "é",
+      "z".repeat(200),
+      // Cover every leading-zero padding bucket in the lower 6 decimal digits.
+      "k88922",
+      "k6621",
+      "k235",
+      "k2",
+      "k22",
+    ];
     for (const kind of Object.values(KEY_KIND)) {
       for (const text of texts) expect(suggestKey(kind, text)).toBe(packed(kind, text));
     }
@@ -194,6 +189,12 @@ describe("KeyPostings", () => {
     const last = suggestKey(KEY_KIND.wordDelete, "w69999");
     const lastPart = parts.find((candidate) => candidate.keys.includes(last))!;
     expect(lastPart.ids[lastPart.keys.indexOf(last)]).toBe(69_999);
+
+    // Single-part fast path and empty postings yield exact pairs without partitioning.
+    const single = [...postings.parts(100_000)];
+    expect(single).toHaveLength(1);
+    expect(single[0]!.keys).toHaveLength(70_050);
+    expect([...new KeyPostings().parts(100)]).toEqual([]);
   });
 });
 
@@ -259,6 +260,38 @@ describe("nameKeys", () => {
       nameSkeleton: ["jkthmndsklptr"],
       acronym: ["jtms"],
     });
+  });
+
+  it("handles long names (>64 trigrams), non-ASCII fallback, and edge-case spacing", () => {
+    const long = "abcdefghij".repeat(8);
+    const longKeys = keysOf((add) => nameKeys({ folded: long, spaced: long, acronyms: [] }, add));
+    expect(longKeys.trigram).toEqual([
+      "abc",
+      "bcd",
+      "cde",
+      "def",
+      "efg",
+      "fgh",
+      "ghi",
+      "hij",
+      "ija",
+      "jab",
+    ]);
+
+    const accented = keysOf((add) =>
+      nameKeys({ folded: "aéaé", spaced: "aéaé", acronyms: [] }, add),
+    );
+    expect(accented.trigram).toEqual(["aéa", "éaé"]);
+
+    // Trailing or double spaces still match two-word nameDelete semantics.
+    expect(
+      keysOf((add) => nameKeys({ folded: "solring", spaced: "sol  ring", acronyms: [] }, add))
+        .nameDelete,
+    ).toEqual(["olring", "slring", "soring", "soling", "solrng", "solrig", "solrin"]);
+    expect(
+      keysOf((add) => nameKeys({ folded: "solring", spaced: "sol ring ", acronyms: [] }, add))
+        .nameDelete,
+    ).toEqual(["olring", "slring", "soring", "soling", "solrng", "solrig", "solrin"]);
   });
 });
 

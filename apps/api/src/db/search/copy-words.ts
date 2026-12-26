@@ -1,9 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import {
-  marketPrice,
   marketPriceMeets,
-  printingMarketPrice,
+  marketPriceMeetsJoin,
   printingMarketPriceMeets,
+  printingMarketPriceMeetsJoin,
 } from "@/db/prices";
 import type { TimedRead } from "@/db/query";
 import { cardPrinting, type Finish } from "@/db/schema";
@@ -62,11 +62,15 @@ function languageCondition(term: Term): CopyCondition {
 function usdCondition(term: Term): CopyCondition {
   const copyPrinting = { scryfallId: copy.scryfallId, finishes: cardPrinting.finishes };
   return {
-    pair: priceIs(term, marketPrice(copyPrinting, copy.finish), (test) =>
-      marketPriceMeets(copyPrinting, copy.finish, test),
+    pair: priceIs(
+      term,
+      (test) => marketPriceMeetsJoin(copyPrinting, copy.finish, test),
+      (test) => marketPriceMeets(copyPrinting, copy.finish, test),
     ),
-    printing: priceIs(term, printingMarketPrice(cardPrinting), (test) =>
-      printingMarketPriceMeets(cardPrinting, test),
+    printing: priceIs(
+      term,
+      (test) => printingMarketPriceMeetsJoin(cardPrinting, test),
+      (test) => printingMarketPriceMeets(cardPrinting, test),
     ),
   };
 }
@@ -86,15 +90,21 @@ const FOIL: Finish = "foil";
 // copy of it fits, nonfoil too.
 function usdFoilCondition(term: Term): SQL {
   const foil = sql`${FOIL}`;
-  return priceIs(term, marketPrice(cardPrinting, foil), (test) =>
-    marketPriceMeets(cardPrinting, foil, test),
+  return priceIs(
+    term,
+    (test) => marketPriceMeetsJoin(cardPrinting, foil, test),
+    (test) => marketPriceMeets(cardPrinting, foil, test),
   );
 }
 
-function priceIs(term: Term, lookup: SQL, meets: (test: (price: SQL) => SQL) => SQL): SQL {
+function priceIs(
+  term: Term,
+  meetsStat: (test: (price: SQL) => SQL) => SQL,
+  meetsNumber: (test: (price: SQL) => SQL) => SQL,
+): SQL {
   const value = numberValue(term);
-  if (value.kind === "stat") return compared(lookup, term.comparison, value);
-  return meets((price) => compared(price, term.comparison, value));
+  const test = (price: SQL) => compared(price, term.comparison, value);
+  return value.kind === "stat" ? meetsStat(test) : meetsNumber(test);
 }
 
 function shopCondition(term: Term): CopyCondition {

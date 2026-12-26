@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { importRun, searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { createHttpClient } from "@/lib/http-client";

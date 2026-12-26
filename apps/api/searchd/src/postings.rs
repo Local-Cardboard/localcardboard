@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use crate::query::{bits, ones, set};
+use crate::query::{bits, get, ones, set};
 use crate::{Result, bail};
 
 /// The `place` of a term whose rows are a list.
@@ -84,6 +84,30 @@ impl<'a> Postings<'a> {
             .into_iter()
             .for_each(|term| self.take(term, &mut rows));
         rows
+    }
+
+    /// Calls `f` for each row of `term` that `within` holds.
+    pub fn for_each_in(&self, term: usize, within: &[u64], mut f: impl FnMut(usize)) {
+        match self.bitset(term) {
+            Some(rows) => {
+                for (w, (&r, &a)) in rows.iter().zip(within).enumerate() {
+                    let mut m = r & a;
+                    while m != 0 {
+                        let i = (w << 6) | m.trailing_zeros() as usize;
+                        m &= m - 1;
+                        f(i);
+                    }
+                }
+            }
+            None => {
+                for &i in self.list(term) {
+                    let i = i as usize;
+                    if get(within, i) {
+                        f(i);
+                    }
+                }
+            }
+        }
     }
 }
 

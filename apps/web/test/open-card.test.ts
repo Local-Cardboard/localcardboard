@@ -439,3 +439,84 @@ describe("an open card when the player comes back to the page", () => {
     expect([page.shown().printing, price(page)]).toEqual(["a", "2.00"]);
   });
 });
+
+it("aborts an in-flight loadMore request when the card modal closes", async () => {
+  const page = await openCard("/?card=bolt&printing=a");
+  await page.wait(80);
+  page.asked[0]!.answer(found("a", ["a", "b"], { nextCursor: "b" }));
+  await page.wait();
+  page.shown().onMore!();
+  expect(page.asked[1]).toMatchObject({ cursor: "b", over: false });
+  await page.close();
+  expect(page.asked[1]!.over).toBe(true);
+});
+
+it("shows SSR-loaded initial card details and contacts immediately with no client fetch", async () => {
+  const initialReply = found("a", ["a", "b"]);
+  const initialContacts = { a: { phone: "555-0100", address: "1 Main St" } };
+  const page = await openCardOnce("/?card=bolt&printing=a", {
+    initialCard: { card: "bolt", printing: "a", mode: "live", reply: initialReply },
+    initialContacts,
+  });
+  expect(page.asked).toHaveLength(0);
+  expect(page.contacts).toHaveLength(0);
+  expect(page.shown()).toMatchObject({
+    status: "ready",
+    printing: "a",
+    contacts: initialContacts,
+  });
+});
+
+it("reuses cached shop contacts across repeated card opens and separates live from mock mode", async () => {
+  const live = { a: { phone: "555-0100", address: "1 Live St" } };
+  const mock = { b: { phone: "555-0200", address: "2 Mock St" } };
+  const calls: string[] = [];
+  const sharedFetch = vi.fn((input: string) => {
+    calls.push(input);
+    const { pathname, searchParams } = new URL(input, "https://web.test");
+    if (pathname === "/shop-contacts") {
+      const reply = searchParams.get("mode") === "mock" ? mock : live;
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(reply) });
+    }
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(found("a", ["a"])) });
+  });
+  const { AppRouterContext } =
+    await import("next/dist/shared/lib/app-router-context.shared-runtime");
+  const { SearchParamsContext } =
+    await import("next/dist/shared/lib/hooks-client-context.shared-runtime");
+  const { createElement } = await import("react");
+  const { OpenCard } = await import("../app/open-card");
+  const { draw } = await import("./tiny-browser");
+
+  const openWith = async (url: string, mode: "live" | "mock") => {
+    const location = new URL(url, "https://web.test");
+    const drawn = await draw(
+      createElement(
+        AppRouterContext,
+        { value: { replace: vi.fn() } as never },
+        createElement(
+          SearchParamsContext,
+          { value: location.searchParams },
+          createElement(OpenCard, { mode }),
+        ),
+      ),
+      {
+        location,
+        history: { back: vi.fn(), replaceState: vi.fn(), state: null },
+        fetch: sharedFetch,
+      },
+    );
+    await drawn.wait(80);
+    await drawn.close();
+  };
+
+  await openWith("/?card=one&printing=a", "live");
+  await openWith("/?card=two&printing=a", "live");
+  await openWith("/?card=three&printing=a&mode=mock", "mock");
+  await openWith("/?card=four&printing=a&mode=mock", "mock");
+
+  expect(calls.filter((url) => url.startsWith("/shop-contacts"))).toEqual([
+    "/shop-contacts?mode=live",
+    "/shop-contacts?mode=mock",
+  ]);
+});
