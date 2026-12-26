@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Condition, Finish } from "@/db/schema";
+import { cardName } from "@/db/card-names";
 import { rebuildFromPrintings, replaceTypes } from "@/db/scryfall";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { createHttpClient } from "@/lib/http-client";
@@ -244,6 +245,7 @@ export async function loadPrintings(
       Object.entries(fixtureTypeCatalogs).map(([catalog, { data }]) => [catalog, data]),
     ) as TypeCatalogs,
   );
+  await database.rows(sql`REFRESH MATERIALIZED VIEW ${cardName}`);
 }
 
 // Loads sets the way the Scryfall import keeps them: each must pass its shape check.
@@ -353,6 +355,7 @@ export async function markMissing(database: TestDatabase, scryfallIds: string[])
   await database.rows(
     sql`UPDATE card_printing SET missing_since = '2026-10-30' WHERE scryfall_id IN (${ids})`,
   );
+  await database.rows(sql`REFRESH MATERIALIZED VIEW ${cardName}`);
 }
 
 // 21 real printings for the kinds of promo (#91).

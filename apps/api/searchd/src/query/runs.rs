@@ -39,11 +39,8 @@ impl Runs {
         self.firsts(rows).1
     }
 
-    /// Every row of each run that `rows` touches.
-    pub fn expand(&self, rows: &[u64]) -> Vec<u64> {
-        if self.first.is_empty() {
-            return Vec::new();
-        }
+    /// Every row of every run `rows` touches.
+    pub fn spread(&self, rows: &[u64]) -> Vec<u64> {
         let packed = bits::pack_runs(rows, &self.first, &self.last);
         bits::fill_runs(&packed, &self.first, &self.last)
     }
@@ -68,6 +65,12 @@ impl Runs {
             word = self.last[w];
         }
         w * 64 + word.trailing_zeros() as usize
+    }
+
+    /// Expands one packed bit per run to every row of the picked runs.
+    /// `packed` must include two spare trailing words past the run bits.
+    pub fn fill(&self, packed: &[u64]) -> Vec<u64> {
+        bits::fill_runs(packed, &self.first, &self.last)
     }
 }
 
@@ -274,5 +277,44 @@ mod tests {
     fn ignores_empty_runs() {
         let runs = Runs::new([0, 2, 2, 5, 5].into_iter(), 5);
         assert_eq!(runs.firsts(&[0b11110]), (vec![0b00110], 2));
+        assert_eq!(runs.spread(&[0b00010]), vec![0b00011]);
+        assert_eq!(runs.spread(&[0b01000]), vec![0b11100]);
+        assert_eq!(runs.spread(&[0b00000]), vec![0b00000]);
+    }
+
+    #[test]
+    fn spreads_held_rows_across_their_whole_runs() {
+        let mut next = random(19);
+        for longest in [1, 3, 70, 400] {
+            for _ in 0..40 {
+                let mut ends = Vec::new();
+                let mut n = 0;
+                while n < 1500 {
+                    n += 1 + next() as usize % longest;
+                    ends.push(n);
+                }
+                let sparse = next() % 4;
+                let mut rows: Vec<u64> = (0..n.div_ceil(64))
+                    .map(|_| (0..sparse).fold(next(), |held, _| held & next()))
+                    .collect();
+                if n % 64 > 0 {
+                    *rows.last_mut().unwrap() &= (1 << (n % 64)) - 1;
+                }
+                let runs = Runs::new(ends.iter().copied(), n);
+                let mut want = vec![0u64; rows.len()];
+                let mut start = 0;
+                for &end in &ends {
+                    if (start..end).any(|i| get(&rows, i)) {
+                        for i in start..end {
+                            set(&mut want, i);
+                        }
+                    }
+                    start = end;
+                }
+                assert_eq!(runs.spread(&rows), want);
+            }
+        }
+        let empty = Runs::new(std::iter::empty(), 0);
+        assert_eq!(empty.spread(&[]), Vec::<u64>::new());
     }
 }

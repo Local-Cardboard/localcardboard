@@ -6,7 +6,7 @@ use std::ops::Range;
 use serde_json::Value;
 
 use super::runs::Cards;
-use super::{Bits, F, NUL, Q, Res, T, bits, first_in, get, need_num, ones};
+use super::{Bits, F, NUL, Q, Res, T, bits, first_in, get, need_num};
 use crate::geo;
 use crate::layout::{CardView, StockView};
 
@@ -132,6 +132,7 @@ impl Found {
 }
 
 /// Picks the pictured printing of each result.
+#[derive(Clone, Copy)]
 pub struct Pick<'a> {
     pub c: &'a CardView<'a>,
     pub prefer: Prefer,
@@ -143,7 +144,7 @@ impl Pick<'_> {
         self.c.p_released[i] > self.today
     }
 
-    fn rank(&self, i: usize) -> u64 {
+    pub(crate) fn rank(&self, i: usize) -> u64 {
         let c = self.c;
         let tail = |p: u64| p << 25 | u64::from(self.future(i)) << 24 | u64::from(c.rank_tail[i]);
         match self.prefer {
@@ -213,97 +214,30 @@ pub fn lines_of(s: &StockView, printing: usize) -> Range<usize> {
     s.stock_line_start[printing] as usize..s.stock_line_start[printing + 1] as usize
 }
 
-/// Which art a printing has. None when nothing else shares it.
-pub fn art_of(c: &CardView, i: usize) -> Option<usize> {
-    usize::try_from(c.p_art_key[i]).ok()
-}
-
 /// How many arts `printings` have.
 pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
-    let mut seen = vec![false; q.loaded.art_keys];
-    ones(printings)
-        .filter(|&i| art_of(q.c, i).is_none_or(|art| !std::mem::replace(&mut seen[art], true)))
-        .count()
+    q.loaded.arts.count(&q.loaded.cards, printings)
 }
 
 /// The pictured printing for each art among `listed`.
 pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> Vec<usize> {
-    one_of_each_art_with_map(q, pick, listed, in_stock).0
-}
-
-/// The pictured printing for each art among `listed`, along with the per-shared-art lookup.
-pub fn one_of_each_art_with_map(
-    q: &Q,
-    pick: &Pick,
-    listed: &[u64],
-    in_stock: &[u64],
-) -> (Vec<usize>, Vec<Option<u32>>) {
-    let mut shown: Vec<Option<u32>> = vec![None; q.loaded.art_keys];
-    let mut own = Vec::new();
-    let key = |i: usize| (!get(in_stock, i), pick.rank(i));
-    for i in ones(listed) {
-        let Some(art) = art_of(q.c, i) else {
-            own.push(i);
-            continue;
-        };
-        if shown[art].is_none_or(|now| key(i) < key(now as usize)) {
-            shown[art] = Some(i as u32);
-        }
-    }
-    own.extend(shown.iter().flatten().map(|&i| i as usize));
-    (own, shown)
+    q.loaded
+        .arts
+        .one_of_each(&q.loaded.cards, pick, listed, in_stock)
 }
 
 /// The lowest price in cents at a counted shop for each art, by one of its printings.
 pub fn lowest_by_art<'a>(
     q: &'a Q,
-    found: &'a Found,
-    area: &'a Area,
+    found: &Found,
+    area: &Area,
 ) -> impl Fn(usize) -> Option<i64> + 'a {
-    let (c, s) = (q.c, q.s);
-    let mut shared = vec![None; q.loaded.art_keys];
-    for l in found.lines(s, area, 0..s.stock_printing.len()) {
-        let (i, cents) = (s.stock_printing[l] as usize, s.stock_price_cents[l]);
-        if cents < 0 {
-            continue;
-        }
-        if let Some(art) = art_of(c, i) {
-            let lowest = &mut shared[art];
-            *lowest = Some(lowest.map_or(cents, |low: i64| low.min(cents)));
-        }
-    }
-    move |i| match art_of(c, i) {
-        Some(art) => shared[art],
-        None => found
-            .lines(s, area, lines_of(s, i))
-            .map(|l| s.stock_price_cents[l])
-            .filter(|&p| p >= 0)
-            .min(),
-    }
+    q.loaded.arts.lowest_by_art(found, q.s, area)
 }
 
 /// The listings that count towards the prices of each row on an art page.
 pub fn lines_by_art(q: &Q, found: &Found, area: &Area, rows: &[usize]) -> Vec<Vec<usize>> {
-    let (c, s) = (q.c, q.s);
-    let row_of: std::collections::HashMap<usize, usize> = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(x, &i)| Some((art_of(c, i)?, x)))
-        .collect();
-    let mut lines = vec![Vec::new(); rows.len()];
-    if !row_of.is_empty() {
-        for i in ones(&found.in_stock) {
-            if let Some(&x) = art_of(c, i).and_then(|art| row_of.get(&art)) {
-                lines[x].extend(found.lines(s, area, lines_of(s, i)));
-            }
-        }
-    }
-    for (x, &i) in rows.iter().enumerate() {
-        if art_of(c, i).is_none() {
-            lines[x].extend(found.lines(s, area, lines_of(s, i)));
-        }
-    }
-    lines
+    q.loaded.arts.lines_for_rows(found, q.s, area, rows)
 }
 
 #[cfg(kani)]
@@ -312,7 +246,7 @@ mod proofs;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::set;
+    use crate::query::{ones, set};
     use crate::testing::empty_sections;
 
     #[test]

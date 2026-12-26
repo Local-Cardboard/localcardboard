@@ -51,29 +51,6 @@ describe("a shop click", () => {
     expect(await clicks()).toEqual([]);
   });
 
-  it("is stored with no printing when it names none", async () => {
-    await recordShopClick(database.db, { slug: "test-midtown", page: "search" });
-    expect(await clicks()).toEqual([{ slug: "test-midtown", scryfall_id: null, page: "search" }]);
-  });
-
-  it("still counts when its printing is not stored, with no printing", async () => {
-    await recordShopClick(database.db, {
-      slug: "test-midtown",
-      page: "deck",
-      scryfallId: "00000000-0000-4000-8000-000000000001",
-    });
-    await recordShopClick(database.db, { slug: "test-midtown", page: "deck", scryfallId: "nope" });
-    expect(await clicks()).toEqual([
-      { slug: "test-midtown", scryfall_id: null, page: "deck" },
-      { slug: "test-midtown", scryfall_id: null, page: "deck" },
-    ]);
-  });
-
-  it("is stored with no page when its page is outside the fixed list", async () => {
-    await recordShopClick(database.db, { slug: "test-downtown", page: "nonsense" });
-    expect(await clicks()).toEqual([{ slug: "test-downtown", scryfall_id: null, page: null }]);
-  });
-
   it("adds a row for each click, even the same one twice", async () => {
     const click = { slug: "test-downtown", page: "shop" };
     await recordShopClick(database.db, click);

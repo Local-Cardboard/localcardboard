@@ -2,7 +2,14 @@ import { z } from "zod";
 import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
-import { isScryfallId, nameText, scryfallId, type BulkFileType, type TagKind } from "./shapes";
+import {
+  isNameText,
+  isScryfallId,
+  nameText,
+  scryfallId,
+  type BulkFileType,
+  type TagKind,
+} from "./shapes";
 
 export interface TagRead {
   id: string;
@@ -91,6 +98,94 @@ function tagLineShape(kind: TagKind) {
 
 const tagLineShapes = { function: tagLineShape("function"), art: tagLineShape("art") };
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isScryfallIdList(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!isScryfallId(value[i])) return false;
+  }
+  return true;
+}
+
+function isNameTextList(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!isNameText(value[i])) return false;
+  }
+  return true;
+}
+
+/**
+ * Sound fast-path parser for canonical tag JSONL lines matching `tagLineShapes[kind]`.
+ * Returns `undefined` on any unexpected or invalid input so `processTagLine` falls back
+ * to Zod for identical error formatting.
+ */
+function fastParseTag(kind: TagKind, value: unknown): TagRead | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const file = TAG_FILES[kind];
+  if (value.object !== "tag" || value.type !== file.lineType) return undefined;
+  const id = value.id;
+  if (!isScryfallId(id)) return undefined;
+  const slug = value.slug;
+  if (!isNameText(slug) || slug.length === 0) return undefined;
+  const label = value.label;
+  if (!isNameText(label) || label.length === 0) return undefined;
+  const description = value.description;
+  if (description !== undefined && description !== null && typeof description !== "string") {
+    return undefined;
+  }
+  const parentIds = value.parent_ids;
+  if (parentIds !== undefined && parentIds !== null && !isScryfallIdList(parentIds)) {
+    return undefined;
+  }
+  const childIds = value.child_ids;
+  if (childIds !== undefined && childIds !== null && !isScryfallIdList(childIds)) {
+    return undefined;
+  }
+  const aliases = value.aliases;
+  if (aliases !== undefined && aliases !== null && !isNameTextList(aliases)) return undefined;
+  const rawTaggings = value.taggings;
+  if (!Array.isArray(rawTaggings)) return undefined;
+
+  const taggings = new Array<string>(rawTaggings.length);
+  if (kind === "function") {
+    for (let i = 0; i < rawTaggings.length; i++) {
+      const entry = rawTaggings[i] as { oracle_id?: unknown; illustration_id?: unknown } | null;
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+      const tagged = entry.oracle_id;
+      if (!isScryfallId(tagged)) return undefined;
+      const other = entry.illustration_id;
+      if (other !== undefined && other !== null) return undefined;
+      taggings[i] = tagged;
+    }
+  } else {
+    for (let i = 0; i < rawTaggings.length; i++) {
+      const entry = rawTaggings[i] as { illustration_id?: unknown; oracle_id?: unknown } | null;
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+      const tagged = entry.illustration_id;
+      if (!isScryfallId(tagged)) return undefined;
+      const other = entry.oracle_id;
+      if (other !== undefined && other !== null) return undefined;
+      taggings[i] = tagged;
+    }
+  }
+
+  return {
+    id: id.toLowerCase(),
+    kind,
+    slug,
+    label,
+    aliases: aliases ?? [],
+    description: description ?? null,
+    parentIds: parentIds ?? [],
+    childIds: childIds ?? [],
+    taggings,
+  };
+}
+
 type TagLineResult = { tag: TagRead } | { odd: Omit<OddRecord, "file"> };
 
 function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLineResult {
@@ -100,20 +195,25 @@ function processTagLine(kind: TagKind, line: string, lineNumber: number): TagLin
   } catch {
     return { odd: { line: lineNumber, problem: "not valid JSON" } };
   }
-  const result = tagLineShapes[kind].safeParse(value);
-  if (result.success) {
-    const { id, slug, label, aliases, description } = result.data;
-    const problem = unstorableText({ slug, label, aliases, description });
-    return problem ? { odd: { line: lineNumber, id, problem } } : { tag: result.data };
+  let tag =
+    !line.includes("__proto__") && !line.includes("\\u") ? fastParseTag(kind, value) : undefined;
+  if (tag === undefined) {
+    const result = tagLineShapes[kind].safeParse(value);
+    if (!result.success) {
+      const rawId = (value as { id?: unknown } | null)?.id;
+      return {
+        odd: {
+          line: lineNumber,
+          ...(isScryfallId(rawId) ? { id: rawId } : {}),
+          problem: describeProblem(result.error),
+        },
+      };
+    }
+    tag = result.data;
   }
-  const rawId = (value as { id?: unknown } | null)?.id;
-  return {
-    odd: {
-      line: lineNumber,
-      ...(isScryfallId(rawId) ? { id: rawId } : {}),
-      problem: describeProblem(result.error),
-    },
-  };
+  const { id, slug, label, aliases, description } = tag;
+  const problem = unstorableText({ slug, label, aliases, description });
+  return problem ? { odd: { line: lineNumber, id, problem } } : { tag };
 }
 
 export class TagTally {

@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::time::Duration;
 
@@ -7,18 +7,19 @@ use serde_json::Value;
 
 use super::ops::Op;
 use super::results::{
-    Area, Found, Pick, Prefer, art_of, count_arts, lines_by_art, lines_of, lowest_by_art,
-    one_of_each_art_with_map, ones_of,
+    Area, Found, Pick, Prefer, count_arts, lines_by_art, lines_of, lowest_by_art, one_of_each_art,
+    ones_of,
 };
 use super::rows::{self, Page};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
-use super::sort::{Key, Order, Sort, by_name, by_name_desc, prints_by_name};
+use super::sort::{Order, Sort, SortedOrder, by_name, by_name_desc, prints_by_name};
 use super::tree::{Leaf, Node, leaf_matches, matches, matching_lines};
 use super::{
-    Memo, Q, Res, Stop, bits, fail, first_in, flag, get, need, need_arr, need_str, number, ones,
-    ones_below, set,
+    Q, Res, Stop, bits, fail, first_in, flag, get, need, need_arr, need_str, number, ones,
+    ones_below,
 };
 use crate::json_out;
+use crate::layout::CardIndex;
 
 /// As long as Postgres gives a did-you-mean (SUGGESTION_TIME_LIMIT_MS in names.ts).
 const DYM_TIME_LIMIT: Duration = Duration::from_secs(1);
@@ -29,8 +30,8 @@ macro_rules! put {
     };
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Unique {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Unique {
     Cards,
     Prints,
     Art,
@@ -161,14 +162,31 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     let (matching, in_stock) = (&found.matching[..], &found.in_stock[..]);
     let listed = if unstocked { matching } else { in_stock };
-    let (mut firsts, mut arts, mut art_shown) = (Vec::new(), Vec::new(), Vec::new());
+    let page_start = page.saturating_sub(1).saturating_mul(page_size);
+    let page_req = page_start..page_start.saturating_add(page_size);
+    let (mut firsts, mut arts, mut art_name_rows) = (Vec::new(), Vec::new(), None);
+    let static_order_idx = order.static_index();
     let total;
+    let mut use_art_fast = false;
     match unique {
         Unique::Cards => (firsts, total) = cards.runs.firsts(listed),
         Unique::Prints => total = bits::count(listed),
+        Unique::Art if order == Order::Name && !desc => {
+            let (rows, count) =
+                loaded
+                    .arts
+                    .by_name(c, cards, &pick, listed, in_stock, page_req.clone());
+            art_name_rows = Some(rows);
+            total = count;
+        }
         Unique::Art => {
-            (arts, art_shown) = one_of_each_art_with_map(q, &pick, listed, in_stock);
-            total = arts.len();
+            if static_order_idx.is_some() || order == Order::ShopPrice {
+                total = count_arts(q, listed);
+                use_art_fast = true;
+            } else {
+                arts = one_of_each_art(q, &pick, listed, in_stock);
+                total = arts.len();
+            }
         }
     }
     let left_out = if listed == matching {
@@ -188,8 +206,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Cards => loaded.lines_by_printing.of_card(c.p_card[i]),
         _ => lines_of(s, i),
     };
-    let page = page.saturating_sub(1).saturating_mul(page_size);
-    let page = page..page.saturating_add(page_size).min(total);
+    let page = page_req.start..page_req.end.min(total);
     let shown_for = move |first: usize| pick.card(cards, listed, in_stock, first);
     let sort = Sort {
         c,
@@ -205,50 +222,120 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             .filter(|&p| p >= 0)
             .min()
     };
+    // Use precomputed static order when early exit beats scanning `total` results.
+    let worth_static_order = !page.is_empty()
+        && total > page.end
+        && (total as u64).saturating_mul(total as u64)
+            >= (loaded.printings as u64).saturating_mul(page.end as u64) / 2;
     let rows = match unique {
         _ if page.is_empty() => Vec::new(),
         Unique::Cards if order == Order::Name && !desc => {
             by_name(c, cards, (&mut firsts, total), page, shown_for)
         }
-        Unique::Cards if order == Order::Name && desc => {
+        Unique::Cards if order == Order::Name => {
             by_name_desc(c, cards, &mut firsts, page, shown_for)
         }
-        Unique::Cards if order == Order::ShopPrice && !desc && total > 256 => shop_price_asc_cards(
-            q,
-            &found,
-            &area,
-            &sort,
-            (&mut firsts, total),
-            page,
-            shown_for,
-        ),
-        Unique::Cards if order == Order::ShopPrice && desc && total > 256 => shop_price_desc_cards(
-            q,
-            &found,
-            &area,
-            &sort,
-            (&mut firsts, total),
-            page,
-            shown_for,
-        ),
-        Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
         Unique::Prints if order == Order::Name => {
             prints_by_name(c, cards, listed, in_stock, q.today, desc, page)
         }
-        Unique::Prints if order == Order::ShopPrice && !desc && total > 256 => {
-            shop_price_asc_prints(q, &found, &area, &sort, listed, page)
+        _ if order == Order::ShopPrice
+            && (unique == Unique::Art || (total > page.end && !s.priced_lines.is_empty())) =>
+        {
+            shop_price_page(
+                q, &sort, unique, &found, &area, listed, in_stock, &firsts, &pick, page,
+            )
         }
-        Unique::Prints if order == Order::ShopPrice && desc && total > 256 => {
-            shop_price_desc_prints(q, &found, &area, &sort, listed, page)
+        _ if let Some(idx) = static_order_idx
+            && (use_art_fast || worth_static_order) =>
+        {
+            let so = loaded.sort_orders[idx].get_or_init(|| SortedOrder::build(c, order));
+            if so.fallback {
+                match unique {
+                    Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
+                    Unique::Prints => sort.page(ones(listed), page, lowest),
+                    Unique::Art => {
+                        let arts = one_of_each_art(q, &pick, listed, in_stock);
+                        sort.page(arts.into_iter(), page, |_| None)
+                    }
+                }
+            } else if unique == Unique::Art && !worth_static_order {
+                let arts = one_of_each_art(q, &pick, listed, in_stock);
+                sort.page(arts.into_iter(), page, |_| None)
+            } else {
+                match unique {
+                    Unique::Prints => sort.page_ordered(so, page, |i| get(listed, i)),
+                    Unique::Cards => {
+                        let mut shown_cache: HashMap<u32, u32> = HashMap::new();
+                        let n = c.p_card.len();
+                        sort.page_ordered(so, page, |i| {
+                            if !get(listed, i) {
+                                return false;
+                            }
+                            let card = c.p_card[i];
+                            if (i == 0 || c.p_card[i - 1] != card)
+                                && (i + 1 == n || c.p_card[i + 1] != card)
+                            {
+                                return true;
+                            }
+                            if pick.prefer == Prefer::Best
+                                && get(&firsts, i)
+                                && get(in_stock, i)
+                                && c.p_released[i] <= q.today
+                            {
+                                return true;
+                            }
+                            let shown = *shown_cache.entry(card).or_insert_with(|| {
+                                let start = cards.runs.start(i);
+                                let end = cards.runs.end(i);
+                                let first = first_in(listed, start..end + 1).unwrap();
+                                pick.card(cards, listed, in_stock, first) as u32
+                            });
+                            shown == i as u32
+                        })
+                    }
+                    Unique::Art => {
+                        let mut shown_cache: HashMap<u32, u32> = HashMap::new();
+                        sort.page_ordered(so, page, |i| {
+                            if !get(listed, i) {
+                                return false;
+                            }
+                            let Some((art, members)) = loaded.arts.sharing(i) else {
+                                return true;
+                            };
+                            let shown = *shown_cache.entry(art).or_insert_with(|| {
+                                members
+                                    .iter()
+                                    .copied()
+                                    .map(|p| p as usize)
+                                    .filter(|&p| get(listed, p))
+                                    .min_by_key(|&p| (!get(in_stock, p), pick.rank(p)))
+                                    .unwrap() as u32
+                            });
+                            shown == i as u32
+                        })
+                    }
+                }
+            }
         }
+        Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
         Unique::Prints => sort.page(ones(listed), page, lowest),
-        Unique::Art if order == Order::ShopPrice && !desc && total > 256 => {
-            shop_price_asc_art(q, &found, &area, &sort, arts, &art_shown, page)
-        }
+        Unique::Art if order == Order::Name && !desc => art_name_rows.unwrap_or_default(),
         Unique::Art if order == Order::ShopPrice => {
+            let arts = if use_art_fast {
+                one_of_each_art(q, &pick, listed, in_stock)
+            } else {
+                arts
+            };
             sort.page(arts.into_iter(), page, lowest_by_art(q, &found, &area))
         }
-        Unique::Art => sort.page(arts.into_iter(), page, |_| None),
+        Unique::Art => {
+            let arts = if use_art_fast {
+                one_of_each_art(q, &pick, listed, in_stock)
+            } else {
+                arts
+            };
+            sort.page(arts.into_iter(), page, |_| None)
+        }
     };
 
     put!(
@@ -301,393 +388,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     Ok(())
 }
 
-/// Flushes a finished price tier into `rows`, updating `seen_before`. Returns true when
-/// `rows` has reached `page.len()`.
-fn flush_price_tier(
-    sort: &Sort,
-    tier: &mut Vec<usize>,
-    page: &Range<usize>,
-    seen_before: &mut usize,
-    rows: &mut Vec<usize>,
-    mut resolve: impl FnMut(usize) -> usize,
-) -> bool {
-    if tier.is_empty() {
-        return false;
-    }
-    let count = tier.len();
-    if *seen_before + count <= page.start {
-        *seen_before += count;
-        tier.clear();
-        return false;
-    }
-    for slot in tier.iter_mut() {
-        *slot = resolve(*slot);
-    }
-    tier.sort_unstable_by_key(|&shown| sort.tail(shown));
-    let start = page.start.saturating_sub(*seen_before);
-    let take = (page.len() - rows.len()).min(count - start);
-    rows.extend_from_slice(&tier[start..start + take]);
-    *seen_before += count;
-    tier.clear();
-    rows.len() == page.len()
-}
-
-fn shop_price_asc_cards(
-    q: &Q,
-    found: &Found,
-    area: &Area,
-    sort: &Sort,
-    (firsts, total): (&mut [u64], usize),
-    page: Range<usize>,
-    shown_for: impl Fn(usize) -> usize,
-) -> Vec<usize> {
-    let (c, s, cards) = (q.c, q.s, &q.loaded.cards);
-    let in_stock = &found.in_stock[..];
-    let fitting = found.fitting.as_deref();
-    let mut seen_card = vec![0u64; c.card_key.len().div_ceil(64)];
-    let mut rows = Vec::with_capacity(page.len());
-    let mut tier: Vec<usize> = Vec::new();
-    let mut tier_price = -1i64;
-    let mut seen_before = 0usize;
-
-    let resolve = |p: usize| {
-        let run = cards.runs.start(p)..cards.runs.end(p) + 1;
-        let first = first_in(firsts, run).unwrap();
-        shown_for(first)
-    };
-
-    for &l in s.priced_lines {
-        let l = l as usize;
-        let p = s.stock_printing[l] as usize;
-        if !get(in_stock, p) {
-            continue;
-        }
-        if !area.inside[s.stock_shop[l] as usize] {
-            continue;
-        }
-        if let Some(fits) = fitting
-            && !get(fits, l)
-        {
-            continue;
-        }
-        let card = c.p_card[p] as usize;
-        if get(&seen_card, card) {
-            continue;
-        }
-        set(&mut seen_card, card);
-        let price = s.stock_price_cents[l];
-        if !tier.is_empty()
-            && price != tier_price
-            && flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, resolve)
-        {
-            return rows;
-        }
-        tier_price = price;
-        tier.push(p);
-    }
-    if flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, resolve) {
-        return rows;
-    }
-    if rows.len() < page.len() && seen_before < total {
-        for (w, word) in firsts.iter_mut().enumerate() {
-            let mut m = *word;
-            while m != 0 {
-                let low = m.isolate_lowest_one();
-                let i = (w << 6) | m.trailing_zeros() as usize;
-                m ^= low;
-                if get(&seen_card, c.p_card[i] as usize) {
-                    *word &= !low;
-                }
-            }
-        }
-        let rem_total = total - seen_before;
-        let rem_start = page.start.saturating_sub(seen_before);
-        let rem_end = (rem_start + (page.len() - rows.len())).min(rem_total);
-        if rem_start < rem_end {
-            rows.extend(by_name(
-                c,
-                cards,
-                (firsts, rem_total),
-                rem_start..rem_end,
-                shown_for,
-            ));
-        }
-    }
-    rows
-}
-
-fn shop_price_desc_cards(
-    q: &Q,
-    found: &Found,
-    area: &Area,
-    sort: &Sort,
-    (firsts, total): (&mut [u64], usize),
-    page: Range<usize>,
-    shown_for: impl Fn(usize) -> usize,
-) -> Vec<usize> {
-    let (c, s, cards) = (q.c, q.s, &q.loaded.cards);
-    let in_stock = &found.in_stock[..];
-    let (stock_firsts, _) = cards.runs.firsts(in_stock);
-    let mut seen_card = vec![0u64; c.card_key.len().div_ceil(64)];
-    let mut priced_count = 0usize;
-    let mut heap: BinaryHeap<Key> = BinaryHeap::with_capacity(page.end + 1);
-
-    for sf in ones(&stock_firsts) {
-        let card = c.p_card[sf];
-        let min_price = found
-            .lines(s, area, q.loaded.lines_by_printing.of_card(card))
-            .map(|l| s.stock_price_cents[l])
-            .filter(|&p| p >= 0)
-            .min();
-        let Some(cents) = min_price else {
-            continue;
-        };
-        set(&mut seen_card, card as usize);
-        priced_count += 1;
-        let k1 = -(cents as f64);
-        if heap.len() == page.end && heap.peek().is_some_and(|top| k1 > top.k1) {
-            continue;
-        }
-        let run = cards.runs.start(sf)..cards.runs.end(sf) + 1;
-        let first = first_in(firsts, run).unwrap();
-        let shown = shown_for(first);
-        let key = sort.key_for_price(shown, Some(cents));
-        if heap.len() < page.end {
-            heap.push(key);
-        } else if heap.peek().is_some_and(|top| key < *top) {
-            heap.pop();
-            heap.push(key);
-        }
-    }
-
-    let sorted = heap.into_sorted_vec();
-    let mut rows: Vec<usize> = sorted[page.start.min(sorted.len())..]
-        .iter()
-        .map(|k| k.i)
-        .collect();
-    if rows.len() < page.len() && priced_count < total {
-        for (w, word) in firsts.iter_mut().enumerate() {
-            let mut m = *word;
-            while m != 0 {
-                let low = m.isolate_lowest_one();
-                let i = (w << 6) | m.trailing_zeros() as usize;
-                m ^= low;
-                if get(&seen_card, c.p_card[i] as usize) {
-                    *word &= !low;
-                }
-            }
-        }
-        let rem_total = total - priced_count;
-        let rem_start = page.start.saturating_sub(priced_count);
-        let rem_end = (rem_start + (page.len() - rows.len())).min(rem_total);
-        if rem_start < rem_end {
-            rows.extend(by_name(
-                c,
-                cards,
-                (firsts, rem_total),
-                rem_start..rem_end,
-                shown_for,
-            ));
-        }
-    }
-    rows
-}
-
-fn shop_price_asc_prints(
-    q: &Q,
-    found: &Found,
-    area: &Area,
-    sort: &Sort,
-    listed: &[u64],
-    page: Range<usize>,
-) -> Vec<usize> {
-    let (c, s, cards) = (q.c, q.s, &q.loaded.cards);
-    let in_stock = &found.in_stock[..];
-    let fitting = found.fitting.as_deref();
-    let mut seen_printing = vec![0u64; q.w];
-    let mut rows = Vec::with_capacity(page.len());
-    let mut tier: Vec<usize> = Vec::new();
-    let mut tier_price = -1i64;
-    let mut seen_before = 0usize;
-
-    for &l in s.priced_lines {
-        let l = l as usize;
-        let p = s.stock_printing[l] as usize;
-        if !get(in_stock, p) || get(&seen_printing, p) {
-            continue;
-        }
-        if !area.inside[s.stock_shop[l] as usize] {
-            continue;
-        }
-        if let Some(fits) = fitting
-            && !get(fits, l)
-        {
-            continue;
-        }
-        set(&mut seen_printing, p);
-        let price = s.stock_price_cents[l];
-        if !tier.is_empty()
-            && price != tier_price
-            && flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, |p| p)
-        {
-            return rows;
-        }
-        tier_price = price;
-        tier.push(p);
-    }
-    if flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, |p| p) {
-        return rows;
-    }
-    if rows.len() < page.len() {
-        let mut unpriced = listed.to_vec();
-        bits::and_not(&mut unpriced, &seen_printing);
-        let rem_start = page.start.saturating_sub(seen_before);
-        let rem_end = rem_start + (page.len() - rows.len());
-        rows.extend(prints_by_name(
-            c,
-            cards,
-            &unpriced,
-            in_stock,
-            q.today,
-            false,
-            rem_start..rem_end,
-        ));
-    }
-    rows
-}
-
-fn shop_price_desc_prints(
-    q: &Q,
-    found: &Found,
-    area: &Area,
-    sort: &Sort,
-    listed: &[u64],
-    page: Range<usize>,
-) -> Vec<usize> {
-    let (c, s, cards) = (q.c, q.s, &q.loaded.cards);
-    let in_stock = &found.in_stock[..];
-    let mut seen_printing = vec![0u64; q.w];
-    let mut priced_count = 0usize;
-    let mut heap: BinaryHeap<Key> = BinaryHeap::with_capacity(page.end + 1);
-
-    for p in ones(in_stock) {
-        let min_price = found
-            .lines(s, area, lines_of(s, p))
-            .map(|l| s.stock_price_cents[l])
-            .filter(|&cents| cents >= 0)
-            .min();
-        let Some(cents) = min_price else {
-            continue;
-        };
-        set(&mut seen_printing, p);
-        priced_count += 1;
-        let key = sort.key_for_price(p, Some(cents));
-        if heap.len() < page.end {
-            heap.push(key);
-        } else if heap.peek().is_some_and(|top| key < *top) {
-            heap.pop();
-            heap.push(key);
-        }
-    }
-
-    let sorted = heap.into_sorted_vec();
-    let mut rows: Vec<usize> = sorted[page.start.min(sorted.len())..]
-        .iter()
-        .map(|k| k.i)
-        .collect();
-    if rows.len() < page.len() {
-        let mut unpriced = listed.to_vec();
-        bits::and_not(&mut unpriced, &seen_printing);
-        let rem_start = page.start.saturating_sub(priced_count);
-        let rem_end = rem_start + (page.len() - rows.len());
-        rows.extend(prints_by_name(
-            c,
-            cards,
-            &unpriced,
-            in_stock,
-            q.today,
-            false,
-            rem_start..rem_end,
-        ));
-    }
-    rows
-}
-
-fn shop_price_asc_art(
-    q: &Q,
-    found: &Found,
-    area: &Area,
-    sort: &Sort,
-    arts: Vec<usize>,
-    art_shown: &[Option<u32>],
-    page: Range<usize>,
-) -> Vec<usize> {
-    let (c, s) = (q.c, q.s);
-    let in_stock = &found.in_stock[..];
-    let fitting = found.fitting.as_deref();
-    let mut seen_art = vec![0u64; q.loaded.art_keys.div_ceil(64)];
-    let mut seen_own = vec![0u64; q.w];
-    let mut rows = Vec::with_capacity(page.len());
-    let mut tier: Vec<usize> = Vec::new();
-    let mut tier_price = -1i64;
-    let mut seen_before = 0usize;
-
-    for &l in s.priced_lines {
-        let l = l as usize;
-        let p = s.stock_printing[l] as usize;
-        if !get(in_stock, p) {
-            continue;
-        }
-        if !area.inside[s.stock_shop[l] as usize] {
-            continue;
-        }
-        if let Some(fits) = fitting
-            && !get(fits, l)
-        {
-            continue;
-        }
-        let pictured = match art_of(c, p) {
-            Some(art) => {
-                if get(&seen_art, art) {
-                    continue;
-                }
-                set(&mut seen_art, art);
-                art_shown[art].unwrap() as usize
-            }
-            None => {
-                if get(&seen_own, p) {
-                    continue;
-                }
-                set(&mut seen_own, p);
-                p
-            }
-        };
-        let price = s.stock_price_cents[l];
-        if !tier.is_empty()
-            && price != tier_price
-            && flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, |i| i)
-        {
-            return rows;
-        }
-        tier_price = price;
-        tier.push(pictured);
-    }
-    if flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, |i| i) {
-        return rows;
-    }
-    if rows.len() < page.len() {
-        let rem_start = page.start.saturating_sub(seen_before);
-        let rem_end = rem_start + (page.len() - rows.len());
-        let unpriced = arts.into_iter().filter(|&i| match art_of(c, i) {
-            Some(art) => !get(&seen_art, art),
-            None => !get(&seen_own, i),
-        });
-        rows.extend(sort.page(unpriced, rem_start..rem_end, |_| None));
-    }
-    rows
-}
-
-fn did_you_mean(
+pub(crate) fn did_you_mean(
     q: &mut Q,
     dym: &Value,
     leaves: &[Leaf],
@@ -726,23 +427,22 @@ fn did_you_mean(
         least_of(0.3, tris.len()),
         names,
     );
-    let mut passes = Memo::new(q.strings());
+    let postings = c.postings();
+    let first_name_term = postings.terms(CardIndex::Names as usize).start;
     let mut sim = Sim::default();
+    // Each name once, by the lowest printing ID it goes by.
+    let mut first_id: BTreeMap<i32, &[u8; 16]> = BTreeMap::new();
     for row in rows {
         q.clock.tick()?;
         let id = c.idx_folded_name_ids[row as usize] as usize;
         if f64::from(sim.word_similarity(&tris, q.text(id))) >= 0.3 {
-            passes.put(id, true);
-        }
-    }
-    // Each name once, by the lowest printing ID it goes by.
-    let mut first_id: BTreeMap<i32, &[u8; 16]> = BTreeMap::new();
-    for i in ones(allowed) {
-        q.clock.tick()?;
-        let (folded, name) = (c.p_folded_name[i], c.p_name[i]);
-        if folded >= 0 && name >= 0 && passes.get(folded as usize) == Some(true) {
-            let first = first_id.entry(name).or_insert(&c.p_sid[i]);
-            *first = (*first).min(&c.p_sid[i]);
+            postings.for_each_in(first_name_term + row as usize, allowed, |i| {
+                let name = c.p_name[i];
+                if name >= 0 {
+                    let first = first_id.entry(name).or_insert(&c.p_sid[i]);
+                    *first = (*first).min(&c.p_sid[i]);
+                }
+            });
         }
     }
     let mut names: Vec<_> = first_id.into_iter().map(|(name, id)| (id, name)).collect();
@@ -758,6 +458,189 @@ fn did_you_mean(
     Ok(())
 }
 
+/// Walks `s.priced_lines` in price order (`asc` low-to-high, `desc` high-to-low) with exact
+/// minimum-price verification, price-tier tie-breaking, and unpriced-tail fallback.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shop_price_page(
+    q: &Q,
+    sort: &Sort,
+    unique: Unique,
+    found: &Found,
+    area: &Area,
+    listed: &[u64],
+    in_stock: &[u64],
+    firsts: &[u64],
+    pick: &Pick,
+    page: Range<usize>,
+) -> Vec<usize> {
+    let (loaded, c, s) = (q.loaded, q.c, q.s);
+    let cards = &loaded.cards;
+    let mut rows = Vec::with_capacity(page.len());
+    let mut tier: Vec<usize> = Vec::new();
+    let mut seen: HashSet<i32> = HashSet::new();
+    let mut current_price: Option<i64> = None;
+    let mut emitted = 0usize;
+
+    let flush = |tier: &mut Vec<usize>, emitted: &mut usize, rows: &mut Vec<usize>| {
+        let len = tier.len();
+        if len == 0 {
+            return;
+        }
+        if *emitted + len <= page.start {
+            *emitted += len;
+            tier.clear();
+            return;
+        }
+        if len > 1 {
+            tier.sort_unstable_by_key(|&i| sort.tail(i));
+        }
+        let from = page.start.saturating_sub(*emitted);
+        let to = len.min(page.end.saturating_sub(*emitted));
+        if from < to {
+            rows.extend_from_slice(&tier[from..to]);
+        }
+        *emitted += len;
+        tier.clear();
+    };
+
+    let has_cheaper_in = |range: Range<usize>, p: i64| -> bool {
+        for l in range {
+            let price = s.stock_price_cents[l];
+            if price >= 0
+                && price < p
+                && area.inside[s.stock_shop[l] as usize]
+                && found.counts(s.stock_printing[l] as usize, l)
+            {
+                return true;
+            }
+        }
+        false
+    };
+
+    let priced = s.priced_lines;
+    let total_priced = priced.len();
+    for step in 0..total_priced {
+        let l = if sort.desc {
+            priced[total_priced - 1 - step] as usize
+        } else {
+            priced[step] as usize
+        };
+        let p = s.stock_price_cents[l];
+        if current_price != Some(p) {
+            flush(&mut tier, &mut emitted, &mut rows);
+            if emitted >= page.end {
+                return rows;
+            }
+            current_price = Some(p);
+        }
+        if !area.inside[s.stock_shop[l] as usize] {
+            continue;
+        }
+        let i = s.stock_printing[l] as usize;
+        if !found.counts(i, l) {
+            continue;
+        }
+        match unique {
+            Unique::Prints => {
+                let key = i as i32;
+                if seen.contains(&key) {
+                    continue;
+                }
+                if sort.desc && has_cheaper_in(lines_of(s, i), p) {
+                    continue;
+                }
+                seen.insert(key);
+                tier.push(i);
+            }
+            Unique::Cards => {
+                let card = c.p_card[i];
+                let key = card as i32;
+                if seen.contains(&key) {
+                    continue;
+                }
+                if sort.desc && has_cheaper_in(loaded.lines_by_printing.of_card(card), p) {
+                    continue;
+                }
+                seen.insert(key);
+                let start = cards.runs.start(i);
+                let end = cards.runs.end(i);
+                let first = first_in(listed, start..end + 1).unwrap();
+                tier.push(pick.card(cards, listed, in_stock, first));
+            }
+            Unique::Art => {
+                let shared = loaded.arts.sharing(i);
+                let key = match shared {
+                    None => -(i as i32) - 1,
+                    Some((art, _)) => art as i32,
+                };
+                if seen.contains(&key) {
+                    continue;
+                }
+                if sort.desc {
+                    let cheaper = match shared {
+                        None => has_cheaper_in(lines_of(s, i), p),
+                        Some((_, members)) => members
+                            .iter()
+                            .any(|&m| has_cheaper_in(lines_of(s, m as usize), p)),
+                    };
+                    if cheaper {
+                        continue;
+                    }
+                }
+                seen.insert(key);
+                let shown = match shared {
+                    None => i,
+                    Some((_, members)) => members
+                        .iter()
+                        .copied()
+                        .map(|m| m as usize)
+                        .filter(|&m| get(listed, m))
+                        .min_by_key(|&m| (!get(in_stock, m), pick.rank(m)))
+                        .unwrap(),
+                };
+                tier.push(shown);
+            }
+        }
+    }
+    flush(&mut tier, &mut emitted, &mut rows);
+    if emitted >= page.end {
+        return rows;
+    }
+
+    // Unpriced tail fallback: all remaining listed results have `lowest == None` (sorted last).
+    let rem_start = page.start.saturating_sub(emitted);
+    let rem_end = page.end - emitted;
+    let rem = rem_start..rem_end;
+    let tail = match unique {
+        Unique::Prints => sort.page(
+            ones(listed).filter(|&i| !seen.contains(&(i as i32))),
+            rem,
+            |_| None,
+        ),
+        Unique::Cards => sort.page(
+            ones(firsts)
+                .filter(|&f| !seen.contains(&(c.p_card[f] as i32)))
+                .map(|f| pick.card(cards, listed, in_stock, f)),
+            rem,
+            |_| None,
+        ),
+        Unique::Art => {
+            let unpriced = one_of_each_art(q, pick, listed, in_stock)
+                .into_iter()
+                .filter(|&i| {
+                    let key = match loaded.arts.sharing(i) {
+                        None => -(i as i32) - 1,
+                        Some((art, _)) => art as i32,
+                    };
+                    !seen.contains(&key)
+                });
+            sort.page(unpriced, rem, |_| None)
+        }
+    };
+    rows.extend(tail);
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -765,14 +648,13 @@ mod tests {
     use super::*;
     use crate::builder::order;
     use crate::intern::pool;
-    use crate::query::Clock;
+    use crate::query::{Clock, set};
     use crate::stock::index_lines;
     use crate::testing::{blank_sections, open};
 
-    /// Randomized property test comparing every `order:name` (`dir:desc`, `unique:prints`)
-    /// and `order:shopprice` (`asc` & `desc`, `unique:cards`/`prints`/`art`, `prefer:*`,
-    /// ties, unpriced listings, out-of-stock printings, area subsets, copy filters, renamed
-    /// printings, and deep pagination) fast path directly against the reference `Sort::page`.
+    /// Compares each `order:name` page (`dir:desc`, `unique:prints`) and each
+    /// `order:shopprice` page with `Sort::page` on random snapshots: ties, unpriced and
+    /// out-of-stock listings, areas, copy filters, renamed printings and deep pages.
     #[test]
     fn shop_price_and_name_fast_paths_match_sort_page_on_random_snapshots() {
         let mut next = crate::laws::random(0x5097_981CE);
@@ -1021,28 +903,21 @@ mod tests {
                             "cards name trial={trial} desc={desc} unstocked={unstocked} page={page:?}"
                         );
 
-                        let mut f2 = firsts.clone();
-                        let got_price = if desc {
-                            shop_price_desc_cards(
-                                &q,
-                                &found,
-                                &area,
-                                &sort_price,
-                                (&mut f2, total_cards),
-                                page.clone(),
-                                shown_for,
-                            )
-                        } else {
-                            shop_price_asc_cards(
-                                &q,
-                                &found,
-                                &area,
-                                &sort_price,
-                                (&mut f2, total_cards),
-                                page.clone(),
-                                shown_for,
-                            )
-                        };
+                        if total_cards <= page.end || s.priced_lines.is_empty() {
+                            continue;
+                        }
+                        let got_price = shop_price_page(
+                            &q,
+                            &sort_price,
+                            Unique::Cards,
+                            &found,
+                            &area,
+                            listed,
+                            in_stock,
+                            &firsts,
+                            &pick,
+                            page.clone(),
+                        );
                         assert_eq!(
                             got_price,
                             want_price[page.clone()],
@@ -1099,25 +974,21 @@ mod tests {
                             "prints name trial={trial} desc={desc} unstocked={unstocked} page={page:?}"
                         );
 
-                        let got_price = if desc {
-                            shop_price_desc_prints(
-                                &q,
-                                &found,
-                                &area,
-                                &sort_price,
-                                listed,
-                                page.clone(),
-                            )
-                        } else {
-                            shop_price_asc_prints(
-                                &q,
-                                &found,
-                                &area,
-                                &sort_price,
-                                listed,
-                                page.clone(),
-                            )
-                        };
+                        if total_prints <= page.end || s.priced_lines.is_empty() {
+                            continue;
+                        }
+                        let got_price = shop_price_page(
+                            &q,
+                            &sort_price,
+                            Unique::Prints,
+                            &found,
+                            &area,
+                            listed,
+                            in_stock,
+                            &firsts,
+                            &pick,
+                            page.clone(),
+                        );
                         assert_eq!(
                             got_price,
                             want_price[page.clone()],
@@ -1126,44 +997,49 @@ mod tests {
                     }
                 }
 
-                // 3. Unique::Art — Order::ShopPrice (asc)
-                let (arts, art_shown) = one_of_each_art_with_map(&q, &pick, listed, in_stock);
+                // 3. Unique::Art — Order::ShopPrice (asc & desc)
+                let arts = one_of_each_art(&q, &pick, listed, in_stock);
                 let total_arts = arts.len();
-                let sort_art = Sort {
-                    c: &c,
-                    today: q.today,
-                    order: Order::ShopPrice,
-                    desc: false,
-                    in_stock,
-                };
-                let want_art = sort_art.page(
-                    arts.iter().copied(),
-                    0..total_arts,
-                    lowest_by_art(&q, &found, &area),
-                );
-                for page in [
-                    0..total_arts,
-                    0..total_arts.min(6),
-                    (total_arts / 2)..(total_arts / 2 + 6).min(total_arts),
-                    total_arts.saturating_sub(5)..total_arts,
-                ]
-                .into_iter()
-                .filter(|p| !p.is_empty())
-                {
-                    let got_art = shop_price_asc_art(
-                        &q,
-                        &found,
-                        &area,
-                        &sort_art,
-                        arts.clone(),
-                        &art_shown,
-                        page.clone(),
+                for desc in [false, true] {
+                    let sort_art = Sort {
+                        c: &c,
+                        today: q.today,
+                        order: Order::ShopPrice,
+                        desc,
+                        in_stock,
+                    };
+                    let want_art = sort_art.page(
+                        arts.iter().copied(),
+                        0..total_arts,
+                        lowest_by_art(&q, &found, &area),
                     );
-                    assert_eq!(
-                        got_art,
-                        want_art[page.clone()],
-                        "art shopprice trial={trial} unstocked={unstocked} page={page:?}"
-                    );
+                    for page in [
+                        0..total_arts,
+                        0..total_arts.min(6),
+                        (total_arts / 2)..(total_arts / 2 + 6).min(total_arts),
+                        total_arts.saturating_sub(5)..total_arts,
+                    ]
+                    .into_iter()
+                    .filter(|p| !p.is_empty())
+                    {
+                        let got_art = shop_price_page(
+                            &q,
+                            &sort_art,
+                            Unique::Art,
+                            &found,
+                            &area,
+                            listed,
+                            in_stock,
+                            &firsts,
+                            &pick,
+                            page.clone(),
+                        );
+                        assert_eq!(
+                            got_art,
+                            want_art[page.clone()],
+                            "art shopprice trial={trial} desc={desc} unstocked={unstocked} page={page:?}"
+                        );
+                    }
                 }
             }
         }

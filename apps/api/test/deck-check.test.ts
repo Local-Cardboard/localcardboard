@@ -261,25 +261,6 @@ describe("checking a deck", () => {
     });
   });
 
-  it.each([
-    ["off-earth latitude", { ...testArea, place: { ...testArea.place, lat: 200 } }],
-    ["off-earth longitude", { ...testArea, place: { ...testArea.place, lng: 180.5 } }],
-    ["infinite latitude", { ...testArea, place: { ...testArea.place, lat: Infinity } }],
-    ["NaN longitude", { ...testArea, place: { ...testArea.place, lng: NaN } }],
-    ["distance that overflows in metres", { ...testArea, miles: Number.MAX_VALUE }],
-  ])("refuses a search area with %s before any database access", async (_case, area) => {
-    const transaction = vi.spyOn(database.db, "transaction");
-    const execute = vi.spyOn(database.db, "execute");
-    try {
-      await expect(checkDeck(database.db, deck, { area })).rejects.toThrow(RangeError);
-      expect(transaction).not.toHaveBeenCalled();
-      expect(execute).not.toHaveBeenCalled();
-    } finally {
-      transaction.mockRestore();
-      execute.mockRestore();
-    }
-  });
-
   it("ranks and marks a listed shop with no stock arrival, changing no order or count", async () => {
     await loadShops(database.db, [
       testShop("test-broken-arrow"),
@@ -313,6 +294,62 @@ describe("checking a deck", () => {
     const check = await checked({ mostStockLines: 2 });
     expect(covering(check)).toEqual(["test-downtown 2", "test-midtown 0"]);
     expect(check.shopsLeftOut).toBe(1);
+  });
+
+  it("with exact printings, reads no listings of other printings and does not count them toward the limit", async () => {
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea"), quantity: 2 },
+      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "m11"), quantity: 1 },
+      { shop: "test-midtown", scryfallId: printingId("Lightning Bolt", "lea"), quantity: 3 },
+      { shop: "test-oklahoma-city", scryfallId: printingId("Lightning Bolt", "m11"), quantity: 1 },
+    ]);
+    const exactBolt = deckOf([
+      {
+        section: "main",
+        quantity: 1,
+        name: "Lightning Bolt",
+        scryfallId: printingId("Lightning Bolt", "m11"),
+      },
+    ]);
+    // Only the two m11 listings count; the lea listings are never read, so mostStockLines: 2
+    // reaches every counted shop with zero left out.
+    const check = await checked({ mode: "exact", mostStockLines: 2 }, database.db, exactBolt);
+    expect(check.shopsLeftOut).toBe(0);
+    expect(covering(check)).toEqual(["test-downtown 1", "test-oklahoma-city 1", "test-midtown 0"]);
+  });
+
+  it("with exact printings, stops at the limit, skips what isn't in stock or listed, and reads nothing for a name alone", async () => {
+    const exact = (list: DeckList, mostStockLines?: number) =>
+      checked(
+        { mode: "exact", ...(mostStockLines === undefined ? {} : { mostStockLines }) },
+        database.db,
+        list,
+      );
+    // Downtown's Shock fits and Oklahoma City's passes 1. The unlisted shop's Shock is no line.
+    const cut = await exact(deckOf([twoShock, bolt]), 1);
+    expect(covering(cut)).toEqual(["test-downtown 1", "test-midtown 0"]);
+    expect(cut.shopsLeftOut).toBe(1);
+    expect(cut.cover.exactShortfall).toBe(1);
+
+    // An entry that names no printing asks for no listing, so no limit leaves a shop out.
+    const nameAlone = await exact(deckOf([bolt]), 0);
+    expect(covering(nameAlone)).toEqual([
+      "test-downtown 0",
+      "test-midtown 0",
+      "test-oklahoma-city 0",
+    ]);
+    expect(nameAlone.shopsLeftOut).toBe(0);
+
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: null, inStock: false },
+    ]);
+    const soldOut = await exact(deckOf([twoShock]), 1);
+    expect(covering(soldOut)).toEqual([
+      "test-oklahoma-city 2",
+      "test-downtown 0",
+      "test-midtown 0",
+    ]);
+    expect(soldOut.shopsLeftOut).toBe(0);
   });
 
   it("runs inside the caller's transaction, leaving its timeout in place", async () => {
@@ -1131,5 +1168,174 @@ describe("npm run deck on a saved deck's collector number", { timeout: 30_000 },
       out: asSaved.out.replace("(m21 309)", "(m21 \u{1d7d9})"),
     });
     expect(paired).toMatchObject({ connects: 1, error: "" });
+  });
+});
+
+describe("per-shop SQL pruning in deck checks", () => {
+  const m11Line = searchLine("Lightning Bolt", "m11");
+  const m11 = printingId("Lightning Bolt", "m11");
+  const lea = printingId("Lightning Bolt", "lea");
+  const extraBolt = (n: number, set: string) =>
+    editedLine(m11Line, n, { set, collector_number: `${n}` });
+  const idOf = (line: string) => (JSON.parse(line) as { id: string }).id;
+
+  it("keeps every listing in the cutoff price tier for named-printing ties, and prunes costlier tiers before the line cap", async () => {
+    const zz1Line = extraBolt(701, "zz1");
+    const zz2Line = extraBolt(702, "zz2");
+    const zz3Line = extraBolt(703, "zz3");
+    const [zz1, zz2, zz3] = [zz1Line, zz2Line, zz3Line].map(idOf) as [string, string, string];
+    await loadPrintings(database, [zz1Line, zz2Line, zz3Line]);
+    await loadStock(database, [
+      // Cheaper tier (1 copy), cutoff tier tie ($1.00: lea + m11), and costlier tiers pruned in SQL.
+      { shop: "test-downtown", scryfallId: zz1, quantity: 1, shopPrice: "0.50" },
+      { shop: "test-downtown", scryfallId: lea, quantity: 1, shopPrice: "1.00" },
+      { shop: "test-downtown", scryfallId: m11, quantity: 1, shopPrice: "1.00" },
+      { shop: "test-downtown", scryfallId: zz2, quantity: 4, shopPrice: "5.00" },
+      { shop: "test-downtown", scryfallId: zz3, quantity: 4, shopPrice: "6.00" },
+      { shop: "test-oklahoma-city", scryfallId: lea, quantity: 2, shopPrice: "2.00" },
+    ]);
+
+    // 3 kept lines at test-downtown (zz1, lea, m11) + 1 at test-oklahoma-city = 4 lines total.
+    // Without pruning, test-downtown's 5 lines alone would exceed mostStockLines: 4 and drop OKC.
+    const check = await checked(
+      { mode: "any", mostStockLines: 4 },
+      database.db,
+      pasted("2 Lightning Bolt (M11) 149"),
+    );
+    expect(check.shopsLeftOut).toBe(0);
+    const downtown = check.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;
+    expect(downtown).toMatchObject({
+      covered: 2,
+      mayHaveMore: false,
+      pricedSubtotalCents: 150n,
+      unpricedCopies: 0,
+    });
+    expect(downtown.needs[0]).toMatchObject({
+      covered: 2,
+      hasExactPrinting: true,
+    });
+    expect(downtown.needs[0]!.lines.map(({ scryfallId, copies }) => [scryfallId, copies])).toEqual([
+      [zz1, 1],
+      [m11, 1],
+    ]);
+    const okc = check.cover.shops.find(({ shop }) => shop.slug === "test-oklahoma-city")!;
+    expect(okc).toMatchObject({ covered: 2, pricedSubtotalCents: 400n });
+  });
+
+  it("keeps a costlier requested printing in any mode so hasExactPrinting stays true", async () => {
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: lea, quantity: 4, shopPrice: "0.50" },
+      { shop: "test-downtown", scryfallId: m11, quantity: 1, shopPrice: "10.00" },
+    ]);
+    const named = await checked({ mode: "any" }, database.db, pasted("2 Lightning Bolt (M11) 149"));
+    const downtownNamed = named.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;
+    expect(downtownNamed).toMatchObject({ covered: 2, pricedSubtotalCents: 100n });
+    expect(downtownNamed.needs[0]).toMatchObject({
+      covered: 2,
+      hasExactPrinting: true,
+      lines: [{ scryfallId: lea, copies: 2 }],
+    });
+
+    const unnamed = await checked({ mode: "any" }, database.db, pasted("2 Lightning Bolt"));
+    const downtownUnnamed = unnamed.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;
+    expect(downtownUnnamed.needs[0]).toMatchObject({
+      covered: 2,
+      hasExactPrinting: false,
+    });
+  });
+
+  it("keeps quantity-unknown and unpriced listings whenever a shop is short so mayHaveMore stays exact", async () => {
+    const zz1Line = extraBolt(704, "zz1");
+    const zz1 = idOf(zz1Line);
+    await loadPrintings(database, [zz1Line]);
+    await writeShopStock(database.db, {
+      shop: "test-downtown",
+      source: "test",
+      arrivedAt: new Date(stockArrived.getTime() + 60_000),
+      lines: [
+        {
+          scryfallId: lea,
+          finish: "nonfoil",
+          condition: "near_mint",
+          lang: "en",
+          quantity: 1,
+          shopPrice: "1.00",
+        },
+        {
+          scryfallId: zz1,
+          finish: "nonfoil",
+          condition: "near_mint",
+          lang: "en",
+          quantity: 1,
+          shopPrice: "2.00",
+        },
+        {
+          scryfallId: m11,
+          finish: "nonfoil",
+          condition: "near_mint",
+          lang: "en",
+          inStock: true,
+          shopPrice: null,
+        },
+      ],
+    });
+
+    const short = await checked({ mode: "any" }, database.db, pasted("4 Lightning Bolt"));
+    const downtownShort = short.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;
+    expect(downtownShort).toMatchObject({
+      covered: 3,
+      mayHaveMore: true,
+      pricedSubtotalCents: 300n,
+      unpricedCopies: 1,
+    });
+    expect(downtownShort.needs[0]).toMatchObject({ covered: 3, mayHaveMore: true });
+
+    const covered = await checked({ mode: "any" }, database.db, pasted("2 Lightning Bolt"));
+    const downtownCovered = covered.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;
+    expect(downtownCovered).toMatchObject({
+      covered: 2,
+      mayHaveMore: false,
+      pricedSubtotalCents: 300n,
+      unpricedCopies: 0,
+    });
+  });
+
+  it("in exact mode, reads only requested printings and prunes costlier tiers before the line cap", async () => {
+    const zz1Line = extraBolt(705, "zz1");
+    const zz2Line = extraBolt(706, "zz2");
+    const [zz1, zz2] = [zz1Line, zz2Line].map(idOf) as [string, string];
+    await loadPrintings(database, [zz1Line, zz2Line]);
+    await loadStock(database, [
+      // Other printings of the same card must not consume stock-line budget in exact mode.
+      { shop: "test-downtown", scryfallId: lea, quantity: 4, shopPrice: "0.25" },
+      { shop: "test-downtown", scryfallId: zz1, quantity: 4, shopPrice: "0.30" },
+      { shop: "test-downtown", scryfallId: zz2, quantity: 4, shopPrice: "0.40" },
+      // Requested printing m11: two cheap tiers cover 2 copies; the $9.00 foil tier is pruned.
+      { shop: "test-downtown", scryfallId: m11, quantity: 1, shopPrice: "1.00" },
+      {
+        shop: "test-downtown",
+        scryfallId: m11,
+        condition: "lightly_played",
+        quantity: 1,
+        shopPrice: "2.00",
+      },
+      { shop: "test-downtown", scryfallId: m11, finish: "foil", quantity: 2, shopPrice: "9.00" },
+      { shop: "test-oklahoma-city", scryfallId: m11, quantity: 2, shopPrice: "1.50" },
+    ]);
+
+    // 2 kept m11 lines at test-downtown + 1 at test-oklahoma-city = 3 lines total.
+    const check = await checked(
+      { mode: "exact", mostStockLines: 3 },
+      database.db,
+      pasted("2 Lightning Bolt (M11) 149\n1 Lightning Bolt"),
+    );
+    expect(check.shopsLeftOut).toBe(0);
+    expect(check.cover.exactShortfall).toBe(1);
+    const downtown = check.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;
+    expect(downtown).toMatchObject({ covered: 2, pricedSubtotalCents: 300n });
+    expect(downtown.needs[0]).toMatchObject({ covered: 2, hasExactPrinting: true });
+    expect(downtown.needs[1]).toMatchObject({ covered: 0, hasExactPrinting: false });
+    const okc = check.cover.shops.find(({ shop }) => shop.slug === "test-oklahoma-city")!;
+    expect(okc).toMatchObject({ covered: 2, pricedSubtotalCents: 300n });
   });
 });

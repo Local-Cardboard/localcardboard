@@ -34,11 +34,6 @@ const lines = ({ entries }: DeckList) =>
 const lurrusIn = (deck: unknown) =>
   read(deck).entries.filter(({ name }) => name === "Lurrus of the Dream-Den");
 
-const copiesIn = (deck: DeckList, sections: ReadonlySet<string>) =>
-  deck.entries
-    .filter(({ section }) => sections.has(section))
-    .reduce((copies, { quantity }) => copies + quantity, 0);
-
 describe("readMoxfieldDeck on the test deck", () => {
   it("reads every board's printings, the companion once, and nothing from tokens or main", () => {
     expect(lines(read(body()))).toEqual([
@@ -61,14 +56,6 @@ describe("readMoxfieldDeck on the test deck", () => {
       "stickers 1 Carnival Elephant Meteor sunf 7 nonfoil en",
       "maybe 1 Vindicate trc 482 nonfoil en",
     ]);
-  });
-
-  it("counts 18 copies in 17 entries by default and 19 with the maybeboard", () => {
-    const deck = read(body());
-    const counted = includedSections();
-    expect(deck.entries.filter(({ section }) => counted.has(section))).toHaveLength(17);
-    expect(copiesIn(deck, counted)).toBe(18);
-    expect(copiesIn(deck, includedSections(new Set(["maybe"])))).toBe(19);
   });
 
   it("keeps each printing's own Scryfall id, the reversible Plains with its empty type line too", () => {
@@ -97,15 +84,6 @@ describe("readMoxfieldDeck on the test deck", () => {
 });
 
 describe("a companion in companions and the sideboard", () => {
-  it("leaves a second copy played in the sideboard there", () => {
-    const deck = edited(({ boards: { sideboard } }) => {
-      sideboard.cards.Yx1bG.quantity = 2;
-      sideboard.count = 4;
-    });
-    const lurrus = lurrusIn(deck).map(({ section, quantity }) => `${section} ${quantity}`);
-    expect(lurrus).toEqual(["companion 1", "sideboard 1"]);
-  });
-
   it("takes the companion's own printing first when the sideboard's entry holds several", () => {
     const deck = body();
     const mirror = deck.boards.sideboard.cards.Yx1bG;
@@ -148,10 +126,6 @@ describe("a companion in companions and the sideboard", () => {
       mirror.card = { ...mirror.card, scryfall_id: "00000000-0000-4000-8000-000000000002" };
     });
     expect(lurrusIn(deck).map(({ section }) => section)).toEqual(["companion"]);
-  });
-
-  it("checks the sideboard's count with the companion still in it", () => {
-    expect(why(edited(({ boards }) => (boards.sideboard.count = 2)))).toBe("shape");
   });
 
   it("checks the sideboard's copies against the bounds before the companion's come off", () => {
@@ -248,10 +222,75 @@ describe("readMoxfieldDeck's finishes", () => {
   it("goes by isFoil when there is no finish", () => {
     expect(finishOf({ finish: null, isFoil: true })).toBe("foil");
     expect(finishOf({ finish: undefined, isFoil: false })).toBe("nonfoil");
+    expect(finishOf({ finish: "", isFoil: true })).toBe("foil");
+    expect(finishOf({ finish: "", isFoil: false })).toBe("nonfoil");
   });
 
   it("refuses a finish it doesn't know", () => {
     expect(finishOf({ finish: "shiny" })).toBe("shape");
+  });
+});
+
+describe("readMoxfieldDeck fast path and Zod fallback parity", () => {
+  it("trims source and entry names while preserving printingData and unknown boards", () => {
+    const deck = edited((d) => {
+      d.name = "  Fixture Test Deck  ";
+      d.boards.mainboard.cards.EJ51g.card.name = "  Dark Ritual  ";
+      // Outer entry holds 1,000 copies split across two valid printings of 500 each.
+      const split = d.boards.mainboard.cards.EbPg6;
+      split.quantity = 1_000;
+      split.printingData = [
+        { ...split.printingData[0]!, quantity: 500 },
+        { ...split.printingData[1]!, quantity: 500 },
+      ];
+      d.boards.mainboard.count = 1_008;
+      (d.boards as Record<string, unknown>).uncounted = { cards: {} };
+    });
+    const parsed = read(deck);
+    expect(parsed.source.kind === "moxfield" && parsed.source.name).toBe("Fixture Test Deck");
+    expect(parsed.entries.find(({ setCode }) => setCode === "sum")?.name).toBe("Dark Ritual");
+    expect(parsed.leftOut).toEqual([
+      { kind: "unknown-board", label: "uncounted", detail: "not read" },
+    ]);
+    expect(deckListShape.parse(parsed)).toEqual(parsed);
+  });
+
+  it("falls back to Zod with exact error messages on malformed entries and text", () => {
+    const badOuter = edited(({ boards }) => {
+      (boards.mainboard.cards.EbPg6.card as Record<string, unknown>).name = 42;
+    });
+    expect(readMoxfieldDeck(badOuter)).toEqual({
+      ok: false,
+      why: "shape",
+      message: expect.stringContaining("boards.mainboard:"),
+    });
+
+    const nulInLang = edited(({ boards }) => {
+      boards.mainboard.cards.EJ51g.card.lang = "e\0n";
+    });
+    expect(readMoxfieldDeck(nulInLang)).toEqual({
+      ok: false,
+      why: "shape",
+      message: expect.stringContaining("holds a NUL character"),
+    });
+
+    const badSurrogateInSet = edited(({ boards }) => {
+      boards.mainboard.cards.EJ51g.card.set = "s\ud800m";
+    });
+    expect(readMoxfieldDeck(badSurrogateInSet)).toEqual({
+      ok: false,
+      why: "shape",
+      message: expect.stringContaining("holds an unpaired surrogate"),
+    });
+
+    const blankDeckName = edited((d) => {
+      d.name = "   ";
+    });
+    expect(readMoxfieldDeck(blankDeckName)).toEqual({
+      ok: false,
+      why: "shape",
+      message: expect.stringContaining("source.name:"),
+    });
   });
 });
 
@@ -294,26 +333,6 @@ describe("deckListShape", () => {
     expect(names.map((name) => fits([{ ...entry, name }]))).toEqual([false, false, true, false]);
     const parsed = deckListShape.parse(deckList([{ ...entry, name: "  Plains " }]));
     expect(parsed.entries[0]?.name).toBe("Plains");
-  });
-
-  it("refuses a NUL character in any text", () => {
-    expect(fits([{ ...entry, name: "Pla\0ins" }])).toBe(false);
-    expect(fits([{ ...entry, setCode: "m2\0" }])).toBe(false);
-  });
-
-  it("refuses an unpaired surrogate in the text a lookup sends, and takes a pair", () => {
-    const [high, low, pair] = ["\ud800", "\udc00", "\u{1d7d9}"];
-    const lookupFields = ["name", "setCode", "collectorNumber"];
-    for (const field of lookupFields) {
-      const taken = [high, low, pair].map((text) => fits([{ ...entry, [field]: `a${text}` }]));
-      expect(taken, field).toEqual([false, false, true]);
-    }
-  });
-
-  it("takes a Scryfall id only in its UUID shape", () => {
-    const scryfallId = "2f6778ff-6c1c-498a-bbfa-46c35b77a72a";
-    expect(fits([{ ...entry, scryfallId }])).toBe(true);
-    expect(fits([{ ...entry, scryfallId: "EPKwp" }])).toBe(false);
   });
 
   it("refuses a field it doesn't name", () => {

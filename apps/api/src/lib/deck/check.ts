@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
 import { isTimedOut, readsBefore, type Db } from "@/db/query";
 import { countedShopsJson, readCountedShops, type FoundShop } from "@/db/shops";
-import { cardsStockJson, stockArrivals, type NoStockYet } from "@/db/stock";
+import { deckStockJson, stockArrivals, type NoStockYet } from "@/db/stock";
 import { readWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import { coverDeck, type DeckCover, type Need, type PrintingMode } from "./cover";
 import { includedSections, type DeckEntry, type DeckList, type OptionalSection } from "./deck-list";
@@ -72,9 +72,25 @@ export async function checkDeck(
   // sees its own writes.
   const written = writtenCards(counted);
   const basicLands = [...BASIC_LANDS].join(",");
-  const cardKeys = sql`ARRAY(SELECT DISTINCT card_key::uuid FROM written
-    WHERE card_key IS NOT NULL AND card_key <> ALL(string_to_array(${basicLands}, ',')))`;
-  const stockJson = cardsStockJson(cardKeys, { area, most: mostStockLines });
+  const quantities = counted.map(({ quantity }) => quantity).join(",");
+  const nonBasic = sql`card_key IS NOT NULL AND card_key <> ALL(string_to_array(${basicLands}, ','))`;
+  const qty = sql`(string_to_array(${quantities}, ',')::int[])[place + 1]`;
+  const stockJson = deckStockJson(
+    mode === "exact"
+      ? {
+          mode: "exact",
+          needed: sql`SELECT printing_id::uuid AS scryfall_id, sum(${qty})::bigint AS needed_qty
+            FROM written WHERE ${nonBasic} AND printing_id IS NOT NULL GROUP BY printing_id`,
+        }
+      : {
+          mode: "any",
+          needed: sql`SELECT card_key::uuid AS card_key, sum(${qty})::bigint AS needed_qty
+            FROM written WHERE ${nonBasic} GROUP BY card_key`,
+          requestedPrintings: sql`SELECT DISTINCT printing_id::uuid AS scryfall_id
+            FROM written WHERE ${nonBasic} AND printing_id IS NOT NULL`,
+        },
+    { area, most: mostStockLines },
+  );
   const shopsJson = countedShopsJson({ area });
   const answer = sql`(WITH written AS MATERIALIZED (${written})
     SELECT (SELECT COALESCE(json_agg(written ORDER BY place), '[]')::text FROM written) AS cards,

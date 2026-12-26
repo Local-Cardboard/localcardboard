@@ -2,9 +2,9 @@ import { sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import type { TagKind } from "@/lib/scryfall/shapes";
-import { TAG_FILES, type TagTally } from "@/lib/scryfall/tags";
+import { TAG_FILES, type TagRead, type TagTally } from "@/lib/scryfall/tags";
 import { count, countChanged, rows, type Db } from "./query";
-import type { StagingTable } from "./staging";
+import type { Stager, StagingTable } from "./staging";
 
 export const TAG_STAGING = {
   tags: {
@@ -12,7 +12,33 @@ export const TAG_STAGING = {
     columns: { id: "uuid", data: "jsonb" },
     primaryKey: "id",
   },
+  taggings: {
+    name: "scryfall_tagging_staging",
+    columns: { tag_id: "uuid", tagged: "uuid" },
+  },
 } as const satisfies Record<string, StagingTable>;
+
+/**
+ * Stages a tag file's taggings directly into `scryfall_tagging_staging` without JSONB
+ * pack/unpack, and stages each tag's metadata (without taggings) into `scryfall_tag_staging`.
+ */
+export async function stageTags(
+  stage: Stager,
+  tags: AsyncIterable<TagRead> | Iterable<TagRead>,
+): Promise<void> {
+  const tagRows: [string, string][] = [];
+  async function* taggingRows(): AsyncGenerator<[string, string]> {
+    for await (const tag of tags) {
+      const { taggings, ...meta } = tag;
+      tagRows.push([tag.id, JSON.stringify(meta)]);
+      for (let i = 0; i < taggings.length; i++) {
+        yield [tag.id, taggings[i]!];
+      }
+    }
+  }
+  await stage(TAG_STAGING.taggings, taggingRows());
+  await stage(TAG_STAGING.tags, tagRows);
+}
 
 async function tagsStoredAsOtherKind(
   db: Db,
@@ -34,23 +60,28 @@ async function keepSkippedTags(
   const ids = [...new Set(oddRecords.flatMap((odd) => (odd.id ? [odd.id] : [])))];
   if (ids.length === 0) return;
   const staging = sql.identifier(TAG_STAGING.tags.name);
+  const taggingStaging = sql.identifier(TAG_STAGING.taggings.name);
   const taggedColumn = sql.identifier(TAG_FILES[kind].taggedColumn);
   const skipped = sql.join(
     ids.map((id) => sql`${id}`),
     sql`, `,
   );
   await db.execute(sql`DELETE FROM ${staging} WHERE id IN (${skipped})`);
+  await db.execute(sql`DELETE FROM ${taggingStaging} WHERE tag_id IN (${skipped})`);
   await db.execute(sql`
     INSERT INTO ${staging} (id, data)
     SELECT t.id, jsonb_build_object(
              'id', t.id, 'kind', t.kind, 'slug', t.slug, 'label', t.label,
              'aliases', to_jsonb(t.aliases), 'description', t.description,
-             'parentIds', to_jsonb(t.parent_ids), 'childIds', to_jsonb(t.child_ids),
-             'taggings', COALESCE((SELECT jsonb_agg(g.${taggedColumn}) FROM tagging g
-                                   WHERE g.tag_id = t.id AND g.${taggedColumn} IS NOT NULL),
-                                  '[]'::jsonb))
+             'parentIds', to_jsonb(t.parent_ids), 'childIds', to_jsonb(t.child_ids))
     FROM tag t
     WHERE t.kind = ${kind} AND t.id IN (${skipped})`);
+  await db.execute(sql`
+    INSERT INTO ${taggingStaging} (tag_id, tagged)
+    SELECT g.tag_id, g.${taggedColumn}
+    FROM tagging g
+    JOIN tag t ON t.id = g.tag_id
+    WHERE t.kind = ${kind} AND t.id IN (${skipped}) AND g.${taggedColumn} IS NOT NULL`);
 }
 
 export type TagCounts = ReturnType<TagTally["summary"]> & {
@@ -81,7 +112,11 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
   await keepSkippedTags(tx, kind, tally.oddRecords);
 
   const staging = sql.identifier(TAG_STAGING.tags.name);
+  const taggingStaging = sql.identifier(TAG_STAGING.taggings.name);
   const taggedColumn = sql.identifier(TAG_FILES[kind].taggedColumn);
+  // One tag import saves at a time under LOCK TABLE tag; giving hash anti-joins enough
+  // work_mem avoids spilling tens of megabytes to temp files on the ~522k art taggings.
+  await tx.execute(sql`SET LOCAL work_mem = '64MB'`);
   const aliases = sql`ARRAY(SELECT a FROM jsonb_array_elements_text(s.data->'aliases') a
                             ORDER BY a COLLATE "C")`;
   const parentIds = sql`ARRAY(SELECT p::uuid FROM jsonb_array_elements_text(s.data->'parentIds') p
@@ -95,11 +130,7 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
            ${parentIds} AS parent_ids, ${childIds} AS child_ids
     FROM ${staging} s`);
 
-  await tx.execute(sql`
-    CREATE TEMPORARY TABLE scryfall_tagging_staged ON COMMIT DROP AS
-    SELECT s.id AS tag_id, x::uuid AS tagged
-    FROM ${staging} s, jsonb_array_elements_text(s.data->'taggings') x`);
-  await tx.execute(sql`ANALYZE scryfall_tagging_staged`);
+  await tx.execute(sql`ANALYZE ${taggingStaging}`);
 
   const tagsStored = await count(tx, sql`SELECT count(*) AS n FROM tag WHERE kind = ${kind}`);
   const taggingsStored = await count(
@@ -111,7 +142,7 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
     tx,
     sql`DELETE FROM tagging t
         WHERE t.${taggedColumn} IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM scryfall_tagging_staged s
+          AND NOT EXISTS (SELECT 1 FROM ${taggingStaging} s
                           WHERE s.tag_id = t.tag_id AND s.tagged = t.${taggedColumn})
         RETURNING 1`,
   );
@@ -151,7 +182,12 @@ export async function applyTags(tx: Db, options: ApplyTagsOptions): Promise<TagC
   const taggingsAdded = await countChanged(
     tx,
     sql`INSERT INTO tagging (tag_id, ${taggedColumn})
-        SELECT s.tag_id, s.tagged FROM scryfall_tagging_staged s
+        SELECT s.tag_id, s.tagged FROM ${taggingStaging} s
+        WHERE NOT EXISTS (
+          SELECT 1 FROM tagging t
+          WHERE t.tag_id = s.tag_id AND t.${taggedColumn} = s.tagged
+            AND t.${taggedColumn} IS NOT NULL
+        )
         ON CONFLICT (tag_id, ${taggedColumn}) WHERE ${taggedColumn} IS NOT NULL DO NOTHING
         RETURNING 1`,
   );

@@ -1,4 +1,5 @@
 import { type SQL, sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
 import fc from "fast-check";
 import postgres from "postgres";
@@ -414,7 +415,12 @@ describe.runIf(hasRealPostgres)("a shop's stock while a delivery is still being 
       arrivedAt: new Date(START + at),
       lines: every.slice(from, from + size),
     });
-    // Every row a write's statements look at, by running each a first time under EXPLAIN.
+    // Every row a write's statements look at, by running each explainable one under EXPLAIN.
+    const dialect = new PgDialect();
+    const isUtility = (query: SQL) =>
+      /^(?:CREATE\s+TEMP(?:ORARY)?|TRUNCATE|ANALYZE)\b/i.test(
+        dialect.sqlToQuery(query).sql.trimStart(),
+      );
     async function readBy(tx: Db, stock: ShopStock): Promise<number> {
       let read = 0;
       const counting = (real: Db): Db =>
@@ -425,8 +431,10 @@ describe.runIf(hasRealPostgres)("a shop's stock while a delivery is still being 
                 on.transaction((inner) => work(counting(inner)));
             if (key === "execute")
               return async (query: SQL) => {
-                const steps = await rolledBack(on, (inner) => stepsOf(inner, query));
-                read += steps.reduce((sum, step) => sum + rowsRead(step), 0);
+                if (!isUtility(query)) {
+                  const steps = await rolledBack(on, (inner) => stepsOf(inner, query));
+                  read += steps.reduce((sum, step) => sum + rowsRead(step), 0);
+                }
                 return on.execute(query);
               };
             return Reflect.get(on, key, receiver) as unknown;

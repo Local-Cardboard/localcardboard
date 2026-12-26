@@ -1,26 +1,46 @@
 import { and, getTableName, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
-import type {
-  DigitalPrinting,
-  PrintingTally,
-  ReadingCounts,
-  StagedPrinting,
+import {
+  knownPrintingEntry,
+  type DigitalPrinting,
+  type PrintingTally,
+  type ReadingCounts,
+  type ReadPrinting,
+  type SetCodes,
 } from "@/lib/scryfall/printings";
 import type { ScryfallSet } from "@/lib/scryfall/shapes";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { refreshCardNames } from "./card-names";
 import { newestSuccessWith, type ImportSave } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
-import { cardKeyword, cardPrinting, cardSet, cardType, digitalPrinting } from "./schema";
-import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
+import {
+  cardKeyword,
+  cardPrinting,
+  cardPrintingHash,
+  cardSet,
+  cardType,
+  digitalPrinting,
+} from "./schema";
+import {
+  copyFor,
+  insertRows,
+  type CopyLines,
+  type Stager,
+  type StagingRow,
+  type StagingTable,
+} from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
 
 export const SCRYFALL_STAGING = {
-  printings: {
-    name: "scryfall_printing_staging",
-    columns: { key: "uuid", data: "jsonb" },
-    primaryKey: "key",
+  seenKeys: {
+    name: "scryfall_seen_keys",
+    columns: { key: "uuid" },
+  },
+  changedPrintings: {
+    name: "scryfall_changed_printings",
+    columns: { key: "uuid", set_id: "uuid", data: "jsonb", source_hash: "text" },
+    storage: { data: "EXTERNAL" },
   },
   sets: {
     name: "scryfall_set_staging",
@@ -34,17 +54,7 @@ interface TableSpec {
   target: string;
   key: string;
   staging: string;
-  // Whether an update from the old row to the new gave it a finish it lacked.
-  gainedFinish?: string;
 }
-
-const PRINTING_TABLE: TableSpec = {
-  label: "printings",
-  target: "card_printing",
-  key: "scryfall_id",
-  staging: SCRYFALL_STAGING.printings.name,
-  gainedFinish: "NOT old.finishes @> new.finishes",
-};
 
 const SET_TABLE: TableSpec = {
   label: "sets",
@@ -82,14 +92,44 @@ export function newestAddingRun(db: Db): Promise<number> {
   );
 }
 
-export function stagePrintings(
-  stage: Stager,
-  printings: AsyncIterable<StagedPrinting>,
-): Promise<void> {
-  return stage(
-    SCRYFALL_STAGING.printings,
-    toRows(printings, (printing) => [printing.id, printing.json]),
+export async function loadKnownPrintingHashes(
+  db: Db,
+  setCodes?: SetCodes,
+): Promise<Map<string, string>> {
+  const stored = await rows<{ id: string; setId: string; hash: string }>(
+    db,
+    sql`SELECT ${cardPrintingHash.scryfallId}::text AS id,
+        ${cardPrintingHash.setId}::text AS "setId",
+        ${cardPrintingHash.sourceHash} AS hash
+      FROM ${cardPrintingHash}`,
   );
+  const known = new Map<string, string>();
+  for (const { id, setId, hash } of stored) {
+    const entry = knownPrintingEntry(setCodes?.get(setId) ?? "", hash);
+    if (entry !== undefined) known.set(id, entry);
+  }
+  return known;
+}
+
+function* keyRows(ids: readonly string[]): Generator<StagingRow> {
+  for (const id of ids) yield [id];
+}
+
+export async function stagePrintings(
+  stage: Stager,
+  printings: AsyncIterable<ReadPrinting>,
+): Promise<void> {
+  const seenIds: string[] = [];
+  async function* changedRows(): AsyncGenerator<StagingRow> {
+    for await (const printing of printings) {
+      seenIds.push(printing.id);
+      if (!("unchanged" in printing)) {
+        yield [printing.id, printing.setId, printing.json, printing.sourceHash];
+      }
+    }
+  }
+  await stage(SCRYFALL_STAGING.changedPrintings, changedRows());
+  await stage(SCRYFALL_STAGING.seenKeys, keyRows(seenIds));
 }
 
 export interface ScryfallSnapshot {
@@ -102,6 +142,7 @@ export async function saveSnapshot(
   tx: Db,
   snapshot: ScryfallSnapshot,
   { allowMissing }: { allowMissing: boolean },
+  copy: CopyLines | null | undefined = copyFor(tx),
 ): Promise<ImportSave<ScryfallCounts>> {
   const { cardFile } = snapshot;
   await insertRows(
@@ -114,10 +155,12 @@ export async function saveSnapshot(
 
   const brakeOverridden: BrakeShare[] = [];
   let gainedFinish = 0;
-  const merge = async (spec: TableSpec) => {
-    const counts = await mergeTable(tx, spec);
+  const checkBrake = (
+    label: string,
+    counts: TableCounts & { present: number; gainedFinish: number },
+  ) => {
     gainedFinish += counts.gainedFinish;
-    const share = { what: spec.label, wouldGo: counts.markedMissing, outOf: counts.present };
+    const share = { what: label, wouldGo: counts.markedMissing, outOf: counts.present };
     brakeOverridden.push(
       ...safetyBrake([{ limit: BRAKE_LIMITS.scryfall, shares: [share] }], { allowMissing }),
     );
@@ -125,8 +168,8 @@ export async function saveSnapshot(
     return { added, changed, markedMissing, returned };
   };
 
-  const sets = await merge(SET_TABLE);
-  const printings = cardFile ? await merge(PRINTING_TABLE) : null;
+  const sets = checkBrake(SET_TABLE.label, await mergeTable(tx, SET_TABLE));
+  const printings = cardFile ? checkBrake("printings", await mergePrintings(tx)) : null;
   const mergedChanges = [sets, printings].some(
     (table) => table && Object.values(table).some(Boolean),
   );
@@ -161,8 +204,10 @@ export async function saveSnapshot(
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
   };
-  await refreshCardNames(tx);
-  if (mergedChanges || setCodesUpdated > 0) return { counts, refresh: "full" };
+  if (mergedChanges || setCodesUpdated > 0) {
+    await refreshCardNames(tx, copy);
+    return { counts, refresh: "full" };
+  }
   for (const { before, after } of compare) {
     const differences = await count(
       tx,
@@ -182,20 +227,82 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
     isNull(cardPrinting.missingSince),
     inArray(cardPrinting.scryfallId, oddIds),
   );
-  const staging = sql.identifier(SCRYFALL_STAGING.printings.name);
+  const changed = sql.identifier(SCRYFALL_STAGING.changedPrintings.name);
+  const seen = sql.identifier(SCRYFALL_STAGING.seenKeys.name);
   const stagedOdd = inArray(sql.raw("key"), oddIds);
-  await db.execute(sql`DELETE FROM ${staging} WHERE ${stagedOdd}`);
+  await db.execute(sql`DELETE FROM ${changed} WHERE ${stagedOdd}`);
+  await db.execute(sql`DELETE FROM ${seen} WHERE ${stagedOdd}`);
   await db.execute(sql`
-    INSERT INTO ${staging} (key, data)
-    SELECT ${cardPrinting.scryfallId}, ${cardPrinting.data} FROM ${cardPrinting}
+    INSERT INTO ${seen} (key)
+    SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting}
     WHERE ${skippedAndPresent}`);
 }
 
 // The staged object, read out of the staging table once a row. card_printing works out
-// 61 columns from `data`, and each would decompress the staged object again, as the
-// staging table keeps a long one compressed and out of line, so a first load's insert
-// was four times slower (LOC-200). Deleting no keys hands back the same bytes.
+// 61 columns from `data`, and each would decompress the staged object again if `data`
+// were compressed and out of line (LOC-200). Deleting no keys hands back the same bytes.
 const STAGED_DATA = "s.data - '{}'::text[]";
+
+async function mergePrintings(
+  db: Db,
+): Promise<TableCounts & { present: number; gainedFinish: number }> {
+  const seen = SCRYFALL_STAGING.seenKeys.name;
+  const staged = SCRYFALL_STAGING.changedPrintings.name;
+
+  await db.execute(sql.raw(`ANALYZE ${seen}`));
+  await db.execute(sql.raw(`ANALYZE ${staged}`));
+
+  const present = await count(
+    db,
+    `SELECT count(*) AS n FROM card_printing WHERE missing_since IS NULL`,
+  );
+
+  const markedMissing = await countChanged(
+    db,
+    `UPDATE card_printing t SET missing_since = current_date
+     WHERE t.missing_since IS NULL
+       AND NOT EXISTS (SELECT 1 FROM ${seen} s WHERE t.scryfall_id = s.key) RETURNING 1`,
+  );
+
+  const [updated] = await rows<{ changed: number; gainedFinish: number }>(
+    db,
+    sql.raw(`WITH changed AS (
+       UPDATE card_printing t
+       SET data = ${STAGED_DATA}, updated_at = now()
+       FROM ${staged} s
+       WHERE t.scryfall_id = s.key AND t.data IS DISTINCT FROM s.data
+       RETURNING NOT old.finishes @> new.finishes AS gained)
+     SELECT count(*)::int AS changed, count(*) FILTER (WHERE gained)::int AS "gainedFinish"
+     FROM changed`),
+  );
+  const { changed, gainedFinish } = updated!;
+
+  const returned = await countChanged(
+    db,
+    `UPDATE card_printing t SET missing_since = NULL FROM ${seen} s
+     WHERE t.scryfall_id = s.key AND t.missing_since IS NOT NULL RETURNING 1`,
+  );
+
+  const added = await countChanged(
+    db,
+    `INSERT INTO card_printing (data)
+     SELECT ${STAGED_DATA} FROM ${staged} s
+     WHERE NOT EXISTS (SELECT 1 FROM card_printing t WHERE t.scryfall_id = s.key) RETURNING 1`,
+  );
+
+  // Record or refresh hashes in the side table so backfills and price-only changes
+  // never touch card_printing's heap pages or its 17 indexes.
+  await db.execute(
+    sql.raw(`INSERT INTO card_printing_hash (scryfall_id, set_id, source_hash)
+     SELECT s.key, s.set_id, s.source_hash FROM ${staged} s
+     ON CONFLICT (scryfall_id) DO UPDATE
+       SET set_id = EXCLUDED.set_id, source_hash = EXCLUDED.source_hash
+       WHERE card_printing_hash.set_id IS DISTINCT FROM EXCLUDED.set_id
+          OR card_printing_hash.source_hash IS DISTINCT FROM EXCLUDED.source_hash`),
+  );
+
+  return { added, changed, markedMissing, returned, present, gainedFinish };
+}
 
 async function mergeTable(
   db: Db,
@@ -232,7 +339,7 @@ async function mergeTable(
        UPDATE ${target} t SET data = ${STAGED_DATA}, updated_at = now()
        FROM ${staging} s
        WHERE ${keyMatch} AND t.data IS DISTINCT FROM s.data
-       RETURNING ${spec.gainedFinish ?? "false"} AS gained)
+       RETURNING false AS gained)
      SELECT count(*)::int AS changed, count(*) FILTER (WHERE gained)::int AS "gainedFinish"
      FROM changed`),
   );
@@ -260,12 +367,20 @@ async function takeCurrentSetCodes(db: Db): Promise<number> {
   const ofRenamedSet = (printing: typeof cardPrinting | typeof digitalPrinting) =>
     sql`${printing.setId} = ${cardSet.scryfallId} AND ${printing.setCode} <> ${cardSet.code}
       AND ${cardSet.missingSince} IS NULL`;
-  const paper = await countChanged(
+  const paper = await count(
     db,
-    sql`UPDATE ${cardPrinting}
-      SET data = jsonb_set(${cardPrinting.data}, '{set}', to_jsonb(${cardSet.code})), updated_at = now()
-      FROM ${cardSet}
-      WHERE ${ofRenamedSet(cardPrinting)} AND ${cardPrinting.missingSince} IS NULL RETURNING 1`,
+    sql`WITH updated AS (
+        UPDATE ${cardPrinting}
+        SET data = jsonb_set(${cardPrinting.data}, '{set}', to_jsonb(${cardSet.code})),
+          updated_at = now()
+        FROM ${cardSet}
+        WHERE ${ofRenamedSet(cardPrinting)} AND ${cardPrinting.missingSince} IS NULL
+        RETURNING ${cardPrinting.scryfallId}
+      ), cleared AS (
+        DELETE FROM ${cardPrintingHash}
+        WHERE ${cardPrintingHash.scryfallId} IN (SELECT scryfall_id FROM updated)
+      )
+      SELECT count(*)::int AS n FROM updated`,
   );
   const digital = await countChanged(
     db,

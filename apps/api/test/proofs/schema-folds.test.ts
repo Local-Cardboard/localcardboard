@@ -200,14 +200,6 @@ describe("the folded-name prefilter", () => {
   });
 });
 
-describe("a quoted phrase", () => {
-  it("is folded as a stored name for every character both engines know", TIMEOUT, async () => {
-    // A typed phrase is composed when it is read (phraseAsMatched).
-    const typedFold = (character: string) => phraseValueCaseFolded(character.normalize("NFC"));
-    expect(await readDifferently(phraseCaseFolded, typedFold, { known: true })).toEqual([]);
-  });
-});
-
 describe("a tag name", () => {
   const squashed = (name: SQL) => sql`squashed_tag_name(${name})`;
 

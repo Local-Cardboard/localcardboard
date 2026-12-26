@@ -15,9 +15,9 @@ def run(number, result="success", attempt=1, created="2026-12-10T12:00:00Z"):
                 display_title=UNTRUSTED)
 
 
-def job(number, result="success", attempt=1, name="CI"):
+def job(number, result="success", attempt=1, name="Checks"):
     return dict(id=number, name=name, conclusion=result, run_attempt=attempt, steps=[
-        dict(name="Test", conclusion=result),
+        dict(name="Lint", conclusion=result),
         dict(name="Audit dependencies", conclusion="skipped"),
     ])
 
@@ -73,21 +73,21 @@ class WeeklyHealth(unittest.TestCase):
         self.assertIn("[2](https://github.com/Local-Cardboard/localcardboard/actions/runs/2)", text)
         self.assertNotIn("/runs/3)", text)
         self.assertIn("| Runs (latest) | 1 | 1 | 0 | 1 | 0 | 0 |", text)
-        self.assertIn("| Test | 1 | 2 | 0 | 1 | 0 | 0 |", text)
+        self.assertIn("| Lint | 1 | 2 | 0 | 1 | 0 | 0 |", text)
         self.assertIn("| Audit dependencies | 0 | 0 | 0 | 0 | 4 | 0 |", text)
-        self.assertIn("| Lint | no data", text)
+        self.assertIn("| Typecheck | no data", text)
         self.assertNotIn(UNTRUSTED, text)
 
     def test_web_steps_are_separate_from_backend_checks(self):
         legacy = job(2)
         legacy["steps"] = []
         web = job(1, "failure")
-        web["steps"] = [dict(name="Test", conclusion="skipped")]
+        web["steps"] = [dict(name="Lint", conclusion="skipped")]
         for step in ("lint", "typecheck", "test", "build"):
             web["steps"].append(dict(name=f"Web {step}", conclusion="failure"))
             legacy["steps"].append(dict(name=f"Web {step} (warning)", conclusion="success"))
         text = health.report(NOW, "a" * 40, fixture([run(1, "failure"), run(2)], {1: [web], 2: [legacy]}))
-        self.assertIn("| Test | 0 | 0 | 0 | 0 | 1 | 0 |", text)
+        self.assertIn("| Lint | 0 | 0 | 0 | 0 | 1 | 0 |", text)
         for step in ("lint", "typecheck", "test", "build"):
             self.assertIn(f"| Web {step} | 0 | 1 | 0 | 0 | 0 | 0 |", text)
             self.assertIn(f"| Web {step} (warning) | 1 | 0 | 0 | 0 | 0 | 0 |", text)
@@ -98,7 +98,7 @@ class WeeklyHealth(unittest.TestCase):
         text = "\n".join(health.actions(api, "2026-12-07", "2026-12-13", lambda: next(ticks, 500)))
         self.assertIn("Runs observed: 101.", text)
         self.assertIn("100 left unread", text)
-        self.assertIn("| Test | 1 |", text)
+        self.assertIn("| Lint | 1 |", text)
 
     def test_unavailable_and_incomplete_responses(self):
         def api(path):
@@ -116,7 +116,7 @@ class WeeklyHealth(unittest.TestCase):
         self.assertIn("Missing run data", text)
         self.assertIn("Partial run list", text)
         self.assertIn("3 missing or incomplete", text)
-        self.assertIn("| Test | no data", text)
+        self.assertIn("| Typecheck | no data", text)
         self.assertNotIn(UNTRUSTED, text)
 
     def test_summary_receipt(self):

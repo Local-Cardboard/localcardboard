@@ -531,29 +531,46 @@ fn keeps_only_the_groups_a_back_reference_names() {
 }
 
 #[test]
-fn extracts_sound_oracle_requirements_and_start_prefixes() {
-    let words_of = |s: &str| -> Vec<String> {
-        let lower: String = s.chars().map(lower).collect();
-        lower
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-    let req_holds = |req: &OracleReq, text: &str| -> bool {
-        let words = words_of(text);
-        req.clauses.iter().all(|clause| {
-            clause.iter().any(|wm| match wm {
-                WordMatch::Exact(t) => words.iter().any(|w| w.as_bytes() == t.as_slice()),
-                WordMatch::Prefix(t) => words.iter().any(|w| w.as_bytes().starts_with(t)),
-                WordMatch::Suffix(t) => words.iter().any(|w| w.as_bytes().ends_with(t)),
-                WordMatch::Contains(t) => words
-                    .iter()
-                    .any(|w| w.as_bytes().windows(t.len()).any(|win| win == t.as_slice())),
-            })
-        })
-    };
+fn backref_prefilter_and_finite_expansion_compile_and_match() {
+    let finite = translate(r"(?in)(\{[WUBRG]\})\1\1", false).unwrap();
+    let exp = finite.expanded.as_ref().expect("finite expansion");
+    assert!(!exp.backtracking);
+    assert_eq!(exp.alt_literals.as_ref().map(Vec::len), Some(5));
+    let eng = Engine::compile(exp).unwrap();
+    assert!(eng.is_match(b"{W}{W}{W}").unwrap());
+    assert!(!eng.is_match(b"{W}{U}{W}").unwrap());
 
+    let alpha = translate(r"(?in)([a-z])\1\1", false).unwrap();
+    let exp_a = alpha.expanded.as_ref().expect("alpha expansion");
+    assert!(!exp_a.backtracking);
+    assert_eq!(exp_a.alt_literals.as_ref().map(Vec::len), Some(26));
+
+    for pat in [
+        r"(?in)([0-9]+)/([0-9]+).*\1/\2",
+        r"(?in)\m([a-z]{4,})\M.*\m\1\M",
+        r"(?in)(\w+) \1",
+    ] {
+        let t = translate(pat, false).unwrap();
+        let (pre, _) = t
+            .backref_prefilter_translated()
+            .unwrap_or_else(|| panic!("expected backref_prefilter for {pat}"));
+        let pre_eng = Engine::compile(&pre).unwrap_or_else(|e| {
+            panic!(
+                "prefilter failed to compile for {pat}: {e:?} ({})",
+                pre.source
+            )
+        });
+        assert!(matches!(pre_eng, Engine::Linear(_)));
+    }
+
+    // Catastrophic quantified capture group must NOT get expanded or prefiltered.
+    let cat = translate(r"(?in)(.|.)+\1xx?z", false).unwrap();
+    assert!(cat.expanded.is_none());
+    assert!(cat.backref_prefilter.is_none());
+}
+
+#[test]
+fn extracts_sound_required_runs_and_start_prefixes() {
     let samples = [
         "Draw a card.",
         "Whenever ~ enters tapped, draw two cards.",
@@ -566,12 +583,12 @@ fn extracts_sound_oracle_requirements_and_start_prefixes() {
         "dra",
         "token\nindestructible",
         "Lightning Bolt",
+        "lightning\nabzan",
         "Abzan Beastmaster",
         "craterhoof",
         "Æther Vial",
         "",
     ];
-
     let patterns = [
         r"(?in)draw.*card",
         r"(?in)(draw|exile|destroy)",
@@ -588,51 +605,94 @@ fn extracts_sound_oracle_requirements_and_start_prefixes() {
         r"(?in)^[a-c]",
         r"(?in)^a?b",
         r"(?in)^foo|bar",
+        r"(?in)^(a|l)",
+        r"(?in)^(?:|a)b",
+        r"(?in)^a{2}",
+        r"(?in)^$",
+        r"(?in)^\d|^[t-z]",
+        r"^Abzan",
+        r"\AL",
         r"(?q)draw a card",
     ];
     for pat in patterns {
         let t = translate(pat, false).unwrap();
         let eng = Engine::compile(&t).unwrap();
         for &text in &samples {
-            if eng.is_match(text.as_bytes()).unwrap() {
+            if !eng.is_match(text.as_bytes()).unwrap() {
+                continue;
+            }
+            let lowered = text.to_ascii_lowercase();
+            for clause in &t.required {
                 assert!(
-                    req_holds(&t.oracle_req, text),
-                    "false negative in oracle_req for {pat} on {text:?}: {:?}",
-                    t.oracle_req
+                    clause
+                        .iter()
+                        .any(|run| lowered.contains(std::str::from_utf8(run).unwrap())),
+                    "{pat} matches {text:?} without any of {clause:?}"
                 );
-                if let Some(sp) = &t.start_prefix
-                    && (!sp.line_anchor || !text.contains('\n'))
-                {
-                    let b = text.as_bytes()[0];
+            }
+            if let Some(sp) = &t.start_prefix
+                && (!sp.line_anchor || !text.contains('\n'))
+            {
+                let first = text.as_bytes().first().copied();
+                assert!(
+                    first
+                        .is_some_and(|b| b < 128
+                            && (sp.first_bytes[usize::from(b >> 6)] >> (b & 63)) & 1 == 1),
+                    "{pat} matches {text:?}, which doesn't start as {sp:?} says"
+                );
+                if let Some((prefix, icase)) = &sp.prefix {
+                    let start = text.as_bytes().get(..prefix.len());
                     assert!(
-                        b < 128 && (sp.first_bytes[(b >> 6) as usize] >> (b & 63)) & 1 == 1,
-                        "false negative in start_prefix for {pat} on {text:?}: {sp:?}"
+                        start.is_some_and(|start| if *icase {
+                            start.eq_ignore_ascii_case(prefix)
+                        } else {
+                            start == prefix
+                        }),
+                        "{pat} matches {text:?}, which doesn't start with {prefix:?}"
                     );
                 }
             }
         }
     }
 
-    // Check expected strong extractions.
-    let trample = translate(r"(?in)\ytrample\y", false).unwrap();
+    let prefix_of = |pat: &str| translate(pat, false).unwrap().start_prefix;
+    // A letter in any case doubles the ranges of texts to read, so only two are kept.
+    let any_case = prefix_of(r"(?in)^lightning").unwrap();
+    assert_eq!(any_case.prefix, Some((b"li".to_vec(), true)));
+    assert!(any_case.line_anchor);
+    let exact = prefix_of(r"^Lightning Bolt").unwrap();
+    assert_eq!(exact.prefix, Some((b"Lightnin".to_vec(), false)));
+    assert!(!exact.line_anchor);
+    assert!(!prefix_of(r"(?n)\Aa").unwrap().line_anchor);
+    let class = prefix_of(r"^[a-c]").unwrap();
+    assert_eq!(class.prefix, None);
+    assert_eq!(class.first_bytes, [0, 0b111 << (b'a' - 64)]);
     assert_eq!(
-        trample.oracle_req.clauses,
-        vec![vec![WordMatch::Exact(b"trample".to_vec())]]
+        prefix_of(r"^a(?=b)c").unwrap().prefix,
+        Some((b"a".to_vec(), false))
     );
-    let alt = translate(r"(?in)(draw|exile|destroy)", false).unwrap();
-    assert_eq!(alt.oracle_req.clauses.len(), 1);
-    assert_eq!(alt.oracle_req.clauses[0].len(), 3);
-    let neg = translate(r"(?in)^(?!.*creature).*draw", false).unwrap();
-    assert_eq!(
-        neg.oracle_req.clauses,
-        vec![vec![WordMatch::Contains(b"draw".to_vec())]]
-    );
-    let empty_alt = translate(r"(?in)draw|", false).unwrap();
-    assert!(empty_alt.oracle_req.is_empty());
-    let pfx = translate(r"(?in)^lightning", false).unwrap();
-    assert!(pfx.start_prefix.is_some());
-    let unanchored_alt = translate(r"(?in)^foo|bar", false).unwrap();
-    assert!(unanchored_alt.start_prefix.is_none());
+    // None where a branch isn't held to the start, may start with nothing, or looks around
+    // before its first character: that lookaround runs on every text, and must still run out
+    // of steps on one the prefix would skip.
+    for pat in [
+        r"^foo|bar",
+        r"a^b",
+        r"^a?b",
+        r"^(?:|a)b",
+        r"^$",
+        r"^.a",
+        r"^é",
+        r"^[^a]",
+        r"^[[:alpha:]]",
+        r"^(?=a)a",
+        r"(?=a)^a",
+        r"^(?!b)a",
+        r"^\ma",
+        r"^(?=(?:.|.)+xx?z)q",
+        r"(?q)^a",
+    ] {
+        assert_eq!(prefix_of(pat), None, "{pat}");
+    }
 }
 
 #[test]
