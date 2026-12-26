@@ -21,7 +21,6 @@ import { PRINTING_MODES } from "./cover";
 import { OPTIONAL_SECTIONS, type DeckEntry, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
 import {
-  acceptsGzip,
   answerOnce,
   isKnownSubmission,
   jsonReply,
@@ -461,6 +460,5 @@ export async function answerDeck(
   return answerOnce(body.bytes, request.signal, checkSubmission, limits, {
     submission,
     onReuse: releaseReserved,
-    acceptsGzip: acceptsGzip(request.headers.get("accept-encoding")),
   });
 }
