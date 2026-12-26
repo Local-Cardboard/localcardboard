@@ -278,7 +278,7 @@ impl OracleReq {
             }
             let left_delim = start > 0;
             let right_delim = i < bytes.len();
-            let tok = bytes[start..i].to_vec();
+            let tok: Vec<u8> = bytes[start..i].iter().map(u8::to_ascii_lowercase).collect();
             let wm = match (left_delim, right_delim) {
                 (true, true) => WordMatch::Exact(tok),
                 (true, false) => WordMatch::Prefix(tok),
@@ -1788,11 +1788,13 @@ impl fancy_regex::Input for Timed<'_> {
 }
 
 const TRANSLATE_CACHE_CAP: usize = 256;
+const TRANSLATE_CACHE_MAX_PATTERN_BYTES: usize = 512;
 const ENGINE_CACHE_CAP: usize = 128;
-/// Cap on estimated program bytes for a compiled engine to be kept in the shared LRU cache,
-/// keeping memory strictly bounded on the 8 GiB server budget.
+/// Cap on estimated program bytes, sub-engine count, and lazy DFA size for a compiled engine
+/// kept in the shared LRU cache, keeping worst-case cache memory strictly bounded on 8 GiB hosts.
 const ENGINE_CACHE_MAX_BYTES: usize = 256 << 10;
-const ENGINE_CACHE_MAX_ENGINES: usize = 4;
+const ENGINE_CACHE_MAX_ENGINES: usize = 2;
+const ENGINE_CACHE_DFA_SIZE_LIMIT: usize = 512 << 10;
 
 struct LruCache<K, V> {
     cap: usize,
@@ -1853,6 +1855,9 @@ static ENGINE_CACHE: LazyLock<Mutex<LruCache<EngineKey, CachedEngine>>> =
 pub fn translate_cached(pattern: &str, icase: bool) -> Result<Arc<Translated>, Problem> {
     if pattern.len() > MAX_PATTERN_BYTES {
         return Err(COMPLEX);
+    }
+    if pattern.len() > TRANSLATE_CACHE_MAX_PATTERN_BYTES {
+        return translate(pattern, icase).map(Arc::new);
     }
     let key = (pattern.to_owned(), icase);
     {
@@ -1920,7 +1925,12 @@ impl Engine {
         let cacheable = parts.engines.len() <= ENGINE_CACHE_MAX_ENGINES
             && parts.estimated_bytes() <= ENGINE_CACHE_MAX_BYTES;
         let limits = budget.take(parts.clone())?;
-        let engine = Arc::new(Self::build(t, limits.size, limits.dfa_size)?);
+        let dfa_size = if cacheable && limits.size == SIZE_LIMIT {
+            limits.dfa_size.min(ENGINE_CACHE_DFA_SIZE_LIMIT)
+        } else {
+            limits.dfa_size
+        };
+        let engine = Arc::new(Self::build(t, limits.size, dfa_size)?);
         if cacheable && limits.size == SIZE_LIMIT {
             let mut cache = ENGINE_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
             cache.insert(

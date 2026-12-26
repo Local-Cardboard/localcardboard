@@ -653,3 +653,80 @@ fn lru_cache_evicts_at_capacity_and_shared_compile_respects_budget() {
     assert!(Arc::ptr_eq(&e1, &e2));
     assert_eq!(problem(r"(?in)draw.*card"), None);
 }
+
+#[test]
+fn lru_cache_stays_bounded_under_adversarial_flood_and_enforces_budget() {
+    use std::thread;
+
+    // 4 concurrent threads flooding 400 distinct patterns (> caps) plus oversized patterns.
+    let handles: Vec<_> = (0..4)
+        .map(|tid| {
+            thread::spawn(move || {
+                for i in 0..100 {
+                    let pat = format!(r"(?in)word{tid}_{i}.*(?:draw|exile)");
+                    let t = translate_cached(&pat, false).unwrap();
+                    let _ = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+                }
+                // Oversized pattern (> TRANSLATE_CACHE_MAX_PATTERN_BYTES) compiles without entering translate cache.
+                let long_pat = format!(
+                    "(?in){}",
+                    "a".repeat(TRANSLATE_CACHE_MAX_PATTERN_BYTES + 32)
+                );
+                let t = translate_cached(&long_pat, false).unwrap();
+                let _ = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let t_len = TRANSLATE_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entries
+        .len();
+    let e_len = ENGINE_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entries
+        .len();
+    assert!(
+        t_len <= TRANSLATE_CACHE_CAP,
+        "TRANSLATE_CACHE exceeded cap: {t_len} > {TRANSLATE_CACHE_CAP}"
+    );
+    assert!(
+        e_len <= ENGINE_CACHE_CAP,
+        "ENGINE_CACHE exceeded cap: {e_len} > {ENGINE_CACHE_CAP}"
+    );
+
+    // Per-search Budget must still reject once exhausted, even when every compile hits ENGINE_CACHE.
+    let t = translate_cached(r"(?in)\w{10}draw", false).unwrap();
+    let _warm = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+    let mut shared_budget = Budget::default();
+    let mut plain_budget = Budget::default();
+    let mut shared_ok = 0usize;
+    let mut plain_ok = 0usize;
+    for _ in 0..2000 {
+        if Engine::compile_within_shared(&t, &mut shared_budget).is_ok() {
+            shared_ok += 1;
+        } else {
+            break;
+        }
+    }
+    for _ in 0..2000 {
+        if Engine::compile_within(&t, &mut plain_budget).is_ok() {
+            plain_ok += 1;
+        } else {
+            break;
+        }
+    }
+    assert!(
+        shared_ok > 0 && shared_ok < 2000,
+        "budget never exhausted: {shared_ok}"
+    );
+    assert_eq!(
+        shared_ok, plain_ok,
+        "cached compile must enforce identical Budget limits"
+    );
+}

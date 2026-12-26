@@ -2076,4 +2076,444 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn oracle_prefilter_and_start_prefix_match_brute_force_on_diverse_corpus() {
+        use crate::intern::Interner;
+        use crate::laws::random;
+
+        // Diverse corpus: multi-face/split/DFC cards (with terms split across faces), Unicode
+        // diacritics & case-folding (ß, İ, K, ſ, é, combining marks, Æ, U+2212 minus), tilde
+        // cards with commas/punctuation/long names, underscores, multiline text, and nulls.
+        // Each entry: (name, oracle_faces, tilde_faces)
+        type CorpusRow<'a> = (&'a str, Option<&'a [&'a str]>, Option<&'a [&'a str]>);
+        let templates: &[CorpusRow<'_>] = &[
+            (
+                "Abzan Guide",
+                Some(&["Draw a card."]),
+                Some(&["Draw a card."]),
+            ),
+            (
+                "Azorius Guildgate",
+                Some(&["Azorius Guildgate enters tapped.\n{T}: Add {W} or {U}."]),
+                Some(&["~ enters tapped.\n{T}: Add {W} or {U}."]),
+            ),
+            (
+                "Alirios, Enraptured",
+                Some(&["Alirios enters tapped.\nAlirios, Enraptured doesn't untap."]),
+                Some(&["~ enters tapped.\n~ doesn't untap."]),
+            ),
+            (
+                "Urza's Saga",
+                Some(&["Urza's Saga's chapter triggers.\n{T}: Add {C}."]),
+                Some(&["~'s chapter triggers.\n{T}: Add {C}."]),
+            ),
+            (
+                "+2 Mace",
+                Some(&["Equip +2 Mace {3}.\nEquipped creature gets +2/+2."]),
+                Some(&["Equip ~ {3}.\nEquipped creature gets +2/+2."]),
+            ),
+            (
+                "Split // Card",
+                Some(&[
+                    "When Split enters",
+                    "the battlefield, exile target creature.",
+                ]),
+                Some(&["When ~ enters", "the battlefield, exile target creature."]),
+            ),
+            (
+                "DFC Front // DFC Back",
+                Some(&[
+                    "Draw two cards, then discard a card.",
+                    "Whenever this creature attacks, create a token with indestructible.",
+                ]),
+                Some(&[
+                    "Draw two cards, then discard a card.",
+                    "Whenever ~ attacks, create a token with indestructible.",
+                ]),
+            ),
+            (
+                "Blighted Woodland",
+                Some(&["Target creature gets \u{2212}1/\u{2212}1 until end of turn."]),
+                Some(&["Target creature gets \u{2212}1/\u{2212}1 until end of turn."]),
+            ),
+            (
+                "Unicode Case \u{0130}stanbul",
+                Some(&[
+                    "\u{212a}night with \u{17f}torm and \u{0130}nk, stra\u{00df}e, caf\u{00e9}, \u{00e9}draw.",
+                ]),
+                Some(&[
+                    "\u{212a}night with \u{17f}torm and \u{0130}nk, stra\u{00df}e, caf\u{00e9}, \u{00e9}draw.",
+                ]),
+            ),
+            (
+                "\u{00c6}ther Vial",
+                Some(&["foo_bar bar_baz foo\u{0301} trample strample\nindestructible"]),
+                Some(&["foo_bar bar_baz foo\u{0301} trample strample\nindestructible"]),
+            ),
+            (
+                "Craterhoof Behemoth",
+                Some(&["Trample\nHaste\nWhen Craterhoof Behemoth enters, creatures get +X/+X."]),
+                Some(&["Trample\nHaste\nWhen ~ enters, creatures get +X/+X."]),
+            ),
+            (
+                "a_card_lower",
+                Some(&[" aaaa \na ba b\ndra\nDestroy all artifacts."]),
+                Some(&[" aaaa \na ba b\ndra\nDestroy all artifacts."]),
+            ),
+            (
+                "Lightning Bolt",
+                Some(&["Lightning Bolt deals 3 damage to any target."]),
+                Some(&["~ deals 3 damage to any target."]),
+            ),
+            ("1996 World Champion", Some(&[""]), Some(&[""])),
+            ("Vanilla", Some(&[]), Some(&[])),
+            ("NullOracle", None, None),
+        ];
+
+        let build = |with_name_newline: bool| {
+            let n = 160; // > 64 so oracle prefilter always activates on full & partial doms
+            let (mut card, stock) = blank_sections(n);
+            let (mut strings, mut tuples) = (Strings::default(), Interner::default());
+            for i in 0..n {
+                let (name, oracle, tilde) = templates[i % templates.len()];
+                let name_owned;
+                let name_str = if with_name_newline && i % templates.len() == 0 {
+                    name_owned = format!("{name}\nlightning line");
+                    name_owned.as_str()
+                } else {
+                    name
+                };
+                card.p_name[i] = strings.intern(name_str);
+                if let Some(faces) = oracle {
+                    let ids: Vec<i32> = faces.iter().map(|s| strings.intern(s)).collect();
+                    card.p_f_oracle[i] = tuples.intern(&ids) as i32;
+                }
+                if let Some(faces) = tilde {
+                    let ids: Vec<i32> = faces.iter().map(|s| strings.intern(s)).collect();
+                    card.p_f_tilde[i] = tuples.intern(&ids) as i32;
+                }
+            }
+            let new_id = put_strings(&mut card, strings);
+            remap(&mut card.p_name, &new_id);
+            (card.tup_items, card.tup_off) = tuples.into_parts();
+            remap(&mut card.tup_items, &new_id);
+            open(card, stock)
+        };
+
+        let (_dir, loaded) = build(false);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let mut q = Q::new(
+            &loaded,
+            &c,
+            &s,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(60)),
+        )
+        .unwrap();
+        let all = q.all();
+        let mut partial = q.zeros();
+        for i in (0..q.n).filter(|i| i % 3 != 1) {
+            set(&mut partial, i);
+        }
+
+        // 1. Hand-crafted tricky ILIKE patterns (phrases, punctuation, Unicode, minus, tilde)
+        let ilike_patterns = [
+            "",
+            " ",
+            "draw",
+            "draw a card",
+            "enters the battlefield",
+            "{t}:",
+            "-1/-1",
+            "~ enters tapped",
+            "~'s",
+            "whenever ~ attacks",
+            "equip ~",
+            "knight",
+            "storm",
+            "ink",
+            "straße",
+            "café",
+            "édraw",
+            "foo_bar",
+            "trample",
+            "a ba b",
+            "missing phrase",
+            "---",
+        ];
+        for pat in ilike_patterns {
+            for col_name in ["fOracle", "fTilde"] {
+                for minus in [false, true] {
+                    let m_json = json!({ "k": "ilike", "s": pat, "minus": minus });
+                    let op = Op::read(&q, &json!({ "op": "faces", "col": col_name, "m": m_json }))
+                        .unwrap();
+                    let Op::Faces { col, at, m } = &op else {
+                        unreachable!()
+                    };
+                    for want in [true, false] {
+                        for dom in [&all, &partial] {
+                            let fast = bits::both(&eval_op(&mut q, &op, dom, want).unwrap(), dom);
+                            let scan = eval_faces_scan(&mut q, col, *at, m, dom, want).unwrap();
+                            assert_eq!(
+                                fast, scan,
+                                "ilike mismatch col={col_name} pat={pat:?} minus={minus} want={want}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Randomized + adversarial regex fuzzing across fOracle, fTilde, and name
+        let prefixes = ["", "(?i)", "(?c)", "(?in)", "(?m)", "(?s)", "(?q)"];
+        let atoms = [
+            "draw",
+            "card",
+            "enters",
+            "battlefield",
+            "trample",
+            "exile",
+            "destroy",
+            "a",
+            "t",
+            "1",
+            "~",
+            " ",
+            "-",
+            "_",
+            "foo",
+            "bar",
+            "knight",
+            "storm",
+            "ink",
+            "café",
+            "straße",
+            "\\y",
+            "\\m",
+            "\\M",
+            "\\s",
+            "\\w",
+            "\\W",
+            "\\d",
+            ".",
+            "^",
+            "$",
+            "\\A",
+            "\\Z",
+            "[a-c]",
+            "[A-Z]",
+            "[^a]",
+            "[aé]",
+            "(?=card)",
+            "(?!creature)",
+            "(?<=draw )",
+            "(?<!str)",
+        ];
+        let quants = ["", "", "", "?", "*", "+", "{0,2}", "{1,2}", "{0}", "{2}"];
+        let mut next = random(0xC0DE_5EED);
+        let mut pick = |len: usize| (next() as usize) % len;
+        let scale = std::env::var("LCB_PROPERTY_SCALE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+            .clamp(1, 20);
+        let fuzz_count = 180 * scale;
+
+        let mut regexes: Vec<String> = vec![
+            r"(?in)^a".into(),
+            r"(?in)^lightning".into(),
+            r"(?in)^[a-c]".into(),
+            r"(?c)^a".into(),
+            r"(?c)^A".into(),
+            r"(?in)^a?b".into(),
+            r"(?in)^a*b".into(),
+            r"(?in)^(?:a|b)".into(),
+            r"(?in)^(?:|a)b".into(),
+            r"(?in)^((?:)a)".into(),
+            r"(?in)^foo|bar".into(),
+            r"(?in)^a{0}b".into(),
+            r"(?in)^ab{0}c".into(),
+            r"(?in)^a{2}".into(),
+            r"(?in)^(?<=x)a".into(),
+            r"(?in)^(?=a)a".into(),
+            r"(?in)^$".into(),
+            r"(?in)\ytrample\y".into(),
+            r"(?in)\yfoo\y".into(),
+            r"(?in)\ydraw".into(),
+            r"(?in)draw\y".into(),
+            r"(?in)draw?".into(),
+            r"(?in) a+ ".into(),
+            r"(?in)(a b)+".into(),
+            r"(?in)(draw|exile|destroy)".into(),
+            r"(?in)(draw|)".into(),
+            r"(?in)(?<=draw ).*card".into(),
+            r"(?in)^(?!.*creature).*draw".into(),
+            r"(?in)(draw).*\1".into(),
+            r"(?in)(\w+)\s+\1".into(),
+            r"(?in)foo\u{212a}bar".into(),
+            r"(?in)café".into(),
+            r"(?in)édraw".into(),
+            r"(?in)\y_".into(),
+            r"(?q)enters the battlefield".into(),
+            r"(?q)^a".into(),
+            r"(?s)^abzan".into(),
+            r"(?m)^indestructible".into(),
+        ];
+        for _ in 0..fuzz_count {
+            let pfx = prefixes[pick(prefixes.len())];
+            let kind = pick(5);
+            let body = match kind {
+                0 => {
+                    // Sequence of 2-4 atoms with optional quantifiers
+                    let len = 2 + pick(3);
+                    let mut s = String::new();
+                    for _ in 0..len {
+                        let a = atoms[pick(atoms.len())];
+                        s.push_str(a);
+                        if !matches!(
+                            a,
+                            "\\y"
+                                | "\\m"
+                                | "\\M"
+                                | "^"
+                                | "$"
+                                | "\\A"
+                                | "\\Z"
+                                | "(?=card)"
+                                | "(?!creature)"
+                                | "(?<=draw )"
+                                | "(?<!str)"
+                        ) {
+                            s.push_str(quants[pick(quants.len())]);
+                        }
+                    }
+                    s
+                }
+                1 => {
+                    // Alternation of 2-3 branches
+                    let a = atoms[pick(atoms.len())];
+                    let b = atoms[pick(atoms.len())];
+                    if pick(4) == 0 {
+                        format!("({a}|{b}|)")
+                    } else {
+                        let c = atoms[pick(atoms.len())];
+                        format!("({a}|{b}|{c})")
+                    }
+                }
+                2 => {
+                    // Anchored prefix variant
+                    let anchor = if pick(2) == 0 { "^" } else { "\\A" };
+                    let a = atoms[pick(atoms.len())];
+                    let q = quants[pick(quants.len())];
+                    let b = atoms[pick(atoms.len())];
+                    format!("{anchor}{a}{q}{b}")
+                }
+                3 => {
+                    // Lookaround + literal
+                    let la = ["(?=", "(?!", "(?<=", "(?<!"][pick(4)];
+                    let inner = atoms[pick(15)];
+                    let rest = atoms[pick(15)];
+                    format!("{la}{inner}).*{rest}")
+                }
+                _ => {
+                    // Grouped repeat
+                    let a = atoms[pick(18)];
+                    let b = atoms[pick(18)];
+                    let q = quants[pick(quants.len())];
+                    format!("(?:{a} {b}){q}")
+                }
+            };
+            regexes.push(format!("{pfx}{body}"));
+        }
+
+        for pat in &regexes {
+            // Only test valid patterns that PostgreSQL/regex_engine accepts.
+            if crate::regex_engine::translate(pat, false).is_err() {
+                continue;
+            }
+            // Each pattern is an independent search with its own per-search pattern budget.
+            q.clock = Clock::new(Duration::from_secs(60));
+            let icase = pick(2) == 0;
+            let minus = pick(2) == 0;
+            let m_json = json!({ "k": "re", "src": pat, "icase": icase, "minus": minus });
+            for col_name in ["fOracle", "fTilde"] {
+                let op =
+                    Op::read(&q, &json!({ "op": "faces", "col": col_name, "m": m_json })).unwrap();
+                let Op::Faces { col, at, m } = &op else {
+                    unreachable!()
+                };
+                for want in [true, false] {
+                    let fast = bits::both(&eval_op(&mut q, &op, &all, want).unwrap(), &all);
+                    let scan = eval_faces_scan(&mut q, col, *at, m, &all, want).unwrap();
+                    assert_eq!(
+                        fast, scan,
+                        "regex face mismatch col={col_name} pat={pat:?} icase={icase} minus={minus} want={want}"
+                    );
+                }
+            }
+            let name_op = Op::read(
+                &q,
+                &json!({ "op": "strcol", "col": "name", "m": { "k": "re", "src": pat, "icase": icase, "minus": false } }),
+            )
+            .unwrap();
+            let Op::StrCol { m, .. } = &name_op else {
+                unreachable!()
+            };
+            for want in [true, false] {
+                let fast = bits::both(&eval_op(&mut q, &name_op, &all, want).unwrap(), &all);
+                let need = marked(c.p_name, &all, q.strings());
+                let val = matching(&mut q, &need, m).unwrap();
+                let scan = each(q.w, q.clock.deadline(), &all, want, |i| {
+                    Ok(of_id(c.p_name[i], |id| get(&val, id)))
+                })
+                .unwrap();
+                assert_eq!(
+                    fast, scan,
+                    "regex name mismatch pat={pat:?} icase={icase} want={want}"
+                );
+            }
+        }
+
+        // 3. Snapshot WITH newlines in `p_name`: multiline `(?in)^lightning` must NOT miss lines after `\n`!
+        let (_dir_nl, loaded_nl) = build(true);
+        let (c_nl, s_nl) = (loaded_nl.card_view(), loaded_nl.stock());
+        let mut q_nl = Q::new(
+            &loaded_nl,
+            &c_nl,
+            &s_nl,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(30)),
+        )
+        .unwrap();
+        let all_nl = q_nl.all();
+        for pat in [
+            r"(?in)^lightning",
+            r"(?m)^lightning",
+            r"(?s)^lightning",
+            r"\Aabzan",
+        ] {
+            let op = Op::read(
+                &q_nl,
+                &json!({ "op": "strcol", "col": "name", "m": { "k": "re", "src": pat, "icase": false, "minus": false } }),
+            )
+            .unwrap();
+            let Op::StrCol { m, .. } = &op else {
+                unreachable!()
+            };
+            for want in [true, false] {
+                let fast = bits::both(&eval_op(&mut q_nl, &op, &all_nl, want).unwrap(), &all_nl);
+                let need = marked(c_nl.p_name, &all_nl, q_nl.strings());
+                let val = matching(&mut q_nl, &need, m).unwrap();
+                let scan = each(q_nl.w, q_nl.clock.deadline(), &all_nl, want, |i| {
+                    Ok(of_id(c_nl.p_name[i], |id| get(&val, id)))
+                })
+                .unwrap();
+                assert_eq!(
+                    fast, scan,
+                    "multiline name mismatch pat={pat:?} want={want}"
+                );
+            }
+        }
+    }
 }
