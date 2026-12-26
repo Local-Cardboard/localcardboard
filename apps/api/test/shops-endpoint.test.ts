@@ -332,7 +332,7 @@ describe("GET /api/shops", () => {
           await session`LOCK TABLE ${session(table)} IN ACCESS EXCLUSIVE MODE`;
           const start = performance.now();
           const asked = answerShops(database.db, request(""), wednesdayAfternoon, {
-            timeLimitMs: 200,
+            timeLimitMs: 75,
           });
           // Without a limit the read would wait for this lock, and the lock for the read.
           const { response, late } = await Promise.race([

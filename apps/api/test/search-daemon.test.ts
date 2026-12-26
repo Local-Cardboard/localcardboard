@@ -433,7 +433,7 @@ describe("with a daemon that takes requests and never answers", () => {
   it("doesn't fall back when LCB_SEARCH_FALLBACK is off", async () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     await withSilentDaemon(undefined, async () => {
-      await expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(
+      await expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 200)).rejects.toThrow(
         /^the search daemon didn't send its tables in \d+ ms$/,
       );
     });
@@ -445,7 +445,7 @@ describe("with a daemon that takes requests and never answers", () => {
       });
       await Promise.all([
         expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer),
-        expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(didntAnswer),
+        expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 200)).rejects.toThrow(didntAnswer),
       ]);
     });
   }, 15_000);

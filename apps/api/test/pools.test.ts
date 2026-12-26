@@ -724,7 +724,8 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
     return GET(new Request(url, { headers: { "User-Agent": BROWSER } }));
   };
 
-  // Each gets a second, and Postgres a quarter more to say it ran out.
+  // Each gets a second, and Postgres a quarter more to say it ran out. The sockets run on real
+  // time.
   it.each([
     { asked: "the shop list", ask: listed, freezeAt: "AS shops", during: 503, after: 200 },
     { asked: "a shop link", ask: visited, freezeAt: "website", during: 503, after: 302 },
@@ -735,17 +736,20 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
       expect((await asked.ask()).status).toBe(asked.after);
       await closeDbs(); // A new connection sends each statement's text again.
       relay.freezeAt = asked.freezeAt;
-      const started = performance.now();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       // The second needs the same connection.
-      const answers = await Promise.all([asked.ask(), asked.ask()]);
-      expect(relay.frozen).toBe(true);
-      expect(performance.now() - started).toBeLessThan(2_000);
+      const both = Promise.all([asked.ask(), asked.ask()]);
+      while (!relay.frozen) await delay(1);
+      await vi.advanceTimersByTimeAsync(1_300);
+      const answers = await both;
       expect(answers.map(({ status }) => status)).toEqual([asked.during, asked.during]);
+      vi.useRealTimers();
       relay.thaw();
       const back = performance.now();
       expect((await asked.ask()).status).toBe(asked.after);
       expect(performance.now() - back).toBeLessThan(500);
     } finally {
+      vi.useRealTimers();
       await relay.close();
     }
   });

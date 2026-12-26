@@ -1303,8 +1303,11 @@ describe.skipIf(gate.skip)("the snapshot builder's database", () => {
       const query = [server, user, database].flatMap((part) => part.query ?? []).join("&");
       const url = `postgresql://${user.at ?? ""}${server.at ?? ""}${database.at ?? ""}?${query}`;
       const settings = { ...server.settings, ...user.settings, ...database.settings };
-      const { said, ...asked } = await postgres.targets(url, settings);
-      if (server.takes && user.takes && database.takes) {
+      const taken = server.takes && user.takes && database.takes;
+      // What the site and the imports make of an address the builder refuses doesn't matter.
+      const others = taken ? undefined : [];
+      const { said, ...asked } = await postgres.targets(url, settings, others);
+      if (taken) {
         const target = { server: server.takes, user: user.takes, database: database.takes };
         const all = { builder: target, site: target, imports: target };
         expect({ url, settings, ...asked }).toEqual({ url, settings, ...all });
@@ -1344,7 +1347,7 @@ describe.skipIf(gate.skip)("the snapshot builder's database", () => {
       undefined,
     ],
   ])("is the site's when %s", async (_, given, target) => {
-    const { builder, site } = await postgres.targets(given(postgres.port));
+    const { builder, site } = await postgres.targets(given(postgres.port), {}, ["site"]);
     expect({ builder, site }).toEqual({ builder: target, site: target });
   });
 });

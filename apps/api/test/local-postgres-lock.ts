@@ -87,11 +87,13 @@ export async function acquireSharedPostgresLock({
   base,
   whenAlone,
   lockPath = DEFAULT_LOCK_PATH,
+  retryMs = 1_000,
 }: {
   runs: number;
   base: string;
   whenAlone: () => Promise<void>;
   lockPath?: string;
+  retryMs?: number;
 }) {
   const held: Awaited<ReturnType<typeof acquireMachineLock>>[] = [];
   const release = async () => {
@@ -132,7 +134,7 @@ export async function acquireSharedPostgresLock({
       if (!waited) {
         process.stderr.write(`Waiting for one of ${runs} places for test runs on local Postgres\n`);
       }
-      await setTimeout(1_000);
+      await setTimeout(retryMs);
     }
   } catch (error) {
     await release();

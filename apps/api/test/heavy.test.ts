@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -36,8 +36,22 @@ describe.runIf(canQueue)("the heavy queue", () => {
 
   it("runs two commands at a time and passes on how each ended", async () => {
     writeFileSync(log, "");
+    // The queue looks for a free slot every 2 s.
+    const bin = join(folder, "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "sleep"),
+      '#!/bin/sh\n[ "$1" = 2 ] && set -- 0.05\nPATH=${PATH#*:} exec sleep "$@"\n',
+      { mode: 0o755 },
+    );
+    const PATH = `${bin}:${process.env.PATH}`;
     const job = (status: number) =>
-      heavy("sh", "-c", `echo start >>"$LOG"; sleep 0.3; echo end >>"$LOG"; exit ${status}`);
+      heavyWith(
+        { PATH },
+        "sh",
+        "-c",
+        `echo start >>"$LOG"; sleep 0.3; echo end >>"$LOG"; exit ${status}`,
+      );
     expect(await Promise.all([job(0), job(3), job(75)])).toEqual([0, 3, 75]);
     const events = readFileSync(log, "utf8").trim().split("\n");
     expect(events.filter((event) => event === "start")).toHaveLength(3);
