@@ -747,6 +747,18 @@ export const digitalPrinting = pgTable(
   (table) => [index("digital_printing_oracle_id_idx").on(table.oracleId)],
 );
 
+// Hash of the Scryfall card-file line and set-code override that last produced each
+// paper printing, plus its tally metadata, so unchanged printings skip validation and
+// staging on later runs. Kept beside card_printing so backfilling or refreshing hashes
+// never rewrites card_printing's packed heap pages or its 17 GIN and B-tree indexes.
+export const cardPrintingHash = pgTable("card_printing_hash", {
+  scryfallId: uuid("scryfall_id")
+    .primaryKey()
+    .references(() => cardPrinting.scryfallId, { onDelete: "cascade" }),
+  setId: uuid("set_id").notNull(),
+  sourceHash: text("source_hash").notNull(),
+});
+
 // The types in Scryfall's type catalogs (/catalog/card-types, supertypes, creature-types
 // and the rest), which t: matches only whole: t:land doesn't find a Lander, t:legend
 // finds Legendary (research note §2, "t: and the types Scryfall knows"). Each run of

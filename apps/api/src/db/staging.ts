@@ -9,6 +9,7 @@ export interface StagingTable {
   name: string;
   columns: Readonly<Record<string, string>>;
   primaryKey?: string;
+  storage?: Readonly<Record<string, "PLAIN" | "EXTERNAL" | "EXTENDED" | "MAIN">>;
 }
 
 export type StagingRow = readonly (string | number)[];
@@ -25,6 +26,11 @@ export async function createStaging(
     await db.execute(
       sql.raw(`CREATE TEMPORARY TABLE IF NOT EXISTS ${table.name} (${definition.join(", ")})`),
     );
+    for (const [column, mode] of Object.entries(table.storage ?? {})) {
+      await db.execute(
+        sql.raw(`ALTER TABLE ${table.name} ALTER COLUMN ${column} SET STORAGE ${mode}`),
+      );
+    }
     await db.execute(sql.raw(`TRUNCATE ${table.name}`));
   }
 }

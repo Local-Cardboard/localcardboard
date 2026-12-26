@@ -1,8 +1,16 @@
 import { hash } from "node:crypto";
 import { asc, eq, isNotNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { cardKeyword, cardPrinting, cardSet, digitalPrinting, importRun } from "@/db/schema";
+import {
+  cardKeyword,
+  cardPrinting,
+  cardPrintingHash,
+  cardSet,
+  digitalPrinting,
+  importRun,
+} from "@/db/schema";
 import { search } from "@/db/search/engine";
+import type { ImportDb, StagingRow } from "@/db/staging";
 import { findWrittenCards } from "@/db/written-cards";
 import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
@@ -1248,5 +1256,171 @@ describe("--check", () => {
     });
     const keys = ["lines", "kept", "repeated", "digitalSkipped", "oddRecords"] as const;
     expect(pick((await load(fake)).counts, keys)).toEqual(pick(report, keys));
+  });
+});
+
+describe("incremental printing hashes", () => {
+  // Runs an import while counting the rows staged into each temporary table.
+  async function loadWatchingStaging(
+    fake: Fake,
+    options: Partial<Pick<ImportOptions, "force" | "allowMissing">> = {},
+  ) {
+    const staged: Record<string, string[]> = {};
+    const watched: ImportDb = {
+      withSession(work) {
+        return database.db.withSession((db, stage) =>
+          work(db, (table, rows) => {
+            const keys: string[] = [];
+            staged[table.name] = keys;
+            async function* observe(): AsyncGenerator<StagingRow> {
+              for await (const row of rows) {
+                keys.push(String(row[0]));
+                yield row;
+              }
+            }
+            return stage(table, observe());
+          }),
+        );
+      },
+    };
+    const outcome = await importScryfall({ db: watched, client: clientFor(fake), ...options });
+    if (outcome.status === "failed") throw new Error(outcome.error);
+    return { outcome, staged };
+  }
+
+  const storedHashes = () => database.db.select().from(cardPrintingHash);
+
+  it("skips staging unchanged printings while keeping tallies, keywords and digital rows identical", async () => {
+    const fake = await loaded();
+    expect(await storedHashes()).toHaveLength(PAPER_PRINTINGS);
+    const beforePrintings = await printings();
+    const beforeKeywords = await keywords();
+    const beforeDigital = await digitalPrintings();
+
+    const { outcome, staged } = await loadWatchingStaging(nextFile(fake));
+    expect(staged.scryfall_changed_printings).toEqual([]);
+    expect(staged.scryfall_seen_keys).toHaveLength(PAPER_PRINTINGS);
+    expect(outcome.counts).toMatchObject({
+      printings: nothing,
+      sets: nothing,
+      lines: 18,
+      kept: PAPER_PRINTINGS,
+      repeated: 0,
+      digitalSkipped: 2,
+      withoutTcgplayerProductId: 2,
+      keywords: beforeKeywords.length,
+      digitalKept: beforeDigital.length,
+      oddRecords: [],
+    });
+    expect(await printings()).toEqual(beforePrintings);
+    expect(await keywords()).toEqual(beforeKeywords);
+    expect(await digitalPrintings()).toEqual(beforeDigital);
+    await expectPublication(database, 1n, 1n);
+  });
+
+  it("stages only the printing whose field changed, and preserves updated tallies on later skipped runs", async () => {
+    const fake = await loaded();
+    const lines = withChanged({
+      [ids.bolt]: { tcgplayer_id: 99999 },
+      [ids.noTcgplayer]: { tcgplayer_id: 55555 },
+    });
+
+    const first = await loadWatchingStaging(nextFile(fake, { lines }));
+    expect(first.staged.scryfall_changed_printings?.sort()).toEqual(
+      [ids.bolt, ids.noTcgplayer].sort(),
+    );
+    expect(first.staged.scryfall_seen_keys).toHaveLength(PAPER_PRINTINGS);
+    expect(first.outcome.counts).toMatchObject({
+      printings: only({ changed: 2 }),
+      withoutTcgplayerProductId: 1,
+    });
+    expect(await printing(ids.bolt)).toMatchObject({ tcgplayerId: 99999 });
+    expect(await printing(ids.noTcgplayer)).toMatchObject({ tcgplayerId: 55555 });
+
+    // The next run skips both updated rows too, and still reports the new tally.
+    const second = await loadWatchingStaging(nextFile(fake));
+    expect(second.staged.scryfall_changed_printings).toEqual([]);
+    expect(second.outcome.counts).toMatchObject({
+      printings: nothing,
+      withoutTcgplayerProductId: 1,
+    });
+  });
+
+  it("re-imports an unchanged printing JSON line when its set code changes in the set list", async () => {
+    const starTrek = fixtureSetList.data.find((set) => set.code === "trk") as { id: string };
+    const inStarTrek = syntheticPrinting(1, { set: "trk", set_id: starTrek.id });
+    const fake = await loaded({ lines: [...fixtureLines, inStarTrek] });
+    expect((await printing(syntheticId(1)))?.setCode).toBe("trk");
+
+    // Rename the set in the set list while leaving the card file's JSON line untouched.
+    const renamedSets = fixtureSetList.data.map((set) =>
+      set.code === "trk" ? { ...set, code: "new" } : set,
+    );
+    const renamed = await loadWatchingStaging(nextFile(fake, { sets: renamedSets }));
+    expect(renamed.staged.scryfall_changed_printings).toEqual([syntheticId(1)]);
+    expect(renamed.staged.scryfall_seen_keys).toHaveLength(PAPER_PRINTINGS + 1);
+    expect(renamed.outcome.counts.printings).toEqual(only({ changed: 1 }));
+    expect((await printing(syntheticId(1)))?.setCode).toBe("new");
+
+    // A later run with the same unchanged JSON line and renamed set list skips it again.
+    const settled = await loadWatchingStaging(nextFile(fake));
+    expect(settled.staged.scryfall_changed_printings).toEqual([]);
+    expect(settled.outcome.counts.printings).toEqual(nothing);
+    expect((await printing(syntheticId(1)))?.setCode).toBe("new");
+  });
+
+  it("clears missing_since when a previously missing printing returns with an unchanged hash", async () => {
+    const fake = await loaded();
+    const withoutBolt = fixtureLines.filter((each) => each !== line(ids.bolt));
+    expect((await load(nextFile(fake, { lines: withoutBolt }))).counts.printings).toEqual(
+      only({ markedMissing: 1 }),
+    );
+    expect((await printing(ids.bolt))?.missingSince).not.toBeNull();
+
+    const returned = await loadWatchingStaging(nextFile(fake, { lines: fixtureLines }));
+    expect(returned.staged.scryfall_changed_printings).toEqual([]);
+    expect(returned.staged.scryfall_seen_keys).toHaveLength(PAPER_PRINTINGS);
+    expect(returned.outcome.counts.printings).toEqual(only({ returned: 1 }));
+    expect((await printing(ids.bolt))?.missingSince).toBeNull();
+  });
+
+  it("catches odd records and differing duplicates even when the first line was hash-skipped", async () => {
+    const fake = await loaded();
+    const boltBefore = await printing(ids.bolt);
+    const splitBefore = await printing(ids.split);
+    const lines = [
+      ...withChanged({ [ids.bolt]: { collector_number: 149 } }),
+      // Second line for split disagrees with the first (unchanged, hash-skipped) line.
+      changedLine(ids.split, { name: "Changed" }),
+    ];
+
+    const { outcome, staged } = await loadWatchingStaging(nextFile(fake, { lines }));
+    // Only the disagreeing duplicate's second line failed fast-path (bolt was odd before staging).
+    expect(staged.scryfall_changed_printings).toEqual([]);
+    expect(outcome.counts.printings).toEqual(nothing);
+    expect(outcome.counts.oddRecords?.map((odd) => odd.id).sort()).toEqual(
+      [ids.bolt, ids.split].sort(),
+    );
+    expect(accountedFor(outcome.counts)).toBe(lines.length);
+    expect(await printing(ids.bolt)).toEqual(boltBefore);
+    expect(await printing(ids.split)).toEqual(splitBefore);
+  });
+
+  it("backfills missing hashes on existing printings without marking rows changed or advancing publication", async () => {
+    const fake = await loaded();
+    const before = await printings();
+    await database.db.delete(cardPrintingHash);
+    expect(await storedHashes()).toEqual([]);
+
+    const backfill = await loadWatchingStaging(nextFile(fake));
+    expect(backfill.staged.scryfall_changed_printings).toHaveLength(PAPER_PRINTINGS);
+    expect(backfill.outcome.counts.printings).toEqual(nothing);
+    expect(await printings()).toEqual(before);
+    expect(await storedHashes()).toHaveLength(PAPER_PRINTINGS);
+    await expectPublication(database, 1n, 1n);
+
+    const next = await loadWatchingStaging(nextFile(fake));
+    expect(next.staged.scryfall_changed_printings).toEqual([]);
+    expect(next.outcome.counts.printings).toEqual(nothing);
   });
 });
