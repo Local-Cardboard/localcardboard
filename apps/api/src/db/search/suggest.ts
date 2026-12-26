@@ -70,7 +70,7 @@ function postgresRanker(db: Db, use: "once" | "typing" = "once"): Ranker {
   return async (query, every) => {
     if (query.typedFolded.length < FEWEST_LETTERS) return NOTHING;
     const plan = planOf(query);
-    return rank(plan, await suggestCandidates(db, plan, every ? "all" : use), every);
+    return rank(plan, await suggestCandidates(db, plan, every ? "all" : use, !every), every);
   };
 }
 

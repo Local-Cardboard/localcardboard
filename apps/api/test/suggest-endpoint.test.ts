@@ -130,7 +130,7 @@ describe("GET /api/suggest", () => {
 });
 
 it.runIf(hasRealPostgres)(
-  "reuses one plan for short names and leaves other reads alone",
+  "reuses one plan across 2+ word names and leaves other reads alone",
   async () => {
     const client = postgres(process.env.DATABASE_URL!, { max: 1 });
     const db = drizzle({ client });
@@ -142,13 +142,15 @@ it.runIf(hasRealPostgres)(
         "Black Lotu",
         "Scalding tarn",
         "Birds of Paradise",
+        "+2 mace",
+        "fire or ice",
       ]) {
         expect((await get(typed(text), db)).late).toBe(false);
       }
       const plans = await client`
         SELECT generic_plans::int AS uses FROM pg_prepared_statements
         WHERE strpos(statement, ${"card_name_index"}) > 0`;
-      expect([...plans]).toEqual([{ uses: 4 }]);
+      expect([...plans]).toEqual([{ uses: 5 }]);
       expect([...(await client`SHOW plan_cache_mode`)]).toEqual([...before]);
     } finally {
       await client.end();
