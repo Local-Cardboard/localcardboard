@@ -536,9 +536,10 @@ describe("a check before a release", () => {
     }
   }, 300_000);
 
-  // Every push whose PR has one of these CI jobs, or each two of them, with every lookup that can
-  // fail, against the step's own Bash and jq. Only GitHub's replies are made up.
-  it("reuses a CI result only from this PR, for this tree on this main", () => {
+  // Every push whose PR has one of these CI jobs, or each two of them, or whose own commit has one
+  // from the merge queue, with every lookup that can fail, against the step's own Bash and jq.
+  // Only GitHub's replies are made up.
+  it("reuses a CI result only from this PR or its queue run, for this tree on this main", () => {
     const [tree, main, else_] = ["a", "b", "c"].map((letter) => letter.repeat(40)) as [
       string,
       string,
@@ -566,17 +567,30 @@ describe("a check before a release", () => {
       { pages: [[record]], conclusion: "skipped" },
       { pages: [[record]], app: "another-app" },
       { pages: [[record]], event: "push" },
+      { pages: [[record]], event: "merge_group" },
       { pages: [[record]], path: ".github/workflows/other.yml" },
     ];
-    const good = ({ conclusion = "success", app = "github-actions", ...job }: Job) =>
+    const good = (
+      { conclusion = "success", app = "github-actions", ...job }: Job,
+      event = "pull_request",
+    ) =>
       conclusion === "success" &&
       app === "github-actions" &&
       (job.path ?? ".github/workflows/ci.yml") === ".github/workflows/ci.yml" &&
-      (job.event ?? "pull_request") === "pull_request" &&
+      (job.event ?? "pull_request") === event &&
       job.pages!.flat().filter((text) => text !== "Something else").length === 1 &&
       job.pages!.flat().includes(record);
-    type Push = { jobs: Job[]; pulls?: number; tree?: string; before?: string; fails?: string };
+    // `queued` are the jobs on the pushed commit, `jobs` those on the PR's head.
+    type Push = {
+      jobs: Job[];
+      queued?: Job[];
+      pulls?: number;
+      tree?: string;
+      before?: string;
+      fails?: string;
+    };
     const first = [jobs[0]!];
+    const queue = jobs.map((job) => ({ event: "merge_group", ...job }));
     const pushes: Push[] = [
       ...jobs.map((job) => ({ jobs: [job] })),
       ...[0, 2].map((pulls) => ({ jobs: first, pulls })),
@@ -584,6 +598,14 @@ describe("a check before a release", () => {
       ...["", "0".repeat(40), main.slice(1), `${main}b`].map((before) => ({ jobs: first, before })),
       { jobs: first, tree: "" },
       { jobs: [] },
+      ...queue.map((job) => ({ jobs: [], queued: [job] })),
+      // The queue's result needs no PR, and a wrong one leaves the PR's to count.
+      { jobs: [], queued: [queue[0]!], pulls: 0 },
+      { jobs: first, queued: [queue[3]!] },
+      ...["commits/pushed/check-runs?", "runs/0"].map((fails) => ({
+        ...{ jobs: [], queued: [queue[0]!], fails },
+      })),
+      ...["", "0".repeat(40), else_].map((before) => ({ jobs: [], queued: [queue[0]!], before })),
       ...(full ? jobs.flatMap((one) => jobs.map((two) => ({ jobs: [one, two] }))) : []),
     ];
     const reply = (address: string, ...pages: unknown[]) => {
@@ -594,7 +616,8 @@ describe("a check before a release", () => {
       message === "Something else"
         ? { title: message, message: record }
         : { title: "Tested tree", message };
-    const worlds = pushes.map(({ jobs: found, pulls = 1, fails = "none", ...push }) => {
+    const worlds = pushes.map(({ jobs: own, queued = [], pulls = 1, fails = "none", ...push }) => {
+      const found = [...queued, ...own];
       const runs = found.map(({ conclusion = "success", app = "github-actions" }, id) => ({
         id,
         conclusion,
@@ -604,7 +627,8 @@ describe("a check before a release", () => {
       const linked = Array.from({ length: pulls }, () => ({ number: 7, head: { sha: "head" } }));
       const replies = [
         reply(`*"/commits/$SHA/pulls"`, linked),
-        reply(`*"/commits/head/check-runs?"*`, { check_runs: runs }),
+        reply(`*"/commits/$SHA/check-runs?"*`, { check_runs: runs.slice(0, queued.length) }),
+        reply(`*"/commits/head/check-runs?"*`, { check_runs: runs.slice(queued.length) }),
         ...found.flatMap(
           ({ path = ".github/workflows/ci.yml", event = "pull_request", pages }, id) => [
             reply(`*"/actions/runs/${id}"`, { path, event }),
@@ -641,9 +665,12 @@ describe("a check before a release", () => {
       }
       ${all}`);
     const receipts = output.toString().trim().split("\n");
-    const expected = pushes.flatMap(({ jobs: found, pulls = 1, fails, ...push }) => {
-      const asked = push.tree !== "" && (push.before ?? main) === main && pulls === 1 && !fails;
-      return [`receipt=${asked && found.some(good) ? "hit" : "miss"}`, "end"];
+    const expected = pushes.flatMap(({ jobs: own, queued = [], pulls = 1, fails, ...push }) => {
+      const asked = push.tree !== "" && (push.before ?? main) === main && !fails;
+      const hit =
+        queued.some((job) => good(job, "merge_group")) ||
+        (pulls === 1 && own.some((job) => good(job)));
+      return [`receipt=${asked && hit ? "hit" : "miss"}`, "end"];
     });
     expect(receipts).toEqual(expected);
   }, 120_000);
