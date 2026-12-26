@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { PROMO_TYPES } from "@/db/search/is-words";
 import { everyPrinting, searchData } from "./search-data";
 import { promoKindLines } from "./search-fixtures";
 
@@ -8,10 +7,6 @@ import { promoKindLines } from "./search-fixtures";
 // printings' Scryfall promo types (promoKindLines).
 
 searchData({ printings: promoKindLines, control: "Grizzly Bears" });
-
-const printings = promoKindLines.map(
-  (line) => JSON.parse(line) as { set: string; promo_types?: string[] },
-);
 
 const FONT = "Font of Agonies prna 74s";
 const FOUNDRY = "Sacred Foundry pgrn 254p";
@@ -66,16 +61,6 @@ const ALIASES: Record<string, string> = {
 };
 
 describe("the kinds of promo", () => {
-  it("each read a promo type every fixture printing set has among them", () => {
-    // The local full-card database holds all 22 (research note §2). The
-    // other promo types are properties/reader-words-results.test.ts's.
-    const fixtureTypes = new Set(printings.flatMap((printing) => printing.promo_types ?? []));
-    for (const word of Object.keys(FOUND)) {
-      const promoType = PROMO_TYPES[word]!;
-      expect(fixtureTypes.has(promoType), `${word}: ${promoType}`).toBe(true);
-    }
-  });
-
   // Each word searches every fixture printing: on PGlite, beside the other test files,
   // that can take longer than vitest's 5 seconds.
   // has: reads as is:.

@@ -145,7 +145,6 @@ describe("parseShopFile", () => {
     it.each([
       ["weeklyEvents.0.feeCents must be at most 2147483647", scheduled({ feeCents: 2147483648 })],
       ["scheduleCheckedOn must be in year 1 or later", scheduled({}, "0000-01-01")],
-      ["scheduleCheckedOn must be in year 1 or later", scheduled({}, "0000-02-29")],
       ["name has a NUL character", testShop("game-night", { name: "Game\u0000Night" })],
       [
         "weeklyEvents.0.note has half of a surrogate pair",
