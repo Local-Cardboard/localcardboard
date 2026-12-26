@@ -206,7 +206,7 @@ describe("a connection to Scryfall", () => {
           }
         },
       ),
-      runs(40),
+      { ...runs(40), examples: [[1, 0, [{ does: "nothing", after: 0 }], []]] },
     );
     expect(seen.opened).toBeGreaterThan(20);
     expect(seen.unopened).toBeGreaterThan(0);
