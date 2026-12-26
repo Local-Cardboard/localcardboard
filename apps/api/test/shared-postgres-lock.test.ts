@@ -37,7 +37,13 @@ describe.runIf(spawnSync("flock", ["--version"]).status === 0)("runs sharing Pos
 
   const start = (base: string, whenAlone = async () => {}) => {
     const run = { going: false, release: async () => {} };
-    const taken = acquireSharedPostgresLock({ runs: 2, base, whenAlone, lockPath }).then((lock) => {
+    const taken = acquireSharedPostgresLock({
+      runs: 2,
+      base,
+      whenAlone,
+      lockPath,
+      retryMs: 50,
+    }).then((lock) => {
       run.going = true;
       run.release = lock.release;
       releases.push(lock.release);

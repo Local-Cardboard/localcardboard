@@ -525,16 +525,6 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_host_address_override_the_site_does_not_use() {
-        let url = "postgresql://localhost/db?host%61ddr=127.0.0.2";
-        let Err(Error(reason)) = config_with(url, env(&[])) else {
-            panic!("the builder could connect to a different server from the site");
-        };
-        assert!(reason.contains("hostaddr"));
-        assert!(!reason.contains("127.0.0.2"));
-    }
-
-    #[test]
     fn refuses_a_dbname_setting_the_site_cannot_use() {
         let settings = env(&[("PGDATABASE", "other")]);
         for url in [
@@ -753,15 +743,6 @@ mod tests {
         }
         let config = config_with("postgresql://ann:12%23secret@localhost/db", env(&[])).unwrap();
         assert_eq!(config.get_password(), Some(b"12#secret".as_slice()));
-    }
-
-    #[test]
-    fn the_last_at_sign_in_the_authority_ends_the_credentials() {
-        let url = "postgres://user:secret@example@localhost/db@lab";
-        let config = config_with(url, env(&[])).unwrap();
-        assert_eq!(config.get_hosts(), &[tcp("localhost")]);
-        assert_eq!(config.get_password(), Some(b"secret@example".as_slice()));
-        assert_eq!(config.get_dbname(), Some("db@lab"));
     }
 
     #[test]

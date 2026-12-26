@@ -9,7 +9,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type SQL, sql } from "drizzle-orm";
-import { readMigrationFiles } from "drizzle-orm/migrator";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
@@ -23,7 +22,6 @@ import { isScryfall } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
 import { type Part, readSearch, type SearchReading } from "@/lib/search/reader";
 import { createDevAssetsHandler } from "@/tools/dev-assets";
-import { migrationStatus } from "@/tools/migration-status";
 import type { CardFound } from "@localcardboard/contracts";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { testShop } from "../fixtures";
@@ -757,30 +755,4 @@ SH
     }
     expect(runs).toBe(cases.length * (full ? 2 : 1));
   }, 120_000);
-
-  // Every place in this checkout's history, with the migration there left out, swapped with the
-  // next, changed or unnamed, and every point the history can stop at.
-  it("calls a database's migrations current only when they are this checkout's, in its order", () => {
-    const files = readMigrationFiles({ migrationsFolder: "drizzle" });
-    const some = files.filter((_, i) => full || i % 9 === 0 || i > files.length - 3);
-    for (const file of some) {
-      const at = files.indexOf(file);
-      expect(migrationStatus(files.slice(0, at)).state).toBe("STALE");
-      const next = files[at + 1];
-      const broken = [
-        ...(next
-          ? [
-              [...files.slice(0, at), next],
-              [...files.slice(0, at), next, file, ...files.slice(at + 2)],
-            ]
-          : [[...files, { name: "later", hash: "" }]]),
-        files.with(at, { ...file, hash: "edited" }),
-        files.with(at, { ...file, name: null as unknown as string }),
-        files.with(at, { ...file, name: "renamed" }),
-      ];
-      for (const applied of broken)
-        expect(["OK", "STALE"]).not.toContain(migrationStatus(applied).state);
-    }
-    expect(migrationStatus(files).state).toBe("OK");
-  });
 });

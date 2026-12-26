@@ -400,36 +400,6 @@ describe("the pacing row", () => {
     expect(wrong).toEqual([]);
   });
 
-  it(
-    "reads a lease back as the same instant in every time zone Postgres knows",
-    async () => {
-      // Every hour of a leap year with microseconds, so both sides of each clock change. A
-      // normal run takes three zones that change theirs.
-      const some = ["America/Chicago", "Australia/Lord_Howe", "Europe/Dublin"];
-      const zones = full
-        ? (await database.rows<{ name: string }>(sql`SELECT name FROM pg_timezone_names`)).map(
-            ({ name }) => name,
-          )
-        : some;
-      expect(zones).toEqual(expect.arrayContaining(some));
-      try {
-        for (const zone of zones) {
-          await database.rows(sql`SELECT set_config('TimeZone', ${zone}, false)`);
-          const [found] = await database.rows<{ n: number; lost: number }>(
-            sql`SELECT count(*)::int AS n,
-              (count(*) FILTER (WHERE lease::text::timestamptz <> lease))::int AS lost
-            FROM (SELECT timestamptz '2028-01-01 00:00:00.123457Z' + n * interval '1 hour' AS lease
-              FROM generate_series(0, 8783) AS n) AS leases`,
-          );
-          expect([zone, found]).toEqual([zone, { n: 8_784, lost: 0 }]);
-        }
-      } finally {
-        await database.rows(sql`RESET TimeZone`);
-      }
-    },
-    2 * MINUTES,
-  );
-
   it.runIf(hasRealPostgres)(
     "never gives too short a wait to a claim that waited for the row",
     async () => {

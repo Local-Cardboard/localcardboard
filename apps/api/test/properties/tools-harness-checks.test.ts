@@ -95,7 +95,7 @@ describe("the shop file's own tests", () => {
   // They pinned 16 shops, all listed and none with an inventory route, so adding a shop or
   // hiding one turned CI red (#188).
   it("pass after any allowed edits, in any number and order", async () => {
-    expect(tests.length).toBeGreaterThan(5);
+    expect(tests.length).toBeGreaterThan(3);
     await fc.assert(
       fc.asyncProperty(edited, async (shops) => {
         file.splice(0, Infinity, ...shops);

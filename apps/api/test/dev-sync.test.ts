@@ -56,29 +56,30 @@ describe("dev updater route checker", () => {
     signal,
   }) => {
     const photon = await startPhoton({ "Owasso, OK": [OWASSO], "00601": [ADJUNTAS_ZIP] });
-    let fault = "";
     let health = '{"ok":true}';
+    // Each check asks for its fault in the path before /api.
     async function replyTo(request: IncomingMessage, response: ServerResponse) {
-      const url = "http://127.0.0.1" + request.url;
-      if (request.url === "/api/health") {
+      const [fault, path] = request.url!.split("/api/");
+      const url = `http://127.0.0.1/api/${path}`;
+      if (path === "health") {
         response.end(health);
         return;
       }
-      const lookup = request.url === "/api/places";
+      const lookup = path === "places";
       const body = lookup ? await text(request) : "";
       const answer = lookup
         ? await answerPlaces(new Request(url, { method: "POST", body }))
         : await answerShops(database.db, new Request(url), new Date());
       const reply = await answer.response.json();
-      if (fault === "zip" && body.includes("00601")) delete reply.places[0].lat;
-      if (fault === "point" && body.includes("00601")) reply.places[0].lng = 0;
-      if (fault === "message" && reply.refusal) reply.message = ["invalid"];
-      if (fault === "shops" && !lookup) reply.shops = [{ distanceMiles: 1 }];
-      if (fault === "order" && !lookup) reply.shops.reverse();
-      response.writeHead(fault === "status" ? 201 : answer.response.status, {
+      if (fault === "/zip" && body.includes("00601")) delete reply.places[0].lat;
+      if (fault === "/point" && body.includes("00601")) reply.places[0].lng = 0;
+      if (fault === "/message" && reply.refusal) reply.message = ["invalid"];
+      if (fault === "/shops" && !lookup) reply.shops = [{ distanceMiles: 1 }];
+      if (fault === "/order" && !lookup) reply.shops.reverse();
+      response.writeHead(fault === "/status" ? 201 : answer.response.status, {
         "Content-Type": "application/json",
         "Cache-Control":
-          fault === "cache" ? "public" : answer.response.headers.get("Cache-Control")!,
+          fault === "/cache" ? "public" : answer.response.headers.get("Cache-Control")!,
       });
       response.end(JSON.stringify(reply));
     }
@@ -91,13 +92,13 @@ describe("dev updater route checker", () => {
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
       const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      const check = () => run("../../deploy/dev/check.sh", [origin], { signal });
+      const check = (fault = "") => run("../../deploy/dev/check.sh", [origin + fault], { signal });
       await check();
-      for (fault of ["status", "cache", "zip", "point", "message", "shops", "order"]) {
-        await expect(check(), fault).rejects.toMatchObject({ code: 1 });
-      }
+      const faults = ["/status", "/cache", "/zip", "/point", "/message", "/shops", "/order"];
+      await Promise.all(
+        faults.map((fault) => expect(check(fault), fault).rejects.toMatchObject({ code: 1 })),
+      );
       // Postgres can answer while the daemon waits for new data. No search at all stops an update.
-      fault = "";
       health = '{"ok":false,"searches":"postgres"}';
       await check();
       health = '{"ok":false,"searches":"unavailable"}';

@@ -1,5 +1,5 @@
-import { sql } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { sql, type SQL } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { connectForImport } from "@/db/import-client";
 import { importRunLock, runImport, type ImportSource, type SourceFile } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
@@ -70,6 +70,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     observer.rows(sql`CREATE TABLE import_connection_snapshot AS SELECT 'initial'::text AS file`),
   );
   afterEach(async () => {
+    vi.restoreAllMocks();
     await expect
       .poll(() =>
         observer.rows(sql`SELECT pid, state FROM pg_stat_activity
@@ -250,6 +251,23 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     expect(await second).toMatchObject({ status: "succeeded", fileUri: "second" });
   });
 
+  // Makes the importer's 5 s wait for a lock end after 0.2 s, on the observer's sessions.
+  function shortenLockWait(): void {
+    const withSession = observer.db.withSession.bind(observer.db);
+    vi.spyOn(observer.db, "withSession").mockImplementation((work) =>
+      withSession((db, stage) => {
+        const execute = db.execute.bind(db);
+        db.execute = (async (query: SQL) => {
+          const result = await execute(query);
+          await execute(sql`SELECT set_config('lock_timeout', '200ms', false)
+            WHERE current_setting('lock_timeout') = '5s'`);
+          return result;
+        }) as typeof db.execute;
+        return work(db, stage);
+      }),
+    );
+  }
+
   function loseCommitReply(nextSource?: string, pending?: ImportDb): ImportDb {
     const connection = pending ?? connectForImport();
     let first = true;
@@ -299,6 +317,7 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
         db.transaction(async (tx) => {
           // The save finishes in a savepoint. Hold the commit until recovery is waiting.
           const pending: ImportDb = { withSession: (work) => work(tx, stage) };
+          if (when === "after") shortenLockWait();
           const blocked = sql`SELECT pid FROM pg_locks
             WHERE NOT granted AND ${await backendPid(tx)} = ANY(pg_blocking_pids(pid))`;
           report = runImport(loseCommitReply(undefined, pending), source);

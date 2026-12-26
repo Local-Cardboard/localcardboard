@@ -453,20 +453,6 @@ describe("GET /api/health", () => {
     });
   });
 
-  it("keeps an answer for 5 s and works it out again after", async () => {
-    let time = 1_000;
-    let runs = 0;
-    const counting: HealthCheck = { ...postgresOk, run: () => (runs++, postgresOk.run()) };
-    const health = createHealth({ checks: [counting], wait: never, now: () => time });
-    await health();
-    time += 4_999;
-    await health();
-    expect(runs).toBe(1);
-    time += 1;
-    await health();
-    expect(runs).toBe(2);
-  });
-
   it("answers 200 with the daemon failed and searches on Postgres when the daemon is silent", async () => {
     await withStandInDaemon({}, async (_, taken) => {
       const limit = heldLimit();

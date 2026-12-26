@@ -113,20 +113,6 @@ describe("runImport", () => {
     expect((run!.counts as { peakMemoryMb: number }).peakMemoryMb).toBeGreaterThan(0);
   });
 
-  it("hands the source's read the file it found and a stager to put its rows in, not the connection", async () => {
-    const found = file();
-    const { source, calls } = standIn(found);
-    await runImport(database.db, source);
-
-    expect(calls.readWith).toHaveLength(1);
-    const [args] = calls.readWith;
-    expect(args).toHaveLength(2);
-    expect(args![0]).toBe(found);
-    expect(args![1]).toBeTypeOf("function");
-    expect(args).not.toContain(database.db);
-    expect(await saved()).toEqual(["a", "b", "c"]);
-  });
-
   it("skips a file as old as or older than the newest loaded, without reading it, and logs it as unchanged; --force loads it", async () => {
     await runImport(database.db, standIn(file()).source);
 

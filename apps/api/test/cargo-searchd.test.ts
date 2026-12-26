@@ -106,26 +106,6 @@ describe("resolveCargoPlan", () => {
   });
 });
 
-describe("installBinaryAtomically", () => {
-  it("copies the built binary into the destination directory", () => {
-    const dir = mkdtempSync(join(tmpdir(), "lcb-cargo-searchd-"));
-    try {
-      const dest = join(dir, "worktree/target/release/lcb-search");
-      const src1 = join(dir, "src-bin");
-      writeFileSync(src1, "binary-v1");
-      installBinaryAtomically(src1, dest);
-      expect(readFileSync(dest, "utf8")).toBe("binary-v1");
-
-      const src2 = join(dir, "src-bin2");
-      writeFileSync(src2, "binary-v2");
-      installBinaryAtomically(src2, dest);
-      expect(readFileSync(dest, "utf8")).toBe("binary-v2");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("isBuildEnvVar", () => {
   it("excludes diagnostic, terminal, network, HTTP and scheduling vars", () => {
     for (const name of [

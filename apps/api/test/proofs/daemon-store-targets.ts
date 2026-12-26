@@ -88,7 +88,12 @@ export class StandInPostgres {
     });
   }
 
-  async targets(url: string, settings: Settings = {}): Promise<Asked> {
+  /** Asks only the builder, or it and the site, when `others` leaves the rest out. */
+  async targets(
+    url: string,
+    settings: Settings = {},
+    others: readonly ("site" | "imports")[] = ["site", "imports"],
+  ): Promise<Asked> {
     // Another test file may have left a pool of its own open.
     await closeDbs();
     vi.stubEnv("DATABASE_URL", url);
@@ -96,7 +101,8 @@ export class StandInPostgres {
     // pg reads USER once, when it's loaded.
     const { user } = defaults;
     defaults.user = settings.USER;
-    const first = async (work: () => Promise<unknown>) => {
+    const first = async (work: () => Promise<unknown>, wanted = true) => {
+      if (!wanted) return undefined;
       this.asked = [];
       try {
         await work();
@@ -109,8 +115,11 @@ export class StandInPostgres {
     try {
       return {
         builder: await first(async () => (said = await this.build())),
-        site: await first(() => getDb("shops").execute(sql`SELECT 1`)),
-        imports: await first(() => connectForImport().withSession(async () => undefined)),
+        site: await first(() => getDb("shops").execute(sql`SELECT 1`), others.includes("site")),
+        imports: await first(
+          () => connectForImport().withSession(async () => undefined),
+          others.includes("imports"),
+        ),
         said,
       };
     } finally {

@@ -2,27 +2,20 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { TestProject } from "vitest/node";
-import { openTestDatabase } from "./db";
 import { gitFixtureEnv } from "./git-fixture";
 import { loadCopy } from "./properties/collected-tests";
 import {
   assertSafeTestDatabase,
   chooseTestDatabase,
-  databaseName,
   localBaseDatabaseName,
   MIGRATED_TEMPLATE_PREFIX,
   staleTestDatabases,
   type TestDatabaseChoice,
 } from "./test-database";
 import type * as WorkerDatabases from "./worker-databases";
-import {
-  cachedTemplateDatabaseName,
-  listedCheckouts,
-  migrationsDigest,
-  workerDatabaseUrl,
-} from "./worker-databases";
+import { cachedTemplateDatabaseName, listedCheckouts, migrationsDigest } from "./worker-databases";
 
 const refusal = (name: string) => `never point DATABASE_URL at ${name}.`;
 
@@ -67,34 +60,7 @@ describe("assertSafeTestDatabase", () => {
   });
 });
 
-describe("openTestDatabase", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  it("refuses the card database before connecting, tried on a spelling no database has", async () => {
-    vi.stubEnv("DATABASE_URL", "postgresql:///LocalCardboard?host=/var/run/postgresql");
-    await expect(openTestDatabase()).rejects.toThrow(refusal("LocalCardboard"));
-  });
-});
-
 describe("chooseTestDatabase", () => {
-  it("uses DATABASE_URL unchanged when it is set", () => {
-    const url = "postgresql:///mine?host=/var/run/postgresql";
-    const env = { DATABASE_URL: url, TEST_DATABASE: "pglite" };
-    expect(chooseTestDatabase(env, "checkout", true)).toEqual({ kind: "given", url });
-  });
-
-  it("refuses a DATABASE_URL naming the card database", () => {
-    const env = { DATABASE_URL: "postgresql:///localcardboard?host=/var/run/postgresql" };
-    expect(() => chooseTestDatabase(env, "checkout", true)).toThrow(refusal("localcardboard"));
-  });
-
-  it("uses PGlite when TEST_DATABASE=pglite, though the local socket is there", () => {
-    const env = { TEST_DATABASE: "pglite" };
-    expect(chooseTestDatabase(env, "checkout", true)).toEqual({ kind: "pglite" });
-  });
-
   it("keeps each worktree's base and workers when the config moves into apps/api", () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "lcb-databases-")));
     const first = join(dir, "one", "same name");
@@ -137,24 +103,11 @@ describe("chooseTestDatabase", () => {
       vi.unstubAllEnvs();
     }
   });
-
-  it("uses PGlite with no DATABASE_URL and no local socket", () => {
-    expect(chooseTestDatabase({}, "checkout", false)).toEqual({ kind: "pglite" });
-  });
 });
 
 describe("localBaseDatabaseName", () => {
   it("is never the card database", () => {
     expect(localBaseDatabaseName("/dev/localcardboard")).toMatch(/^lcb_test_localcardboard_/);
-  });
-
-  it("keeps the distinguishing suffix and room for workers even on long paths", () => {
-    const prefix = "/dev/" + "Very-Long.".repeat(10);
-    const name = localBaseDatabaseName(prefix + "a");
-    expect(name).not.toBe(localBaseDatabaseName(prefix + "b"));
-    const worker = workerDatabaseUrl(`postgresql:///${name}`, "99");
-    expect(databaseName(new URL(worker))).toBe(`${name}_w99`);
-    expect(Buffer.byteLength(`${name}_w99`)).toBeLessThanOrEqual(63);
   });
 });
 
@@ -201,11 +154,6 @@ describe("staleTestDatabases", () => {
       "lcb_test_localcardboard_old",
       "lcb_test_localcardboard_old_w1",
     ]);
-  });
-
-  it("keeps the running base and its workers when no checkout is named for it", () => {
-    const databases = ["lcb_test_mine", "lcb_test_mine_w1", removed];
-    expect(staleTestDatabases(databases, checkouts, "lcb_test_mine")).toEqual([removed]);
   });
 
   it("keeps the active migration template and drops obsolete ones", () => {

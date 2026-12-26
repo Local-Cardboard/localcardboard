@@ -686,22 +686,35 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
     relay.away = true;
     // By default the driver waits a random half to all of each step. Take the longest.
     vi.spyOn(Math, "random").mockReturnValue(0.999);
-    const ask = async () => {
-      const response = await listShops(new Request("http://127.0.0.1/api/shops"));
-      if (response.status !== 200) throw new Error(`The shop list answered ${response.status}`);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    // The driver and the route wait on the fake clock, and the sockets run on real time.
+    const ask = async (realMs: number) => {
+      let done = false;
+      const asking = listShops(new Request("http://127.0.0.1/api/shops")).finally(() => {
+        done = true;
+      });
+      while (!done) {
+        await vi.advanceTimersByTimeAsync(10);
+        await delay(realMs);
+      }
+      return (await asking).status;
     };
     try {
       const back = performance.now() + 4_500;
       while (performance.now() < back) {
-        await expect(ask()).rejects.toThrow();
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(await ask(0)).not.toBe(200);
+        await vi.advanceTimersByTimeAsync(50);
       }
       relay.away = false;
-      await vi.waitFor(ask, { timeout: 1_000, interval: 50 });
+      // The clock keeps to real time, so a slow machine still gets a full second.
+      const returned = performance.now();
+      while ((await ask(10)) !== 200) await vi.advanceTimersByTimeAsync(10);
+      expect(performance.now() - returned).toBeLessThan(1_000);
     } finally {
+      vi.useRealTimers();
       await relay.close();
     }
-  }, 20_000);
+  });
 });
 
 // Postgres's own time limits can't end these.
@@ -712,7 +725,8 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
     return GET(new Request(url, { headers: { "User-Agent": BROWSER } }));
   };
 
-  // Each gets a second, and Postgres a quarter more to say it ran out.
+  // Each gets a second, and Postgres a quarter more to say it ran out. The sockets run on real
+  // time.
   // Lookup and click insert share one CTE, so a full Postgres freeze on either answers 503.
   it.each([
     { asked: "the shop list", ask: listed, freezeAt: "AS shops", during: 503, after: 200 },
@@ -724,17 +738,20 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
       expect((await asked.ask()).status).toBe(asked.after);
       await closeDbs(); // A new connection sends each statement's text again.
       relay.freezeAt = asked.freezeAt;
-      const started = performance.now();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       // The second needs the same connection.
-      const answers = await Promise.all([asked.ask(), asked.ask()]);
-      expect(relay.frozen).toBe(true);
-      expect(performance.now() - started).toBeLessThan(2_000);
+      const both = Promise.all([asked.ask(), asked.ask()]);
+      while (!relay.frozen) await delay(1);
+      await vi.advanceTimersByTimeAsync(1_300);
+      const answers = await both;
       expect(answers.map(({ status }) => status)).toEqual([asked.during, asked.during]);
+      vi.useRealTimers();
       relay.thaw();
       const back = performance.now();
       expect((await asked.ask()).status).toBe(asked.after);
       expect(performance.now() - back).toBeLessThan(500);
     } finally {
+      vi.useRealTimers();
       await relay.close();
     }
   });

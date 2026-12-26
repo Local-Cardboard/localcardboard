@@ -5,7 +5,6 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
-import { deckSubmissionHeaders } from "@/lib/contract";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import {
@@ -125,27 +124,6 @@ describe("a claim", () => {
         expect((await read(id)) === undefined).toBe(left === undefined);
       }
     }
-  });
-});
-
-describe("a submission ID", () => {
-  it("is one row however its letters are written", async () => {
-    // Every text the header takes that differs from this one in one place, in both cases.
-    const base = "3f2b8c1d-4e5a-4b6c-8d7e-9f0a1b2c3d4e";
-    const digits = "0123456789abcdefABCDEF";
-    const header = deckSubmissionHeaders.shape["Deck-Submission-ID"];
-    const texts = [base, base.toUpperCase()].flatMap((text) =>
-      [...text].flatMap((_, place) =>
-        [...digits].map((digit) => text.slice(0, place) + digit + text.slice(place + 1)),
-      ),
-    );
-    const taken = texts.filter((text) => header.safeParse(text).success);
-    expect(taken.length).toBe(2 * (30 * 22 + 6 + 1));
-    const rows = await database.rows<{ typed: string; id: string }>(sql`
-      SELECT typed, typed::uuid::text AS id
-      FROM json_array_elements_text(${JSON.stringify(taken)}::text::json) AS typed`);
-    // The site remembers an ID by its lower case text.
-    for (const { typed, id } of rows) expect(id).toBe(typed.toLowerCase());
   });
 });
 

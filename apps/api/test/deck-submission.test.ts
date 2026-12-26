@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
+import { setImmediate } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import type { RequestLine } from "@/db/request-line";
@@ -162,6 +163,8 @@ describe("a deck submission ID", () => {
       expect(await send(body, id)).toEqual(ALREADY);
       expect([checks, standIn.asked.length]).toEqual([1, reads]);
 
+      // Skips the 1.1 s between reads.
+      await database.rows(sql`TRUNCATE moxfield_pace`);
       expect((await send(body, randomUUID())).status).toBe(200);
       expect([checks, standIn.asked.length]).toEqual([2, 2 * reads]);
       expect(await recorded()).toHaveLength(2);
@@ -536,15 +539,22 @@ describe("when Postgres can't confirm a submission", () => {
 
   it("answers within a second and gives the place back while a commit hangs", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const hung = failing(() => new Promise<never>(() => {}));
-    const started = performance.now();
-    const replies = await Promise.all(
-      [1, 2, 3, 4].map((n) =>
+    let tried = 0;
+    const hung = failing(() => {
+      tried++;
+      return new Promise<never>(() => {});
+    });
+    fakeClock();
+    try {
+      const replies = [1, 2, 3, 4].map((n) =>
         send(JSON.stringify({ list: `${n} Shock` }), randomUUID(), { claims: hung }),
-      ),
-    );
-    expect(performance.now() - started).toBeLessThan(2_000);
-    for (const reply of replies) expect(reply).toMatchObject(UNAVAILABLE);
+      );
+      while (tried < 4) await setImmediate();
+      await vi.advanceTimersByTimeAsync(1_000);
+      for (const reply of await Promise.all(replies)) expect(reply).toMatchObject(UNAVAILABLE);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(checks).toBe(0);
     expect((await send(PASTE)).status).toBe(200);
   });
@@ -557,8 +567,15 @@ describe("when Postgres can't confirm a submission", () => {
       return new Promise<never>(() => {});
     });
     const id = randomUUID();
-    const replies = await Promise.all([1, 2, 3].map(() => send(PASTE, id, { claims: hung })));
-    for (const reply of replies) expect(reply).toMatchObject(UNAVAILABLE);
+    fakeClock();
+    try {
+      const replies = [1, 2, 3].map(() => send(PASTE, id, { claims: hung }));
+      while (tried < 1) await setImmediate();
+      await vi.advanceTimersByTimeAsync(1_000);
+      for (const reply of await Promise.all(replies)) expect(reply).toMatchObject(UNAVAILABLE);
+    } finally {
+      vi.useRealTimers();
+    }
     expect([tried, checks]).toEqual([1, 0]);
   });
 
@@ -776,18 +793,23 @@ describe.runIf(hasRealPostgres)("two site processes", () => {
 
   it.each([
     ["list", PASTE, 0, 10],
-    // Reads stay 1.1 s apart.
     ["link", LINK, 1, 2],
   ] as const)(
     "start one %s between them for copies that arrive together",
     async (_, body, reads, presses) => {
       for (let press = 1; press <= presses; press++) {
+        if (reads && press > 1) {
+          // Skips the 1.1 s between reads.
+          await Promise.all([one.reset(), two.reset()]);
+          await database.rows(sql`TRUNCATE moxfield_pace`);
+        }
         const id = randomUUID();
         // A space keeps the press before from sharing its reply.
         const deck = body + " ".repeat(press);
         const replies = await Promise.all([one.post(deck, id), two.post(deck, id)]);
         expect(replies.sort((a, b) => a.status - b.status)).toEqual([OK, USED]);
-        expect([one.checks + two.checks, standIn.asked.length]).toEqual([press, press * reads]);
+        const checked = reads ? 1 : press;
+        expect([one.checks + two.checks, standIn.asked.length]).toEqual([checked, press * reads]);
       }
     },
   );
