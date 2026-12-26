@@ -600,6 +600,58 @@ describe("a printing's market price", () => {
     }
   });
 
+  it("compares usd and usdfoil against a stat across every finish and price state (216 printings)", async () => {
+    const POWERS: (number | null)[][] = [
+      [2, null, null],
+      [1, 3, null],
+      [null, null, null],
+    ];
+    const powerOf = (i: number) => POWERS[i % POWERS.length]!;
+    const statPrintingTable: MadeUpTable = {
+      name: "card_printing",
+      columns: { scryfall_id: "uuid", finishes: "jsonb", face_power: "numeric[]" },
+      rows: kindsOfPrinting.map(({ finishes }, i) => ({
+        scryfall_id: id(i),
+        finishes,
+        face_power: powerOf(i),
+      })),
+    };
+    const statTables: [MadeUpTable, MadeUpTable] = [statPrintingTable, tables[1]];
+    const statRelations = sql.join(statTables.map(madeUp), sql`, `);
+    const meetsStat = (price: string | null, comparison: Comparison, stats: (number | null)[]) =>
+      price !== null && stats.some((n) => n !== null && compare(Number(price), comparison, n));
+    const usd = COMPARISONS.map((comparison) => termOf(`usd${comparison}pow`));
+    const usdFoil = COMPARISONS.map((comparison) => conditionOf(`usdfoil${comparison}pow`));
+    const found = await truths(database, statTables, [
+      ...usd.map((term) => termCondition(term, "printing", NOWHERE)),
+      ...usdFoil,
+    ]);
+    expect(found).toEqual(
+      kindsOfPrinting.map((kind, i) =>
+        [priceOf(kind), priceIn(kind, "foil")].flatMap((price) =>
+          COMPARISONS.map((comparison) => meetsStat(price, comparison, powerOf(i))),
+        ),
+      ),
+    );
+    const tests = usd.map((term) => sql`(${termCondition(term, "pair", NOWHERE)})`);
+    const ofCopies = await database.rows<{ id: string; finish: Finish; found: boolean[] }>(sql`
+      WITH ${statRelations}
+      SELECT card_printing.scryfall_id AS id, stock_copy.finish,
+        to_json(ARRAY[${sql.join(tests, sql`, `)}]) AS found
+      FROM card_printing JOIN (
+        SELECT scryfall_id, finish FROM card_printing, unnest(ARRAY['nonfoil', 'foil', 'etched']) AS finish
+      ) AS stock_copy USING (scryfall_id)`);
+    expect(ofCopies).toHaveLength(3 * 216);
+    const indexOf = new Map(kindsOfPrinting.map((_, i) => [id(i), i]));
+    for (const { id: scryfallId, finish, found: truth } of ofCopies) {
+      const i = indexOf.get(scryfallId)!;
+      const price = priceIn(kindsOfPrinting[i]!, finish);
+      expect(truth).toEqual(
+        COMPARISONS.map((comparison) => meetsStat(price, comparison, powerOf(i))),
+      );
+    }
+  });
+
   // cheapest:usd reads the nonfoil price, else the foil, and leaves out printings in a
   // memorabilia set when it looks for the lowest, but finds one at that price.
   const kindsForUsd = STATES.flatMap((state) =>
