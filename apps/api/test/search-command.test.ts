@@ -1,20 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runSearchCommand } from "@/db/search/command";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";
-
-// Other files in this Vitest worker may have loaded the command with the real list, or load it next.
-vi.hoisted(() => vi.resetModules());
-afterAll(() => vi.resetModules());
-
-// --every-word runs these three, not its 433 searches, so the test knows what each one finds:
-// 0 cards, 1 card, and refused. search-word-list.test.ts tests the real list.
-vi.mock(import("@/lib/search/words"), async (load) => ({
-  ...(await load()),
-  everyWordSearch: () => ["boltwing", "boltwing include:unstocked", "is:online"],
-}));
 
 type Ran = { status: number; stdout: string; stderr: string };
 import {
@@ -71,16 +60,21 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
 
   // What the command prints for these arguments and its exit code, a thrown error
   // printed as the command prints it.
-  const search = async (...args: string[]): Promise<Ran> => {
+  const runWith = async (args: string[], everyWordSearches?: () => string[]): Promise<Ran> => {
     let stdout = "";
     const print = (text: string) => (stdout += `${text}\n`);
     try {
-      const status = await runSearchCommand(args, { withDb: (work) => work(database.db), print });
+      const status = await runSearchCommand(args, {
+        withDb: (work) => work(database.db),
+        print,
+        everyWordSearches,
+      });
       return { status, stdout, stderr: "" };
     } catch (error) {
       return { status: 1, stdout, stderr: `search: ${errorMessage(error)}\n` };
     }
   };
+  const search = (...args: string[]): Promise<Ran> => runWith(args);
 
   beforeAll(async () => {
     database = await openTestDatabase();
@@ -327,8 +321,14 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
 
   // Boltwing Marauder is in no shop's stock, so it is found only on include:unstocked
   // (LCB-269). A refused search is counted as refused, not as finding 0 cards.
+  // --every-word runs these three, not its 433 searches, so the test knows what each one finds:
+  // 0 cards, 1 card, and refused. search-word-list.test.ts tests the real list.
   it("with --every-word, prints a line for each search, then counts the slow, refused and 0-card ones", async () => {
-    const { stdout } = await search("--every-word");
+    const { stdout } = await runWith(["--every-word"], () => [
+      "boltwing",
+      "boltwing include:unstocked",
+      "is:online",
+    ]);
     const [first, second, third, count] = stdout.split("\n");
     expect(eachLines([first, second, third].join("\n"))).toEqual([
       "0 cards  boltwing",
