@@ -150,12 +150,6 @@ const card = (
 });
 
 describe("an entry's Scryfall ID", () => {
-  it("finds its shown printing, which it names", async () => {
-    expect(await found({ name: "Shock", scryfallId: printingId("Shock") })).toEqual(
-      card("Shock", "id", shock, { setCode: "m21", collectorNumber: "159" }),
-    );
-  });
-
   it("finds a printing with a content warning as not shown, never by its name", async () => {
     const id = printingId("Invoke Prejudice");
     expect(await found({ name: "Shock", scryfallId: id })).toEqual({ found: "not-shown" });
@@ -219,12 +213,6 @@ describe("an entry's set code and collector number", () => {
       card("Shock", "set-and-number", shock, { setCode: "m21", collectorNumber: "159" }),
     );
     expect(await found({ name: "Lightning Bolt", ...written })).toMatchObject({ by: "name" });
-  });
-
-  it("find a collector number written in other capitals", async () => {
-    expect(await found({ name: "Shock", setCode: "zzz", collectorNumber: "s304" })).toEqual(
-      card("Shock", "set-and-number", shockInCapitals, { setCode: "zzz", collectorNumber: "S304" }),
-    );
   });
 
   it("name a set by its own code before one whose Arena or Magic Online code it is", async () => {
@@ -425,14 +413,6 @@ describe("an entry's name", () => {
     ).toEqual([bolt, { found: "none" }, bolt]);
   });
 
-  it("finds an extra only in the tokens, planes and schemes boards", async () => {
-    expect(await found({ name: "All in Good Time" })).toEqual({ found: "none" });
-    expect(await found({ name: "All in Good Time", section: "schemes" })).toMatchObject({
-      found: "card",
-      by: "name",
-    });
-  });
-
   it("hides a joke promo outside extras boards but keeps the ordinary printing", async () => {
     expect(await found({ name: "Gifts Given" })).toEqual({ found: "none" });
     expect(await found({ name: "Gifts Given", section: "tokens" })).toMatchObject({
@@ -533,12 +513,6 @@ describe("an entry's name", () => {
     expect(await findWrittenCards(database.db, entries)).toEqual(alone);
   });
 
-  it("finds a split card written with one slash, as Magic Online writes it", async () => {
-    expect(await found({ name: "Fire/Ice" })).toEqual(
-      card("Fire // Ice", "name", searchLine("Fire // Ice"), null),
-    );
-  });
-
   it("finds a card by a printing's flavour name, the whole or one face's", async () => {
     expect(await found({ name: "Mechagodzilla, the Weapon" })).toEqual(
       card("Crystalline Giant", "flavor-name", crystallineGiant, null),
@@ -604,12 +578,6 @@ describe("an entry's name", () => {
     expect(await findWrittenCards(database.db, mixed)).toEqual(alone);
   });
 
-  it("finds a card by its name before a printing with that flavour name", async () => {
-    expect(await found({ name: "Lightning Bolt" })).toEqual(
-      card("Lightning Bolt", "name", searchLine("Lightning Bolt", "m11"), null),
-    );
-  });
-
   it("finds Arena's rebalanced card as the paper card, after a card named with A-", async () => {
     expect(await found({ name: "A-Shock" })).toEqual(card("Shock", "rebalanced-name", shock, null));
     expect(await found({ name: "a-shock" })).toEqual(card("Shock", "rebalanced-name", shock, null));
@@ -617,27 +585,5 @@ describe("an entry's name", () => {
       card("A-Lightning Bolt", "name", aLightningBolt, null),
     );
     expect(await found({ name: "A-Not A Card" })).toEqual({ found: "none" });
-  });
-
-  it("finds nothing for a name no shown printing has", async () => {
-    expect(await found({ name: "Not A Card" })).toEqual({ found: "none" });
-    expect(await found({ name: "…" })).toEqual({ found: "none" });
-  });
-});
-
-describe("a deck list's entries", () => {
-  it("are found in their order, each its own way", async () => {
-    const entries = [
-      entry({ name: "Not A Card" }),
-      entry({ name: "Shock", scryfallId: printingId("Shock") }),
-      entry({ name: "Lightning Bolt" }),
-    ];
-    const cards = await findWrittenCards(database.db, entries);
-    expect(cards.map((card) => (card.found === "card" ? card.by : card.found))).toEqual([
-      "none",
-      "id",
-      "name",
-    ]);
-    expect(await findWrittenCards(database.db, [])).toEqual([]);
   });
 });

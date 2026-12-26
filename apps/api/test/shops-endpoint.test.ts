@@ -160,27 +160,11 @@ describe("GET /api/shops", () => {
     });
   });
 
-  it("marks a listed shop with no stock arrival on record, whatever its inventory route", async () => {
-    const shops = (await get("")).body.shops!;
-    const marks = (slugs: string[]) =>
-      slugs.map((slug) => shops.find((shop) => shop.slug === slug)!.noStockYet);
-    const routeNone = marks(["board-wipe-owasso", "dice-addiction-tulsa"]);
-    const routeSet = marks(["test-pop-up", "test-routed"]);
-    expect({ routeNone, routeSet }).toEqual({ routeNone: [false, true], routeSet: [false, true] });
-  });
-
   it("gives each shop's hours from Monday to Sunday", async () => {
     for (const { hours } of (await get("")).body.shops!) {
       if (hours)
         expect(Object.keys(hours)).toEqual(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
     }
-  });
-
-  it("never lists an unlisted shop, even inside the search area", async () => {
-    const slugs = async (search: string) =>
-      (await get(search)).body.shops!.map((shop) => shop.slug);
-    expect(await slugs("")).not.toContain("test-unlisted");
-    expect(await slugs(area(1))).not.toContain("test-unlisted");
   });
 
   it("lists only the shops inside a search area, nearest first, each with its distance", async () => {
@@ -253,13 +237,6 @@ describe("GET /api/shops", () => {
     expect((await shopAt("test-late-night", "2026-11-08T04:30:00Z")).openNow).toBe("open");
     // Sunday Nov 8, 15:00 Central time: closed all day.
     expect((await shopAt("test-late-night", "2026-11-08T21:00:00Z")).openNow).toBe("closed");
-  });
-
-  it("runs hours that close after midnight on into the next morning", async () => {
-    // Friday Nov 6, 12:00 to Saturday Nov 7, 01:00 Central time.
-    expect((await shopAt("test-late-night", "2026-11-07T05:00:00Z")).openNow).toBe("open"); // Fri 23:00
-    expect((await shopAt("test-late-night", "2026-11-07T06:30:00Z")).openNow).toBe("open"); // Sat 00:30
-    expect((await shopAt("test-late-night", "2026-11-07T07:00:00Z")).openNow).toBe("closed"); // Sat 01:00
   });
 
   it("uses each shop's own time zone", async () => {

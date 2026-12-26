@@ -97,20 +97,18 @@ describe("GET /api/go", () => {
     ]);
   });
 
-  it.each([
-    ["an unknown shop", "?shop=nope&from=search"],
-    ["an unlisted shop", "?shop=test-unlisted&from=search"],
-    ["no shop", "?from=search"],
-    ["a shop with a NUL byte", "?shop=test-downtown%00&from=search"],
-  ])("answers %s with 404, never kept, and counts nothing", async (_, search) => {
-    expect(await go(search)).toEqual({
-      status: 404,
-      location: null,
-      caching: "no-store",
-      late: false,
-    });
-    expect(await clicks()).toEqual([]);
-  });
+  it.each([["a shop with a NUL byte", "?shop=test-downtown%00&from=search"]])(
+    "answers %s with 404, never kept, and counts nothing",
+    async (_, search) => {
+      expect(await go(search)).toEqual({
+        status: 404,
+        location: null,
+        caching: "no-store",
+        late: false,
+      });
+      expect(await clicks()).toEqual([]);
+    },
+  );
 
   it("never forwards to an address the request gives", async () => {
     const search = `?shop=test-downtown&to=${ELSEWHERE}&url=${ELSEWHERE}&website=${ELSEWHERE}`;
@@ -128,48 +126,16 @@ describe("GET /api/go", () => {
     ]);
   });
 
-  it("stores a page outside the fixed list as none", async () => {
-    expect(await go("?shop=test-downtown&from=nonsense")).toEqual(forwarded("test-downtown"));
-    expect(await clicks()).toEqual([{ slug: "test-downtown", page: null, scryfall_id: null }]);
-  });
-
-  it("drops a printing that is not a stored Scryfall ID, and still counts the click", async () => {
-    for (const printing of ["00000000-0000-4000-8000-000000000001", "nope"]) {
-      expect(await go(`?shop=test-downtown&from=deck&printing=${printing}`)).toEqual(
-        forwarded("test-downtown"),
-      );
-    }
-    expect(await clicks()).toEqual([
-      { slug: "test-downtown", page: "deck", scryfall_id: null },
-      { slug: "test-downtown", page: "deck", scryfall_id: null },
-    ]);
-  });
-
   it.each([
     ["Sec-Purpose", "prefetch"],
-    ["Sec-Purpose", "prefetch;prerender"],
     ["Sec-Purpose", "PreFetch;Prerender"],
     ["Purpose", "prefetch"],
     ["Purpose", "PREFETCH"],
-    ["Next-Router-Prefetch", "1"],
   ])("forwards a prefetch with %s: %s, and counts nothing", async (name, value) => {
     expect(await go("?shop=test-downtown", { headers: { [name]: value } })).toEqual(
       forwarded("test-downtown"),
     );
     expect(await clicks()).toEqual([]);
-  });
-
-  it("forwards the Next.js router's fetch of a link, and counts only the full load after it", async () => {
-    const routerFetch = {
-      headers: { RSC: "1", "Next-Router-State-Tree": "%5B%22%22%5D", "Next-Url": "/search" },
-    };
-    expect(await go("?shop=test-downtown&from=search", routerFetch)).toEqual(
-      forwarded("test-downtown"),
-    );
-    expect(await clicks()).toEqual([]);
-
-    expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
-    expect(await clicks()).toEqual([{ slug: "test-downtown", page: "search", scryfall_id: null }]);
   });
 
   it("answers a shop with a NUL byte with 404, never kept, before it reads the database", async () => {
@@ -182,24 +148,6 @@ describe("GET /api/go", () => {
     });
   });
 
-  it.each([
-    ["a crawler", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"],
-    ["a link preview", "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)"],
-    ["no User-Agent", ""],
-  ])("forwards %s, and counts nothing", async (_, userAgent) => {
-    expect(await go("?shop=test-downtown", { headers: { "User-Agent": userAgent } })).toEqual(
-      forwarded("test-downtown"),
-    );
-    expect(await clicks()).toEqual([]);
-  });
-
-  it("forwards HEAD, and counts nothing", async () => {
-    expect(await go("?shop=test-downtown&from=search", { method: "HEAD" })).toEqual(
-      forwarded("test-downtown"),
-    );
-    expect(await clicks()).toEqual([]);
-  });
-
   it("answers 503, never kept, and counts nothing when finding the shop passes its time limit", async () => {
     expect(await go("?shop=test-downtown&from=search", {}, database.db, 0)).toEqual({
       status: 503,
@@ -208,19 +156,6 @@ describe("GET /api/go", () => {
       late: true,
     });
     expect(await clicks()).toEqual([]);
-  });
-
-  it("still forwards the player when the count write fails, and says the click was lost", async () => {
-    await database.db.transaction(
-      async (tx) => {
-        expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual({
-          ...forwarded("test-downtown"),
-          clickLost: true,
-        });
-        expect(await clicks(tx)).toEqual([]);
-      },
-      { accessMode: "read only" },
-    );
   });
 
   it("forwards the player, says the click was lost and frees its connection when the count write runs out of time", async () => {

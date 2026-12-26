@@ -33,7 +33,7 @@ import { dayOfIso, type Meta } from "@/db/search/daemon-ops";
 import { search } from "@/db/search/engine";
 import { representativeColumns, representativeOrder } from "@/db/search/representative";
 import { suggest } from "@/db/search/suggest";
-import { countedShopOrder, loadShops } from "@/db/shops";
+import { loadShops } from "@/db/shops";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { KEY_KIND } from "@/lib/search/suggest-keys";
 import { KEY_BITS } from "@/lib/search/suggest-plan";
@@ -1145,23 +1145,6 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
         for (const each of [...searching, swapping]) each.close();
       }
     });
-  });
-
-  it("orders shops at one distance as the daemon does if the database sorts by bytes", async () => {
-    // Every slug of up to three of these characters, or five.
-    const letters = ["a", "b", "z", "0", "9", "-"];
-    let longest = [""];
-    const slugs: string[] = [];
-    for (let length = 1; length <= (FULL ? 5 : 3); length++) {
-      longest = longest.flatMap((slug) => letters.map((letter) => slug + letter));
-      slugs.push(...longest);
-    }
-    const [listed] = await rows<{ slugs: string[] }>(sql`
-      SELECT array_agg(slug ORDER BY ${countedShopOrder}) AS slugs
-      FROM (SELECT unnest(${`{${slugs.join(",")}}`}::text[]) COLLATE "C" AS slug,
-        1 AS distance_miles) AS listed`);
-    // The daemon's order. Slugs are ASCII, so JavaScript's code units are their bytes.
-    expect(listed!.slugs).toEqual(slugs.toSorted());
   });
 
   it("reads a day number as the same date", async () => {

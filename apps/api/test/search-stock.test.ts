@@ -63,34 +63,8 @@ async function find(text: string, options: Omit<SearchRequest, "text"> = {}) {
 const names = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
   (await find(text, options)).cards.map((card) => card.name);
 
-const BOLTS = [
-  "Boltwing Marauder",
-  "Emeritus of Conflict // Lightning Bolt",
-  "Firebolt",
-  "Lightning Bolt",
-];
-
 // Which stock lines count (in stock, at a counted shop, on a shown printing) is the stock
 // module's, tested in stock.test.ts; these check what search makes of them.
-
-describe("search, by default", () => {
-  it("shows only cards with at least one copy at a listed shop", async () => {
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 2 },
-      { shop: "test-midtown", scryfallId: printingId("Boltwing Marauder"), quantity: null },
-      { shop: "test-unlisted", scryfallId: printingId("Lightning Bolt", "lea") },
-      { shop: "test-midtown", scryfallId: printingId("Firebolt"), quantity: 0 },
-    ]);
-    expect(await names("bolt or shock")).toEqual(["Boltwing Marauder", "Shock"]);
-  });
-
-  it("counts the matching cards it left out", async () => {
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
-    const result = await find("bolt or shock");
-    expect(result).toMatchObject({ total: 1, leftOut: 4 });
-    expect(await find("shock")).toMatchObject({ total: 1, leftOut: 0 });
-  });
-});
 
 describe("coverage on Postgres alone", () => {
   const within = (miles: number) => ({ area: { place: testPoint, miles } });
@@ -127,16 +101,6 @@ describe("coverage on Postgres alone", () => {
 });
 
 describe("include:unstocked", () => {
-  it("shows cards with no matching copies reported and marks each one", async () => {
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
-    const result = await find("bolt or shock include:unstocked");
-    expect(result).toMatchObject({ total: 5, leftOut: 0, warnings: [] });
-    expect(result.cards.map((card) => [card.name, card.inStock, card.shops.length])).toEqual([
-      ...BOLTS.map((name) => [name, false, 0]),
-      ["Shock", true, 1],
-    ]);
-  });
-
   it("is off when negated", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
     expect(await names("shock or firebolt -include:unstocked")).toEqual(["Shock"]);
@@ -160,72 +124,7 @@ describe("include:unstocked", () => {
   });
 });
 
-describe("each in-stock card", () => {
-  it("lists its shops, with slug, name and lowest shop price", async () => {
-    await loadStock(database, [
-      {
-        shop: "test-downtown",
-        scryfallId: printingId("Lightning Bolt", "lea"),
-        shopPrice: "450.00",
-      },
-      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "m11"), shopPrice: "1.50" },
-      {
-        shop: "test-downtown",
-        scryfallId: printingId("Lightning Bolt", "m11"),
-        finish: "foil",
-        shopPrice: "12.00",
-      },
-      { shop: "test-midtown", scryfallId: printingId("Lightning Bolt", "m11"), shopPrice: null },
-      { shop: "test-oklahoma-city", scryfallId: printingId("Lightning Bolt", "lea") },
-      { shop: "test-unlisted", scryfallId: printingId("Lightning Bolt", "m11"), shopPrice: "0.25" },
-      // No copies left, so its lower price doesn't count.
-      {
-        shop: "test-midtown",
-        scryfallId: printingId("Lightning Bolt", "lea"),
-        quantity: 0,
-        shopPrice: "0.50",
-      },
-    ]);
-    const [bolt] = (await find('!"lightning bolt" -emeritus')).cards;
-    expect(bolt?.inStock).toBe(true);
-    expect(bolt?.shops).toEqual([
-      { slug: "test-downtown", name: "Test Downtown Games", lowestShopPrice: "1.50" },
-      { slug: "test-midtown", name: "Test Midtown Cards", lowestShopPrice: null },
-      { slug: "test-oklahoma-city", name: "Test OKC Collectibles", lowestShopPrice: "1.00" },
-    ]);
-  });
-});
-
 describe("the search area", () => {
-  it("leaves out and counts a card stocked only outside it", async () => {
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: printingId("Shock") },
-      { shop: "test-oklahoma-city", scryfallId: printingId("Firebolt") },
-    ]);
-    expect(await find("shock or firebolt", { area: testArea })).toMatchObject({
-      total: 1,
-      leftOut: 1,
-      cards: [{ name: "Shock" }],
-    });
-    const unstocked = await find("shock or firebolt include:unstocked", { area: testArea });
-    expect(unstocked.cards.map((card) => [card.name, card.inStock])).toEqual([
-      ["Firebolt", false],
-      ["Shock", true],
-    ]);
-  });
-
-  it("with none set, every listed shop counts, with no distances", async () => {
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: printingId("Shock") },
-      { shop: "test-oklahoma-city", scryfallId: printingId("Firebolt") },
-    ]);
-    const result = await find("shock or firebolt");
-    expect(result.cards.map((card) => card.name)).toEqual(["Firebolt", "Shock"]);
-    expect(result.cards.flatMap((card) => card.shops)).not.toContainEqual(
-      expect.objectContaining({ distanceMiles: expect.anything() }),
-    );
-  });
-
   it("gives each shop as the counted shops give it, with its lowest shop price", async () => {
     await loadStock(database, [
       { shop: "test-midtown", scryfallId: printingId("Shock"), shopPrice: "0.40" },

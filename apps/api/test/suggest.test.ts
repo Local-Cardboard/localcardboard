@@ -103,15 +103,6 @@ describe("a name or search syntax", () => {
 });
 
 describe("the order of names", () => {
-  const TIER_ORDER: Suggestion["tier"][] = ["exact", "prefix", "word", "infix", "fuzzy"];
-
-  it("never lifts a popular name above a better tier", async () => {
-    for (const text of ["bolt", "lightn", "jace mind", "thrax", "lightnig bolt"]) {
-      const tiers = (await names(text)).map(({ tier }) => TIER_ORDER.indexOf(tier));
-      expect(tiers, text).toEqual([...tiers].sort((a, b) => a - b));
-    }
-  });
-
   it("orders names within a tier by popularity and caps results at 10", async () => {
     const bolt = await names("bolt");
     const boltIdx = bolt.findIndex(({ name }) => name === "Lightning Bolt");

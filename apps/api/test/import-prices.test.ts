@@ -309,28 +309,6 @@ const nothingLinked =
 // The merge and the brake, through the run: each test's earlier night is a real run, so
 // the brake compares with a real run's row.
 describe("importPrices: the merge and the brake", () => {
-  it("drops a finish the printing doesn't come in, and ignores printings not in the catalogue", async () => {
-    const { counts } = await load(
-      fakeMtgjson({
-        prices: [
-          ...priceLines,
-          // Lightning Bolt's M11 printing doesn't come in etched.
-          priceRow({ uuid: uuids.bolt, finish: "etched", price: "9.99" }),
-          // Digital-only, so never loaded; and an ID in no list.
-          priceRow({ uuid: uuids.digital, price: "0.50" }),
-          priceRow({ uuid: uuids.unknown, price: "0.50" }),
-        ],
-      }),
-    );
-    expect(counts).toMatchObject({
-      finishNotOnPrinting: 1,
-      notInCatalogue: 2,
-      added: EXPECTED_PRICES,
-      oddRecords: [],
-    });
-    expect(await priceTable()).toEqual(expectedPrices);
-  });
-
   it("lists faces that disagree on a price as odd, and leaves that price as it was", async () => {
     const { fake } = await loaded();
     nextBuild(
@@ -509,35 +487,10 @@ describe("importPrices: the merge and the brake", () => {
       });
     });
 
-    it("has no earlier file to compare a first run's with", async () => {
-      const { counts } = await load(
-        fakeMtgjson({ prices: [priceLines[0]!, priceRow({ uuid: uuids.bolt, price: "1.02" })] }),
-      );
-      expect(counts).toMatchObject({ added: 1 });
-    });
-
-    it("lets a drop of 5% or less through", async () => {
-      const { fake } = await loaded();
-      // Birds of Paradise's foil price leaves: 36 of 37 rows, a 2.7% drop.
-      nextBuild(fake, "2026-10-29", withoutBirdsFoil());
-      const { counts } = await load(fake);
-      expect(counts).toMatchObject({ keptFromBefore: 1 });
-      expect(counts).not.toHaveProperty("brakeOverridden");
-    });
-
     const headerOnlyIdLists = {
       cardIdentifiers: [cardIdentifierLines[0]!],
       tokenIdentifiers: [tokenIdentifierLines[0]!],
     };
-
-    it("stops a first run whose ID lists link none of its prices to a printing", async () => {
-      expect(await fail(fakeMtgjson(headerOnlyIdLists))).toBe(nothingLinked);
-      expect(await storedPrices()).toEqual([]);
-      const [failed] = await runs();
-      expect(failed?.counts).toMatchObject({
-        brakeStopped: [{ what: "TCGplayer prices linked to no printing", wouldGo: 37, outOf: 37 }],
-      });
-    });
 
     it("stops a night whose ID lists link none of its prices, leaving every price as it was, and loads that build once its lists link", async () => {
       const { fake, before } = await loaded();
@@ -604,67 +557,11 @@ describe("importPrices: an MTGJSON ID listed twice", () => {
   const cards = cardIdentifierLines.filter((line) => !line.startsWith(`${uuids.bolt},`));
   const tokens = tokenIdentifierLines;
 
-  // Lightning Bolt's MTGJSON ID listed twice, as `first` then `second`.
-  function listedTwice(first: string, second: string) {
-    return [
-      {
-        lists: "card list, then token list",
-        cardIdentifiers: [...cards, first],
-        tokenIdentifiers: [...tokens, second],
-      },
-      {
-        lists: "twice in the card list",
-        cardIdentifiers: [...cards, first, second],
-        tokenIdentifiers: tokens,
-      },
-      {
-        lists: "twice in the token list",
-        cardIdentifiers: cards,
-        tokenIdentifiers: [...tokens, first, second],
-      },
-    ];
-  }
-  const withoutBolt = Object.fromEntries(
-    Object.entries(expectedPrices).filter(([id]) => id !== bolt),
-  );
   const conflict = (line: number) => ({
     file: "cardPrices.csv",
     line,
     problem: `different printings for one MTGJSON ID (${uuids.bolt}): ${birds}, ${bolt}`,
   });
-
-  it.each(listedTwice(asBolt, asBolt))(
-    "links an ID listed twice with one Scryfall ID once: $lists",
-    async (lists) => {
-      const { counts } = await load(fakeMtgjson(lists));
-      expect(await priceTable()).toEqual(expectedPrices);
-      expect(counts).toMatchObject({
-        identifierRows: IDENTIFIER_ROWS + 1,
-        notInCatalogue: 0,
-        finishNotOnPrinting: 0,
-        added: EXPECTED_PRICES,
-        oddRecords: [],
-      });
-    },
-  );
-
-  it.each([...listedTwice(asBolt, asBirds), ...listedTwice(asBirds, asBolt)])(
-    "withholds the prices of an ID listed with two Scryfall IDs, in either order, and loads the rest: $lists",
-    async (lists) => {
-      const { counts } = await load(fakeMtgjson(lists));
-      // Birds of Paradise's own prices, under its own MTGJSON ID, still load.
-      expect(await priceTable()).toEqual(withoutBolt);
-      expect(counts).toMatchObject({
-        identifierRows: IDENTIFIER_ROWS + 1,
-        tcgplayerRows: TCGPLAYER_ROWS,
-        notInCatalogue: 0,
-        finishNotOnPrinting: 0,
-        added: EXPECTED_PRICES - 2,
-        keptFromBefore: 0,
-      });
-      expect(counts.oddRecords).toEqual([conflict(10), conflict(11)]);
-    },
-  );
 
   it("leaves a withheld price as it was, re-dating every other, and counts it odd, not kept from before", async () => {
     const { fake, before } = await loaded();

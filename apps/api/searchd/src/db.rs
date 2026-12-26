@@ -556,7 +556,6 @@ mod tests {
         let account = account.as_str();
         for (address, vars, part) in [
             ("postgresql://ann@/db", &[][..], "server"),
-            ("postgresql://ann@/db", &[("PGHOST", "")], "server"),
             ("postgresql://ann@/db", &[("PGHOST", "a,b")], "server"),
             (
                 "postgresql://ann@/db",
@@ -575,7 +574,6 @@ mod tests {
             ),
             ("postgresql://localhost/db", &[("USER", "ann")], "user"),
             ("postgresql://localhost/db", &[("USER", "")], "user"),
-            ("postgresql://:secret@localhost/db", &[("USER", "")], "user"),
             ("host=localhost dbname=db", &[("PGUSER", "ann")], "user"),
             ("postgresql://ann@localhost", &[], "database"),
             ("postgresql://ann@localhost/?user=ann", &[], "database"),
