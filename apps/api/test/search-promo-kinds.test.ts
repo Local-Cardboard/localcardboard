@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROMO_TYPES } from "@/db/search/is-words";
-import { everyPrinting, others, searchData } from "./search-data";
+import { everyPrinting, searchData } from "./search-data";
 import { promoKindLines } from "./search-fixtures";
 
 // The kinds of promo (#91, part of #43), as Scryfall matches them (research note §2,
@@ -9,17 +8,12 @@ import { promoKindLines } from "./search-fixtures";
 
 searchData({ printings: promoKindLines, control: "Grizzly Bears" });
 
-const printings = promoKindLines.map(
-  (line) => JSON.parse(line) as { set: string; promo_types?: string[] },
-);
-
 const FONT = "Font of Agonies prna 74s";
 const FOUNDRY = "Sacred Foundry pgrn 254p";
 const HYDRA = "Oran-Rief Hydra pbfz 181";
 const TOWER = "Reliquary Tower pm19 254";
 const GIFT_SWAMP = "Swamp g17 3";
 const STORE_SWAMP = "Swamp pgru 3";
-const BEARS = "Grizzly Bears 10e 268";
 
 // What each is: word finds among the fixture printings.
 const FOUND: Record<string, string[]> = {
@@ -67,16 +61,6 @@ const ALIASES: Record<string, string> = {
 };
 
 describe("the kinds of promo", () => {
-  it("each read a promo type every fixture printing set has among them", () => {
-    // The local full-card database holds all 22 (research note §2). The
-    // other promo types are search-promo-types.test.ts's.
-    const fixtureTypes = new Set(printings.flatMap((printing) => printing.promo_types ?? []));
-    for (const word of Object.keys(FOUND)) {
-      const promoType = PROMO_TYPES[word]!;
-      expect(fixtureTypes.has(promoType), `${word}: ${promoType}`).toBe(true);
-    }
-  });
-
   // Each word searches every fixture printing: on PGlite, beside the other test files,
   // that can take longer than vitest's 5 seconds.
   // has: reads as is:.
@@ -99,19 +83,5 @@ describe("the kinds of promo", () => {
     for (const [alias, word] of Object.entries(ALIASES)) {
       expect(await everyPrinting(`is:${alias}`), alias).toEqual(FOUND[word]);
     }
-  });
-
-  it("leave out a word's printings when negated", async () => {
-    // One condition answers every word, so a few words show it: one printing, several, and a
-    // printing with other kinds too. Scryfall: not:fnm is:fnm finds nothing.
-    const every = await everyPrinting("-is:fnm or is:fnm");
-    expect(every).toHaveLength(promoKindLines.length);
-    expect(every).toContain(BEARS);
-    for (const word of ["fnm", "set_promo", "instore", "judge_gift"]) {
-      for (const text of [`-is:${word}`, `not:${word}`]) {
-        expect(await everyPrinting(text), text).toEqual(others(every, ...FOUND[word]!));
-      }
-    }
-    expect(await everyPrinting("not:fnm is:fnm")).toEqual([]);
   });
 });

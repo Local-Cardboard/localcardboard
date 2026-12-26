@@ -32,7 +32,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { CardFound } from "@localcardboard/contracts";
 import { answerCard } from "@/db/card-endpoint";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { loadShops } from "@/db/shops";
 import { deckRequest, deckSubmissionHeaders, placesRequest, RESPONSES } from "@/lib/contract";
 import { STOCK_ALERT_DIRECTORY } from "@/lib/stock-alert-file";

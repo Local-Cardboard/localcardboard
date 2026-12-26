@@ -60,6 +60,12 @@ impl Runs {
         }
         w * 64 + word.trailing_zeros() as usize
     }
+
+    /// Expands one packed bit per run to every row of the picked runs.
+    /// `packed` must include two spare trailing words past the run bits.
+    pub fn fill(&self, packed: &[u64]) -> Vec<u64> {
+        bits::fill_runs(packed, &self.first, &self.last)
+    }
 }
 
 /// The printings of each card, and the cards that don't sort by one name.

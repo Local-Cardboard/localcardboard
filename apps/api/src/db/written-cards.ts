@@ -9,6 +9,7 @@ import {
 } from "./fold";
 import { rows, type Db } from "./query";
 import {
+  cardNameIndex,
   cardPrinting,
   cardSet,
   digitalPrinting,
@@ -88,7 +89,7 @@ export async function findWrittenCards(
 type WrittenCardRow = {
   place: number;
   card_key: string | null;
-  printing_id: string | null;
+  printing_id?: string | null;
 } & {
   [K in keyof Answers]: string | null;
 };
@@ -141,18 +142,22 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
     name === null || isShortMatchedName(name) ? [] : [[name, asciiLettersAndDigits(name)]],
   );
   const flavors = longFlavors(JSON.stringify(Object.fromEntries(longNames)));
-  // Keep only three SQL shapes (names only, names with sets, full) so prepared plans are
-  // reused on each deck connection while skipping unused LATERAL lookups.
-  const needsFull = lookups.some(
-    (entry) =>
-      entry.scryfall_id !== null ||
-      entry.unrebalanced !== null ||
-      (entry.name !== null && isShortMatchedName(entry.name)),
+  // Keep a small set of SQL shapes so prepared plans are reused on each deck connection
+  // while skipping unused LATERAL lookups and the short_flavor scan unless a short name exists.
+  const hasShortName = lookups.some(
+    (entry) => entry.name !== null && isShortMatchedName(entry.name),
   );
+  const needsFull =
+    hasShortName ||
+    lookups.some((entry) => entry.scryfall_id !== null || entry.unrebalanced !== null);
+  const checkShortFlavor = hasShortName ? sql`true` : sql`false`;
   const checkFull = needsFull ? sql`true` : sql`false`;
   const checkSets =
     needsFull || lookups.some((entry) => entry.set_code !== null) ? sql`true` : sql`false`;
   return sql`WITH short_flavor AS MATERIALIZED (${shortFlavors}),
+    has_name_index AS MATERIALIZED (
+      SELECT EXISTS (SELECT 1 FROM ${cardNameIndex}) AS ready
+    ),
     long_flavor AS MATERIALIZED (${flavors}),
     set_alias AS MATERIALIZED (${setAliases}),
     looked_up AS MATERIALIZED (SELECT answered.* FROM (
@@ -160,9 +165,10 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
         (entry->'extras')::boolean AS extras, jsonb_agg(entry) AS entries
       FROM jsonb_array_elements(${written}::text::jsonb) AS written (entry)
       GROUP BY 1, 2, 3) AS lookup
-    CROSS JOIN LATERAL (WITH card_named AS MATERIALIZED (${cardNamed}),
+    CROSS JOIN LATERAL (WITH fast_name AS MATERIALIZED (${fastCardNamed}),
+    card_named AS MATERIALIZED (${cardNamed}),
     flavor_named AS MATERIALIZED (SELECT named.* FROM (SELECT) AS once
-      LEFT JOIN LATERAL (${shortFlavorMatch}) AS short_flavor_match ON ${checkFull}
+      LEFT JOIN LATERAL (${shortFlavorMatch}) AS short_flavor_match ON ${checkShortFlavor}
       LEFT JOIN LATERAL (${longFlavorMatch}) AS long_flavor_match ON true
       CROSS JOIN LATERAL (${flavorNamed}) AS named),
     rebalanced_named AS MATERIALIZED (${rebalancedNamed}),
@@ -181,7 +187,7 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
     LEFT JOIN LATERAL (${shownCard}) AS shown_card ON ${checkFull}
     LEFT JOIN LATERAL (${byLiteralNumber}) AS by_literal_number ON ${checkSets}
     LEFT JOIN LATERAL (${entrySets}) AS entry_set ON ${checkSets}
-    LEFT JOIN LATERAL (${bySetAndNumber}) AS by_number ON ${checkSets}
+    LEFT JOIN LATERAL (${bySetAndNumber(checkShortFlavor)}) AS by_number ON ${checkSets}
     LEFT JOIN LATERAL (${byName}) AS by_name ON true
     LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
     LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON ${checkFull})
@@ -211,8 +217,8 @@ function readWrittenCard(row: WrittenCardRow): WrittenCard {
     throw new Error(`entry ${row.place} counts as card ${row.card_key}, not ${cardKey}`);
   }
   const printingId = card.found === "card" ? (card.printing?.scryfallId ?? null) : null;
-  if (row.printing_id !== printingId) {
-    throw new Error(`entry ${row.place} names printing ${row.printing_id}, not ${printingId}`);
+  if (row.printing_id !== undefined && row.printing_id !== printingId) {
+    throw new Error(`entry ${row.place} counts as printing ${row.printing_id}, not ${printingId}`);
   }
   return card;
 }
@@ -367,14 +373,14 @@ const aliasPosition = sql`CASE
   ELSE array_position(entry_set.alias_ids, ${cardPrinting.setId}) END`;
 // Many printings of one set can have flavour names that hold a name's letters, so this
 // takes the printings short_flavor and long_flavor found for it.
-const isOfFlavorName = sql`${cardPrinting.scryfallId} = ANY(ARRAY(
-  SELECT scryfall_id FROM short_flavor WHERE length(${matchedLetters}) < 3 AND name = lookup.name
+const isOfFlavorName = (checkShortFlavor: SQL) => sql`${cardPrinting.scryfallId} = ANY(ARRAY(
+  SELECT scryfall_id FROM short_flavor WHERE ${checkShortFlavor} AND length(${matchedLetters}) < 3 AND name = lookup.name
   UNION ALL
   SELECT scryfall_id FROM long_flavor WHERE length(${matchedLetters}) >= 3 AND name = lookup.name))`;
-const bySetAndNumber = sql`SELECT ${printingFound} FROM ${cardPrinting}
+const bySetAndNumber = (checkShortFlavor: SQL) => sql`SELECT ${printingFound} FROM ${cardPrinting}
   WHERE ${needsSet} AND entry.collector_number IS NOT NULL AND ${isInEntrySets(cardPrinting)}
     AND (${sameNumber} OR lower(${cardPrinting.collectorNumber}) = lower(entry.collector_number))
-    AND ${isShown} AND (${isNamed} OR ${isOfFlavorName})
+    AND ${isShown} AND (${isNamed} OR ${isOfFlavorName(checkShortFlavor)})
   ORDER BY ${aliasPosition},
     ${sameNumber} DESC, (${cardPrinting.setId} = entry_set.literal_id) DESC NULLS LAST,
     ${sharedNumberOrder}
@@ -417,11 +423,45 @@ function cardsNamed(named: SQL, when: SQL): SQL {
     COALESCE((${cardsWhose(inEntrySets)}), (${cardsWhose(sql`true`)})) END AS cards OFFSET 0`;
 }
 
+// Card-level lookup via card_name_index when populated and extras are excluded: avoids
+// scanning hundreds of printings per card (e.g. 850+ per basic land, 100+ per staple).
+// Falls back to card_named whenever the index is empty, extras are requested, no card
+// matches, or multiple cards share the name (so set_code disambiguation and reversible
+// doubled names behave identically).
+const fastCardNamed = sql`SELECT jsonb_agg(
+    jsonb_build_object('cardKey', card_key::text, 'name', name) ORDER BY name, card_key) AS cards,
+    count(*)::int AS card_count
+  FROM (
+    SELECT card_key, min(name) AS name
+    FROM (
+      SELECT ${cardNameIndex.cardKey} AS card_key, ${cardNameIndex.name} AS name,
+        rank() OVER (ORDER BY (${cardNameIndex.rowKind} = 0) DESC) AS rank
+      FROM ${cardNameIndex}
+      WHERE (SELECT ready FROM has_name_index)
+        AND NOT lookup.extras
+        AND lookup.name IS NOT NULL
+        AND ${matchedLetters} <> ''
+        AND ${cardNameIndex.folded} = ${matchedLetters}
+        AND ${cardNameIndex.rowKind} IN (0, 1)
+        AND CASE
+          WHEN ${cardNameIndex.rowKind} = 0 THEN ${cardNameIndex.nameMatched} = lookup.name
+          ELSE ${nameAsMatched(sql`${cardNameIndex.face}`)} = lookup.name
+        END
+    ) AS indexed
+    WHERE rank = 1
+    GROUP BY card_key
+  ) AS cards`;
+
 const cardNames = { names: exactNamesOf(cardPrinting), whole: sql`${cardPrinting.name}` };
 const cardNamed = printingsNamed(sql`lookup.name`, cardNames);
 const unanswered = sql`NOT ${answeredById} AND NOT ${answeredByDigitalId}
   AND NOT ${answeredByLiteralNumber} AND by_number.card_key IS NULL`;
-const byName = cardsNamed(sql`card_named`, unanswered);
+const byNameFallback = cardsNamed(sql`card_named`, unanswered);
+const byName = sql`SELECT CASE
+    WHEN NOT (${unanswered}) THEN NULL
+    WHEN (SELECT card_count = 1 FROM fast_name) THEN (SELECT cards FROM fast_name)
+    ELSE (${byNameFallback})
+  END AS cards OFFSET 0`;
 
 // The folded flavour-name trigram index needs three ASCII letters or digits.
 // Shorter names, such as Japanese or Cyrillic, compute exact short flavour names once

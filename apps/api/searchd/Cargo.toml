@@ -28,6 +28,7 @@ regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
 # float_roundtrip: request numbers (an area's place, a typed price) parse to the exact double JavaScript sent.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+unicode-normalization = "0.1.26"
 
 # cargo kani sets this cfg when it checks the proof harnesses.
 [lints.rust]

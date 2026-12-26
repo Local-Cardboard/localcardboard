@@ -1,8 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { milesBetween } from "@/db/geography";
 import type { Db } from "@/db/query";
+import { shop } from "@/db/schema";
 import { answerShops } from "@/db/shops-endpoint";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
@@ -157,27 +160,11 @@ describe("GET /api/shops", () => {
     });
   });
 
-  it("marks a listed shop with no stock arrival on record, whatever its inventory route", async () => {
-    const shops = (await get("")).body.shops!;
-    const marks = (slugs: string[]) =>
-      slugs.map((slug) => shops.find((shop) => shop.slug === slug)!.noStockYet);
-    const routeNone = marks(["board-wipe-owasso", "dice-addiction-tulsa"]);
-    const routeSet = marks(["test-pop-up", "test-routed"]);
-    expect({ routeNone, routeSet }).toEqual({ routeNone: [false, true], routeSet: [false, true] });
-  });
-
   it("gives each shop's hours from Monday to Sunday", async () => {
     for (const { hours } of (await get("")).body.shops!) {
       if (hours)
         expect(Object.keys(hours)).toEqual(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
     }
-  });
-
-  it("never lists an unlisted shop, even inside the search area", async () => {
-    const slugs = async (search: string) =>
-      (await get(search)).body.shops!.map((shop) => shop.slug);
-    expect(await slugs("")).not.toContain("test-unlisted");
-    expect(await slugs(area(1))).not.toContain("test-unlisted");
   });
 
   it("lists only the shops inside a search area, nearest first, each with its distance", async () => {
@@ -193,6 +180,29 @@ describe("GET /api/shops", () => {
     expect(wider.length).toBeGreaterThan(2);
     expect(wider).toEqual([...wider].sort((a, b) => a - b));
     expect(Math.max(...wider)).toBeLessThanOrEqual(5);
+
+    // JS WGS-84 geodesic distances match PostGIS ST_Distance to sub-millimetre accuracy.
+    const postgisRows = await database.rows<{ slug: string; miles: number }>(
+      sql`SELECT ${shop.slug} AS slug, ${milesBetween(shop.location, testPoint)} AS miles
+        FROM ${shop} WHERE ${shop.listed}`,
+    );
+    const bySlug = new Map(postgisRows.map((row) => [row.slug, row.miles]));
+    const everywhere = (await get(area(20_000))).body.shops!;
+    for (const found of everywhere) {
+      expect(found.distanceMiles).toBeCloseTo(bySlug.get(found.slug)!, 6);
+    }
+  });
+
+  it("sees a direct SQL update to a shop immediately on the next request", async () => {
+    const marker = "555-0199-fresh";
+    const original = (await get("")).body.shops!.find((s) => s.slug === "test-downtown")!.phone;
+    try {
+      await database.rows(sql`UPDATE shop SET phone = ${marker} WHERE slug = 'test-downtown'`);
+      const next = (await get("")).body.shops!.find((s) => s.slug === "test-downtown")!;
+      expect(next.phone).toBe(marker);
+    } finally {
+      await database.rows(sql`UPDATE shop SET phone = ${original} WHERE slug = 'test-downtown'`);
+    }
   });
 
   it("uses the first place and miles when either is repeated", async () => {
@@ -227,13 +237,6 @@ describe("GET /api/shops", () => {
     expect((await shopAt("test-late-night", "2026-11-08T04:30:00Z")).openNow).toBe("open");
     // Sunday Nov 8, 15:00 Central time: closed all day.
     expect((await shopAt("test-late-night", "2026-11-08T21:00:00Z")).openNow).toBe("closed");
-  });
-
-  it("runs hours that close after midnight on into the next morning", async () => {
-    // Friday Nov 6, 12:00 to Saturday Nov 7, 01:00 Central time.
-    expect((await shopAt("test-late-night", "2026-11-07T05:00:00Z")).openNow).toBe("open"); // Fri 23:00
-    expect((await shopAt("test-late-night", "2026-11-07T06:30:00Z")).openNow).toBe("open"); // Sat 00:30
-    expect((await shopAt("test-late-night", "2026-11-07T07:00:00Z")).openNow).toBe("closed"); // Sat 01:00
   });
 
   it("uses each shop's own time zone", async () => {

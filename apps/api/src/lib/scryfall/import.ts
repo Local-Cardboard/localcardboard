@@ -7,7 +7,9 @@ import {
   type RunOutcome,
   type SourceFile,
 } from "@/db/import-run";
+import type { Db } from "@/db/query";
 import {
+  loadKnownPrintingHashes,
   saveSnapshot,
   SCRYFALL_SOURCE,
   SCRYFALL_STAGING,
@@ -32,29 +34,39 @@ interface ScryfallFile extends Omit<ScryfallSnapshot, "cardFile"> {
   uri: string;
   updatedAt: Date;
   listing: BulkListing;
+  setCodes: ReadonlyMap<string, string>;
+  loadKnownHashes?: () => Promise<Map<string, string>>;
 }
 
 function scryfallReader(client: HttpClient) {
   const tally = new PrintingTally();
   return {
     tally,
-    find: async (note?: (file: SourceFile) => void): Promise<ScryfallFile> => {
+    find: async (note?: (file: SourceFile) => void, db?: Db): Promise<ScryfallFile> => {
       const listing = await fetchBulkListing(client, "default_cards");
       const file = { uri: listing.jsonl_download_uri, updatedAt: new Date(listing.updated_at) };
       note?.(file);
+      const sets = await fetchSets(client);
+      const setCodes = new Map(sets.map((set) => [set.id.toLowerCase(), set.code]));
       return {
         ...file,
         listing,
-        sets: await fetchSets(client),
+        sets,
+        setCodes,
         typeCatalogs: await fetchTypeCatalogs(client),
+        loadKnownHashes: db ? () => loadKnownPrintingHashes(db, setCodes) : undefined,
       };
     },
     read: (file: ScryfallFile, stage: Stager) =>
       withDownloadFolder("scryfall", async (folder) => {
         const path = join(folder, "default-cards.jsonl.gz");
         await client.download(file.uri, path, { bytes: file.listing.compressed_size });
-        const setCodes = new Map(file.sets.map((set) => [set.id.toLowerCase(), set.code]));
-        await stagePrintings(stage, readPrintings(path, tally, setCodes));
+        const knownHashes = await file.loadKnownHashes?.();
+        try {
+          await stagePrintings(stage, readPrintings(path, tally, file.setCodes, knownHashes));
+        } finally {
+          knownHashes?.clear();
+        }
       }),
   };
 }

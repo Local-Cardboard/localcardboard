@@ -1,10 +1,10 @@
 "use client";
 
 import type { Finish } from "@localcardboard/contracts";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "../button";
 import { NoPrice } from "../shop-prices";
-import { useCard } from "./context";
+import { useCardFace, useCardSelection, useCardShops } from "./context";
 import { plural } from "./listings";
 
 export const textLink = "underline underline-offset-4 hover:decoration-2";
@@ -28,8 +28,8 @@ function Symbols({ text }: { text: string }) {
   );
 }
 
-export function ManaCost() {
-  const { faces } = useCard();
+export const ManaCost = memo(function ManaCost() {
+  const { faces } = useCardFace();
   const costs = faces.flatMap(({ manaCost }) => (manaCost ? [manaCost] : []));
   if (costs.length === 0) return null;
   return (
@@ -38,10 +38,11 @@ export function ManaCost() {
       <Symbols text={costs.join(" // ")} />
     </p>
   );
-}
+});
 
-export function Credit() {
-  const { current, faces } = useCard();
+export const Credit = memo(function Credit() {
+  const { current } = useCardSelection();
+  const { faces } = useCardFace();
   const artists = [...new Set(faces.flatMap(({ artist }) => (artist ? [artist] : [])))];
   return (
     <p className="text-label text-content-tertiary">
@@ -50,10 +51,10 @@ export function Credit() {
       <br />™ &amp; © Wizards of the Coast
     </p>
   );
-}
+});
 
-export function SetLine() {
-  const { current, selected, status } = useCard();
+export const SetLine = memo(function SetLine() {
+  const { current, selected, status } = useCardSelection();
   const printing = current?.printing;
   const label = selected && `${selected.setCode.toUpperCase()} #${selected.collectorNumber}`;
   // Holds the line while the set's name loads.
@@ -72,17 +73,18 @@ export function SetLine() {
       <p className="text-label text-content-tertiary">{facts.join(" · ")}</p>
     </div>
   );
-}
+});
 
-const date = (day: string) =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  });
+const dateFormat = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+const date = (day: string) => dateFormat.format(new Date(`${day}T00:00:00Z`));
 
 /** One price for each finish the player is looking at. Never a judgment about a shop's price. */
-export function MarketPrices() {
-  const { current, filters, options, status } = useCard();
+export const MarketPrices = memo(function MarketPrices() {
+  const { current, status } = useCardSelection();
+  const { filters, options } = useCardShops();
   if (!current) {
     // Holds the space while the printing loads. A failure is explained below.
     return status === "loading" ? <div className="h-16" /> : null;
@@ -139,7 +141,7 @@ export function MarketPrices() {
       )}
     </div>
   );
-}
+});
 
 export function Caret() {
   return (
@@ -150,14 +152,21 @@ export function Caret() {
   );
 }
 
+/** Mounts folded content only after the player first opens it. */
 export function Fold({ title, children }: { title: ReactNode; children: ReactNode }) {
+  const [opened, setOpened] = useState(false);
   return (
-    <details className="group/fold">
+    <details
+      className="group/fold"
+      onToggle={(event) => {
+        if (event.currentTarget.open) setOpened(true);
+      }}
+    >
       <summary className="flex min-h-11 cursor-pointer touch-manipulation list-none items-center gap-3 underline-offset-4 hover:underline [&::-webkit-details-marker]:hidden">
         {title}
         <Caret />
       </summary>
-      {children}
+      {opened && children}
     </details>
   );
 }
@@ -170,27 +179,39 @@ const LEGALITY: Record<string, string> = {
   restricted: "Restricted",
 };
 
-function Legality() {
-  const { legalities } = useCard().details.printing;
+function LegalityList({
+  formats,
+  legalities,
+}: {
+  formats: string[];
+  legalities: Partial<Record<string, string>>;
+}) {
+  return (
+    <dl className="grid gap-1 pb-3">
+      {formats.map((format) => (
+        <div key={format} className="flex justify-between gap-3">
+          <dt className="first-letter:uppercase">{format}</dt>
+          <dd className="text-content-secondary">
+            {LEGALITY[legalities[format] ?? ""] ?? legalities[format]}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const Legality = memo(function Legality() {
+  const { legalities } = useCardSelection().details.printing;
   const formats = FORMATS.filter((format) => legalities[format]);
   if (formats.length === 0) return null;
   return (
     <div className="border-t border-border">
       <Fold title={<span className="grow">Format legality</span>}>
-        <dl className="grid gap-1 pb-3">
-          {formats.map((format) => (
-            <div key={format} className="flex justify-between gap-3">
-              <dt className="first-letter:uppercase">{format}</dt>
-              <dd className="text-content-secondary">
-                {LEGALITY[legalities[format] ?? ""] ?? legalities[format]}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <LegalityList formats={formats} legalities={legalities} />
       </Fold>
     </div>
   );
-}
+});
 
 function CopyButton({ label, text }: { label: string; text: () => string }) {
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");
@@ -217,8 +238,8 @@ function CopyButton({ label, text }: { label: string; text: () => string }) {
   );
 }
 
-function Links() {
-  const { details, selected, link } = useCard();
+const Links = memo(function Links() {
+  const { details, selected, link } = useCardSelection();
   const { name } = details.card;
   const elsewhere = [
     selected && {
@@ -249,11 +270,12 @@ function Links() {
       </p>
     </div>
   );
-}
+});
 
 /** Rules and flavor text, always open, then what players need less often. */
-export function CardText({ className }: { className: string }) {
-  const { faces, current, details } = useCard();
+export const CardText = memo(function CardText({ className }: { className: string }) {
+  const { current, details } = useCardSelection();
+  const { faces } = useCardFace();
   return (
     <div className={`grid min-w-0 content-start gap-4 ${className}`}>
       {faces.map((face) => {
@@ -290,6 +312,6 @@ export function CardText({ className }: { className: string }) {
       <Links />
     </div>
   );
-}
+});
 
 export const shopCount = (count: number) => (count === 0 ? "None reported" : plural(count, "shop"));

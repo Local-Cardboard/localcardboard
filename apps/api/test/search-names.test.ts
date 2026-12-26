@@ -1,8 +1,12 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { nameLettersAsRead } from "@/db/fold";
 import { rows } from "@/db/query";
+import { foldName, similarity, trigramSet, unaccentedLower } from "@/db/search/daemon-ops";
+import { bestFace } from "@/db/search/daemon-search";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { checkExactNames } from "@/db/search/exact-name-check";
+import { SUGGESTION_SIMILARITY } from "@/db/search/names";
 import { displayOptionsOf } from "@/lib/search/display-options";
 import { readAnyLength } from "@/lib/search/reader";
 import {
@@ -340,6 +344,78 @@ describe("did you mean", () => {
     await loadPrintings(database, [allInGoodTime]);
     expect(await suggestion("all in god time")).toBeUndefined();
     expect(await suggestion("all in god time include:extras")).toBe("All in Good Time");
+    expect(await suggestion("all in god time t:token")).toBe("All in Good Time");
+  });
+
+  it("suppresses suggestions when plain words match a flavour name or mix name and flavour name", async () => {
+    const flavorShock = editedLine(searchLine("Shock"), 40, { flavor_name: "Feral Felix" });
+    const nearCard = named("Shock", 41, "Feral Felis", syntheticId(941));
+    await loadPrintings(database, [flavorShock, nearCard]);
+    // Without the flavour-name check, "feral felix" would suggest "Feral Felis".
+    expect(await suggestion("feral felix t:creature")).toBeUndefined();
+    expect(await suggestion("shock feral t:creature")).toBeUndefined();
+    // A typo in the flavour name itself still suggests the near card name.
+    expect(await suggestion("feral felixx t:creature")).toBe("Feral Felis");
+  });
+
+  it("matches the Unicode trigram reference in daemon bestFace across ASCII, Unicode, ties and long names", () => {
+    const reference = (typedWords: string, cardNames: string[]): string | undefined => {
+      const typed = trigramSet(unaccentedLower(nameLettersAsRead(typedWords)));
+      let best: { face: string; score: number; folded: string } | undefined;
+      for (const name of cardNames) {
+        const faces = name.includes(" // ") ? [...name.split(" // "), name] : [name];
+        for (const face of faces) {
+          const letters = unaccentedLower(nameLettersAsRead(face));
+          if (letters.length + 1 < typed.size * SUGGESTION_SIMILARITY) continue;
+          const score = similarity(typed, letters);
+          if (score < SUGGESTION_SIMILARITY) continue;
+          const folded = foldName(face);
+          const sooner =
+            !best ||
+            score > best.score ||
+            (score === best.score &&
+              (folded < best.folded || (folded === best.folded && face < best.face)));
+          if (sooner) best = { face, score, folded };
+        }
+      }
+      return best?.face;
+    };
+    const longAscii = `${"a".repeat(250)} ${"b".repeat(250)}`;
+    const pool = [
+      "Lightning Bolt",
+      "Sol Ring",
+      "Bonecrusher Giant // Stomp",
+      "A // B // C",
+      "Lim-Dûl the Necromancer",
+      "Æther Vial",
+      "Zurgo and Xa",
+      "Zurgo And Xa",
+      "Bølt of Þran",
+      "Große Straße",
+      "絶対領域",
+      "Half² and ½",
+      "---",
+      longAscii,
+    ];
+    for (const query of [
+      "lightening bolt",
+      "sol ringg",
+      "bonecrusher gaint",
+      "lim-dul the necromancr",
+      "æther vial",
+      "aether vail",
+      "zurgo xa ad",
+      "bolt of thran",
+      "grosse strasse",
+      "絶対領域",
+      "half and",
+      "---",
+      "",
+      longAscii.slice(0, -1),
+      "xqzvw",
+    ]) {
+      expect(bestFace(query, pool), query).toBe(reference(query, pool));
+    }
   });
 
   // The corrected search M5's link runs, as Scryfall's link writes it (#180; research

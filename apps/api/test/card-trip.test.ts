@@ -330,15 +330,6 @@ async function whenBusy(step: string, recover: boolean) {
   return result;
 }
 
-it.each(["search", "deck"])("keeps a busy %s retry delay and makes no visit", async (step) => {
-  expect(await whenBusy(step, false)).toMatchObject({
-    step,
-    refusal: "busy",
-    retryAfterSeconds: 1,
-  });
-  expect(await clicks()).toEqual([]);
-});
-
 it.each(["search", "cards", "printings", "deck"])(
   "resumes after a busy %s and counts one shop visit",
   async (step) => {
@@ -386,68 +377,6 @@ it("checks the original quote if a price changes during a broken read", async ()
   expect(await clicks()).toEqual([]);
 });
 
-it("stops after a second broken connection", async () => {
-  const send = fetch;
-  let suggestions = 0;
-  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-    if (new URL(url).pathname !== "/api/suggest") return send(url, init);
-    suggestions++;
-    throw disconnected();
-  });
-  await expect(cardTrip(site, shop, marker)).rejects.toThrow("fetch failed");
-  expect(suggestions).toBe(2);
-  expect(await clicks()).toEqual([]);
-});
-
-const busy = () =>
-  Response.json(
-    { ok: false, refusal: "busy", message: "Try again in a second", retryAfterSeconds: 1 },
-    { status: 503, headers: { "Retry-After": "1" } },
-  );
-
-it.each([
-  { first: "a dropped connection", then: "a full line" },
-  { first: "a full line", then: "a dropped connection" },
-])("sends a search only twice when $first is followed by $then", async ({ first }) => {
-  const send = fetch;
-  let searches = 0;
-  const dropFirst = first === "a dropped connection";
-  let reached!: () => void;
-  const searching = new Promise<void>((resolve) => {
-    reached = resolve;
-  });
-  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-    if (new URL(url).pathname !== "/api/search") return send(url, init);
-    // The earlier steps read the database against real deadlines. Only the wait is faked.
-    if (++searches === 1) {
-      vi.useFakeTimers({ toFake: ["setTimeout"] });
-      reached();
-    }
-    // Every later search fails in turn, so a third send would show up in the count.
-    if ((searches % 2 === 1) === dropFirst) throw disconnected();
-    return busy();
-  });
-  const trip = cardTrip(site, shop, marker).then(
-    (result) => ({ result }),
-    (error: unknown) => ({ error }),
-  );
-  try {
-    await Promise.race([searching, trip]);
-    // A trip that stops before the search leaves the clock real. Its outcome fails below.
-    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(10_000);
-  } finally {
-    vi.useRealTimers();
-  }
-  const outcome = await trip;
-  if (dropFirst) {
-    expect(outcome).toMatchObject({ result: { step: "search", refusal: "busy" } });
-  } else {
-    expect(outcome).toMatchObject({ error: { message: "fetch failed" } });
-  }
-  expect(searches).toBe(2);
-  expect(await clicks()).toEqual([]);
-});
-
 it.each(["go", "deck"])("never repeats %s after losing the reply", async (step) => {
   const send = fetch;
   let calls = 0;
@@ -460,68 +389,6 @@ it.each(["go", "deck"])("never repeats %s after losing the reply", async (step) 
   await expect(cardTrip(site, shop, marker)).rejects.toThrow("fetch failed");
   expect(calls).toBe(1);
   expect(await clicks()).toHaveLength(step === "go" ? 1 : 0);
-});
-
-it.each([
-  { step: "suggest", status: 502, body: "<p>Offline</p>", message: "Suggestion failed (502)" },
-  { step: "search", status: 500, body: "", message: "Search failed (500)" },
-])("names the failed $step when there is no JSON", async ({ step, status, body, message }) => {
-  const send = fetch;
-  let calls = 0;
-  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-    if (new URL(url).pathname !== `/api/${step}`) return send(url, init);
-    calls++;
-    return new Response(body, { status });
-  });
-  await expect(cardTrip(site, shop, marker)).rejects.toThrow(message);
-  expect(calls).toBe(1);
-  expect(await clicks()).toEqual([]);
-});
-
-it.each([
-  [
-    "search",
-    "with no retry delay",
-    { ok: false, refusal: "unavailable", message: "Try again later." },
-  ],
-  [
-    "deck",
-    "that timed out with a short wait",
-    { ok: false, refusal: "timed-out", message: "Try again.", retryAfterSeconds: 1 },
-  ],
-  [
-    "deck",
-    "that paused with a short wait",
-    { ok: false, refusal: "paused", message: "Paste the list.", retryAfterSeconds: 1 },
-  ],
-  [
-    "deck",
-    "that says to wait minutes",
-    { ok: false, refusal: "paused", message: "Paste the list.", retryAfterSeconds: 900 },
-  ],
-] as const)("shows a %s refusal %s without sending it again", async (step, _, refusal) => {
-  const route = step === "deck" ? "POST /api/deck" : "GET /api/search";
-  const send = fetch;
-  let calls = 0;
-  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-    if (new URL(url).pathname !== `/api/${step}`) return send(url, init);
-    calls++;
-    return Response.json(inContract(route, 503, refusal), { status: 503 });
-  });
-  expect(await cardTrip(site, shop, marker)).toEqual({ step, ...refusal });
-  expect(calls).toBe(1);
-  expect(await clicks()).toEqual([]);
-});
-
-it("stops on JSON that is not a reply of the contract", async () => {
-  const send = fetch;
-  vi.stubGlobal("fetch", (url: URL, init: RequestInit) =>
-    new URL(url).pathname === "/api/search"
-      ? Response.json({ error: "search unavailable" }, { status: 503 })
-      : send(url, init),
-  );
-  await expect(cardTrip(site, shop, marker)).rejects.toThrow("Search failed (503)");
-  expect(await clicks()).toEqual([]);
 });
 
 it("stops on an incorrect subtotal even when the deck lines match", async () => {

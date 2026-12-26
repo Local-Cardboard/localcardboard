@@ -15,6 +15,7 @@ const CONDITIONS: Record<Condition, string> = {
   heavily_played: "Heavily Played",
   damaged: "Damaged",
 };
+const CONDITION_KEYS = Object.keys(CONDITIONS);
 const FINISHES = ["nonfoil", "foil", "etched"];
 // Scryfall's codes that browsers don't know by the same name.
 const LANGUAGES: Record<string, string> = {
@@ -27,15 +28,24 @@ const LANGUAGES: Record<string, string> = {
   zht: "Traditional Chinese",
 };
 const languageNames = new Intl.DisplayNames("en", { type: "language", fallback: "code" });
+const languageCache = new Map<string, string>();
+const collator = new Intl.Collator();
 
 export function label(name: FilterName, value: string) {
   if (name === "finish") return value;
   if (name === "condition") return CONDITIONS[value as Condition] ?? value;
+  const known = LANGUAGES[value];
+  if (known !== undefined) return known;
+  const cached = languageCache.get(value);
+  if (cached !== undefined) return cached;
+  let display = value;
   try {
-    return LANGUAGES[value] ?? languageNames.of(value) ?? value;
+    display = languageNames.of(value) ?? value;
   } catch {
-    return value;
+    display = value;
   }
+  languageCache.set(value, display);
+  return display;
 }
 
 const cents = (price: string) => Number(price.replace(".", ""));
@@ -50,37 +60,64 @@ export const reported = ({ lines }: PrintingShop) =>
 
 /** Shops with at least one listing that fits, each with only those listings, cheapest first. */
 export function matchingShops(shops: PrintingShop[], filters: Filters, sort: Sort) {
-  const names = Object.keys(filters) as FilterName[];
-  const found = shops.flatMap((shop) => {
-    const lines = shop.lines
-      .filter((line) =>
-        names.every((name) => filters[name].length === 0 || filters[name].includes(line[name])),
-      )
-      .toSorted((a, b) => compare(cost(a), cost(b)));
-    return lines.length > 0 ? [{ ...shop, lines }] : [];
-  });
+  const { finish, condition, language } = filters;
+  const hasFinish = finish.length > 0;
+  const hasCondition = condition.length > 0;
+  const hasLanguage = language.length > 0;
+  const filtering = hasFinish || hasCondition || hasLanguage;
+
+  const found: PrintingShop[] = [];
+  const minCost = new Map<PrintingShop, number>();
+  const newest = new Map<PrintingShop, string>();
+
+  for (const shop of shops) {
+    const matched = filtering
+      ? shop.lines.filter(
+          (line) =>
+            (!hasFinish || finish.includes(line.finish)) &&
+            (!hasCondition || condition.includes(line.condition)) &&
+            (!hasLanguage || language.includes(line.language)),
+        )
+      : shop.lines;
+    if (matched.length === 0) continue;
+    const lines = matched.toSorted((a, b) => compare(cost(a), cost(b)));
+    const entry = { ...shop, lines };
+    found.push(entry);
+    if (sort === "price") minCost.set(entry, cost(lines[0]!));
+    else if (sort === "freshness") newest.set(entry, reported(entry));
+  }
+
   const byShop = (a: PrintingShop, b: PrintingShop) =>
-    compare(a.distanceMiles ?? 0, b.distanceMiles ?? 0) || a.name.localeCompare(b.name);
+    compare(a.distanceMiles ?? 0, b.distanceMiles ?? 0) || collator.compare(a.name, b.name);
   return found.toSorted((a, b) => {
-    if (sort === "price") return compare(cheapest(a), cheapest(b)) || byShop(a, b);
-    if (sort === "freshness") return compare(reported(b), reported(a)) || byShop(a, b);
+    if (sort === "price")
+      return compare(minCost.get(a) ?? cheapest(a), minCost.get(b) ?? cheapest(b)) || byShop(a, b);
+    if (sort === "freshness")
+      return compare(newest.get(b) ?? reported(b), newest.get(a) ?? reported(a)) || byShop(a, b);
     return byShop(a, b);
   });
 }
 
 /** What each filter offers for this printing. A chosen value stays, so it can be switched off. */
 export function filterOptions(shops: PrintingShop[], finishes: string[], chosen: Filters) {
-  const lines = shops.flatMap((shop) => shop.lines);
-  const has = (name: FilterName) => {
-    const values = new Set([...lines.map((line): string => line[name]), ...chosen[name]]);
-    return (value: string) => values.has(value);
-  };
-  const languages = new Set([...lines.map(({ language }) => language), ...chosen.language]);
+  const seenFinishes = new Set<string>(finishes);
+  for (const one of chosen.finish) seenFinishes.add(one);
+  const seenConditions = new Set<string>(chosen.condition);
+  const seenLanguages = new Set<string>(chosen.language);
+
+  for (const shop of shops) {
+    for (const line of shop.lines) {
+      seenFinishes.add(line.finish);
+      seenConditions.add(line.condition);
+      seenLanguages.add(line.language);
+    }
+  }
+
   return {
-    finish: FINISHES.filter((one) => finishes.includes(one) || has("finish")(one)),
-    condition: Object.keys(CONDITIONS).filter(has("condition")),
-    language: [...languages].toSorted((a, b) =>
-      label("language", a).localeCompare(label("language", b)),
+    finish: FINISHES.filter((one) => seenFinishes.has(one)),
+    condition: CONDITION_KEYS.filter((one) => seenConditions.has(one)),
+    language: [...seenLanguages].toSorted((a, b) =>
+      collator.compare(label("language", a), label("language", b)),
     ),
   } satisfies Filters;
 }
@@ -90,18 +127,39 @@ export const plural = (count: number, one: string, many = `${one}s`) =>
 
 /** "3 listings · 8 copies" and "$1.16–$1.66". Unknown counts and prices are never guessed. */
 export function summary(lines: StockLine[]) {
-  const priced = lines.filter(({ shopPrice }) => shopPrice !== null);
-  const low = priced.length > 0 && priced.reduce((a, b) => (cost(b) < cost(a) ? b : a)).shopPrice;
-  const high = priced.length > 0 && priced.reduce((a, b) => (cost(b) > cost(a) ? b : a)).shopPrice;
-  const copies = lines.reduce<number | null>(
-    (sum, { quantity }) => (sum === null || quantity === null ? null : sum + quantity),
-    0,
-  );
-  const unpriced = lines.length - priced.length;
+  let lowCost = Infinity;
+  let highCost = -Infinity;
+  let lowPrice: string | false = false;
+  let highPrice: string | false = false;
+  let pricedCount = 0;
+  let copies: number | null = 0;
+
+  for (const line of lines) {
+    if (line.shopPrice !== null) {
+      pricedCount++;
+      const c = cents(line.shopPrice);
+      if (c < lowCost) {
+        lowCost = c;
+        lowPrice = line.shopPrice;
+      }
+      if (c > highCost) {
+        highCost = c;
+        highPrice = line.shopPrice;
+      }
+    }
+    if (copies !== null) {
+      copies = line.quantity === null ? null : copies + line.quantity;
+    }
+  }
+
+  const unpriced = lines.length - pricedCount;
   return {
     count: `${plural(lines.length, "listing")} · ${copies === null ? "In stock" : plural(copies, "copy", "copies")}`,
-    range: low && high && (low === high ? `$${low}` : `$${low}–$${high}`),
-    unpriced: low && unpriced > 0 ? `${unpriced} without a price` : undefined,
+    range:
+      lowPrice &&
+      highPrice &&
+      (lowPrice === highPrice ? `$${lowPrice}` : `$${lowPrice}–$${highPrice}`),
+    unpriced: lowPrice && unpriced > 0 ? `${unpriced} without a price` : undefined,
   };
 }
 

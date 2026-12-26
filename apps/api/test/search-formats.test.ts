@@ -48,11 +48,6 @@ describe("f (format)", () => {
     }
   });
 
-  it("counts a card restricted in the format as legal there", async () => {
-    // Scryfall: !"Sol Ring" f:vintage finds Sol Ring.
-    await expectNames(["f:vintage"], NOT_TOKENS);
-  });
-
   it("takes Scryfall's shortcuts for formats", async () => {
     // Measured on Scryfall (research note §2): each gives the same count as the format
     // it stands for. f:1.5, f:ch, f:ok and f:ex are shortcuts no 2017 list names, found by

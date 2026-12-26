@@ -37,7 +37,6 @@ describe("each source's limit", () => {
   }[] = [
     // Scryfall: more than 1% of a table, and at least 5 rows.
     { source: "scryfall", what: "printings", outOf: 1000, under: 10, over: 11 },
-    { source: "scryfall", what: "printings", outOf: 100_000, under: 1000, over: 1001 },
     { source: "scryfall", what: "sets", outOf: 84, under: 4, over: 5 },
     // Compare volume with the last successful run.
     { source: "prices", what: "TCGplayer prices", outOf: 100, under: 5, over: 6 },

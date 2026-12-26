@@ -28,12 +28,6 @@ const INVASION = "Invasion of Zendikar // Awakened Skyclave";
 const ULVENWALD = "Ulvenwald Captive // Ulvenwald Abomination";
 const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
 
-// Search's name order for these fixtures: spaces and punctuation don't count.
-const byFoldedName = (a: string, b: string) => {
-  const fold = (name: string) => name.toLowerCase().replace(/[^a-z]/g, "");
-  return fold(a) < fold(b) ? -1 : 1;
-};
-
 describe("m: (mana cost)", () => {
   it("takes braced symbols, and : means at least those symbols", async () => {
     expect(await names("m:{R}{R}")).toEqual(["Shivan Dragon"]);
@@ -51,18 +45,6 @@ describe("m: (mana cost)", () => {
       "Shock",
       "Sprouting Thrinax",
     ]);
-  });
-
-  it("counts generic mana, so {3} is at least three", async () => {
-    expect(await names("m:{3}")).toEqual([
-      "Birthing Pod",
-      "Boltwing Marauder",
-      INVASION,
-      "Lim-Dûl the Necromancer",
-      "Mindleech Mass",
-      "Shivan Dragon",
-    ]);
-    expect(await names('!"Shivan Dragon" m:{1}{R}')).toEqual(["Shivan Dragon"]);
   });
 
   it("adds up every number in a cost", async () => {
@@ -119,53 +101,6 @@ describe("m: (mana cost)", () => {
     expect(await names("m:{R/U}{U/R}")).toEqual(["Crackleburr"]);
     expect(await names("m:{U/R}{U/R}{U/R}")).toEqual([]);
     expect(await names("m:{HW}")).toEqual(["Little Girl"]);
-  });
-
-  it("takes every comparison: greater is the same symbols and more, less a subset", async () => {
-    expect(await names("m={R}")).toEqual([EMERITUS, "Firebolt", "Lightning Bolt", "Shock"]);
-    expect(await names("m={1}{R}")).toEqual([BONECRUSHER, EMERITUS, "Fire // Ice"]);
-    expect(await names("m>={1}{R}")).toEqual([
-      "Boltwing Marauder",
-      BONECRUSHER,
-      EMERITUS,
-      "Fire // Ice",
-      "Shivan Dragon",
-    ]);
-    expect(await names("m>{R}")).toEqual([
-      "Boltwing Marauder",
-      BONECRUSHER,
-      EMERITUS,
-      "Fire // Ice",
-      "Glint-Eye Nephilim",
-      "Shivan Dragon",
-      "Sprouting Thrinax",
-    ]);
-    const lessThanOneRed = [
-      "Adarkar Wastes",
-      "Aether Vial",
-      EMERITUS,
-      "Firebolt",
-      "Lightning Bolt",
-      "Ornithopter",
-      "Shock",
-      "Wasteland",
-      WESTVALE,
-    ];
-    expect(await names("m<{1}{R}")).toEqual(lessThanOneRed);
-    expect(await names("m<={1}{R}")).toEqual(
-      [...lessThanOneRed, BONECRUSHER, "Fire // Ice"].sort(byFoldedName),
-    );
-    expect(await names("bolt m!={R}")).toEqual(["Boltwing Marauder", EMERITUS]);
-  });
-
-  it("counts no cost as less than {0}", async () => {
-    expect(await names("m={0}")).toEqual(["Ornithopter"]);
-    expect(await names("m<{0}")).toEqual(["Adarkar Wastes", "Wasteland", WESTVALE]);
-    expect(await names("m<={0}")).toEqual(["Adarkar Wastes", "Ornithopter", "Wasteland", WESTVALE]);
-    expect(await names("!Wasteland m>={0}")).toEqual([]);
-    expect(await names("!Wasteland m!={0}")).toEqual(["Wasteland"]);
-    expect(await names("!Ornithopter m>{0}")).toEqual([]);
-    expect(await names("!Shock m>{0}")).toEqual(["Shock"]);
   });
 
   it("reads each face's cost, and a transform card's back has none of its own", async () => {

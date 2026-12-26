@@ -20,7 +20,7 @@ import {
   type FoundShopJson,
   readFoundShop,
 } from "./shops";
-import { cardKey, isOfCard, isOfCards, isShown } from "./shown-printings";
+import { cardKey, isOfCard, isShown } from "./shown-printings";
 import type { StockCoverage } from "@/lib/contract";
 import { isStorableText, shownText } from "@/lib/parse";
 import { scryfallLanguages } from "@/lib/scryfall/languages";
@@ -197,23 +197,28 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
     const droppedWon = isLineOf(droppedStockLine, WINNING);
     const [written] = await rows<{ lines: number; notShown: number }>(
       tx,
-      sql`WITH ${stockLines}, ${winning}, written AS (
-          INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
-            in_stock, shop_price, source, updated_at)
-          SELECT ${found.id}, scryfall_id, finish, condition, lang, quantity, in_stock,
-            shop_price, ${source}, ${arrival}
+      sql`WITH ${stockLines}, ${winning}, resolved AS (
+          SELECT winning.*, ${cardKey} AS card_key, NOT (${isShown}) AS not_shown
           FROM winning
+          JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = winning.scryfall_id
+        ), written AS (
+          INSERT INTO ${stockLine} (shop_id, scryfall_id, card_key, finish, condition, lang,
+            quantity, in_stock, shop_price, source, updated_at)
+          SELECT ${found.id}, scryfall_id, card_key, finish, condition, lang, quantity, in_stock,
+            shop_price, ${source}, ${arrival}
+          FROM resolved
           ON CONFLICT (shop_id, scryfall_id, finish, condition, lang) DO UPDATE SET
-            quantity = excluded.quantity, in_stock = excluded.in_stock,
+            card_key = excluded.card_key, quantity = excluded.quantity, in_stock = excluded.in_stock,
             shop_price = excluded.shop_price, source = excluded.source,
             updated_at = excluded.updated_at
-          RETURNING scryfall_id
+          RETURNING 1
         ), relisted AS (
           DELETE FROM ${droppedStockLine} USING winning
           WHERE ${droppedStockLine.shopId} = ${found.id} AND ${droppedWon}
         )
-        SELECT count(*)::int AS lines, count(*) FILTER (WHERE NOT (${isShown}))::int AS "notShown"
-        FROM written JOIN ${cardPrinting} USING (scryfall_id)`,
+        SELECT (SELECT count(*)::int FROM written) AS lines,
+          count(*) FILTER (WHERE not_shown)::int AS "notShown"
+        FROM resolved`,
     );
     await tx.execute(
       sql`INSERT INTO ${stockArrival} (shop_id, source, arrived_at, lines_digest)
@@ -352,20 +357,35 @@ async function firstRefusedInputs(
 export const MADE_UP_SOURCE = "made-up";
 
 function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
-  return sql`WITH line AS MATERIALIZED (
+  return sql`WITH target_printings AS MATERIALIZED (
+      SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${cardKey} AS card_key,
+        ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number
+      FROM ${cardPrinting}
+      WHERE ${isShown} AND ${printings}
+    ),
+    printing_ids AS MATERIALIZED (
+      SELECT array_agg(scryfall_id ORDER BY scryfall_id) AS ids FROM target_printings
+    ),
+    counted_shops AS MATERIALIZED (
+      SELECT * FROM ${counted} AS counted
+    )
+    SELECT ${columns}
+    FROM printing_ids
+    CROSS JOIN counted_shops AS counted
+    CROSS JOIN LATERAL (
       SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
         ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
         ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
         ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
         ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
-        ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
-        ${cardPrinting.collectorNumber} AS collector_number
-      FROM ${cardPrinting}
-      JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
-      WHERE ${stockLine.inStock} AND ${isShown} AND ${printings}
-    )
-    SELECT ${columns}
-    FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
+        p.card_key, p.set_code, p.collector_number
+      FROM ${stockLine}
+      JOIN target_printings AS p ON p.scryfall_id = ${stockLine.scryfallId}
+      WHERE printing_ids.ids IS NOT NULL
+        AND ${stockLine.shopId} = counted.id
+        AND ${stockLine.inStock}
+        AND ${stockLine.scryfallId} = ANY(printing_ids.ids)
+    ) AS line`;
 }
 
 function hasArrival(shopId: SQLWrapper): SQL {
@@ -463,28 +483,50 @@ export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
         AND ${stockLine.scryfallId} = ANY(ARRAY(${printings}))) AS line`;
 }
 
-// Without an area, most stock is at a counted shop, so each printing stops at its first
-// line there. OFFSET 0 and IS TRUE keep Postgres from turning either subquery into a join,
-// which can read far more lines. Few shops can be in an area, so read only their lines.
-export function stockedPrintings(printings: SQL, shops: SQL, area?: Area): SQL {
-  if (area) {
-    return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
-      WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
-  }
-  return sql`SELECT printing.scryfall_id FROM (${printings}) AS printing WHERE EXISTS (
-      SELECT FROM ${stockLine}
-      WHERE ${stockLine.scryfallId} = printing.scryfall_id AND ${stockLine.inStock}
-        AND (${stockLine.shopId} IN (SELECT counted.id FROM ${shops} AS counted)) IS TRUE
-      OFFSET 0)`;
+// One index lookup over all candidate printings at counted shops. EXISTS skips the
+// stock lines when no shop is counted.
+export function stockedPrintings(printings: SQL, shops: SQL): SQL {
+  return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
+    WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
 }
 
-// Every listing of one printing at these shops, for the card page to filter by.
-export function printingListingsJson(printing: SQL, shops: SQL): SQL {
-  return sql`(SELECT COALESCE(json_agg(json_build_object(
-      'shop', counted.slug, 'finish', line.finish, 'condition', line.condition,
-      'language', line.lang, 'shopPrice', line.shop_price::text,
-      'madeUp', line.source = ${MADE_UP_SOURCE}
-    ) ORDER BY ${countedShopOrder}, ${finishOrder}, ${conditionOrder}, line.lang), '[]'::json)
+// Whether one printing has at least one in-stock listing at a counted shop, stopping at
+// its first matching line. OFFSET 0 and IS TRUE keep Postgres from pulling the subquery
+// into a join, so an ordered scan with LIMIT probes only until the page is full.
+export function hasCountedStock(printingId: SQL, shops: SQL): SQL {
+  return sql`EXISTS (
+    SELECT FROM ${stockLine}
+    WHERE ${stockLine.scryfallId} = ${printingId} AND ${stockLine.inStock}
+      AND (${stockLine.shopId} IN (SELECT counted.id FROM ${shops} AS counted)) IS TRUE
+    OFFSET 0)`;
+}
+
+// Every listing of a page's printings at counted shops, grouped by printing. OFFSET 0
+// with ANY(ARRAY(...)) keeps Postgres on stock_line_scryfall_id_idx even when an area
+// filter underestimates counted shops and would otherwise loop over stock_line_pkey.
+export function printingListingsByPrinting(printings: SQL, shops: SQL): SQL {
+  return sql`SELECT line.scryfall_id,
+      json_agg(json_build_object(
+        'shop', counted.slug, 'finish', line.finish, 'condition', line.condition,
+        'language', line.lang, 'shopPrice', line.shop_price::text,
+        'madeUp', line.source = ${MADE_UP_SOURCE}
+      ) ORDER BY ${countedShopOrder}, ${finishOrder}, ${conditionOrder}, line.lang) AS listings
+    FROM (
+      SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
+        ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
+        ${stockLine.lang} AS lang, ${stockLine.shopPrice} AS shop_price,
+        ${stockLine.source} AS source
+      FROM ${stockLine}
+      WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}
+      OFFSET 0
+    ) AS line
+    JOIN ${shops} AS counted ON counted.id = line.shop_id
+    GROUP BY line.scryfall_id`;
+}
+
+// How many of these shops have one printing in stock, without building or sorting its listings.
+export function printingShopCount(printing: SQL, shops: SQL): SQL {
+  return sql`(SELECT count(DISTINCT line.shop_id)::int
     FROM ${stockLine} AS line JOIN ${shops} AS counted ON counted.id = line.shop_id
     WHERE line.scryfall_id = ${printing} AND line.in_stock)`;
 }
@@ -541,15 +583,114 @@ export async function cardsStock(
   return stock.read(found!.stock);
 }
 
-const deckStockColumns = sql`counted.slug AS shop, line.card_key::text AS card_key,
-  line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
-  line.condition, line.lang, line.quantity,
-  (line.shop_price * 100)::float8 AS shop_price_cents, ${lastUpdatedText} AS last_updated,
-  line.made_up,
-  row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
+export type DeckStockNeeds =
+  | {
+      mode: "any";
+      needed: SQL;
+      requestedPrintings: SQL;
+    }
+  | {
+      mode: "exact";
+      needed: SQL;
+    };
 
-function readCardsStock(most: number) {
-  return (text: string): CardsStock => {
+interface DeckStockSource {
+  column: "card_key" | "scryfall_id";
+  ids: SQL;
+  needs?: DeckStockNeeds;
+}
+
+// `column` is the stock_line column the deck's uuid array names: card_key for any printing of
+// each card, scryfall_id for exactly the named printings.
+function shopFirstStockJson(
+  { column, ids, needs }: DeckStockSource,
+  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
+): { json: SQL; read: (json: string) => CardsStock } {
+  const key = sql.raw(column);
+  // With needs, prunes each shop's listings per card (or per printing in exact mode) in a
+  // narrow WindowAgg before the line cap. GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+  // keeps every listing in the cutoff shop_price tier so named-printing tie-breaking and
+  // quantity-unknown flags stay exact; `OR is_req` keeps requested printings in `any` mode so
+  // `hasExactPrinting` stays exact.
+  const neededCtes = needs
+    ? sql`needed AS MATERIALIZED (${needs.needed}),
+    ${
+      needs.mode === "any"
+        ? sql`req_printing AS MATERIALIZED (
+      SELECT ARRAY(SELECT r.scryfall_id FROM (${needs.requestedPrintings}) AS r) AS list
+    ),`
+        : sql``
+    }`
+    : sql``;
+  const pruneColumns = needs
+    ? sql`, n.needed_qty,
+            COALESCE(
+              SUM(COALESCE(line.quantity, 1)::bigint) OVER (
+                PARTITION BY line.${key}
+                ORDER BY line.shop_price ASC NULLS LAST
+                GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+              ),
+              0
+            ) AS prev_tier_qty${
+              needs.mode === "any"
+                ? sql`, line.scryfall_id = ANY((SELECT list FROM req_printing)::uuid[]) AS is_req`
+                : sql``
+            }`
+    : sql``;
+  const pruneJoin = needs ? sql`JOIN needed AS n ON n.${key} = line.${key}` : sql``;
+  const keepRow = !needs
+    ? sql``
+    : needs.mode === "any"
+      ? sql`WHERE line.prev_tier_qty < line.needed_qty OR line.is_req`
+      : sql`WHERE line.prev_tier_qty < line.needed_qty`;
+  // Order counted shops first, then probe each shop's in-stock listings directly by
+  // (shop_id, card_key) or (shop_id, scryfall_id) via LATERAL so LIMIT stops after `most + 1`
+  // rows without scanning remaining shops or fanning out each card key across all of its
+  // printings.
+  const json = sql`(
+    WITH ${neededCtes}
+    keys AS MATERIALIZED (
+      SELECT ${ids} AS list
+    ),
+    counted AS (
+      SELECT id, slug, distance_miles
+      FROM ${countedShops({ area })} AS counted
+      ORDER BY ${countedShopOrder}
+      OFFSET 0
+    )
+    SELECT COALESCE(json_agg(found), '[]')::text
+    FROM (
+      SELECT per_shop.*
+      FROM counted
+      CROSS JOIN LATERAL (
+        SELECT counted.slug AS shop, line.card_key::text AS card_key,
+          line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number,
+          line.finish, line.condition, line.lang, line.quantity,
+          (line.shop_price * 100)::float8 AS shop_price_cents,
+          ${lastUpdatedText} AS last_updated,
+          line.source = ${MADE_UP_SOURCE} AS made_up
+        FROM (
+          SELECT line.card_key, line.scryfall_id, line.finish, line.condition, line.lang,
+            line.quantity, line.shop_price, line.updated_at, line.source,
+            ${cardPrinting.setCode} AS set_code,
+            ${cardPrinting.collectorNumber} AS collector_number${pruneColumns}
+          FROM ${stockLine} AS line
+          JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = line.scryfall_id
+          ${pruneJoin}
+          WHERE line.shop_id = counted.id
+            AND line.${key} = ANY((SELECT list FROM keys)::uuid[])
+            AND line.in_stock
+            AND ${isShown}
+        ) AS line
+        ${keepRow}
+        ORDER BY line.set_code, line.collector_number,
+          ${finishOrder}, ${conditionOrder}, line.lang
+        OFFSET 0
+      ) AS per_shop
+      LIMIT ${most + 1}
+    ) AS found
+  )`;
+  const read = (text: string): CardsStock => {
     const found = JSON.parse(text) as {
       shop: string;
       card_key: string;
@@ -582,135 +723,25 @@ function readCardsStock(most: number) {
     }));
     return { copies, firstShopLeftOut: cut ?? null };
   };
+  return { json, read };
 }
 
 export function cardsStockJson(
   cardKeys: SQL,
-  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
+  options: { area?: Area; most?: number } = {},
 ): { json: SQL; read: (json: string) => CardsStock } {
-  // Materialize counted shops so ST_DWithin / ST_Distance run once per shop instead of per
-  // listing, keep `line` scanning card_printing -> stock_line without pushing shop_id into
-  // stock_line_pkey, and use FULL JOIN on the matched shop IDs so a 1-row ST_DWithin estimate
-  // can't turn the join into a Nested Loop over `line`.
-  const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
-    FROM (
-      WITH counted AS MATERIALIZED (
-        SELECT id, slug, distance_miles FROM ${countedShops({ area })} AS counted
-      ),
-      line AS MATERIALIZED (
-        SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
-          ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
-          ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
-          ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
-          ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
-          ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
-          ${cardPrinting.collectorNumber} AS collector_number
-        FROM ${cardPrinting}
-        JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
-        WHERE ${stockLine.inStock} AND ${isShown} AND ${isOfCards(cardKeys)}
-      ),
-      kept AS MATERIALIZED (
-        SELECT * FROM line WHERE line.shop_id = ANY(ARRAY(SELECT id FROM counted))
-      ),
-      active_shop AS (
-        SELECT id, slug, distance_miles FROM counted
-        WHERE id = ANY(ARRAY(SELECT DISTINCT shop_id FROM kept))
-      )
-      SELECT ${deckStockColumns}
-      FROM kept AS line
-      FULL JOIN active_shop AS counted ON counted.id = line.shop_id
-      ORDER BY ${cardStockOrder}
-      LIMIT ${most + 1}
-    ) AS found)`;
-  return { json, read: readCardsStock(most) };
+  return shopFirstStockJson({ column: "card_key", ids: cardKeys }, options);
 }
 
-export type DeckStockNeeds =
-  | {
-      mode: "any";
-      needed: SQL;
-      requestedPrintings: SQL;
-    }
-  | {
-      mode: "exact";
-      needed: SQL;
-    };
-
-// Prunes each counted shop's listings per card (or per printing in exact mode) in SQL via a
-// narrow WindowAgg before materializing the kept listings and applying the line cap.
-// GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING keeps every listing in the cutoff
-// shop_price tier so named-printing tie-breaking and quantity-unknown flags stay exact;
-// `OR is_req` keeps requested printings in `any` mode so `hasExactPrinting` stays exact.
+// The deck check's stock: `any` mode reads every printing of each needed card, `exact` mode
+// only the named printings' listings, and both keep per shop only the listings a cover can use.
 export function deckStockJson(
   needs: DeckStockNeeds,
-  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
+  options: { area?: Area; most?: number } = {},
 ): { json: SQL; read: (json: string) => CardsStock } {
-  const exact = needs.mode === "exact";
-  const reqCte = exact ? sql`` : sql`req_printing AS MATERIALIZED (${needs.requestedPrintings}),`;
-  const printingFilter = exact
-    ? sql`${cardPrinting.scryfallId} = ANY(ARRAY(SELECT scryfall_id FROM needed))`
-    : isOfCards(sql`ARRAY(SELECT card_key FROM needed)`);
-  const partitionKey = exact ? sql`l.scryfall_id` : sql`l.card_key`;
-  const joinNeeded = exact ? sql`n.scryfall_id = l.scryfall_id` : sql`n.card_key = l.card_key`;
-  const isReqSelect = exact
-    ? sql``
-    : sql`, l.scryfall_id = ANY(ARRAY(SELECT scryfall_id FROM req_printing)) AS is_req`;
-  const keepRow = exact
-    ? sql`prev_tier_qty < needed_qty`
-    : sql`prev_tier_qty < needed_qty OR is_req`;
-  const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
-    FROM (
-      WITH counted AS MATERIALIZED (
-        SELECT id, slug, distance_miles FROM ${countedShops({ area })} AS counted
-      ),
-      needed AS MATERIALIZED (${needs.needed}),
-      ${reqCte}
-      line AS MATERIALIZED (
-        SELECT row_number() OVER () AS idx,
-          ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
-          ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
-          ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
-          ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
-          ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
-          ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
-          ${cardPrinting.collectorNumber} AS collector_number
-        FROM ${cardPrinting}
-        JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
-        WHERE ${stockLine.inStock} AND ${isShown} AND ${printingFilter}
-          AND EXISTS (SELECT FROM counted)
-      ),
-      kept_idx AS MATERIALIZED (
-        SELECT idx, shop_id FROM (
-          SELECT l.idx, l.shop_id, n.needed_qty${isReqSelect},
-            COALESCE(
-              SUM(COALESCE(l.quantity, 1)::bigint) OVER (
-                PARTITION BY l.shop_id, ${partitionKey}
-                ORDER BY l.shop_price ASC NULLS LAST
-                GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-              ),
-              0
-            ) AS prev_tier_qty
-          FROM line AS l
-          JOIN needed AS n ON ${joinNeeded}
-          WHERE l.shop_id = ANY(ARRAY(SELECT id FROM counted))
-        ) AS w
-        WHERE ${keepRow}
-      ),
-      active_shop AS (
-        SELECT id, slug, distance_miles FROM counted
-        WHERE id = ANY(ARRAY(SELECT DISTINCT shop_id FROM kept_idx))
-      ),
-      kept AS (
-        SELECT line.* FROM line
-        WHERE line.idx = ANY(ARRAY(SELECT idx FROM kept_idx))
-      )
-      SELECT ${deckStockColumns}
-      FROM kept AS line
-      FULL JOIN active_shop AS counted ON counted.id = line.shop_id
-      ORDER BY ${cardStockOrder}
-      LIMIT ${most + 1}
-    ) AS found)`;
-  return { json, read: readCardsStock(most) };
+  const column = needs.mode === "exact" ? "scryfall_id" : "card_key";
+  const ids = sql`ARRAY(SELECT ${sql.raw(column)} FROM needed)`;
+  return shopFirstStockJson({ column, ids, needs }, options);
 }
 
 export type NoStockYet = { noStockYet: boolean };
