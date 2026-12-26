@@ -3,12 +3,14 @@ import type { Finish } from "@/db/schema";
 import {
   DECK_SECTIONS,
   deckListShape,
+  MAX_ENTRIES,
+  MAX_TEXT_LENGTH,
   type DeckEntry,
   type DeckLeftOut,
   type DeckList,
   type DeckSection,
 } from "@/lib/deck/deck-list";
-import { describeProblem } from "@/lib/parse";
+import { describeProblem, hasUnpairedSurrogate } from "@/lib/parse";
 
 // The deck list is in boards alone: tokens, main and the other top-level fields name
 // printings the deck doesn't hold, so nothing reads them.
@@ -95,7 +97,226 @@ type ReadDeckResult =
   | { ok: true; deck: DeckList }
   | { ok: false; why: "private" | "mismatch" | "shape"; message: string };
 
+const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const SURROGATE_CODE_UNIT = /[\ud800-\udfff]/;
+const MAX_COPIES = 999;
+
 export function readMoxfieldDeck(rawBody: unknown, expectedPublicId?: string): ReadDeckResult {
+  const fast = readMoxfieldDeckFast(rawBody, expectedPublicId);
+  if (fast) return { ok: true, deck: fast };
+  return readMoxfieldDeckZod(rawBody, expectedPublicId);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidText(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_TEXT_LENGTH && value.indexOf("\0") === -1;
+}
+
+function isValidLookupText(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= MAX_TEXT_LENGTH &&
+    value.indexOf("\0") === -1 &&
+    (!SURROGATE_CODE_UNIT.test(value) || !hasUnpairedSurrogate(value))
+  );
+}
+
+function isRawPrinting(value: unknown): value is Record<string, unknown> & {
+  quantity: number;
+  card: { scryfall_id: string; name: string };
+} {
+  if (!isRecord(value)) return false;
+  if (!Number.isSafeInteger(value.quantity)) return false;
+  const { finish, isFoil, isAlter, isProxy, card } = value;
+  if (
+    finish !== undefined &&
+    finish !== null &&
+    (typeof finish !== "string" || (finish !== "" && !FINISHES.has(finish)))
+  ) {
+    return false;
+  }
+  if (isFoil !== undefined && typeof isFoil !== "boolean") return false;
+  if (isAlter !== undefined && typeof isAlter !== "boolean") return false;
+  if (isProxy !== undefined && typeof isProxy !== "boolean") return false;
+  if (!isRecord(card)) return false;
+  if (typeof card.scryfall_id !== "string" || typeof card.name !== "string") return false;
+  if (card.set !== undefined && typeof card.set !== "string") return false;
+  if (card.cn !== undefined && typeof card.cn !== "string") return false;
+  if (card.lang !== undefined && typeof card.lang !== "string") return false;
+  return true;
+}
+
+function readEmittedPrinting(section: DeckSection, value: unknown): DeckEntry | null {
+  if (!isRecord(value)) return null;
+  const { quantity, finish, isFoil, isAlter, isProxy, card } = value;
+  if (
+    typeof quantity !== "number" ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 1 ||
+    quantity > MAX_COPIES
+  ) {
+    return null;
+  }
+  if (isFoil !== undefined && typeof isFoil !== "boolean") return null;
+  let resolvedFinish: Finish;
+  if (finish === undefined || finish === null || finish === "") {
+    resolvedFinish = isFoil ? "foil" : "nonfoil";
+  } else if (typeof finish === "string") {
+    const known = FINISHES.get(finish);
+    if (known === undefined) return null;
+    resolvedFinish = known;
+  } else {
+    return null;
+  }
+  if (isAlter !== undefined && typeof isAlter !== "boolean") return null;
+  if (isProxy !== undefined && typeof isProxy !== "boolean") return null;
+  if (!isRecord(card)) return null;
+  const scryfallId = card.scryfall_id;
+  if (typeof scryfallId !== "string" || scryfallId.length !== 36 || !GUID.test(scryfallId)) {
+    return null;
+  }
+  const rawName = card.name;
+  if (!isValidLookupText(rawName)) return null;
+  const name = rawName.trim();
+  if (name.length === 0) return null;
+  const setCode = card.set;
+  if (setCode !== undefined && !isValidLookupText(setCode)) return null;
+  const collectorNumber = card.cn;
+  if (collectorNumber !== undefined && !isValidLookupText(collectorNumber)) return null;
+  const lang = card.lang;
+  if (lang !== undefined && !isValidText(lang)) return null;
+  return {
+    section,
+    quantity,
+    name,
+    scryfallId,
+    setCode,
+    collectorNumber,
+    lang,
+    finish: resolvedFinish,
+    isAlter,
+    isProxy,
+  };
+}
+
+// Single-pass happy-path validator/reader. Any unexpected or invalid shape returns null so
+// readMoxfieldDeck falls back to the Zod schemas for exact error reporting.
+function readMoxfieldDeckFast(rawBody: unknown, expectedPublicId?: string): DeckList | null {
+  if (!isRecord(rawBody)) return null;
+  const { publicId, visibility, name: rawName, format, boards } = rawBody;
+  if (!isValidText(publicId)) return null;
+  if (expectedPublicId !== undefined && publicId !== expectedPublicId) return null;
+  if (visibility !== "public" && visibility !== "unlisted") return null;
+  if (!isValidText(rawName)) return null;
+  const name = rawName.trim();
+  if (name.length === 0) return null;
+  if (!isValidText(format)) return null;
+  if (!isRecord(boards)) return null;
+
+  const entries: DeckEntry[] = [];
+  const companions: { rawName: string; printings: DeckEntry[] }[] = [];
+  let totalSentEntries = 0;
+
+  for (const section of DECK_SECTIONS) {
+    const key = BOARDS[section];
+    if (!Object.hasOwn(boards, key)) return null;
+    const board = boards[key];
+    if (!isRecord(board)) return null;
+    const { count, cards } = board;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
+    if (!isRecord(cards)) return null;
+
+    let boardCopies = 0;
+    for (const cardKey in cards) {
+      if (!Object.hasOwn(cards, cardKey)) continue;
+      const entry = cards[cardKey];
+      if (!isRecord(entry)) return null;
+      const { isCompanion, printingData } = entry;
+      if (isCompanion !== undefined && typeof isCompanion !== "boolean") return null;
+      if (printingData !== undefined && !Array.isArray(printingData)) return null;
+
+      let entryCopies: number;
+      let entryRawName: string;
+      let printings: DeckEntry[] | undefined;
+
+      if (printingData && printingData.length > 0) {
+        if (!isRawPrinting(entry)) return null;
+        entryCopies = entry.quantity;
+        entryRawName = entry.card.name;
+        totalSentEntries += printingData.length;
+        if (totalSentEntries > MAX_ENTRIES) return null;
+
+        let subCopies = 0;
+        const collect =
+          section === "companion" ||
+          (section === "sideboard" && isCompanion && companions.length > 0);
+        if (collect) printings = [];
+        for (let i = 0; i < printingData.length; i++) {
+          const parsed = readEmittedPrinting(section, printingData[i]);
+          if (!parsed) return null;
+          subCopies += parsed.quantity;
+          if (printings) printings.push(parsed);
+          else entries.push(parsed);
+        }
+        if (subCopies !== entryCopies) return null;
+      } else {
+        const parsed = readEmittedPrinting(section, entry);
+        if (!parsed) return null;
+        entryCopies = parsed.quantity;
+        // readEmittedPrinting already verified entry.card.name is a string.
+        entryRawName = (entry.card as { name: string }).name;
+        totalSentEntries += 1;
+        if (totalSentEntries > MAX_ENTRIES) return null;
+        if (
+          section === "companion" ||
+          (section === "sideboard" && isCompanion && companions.length > 0)
+        ) {
+          printings = [parsed];
+        } else {
+          entries.push(parsed);
+        }
+      }
+
+      boardCopies += entryCopies;
+      if (printings) {
+        if (section === "companion") {
+          companions.push({ rawName: entryRawName, printings });
+          for (let i = 0; i < printings.length; i++) entries.push(printings[i]!);
+        } else {
+          const companion = companions.find((other) => other.rawName === entryRawName);
+          const kept = companion ? withoutCompanion(printings, companion.printings) : printings;
+          for (let i = 0; i < kept.length; i++) entries.push(kept[i]!);
+        }
+      }
+    }
+    if (boardCopies !== count) return null;
+  }
+
+  const leftOut: DeckLeftOut[] = [];
+  for (const key in boards) {
+    if (!Object.hasOwn(boards, key) || MOXFIELD_BOARDS.has(key)) continue;
+    if (!isValidText(key)) return null;
+    const board = boards[key];
+    const detail =
+      isRecord(board) && typeof board.count === "number" && Number.isSafeInteger(board.count)
+        ? `${board.count} copies, not read`
+        : "not read";
+    if (!isValidText(detail)) return null;
+    leftOut.push({ kind: "unknown-board", label: key, detail });
+    if (leftOut.length > MAX_ENTRIES) return null;
+  }
+
+  return {
+    source: { kind: "moxfield", publicId, name, format, visibility },
+    entries,
+    leftOut,
+  };
+}
+
+function readMoxfieldDeckZod(rawBody: unknown, expectedPublicId?: string): ReadDeckResult {
   const head = headShape.safeParse(rawBody);
   if (!head.success) return wrongShape(describeProblem(head.error));
   const { publicId, visibility } = head.data;

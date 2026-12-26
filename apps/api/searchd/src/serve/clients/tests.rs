@@ -27,7 +27,7 @@ impl Loop {
         let (dir, loaded) = testing::open(card, stock);
         let state = Arc::new(State {
             current: ArcSwap::from_pointee(loaded),
-            reloading: Mutex::new(()),
+            reloading: Mutex::new(dir.join("snapshot.bin")),
             served: AtomicU64::new(0),
             started: Instant::now(),
             threads: 1,
@@ -126,4 +126,131 @@ fn keeps_a_client_that_stopped_sending_until_it_has_every_answer() {
     }
     assert_eq!(stream.read(&mut [0]).unwrap(), 0);
     assert!(served.clients.clients.is_empty());
+}
+
+#[test]
+fn parses_pipelined_frames_with_inbox_cursor_and_compacts_without_losing_bytes() {
+    let mut served = Loop::new();
+    let (_stream, token) = served.connect();
+    let client = served.clients.clients.get_mut(&token).unwrap();
+
+    // 256 x ~1 KiB pipelined frames (> 64 KiB shrink threshold) followed by a partial frame.
+    let pad = "a".repeat(980);
+    let count = 256usize;
+    for id in 0..count {
+        write_frame(
+            &mut client.inbox,
+            &json!({ "id": id, "op": "ping", "pad": pad }),
+        )
+        .unwrap();
+    }
+    let partial_tail = [20u8, 0, 0, 0, b'{', b'"'];
+    client.inbox.extend_from_slice(&partial_tail);
+    let initial_cap = client.inbox.capacity();
+    assert!(initial_cap > 64 << 10);
+
+    let mut saw_nonzero_cursor = false;
+    let mut saw_compaction = false;
+    let mut prev_pos = 0usize;
+    for id in 0..count {
+        let Some(Frame::Request(req)) = client.next_frame() else {
+            panic!("missing frame {id}");
+        };
+        assert_eq!(req["id"], id);
+        assert_eq!(req["pad"], pad);
+        if client.inbox_pos > 0 {
+            saw_nonzero_cursor = true;
+        }
+        if prev_pos > 0 && client.inbox_pos == 0 {
+            saw_compaction = true;
+        }
+        prev_pos = client.inbox_pos;
+    }
+    assert!(saw_nonzero_cursor, "cursor never advanced without draining");
+    assert!(saw_compaction, "cursor never compacted at half-buffer");
+    assert!(client.next_frame().is_none());
+    assert_eq!(client.unread(), &partial_tail);
+
+    // A partial frame left past the cursor must still be detected as stalled.
+    client.last_active = Instant::now() - PARTIAL_FRAME_TIMEOUT - Duration::from_secs(1);
+    assert!(client.stalled());
+
+    // Completing the trailing frame empties the inbox and drops oversized capacity.
+    client.inbox.extend_from_slice(b"op\":\"ping\",\"id\":9}");
+    let Some(Frame::Request(req)) = client.next_frame() else {
+        panic!("missing completed partial frame");
+    };
+    assert_eq!(req["id"], 9);
+    assert!(client.unread().is_empty());
+    assert_eq!(client.inbox_pos, 0);
+    assert_eq!(client.inbox.capacity(), 0);
+}
+
+#[test]
+fn handles_oversized_frame_and_max_frame_after_cursor_advance() {
+    let mut served = Loop::new();
+    let (_stream, token) = served.connect();
+    let client = served.clients.clients.get_mut(&token).unwrap();
+
+    // Small frame followed by an oversized header: cursor advances, then Frame::Over resets both.
+    write_frame(&mut client.inbox, &json!({ "id": 1, "op": "ping" })).unwrap();
+    write_frame(
+        &mut client.inbox,
+        &json!({ "id": 2, "op": "ping", "pad": "x".repeat(200) }),
+    )
+    .unwrap();
+    let over_len = (MAX_FRAME as u32) + 1;
+    client.inbox.extend_from_slice(&over_len.to_le_bytes());
+
+    let Some(Frame::Request(first)) = client.next_frame() else {
+        panic!("missing first frame");
+    };
+    assert_eq!(first["id"], 1);
+    assert!(client.inbox_pos > 0);
+    let Some(Frame::Request(second)) = client.next_frame() else {
+        panic!("missing second frame");
+    };
+    assert_eq!(second["id"], 2);
+    assert!(matches!(client.next_frame(), Some(Frame::Over(_))));
+    assert_eq!(client.inbox_pos, 0);
+    assert!(client.inbox.is_empty());
+
+    // Small frame followed immediately by a MAX_FRAME-sized frame over the socket must not stall.
+    let (mut writer, token2) = served.connect();
+    let payload_pad = "z".repeat(MAX_FRAME - 32);
+    let mut max_frame_body = format!("{{\"id\":2,\"op\":\"ping\",\"p\":\"{payload_pad}\"}}");
+    while max_frame_body.len() < MAX_FRAME {
+        max_frame_body.push(' ');
+    }
+    assert_eq!(max_frame_body.len(), MAX_FRAME);
+    let mut wire = Vec::with_capacity(64 + 4 + MAX_FRAME);
+    write_frame(&mut wire, &json!({ "id": 1, "op": "ping" })).unwrap();
+    wire.extend_from_slice(&(max_frame_body.len() as u32).to_le_bytes());
+    wire.extend_from_slice(max_frame_body.as_bytes());
+    let sender = thread::spawn(move || {
+        writer.write_all(&wire).unwrap();
+        writer.shutdown(std::net::Shutdown::Write).unwrap();
+        writer
+    });
+    let mut events = Events::with_capacity(8);
+    let started = Instant::now();
+    while served.clients.clients.contains_key(&token2) {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "timed out draining MAX_FRAME after cursor advance"
+        );
+        if served.clients.unfinished.is_empty() {
+            let _ = served
+                .poll
+                .poll(&mut events, Some(Duration::from_millis(50)));
+            served.clients.read(token2);
+            served.clients.settle(token2, served.poll.registry());
+        }
+        while let Some(tok) = served.clients.unfinished.pop() {
+            served.clients.carry_on(tok, served.poll.registry());
+        }
+    }
+    let mut writer = sender.join().unwrap();
+    assert_eq!(read_frame(&mut writer).unwrap()["id"], 1);
+    assert_eq!(read_frame(&mut writer).unwrap()["id"], 2);
 }

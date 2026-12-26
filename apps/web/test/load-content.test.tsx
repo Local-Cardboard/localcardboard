@@ -3,12 +3,16 @@ import type { CardModalProps } from "../components/ui/card-modal/context";
 import { draw, found } from "./tiny-browser";
 
 // The file with the code for a card that is here: whether the site still has it.
-const file = vi.hoisted(() => ({ here: false }));
-vi.mock("../components/ui/card-modal/content", () => {
-  if (!file.here) throw new Error("Failed to load chunk");
-  return { Content: () => "the card" };
+const file = { here: false, loads: 0 };
+beforeEach(() => {
+  file.loads = 0;
+  vi.resetModules();
+  vi.doMock("../components/ui/card-modal/content", () => {
+    file.loads++;
+    if (!file.here) throw new Error("Failed to load chunk");
+    return { Content: () => "the card" };
+  });
 });
-beforeEach(() => vi.resetModules());
 
 /** Opens a card whose details are here, on a page that was loaded or reloaded. */
 async function open(type: "navigate" | "reload", online: boolean) {
@@ -59,4 +63,16 @@ it("never reloads without a connection, and shows the card when trying again wor
   });
   expect(card.shown().props.status).toBe("ready");
   expect(card.reload).not.toHaveBeenCalled();
+});
+
+it("defers loading the modal content chunk until user intent instead of on module import", async () => {
+  file.here = false;
+  vi.stubGlobal("window", {});
+  const { preloadContent } = await import("../components/ui/card-modal/load-content");
+  expect(file.loads).toBe(0);
+  // Concurrent intent calls share a single in-flight import.
+  preloadContent();
+  preloadContent();
+  await vi.waitFor(() => expect(file.loads).toBe(1));
+  vi.unstubAllGlobals();
 });

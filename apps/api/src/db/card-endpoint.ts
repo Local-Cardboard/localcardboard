@@ -1,13 +1,13 @@
 import type { CardResponse } from "@/lib/contract";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
-import { BUSY_SECONDS, refuse } from "@/lib/refusal";
+import { BUSY_SECONDS, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { readUrlArea } from "@/lib/search-area";
 import { isScryfallId } from "@/lib/scryfall/shapes";
 import { shopSlug } from "@/lib/shop-file";
-import { readCardPage, type CardSubject } from "./card-page";
+import { readCardPage, type CardSubject, type PrintingListingsOption } from "./card-page";
 import { offerPlansFor } from "./offer-plans";
-import { isTimedOut, lostConnection, readsBefore, type Db } from "./query";
+import { isAborted, isTimedOut, lostConnection, readsBefore, type Db } from "./query";
 import { RequestLine } from "./request-line";
 import { prepareSqlSearch } from "./search/engine";
 
@@ -72,15 +72,18 @@ export async function answerCard(
   const asked = readUrlArea(params);
   const subject = readSubject(path, params);
   const size = params.get("pageSize") ?? "24";
+  const printingListings = params.get("printingListings") ?? "all";
   if (
     "invalid" in asked ||
     !subject ||
     params.getAll("pageSize").length > 1 ||
     !/^[1-9]\d?$/.test(size) ||
-    Number(size) > 48
+    Number(size) > 48 ||
+    params.getAll("printingListings").length > 1 ||
+    (printingListings !== "all" && printingListings !== "none")
   ) {
     return badRequest(
-      "Check the ID, pageSize from 1 to 48, and place with miles. Send each once. Only the card route takes printing.",
+      "Check the ID, pageSize from 1 to 48, printingListings as all or none, and place with miles. Send each once. Only the card route takes printing.",
     );
   }
   const cursor = params.get("cursor");
@@ -111,12 +114,18 @@ export async function answerCard(
   }
   try {
     const deadline = start + timeLimitMs;
-    const read = readsBefore(db, deadline, quote && "repeatable read");
-    const options = { ...asked, cursor, pageSize: Number(size), now: new Date() };
+    const read = readsBefore(db, deadline, quote && "repeatable read", request.signal);
+    const options = {
+      ...asked,
+      cursor,
+      pageSize: Number(size),
+      printingListings: printingListings as PrintingListingsOption,
+      now: new Date(),
+    };
     const lookUp = () =>
       read(async (tx): Promise<CardResponse> => {
         if (!quote) return readCardPage(tx, subject, options);
-        const nested = readsBefore(tx, deadline);
+        const nested = readsBefore(tx, deadline, undefined, request.signal);
         const prepared = await prepareSqlSearch(nested, quote.text, {
           area: asked.area,
           hiddenTags: hiddenTagIds(),
@@ -148,6 +157,7 @@ export async function answerCard(
       }),
     );
   } catch (error) {
+    if (isAborted(error)) return clientLeft();
     if (!isTimedOut(error)) throw error;
     return answer(TIMED_OUT);
   } finally {

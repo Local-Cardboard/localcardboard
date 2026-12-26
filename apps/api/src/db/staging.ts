@@ -1,30 +1,42 @@
 import { sql } from "drizzle-orm";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { escapeIdentifier, type Client } from "pg";
+import { Client, escapeIdentifier } from "pg";
 import { from as copyFrom } from "pg-copy-streams";
 import type { Db } from "./query";
 
 export interface StagingTable {
   name: string;
   columns: Readonly<Record<string, string>>;
+  nullable?: readonly string[];
   primaryKey?: string;
+  onCommitDrop?: boolean;
+  storage?: Readonly<Record<string, "PLAIN" | "EXTERNAL" | "EXTENDED" | "MAIN">>;
 }
 
-export type StagingRow = readonly (string | number)[];
+export type StagingRow = readonly (string | number | boolean | null)[];
 
 export async function createStaging(
   db: Db,
   tables: Readonly<Record<string, StagingTable>>,
 ): Promise<void> {
   for (const table of Object.values(tables)) {
+    const nullable = new Set(table.nullable);
     const definition = Object.entries(table.columns).map(
-      ([name, type]) => `${name} ${type} NOT NULL`,
+      ([name, type]) => `${name} ${type}${nullable.has(name) ? "" : " NOT NULL"}`,
     );
     if (table.primaryKey) definition.push(`PRIMARY KEY (${table.primaryKey})`);
+    const lifecycle = table.onCommitDrop ? " ON COMMIT DROP" : "";
     await db.execute(
-      sql.raw(`CREATE TEMPORARY TABLE IF NOT EXISTS ${table.name} (${definition.join(", ")})`),
+      sql.raw(
+        `CREATE TEMPORARY TABLE IF NOT EXISTS ${table.name} (${definition.join(", ")})${lifecycle}`,
+      ),
     );
+    for (const [column, mode] of Object.entries(table.storage ?? {})) {
+      await db.execute(
+        sql.raw(`ALTER TABLE ${table.name} ALTER COLUMN ${column} SET STORAGE ${mode}`),
+      );
+    }
     await db.execute(sql.raw(`TRUNCATE ${table.name}`));
   }
 }
@@ -43,6 +55,34 @@ export const drainRows: Stager = async (_table, rows) => {
   for await (const row of rows) void row;
 };
 
+export type CopyLines = (
+  table: string,
+  columns: readonly string[],
+  lines: Iterable<string> | AsyncIterable<string>,
+) => Promise<void>;
+
+export function copyText(client: Client): CopyLines {
+  return async (table, columns, lines) => {
+    const target = escapeIdentifier(table);
+    const columnList = columns.map(escapeIdentifier).join(", ");
+    const writable = client.query(copyFrom(`COPY ${target} (${columnList}) FROM STDIN`));
+    await pipeline(Readable.from(lines), writable);
+  };
+}
+
+// Extracts a streaming COPY writer when `db` is backed by a node-postgres Client
+// (including inside a Drizzle transaction on that client). Returns undefined for
+// postgres.js and PGlite, which fall back to driver-agnostic batched SQL writes.
+export function copyFor(db: Db): CopyLines | undefined {
+  const handle = db as unknown as { $client?: unknown; session?: { client?: unknown } };
+  const client = handle.session?.client ?? handle.$client;
+  return client instanceof Client ? copyText(client) : undefined;
+}
+
+export function copyEscapeValue(value: string): string {
+  return value.replace(/[\\\t\n\r]/g, copyEscape);
+}
+
 export function copyRows(client: Client): Stager {
   return async (table, rows) => {
     const target = escapeIdentifier(table.name);
@@ -52,14 +92,35 @@ export function copyRows(client: Client): Stager {
   };
 }
 
+const COPY_CHUNK_BYTES = 64 * 1024;
+const COPY_NEEDS_ESCAPE = /[\\\t\n\r]/;
+
 // COPY's text format: tab between columns, newline between rows, backslash as its
 // escape character. Those three are escaped in each value, so any text arrives as
-// it was sent.
+// it was sent. Null goes as \\N, which no escaped text can equal. Batch into ~64 KiB
+// chunks so high-row streams (e.g. 522k taggings) don't incur per-row Node stream push
+// overhead.
 async function* copyLines(rows: StagingRows): AsyncGenerator<string> {
+  let chunk = "";
   for await (const row of rows) {
-    const values = row.map((value) => String(value).replace(/[\\\t\n\r]/g, copyEscape));
-    yield `${values.join("\t")}\n`;
+    let line = "";
+    for (let i = 0; i < row.length; i++) {
+      if (i > 0) line += "\t";
+      const value = row[i];
+      if (value === null) {
+        line += "\\N";
+        continue;
+      }
+      const text = String(value);
+      line += COPY_NEEDS_ESCAPE.test(text) ? text.replace(/[\\\t\n\r]/g, copyEscape) : text;
+    }
+    chunk += `${line}\n`;
+    if (chunk.length >= COPY_CHUNK_BYTES) {
+      yield chunk;
+      chunk = "";
+    }
   }
+  if (chunk.length > 0) yield chunk;
 }
 
 function copyEscape(character: string): string {
@@ -79,6 +140,7 @@ export async function insertRows(db: Db, table: StagingTable, rows: StagingRows)
     if (batch.length === 0) return;
     const values = batch.map((row) => {
       const cells = row.map((value, i) => {
+        if (value === null) return sql`NULL${casts[i]}`;
         const text = String(value);
         return sql`${text}${casts[i]}`;
       });

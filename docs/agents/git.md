@@ -31,6 +31,7 @@ Linked worktrees share one hooks folder, `lcb-hooks` in the main checkout's `.gi
 - GitHub requires a PR and a passing `CI` check. Every PR lands through the [merge queue](#merging-through-the-queue), which squashes it.
 - Don't update a branch only because it is behind `main`. For a conflict, fetch and merge `origin/main` into it and push without force.
 - Fix a failed Git hook and push again. Never skip it with `--no-verify`.
+- Claude Code refuses `git branch -D`, force pushes and `--no-verify`, along with the whole command they are in. To delete a branch that isn't merged, give the maintainer the line to run.
 - Never weaken a check to get green CI. Show the fault in the test or measurement first. Explain any loss of coverage.
 - For changes to pricing, stock, privacy, migrations or deployment, test failure cases and show evidence of recovery where applicable.
 - Verify performance gains with the same inputs and setup.
@@ -52,7 +53,7 @@ The queue runs every check on the PR combined with `main` and the PRs ahead of i
    ```
 
    `gh pr merge` [fails here](https://github.com/cli/cli/issues/13398) because the repository has auto-merge off.
-3. After it lands, wait for the `ci.yml` push run on `main` for that commit. Use the whole workflow result. When Tree check reuses a result, Audit can still fail. Never count a cancelled or missing run as green. Rerun it. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR. Fix anything this PR broke in a new PR.
+3. After it lands, wait for the `ci.yml` push run on `main` for that commit, with `gh run watch <run id>` in the background. It takes under a minute when it reuses the queue's result and about 3 minutes otherwise. Use the whole workflow result. When Tree check reuses a result, Audit can still fail. Never count a cancelled or missing run as green. Rerun it. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR. Fix anything this PR broke in a new PR.
 
 If the queue removes the PR, read its `merge_group` run in Actions. A conflict may leave no run.
 
@@ -88,11 +89,12 @@ GitHub emails a failed run to whoever last edited that workflow's `cron` line, i
 - Each checking job's execution timeout is 5 minutes on PRs and 10 minutes on `main`, merge queue and nightly runs. Queue time does not count toward this timeout.
 - The $15 a month limit is on hold. We chose the 4-CPU runner on Dec 5, 2026, knowing it can cost more than the 2-CPU one. A new limit comes with a week of its real numbers.
 - A new check starts as a warning that can't block a merge, and blocks only once proven. The design rules in web lint are an exception. The code already passed them, so they block from the start.
+- CodeQL runs from GitHub's default setup, not a workflow here, and can't stop a merge. It skips the tests, as listed in [its config](../../.github/codeql-config.yml). The repository property `github-codeql-config-file` must name that file on `main` (`Local-Cardboard/localcardboard/.github/codeql-config.yml@main`). A plain path would fail CodeQL on every branch that doesn't have the file yet.
 - Keep the secret scan at warning level until it has two clean weeks. Install gitleaks with `sudo agent-pkg-install gitleaks`. Explain each false positive in the allowlist in `.gitleaks.toml`.
 - Billing rounds each job up to a whole minute, so keep each shard of Tests under 60 seconds. When one passes that, or one test file takes most of it, split the file or add a shard. The number of shards is in `ci.yml` and the [Weekly health report](../../.github/weekly_health.py).
 - The shards restore a built `lcb-search`. [Daemon cache](../../.github/workflows/daemon-cache.yml) saves one on `main` whenever the daemon's sources change, because a cache that a PR or the merge queue saves is out of every other PR's reach. The key is in that file and `ci.yml`. Change it in both.
 - Put every new checking job in the `needs` of the `CI` job, or its failure can't stop a merge.
-- When a test file takes over about 5 seconds in CI, add it to the [slow files](../../apps/api/test/slow-files-first.ts), which start first.
+- When a test file takes over about 9 seconds in CI, add it to the [slow files](../../apps/api/test/slow-files-first.ts), which start first.
 - When `bun audit` fails on `main`, in the merge queue or in the nightly run, run `bun audit fix` in a PR of its own.
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).

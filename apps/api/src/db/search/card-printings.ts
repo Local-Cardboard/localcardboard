@@ -10,6 +10,25 @@ export function cardsWhose(test: SQL): SQL {
     SELECT ${cardKey} FROM ${cardPrinting} WHERE ${isShown} GROUP BY 1 HAVING ${test})) IS TRUE`;
 }
 
+// Cards with at least one shown printing satisfying `condition`, without grouping the
+// whole table. When `useIndex` is set (e.g. a selective positive `in:<set>`), probe
+// card_printing_oracle_id_idx and card_printing_pkey instead of scanning all printings.
+export function cardsWithPrinting(
+  condition: SQL,
+  { useIndex = false }: { useIndex?: boolean } = {},
+): SQL {
+  if (useIndex) {
+    const matchedOracles = sql`SELECT DISTINCT ${cardPrinting.oracleId} FROM ${cardPrinting}
+      WHERE ${isShown} AND ${cardPrinting.oracleId} IS NOT NULL AND (${condition})`;
+    const matchedSolo = sql`SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting}
+      WHERE ${isShown} AND ${cardPrinting.oracleId} IS NULL AND (${condition})`;
+    return sql`((${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ANY(ARRAY(${matchedOracles})))
+      OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ANY(ARRAY(${matchedSolo}))))`;
+  }
+  return sql`(${cardKey} IN (
+    SELECT DISTINCT ${cardKey} FROM ${cardPrinting} WHERE ${isShown} AND (${condition}))) IS TRUE`;
+}
+
 // A card's printings in every game, for the counts Scryfall takes over all of them (the
 // print counts and is:unique; #166): the printings search reads, and the digital-only
 // ones the Scryfall import keeps of those it skips, never shown or searched themselves.
@@ -20,7 +39,7 @@ export function cardsWhose(test: SQL): SQL {
 // set's digital-only printings digital.
 const inPaperSet = ownSetIsOne(digitalPrinting, isCurrent(cardSet));
 const digitalCard = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
-const everyGame = sql`(
+export const everyGame = sql`(
   SELECT ${cardKey} AS card, ${cardPrinting.setCode} AS set_code,
     ${cardPrinting.variation} AS variation, true AS paper
   FROM ${cardPrinting} WHERE ${isShown}

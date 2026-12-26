@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { importRun, searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { createHttpClient } from "@/lib/http-client";
@@ -55,10 +55,10 @@ async function openCard(printing: string): Promise<CardFound> {
   return inContract("GET /api/printings/{printingId}", 200, body) as CardFound;
 }
 
-const openSymbol = async (path: string) => {
+const openSymbol = async (path: string, init?: RequestInit) => {
   const url = new URL(path, "http://localhost");
   const file = url.pathname.split("/").at(-1)!;
-  return (await answerSetSymbol(database.db, new Request(url), file)).response;
+  return (await answerSetSymbol(database.db, new Request(url, init), file)).response;
 };
 
 async function storedSymbols() {
@@ -106,9 +106,20 @@ describe("set symbols", () => {
     expect(shown.headers.get("Content-Type")).toBe("image/svg+xml");
     expect(shown.headers.get("Content-Security-Policy")).toContain("sandbox");
     expect(shown.headers.get("Cache-Control")).toContain("immutable");
-    expect((await openSymbol("/api/set-symbols/m11.svg")).headers.get("Cache-Control")).toBe(
-      "no-cache",
-    );
+    // Repeat versioned reads are served from the in-process cache without querying Postgres.
+    const dbReads = vi.spyOn(database.db, "transaction");
+    try {
+      const cached = await openSymbol(first);
+      expect(await cached.text()).toBe(svg("m11"));
+      expect(cached.headers.get("Cache-Control")).toContain("immutable");
+      expect(dbReads).not.toHaveBeenCalled();
+      expect((await openSymbol("/api/set-symbols/m11.svg")).headers.get("Cache-Control")).toBe(
+        "no-cache",
+      );
+      expect(dbReads).toHaveBeenCalledTimes(1);
+    } finally {
+      dbReads.mockRestore();
+    }
     expect((await openSymbol("/api/set-symbols/default.svg")).status).toBe(404);
 
     // Nothing is missing, so nothing is asked for. --force reads them all again.
@@ -121,7 +132,96 @@ describe("set symbols", () => {
     expect(redrawn).not.toBe(first);
     // The old address must not be kept with the new picture.
     expect((await openSymbol(first)).headers.get("Cache-Control")).toBe("no-cache");
+
+    // The import runs in another process, which can't tell this one to forget. Each address
+    // still gets its own picture, and only the address that names the picture keeps it.
+    expect(await (await openSymbol(redrawn)).text()).toBe(svg("redrawn"));
+    await database.rows(sql`UPDATE set_symbol SET svg = ${svg("again")} WHERE name = 'm11'`);
+    const again = (await openCard(syntheticId(1))).printing.setSymbol!;
+    expect(again).not.toBe(redrawn);
+    const pictures = await Promise.all(
+      [again, "/api/set-symbols/m11.svg", redrawn].map(async (address) => {
+        const shown = await openSymbol(address);
+        return { picture: await shown.text(), caching: shown.headers.get("Cache-Control") };
+      }),
+    );
+    expect(pictures).toEqual([
+      { picture: svg("again"), caching: expect.stringContaining("immutable") },
+      { picture: svg("again"), caching: "no-cache" },
+      { picture: svg("redrawn"), caching: expect.stringContaining("immutable") },
+    ]);
     expect(await database.db.select().from(searchPublication)).toEqual([]);
+  });
+
+  it("emits ETag and answers 304 Not Modified for matching If-None-Match on GET and HEAD", async () => {
+    await loadSets(database, setsWith(["m11"]));
+    const answers: Record<string, () => Response> = {};
+    const { run } = fakeSymbols(answers);
+    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1 } });
+    const [stored] = await database.db.select().from(setSymbol);
+    const version = stored!.version;
+    const etag = `"${version}"`;
+    const versioned = `/api/set-symbols/m11.svg?v=${version}`;
+    const unversioned = "/api/set-symbols/m11.svg";
+
+    const full = await openSymbol(versioned);
+    expect(full.status).toBe(200);
+    expect(full.headers.get("ETag")).toBe(etag);
+    expect(full.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+    expect(await full.text()).toBe(svg("m11"));
+
+    // Matching If-None-Match forms per RFC 9110 §13.1.2 (strong, weak, list, comma in tag, wildcard).
+    for (const header of [
+      etag,
+      `W/${etag}`,
+      `"00000000", ${etag}`,
+      `"00000000", W/${etag}, "ffffffff"`,
+      `"a,b", ${etag}`,
+      "*",
+    ]) {
+      const hit = await openSymbol(versioned, { headers: { "If-None-Match": header } });
+      expect(hit.status, header).toBe(304);
+      expect(hit.headers.get("ETag"), header).toBe(etag);
+      expect(hit.headers.get("Cache-Control"), header).toBe("public, max-age=31536000, immutable");
+      expect(await hit.text(), header).toBe("");
+    }
+
+    // Unversioned path preserves no-cache on 304 too.
+    const unversionedHit = await openSymbol(unversioned, { headers: { "If-None-Match": etag } });
+    expect(unversionedHit.status).toBe(304);
+    expect(unversionedHit.headers.get("ETag")).toBe(etag);
+    expect(unversionedHit.headers.get("Cache-Control")).toBe("no-cache");
+
+    // Non-matching or malformed tags return 200 with full SVG.
+    for (const header of ['"00000000"', version, `w/${etag}`, `${etag}extra`, `"a,${version}"`]) {
+      const miss = await openSymbol(versioned, { headers: { "If-None-Match": header } });
+      expect(miss.status, header).toBe(200);
+      expect(miss.headers.get("ETag"), header).toBe(etag);
+      expect(await miss.text(), header).toBe(svg("m11"));
+    }
+
+    // HEAD returns empty body with headers on 200 and 304.
+    const headOk = await openSymbol(versioned, { method: "HEAD" });
+    expect(headOk.status).toBe(200);
+    expect(headOk.headers.get("ETag")).toBe(etag);
+    expect(headOk.headers.get("Content-Type")).toBe("image/svg+xml");
+    expect(await headOk.text()).toBe("");
+    const headNotMod = await openSymbol(versioned, {
+      method: "HEAD",
+      headers: { "If-None-Match": etag },
+    });
+    expect(headNotMod.status).toBe(304);
+    expect(headNotMod.headers.get("ETag")).toBe(etag);
+    expect(await headNotMod.text()).toBe("");
+
+    // After the symbol changes, the old ETag no longer matches and returns 200 with the new ETag.
+    answers.m11 = () =>
+      new Response(svg("redrawn"), { headers: { "Content-Type": "image/svg+xml" } });
+    expect(await run(true)).toMatchObject({ counts: { changed: 1 } });
+    const updated = await openSymbol(unversioned, { headers: { "If-None-Match": etag } });
+    expect(updated.status).toBe(200);
+    expect(updated.headers.get("ETag")).not.toBe(etag);
+    expect(await updated.text()).toBe(svg("redrawn"));
   });
 
   it("keeps the symbols it read, reports the rest and asks for them next time", async () => {

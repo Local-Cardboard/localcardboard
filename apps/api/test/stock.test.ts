@@ -308,6 +308,17 @@ describe("which of a source's stocks is its latest", () => {
   const endsEveryTime = (ends: Record<string, unknown>, end: unknown) =>
     expect(ends).toEqual(Object.fromEntries(Object.keys(ends).map((order) => [order, end])));
 
+  it.each([
+    ["stays the later stock's though an earlier one comes last", [shock({ quantity: 2 })], [2]],
+  ])("ends the same in every order of writing: a line %s", async (_, latestLines, counts) => {
+    const ends = await shockInEveryOrder([
+      stockOf("a@01", [shock({ quantity: 1 })]),
+      stockOf("a@03", latestLines),
+    ]);
+    const shown = counts.map((count) => ["test-downtown", count, "2026-11-03T00:00:00.000Z"]);
+    endsEveryTime(ends, { shock: shown, sources: counts.map(() => "a") });
+  });
+
   it("gives a line, in every order, to the source that listed it last, though an earlier holder dropped it after", async () => {
     // c took the line over from a before a's later stock left it out: a's drop isn't c's.
     const ends = await shockInEveryOrder([
@@ -938,5 +949,54 @@ describe.each(reads)("the stock lines that count, in %s", (_, read) => {
       "test-downtown Shock m21 nonfoil",
       "test-oklahoma-city Shock m21 nonfoil",
     ]);
+  });
+});
+
+describe("stored card keys on stock lines", () => {
+  it("populates card_key on direct inserts omitting it, including reversible cards without an oracle ID", async () => {
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    const [shopRow] = await database.rows<{ id: number }>(
+      sql`SELECT id FROM shop WHERE slug = 'test-downtown'`,
+    );
+    await database.rows(sql`
+      INSERT INTO stock_line (shop_id, scryfall_id, finish, condition, lang, quantity,
+        in_stock, shop_price, source)
+      VALUES
+        (${shopRow!.id}, ${printingId("Shock")}::uuid, 'nonfoil', 'near_mint', 'en', 1, true, 1.00, 'older-api'),
+        (${shopRow!.id}, ${TWO_CARD_REVERSIBLE_ID}::uuid, 'nonfoil', 'near_mint', 'en', 1, true, 2.00, 'older-api')
+    `);
+    const storedKeys = await database.rows<{ scryfall_id: string; card_key: string | null }>(
+      sql`SELECT scryfall_id::text, card_key::text FROM stock_line ORDER BY scryfall_id`,
+    );
+    expect(storedKeys).toEqual(
+      [
+        { scryfall_id: printingId("Shock"), card_key: cardKey("Shock") },
+        { scryfall_id: TWO_CARD_REVERSIBLE_ID, card_key: TWO_CARD_REVERSIBLE_ID },
+      ].sort((a, b) => a.scryfall_id.localeCompare(b.scryfall_id)),
+    );
+
+    // Clearing card_key on update repopulates it from card_printing.
+    await database.rows(sql`UPDATE stock_line SET card_key = NULL`);
+    const refilled = await database.rows<{ scryfall_id: string; card_key: string | null }>(
+      sql`SELECT scryfall_id::text, card_key::text FROM stock_line ORDER BY scryfall_id`,
+    );
+    expect(refilled).toEqual(storedKeys);
+  });
+
+  it("syncs stock_line.card_key when a printing's oracle ID changes", async () => {
+    await write([shock()]);
+    const oldKey = cardKey("Shock");
+    const newKey = "11111111-2222-4333-8444-555555555555";
+    await database.rows(sql`
+      UPDATE card_printing
+      SET data = jsonb_set(data, '{oracle_id}', to_jsonb(${newKey}::text))
+      WHERE scryfall_id = ${printingId("Shock")}::uuid
+    `);
+    const [storedRow] = await database.rows<{ card_key: string | null }>(
+      sql`SELECT card_key::text FROM stock_line WHERE scryfall_id = ${printingId("Shock")}::uuid`,
+    );
+    expect(storedRow?.card_key).toBe(newKey);
+    expect((await cardsStock(database.db, [oldKey])).copies).toEqual([]);
+    expect((await cardsStock(database.db, [newKey])).copies).toHaveLength(1);
   });
 });

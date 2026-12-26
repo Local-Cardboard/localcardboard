@@ -4,9 +4,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
-import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stock-alert-file";
+import {
+  readLastLine,
+  replaceFile,
+  STOCK_ALERT_DIRECTORY,
+  stockAlertRecord,
+} from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
 type ImportService = "running" | "failed" | "unavailable";
@@ -47,33 +52,39 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
     WITH deadline AS (
       SELECT ((${now.toISOString()}::timestamptz AT TIME ZONE 'America/Chicago')
         - interval '6 hours')::date AS day
-    ), runs AS (
-      SELECT id, started_at, finished_at, status, file_updated_at, search_revision, published_at
-      FROM import_run WHERE source = ${source}
     ), saved AS (
-      SELECT * FROM runs WHERE status = 'succeeded' AND file_updated_at IS NOT NULL
+      SELECT id, finished_at, file_updated_at, search_revision, published_at
+      FROM import_run
+      WHERE source = ${source} AND status = 'succeeded' AND file_updated_at IS NOT NULL
       ORDER BY file_updated_at DESC, search_revision DESC NULLS LAST, id LIMIT 1
-    ), rejection AS (
-      -- A failure logged before the save is older, even if a wrong clock dated it later. A file no
-      -- newer than the saved one has nothing to deliver, so its failed rerun rejects nothing.
-      -- Healthy reruns of it are logged unchanged and couldn't clear the alert.
-      SELECT id FROM runs WHERE status = 'failed' AND file_updated_at IS NOT NULL
-        AND NOT EXISTS (SELECT FROM saved
-          WHERE saved.id > runs.id OR saved.file_updated_at >= runs.file_updated_at)
-    ), history AS (
-      SELECT max(started_at) AS attempted, max(published_at) AS published FROM runs
     )
-    SELECT to_json(attempted) AS "attemptedAt", to_json(saved.finished_at) AS "savedAt",
-      to_json(arrival.arrived_at) AS "receivedAt", to_json(published) AS "publishedAt",
+    SELECT
+      to_json((SELECT started_at FROM import_run
+        WHERE source = ${source} ORDER BY started_at DESC LIMIT 1)) AS "attemptedAt",
+      to_json(saved.finished_at) AS "savedAt",
+      to_json(arrival.arrived_at) AS "receivedAt",
+      to_json((SELECT published_at FROM import_run
+        WHERE source = ${source} AND published_at IS NOT NULL
+        ORDER BY published_at DESC LIMIT 1)) AS "publishedAt",
       saved.search_revision::text AS revision, to_json(day) AS due,
       day >= ${firstDay}::date AND (arrival.arrived_at IS NULL OR
         (arrival.arrived_at AT TIME ZONE 'America/Chicago')::date < day) AS missed,
-      EXISTS (SELECT FROM rejection) AS rejected,
+      -- A failure logged before the save is older, even if a wrong clock dated it later. A file no
+      -- newer than the saved one has nothing to deliver, so its failed rerun rejects nothing.
+      -- Healthy reruns of it are logged unchanged and couldn't clear the alert.
+      CASE WHEN saved.id IS NULL THEN
+        EXISTS (SELECT 1 FROM import_run AS r
+          WHERE r.source = ${source} AND r.status = 'failed' AND r.file_updated_at IS NOT NULL)
+      ELSE
+        EXISTS (SELECT 1 FROM import_run AS r
+          WHERE r.source = ${source} AND r.status = 'failed' AND r.file_updated_at IS NOT NULL
+            AND r.id > saved.id AND r.file_updated_at > saved.file_updated_at)
+      END AS rejected,
       arrival.arrived_at IS NOT NULL AND (saved.published_at IS NULL OR
         arrival.arrived_at IS DISTINCT FROM saved.file_updated_at) AS unconfirmed,
       coalesce(arrival.arrived_at = saved.file_updated_at
         AND saved.search_revision IS NOT NULL AND saved.published_at IS NULL, false) AS pending
-    FROM deadline CROSS JOIN history
+    FROM deadline
     LEFT JOIN saved ON true
     LEFT JOIN shop ON shop.slug = ${slug}
     LEFT JOIN stock_arrival AS arrival ON arrival.shop_id = shop.id
@@ -121,8 +132,7 @@ export async function checkStock(db: Db, window: StockCheck) {
     const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
     const status = { source, checkedAt: now, ...times, issue };
 
-    const history = existsSync(file) ? readFileSync(file, "utf8").trimEnd() : "";
-    const last = history.split("\n").at(-1);
+    const last = readLastLine(file);
     const previous = last ? stockAlertRecord.parse(JSON.parse(last)) : null;
     // The lock puts the checks in order, not the clock, which can be set back. A small step waits
     // for the next check, or it could undo the 6 am deadline for a moment. After a larger one, such
@@ -135,6 +145,7 @@ export async function checkStock(db: Db, window: StockCheck) {
     if (incidentChanged) {
       const event = issue ? "alert" : "recovery";
       const record = JSON.stringify({ id: randomUUID(), event, ...status });
+      const history = existsSync(file) ? readFileSync(file, "utf8").trimEnd() : "";
       replaceFile(file, (history && history + "\n") + record + "\n");
     }
     return status;

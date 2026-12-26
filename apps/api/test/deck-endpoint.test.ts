@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -9,6 +10,7 @@ import { checkDeck } from "@/lib/deck/check";
 import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
 import {
   answerOnce,
+  jsonReply,
   keptDeckSubmissions,
   resetDeckSubmissions,
   type RepeatLimits,
@@ -735,6 +737,32 @@ describe("repeated deck submissions", () => {
     }
   });
 
+  it("serves jsonReply with exact Response.json parity on initial and repeat submissions", async () => {
+    const payload = { ok: true, card: "Lim-Dûl's Vault", entries: [1, 2, 3] };
+    const headers = { "Cache-Control": "no-store" };
+    const expected = Response.json(payload, { headers });
+    const expectedBytes = Buffer.from(await expected.arrayBuffer());
+    const key = new TextEncoder().encode("json-reply-parity");
+    let runs = 0;
+    const work = async () => {
+      runs++;
+      return jsonReply(payload, { headers });
+    };
+    const first = await answerOnce(key, new AbortController().signal, work, {});
+    const repeat = await answerOnce(key, new AbortController().signal, work, {});
+    expect(runs).toBe(1);
+    expect(first.repeat).toBeUndefined();
+    expect(repeat.repeat).toBe(true);
+    for (const reply of [first, repeat]) {
+      expect(reply.response.status).toBe(expected.status);
+      expect(Object.fromEntries(reply.response.headers)).toEqual(
+        Object.fromEntries(expected.headers),
+      );
+      expect(Buffer.from(await reply.response.arrayBuffer()).equals(expectedBytes)).toBe(true);
+    }
+    expect(keptDeckSubmissions()).toEqual({ answers: 1, bytes: expectedBytes.byteLength });
+  });
+
   it("starts the work again for a copy that joined just as the last copy left", async () => {
     const bytes = new TextEncoder().encode("the same body");
     let runs = 0;
@@ -782,6 +810,13 @@ describe("repeated deck submissions", () => {
     await delay(80);
     expect(keptDeckSubmissions()).toEqual({ answers: 0, bytes: 0 });
     expect(await send(paste, options)).toEqual(first);
+    expect(checks).toBe(2);
+  });
+
+  it("keeps no timed-out answer, so the next identical post checks again", async () => {
+    const late = await send(paste, { timeLimitMs: 0 });
+    expect(late).toMatchObject({ status: 503, body: { refusal: "timed-out" } });
+    expect(await send(paste)).toMatchObject({ status: 200, body: { ok: true } });
     expect(checks).toBe(2);
   });
 
@@ -885,6 +920,16 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(1);
   });
 
+  it("gives a connected copy a fresh attempt after the only copy left", async () => {
+    const leaving = new AbortController();
+    leaving.abort();
+    const [left, stayed] = await Promise.all([send(link, {}, leaving.signal), send(link)]);
+    expect(left.body.refusal).toBe("aborted");
+    expect(stayed).toMatchObject({ status: 200, body: { ok: true } });
+    expect(standIn.asked).toHaveLength(1);
+    expect(checks).toBe(1);
+  });
+
   it("drops an unsent read when everyone leaves and accepts the next post", async () => {
     const leaving = new AbortController();
     const asked = new Request(ADDRESS, { method: "POST", body: link, signal: leaving.signal });
@@ -969,6 +1014,44 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(3);
     for (let n = 0; n < 2; n++) await send(next, { maxReplyBytes: maxReplyBytes - 1 });
     expect(checks).toBe(5);
+  });
+
+  it("stores large JSON replies gzipped, serves gzip when accepted, and decompresses otherwise", async () => {
+    const bigList = Array.from({ length: 80 }, () => "1 Shock").join("\n");
+    const bigBody = json({ list: bigList });
+    const ask = (acceptEncoding?: string) =>
+      answerDeck(
+        (pool) => {
+          if (pool === "deck") checks++;
+          return database.db;
+        },
+        new Request(ADDRESS, {
+          method: "POST",
+          headers: acceptEncoding ? { "Accept-Encoding": acceptEncoding } : undefined,
+          body: bigBody,
+        }),
+        { endpoint: standIn.endpoint },
+      );
+
+    const zipped = await ask("gzip, br");
+    expect(zipped.response.status).toBe(200);
+    expect(zipped.response.headers.get("Content-Encoding")).toBe("gzip");
+    expect(zipped.response.headers.get("Vary")).toContain("Accept-Encoding");
+    expect(zipped.response.headers.get("Cache-Control")).toBe("no-store");
+    const compressedBytes = new Uint8Array(await zipped.response.arrayBuffer());
+    const parsedFromGzip = JSON.parse(gunzipSync(compressedBytes).toString("utf8"));
+    const rawSize = Buffer.byteLength(JSON.stringify(parsedFromGzip));
+    expect(rawSize).toBeGreaterThan(4_096);
+    expect(keptDeckSubmissions()).toEqual({ answers: 1, bytes: compressedBytes.byteLength });
+    expect(compressedBytes.byteLength).toBeLessThan(rawSize / 4);
+
+    const plain = await ask("identity");
+    expect(plain.repeat).toBe(true);
+    expect(plain.response.headers.get("Content-Encoding")).toBeNull();
+    expect(plain.response.headers.get("Vary")).toContain("Accept-Encoding");
+    expect(plain.response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await plain.response.json()).toEqual(parsedFromGzip);
+    expect(checks).toBe(1);
   });
 });
 
@@ -1366,6 +1449,14 @@ describe("POST /api/deck through the request log", () => {
         late: false,
       });
     });
+  });
+
+  it("writes nothing of the paste to the console", async () => {
+    const { written } = await postLogged(asked());
+    for (const line of LIST.split("\n").filter(Boolean)) expect(written).not.toContain(line);
+    for (const name of ["Shock", "Lightning", "Not A Card", "Firebolt"]) {
+      expect(written).not.toContain(name);
+    }
   });
 });
 

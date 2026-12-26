@@ -364,8 +364,11 @@ describe("when neither reader answers", () => {
 });
 
 describe("with a daemon that takes requests and never answers", () => {
-  it("falls back to Postgres before the daemon sends its tables", async () => {
-    await withSilentDaemon(undefined, async () => {
+  it.each([
+    ["before", undefined],
+    ["after", TABLES_REPLY],
+  ])("falls back to Postgres %s the daemon sends its tables", async (_, tables) => {
+    await withSilentDaemon(tables, async () => {
       const found = await searchWithTimeLimit(database.db, SOL_RING_HERE, 800);
       expect(found).toEqual(await fromPostgres(() => search(database.db, SOL_RING_HERE)));
       expect(found.ok && found.cards[0]).toMatchObject({ name: "Sol Ring", inStock: true });
@@ -721,6 +724,17 @@ describe("with a search nested too deep for the daemon", () => {
       answers,
     );
   });
+
+  it("still asks the daemon for the deepest search it reads", async () => {
+    await withSilentDaemon(
+      TABLES_REPLY,
+      async (received) => {
+        expect(await orPostgres(nested(62))).toMatchObject({ ok: true });
+        expect(received.at(-1)).toBe("search");
+      },
+      answers,
+    );
+  });
 });
 
 // deploy/dev/sync.sh restarts the API on the new release before search.sh stops the old daemon.
@@ -823,6 +837,20 @@ const SEARCHES: SearchRequest[] = [
     ...["s:İKO", "b:İNV", "in:İKO", "date=İKO", "border:sİlver"],
     // pg_trgm takes ² for no part of a word.
     "sol² rin²",
+    // 3VL copy-word combinations and indexed copy/set/rarity/flavor/flag predicates.
+    ...["(shopprice<5 OR usd<5)", "(shopprice<5 OR usd<5) include:unstocked"],
+    ...["-(is:foil shopprice<5)", "-(is:foil shopprice<5) include:unstocked"],
+    ...["-(shopprice>100 t:creature) include:unstocked", "-shopprice>100 include:unstocked"],
+    ...["lang:ja -is:etched", "lang:ja -is:etched include:unstocked"],
+    ...["is:etched -lang:ja include:unstocked", "shop:downtown OR s:dmr"],
+    ...["shop:downtown OR s:dmr include:unstocked", "shop:downtown OR is:foil include:unstocked"],
+    ...["(lang:ja OR shopprice<5) -is:foil include:unstocked", "usd>5 include:unstocked"],
+    ...["usdfoil>5 include:unstocked", "r>=rare", "r!=common", "in:dmr", "s:dmr,lea"],
+    ...[
+      "is:phyrexian include:unstocked",
+      "is:gamechanger include:unstocked",
+      "is:reserved include:unstocked",
+    ],
   ].map((text) => ({ text })),
   ...[
     ...["sol ring", "is:foil", "shop:downtown", "shop:okc", "shopprice<3 lang:en"],
@@ -1531,6 +1559,31 @@ describe.skipIf(daemonAvailability.skip)(
       expect(after.stockAtMs).toBeGreaterThanOrEqual(started);
       expect(after.stockAtMs).toBeLessThan(noted);
       expect(after.builtAtMs).toBe(before.builtAtMs);
+    });
+
+    it("writes one read time as both times after a full build", async () => {
+      using _changing = changingSharedData();
+      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      try {
+        const started = await postgresClock(other);
+        expect(
+          runSnapshot([
+            "--binary",
+            running.binary,
+            "--out",
+            running.snapshot,
+            "--socket",
+            running.socket,
+          ]),
+        ).toBe(0);
+        const ended = await postgresClock(other);
+        const stats = await running.ask({ op: "stats" });
+        expect(stats.builtAtMs).toBe(stats.stockAtMs);
+        expect(stats.builtAtMs).toBeGreaterThanOrEqual(started);
+        expect(stats.builtAtMs).toBeLessThanOrEqual(ended);
+      } finally {
+        await other.end();
+      }
     });
 
     it("names every build anew, and a copy by its original's name", () => {

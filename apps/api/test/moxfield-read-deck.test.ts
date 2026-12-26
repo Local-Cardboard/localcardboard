@@ -222,10 +222,75 @@ describe("readMoxfieldDeck's finishes", () => {
   it("goes by isFoil when there is no finish", () => {
     expect(finishOf({ finish: null, isFoil: true })).toBe("foil");
     expect(finishOf({ finish: undefined, isFoil: false })).toBe("nonfoil");
+    expect(finishOf({ finish: "", isFoil: true })).toBe("foil");
+    expect(finishOf({ finish: "", isFoil: false })).toBe("nonfoil");
   });
 
   it("refuses a finish it doesn't know", () => {
     expect(finishOf({ finish: "shiny" })).toBe("shape");
+  });
+});
+
+describe("readMoxfieldDeck fast path and Zod fallback parity", () => {
+  it("trims source and entry names while preserving printingData and unknown boards", () => {
+    const deck = edited((d) => {
+      d.name = "  Fixture Test Deck  ";
+      d.boards.mainboard.cards.EJ51g.card.name = "  Dark Ritual  ";
+      // Outer entry holds 1,000 copies split across two valid printings of 500 each.
+      const split = d.boards.mainboard.cards.EbPg6;
+      split.quantity = 1_000;
+      split.printingData = [
+        { ...split.printingData[0]!, quantity: 500 },
+        { ...split.printingData[1]!, quantity: 500 },
+      ];
+      d.boards.mainboard.count = 1_008;
+      (d.boards as Record<string, unknown>).uncounted = { cards: {} };
+    });
+    const parsed = read(deck);
+    expect(parsed.source.kind === "moxfield" && parsed.source.name).toBe("Fixture Test Deck");
+    expect(parsed.entries.find(({ setCode }) => setCode === "sum")?.name).toBe("Dark Ritual");
+    expect(parsed.leftOut).toEqual([
+      { kind: "unknown-board", label: "uncounted", detail: "not read" },
+    ]);
+    expect(deckListShape.parse(parsed)).toEqual(parsed);
+  });
+
+  it("falls back to Zod with exact error messages on malformed entries and text", () => {
+    const badOuter = edited(({ boards }) => {
+      (boards.mainboard.cards.EbPg6.card as Record<string, unknown>).name = 42;
+    });
+    expect(readMoxfieldDeck(badOuter)).toEqual({
+      ok: false,
+      why: "shape",
+      message: expect.stringContaining("boards.mainboard:"),
+    });
+
+    const nulInLang = edited(({ boards }) => {
+      boards.mainboard.cards.EJ51g.card.lang = "e\0n";
+    });
+    expect(readMoxfieldDeck(nulInLang)).toEqual({
+      ok: false,
+      why: "shape",
+      message: expect.stringContaining("holds a NUL character"),
+    });
+
+    const badSurrogateInSet = edited(({ boards }) => {
+      boards.mainboard.cards.EJ51g.card.set = "s\ud800m";
+    });
+    expect(readMoxfieldDeck(badSurrogateInSet)).toEqual({
+      ok: false,
+      why: "shape",
+      message: expect.stringContaining("holds an unpaired surrogate"),
+    });
+
+    const blankDeckName = edited((d) => {
+      d.name = "   ";
+    });
+    expect(readMoxfieldDeck(blankDeckName)).toEqual({
+      ok: false,
+      why: "shape",
+      message: expect.stringContaining("source.name:"),
+    });
   });
 });
 

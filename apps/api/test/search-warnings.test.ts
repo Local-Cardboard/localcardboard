@@ -139,6 +139,14 @@ describe("a warning's place in the search text", () => {
       'no shop matches "nowhere"',
       0,
     ],
+    [
+      "a replaced display option's",
+      "order:cmc order:usd",
+      "order:cmc",
+      "replaced",
+      "a later order: replaces it",
+      0,
+    ],
   ] as const)("is %s", async (_, search, text, kind, reason, start) => {
     expect(await warnings(search)).toEqual([
       { text, kind, reason, span: { start, end: start + text.length } },

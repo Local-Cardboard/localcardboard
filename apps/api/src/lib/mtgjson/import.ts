@@ -113,7 +113,9 @@ function priceSource(client: HttpClient) {
           ...again,
           ...letThroughCounts(await priceBrake(tx, counts, allowMissing)),
         },
-        refresh: counts.added || counts.changed || counts.redated ? "full" : null,
+        // The search snapshot stores market price amounts, not price_date (which card details
+        // read from Postgres), so re-dating unchanged prices needs no full snapshot rebuild.
+        refresh: counts.added || counts.changed ? "full" : null,
       };
     },
     readSoFar: () => ({

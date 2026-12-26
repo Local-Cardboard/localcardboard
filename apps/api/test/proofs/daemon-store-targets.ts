@@ -10,7 +10,8 @@ import { text } from "node:stream/consumers";
 import { sql } from "drizzle-orm";
 import { defaults } from "pg";
 import { vi } from "vitest";
-import { closeDbs, connectForImport, getDb } from "@/db/client";
+import { closeDbs, getDb } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { snapshotPlan } from "@/db/search/closed-sql";
 
 const SSL_REQUEST = 80_877_103;

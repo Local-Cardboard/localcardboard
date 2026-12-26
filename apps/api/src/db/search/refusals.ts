@@ -15,11 +15,11 @@ import type { SearchResult, SearchWarning } from "./engine";
 
 type Refused = Extract<SearchResult, { ok: false }>;
 
+export type ReadText = { reading: SearchReading; displayOptions: DisplayOptions } | Refused;
+
 // The search as read, with any display option a later one replaces marked so, or the
 // reader's refusal. Postgres and the search daemon both start here.
-export function readText(
-  text: string,
-): { reading: SearchReading; displayOptions: DisplayOptions } | Refused {
+export function readText(text: string): ReadText {
   const reading = readSearch(text);
   if (!reading.ok) {
     return { ok: false, refusal: reading.reason, message: reading.message, warnings: [] };

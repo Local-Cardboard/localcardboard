@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { writeMadeUpStock } from "@/db/search/dev-stock";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { inventoryRoutes, weekdays } from "@/lib/shop-file";
@@ -244,6 +245,11 @@ describe("the search's revision", () => {
     expect(await rises([...testShops, { slug: "broken" }])).toEqual(["failed", false]);
     await resetShops(database);
     expect(await rises(testShops)).toEqual(["succeeded", true]);
+  });
+
+  it("rises once with made-up stock", async () => {
+    const write = () => database.db.transaction((tx) => writeMadeUpStock(tx));
+    expect(await raisesTheRevision(write)).toBe(true);
   });
 });
 

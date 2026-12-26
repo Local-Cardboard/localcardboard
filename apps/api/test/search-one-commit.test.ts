@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { PgDialect, type PgTransactionConfig } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it } from "vitest";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { DeadlineExceeded, type Db } from "@/db/query";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";

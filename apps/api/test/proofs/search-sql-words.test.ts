@@ -305,8 +305,16 @@ describe("a statement's parameters", () => {
   // A tag's word sends every hidden tag's ID (data/hidden-tags.json), four times over.
   const hiddenTags = hiddenTagIds();
 
-  // The most parameters in one statement of a search. A shop's word writes the search out
-  // twice, for the printings and for their copies.
+  // Distinct digit pairs keep repeated set lists from collapsing under group deduplication
+  // while preserving each term's exact length, so the statement hits the worst-case count.
+  const distinctTerm = (term: string, n: number) =>
+    term.endsWith(":a,a,a,a,a,a,a,a")
+      ? `${term.slice(0, -":a,a,a,a,a,a,a,a".length)}:${Math.floor(n / 10)},${n % 10},a,a,a,a,a,a`
+      : term;
+
+  // The most parameters in one statement of a search. `OR shop:a` keeps both the
+  // printing and copy branches live (unlike `AND shop:a`, whose printing branch can never
+  // match and is omitted), writing the search out twice.
   async function paramsOf(term: string, times: number) {
     let params = 0;
     const capture: Db = {
@@ -317,7 +325,10 @@ describe("a statement's parameters", () => {
         return [{ known: true, found: "{}", display: null, shops: "[]", ...counts }];
       },
     } as unknown as Db;
-    const text = [...Array.from({ length: times }, () => term), "shop:a"].join(" ");
+    const text = [
+      ...Array.from({ length: times }, (_, n) => distinctTerm(term, n)),
+      "OR shop:a",
+    ].join(" ");
     expect(text.length).toBeLessThanOrEqual(LONGEST);
     await search(capture, { text, hiddenTags });
     return params;
@@ -357,7 +368,7 @@ describe("a statement's parameters", () => {
     for (const { text } of some) {
       // Each repeat adds the same, so two short searches give the longest.
       const [two, four] = [await paramsOf(text, 2), await paramsOf(text, 4)];
-      const times = Math.floor((LONGEST - "shop:a".length) / (text.length + 1));
+      const times = Math.floor((LONGEST - "OR shop:a".length) / (distinctTerm(text, 0).length + 1));
       longest.push({ text, times, params: two + ((times - 2) * (four - two)) / 2 });
     }
     longest.sort((a, b) => b.params - a.params);

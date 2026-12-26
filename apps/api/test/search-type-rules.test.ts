@@ -45,9 +45,24 @@ const OUTLAWS = [
 ];
 
 describe("is:spell", () => {
+  it("finds cards cast by a face with a spell type and no land, but no Attraction", async () => {
+    // As on Scryfall: the cards with a spell type that aren't spells are those with a
+    // land in front, Attractions and Contraptions.
+    expect(await names("is:spell")).toEqual(SPELLS);
+  });
+
   it("finds a land whose Adventure is cast, but not a land that transforms", async () => {
     // As on Scryfall.
     expect(await names("is:spell t:land")).toEqual([DOWSING, ISHGARD, VALAKUT]);
+  });
+
+  it("leaves out tokens, though they are permanents", async () => {
+    // As on Scryfall, with extras: Manifest's type line is "Creature".
+    const spells = await names("is:spell");
+    for (const token of ["Manifest", "Soldier", "Spirit Sorcerer Token"]) {
+      expect(spells).not.toContain(token);
+    }
+    expect(await names("is:permanent")).toContain("Manifest");
   });
 
   it("counts an old Summon card as a creature, but no other type line naming no card type", async () => {
@@ -121,11 +136,36 @@ describe("spell types on unusual faces", () => {
   });
 });
 
+describe("is:permanent", () => {
+  it("finds cards with a permanent type on any face", async () => {
+    // As on Scryfall: Valakut Awakening by its land back.
+    expect(await names("is:permanent")).toEqual(PERMANENTS);
+  });
+});
+
+describe("is:historic", () => {
+  it("finds artifacts, legendaries and Sagas, on any face", async () => {
+    // As on Scryfall; Westvale Abbey's back is legendary.
+    expect(await names("is:historic")).toEqual(HISTORIC);
+  });
+});
+
+describe("is:party", () => {
+  it("finds creatures that are Clerics, Rogues, Warriors or Wizards, or changelings", async () => {
+    // As on Scryfall: Kindred Rogues and changeling instants aren't.
+    expect(await names("is:party")).toEqual(PARTY);
+  });
+});
+
+describe("is:outlaw", () => {
+  it("finds Assassins, Mercenaries, Pirates, Rogues and Warlocks, or changelings", async () => {
+    // As on Scryfall, creature or not.
+    expect(await names("is:outlaw")).toEqual(OUTLAWS);
+  });
+});
+
 describe("negation and has:", () => {
-  // As on Scryfall. The cards with a spell type that aren't spells are those with a land in
-  // front, Attractions, Contraptions and tokens, though Manifest ("Creature") is a permanent.
-  // Valakut Awakening is one by its land back, and Westvale Abbey historic by its legendary
-  // back. Kindred Rogues and changeling instants are outlaws but not in a party.
+  // As on Scryfall.
   it.each([
     ["spell", SPELLS],
     ["permanent", PERMANENTS],

@@ -1,10 +1,13 @@
 import { sql } from "drizzle-orm";
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
+import { closeDbs, getDb } from "@/db/client";
 import type { Db } from "@/db/query";
 import type { CardResponse } from "@/lib/contract";
+import { getDatabaseUrl } from "@/lib/env";
 import { inContract } from "./contract-check";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { FIXTURE_DATE } from "./mtgjson-fixtures";
 import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 import {
@@ -81,6 +84,55 @@ async function open(path: { cardKey: string } | { printingId: string }, query = 
   );
   return body;
 }
+
+describe.runIf(hasRealPostgres)("a card page whose players leave", () => {
+  afterAll(() => closeDbs());
+
+  // The first page, the page without listings and a later page each send a different statement.
+  it.each([
+    "pageSize=2",
+    "pageSize=2&printingListings=none",
+    `pageSize=2&cursor=${syntheticId(2)}`,
+  ])(
+    "stops every statement of a full cards pool in Postgres (%s), and answers the next player",
+    async (query) => {
+      const cards = getDb("cards");
+      const ask = (signal?: AbortSignal) =>
+        answerCard(
+          cards,
+          new Request(`http://127.0.0.1/api/cards/test?${query}`, { signal }),
+          card,
+        );
+      const statuses = async (answers: ReturnType<typeof ask>[]) =>
+        (await Promise.all(answers)).map(({ response }) => response.status);
+      // Open all four connections first, so the locked reads below only wait for the lock.
+      expect(await statuses([ask(), ask(), ask(), ask()])).toEqual([200, 200, 200, 200]);
+      const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
+      const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      const leaving = new AbortController();
+      try {
+        await other.begin(async (tx) => {
+          await tx`LOCK TABLE card_printing IN ACCESS EXCLUSIVE MODE`;
+          const answers = [1, 2, 3, 4].map(() => ask(leaving.signal));
+          await vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(4), {
+            timeout: 900,
+            interval: 10,
+          });
+          leaving.abort();
+          expect(await statuses(answers)).toEqual([499, 499, 499, 499]);
+          // The lock is still held, so a statement left running would still wait on it.
+          expect(await waitingOnLock()).toEqual([]);
+        });
+        const next = performance.now();
+        expect(await statuses([ask(), ask(), ask(), ask()])).toEqual([200, 200, 200, 200]);
+        expect(performance.now() - next).toBeLessThan(900);
+      } finally {
+        await other.end();
+      }
+    },
+  );
+});
 
 describe("opening a card without shop stock", () => {
   it("chooses a traditional printing, orders ties by ID and stops on the last page", async () => {
@@ -206,10 +258,14 @@ describe("opening a card without shop stock", () => {
       "pageSize=49",
       "pageSize=1.5",
       "pageSize=1&pageSize=2",
+      "printingListings=",
+      "printingListings=compact",
+      "printingListings=all&printingListings=none",
     ]) {
       expect(await open(card, query, 400)).toHaveProperty("refusal", "bad-request");
     }
     await open({ printingId: delverId }, `printing=${delverId}`, 400);
+    await open({ printingId: delverId }, "printingListings=bad", 400);
     await open({ cardKey: "no" }, "", 400);
     await open({ printingId: "no" }, "", 400);
   });

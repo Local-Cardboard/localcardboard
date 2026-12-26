@@ -297,6 +297,30 @@ describe("the tag files' shape check", () => {
     ]);
   });
 
+  // opponent-sacrifice-matters (19 taggings) on an odd line and a valid one, in either
+  // order, beside synergy-sacrifice-self (15 taggings).
+  const oddOpponent = changedTagLine(tagIds.opponentSacrificeMatters, { slug: "" });
+  const opponent = tagLine(tagIds.opponentSacrificeMatters);
+  it.each([["after", [opponent, oddOpponent], 2]])(
+    "doesn't count a tag whose ID is on an odd line %s its valid line",
+    async (_, lines, line) => {
+      const { tally } = await read("function", [...lines, tagLine(tagIds.synergySacrificeSelf)]);
+      expect(tally.summary()).toEqual({
+        lines: 3,
+        tags: 1,
+        taggings: 15,
+        oddRecords: [
+          {
+            file: expect.any(String),
+            line,
+            id: tagIds.opponentSacrificeMatters,
+            problem: expect.stringMatching(/^slug: /),
+          },
+        ],
+      });
+    },
+  );
+
   it("fails loudly on a file that is one JSON array, as the Tags page describes, not one tag per line", async () => {
     const formatChanged = /JSON array, not one tag per line: Scryfall has changed the format/;
     for (const text of [
@@ -1323,5 +1347,71 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     });
     expect(await storedTag(tagIds.elwing)).toBeUndefined();
     expect(await stored()).toEqual(everyTag(ART_TAGS - 1, ART_TAGGINGS - 1));
+  });
+
+  it("handles duplicate taggings in one tag line and reports zero changes on steady-state reloads", async () => {
+    const dupOracle = "322f44f0-e6da-4ee0-b474-e7d5e9a461c5";
+    const lines = functionTagLines.map((entry) =>
+      entry.includes(tagIds.triggerOnceEachTurn)
+        ? changedTagLine(tagIds.triggerOnceEachTurn, {
+            taggings: [
+              { oracle_id: dupOracle, illustration_id: null, weight: "median" },
+              { oracle_id: dupOracle, weight: "median" },
+            ],
+          })
+        : entry,
+    );
+    const fake = fakeScryfallTags({ oracle_tags: lines });
+    const first = await importTagFile({
+      kind: "function",
+      db: database.db,
+      client: clientFor(fake),
+    });
+    expect(first).toMatchObject({
+      status: "succeeded",
+      counts: { tagsAdded: FUNCTION_TAGS, taggingsAdded: FUNCTION_TAGGINGS, taggingsRemoved: 0 },
+    });
+
+    fake.state.updatedAtOf = { oracle_tags: dayAfter(fake.state.updatedAt) };
+    const steady = await importTagFile({
+      kind: "function",
+      db: database.db,
+      client: clientFor(fake),
+    });
+    expect(steady).toMatchObject({
+      status: "succeeded",
+      counts: {
+        tagsAdded: 0,
+        tagsChanged: 0,
+        tagsRemoved: 0,
+        taggingsAdded: 0,
+        taggingsRemoved: 0,
+      },
+    });
+  });
+
+  it("fast-path tag parser rejects byte-limit and structural edge cases identically to Zod", async () => {
+    const longText = "€".repeat(267); // 801 UTF-8 bytes (> 800)
+    const oddCases = [
+      changedTagLine(tagIds.elwing, { slug: longText }),
+      changedTagLine(tagIds.elwing, { label: longText }),
+      changedTagLine(tagIds.elwing, { aliases: [longText] }),
+      changedTagLine(tagIds.elwing, { parent_ids: ["not-a-uuid"] }),
+      changedTagLine(tagIds.elwing, { child_ids: [123] }),
+      changedTagLine(tagIds.elwing, { description: 42 }),
+      changedTagLine(tagIds.elwing, { taggings: "not-an-array" }),
+    ];
+    for (const bad of oddCases) {
+      const { tally } = await read("art", [tagLine(tagIds.zircon), bad]);
+      expect(tally.oddRecords).toHaveLength(1);
+      expect(tally.oddRecords[0]?.id).toBe(tagIds.elwing);
+    }
+    // Null other-kind ID on a tagging is valid per Scryfall's Tags page.
+    const nullOther = changedTagLine(tagIds.elwing, {
+      taggings: [{ illustration_id: madeUpId(9), oracle_id: null, weight: "median" }],
+    });
+    const { tags, tally } = await read("art", [nullOther]);
+    expect(tally.oddRecords).toEqual([]);
+    expect(tags[0]?.taggings).toEqual([madeUpId(9)]);
   });
 });

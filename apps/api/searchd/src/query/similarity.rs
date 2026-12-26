@@ -111,16 +111,38 @@ pub fn rows_with(
     least: usize,
     rows: usize,
 ) -> Vec<u32> {
-    let mut hits = vec![0u32; rows];
+    if tris.is_empty() || rows == 0 {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    for &t in tris {
-        let Ok(at) = keys.binary_search(&t) else {
-            continue;
-        };
-        for &row in &items[off[at] as usize..off[at + 1] as usize] {
-            hits[row as usize] += 1;
-            if hits[row as usize] as usize == least {
-                out.push(row);
+    if least <= u8::MAX as usize {
+        let need = least as u8;
+        let mut hits = vec![0u8; rows];
+        for &t in tris {
+            let Ok(at) = keys.binary_search(&t) else {
+                continue;
+            };
+            for &row in &items[off[at] as usize..off[at + 1] as usize] {
+                let h = &mut hits[row as usize];
+                if *h < need {
+                    *h += 1;
+                    if *h == need {
+                        out.push(row);
+                    }
+                }
+            }
+        }
+    } else {
+        let mut hits = vec![0u32; rows];
+        for &t in tris {
+            let Ok(at) = keys.binary_search(&t) else {
+                continue;
+            };
+            for &row in &items[off[at] as usize..off[at + 1] as usize] {
+                hits[row as usize] += 1;
+                if hits[row as usize] as usize == least {
+                    out.push(row);
+                }
             }
         }
     }

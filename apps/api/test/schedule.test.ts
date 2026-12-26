@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   eventsThisWeek,
   fromStoredSchedule,
@@ -25,6 +25,28 @@ const centralSchedule: Schedule = {
 };
 
 describe("open at a moment", () => {
+  it("is open between a day's opening and closing times, and closed outside them", () => {
+    // Wednesday Nov 4, 2026.
+    expect(openAt(centralSchedule, new Date("2026-11-04T21:00:00Z"))).toBe("open"); // 15:00
+    expect(openAt(centralSchedule, new Date("2026-11-04T19:30:00Z"))).toBe("open"); // 13:30, opening
+    expect(openAt(centralSchedule, new Date("2026-11-04T18:00:00Z"))).toBe("closed"); // 12:00
+    expect(openAt(centralSchedule, new Date("2026-11-05T04:00:00Z"))).toBe("closed"); // 22:00, closing
+  });
+
+  it("runs a closing time earlier than the opening time past midnight into the next day", () => {
+    // Friday Nov 6, 12:00–01:00, then Saturday from 11:00.
+    expect(openAt(centralSchedule, new Date("2026-11-07T05:00:00Z"))).toBe("open"); // Fri 23:00
+    expect(openAt(centralSchedule, new Date("2026-11-07T06:30:00Z"))).toBe("open"); // Sat 00:30
+    expect(openAt(centralSchedule, new Date("2026-11-07T07:00:00Z"))).toBe("closed"); // Sat 01:00
+    expect(openAt(centralSchedule, new Date("2026-11-07T15:00:00Z"))).toBe("closed"); // Sat 09:00
+  });
+
+  it("is closed all of a day with an empty list", () => {
+    // Sunday Nov 8.
+    expect(openAt(centralSchedule, new Date("2026-11-08T06:30:00Z"))).toBe("closed"); // 00:30
+    expect(openAt(centralSchedule, new Date("2026-11-08T21:00:00Z"))).toBe("closed"); // 15:00
+  });
+
   it("reads the shop's local time through a daylight-saving night", () => {
     const weekdays = { mon: [], tue: [], wed: [], thu: [], fri: [] };
     const weekend: Schedule = {
@@ -63,6 +85,115 @@ describe("open at a moment", () => {
       "open",
       "open",
     ]);
+  });
+
+  it("doesn't know for a shop with no hours", () => {
+    const unlisted: Schedule = { timeZone: "America/Chicago" };
+    expect(openAt(unlisted, new Date("2026-11-04T21:00:00Z"))).toBe("unknown");
+  });
+
+  it("memoizes local time formatting per timezone and second across many shops", () => {
+    const moment = new Date("2026-12-01T21:00:00Z");
+    const formatSpy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    try {
+      for (let i = 0; i < 16; i++) {
+        expect(openAt(centralSchedule, moment)).toBe("open");
+        expect(
+          eventsThisWeek(
+            {
+              ...centralSchedule,
+              weeklyEvents: [{ day: "wed", startsAt: "18:00", format: "commander" }],
+            },
+            moment,
+          ),
+        ).toHaveLength(1);
+      }
+      // Only 2 distinct timestamps formatted (now and now - 1h), not 48.
+      expect(formatSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      formatSpy.mockRestore();
+    }
+  });
+});
+
+describe("remembered local times", () => {
+  const dateIn = (timeZone: string, moment: Date) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone, dateStyle: "short" }).format(moment);
+
+  // No moment here is one that the count of formats above uses, in any order of the tests.
+  it("answers from the schedule it is given, not one seen at the same moment", () => {
+    const moment = new Date("2026-12-08T21:00:00Z"); // Tuesday 15:00 Central
+    expect(openAt(centralSchedule, moment)).toBe("open");
+    // The shop now closes on Tuesdays.
+    const closedTuesdays = { ...centralSchedule, hours: { ...centralSchedule.hours!, tue: [] } };
+    expect(openAt(closedTuesdays, moment)).toBe("closed");
+    // The shop now opens at 15:30.
+    const later: Schedule["hours"] = { ...centralSchedule.hours!, tue: [["15:30", "22:00"]] };
+    expect(openAt({ ...centralSchedule, hours: later }, moment)).toBe("closed");
+    // The shop moved to Auckland, where it is Wednesday 10:00.
+    expect(openAt({ ...centralSchedule, timeZone: "Pacific/Auckland" }, moment)).toBe("closed");
+    expect(openAt(centralSchedule, moment)).toBe("open");
+    // A shop that opens at 12:15 is closed a millisecond before, in the same pass.
+    const atQuarterPast: Schedule = {
+      ...centralSchedule,
+      hours: { ...later, tue: [["12:15", "22:00"]] },
+    };
+    const before = new Date("2026-12-01T18:14:59.999Z");
+    const opening = new Date("2026-12-01T18:15:00.000Z");
+    expect([before, opening, before].map((each) => openAt(atQuarterPast, each))).toEqual([
+      "closed",
+      "open",
+      "closed",
+    ]);
+    // Its Tuesday event moves to Thursday.
+    const event = { startsAt: "18:00", format: "commander" } as const;
+    const on = (day: "tue" | "thu") =>
+      eventsThisWeek({ ...centralSchedule, weeklyEvents: [{ day, ...event }] }, moment);
+    expect(on("tue")).toEqual([{ date: "2026-12-08", day: "tue", ...event }]);
+    expect(on("thu")).toEqual([{ date: "2026-12-10", day: "thu", ...event }]);
+  });
+
+  it("gives each moment its own local time, however the moments and time zones alternate", () => {
+    const zones = ["America/Chicago", "Pacific/Auckland", "Asia/Kathmandu", "America/St_Johns"];
+    // Seconds either side of midnight, of the hour that comes twice and of the year's end.
+    const moments = [
+      "2026-11-01T04:59:59.999Z",
+      "2026-11-01T05:00:00.000Z",
+      "2026-11-01T06:59:59.500Z",
+      "2026-11-01T07:00:00.500Z",
+      "2026-12-31T23:59:59.001Z",
+      "2027-01-01T00:00:00.000Z",
+      "2026-12-01T18:14:59.999Z",
+      "2026-12-01T18:15:00.000Z",
+    ].map((text) => new Date(text));
+    // An event on the shop's own weekday is dated today.
+    const todayIn = (timeZone: string, moment: Date) => {
+      const weekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" });
+      const day = weekday.format(moment).toLowerCase() as "mon";
+      const event = { day, startsAt: "18:00", format: "commander" } as const;
+      return eventsThisWeek({ timeZone, weeklyEvents: [event] }, moment)[0]!.date;
+    };
+    // Three passes in different orders fill, reuse and replace both remembered seconds.
+    const passes = [moments, moments.toReversed(), moments.flatMap((each) => [each, moments[0]!])];
+    for (const pass of passes) {
+      for (const moment of pass) {
+        for (const timeZone of zones) {
+          expect([timeZone, moment, todayIn(timeZone, moment)]).toEqual([
+            timeZone,
+            moment,
+            dateIn(timeZone, moment),
+          ]);
+        }
+      }
+    }
+  });
+
+  it("refuses a moment that is no date each time, and keeps answering after it", () => {
+    const moment = new Date("2026-12-08T21:00:00Z");
+    expect(openAt(centralSchedule, moment)).toBe("open");
+    expect(() => openAt(centralSchedule, new Date(Number.NaN))).toThrow(RangeError);
+    expect(() => openAt(centralSchedule, new Date(Number.NaN))).toThrow(RangeError);
+    expect(openAt(centralSchedule, moment)).toBe("open");
   });
 });
 
@@ -104,6 +235,25 @@ describe("this week's events", () => {
       },
       { date: "2026-11-04", day: "wed", startsAt: "18:00", format: "commander" },
     ]);
+  });
+
+  it("takes today from the shop's time zone", () => {
+    // Thursday Nov 5 in UTC, but still Wednesday Nov 4, 21:00, Central time.
+    const dates = eventsThisWeek(evenings, new Date("2026-11-05T03:00:00Z")).map(
+      (event) => `${event.date} ${event.startsAt}`,
+    );
+    expect(dates).toEqual([
+      "2026-11-04 12:00",
+      "2026-11-04 18:00",
+      "2026-11-06 18:00",
+      "2026-11-10 18:30",
+    ]);
+  });
+
+  it("is empty for a shop with no weekly events", () => {
+    expect(
+      eventsThisWeek({ timeZone: "America/Chicago" }, new Date("2026-11-04T21:00:00Z")),
+    ).toEqual([]);
   });
 });
 

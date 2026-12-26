@@ -2,20 +2,14 @@ import { createHash } from "node:crypto";
 import { relative } from "node:path";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 
-// The slowest files, slowest first: 5 to 27 s each on the CI runner on Dec 26, 2026, where few
-// others took over 5 s. One that starts late keeps a single worker busy after the others have
-// finished. A name that no longer matches a file does nothing.
+// The files that took over about 9 s on the CI runner, slowest first: 9 to 27 s each on
+// Dec 26, 2026, where no other took over 8 s. One that starts late keeps a single worker busy
+// after the others have finished. A name that no longer matches a file does nothing.
 const SLOW = [
   "test/search-daemon.test.ts",
   "test/search-publication.test.ts",
   "test/properties/tools-verify-launch.test.ts",
-  "test/dev-drift.test.ts",
-  "test/properties/reader-words-results.test.ts",
-  "test/db-migrate.test.ts",
-  "test/pools.test.ts",
-  "test/import-scryfall.test.ts",
-  "test/properties/tools-deploy-a-model-check.test.ts",
-  "test/lcb-verify-daemon.test.ts",
+  "test/deck-endpoint.test.ts",
 ];
 
 /**

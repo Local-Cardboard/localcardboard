@@ -177,6 +177,48 @@ describe("GET /api/go", () => {
     expect(await clicks()).toHaveLength(1);
   });
 
+  it.runIf(hasRealPostgres).each([
+    { reading: "a click's lookup and count", locked: "shop_click", purpose: "" },
+    { reading: "a prefetch's lookup", locked: "shop", purpose: "prefetch" },
+  ])(
+    "stops $reading in Postgres when the player leaves, counts nothing and looks nothing up again",
+    async ({ locked, purpose }) => {
+      const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
+      const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      const leaving = new AbortController();
+      const asked = new Request("http://127.0.0.1/api/go?shop=test-downtown&from=search", {
+        headers: { "User-Agent": BROWSER, ...(purpose && { Purpose: purpose }) },
+        signal: leaving.signal,
+      });
+      try {
+        await other.begin(async (tx) => {
+          await tx.unsafe(`LOCK TABLE ${locked} IN ACCESS EXCLUSIVE MODE`);
+          const answer = answerGo(database.db, asked, { timeLimitMs: 5_000 });
+          await vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(1), {
+            timeout: 4_000,
+          });
+          const left = performance.now();
+          leaving.abort();
+          const { response, late, clickLost } = await answer;
+          expect(performance.now() - left).toBeLessThan(1_000);
+          expect({ status: response.status, late, clickLost }).toEqual({
+            status: 499,
+            late: false,
+            clickLost: undefined,
+          });
+          // The lock is still held. A statement left running, or a second lookup, would wait on it.
+          expect(await waitingOnLock()).toEqual([]);
+        });
+        expect(await clicks()).toEqual([]);
+        expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+        expect(await clicks()).toHaveLength(1);
+      } finally {
+        await other.end();
+      }
+    },
+  );
+
   it("doesn't wait for the disk to save the click, and leaves a caller's transaction to wait as it did", async () => {
     await database.rows(sql`CREATE TABLE click_commit (synchronous_commit text)`);
     await database.rows(sql`CREATE FUNCTION note_commit() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -210,13 +252,13 @@ describe("GET /api/go", () => {
   });
 
   it.runIf(hasRealPostgres)(
-    "forwards the player and reports a lost click if the shop leaves the list after lookup",
+    "answers 404 and counts nothing if the shop leaves the list while waiting to store the click",
     async () => {
       const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
       let answer: ReturnType<typeof go> | undefined;
       try {
         await other.begin(async (tx) => {
-          // The lookup sees the listed shop. Commit the change once the insert is waiting.
+          // Lookup and click share one statement, so once the unlist commits no redirect is sent.
           await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
           await tx`UPDATE shop SET listed = false WHERE slug = 'test-downtown'`;
           answer = go("?shop=test-downtown&from=search", {}, database.db, 5_000);
@@ -229,11 +271,35 @@ describe("GET /api/go", () => {
             { timeout: 4_000 },
           );
         });
-        expect(await answer).toEqual({ ...forwarded("test-downtown"), clickLost: true });
+        expect(await answer).toEqual({
+          status: 404,
+          location: null,
+          caching: "no-store",
+          late: false,
+        });
         expect(await clicks()).toEqual([]);
       } finally {
         await other.end();
         await database.rows(sql`UPDATE shop SET listed = true WHERE slug = 'test-downtown'`);
+      }
+    },
+  );
+
+  it.runIf(hasRealPostgres)(
+    "still forwards the player with clickLost when shop_click is locked",
+    async () => {
+      const other = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+      try {
+        await other.begin(async (tx) => {
+          await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
+          expect(await go("?shop=test-downtown&from=search", {}, database.db, 400)).toEqual({
+            ...forwarded("test-downtown"),
+            clickLost: true,
+          });
+        });
+        expect(await clicks()).toEqual([]);
+      } finally {
+        await other.end();
       }
     },
   );

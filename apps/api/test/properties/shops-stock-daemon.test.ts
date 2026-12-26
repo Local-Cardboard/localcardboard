@@ -4,12 +4,16 @@ import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { recordSearchChange } from "@/db/import-run";
 import { writeMadeUpStock } from "@/db/search/dev-stock";
+import { search } from "@/db/search/engine";
+import { loadShops } from "@/db/shops";
 import { importShopFile } from "@/lib/shop-import";
 import { importStockFile } from "@/lib/stock-import";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { testShop } from "../fixtures";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
+import { daemonTestGate, startSearchDaemon, verified } from "../search-daemon-fixture";
 import { importSnapshot, setListLines, testPoint } from "../search-fixtures";
 import { runs } from "./runs";
 
@@ -143,3 +147,70 @@ describe("a change to what a search reads about shops", () => {
     expect(changes).toBeGreaterThan(0);
   });
 });
+
+const daemonAvailability = daemonTestGate("test/properties/shops-stock-daemon.test.ts");
+
+describe.skipIf(daemonAvailability.skip)(
+  "what the search daemon says about reports of stock",
+  () => {
+    // (LCB-357)
+    it("is what Postgres says, for every area", { timeout: 30_000 }, async () => {
+      const reported = fc.record({ listed: fc.boolean(), arrived: fc.boolean() });
+      const SHOPS = 6;
+      vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(reported, { minLength: SHOPS, maxLength: SHOPS }),
+          async (states) => {
+            await resetShops(database);
+            await loadShops(
+              database.db,
+              states.map(({ listed }, n) => shopAt(n, listed)),
+            );
+            const slugs = states.flatMap(({ arrived }, n) => (arrived ? [`test-shop-${n}`] : []));
+            await database.rows(sql`INSERT INTO stock_arrival (shop_id, source, arrived_at, lines_digest)
+          SELECT id, 'test', now(), repeat('0', 64) FROM shop
+          WHERE slug = ANY (string_to_array(${slugs.join(",")}, ','))`);
+            await database.db.transaction((tx) => recordSearchChange(tx, "full"));
+            const daemon = await startSearchDaemon(
+              daemonAvailability.requireBinary(),
+              "shops-stock-daemon-",
+            );
+            try {
+              await verified(database, daemon.checkedGeneration());
+              for (const inside of [undefined, ...Array.from({ length: SHOPS + 1 }, (_, n) => n)]) {
+                const miles = (inside ?? 0) * MILES_APART + 0.5;
+                const area = inside === undefined ? undefined : { place: testPoint, miles };
+                const counted = states.slice(0, inside).filter(({ listed }) => listed);
+                const sent = counted.filter(({ arrived }) => arrived).length;
+                const coverage = { countedShops: counted.length, shopsWithArrivals: sent };
+                for (const socket of [daemon.socket, ""]) {
+                  vi.stubEnv("LCB_SEARCH_SOCKET", socket);
+                  const found = await search(database.db, { text: "bolt", area });
+                  expect(found).toMatchObject({ ok: true, coverage });
+                  expect((found as { coverage: { status: string } }).coverage.status).toBe(
+                    !counted.length
+                      ? "no-shops"
+                      : !sent
+                        ? "unknown"
+                        : sent < counted.length
+                          ? "partial"
+                          : "all-reported",
+                  );
+                }
+              }
+            } finally {
+              await daemon.stop();
+            }
+          },
+        ),
+        {
+          ...runs(2),
+          examples: [
+            [Array.from({ length: SHOPS }, (_, n) => ({ listed: n > 0, arrived: n > 2 }))],
+          ],
+        },
+      );
+    });
+  },
+);

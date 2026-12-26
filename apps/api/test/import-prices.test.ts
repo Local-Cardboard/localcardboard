@@ -387,12 +387,26 @@ describe("importPrices: the merge and the brake", () => {
     });
   });
 
-  it("requests a full build when only the market price date changes", async () => {
+  it("skips a search refresh when only the market price date changes, and requests a full build when a price changes", async () => {
     const { fake } = await loaded();
     nextBuild(fake, "2026-10-29");
     const { counts } = await load(fake);
+    expect(counts.added).toBe(0);
     expect(counts.changed).toBe(0);
     expect(counts.redated).toBeGreaterThan(0);
+    await expectPublication(database, 1n, 1n);
+
+    nextBuild(
+      fake,
+      "2026-10-30",
+      pricesOn("2026-10-30").map((line) =>
+        isBoltNonfoil(line)
+          ? priceRow({ uuid: uuids.bolt, price: "1.10", date: "2026-10-30" })
+          : line,
+      ),
+    );
+    const updated = await load(fake);
+    expect(updated.counts.changed).toBe(1);
     await expectPublication(database, 2n, 2n);
   });
 

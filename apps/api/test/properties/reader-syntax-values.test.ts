@@ -44,11 +44,14 @@ describe("the generic mana in an m: value", () => {
           const read = readManaCost(cost);
           expect(read.ok && String(read.value.generic)).toBe(sum.toString());
           // Written out in full, as no `1e+21` or `Infinity` is a number Postgres and the
-          // search daemon both read.
-          const { printing } = (await asked(`m${op}${cost}`)) as {
-            printing: { params: unknown[] };
-          };
-          expect(printing.params).toContain(sum.toString());
+          // search daemon both read. Zero generic mana skips the generic-sum SubPlan, so it
+          // sends no numeric parameter.
+          if (sum > 0n) {
+            const { printing } = (await asked(`m${op}${cost}`)) as {
+              printing: { params: unknown[] };
+            };
+            expect(printing.params).toContain(sum.toString());
+          }
         },
       ),
       {

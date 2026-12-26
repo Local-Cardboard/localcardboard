@@ -71,10 +71,15 @@ describe("is:hybrid", () => {
   it("finds hybrid symbols in the front face's mana cost", async () => {
     // Scryfall: m:{2/w} -is:hybrid finds nothing; is:hybrid is:phyrexian gives 4 cards, Tamiyo,
     // Compleated Sage ({G/U/P}) among them; is:hybrid is:split 25 and is:hybrid is:dfc 11,
-    // Bloodsoaked Insight among them. o:/\smh/ -is:hybrid gives 110 cards (Agrus Kos, Eternal
-    // Soldier), and !"Hallway Heckler" is:hybrid nothing, though !"Hallway Heckler" m:{b/r}
-    // finds it.
+    // Bloodsoaked Insight among them.
     expect(await names("is:hybrid")).toEqual(HYBRID);
+  });
+
+  it("reads neither rules text nor a prepare card's second face", async () => {
+    // Scryfall: o:/\smh/ -is:hybrid gives 110 cards (Agrus Kos, Eternal Soldier), and !"Hallway
+    // Heckler" is:hybrid nothing, though !"Hallway Heckler" m:{b/r} finds it.
+    expect(await names("is:hybrid")).not.toContain("Agrus Kos, Eternal Soldier");
+    expect(await names("is:hybrid")).not.toContain(HALLWAY);
   });
 
   it("answers to splitmana too", async () => {

@@ -1,7 +1,16 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldLettersAndDigits, nameAsMatched } from "@/db/fold";
+import { nameAsMatched } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
-import { cardPrinting, exactNamesOf, type PresentField } from "@/db/schema";
+import {
+  cardPrinting,
+  cardSearchFacts,
+  exactNamesOf,
+  indexedRulesText,
+  isModal,
+  isPhyrexian,
+  STANDARD_CARD_BACK,
+  type PresentField,
+} from "@/db/schema";
 import { cardKey, isOfCards, isShown } from "@/db/shown-printings";
 import { landLists, type LandList } from "@/lib/land-list-file";
 import { promoKinds } from "@/lib/search/words";
@@ -87,26 +96,16 @@ const reprints: IsWords = {
   // new in one set the same day are both first prints.
   firstprint: () => sql`NOT ${reprint}`,
   // Printed in one set alone, however many times in it, digital sets counted (#166).
-  unique: () => cardsWhoseEveryGame(sql`${setCount} = 1`),
+  unique: (_term, context) => {
+    if (!context.freshFacts?.cards) return cardsWhoseEveryGame(sql`${setCount} = 1`);
+    return sql`EXISTS (SELECT 1 FROM ${cardSearchFacts}
+      WHERE ${cardSearchFacts.cardKey} = ${cardKey} AND ${cardSearchFacts.sets} = 1)`;
+  },
   // Every printing on Scryfall, and ours are all paper printings.
   paperart: () => sql`true`,
 };
 
 const fullRulesText = sql`array_to_string(${cardPrinting.faceFullOracleText}, E'\\n')`;
-
-const KEYWORD_LINE = String.raw`^([^,;{(—0-9]*[^,;{(—0-9 ])(?:$| (?:\{[^}]*\})+(?:$| \(| —|,(?! ?\{))|—|,| \()`;
-// Keywords Scryfall doesn't count, though the line has the shape: Plot.
-const NOT_COUNTED = inList(["plot"]);
-const lineKeyword = foldLettersAndDigits(sql`substring(line.text from ${KEYWORD_LINE})`);
-const everyLineAKeyword = sql`NOT EXISTS (
-  SELECT FROM unnest(${cardPrinting.faceFullOracleText}) AS face (text),
-    regexp_split_to_table(face.text, E'\\n') AS line (text)
-  WHERE line.text <> '' AND NOT COALESCE(${lineKeyword} NOT IN (${NOT_COUNTED})
-    AND ${cardPrinting.foldedKeywords} LIKE '%|' || ${lineKeyword} || '|%', false))`;
-
-const frontHasRules = sql`btrim(COALESCE(${cardPrinting.faceFullOracleText}[1], '')) <> ''`;
-
-const MODE_LINE = String.raw`(^|\n)(•|\+ \{|(\{P\})+ —)`;
 
 const frontPower = frontStat(cardPrinting.facePower);
 const frontToughness = frontStat(cardPrinting.faceToughness);
@@ -114,19 +113,14 @@ const manaValue = sql`${cardPrinting.faceManaValue}[1]`;
 // A cost Scryfall sends as null is no cost.
 const frontCost = sql`COALESCE(${cardPrinting.faceManaCost}->>0, '')`;
 
-// A hybrid symbol pairs two colours, or a colour with {2} or {C} ({G/U/P} is one too);
-// a Phyrexian symbol ends in /P ({W/P}, {G/U/P}), which the paw print {P} doesn't.
+// A hybrid symbol pairs two colours, or a colour with {2} or {C} ({G/U/P} is one too).
 const HYBRID_SYMBOL = String.raw`\{[WUBRGC2]/[WUBRG]`;
-const PHYREXIAN_SYMBOL = String.raw`/P\}`;
 
 const frontRules = sql`btrim(COALESCE(${cardPrinting.faceOracleText}[1], ''), E' \\n')`;
 
 const cardShapes: IsWords = {
-  frenchvanilla: () =>
-    sql`(${creature} AND NOT (${land})
-        AND ${cardPrinting.foldedKeywords} <> '||' AND ${frontHasRules}
-        AND ${everyLineAKeyword})`,
-  modal: () => sql`${fullRulesText} ~ ${MODE_LINE}`,
+  frenchvanilla: () => sql`${cardPrinting.frenchVanilla}`,
+  modal: () => isModal(cardPrinting),
   // Reminder text included, as fo:enters reads it.
   etb: () => sql`${fullRulesText} ILIKE '%enters%'`,
   companion: () => hasKeyword(["companion"]),
@@ -138,9 +132,7 @@ const cardShapes: IsWords = {
   vanilla: () => sql`(${creature} AND NOT (${land}) AND ${frontRules} = '')`,
   // The front face's cost alone, as on Scryfall.
   hybrid: () => sql`${frontCost} ~* ${HYBRID_SYMBOL}`,
-  phyrexian: () =>
-    sql`(${frontCost} ~* ${PHYREXIAN_SYMBOL} OR EXISTS (SELECT 1
-        FROM unnest(${cardPrinting.faceFullOracleText}) AS rules WHERE rules ~* ${PHYREXIAN_SYMBOL}))`,
+  phyrexian: () => isPhyrexian(cardPrinting),
 };
 
 // The printings of the cards a list names, every one of them: a card is found by its full
@@ -183,9 +175,9 @@ function hasField(field: PresentField): SQL {
 }
 
 // The standard card back. A two-faced printing has none of its own, so not:back finds it
-// (false, not null, so negating it is true).
-const STANDARD_BACK = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
-const nonStandardBack = sql`COALESCE(${cardPrinting.cardBackId} <> ${STANDARD_BACK}::uuid, false)`;
+// (false, not null, so negating it is true). Written with IS NOT NULL and a SQL constant
+// so Postgres matches card_printing_nonstandard_back_idx directly.
+const nonStandardBack = sql`(${cardPrinting.cardBackId} IS NOT NULL AND ${cardPrinting.cardBackId} <> '${sql.raw(STANDARD_CARD_BACK)}'::uuid)`;
 
 const fields: IsWords = {
   indicator: () => hasField("color_indicator"),
@@ -209,11 +201,6 @@ const fields: IsWords = {
   stamp: () => hasField("security_stamp"),
 };
 
-const LEGENDARY = wholeWords(["Legendary"]);
-const VEHICLE = wholeWords(["Vehicle", "Spacecraft"]);
-const BACKGROUND = wholeWords(["Background"]);
-const PLANESWALKER = wholeWords(["Planeswalker"]);
-const TIME_LORD_DOCTOR = wholeWords(["Time Lord Doctor"]);
 const SAYS_COMMANDER = "(^|\\n)~ can be your commander";
 const CREATURE_OFF_BATTLEFIELD =
   "(^|\\n)As long as ~ isn't on the battlefield, it's an? [^.\\n]*\\mcreature\\M";
@@ -222,9 +209,18 @@ const CREATURE_OFF_BATTLEFIELD =
 // and Doctor's companion.
 const PAIRING_KEYWORDS = ["partner", "partnerwith", "chooseabackground", "doctorscompanion"];
 
-const front = (pattern: string): SQL => sql`${frontTypeLine} ~* ${pattern}`;
-const rulesTextMatches = (pattern: string): SQL =>
-  sql`array_to_string(${cardPrinting.faceTildeOracleText}, E'\\n') ~* ${pattern}`;
+// Redundant sound prefilter on type_line so split_part(..., 1) still uses
+// card_printing_type_line_idx (gin_trgm_ops).
+const frontWords = (words: string[]): SQL => {
+  const likes = words.map((word) => sql`${cardPrinting.typeLine} ILIKE ${`%${word}%`}`);
+  const prefilter = likes.length === 1 ? likes[0]! : sql`(${sql.join(likes, sql` OR `)})`;
+  return sql`(${prefilter} AND ${frontTypeLine} ~* ${wholeWords(words)})`;
+};
+// Redundant sound prefilter on indexedRulesText so face_tilde_oracle_text checks still use
+// card_printing_rules_text_idx (gin_trgm_ops).
+const rulesTextMatches = (pattern: string, mustContain: string): SQL =>
+  sql`(${indexedRulesText(cardPrinting)} ILIKE ${`%${mustContain}%`}
+    AND array_to_string(${cardPrinting.faceTildeOracleText}, E'\\n') ~* ${pattern})`;
 const legalIn = (format: string): SQL => legalityIn(format, LEGAL);
 const notBannedIn = (format: string): SQL => sql`NOT ${legalityIn(format, BANNED)}`;
 // The card data gives a card banned as commander in Duel Commander or Competitive Brawl
@@ -232,13 +228,13 @@ const notBannedIn = (format: string): SQL => sql`NOT ${legalityIn(format, BANNED
 const notBannedAsCommanderIn = (format: string): SQL => sql`NOT ${legalityIn(format, RESTRICTED)}`;
 
 const notMeldResult = sql`${cardPrinting.meldRole} IS DISTINCT FROM 'meld_result'`;
-const legendary = front(LEGENDARY);
-const legendaryLeader = sql`(${legendary} AND (${front(CREATURE)}
-  OR (${front(VEHICLE)} AND ${cardPrinting.facePower}[1] IS NOT NULL)
-  OR ${rulesTextMatches(CREATURE_OFF_BATTLEFIELD)}))`;
-const leader = sql`(${notMeldResult} AND (${legendaryLeader} OR ${rulesTextMatches(SAYS_COMMANDER)}))`;
-const background = sql`(${legendary} AND ${front(BACKGROUND)})`;
-const planeswalker = sql`(${notMeldResult} AND ${front(PLANESWALKER)})`;
+const legendary = frontWords(["Legendary"]);
+const legendaryLeader = sql`(${legendary} AND (${frontWords(["Creature"])}
+  OR (${frontWords(["Vehicle", "Spacecraft"])} AND ${cardPrinting.facePower}[1] IS NOT NULL)
+  OR ${rulesTextMatches(CREATURE_OFF_BATTLEFIELD, "isn't on the battlefield")}))`;
+const leader = sql`(${notMeldResult} AND (${legendaryLeader} OR ${rulesTextMatches(SAYS_COMMANDER, "can be your commander")}))`;
+const background = sql`(${legendary} AND ${frontWords(["Background"])})`;
+const planeswalker = sql`(${notMeldResult} AND ${frontWords(["Planeswalker"])})`;
 
 const commanderRoles: IsWords = {
   commander: () => sql`((${leader} OR ${background}) AND ${notBannedIn("commander")})`,
@@ -250,8 +246,8 @@ const commanderRoles: IsWords = {
     sql`(${leader} AND ${legalIn("duel")} AND ${notBannedAsCommanderIn("duel")})`,
   oathbreaker: () => sql`(${planeswalker} AND ${legalIn("oathbreaker")})`,
   partner: () =>
-    sql`(${legendary} AND (${hasKeyword(PAIRING_KEYWORDS)} OR ${front(BACKGROUND)}
-        OR ${front(TIME_LORD_DOCTOR)}))`,
+    sql`(${legendary} AND (${hasKeyword(PAIRING_KEYWORDS)} OR ${frontWords(["Background"])}
+        OR ${frontWords(["Time Lord Doctor"])}))`,
 };
 
 // Old cards typed "Summon" count as creature spells and permanents, as on Scryfall, though

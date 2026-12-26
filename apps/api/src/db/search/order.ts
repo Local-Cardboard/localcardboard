@@ -154,17 +154,20 @@ export interface ResultOrder {
 // those a shop has first, then the default pick's order (representative.ts) whatever
 // prefer: says, as Scryfall lists one card's printings in its own pick's order (#138);
 // then the same way every time, so page 2 continues page 1.
-export function resultOrder(order: string, direction: Direction): ResultOrder {
+export function resultOrder(order: string, direction: Direction, unique = "prints"): ResultOrder {
   const spec = Object.hasOwn(ORDERS, order) ? ORDERS[order] : undefined;
   if (!spec) throw new Error(`order:${order} has no order`);
   const nulls = NULLS[spec.missing ?? "last"][direction];
   const keys = spec.keys.map((key) => sql`${key} ${sql.raw(direction)} ${nulls}`);
   // order:name's keys are name order already.
   const byName = order === "name" ? [] : NAME;
-  const by = sql.join(
-    [...keys, ...byName, sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`],
-    sql`, `,
-  );
+  // With unique:cards every result has a distinct card key, so defaultPickOrder
+  // (including is_default) can never break a tie and is omitted.
+  const tieBreak =
+    unique === "cards"
+      ? [sql`card`, sql`scryfall_id`]
+      : [sql`card`, sql`NOT in_stock`, defaultPickOrder, sql`scryfall_id`];
+  const by = sql.join([...keys, ...byName, ...tieBreak], sql`, `);
   const { lookup } = spec;
   return {
     by,
