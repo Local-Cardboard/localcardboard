@@ -195,7 +195,7 @@ describe.skipIf(gate.skip)("the search daemon's shops and stock", () => {
       ).flat();
       for (const part of parts.filter((part, i) => part.trim() && (full || i % 7 === 0))) {
         // JavaScript's own small İ holds a dot that nobody types.
-        for (const typed of [part, part.replace("İ", "i").toLowerCase()]) {
+        for (const typed of new Set([part, part.replace("İ", "i").toLowerCase()])) {
           const { daemon, postgres } = await searchBoth({ text: `bolt shop:"${typed}"` });
           const [found, wanted] = [daemon, postgres].map(({ cards }) =>
             (cards[0]?.shops ?? []).map((shop) => shop.slug),
@@ -206,7 +206,7 @@ describe.skipIf(gate.skip)("the search daemon's shops and stock", () => {
         }
       }
     }
-    expect(tried).toBe(full ? 338 : 50);
+    expect(tried).toBe(full ? 295 : 44);
   });
 
   it("can't include a listing with no shop, or with a finish it doesn't know", async () => {

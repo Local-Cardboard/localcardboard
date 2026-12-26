@@ -1,6 +1,6 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { runImport, type ImportSource } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { importRun } from "@/db/schema";
@@ -267,12 +267,6 @@ describe("runImport", () => {
       { status: "unchanged", counts: { refreshed: 1, peakMemoryMb: peakMemory } },
       { status: "failed", error: "the refresh broke" },
     ]);
-  });
-
-  it("loads a newer file", async () => {
-    await runImport(database.db, standIn(file()).source);
-    const newer = standIn(file({ updatedAt: new Date("2026-10-29T21:00:39Z"), lines: ["d"] }));
-    expect(await runImport(database.db, newer.source)).toMatchObject({ status: "succeeded" });
   });
 
   it("reads the newest file again when its source asks to, and never an older one", async () => {

@@ -145,6 +145,28 @@ describe("writeBefore on a pool", () => {
 });
 
 describe("abort propagation on a pool", () => {
+  it("drops a write that is aborted while every connection is busy, without starting it", async () => {
+    const { db, seen, release } = fakePool();
+    const busy = [1, 2].map((n) =>
+      settled(readsBefore(db, performance.now() + 10_000)(async () => n)),
+    );
+    const cancel = new AbortController();
+    let wrote = false;
+    const write = writeBefore(
+      db,
+      performance.now() + 10_000,
+      async () => (wrote = true),
+      cancel.signal,
+    );
+    cancel.abort();
+    await expect(write.catch((error: unknown) => isAborted(error))).resolves.toBe(true);
+    release();
+    expect(await Promise.all(busy)).toEqual([{ value: 1 }, { value: 2 }]);
+    expect({ started: seen.started, wrote }).toEqual({ started: 2, wrote: false });
+    // The place it waited for is free again.
+    expect(await writeBefore(db, performance.now() + 10_000, async () => 3)).toBe(3);
+  });
+
   it("evicts an aborted waiter from the pool gate before it acquires a connection", async () => {
     const { db, seen, release } = fakePool();
     const first = settled(readsBefore(db, performance.now() + 10_000)(async () => 1));
@@ -274,7 +296,7 @@ describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wr
   });
 
   it("cancels a prepared statement blocked on a lock with zero silent retries and reuses the same connection cleanly", async () => {
-    const db = getDb("shops"); // max: 1
+    const db = getDb("shops"); // One read at a time opens one connection.
     const [before] = await readsBefore(
       db,
       performance.now() + 2_000,

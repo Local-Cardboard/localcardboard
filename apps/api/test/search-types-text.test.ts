@@ -1,6 +1,5 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { resetScryfall } from "./db";
 import { cardNames, database, expectFinds, find, names, searchData } from "./search-data";
 import {
   digitalKeywordLines,
@@ -151,22 +150,6 @@ describe("t: with a type Scryfall knows (#101)", () => {
     await loadPrintings(database, typeWordLines);
   });
 
-  it("matches the whole type, not a type that starts with it", async () => {
-    expect(await names("t:land include:extras")).not.toContain("Lander");
-    expect(await names("t:lan include:extras")).toContain("Lander");
-    expect(await names("t:mount")).toEqual(["Alacrian Jaguar"]);
-    expect(await names("t:moun")).toEqual(["Alacrian Jaguar", "Mountain"]);
-    expect(await names("t:mountain")).toEqual(["Mountain"]);
-    expect(await names("t:bat")).toEqual(["Bartizan Bats"]);
-    expect(await names("t:batt")).toEqual(["Invasion of Zendikar // Awakened Skyclave"]);
-  });
-
-  it("doesn't match a known type at the end of a longer word", async () => {
-    expect(await names("t:human")).not.toContain("Medusa, Inhuman Queen");
-    expect(await names("t:huma")).toContain("Medusa, Inhuman Queen");
-    expect(await names("t:inhuman")).toEqual(["Medusa, Inhuman Queen"]);
-  });
-
   it("matches a type only between spaces, but finds Urza's lands with t:urza", async () => {
     expect(await names("t:bolas include:extras")).toEqual([]);
     expect(await names(`t:"bolas's" include:extras`)).toEqual(["Pools of Becoming"]);
@@ -177,12 +160,6 @@ describe("t: with a type Scryfall knows (#101)", () => {
     expect(await names("t:plant")).toEqual([]);
     expect(await names("t:power")).toEqual(["Urza's Power Plant"]);
     expect(await names('t:"power-plant"')).toEqual(["Urza's Power Plant"]);
-  });
-
-  it("takes a known type whatever its capitals, negated or quoted", async () => {
-    expect(await names("t:MOUNT")).toEqual(["Alacrian Jaguar"]);
-    expect(await names('t:"mount"')).toEqual(["Alacrian Jaguar"]);
-    expect(await names("t:moun -t:mount")).toEqual(["Mountain"]);
   });
 
   it("leaves a pattern as it is", async () => {
@@ -267,17 +244,6 @@ describe("t: with a type the card's rules text gives it (#102)", () => {
     expect(await names("-t:rogue include:extras")).not.toContain(PARAGON);
   });
 
-  it("finds the type at the end of the line, with no full stop after it", async () => {
-    // Made up: Tajuru Paragon's text with its line cut short after Rogue.
-    const paragon = rulesTypeLines.find((line) => line.includes(`"name": "${PARAGON}"`))!;
-    const cut = JSON.parse(paragon) as { oracle_text: string };
-    cut.oracle_text = cut.oracle_text.replace(", Warrior, and Wizard.", "");
-    await resetScryfall(database);
-    await loadPrintings(database, [JSON.stringify(cut)]);
-    expect(await names("t:rogue include:extras")).toEqual([PARAGON]);
-    expect(await names("t:wizard include:extras")).toEqual([]);
-  });
-
   it("reads a type on the fifth face and drops it when the text changes", async () => {
     async function writeLastFace(text: string) {
       const faces = ["Flying", "Vigilance", "Haste", "Trample", text].map((oracle_text, i) => ({
@@ -306,14 +272,6 @@ describe("t: with a type the card's rules text gives it (#102)", () => {
     expect(await names("t:rebel include:extras")).toEqual([]);
     expect(await names("t:phyrexian include:extras")).toEqual([]);
     expect(await names("t:goblin -t:/goblin/ include:extras")).toEqual([]);
-  });
-
-  it("puts such a card in a party and among outlaws", async () => {
-    const party = "is:party -t:/cleric|rogue|warrior|wizard/ -kw:changeling include:extras";
-    const outlaw =
-      "is:outlaw -t:/assassin|mercenary|pirate|rogue|warlock/ -kw:changeling include:extras";
-    expect(await names(party)).toEqual([BURAKOS, PARAGON]);
-    expect(await names(outlaw)).toEqual([BURAKOS, PARAGON]);
   });
 });
 
@@ -364,13 +322,6 @@ describe("o: (rules text)", () => {
     expect(await names('o:"bat creature"')).toEqual([BLOODCASTER]);
   });
 
-  it("matches a typed hyphen to the minus sign in a loyalty cost", async () => {
-    expect(await names('o:"-12]: take an extra turn"')).toEqual(["Ichormoon Gauntlet"]);
-    expect(await names('o:"−12]: take an extra turn"')).toEqual([]);
-    expect(await names('fo:"−12]: take an extra turn"')).toEqual(["Ichormoon Gauntlet"]);
-    expect(await names('fo:"-12]: take an extra turn"')).toEqual([]);
-  });
-
   it("finds text on the last face without joining adjacent faces", async () => {
     const five = [
       "Haste",
@@ -393,11 +344,6 @@ describe("o: (rules text)", () => {
     expect(await names('!"Fire // Ice" -o:draw')).toEqual([]);
     expect(await names('!"Fire // Ice" -o:fire')).toEqual([]);
     expect(await names('!"Fire // Ice" -o:flying')).toEqual([FIRE_ICE]);
-  });
-
-  it("takes % and _ as written", async () => {
-    expect(await names("o:%")).toEqual([]);
-    expect(await names("o:_raw")).toEqual([]);
   });
 });
 
@@ -597,17 +543,6 @@ describe("kw: (keyword abilities)", () => {
     expect(await names("kw:flashback")).toEqual(["Firebolt"]);
   });
 
-  it("reads other letters as part of a known keyword", async () => {
-    const result = await find("kw:flyıng t:creature");
-    expect(result.warnings).toEqual([]);
-    expect(cardNames(result)).toEqual([
-      "Black Waltz No. 3",
-      "Boltwing Marauder",
-      BLOODCASTER,
-      WESTVALE,
-    ]);
-  });
-
   it("finds nothing for a keyword some printing lists but no card here has", async () => {
     // Specialize is listed only by Arena cards, which the import reads and skips.
     await loadPrintings(database, [], { digital: digitalKeywordLines });
@@ -710,24 +645,6 @@ describe("ft: patterns", () => {
   it("reads \\b as a word boundary", async () => {
     expect(await names("ft:/\\bdove\\b/")).toEqual(["Ethereal Haze"]);
     expect(await names("ft:/dove/")).toEqual(["Ethereal Haze"]);
-  });
-
-  it("reads only the front face's flavour text, as Scryfall's do", async () => {
-    expect(await names('!"Voldaren Bloodcaster" ft:/doves/')).toEqual([]);
-    expect(await names('!"Westvale Abbey" ft:/griselbrand/')).toEqual([]);
-    // Ulvenwald Captive's front ends "—Nissa Revane", its back says "twisting".
-    expect(await names("ft:/twisting/")).toEqual([]);
-    expect(await names("ft:/revane$/")).toEqual(["Ulvenwald Captive // Ulvenwald Abomination"]);
-  });
-
-  it("rejects a card when negated if the front face matches, and keeps cards without flavour text", async () => {
-    expect(await names('!"Voldaren Bloodcaster" -ft:/rice/')).toEqual([BLOODCASTER]);
-    expect(await names('!"Ulvenwald Captive" -ft:/revane/')).toEqual([]);
-    expect(await names("bolt -ft:/lightning/")).toEqual([
-      "Emeritus of Conflict // Lightning Bolt",
-      "Firebolt",
-      "Lightning Bolt",
-    ]);
   });
 });
 

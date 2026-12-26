@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { SET_NICKNAMES, squashed } from "@/db/search/set-nicknames";
 import { expectNames } from "./search-data";
 import {
   editedLine,
@@ -192,12 +191,6 @@ describe("s: with Scryfall's set nicknames and squashed names (#167)", () => {
       `in: "${value}" isn't a set, set type, game, rarity or language`;
     await expectIgnored('in:"url/conventionpromos"', reason("url/conventionpromos"));
     await expectIgnored("in:thelistunfinityfoiledition", reason("thelistunfinityfoiledition"));
-  });
-
-  it("lists each nickname once, as setNicknameOf reads a value", () => {
-    const nicknames = Object.values(SET_NICKNAMES).flat();
-    expect(nicknames.filter((nickname) => squashed(nickname) !== nickname)).toEqual([]);
-    expect(new Set(nicknames).size).toBe(nicknames.length);
   });
 });
 

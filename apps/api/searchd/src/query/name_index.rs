@@ -97,7 +97,7 @@ pub fn plain<'a>(
 }
 
 /// The names of CardIndex::Names that hold `folded`, which `finder` finds.
-fn names_holding(c: &CardView, folded: &[u8], finder: &memmem::Finder) -> Vec<usize> {
+pub(crate) fn names_holding(c: &CardView, folded: &[u8], finder: &memmem::Finder) -> Vec<usize> {
     let names = Texts {
         off: c.names_off,
         bytes: c.names_bytes,

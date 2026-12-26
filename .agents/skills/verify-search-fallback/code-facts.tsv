@@ -8,8 +8,8 @@ GenerationNamesOneSnapshot: the daemon holds the file's own generation	apps/api/
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	let loaded = self.state.current.load_full();
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	let meta = match loaded.meta_json() {
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	out.extend_from_slice(b"\"ok\":true,\"generation\":"); json_out::str(&mut out, loaded.generation().as_str().as_bytes()); out.extend_from_slice(b",\"meta\":");
-ReloadsOneAtATime	apps/api/searchd/src/serve/mod.rs	let _one_at_a_time = state .reloading .lock() .unwrap_or_else(PoisonError::into_inner);
-ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	Some(path) => PathBuf::from(path), None => state.current.load().path.clone(),
+ReloadsOneAtATime	apps/api/searchd/src/serve/mod.rs	let mut current_path = state .reloading .lock() .unwrap_or_else(PoisonError::into_inner);
+ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	Some(path) => PathBuf::from(path), None => current_path.clone(),
 ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	match LoadedSnapshot::open(Path::new(&path)) {
 ReloadOpens, ReloadFails: an open checks the file it maps	apps/api/searchd/src/loaded.rs	let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?; check::check(&Snapshot::from_file(&file)?)?;
 ReloadFails: the daemon keeps what it serves	apps/api/searchd/src/serve/mod.rs	Err(e) => handle::error_reply(id, &format!("reload failed: {}", e.0), ""),

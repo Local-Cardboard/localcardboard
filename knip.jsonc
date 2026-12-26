@@ -5,7 +5,9 @@
       "entry": [
         "docs/api/card-trip.ts!",
         ".github/dev-sync-alert.ts!",
-        "tools/{check-guides,install-git-hooks,linear-skill-hook}.ts!",
+        "tools/{check-guides,foreground-wait-hook,install-git-hooks,linear-skill-hook}.ts!",
+        // The runner imports every file in cases.
+        "tools/agent-evals/{run,mock-mcp,cases/*}.ts!",
         "deploy/dev/check.mjs!",
         "deploy/check/{suggest-load,broad-search,search-rush,flood,blocked-search,mixed-load,idle-post,alert-receiver}.mjs!",
       ],
@@ -52,6 +54,8 @@
   // Only tools/git-hooks/pre-commit runs lint-staged, and Knip doesn't read shell scripts.
   "ignoreDependencies": ["tsrs", "lint-staged"],
   "ignoreIssues": {
+    // The runner reads each case's default export.
+    "tools/agent-evals/cases/*.ts": ["exports"],
     // The validator runs Oxlint, which is installed as a dev dependency.
     "apps/web/scripts/ds-validate.ts": ["binaries"],
     // Oxlint loads these rules by path (oxlint.config.ts).

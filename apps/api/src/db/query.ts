@@ -185,34 +185,40 @@ export function readsBefore(
       }
       return value;
     };
-    const runNested = async () => {
-      let nestedCancel: AbortController | undefined;
-      let forwardAbort: (() => void) | undefined;
-      if (signal) {
-        nestedCancel = new AbortController();
-        forwardAbort = () => nestedCancel!.abort();
-        if (signal.aborted) nestedCancel.abort();
-        else signal.addEventListener("abort", forwardAbort, { once: true });
-      }
-      try {
-        return await db
-          .transaction((tx) => run(nestedCancel ? withQuerySignal(tx, nestedCancel.signal) : tx))
-          .catch((error: unknown) => {
-            if (signal?.aborted && (isAborted(error) || causeWithCode(error, "57014"))) {
-              throw new AbortedError();
-            }
-            throw error;
-          });
-      } finally {
-        if (signal && forwardAbort) signal.removeEventListener("abort", forwardAbort);
-      }
-    };
     const result = nested
-      ? await runNested()
+      ? await nestedBefore(db, run, signal)
       : await pooledReadBefore(db, until, run, { isolationLevel, signal, direct: false });
     if (performance.now() >= until) throw new DeadlineExceeded();
     return result;
   };
+}
+
+// Runs work in a savepoint of the caller's transaction. An abort cancels its running statement.
+async function nestedBefore<T>(
+  db: Db,
+  run: (tx: Db) => Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  let nestedCancel: AbortController | undefined;
+  let forwardAbort: (() => void) | undefined;
+  if (signal) {
+    nestedCancel = new AbortController();
+    forwardAbort = () => nestedCancel!.abort();
+    if (signal.aborted) nestedCancel.abort();
+    else signal.addEventListener("abort", forwardAbort, { once: true });
+  }
+  try {
+    return await db
+      .transaction((tx) => run(nestedCancel ? withQuerySignal(tx, nestedCancel.signal) : tx))
+      .catch((error: unknown) => {
+        if (signal?.aborted && (isAborted(error) || causeWithCode(error, "57014"))) {
+          throw new AbortedError();
+        }
+        throw error;
+      });
+  } finally {
+    if (signal && forwardAbort) signal.removeEventListener("abort", forwardAbort);
+  }
 }
 
 // Share one snapshot and JIT setting across several statements. Only a read with
@@ -247,12 +253,15 @@ export function readSnapshot<T>(
 // A write of its own doesn't wait for the disk, which can stall for seconds. If Postgres or
 // the machine crashes, about the last 0.6 s of these writes can be lost, or everything since a
 // stall began. So this suits only writes worth less than the player's wait, as a click is.
-// A caller's transaction commits its own way.
+// A caller's transaction commits its own way. An abort cancels the running statement, and the
+// write rolls back.
 export function writeBefore<T>(
   db: Db,
   deadline: number,
   write: (tx: Db) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
+  if (signal?.aborted) return Promise.reject(new AbortedError());
   const nested = is(db, PgAsyncTransaction);
   const run = async (tx: Db) => {
     const [caller] = nested
@@ -268,7 +277,7 @@ export function writeBefore<T>(
       await tx.execute(sql`SELECT set_config('statement_timeout', ${caller.timeout}, true)`);
     return written;
   };
-  return nested ? db.transaction(run) : pooledReadBefore(db, deadline, run);
+  return nested ? nestedBefore(db, run, signal) : pooledReadBefore(db, deadline, run, { signal });
 }
 
 // The time left before the deadline as a statement_timeout, never looser than the caller's.

@@ -5,7 +5,7 @@ import type { Answer } from "@/lib/request-log";
 import { readUrlArea } from "@/lib/search-area";
 import { isScryfallId } from "@/lib/scryfall/shapes";
 import { shopSlug } from "@/lib/shop-file";
-import { readCardPage, type CardSubject } from "./card-page";
+import { readCardPage, type CardSubject, type PrintingListingsOption } from "./card-page";
 import { offerPlansFor } from "./offer-plans";
 import { isAborted, isTimedOut, lostConnection, readsBefore, type Db } from "./query";
 import { RequestLine } from "./request-line";
@@ -72,15 +72,18 @@ export async function answerCard(
   const asked = readUrlArea(params);
   const subject = readSubject(path, params);
   const size = params.get("pageSize") ?? "24";
+  const printingListings = params.get("printingListings") ?? "all";
   if (
     "invalid" in asked ||
     !subject ||
     params.getAll("pageSize").length > 1 ||
     !/^[1-9]\d?$/.test(size) ||
-    Number(size) > 48
+    Number(size) > 48 ||
+    params.getAll("printingListings").length > 1 ||
+    (printingListings !== "all" && printingListings !== "none")
   ) {
     return badRequest(
-      "Check the ID, pageSize from 1 to 48, and place with miles. Send each once. Only the card route takes printing.",
+      "Check the ID, pageSize from 1 to 48, printingListings as all or none, and place with miles. Send each once. Only the card route takes printing.",
     );
   }
   const cursor = params.get("cursor");
@@ -112,7 +115,13 @@ export async function answerCard(
   try {
     const deadline = start + timeLimitMs;
     const read = readsBefore(db, deadline, quote && "repeatable read", request.signal);
-    const options = { ...asked, cursor, pageSize: Number(size), now: new Date() };
+    const options = {
+      ...asked,
+      cursor,
+      pageSize: Number(size),
+      printingListings: printingListings as PrintingListingsOption,
+      now: new Date(),
+    };
     const lookUp = () =>
       read(async (tx): Promise<CardResponse> => {
         if (!quote) return readCardPage(tx, subject, options);

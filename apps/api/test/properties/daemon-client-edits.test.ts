@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { refreshCardNames } from "@/db/card-names";
 import { countChanged } from "@/db/query";
 import { readSearchState, refreshFor } from "@/db/search-edits";
@@ -23,7 +23,7 @@ const FULL = [
 ];
 const STOCK = ["shop", "stock_arrival", "stock_line"];
 const NOTHING = [
-  ...["card_rulings", "card_symbol", "deck_submission", "dropped_stock_line"],
+  ...["card_printing_hash", "card_rulings", "card_symbol", "deck_submission", "dropped_stock_line"],
   ...["import_run", "moxfield_pace", "search_publication", "set_symbol", "shop_click"],
   ...["shop_weekly_event"],
 ];
@@ -37,6 +37,8 @@ interface Table {
 
 describe.runIf(hasRealPostgres)("an edit made in the database by hand", () => {
   let database: TestDatabase;
+  // Only a superuser may set session_replication_role. CI's account is one (LCB-485).
+  let superuser: boolean;
   const tables = new Map<string, Table>();
 
   const edits = {
@@ -54,6 +56,16 @@ describe.runIf(hasRealPostgres)("an edit made in the database by hand", () => {
 
   beforeAll(async () => {
     database = await openTestDatabase();
+    const [account] = await database.rows<{ rolsuper: boolean }>(
+      sql`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`,
+    );
+    superuser = account!.rolsuper;
+    if (!superuser) {
+      process.stderr.write(
+        "daemon-client-edits.test.ts skips: this database role isn't a Postgres superuser.\n",
+      );
+      return;
+    }
     await resetShops(database);
     await resetScryfall(database);
     await loadShops(database.db, testShops);
@@ -83,7 +95,10 @@ describe.runIf(hasRealPostgres)("an edit made in the database by hand", () => {
     }
   });
 
+  beforeEach((context) => context.skip(!superuser, "Needs a Postgres superuser"));
+
   afterAll(async () => {
+    if (!superuser) return database.close();
     for (const table of tables.values()) {
       await database.db.execute(sql.raw(edits["put rows back"](table)));
       await database.db.execute(sql.raw(`DROP TABLE pg_temp.kept_${table.name}`));

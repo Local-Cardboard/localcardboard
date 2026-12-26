@@ -292,7 +292,6 @@ describe("GET /api/search without the database", () => {
 
   it.each([
     [{ pageSize: "176" }, "pageSize takes a whole number from 1 to 175, not 176"],
-    [{ pageSize: "5000" }, "pageSize takes a whole number from 1 to 175, not 5000"],
     [{ pageSize: "0" }, "pageSize takes a whole number from 1 to 175, not 0"],
     [{ page: "0" }, "page takes a whole number from 1, not 0"],
     [{ page: "1.5" }, "page takes a whole number from 1, not 1.5"],

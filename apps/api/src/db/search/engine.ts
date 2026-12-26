@@ -36,7 +36,7 @@ import {
 } from "./copies";
 import { copyWords } from "./copy-words";
 import { searchWithDaemon } from "./daemon-search";
-import { extrasCondition } from "./extras";
+import { extrasCheck, extrasCondition } from "./extras";
 import { isWords } from "./is-words";
 import { nameWords, requiresNameFragment, suggestCorrection, type DidYouMean } from "./names";
 import { resultOrder, type ResultOrder } from "./order";
@@ -187,7 +187,13 @@ export async function searchWithTimeLimit<Refused = never>(
       : await lookUp(read);
     if (!found) return prepared;
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(read, prepared.reading.root!, prepared.extras, text)
+      ? await suggestionIfInTime(
+          read,
+          prepared.reading.root!,
+          prepared.extras,
+          text,
+          prepared.defaultExtras,
+        )
       : undefined;
     return {
       ok: true,
@@ -224,7 +230,12 @@ async function prepareSearch(
     const order = resultOrder(displayOptions.order, displayOptions.direction);
     const preference = displayOptions.prefer ?? order.pick;
 
-    const match = { ...context, narrowedByName: requiresNameFragment(filter) };
+    const match = {
+      ...context,
+      narrowedByName: requiresNameFragment(filter) || Boolean(context.oneCard),
+    };
+    const extraTerms = displayOptions.extrasShown ? true : extrasCheck(filter);
+    const defaultExtras = extraTerms !== true && extraTerms.length === 0;
     const extras = displayOptions.extrasShown
       ? sql`true`
       : extrasCondition(filter, match.narrowedByName);
@@ -240,6 +251,7 @@ async function prepareSearch(
       displayOptions,
       reading,
       extras,
+      defaultExtras,
       taggings: cardTaggings(reading.terms, context),
       warnings,
     };
@@ -258,9 +270,10 @@ async function suggestionIfInTime(
   typed: Part,
   extras: SQL,
   text: string,
+  defaultExtras: boolean,
 ): Promise<DidYouMean | undefined> {
   try {
-    return await suggestCorrection(read, typed, extras, text);
+    return await suggestCorrection(read, typed, extras, text, defaultExtras);
   } catch (error) {
     if (!isTimedOut(error)) throw error;
     return undefined;

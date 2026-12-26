@@ -12,6 +12,7 @@ const list = (phone: string) => Response.json({ ok: true, shops: [{ ...shop, pho
 const refused = () => Response.json({ ok: false, refusal: "timed-out" }, { status: 503 });
 
 let api: ReturnType<typeof vi.fn<() => Promise<Response>>>;
+let askResponse: (mode?: string) => Promise<Response>;
 let ask: (mode?: string) => Promise<Record<string, { phone: string }>>;
 
 beforeEach(async () => {
@@ -21,8 +22,9 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", api);
   vi.resetModules();
   const { GET } = await import("../app/shop-contacts/route");
-  ask = async (mode = "live") =>
-    (await GET(new NextRequest(`https://web.test/shop-contacts?mode=${mode}`))).json();
+  askResponse = (mode = "live") =>
+    GET(new NextRequest(`https://web.test/shop-contacts?mode=${mode}`));
+  ask = async (mode = "live") => (await askResponse(mode)).json();
 });
 
 afterEach(() => {
@@ -47,6 +49,24 @@ it("asks once for cards opened together, and shows a new phone number after a mi
   vi.advanceTimersByTime(1);
   expect((await ask()).lantern?.phone).toBe("new");
   expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("caches non-empty contacts privately for up to 60s and never caches failures", async () => {
+  api.mockResolvedValueOnce(list("live"));
+  const fresh = await askResponse("live");
+  expect(fresh.headers.get("cache-control")).toBe("private, max-age=60");
+
+  vi.advanceTimersByTime(20_000);
+  const warm = await askResponse("live");
+  expect(warm.headers.get("cache-control")).toBe("private, max-age=40");
+
+  const mock = await askResponse("mock");
+  expect(mock.headers.get("cache-control")).toBe("private, max-age=60");
+
+  vi.advanceTimersByTime(45_000);
+  api.mockResolvedValueOnce(refused());
+  const failed = await askResponse("live");
+  expect(failed.headers.get("cache-control")).toBe("no-store");
 });
 
 it.each([

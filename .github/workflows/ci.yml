@@ -2,14 +2,16 @@ name: CI
 
 # Ready PRs target under 4 minutes at p90 from run creation to the last job's
 # completion, including queue time and checks selected by the changed files.
-# The CI job's execution timeout excludes queue time. It is 5 minutes on PRs
+# Each checking job's execution timeout excludes queue time. It is 5 minutes on PRs
 # and 10 minutes on main, merge queue and nightly runs.
 # The $15 a month limit is on hold while the 4-CPU runner is measured
-# (docs/agents/git.md). CI is main's only required check (ruleset protect-main), so keep
-# this job's name and add no path filter. A new check warns first and blocks
-# once proven. Every job has timeout-minutes, 5 or less for a new one that answers a push. Lint, typecheck, tests and build share one job: each
-# job is billed rounded up to a whole minute, so a second would add about a
-# minute a run to save about 30 s.
+# (docs/agents/git.md). A new check warns first and blocks once proven.
+# Every job has timeout-minutes, 5 or less for a new one that answers a push.
+#
+# Checks, Search daemon and the shards of Tests run side by side, and CI passes only when all
+# of them did. CI is main's only required check (ruleset protect-main), so keep its name, add
+# no path filter and put every new job in its needs. Each job is billed rounded up to a whole
+# minute, so keep a shard under 60 s: four short ones cost what one job of 4 minutes did.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -32,9 +34,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # On a push to main it looks for a CI job on the merged PR's head that passed
-  # on the exact tree that landed, against the main it landed on. On a hit the
-  # ci job below is skipped: the same checks already passed on the same change.
+  # On a push to main it looks for a CI job that passed on the exact tree that
+  # landed, against the main it landed on: first the merge queue's, on the pushed
+  # commit itself, then the PR's, on its head. On a hit the checking jobs below are
+  # skipped: the same checks already passed on the same change.
   # The same files on another main are a miss, as the change picks the audits
   # and the search daemon's checks. It trusts only the Tested tree notice the ci
   # job writes last, which names the tree that job checked out and the main it
@@ -73,9 +76,50 @@ jobs:
           # ends in a receipt well inside the job's timeout.
           api() { timeout 20 gh api "$@" < /dev/null; }
           in_time() { [ "$SECONDS" -lt 180 ] || receipt miss "out of time${pr:+, $pr}"; }
+          # Ends the step on a hit: a CI job that passed on this commit, in a run that this event
+          # started, and recorded this tree and main.
+          look() {
+            local commit=$1 event=$2 by=$3 jobs job run from pages count record
+            passed=
+            notices=0
+            other_main=
+            in_time
+            # The job, not the workflow run: a draft's run skips the job. Every attempt, every page.
+            jobs=$(api --paginate "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?check_name=CI&filter=all&per_page=100" \
+              --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")
+                | "\(.id) \(.html_url | capture("/runs/(?<run>[0-9]+)/").run)"') \
+              || receipt miss "lookup failed, $by"
+            [ -n "$jobs" ] || return 0
+            passed=1
+            while read -r job run; do
+              # Only this file's ci job writes the record, as its last step, so one of its jobs
+              # that passed wrote exactly one. A second notice anywhere, say one a test
+              # printed, never matches. The event counts too: only a PR's and the queue's
+              # records name the main they compared the change with.
+              in_time
+              from=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path) \(.event)"') \
+                || receipt miss "lookup failed, $by"
+              [ "$from" = ".github/workflows/ci.yml $event" ] || continue
+              in_time
+              pages=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
+                --jq '[.[] | select(.title == "Tested tree") | .message]') \
+                || receipt miss "lookup failed, $by"
+              count=$(jq -rs 'add | length' <<< "$pages")
+              # A record is the tree, a space and the main: two IDs and nothing else. jq
+              # checks it whole, as the shell drops a newline at the end of what it reads.
+              record=$(jq -rs 'add | .[0] // "" | select(test("\\A[0-9a-f]{40} [0-9a-f]{40}\\z"))' <<< "$pages")
+              if [ "$count" = 1 ] && [ "${record%% *}" = "$TREE" ]; then
+                [ "${record##* }" != "$BEFORE" ] || receipt hit "CI passed on this tree, $by"
+                other_main=1
+              fi
+              notices=$((notices + count))
+            done <<< "$jobs"
+          }
           [ -n "$TREE" ] || receipt miss "no tree in the push"
           # A push that makes the branch has all zeros for what came before.
           [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] || receipt miss "no main before the push"
+          # The queue tests the very commit it lands, with every check selected.
+          look "$SHA" merge_group "merge queue"
           # GitHub links a fresh merge to its PR seconds after the push.
           for wait in 10 20 last; do
             in_time
@@ -88,66 +132,32 @@ jobs:
           [ "$count" != 0 ] || receipt miss "no PR"
           [ "$count" = 1 ] || receipt miss "more than one PR"
           pr="PR #$number head $head"
-          in_time
-          # The job, not the workflow run: a draft's run skips the job. Every attempt, every page.
-          jobs=$(api --paginate "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?check_name=CI&filter=all&per_page=100" \
-            --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")
-              | "\(.id) \(.html_url | capture("/runs/(?<run>[0-9]+)/").run)"') \
-            || receipt miss "lookup failed, $pr"
-          [ -n "$jobs" ] || receipt miss "no green CI on the head, $pr"
-          notices=0
-          other_main=
-          while read -r job run; do
-            # Only this file's ci job writes the record, as its last step, so one of its jobs
-            # that passed wrote exactly one. A second notice anywhere, say one a test
-            # printed, never matches. Only a PR's run counts: its record's main is the one
-            # it compared the change with.
-            in_time
-            from=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path) \(.event)"') \
-              || receipt miss "lookup failed, $pr"
-            [ "$from" = ".github/workflows/ci.yml pull_request" ] || continue
-            in_time
-            pages=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
-              --jq '[.[] | select(.title == "Tested tree") | .message]') \
-              || receipt miss "lookup failed, $pr"
-            count=$(jq -rs 'add | length' <<< "$pages")
-            # A record is the tree, a space and the main: two IDs and nothing else. jq
-            # checks it whole, as the shell drops a newline at the end of what it reads.
-            record=$(jq -rs 'add | .[0] // "" | select(test("\\A[0-9a-f]{40} [0-9a-f]{40}\\z"))' <<< "$pages")
-            if [ "$count" = 1 ] && [ "${record%% *}" = "$TREE" ]; then
-              [ "${record##* }" != "$BEFORE" ] || receipt hit "CI passed on this tree, $pr"
-              other_main=1
-            fi
-            notices=$((notices + count))
-          done <<< "$jobs"
+          look "$head" pull_request "$pr"
+          [ -n "$passed" ] || receipt miss "no green CI on the head, $pr"
           [ "$notices" -gt 0 ] || receipt miss "no tested tree recorded, $pr"
           [ -z "$other_main" ] || receipt miss "tested on another main, $pr"
           receipt miss "tested tree differs, $pr"
 
-  ci:
-    # A skipped check counts as passing. Reserve the required name for runs that can test the PR.
-    name: ${{ github.event.pull_request.draft && 'Draft CI' || 'CI' }}
+  # Everything but the backend tests and the search daemon's own checks. The aliases below reuse
+  # its setup steps.
+  checks:
+    name: Checks
     needs: tree-check
     # Runs unless Tree check passed with a hit: when it was skipped, gave a miss,
     # failed or ran out of time, even if it had written a hit by then.
     # !cancelled() is what lets it run after a Tree check that was skipped or
     # failed.
     if: "!cancelled() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
-    # We chose the 4-CPU runner on Dec 5, 2026. Test files run four
-    # at a time here, one per CPU. Six trial rounds on Dec 4, 2026, on a copy
-    # of the suite with five more checks, gave a median answer of 144 s here
-    # (126 to 202), 228 s on 2 CPUs and 106 s on 8. A job bills each minute it
-    # starts, times its CPUs over 2, in pool minutes: at those medians 6 here,
-    # 4 on 2 CPUs and 8 on 8.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 10 }}
     permissions:
       actions: read
       contents: read
-      pull-requests: read
     env:
       NEXT_TELEMETRY_DISABLED: "1"
-      RUST_VERSION: "1.100.1"
+    outputs:
+      tree: ${{ steps.tested-tree.outputs.tree }}
+      base: ${{ steps.tested-tree.outputs.base }}
     steps:
       - name: Show live main CI
         id: main-status
@@ -203,7 +213,8 @@ jobs:
           echo "::$level title=Main CI::$message${link:+ $link}"
           echo "$message${link:+ [View run]($link)}" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check out source
+      - &checkout
+        name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -211,7 +222,8 @@ jobs:
 
       # Keep the required job, guide check, secret scan and receipt for docs.
       # Only a positive match below can skip backend work.
-      - name: Detect what changed
+      - &changes
+        name: Detect what changed
         id: changes
         env:
           # On a PR, GITHUB_SHA is the merge of the PR into main as it is now, and
@@ -307,7 +319,8 @@ jobs:
             apps/api/test/fixtures/search/type-rules.jsonl apps/api/test/fixtures/search/stat-mana-rules.jsonl \
             apps/api/test/fixtures/scryfall/catalogs/ apps/api/test/fixtures/scryfall/default-cards.jsonl apps/api/test/fixtures/suggest-cards.jsonl apps/api/test/fixtures/suggest-sets.jsonl
 
-      - name: Set up Node.js
+      - &node
+        name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -340,13 +353,15 @@ jobs:
 
       # Bun installs the dependencies, audits them, checks the types and starts the linters
       # side by side; Node runs everything else.
-      - name: Set up Bun
+      - &bun
+        name: Set up Bun
         if: github.event_name != 'pull_request' || steps.changes.outputs.docs_only != 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
-      - name: Install dependencies
+      - &install
+        name: Install dependencies
         if: steps.changes.outputs.docs_only != 'true'
         run: bun install --frozen-lockfile
 
@@ -404,130 +419,6 @@ jobs:
         if: steps.changes.outputs.web == 'true'
         run: npm run web:build
 
-      # Job services start before change detection. Start PostGIS only for backend checks.
-      - name: Start PostgreSQL
-        id: postgres
-        if: steps.changes.outputs.backend == 'true'
-        run: |
-          container=$(docker run --detach --rm \
-            -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=ci \
-            -p 127.0.0.1:5432:5432 postgis/postgis:18-3.6)
-          echo "container=$container" >> "$GITHUB_OUTPUT"
-          for _ in {1..60}; do
-            if docker exec "$container" pg_isready -h 127.0.0.1 -U ci; then
-              exit 0
-            fi
-            sleep 1
-          done
-          docker logs "$container"
-          exit 1
-
-      - name: Restore Cargo cache
-        if: steps.changes.outputs.rust == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/api/searchd/target
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
-
-      # A new check warns first. continue-on-error shows a failure as an
-      # annotation and leaves the job, and Record the tested tree, green. Added Dec 7,
-      # 2026. Once it has stayed clean on main and every PR that runs it for two weeks,
-      # remove continue-on-error so it blocks merges.
-      # The cache can bring back an lcb-search built from an older tree, and Test's
-      # daemon tests use any lcb-search they find. So this step deletes it first and
-      # builds before the other checks. A failed fmt, clippy or cargo test still
-      # leaves an lcb-search built from this tree. A failed build leaves none, so
-      # the daemon tests skip, and this step says so in a warning.
-      - name: Search daemon (warning)
-        id: daemon
-        if: steps.changes.outputs.rust == 'true'
-        continue-on-error: true
-        timeout-minutes: 5
-        working-directory: apps/api/searchd
-        run: |
-          rm -f target/debug/lcb-search target/release/lcb-search
-          warn_skipped() {
-            message="Search daemon tests skipped. No lcb-search was built from this tree."
-            echo "::warning title=Search daemon::$message"
-            echo "$message" >> "$GITHUB_STEP_SUMMARY"
-          }
-          trap warn_skipped EXIT
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" --component clippy,rustfmt
-            export PATH="$HOME/.cargo/bin:$PATH"
-          else
-            rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
-            rustup default "$RUST_VERSION"
-          fi
-          cargo build --locked
-          test -x target/debug/lcb-search
-          trap - EXIT
-          echo "built=true" >> "$GITHUB_OUTPUT"
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-
-      - name: Migrate database
-        if: steps.changes.outputs.backend == 'true'
-        env:
-          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
-        run: npm run db:migrate
-
-      # The version bump exemption can be in the PR's body or a commit message. A merge_group
-      # event has no body, and the queue's squash commit drops both, so this reads them. The
-      # text is JSON so that it stays on one line. A failed read fails the job.
-      - name: Read the queued PR's text
-        id: queued-pr
-        if: github.event_name == 'merge_group'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_REF: ${{ github.event.merge_group.head_ref }}
-          BASE: ${{ github.event.merge_group.base_sha }}
-        run: |
-          if ! [[ "$HEAD_REF" =~ /pr-([0-9]+)-[0-9a-f]{40}$ ]]; then
-            echo "::error::No PR number in $HEAD_REF"
-            exit 1
-          fi
-          number=${BASH_REMATCH[1]}
-          # The text explains one PR's change, so the queue's commit must hold only that PR.
-          if [ "$(git rev-parse "$GITHUB_SHA^1")" != "$BASE" ]; then
-            echo "::error::This queue run holds more than PR #$number"
-            exit 1
-          fi
-          pull="repos/$GITHUB_REPOSITORY/pulls/$number"
-          body=$(timeout 20 gh api "$pull" --jq '.body // ""')
-          messages=$(timeout 20 gh api "$pull/commits?per_page=100" --paginate --jq '.[].commit.message')
-          text=$(jq -cn --arg body "$body" --arg messages "$messages" '$body + "\n" + $messages')
-          echo "text=$text" >> "$GITHUB_OUTPUT"
-
-      - name: Test
-        if: steps.changes.outputs.backend == 'true'
-        env:
-          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
-          # Require comparisons after a build, even if a later Rust check warned.
-          LCB_SEARCH_DAEMON_TESTS: ${{ steps.daemon.outputs.built == 'true' && 'required' || '' }}
-          # apps/api/test/version-bump.test.ts compares a PR with main as it is now, the base
-          # Detect what changed uses, and reads its body for the version bump exemption.
-          # The body is the one the event carried, so an edited body counts from the
-          # next push. A merge queue run compares with main plus the PRs ahead in the queue.
-          VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.merge_group.base_sha }}
-          PR_BODY: ${{ github.event_name == 'merge_group' && fromJSON(steps.queued-pr.outputs.text) || github.event.pull_request.body }}
-        # Naming a reporter drops Vitest's two defaults, default and github-actions, so this
-        # names them again. The third warns for each test file over 60 s on this runner
-        # (apps/api/test/test-file-tripwire.ts) and, once loaded, never changes the step's result.
-        working-directory: apps/api
-        run: npm test -- --reporter=default --reporter=github-actions --reporter=./test/test-file-tripwire.ts
-
-      - name: Stop PostgreSQL
-        if: always() && steps.postgres.outputs.container != ''
-        env:
-          CONTAINER: ${{ steps.postgres.outputs.container }}
-        run: docker rm -f "$CONTAINER"
-
       - name: Restore Next.js build cache
         if: steps.changes.outputs.backend == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -580,22 +471,270 @@ jobs:
           tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/$name/cargo-audit" audit --file apps/api/searchd/Cargo.lock
 
-      # Main's Tree check reads this notice: the tree this job checked out and
-      # the main it compared the change with, written only once every step before
-      # it passed. A failed Search daemon or Rust advisories step doesn't stop it,
-      # as those steps only warn. On a PR, the event's commit is the PR merged into main, and its
-      # first parent is that main. It reads the event's commit, not HEAD: a step
-      # before this one could move HEAD, and none can change the event.
-      - name: Record the tested tree
+      # The CI job records these once every job passed. On a PR, the event's commit is the PR
+      # merged into main, and its first parent is that main. It reads the event's commit, not
+      # HEAD: a step before this one could move HEAD, and none can change the event.
+      - name: Read the tested tree
         id: tested-tree
         env:
           SHA: ${{ github.sha }}
         run: |
-          tree=$(git -c core.useReplaceRefs=false rev-parse "$SHA^{tree}")
-          base=$(git -c core.useReplaceRefs=false rev-parse "$SHA^1")
-          echo "::notice title=Tested tree::$tree $base"
+          echo "tree=$(git -c core.useReplaceRefs=false rev-parse "$SHA^{tree}")" >> "$GITHUB_OUTPUT"
+          echo "base=$(git -c core.useReplaceRefs=false rev-parse "$SHA^1")" >> "$GITHUB_OUTPUT"
 
-  # A hit skips the ci job and its audits with it. The lists of advisories change
+  searchd:
+    name: Search daemon
+    needs: tree-check
+    if: "!cancelled() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 10 }}
+    permissions:
+      contents: read
+    env:
+      RUST_VERSION: &rust "1.100.1"
+    steps:
+      - *checkout
+
+      - *changes
+
+      - name: Restore Cargo cache
+        if: steps.changes.outputs.rust == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/api/searchd/target
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
+      # A new check warns first. continue-on-error shows a failure as an
+      # annotation and leaves the job green. Added Dec 7,
+      # 2026. Once it has stayed clean on main and every PR that runs it for two weeks,
+      # remove continue-on-error so it blocks merges.
+      - name: Search daemon (warning)
+        if: steps.changes.outputs.rust == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        working-directory: apps/api/searchd
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION" --component clippy,rustfmt
+            export PATH="$HOME/.cargo/bin:$PATH"
+          else
+            rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt
+            rustup default "$RUST_VERSION"
+          fi
+          cargo build --locked
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+  # Vitest picks each shard's files by the hash of their path. The shards pick their own checks
+  # rather than wait for another job to, as they take longest. Four at a time on 4 CPUs, one
+  # test file for each. The slowest file takes about 21 s.
+  test:
+    name: Tests (${{ matrix.shard }} of ${{ strategy.job-total }})
+    needs: tree-check
+    if: "!cancelled() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
+    # We chose the 4-CPU runner on Dec 5, 2026.
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || 10 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      RUST_VERSION: *rust
+    steps:
+      - *checkout
+
+      - *changes
+
+      # Job services start before change detection. Start PostGIS only for backend checks, and
+      # before the setup steps, so that it gets ready while they run.
+      # The database goes when the job ends, so it never waits for the disk. Leave
+      # synchronous_commit alone: tests read it, and VACUUM needs it on (LCB-301).
+      - name: Start PostgreSQL
+        id: postgres
+        if: steps.changes.outputs.backend == 'true'
+        run: |
+          container=$(docker run --detach --rm \
+            -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=ci \
+            -p 127.0.0.1:5432:5432 postgis/postgis:18-3.6 \
+            -c fsync=off -c full_page_writes=off)
+          echo "container=$container" >> "$GITHUB_OUTPUT"
+
+      - *node
+
+      - *bun
+
+      - *install
+
+      # Named for the sources it is built from, so a hit is an lcb-search of this tree and needs
+      # no toolchain. daemon-cache.yml saves main's, which every PR can restore. After a miss,
+      # as when a PR changes those sources, shard 1 saves one that only this PR's later runs
+      # can restore. The key is in both files: change it in both.
+      - name: Restore the search daemon
+        id: daemon-cache
+        if: steps.changes.outputs.rust == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/api/searchd/target/debug/lcb-search
+          key: lcb-search-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.*', 'apps/api/searchd/src/**') }}
+
+      - name: Restore Cargo cache for the build
+        if: steps.changes.outputs.rust == 'true' && steps.daemon-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/api/searchd/target
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
+
+      # The Cargo cache can bring back an lcb-search built from an older tree, and Test's
+      # daemon tests use any lcb-search they find. So this step deletes it first. A failed build
+      # leaves none, so the daemon tests skip, and this step says so in a warning.
+      - name: Build the search daemon (warning)
+        id: daemon-build
+        if: steps.changes.outputs.rust == 'true' && steps.daemon-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        working-directory: apps/api/searchd
+        run: |
+          rm -f target/debug/lcb-search target/release/lcb-search
+          warn_skipped() {
+            message="Search daemon tests skipped. No lcb-search was built from this tree."
+            echo "::warning title=Search daemon::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap warn_skipped EXIT
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          else
+            rustup toolchain install "$RUST_VERSION" --profile minimal
+            rustup default "$RUST_VERSION"
+          fi
+          cargo build --locked
+          test -x target/debug/lcb-search
+          trap - EXIT
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save the search daemon
+        if: matrix.shard == 1 && steps.daemon-build.outputs.built == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/api/searchd/target/debug/lcb-search
+          key: ${{ steps.daemon-cache.outputs.cache-primary-key }}
+
+      - name: Wait for PostgreSQL
+        if: steps.changes.outputs.backend == 'true'
+        env:
+          CONTAINER: ${{ steps.postgres.outputs.container }}
+        run: |
+          for _ in {1..60}; do
+            if docker exec "$CONTAINER" pg_isready -h 127.0.0.1 -U ci; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$CONTAINER"
+          exit 1
+
+      # The tests migrate databases of their own, so one shard checks the command.
+      - name: Migrate database
+        if: steps.changes.outputs.backend == 'true' && matrix.shard == 1
+        env:
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
+        run: npm run db:migrate
+
+      # The version bump exemption can be in the PR's body or a commit message. A merge_group
+      # event has no body, and the queue's squash commit drops both, so this reads them. The
+      # text is JSON so that it stays on one line. A failed read fails the job.
+      - name: Read the queued PR's text
+        id: queued-pr
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          if ! [[ "$HEAD_REF" =~ /pr-([0-9]+)-[0-9a-f]{40}$ ]]; then
+            echo "::error::No PR number in $HEAD_REF"
+            exit 1
+          fi
+          number=${BASH_REMATCH[1]}
+          # The text explains one PR's change, so the queue's commit must hold only that PR.
+          if [ "$(git rev-parse "$GITHUB_SHA^1")" != "$BASE" ]; then
+            echo "::error::This queue run holds more than PR #$number"
+            exit 1
+          fi
+          pull="repos/$GITHUB_REPOSITORY/pulls/$number"
+          body=$(timeout 20 gh api "$pull" --jq '.body // ""')
+          messages=$(timeout 20 gh api "$pull/commits?per_page=100" --paginate --jq '.[].commit.message')
+          text=$(jq -cn --arg body "$body" --arg messages "$messages" '$body + "\n" + $messages')
+          echo "text=$text" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        if: steps.changes.outputs.backend == 'true'
+        env:
+          DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci
+          # Require comparisons whenever there is an lcb-search of this tree.
+          LCB_SEARCH_DAEMON_TESTS: ${{ (steps.daemon-cache.outputs.cache-hit == 'true' || steps.daemon-build.outputs.built == 'true') && 'required' || '' }}
+          # apps/api/test/version-bump.test.ts compares a PR with main as it is now, the base
+          # Detect what changed uses, and reads its body for the version bump exemption.
+          # The body is the one the event carried, so an edited body counts from the
+          # next push. A merge queue run compares with main plus the PRs ahead in the queue.
+          VERSION_BUMP_BASE: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || github.event.merge_group.base_sha }}
+          PR_BODY: ${{ github.event_name == 'merge_group' && fromJSON(steps.queued-pr.outputs.text) || github.event.pull_request.body }}
+        # Naming a reporter drops Vitest's two defaults, default and github-actions, so this
+        # names them again. The third warns for each test file over 60 s on this runner
+        # (apps/api/test/test-file-tripwire.ts) and, once loaded, never changes the step's result.
+        working-directory: apps/api
+        run: npm test -- --reporter=default --reporter=github-actions --reporter=./test/test-file-tripwire.ts --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+      - name: Stop PostgreSQL
+        if: always() && steps.postgres.outputs.container != ''
+        env:
+          CONTAINER: ${{ steps.postgres.outputs.container }}
+        run: docker rm -f "$CONTAINER"
+
+  # The check that main requires. always(), as GitHub counts a skipped check as passing: a run
+  # that was cancelled must fail here.
+  ci:
+    # Reserve the required name for runs that can test the PR.
+    name: ${{ github.event.pull_request.draft && 'Draft CI' || 'CI' }}
+    needs: [tree-check, checks, searchd, test]
+    if: "always() && !(needs.tree-check.result == 'success' && needs.tree-check.outputs.receipt == 'hit') && (github.event_name == 'push' || !github.event.pull_request.draft)"
+    # GitHub's runner: Blacksmith bills every job at least a minute.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          jq -e 'del(."tree-check") | length > 0 and all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null
+
+      # Main's Tree check reads this notice: the tree the jobs checked out and
+      # the main it compared the change with, written only once every job
+      # passed. A failed step that only warns doesn't stop it.
+      - name: Record the tested tree
+        env:
+          TREE: ${{ needs.checks.outputs.tree }}
+          BASE: ${{ needs.checks.outputs.base }}
+        run: echo "::notice title=Tested tree::$TREE $BASE"
+
+  # A hit skips the checking jobs and their audits with them. The lists of advisories change
   # with no push, so main's lockfiles are still audited on every hit. bun audit
   # reads bun.lock alone, so nothing is installed for it. cargo-audit reads
   # apps/api/searchd/Cargo.lock alone, so only its binary is fetched. GitHub's runner:

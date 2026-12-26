@@ -116,6 +116,87 @@ describe("open at a moment", () => {
   });
 });
 
+describe("remembered local times", () => {
+  const dateIn = (timeZone: string, moment: Date) =>
+    new Intl.DateTimeFormat("en-CA", { timeZone, dateStyle: "short" }).format(moment);
+
+  // No moment here is one that the count of formats above uses, in any order of the tests.
+  it("answers from the schedule it is given, not one seen at the same moment", () => {
+    const moment = new Date("2026-12-08T21:00:00Z"); // Tuesday 15:00 Central
+    expect(openAt(centralSchedule, moment)).toBe("open");
+    // The shop now closes on Tuesdays.
+    const closedTuesdays = { ...centralSchedule, hours: { ...centralSchedule.hours!, tue: [] } };
+    expect(openAt(closedTuesdays, moment)).toBe("closed");
+    // The shop now opens at 15:30.
+    const later: Schedule["hours"] = { ...centralSchedule.hours!, tue: [["15:30", "22:00"]] };
+    expect(openAt({ ...centralSchedule, hours: later }, moment)).toBe("closed");
+    // The shop moved to Auckland, where it is Wednesday 10:00.
+    expect(openAt({ ...centralSchedule, timeZone: "Pacific/Auckland" }, moment)).toBe("closed");
+    expect(openAt(centralSchedule, moment)).toBe("open");
+    // A shop that opens at 12:15 is closed a millisecond before, in the same pass.
+    const atQuarterPast: Schedule = {
+      ...centralSchedule,
+      hours: { ...later, tue: [["12:15", "22:00"]] },
+    };
+    const before = new Date("2026-12-01T18:14:59.999Z");
+    const opening = new Date("2026-12-01T18:15:00.000Z");
+    expect([before, opening, before].map((each) => openAt(atQuarterPast, each))).toEqual([
+      "closed",
+      "open",
+      "closed",
+    ]);
+    // Its Tuesday event moves to Thursday.
+    const event = { startsAt: "18:00", format: "commander" } as const;
+    const on = (day: "tue" | "thu") =>
+      eventsThisWeek({ ...centralSchedule, weeklyEvents: [{ day, ...event }] }, moment);
+    expect(on("tue")).toEqual([{ date: "2026-12-08", day: "tue", ...event }]);
+    expect(on("thu")).toEqual([{ date: "2026-12-10", day: "thu", ...event }]);
+  });
+
+  it("gives each moment its own local time, however the moments and time zones alternate", () => {
+    const zones = ["America/Chicago", "Pacific/Auckland", "Asia/Kathmandu", "America/St_Johns"];
+    // Seconds either side of midnight, of the hour that comes twice and of the year's end.
+    const moments = [
+      "2026-11-01T04:59:59.999Z",
+      "2026-11-01T05:00:00.000Z",
+      "2026-11-01T06:59:59.500Z",
+      "2026-11-01T07:00:00.500Z",
+      "2026-12-31T23:59:59.001Z",
+      "2027-01-01T00:00:00.000Z",
+      "2026-12-01T18:14:59.999Z",
+      "2026-12-01T18:15:00.000Z",
+    ].map((text) => new Date(text));
+    // An event on the shop's own weekday is dated today.
+    const todayIn = (timeZone: string, moment: Date) => {
+      const weekday = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" });
+      const day = weekday.format(moment).toLowerCase() as "mon";
+      const event = { day, startsAt: "18:00", format: "commander" } as const;
+      return eventsThisWeek({ timeZone, weeklyEvents: [event] }, moment)[0]!.date;
+    };
+    // Three passes in different orders fill, reuse and replace both remembered seconds.
+    const passes = [moments, moments.toReversed(), moments.flatMap((each) => [each, moments[0]!])];
+    for (const pass of passes) {
+      for (const moment of pass) {
+        for (const timeZone of zones) {
+          expect([timeZone, moment, todayIn(timeZone, moment)]).toEqual([
+            timeZone,
+            moment,
+            dateIn(timeZone, moment),
+          ]);
+        }
+      }
+    }
+  });
+
+  it("refuses a moment that is no date each time, and keeps answering after it", () => {
+    const moment = new Date("2026-12-08T21:00:00Z");
+    expect(openAt(centralSchedule, moment)).toBe("open");
+    expect(() => openAt(centralSchedule, new Date(Number.NaN))).toThrow(RangeError);
+    expect(() => openAt(centralSchedule, new Date(Number.NaN))).toThrow(RangeError);
+    expect(openAt(centralSchedule, moment)).toBe("open");
+  });
+});
+
 describe("this week's events", () => {
   const evenings: Schedule = {
     timeZone: "America/Chicago",

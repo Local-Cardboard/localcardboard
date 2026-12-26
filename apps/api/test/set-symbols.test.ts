@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { importRun, searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { createHttpClient } from "@/lib/http-client";
@@ -132,6 +132,24 @@ describe("set symbols", () => {
     expect(redrawn).not.toBe(first);
     // The old address must not be kept with the new picture.
     expect((await openSymbol(first)).headers.get("Cache-Control")).toBe("no-cache");
+
+    // The import runs in another process, which can't tell this one to forget. Each address
+    // still gets its own picture, and only the address that names the picture keeps it.
+    expect(await (await openSymbol(redrawn)).text()).toBe(svg("redrawn"));
+    await database.rows(sql`UPDATE set_symbol SET svg = ${svg("again")} WHERE name = 'm11'`);
+    const again = (await openCard(syntheticId(1))).printing.setSymbol!;
+    expect(again).not.toBe(redrawn);
+    const pictures = await Promise.all(
+      [again, "/api/set-symbols/m11.svg", redrawn].map(async (address) => {
+        const shown = await openSymbol(address);
+        return { picture: await shown.text(), caching: shown.headers.get("Cache-Control") };
+      }),
+    );
+    expect(pictures).toEqual([
+      { picture: svg("again"), caching: expect.stringContaining("immutable") },
+      { picture: svg("again"), caching: "no-cache" },
+      { picture: svg("redrawn"), caching: expect.stringContaining("immutable") },
+    ]);
     expect(await database.db.select().from(searchPublication)).toEqual([]);
   });
 
