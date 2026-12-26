@@ -405,11 +405,21 @@ describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wr
       const abortedErr = await abortedSleep.catch((e: unknown) => e);
       expect(isAborted(abortedErr) || lostConnection(abortedErr)).toBe(true);
 
+      // The cancel and the terminate race. When the cancel wins, the read settles as aborted
+      // and its connection is idle in the pool before Postgres closes it. postgres.js hands a
+      // connection out until its socket closes, so a read sent in that gap dies with it, as it
+      // would for any idle connection Postgres ends. Wait for the pool to drop the connection.
+      await vi.waitFor(() => expect(db.$client.stats.connections).toBe(0));
+
       const [recovered] = await readsBefore(
         db,
         performance.now() + 2_000,
-      )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
-      expect(recovered).toEqual({ n: 1 });
+      )((tx) =>
+        rows<{ n: number; pid: number }>(tx, sql`SELECT 1::int AS n, pg_backend_pid()::int AS pid`),
+      );
+      expect(recovered!.n).toBe(1);
+      expect(recovered!.pid).not.toBe(second!.pid);
+      expect(db.$client.stats).toMatchObject({ connections: 1, leased: 0, waiting: 0 });
     } finally {
       await admin.end();
     }
