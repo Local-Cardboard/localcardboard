@@ -213,7 +213,7 @@ Follow the [verification rules](../../.agents/skills/verify-localcardboard/SKILL
 
 Read the PR for steps that belong between migrating and updating the API, such as grants.
 
-**Migrate.** [Pause the timer](#update-the-dev-api) and wait for any active sync to finish. This block migrates the dev database from a new clone of `main` after its CI passes, then checks the running API. It stops if an update was interrupted, if either tree has changed since you reviewed it, or if the database's history doesn't fit the release.
+**Migrate.** [Pause the timer](#update-the-dev-api) and wait for any active sync to finish. Expect the running API to [stall while large tables are locked](server.md#the-live-services). This block migrates the dev database from a new clone of `main` after its CI passes, then checks the running API. It stops if an update was interrupted, if either tree has changed since you reviewed it, or if the database's history doesn't fit the release.
 
 ```bash
 (
