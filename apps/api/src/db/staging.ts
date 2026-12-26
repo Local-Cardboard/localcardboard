@@ -9,6 +9,7 @@ export interface StagingTable {
   name: string;
   columns: Readonly<Record<string, string>>;
   primaryKey?: string;
+  storage?: Readonly<Record<string, "PLAIN" | "EXTERNAL" | "EXTENDED" | "MAIN">>;
 }
 
 export type StagingRow = readonly (string | number)[];
@@ -25,6 +26,11 @@ export async function createStaging(
     await db.execute(
       sql.raw(`CREATE TEMPORARY TABLE IF NOT EXISTS ${table.name} (${definition.join(", ")})`),
     );
+    for (const [column, mode] of Object.entries(table.storage ?? {})) {
+      await db.execute(
+        sql.raw(`ALTER TABLE ${table.name} ALTER COLUMN ${column} SET STORAGE ${mode}`),
+      );
+    }
     await db.execute(sql.raw(`TRUNCATE ${table.name}`));
   }
 }
@@ -52,14 +58,32 @@ export function copyRows(client: Client): Stager {
   };
 }
 
+const COPY_CHUNK_BYTES = 64 * 1024;
+const COPY_SPECIAL = /[\\\t\n\r]/;
+const COPY_SPECIAL_GLOBAL = /[\\\t\n\r]/g;
+
 // COPY's text format: tab between columns, newline between rows, backslash as its
 // escape character. Those three are escaped in each value, so any text arrives as
-// it was sent.
+// it was sent. Rows are batched into chunks so large loads avoid a stream push per row.
 async function* copyLines(rows: StagingRows): AsyncGenerator<string> {
+  const lines: string[] = [];
+  let chars = 0;
   for await (const row of rows) {
-    const values = row.map((value) => String(value).replace(/[\\\t\n\r]/g, copyEscape));
-    yield `${values.join("\t")}\n`;
+    let line = "";
+    for (let i = 0; i < row.length; i++) {
+      if (i > 0) line += "\t";
+      const text = String(row[i]);
+      line += COPY_SPECIAL.test(text) ? text.replace(COPY_SPECIAL_GLOBAL, copyEscape) : text;
+    }
+    lines.push(line);
+    chars += line.length + 1;
+    if (chars >= COPY_CHUNK_BYTES) {
+      yield `${lines.join("\n")}\n`;
+      lines.length = 0;
+      chars = 0;
+    }
   }
+  if (lines.length > 0) yield `${lines.join("\n")}\n`;
 }
 
 function copyEscape(character: string): string {

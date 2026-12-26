@@ -23,7 +23,7 @@ const FULL = [
 ];
 const STOCK = ["shop", "stock_arrival", "stock_line"];
 const NOTHING = [
-  ...["card_rulings", "card_symbol", "deck_submission", "dropped_stock_line"],
+  ...["card_printing_hash", "card_rulings", "card_symbol", "deck_submission", "dropped_stock_line"],
   ...["import_run", "moxfield_pace", "search_publication", "set_symbol", "shop_click"],
   ...["shop_weekly_event"],
 ];

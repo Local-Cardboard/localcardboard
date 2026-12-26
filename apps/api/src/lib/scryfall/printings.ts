@@ -5,9 +5,81 @@ import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
 import { isScryfallId, printingShape } from "./shapes";
 
+// Bump when normalization, stripping or validation rules change so stored rows are
+// re-validated and rewritten on the next run.
+export const PRINTING_HASH_VERSION = "v1";
+const HASH_PREFIX = `${PRINTING_HASH_VERSION}|`;
+const ID_FIELD = /"id"\s*:\s*"([0-9a-fA-F-]{36})"/;
+
 export interface StagedPrinting {
   id: string;
+  setId: string;
   json: string;
+  sourceHash: string;
+}
+
+export interface UnchangedPrinting {
+  id: string;
+  unchanged: true;
+}
+
+export type ReadPrinting = StagedPrinting | UnchangedPrinting;
+
+/** Known printing hashes by lowercase Scryfall ID, encoded by `knownPrintingEntry`. */
+export type KnownPrintingHashes = ReadonlyMap<string, string>;
+
+export function knownPrintingEntry(overrideSet: string, sourceHash: string): string | undefined {
+  if (!sourceHash.startsWith(HASH_PREFIX)) return undefined;
+  return `${overrideSet}\0${sourceHash}`;
+}
+
+function printingLineDigest(line: string, overrideSet: string): string {
+  return hash("sha256", `${PRINTING_HASH_VERSION}\0${overrideSet}\0${line}`, "base64url");
+}
+
+function encodePrintingHash(
+  digest: string,
+  hasTcgplayerProductId: boolean,
+  keywords: readonly string[],
+): string {
+  const flag = hasTcgplayerProductId ? "1" : "0";
+  return keywords.length > 0
+    ? `${HASH_PREFIX}${digest}|${flag}|${keywords.join("|")}`
+    : `${HASH_PREFIX}${digest}|${flag}`;
+}
+
+function extractCandidateId(line: string): string | undefined {
+  const fast = line.indexOf('"id":"');
+  if (fast !== -1 && fast + 42 < line.length && line.charCodeAt(fast + 42) === 34) {
+    return line.slice(fast + 6, fast + 42).toLowerCase();
+  }
+  const match = ID_FIELD.exec(line);
+  return match ? match[1]!.toLowerCase() : undefined;
+}
+
+const EMPTY_KEYWORDS: readonly string[] = [];
+
+function tryMatchKnownPrinting(
+  line: string,
+  knownHashes: KnownPrintingHashes,
+):
+  | { id: string; hasTcgplayerProductId: boolean; keywords: readonly string[]; set: string }
+  | undefined {
+  const id = extractCandidateId(line);
+  if (!id) return undefined;
+  const entry = knownHashes.get(id);
+  if (!entry) return undefined;
+  const nul = entry.indexOf("\0");
+  const firstBar = entry.indexOf("|", nul + 1);
+  const secondBar = entry.indexOf("|", firstBar + 1);
+  if (firstBar === -1 || secondBar === -1) return undefined;
+  const overrideSet = entry.slice(0, nul);
+  const expectedDigest = entry.slice(firstBar + 1, secondBar);
+  if (printingLineDigest(line, overrideSet) !== expectedDigest) return undefined;
+  const thirdBar = entry.indexOf("|", secondBar + 1);
+  const hasTcgplayerProductId = entry.charCodeAt(secondBar + 1) === 49; // '1'
+  const keywords = thirdBar === -1 ? EMPTY_KEYWORDS : entry.slice(thirdBar + 1).split("|");
+  return { id, hasTcgplayerProductId, keywords, set: overrideSet };
 }
 
 // What prints, sets and is:unique read of a printing the import skips as not in paper,
@@ -72,7 +144,8 @@ export function processPrintingLine(
   // The set list can hold a set's new code before the card file does. A printing belongs to
   // its set by ID, but search finds a set's printings by its code.
   const setId = printing.set_id.toLowerCase();
-  const set = setCodes?.get(setId) ?? printing.set;
+  const overrideSet = setCodes?.get(setId);
+  const set = overrideSet ?? printing.set;
   if (printing.digital || !printing.games.includes("paper")) {
     const problem = unstorableText({ keywords: printing.keywords, set });
     if (problem) return unstorable(problem);
@@ -97,11 +170,18 @@ export function processPrintingLine(
   const json = JSON.stringify(kept);
   const problem = unstorableText(kept, json);
   if (problem) return unstorable(problem);
+  // An etched-only printing has just the etched product ID, and that counts.
+  const hasTcgplayerProductId =
+    printing.tcgplayer_id != null || printing.tcgplayer_etched_id != null;
+  const sourceHash = encodePrintingHash(
+    printingLineDigest(line, overrideSet ?? ""),
+    hasTcgplayerProductId,
+    printing.keywords,
+  );
   return {
     kind: "printing",
-    printing: { id, json },
-    // An etched-only printing has just the etched product ID, and that counts.
-    hasTcgplayerProductId: printing.tcgplayer_id != null || printing.tcgplayer_etched_id != null,
+    printing: { id, setId, json, sourceHash },
+    hasTcgplayerProductId,
     keywords: printing.keywords,
     set: printing.set,
   };
@@ -114,8 +194,8 @@ function oracleIdOf({ oracle_id, card_faces }: z.infer<typeof printingShape>): s
 }
 
 type Counted =
-  | { kind: "printing"; set: string; hasTcgplayerProductId: boolean; keywords: string[] }
-  | { kind: "digital"; printing: DigitalPrinting; keywords: string[] };
+  | { kind: "printing"; set: string; hasTcgplayerProductId: boolean; keywords: readonly string[] }
+  | { kind: "digital"; printing: DigitalPrinting; keywords: readonly string[] };
 
 class CountedValues {
   private readonly counts = new Map<string, number>();
@@ -248,15 +328,41 @@ export class PrintingTally {
 
 export type ReadingCounts = ReturnType<PrintingTally["summary"]>;
 
+export function readPrintings(
+  path: string,
+  tally: PrintingTally,
+  setCodes?: SetCodes,
+): AsyncGenerator<StagedPrinting>;
+export function readPrintings(
+  path: string,
+  tally: PrintingTally,
+  setCodes: SetCodes | undefined,
+  knownHashes: KnownPrintingHashes | undefined,
+): AsyncGenerator<ReadPrinting>;
 export async function* readPrintings(
   path: string,
   tally: PrintingTally,
   setCodes?: SetCodes,
-): AsyncGenerator<StagedPrinting> {
+  knownHashes?: KnownPrintingHashes,
+): AsyncGenerator<ReadPrinting> {
   const file = fileName(path);
+  const hasKnown = knownHashes !== undefined && knownHashes.size > 0;
   for await (const line of gzipLines(path)) {
     if (line.trim() === "") continue;
     tally.lines += 1;
+    if (hasKnown) {
+      const matched = tryMatchKnownPrinting(line, knownHashes);
+      if (matched) {
+        const first = tally.addRead(matched.id, tally.lines, {
+          kind: "printing",
+          set: matched.set,
+          hasTcgplayerProductId: matched.hasTcgplayerProductId,
+          keywords: matched.keywords,
+        });
+        if (first) yield { id: matched.id, unchanged: true };
+        continue;
+      }
+    }
     const result = processPrintingLine(line, tally.lines, setCodes);
     if (result.kind === "odd") {
       tally.addOdd({ file, ...result.odd });
