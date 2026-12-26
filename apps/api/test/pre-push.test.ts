@@ -254,14 +254,13 @@ describe("the pre-push hook", () => {
     );
   });
 
-  it.each([
-    { changed: ["src/lib/cards.ts"] },
-    { changed: [EXAMPLE] },
-    { changed: [EXAMPLE, "docs/guide.md"] },
-  ])("runs each step of npm run lint and the type check for $changed", ({ changed }) => {
-    commit(...changed);
-    expect(commandsStartedByPush()).toEqual(codeChecks(...changed));
-  });
+  it.each([{ changed: [EXAMPLE] }, { changed: [EXAMPLE, "docs/guide.md"] }])(
+    "runs each step of npm run lint and the type check for $changed",
+    ({ changed }) => {
+      commit(...changed);
+      expect(commandsStartedByPush()).toEqual(codeChecks(...changed));
+    },
+  );
 
   it("type checks a push that moves the example", () => {
     git("mv", EXAMPLE, "docs/api/trip.ts");

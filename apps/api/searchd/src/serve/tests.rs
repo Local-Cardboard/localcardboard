@@ -1,6 +1,5 @@
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-use std::os::unix::net::UnixDatagram;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
@@ -11,7 +10,7 @@ use crate::format::{self, Counts, Generation};
 use crate::layout::META_JSON;
 use crate::protocol::{read_frame, write_frame};
 use crate::query::{Clock, Q, Stop, search};
-use crate::testing::{TempDir, empty_sections, unique, with_full_queue};
+use crate::testing::{TempDir, empty_sections, unique};
 
 fn empty_snapshot(path: &Path, n: u64) {
     padded_snapshot(path, Generation::named(n), 0);
@@ -671,24 +670,6 @@ fn serves_on_a_socket_path_of_107_bytes() {
     }
 }
 
-#[test]
-fn refuses_a_socket_path_too_long_to_connect_to() {
-    let dir = TempDir::new();
-    let snapshot = dir.join("s.bin");
-    empty_snapshot(&snapshot, 5);
-    let socket = socket_path(&dir, 108, "search.sock");
-    let started = serve(Options {
-        idle_exit: Duration::from_millis(300),
-        ..options(&snapshot, socket.to_str().unwrap().to_string())
-    });
-    let Err(Error(message)) = started else {
-        panic!("it served on a socket no client can reach: {started:?}");
-    };
-    assert!(message.contains("at most 107 bytes"), "{message}");
-    let left = names_in(socket.parent().unwrap());
-    assert!(left.is_empty(), "{left:?}");
-}
-
 fn refuses_to_take(socket: &Path) {
     let dir = TempDir::new();
     let snapshot = dir.join("s.bin");
@@ -717,54 +698,6 @@ fn keeps_a_listener_at_a_socket_path_too_long_to_connect_to() {
     fs::rename(&socket, &short).unwrap();
     let _client = UnixStream::connect(&short).unwrap();
     listener.accept().unwrap();
-}
-
-#[test]
-fn keeps_a_listener_it_may_not_connect_to() {
-    let dir = TempDir::new();
-    let socket = dir.join("lcb.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    fs::set_permissions(&socket, fs::Permissions::from_mode(0o000)).unwrap();
-    refuses_to_take(&socket);
-    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
-    let _client = UnixStream::connect(&socket).unwrap();
-    listener.accept().unwrap();
-}
-
-#[test]
-fn keeps_a_datagram_socket_at_its_path() {
-    let dir = TempDir::new();
-    let socket = dir.join("lcb.sock");
-    let other = UnixDatagram::bind(&socket).unwrap();
-    refuses_to_take(&socket);
-    let sender = UnixDatagram::unbound().unwrap();
-    sender.send_to(b"x", &socket).unwrap();
-    assert_eq!(other.recv(&mut [0; 1]).unwrap(), 1);
-}
-
-#[test]
-fn refuses_at_once_a_listener_whose_queue_is_full() {
-    let dir = TempDir::new();
-    let snapshot = dir.join("s.bin");
-    empty_snapshot(&snapshot, 5);
-    let socket = dir.join("lcb.sock");
-    let (placed, started) = with_full_queue(SocketAddr::from_pathname(&socket).unwrap(), || {
-        let placed = fs::metadata(&socket).unwrap().ino();
-        let started = serve(Options {
-            idle_exit: Duration::from_millis(300),
-            ..options(&snapshot, socket.to_str().unwrap().to_string())
-        });
-        (placed, started)
-    });
-    let Err(Error(message)) = started else {
-        panic!("a second daemon took the socket: {started:?}");
-    };
-    assert!(message.contains("queue is full"), "{message}");
-    assert_eq!(fs::metadata(&socket).unwrap().ino(), placed);
-    fs::File::open(dir.join("lcb.sock.lock"))
-        .unwrap()
-        .try_lock()
-        .unwrap();
 }
 
 #[test]

@@ -77,8 +77,8 @@ for path in "$here"/tla/*.cfg; do
     tla_names+=("tla/$config")
   fi
   while IFS= read -r row; do
-    IFS=$'\t' read -r of _ mutant _ _ <<<"$row"
-    [ "$of" = "$config" ] || continue
+    [[ $row == "$config"$'\t'* ]] || continue
+    IFS=$'\t' read -r _ _ mutant _ _ <<<"$row"
     if selected "mutant/$config/$mutant"; then
       needed=1
       mutants+=("$row")
@@ -101,19 +101,20 @@ while IFS= read -r name; do
   if in_shard && selected "$name"; then kani+=("$name"); fi
 done < <(
   cd "$crate/src"
-  grep -rl --include='*.rs' '#\[kani::proof\]' . | sort | while IFS= read -r file; do
-    module=${file#./}
-    module=${module%.rs}
-    module=${module%/mod}
-    module=${module//\//::}
-    awk -v module="$module" '
-      /^[[:space:]]*#\[kani::proof\]/ { harness = 1; next }
-      harness && match($0, /fn [a-z0-9_]+/) {
-        print "kani/" module "::" substr($0, RSTART + 3, RLENGTH - 3)
-        harness = 0
-      }
-    ' "$file"
-  done
+  grep -rlZ --include='*.rs' '#\[kani::proof\]' . | sort -z | xargs -0r awk '
+    FNR == 1 {
+      harness = 0
+      module = substr(FILENAME, 3)
+      sub(/\.rs$/, "", module)
+      sub(/\/mod$/, "", module)
+      gsub("/", "::", module)
+    }
+    /^[[:space:]]*#\[kani::proof\]/ { harness = 1; next }
+    harness && match($0, /fn [a-z0-9_]+/) {
+      print "kani/" module "::" substr($0, RSTART + 3, RLENGTH - 3)
+      harness = 0
+    }
+  '
 )
 
 total=$((${#z3[@]} + ${#tla_names[@]} + ${#orphans[@]} + ${#kani[@]}))

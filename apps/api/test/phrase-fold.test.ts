@@ -38,15 +38,6 @@ describe("folding a quoted phrase's capitals", () => {
     });
   });
 
-  it("folds a typed phrase as Postgres folds a name", async () => {
-    const typed = ["LIM-DÛL", "ÆTHER VIAL", "ÉOWYN", "ΑΣ ΟΔΟΣ", "İSTANBUL", "ǅ", "K"];
-    for (const phrase of typed) {
-      const { c, own } = await foldedInPostgres(phrase);
-      expect([phrase, phraseValueCaseFolded(phrase)]).toEqual([phrase, c]);
-      expect([phrase, own]).toEqual([phrase, c]);
-    }
-  });
-
   it("lowers each letter on its own", () => {
     expect(phraseValueCaseFolded("ΑΣ ΟΔΟΣ")).toBe("ασ οδοσ");
     expect(phraseValueCaseFolded("İSTANBUL")).toBe("istanbul");

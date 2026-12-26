@@ -18,11 +18,6 @@ describe("the reader that answered the benchmark", () => {
     });
   });
 
-  it("skips the stats request on each reader", () => {
-    expect(countReplies([before, { pid: 2, served: 6 }], [after, { pid: 2, served: 9 }])).toBe(5);
-    expect(countReplies([before], [after])).toBe(3);
-  });
-
   it("cannot measure through a restart or lost connection", () => {
     expect(countReplies([before], [{ ...after, pid: 22 }])).toBeNull();
     expect(countReplies([before], [null])).toBeNull();

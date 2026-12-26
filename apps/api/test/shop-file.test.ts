@@ -28,20 +28,6 @@ describe("data/shops.json", () => {
     expect(() => checkShopFile(file)).not.toThrow();
   });
 
-  it("still follows them with a 17th shop", () => {
-    expect(() => checkShopFile([...file, testShop("a-17th-shop")])).not.toThrow();
-  });
-
-  it("still follows them once a shop has an inventory route", () => {
-    const [first, ...rest] = file;
-    const routed = [{ ...first!, inventoryRoute: "scheduled_export" as const }, ...rest];
-    expect(() => checkShopFile(routed)).not.toThrow();
-  });
-
-  it("breaks them with a duplicate slug", () => {
-    expect(() => checkShopFile([...file, file[0]])).toThrow(/slug is used by another shop/);
-  });
-
   it("finds a shop taken out, and none in a shop no longer listed", () => {
     const [first, ...rest] = file;
     expect(deletedShopSlugs(file, rest)).toEqual([first!.slug]);

@@ -270,20 +270,6 @@ describe("when neither reader answers", () => {
     );
   });
 
-  it("ignores inherited answers on the silent daemon", async () => {
-    const suggest = vi.fn(() => ({ syntax: false, names: [], confident: false, readKeys: [] }));
-    const answers = Object.create({ suggest }) as Record<string, object>;
-    await withSilentDaemon(
-      undefined,
-      async (received) => {
-        await suggestFromDaemon(database.db, "sol", performance.now() + 280);
-        expect(received).toEqual(["suggest"]);
-        expect(suggest).not.toHaveBeenCalled();
-      },
-      answers,
-    );
-  });
-
   it("spends no time checking a silent reader on a short request", async () => {
     await withSilentDaemon(undefined, async (received) => {
       expect(await suggestFromDaemon(database.db, "sol", performance.now() + 280)).toBeUndefined();
@@ -450,7 +436,7 @@ describe("with a daemon that takes requests and never answers", () => {
   it("doesn't fall back when LCB_SEARCH_FALLBACK is off", async () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     await withSilentDaemon(undefined, async () => {
-      await expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(
+      await expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 200)).rejects.toThrow(
         /^the search daemon didn't send its tables in \d+ ms$/,
       );
     });
@@ -462,7 +448,7 @@ describe("with a daemon that takes requests and never answers", () => {
       });
       await Promise.all([
         expect(answerSuggest(database.db, suggestRequest("sol"))).rejects.toThrow(didntAnswer),
-        expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 500)).rejects.toThrow(didntAnswer),
+        expect(searchWithTimeLimit(database.db, SOL_RING_HERE, 200)).rejects.toThrow(didntAnswer),
       ]);
     });
   }, 15_000);

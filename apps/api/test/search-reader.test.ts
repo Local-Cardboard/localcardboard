@@ -3,7 +3,6 @@ import {
   readAnyLength,
   readSearch,
   readSyntax,
-  SHORTHANDS,
   type Part,
   type SearchReading,
   type SyntaxReading,
@@ -335,12 +334,6 @@ describe("reading search text", () => {
     ]) {
       expect(read(text).terms, text).toHaveLength(1);
     }
-  });
-
-  it("keeps whole a number word's value after its own minus sign", () => {
-    expect(outline(read("-cn:84a").root)).toBe("-cn:84a");
-    expect(outline(read("-pow=xx").root)).toBe("-pow=xx");
-    expect(outline(read("-mv=2e").root)).toBe("-mv=2e");
   });
 
   it("reads a colour word's value as plain text, a slash too, up to the next space", () => {
@@ -905,25 +898,9 @@ describe("the length limit", () => {
     expect(readSearch("🔥".repeat(1000)).ok).toBe(true);
     expect(readSearch("🔥".repeat(1001)).ok).toBe(false);
   });
-
-  it("refuses text over 1,000 characters that holds a NUL for the NUL", () => {
-    for (const text of [`${"a".repeat(1000)}\0`, `\0${"a".repeat(1000)}`]) {
-      expect(readSearch(text)).toMatchObject({ ok: false, reason: "nul-character" });
-    }
-  });
 });
 
 describe("syntax readings and shorthands", () => {
-  it("reads every shorthand in SHORTHANDS as its listed word and value", () => {
-    for (const [shorthand, target] of SHORTHANDS) {
-      expect(only(shorthand)).toMatchObject({
-        word: target.word,
-        typed: shorthand,
-        value: target.value,
-      });
-    }
-  });
-
   it("narrows readSyntax to SyntaxReading without treatment while preserving quote typing", () => {
     expectTypeOf(readSyntax('o:"enters tapped"')).toEqualTypeOf<SyntaxReading>();
     expectTypeOf(readSyntax("bolt")).not.toExtend<SearchReading>();

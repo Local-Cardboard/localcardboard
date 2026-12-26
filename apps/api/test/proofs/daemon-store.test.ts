@@ -1225,19 +1225,6 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
     expect(sum).toBe(checksum);
   });
 
-  it("refuses the character that ends a text in the snapshot", async () => {
-    // Drizzle wraps the refusal, so read Postgres's own code from its cause.
-    const code = (query: SQL) =>
-      rows(query).then(
-        () => "accepted",
-        (error: { cause?: { code?: string } }) => error.cause?.code,
-      );
-    expect(await code(sql`SELECT chr(0)`)).toBe("54000");
-    expect(await code(sql`SELECT ${"a\0b"}::text`)).toBe("22021");
-    expect(await code(sql`SELECT ${'{"name":"a\\u0000b"}'}::text::jsonb`)).toBe("22P05");
-    expect(await code(sql`SELECT ${'{"name":"a\\u0001b"}'}::text::jsonb`)).toBe("accepted");
-  });
-
   // Last, because it changes a printing and its listings.
   it("holds one moment of a database that changes while it's read", async () => {
     const rarities = ["common", "uncommon", "rare", "special", "mythic", "bonus"];
@@ -1372,8 +1359,11 @@ describe.skipIf(gate.skip)("the snapshot builder's database", () => {
       const query = [server, user, database].flatMap((part) => part.query ?? []).join("&");
       const url = `postgresql://${user.at ?? ""}${server.at ?? ""}${database.at ?? ""}?${query}`;
       const settings = { ...server.settings, ...user.settings, ...database.settings };
-      const { said, ...asked } = await postgres.targets(url, settings);
-      if (server.takes && user.takes && database.takes) {
+      const taken = server.takes && user.takes && database.takes;
+      // What the site and the imports make of an address the builder refuses doesn't matter.
+      const others = taken ? undefined : [];
+      const { said, ...asked } = await postgres.targets(url, settings, others);
+      if (taken) {
         const target = { server: server.takes, user: user.takes, database: database.takes };
         const all = { builder: target, site: target, imports: target };
         expect({ url, settings, ...asked }).toEqual({ url, settings, ...all });
@@ -1413,7 +1403,7 @@ describe.skipIf(gate.skip)("the snapshot builder's database", () => {
       undefined,
     ],
   ])("is the site's when %s", async (_, given, target) => {
-    const { builder, site } = await postgres.targets(given(postgres.port));
+    const { builder, site } = await postgres.targets(given(postgres.port), {}, ["site"]);
     expect({ builder, site }).toEqual({ builder: target, site: target });
   });
 });

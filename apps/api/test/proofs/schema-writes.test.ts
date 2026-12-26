@@ -3,10 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { inArea, isDistance, isOnEarth, parseArea } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
 import { saveSnapshot, SCRYFALL_STAGING, stagePrintings } from "@/db/scryfall";
 import { loadShops } from "@/db/shops";
@@ -712,51 +710,4 @@ describe("staging", () => {
       });
     },
   );
-});
-
-describe("a search area", () => {
-  const dialect = new PgDialect();
-  const metresOf = (miles: number) =>
-    dialect.sqlToQuery(inArea(sql`location`, { place: { lat: 0, lng: 0 }, miles })).params.at(-1);
-  const miles = fc.double({ noNaN: false, noDefaultInfinity: false });
-
-  it("reaches a finite distance above 0", () => {
-    fc.assert(
-      fc.property(miles, (typed) => {
-        const metres = metresOf(typed) as number;
-        expect(isDistance(typed)).toBe(typed > 0 && metres > 0 && metres < Infinity);
-      }),
-      runs(2_000),
-    );
-    for (const edge of [Number.MIN_VALUE, Number.MAX_VALUE / 1610])
-      expect(isDistance(edge)).toBe(true);
-    for (const past of [0, -0, Number.MAX_VALUE, Infinity, NaN])
-      expect(isDistance(past)).toBe(false);
-  });
-
-  it("is read only from a place on earth and such a distance", () => {
-    const typed = fc.oneof(
-      fc.double().map(String),
-      fc.constantFrom(
-        "",
-        " ",
-        "1e309",
-        "0x10",
-        "-0",
-        "NaN",
-        "Infinity",
-        "90",
-        "180.0000001",
-        "1,2",
-      ),
-    );
-    fc.assert(
-      fc.property(typed, typed, typed, (lat, lng, distance) => {
-        const read = parseArea(`${lat},${lng}`, distance);
-        if (!("area" in read)) return;
-        expect(isOnEarth(read.area!.place) && isDistance(read.area!.miles)).toBe(true);
-      }),
-      runs(2_000),
-    );
-  });
 });

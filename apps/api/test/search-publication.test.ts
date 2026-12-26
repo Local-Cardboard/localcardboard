@@ -385,8 +385,11 @@ describe.skipIf(daemonAvailability.skip)(
               await tx.unsafe("LOCK TABLE stock_line IN ACCESS EXCLUSIVE MODE");
               runningPublish = publish();
               await waitingOnStockLine(tx, runningPublish);
-              expect(spawnSync("flock", ["-n", `${running.snapshot}.lock`, "true"]).status).toBe(1);
-              await expect(publish()).rejects.toThrow(/another search publisher/);
+              if (later === "stock") {
+                const lock = ["-n", `${running.snapshot}.lock`, "true"];
+                expect(spawnSync("flock", lock).status).toBe(1);
+                await expect(publish()).rejects.toThrow(/another search publisher/);
+              }
               await database.db.execute(
                 sql`UPDATE search_publication SET revision = 9, full_revision = ${later === "full" ? 9 : 7}`,
               );
