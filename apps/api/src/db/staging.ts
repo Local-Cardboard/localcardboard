@@ -52,14 +52,29 @@ export function copyRows(client: Client): Stager {
   };
 }
 
+const COPY_CHUNK_BYTES = 64 * 1024;
+const COPY_NEEDS_ESCAPE = /[\\\t\n\r]/;
+
 // COPY's text format: tab between columns, newline between rows, backslash as its
 // escape character. Those three are escaped in each value, so any text arrives as
-// it was sent.
+// it was sent. Batch into ~64 KiB chunks so high-row streams (e.g. 522k taggings)
+// don't incur per-row Node stream push overhead.
 async function* copyLines(rows: StagingRows): AsyncGenerator<string> {
+  let chunk = "";
   for await (const row of rows) {
-    const values = row.map((value) => String(value).replace(/[\\\t\n\r]/g, copyEscape));
-    yield `${values.join("\t")}\n`;
+    let line = "";
+    for (let i = 0; i < row.length; i++) {
+      if (i > 0) line += "\t";
+      const text = String(row[i]);
+      line += COPY_NEEDS_ESCAPE.test(text) ? text.replace(/[\\\t\n\r]/g, copyEscape) : text;
+    }
+    chunk += `${line}\n`;
+    if (chunk.length >= COPY_CHUNK_BYTES) {
+      yield chunk;
+      chunk = "";
+    }
   }
+  if (chunk.length > 0) yield chunk;
 }
 
 function copyEscape(character: string): string {
