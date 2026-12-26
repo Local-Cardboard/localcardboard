@@ -12,20 +12,30 @@ BASE = f"https://github.com/{REPO}"
 AUDITS = ("Audit dependencies", "Rust advisories (warning)")
 WEB_STEPS = ("Web lint", "Web typecheck", "Web test", "Web build")
 LEGACY_WEB_STEPS = tuple(f"{name} (warning)" for name in WEB_STEPS)
-CI_STEPS = (
-    "Show live main CI", "Lint", "Typecheck", "Test", "Build", "Guide references (warning)",
-    "Secret scan (warning)", "Dev updater ShellCheck (warning)",
-    *WEB_STEPS, *LEGACY_WEB_STEPS,
-    "Search daemon (warning)", *AUDITS,
-)
+CI_JOBS = {
+    "Checks": (
+        "Show live main CI", "Lint", "Typecheck", "Build", "Guide references (warning)",
+        "Secret scan (warning)", "Dev updater ShellCheck (warning)",
+        *WEB_STEPS, *LEGACY_WEB_STEPS, *AUDITS,
+    ),
+    "Search daemon": ("Search daemon (warning)",),
+    **{
+        f"Tests ({shard} of 4)": ("Build the search daemon (warning)", "Test")
+        for shard in (1, 2, 3, 4)
+    },
+    "CI": (),
+}
 CHECKS = {
-    "nightly.yml": {"CI / CI": CI_STEPS, "Every word": (), "PGlite": ()},
+    "nightly.yml": {
+        **{f"CI / {name}": steps for name, steps in CI_JOBS.items()},
+        "Every word": (), "PGlite": (),
+    },
     "proofs.yml": dict.fromkeys((
         *(f"API proofs ({shard} of 3)" for shard in (1, 2, 3)), "Website proofs",
         "Search daemon proofs", "Z3", "TLA+ (1 of 2)", "TLA+ (2 of 2)",
         "Kani (1 of 2)", "Kani (2 of 2)",
     ), ()),
-    "ci.yml": {"Tree check": (), "CI": CI_STEPS, "Audit": AUDITS},
+    "ci.yml": {"Tree check": (), **CI_JOBS, "Audit": AUDITS},
     "dev-sync-alert.yml": {"File it in Linear": ()},
     # Last, as it runs on every PR edit and could use up the lookups.
     "pr-title.yml": {"PR title": ("Check for a scoped Conventional Commit title",)},

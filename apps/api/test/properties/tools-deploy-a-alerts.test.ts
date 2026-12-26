@@ -143,19 +143,24 @@ describe("the dev updater's alert in Linear", () => {
   });
 });
 
-/** The names that the jobs of proofs.yml show, one for each shard of a job that has them. */
-function proofJobs(): string[] {
-  const [, jobs = ""] = readRoot(".github/workflows/proofs.yml").split(/^jobs:$/m);
-  return jobs.split(/^ {2}(?=\w+:$)/m).flatMap((job) => {
-    const name = /^ {4}name: (.+)$/m.exec(job)?.[1];
-    if (!name) return [];
-    const shards = /^ {8}shard: \[(.+)\]$/m.exec(job)?.[1]?.split(", ") ?? [""];
-    return shards.map((shard) =>
-      name
-        .replace("${{ matrix.shard }}", shard)
-        .replace("${{ strategy.job-total }}", String(shards.length)),
-    );
-  });
+/** The jobs of a workflow by the names they show, one for each shard of a job that has them, each
+ *  with its text. */
+function jobsOf(workflow: string): Map<string, string> {
+  const [, jobs = ""] = readRoot(`.github/workflows/${workflow}`).split(/^jobs:$/m);
+  return new Map(
+    jobs.split(/^ {2}(?=[\w-]+:$)/m).flatMap((job) => {
+      // The CI job shows another name on a draft PR, where it is skipped.
+      const name = /^ {4}name: (?:\$\{\{ .+ \|\| '(\w+)' \}\}|(.+))$/m.exec(job);
+      if (!name) return [];
+      const shards = /^ {8}shard: \[(.+)\]$/m.exec(job)?.[1]?.split(", ") ?? [""];
+      return shards.map((shard): [string, string] => [
+        (name[1] ?? name[2]!)
+          .replace("${{ matrix.shard }}", shard)
+          .replace("${{ strategy.job-total }}", String(shards.length)),
+        job,
+      ]);
+    }),
+  );
 }
 
 describe("the weekly health report", { timeout: 60_000 }, () => {
@@ -184,10 +189,13 @@ print(json.dumps([report(week) for week in json.load(sys.stdin)]))`;
       .map(({ name }) => ({ workflow, name })),
   );
   const names = [...new Set(warnings.map(({ name }) => name))];
+  // Every job of ci.yml, so that a new or renamed one must be in the report too.
+  const ciJobs = jobsOf("ci.yml");
+  const checking = [...ciJobs.keys()].filter((name) => !["Tree check", "Audit"].includes(name));
   const JOBS: Record<string, string[]> = {
-    "nightly.yml": ["CI / CI"],
-    "proofs.yml": proofJobs(),
-    "ci.yml": ["CI", "Tree check"],
+    "nightly.yml": checking.map((name) => `CI / ${name}`),
+    "proofs.yml": [...jobsOf("proofs.yml").keys()],
+    "ci.yml": [...ciJobs.keys()],
     "dev-sync-alert.yml": ["File it in Linear"],
     "pr-title.yml": ["PR title"],
   };
@@ -266,10 +274,14 @@ print(json.dumps([report(week) for week in json.load(sys.stdin)]))`;
                   jobs.map(({ conclusion }) => conclusion),
                 ),
               );
-              if (job === "Tree check") continue;
               // The nightly run calls ci.yml, so its steps show there too.
               const own = workflow === "nightly.yml" ? "ci.yml" : workflow;
-              const warns = warnings.filter((step) => step.workflow === own);
+              const text = ciJobs.get(job.replace("CI / ", ""));
+              const warns = warnings.filter(
+                (step) =>
+                  step.workflow === own &&
+                  (own !== "ci.yml" || text!.includes(`name: ${step.name}\n`)),
+              );
               expect(lines).toEqual(
                 expect.arrayContaining(
                   warns.map(({ name }) =>
