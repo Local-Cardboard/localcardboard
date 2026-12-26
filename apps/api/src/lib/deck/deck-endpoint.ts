@@ -24,6 +24,7 @@ import {
   acceptsGzip,
   answerOnce,
   isKnownSubmission,
+  jsonReply,
   unrecorded,
   type RepeatLimits,
   type SharedAttempt,
@@ -452,12 +453,7 @@ export async function answerDeck(
         const message = "The deck check took longer than its time limit";
         return refuse({ refusal: check.refusal, message }, true);
       }
-      return {
-        status: 200,
-        headers: { ...NOT_KEPT, "Content-Type": "application/json" },
-        bodyBytes: Buffer.from(JSON.stringify(deckAnswer(deck, check)), "utf8"),
-        late: false,
-      };
+      return jsonReply(deckAnswer(deck, check), { headers: NOT_KEPT });
     } finally {
       place?.release();
     }

@@ -11,7 +11,7 @@ import {
   type Db,
   type TimedRead,
 } from "@/db/query";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, cardType } from "@/db/schema";
 import {
   cardKey,
   readShownPrinting,
@@ -25,7 +25,6 @@ import type { Group, Part, SearchReading, Span, Term } from "@/lib/search/reader
 import { asNameWord, canonicalValue, readsNoNumber, type Treatment } from "@/lib/search/words";
 import { cardWords } from "./card-words";
 import {
-  hasFittingCopy,
   joinShownShops,
   matchingAndFitting,
   readShops,
@@ -45,14 +44,15 @@ import { printingWords } from "./printing-words";
 import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
 import { picksByDefault, picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
-import { termPattern } from "./sql-helpers";
+import { hasAnyType, termPattern, typesFoundBy } from "./sql-helpers";
 import { cardTaggings, tagWords } from "./tags";
-import { textWords } from "./text";
+import { plainTypeValue, textWords } from "./text";
 import {
   KEPT_TERM_WARNINGS,
   NEEDS_A_COPY,
   type CopyCondition,
   type KeptTermWarning,
+  type KeptWarning,
   type SearchContext,
   type WordGroup,
 } from "./word-group";
@@ -174,15 +174,16 @@ export async function searchWithTimeLimit<Refused = never>(
     return { prepared, found };
   };
   try {
-    // A shop or tag can change between the checks and the cards. Keep those reads on
-    // one snapshot. Searches with no catalogue checks still need only one statement.
-    const checksTables = typed.reading.terms.some((term) => {
-      if (term.treatment.kind !== "searched") return false;
-      return (
-        groupKeptWarnings[term.word] ||
-        (term.form !== "regex" && termChecks(term, context).length > 0)
-      );
-    });
+    // A shop, tag or type catalog can change between the checks and the cards. Keep those
+    // reads on one snapshot. Searches with no catalogue checks still need only one statement.
+    const checksTables =
+      typed.reading.terms.some((term) => {
+        if (term.treatment.kind !== "searched") return false;
+        return (
+          groupKeptWarnings[term.word] ||
+          (term.form !== "regex" && termChecks(term, context).length > 0)
+        );
+      }) || collectOrTypeCandidates(typed.reading.root).size > 0;
     const { prepared, found } = checksTables
       ? await readSnapshot(db, deadline, lookUp, signal)
       : await lookUp(read);
@@ -235,9 +236,13 @@ async function prepareSearch(
     );
     const preference = displayOptions.prefer ?? order.pick;
 
+    const typeCandidates = collectOrTypeCandidates(filter);
+    const knownTypes =
+      typeCandidates.size > 0 ? await readKnownTypes(read, [...typeCandidates]) : undefined;
     const match = {
       ...context,
       narrowedByName: requiresNameFragment(filter) || Boolean(context.oneCard),
+      ...(knownTypes && { knownTypes }),
     };
     const extraTerms = displayOptions.extrasShown ? true : extrasCheck(filter);
     const defaultExtras = extraTerms !== true && extraTerms.length === 0;
@@ -293,22 +298,43 @@ function termChecks(term: Term, context: SearchContext) {
 // The checks only the database can make, each ignoring its term with a warning, as on
 // Scryfall: a pattern PostgreSQL can't read, in PostgreSQL's own words, and a value the
 // database doesn't know (a word group's checks), such as a kw: keyword no printing lists.
+// Repeated identical terms share one database check and all receive the same outcome.
 async function markIgnoredTerms(
   read: TimedRead,
   reading: SearchReading,
   context: SearchContext,
 ): Promise<void> {
+  const checkedPatterns = new Map<string, string | undefined>();
+  const checkedValues = new Map<string, Treatment | undefined>();
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
     if (term.form === "regex") {
-      const problem = await patternProblem(read, termPattern(term));
+      const pattern = termPattern(term);
+      let problem: string | undefined;
+      if (checkedPatterns.has(pattern)) {
+        problem = checkedPatterns.get(pattern);
+      } else {
+        problem = await patternProblem(read, pattern);
+        checkedPatterns.set(pattern, problem);
+      }
       if (problem) term.treatment = { kind: "invalid", reason: `invalid pattern: ${problem}` };
     } else {
-      for (const check of termChecks(term, context)) {
-        if (await read((tx) => isKnown(tx, check.known))) continue;
-        term.treatment = { kind: "unknown", reason: check.reason };
-        break;
+      const checks = termChecks(term, context);
+      if (checks.length === 0) continue;
+      const searched = asNameWord(term) ?? term;
+      const key = `${searched.word}\0${searched.value}`;
+      let ignored: Treatment | undefined;
+      if (checkedValues.has(key)) {
+        ignored = checkedValues.get(key);
+      } else {
+        for (const check of checks) {
+          if (await read((tx) => isKnown(tx, check.known))) continue;
+          ignored = { kind: "unknown", reason: check.reason };
+          break;
+        }
+        checkedValues.set(key, ignored);
       }
+      if (ignored) term.treatment = { ...ignored };
     }
   }
 }
@@ -316,6 +342,27 @@ async function markIgnoredTerms(
 async function isKnown(db: Db, known: SQL): Promise<boolean> {
   const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${known} AS known`);
   return row?.known === true;
+}
+
+async function readKnownTypes(
+  read: TimedRead,
+  types: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const list = sql.join(
+    types.map((type) => sql`${type}`),
+    sql`, `,
+  );
+  const found = await read((tx) =>
+    rows<{ lowered?: string }>(
+      tx,
+      sql`SELECT ${cardType.lowered} AS lowered FROM ${cardType} WHERE ${cardType.lowered} IN (${list})`,
+    ),
+  );
+  const known = new Set<string>();
+  for (const row of found) {
+    if (typeof row.lowered === "string") known.add(row.lowered);
+  }
+  return known;
 }
 
 // What PostgreSQL finds wrong with a pattern, if anything. In a transaction of its
@@ -337,9 +384,19 @@ async function collectKeptWarnings(
   context: SearchContext,
   found: SearchWarning[],
 ): Promise<void> {
+  const checked = new Map<string, KeptWarning | undefined>();
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
-    const warning = await groupKeptWarnings[term.word]?.(read, term, context);
+    const check = groupKeptWarnings[term.word];
+    if (!check) continue;
+    const key = `${term.word}\0${term.value}`;
+    let warning: KeptWarning | undefined;
+    if (checked.has(key)) {
+      warning = checked.get(key);
+    } else {
+      warning = await check(read, term, context);
+      checked.set(key, warning);
+    }
     if (!warning) continue;
     const { span } = term;
     found.push({ text: reading.text.slice(span.start, span.end), ...warning, span });
@@ -348,6 +405,79 @@ async function collectKeptWarnings(
 
 type Side = keyof CopyCondition;
 
+function isKeptPart(part: Part): boolean {
+  return part.type === "group" || part.treatment.kind === "searched";
+}
+
+// Flattens unnegated child groups with the same boolean join (and unwraps single-child
+// wrapper groups after display options/ignored terms are stripped) without ever merging
+// an inner AND group into an outer OR group (or vice versa).
+function flattenGroupParts(group: Group): Part[] {
+  const flat: Part[] = [];
+  for (const raw of group.parts) {
+    let part = raw;
+    while (part.type === "group" && !part.negated) {
+      const kept = part.parts.filter(isKeptPart);
+      if (kept.length !== 1) break;
+      part = kept[0]!;
+    }
+    if (part.type === "group" && !part.negated && part.join === group.join) {
+      flat.push(...flattenGroupParts(part));
+    } else if (isKeptPart(part)) {
+      flat.push(part);
+    }
+  }
+  return flat;
+}
+
+function positivePlainType(part: Part): string | null {
+  if (part.type !== "term" || part.negated || part.treatment.kind !== "searched") return null;
+  if (asNameWord(part)) return null;
+  return plainTypeValue(part);
+}
+
+// Collects candidate `t:` values from any OR group containing 2+ positive plain `t:` terms
+// so prepareSearch can resolve them against card_type in a single query.
+function collectOrTypeCandidates(part: Part | null, out = new Set<string>()): Set<string> {
+  if (!part || part.type !== "group") return out;
+  const parts = flattenGroupParts(part);
+  if (part.join === "or") {
+    const typesInGroup = new Set<string>();
+    for (const child of parts) {
+      const type = positivePlainType(child);
+      if (type !== null) typesInGroup.add(type);
+    }
+    if (typesInGroup.size >= 2) {
+      for (const type of typesInGroup) out.add(type);
+    }
+  }
+  for (const child of parts) {
+    if (child.type === "group") collectOrTypeCandidates(child, out);
+  }
+  return out;
+}
+
+function partKey(part: Part): string {
+  if (part.type === "term") {
+    const searched = asNameWord(part) ?? part;
+    return `t:${part.negated ? 1 : 0}:${searched.word}:${searched.comparison}:${searched.form}:${searched.exact ? 1 : 0}:${JSON.stringify(searched.value)}`;
+  }
+  const childKeys = [...new Set(flattenGroupParts(part).map(partKey))];
+  return `g:${part.negated ? 1 : 0}:${part.join}:[${childKeys.join(",")}]`;
+}
+
+function dedupeParts(parts: readonly Part[]): Part[] {
+  const seen = new Set<string>();
+  const unique: Part[] = [];
+  for (const part of parts) {
+    const key = partKey(part);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(part);
+  }
+  return unique;
+}
+
 function condition(part: Part, side: Side, context: SearchContext): SQL {
   const test =
     part.type === "term" ? termCondition(part, side, context) : groupCondition(part, side, context);
@@ -355,7 +485,28 @@ function condition(part: Part, side: Side, context: SearchContext): SQL {
 }
 
 function groupCondition(group: Group, side: Side, context: SearchContext): SQL {
-  const tests = group.parts.map((part) => condition(part, side, context));
+  const parts = dedupeParts(flattenGroupParts(group));
+  let tests: SQL[];
+  if (group.join === "or" && context.knownTypes && context.knownTypes.size > 0) {
+    const collapsedTypes: string[] = [];
+    const rest: Part[] = [];
+    for (const part of parts) {
+      const type = positivePlainType(part);
+      if (type !== null && context.knownTypes.has(type)) {
+        collapsedTypes.push(type);
+      } else {
+        rest.push(part);
+      }
+    }
+    if (collapsedTypes.length >= 2) {
+      const allTypes = [...new Set(collapsedTypes.flatMap(typesFoundBy))];
+      tests = [hasAnyType(allTypes), ...rest.map((part) => condition(part, side, context))];
+    } else {
+      tests = parts.map((part) => condition(part, side, context));
+    }
+  } else {
+    tests = parts.map((part) => condition(part, side, context));
+  }
   const join = group.join === "or" ? sql` OR ` : sql` AND `;
   const joined = sql.join(tests, join);
   return sql`(${joined})`;
@@ -499,10 +650,17 @@ async function findCards(
     { scryfallId: sql`matching.scryfall_id`, finishes: sql`matching.finishes` },
     { among: sql`SELECT scryfall_id FROM matching` },
   );
+  // Every fitting printing is in matching, so FULL JOIN finds what LEFT JOIN would, while
+  // forcing a hash or merge join: an unhashed IN subplan can fall back to scanning fitting
+  // per matching row when many shops multiply fitting's rows past work_mem.
+  const stocked = sql`FULL JOIN (SELECT DISTINCT scryfall_id FROM fitting) AS stocked
+    ON stocked.scryfall_id = matching.scryfall_id`;
   const withStock = pricesMatching
-    ? sql`SELECT matching.*, ${hasFittingCopy} AS in_stock, ${matchingPrice.price} AS market_price
-        FROM matching FULL JOIN ${matchingPrice.prices}`
-    : sql`SELECT *, ${hasFittingCopy} AS in_stock FROM matching`;
+    ? sql`SELECT matching.*, stocked.scryfall_id IS NOT NULL AS in_stock,
+          ${matchingPrice.price} AS market_price
+        FROM matching ${stocked} FULL JOIN ${matchingPrice.prices}`
+    : sql`SELECT matching.*, stocked.scryfall_id IS NOT NULL AS in_stock
+        FROM matching ${stocked}`;
   const keptPrice =
     order.marketPrice && !pricesMatching
       ? sql`, ${printingMarketPrice({
