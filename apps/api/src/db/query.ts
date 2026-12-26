@@ -41,10 +41,41 @@ export function isTimedOut(error: unknown): boolean {
   return error instanceof DeadlineExceeded || causeWithCode(error, "57014") !== undefined;
 }
 
+// The driver says "destroyed" when a connection it was already closing breaks.
+const LOST = ["57P01", "CONNECTION_CLOSED", "CONNECTION_DESTROYED", "ECONNRESET", "EPIPE"];
+
 export function lostConnection(error: unknown) {
-  return ["57P01", "CONNECTION_CLOSED", "ECONNRESET", "EPIPE"].some((code) =>
-    causeWithCode(error, code),
-  );
+  return LOST.some((code) => causeWithCode(error, code));
+}
+
+// A request repeats work that lost its connection once on each pool it uses, whether the pool
+// or its endpoint repeats it. A second loss is reported, so an outage never multiplies the work.
+let order = 0; // Counts attempts, losses and renewals, to tell which came first.
+const firstLosses = new WeakMap<AbortSignal, WeakMap<Db, number>>();
+const lostTwice = new WeakSet<Error>();
+
+// Whether work was sent before the request's first loss on the pool, so it was lost with it. A
+// caller without a signal has no request to count for, and nothing above it repeats its work.
+function isFirstLoss(db: Db, sent: number, signal: AbortSignal | undefined): boolean {
+  if (!signal) return true;
+  const losses = firstLosses.get(signal) ?? new WeakMap<Db, number>();
+  firstLosses.set(signal, losses);
+  const lost = losses.get(db) ?? ++order;
+  losses.set(db, lost);
+  return sent < lost;
+}
+
+function noteLostTwice(error: unknown): unknown {
+  if (error instanceof Error) lostTwice.add(error);
+  return error;
+}
+
+// Whether an endpoint may repeat a whole read that lost its connection.
+export function canReadAgain(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (lostTwice.has(cause)) return false;
+  }
+  return lostConnection(error);
 }
 
 // The error, or one of its causes, with the Postgres error code. Drizzle wraps the
@@ -70,6 +101,9 @@ export function errorCode(error: unknown): string | undefined {
 interface PoolReadSettings {
   readonly settings: Readonly<Record<string, string>>;
   readonly implicitDirect: boolean;
+  // Replaces the pool's connections, each once its queries have finished.
+  readonly renew?: () => void;
+  renewed: number;
 }
 const poolSettings = new WeakMap<Db, PoolReadSettings>();
 
@@ -77,8 +111,19 @@ export function markPoolSettings(
   db: Db,
   settings: Readonly<Record<string, string>>,
   implicitDirect = true,
+  renew?: () => void,
 ): void {
-  poolSettings.set(db, { settings, implicitDirect });
+  poolSettings.set(db, { settings, implicitDirect, renew, renewed: 0 });
+}
+
+// What ended one connection, such as a Postgres restart, usually ended the pool's others too,
+// and the driver hands out a dead one until it sees the socket close. Work sent before the
+// last renewal needs no other.
+function renewPool(db: Db, sent: number): void {
+  const pool = poolSettings.get(db);
+  if (!pool?.renew || pool.renewed > sent) return;
+  pool.renewed = ++order;
+  pool.renew();
 }
 
 function canReadDirectly(
@@ -412,7 +457,10 @@ function pooledReadBefore<T>(
           return;
         }
         admitted = true;
-        let work: Promise<T>;
+        let attempt: () => Promise<T>;
+        // Whether a transaction got past its BEGIN, so its work may have reached Postgres. A
+        // direct read never does.
+        let begun = false;
         if (direct) {
           const remaining = Math.ceil(until - performance.now());
           if (remaining <= 0) {
@@ -426,20 +474,34 @@ function pooledReadBefore<T>(
             cancelController.abort();
           }, remaining);
           const signaled = withQuerySignal(db, cancelController.signal);
-          try {
-            work = Promise.resolve(run(signaled));
-          } catch (error) {
-            work = Promise.reject(error);
-          }
+          attempt = async () => run(signaled);
         } else {
-          work = db.transaction((tx) => {
-            // The caller waits no longer than this. The read keeps its place on the connection
-            // until Postgres answers or the driver's query_timeout closes it.
-            expireAt(until + ANSWER_GRACE_MS);
-            return run(withQuerySignal(tx, cancelController.signal));
-          }, isolationLevel && { isolationLevel });
+          attempt = () =>
+            db.transaction((tx) => {
+              begun = true;
+              // The caller waits no longer than this. The read keeps its place on the connection
+              // until Postgres answers or the driver's query_timeout closes it.
+              expireAt(until + ANSWER_GRACE_MS);
+              return run(withQuerySignal(tx, cancelController.signal));
+            }, isolationLevel && { isolationLevel });
         }
-        work
+        // Postgres can end a session while its connection is idle, and the next query then dies
+        // with it. Repeat what is safe to repeat, in the same place and time limit: a direct
+        // read, or a transaction lost at its BEGIN, before any of its work was sent. Later than
+        // that a write may have been stored, so it is never repeated here.
+        const sent = ++order;
+        attempt()
+          .catch(async (error: unknown) => {
+            if (!lostConnection(error)) throw error;
+            renewPool(db, sent);
+            if (!isFirstLoss(db, sent, signal)) throw noteLostTwice(error);
+            if (begun || cancelController.signal.aborted || performance.now() >= until) {
+              throw error;
+            }
+            return attempt().catch((again: unknown) => {
+              throw lostConnection(again) ? noteLostTwice(again) : again;
+            });
+          })
           .finally(() => {
             clearTimeout(cancelTimer);
             releaseGate();

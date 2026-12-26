@@ -7,7 +7,7 @@ import { isScryfallId } from "@/lib/scryfall/shapes";
 import { shopSlug } from "@/lib/shop-file";
 import { readCardPage, type CardSubject, type PrintingListingsOption } from "./card-page";
 import { offerPlansFor } from "./offer-plans";
-import { isAborted, isTimedOut, lostConnection, readsBefore, type Db } from "./query";
+import { canReadAgain, isAborted, isTimedOut, readsBefore, type Db } from "./query";
 import { RequestLine } from "./request-line";
 import { prepareSqlSearch } from "./search/engine";
 
@@ -152,7 +152,7 @@ export async function answerCard(
       });
     return answer(
       await lookUp().catch((error: unknown) => {
-        if (!lostConnection(error) || request.signal.aborted) throw error;
+        if (!canReadAgain(error) || request.signal.aborted) throw error;
         return lookUp();
       }),
     );

@@ -1,6 +1,6 @@
 import { longSearchDb } from "@/db/client";
 import { goPath } from "@/db/go-endpoint";
-import { DeadlineExceeded, isAborted, lostConnection, type Db } from "@/db/query";
+import { canReadAgain, DeadlineExceeded, isAborted, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import type { SearchResponse } from "@/lib/contract";
 import { countsSearchVisitors, getSearchDaemon } from "@/lib/env";
@@ -227,7 +227,7 @@ async function lookUp(
     return await read(deadline - performance.now());
   } catch (error) {
     if (isAborted(error)) return "busy" as const;
-    if (!lostConnection(error)) throw error;
+    if (!canReadAgain(error)) throw error;
     // A player who left can no longer extend the group's time or cause a retry.
     const retryBy = Math.max(...callers.map((c) => (c.signal.aborted ? 0 : c.deadline)));
     const remaining = retryBy - performance.now();
