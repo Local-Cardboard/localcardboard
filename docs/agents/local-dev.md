@@ -213,7 +213,7 @@ Follow the [verification rules](../../.agents/skills/verify-localcardboard/SKILL
 
 Read the PR for steps that belong between migrating and updating the API, such as grants.
 
-**Migrate.** [Pause the timer](#update-the-dev-api) and wait for any active sync to finish. Expect the running API to [stall while large tables are locked](server.md#the-live-services). This block migrates the dev database from a new clone of `main` after its CI passes, then checks the running API. It stops if an update was interrupted, if either tree has changed since you reviewed it, or if the database's history doesn't fit the release.
+**Migrate.** [Pause the timer](#update-the-dev-api) and wait for any active sync to finish. Expect card pages and shop lists to [fail while large tables are locked](server.md#the-live-services). This block migrates the dev database from a new clone of `main` after its CI passes, then checks the running API. It stops if an update was interrupted, if either tree has changed since you reviewed it, or if the database's history doesn't fit the release.
 
 ```bash
 (
@@ -248,7 +248,7 @@ Read the PR for steps that belong between migrating and updating the API, such a
 )
 ```
 
-If it fails after `db:migrate` starts, fix the cause and run the block again. It skips migrations already applied. If the error says to use `--retry-vacuum`, add that to the end of the block's `tool src/db/migrate.ts` line first. If the running API fails its checks, keep the timer paused and fix the database or `main`. Rollback can't help, because the same build is still running.
+If it fails after `db:migrate` starts, fix the cause and run the block again. It skips migrations already applied. If the error says `deadlock detected`, reads by the running API got in the way and nothing was applied, so stop `lcb-player-api.service` and run the block again. Its last check fails while the API is stopped. Start the API, then run that `check.sh` line yourself. If the error says to use `--retry-vacuum`, add that to the end of the block's `tool src/db/migrate.ts` line first. If the running API fails its checks, keep the timer paused and fix the database or `main`. Rollback can't help, because the same build is still running.
 
 **Record and release.** Do any steps from the PR first. Inspect any existing record before replacing it.
 
