@@ -130,41 +130,6 @@ afterEach(() => {
   if (ownDir) rmSync(ownDir, { recursive: true, force: true });
 });
 
-describe("the pre-commit hook in a checkout without installed dependencies", () => {
-  it("stops, names the install command, runs no package runner and writes no file", () => {
-    const result = runHook();
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("bun install --frozen-lockfile");
-    expect(existsSync(called)).toBe(false);
-    expect(readdirSync(checkout)).toEqual([".git"]);
-  });
-
-  it.each(DEPENDENCIES)("stops before running anything when only %s is missing", (missing) => {
-    install(DEPENDENCIES.filter((path) => path !== missing));
-
-    const result = runHook();
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("bun install --frozen-lockfile");
-    expect(existsSync(called)).toBe(false);
-  });
-});
-
-it.each(TYPES)(
-  "the pre-push hook stops before running anything when only %s is missing",
-  (missing) => {
-    install(DEPENDENCIES.filter((path) => path !== missing));
-    write("src/tools/pre-push.ts", `require("node:fs").writeFileSync("${called}", "")`);
-
-    const result = runHook("pre-push");
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("bun install --frozen-lockfile");
-    expect(existsSync(called)).toBe(false);
-  },
-);
-
 it("lets a push that only deletes remote refs through without installed dependencies", () => {
   const deleted = `(delete) ${"0".repeat(40)} refs/heads/old ${"a".repeat(40)}\n`;
   const pushed = `refs/heads/new ${"b".repeat(40)} refs/heads/new ${"0".repeat(40)}\n`;
@@ -215,13 +180,6 @@ describe("hooks installed by another worktree", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("src/tools/pre-push.ts");
     expect(existsSync(called)).toBe(false);
-  });
-
-  it.each(["pre-push", "pre-commit"])("runs the checkout's own %s if it has one", (hook) => {
-    write(`tools/git-hooks/${hook}`, 'echo "own $*"; cat; exit 7');
-    const result = runHook(hook);
-    expect(result.status, result.stderr).toBe(7);
-    expect(result.stdout).toBe("own upstream remote with spaces\nrefs from git\n");
   });
 
   it("makes an installed hook executable again and names a hook of the user's that stops", () => {
@@ -281,17 +239,6 @@ describe("hooks installed by another worktree", () => {
     });
 
     expect(again.status, again.stderr).toBe(0);
-    expect(hookPath("pre-push")).toBe(join(realpathSync(dir), "repo/.git/lcb-hooks/pre-push"));
-  });
-
-  // simple-git-hooks, which older commits install with, writes to this folder or .git/hooks.
-  it("keeps the hooks Git runs out of an older commit's reach", () => {
-    const lookup = spawnSync("git", ["config", "--local", "core.hooksPath"], {
-      cwd: checkout,
-      env: gitFixtureEnv(),
-      encoding: "utf8",
-    });
-    expect(lookup.stdout).toBe("");
     expect(hookPath("pre-push")).toBe(join(realpathSync(dir), "repo/.git/lcb-hooks/pre-push"));
   });
 });

@@ -19,6 +19,8 @@ import {
   type SuggestPlan,
 } from "@/lib/search/suggest-plan";
 import {
+  MOST_NAMES,
+  TIER,
   WORD_LIST,
   type Candidates,
   type FirstWord,
@@ -87,7 +89,6 @@ const keysIn = (table: typeof cardNameMwkey | typeof cardNameVkey, probe: SQL) =
 const keyList = (keys: string[]) => sql`${`{${keys.join(",")}}`}::text::bigint[]`;
 
 const both = (parts: SQL[]) => (parts.length === 0 ? sql`TRUE` : sql.join(parts, sql` AND `));
-const either = (parts: SQL[]) => (parts.length === 0 ? sql`FALSE` : sql.join(parts, sql` OR `));
 
 // Marked words, an OR between typed words, and, for word lists, the typed words as read.
 function passes(plan: SuggestPlan, read: boolean): SQL {
@@ -101,8 +102,9 @@ export async function suggestCandidates(
   db: Db,
   plan: SuggestPlan,
   use: "once" | "typing" | "all",
+  earlyStop = false,
 ): Promise<Candidates> {
-  const query = candidateQuery(plan, use === "all");
+  const query = candidateQuery(plan, use === "all", earlyStop && use !== "all");
   if (use !== "typing" || !commonNameQuery(plan)) {
     return candidatesOf(await rows<FoundRow>(db, query));
   }
@@ -117,54 +119,73 @@ export async function suggestCandidates(
 // Prepare only common shapes and bind probe counts as parameters. Each extra
 // variation in the SQL text costs memory on every connection that prepares it.
 function commonNameQuery(plan: SuggestPlan) {
-  return (
-    plan.words.length <= 2 &&
-    plan.markedWords.length === 0 &&
-    !plan.joinedByOr &&
-    plan.readWords.length === 0
-  );
+  return plan.markedWords.length === 0 && !plan.joinedByOr && plan.readWords.length === 0;
 }
 
-function candidateQuery(plan: SuggestPlan, every: boolean): SQL {
+function candidateQuery(plan: SuggestPlan, every: boolean, earlyStop: boolean): SQL {
   const tf = plan.typedFolded;
   const pass = passes(plan, false);
   const prefixed = startsWith(sql`i.folded`, tf);
+  const noPass = plan.markedWords.length === 0 && !plan.joinedByOr;
+  const canEarlyStop = earlyStop && !every && noPass;
+  const keepGoing = canEarlyStop ? sql`NOT (SELECT done FROM early)` : sql`TRUE`;
+  const prefixCtes: SQL[] = noPass
+    ? [
+        sql`p_rank AS (SELECT i.named_rank FROM ${index}
+          WHERE ${prefixed} AND i.folded <> ${text(tf)}
+          ORDER BY i.named_rank + 0 LIMIT ${lit(LIST_SIZE.prefix)})`,
+        sql`p AS (SELECT i.row_id, i.named_rank, i.card_key, i.face, i.folded, i.row_kind,
+            i.face_length, i.face_place FROM p_rank
+          CROSS JOIN LATERAL (SELECT * FROM ${cardNameIndex} AS i
+            WHERE i.named_rank = p_rank.named_rank LIMIT 1) AS i)`,
+      ]
+    : [
+        sql`p AS (SELECT i.row_id, i.named_rank, i.card_key, i.face, i.folded, i.row_kind,
+            i.face_length, i.face_place FROM ${index}
+          WHERE ${prefixed} AND i.folded <> ${text(tf)} AND ${pass}
+          ORDER BY i.named_rank + 0 LIMIT ${lit(LIST_SIZE.prefix)})`,
+      ];
   const lists: SQL[] = [
-    sql`e AS (SELECT i.row_id, i.named_rank, i.face, i.folded, i.row_kind FROM ${index}
+    sql`e AS (SELECT i.row_id, i.named_rank, i.card_key, i.face, i.folded, i.row_kind,
+      i.face_length, i.face_place FROM ${index}
       WHERE i.folded = ${text(tf)} AND ${pass})`,
-    sql`p AS (SELECT i.row_id, i.named_rank, i.face, i.folded, i.row_kind FROM ${index}
-      WHERE ${prefixed} AND i.folded <> ${text(tf)} AND ${pass}
-      ORDER BY i.named_rank LIMIT ${lit(LIST_SIZE.prefix)})`,
-    sql`t AS (SELECT i.row_id, i.named_rank, i.row_kind FROM ${index}
+    ...prefixCtes,
+    sql`t AS (SELECT i.row_id, i.named_rank, i.card_key, i.face, i.row_kind,
+      i.face_length, i.face_place FROM ${index}
       WHERE i.the_stripped = ${text(tf)} AND ${pass})`,
-    sql`spx AS (SELECT EXISTS (SELECT FROM ${index}
-      WHERE ${prefixed} AND starts_with(i.spaced, ${text(plan.typedSpaced)})) AS found)`,
   ];
   const found: SQL[] = [
     sql`SELECT ${lit(LIST.exact)} AS list, named_rank AS ord, row_id, false AS flag,
       0 AS word_list, 0::float8 AS score FROM e`,
     sql`SELECT ${lit(LIST.prefix)}, named_rank, row_id, false, 0, 0 FROM p`,
     sql`SELECT ${lit(LIST.theStripped)}, named_rank, row_id, false, 0, 0 FROM t`,
-    sql`SELECT ${lit(LIST.spacedPrefix)}, 0, NULL, true, 0, 0 WHERE (SELECT found FROM spx)`,
   ];
-  if (plan.markedWords.length === 0 && !plan.joinedByOr) {
+  if (noPass) {
     lists.push(sharedFaces);
     found.push(sql`SELECT ${lit(LIST.sharedFaces)}, named_rank, row_id, false, 0, 0 FROM s`);
   }
+  if (canEarlyStop) {
+    lists.push(...earlyDoneCtes(plan));
+  }
+  lists.push(sql`spx AS (SELECT EXISTS (SELECT FROM ${index}
+    WHERE ${keepGoing} AND ${prefixed} AND starts_with(i.spaced, ${text(plan.typedSpaced)})) AS found)`);
+  found.push(
+    sql`SELECT ${lit(LIST.spacedPrefix)}, 0, NULL, true, 0, 0 WHERE (SELECT found FROM spx)`,
+  );
   if (plan.acronymKey !== null) {
     lists.push(sql`a AS (SELECT i.row_id, i.named_rank, i.acronyms[1] <> ${text(tf)} AS spoken
       FROM ${cardNameMwkey} AS k CROSS JOIN unnest(k.row_ids) AS r (row_id) ${rowById(sql`r.row_id`)}
-      WHERE k.k = ${plan.acronymKey}::bigint AND ${text(tf)} = ANY (i.acronyms))`);
+      WHERE ${keepGoing} AND k.k = ${plan.acronymKey}::bigint AND ${text(tf)} = ANY (i.acronyms))`);
     found.push(sql`SELECT ${lit(LIST.acronym)}, named_rank, row_id, spoken, 0, 0 FROM a`);
   }
   if (plan.words.length > 0) {
-    lists.push(...wordLists(plan));
+    lists.push(...wordLists(plan, keepGoing));
     found.push(sql`SELECT ${lit(LIST.word)}, named_rank, row_id, whole, list, 0 FROM w`);
   }
-  lists.push(...infix(plan, pass));
+  lists.push(...infix(plan, pass, keepGoing));
   found.push(sql`SELECT ${lit(LIST.infix)}, named_rank, row_id, false, 0, 0 FROM x`);
   if (plan.fuzzy !== null) {
-    lists.push(...fuzzyPool(plan, plan.fuzzy, every));
+    lists.push(...fuzzyPool(plan, plan.fuzzy, every, keepGoing));
     found.push(sql`SELECT ${lit(LIST.pool)}, row_number() OVER (ORDER BY score DESC, named_rank),
       row_id, false, 0, score FROM pool`);
   }
@@ -185,18 +206,76 @@ function candidateQuery(plan: SuggestPlan, every: boolean): SQL {
 
 // The names sharing a face with a name the typed text starts, read only when too many
 // names start it to list each.
-const sharedFaces = sql`s AS (SELECT i.row_id, i.named_rank
+const sharedFaces = sql`s AS (SELECT i.row_id, i.named_rank, i.card_key, i.face, i.folded,
+    i.row_kind, i.face_length, i.face_place
   FROM (SELECT DISTINCT face, folded, row_kind >= 2 AS alias
     FROM (SELECT face, folded, row_kind FROM e UNION ALL SELECT face, folded, row_kind FROM p)
       AS listed) AS f
-  CROSS JOIN LATERAL (SELECT i.row_id, i.named_rank FROM ${index}
+  CROSS JOIN LATERAL (SELECT i.row_id, i.named_rank, i.card_key, i.face, i.folded, i.row_kind,
+    i.face_length, i.face_place FROM ${index}
     WHERE i.folded = f.folded AND i.face = f.face AND (i.row_kind >= 2) = f.alias OFFSET 0) AS i
   WHERE (SELECT count(*) FROM p) > ${lit(LIST_SIZE.prefix / 2)})`;
+
+// Mirrors suggest-rank.ts's early return inside the single SQL statement so prefix hits
+// skip acronyms, word lists, infix and fuzzy pool without a second round trip.
+function earlyDoneCtes(plan: SuggestPlan): SQL[] {
+  const tf = plan.typedFolded;
+  const mayPromoteAcronym = plan.words.length === 1 && tf.length === 3;
+  const alias = lit(ROW_KIND.flavorName);
+  return [
+    sql`e_p AS (
+      SELECT ${lit(TIER.exact)} AS tier, card_key, face, row_kind, face_length, face_place,
+        named_rank FROM e
+      UNION ALL
+      SELECT ${lit(TIER.prefix)}, p.card_key, p.face, p.row_kind, p.face_length, p.face_place,
+        p.named_rank FROM p
+      WHERE (SELECT count(*) FROM p) <= ${lit(32)}
+        OR p.card_key IN (SELECT card_key FROM (
+          SELECT card_key, min(named_rank) AS first_rank FROM p GROUP BY card_key
+          ORDER BY first_rank LIMIT ${lit(16)}) AS top_p)
+    )`,
+    sql`e_rows AS (
+      SELECT * FROM e_p
+      UNION ALL
+      SELECT CASE WHEN length(s.folded) = length(${text(tf)}) THEN ${lit(TIER.exact)}
+          ELSE ${lit(TIER.prefix)} END,
+        s.card_key, s.face, s.row_kind, s.face_length, s.face_place, s.named_rank
+      FROM s
+      WHERE EXISTS (SELECT FROM e_p WHERE e_p.face = s.face
+        AND (e_p.row_kind >= ${alias}) = (s.row_kind >= ${alias}))
+      UNION ALL
+      SELECT CASE WHEN t.row_kind >= ${alias} THEN ${lit(TIER.aliasTheExact)}
+          ELSE ${lit(TIER.theExact)} END,
+        t.card_key, t.face, t.row_kind, t.face_length, t.face_place, t.named_rank
+      FROM t
+    )`,
+    sql`e_cards AS (
+      SELECT DISTINCT ON (card_key) tier, face, row_kind
+      FROM e_rows
+      ORDER BY card_key, tier, row_kind >= ${alias}, face_length, row_kind,
+        face_place NULLS LAST, named_rank
+    )`,
+    sql`e_faces AS (
+      SELECT DISTINCT ON (row_kind >= ${alias}, face) tier, row_kind
+      FROM e_cards
+      ORDER BY row_kind >= ${alias}, face, row_kind, tier
+    )`,
+    sql`early AS (
+      SELECT (EXISTS (SELECT FROM e) OR EXISTS (SELECT FROM p))
+        AND (SELECT count(*) FROM e_faces) >= ${lit(MOST_NAMES)}
+        AND NOT (${mayPromoteAcronym}::boolean
+          AND NOT EXISTS (SELECT FROM e_faces WHERE tier IN (${lit(TIER.exact)}, ${lit(TIER.theExact)}))
+          AND (SELECT count(*) FROM e_faces
+            WHERE tier = ${lit(TIER.prefix)} AND row_kind < ${alias}) < ${lit(MOST_NAMES)})
+        AS done
+    )`,
+  ];
+}
 
 // Names holding a word starting with each typed word. One typed word lists them all; more
 // list those holding them in order and one whole, in order and none whole, and all whole
 // but out of order.
-function wordLists(plan: SuggestPlan): SQL[] {
+function wordLists(plan: SuggestPlan, keepGoing: SQL): SQL[] {
   const pass = passes(plan, true);
   const [first] = plan.words;
   if (plan.words.length === 1) {
@@ -206,54 +285,59 @@ function wordLists(plan: SuggestPlan): SQL[] {
     const most = lit(LIST_SIZE.words);
     return [
       sql`w_size AS (SELECT coalesce(sum(v.doc_freq), 0) AS n FROM ${cardNameVocab} AS v
-        WHERE ${starting})`,
+        WHERE ${keepGoing} AND ${starting})`,
       sql`w AS ((SELECT ${columns}
           FROM (SELECT DISTINCT unnest(v.row_ids) AS row_id FROM ${cardNameVocab} AS v
-            WHERE ${starting}) AS f ${rowById(sql`f.row_id`)}
-          WHERE (SELECT n FROM w_size) <= ${lit(WALK_FROM)} AND ${pass}
+            WHERE ${keepGoing} AND ${starting}) AS f ${rowById(sql`f.row_id`)}
+          WHERE ${keepGoing} AND (SELECT n FROM w_size) <= ${lit(WALK_FROM)} AND ${pass}
           ORDER BY i.named_rank LIMIT ${most})
         UNION ALL (SELECT ${columns} FROM ${index}
-          WHERE (SELECT n FROM w_size) > ${lit(WALK_FROM)} AND ${holdsWordStarting(first!)}
-            AND ${pass}
+          WHERE ${keepGoing} AND (SELECT n FROM w_size) > ${lit(WALK_FROM)}
+            AND ${holdsWordStarting(first!)} AND ${pass}
           ORDER BY i.named_rank LIMIT ${most}))`,
     ];
   }
   const typed = plan.words.map((word, ord) => ({ ord, word, after: after(word) }));
   const inOrderPattern = `% ${plan.words.join("% ")}%`;
   const inOrder = sql`(' ' || i.spaced) LIKE ${text(inOrderPattern)}`;
-  const wholes = plan.words.map(holdsWord);
-  const anyWhole = either(wholes);
-  const allWhole = both(wholes);
+  const wholeCount = sql`(SELECT count(*) FROM w_size AS t
+    WHERE (' ' || i.spaced || ' ') LIKE '% ' || t.word || ' %')`;
   const lists = [
-    sql`(SELECT row_id, named_rank, ${lit(WORD_LIST.word)} AS list, all_whole AS whole FROM w_row
-      WHERE in_order AND any_whole ORDER BY named_rank LIMIT ${lit(LIST_SIZE.words)})`,
+    sql`(SELECT row_id, named_rank, ${lit(WORD_LIST.word)} AS list,
+      whole_count = ${plan.words.length} AS whole FROM w_row
+      WHERE in_order AND whole_count > 0 ORDER BY named_rank LIMIT ${lit(LIST_SIZE.words)})`,
     sql`(SELECT row_id, named_rank, ${lit(WORD_LIST.part)}, false FROM w_row
-      WHERE in_order AND NOT any_whole ORDER BY named_rank LIMIT ${lit(LIST_SIZE.words)})`,
+      WHERE in_order AND whole_count = 0 ORDER BY named_rank LIMIT ${lit(LIST_SIZE.words)})`,
   ];
   if (!plan.joinedByOr) {
     lists.push(sql`(SELECT row_id, named_rank, ${lit(WORD_LIST.outOfOrder)}, false FROM w_row
-      WHERE NOT in_order AND all_whole ORDER BY named_rank LIMIT ${lit(LIST_SIZE.outOfOrder)})`);
+      WHERE NOT in_order AND whole_count = ${plan.words.length}
+      ORDER BY named_rank LIMIT ${lit(LIST_SIZE.outOfOrder)})`);
   }
+  // Read from w_size, as whole_count is, so every count of typed words shares one statement.
+  const allStarting = sql`NOT EXISTS (SELECT FROM w_size AS t
+    WHERE (' ' || i.spaced) NOT LIKE '% ' || t.word || '%')`;
   const wordLists = sql.join(lists, sql` UNION ALL `);
   return [
     sql`w_size AS (SELECT t.ord, t.word, t.after,
         (SELECT coalesce(sum(v.doc_freq), 0) FROM ${cardNameVocab} AS v
           WHERE v.word ~>=~ t.word AND v.word ~<~ t.after) AS n
       FROM jsonb_to_recordset(${json(typed)}) AS t (ord int, word text, after text)
-      LIMIT ${lit(typed.length)})`,
+      WHERE ${keepGoing} LIMIT ${plan.words.length})`,
     sql`w_rarest AS (SELECT * FROM w_size ORDER BY n, ord LIMIT 1)`,
     sql`w_found AS (SELECT unnest(v.row_ids) AS row_id
         FROM w_rarest AS r JOIN ${cardNameVocab} AS v ON v.word ~>=~ r.word AND v.word ~<~ r.after
-        WHERE r.n <= ${lit(WALK_FROM)}
+        WHERE ${keepGoing} AND r.n <= ${lit(WALK_FROM)}
       UNION ALL
-      SELECT u.row_id FROM w_size AS t CROSS JOIN LATERAL (
-        SELECT DISTINCT unnest(v.row_ids) AS row_id FROM ${cardNameVocab} AS v
-        WHERE v.word ~>=~ t.word AND v.word ~<~ t.after) AS u
-      WHERE (SELECT n FROM w_rarest) > ${lit(WALK_FROM)}
-      GROUP BY u.row_id HAVING count(*) = ${plan.words.length})`,
-    sql`w_row AS (SELECT i.row_id, i.named_rank, ${inOrder} AS in_order, ${anyWhole} AS any_whole,
-        ${allWhole} AS all_whole
-      FROM (SELECT DISTINCT row_id FROM w_found) AS f ${rowById(sql`f.row_id`)} WHERE ${pass})`,
+      SELECT u.row_id FROM (SELECT * FROM w_size ORDER BY n, ord LIMIT 2) AS t
+        CROSS JOIN LATERAL (
+          SELECT DISTINCT unnest(v.row_ids) AS row_id FROM ${cardNameVocab} AS v
+          WHERE v.word ~>=~ t.word AND v.word ~<~ t.after) AS u
+      WHERE ${keepGoing} AND (SELECT n FROM w_rarest) > ${lit(WALK_FROM)}
+      GROUP BY u.row_id HAVING count(*) = 2)`,
+    sql`w_row AS (SELECT i.row_id, i.named_rank, ${inOrder} AS in_order, ${wholeCount} AS whole_count
+      FROM (SELECT DISTINCT row_id FROM w_found) AS f ${rowById(sql`f.row_id`)}
+      WHERE ${pass} AND ${allStarting})`,
     sql`w AS (${wordLists})`,
   ];
 }
@@ -262,7 +346,7 @@ function wordLists(plan: SuggestPlan): SQL[] {
 // its rarest three-letter run. Two letters look among the most popular names first, then,
 // when too few of those hold them, among the names holding a run of three starting or
 // ending with them.
-function infix(plan: SuggestPlan, pass: SQL): SQL[] {
+function infix(plan: SuggestPlan, pass: SQL, keepGoing: SQL): SQL[] {
   const tf = plan.typedFolded;
   const holds = sql`strpos(i.folded, ${text(tf)}) > 0`;
   if (tf.length === 2) {
@@ -272,15 +356,16 @@ function infix(plan: SuggestPlan, pass: SQL): SQL[] {
     const fewer = sql`(SELECT count(*) FROM x_head) < ${most}`;
     return [
       sql`x_head AS (SELECT i.row_id, i.named_rank FROM ${index}
-        WHERE i.named_rank < ${lit(POPULAR_NAMES)} AND ${holds} AND ${pass}
+        WHERE ${keepGoing} AND i.named_rank < ${lit(POPULAR_NAMES)} AND ${holds} AND ${pass}
         ORDER BY i.named_rank LIMIT ${most})`,
       sql`x AS (SELECT * FROM x_head WHERE NOT ${fewer}
         UNION ALL (SELECT i.row_id, i.named_rank
           FROM (SELECT unnest(k.row_ids) AS row_id FROM ${cardNameMwkey} AS k
-              WHERE k.k = ANY (${keyList(keys)})
-            UNION SELECT n.row_id FROM ${cardNameIndex} AS n WHERE n.folded = ${text(tf)}) AS f
+              WHERE ${keepGoing} AND k.k = ANY (${keyList(keys)})
+            UNION SELECT n.row_id FROM ${cardNameIndex} AS n
+              WHERE ${keepGoing} AND n.folded = ${text(tf)}) AS f
           ${rowById(sql`f.row_id`)}
-          WHERE ${fewer} AND ${holds} AND ${pass}
+          WHERE ${keepGoing} AND ${fewer} AND ${holds} AND ${pass}
           ORDER BY i.named_rank LIMIT ${most}))`,
     ];
   }
@@ -289,12 +374,13 @@ function infix(plan: SuggestPlan, pass: SQL): SQL[] {
         AS t (key, ord)
       LEFT JOIN LATERAL (SELECT k.row_ids FROM ${cardNameMwkey} AS k WHERE k.k = t.key LIMIT 1)
         AS k ON TRUE
+      WHERE ${keepGoing}
       ORDER BY coalesce(cardinality(k.row_ids), 0), t.ord LIMIT 1)`,
     // A run's names are kept in named_rank order, so this stops at the last one it lists.
     sql`x AS (SELECT i.row_id, i.named_rank
       FROM unnest((SELECT row_ids FROM x_run)) WITH ORDINALITY AS r (row_id, ord)
       ${rowById(sql`r.row_id`)}
-      WHERE ${holds} AND ${pass} ORDER BY r.ord LIMIT ${lit(LIST_SIZE.infix)})`,
+      WHERE ${keepGoing} AND ${holds} AND ${pass} ORDER BY r.ord LIMIT ${lit(LIST_SIZE.infix)})`,
   ];
 }
 
@@ -303,11 +389,11 @@ function infix(plan: SuggestPlan, pass: SQL): SQL[] {
 // it word for word, or when a card's own name is the typed text after "The", since the
 // ranker then lists no misspellings. Another name after "The" isn't enough: the ranker may
 // list its card by a name that only starts with the typed text.
-function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
+function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean, keepGoing: SQL): SQL[] {
   const runs =
     every || plan.markedWords.length > 0
       ? sql`TRUE`
-      : sql`NOT (EXISTS (SELECT FROM e) OR (SELECT found FROM spx)
+      : sql`${keepGoing} AND NOT (EXISTS (SELECT FROM e) OR (SELECT found FROM spx)
           OR EXISTS (SELECT FROM t WHERE row_kind < ${lit(ROW_KIND.flavorName)}))`;
   const probes = fuzzy.probes.map((probe, i) => ({
     i,
@@ -340,8 +426,8 @@ function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
   const tie = single ? sql`v.first_min_prior` : sql`v.idf DESC`;
   const mostWords = single ? 48 : 32;
   const last = fuzzy.lastWordPrefix;
+  const lastPattern = last === null ? null : `% ${last}%`;
   const lastBonus = last === null ? 0 : LAST_WORD_BONUS;
-  const lastHeld = last === null ? sql`FALSE` : holdsWordStarting(last);
   const keyHit = (from: SQL) =>
     sql`${from} CROSS JOIN LATERAL ${keysIn(cardNameVkey, sql`p`)}
       CROSS JOIN unnest(k.word_ids) AS h (word_id)`;
@@ -432,9 +518,10 @@ function fuzzyPool(plan: SuggestPlan, fuzzy: FuzzyPlan, every: boolean): SQL[] {
     sql`cut AS (SELECT coalesce((SELECT score FROM scored ORDER BY score DESC
       LIMIT 1 OFFSET ${lit(LIST_SIZE.fuzzyPool - 1)}), -1) AS score)`,
     sql`pool AS (SELECT * FROM (SELECT s.row_id, i.named_rank,
-          (s.score + CASE WHEN ${lastHeld} THEN ${lit(lastBonus)} ELSE 0 END)::float8 AS score
+          (s.score + CASE WHEN ${lastPattern}::text IS NOT NULL
+            AND (' ' || i.spaced) LIKE ${lastPattern}::text THEN ${lastBonus}::int ELSE 0 END)::float8 AS score
         FROM scored AS s ${rowById(sql`s.row_id`)}
-        WHERE s.score >= (SELECT score FROM cut) - ${lit(lastBonus)}) AS near
+        WHERE s.score >= (SELECT score FROM cut) - ${lastBonus}::int) AS near
       ORDER BY score DESC, named_rank LIMIT ${lit(LIST_SIZE.fuzzyPool)})`,
   ];
 }

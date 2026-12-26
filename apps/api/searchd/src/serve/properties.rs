@@ -243,7 +243,7 @@ fn serving(generation: &Generation) -> (TempDir, State) {
     .unwrap();
     let state = State {
         current: ArcSwap::from_pointee(LoadedSnapshot::open(&path).unwrap()),
-        reloading: Mutex::new(()),
+        reloading: Mutex::new(path),
         served: AtomicU64::new(0),
         started: Instant::now(),
         threads: 1,

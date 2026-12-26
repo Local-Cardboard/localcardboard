@@ -4,9 +4,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
-import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stock-alert-file";
+import {
+  readLastLine,
+  replaceFile,
+  STOCK_ALERT_DIRECTORY,
+  stockAlertRecord,
+} from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
 type ImportService = "running" | "failed" | "unavailable";
@@ -127,8 +132,7 @@ export async function checkStock(db: Db, window: StockCheck) {
     const issue = rejected ? "failed-save" : missed ? "missed" : unconfirmed ? unpublished : null;
     const status = { source, checkedAt: now, ...times, issue };
 
-    const history = existsSync(file) ? readFileSync(file, "utf8").trimEnd() : "";
-    const last = history.split("\n").at(-1);
+    const last = readLastLine(file);
     const previous = last ? stockAlertRecord.parse(JSON.parse(last)) : null;
     // The lock puts the checks in order, not the clock, which can be set back. A small step waits
     // for the next check, or it could undo the 6 am deadline for a moment. After a larger one, such
@@ -141,6 +145,7 @@ export async function checkStock(db: Db, window: StockCheck) {
     if (incidentChanged) {
       const event = issue ? "alert" : "recovery";
       const record = JSON.stringify({ id: randomUUID(), event, ...status });
+      const history = existsSync(file) ? readFileSync(file, "utf8").trimEnd() : "";
       replaceFile(file, (history && history + "\n") + record + "\n");
     }
     return status;

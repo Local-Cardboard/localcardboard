@@ -9,12 +9,14 @@ import type { WordGroup } from "./word-group";
 // is:fbb is every printing of these five sets and no other, so it names them.
 const FOREIGN_BLACK_BORDER_SETS = inList(["fbb", "4bb", "ren", "rin", "bchr"]);
 
+// Previewed by Scryfall, on a card page of its own: its Secret Lair set page (slz),
+// which the card data also names Scryfall for, isn't one. Precomputed on the row so
+// the search probes card_printing_scryfall_preview_idx without reading TOASTed data.
+export const scryfallPreview = sql`${cardPrinting.scryfallPreview}`;
+
 export const printingNicknameWords: WordGroup = {
   isWords: {
-    // Previewed by Scryfall, on a card page of its own: its Secret Lair set page (slz),
-    // which the card data also names Scryfall for, isn't one. Precomputed on the row so
-    // the search probes card_printing_scryfall_preview_idx without reading TOASTed data.
-    scryfallpreview: () => sql`${cardPrinting.scryfallPreview}`,
+    scryfallpreview: () => scryfallPreview,
     ff: () => isFinalFantasy(cardPrinting),
     fbb: () => sql`${cardPrinting.setCode} IN (${FOREIGN_BLACK_BORDER_SETS})`,
     extra: () => extraPrinting,

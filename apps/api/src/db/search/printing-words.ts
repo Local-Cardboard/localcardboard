@@ -4,7 +4,7 @@ import { joinableMarketPrice } from "@/db/prices";
 import { cardPrinting, cardSet, type Finish } from "@/db/schema";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { readDate } from "@/lib/search/dates";
-import type { Term } from "@/lib/search/reader";
+import type { Comparison, Term } from "@/lib/search/reader";
 import { readNumberValue } from "@/lib/search/stats";
 import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
 import {
@@ -24,13 +24,16 @@ import { isCurrent, setTypeIs } from "./set-lookup";
 import {
   borderless,
   compared,
+  compareInteger,
   DOUBLE_FACED_TOKEN,
   hasFrameEffect,
   inFrames,
+  INT2_RANGE,
   layoutIn,
   layoutOrFaceLayoutIn,
   numberValue,
   operator,
+  splitDecimal,
   TODAY,
   token,
 } from "./sql-helpers";
@@ -51,13 +54,10 @@ const doubleFaced = layoutIs(
 export const printingWords: WordGroup = {
   conditions: {
     a: artistCondition,
-    artists: (term) => compared(cardPrinting.artistCount, term.comparison, numberValue(term)),
+    artists: artistCountCondition,
     wm: watermarkCondition,
     border: borderCondition,
-    // A printing with no stamp still matches -stamp:oval on Scryfall. Written with IS NOT NULL
-    // so Postgres probes card_printing_security_stamp_idx while keeping NULL false (not null).
-    stamp: (term) =>
-      sql`(${cardPrinting.securityStamp} IS NOT NULL AND ${cardPrinting.securityStamp} = lower(${term.value}))`,
+    stamp: stampCondition,
     frame: frameCondition,
     // layout: reads a face's layout too, as the is: words do.
     layout: (term) => layoutOrFaceLayoutIn([canonicalValue("layout", term.value)!]),
@@ -134,6 +134,16 @@ function frameCondition(term: Term): SQL {
   return hasFrameEffect(canonicalValue(term.word, term.value) ?? term.value);
 }
 
+// A printing with no stamp still matches -stamp:oval on Scryfall, so no stamp is false, not
+// null. Written with IS NOT NULL so Postgres probes card_printing_security_stamp_idx. Oval
+// is 3 stamped printings in 4, and reading that many through the index took a fifth longer
+// than the parallel scan, so stamp:oval keeps the form the index can't answer.
+function stampCondition(term: Term): SQL {
+  const stamp = sql`${cardPrinting.securityStamp} = lower(${term.value})`;
+  if (lettersLowered(term.value) === "oval") return sql`coalesce(${stamp}, false)`;
+  return sql`(${cardPrinting.securityStamp} IS NOT NULL AND ${stamp})`;
+}
+
 function borderCondition(term: Term): SQL {
   if (lettersLowered(term.value) === "black") return sql`${cardPrinting.borderColor} = 'black'`;
   return sql`(${cardPrinting.borderColor} <> 'black' AND ${cardPrinting.borderColor} = lower(${term.value}))`;
@@ -148,13 +158,64 @@ function layoutIs(...layouts: string[]): () => SQL {
   return () => condition;
 }
 
+function artistCountCondition(term: Term): SQL {
+  const value = numberValue(term);
+  if (value.kind === "number") {
+    return compareInteger(cardPrinting.artistCount, term.comparison, value.number, INT2_RANGE);
+  }
+  return compared(cardPrinting.artistCount, term.comparison, value);
+}
+
 // `year<=1994` compares the release year, and `year>tou` the year with each face's
 // toughness. A value that isn't a number or a stat finds nothing. A lone star, X, Y or Z
 // is 0, and a decimal or a negative number is compared exactly, as on Scryfall (LOC-142).
 function yearCondition(term: Term): SQL {
   const year = readNumberValue(term.value);
   if (!year.ok) return sql`false`;
+  if (year.value.kind === "number") {
+    const sargable = sargableYearCondition(term.comparison, year.value.number);
+    if (sargable) return sargable;
+  }
   return compared(sql`extract(year from ${cardPrinting.releasedAt})`, term.comparison, year.value);
+}
+
+function yearIso(year: bigint, suffix: "01-01" | "12-31"): SQL {
+  return sql`${`${String(year).padStart(4, "0")}-${suffix}`}::date`;
+}
+
+function sargableYearCondition(comparison: Comparison, number: string): SQL | undefined {
+  const { floor, hasFraction } = splitDecimal(number);
+  const released = cardPrinting.releasedAt;
+  const inIsoRange = (y: bigint) => y >= 1n && y <= 9_999n;
+  switch (comparison) {
+    case ":":
+    case "=":
+      if (hasFraction || floor === 0n) return sql`false`;
+      if (inIsoRange(floor)) {
+        return sql`${released} BETWEEN ${yearIso(floor, "01-01")} AND ${yearIso(floor, "12-31")}`;
+      }
+      return undefined;
+    case "!=":
+      if (hasFraction || floor === 0n) return sql`true`;
+      if (inIsoRange(floor)) {
+        return sql`${released} NOT BETWEEN ${yearIso(floor, "01-01")} AND ${yearIso(floor, "12-31")}`;
+      }
+      return undefined;
+    case "<":
+    case "<=": {
+      const upper = comparison === "<" && !hasFraction ? floor - 1n : floor;
+      if (upper === 0n) return sql`${released} < '0001-01-01'::date`;
+      if (inIsoRange(upper)) return sql`${released} <= ${yearIso(upper, "12-31")}`;
+      return undefined;
+    }
+    case ">":
+    case ">=": {
+      const lower = comparison === ">" || hasFraction ? floor + 1n : floor;
+      if (lower === 0n) return sql`${released} >= '0001-01-01'::date`;
+      if (inIsoRange(lower)) return sql`${released} >= ${yearIso(lower, "01-01")}`;
+      return undefined;
+    }
+  }
 }
 
 // `date>=2021-04-23` compares the release date. A year, or a year and month, is that
@@ -171,7 +232,7 @@ function dateCondition(term: Term): SQL {
     return periodCondition(sql`current_date`, sql`current_date`, term);
   }
   const released = setReleaseDate(term);
-  return sql`COALESCE(${periodCondition(released, released, term)}, false)`;
+  return sql`(${released} IS NOT NULL AND ${singleDayCondition(released, term.comparison)})`;
 }
 
 // Postgres has no year 0000, and Scryfall reads 0000 as before every card.
@@ -196,6 +257,10 @@ function setReleaseDate(term: Term): SQL {
 
 function setCoded(term: Term): SQL {
   return sql`${cardSet.code} = lower(${term.value}) AND ${isCurrent(cardSet)}`;
+}
+
+function singleDayCondition(day: SQL, comparison: Comparison): SQL {
+  return sql`${cardPrinting.releasedAt} ${operator(comparison)} ${day}`;
 }
 
 function periodCondition(first: SQL, last: SQL, term: Term): SQL {

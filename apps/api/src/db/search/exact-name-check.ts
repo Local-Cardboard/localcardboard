@@ -63,14 +63,21 @@ export async function checkExactNames(db: Db) {
   const printings = await rows<NamedPrinting>(
     db,
     sql`SELECT ${cardPrinting.scryfallId} AS id,
-      ARRAY[${cardPrinting.data}->>'name',
-        COALESCE(NULLIF(${cardPrinting.data}->>'flavor_name', ''), faces.flavor)] || faces.names AS names
+      ARRAY[${cardPrinting.name},
+        CASE WHEN ${flavorName.present}
+          THEN COALESCE(NULLIF(${cardPrinting.data}->>'flavor_name', ''), faces.flavor)
+        END] || faces.names AS names
       FROM ${cardPrinting}
       CROSS JOIN LATERAL (
         SELECT array_agg(face->>'name') AS names,
           string_agg(NULLIF(face->>'flavor_name', ''), ' // ' ORDER BY position) AS flavor
-        FROM jsonb_array_elements(NULLIF(${cardPrinting.data}->'card_faces', 'null'::jsonb))
-          WITH ORDINALITY AS faces(face, position)
+        FROM jsonb_array_elements(
+          CASE WHEN ${cardPrinting.name} LIKE '% // %'
+            OR cardinality(${cardPrinting.faceOracleText}) > 1
+            OR ${flavorName.present}
+          THEN NULLIF(${cardPrinting.data}->'card_faces', 'null'::jsonb)
+          END
+        ) WITH ORDINALITY AS faces(face, position)
       ) AS faces
       WHERE ${isShown}`,
   );
