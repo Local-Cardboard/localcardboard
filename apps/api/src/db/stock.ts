@@ -398,15 +398,26 @@ export const snapshotStockLinesQuery: SQL = sql`SELECT ${stockLine.scryfallId} A
 
 // The counted shops' IDs as one list, so stock_line's pages are read once for all of
 // them: joined shop by shop, each shop read most of its pages again. EXISTS skips the
-// stock lines when no shop is counted.
-function inStockAt(shops: SQL): SQL {
+// stock lines when no shop is counted. Without an area, every stock_line.shop_id references
+// shop(id), so excluding unlisted shops keeps shop_id off stock_line_pkey (selective
+// searches probe stock_line_scryfall_id_idx once per printing instead of descending
+// stock_line_pkey once per shop) while keeping Postgres's selectivity estimate accurate.
+function inStockAt(shops: SQL, area?: Area): SQL {
+  if (!area) {
+    const unlisted = sql`SELECT ${shop.id} FROM ${shop} WHERE NOT ${shop.listed}`;
+    // `+ 0` keeps Postgres from applying shop_id's MCV selectivity (which assumes 10 array
+    // elements and clamps the negation to 1 row when few shops exist), keeping the estimate
+    // near 95% of stock_line while staying off stock_line_pkey.
+    return sql`${stockLine.inStock} AND NOT ((${stockLine.shopId} + 0) = ANY (ARRAY(${unlisted})))
+      AND EXISTS (SELECT FROM ${shop} WHERE ${shop.listed})`;
+  }
   const counted = sql`SELECT counted.id FROM ${shops} AS counted`;
   return sql`${stockLine.inStock} AND ${stockLine.shopId} = ANY (ARRAY(${counted}))
       AND EXISTS (${counted})`;
 }
 
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
-  const available = inStockAt(countedShops({ area }));
+  const available = inStockAt(countedShops({ area }), area);
   return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price
@@ -469,7 +480,7 @@ export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
 export function stockedPrintings(printings: SQL, shops: SQL, area?: Area): SQL {
   if (area) {
     return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
-      WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
+      WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops, area)}`;
   }
   return sql`SELECT printing.scryfall_id FROM (${printings}) AS printing WHERE EXISTS (
       SELECT FROM ${stockLine}

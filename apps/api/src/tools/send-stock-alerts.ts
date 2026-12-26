@@ -17,6 +17,7 @@ interface Sender {
 }
 
 const ANSWER_LIMIT_MS = 10_000;
+const MAX_CONCURRENT_SENDS = 8;
 
 const progressRecord = z.object({
   // The ID of every record the receiver accepted.
@@ -174,18 +175,21 @@ export async function sendStockAlerts(sender: Sender): Promise<boolean> {
   const slugs = readdirSync(directory)
     .filter((name) => name.endsWith(".jsonl"))
     .map((name) => name.slice(0, -".jsonl".length));
-  const readable = await Promise.all(
-    slugs.map(async (slug) => {
+  let next = 0;
+  let allReadable = true;
+  const workers = Array.from({ length: Math.min(MAX_CONCURRENT_SENDS, slugs.length) }, async () => {
+    while (next < slugs.length) {
+      const slug = slugs[next++]!;
       try {
         await sendNext(slug, url, sender);
-        return true;
       } catch {
         console.error(`Can't read or save stock alerts for ${slug}. Check its files and the disk.`);
-        return false;
+        allReadable = false;
       }
-    }),
-  );
-  return !readable.includes(false);
+    }
+  });
+  await Promise.all(workers);
+  return allReadable;
 }
 
 if (import.meta.main) {

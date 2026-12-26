@@ -11,17 +11,33 @@ export interface RepeatLimits {
   maxReplyBytes?: number;
 }
 
-interface Snapshot {
+export interface PreparedAnswer {
   status: number;
   headers: Headers;
-  body: ArrayBuffer;
+  body: Uint8Array<ArrayBuffer>;
   late: boolean;
+}
+
+type Snapshot = PreparedAnswer;
+
+/** Builds a pre-serialized JSON reply so `answerOnce` can store and serve it without re-buffering. */
+export function jsonReply(
+  value: unknown,
+  { status = 200, headers: given }: { status?: number; headers?: HeadersInit } = {},
+  late = false,
+): PreparedAnswer {
+  const headers = new Headers(given);
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  return { status, headers, body: Buffer.from(JSON.stringify(value)), late };
 }
 
 // The work stopped before it started. `refused` answers the request whose own submission
 // ID could not start it, and each copy of that attempt. Other copies that joined look again.
 type Stopped = { aborted: true } | { refused: () => Answer };
-type Work = (signal: AbortSignal, attempt?: SharedAttempt) => Promise<Answer | Stopped>;
+type Work = (
+  signal: AbortSignal,
+  attempt?: SharedAttempt,
+) => Promise<Answer | PreparedAnswer | Stopped>;
 
 /** An attempt as its copies in this process share it, with one claim for them all. */
 export interface SharedAttempt extends SubmissionAttempt {
@@ -149,10 +165,15 @@ async function run(
     const answer = await work();
     // Give back an unused claim before anyone looks again. A copy that still needs it claims anew.
     if (attempt && !attempt.started) await attempt.release();
-    if (!("response" in answer)) return answer;
-    const { response, late } = answer;
-    const body = await response.arrayBuffer();
-    reply = { status: response.status, headers: response.headers, body, late };
+    if ("body" in answer) {
+      reply = answer;
+    } else if ("response" in answer) {
+      const { response, late } = answer;
+      const body = new Uint8Array(await response.arrayBuffer());
+      reply = { status: response.status, headers: response.headers, body, late };
+    } else {
+      return answer;
+    }
   } finally {
     // Reinsert in completion order so the oldest finished answer goes first.
     state.entries.delete(key);

@@ -13,6 +13,44 @@ const HEADERS = {
   "X-Content-Type-Options": "nosniff",
 };
 
+// RFC 9110 §13.1.2: If-None-Match compares entity-tags weakly against "*" or a
+// comma-separated list of quoted tags (optionally prefixed with case-sensitive "W/").
+function matchesIfNoneMatch(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  let i = 0;
+  while (i < trimmed.length) {
+    while (
+      i < trimmed.length &&
+      (trimmed[i] === " " || trimmed[i] === "\t" || trimmed[i] === ",")
+    ) {
+      i++;
+    }
+    if (i >= trimmed.length) break;
+    if (trimmed.startsWith("W/", i)) i += 2;
+    if (trimmed[i] !== '"') {
+      const comma = trimmed.indexOf(",", i);
+      if (comma === -1) break;
+      i = comma + 1;
+      continue;
+    }
+    const end = trimmed.indexOf('"', i + 1);
+    if (end === -1) break;
+    const tag = trimmed.slice(i, end + 1);
+    i = end + 1;
+    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t")) i++;
+    if (i < trimmed.length && trimmed[i] !== ",") {
+      const comma = trimmed.indexOf(",", i);
+      if (comma === -1) break;
+      i = comma + 1;
+      continue;
+    }
+    if (tag === etag) return true;
+  }
+  return false;
+}
+
 export async function answerSetSymbol(db: Db, request: Request, file: string): Promise<Answer> {
   const name = /^([a-z0-9_]+)\.svg$/.exec(file)?.[1];
   let symbol: Awaited<ReturnType<typeof readSetSymbol>>;
@@ -33,9 +71,27 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
   if (!symbol) return refuse({ refusal: "not-found", message: "We have no such set symbol." });
   // The address the API gives out names the version, so what it holds never changes.
   const current = new URL(request.url).searchParams.get("v") === symbol.version;
+  const cacheControl = current ? "public, max-age=31536000, immutable" : "no-cache";
+  const etag = `"${symbol.version}"`;
+  if (
+    (request.method === "GET" || request.method === "HEAD") &&
+    matchesIfNoneMatch(request.headers.get("If-None-Match"), etag)
+  ) {
+    return {
+      response: new Response(null, {
+        status: 304,
+        headers: { "Cache-Control": cacheControl, ETag: etag },
+      }),
+      late: false,
+    };
+  }
   const headers = {
     ...HEADERS,
-    "Cache-Control": current ? "public, max-age=31536000, immutable" : "no-cache",
+    "Cache-Control": cacheControl,
+    ETag: etag,
   };
-  return { response: new Response(symbol.svg, { headers }), late: false };
+  return {
+    response: new Response(request.method === "HEAD" ? null : symbol.svg, { headers }),
+    late: false,
+  };
 }

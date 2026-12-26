@@ -23,6 +23,7 @@ import { readPastedDeck } from "./read-paste";
 import {
   answerOnce,
   isKnownSubmission,
+  jsonReply,
   unrecorded,
   type RepeatLimits,
   type SharedAttempt,
@@ -407,10 +408,7 @@ export async function answerDeck(
         const message = "The deck check took longer than its time limit";
         return refuse({ refusal: check.refusal, message }, true);
       }
-      return {
-        response: Response.json(deckAnswer(deck, check), { headers: NOT_KEPT }),
-        late: false,
-      };
+      return jsonReply(deckAnswer(deck, check), { headers: NOT_KEPT });
     } finally {
       place?.release();
     }

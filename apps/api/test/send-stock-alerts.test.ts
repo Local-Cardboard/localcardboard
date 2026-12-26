@@ -301,6 +301,35 @@ it("keeps shops apart, even when one shop's file can't be read", async () => {
   ]);
 });
 
+it("bounds concurrent webhook deliveries across many shops without dropping any", async () => {
+  const total = 24;
+  for (let i = 0; i < total; i++) {
+    record(`shop-${String(i).padStart(2, "0")}`, "alert", "2026-11-01T12:01:00Z");
+  }
+  writeFileSync(join(directory, "broken.jsonl"), "{");
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const delivered: string[] = [];
+  const ok = await sendStockAlerts({
+    directory,
+    url,
+    now: new Date(start),
+    send: async (_address, init) => {
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight--;
+      const body = JSON.parse(init!.body as string) as { alert_uid: string };
+      delivered.push(body.alert_uid);
+      return new Response("Ok.");
+    },
+  });
+  expect(ok).toBe(false);
+  expect(maxInFlight).toBeGreaterThan(1);
+  expect(maxInFlight).toBeLessThanOrEqual(8);
+  expect(delivered).toHaveLength(total);
+});
+
 it("says once that alerts stay here without a receiver, and sends them once it has one", async () => {
   record("test-downtown", "alert", "2026-11-01T12:01:00Z");
   expect(await run(0, "")).toBe(true);
