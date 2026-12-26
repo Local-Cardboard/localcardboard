@@ -55,6 +55,10 @@ export const NEEDS_A_COPY = "needs a copy";
 export interface SearchContext {
   narrowedByName?: boolean;
   underNegation?: boolean;
+  // Positive art: / function: term values whose tag tree is small enough to beat a table
+  // scan via card_printing_illustration_ids_idx (art) or card_printing_oracle_id_idx (function).
+  narrowArtTags?: ReadonlySet<string>;
+  narrowFunctionTags?: ReadonlySet<string>;
   hiddenTags: readonly string[];
   area?: Area | undefined;
   // For a statement about one card that reads cardTaggings (tags.ts) in place of the

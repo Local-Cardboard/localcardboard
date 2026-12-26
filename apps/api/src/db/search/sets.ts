@@ -18,7 +18,7 @@ import {
   squashedName,
 } from "./set-lookup";
 import { compared, LEFT_OUT_SET_TYPES, operator, placeNamed, splitDecimal } from "./sql-helpers";
-import type { ValueCheck, WordGroup } from "./word-group";
+import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
 
 // The set words, as Scryfall matches them (research note §2). A set goes by its code, its
 // name squashed or a nickname (set-lookup.ts), whatever its capitals. A set the set list
@@ -51,14 +51,30 @@ function inListedSets(codes: SQL): SQL {
   return sql`${cardPrinting.setCode} IN (SELECT unnest(ARRAY(${codes})))`;
 }
 
-function setCodeCondition(term: Term): SQL {
-  return setsNamedBy(readValue(setsNamed(term.value), "s"));
+function setCodeCondition(term: Term, context: SearchContext): SQL {
+  const typed = readValue(setsNamed(term.value), "s");
+  if (term.negated || context.underNegation) {
+    return setsNamedByScan(typed);
+  }
+  return setsNamedBy(typed);
 }
 
 const setValueAsRead = (typed: string): string => foldAeLigature(valueAsRead("s", typed));
 
-// The printings in any of the sets an s: value names, each read without the marks s:
-// drops. One array of codes lets Postgres probe card_printing_set_number_idx once.
+// Negated s: terms (like `-s:alpha`) scan card_printing anyway; avoiding ARRAY(SELECT ...)
+// keeps Postgres's Parallel Seq Scan eligible instead of serializing behind an InitPlan.
+function setsNamedByScan(typed: readonly string[]): SQL {
+  const values = typed.map(setValueAsRead);
+  const codes = sql.join(
+    values.map((value) => sql`lower(${value})`),
+    sql`, `,
+  );
+  const byName = sql`${cardPrinting.setCode} IN (${setCodesOf(values, sql`${member.code} = ${named.code}`)})`;
+  return sql`(${cardPrinting.setCode} IN (${codes}) OR ${byName})`;
+}
+
+// The printings in any of the sets a positive s: value names, each read without the marks
+// s: drops. One array of codes lets Postgres probe card_printing_set_lower_number_idx once.
 function setsNamedBy(typed: readonly string[]): SQL {
   const values = typed.map(setValueAsRead);
   const direct = sql.join(

@@ -1091,9 +1091,6 @@ export const stockLine = pgTable(
     index("stock_line_in_stock_lang_idx")
       .on(table.lang, table.scryfallId, table.shopId, table.shopPrice)
       .where(sql`${table.inStock} AND ${table.lang} <> 'en'`),
-    index("stock_line_in_stock_shop_price_idx")
-      .on(table.shopPrice)
-      .where(sql`${table.inStock} AND ${table.shopPrice} IS NOT NULL`),
     index("stock_line_shop_card_key_in_stock_idx")
       .on(table.shopId, table.cardKey, table.shopPrice.asc().nullsLast())
       .where(sql`${table.inStock} AND ${table.cardKey} IS NOT NULL`),

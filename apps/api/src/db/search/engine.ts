@@ -46,7 +46,7 @@ import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
 import { picksByDefault, picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
 import { termPattern } from "./sql-helpers";
-import { cardTaggings, tagWords } from "./tags";
+import { cardTaggings, isNarrowArtTag, isNarrowFunctionTag, tagWords } from "./tags";
 import { textWords } from "./text";
 import {
   KEPT_TERM_WARNINGS,
@@ -243,9 +243,14 @@ async function prepareSearch(
     );
     const preference = displayOptions.prefer ?? order.pick;
 
-    const match = {
+    const narrowedByName = requiresNameFragment(filter) || Boolean(context.oneCard);
+    const narrowTags =
+      !narrowedByName && !context.oneCard ? await findNarrowTags(read, filter, context) : undefined;
+    const match: SearchContext = {
       ...context,
-      narrowedByName: requiresNameFragment(filter) || Boolean(context.oneCard),
+      narrowedByName,
+      ...(narrowTags?.art && { narrowArtTags: narrowTags.art }),
+      ...(narrowTags?.fn && { narrowFunctionTags: narrowTags.fn }),
     };
     const extraTerms = displayOptions.extrasShown ? true : extrasCheck(filter);
     const defaultExtras = extraTerms !== true && extraTerms.length === 0;
@@ -295,6 +300,43 @@ async function suggestionIfInTime(
     if (!isTimedOut(error)) throw error;
     return undefined;
   }
+}
+
+async function findNarrowTags(
+  read: TimedRead,
+  filter: Part,
+  context: SearchContext,
+): Promise<{ art?: ReadonlySet<string>; fn?: ReadonlySet<string> } | undefined> {
+  const positiveArt = new Map<string, Term>();
+  const positiveFn = new Map<string, Term>();
+  const collect = (part: Part, underNegation: boolean): void => {
+    const nextNegated = part.negated ? !underNegation : underNegation;
+    if (part.type === "term") {
+      if (!nextNegated && part.treatment.kind === "searched") {
+        if (part.word === "art") positiveArt.set(part.value, part);
+        else if (part.word === "function") positiveFn.set(part.value, part);
+      }
+      return;
+    }
+    for (const child of part.parts) collect(child, nextNegated);
+  };
+  collect(filter, false);
+  if (positiveArt.size === 0 && positiveFn.size === 0) return undefined;
+  let art: Set<string> | undefined;
+  if (positiveArt.size > 0) {
+    art = new Set<string>();
+    for (const [value, term] of positiveArt) {
+      if (await isNarrowArtTag(read, term, context)) art.add(value);
+    }
+  }
+  let fn: Set<string> | undefined;
+  if (positiveFn.size > 0) {
+    fn = new Set<string>();
+    for (const [value, term] of positiveFn) {
+      if (await isNarrowFunctionTag(read, term, context)) fn.add(value);
+    }
+  }
+  return { art, fn };
 }
 
 function termChecks(term: Term, context: SearchContext) {

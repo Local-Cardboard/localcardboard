@@ -684,14 +684,15 @@ export function stockSummaryOfShown({
   forMatching = false,
 }: { area?: Area; forMatching?: boolean } = {}): SQL {
   const counted = sql`SELECT counted.id FROM ${countedShops({ area })} AS counted`;
-  // When joining against an already-narrowed `matching` CTE (!pair), IS TRUE keeps the
-  // counted shops as a hashed check so Postgres probes stock_line_in_stock_scryfall_shop_idx
-  // once per printing instead of probing stock_line_pkey per (shop, printing) pair at 10x
-  // shop counts. When scanning stock_line directly (pair), ANY(ARRAY(...)) keeps exact
-  // shop_id statistics so Postgres never misestimates stock_line into a Nested Loop on card_printing.
+  // When joining against an already-narrowed `matching` CTE (!pair), masking `shop_id`
+  // with `shop_id + 0` prevents Postgres from probing `stock_line_pkey` per (shop, printing)
+  // pair at high shop counts while keeping `ANY(ARRAY(...))` as a single-run InitPlan
+  // (unlike a hashed `IN` SubPlan whose PostGIS area startup cost is charged per loop and
+  // pushes small searches like `is:dual` onto a full `stock_line` Seq Scan). Postgres still
+  // probes `stock_line_in_stock_scryfall_shop_idx` once per printing as an Index-Only Scan.
   const available = forMatching
     ? sql`${stockLine.inStock}
-        AND (${stockLine.shopId} IN (${counted})) IS TRUE
+        AND (${stockLine.shopId} + 0) = ANY(ARRAY(${counted}))
         AND EXISTS (${counted})`
     : inStockAt(countedShops({ area }));
   return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
