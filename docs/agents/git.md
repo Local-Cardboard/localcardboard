@@ -70,7 +70,7 @@ If GitHub handles `ready_for_review` on the previous commit, the new head still 
 When selecting checks, CI considers both paths of a rename.
 
 - Changes confined to `apps/web/` run the [web checks](../../README.md#player-frontend) without starting Postgres. Whenever selected, web lint, typecheck, tests and build must all pass.
-- Backend checks start Postgres. A separate list of paths selects the Rust daemon checks, which currently warn on failure.
+- Backend checks start Postgres. A separate list of paths selects the Rust daemon checks. Whenever selected, the format check, Clippy and the Rust tests must all pass.
 - Changes to the contract source, generator, generated types, `packages/contracts/`, shared configuration or `bun.lock` check both apps. Unknown paths, empty or unavailable diffs, merge queue runs and nightly runs select everything.
 - Changes confined to listed prose paths skip both apps and the dependency install. This guide qualifies. So do the `verify-localcardboard` recipes and each skill's `SKILL.md` and `agents/openai.yaml`. Any other skill file runs every check. `docs/api/README.md` triggers backend tests because contract tests read it. The secret scan and guide check still run as warnings on prose changes, and CI records the tested tree.
 

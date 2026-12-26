@@ -508,13 +508,10 @@ jobs:
           key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
-      # A new check warns first. continue-on-error shows a failure as an
-      # annotation and leaves the job green. Added Dec 7,
-      # 2026. Once it has stayed clean on main and every PR that runs it for two weeks,
-      # remove continue-on-error so it blocks merges.
-      - name: Search daemon (warning)
+      # A failure here fails the CI job, so it blocks the merge. So does a failed download of the
+      # toolchain or a crate. Then rerun the job, or add the PR to the queue again.
+      - name: Search daemon
         if: steps.changes.outputs.rust == 'true'
-        continue-on-error: true
         timeout-minutes: 5
         working-directory: apps/api/searchd
         run: |

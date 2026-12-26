@@ -33,8 +33,9 @@ it("gates database startup and each application step on the selector", () => {
   ]) {
     expect(step(name), name).toContain("if: steps.changes.outputs.backend == 'true'");
   }
-  for (const name of ["Restore Cargo cache", "Search daemon (warning)"]) {
+  for (const name of ["Restore Cargo cache", "Search daemon"]) {
     expect(step(name), name).toContain("if: steps.changes.outputs.rust == 'true'");
+    expect(step(name), name).not.toContain("continue-on-error:");
   }
   for (const command of ["lint", "typecheck", "test", "build"]) {
     const block = step(`Web ${command}`);

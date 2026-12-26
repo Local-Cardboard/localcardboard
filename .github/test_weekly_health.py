@@ -92,6 +92,17 @@ class WeeklyHealth(unittest.TestCase):
             self.assertIn(f"| Web {step} | 0 | 1 | 0 | 0 | 0 | 0 |", text)
             self.assertIn(f"| Web {step} (warning) | 1 | 0 | 0 | 0 | 0 | 0 |", text)
 
+    def test_search_daemon_step_before_and_after_it_blocked(self):
+        old, new = job(1, name="Search daemon"), job(2, "failure", name="Search daemon")
+        old["steps"] = [dict(name="Search daemon (warning)", conclusion="success")]
+        new["steps"] = [dict(name="Search daemon", conclusion="failure")]
+        text = health.report(NOW, "a" * 40, fixture([run(1), run(2, "failure")], {1: [old], 2: [new]}))
+        self.assertIn("| **Search daemon** | 1 | 1 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("| Search daemon | 0 | 1 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("| Search daemon (warning) | 1 | 0 | 0 | 0 | 0 | 0 |", text)
+        text = health.report(NOW, "a" * 40, fixture([run(2, "failure")], {2: [new]}))
+        self.assertNotIn("Search daemon (warning)", text)
+
     def test_pagination_and_budget(self):
         api = fixture([run(i) for i in range(101)], {0: [job(1)]})
         ticks = iter([0, 0])
