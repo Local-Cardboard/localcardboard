@@ -133,6 +133,42 @@ describe("theStripped", () => {
   });
 });
 
+const FNV_MASK = (1n << 64n) - 1n;
+
+function fnv1a(text: string): bigint {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & FNV_MASK;
+  }
+  return hash;
+}
+
+const packed = (kind: KeyKind, text: string) =>
+  ((BigInt(kind) << 56n) | (fnv1a(text) & ((1n << 56n) - 1n))).toString();
+
+describe("suggestKey", () => {
+  it("is the kind in the top byte over FNV-1a's low 56 bits", () => {
+    expect(fnv1a("a")).toBe(0xaf63dc4c8601ec8cn);
+    expect(fnv1a("foobar")).toBe(0x85944171f73967e8n);
+    expect(suggestKey(KEY_KIND.trigram, "a")).toBe("460453808145820812");
+    const texts = [
+      ...ENCODED.flat(),
+      "",
+      "é",
+      "z".repeat(200),
+      // Cover every leading-zero padding bucket in the lower 6 decimal digits.
+      "k88922",
+      "k6621",
+      "k235",
+      "k2",
+      "k22",
+    ];
+    for (const kind of Object.values(KEY_KIND)) {
+      for (const text of texts) expect(suggestKey(kind, text)).toBe(packed(kind, text));
+    }
+  });
+});
+
 describe("KeyPostings", () => {
   it("gives each key's pairs in one part, so a hash two texts share groups as one key", () => {
     const postings = new KeyPostings();
@@ -153,6 +189,12 @@ describe("KeyPostings", () => {
     const last = suggestKey(KEY_KIND.wordDelete, "w69999");
     const lastPart = parts.find((candidate) => candidate.keys.includes(last))!;
     expect(lastPart.ids[lastPart.keys.indexOf(last)]).toBe(69_999);
+
+    // Single-part fast path and empty postings yield exact pairs without partitioning.
+    const single = [...postings.parts(100_000)];
+    expect(single).toHaveLength(1);
+    expect(single[0]!.keys).toHaveLength(70_050);
+    expect([...new KeyPostings().parts(100)]).toEqual([]);
   });
 });
 
@@ -218,6 +260,38 @@ describe("nameKeys", () => {
       nameSkeleton: ["jkthmndsklptr"],
       acronym: ["jtms"],
     });
+  });
+
+  it("handles long names (>64 trigrams), non-ASCII fallback, and edge-case spacing", () => {
+    const long = "abcdefghij".repeat(8);
+    const longKeys = keysOf((add) => nameKeys({ folded: long, spaced: long, acronyms: [] }, add));
+    expect(longKeys.trigram).toEqual([
+      "abc",
+      "bcd",
+      "cde",
+      "def",
+      "efg",
+      "fgh",
+      "ghi",
+      "hij",
+      "ija",
+      "jab",
+    ]);
+
+    const accented = keysOf((add) =>
+      nameKeys({ folded: "aéaé", spaced: "aéaé", acronyms: [] }, add),
+    );
+    expect(accented.trigram).toEqual(["aéa", "éaé"]);
+
+    // Trailing or double spaces still match two-word nameDelete semantics.
+    expect(
+      keysOf((add) => nameKeys({ folded: "solring", spaced: "sol  ring", acronyms: [] }, add))
+        .nameDelete,
+    ).toEqual(["olring", "slring", "soring", "soling", "solrng", "solrig", "solrin"]);
+    expect(
+      keysOf((add) => nameKeys({ folded: "solring", spaced: "sol ring ", acronyms: [] }, add))
+        .nameDelete,
+    ).toEqual(["olring", "slring", "soring", "soling", "solrng", "solrig", "solrin"]);
   });
 });
 

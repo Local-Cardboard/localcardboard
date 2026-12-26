@@ -22,7 +22,7 @@ import { z } from "zod";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { BINARY, buildSnapshot } from "@/tools/searchd-snapshot";
-import { connectForImport } from "./client";
+import { connectForImport } from "./import-client";
 import { rows } from "./query";
 import { searchPublication } from "./schema";
 import { DaemonConnection } from "./search/daemon-connection";

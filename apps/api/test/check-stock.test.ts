@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkStock } from "@/tools/check-stock";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import type { ImportDb } from "@/db/staging";

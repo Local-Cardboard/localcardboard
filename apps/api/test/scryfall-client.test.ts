@@ -381,6 +381,34 @@ describe("Scryfall client", () => {
       const client = createHttpClient({ fetch: exact.fetch, sleep: async () => {} });
       await client.download(file, join(dir, "b"), { sha256, maxBytes: 6 });
       expect(await readFile(join(dir, "b"), "utf8")).toBe("abcdef");
+
+      // Multi-chunk stream with uppercase published SHA-256 and empty 0-byte download.
+      const multi = scripted([
+        () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                const enc = new TextEncoder();
+                controller.enqueue(enc.encode("ab"));
+                controller.enqueue(enc.encode("cd"));
+                controller.enqueue(enc.encode("ef"));
+                controller.close();
+              },
+            }),
+          ),
+        () => new Response(new Uint8Array(0)),
+      ]);
+      const multiClient = createHttpClient({ fetch: multi.fetch, sleep: async () => {} });
+      await multiClient.download(file, join(dir, "c"), {
+        sha256: sha256.toUpperCase(),
+        maxBytes: 6,
+      });
+      expect(await readFile(join(dir, "c"), "utf8")).toBe("abcdef");
+      await multiClient.download(file, join(dir, "empty"), {
+        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        maxBytes: 6,
+      });
+      expect((await stat(join(dir, "empty"))).size).toBe(0);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

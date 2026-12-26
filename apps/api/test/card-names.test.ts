@@ -6,8 +6,8 @@ import {
   rebuildCardNameIndex,
   refreshCardNames,
 } from "@/db/card-names";
-import { connectForImport } from "@/db/client";
 import { nameAsMatched, nameAsMatchedText } from "@/db/fold";
+import { connectForImport } from "@/db/import-client";
 import { rows } from "@/db/query";
 import {
   cardNameIndex,

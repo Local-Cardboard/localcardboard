@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { peakMemoryMb, type ImportFlags } from "@/db/import-run";
 import { publishImports } from "@/db/publish-search";
 import type { ImportDb } from "@/db/staging";
