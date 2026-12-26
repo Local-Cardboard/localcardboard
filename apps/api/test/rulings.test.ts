@@ -132,6 +132,19 @@ describe("rulings", () => {
     expect(await load()).toMatchObject({ status: "succeeded", counts: { cardsChanged: 20 } });
   });
 
+  it("counts staged rulings accurately when legacy duplicates meet an odd line", async () => {
+    const { load, nextDay } = fakeRulings([line(BOLT, "2024-01-01", "Bolt."), ...others(20)]);
+    await load();
+    await database.rows(sql`UPDATE card_rulings SET rulings = rulings || rulings`);
+    // BOLT has an odd line so it keeps its stored (duplicated) row in scryfall_ruling_staged,
+    // while the other 20 cards come deduplicated from the file.
+    nextDay([line(BOLT, "someday", "Bad date."), ...others(20)]);
+    expect(await load()).toMatchObject({
+      status: "succeeded",
+      counts: { cards: 21, cardsChanged: 20, oddRecords: [{ id: BOLT }] },
+    });
+  });
+
   it("reads a ruling that holds a line or paragraph separator as it is", async () => {
     await loadPrintings(database, [syntheticPrinting(1)]);
     const text = "One.\u2028Two.\u2029Three.";

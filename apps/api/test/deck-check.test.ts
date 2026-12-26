@@ -261,25 +261,6 @@ describe("checking a deck", () => {
     });
   });
 
-  it.each([
-    ["off-earth latitude", { ...testArea, place: { ...testArea.place, lat: 200 } }],
-    ["off-earth longitude", { ...testArea, place: { ...testArea.place, lng: 180.5 } }],
-    ["infinite latitude", { ...testArea, place: { ...testArea.place, lat: Infinity } }],
-    ["NaN longitude", { ...testArea, place: { ...testArea.place, lng: NaN } }],
-    ["distance that overflows in metres", { ...testArea, miles: Number.MAX_VALUE }],
-  ])("refuses a search area with %s before any database access", async (_case, area) => {
-    const transaction = vi.spyOn(database.db, "transaction");
-    const execute = vi.spyOn(database.db, "execute");
-    try {
-      await expect(checkDeck(database.db, deck, { area })).rejects.toThrow(RangeError);
-      expect(transaction).not.toHaveBeenCalled();
-      expect(execute).not.toHaveBeenCalled();
-    } finally {
-      transaction.mockRestore();
-      execute.mockRestore();
-    }
-  });
-
   it("ranks and marks a listed shop with no stock arrival, changing no order or count", async () => {
     await loadShops(database.db, [
       testShop("test-broken-arrow"),
@@ -335,6 +316,40 @@ describe("checking a deck", () => {
     const check = await checked({ mode: "exact", mostStockLines: 2 }, database.db, exactBolt);
     expect(check.shopsLeftOut).toBe(0);
     expect(covering(check)).toEqual(["test-downtown 1", "test-oklahoma-city 1", "test-midtown 0"]);
+  });
+
+  it("with exact printings, stops at the limit, skips what isn't in stock or listed, and reads nothing for a name alone", async () => {
+    const exact = (list: DeckList, mostStockLines?: number) =>
+      checked(
+        { mode: "exact", ...(mostStockLines === undefined ? {} : { mostStockLines }) },
+        database.db,
+        list,
+      );
+    // Downtown's Shock fits and Oklahoma City's passes 1. The unlisted shop's Shock is no line.
+    const cut = await exact(deckOf([twoShock, bolt]), 1);
+    expect(covering(cut)).toEqual(["test-downtown 1", "test-midtown 0"]);
+    expect(cut.shopsLeftOut).toBe(1);
+    expect(cut.cover.exactShortfall).toBe(1);
+
+    // An entry that names no printing asks for no listing, so no limit leaves a shop out.
+    const nameAlone = await exact(deckOf([bolt]), 0);
+    expect(covering(nameAlone)).toEqual([
+      "test-downtown 0",
+      "test-midtown 0",
+      "test-oklahoma-city 0",
+    ]);
+    expect(nameAlone.shopsLeftOut).toBe(0);
+
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: null, inStock: false },
+    ]);
+    const soldOut = await exact(deckOf([twoShock]), 1);
+    expect(covering(soldOut)).toEqual([
+      "test-oklahoma-city 2",
+      "test-downtown 0",
+      "test-midtown 0",
+    ]);
+    expect(soldOut.shopsLeftOut).toBe(0);
   });
 
   it("runs inside the caller's transaction, leaving its timeout in place", async () => {

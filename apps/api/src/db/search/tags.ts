@@ -50,7 +50,10 @@ function searchedTags(kind: TagKind, term: Term, { hiddenTags, oneCard }: Search
   return sql`WITH RECURSIVE searched_tag (id) AS (
       ${named}
       UNION
-      SELECT unnest(${tag.childIds}) FROM ${tag} JOIN searched_tag ON ${tag.id} = searched_tag.id
+      SELECT child.id
+      FROM searched_tag
+      CROSS JOIN LATERAL (SELECT ${tag.childIds} FROM ${tag} WHERE ${tag.id} = searched_tag.id LIMIT 1) AS t
+      CROSS JOIN LATERAL unnest(t.child_ids) AS child (id)
     )
     SELECT id FROM searched_tag WHERE ${shown}`;
 }
@@ -67,36 +70,50 @@ export function cardTaggings(
   terms: readonly Term[],
   { hiddenTags, oneCard }: SearchContext,
 ): SQL | undefined {
-  const named = (["function", "art"] as const).flatMap((kind) => {
+  if (!oneCard) return undefined;
+  const named: SQL[] = [];
+  let hasFunction = false;
+  let hasArt = false;
+  for (const kind of ["function", "art"] as const) {
     const asked = terms.filter((term) => term.word === kind && term.treatment.kind === "searched");
-    if (asked.length === 0) return [];
+    if (asked.length === 0) continue;
+    if (kind === "function") hasFunction = true;
+    else hasArt = true;
     const typed = sql.join(
       [...new Set(asked.map(({ value }) => value))].map((value) => sql`${value}::text`),
       sql`, `,
     );
     const names = sql`ARRAY(SELECT ${squashed(sql`name`)} FROM unnest(ARRAY[${typed}]) AS name)`;
-    return [sql`(${tag.kind} = ${kind} AND ${tag.squashedNames} && ${names})`];
-  });
-  if (!oneCard || named.length === 0) return undefined;
+    named.push(sql`(${tag.kind} = ${kind} AND ${tag.squashedNames} && ${names})`);
+  }
+  if (named.length === 0) return undefined;
   const reached = sql`SELECT id FROM searched_tag WHERE ${notHidden(sql`id`, hiddenTags)}`;
+  const branches: SQL[] = [];
+  if (hasFunction) {
+    branches.push(sql`
+      SELECT ${tagging.tagId}, ${tagging.oracleId}, NULL::uuid AS illustration_id FROM ${tagging}
+      WHERE ${tagging.tagId} = ANY(ARRAY(${reached})) AND ${tagging.oracleId} IS NOT NULL
+        AND (${tagging.oracleId} IN (SELECT ${cardPrinting.oracleId} FROM ${cardPrinting})) IS TRUE`);
+  }
+  if (hasArt) {
+    branches.push(sql`
+      SELECT ${tagging.tagId}, NULL::uuid AS oracle_id, ${tagging.illustrationId} FROM ${tagging}
+      WHERE ${tagging.tagId} = ANY(ARRAY(${reached})) AND ${tagging.illustrationId} IS NOT NULL
+        AND (${tagging.illustrationId} IN (
+          SELECT unnest(${cardPrinting.illustrationIds}) FROM ${cardPrinting})) IS TRUE`);
+  }
   return sql`WITH RECURSIVE searched_tag (named_id, id) AS (
       SELECT ${tag.id}, ${tag.id} FROM ${tag}
       WHERE (${sql.join(named, sql` OR `)}) AND ${notHidden(tag.id, hiddenTags)}
       UNION
-      SELECT searched_tag.named_id, unnest(${tag.childIds})
-      FROM ${tag} JOIN searched_tag ON ${tag.id} = searched_tag.id
+      SELECT searched_tag.named_id, child.id
+      FROM searched_tag
+      CROSS JOIN LATERAL (SELECT ${tag.childIds} FROM ${tag} WHERE ${tag.id} = searched_tag.id LIMIT 1) AS t
+      CROSS JOIN LATERAL unnest(t.child_ids) AS child (id)
     )
     SELECT DISTINCT searched_tag.named_id AS tag_id, of_card.oracle_id, of_card.illustration_id
-    FROM (
-      SELECT ${tagging.tagId}, ${tagging.oracleId}, NULL::uuid AS illustration_id FROM ${tagging}
-      WHERE ${tagging.tagId} = ANY(ARRAY(${reached})) AND ${tagging.oracleId} IS NOT NULL
-        AND (${tagging.oracleId} IN (SELECT ${cardPrinting.oracleId} FROM ${cardPrinting})) IS TRUE
-      UNION ALL
-      SELECT ${tagging.tagId}, NULL, ${tagging.illustrationId} FROM ${tagging}
-      WHERE ${tagging.tagId} = ANY(ARRAY(${reached})) AND ${tagging.illustrationId} IS NOT NULL
-        AND (${tagging.illustrationId} IN (
-          SELECT unnest(${cardPrinting.illustrationIds}) FROM ${cardPrinting})) IS TRUE
-    ) AS of_card JOIN searched_tag ON searched_tag.id = of_card.tag_id`;
+    FROM (${sql.join(branches, sql` UNION ALL `)}) AS of_card
+    JOIN searched_tag ON searched_tag.id = of_card.tag_id`;
 }
 
 // The IDs of the tags of `kind` the term's value names (#120): those with a slug, label

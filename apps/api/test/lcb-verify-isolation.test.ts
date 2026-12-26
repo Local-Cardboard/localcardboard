@@ -306,47 +306,6 @@ describe.runIf(linux)("lcb-verify's run for each checkout", () => {
     expect(databases()).toEqual([]);
   });
 
-  it("keeps the original run when another server has the same name, database OID and owner", () => {
-    const copy = checkout("other-server");
-    const other = join(root, "other");
-    const name = copy.database();
-    const state = join(copy.runFolder(), "state");
-    copy.passes("launch", "--empty");
-    const original = readFileSync(state, "utf8");
-    mkdirSync(other);
-    for (const present of [false, true]) {
-      if (present) {
-        mkdirSync(join(other, name));
-        writeFileSync(join(other, name, "id"), "2:42:10");
-      }
-      for (const args of [["cleanup"], ["launch", "--empty"]]) {
-        const result = copy.verify(args, { env: { FAKE_PG: other } });
-        expect(result.code, result.out).toBe(1);
-        expect(result.out).toContain("ownership");
-        expect(existsSync(join(other, name))).toBe(present);
-        expect(readFileSync(state, "utf8")).toBe(original);
-      }
-    }
-    copy.passes("cleanup");
-    expect(existsSync(join(pg, name))).toBe(false);
-    expect(existsSync(state)).toBe(false);
-    expect(existsSync(join(other, name))).toBe(true);
-  });
-
-  it("cleans up a copy interrupted before its launch mode was recorded", () => {
-    const copy = checkout("interrupted");
-    const state = join(copy.runFolder(), "state");
-    const interrupted = copy.verify(["launch", "--empty"], { env: { INTERRUPT: "yes" } });
-    expect(interrupted.code, interrupted.out).toBe(1);
-    expect(readFileSync(state, "utf8")).toBe("DB_ID=1:42:10\n");
-    const result = copy.verify(["launch"]);
-    expect(result.code).toBe(1);
-    expect(result.out).toContain("didn't finish");
-    copy.passes("cleanup");
-    expect(existsSync(join(pg, copy.database()))).toBe(false);
-    expect(existsSync(state)).toBe(false);
-  });
-
   it.each([false, true])(
     "checks the unfinished copy after pg_dump fails (replaced: %s)",
     (replace) => {

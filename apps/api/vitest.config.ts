@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { workerBudgetFor } from "./test/local-postgres-workers.js";
+import SlowFilesFirst from "./test/slow-files-first.js";
 import { chooseTestDatabase, LOCAL_SOCKET } from "./test/test-database.js";
 
 const configDir = fileURLToPath(new URL(".", import.meta.url));
@@ -22,9 +23,9 @@ export default defineConfig(async () => {
       // file restores what it stubs, patches or opens. On PGlite that also lets a worker
       // reuse one booted, migrated instance across files (test/db.ts). A new shuffled
       // order each run shows a file that leaks; --sequence.seed=<the printed seed> repeats
-      // that order.
+      // that order. The few slowest files start first (test/slow-files-first.ts).
       isolate: false,
-      sequence: { shuffle: true },
+      sequence: { shuffle: true, sequencer: SlowFilesFirst },
       // Vitest's own 5 s is too short for some proofs at full bounds.
       testTimeout: process.env.LCB_PROOFS === "full" ? 60_000 : 5_000,
       // Starting PGlite with PostGIS takes several seconds.

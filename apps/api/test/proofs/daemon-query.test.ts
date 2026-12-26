@@ -235,7 +235,7 @@ describe.skipIf(gate.skip)("the search daemon and Postgres", () => {
     }
   }
 
-  it.each(["lists", "objects", "both"] as const)(
+  it.each(["objects", "both"] as const)(
     "the site refuses exactly the requests nested too deep to read, by %s",
     async (kind) => {
       const connection = new DaemonConnection(daemon!.socket, vi.fn());

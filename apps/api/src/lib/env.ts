@@ -19,7 +19,7 @@ export function getDatabaseUrl(env: Record<string, string | undefined> = process
   return result.data;
 }
 
-const DEFAULT_POOL_MAX = 1;
+const DEFAULT_POOL_MAX = 4;
 
 export function getDatabasePoolMax(env: Record<string, string | undefined> = process.env): number {
   const value = env.DATABASE_POOL_MAX;

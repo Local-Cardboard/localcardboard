@@ -1,7 +1,9 @@
+pub mod arts;
 pub mod bits;
 pub mod decimal;
 pub mod eval;
 pub mod matcher;
+pub mod mem_index;
 pub mod name_index;
 pub mod ops;
 pub mod results;
@@ -326,6 +328,9 @@ pub fn number(v: Option<&Value>) -> Res<f64> {
         _ => fail("number missing"),
     }
 }
+
+#[cfg(test)]
+mod fast_path_fuzz;
 
 #[cfg(test)]
 mod properties;

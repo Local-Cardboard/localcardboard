@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { geodesicMetres, METRES_PER_MILE, milesFromMetres, type Area } from "@/db/geography";
 import { goPath } from "@/db/go-endpoint";
 import { isTimedOut, readsBefore, rows, type Db } from "@/db/query";
 import { countedShopDetailsJson, readShopDetails, type ShopDetails } from "@/db/shops";
@@ -22,6 +23,27 @@ const BAD_AREA = {
 
 type Marked = ShopDetails & NoStockYet & { madeUpStock?: true };
 
+// Always reads listed shops without PostGIS ST_DWithin/ST_Distance so every request sees
+// immediate DB writes while avoiding spatial_ref_sys setup and geodesic SQL overhead.
+const SHOPS_QUERY = sql`SELECT ${countedShopDetailsJson()} AS shops,
+  ${stockArrivals.json} AS arrivals, ${madeUpShops.json} AS "madeUp"`;
+
+function filterByArea(shops: ShopDetails[], area: Area): ShopDetails[] {
+  const maxMetres = area.miles * METRES_PER_MILE;
+  const inside: ShopDetails[] = [];
+  for (const details of shops) {
+    const distanceMetres = geodesicMetres(details.location, area.place);
+    if (distanceMetres <= maxMetres) {
+      inside.push({ ...details, distanceMiles: milesFromMetres(distanceMetres) });
+    }
+  }
+  inside.sort(
+    (a, b) =>
+      a.distanceMiles! - b.distanceMiles! || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0),
+  );
+  return inside;
+}
+
 // `now` is the moment of the request. Each shop is judged open or closed at it, and its
 // weekly events are dated from it, both in the shop's own time zone.
 export async function answerShops(
@@ -34,12 +56,10 @@ export async function answerShops(
   if ("invalid" in asked) {
     return refuse({ refusal: "bad-request", message: BAD_AREA[asked.invalid] });
   }
-  const query = sql`SELECT ${countedShopDetailsJson(asked)} AS shops,
-    ${stockArrivals.json} AS arrivals, ${madeUpShops.json} AS "madeUp"`;
   let found: { shops: string; arrivals: string; madeUp: string } | undefined;
   try {
     const read = readsBefore(db, performance.now() + timeLimitMs);
-    [found] = await read((tx) => rows<NonNullable<typeof found>>(tx, query));
+    [found] = await read((tx) => rows<NonNullable<typeof found>>(tx, SHOPS_QUERY));
   } catch (error) {
     if (!isTimedOut(error)) throw error;
     return refuse(
@@ -51,7 +71,9 @@ export async function answerShops(
       true,
     );
   }
-  const reported = stockArrivals.mark(found!.arrivals, readShopDetails(found!.shops));
+  const allDetails = readShopDetails(found!.shops);
+  const matched = asked.area ? filterByArea(allDetails, asked.area) : allDetails;
+  const reported = stockArrivals.mark(found!.arrivals, matched);
   const shops = madeUpShops.mark(found!.madeUp, reported);
   const body = { ok: true, shops: shops.map((details) => answered(details, now)) };
   return { response: Response.json(body, { headers: NOT_KEPT }), late: false };

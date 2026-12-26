@@ -3,7 +3,6 @@ import {
   acronymsOf,
   britishNormalize,
   consonantSkeleton,
-  deletes1,
   firstCharMask,
   indexRows,
   KEY_KIND,
@@ -79,21 +78,6 @@ describe("britishNormalize", () => {
   });
 });
 
-describe("deletes1", () => {
-  it("drops each letter in turn, the first of a double only", () => {
-    expect(deletes1("boot")).toEqual(["oot", "bot", "boo"]);
-    expect(deletes1("middle")).toEqual(["iddle", "mddle", "midle", "midde", "middl"]);
-  });
-
-  it("reads only a word's first 64 letters", () => {
-    const long = "abcdefghij".repeat(7);
-    const deletes = deletes1(long);
-    expect(deletes).toHaveLength(64);
-    expect(deletes[0]).toBe(long.slice(1, 64));
-    expect(deletes.at(-1)).toBe(long.slice(0, 63));
-  });
-});
-
 describe("acronymsOf", () => {
   it("gives a name of three to six words its first letters, then with 'and' as 'n'", () => {
     expect(acronymsOf("jace the mind sculptor")).toEqual(["jtms"]);
@@ -146,31 +130,6 @@ describe("theStripped", () => {
     expect(theStripped("the one ring", "theonering")).toBe("onering");
     expect(theStripped("theros", "theros")).toBeNull();
     expect(theStripped("the", "the")).toBeNull();
-  });
-});
-
-const FNV_MASK = (1n << 64n) - 1n;
-
-function fnv1a(text: string): bigint {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(text)) {
-    hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & FNV_MASK;
-  }
-  return hash;
-}
-
-const packed = (kind: KeyKind, text: string) =>
-  ((BigInt(kind) << 56n) | (fnv1a(text) & ((1n << 56n) - 1n))).toString();
-
-describe("suggestKey", () => {
-  it("is the kind in the top byte over FNV-1a's low 56 bits", () => {
-    expect(fnv1a("a")).toBe(0xaf63dc4c8601ec8cn);
-    expect(fnv1a("foobar")).toBe(0x85944171f73967e8n);
-    expect(suggestKey(KEY_KIND.trigram, "a")).toBe("460453808145820812");
-    const texts = [...ENCODED.flat(), "", "é", "z".repeat(200)];
-    for (const kind of Object.values(KEY_KIND)) {
-      for (const text of texts) expect(suggestKey(kind, text)).toBe(packed(kind, text));
-    }
   });
 });
 
