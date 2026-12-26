@@ -10,9 +10,11 @@ use super::matcher::{Matcher, matches, matches_raw};
 use super::ops::{
     Against, By, Cmp, LangFilter, MANA_CAP, NumCol, ORACLE_TEXT, Op, Side, colour_bit,
 };
-use super::results::shop_rows;
+use super::results::shop_rows_disjoint;
 use super::texts::{Texts, Trigrams};
-use super::{Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, and3, fail, get, ones, or3, set, tri};
+use super::{
+    Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, and3, fail, get, ones, ones_below, or3, set, tri,
+};
 use crate::layout::{
     COLOUR_MASKS, CardIndex, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, LineIndex, PRICE_STEPS,
     StockView,
@@ -141,21 +143,45 @@ impl Values<'_> {
     }
 }
 
+fn pt_value(q: &Q<'_>, i: usize) -> f64 {
+    let c = q.c;
+    let (pw, tu) = (q.ntuple(c.p_f_pow[i]), q.ntuple(c.p_f_tou[i]));
+    let at = |v: &[f64], k: usize| v.get(k).copied().unwrap_or(f64::NAN);
+    let own = at(pw, 0) + at(tu, 0);
+    let first = at(pw, 1) + at(tu, 1);
+    if own.is_nan() { first } else { own }
+}
+
 fn side_values<'a>(q: &Q<'a>, side: Side, i: usize) -> Values<'a> {
     let c = q.c;
     match side {
-        Side::Pt => {
-            let (pw, tu) = (q.ntuple(c.p_f_pow[i]), q.ntuple(c.p_f_tou[i]));
-            let at = |v: &[f64], k: usize| v.get(k).copied().unwrap_or(f64::NAN);
-            let own = at(pw, 0) + at(tu, 0);
-            let first = at(pw, 1) + at(tu, 1);
-            Values::One(if own.is_nan() { first } else { own })
-        }
+        Side::Pt => Values::One(pt_value(q, i)),
         Side::Pow => Values::Many(q.ntuple(c.p_f_pow[i])),
         Side::Tou => Values::Many(q.ntuple(c.p_f_tou[i])),
         Side::Loy => Values::Many(q.ntuple(c.p_f_loy[i])),
         Side::Mv => Values::Many(q.ntuple(c.p_f_mv[i])),
     }
+}
+
+fn ntup_exact<'a>(q: &Q<'a>) -> &'a [ExactNumber] {
+    q.loaded.ntup_exact.get_or_init(|| {
+        q.c.ntup_items
+            .iter()
+            .copied()
+            .map(ExactNumber::of_f64)
+            .collect()
+    })
+}
+
+#[inline]
+fn stat_column<'a>(c: &crate::layout::CardView<'a>, stat: Side) -> Option<&'a [i32]> {
+    Some(match stat {
+        Side::Pow => c.p_f_pow,
+        Side::Tou => c.p_f_tou,
+        Side::Loy => c.p_f_loy,
+        Side::Mv => c.p_f_mv,
+        Side::Pt => return None,
+    })
 }
 
 fn some_vs_stat(q: &Q, cmp: Cmp, stat: Side, i: usize, v: f64) -> bool {
@@ -175,18 +201,201 @@ fn compare(q: &Q, by: &By, i: usize, v: Option<f64>) -> u8 {
     }
 }
 
-fn compare_cents(q: &Q, by: &By, i: usize, cents: i64) -> u8 {
-    if cents < 0 {
-        return F;
+const CENTS_MAX_U: u64 = (i64::MAX as u64) + 1;
+
+/// Precomputed per-`ntup` predicate for comparing a non-negative `i64` price in cents
+/// against a stat tuple (`Mv`, `Pow`, `Tou`, `Loy`).
+#[derive(Clone, Copy)]
+enum TupleCentsPred {
+    /// `0 <= c < limit` (since negative `i64 as u64 >= CENTS_MAX_U >= limit`).
+    Below(u64),
+    /// `lo <= c <= i64::MAX`, checked as `(c as u64).wrapping_sub(lo) < CENTS_MAX_U - lo`.
+    AtLeast(u64),
+    /// Exact match on one value (`0..CENTS_MAX_U`), or `u64::MAX` for never.
+    Only(u64),
+    /// Any `c >= 0` except `skip` (`u64::MAX` means no skip, i.e., every `c >= 0`).
+    AllExcept(u64),
+    /// Multi-face `=` fallback to slice scan.
+    Slice,
+}
+
+impl TupleCentsPred {
+    fn of(cmp: Cmp, stats: &[ExactNumber]) -> TupleCentsPred {
+        match cmp {
+            Cmp::Lt => {
+                let hi = stats
+                    .iter()
+                    .filter_map(ExactNumber::cents_cuts)
+                    .map(|(eq, _)| eq)
+                    .max()
+                    .unwrap_or(0);
+                TupleCentsPred::Below(hi)
+            }
+            Cmp::Le => {
+                let hi = stats
+                    .iter()
+                    .filter_map(ExactNumber::cents_cuts)
+                    .map(|(_, gt)| gt)
+                    .max()
+                    .unwrap_or(0);
+                TupleCentsPred::Below(hi)
+            }
+            Cmp::Ge => {
+                let lo = stats
+                    .iter()
+                    .filter_map(ExactNumber::cents_cuts)
+                    .map(|(eq, _)| eq)
+                    .min()
+                    .unwrap_or(CENTS_MAX_U);
+                TupleCentsPred::AtLeast(lo)
+            }
+            Cmp::Gt => {
+                let lo = stats
+                    .iter()
+                    .filter_map(ExactNumber::cents_cuts)
+                    .map(|(_, gt)| gt)
+                    .min()
+                    .unwrap_or(CENTS_MAX_U);
+                TupleCentsPred::AtLeast(lo)
+            }
+            Cmp::Eq => {
+                let mut found: Option<u64> = None;
+                for (eq, gt) in stats.iter().filter_map(ExactNumber::cents_cuts) {
+                    if eq < gt {
+                        match found {
+                            None => found = Some(eq),
+                            Some(prev) if prev == eq => {}
+                            Some(_) => return TupleCentsPred::Slice,
+                        }
+                    }
+                }
+                TupleCentsPred::Only(found.unwrap_or(u64::MAX))
+            }
+            Cmp::Ne => {
+                let mut saw_any = false;
+                let mut common_eq: Option<Option<u64>> = None;
+                for (eq, gt) in stats.iter().filter_map(ExactNumber::cents_cuts) {
+                    saw_any = true;
+                    let this_eq = (eq < gt).then_some(eq);
+                    common_eq = Some(match common_eq {
+                        None => this_eq,
+                        Some(prev) if prev == this_eq => prev,
+                        Some(_) => None,
+                    });
+                }
+                if !saw_any {
+                    return TupleCentsPred::Below(0);
+                }
+                match common_eq.flatten() {
+                    Some(v) => TupleCentsPred::AllExcept(v),
+                    None => TupleCentsPred::AllExcept(u64::MAX),
+                }
+            }
+        }
     }
-    let holds = |n: ExactNumber| n.cmp_cents(cents).is_some_and(|o| by.cmp.test_ord(o));
-    tri(match by.against {
-        Against::Number(n) => holds(n),
-        Against::Stat(stat) => side_values(q, stat, i)
-            .as_slice()
+
+    #[inline(always)]
+    fn test(self, cents: i64, cmp: Cmp, stats: &[ExactNumber]) -> bool {
+        let u = cents as u64;
+        match self {
+            TupleCentsPred::Below(limit) => u < limit,
+            TupleCentsPred::AtLeast(lo) => u.wrapping_sub(lo) < CENTS_MAX_U - lo,
+            TupleCentsPred::Only(v) => u < CENTS_MAX_U && u == v,
+            TupleCentsPred::AllExcept(skip) => u < CENTS_MAX_U && u != skip,
+            TupleCentsPred::Slice => cents_match_slice(cmp, stats, cents),
+        }
+    }
+}
+
+fn build_tuple_preds(q: &Q, cmp: Cmp) -> Vec<TupleCentsPred> {
+    let exact = ntup_exact(q);
+    let off = q.c.ntup_off;
+    let count = off.len().saturating_sub(1);
+    (0..count)
+        .map(|t| TupleCentsPred::of(cmp, &exact[off[t] as usize..off[t + 1] as usize]))
+        .collect()
+}
+
+/// Evaluates `cents` against a stat column using precomputed per-tuple cutoffs, across every
+/// printing `0..n` in word order (for fast dense scans).
+fn eval_price_vs_stat_col(
+    q: &Q,
+    col: &[i32],
+    prices: &[i64],
+    cmp: Cmp,
+    preds: &[TupleCentsPred],
+) -> Bits {
+    let exact = ntup_exact(q);
+    let off = q.c.ntup_off;
+    let mut out = vec![0u64; q.w];
+    match cmp {
+        Cmp::Lt | Cmp::Le => {
+            let limits: Vec<u64> = preds
+                .iter()
+                .map(|p| match *p {
+                    TupleCentsPred::Below(limit) => limit,
+                    _ => unreachable!(),
+                })
+                .collect();
+            for (w, (p_chunk, t_chunk)) in prices.chunks(64).zip(col.chunks(64)).enumerate() {
+                let mut word = 0u64;
+                for (bit, (&cents, &t)) in p_chunk.iter().zip(t_chunk).enumerate() {
+                    if t >= 0 && (cents as u64) < limits[t as usize] {
+                        word |= 1u64 << bit;
+                    }
+                }
+                out[w] = word;
+            }
+        }
+        Cmp::Ge | Cmp::Gt => {
+            let los: Vec<u64> = preds
+                .iter()
+                .map(|p| match *p {
+                    TupleCentsPred::AtLeast(lo) => lo,
+                    _ => unreachable!(),
+                })
+                .collect();
+            for (w, (p_chunk, t_chunk)) in prices.chunks(64).zip(col.chunks(64)).enumerate() {
+                let mut word = 0u64;
+                for (bit, (&cents, &t)) in p_chunk.iter().zip(t_chunk).enumerate() {
+                    if t >= 0 {
+                        let lo = los[t as usize];
+                        if (cents as u64).wrapping_sub(lo) < CENTS_MAX_U - lo {
+                            word |= 1u64 << bit;
+                        }
+                    }
+                }
+                out[w] = word;
+            }
+        }
+        _ => {
+            for (w, (p_chunk, t_chunk)) in prices.chunks(64).zip(col.chunks(64)).enumerate() {
+                let mut word = 0u64;
+                for (bit, (&cents, &t)) in p_chunk.iter().zip(t_chunk).enumerate() {
+                    if t >= 0 {
+                        let tu = t as usize;
+                        if preds[tu].test(
+                            cents,
+                            cmp,
+                            &exact[off[tu] as usize..off[tu + 1] as usize],
+                        ) {
+                            word |= 1u64 << bit;
+                        }
+                    }
+                }
+                out[w] = word;
+            }
+        }
+    }
+    out
+}
+
+#[inline]
+fn cents_match_slice(cmp: Cmp, stats: &[ExactNumber], cents: i64) -> bool {
+    cents >= 0
+        && stats
             .iter()
-            .any(|&o| holds(ExactNumber::of_f64(o))),
-    })
+            .any(|n| n.cmp_cents(cents).is_some_and(|o| cmp.test_ord(o)))
 }
 
 /// Counts the braced symbols holding one of the colours in `mask`, as Postgres's
@@ -1092,9 +1301,50 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             let found = comparing(*cmp, 0, turns, |from, to| bits::within(col, from, to));
             Cow::Owned(rows_that(found, dom, want))
         }
-        Op::Price { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(compare_cents(q, by, i, col[i]))
-        })?),
+        Op::Price {
+            col,
+            by:
+                By {
+                    cmp,
+                    against: Against::Stat(stat),
+                },
+        } => {
+            if let Some(stat_col) = stat_column(c, *stat) {
+                let preds = build_tuple_preds(q, *cmp);
+                if broad(q, dom) {
+                    q.clock.check()?;
+                    let found = eval_price_vs_stat_col(q, stat_col, col, *cmp, &preds);
+                    Cow::Owned(rows_that(found, dom, want))
+                } else {
+                    let exact = ntup_exact(q);
+                    Cow::Owned(each(w, end, dom, want, |i| {
+                        let cents = col[i];
+                        if cents < 0 {
+                            return Ok(F);
+                        }
+                        let t = stat_col[i];
+                        if t < 0 {
+                            return Ok(F);
+                        }
+                        let tu = t as usize;
+                        Ok(tri(preds[tu].test(
+                            cents,
+                            *cmp,
+                            &exact[c.ntup_off[tu] as usize..c.ntup_off[tu + 1] as usize],
+                        )))
+                    })?)
+                }
+            } else {
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    let cents = col[i];
+                    if cents < 0 {
+                        return Ok(F);
+                    }
+                    let n = ExactNumber::of_f64(pt_value(q, i));
+                    Ok(tri(n.cmp_cents(cents).is_some_and(|o| cmp.test_ord(o))))
+                })?)
+            }
+        }
         Op::OracleId(want_id) => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(tri(c.p_oracle_null[i] == 0
                 && want_id.is_some_and(|u| {
@@ -1246,7 +1496,9 @@ pub fn eval_pair_op<'a>(
         Op::PLang(LangFilter::Known(lang)) => return Ok(term(LineIndex::Langs, *lang as usize)),
         Op::PFinish(bit) => return Ok(term(LineIndex::Finishes, usize::from(*bit))),
         Op::PShop(shops) => {
-            let lines = shop_rows(s.stock_shop_bits, q.wl, shops);
+            let lines = shop_rows_disjoint(s.stock_shop_bits, q.wl, shops, || {
+                Cow::Owned(ones_below(q.loaded.lines))
+            });
             return Ok(if want {
                 lines
             } else {
@@ -1280,17 +1532,238 @@ pub fn eval_pair_op<'a>(
         Op::PUsd(by) => by,
         _ => return fail("a printing op on the pair side"),
     };
-    let lines = each(q.wl, q.clock.deadline(), ldom, want, |l| {
-        let i = s.stock_printing[l] as usize;
-        let cents = match (op, s.stock_finish[l]) {
-            (Op::PShopPrice(_), _) => s.stock_price_cents[l],
-            (_, FINISH_NONFOIL) => c.p_price_nonfoil[i],
-            (_, FINISH_FOIL) => c.p_price_foil[i],
-            (_, FINISH_ETCHED) => c.p_price_etched[i],
-            _ => -1,
-        };
-        Ok(compare_cents(q, by, i, cents))
-    });
+    let Against::Stat(stat) = by.against else {
+        unreachable!("number comparisons are handled above");
+    };
+    let cmp = by.cmp;
+    let exact = ntup_exact(q);
+    let col = stat_column(c, stat);
+    let lines = match op {
+        Op::PShopPrice(_) => match col {
+            Some(col) => {
+                let preds = build_tuple_preds(q, cmp);
+                match cmp {
+                    Cmp::Lt | Cmp::Le => {
+                        let limits: Vec<u64> = preds
+                            .iter()
+                            .map(|p| match *p {
+                                TupleCentsPred::Below(limit) => limit,
+                                _ => unreachable!(),
+                            })
+                            .collect();
+                        let deadline = q.clock.deadline();
+                        let mut out = vec![0u64; q.wl];
+                        for (w, &dom_word) in ldom.iter().enumerate() {
+                            if w % WORDS_A_LOOK == WORDS_A_LOOK - 1 && Instant::now() > deadline {
+                                return Err(Stop::TimedOut);
+                            }
+                            if dom_word == 0 {
+                                continue;
+                            }
+                            let base = w << 6;
+                            let end_l = (base + 64).min(q.loaded.lines);
+                            let mut acc = 0u64;
+                            if dom_word == u64::MAX && end_l == base + 64 {
+                                let p_slice = &s.stock_price_cents[base..end_l];
+                                let pr_slice = &s.stock_printing[base..end_l];
+                                for bit in 0..64 {
+                                    let cents = p_slice[bit];
+                                    if cents >= 0 {
+                                        let t = col[pr_slice[bit] as usize];
+                                        if t >= 0 && (cents as u64) < limits[t as usize] {
+                                            acc |= 1u64 << bit;
+                                        }
+                                    }
+                                }
+                                out[w] = if want { acc } else { !acc };
+                            } else {
+                                let mut m = dom_word;
+                                while m != 0 {
+                                    let low = m.isolate_lowest_one();
+                                    let l = base | m.trailing_zeros() as usize;
+                                    m ^= low;
+                                    let cents = s.stock_price_cents[l];
+                                    let hit = cents >= 0 && {
+                                        let t = col[s.stock_printing[l] as usize];
+                                        t >= 0 && (cents as u64) < limits[t as usize]
+                                    };
+                                    if hit == want {
+                                        acc |= low;
+                                    }
+                                }
+                                out[w] = acc;
+                            }
+                        }
+                        Ok(out)
+                    }
+                    Cmp::Ge | Cmp::Gt => {
+                        let los: Vec<u64> = preds
+                            .iter()
+                            .map(|p| match *p {
+                                TupleCentsPred::AtLeast(lo) => lo,
+                                _ => unreachable!(),
+                            })
+                            .collect();
+                        let deadline = q.clock.deadline();
+                        let mut out = vec![0u64; q.wl];
+                        for (w, &dom_word) in ldom.iter().enumerate() {
+                            if w % WORDS_A_LOOK == WORDS_A_LOOK - 1 && Instant::now() > deadline {
+                                return Err(Stop::TimedOut);
+                            }
+                            if dom_word == 0 {
+                                continue;
+                            }
+                            let base = w << 6;
+                            let end_l = (base + 64).min(q.loaded.lines);
+                            let mut acc = 0u64;
+                            if dom_word == u64::MAX && end_l == base + 64 {
+                                let p_slice = &s.stock_price_cents[base..end_l];
+                                let pr_slice = &s.stock_printing[base..end_l];
+                                for bit in 0..64 {
+                                    let cents = p_slice[bit];
+                                    if cents >= 0 {
+                                        let t = col[pr_slice[bit] as usize];
+                                        if t >= 0 {
+                                            let lo = los[t as usize];
+                                            if (cents as u64).wrapping_sub(lo) < CENTS_MAX_U - lo {
+                                                acc |= 1u64 << bit;
+                                            }
+                                        }
+                                    }
+                                }
+                                out[w] = if want { acc } else { !acc };
+                            } else {
+                                let mut m = dom_word;
+                                while m != 0 {
+                                    let low = m.isolate_lowest_one();
+                                    let l = base | m.trailing_zeros() as usize;
+                                    m ^= low;
+                                    let cents = s.stock_price_cents[l];
+                                    let hit = cents >= 0 && {
+                                        let t = col[s.stock_printing[l] as usize];
+                                        t >= 0 && {
+                                            let lo = los[t as usize];
+                                            (cents as u64).wrapping_sub(lo) < CENTS_MAX_U - lo
+                                        }
+                                    };
+                                    if hit == want {
+                                        acc |= low;
+                                    }
+                                }
+                                out[w] = acc;
+                            }
+                        }
+                        Ok(out)
+                    }
+                    _ => each(q.wl, q.clock.deadline(), ldom, want, |l| {
+                        let cents = s.stock_price_cents[l];
+                        if cents < 0 {
+                            return Ok(F);
+                        }
+                        let t = col[s.stock_printing[l] as usize];
+                        if t < 0 {
+                            return Ok(F);
+                        }
+                        let tu = t as usize;
+                        Ok(tri(preds[tu].test(
+                            cents,
+                            cmp,
+                            &exact[c.ntup_off[tu] as usize..c.ntup_off[tu + 1] as usize],
+                        )))
+                    }),
+                }
+            }
+            None => {
+                let mut last_i = usize::MAX;
+                let mut last_n = ExactNumber::of_f64(f64::NAN);
+                each(q.wl, q.clock.deadline(), ldom, want, |l| {
+                    let cents = s.stock_price_cents[l];
+                    if cents < 0 {
+                        return Ok(F);
+                    }
+                    let i = s.stock_printing[l] as usize;
+                    if i != last_i {
+                        last_i = i;
+                        last_n = ExactNumber::of_f64(pt_value(q, i));
+                    }
+                    Ok(tri(last_n
+                        .cmp_cents(cents)
+                        .is_some_and(|o| cmp.test_ord(o))))
+                })
+            }
+        },
+        Op::PUsd(_) => {
+            if let Some(col) = col
+                && bits::count(ldom) > q.n / 4
+            {
+                q.clock.check()?;
+                let preds = build_tuple_preds(q, cmp);
+                let of = &q.loaded.lines_by_printing;
+                let postings = s.postings();
+                let finish_base = postings.terms(LineIndex::Finishes as usize).start;
+                let mut matched = vec![0u64; q.wl];
+                for (finish_bit, prices) in [
+                    (FINISH_NONFOIL, c.p_price_nonfoil),
+                    (FINISH_FOIL, c.p_price_foil),
+                    (FINISH_ETCHED, c.p_price_etched),
+                ] {
+                    let pr = eval_price_vs_stat_col(q, col, prices, cmp, &preds);
+                    if pr.iter().all(|&w| w == 0) {
+                        continue;
+                    }
+                    let lines_for_pr = of.lines(s, &pr);
+                    let fin_lines = postings.any([finish_base + usize::from(finish_bit)]);
+                    for ((m, &lp), &fl) in
+                        matched.iter_mut().zip(&lines_for_pr).zip(fin_lines.iter())
+                    {
+                        *m |= lp & fl;
+                    }
+                }
+                return Ok(if want {
+                    Cow::Owned(matched)
+                } else {
+                    without(ldom, &matched).into()
+                });
+            }
+            let preds = col.map(|_| build_tuple_preds(q, cmp));
+            let mut last_i = usize::MAX;
+            let mut last_ok = [false; 3];
+            each(q.wl, q.clock.deadline(), ldom, want, |l| {
+                let i = s.stock_printing[l] as usize;
+                if i != last_i {
+                    last_i = i;
+                    let prices = [c.p_price_nonfoil[i], c.p_price_foil[i], c.p_price_etched[i]];
+                    last_ok = match (col, &preds) {
+                        (Some(col), Some(preds)) => {
+                            let t = col[i];
+                            if t < 0 {
+                                [false; 3]
+                            } else {
+                                let tu = t as usize;
+                                let stats =
+                                    &exact[c.ntup_off[tu] as usize..c.ntup_off[tu + 1] as usize];
+                                let pred = preds[tu];
+                                prices.map(|cents| pred.test(cents, cmp, stats))
+                            }
+                        }
+                        _ => {
+                            let n = ExactNumber::of_f64(pt_value(q, i));
+                            prices.map(|cents| {
+                                cents >= 0 && n.cmp_cents(cents).is_some_and(|o| cmp.test_ord(o))
+                            })
+                        }
+                    };
+                }
+                Ok(tri(match s.stock_finish[l] {
+                    FINISH_NONFOIL => last_ok[0],
+                    FINISH_FOIL => last_ok[1],
+                    FINISH_ETCHED => last_ok[2],
+                    _ => false,
+                }))
+            })
+        }
+        _ => unreachable!(),
+    };
     lines.map(Cow::Owned)
 }
 
@@ -1594,6 +2067,184 @@ mod tests {
         for (hay, needle) in texts.iter().flat_map(|a| texts.map(|b| (a, b))) {
             let holds = holds_bytes(hay.as_bytes(), needle.as_bytes());
             assert_eq!(holds, hay.contains(needle), "{hay} {needle}");
+        }
+    }
+
+    #[test]
+    fn price_vs_stat_matches_brute_force_across_all_operators_and_edge_cases() {
+        // Multi-face tuples including NaN, Infinity, -Infinity, empty, negative, fractional, exact, huge.
+        let tuples: &[&[f64]] = &[
+            &[],
+            &[f64::NAN],
+            &[0.0],
+            &[-0.0],
+            &[-1.0],
+            &[0.005],
+            &[0.5],
+            &[1.005],
+            &[2.5],
+            &[2.5, 2.5],
+            &[1.0, 3.0],
+            &[f64::NAN, 2.5],
+            &[f64::INFINITY],
+            &[f64::NEG_INFINITY],
+            &[f64::NEG_INFINITY, f64::INFINITY],
+            &[1e20],
+            &[2.0, 1.005],
+        ];
+        let n = 40usize;
+        let (mut card, mut stock) = blank_sections(n);
+        card.ntup_off = vec![0];
+        for tup in tuples {
+            card.ntup_items.extend_from_slice(tup);
+            card.ntup_off.push(card.ntup_items.len() as u32);
+        }
+        let price_pool = [-1i64, 0, 1, 50, 100, 101, 249, 250, 251, 300, i64::MAX];
+        for i in 0..n {
+            // Mix null tuple (-1) and every tuple.
+            let t_mv = if i % 9 == 0 {
+                -1
+            } else {
+                (i % tuples.len()) as i32
+            };
+            let t_pow = if i % 7 == 0 {
+                -1
+            } else {
+                ((i + 3) % tuples.len()) as i32
+            };
+            let t_tou = if i % 5 == 0 {
+                -1
+            } else {
+                ((i + 6) % tuples.len()) as i32
+            };
+            card.p_f_mv[i] = t_mv;
+            card.p_f_pow[i] = t_pow;
+            card.p_f_tou[i] = t_tou;
+            card.p_f_loy[i] = t_mv;
+            card.p_price[i] = price_pool[i % price_pool.len()];
+            card.p_price_nonfoil[i] = price_pool[i % price_pool.len()];
+            card.p_price_foil[i] = price_pool[(i + 3) % price_pool.len()];
+            card.p_price_etched[i] = price_pool[(i + 6) % price_pool.len()];
+        }
+        stock.shop_id = vec![1, 2];
+        stock.fill_empty(
+            |name| name.starts_with("shop.") && !name.contains(".bytes"),
+            2,
+        );
+        stock.shop_slug_off = vec![0; 3];
+        stock.shop_name_off = vec![0; 3];
+        stock.stock_langs_off = vec![0, 0];
+        let finishes = [0u8, FINISH_NONFOIL, FINISH_FOIL, FINISH_ETCHED, 3];
+        for i in 0..n {
+            for k in 0..10 {
+                stock.stock_printing.push(i as u32);
+                stock.stock_shop.push((k % 2) as u32);
+                stock.stock_finish.push(finishes[(i + k) % finishes.len()]);
+                stock.stock_lang.push(0);
+                stock
+                    .stock_price_cents
+                    .push(price_pool[(i * 3 + k) % price_pool.len()]);
+            }
+        }
+        let (_dir, loaded) = open(card, stock);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let clock = Clock::new(Duration::from_secs(60));
+        let mut q = Q::new(&loaded, &c, &s, &json!({ "today": 0 }), clock).unwrap();
+
+        let brute = |q: &Q, cmp: Cmp, stat: Side, i: usize, cents: i64| -> bool {
+            cents >= 0
+                && side_values(q, stat, i).as_slice().iter().any(|&o| {
+                    ExactNumber::of_f64(o)
+                        .cmp_cents(cents)
+                        .is_some_and(|ord| cmp.test_ord(ord))
+                })
+        };
+
+        let all_p = q.all();
+        let mut sparse_p = q.zeros();
+        for i in (0..n).step_by(4) {
+            set(&mut sparse_p, i);
+        }
+        let all_l = ones_below(loaded.lines);
+        let mut sparse_l = q.line_zeros();
+        for l in (0..loaded.lines).step_by(17) {
+            set(&mut sparse_l, l);
+        }
+
+        for (cmp_str, cmp) in [
+            ("<", Cmp::Lt),
+            ("<=", Cmp::Le),
+            ("=", Cmp::Eq),
+            ("!=", Cmp::Ne),
+            (">=", Cmp::Ge),
+            (">", Cmp::Gt),
+        ] {
+            for (stat_str, stat) in [
+                ("mv", Side::Mv),
+                ("pow", Side::Pow),
+                ("tou", Side::Tou),
+                ("loy", Side::Loy),
+                ("pt", Side::Pt),
+            ] {
+                let op_price = Op::read(
+                    &q,
+                    &json!({ "op": "price", "col": "price", "cmp": cmp_str, "stat": stat_str }),
+                )
+                .unwrap();
+                let op_sp = Op::read(
+                    &q,
+                    &json!({ "op": "pShopPrice", "cmp": cmp_str, "stat": stat_str }),
+                )
+                .unwrap();
+                let op_usd = Op::read(
+                    &q,
+                    &json!({ "op": "pUsd", "cmp": cmp_str, "stat": stat_str }),
+                )
+                .unwrap();
+
+                for want in [true, false] {
+                    for pdom in [&all_p, &sparse_p] {
+                        let got = eval_op(&mut q, &op_price, pdom, want).unwrap();
+                        let got: Vec<usize> = ones(&bits::both(&got, pdom)).collect();
+                        let exp: Vec<usize> = ones(pdom)
+                            .filter(|&i| brute(&q, cmp, stat, i, c.p_price[i]) == want)
+                            .collect();
+                        assert_eq!(got, exp, "price {cmp_str} {stat_str} {want}");
+                    }
+                    for ldom in [&all_l, &sparse_l] {
+                        let got_sp = eval_pair_op(&mut q, &op_sp, ldom, want).unwrap();
+                        let got_sp: Vec<usize> = ones(&bits::both(&got_sp, ldom)).collect();
+                        let exp_sp: Vec<usize> = ones(ldom)
+                            .filter(|&l| {
+                                brute(
+                                    &q,
+                                    cmp,
+                                    stat,
+                                    s.stock_printing[l] as usize,
+                                    s.stock_price_cents[l],
+                                ) == want
+                            })
+                            .collect();
+                        assert_eq!(got_sp, exp_sp, "pShopPrice {cmp_str} {stat_str} {want}");
+
+                        let got_usd = eval_pair_op(&mut q, &op_usd, ldom, want).unwrap();
+                        let got_usd: Vec<usize> = ones(&bits::both(&got_usd, ldom)).collect();
+                        let exp_usd: Vec<usize> = ones(ldom)
+                            .filter(|&l| {
+                                let i = s.stock_printing[l] as usize;
+                                let cents = match s.stock_finish[l] {
+                                    FINISH_NONFOIL => c.p_price_nonfoil[i],
+                                    FINISH_FOIL => c.p_price_foil[i],
+                                    FINISH_ETCHED => c.p_price_etched[i],
+                                    _ => -1,
+                                };
+                                brute(&q, cmp, stat, i, cents) == want
+                            })
+                            .collect();
+                        assert_eq!(got_usd, exp_usd, "pUsd {cmp_str} {stat_str} {want}");
+                    }
+                }
+            }
         }
     }
 }

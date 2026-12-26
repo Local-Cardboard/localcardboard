@@ -6,10 +6,45 @@ use serde_json::Value;
 
 use crate::format::{Generation, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
+use crate::query::decimal::ExactNumber;
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::query::runs::{Cards, Lines};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
+
+/// Printings grouped by shared artwork key, in ascending printing order.
+pub struct ArtPrintings {
+    off: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl ArtPrintings {
+    pub fn of(c: &CardView, art_keys: usize) -> ArtPrintings {
+        let mut off = vec![0u32; art_keys + 1];
+        for &k in c.p_art_key {
+            if let Ok(art) = usize::try_from(k) {
+                off[art + 1] += 1;
+            }
+        }
+        for art in 0..art_keys {
+            off[art + 1] += off[art];
+        }
+        let mut items = vec![0u32; off[art_keys] as usize];
+        let mut cursor = off[..art_keys].to_vec();
+        for (i, &k) in c.p_art_key.iter().enumerate() {
+            if let Ok(art) = usize::try_from(k) {
+                items[cursor[art] as usize] = i as u32;
+                cursor[art] += 1;
+            }
+        }
+        ArtPrintings { off, items }
+    }
+
+    #[inline]
+    pub fn get(&self, art: usize) -> &[u32] {
+        &self.items[self.off[art] as usize..self.off[art + 1] as usize]
+    }
+}
 
 pub struct LoadedSnapshot {
     pub path: PathBuf,
@@ -27,6 +62,8 @@ pub struct LoadedSnapshot {
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
+    pub art_printings: OnceLock<ArtPrintings>,
+    pub ntup_exact: OnceLock<Vec<ExactNumber>>,
     pub cards: Cards,
     pub lines_by_printing: Lines,
     pub suggest_prefixes: Prefixes,
@@ -90,6 +127,8 @@ impl LoadedSnapshot {
             str_marks: Default::default(),
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
+            art_printings: OnceLock::new(),
+            ntup_exact: OnceLock::new(),
             cards: Cards::of(&card),
             lines_by_printing: Lines::of(&stock, &card),
             suggest_prefixes: Prefixes::of(&card),

@@ -130,7 +130,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let mut matching = bits::both(&matches(q, &tree, &leaves, allowed, true)?, allowed);
     let found = if flag(req, "copy") {
         let every = || Cow::Owned(ones_below(loaded.lines));
-        let in_area = area.union(s.stock_shop_bits, every);
+        let in_area = area.union_disjoint(s.stock_shop_bits, every);
         let fitting = matching_lines(q, &tree, &leaves, &in_area, true)?;
         let fitting = bits::both(&fitting, &in_area);
         let mut in_stock = loaded.lines_by_printing.printings(s, &fitting);
@@ -227,10 +227,22 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             page.add_row(i, lines);
         }
     } else if let Some(fitting) = &found.fitting {
-        let counts = |i: usize, line: usize| get(in_stock, i) && get(fitting, line);
+        let mut last = (usize::MAX, false);
+        let counts = |i: usize, line: usize| {
+            if i != last.0 {
+                last = (i, get(in_stock, i));
+            }
+            last.1 && get(fitting, line)
+        };
         page.add_rows(&rows, lines_with, counts);
     } else {
-        page.add_rows(&rows, lines_with, |i, _| get(in_stock, i));
+        let mut last = (usize::MAX, false);
+        page.add_rows(&rows, lines_with, |i, _| {
+            if i != last.0 {
+                last = (i, get(in_stock, i));
+            }
+            last.1
+        });
     }
     let between = b"],\"images\":[";
     rows::write(out, c, s, in_stock, &page.rows, &page.prices, between);
