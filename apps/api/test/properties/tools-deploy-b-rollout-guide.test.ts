@@ -101,16 +101,15 @@ describe.runIf(linux)("the guide's step that migrates the dev database", () => {
     type Kind = (typeof KINDS)[number];
     const histories = (made: typeof files): Record<Kind, fc.Arbitrary<Applied>> => {
       const begins = fc.nat({ max: made.length }).map((n) => made.slice(0, n));
-      const last = (change: Partial<Applied[number]>) =>
-        begins.map((list) =>
-          list.map((one, i) => (i === list.length - 1 ? { ...one, ...change } : one)),
-        );
+      const last = (change: (one: Applied[number]) => Applied[number]) =>
+        begins.map((list) => list.map((one, i) => (i === list.length - 1 ? change(one) : one)));
       return {
         begins,
         skips: fc.subarray(made),
         shuffled: fc.shuffledSubarray(made),
-        changed: last({ hash: "c" }),
-        unnamed: last({ name: null }),
+        // To the hash other migrations here have, so comparing with any of them isn't enough.
+        changed: last((one) => ({ ...one, hash: one.hash === "a" ? "b" : "a" })),
+        unnamed: last((one) => ({ ...one, name: null })),
         extra: migration.map((extra) => [...made, extra]),
       };
     };
