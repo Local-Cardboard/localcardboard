@@ -5,7 +5,6 @@ name: Daemon cache
 # reuses the merge queue's result. Without this, each new PR builds the same lcb-search in
 # all four shards. Nothing waits on this run. If it fails, the shards build their own.
 on:
-  pull_request: # TEMPORARY, to prove this workflow on this PR
   push:
     branches: [main]
     paths:
