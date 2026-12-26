@@ -2,9 +2,8 @@ import { sql, type SQL } from "drizzle-orm";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { rows, type Db } from "@/db/query";
-import { termCondition } from "@/db/search/engine";
+import { prepareSqlSearch } from "@/db/search/engine";
 import type { TagKind } from "@/lib/scryfall/shapes";
-import { readSearch } from "@/lib/search/reader";
 import { hasRealPostgres } from "../db";
 import { loadPrintings } from "../search-fixtures";
 import { syntheticId } from "../scryfall-fixtures";
@@ -182,7 +181,12 @@ const terms = fc.constantFrom<TagKind>("art", "art", "function").chain((kind) =>
       }),
   }),
 );
+const known = terms.filter(({ value }) => value.toLowerCase() !== "zzz");
 type Term = typeof terms extends fc.Arbitrary<infer T> ? T : never;
+
+// A search reads a small tag's cards or pictures into an array and any other's into a hashed
+// list (tags.ts). A negated term always takes the hashed list, so each term tries both.
+const bothWays = ({ word, value }: Term) => [`${word}:"${value}"`, `-${word}:"${value}"`];
 
 interface PlanNode {
   "Node Type": string;
@@ -195,13 +199,12 @@ interface PlanNode {
 
 const nodesOf = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
 
-async function planOf(db: Db, how: SQL, { word, value }: Term): Promise<PlanNode[]> {
-  const reading = readSearch(`${word}:"${value}"`);
-  if (!reading.ok) throw new Error(reading.message);
-  const matches = termCondition(reading.terms[0]!, "printing", { hiddenTags: [] });
+async function planOf(db: Db, how: SQL, text: string): Promise<PlanNode[]> {
+  const search = await prepareSqlSearch((query) => query(db), text, { hiddenTags: [] });
+  if (!search.ok) throw new Error(search.message);
   const [explained] = await rows<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(
     db,
-    sql`EXPLAIN (${how}, FORMAT JSON) SELECT scryfall_id FROM card_printing WHERE ${matches}`,
+    sql`EXPLAIN (${how}, FORMAT JSON) SELECT scryfall_id FROM card_printing WHERE ${search.printing}`,
   );
   return nodesOf(explained!["QUERY PLAN"][0].Plan);
 }
@@ -241,10 +244,12 @@ describe("art: and function:", () => {
 
   it("read card_printing once, as the same search without them does (#895)", async () => {
     await fc.assert(
-      fc.asyncProperty(terms, async (term) => {
-        const plan = await planOf(engines.db, sql`COSTS off`, term);
-        const scans = plan.filter((node) => node["Relation Name"] === "card_printing");
-        expect(scans).toHaveLength(1);
+      fc.asyncProperty(known, async (term) => {
+        for (const text of bothWays(term)) {
+          const plan = await planOf(engines.db, sql`COSTS off`, text);
+          const scans = plan.filter((node) => node["Relation Name"] === "card_printing");
+          expect(scans, text).toHaveLength(1);
+        }
       }),
       runs(30),
     );
@@ -275,21 +280,23 @@ describe("art: and function:", () => {
         await tx.execute(sql`INSERT INTO card_printing (content_warning, oracle_id, illustration_ids)
           SELECT false, gen_random_uuid(), ARRAY[gen_random_uuid()] FROM generate_series(1, 300)`);
 
-        const known = terms.filter(({ value }) => value.toLowerCase() !== "zzz");
+        // The innermost subquery that reads the taggings, as art: also has one for a printing's
+        // own pictures. The one inside it that finds the tags' IDs runs once in a bad plan too.
+        const readsTaggings = (node: PlanNode) =>
+          ["SubPlan", "InitPlan"].includes(node["Parent Relationship"] ?? "") &&
+          nodesOf(node).some((each) => each["Relation Name"] === "tagging");
         await fc.assert(
           fc.asyncProperty(known, async (term) => {
-            const plan = await planOf(tx, sql`ANALYZE, TIMING off, SUMMARY off`, term);
-            // The innermost SubPlan/InitPlan for the tags' IDs and tagged items must run
-            // once, never once per printing (art: scan fallback has an outer EXISTS SubPlan
-            // per printing wrapping the single hashed tag-list SubPlan).
-            const isList = (node: PlanNode) =>
-              node["Parent Relationship"] === "SubPlan" ||
-              node["Parent Relationship"] === "InitPlan";
-            const lists = plan.filter(
-              (node) => isList(node) && !nodesOf(node).slice(1).some(isList),
-            );
-            expect(lists.length).toBeGreaterThan(0);
-            expect(lists.every((node) => node["Actual Loops"] === 1)).toBe(true);
+            for (const text of bothWays(term)) {
+              const plan = await planOf(tx, sql`ANALYZE, TIMING off, SUMMARY off`, text);
+              const lists = plan.filter(
+                (node) => readsTaggings(node) && !nodesOf(node).slice(1).some(readsTaggings),
+              );
+              expect(
+                lists.map((node) => node["Actual Loops"]),
+                text,
+              ).toEqual([1]);
+            }
             const [answer] = await onPostgres(tx, [`${term.word}:"${term.value}"`]);
             expect(answer).toEqual(finds(term.kind, term.value, new Set()));
           }),
