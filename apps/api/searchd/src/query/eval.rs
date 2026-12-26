@@ -78,7 +78,7 @@ fn broad(q: &Q, dom: &[u64]) -> bool {
     2 * bits::count(dom) > q.n
 }
 
-fn marked(col: &[i32], dom: &[u64], n: usize) -> Bits {
+pub(crate) fn marked(col: &[i32], dom: &[u64], n: usize) -> Bits {
     let mut need = vec![0; n.div_ceil(64)];
     mark_into(&mut need, col, dom);
     need
@@ -176,7 +176,7 @@ fn side_values<'a>(q: &Q<'a>, side: Side, i: usize) -> Values<'a> {
 }
 
 fn ntup_exact<'a>(q: &Q<'a>) -> &'a [ExactNumber] {
-    q.loaded.ntup_exact()
+    q.loaded.card_part.ntup_exact()
 }
 
 #[inline]
@@ -945,7 +945,7 @@ fn eval_oracle_re<'a>(
     match fp {
         ReFastPath::ExactWords(words) => {
             let terms = oracle_exact_word_terms(c, &words);
-            match q.loaded.oracle_word_edge_special() {
+            match q.loaded.card_part.oracle_word_edge_special() {
                 None => Ok(Some(printings(q, terms, None, dom, want))),
                 Some(special) => {
                     let special_dom = bits::both(dom, special);
@@ -969,7 +969,7 @@ fn eval_oracle_re<'a>(
         }
         ReFastPath::ExactAlnumSubstrs(parts) => {
             let terms = oracle_substr_terms(c, &parts);
-            match q.loaded.oracle_lowers_to_ascii() {
+            match q.loaded.card_part.oracle_lowers_to_ascii() {
                 None => Ok(Some(printings(q, terms, None, dom, want))),
                 Some(special) => {
                     let special_dom = bits::both(dom, special);
@@ -993,7 +993,7 @@ fn eval_artist_col<'a>(
     dom: &[u64],
     want: bool,
 ) -> Res<Option<Cow<'a, [u64]>>> {
-    let idx = q.loaded.artist_index();
+    let idx = q.loaded.card_part.artist_index();
     if let Some((needle, finder)) = m.inc_needle() {
         if needle.is_empty() {
             return Ok(Some(if want {
@@ -1140,7 +1140,7 @@ fn prefilter_strcol_regex(
     let c = q.c;
     let (cand, non_null) = match at {
         STR_NAME => {
-            let fb = q.loaded.name_regex_fallback();
+            let fb = q.loaded.card_part.name_regex_fallback();
             let first = c.postings().terms(CardIndex::Names as usize).start;
             let cand = cnf_printing_candidates(q, &clauses, dom, Some(&fb.fallback), |lit| {
                 let finder = memmem::Finder::new(lit);
@@ -1152,7 +1152,7 @@ fn prefilter_strcol_regex(
             (cand, &fb.non_null[..])
         }
         STR_TYPE_LINE => {
-            let fb = q.loaded.type_regex_fallback();
+            let fb = q.loaded.card_part.type_regex_fallback();
             let unknown = c.postings().terms(CardIndex::Types as usize).start;
             let cand = cnf_printing_candidates(q, &clauses, dom, Some(&fb.fallback), |lit| {
                 let finder = memmem::Finder::new(lit);
@@ -1363,7 +1363,7 @@ fn full_oracle_word_part<'a>(
     dom: &[u64],
     want: bool,
 ) -> Res<Cow<'a, [u64]>> {
-    let full = q.loaded.text_ext.full_delta(q.c);
+    let full = q.loaded.card_part.text_ext.full_delta(q.c);
     let mut res = if want {
         let mut base = oracle_word_part(q, part, dom, true);
         if !full.delta.is_empty() {
@@ -1457,7 +1457,7 @@ fn eval_faces_indexed<'a>(
     dom: &[u64],
     want: bool,
 ) -> Res<Option<Cow<'a, [u64]>>> {
-    let text_ext = &q.loaded.text_ext;
+    let text_ext = &q.loaded.card_part.text_ext;
     // 1. Exact single ASCII-alphanumeric word lookups (`o:`, `fo:`, `ft:`).
     if let Some(part) = m.word_part() {
         match at {
@@ -1568,7 +1568,7 @@ fn has_side<'a>(q: &Q<'a>, side: Side) -> Cow<'a, [u64]> {
         Side::Pow => 1,
         Side::Tou => 2,
         Side::Loy => 3,
-        Side::Pt => return Cow::Borrowed(&q.loaded.stat_ext.has_pt),
+        Side::Pt => return Cow::Borrowed(&q.loaded.card_part.stat_ext.has_pt),
     };
     let c = q.c;
     let from = c.stats_off[column] as usize;
@@ -1622,7 +1622,7 @@ pub(crate) fn eval_faces_scan(
     }
     let loaded = q.loaded;
     let val_t = if broad(q, dom) {
-        let marks = loaded.face_marks[at].get_or_init(|| {
+        let marks = loaded.card_part.face_marks[at].get_or_init(|| {
             let tuples = marked(col, &q.all(), q.tuples());
             Marks {
                 strings: tuple_strings(q, &tuples),
@@ -1689,14 +1689,14 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 if super::name_index::fits(&letters, false, false, &dom) {
                     let mut guaranteed_f =
                         super::name_index::plain(q, &letters, false, &dom, false)?.into_owned();
-                    if let Some(special) = q.loaded.name_exact_special() {
+                    if let Some(special) = q.loaded.card_part.name_exact_special() {
                         bits::and_not(&mut guaranteed_f, special);
                     }
                     dom = without(&dom, &guaranteed_f).into();
                     failed = Some(guaranteed_f);
                 }
             } else {
-                let guaranteed_f = match q.loaded.name_exact_special() {
+                let guaranteed_f = match q.loaded.card_part.name_exact_special() {
                     Some(special) => without(&dom, special),
                     None => dom.to_vec(),
                 };
@@ -1869,7 +1869,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     return Ok(Cow::Owned(bits::both(dom, &found)));
                 }
                 Matcher::Cn(needle) if *at == STR_COLLECTOR_NUMBER => {
-                    let ids = q.loaded.cn_index().matching_ids(c, needle);
+                    let ids = q.loaded.card_part.cn_index().matching_ids(c, needle);
                     return Ok(Cow::Owned(match ids.as_slice() {
                         [] => {
                             if want {
@@ -1910,7 +1910,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                         && !inc.needle[1..inc.needle.len() - 1].contains(&b'|') =>
                 {
                     let kw = &inc.needle[1..inc.needle.len() - 1];
-                    let idx = q.loaded.keyword_index();
+                    let idx = q.loaded.card_part.keyword_index();
                     if want {
                         return Ok(match idx.map.get(kw) {
                             Some(KwPosting::Bits(bits)) => Cow::Borrowed(bits),
@@ -1958,9 +1958,9 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             let ranges = match m.start_prefix()? {
                 Some(sp) => {
                     let by_line = sp.line_anchor && {
-                        let marks = loaded.str_marks[*at]
+                        let marks = loaded.card_part.str_marks[*at]
                             .get_or_init(|| marked(col, &q.all(), q.strings()));
-                        loaded.str_has_newline(*at, marks)
+                        loaded.card_part.str_has_newline(*at, marks)
                     };
                     (!by_line).then(|| start_prefix_ranges(c, sp))
                 }
@@ -1990,8 +1990,8 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 })?));
             }
             let val = if broad(q, dom) {
-                let marks =
-                    loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
+                let marks = loaded.card_part.str_marks[*at]
+                    .get_or_init(|| marked(col, &q.all(), q.strings()));
                 match &ranges {
                     Some(ranges) => matching_in_ranges(q, marks, ranges, m)?,
                     None => matching(q, marks, m)?,
@@ -2025,7 +2025,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     // A word of a text with `~` for the card's name is part of a word of the
                     // text with the name, but for the printings kept apart.
                     let apart = (*at == TILDE_ORACLE_TEXT)
-                        .then(|| &q.loaded.text_ext.tilde_oracle(c).extra_rows[..])
+                        .then(|| &q.loaded.card_part.text_ext.tilde_oracle(c).extra_rows[..])
                         .filter(|rows| !rows.is_empty())
                         .map(|rows| {
                             let mut bits = q.zeros();
@@ -2050,13 +2050,13 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             }
         }
         Op::FlavorRe(m) => {
-            let normal = q.loaded.normal;
+            let normal = q.loaded.card_part.normal;
             if broad_for_prefilter(dom)
                 && let Some(clauses) = m.re_required()?
             {
                 let clauses = clauses.to_vec();
                 q.clock.check()?;
-                let fidx = q.loaded.flavor_index();
+                let fidx = q.loaded.card_part.flavor_index();
                 if let Some(cand_flavors) = fidx.candidates(&clauses) {
                     let mut matched = q.zeros();
                     let mut front_cache: HashMap<i32, bool> = HashMap::new();
@@ -2105,7 +2105,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     }));
                 }
             }
-            let firsts = q.loaded.first_flavors();
+            let firsts = q.loaded.card_part.first_flavors();
             let first_flavor = |i: usize| firsts[i];
             if is_small_dom(dom) {
                 // As below: every first flavor text is tried, then the front ones of the
@@ -2172,7 +2172,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
         },
         Op::TupleHas { col, at, id } => match *at {
             WATERMARKS => {
-                let idx = q.loaded.watermarks_index();
+                let idx = q.loaded.card_part.watermarks_index();
                 if want {
                     let mut out = q.zeros();
                     if let Some(sid) = *id {
@@ -2196,7 +2196,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 }
             }
             GAMES => {
-                let idx = q.loaded.games_index();
+                let idx = q.loaded.card_part.games_index();
                 if want {
                     match (*id).and_then(|sid| idx.get(sid)) {
                         Some(bits) => Cow::Borrowed(bits),
@@ -2250,7 +2250,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 Cow::Owned(r?)
             } else {
                 q.clock.check()?;
-                let index = &q.loaded.cost_index;
+                let index = &q.loaded.card_part.cost_index;
                 let need_all = matches!(cmp, Cmp::Eq | Cmp::Ge | Cmp::Gt);
                 let mut req_mask = 0u128;
                 if need_all {
@@ -2305,7 +2305,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 })?)
             } else {
                 q.clock.check()?;
-                let index = &q.loaded.perm_cost_index;
+                let index = &q.loaded.card_part.perm_cost_index;
                 let zero_passes = cmp.test_ord(0i64.cmp(count));
                 let mut matched = Vec::new();
                 let mut hit_rows = 0usize;
@@ -2334,7 +2334,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             if let Some(printings) = stat(q, *side, by, dom, want) {
                 printings
             } else if *side == Side::Pt
-                && let Some(printings) = q.loaded.stat_ext.pt(by, dom, want)
+                && let Some(printings) = q.loaded.card_part.stat_ext.pt(by, dom, want)
             {
                 printings
             } else if matches!(
@@ -2342,6 +2342,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 (Side::Pow, Against::Stat(Side::Tou)) | (Side::Tou, Against::Stat(Side::Pow))
             ) {
                 q.loaded
+                    .card_part
                     .stat_ext
                     .pow_vs_tou(by.cmp, *side == Side::Tou, dom, want)
             } else {
@@ -2423,13 +2424,13 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     NumCol::Illustrations => (4, c.card_illustrations),
                     _ => unreachable!(),
                 };
-                let run_col = q.loaded.card_num_col(slot, raw);
+                let run_col = q.loaded.card_part.card_num_col(slot, raw);
                 let turns = turns(i64::MIN, |v| number.cmp_f64(v as f64));
                 let mut packed = comparing(*cmp, i64::MIN, turns, |from, to| {
                     bits::small_within(run_col, from, to)
                 });
                 packed.extend_from_slice(&[0, 0]);
-                let found = q.loaded.cards.runs.fill(&packed);
+                let found = q.loaded.card_part.cards.runs.fill(&packed);
                 Cow::Owned(rows_that(found, dom, want))
             }
         },
@@ -2451,7 +2452,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             if codes.is_empty() {
                 Cow::Owned(if want { q.zeros() } else { dom.to_vec() })
             } else {
-                let idx = q.loaded.set_code_index();
+                let idx = q.loaded.card_part.set_code_index();
                 let mut found = q.zeros();
                 for &code in codes {
                     if let Some(rows) = idx.map.get(&code) {
@@ -2466,11 +2467,11 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
         Op::CardsWhose(sub) => {
             let r = eval_op(q, sub, c.bits_shown, true)?;
             let shown_hits = bits::both(&r, c.bits_shown);
-            let spread = q.loaded.cards.runs.spread(&shown_hits);
+            let spread = q.loaded.card_part.cards.runs.spread(&shown_hits);
             Cow::Owned(rows_that(spread, dom, want))
         }
         Op::OwnSetIn(sets) => {
-            let idx = q.loaded.own_set_index();
+            let idx = q.loaded.card_part.own_set_index();
             if want {
                 let mut out = q.zeros();
                 for &s in sets {
@@ -2494,7 +2495,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             sld,
             left_out,
         } => {
-            let r_idx = q.loaded.rarity_index();
+            let r_idx = q.loaded.card_part.rarity_index();
             let Some(rarity_bits) = (*rarity).and_then(|r| r_idx.get(r)) else {
                 return Ok(Cow::Owned(if want {
                     q.zeros()
@@ -2506,13 +2507,13 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             };
             let mut hits = rarity_bits.to_vec();
             if let Some(sld_id) = *sld {
-                let s_idx = q.loaded.set_code_index();
+                let s_idx = q.loaded.card_part.set_code_index();
                 for &p in s_idx.map.get(&sld_id).map_or(&[][..], |rows| rows) {
                     hits[p as usize >> 6] &= !(1u64 << (p & 63));
                 }
             }
             if !left_out.is_empty() {
-                let o_idx = q.loaded.own_set_index();
+                let o_idx = q.loaded.card_part.own_set_index();
                 for &s in left_out {
                     for &p in o_idx.get(s as i32) {
                         hits[p as usize >> 6] &= !(1u64 << (p & 63));
@@ -2554,7 +2555,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             } else {
                 // A card's printings lie together, so its tag marks them without a look at
                 // the printings of any other card.
-                let ranges = q.loaded.card_ranges();
+                let ranges = q.loaded.card_part.card_ranges();
                 let repeats = named.len() > 1;
                 for t in named {
                     for &card in &c.tag_card_items
@@ -2636,7 +2637,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             let Some(u) = want_id else {
                 return Ok(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
             };
-            let idx = q.loaded.oracle_id_index();
+            let idx = q.loaded.card_part.oracle_id_index();
             let ranges = idx.ranges(u);
             if want {
                 let mut out = q.zeros();

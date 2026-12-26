@@ -435,7 +435,7 @@ proptest! {
         };
         let prefer = ALL_PREFERS[rand_range(&mut seed, ALL_PREFERS.len())];
         let pick = Pick { c: &c, prefer, today };
-        let cards = &loaded.cards;
+        let cards = &loaded.card_part.cards;
         let (firsts, total_cards) = cards.runs.firsts(&listed);
         let total_prints = bits::count(&listed);
         let arts = one_of_each_art(&q, &pick, &listed, &in_stock);
@@ -445,7 +445,7 @@ proptest! {
 
         // Check ALL 12 static orders across asc/desc and all 3 Unique modes.
         for order in ALL_STATIC_ORDERS {
-            let so = loaded.sort_orders[order.static_index().unwrap()]
+            let so = loaded.card_part.sort_orders[order.static_index().unwrap()]
                 .get_or_init(|| SortedOrder::build(&c, order));
             for desc in [false, true] {
                 let sort = Sort {
@@ -511,7 +511,7 @@ proptest! {
                                 if !get(&listed, i) {
                                     return false;
                                 }
-                                let Some((art, members)) = loaded.arts.sharing(i) else {
+                                let Some((art, members)) = loaded.card_part.arts.sharing(i) else {
                                     return true;
                                 };
                                 let shown = *cache.entry(art).or_insert_with(|| {
@@ -849,7 +849,7 @@ proptest! {
                         || !matches(&cv, &mut q.clock, &mut q.scratch, m, first as usize).unwrap()
                     {
                         F
-                    } else if Some(cv.p_layout[i]) == loaded.normal {
+                    } else if Some(cv.p_layout[i]) == loaded.card_part.normal {
                         T
                     } else {
                         let front = cv.p_front_flavor[i];
@@ -1431,7 +1431,7 @@ proptest! {
                     && matches(&cv, &mut q.clock, &mut q.scratch, fm, first as usize).unwrap();
                 let res = if !ok_first {
                     F
-                } else if Some(cv.p_layout[i]) == loaded.normal {
+                } else if Some(cv.p_layout[i]) == loaded.card_part.normal {
                     T
                 } else {
                     let front = cv.p_front_flavor[i];

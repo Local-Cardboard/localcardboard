@@ -259,14 +259,18 @@ pub fn lines_of(s: &StockView, printing: usize) -> Range<usize> {
 
 /// How many arts `printings` have.
 pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
-    q.loaded.arts.count(&q.loaded.cards, printings)
+    q.loaded
+        .card_part
+        .arts
+        .count(&q.loaded.card_part.cards, printings)
 }
 
 /// The pictured printing for each art among `listed`.
 pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> Vec<usize> {
     q.loaded
+        .card_part
         .arts
-        .one_of_each(&q.loaded.cards, pick, listed, in_stock)
+        .one_of_each(&q.loaded.card_part.cards, pick, listed, in_stock)
 }
 
 /// The lowest price in cents at a counted shop for each art, by one of its printings.
@@ -275,12 +279,15 @@ pub fn lowest_by_art<'a>(
     found: &Found,
     area: &Area,
 ) -> impl Fn(usize) -> Option<i64> + 'a {
-    q.loaded.arts.lowest_by_art(found, q.s, area)
+    q.loaded.card_part.arts.lowest_by_art(found, q.s, area)
 }
 
 /// The listings that count towards the prices of each row on an art page.
 pub fn lines_by_art(q: &Q, found: &Found, area: &Area, rows: &[usize]) -> Vec<Vec<usize>> {
-    q.loaded.arts.lines_for_rows(found, q.s, area, rows)
+    q.loaded
+        .card_part
+        .arts
+        .lines_for_rows(found, q.s, area, rows)
 }
 
 #[cfg(kani)]

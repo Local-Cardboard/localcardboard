@@ -1,6 +1,7 @@
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
-use crate::format::Snapshot;
+use crate::format::{Counts, Directory, Snapshot};
 use crate::layout::{
     COLOUR_MASKS, CardView, FINISH_ETCHED, META_JSON, PRICE_STEPS, StockView, is_printing_column,
 };
@@ -220,19 +221,57 @@ fn check_order(card: &CardView) -> Result<()> {
     Ok(())
 }
 
+/// The small subset of `meta_json` that `LoadedSnapshot` needs after checking.
+pub struct MetaSummary {
+    pub built_at_ms: Option<i64>,
+    pub stock_at_ms: Option<i64>,
+    pub hidden_tags: Vec<Value>,
+}
+
 pub fn check(snapshot: &Snapshot) -> Result<()> {
+    check_and_parse_meta(snapshot).map(|_| ())
+}
+
+pub fn check_and_parse_meta(snapshot: &Snapshot) -> Result<MetaSummary> {
     snapshot.verify_checksums()?;
     let counts = &snapshot.directory().counts;
     let card = CardView::load(snapshot)?;
     let stock = StockView::load(snapshot)?;
+    check_card_part(counts, &card)?;
+    check_stock_part(counts, &stock)?;
+    check_meta(snapshot.directory(), snapshot.raw(META_JSON)?, |sets| {
+        below("p.own_set", card.p_own_set, sets as u64, true)
+    })
+}
+
+/// Checks the stock sections and metadata of a stock-updated snapshot whose card part was
+/// already verified and is being reused.
+pub fn check_stock_tail(
+    directory: &Directory,
+    stock: &StockView,
+    meta_bytes: &[u8],
+    min_sets: usize,
+) -> Result<MetaSummary> {
+    check_stock_part(&directory.counts, stock)?;
+    check_meta(directory, meta_bytes, |sets| {
+        if min_sets > sets {
+            bail!(
+                "p.own_set holds {}, which indexes none of its {sets} rows",
+                min_sets - 1
+            );
+        }
+        Ok(())
+    })
+}
+
+fn check_card_part(counts: &Counts, card: &CardView) -> Result<()> {
     let (n, words) = (counts.printings as usize, counts.words as usize);
     if words != n.div_ceil(64) {
         bail!("{words} words don't hold {n} printings");
     }
-    let line_words = (counts.lines as usize).div_ceil(64);
-    for (name, len) in card.lengths().into_iter().chain(stock.lengths()) {
+    for (name, len) in card.lengths() {
         let want = match name {
-            "p.illus_off" | "stock.line_start" => Some(n + 1),
+            "p.illus_off" => Some(n + 1),
             _ if is_printing_column(name) => Some(n),
             _ if name.starts_with("bits.") => Some(words),
             "card.key" | "card.rank" | "card.prints" | "card.paper_prints" | "card.sets"
@@ -242,18 +281,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             "closed.null_index" => Some(counts.closed_terms as usize),
             "closed.null" => Some(counts.closed_with_nulls as usize * words),
             "str.flags" => Some(counts.strings as usize),
-            "stock.shop_bits" => Some(line_words * counts.shops as usize),
-            "stock.shop_printings" => Some(words * counts.shops as usize),
             _ if name.starts_with("name.") => Some(counts.names as usize),
-            _ if name.starts_with("shop.")
-                && !name.contains(".off")
-                && !name.contains(".bytes") =>
-            {
-                Some(counts.shops as usize)
-            }
-            _ if name.starts_with("stock.") && !name.starts_with("stock.langs") => {
-                Some(counts.lines as usize)
-            }
             _ => None,
         };
         if let Some(want) = want
@@ -294,30 +322,9 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             card.oracle_trigram_off,
             card.oracle_trigram_items.len(),
         ),
-        (
-            "shop.slug",
-            stock.shop_slug_off,
-            stock.shop_slug_bytes.len(),
-        ),
-        (
-            "shop.name",
-            stock.shop_name_off,
-            stock.shop_name_bytes.len(),
-        ),
-        (
-            "stock.langs",
-            stock.stock_langs_off,
-            stock.stock_langs_bytes.len(),
-        ),
-        (
-            "stock.line_start",
-            stock.stock_line_start,
-            stock.stock_printing.len(),
-        ),
     ] {
         offsets(name, off, items)?;
     }
-    let langs = stock.stock_langs_off.len().saturating_sub(1);
     for (name, off, rows) in [
         ("str.off", card.str_off, counts.strings as usize),
         ("tup.off", card.tup_off, counts.tuples as usize),
@@ -339,8 +346,6 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             card.idx_folded_names_off,
             card.idx_folded_names_keys.len(),
         ),
-        ("shop.slug.off", stock.shop_slug_off, counts.shops as usize),
-        ("shop.name.off", stock.shop_name_off, counts.shops as usize),
     ] {
         if off.len() != rows + 1 {
             bail!("{name} holds {} offsets for {rows} rows", off.len());
@@ -436,9 +441,6 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             card.idx_folded_names_items,
             card.idx_folded_name_ids.len() as u64,
         ),
-        ("stock.printing", stock.stock_printing, printings),
-        ("stock.shop", stock.stock_shop, counts.shops),
-        ("stock.lang", stock.stock_lang, langs as u64),
     ] {
         below(name, items, bound, false)?;
     }
@@ -453,7 +455,6 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
         ("bits.shown", card.bits_shown, 1, n),
         ("bits.extra", card.bits_extra, 1, n),
         ("bits.also_a", card.bits_also_a, 1, n),
-        ("bits.with_lines", stock.stock_with_lines, 1, n),
         (
             "closed.true",
             card.closed_true,
@@ -466,6 +467,85 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             counts.closed_with_nulls as usize,
             n,
         ),
+    ] {
+        zero_tail(name, bits, rows, items)?;
+    }
+    check_order(card)?;
+    check_card_terms(card, n)?;
+    check_suggest(card)
+}
+
+fn check_stock_part(counts: &Counts, stock: &StockView) -> Result<()> {
+    let (n, words) = (counts.printings as usize, counts.words as usize);
+    if words != n.div_ceil(64) {
+        bail!("{words} words don't hold {n} printings");
+    }
+    let line_words = (counts.lines as usize).div_ceil(64);
+    for (name, len) in stock.lengths() {
+        let want = match name {
+            "stock.line_start" => Some(n + 1),
+            _ if name.starts_with("bits.") => Some(words),
+            "stock.shop_bits" => Some(line_words * counts.shops as usize),
+            "stock.shop_printings" => Some(words * counts.shops as usize),
+            _ if name.starts_with("shop.")
+                && !name.contains(".off")
+                && !name.contains(".bytes") =>
+            {
+                Some(counts.shops as usize)
+            }
+            _ if name.starts_with("stock.") && !name.starts_with("stock.langs") => {
+                Some(counts.lines as usize)
+            }
+            _ => None,
+        };
+        if let Some(want) = want
+            && want != len
+        {
+            bail!("section {name} holds {len} items, not {want}");
+        }
+    }
+    for (name, off, items) in [
+        (
+            "shop.slug",
+            stock.shop_slug_off,
+            stock.shop_slug_bytes.len(),
+        ),
+        (
+            "shop.name",
+            stock.shop_name_off,
+            stock.shop_name_bytes.len(),
+        ),
+        (
+            "stock.langs",
+            stock.stock_langs_off,
+            stock.stock_langs_bytes.len(),
+        ),
+        (
+            "stock.line_start",
+            stock.stock_line_start,
+            stock.stock_printing.len(),
+        ),
+    ] {
+        offsets(name, off, items)?;
+    }
+    for (name, off, rows) in [
+        ("shop.slug.off", stock.shop_slug_off, counts.shops as usize),
+        ("shop.name.off", stock.shop_name_off, counts.shops as usize),
+    ] {
+        if off.len() != rows + 1 {
+            bail!("{name} holds {} offsets for {rows} rows", off.len());
+        }
+    }
+    let langs = stock.stock_langs_off.len().saturating_sub(1);
+    for (name, items, bound) in [
+        ("stock.printing", stock.stock_printing, counts.printings),
+        ("stock.shop", stock.stock_shop, counts.shops),
+        ("stock.lang", stock.stock_lang, langs as u64),
+    ] {
+        below(name, items, bound, false)?;
+    }
+    for (name, bits, rows, items) in [
+        ("bits.with_lines", stock.stock_with_lines, 1, n),
         (
             "stock.shop_bits",
             stock.stock_shop_bits,
@@ -481,9 +561,7 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
     ] {
         zero_tail(name, bits, rows, items)?;
     }
-    check_order(&card)?;
-    check_terms(&card, &stock, n)?;
-    check_suggest(&card)?;
+    check_stock_terms(stock)?;
     for (i, ends) in stock.stock_line_start.windows(2).enumerate() {
         let lines = &stock.stock_printing[ends[0] as usize..ends[1] as usize];
         if lines.iter().any(|&printing| printing as usize != i)
@@ -492,21 +570,337 @@ pub fn check(snapshot: &Snapshot) -> Result<()> {
             bail!("printing {i}'s listings aren't where stock.line_start says");
         }
     }
-    let meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
-    let sets = meta["sets"]["code"].as_array().map_or(0, Vec::len);
-    below("p.own_set", card.p_own_set, sets as u64, true)?;
-    let keys = meta["closedKeys"].as_array().map_or(0, Vec::len);
-    let shops = meta["shops"]["slug"].as_array().map_or(0, Vec::len);
+    Ok(())
+}
+
+macro_rules! ignore_other_json {
+    ($default:expr; $($kind:ident),* $(,)?) => {
+        $(ignore_other_json!(@one $default, $kind);)*
+    };
+    (@one $default:expr, bool) => {
+        fn visit_bool<E>(self, _: bool) -> std::result::Result<Self::Value, E> { Ok($default) }
+    };
+    (@one $default:expr, i64) => {
+        fn visit_i64<E>(self, _: i64) -> std::result::Result<Self::Value, E> { Ok($default) }
+    };
+    (@one $default:expr, u64) => {
+        fn visit_u64<E>(self, _: u64) -> std::result::Result<Self::Value, E> { Ok($default) }
+    };
+    (@one $default:expr, f64) => {
+        fn visit_f64<E>(self, _: f64) -> std::result::Result<Self::Value, E> { Ok($default) }
+    };
+    (@one $default:expr, str) => {
+        fn visit_str<E>(self, _: &str) -> std::result::Result<Self::Value, E> { Ok($default) }
+    };
+    (@one $default:expr, unit) => {
+        fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> { Ok($default) }
+    };
+    (@one $default:expr, seq) => {
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok($default)
+        }
+    };
+    (@one $default:expr, map) => {
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok($default)
+        }
+    };
+}
+
+/// Counts elements in a JSON array without allocating them; returns 0 for any non-array.
+#[derive(Default)]
+struct ArrayLen(usize);
+
+impl<'de> de::Deserialize<'de> for ArrayLen {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ArrayLen;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut count = 0;
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    count += 1;
+                }
+                Ok(ArrayLen(count))
+            }
+            ignore_other_json!(ArrayLen(0); bool, i64, u64, f64, str, unit, map);
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Some(n) iff the JSON value is an array of `n` booleans; None otherwise.
+#[derive(Default)]
+struct BoolArrayLen(Option<usize>);
+
+impl<'de> de::Deserialize<'de> for BoolArrayLen {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct MaybeBool(bool);
+        impl<'de> de::Deserialize<'de> for MaybeBool {
+            fn deserialize<D: Deserializer<'de>>(
+                deserializer: D,
+            ) -> std::result::Result<Self, D::Error> {
+                struct V;
+                impl<'de> Visitor<'de> for V {
+                    type Value = MaybeBool;
+                    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                        f.write_str("any JSON value")
+                    }
+                    fn visit_bool<E>(self, _: bool) -> std::result::Result<Self::Value, E> {
+                        Ok(MaybeBool(true))
+                    }
+                    ignore_other_json!(MaybeBool(false); i64, u64, f64, str, unit, seq, map);
+                }
+                deserializer.deserialize_any(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = BoolArrayLen;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut count = 0;
+                let mut all_bool = true;
+                while let Some(MaybeBool(is_bool)) = seq.next_element::<MaybeBool>()? {
+                    all_bool &= is_bool;
+                    count += 1;
+                }
+                Ok(BoolArrayLen(all_bool.then_some(count)))
+            }
+            ignore_other_json!(BoolArrayLen(None); bool, i64, u64, f64, str, unit, map);
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Reads a JSON string or ignores any other JSON value (like `Value::as_str`).
+#[derive(Default)]
+struct OptString(Option<String>);
+
+impl<'de> de::Deserialize<'de> for OptString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptString;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                Ok(OptString(Some(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> std::result::Result<Self::Value, E> {
+                Ok(OptString(Some(v)))
+            }
+            ignore_other_json!(OptString(None); bool, i64, u64, f64, unit, seq, map);
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Reads an i64 integer or ignores any other JSON value (like `Value::as_i64`).
+#[derive(Default)]
+struct OptI64(Option<i64>);
+
+impl<'de> de::Deserialize<'de> for OptI64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptI64;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Self::Value, E> {
+                Ok(OptI64(Some(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Self::Value, E> {
+                Ok(OptI64(i64::try_from(v).ok()))
+            }
+            ignore_other_json!(OptI64(None); bool, f64, str, unit, seq, map);
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Reads an array of JSON values or ignores any non-array (like `Value::as_array`).
+#[derive(Default)]
+struct OptValues(Vec<Value>);
+
+impl<'de> de::Deserialize<'de> for OptValues {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptValues;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(v) = seq.next_element::<Value>()? {
+                    out.push(v);
+                }
+                Ok(OptValues(out))
+            }
+            ignore_other_json!(OptValues(Vec::new()); bool, i64, u64, f64, str, unit, map);
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct MetaSets {
+    code: usize,
+}
+
+impl<'de> de::Deserialize<'de> for MetaSets {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = MetaSets;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut code = 0;
+                while let Some(key) = map.next_key::<&str>()? {
+                    if key == "code" {
+                        code = map.next_value::<ArrayLen>()?.0;
+                    } else {
+                        let _: IgnoredAny = map.next_value()?;
+                    }
+                }
+                Ok(MetaSets { code })
+            }
+            ignore_other_json!(MetaSets::default(); bool, i64, u64, f64, str, unit, seq);
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct MetaShops {
+    slug: usize,
+    arrived: Option<usize>,
+}
+
+impl<'de> de::Deserialize<'de> for MetaShops {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = MetaShops;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut shops = MetaShops::default();
+                while let Some(key) = map.next_key::<&str>()? {
+                    match key {
+                        "slug" => shops.slug = map.next_value::<ArrayLen>()?.0,
+                        "arrived" => shops.arrived = map.next_value::<BoolArrayLen>()?.0,
+                        _ => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(shops)
+            }
+            ignore_other_json!(MetaShops::default(); bool, i64, u64, f64, str, unit, seq);
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct ParsedMeta {
+    sets: MetaSets,
+    closed_keys: usize,
+    shops: MetaShops,
+    generation: Option<String>,
+    built_at_ms: Option<i64>,
+    stock_at_ms: Option<i64>,
+    hidden_tags: Vec<Value>,
+}
+
+impl<'de> de::Deserialize<'de> for ParsedMeta {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ParsedMeta;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut out = ParsedMeta::default();
+                while let Some(key) = map.next_key::<&str>()? {
+                    match key {
+                        "sets" => out.sets = map.next_value()?,
+                        "closedKeys" => out.closed_keys = map.next_value::<ArrayLen>()?.0,
+                        "shops" => out.shops = map.next_value()?,
+                        "generation" => out.generation = map.next_value::<OptString>()?.0,
+                        "builtAtMs" => out.built_at_ms = map.next_value::<OptI64>()?.0,
+                        "stockAtMs" => out.stock_at_ms = map.next_value::<OptI64>()?.0,
+                        "hiddenTags" => out.hidden_tags = map.next_value::<OptValues>()?.0,
+                        _ => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ignore_other_json!(ParsedMeta::default(); bool, i64, u64, f64, str, unit, seq);
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+fn check_meta(
+    directory: &Directory,
+    meta_bytes: &[u8],
+    check_sets: impl FnOnce(usize) -> Result<()>,
+) -> Result<MetaSummary> {
+    let counts = &directory.counts;
+    let meta: ParsedMeta = serde_json::from_slice(meta_bytes)?;
+    check_sets(meta.sets.code)?;
+    let keys = meta.closed_keys;
+    let shops = meta.shops.slug;
     if keys as u64 != counts.closed_terms || shops as u64 != counts.shops {
         bail!("meta_json's {keys} closed keys and {shops} shops don't match the counts");
     }
-    if !has_arrival_flags(&meta, shops) {
+    if meta.shops.arrived != Some(shops) {
         bail!("meta_json's shops don't each have a stock arrival flag");
     }
-    if meta["generation"].as_str() != Some(snapshot.directory().generation.as_str()) {
+    if meta.generation.as_deref() != Some(directory.generation.as_str()) {
         bail!("meta_json's generation isn't the directory's");
     }
-    Ok(())
+    Ok(MetaSummary {
+        built_at_ms: meta.built_at_ms,
+        stock_at_ms: meta.stock_at_ms,
+        hidden_tags: meta.hidden_tags,
+    })
 }
 
 /// Checks that postings give each index as many terms as `terms` does, and that they
@@ -540,8 +934,8 @@ fn check_postings(name: &str, postings: &Postings, rows: usize, terms: &[usize])
     rising_runs(&part("items"), postings.off, postings.items)
 }
 
-/// Checks what searches look terms up in.
-fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<()> {
+/// Checks what searches look card terms up in.
+fn check_card_terms(card: &CardView, printings: usize) -> Result<()> {
     let texts = |off: &[u32]| off.len() - 1;
     let colours = 1 + 32 + COLOUR_MASKS.len();
     let (values, oracle_words) = (card.stats_values.len(), texts(card.oracle_off));
@@ -588,8 +982,11 @@ fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<(
     }
     let (off, items) = (card.oracle_trigram_off, card.oracle_trigram_items);
     below("oracle.trigram.items", items, oracle_words as u64, false)?;
-    rising_runs("oracle.trigram.items", off, items)?;
+    rising_runs("oracle.trigram.items", off, items)
+}
 
+/// Checks what searches look listing terms up in.
+fn check_stock_terms(stock: &StockView) -> Result<()> {
     let lines = stock.stock_printing.len();
     let langs = pooled(stock.stock_langs_off, stock.stock_langs_bytes);
     ascending("stock.langs", &langs)?;
@@ -622,6 +1019,7 @@ fn check_terms(card: &CardView, stock: &StockView, printings: usize) -> Result<(
     zero_tail("priced.bits", stock.priced_bits, PRICE_STEPS, lines)
 }
 
+#[cfg(test)]
 fn has_arrival_flags(meta: &Value, shops: usize) -> bool {
     meta["shops"]["arrived"]
         .as_array()

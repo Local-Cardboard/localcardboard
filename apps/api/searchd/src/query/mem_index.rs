@@ -589,6 +589,20 @@ impl TextExtIndex {
         self.tilde_full
             .get_or_init(|| build_tilde_meta(c, c.p_f_full, c.p_f_tilde_full))
     }
+
+    /// Where each of the four lives once made.
+    #[cfg(test)]
+    pub(crate) fn lazy_caches(&self) -> [Option<usize>; 4] {
+        fn at<T>(cell: &OnceLock<T>) -> Option<usize> {
+            cell.get().map(|made| std::ptr::from_ref(made) as usize)
+        }
+        [
+            at(&self.flavor),
+            at(&self.full_delta),
+            at(&self.tilde_oracle),
+            at(&self.tilde_full),
+        ]
+    }
 }
 
 /// Extracts lowercase ASCII-alphanumeric words from `bytes`, matching `builder::index::oracle`.

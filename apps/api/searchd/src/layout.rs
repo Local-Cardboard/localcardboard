@@ -1,5 +1,5 @@
 use crate::Result;
-use crate::format::{Snapshot, Writer};
+use crate::format::{self, Directory, Snapshot, Writer};
 use crate::postings::Postings;
 
 /// True for a section holding one row per printing.
@@ -56,8 +56,20 @@ macro_rules! sections {
         }
 
         impl<'a> $view<'a> {
+            pub const NAMES: &'static [&'static str] = &[$($name,)*];
+
             pub fn load(snapshot: &'a Snapshot) -> Result<Self> {
                 Ok(Self { $($field: snapshot.section($name)?,)* })
+            }
+
+            pub fn load_from_tail(
+                directory: &Directory,
+                base: u64,
+                tail: &'a [u8],
+            ) -> Result<Self> {
+                Ok(Self {
+                    $($field: format::tail_section(directory, base, tail, $name)?,)*
+                })
             }
 
             pub fn lengths(&self) -> Vec<(&'static str, usize)> {

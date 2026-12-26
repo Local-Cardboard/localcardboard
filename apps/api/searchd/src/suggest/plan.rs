@@ -1,5 +1,7 @@
 //! What the suggester looks up for a typed text: planOf in src/lib/search/suggest-plan.ts.
 
+use std::collections::HashSet;
+
 use super::index::range_low;
 use super::keys::{self, kind};
 
@@ -131,40 +133,37 @@ fn key_of(kind: u8, text: &[u8]) -> u64 {
     range_low(keys::key(kind, text))
 }
 
-/// The typed words, each once, in the order first typed.
-fn unique_words(spaced: &[u8]) -> Vec<&[u8]> {
+/// The typed words, each once, in the order first typed, alongside the raw word count.
+fn unique_words(spaced: &[u8]) -> (Vec<&[u8]>, usize) {
     let mut words: Vec<&[u8]> = Vec::new();
+    let mut seen: HashSet<&[u8]> = HashSet::new();
+    let mut raw_word_count = 0;
     for word in spaced.split(|&b| b == b' ').filter(|w| !w.is_empty()) {
-        if !words.contains(&word) {
+        raw_word_count += 1;
+        if seen.insert(word) {
             words.push(word);
         }
     }
-    words
+    (words, raw_word_count)
 }
 
 pub fn plan_of<'q>(query: &Query<'q>) -> Plan<'q> {
     let tf = query.typed_folded;
-    let words = unique_words(query.typed_spaced);
-    let raw_word_count = query
-        .typed_spaced
-        .split(|&b| b == b' ')
-        .filter(|w| !w.is_empty())
-        .count();
+    let (words, raw_word_count) = unique_words(query.typed_spaced);
     let checks_read_words = query.read_words != words;
     let mut read_words: Vec<&[u8]> = Vec::new();
     if checks_read_words {
+        let mut seen: HashSet<&[u8]> = HashSet::new();
         for &word in &query.read_words {
-            if !word.is_empty() && !read_words.contains(&word) {
+            if !word.is_empty() && seen.insert(word) {
                 read_words.push(word);
             }
         }
     }
     let mut trigram_keys = Vec::new();
-    let mut seen: Vec<&[u8]> = Vec::new();
-    for at in 0..tf.len().saturating_sub(2) {
-        let trigram = &tf[at..at + 3];
-        if !seen.contains(&trigram) {
-            seen.push(trigram);
+    let mut seen: HashSet<&[u8]> = HashSet::new();
+    for trigram in tf.windows(3) {
+        if seen.insert(trigram) {
             trigram_keys.push(key_of(kind::TRIGRAM, trigram));
         }
     }
@@ -573,5 +572,50 @@ mod tests {
         assert_eq!(postings_taken(80, 5000, false), 16);
         assert_eq!(postings_taken(100, 20, false), 20);
         assert_eq!(postings_taken(70, 1000, false), 96);
+    }
+
+    #[test]
+    fn deduplicates_many_words_and_trigrams_in_first_seen_order() {
+        let plan = plan_of(&query(
+            "abcabcabd",
+            "b a c a b d",
+            &["d", "a", "d", "b", "a"],
+        ));
+        assert_eq!(
+            plan.words,
+            [b"b".as_slice(), b"a", b"c", b"d"],
+            "words keep first-seen order"
+        );
+        assert_eq!(plan.raw_word_count, 6);
+        assert_eq!(
+            plan.read_words,
+            [b"d".as_slice(), b"a", b"b"],
+            "read_words keep first-seen order"
+        );
+        assert_eq!(
+            plan.trigram_keys,
+            [
+                key_of(kind::TRIGRAM, b"abc"),
+                key_of(kind::TRIGRAM, b"bca"),
+                key_of(kind::TRIGRAM, b"cab"),
+                key_of(kind::TRIGRAM, b"abd"),
+            ],
+            "trigram_keys keep first-seen order"
+        );
+
+        // Large input that was O(N^2) with Vec::contains.
+        let tokens: Vec<String> = (0..2000).map(|i| format!("w{i:04}")).collect();
+        let spaced = tokens.join(" ");
+        let folded = tokens.join("");
+        let mut read: Vec<&str> = tokens.iter().map(String::as_str).collect();
+        read.push("extra");
+        let large = plan_of(&query(&folded, &spaced, &read));
+        assert_eq!(large.words.len(), 2000);
+        assert_eq!(large.raw_word_count, 2000);
+        assert_eq!(large.read_words.len(), 2001);
+        assert_eq!(large.words[0], b"w0000");
+        assert_eq!(large.words[1999], b"w1999");
+        assert_eq!(large.read_words[2000], b"extra");
+        assert!(!large.trigram_keys.is_empty());
     }
 }

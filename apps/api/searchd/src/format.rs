@@ -6,7 +6,7 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 use bytemuck::Pod;
-use memmap2::Mmap;
+use memmap2::{Mmap, MmapOptions, UncheckedAdvice};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result, bail};
@@ -15,7 +15,7 @@ pub const MAGIC: &[u8; 8] = b"LCBNAT07";
 pub const VERSION: u32 = 7;
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
-const ALIGN: u64 = 64;
+pub(crate) const ALIGN: u64 = 64;
 const PARALLEL_CRC_MIN: usize = 256 * 1024;
 
 pub trait Elem: Pod {
@@ -139,6 +139,7 @@ pub struct Writer {
     card_end: Option<u64>,
     sections: BTreeMap<String, Section>,
     jobs: usize,
+    copied_card_part: bool,
 }
 
 impl Writer {
@@ -157,6 +158,7 @@ impl Writer {
             card_end: None,
             sections: BTreeMap::new(),
             jobs: jobs.max(1),
+            copied_card_part: false,
         })
     }
 
@@ -248,10 +250,11 @@ impl Writer {
         }
         self.at = directory.card_end;
         self.card_end = Some(directory.card_end);
+        self.copied_card_part = true;
         Ok(())
     }
 
-    fn finish(self, generation: Generation, counts: Counts) -> Result<File> {
+    fn finish(self, generation: Generation, counts: Counts) -> Result<(File, Directory)> {
         let Some(card_end) = self.card_end else {
             bail!("the card part was never ended")
         };
@@ -276,7 +279,7 @@ impl Writer {
         header.extend_from_slice(&crc32fast::hash(&json).to_le_bytes());
         header.extend_from_slice(&json);
         file.write_all_at(&header, 0)?;
-        Ok(file)
+        Ok((file, directory))
     }
 }
 
@@ -284,6 +287,11 @@ pub fn lock(path: &Path) -> Result<File> {
     let file = File::create(format!("{}.lock", path.display()))?;
     file.lock()?;
     Ok(file)
+}
+
+/// Where a snapshot is written before it takes the place of `out`.
+fn temporary(out: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.tmp.{}", out.display(), std::process::id()))
 }
 
 pub fn write_atomically(
@@ -298,12 +306,16 @@ pub fn write_atomically_with_jobs(
     jobs: usize,
     fill: impl FnOnce(&mut Writer) -> Result<(Generation, Counts)>,
 ) -> Result<u64> {
-    let tmp = PathBuf::from(format!("{}.tmp.{}", out.display(), std::process::id()));
+    let tmp = temporary(out);
     let written = (|| {
         let mut writer = Writer::create_with_jobs(&tmp, jobs)?;
         let (generation, counts) = fill(&mut writer)?;
-        let file = writer.finish(generation, counts)?;
+        let copied_card_part = writer.copied_card_part;
+        let (file, directory) = writer.finish(generation, counts)?;
         file.sync_all()?;
+        if copied_card_part {
+            verify_copied_card_part(&tmp, &directory)?;
+        }
         Ok(file.metadata()?.len())
     })();
     let bytes = match written {
@@ -320,6 +332,22 @@ pub fn write_atomically_with_jobs(
         .unwrap_or(Path::new("."));
     File::open(parent)?.sync_all()?;
     Ok(bytes)
+}
+
+/// Reads back the file a writer copied a card part into and checks every card section
+/// against the directory. The copied sections keep the checksums of the file they came
+/// from, and a daemon that already holds that card part reloads the new file without
+/// reading them, so nothing else would notice a byte that changed on the way.
+fn verify_copied_card_part(written: &Path, directory: &Directory) -> Result<()> {
+    let snapshot = Snapshot::open(written)?;
+    if snapshot.directory() != directory {
+        bail!("the new snapshot's directory isn't the one written");
+    }
+    snapshot.verify_card_checksums().map_err(|e| {
+        Error(format!(
+            "the card part copied into the new snapshot is damaged: {e}"
+        ))
+    })
 }
 
 pub fn parse_directory(head: &[u8]) -> Result<Directory> {
@@ -361,6 +389,84 @@ pub fn check_section_bounds(directory: &Directory, len: u64) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub fn cast_section<'a, T: Elem>(
+    name: &str,
+    section: &Section,
+    bytes: &'a [u8],
+) -> Result<&'a [T]> {
+    if section.kind != T::KIND {
+        bail!("section {name} holds {}, not {}", section.kind, T::KIND);
+    }
+    let items: &[T] =
+        bytemuck::try_cast_slice(bytes).map_err(|e| Error(format!("section {name}: {e}")))?;
+    if items.len() as u64 != section.count {
+        bail!(
+            "section {name} holds {} items, not {}",
+            items.len(),
+            section.count
+        );
+    }
+    Ok(items)
+}
+
+pub fn tail_raw<'a>(
+    directory: &Directory,
+    base: u64,
+    tail: &'a [u8],
+    name: &str,
+) -> Result<&'a [u8]> {
+    let section = directory
+        .sections
+        .get(name)
+        .ok_or_else(|| Error(format!("no section {name}")))?;
+    let start = section
+        .offset
+        .checked_sub(base)
+        .ok_or_else(|| Error(format!("section {name} lies before the stock tail")))?
+        as usize;
+    let end = start
+        .checked_add(section.len as usize)
+        .filter(|&end| end <= tail.len())
+        .ok_or_else(|| Error(format!("section {name} lies outside the stock tail")))?;
+    Ok(&tail[start..end])
+}
+
+pub fn tail_section<'a, T: Elem>(
+    directory: &Directory,
+    base: u64,
+    tail: &'a [u8],
+    name: &str,
+) -> Result<&'a [T]> {
+    let section = directory
+        .sections
+        .get(name)
+        .ok_or_else(|| Error(format!("no section {name}")))?;
+    cast_section(name, section, tail_raw(directory, base, tail, name)?)
+}
+
+pub fn verify_tail_checksums(directory: &Directory, base: u64, tail: &[u8]) -> Result<()> {
+    for (name, section) in &directory.sections {
+        if section.offset >= base
+            && crc32fast::hash(tail_raw(directory, base, tail, name)?) != section.crc32
+        {
+            bail!("section {name} fails its checksum");
+        }
+    }
+    Ok(())
+}
+
+pub fn map_tail(file: &File, base: u64, file_len: u64) -> Result<Mmap> {
+    let len = usize::try_from(file_len.saturating_sub(base))
+        .map_err(|_| Error("snapshot stock tail too large".into()))?;
+    if len == 0 {
+        bail!("snapshot stock tail is empty");
+    }
+    // SAFETY: snapshot files are written atomically to a temporary path and renamed into
+    // place, never modified in place, so the mapped tail bytes never change.
+    let map = unsafe { MmapOptions::new().offset(base).len(len).map(file)? };
+    Ok(map)
 }
 
 pub struct Snapshot {
@@ -410,28 +516,34 @@ impl Snapshot {
 
     pub fn section<T: Elem>(&self, name: &str) -> Result<&[T]> {
         let section = self.entry(name)?;
-        if section.kind != T::KIND {
-            bail!("section {name} holds {}, not {}", section.kind, T::KIND);
-        }
-        let items: &[T] = bytemuck::try_cast_slice(self.raw(name)?)
-            .map_err(|e| Error(format!("section {name}: {e}")))?;
-        if items.len() as u64 != section.count {
-            bail!(
-                "section {name} holds {} items, not {}",
-                items.len(),
-                section.count
-            );
-        }
-        Ok(items)
+        cast_section(name, section, self.raw(name)?)
     }
 
     pub fn verify_checksums(&self) -> Result<()> {
+        self.verify_sections(|_| true)
+    }
+
+    /// Checks the sections of the card part, which a stock update copies unchanged.
+    pub fn verify_card_checksums(&self) -> Result<()> {
+        let card_end = self.directory.card_end;
+        self.verify_sections(|section| section.offset < card_end)
+    }
+
+    fn verify_sections(&self, checked: impl Fn(&Section) -> bool) -> Result<()> {
         for (name, section) in &self.directory.sections {
-            if crc32fast::hash(self.raw(name)?) != section.crc32 {
+            if checked(section) && crc32fast::hash(self.raw(name)?) != section.crc32 {
                 bail!("section {name} fails its checksum");
             }
         }
         Ok(())
+    }
+
+    /// Drops check-only pages from this mapping's page tables while leaving them in the OS
+    /// page cache, so steady-state RSS reflects only pages that searches touch.
+    pub fn release_check_pages(&self) {
+        // SAFETY: `self.map` is a read-only shared file mapping, so `MADV_DONTNEED` only
+        // unmaps page-table entries; subsequent reads fault the unchanged file bytes back.
+        let _ = unsafe { self.map.unchecked_advise(UncheckedAdvice::DontNeed) };
     }
 }
 
@@ -671,6 +783,35 @@ mod tests {
             before.section::<u8>("stock.finish").unwrap(),
             [1, 2, 4],
             "the mapped file changed"
+        );
+    }
+
+    #[test]
+    fn refuses_a_copied_card_part_that_changed_on_the_way() {
+        let scratch = TempDir::new();
+        let old = scratch.join("snap.bin");
+        write_sample(&old, &[1, 2, 4]);
+        let before = fs::read(&old).unwrap();
+        let directory = Snapshot::open(&old).unwrap().directory().clone();
+        let mut source = File::open(&old).unwrap();
+        let failed = write_atomically(&old, |w| {
+            w.copy_card_part(&mut source, &directory)?;
+            let unfinished = OpenOptions::new().write(true).open(temporary(&old))?;
+            unfinished.write_all_at(&[0xff], directory.sections["p.mv1"].offset)?;
+            w.put("stock.finish", &[4u8, 4, 2, 1])?;
+            w.put_raw("meta_json", "json", 2, b"{}")?;
+            Ok((Generation::named(8), counts(4)))
+        });
+        assert_eq!(
+            failed.unwrap_err().0,
+            "the card part copied into the new snapshot is damaged: section p.mv1 fails its checksum"
+        );
+        assert_eq!(fs::read(&old).unwrap(), before, "the old snapshot changed");
+        Snapshot::open(&old).unwrap().verify_checksums().unwrap();
+        assert_eq!(
+            fs::read_dir(scratch.path()).unwrap().count(),
+            1,
+            "the temporary file was left behind"
         );
     }
 

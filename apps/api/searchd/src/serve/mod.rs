@@ -216,6 +216,9 @@ fn reload(state: &State, req: &Value) -> Vec<u8> {
         Some(path) => PathBuf::from(path),
         None => current_path.clone(),
     };
+    // One decision for every reload. The file already served: nothing to load. The same
+    // card part with new stock: `LoadedSnapshot::reload` keeps the card part and makes
+    // everything that reads stock again. Anything else: it opens and checks the whole file.
     let current = state.current.load();
     if same_snapshot(&path, &current) {
         *current_path = path;
@@ -224,7 +227,7 @@ fn reload(state: &State, req: &Value) -> Vec<u8> {
         json_out::str(&mut out, current.generation().as_str().as_bytes());
         return handle::finish(out, began);
     }
-    match LoadedSnapshot::open(Path::new(&path)) {
+    match LoadedSnapshot::reload(Path::new(&path), &current) {
         Ok(fresh) => {
             let mut out = handle::begin(id);
             out.extend_from_slice(b"\"ok\":true,\"generation\":");

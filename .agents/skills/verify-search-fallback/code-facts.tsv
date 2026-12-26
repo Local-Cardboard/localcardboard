@@ -4,14 +4,18 @@ SendsCall: one load of State.current per call	apps/api/searchd/src/serve/handle.
 DaemonChecksGen	apps/api/searchd/src/serve/handle.rs	check_generation(loaded, req)?;
 SendsCall: a call without gen gets an answer	apps/api/searchd/src/serve/handle.rs	match req.get("gen") { None => Ok(()),
 DaemonChecksGen: only the whole generation, as a string, passes	apps/api/searchd/src/serve/handle.rs	Some(g) if g.as_str() == Some(loaded.generation().as_str()) => Ok(()), Some(_) => fail("stale generation"),
-GenerationNamesOneSnapshot: the daemon holds the file's own generation	apps/api/searchd/src/loaded.rs	pub fn generation(&self) -> &Generation { &self.snapshot.directory().generation }
+GenerationNamesOneSnapshot: the daemon holds the file's own generation	apps/api/searchd/src/loaded.rs	pub fn generation(&self) -> &Generation { &self.directory.generation }
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	let loaded = self.state.current.load_full();
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	let meta = match loaded.meta_json() {
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	out.extend_from_slice(b"\"ok\":true,\"generation\":"); json_out::str(&mut out, loaded.generation().as_str().as_bytes()); out.extend_from_slice(b",\"meta\":");
 ReloadsOneAtATime	apps/api/searchd/src/serve/mod.rs	let mut current_path = state .reloading .lock() .unwrap_or_else(PoisonError::into_inner);
 ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	Some(path) => PathBuf::from(path), None => current_path.clone(),
-ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	match LoadedSnapshot::open(Path::new(&path)) {
-ReloadOpens, ReloadFails: an open checks the file it maps	apps/api/searchd/src/loaded.rs	let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?; check::check(&Snapshot::from_file(&file)?)?;
+ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	match LoadedSnapshot::reload(Path::new(&path), &current) {
+ReloadOpens, ReloadFails: an open checks the file it maps	apps/api/searchd/src/loaded.rs	let snapshot = Snapshot::from_file(file)?; let meta = check::check_and_parse_meta(&snapshot)?;
+ReloadOpens: a reload reads the directory, the stock and the whole file from one open file	apps/api/searchd/src/loaded.rs	let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?; let file_len = file.metadata()?.len(); let directory = format::read_directory(&file)?; format::check_section_bounds(&directory, file_len)?; if previous.card_part.can_reuse(&directory, file_len) {
+ReloadOpens: a stock reload keeps the card part only when every card section is the one it holds	apps/api/searchd/src/loaded.rs	if section.offset + section.len > self.card_end || self.card_sections.get(name) != Some(section) { return false; }
+ReloadOpens: a reload of the file already served loads nothing	apps/api/searchd/src/serve/mod.rs	if (meta.dev(), meta.ino()) != current.file_id() || meta.len() != current.bytes() { return false; } format::read_directory(&file).is_ok_and(|dir| dir.generation == *current.generation())
+ReloadOpens, ReloadFails: a stock reload checks the directory and stock tail	apps/api/searchd/src/loaded.rs	format::verify_tail_checksums(&directory, base, tail)?; let stock = StockView::load_from_tail(&directory, base, tail)?; let meta_bytes = format::tail_raw(&directory, base, tail, META_JSON)?; let meta = check::check_stock_tail(&directory, &stock, meta_bytes, card_part.min_sets)?;
 ReloadFails: the daemon keeps what it serves	apps/api/searchd/src/serve/mod.rs	Err(e) => handle::error_reply(id, &format!("reload failed: {}", e.0), ""),
 ReloadStores	apps/api/searchd/src/serve/mod.rs	state.current.store(Arc::new(fresh));
 DaemonStarts: the --snapshot path	apps/api/searchd/src/serve/mod.rs	let loaded = LoadedSnapshot::open(&options.snapshot)?;
@@ -23,6 +27,7 @@ AsksReload for build, after the lock is released	apps/api/searchd/src/main.rs	.a
 TakesLock for update-stock, StockReadFails: it opens the old file under the lock	apps/api/searchd/src/stock_update.rs	let _lock = format::lock(path)?; let snapshot = Snapshot::open(path)?;
 StockReadFails: the file changed under the lock	apps/api/searchd/src/stock_update.rs	if format::read_directory(&source)? != directory {
 StockGeneration	apps/api/searchd/src/stock_update.rs	let generation = Generation::mint()?; meta["shops"] = stock.shops_json; meta["stockQueries"] = json!(queries); meta["generation"] = json!(&generation);
+WritesSnapshot: update-stock copies the card part through the checking writer	apps/api/searchd/src/stock_update.rs	format::write_atomically(path, |writer| { writer.copy_card_part(source, directory)?;
 WritesSnapshot: update-stock's header and meta share the generation	apps/api/searchd/src/stock_update.rs	Ok((generation.clone(), counts.clone()))
 AsksReload for update-stock, with the lock held	apps/api/searchd/src/stock_update.rs	.and_then(|path| protocol::reload(socket, &path))
 ReloadNotSent: a full queue refuses the connection	apps/api/searchd/src/protocol.rs	let stream = mio::net::UnixStream::connect_addr(&address).map_err(|e| match e.kind() { io::ErrorKind::WouldBlock =>
@@ -30,7 +35,9 @@ ReloadNotSent: a failed connection ends the reload before sending	apps/api/searc
 Mint: 32 random bytes	apps/api/searchd/src/format.rs	Self::mint_with(getrandom::fill)
 Mint: 32 random bytes, MintFails: an error stops the write	apps/api/searchd/src/format.rs	let mut bytes = [0u8; 32]; fill(&mut bytes).map_err(|e| Error(format!("snapshot generation: {e}")))?;
 GenerationNamesOneSnapshot: only the 64-digit spelling reads back	apps/api/searchd/src/format.rs	if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-GenerationNamesOneSnapshot: check refuses a meta generation that isn't the header's	apps/api/searchd/src/check.rs	if meta["generation"].as_str() != Some(snapshot.directory().generation.as_str()) {
+GenerationNamesOneSnapshot: check refuses a meta generation that isn't the header's	apps/api/searchd/src/check.rs	if meta.generation.as_deref() != Some(directory.generation.as_str()) {
+WritesSnapshot: a copied card part is read back and checked before the rename, so the card part a reload keeps is the new file's	apps/api/searchd/src/format.rs	if copied_card_part { verify_copied_card_part(&tmp, &directory)?; }
+WritesSnapshot: every copied card section is checked against the directory	apps/api/searchd/src/format.rs	self.verify_sections(|section| section.offset < card_end)
 WritesSnapshot: one rename	apps/api/searchd/src/format.rs	fs::rename(&tmp, out)?;
 CarriesGen	apps/api/src/db/search/daemon-client.ts	return await work(tables, (body) => this.send(body, deadline, reserveFallback, generation));
 ReadsTables: one cached promise	apps/api/src/db/search/daemon-client.ts	const reading = (this.tables ??= this.startReadTables());

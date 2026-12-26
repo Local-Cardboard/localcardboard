@@ -1,18 +1,20 @@
 //! Fixtures shared by the unit tests.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::builder::assemble::string_flags;
 use crate::builder::index;
-use crate::format::{self, Counts, Generation};
+use crate::format::{self, Counts, Generation, Snapshot};
 use crate::intern::Strings;
 use crate::layout::{CardSections, META_JSON, StockSections, is_printing_column};
 use crate::loaded::LoadedSnapshot;
 use crate::query::ones_below;
 use crate::stock::index_lines;
+use crate::stock_update;
 use crate::suggest::index as suggest_index;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -148,8 +150,22 @@ pub fn put_strings(card: &mut CardSections, strings: Strings) -> Vec<u32> {
 
 /// Works out the indexes of the sections, writes them and opens them.
 pub fn open(mut card: CardSections, mut stock: StockSections) -> (TempDir, LoadedSnapshot) {
-    index::fill(&mut card).unwrap();
-    index_lines(&mut stock, card.p_sid.len()).unwrap();
+    let dir = TempDir::new();
+    let path = dir.join("snapshot.bin");
+    write(&path, &mut card, &mut stock, &Generation::named(1));
+    let loaded = LoadedSnapshot::open(&path).unwrap();
+    (dir, loaded)
+}
+
+/// Works out the indexes of the sections and writes them to `path` as a whole snapshot.
+pub fn write(
+    path: &Path,
+    card: &mut CardSections,
+    stock: &mut StockSections,
+    generation: &Generation,
+) {
+    index::fill(card).unwrap();
+    index_lines(stock, card.p_sid.len()).unwrap();
     let counts = Counts {
         printings: card.p_sid.len() as u64,
         words: card.bits_shown.len() as u64,
@@ -170,24 +186,62 @@ pub fn open(mut card: CardSections, mut stock: StockSections) -> (TempDir, Loade
         .copied()
         .max()
         .map_or(0, |m| (m + 1).max(0) as usize);
-    let generation = Generation::named(1);
     let meta = json!({
         "generation": generation,
         "closedKeys": [],
         "shops": { "slug": shops, "arrived": shops },
         "sets": { "code": vec!["s"; sets] },
     });
-    let dir = TempDir::new();
-    let path = dir.join("snapshot.bin");
-    format::write_atomically(&path, |writer| {
+    format::write_atomically(path, |writer| {
         card.write(writer)?;
         writer.end_card_part()?;
         stock.write(writer)?;
         let meta = serde_json::to_vec(&meta)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-        Ok((generation, counts))
+        Ok((generation.clone(), counts))
     })
     .unwrap();
-    let loaded = LoadedSnapshot::open(&path).unwrap();
-    (dir, loaded)
+}
+
+/// Writes `out` as `update-stock` does: the card part of the snapshot at `base`, copied,
+/// then `stock` and the metadata with the new shops and generation.
+pub fn write_restocked(
+    base: &Path,
+    out: &Path,
+    stock: &mut StockSections,
+    generation: &Generation,
+) {
+    restock_from(base, base, out, stock, generation).unwrap();
+}
+
+/// As `write_restocked`, but the bytes of the card part come from the file at `source`,
+/// which the directory of `base` describes rightly or not.
+pub fn restock_from(
+    base: &Path,
+    source: &Path,
+    out: &Path,
+    stock: &mut StockSections,
+    generation: &Generation,
+) -> crate::Result<u64> {
+    let snapshot = Snapshot::open(base).unwrap();
+    let directory = snapshot.directory().clone();
+    index_lines(stock, directory.counts.printings as usize).unwrap();
+    let mut meta: Value = serde_json::from_slice(snapshot.raw(META_JSON).unwrap()).unwrap();
+    let shops = vec![true; stock.shop_id.len()];
+    meta["shops"] = json!({ "slug": shops, "arrived": shops });
+    meta["generation"] = json!(generation);
+    let meta = serde_json::to_vec(&meta).unwrap();
+    let mut counts = directory.counts.clone();
+    counts.shops = stock.shop_id.len() as u64;
+    counts.lines = stock.stock_printing.len() as u64;
+    let mut source = File::open(source).unwrap();
+    stock_update::write(
+        out,
+        &mut source,
+        &directory,
+        stock,
+        &meta,
+        generation,
+        &counts,
+    )
 }

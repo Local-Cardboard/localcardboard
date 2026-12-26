@@ -128,7 +128,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let allowed = if flag(req, "extrasAll") {
         c.bits_shown
     } else {
-        &loaded.shown_by_default
+        &loaded.card_part.shown_by_default
     };
     let mut matching = bits::both(&matches(q, &tree, &leaves, allowed, true)?, allowed);
     let found = if flag(req, "copy") {
@@ -154,7 +154,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     q.clock.tick()?;
 
-    let cards = &loaded.cards;
+    let cards = &loaded.card_part.cards;
     let pick = Pick {
         c,
         prefer,
@@ -174,6 +174,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Art if order == Order::Name && !desc => {
             let (rows, count) =
                 loaded
+                    .card_part
                     .arts
                     .by_name(c, cards, &pick, listed, in_stock, page_req.clone());
             art_name_rows = Some(rows);
@@ -248,7 +249,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         _ if let Some(idx) = static_order_idx
             && (use_art_fast || worth_static_order) =>
         {
-            let so = loaded.sort_orders[idx].get_or_init(|| SortedOrder::build(c, order));
+            let so = loaded.card_part.sort_orders[idx].get_or_init(|| SortedOrder::build(c, order));
             if so.fallback {
                 match unique {
                     Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
@@ -299,7 +300,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
                             if !get(listed, i) {
                                 return false;
                             }
-                            let Some((art, members)) = loaded.arts.sharing(i) else {
+                            let Some((art, members)) = loaded.card_part.arts.sharing(i) else {
                                 return true;
                             };
                             let shown = *shown_cache.entry(art).or_insert_with(|| {
@@ -486,7 +487,7 @@ pub(crate) fn shop_price_page(
     page: Range<usize>,
 ) -> Vec<usize> {
     let (loaded, c, s) = (q.loaded, q.c, q.s);
-    let cards = &loaded.cards;
+    let cards = &loaded.card_part.cards;
     let mut rows = Vec::with_capacity(page.len());
     let mut tier: Vec<usize> = Vec::new();
     let mut seen: HashSet<i32> = HashSet::new();
@@ -580,7 +581,7 @@ pub(crate) fn shop_price_page(
                 tier.push(pick.card(cards, listed, in_stock, first));
             }
             Unique::Art => {
-                let shared = loaded.arts.sharing(i);
+                let shared = loaded.card_part.arts.sharing(i);
                 let key = match shared {
                     None => -(i as i32) - 1,
                     Some((art, _)) => art as i32,
@@ -640,7 +641,7 @@ pub(crate) fn shop_price_page(
             let unpriced = one_of_each_art(q, pick, listed, in_stock)
                 .into_iter()
                 .filter(|&i| {
-                    let key = match loaded.arts.sharing(i) {
+                    let key = match loaded.card_part.arts.sharing(i) {
                         None => -(i as i32) - 1,
                         Some((art, _)) => art as i32,
                     };
@@ -809,7 +810,7 @@ mod tests {
                 Clock::new(Duration::from_secs(30)),
             )
             .unwrap();
-            let cards = &loaded.cards;
+            let cards = &loaded.card_part.cards;
 
             // Random matching subset, area subset, and optional copy-filter fitting bitset.
             let mut matching = vec![0u64; q.w];
