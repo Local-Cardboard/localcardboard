@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { PgDialect } from "drizzle-orm/pg-core";
 import type { Area } from "@/db/geography";
 import { search } from "@/db/search/engine";
+import { resultOrder } from "@/db/search/order";
+import { picksByDefault, representativeColumnsFor } from "@/db/search/representative";
 import { loadShops } from "@/db/shops";
 import { database, expectIgnored, expectNameSearch, printings, searchData } from "./search-data";
 import {
@@ -426,6 +429,45 @@ describe("prefer: by kind of printing", () => {
       for (const value of ["promo", "default", "atypical", "ub", "notub"]) {
         expect(await cards(`${text} prefer:${value}`), `${text} prefer:${value}`).toEqual(without);
       }
+    }
+  });
+
+  it("omits is_default only when unique:cards and prefer: do not need it, keeping unique:prints tie-breaks exact", async () => {
+    const dialect = new PgDialect();
+    expect(picksByDefault("newest")).toBe(false);
+    expect(picksByDefault("oldest")).toBe(false);
+    expect(picksByDefault("promo")).toBe(false);
+    for (const pref of [
+      undefined,
+      "best",
+      "default",
+      "atypical",
+      "universesbeyond",
+      "notuniversesbeyond",
+      "usd-low",
+      "usd-high",
+    ]) {
+      expect(picksByDefault(pref), String(pref)).toBe(true);
+    }
+    expect(dialect.sqlToQuery(representativeColumnsFor({ isDefault: false })).sql).not.toContain(
+      "is_default",
+    );
+    expect(dialect.sqlToQuery(resultOrder("name", "asc", "cards").by).sql).not.toContain(
+      "is_default",
+    );
+    expect(dialect.sqlToQuery(resultOrder("name", "asc", "prints").by).sql).toContain("is_default");
+
+    // With unique:prints, same-day printings still break ties with is_default (default before
+    // borderless) even under prefer:newest / prefer:oldest / prefer:promo.
+    await loadPrintings(database, [
+      bolt(1, "zza", "2021-01-01", borderless),
+      bolt(2, "zzb", "2021-01-01"),
+    ]);
+    for (const prefer of ["newest", "oldest", "promo"]) {
+      expect(await shownBolt(`year>2015 unique:prints prefer:${prefer}`), prefer).toEqual([
+        "zzb s2",
+        "zza s1",
+      ]);
     }
   });
 });

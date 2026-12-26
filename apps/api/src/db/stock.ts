@@ -541,20 +541,15 @@ export async function cardsStock(
   return stock.read(found!.stock);
 }
 
-export function cardsStockJson(
-  cardKeys: SQL,
-  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
-): { json: SQL; read: (json: string) => CardsStock } {
-  const columns = sql`counted.slug AS shop, line.card_key::text AS card_key,
-    line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
-    line.condition, line.lang, line.quantity,
-    (line.shop_price * 100)::float8 AS shop_price_cents, ${lastUpdatedText} AS last_updated,
-    line.made_up,
-    row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
-  const lines = countingLines(isOfCards(cardKeys), countedShops({ area }), columns);
-  const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
-    FROM (${lines} ORDER BY ${cardStockOrder} LIMIT ${most + 1}) AS found)`;
-  const read = (text: string): CardsStock => {
+const deckStockColumns = sql`counted.slug AS shop, line.card_key::text AS card_key,
+  line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
+  line.condition, line.lang, line.quantity,
+  (line.shop_price * 100)::float8 AS shop_price_cents, ${lastUpdatedText} AS last_updated,
+  line.made_up,
+  row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
+
+function readCardsStock(most: number) {
+  return (text: string): CardsStock => {
     const found = JSON.parse(text) as {
       shop: string;
       card_key: string;
@@ -587,7 +582,135 @@ export function cardsStockJson(
     }));
     return { copies, firstShopLeftOut: cut ?? null };
   };
-  return { json, read };
+}
+
+export function cardsStockJson(
+  cardKeys: SQL,
+  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
+): { json: SQL; read: (json: string) => CardsStock } {
+  // Materialize counted shops so ST_DWithin / ST_Distance run once per shop instead of per
+  // listing, keep `line` scanning card_printing -> stock_line without pushing shop_id into
+  // stock_line_pkey, and use FULL JOIN on the matched shop IDs so a 1-row ST_DWithin estimate
+  // can't turn the join into a Nested Loop over `line`.
+  const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
+    FROM (
+      WITH counted AS MATERIALIZED (
+        SELECT id, slug, distance_miles FROM ${countedShops({ area })} AS counted
+      ),
+      line AS MATERIALIZED (
+        SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
+          ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
+          ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
+          ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
+          ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
+          ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
+          ${cardPrinting.collectorNumber} AS collector_number
+        FROM ${cardPrinting}
+        JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
+        WHERE ${stockLine.inStock} AND ${isShown} AND ${isOfCards(cardKeys)}
+      ),
+      kept AS MATERIALIZED (
+        SELECT * FROM line WHERE line.shop_id = ANY(ARRAY(SELECT id FROM counted))
+      ),
+      active_shop AS (
+        SELECT id, slug, distance_miles FROM counted
+        WHERE id = ANY(ARRAY(SELECT DISTINCT shop_id FROM kept))
+      )
+      SELECT ${deckStockColumns}
+      FROM kept AS line
+      FULL JOIN active_shop AS counted ON counted.id = line.shop_id
+      ORDER BY ${cardStockOrder}
+      LIMIT ${most + 1}
+    ) AS found)`;
+  return { json, read: readCardsStock(most) };
+}
+
+export type DeckStockNeeds =
+  | {
+      mode: "any";
+      needed: SQL;
+      requestedPrintings: SQL;
+    }
+  | {
+      mode: "exact";
+      needed: SQL;
+    };
+
+// Prunes each counted shop's listings per card (or per printing in exact mode) in SQL via a
+// narrow WindowAgg before materializing the kept listings and applying the line cap.
+// GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING keeps every listing in the cutoff
+// shop_price tier so named-printing tie-breaking and quantity-unknown flags stay exact;
+// `OR is_req` keeps requested printings in `any` mode so `hasExactPrinting` stays exact.
+export function deckStockJson(
+  needs: DeckStockNeeds,
+  { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
+): { json: SQL; read: (json: string) => CardsStock } {
+  const exact = needs.mode === "exact";
+  const reqCte = exact ? sql`` : sql`req_printing AS MATERIALIZED (${needs.requestedPrintings}),`;
+  const printingFilter = exact
+    ? sql`${cardPrinting.scryfallId} = ANY(ARRAY(SELECT scryfall_id FROM needed))`
+    : isOfCards(sql`ARRAY(SELECT card_key FROM needed)`);
+  const partitionKey = exact ? sql`l.scryfall_id` : sql`l.card_key`;
+  const joinNeeded = exact ? sql`n.scryfall_id = l.scryfall_id` : sql`n.card_key = l.card_key`;
+  const isReqSelect = exact
+    ? sql``
+    : sql`, l.scryfall_id = ANY(ARRAY(SELECT scryfall_id FROM req_printing)) AS is_req`;
+  const keepRow = exact
+    ? sql`prev_tier_qty < needed_qty`
+    : sql`prev_tier_qty < needed_qty OR is_req`;
+  const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
+    FROM (
+      WITH counted AS MATERIALIZED (
+        SELECT id, slug, distance_miles FROM ${countedShops({ area })} AS counted
+      ),
+      needed AS MATERIALIZED (${needs.needed}),
+      ${reqCte}
+      line AS MATERIALIZED (
+        SELECT row_number() OVER () AS idx,
+          ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
+          ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
+          ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
+          ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
+          ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
+          ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
+          ${cardPrinting.collectorNumber} AS collector_number
+        FROM ${cardPrinting}
+        JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
+        WHERE ${stockLine.inStock} AND ${isShown} AND ${printingFilter}
+          AND EXISTS (SELECT FROM counted)
+      ),
+      kept_idx AS MATERIALIZED (
+        SELECT idx, shop_id FROM (
+          SELECT l.idx, l.shop_id, n.needed_qty${isReqSelect},
+            COALESCE(
+              SUM(COALESCE(l.quantity, 1)::bigint) OVER (
+                PARTITION BY l.shop_id, ${partitionKey}
+                ORDER BY l.shop_price ASC NULLS LAST
+                GROUPS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+              ),
+              0
+            ) AS prev_tier_qty
+          FROM line AS l
+          JOIN needed AS n ON ${joinNeeded}
+          WHERE l.shop_id = ANY(ARRAY(SELECT id FROM counted))
+        ) AS w
+        WHERE ${keepRow}
+      ),
+      active_shop AS (
+        SELECT id, slug, distance_miles FROM counted
+        WHERE id = ANY(ARRAY(SELECT DISTINCT shop_id FROM kept_idx))
+      ),
+      kept AS (
+        SELECT line.* FROM line
+        WHERE line.idx = ANY(ARRAY(SELECT idx FROM kept_idx))
+      )
+      SELECT ${deckStockColumns}
+      FROM kept AS line
+      FULL JOIN active_shop AS counted ON counted.id = line.shop_id
+      ORDER BY ${cardStockOrder}
+      LIMIT ${most + 1}
+    ) AS found)`;
+  return { json, read: readCardsStock(most) };
 }
 
 export type NoStockYet = { noStockYet: boolean };

@@ -42,7 +42,7 @@ import { resultOrder, type ResultOrder } from "./order";
 import { printingNicknameWords } from "./printing-nicknames";
 import { printingWords } from "./printing-words";
 import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
-import { picksByMarketPrice, representativeOrder } from "./representative";
+import { picksByDefault, picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
 import { termPattern } from "./sql-helpers";
 import { cardTaggings, tagWords } from "./tags";
@@ -218,7 +218,11 @@ async function prepareSearch(
     const warnings = warningsFor(reading, kept);
     const filter = searchedPart(reading, displayOptions, warnings);
     if ("ok" in filter) return filter;
-    const order = resultOrder(displayOptions.order, displayOptions.direction);
+    const order = resultOrder(
+      displayOptions.order,
+      displayOptions.direction,
+      displayOptions.unique,
+    );
     const preference = displayOptions.prefer ?? order.pick;
 
     const match = { ...context, narrowedByName: requiresNameFragment(filter) };
@@ -464,10 +468,15 @@ async function findCards(
   // and ran past the time limit.
   const pricesPick = unique !== "prints" && picksByMarketPrice(preference);
   const pricesMatching = pricesPick || (order.marketPrice && unique === "prints");
+  const includeDefault = unique !== "cards" || picksByDefault(preference);
   const matching = matchingAndFitting(
     pricesPick || order.marketPrice
-      ? { ...fitting, orderColumns: sql`${fitting.orderColumns}, ${cardPrinting.finishes}` }
-      : fitting,
+      ? {
+          ...fitting,
+          orderColumns: sql`${fitting.orderColumns}, ${cardPrinting.finishes}`,
+          includeDefault,
+        }
+      : { ...fitting, includeDefault },
   );
   const matchingPrice = joinableMarketPrice(
     { scryfallId: sql`matching.scryfall_id`, finishes: sql`matching.finishes` },

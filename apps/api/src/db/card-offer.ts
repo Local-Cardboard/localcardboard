@@ -5,8 +5,9 @@ import { marketPricesForSearch, printingMarketPrice } from "./prices";
 import { cardPrinting, digitalPrinting, tagging } from "./schema";
 import { isOfCard } from "./shown-printings";
 import {
+  picksByDefault,
   picksByMarketPrice,
-  representativeColumns,
+  representativeColumnsFor,
   representativeOrder,
 } from "./search/representative";
 import { pricedStockRows } from "./stock";
@@ -36,6 +37,7 @@ export function offerMatches(
   const market = picksByMarketPrice(preference)
     ? sql`, ${printingMarketPrice(cardPrinting)} AS market_price`
     : sql``;
+  const columns = representativeColumnsFor({ isDefault: picksByDefault(preference) });
   const cardTags = taggings ? sql`, ${tagging} AS MATERIALIZED (${taggings})` : sql``;
   const lowestForCard = sql`
     WITH ${cardPrinting} AS NOT MATERIALIZED (
@@ -53,7 +55,7 @@ export function offerMatches(
       WHERE ${extras} AND ${result} = ${group}
     ),
     lowest AS (${lowestForCard}), matching AS (
-      SELECT lowest.*, ${representativeColumns}${market}
+      SELECT lowest.*, ${columns}${market}
       FROM lowest JOIN ${cardPrinting} USING (scryfall_id)
     )
     SELECT COALESCE(json_agg(json_build_object(

@@ -85,7 +85,11 @@ export async function findWrittenCards(
   return found.map(readWrittenCard);
 }
 
-type WrittenCardRow = { place: number; card_key: string | null } & {
+type WrittenCardRow = {
+  place: number;
+  card_key: string | null;
+  printing_id: string | null;
+} & {
   [K in keyof Answers]: string | null;
 };
 
@@ -163,6 +167,7 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
       CROSS JOIN LATERAL (${flavorNamed}) AS named),
     rebalanced_named AS MATERIALIZED (${rebalancedNamed}),
     answered AS (SELECT entry.places, ${countedCardKey} AS card_key,
+      ${countedPrintingId} AS printing_id,
       to_jsonb(by_id)::text AS by_id, to_jsonb(by_digital)::text AS by_digital,
       shown_card.name AS shown_name,
       COALESCE(to_jsonb(by_literal_number), to_jsonb(by_number))::text AS by_number,
@@ -181,7 +186,7 @@ export function writtenCards(entries: readonly WrittenEntry[]): SQL {
     LEFT JOIN LATERAL (${byFlavorName}) AS by_flavor_name ON true
     LEFT JOIN LATERAL (${byRebalancedName}) AS by_rebalanced_name ON ${checkFull})
     SELECT * FROM answered) AS answered)
-    SELECT place, card_key, by_id, by_digital, shown_name, by_number, by_name,
+    SELECT place, card_key, printing_id, by_id, by_digital, shown_name, by_number, by_name,
       by_flavor_name, by_rebalanced_name
     FROM looked_up CROSS JOIN LATERAL unnest(looked_up.places) AS place
     ORDER BY place`;
@@ -204,6 +209,10 @@ function readWrittenCard(row: WrittenCardRow): WrittenCard {
   const cardKey = card.found === "card" ? card.cardKey : null;
   if (row.card_key !== cardKey) {
     throw new Error(`entry ${row.place} counts as card ${row.card_key}, not ${cardKey}`);
+  }
+  const printingId = card.found === "card" ? (card.printing?.scryfallId ?? null) : null;
+  if (row.printing_id !== printingId) {
+    throw new Error(`entry ${row.place} names printing ${row.printing_id}, not ${printingId}`);
   }
   return card;
 }
@@ -494,4 +503,12 @@ const countedCardKey = sql`CASE
     WHEN ${answeredByLiteralNumber} THEN by_literal_number.card_key
     WHEN by_number.card_key IS NOT NULL THEN by_number.card_key
     WHEN jsonb_array_length(${namedCards}) = 1 THEN ${namedCards}->0->>'cardKey'
+  END`;
+
+const countedPrintingId = sql`CASE
+    WHEN ${answeredById} THEN CASE
+      WHEN NOT by_id.content_warning AND by_id.shown THEN by_id.scryfall_id END
+    WHEN ${answeredByDigitalId} THEN NULL
+    WHEN ${answeredByLiteralNumber} THEN by_literal_number.scryfall_id
+    WHEN by_number.card_key IS NOT NULL THEN by_number.scryfall_id
   END`;

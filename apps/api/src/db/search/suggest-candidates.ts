@@ -234,6 +234,7 @@ function wordLists(plan: SuggestPlan): SQL[] {
     lists.push(sql`(SELECT row_id, named_rank, ${lit(WORD_LIST.outOfOrder)}, false FROM w_row
       WHERE NOT in_order AND all_whole ORDER BY named_rank LIMIT ${lit(LIST_SIZE.outOfOrder)})`);
   }
+  const allStarting = both(plan.words.map(holdsWordStarting));
   const wordLists = sql.join(lists, sql` UNION ALL `);
   return [
     sql`w_size AS (SELECT t.ord, t.word, t.after,
@@ -246,14 +247,16 @@ function wordLists(plan: SuggestPlan): SQL[] {
         FROM w_rarest AS r JOIN ${cardNameVocab} AS v ON v.word ~>=~ r.word AND v.word ~<~ r.after
         WHERE r.n <= ${lit(WALK_FROM)}
       UNION ALL
-      SELECT u.row_id FROM w_size AS t CROSS JOIN LATERAL (
-        SELECT DISTINCT unnest(v.row_ids) AS row_id FROM ${cardNameVocab} AS v
-        WHERE v.word ~>=~ t.word AND v.word ~<~ t.after) AS u
+      SELECT u.row_id FROM (SELECT * FROM w_size ORDER BY n, ord LIMIT 2) AS t
+        CROSS JOIN LATERAL (
+          SELECT DISTINCT unnest(v.row_ids) AS row_id FROM ${cardNameVocab} AS v
+          WHERE v.word ~>=~ t.word AND v.word ~<~ t.after) AS u
       WHERE (SELECT n FROM w_rarest) > ${lit(WALK_FROM)}
-      GROUP BY u.row_id HAVING count(*) = ${plan.words.length})`,
+      GROUP BY u.row_id HAVING count(*) = least(2, ${lit(plan.words.length)}))`,
     sql`w_row AS (SELECT i.row_id, i.named_rank, ${inOrder} AS in_order, ${anyWhole} AS any_whole,
         ${allWhole} AS all_whole
-      FROM (SELECT DISTINCT row_id FROM w_found) AS f ${rowById(sql`f.row_id`)} WHERE ${pass})`,
+      FROM (SELECT DISTINCT row_id FROM w_found) AS f ${rowById(sql`f.row_id`)}
+      WHERE ${pass} AND ${allStarting})`,
     sql`w AS (${wordLists})`,
   ];
 }

@@ -185,6 +185,10 @@ describe("the card found for each entry", () => {
     const rendered = dialect.sqlToQuery(writtenCards([entry("Shock")])).sql;
     const picked = /SELECT entry\.places, (CASE[\s\S]*?\bEND) AS card_key,/.exec(rendered)?.[1];
     if (!picked || /\$\d/.test(picked)) throw new Error("the statement no longer picks a key so");
+    const pickedPrinting = /AS card_key,\s*(CASE[\s\S]*?\bEND) AS printing_id,/.exec(rendered)?.[1];
+    if (!pickedPrinting || /\$\d/.test(pickedPrinting)) {
+      throw new Error("the statement no longer picks a printing so");
+    }
     const key = (n: number) => syntheticId(n);
     const printing = (n: number) => ({
       card_key: key(n),
@@ -234,11 +238,11 @@ describe("the card found for each entry", () => {
     );
     expect(shapes).toHaveLength(2_160);
     const columns = {
-      by_id: "scryfall_id uuid, card_key text, content_warning boolean, shown boolean",
+      by_id: "scryfall_id text, card_key text, content_warning boolean, shown boolean",
       by_digital: "card_key text",
       shown_card: "name text",
-      by_literal_number: "card_key text",
-      by_number: "card_key text",
+      by_literal_number: "scryfall_id text, card_key text",
+      by_number: "scryfall_id text, card_key text",
       by_name: "cards jsonb",
       by_flavor_name: "cards jsonb",
       by_rebalanced_name: "cards jsonb",
@@ -251,8 +255,8 @@ describe("the card found for each entry", () => {
             AS ${name} (${type}) ON true`,
       )
       .join("\n");
-    const keys = await database.rows<{ card_key: string | null }>(
-      sql`SELECT ${sql.raw(picked)} AS card_key
+    const keys = await database.rows<{ card_key: string | null; printing_id: string | null }>(
+      sql`SELECT ${sql.raw(picked)} AS card_key, ${sql.raw(pickedPrinting)} AS printing_id
         FROM jsonb_array_elements(${JSON.stringify(shapes)}::text::jsonb) WITH ORDINALITY AS each (shape, n)
         ${sql.raw(joins)} ORDER BY n`,
     );
@@ -260,6 +264,7 @@ describe("the card found for each entry", () => {
     const answers = shapes.map((shape, place) => ({
       place,
       card_key: keys[place]!.card_key,
+      printing_id: keys[place]!.printing_id,
       by_id: text(shape.by_id),
       by_digital: text(shape.by_digital),
       shown_name: shape.shown_card?.name ?? null,

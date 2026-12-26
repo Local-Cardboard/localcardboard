@@ -68,11 +68,21 @@ export const defaultPrinting: SQL = sql`${frames} AND ${traditionalBorder}
   AND NOT (${frameTreatment}) AND NOT ${fullArt} AND NOT ${textless}
   AND (${traditionalFinish}) AND NOT (${specialEdition})`;
 
-export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
-  ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id, ${collectorNumberColumns},
-  (${defaultPrinting}) IS TRUE AS is_default,
+const WITHOUT_DEFAULT = new Set(["oldest", "newest", "promo"]);
+
+export function picksByDefault(preference: string | undefined): boolean {
+  return preference === undefined || !WITHOUT_DEFAULT.has(preference);
+}
+
+export function representativeColumnsFor({ isDefault = true }: { isDefault?: boolean } = {}): SQL {
+  const defaultColumn = isDefault ? sql`, (${defaultPrinting}) IS TRUE AS is_default` : sql``;
+  return sql`${cardPrinting.releasedAt} AS released_at,
+  ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id, ${collectorNumberColumns}${defaultColumn},
   ${cardPrinting.lang} = 'en' AS english, ${cardPrinting.promo} AS promo,
   ${universesBeyond} AS universes_beyond`;
+}
+
+export const representativeColumns: SQL = representativeColumnsFor();
 
 const FITTING_COPY_FIRST = sql`NOT in_stock`;
 
