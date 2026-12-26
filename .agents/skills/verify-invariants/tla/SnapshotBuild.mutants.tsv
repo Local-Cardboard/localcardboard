@@ -12,7 +12,7 @@ SnapshotBuild.cfg	Liveness	the main thread locks the results before it joins the
 SnapshotBuild.cfg	EveryPartOnce	a failed worker in build_tags_and_names is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "tables" /\ w # Main THEN {"panicked"} ELSE {"failed", "panicked"})
 SnapshotBuild.cfg	EveryPartOnce	a worker's panic in build_tags_and_names is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "tables" /\ w # Main THEN {"failed"} ELSE {"failed", "panicked"})
 SnapshotBuild.cfg	EveryPartOnce	with one job, the parts other threads would take are left out	IF Shared \/ Alone THEN	IF Shared THEN
-SnapshotBuild.cfg	EveryPartOnce	a closure can be taken twice	/\ left' = left \ {Min(mine)}	/\ left' \in {left, left \ {Min(mine)}}
+SnapshotBuild.cfg	EveryPartOnce	a closure can be taken twice	/\ left' = left \ {Min(mine)}	/\ left' \in {left \ {Min(mine)}} \cup (IF Shared /\ ~slotError /\ made[stage][Min(mine)] = 0 /\ \A v \in Threads : task[v] # Min(mine) THEN {left} ELSE {})
 SnapshotBuild.cfg	EveryPartOnce	a panic in run_tasks is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "assemble" THEN {"failed"} ELSE {"failed", "panicked"})
 SnapshotBuild.cfg	EveryPartOnce	an error in a slot is forgotten	IF ~slotError /\ \A	IF \A
 SnapshotBuild.cfg	EveryPartOnce	a checksum's panic is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "write" /\ w # Main THEN {"failed"} ELSE {"failed", "panicked"})
