@@ -90,7 +90,9 @@ async function catchUp({ other, out }: Reader, expected: string) {
 }
 
 function checkedGeneration(binary: string, path: string) {
-  const check = spawnSync(binary, ["check", "--snapshot", path], { encoding: "utf8" });
+  const check = spawnSync(binary, ["check", "--header-only", "--snapshot", path], {
+    encoding: "utf8",
+  });
   if (check.error) throw check.error;
   if (check.status !== 0) return undefined;
   return generation.parse(JSON.parse(check.stdout).generation);

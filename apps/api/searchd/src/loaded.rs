@@ -1,5 +1,6 @@
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use serde_json::Value;
@@ -12,7 +13,7 @@ use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
 pub struct LoadedSnapshot {
-    pub path: PathBuf,
+    file_id: (u64, u64),
     snapshot: Snapshot,
     pub printings: usize,
     pub words: usize,
@@ -52,6 +53,8 @@ impl LoadedSnapshot {
     pub fn open(path: &Path) -> Result<LoadedSnapshot> {
         let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?;
         check::check(&Snapshot::from_file(&file)?)?;
+        let meta_fs = file.metadata()?;
+        let file_id = (meta_fs.dev(), meta_fs.ino());
         let snapshot = Snapshot::from_file(&file)?;
         let directory = snapshot.directory();
         let counts = &directory.counts;
@@ -75,7 +78,7 @@ impl LoadedSnapshot {
             .unwrap_or(0);
         let lines = counts.lines as usize;
         Ok(LoadedSnapshot {
-            path: path.to_path_buf(),
+            file_id,
             printings: counts.printings as usize,
             words: counts.words as usize,
             lines,
@@ -101,6 +104,10 @@ impl LoadedSnapshot {
             stock: unsafe { std::mem::transmute::<StockView<'_>, StockView<'static>>(stock) },
             snapshot,
         })
+    }
+
+    pub fn file_id(&self) -> (u64, u64) {
+        self.file_id
     }
 
     pub fn bytes(&self) -> u64 {
