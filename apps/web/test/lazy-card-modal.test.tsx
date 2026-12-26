@@ -22,7 +22,7 @@ async function mount(search: string, globals: Record<string, unknown> = {}) {
   const drawn = await draw(
     <AppRouterContext value={{ replace: vi.fn() } as never}>
       <SearchParamsContext value={location.searchParams}>
-        <OpenCard cards={[]} mode="mock" />
+        <OpenCard mode="mock" />
       </SearchParamsContext>
     </AppRouterContext>,
     {

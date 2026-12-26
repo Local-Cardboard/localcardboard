@@ -33,12 +33,28 @@ function found() {
   const listing = { shop: "lantern", finish: "foil", condition: "damaged", language: "ja" };
   const face = { ...details.card, artist: null, flavorText: null };
   return {
+    ok: true,
     ...details,
-    printing: { ...details.printing, setSymbol: SYMBOL, images: [image] },
+    card: { ...details.card, oracleId: "oracle-1", keywords: ["Flash"], colorIdentity: ["R"] },
+    printing: {
+      ...details.printing,
+      setId: "set-1",
+      setSymbol: SYMBOL,
+      frame: "2015",
+      promoTypes: ["boosterfun"],
+      legalities: {
+        ...details.printing.legalities,
+        standard: "not_legal",
+        alchemy: "not_legal",
+        premodern: "legal",
+      },
+      images: [image],
+    },
     faces: [
-      { ...face, image },
-      { ...face, image: null },
+      { ...face, oracleId: "oracle-1", illustrationId: "illus-1", image },
+      { ...face, oracleId: "oracle-2", illustrationId: "illus-2", image: null },
     ],
+    rulings: [{ source: "wotc", publishedAt: "2024-01-01", comment: "Long ruling text" }],
     shops: [{ ...shop, goPath: "/api/go?shop=lantern&from=card&printing=one" }],
     printings: [
       { ...summary, setSymbol: SYMBOL, thumbnail: "/i/t.webp?v=2", listings: [listing] },
@@ -122,7 +138,7 @@ it("offers the card's printings when only the printing's ID is damaged", async (
 });
 
 // The API sends every listing of up to 48 printings unless opted out, and nothing in the modal reads them.
-it("leaves each printing's listings out of what the player downloads, for both old and compact API replies", async () => {
+it("leaves each printing's listings, rulings and unused metadata out of what the player downloads, for both old and compact API replies", async () => {
   const legacy = found();
   const compact = {
     ...legacy,
@@ -154,6 +170,20 @@ it("leaves each printing's listings out of what the player downloads, for both o
     expect(one).toMatchObject({ setCode: "clu", shopCount: 2 });
     expect(one).not.toHaveProperty("listings");
   }
+  const { details } = fromLegacy;
+  expect(details).not.toHaveProperty("rulings");
+  expect(details).not.toHaveProperty("ok");
+  expect(details.card).not.toHaveProperty("oracleId");
+  expect(details.card).not.toHaveProperty("keywords");
+  expect(details.printing).not.toHaveProperty("frame");
+  expect(details.printing).not.toHaveProperty("promoTypes");
+  expect(details.faces[0]).not.toHaveProperty("oracleId");
+  expect(details.printing.legalities).toMatchObject({
+    standard: "not_legal",
+    modern: "legal",
+    premodern: "legal",
+  });
+  expect(details.printing.legalities).not.toHaveProperty("alchemy");
 });
 
 it("never lets a card's ID choose another address on the API", async () => {

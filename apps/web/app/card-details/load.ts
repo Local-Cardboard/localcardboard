@@ -20,6 +20,26 @@ type Wanted = {
   size?: string;
 };
 
+/** Formats shown in the card modal's legality section. */
+const SHOWN_FORMATS = new Set([
+  "standard",
+  "pioneer",
+  "modern",
+  "legacy",
+  "vintage",
+  "commander",
+  "pauper",
+]);
+
+/** Keep displayed formats plus any format where the card is allowed, so extra-card detection stays exact. */
+function slimLegalities(legalities: Partial<Record<string, string>>) {
+  const kept: Partial<Record<string, string>> = {};
+  for (const [format, status] of Object.entries(legalities)) {
+    if (status && (SHOWN_FORMATS.has(format) || status !== "not_legal")) kept[format] = status;
+  }
+  return kept;
+}
+
 export async function loadCard(
   wanted: Wanted,
   origin?: string,
@@ -59,19 +79,56 @@ export async function loadCard(
       }));
 
     if (reply.ok === true && response.ok) {
-      const { printing, faces, shops, printings } = reply;
+      const { card, printing, faces, shops, coverage, printings, nextCursor } = reply;
       return {
         status: "found",
         details: {
-          ...reply,
+          card: {
+            cardKey: card.cardKey,
+            name: card.name,
+            typeLine: card.typeLine,
+            manaCost: card.manaCost,
+            power: card.power,
+            toughness: card.toughness,
+            loyalty: card.loyalty,
+            defense: card.defense,
+            oracleText: card.oracleText,
+          },
           printing: {
-            ...printing,
+            scryfallId: printing.scryfallId,
+            setCode: printing.setCode,
+            collectorNumber: printing.collectorNumber,
+            releasedAt: printing.releasedAt,
+            language: printing.language,
+            setName: printing.setName,
             setSymbol: printing.setSymbol && resolve(printing.setSymbol),
+            setType: printing.setType,
+            rarity: printing.rarity,
+            layout: printing.layout,
+            legalities: slimLegalities(printing.legalities),
+            finishes: printing.finishes,
+            marketPrices: printing.marketPrices,
+            artist: printing.artist,
+            flavorText: printing.flavorText,
             images: printing.images.map(resolveImage),
           },
-          faces: faces.map((face) => ({ ...face, image: face.image && resolveImage(face.image) })),
+          faces: faces.map((face) => ({
+            name: face.name,
+            typeLine: face.typeLine,
+            manaCost: face.manaCost,
+            power: face.power,
+            toughness: face.toughness,
+            loyalty: face.loyalty,
+            defense: face.defense,
+            oracleText: face.oracleText,
+            artist: face.artist,
+            flavorText: face.flavorText,
+            image: face.image && resolveImage(face.image),
+          })),
           shops: shops.map((shop) => ({ ...shop, goPath: resolve(shop.goPath) })),
+          coverage,
           printings: resolvePrintings(printings),
+          nextCursor,
         },
       };
     }
