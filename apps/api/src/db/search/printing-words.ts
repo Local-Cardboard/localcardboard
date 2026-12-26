@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldAeLigature, foldName, holdsControlCharacter } from "@/db/fold";
+import { foldAeLigature, foldName, holdsControlCharacter, lettersLowered } from "@/db/fold";
 import { joinableMarketPrice } from "@/db/prices";
 import { cardPrinting, cardSet, type Finish } from "@/db/schema";
 import { cardKey, isShown } from "@/db/shown-printings";
@@ -53,9 +53,11 @@ export const printingWords: WordGroup = {
     a: artistCondition,
     artists: (term) => compared(cardPrinting.artistCount, term.comparison, numberValue(term)),
     wm: watermarkCondition,
-    border: (term) => sql`${cardPrinting.borderColor} = lower(${term.value})`,
-    // A printing with no stamp still matches -stamp:oval on Scryfall.
-    stamp: (term) => sql`coalesce(${cardPrinting.securityStamp} = lower(${term.value}), false)`,
+    border: borderCondition,
+    // A printing with no stamp still matches -stamp:oval on Scryfall. Written with IS NOT NULL
+    // so Postgres probes card_printing_security_stamp_idx while keeping NULL false (not null).
+    stamp: (term) =>
+      sql`(${cardPrinting.securityStamp} IS NOT NULL AND ${cardPrinting.securityStamp} = lower(${term.value}))`,
     frame: frameCondition,
     // layout: reads a face's layout too, as the is: words do.
     layout: (term) => layoutOrFaceLayoutIn([canonicalValue("layout", term.value)!]),
@@ -132,8 +134,13 @@ function frameCondition(term: Term): SQL {
   return hasFrameEffect(canonicalValue(term.word, term.value) ?? term.value);
 }
 
+function borderCondition(term: Term): SQL {
+  if (lettersLowered(term.value) === "black") return sql`${cardPrinting.borderColor} = 'black'`;
+  return sql`(${cardPrinting.borderColor} <> 'black' AND ${cardPrinting.borderColor} = lower(${term.value}))`;
+}
+
 function meldRoleIs(role: "meld_part" | "meld_result"): () => SQL {
-  return () => sql`${cardPrinting.meldRole} IS NOT DISTINCT FROM ${role}`;
+  return () => sql`(${cardPrinting.meldRole} IS NOT NULL AND ${cardPrinting.meldRole} = ${role})`;
 }
 
 function layoutIs(...layouts: string[]): () => SQL {

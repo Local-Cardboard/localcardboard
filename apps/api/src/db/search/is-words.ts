@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
-import { foldLettersAndDigits, nameAsMatched } from "@/db/fold";
+import { nameAsMatched } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
-import { cardPrinting, exactNamesOf, type PresentField } from "@/db/schema";
+import { cardPrinting, exactNamesOf, STANDARD_CARD_BACK, type PresentField } from "@/db/schema";
 import { cardKey, isOfCards, isShown } from "@/db/shown-printings";
 import { landLists, type LandList } from "@/lib/land-list-file";
 import { promoKinds } from "@/lib/search/words";
@@ -94,18 +94,6 @@ const reprints: IsWords = {
 
 const fullRulesText = sql`array_to_string(${cardPrinting.faceFullOracleText}, E'\\n')`;
 
-const KEYWORD_LINE = String.raw`^([^,;{(—0-9]*[^,;{(—0-9 ])(?:$| (?:\{[^}]*\})+(?:$| \(| —|,(?! ?\{))|—|,| \()`;
-// Keywords Scryfall doesn't count, though the line has the shape: Plot.
-const NOT_COUNTED = inList(["plot"]);
-const lineKeyword = foldLettersAndDigits(sql`substring(line.text from ${KEYWORD_LINE})`);
-const everyLineAKeyword = sql`NOT EXISTS (
-  SELECT FROM unnest(${cardPrinting.faceFullOracleText}) AS face (text),
-    regexp_split_to_table(face.text, E'\\n') AS line (text)
-  WHERE line.text <> '' AND NOT COALESCE(${lineKeyword} NOT IN (${NOT_COUNTED})
-    AND ${cardPrinting.foldedKeywords} LIKE '%|' || ${lineKeyword} || '|%', false))`;
-
-const frontHasRules = sql`btrim(COALESCE(${cardPrinting.faceFullOracleText}[1], '')) <> ''`;
-
 const MODE_LINE = String.raw`(^|\n)(•|\+ \{|(\{P\})+ —)`;
 
 const frontPower = frontStat(cardPrinting.facePower);
@@ -122,10 +110,7 @@ const PHYREXIAN_SYMBOL = String.raw`/P\}`;
 const frontRules = sql`btrim(COALESCE(${cardPrinting.faceOracleText}[1], ''), E' \\n')`;
 
 const cardShapes: IsWords = {
-  frenchvanilla: () =>
-    sql`(${creature} AND NOT (${land})
-        AND ${cardPrinting.foldedKeywords} <> '||' AND ${frontHasRules}
-        AND ${everyLineAKeyword})`,
+  frenchvanilla: () => sql`${cardPrinting.frenchVanilla}`,
   modal: () => sql`${fullRulesText} ~ ${MODE_LINE}`,
   // Reminder text included, as fo:enters reads it.
   etb: () => sql`${fullRulesText} ILIKE '%enters%'`,
@@ -183,9 +168,9 @@ function hasField(field: PresentField): SQL {
 }
 
 // The standard card back. A two-faced printing has none of its own, so not:back finds it
-// (false, not null, so negating it is true).
-const STANDARD_BACK = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
-const nonStandardBack = sql`COALESCE(${cardPrinting.cardBackId} <> ${STANDARD_BACK}::uuid, false)`;
+// (false, not null, so negating it is true). Written with IS NOT NULL and a SQL constant
+// so Postgres matches card_printing_nonstandard_back_idx directly.
+const nonStandardBack = sql`(${cardPrinting.cardBackId} IS NOT NULL AND ${cardPrinting.cardBackId} <> '${sql.raw(STANDARD_CARD_BACK)}'::uuid)`;
 
 const fields: IsWords = {
   indicator: () => hasField("color_indicator"),
