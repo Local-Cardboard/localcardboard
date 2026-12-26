@@ -21,8 +21,10 @@ export const copy = {
 };
 
 export interface FittingSearch {
-  printing: SQL;
+  printing: SQL | undefined;
   pair: SQL | undefined;
+  selectiveCopy: boolean;
+  extras: SQL;
   area: Area | undefined;
   result: SQL;
   orderColumns: SQL;
@@ -34,44 +36,121 @@ const printingColumns = (result: SQL, orderColumns: SQL, includeDefault = true) 
   ${cardKey} AS card, ${result} AS result, ${representativeColumnsFor({ isDefault: includeDefault })}, ${orderColumns}`;
 
 export function matchingAndFitting(search: FittingSearch): SQL {
-  const { printing, pair, area, result } = search;
+  const { printing, pair, selectiveCopy, extras, area, result } = search;
   const fittingColumns = sql`stock_copy.shop_id, stock_copy.shop_price`;
   const matchingColumns = printingColumns(result, search.orderColumns, search.includeDefault);
   if (!pair) {
-    const matchingCopies = joinCopies(sql`matching.scryfall_id`, area);
+    const matchingCopies = joinCopies(sql`matching.scryfall_id`, area, true);
     return sql`matching AS (
-      SELECT ${matchingColumns} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
+      SELECT ${matchingColumns} FROM ${cardPrinting}
+      WHERE ${isShown} AND (${printing!}) AND (${extras})
     ),
-    fitting AS (
+    fitting AS MATERIALIZED (
       SELECT matching.card, matching.result, matching.scryfall_id, ${fittingColumns}
       FROM matching
       ${matchingCopies}
     )`;
   }
   const printingCopies = joinCopies(cardPrinting.scryfallId, area);
-  // The printings that match and those with a fitting copy are found apart: tested
-  // together, (printing) OR a fitting copy, every printing was read and no index helped.
-  // Collecting the deduplicated IDs into one ARRAY lets Postgres probe card_printing_pkey
-  // cleanly without falling back to an unhashed IN subplan when many shops multiply
-  // fitting's estimated rows past work_mem.
-  return sql`fitting AS (
-      SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
-        ${fittingColumns}
+  // For selective copy filters (shopprice>100, is:etched, lang:ja, usd>100, shop:slug),
+  // keep extras out of fitting_raw so its subplan startup cost doesn't block
+  // card_printing_pkey lookups, then filter extras on the distinct candidate printings.
+  // For broad copy filters (is:nonfoil, is:foil, usd<5, shopprice<5), keep extras in
+  // fitting so Postgres hash-joins card_printing once instead of nesting per-copy lookups.
+  if (selectiveCopy && !printing) {
+    return sql`fitting_raw AS MATERIALIZED (
+      SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${fittingColumns}
       FROM ${cardPrinting}
       ${printingCopies}
       WHERE ${isShown} AND (${pair})
     ),
     matching AS (
+      SELECT ${matchingColumns}
+      FROM ${cardPrinting}
+      WHERE ${cardPrinting.scryfallId} = ANY(ARRAY(SELECT DISTINCT scryfall_id FROM fitting_raw))
+        AND (${extras})
+    ),
+    fitting AS (
+      SELECT matching.card, matching.result, fitting_raw.scryfall_id,
+        fitting_raw.shop_id, fitting_raw.shop_price
+      FROM fitting_raw
+      JOIN matching ON matching.scryfall_id = fitting_raw.scryfall_id
+    )`;
+  }
+  if (selectiveCopy) {
+    return sql`fitting_raw AS MATERIALIZED (
+      SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${fittingColumns}
+      FROM ${cardPrinting}
+      ${printingCopies}
+      WHERE ${isShown} AND (${pair})
+    ),
+    printing_match AS (
       SELECT ${matchingColumns} FROM ${cardPrinting}
-      WHERE ${cardPrinting.scryfallId} = ANY (ARRAY(
-        SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
-        UNION SELECT fitting.scryfall_id FROM fitting
+      WHERE ${isShown} AND (${printing}) AND (${extras})
+    ),
+    extra_fitted AS (
+      SELECT ${matchingColumns}
+      FROM ${cardPrinting}
+      WHERE ${cardPrinting.scryfallId} = ANY(ARRAY(
+        SELECT DISTINCT fitting_raw.scryfall_id FROM fitting_raw
+        WHERE (fitting_raw.scryfall_id IN (SELECT scryfall_id FROM printing_match)) IS NOT TRUE
+      )) AND (${extras})
+    ),
+    matching AS (
+      SELECT * FROM printing_match
+      UNION ALL
+      SELECT * FROM extra_fitted
+    ),
+    fitting AS (
+      SELECT matching.card, matching.result, fitting_raw.scryfall_id,
+        fitting_raw.shop_id, fitting_raw.shop_price
+      FROM fitting_raw
+      JOIN matching ON matching.scryfall_id = fitting_raw.scryfall_id
+    )`;
+  }
+  if (!printing) {
+    return sql`fitting AS MATERIALIZED (
+      SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
+        ${fittingColumns}
+      FROM ${cardPrinting}
+      ${printingCopies}
+      WHERE ${isShown} AND (${pair}) AND (${extras})
+    ),
+    matching AS (
+      SELECT ${matchingColumns}
+      FROM ${cardPrinting}
+      WHERE ${cardPrinting.scryfallId} = ANY(ARRAY(SELECT DISTINCT scryfall_id FROM fitting))
+    )`;
+  }
+  return sql`fitting AS MATERIALIZED (
+      SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
+        ${fittingColumns}
+      FROM ${cardPrinting}
+      ${printingCopies}
+      WHERE ${isShown} AND (${pair}) AND (${extras})
+    ),
+    printing_match AS (
+      SELECT ${matchingColumns} FROM ${cardPrinting}
+      WHERE ${isShown} AND (${printing}) AND (${extras})
+    ),
+    matching AS (
+      SELECT * FROM printing_match
+      UNION ALL
+      SELECT ${matchingColumns}
+      FROM ${cardPrinting}
+      WHERE ${cardPrinting.scryfallId} = ANY(ARRAY(
+        SELECT DISTINCT fitting.scryfall_id FROM fitting
+        WHERE (fitting.scryfall_id IN (SELECT scryfall_id FROM printing_match)) IS NOT TRUE
       ))
     )`;
 }
 
-function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
-  const copies = stockSummaryOfShown({ area });
+function joinCopies(
+  printingId: SQL | typeof cardPrinting.scryfallId,
+  area: Area | undefined,
+  forMatching = false,
+): SQL {
+  const copies = stockSummaryOfShown({ area, forMatching });
   return sql`JOIN ${copies} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
 }
 

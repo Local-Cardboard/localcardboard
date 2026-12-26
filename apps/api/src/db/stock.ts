@@ -608,6 +608,7 @@ async function firstRefusedInputs(
 
 // The source dev-stock writes. No shop's inventory route has this name.
 export const MADE_UP_SOURCE = "made-up";
+const MADE_UP_LITERAL = sql.raw(`'${MADE_UP_SOURCE}'`);
 
 function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
   return sql`WITH target_printings AS MATERIALIZED (
@@ -680,8 +681,8 @@ function inStockAt(shops: SQL): SQL {
 
 // The same lines when every listed shop is counted, as without an area. Every
 // stock_line.shop_id references shop(id), so leaving out the unlisted shops keeps shop_id
-// off stock_line_pkey: selective searches probe stock_line_scryfall_id_idx once per
-// printing instead of descending stock_line_pkey once per shop.
+// off stock_line_pkey: selective searches probe stock_line_in_stock_scryfall_shop_idx once
+// per printing instead of descending stock_line_pkey once per shop.
 function inStockAtAnyListedShop(): SQL {
   const unlisted = sql`SELECT ${shop.id} FROM ${shop} WHERE NOT ${shop.listed}`;
   // `+ 0` keeps Postgres from applying shop_id's MCV selectivity (which assumes 10 array
@@ -691,8 +692,26 @@ function inStockAtAnyListedShop(): SQL {
       AND EXISTS (SELECT FROM ${shop} WHERE ${shop.listed})`;
 }
 
-export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
-  const available = area ? inStockAt(countedShops({ area })) : inStockAtAnyListedShop();
+export function stockSummaryOfShown({
+  area,
+  forMatching = false,
+}: { area?: Area; forMatching?: boolean } = {}): SQL {
+  // Without an area, inStockAtAnyListedShop already keeps shop_id off stock_line_pkey.
+  // With an area and an already-narrowed `matching` CTE (!pair), masking `shop_id` with
+  // `shop_id + 0` prevents Postgres from probing `stock_line_pkey` per (shop, printing)
+  // pair at high shop counts while keeping `ANY(ARRAY(...))` as a single-run InitPlan
+  // (unlike a hashed `IN` SubPlan whose PostGIS area startup cost is charged per loop).
+  let available: SQL;
+  if (!area) {
+    available = inStockAtAnyListedShop();
+  } else if (forMatching) {
+    const counted = sql`SELECT counted.id FROM ${countedShops({ area })} AS counted`;
+    available = sql`${stockLine.inStock}
+        AND (${stockLine.shopId} + 0) = ANY(ARRAY(${counted}))
+        AND EXISTS (${counted})`;
+  } else {
+    available = inStockAt(countedShops({ area }));
+  }
   return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price
@@ -1018,10 +1037,10 @@ export type NoStockYet = { noStockYet: boolean };
 export const madeUpShops = {
   json: sql`(SELECT COALESCE(json_agg(${shop.slug}), '[]')::text
     FROM ${stockArrival} JOIN ${shop} ON ${shop.id} = ${stockArrival.shopId}
-    WHERE ${stockArrival.source} = ${MADE_UP_SOURCE} AND EXISTS (
+    WHERE ${stockArrival.source} = ${MADE_UP_LITERAL} AND EXISTS (
       SELECT FROM ${stockLine}
       WHERE ${stockLine.shopId} = ${stockArrival.shopId}
-        AND ${stockLine.source} = ${stockArrival.source}))`,
+        AND ${stockLine.source} = ${MADE_UP_LITERAL}))`,
   mark<S extends { slug: string }>(
     json: string,
     shops: readonly S[],

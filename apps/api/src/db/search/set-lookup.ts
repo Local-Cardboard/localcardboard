@@ -9,10 +9,6 @@ import { setNicknameOf, squashed } from "./set-nicknames";
 export const named = alias(cardSet, "named");
 export const member = alias(cardSet, "member");
 
-export function setsOf(values: readonly string[], related: SQL): SQL {
-  return sql`${cardPrinting.setCode} IN (${setCodesOf(values, related)})`;
-}
-
 export function setCodesOf(values: readonly string[], related: SQL): SQL {
   return sql`SELECT ${member.code} FROM ${cardSet} AS member JOIN ${cardSet} AS named
     ON ${isNamed(named, values)} AND ${isCurrent(named)}

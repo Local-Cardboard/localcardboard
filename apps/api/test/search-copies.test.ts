@@ -180,3 +180,52 @@ describe("a card's shops", () => {
     ]);
   });
 });
+
+describe("three-valued copy-word combinations", () => {
+  const wasteland = printingId("Wasteland");
+
+  it("keeps printing matches for -(is:foil shopprice<5) when a printing has no foil finish", async () => {
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: shock, finish: "foil", shopPrice: "2.00" },
+      { shop: "test-midtown", scryfallId: shock, finish: "nonfoil", shopPrice: "1.00" },
+    ]);
+    // On the printing side: Wasteland is NOT foil (FALSE), so NOT(FALSE AND NULL) = TRUE.
+    // Shock comes in foil (TRUE), so NOT(TRUE AND NULL) = NULL on the printing side, while
+    // its nonfoil copy passes on the copy side.
+    expect(await shown("-(is:foil shopprice<5) (wasteland or shock) include:unstocked")).toEqual([
+      ["Shock", true, ["test-midtown"]],
+      ["Wasteland", false, []],
+    ]);
+  });
+
+  it("combines NEEDS_A_COPY and printing words across OR and lang/finish filters", async () => {
+    await loadStock(database, [
+      {
+        shop: "test-downtown",
+        scryfallId: shock,
+        finish: "nonfoil",
+        lang: "ja",
+        shopPrice: "2.00",
+      },
+      {
+        shop: "test-downtown",
+        scryfallId: swords,
+        finish: "etched",
+        lang: "ja",
+        shopPrice: "2.00",
+      },
+      { shop: "test-midtown", scryfallId: wasteland, finish: "nonfoil", shopPrice: "12.00" },
+    ]);
+    expect(await shown("lang:ja -is:etched")).toEqual([["Shock", true, ["test-downtown"]]]);
+    expect(
+      await shown("(shop:test-midtown OR s:m21) (wasteland or shock) include:unstocked"),
+    ).toEqual([
+      ["Shock", true, ["test-downtown"]],
+      ["Wasteland", true, ["test-midtown"]],
+    ]);
+    expect(await shown("(shopprice<5 OR s:tmp) (wasteland or shock) include:unstocked")).toEqual([
+      ["Shock", true, ["test-downtown"]],
+      ["Wasteland", true, ["test-midtown"]],
+    ]);
+  });
+});

@@ -6,6 +6,7 @@ import {
   exactNamesOf,
   indexedRulesText,
   isModal,
+  isPhyrexian,
   STANDARD_CARD_BACK,
   type PresentField,
 } from "@/db/schema";
@@ -107,10 +108,8 @@ const manaValue = sql`${cardPrinting.faceManaValue}[1]`;
 // A cost Scryfall sends as null is no cost.
 const frontCost = sql`COALESCE(${cardPrinting.faceManaCost}->>0, '')`;
 
-// A hybrid symbol pairs two colours, or a colour with {2} or {C} ({G/U/P} is one too);
-// a Phyrexian symbol ends in /P ({W/P}, {G/U/P}), which the paw print {P} doesn't.
+// A hybrid symbol pairs two colours, or a colour with {2} or {C} ({G/U/P} is one too).
 const HYBRID_SYMBOL = String.raw`\{[WUBRGC2]/[WUBRG]`;
-const PHYREXIAN_SYMBOL = String.raw`/P\}`;
 
 const frontRules = sql`btrim(COALESCE(${cardPrinting.faceOracleText}[1], ''), E' \\n')`;
 
@@ -128,9 +127,7 @@ const cardShapes: IsWords = {
   vanilla: () => sql`(${creature} AND NOT (${land}) AND ${frontRules} = '')`,
   // The front face's cost alone, as on Scryfall.
   hybrid: () => sql`${frontCost} ~* ${HYBRID_SYMBOL}`,
-  phyrexian: () =>
-    sql`(${frontCost} ~* ${PHYREXIAN_SYMBOL} OR EXISTS (SELECT 1
-        FROM unnest(${cardPrinting.faceFullOracleText}) AS rules WHERE rules ~* ${PHYREXIAN_SYMBOL}))`,
+  phyrexian: () => isPhyrexian(cardPrinting),
 };
 
 // The printings of the cards a list names, every one of them: a card is found by its full
