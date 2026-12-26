@@ -155,6 +155,112 @@ fn sections(shops: &[Shop], lines: &[StockLine], printings: usize) -> Result<Sto
     Ok(sections)
 }
 
+/// Sorts listing indices `0..cents.len()` by `(cents[l] as u64, l)`, so priced listings
+/// (`>= 0`) come first in ascending price order, unpriced listings (`-1`) come last, and
+/// ties preserve ascending listing index.
+fn sort_by_price(cents: &[i64]) -> Vec<u32> {
+    if cents.len() < 1024 {
+        let mut by_price: Vec<u32> = (0..cents.len() as u32).collect();
+        // -1, for no price, is the highest number unsigned.
+        by_price.sort_unstable_by_key(|&l| (cents[l as usize] as u64, l));
+        return by_price;
+    }
+    sort_by_price_radix(cents)
+}
+
+fn sort_by_price_radix(cents: &[i64]) -> Vec<u32> {
+    const BITS: usize = 11;
+    const BUCKETS: usize = 1 << BITS;
+    const MASK: usize = BUCKETS - 1;
+
+    let mut c0 = [0u32; BUCKETS];
+    let mut c1 = [0u32; BUCKETS];
+    let mut c2 = [0u32; BUCKETS];
+    let mut normal: Vec<(u32, u32)> = Vec::with_capacity(cents.len());
+    let mut high: Vec<u32> = Vec::new();
+    let mut other_neg: Vec<u32> = Vec::new();
+    let mut unpriced: Vec<u32> = Vec::new();
+    let mut max_normal = 0u32;
+
+    for (l, &price) in cents.iter().enumerate() {
+        let l = l as u32;
+        if let Ok(p) = u32::try_from(price) {
+            normal.push((p, l));
+            max_normal = max_normal.max(p);
+            c0[(p as usize) & MASK] += 1;
+            c1[((p >> BITS) as usize) & MASK] += 1;
+            c2[(p >> (2 * BITS)) as usize] += 1;
+        } else if price == -1 {
+            unpriced.push(l);
+        } else if price > 0 {
+            high.push(l);
+        } else {
+            other_neg.push(l);
+        }
+    }
+
+    let mut scratch = if normal.len() > 1 && max_normal > 0 {
+        vec![(0u32, 0u32); normal.len()]
+    } else {
+        Vec::new()
+    };
+
+    let prefix = |counts: &mut [u32; BUCKETS]| {
+        let mut sum = 0u32;
+        for c in counts.iter_mut() {
+            let n = *c;
+            *c = sum;
+            sum += n;
+        }
+    };
+
+    let sorted_normal: &[(u32, u32)] = if normal.len() <= 1 || max_normal == 0 {
+        &normal
+    } else {
+        prefix(&mut c0);
+        for &item in &normal {
+            let b = (item.0 as usize) & MASK;
+            scratch[c0[b] as usize] = item;
+            c0[b] += 1;
+        }
+        if max_normal < (1u32 << BITS) {
+            &scratch
+        } else {
+            prefix(&mut c1);
+            for &item in &scratch {
+                let b = ((item.0 >> BITS) as usize) & MASK;
+                normal[c1[b] as usize] = item;
+                c1[b] += 1;
+            }
+            if max_normal < (1u32 << (2 * BITS)) {
+                &normal
+            } else {
+                prefix(&mut c2);
+                for &item in &normal {
+                    let b = (item.0 >> (2 * BITS)) as usize;
+                    scratch[c2[b] as usize] = item;
+                    c2[b] += 1;
+                }
+                &scratch
+            }
+        }
+    };
+
+    if high.len() > 1 {
+        high.sort_unstable_by_key(|&l| (cents[l as usize] as u64, l));
+    }
+    if other_neg.len() > 1 {
+        other_neg.sort_unstable_by_key(|&l| (cents[l as usize] as u64, l));
+    }
+
+    let mut out = Vec::with_capacity(cents.len());
+    out.extend(sorted_normal.iter().map(|&(_, l)| l));
+    out.extend_from_slice(&high);
+    out.extend_from_slice(&other_neg);
+    out.extend_from_slice(&unpriced);
+    out
+}
+
 /// Fills the sections worked out from the listings: their text and prices in order, which
 /// ones a printing has, which ones and which printings a shop has, and which ones have each
 /// finish and language.
@@ -182,26 +288,29 @@ pub fn index_lines(stock: &mut StockSections, printings: usize) -> Result<()> {
     for i in 0..printings {
         line_start[i + 1] += line_start[i];
     }
-    let mut by_price: Vec<usize> = (0..lines).collect();
-    // -1, for no price, is the highest number unsigned.
-    by_price.sort_unstable_by_key(|&l| (stock.stock_price_cents[l] as u64, l));
+    let by_price = sort_by_price(&stock.stock_price_cents);
     let mut price_rank = vec![0; lines];
     for (rank, &l) in by_price.iter().enumerate() {
-        price_rank[l] = rank as u32;
+        price_rank[l as usize] = rank as u32;
     }
     stock.stock_price_rank = price_rank;
     stock.stock_text = by_price
         .iter()
-        .map(|&l| rows::line_text(stock.stock_shop[l], stock.stock_price_cents[l]))
+        .map(|&l| {
+            rows::line_text(
+                stock.stock_shop[l as usize],
+                stock.stock_price_cents[l as usize],
+            )
+        })
         .collect();
     stock.stock_line_start = line_start;
     stock.stock_with_lines = with_lines;
     stock.stock_shop_bits = shop_bits;
     stock.stock_shop_printings = shop_printings;
 
-    let priced = by_price.iter().map(|&l| l as u32);
     let has_price = |&l: &u32| stock.stock_price_cents[l as usize] >= 0;
-    stock.priced_lines = priced.take_while(has_price).collect();
+    stock.priced_lines = by_price.iter().copied().take_while(has_price).collect();
+    stock.priced_bits.reserve(PRICE_STEPS * line_words);
     let mut cheapest = vec![0; line_words];
     let mut from = 0;
     for step in 1..=PRICE_STEPS {
@@ -359,5 +468,66 @@ mod tests {
                 shops.contains(&s.stock_shop[l])
             });
         }
+    }
+
+    #[test]
+    fn radix_price_sort_matches_reference_across_boundaries() {
+        let edges = [
+            -1i64,
+            -2,
+            i64::MIN,
+            0,
+            1,
+            2047,
+            2048,
+            2049,
+            (1 << 22) - 1,
+            1 << 22,
+            (1 << 22) + 1,
+            i64::from(u32::MAX) - 1,
+            i64::from(u32::MAX),
+            i64::from(u32::MAX) + 1,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        // Test every bucket regime directly with radix sort.
+        for case in [
+            vec![],
+            vec![0],
+            vec![-1, 0, -1, 0],
+            vec![500, 10, 500, 0, 2047, 10],
+            vec![5000, 10, (1 << 22) - 1, 2048, 0, -1],
+            edges.iter().copied().rev().chain(edges).collect(),
+        ] {
+            let mut want: Vec<u32> = (0..case.len() as u32).collect();
+            want.sort_unstable_by_key(|&l| (case[l as usize] as u64, l));
+            assert_eq!(sort_by_price_radix(&case), want);
+            assert_eq!(sort_by_price(&case), want);
+        }
+        // Test >= 1024 elements exercising the dispatch threshold.
+        let mut seed = 42u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut big = Vec::with_capacity(2500);
+        for k in 0..2500 {
+            let v = match k % 8 {
+                0 => -1,
+                1 => edges[k % edges.len()],
+                2 => (next() % 2048) as i64,
+                3 => (next() % (1 << 22)) as i64,
+                4 => (next() % u64::from(u32::MAX)) as i64,
+                5 => 0,
+                6 => 250,
+                _ => next() as i64,
+            };
+            big.push(v);
+        }
+        let mut want: Vec<u32> = (0..big.len() as u32).collect();
+        want.sort_unstable_by_key(|&l| (big[l as usize] as u64, l));
+        assert_eq!(sort_by_price(&big), want);
     }
 }

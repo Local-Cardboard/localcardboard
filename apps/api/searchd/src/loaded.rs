@@ -11,6 +11,7 @@ use crate::layout::{
     CardView, META_JSON, STR_LOWERS_TO_ASCII, STR_NOT_ASCII, StockView, TRI_FALSE,
 };
 use crate::query::arts::Arts;
+use crate::query::decimal::ExactNumber;
 use crate::query::indexes::{
     CnIndex, FlavorIndex, KeywordIndex, RegexFallback, SetCodeIndex, card_col_in_run_order,
 };
@@ -51,7 +52,7 @@ pub struct LoadedSnapshot {
     pub cn_index: OnceLock<CnIndex>,
     pub card_num_cols: [OnceLock<Box<[i32]>>; 5],
     pub sort_orders: [OnceLock<SortedOrder>; STATIC_ORDERS],
-    // The next eleven are built from the card part alone, never from stock.
+    // The next twelve are built from the card part alone, never from stock.
     card_ranges: OnceLock<Box<[(u32, u32)]>>,
     str_has_newline: [OnceLock<bool>; STR_COLUMNS],
     oracle_id_index: OnceLock<OracleIdIndex>,
@@ -63,6 +64,7 @@ pub struct LoadedSnapshot {
     oracle_lowers_to_ascii: OnceLock<Option<Vec<u64>>>,
     oracle_word_edge_special: OnceLock<Option<Vec<u64>>>,
     name_exact_special: OnceLock<Option<Vec<u64>>>,
+    ntup_exact: OnceLock<Box<[ExactNumber]>>,
     pub cards: Cards,
     pub lines_by_printing: Lines,
     pub suggest_prefixes: Prefixes,
@@ -157,6 +159,7 @@ impl LoadedSnapshot {
             oracle_lowers_to_ascii: OnceLock::new(),
             oracle_word_edge_special: OnceLock::new(),
             name_exact_special: OnceLock::new(),
+            ntup_exact: OnceLock::new(),
             cards,
             lines_by_printing: Lines::of(&stock, &card),
             suggest_prefixes: Prefixes::of(&card),
@@ -324,6 +327,15 @@ impl LoadedSnapshot {
                 any.then_some(bits)
             })
             .as_deref()
+    }
+
+    /// Every number of the stat tuples (`ntup_items`), read once for comparing with cents.
+    pub fn ntup_exact(&self) -> &[ExactNumber] {
+        self.ntup_exact.get_or_init(|| {
+            (self.card.ntup_items.iter())
+                .map(|&n| ExactNumber::of_f64(n))
+                .collect()
+        })
     }
 
     pub fn meta_json(&self) -> Result<&str> {
