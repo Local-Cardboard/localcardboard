@@ -164,6 +164,19 @@ export const hasType = (types: string[]): SQL => {
   return sql`(${inTypeLine} OR ${givenByText})`;
 };
 
+// Non-capturing alternation for collapsed OR groups of 2+ known types: keeps
+// card_printing_type_line_idx usable while compiling to a faster DFA on broad scans.
+const nonCapturingWholeTypes = (types: string[]) => {
+  const alternatives = types.map(escapeType).join("|");
+  return `(?:^|\\s)(?:${alternatives})(?:\\s|$)`;
+};
+
+export const hasAnyType = (types: string[]): SQL => {
+  const inTypeLine = typeLineHas(nonCapturingWholeTypes(types));
+  const givenByText = rulesTextGives(types);
+  return sql`(${inTypeLine} OR ${givenByText})`;
+};
+
 // Scryfall's one known type that finds others too: t:urza finds Urza's lands and the
 // Urzan Automaton token, though t:"urza's" and t:urzan find only their own.
 export function typesFoundBy(type: string): string[] {

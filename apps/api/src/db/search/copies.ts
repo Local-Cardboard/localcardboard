@@ -51,8 +51,9 @@ export function matchingAndFitting(search: FittingSearch): SQL {
   const printingCopies = joinCopies(cardPrinting.scryfallId, area);
   // The printings that match and those with a fitting copy are found apart: tested
   // together, (printing) OR a fitting copy, every printing was read and no index helped.
-  // IS TRUE keeps the IN a test of one hashed list, as shownShops does: as a join,
-  // Postgres misjudged the list's size and ran past the time limit.
+  // Collecting the deduplicated IDs into one ARRAY lets Postgres probe card_printing_pkey
+  // cleanly without falling back to an unhashed IN subplan when many shops multiply
+  // fitting's estimated rows past work_mem.
   return sql`fitting AS (
       SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
         ${fittingColumns}
@@ -62,10 +63,10 @@ export function matchingAndFitting(search: FittingSearch): SQL {
     ),
     matching AS (
       SELECT ${matchingColumns} FROM ${cardPrinting}
-      WHERE (${cardPrinting.scryfallId} IN (
+      WHERE ${cardPrinting.scryfallId} = ANY (ARRAY(
         SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting} WHERE ${isShown} AND (${printing})
-        UNION ALL SELECT fitting.scryfall_id FROM fitting
-      )) IS TRUE
+        UNION SELECT fitting.scryfall_id FROM fitting
+      ))
     )`;
 }
 
@@ -77,8 +78,6 @@ function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area
 export interface SearchShop extends FoundShop {
   lowestShopPrice: string | null;
 }
-
-export const hasFittingCopy: SQL = sql`matching.scryfall_id IN (SELECT fitting.scryfall_id FROM fitting)`;
 
 // For the results kept, which hold every result with a fitting copy: FULL JOIN finds what
 // LEFT JOIN would, but can't go over every price again for each result, as with market prices

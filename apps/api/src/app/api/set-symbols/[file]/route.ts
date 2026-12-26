@@ -12,3 +12,5 @@ export const GET = logged(
       "Set symbols are unavailable",
     ),
 );
+
+export const HEAD = GET;
