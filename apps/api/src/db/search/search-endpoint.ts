@@ -18,7 +18,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from "./engine";
-import { readText, timedOut } from "./refusals";
+import { readText, timedOut, type ReadText } from "./refusals";
 
 const MOST_CARDS_A_PAGE = 175;
 
@@ -152,16 +152,19 @@ export async function answerSearch(
   const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
   const visitor = visitorKey(request.headers);
   const caller: Caller = { deadline: started + timeLimitMs, signal: request.signal };
+  let firstRead: ReadText | undefined = read;
   for (;;) {
     if (visitor) {
       caller.turn = await visitorTurn(slots, visitor, request.signal, until, started);
       if (!caller.turn) return busyAnswer();
     }
+    const parsed = firstRead;
+    firstRead = undefined;
     let result: SearchResult | "full" | "busy";
     try {
       result = slots.line.take(activeLimit(slots))
-        ? await lookUp(from, slots, asked, caller, caller.deadline, [caller])
-        : await waitForSearch(from, slots, asked, caller, started, until, timeLimitMs);
+        ? await lookUp(from, slots, asked, caller, caller.deadline, [caller], parsed)
+        : await waitForSearch(from, slots, asked, caller, started, until, timeLimitMs, parsed);
     } finally {
       if (!caller.turn?.searching) caller.turn?.end();
     }
@@ -186,18 +189,29 @@ async function lookUp(
   { turn }: Caller,
   deadline: number,
   callers: Caller[],
+  parsed?: ReadText,
 ) {
   if (turn) turn.searching = true;
   let postgres = false;
-  const read = (ms: number) =>
-    searchWithTimeLimit(db, asked, ms, () => {
-      if (postgres) return undefined;
-      if (slots.postgres >= POSTGRES_SLOTS || turn?.visitor.onPostgres) return "full" as const;
-      slots.postgres++;
-      if (turn) turn.visitor.onPostgres = true;
-      postgres = true;
-      return undefined;
-    });
+  let nextRead = parsed;
+  const read = (ms: number) => {
+    const pass = nextRead;
+    nextRead = undefined;
+    return searchWithTimeLimit(
+      db,
+      asked,
+      ms,
+      () => {
+        if (postgres) return undefined;
+        if (slots.postgres >= POSTGRES_SLOTS || turn?.visitor.onPostgres) return "full" as const;
+        slots.postgres++;
+        if (turn) turn.visitor.onPostgres = true;
+        postgres = true;
+        return undefined;
+      },
+      pass,
+    );
+  };
   try {
     return await read(deadline - performance.now());
   } catch (error) {
@@ -254,6 +268,7 @@ async function waitForSearch(
   started: number,
   until: number,
   timeLimitMs: number,
+  parsed?: ReadText,
 ): Promise<SearchResult | "full" | "busy"> {
   if (!getSearchDaemon()?.standby) return "busy";
   let searches = waiting.get(db);
@@ -281,7 +296,7 @@ async function waitForSearch(
     searches.delete(key);
     const callers = [caller, ...batch.waiting];
     const deadline = Math.max(...callers.map((other) => other.deadline));
-    batch.read = { deadline, result: lookUp(db, slots, asked, caller, deadline, callers) };
+    batch.read = { deadline, result: lookUp(db, slots, asked, caller, deadline, callers, parsed) };
     batch.started.abort();
   }
   return answerBy(batch.read, caller.deadline);

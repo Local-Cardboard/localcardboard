@@ -65,6 +65,8 @@ impl Runs {
 /// The printings of each card, and the cards that don't sort by one name.
 pub struct Cards {
     pub runs: Runs,
+    /// Printing index range `(start, end)` of each card.
+    pub range: Vec<(u32, u32)>,
     /// Cards whose printings go by more than one name, in name order.
     pub renamed: Vec<Renamed>,
 }
@@ -109,8 +111,14 @@ impl Cards {
                 }
             })
             .collect();
+        let mut range = vec![(0u32, 0u32); c.card_rank.len()];
+        for k in 0..starts.len() {
+            let r = run(k);
+            range[c.p_card[r.start] as usize] = (r.start as u32, r.end as u32);
+        }
         Cards {
             runs: Runs::new(starts.iter().skip(1).copied().chain([n]), n),
+            range,
             renamed,
         }
     }

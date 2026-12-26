@@ -492,7 +492,7 @@ fn counts_every_engine_a_pattern_needs() {
         "(?:(?<=ab?)c)+d?(?:(?<=ab?)c)+(?=e)",
     ] {
         let t = translate(pattern, false).unwrap();
-        let Engine::Backtracking(engine, _) = Engine::compile(&t).unwrap() else {
+        let Engine::Backtracking(engine, ..) = Engine::compile(&t).unwrap() else {
             panic!("{pattern} is linear");
         };
         let program = Program(&engine).to_string();
@@ -528,4 +528,196 @@ fn keeps_only_the_groups_a_back_reference_names() {
     assert!(runs(r"(?in)^(x)(?:($))*(a)(b)\3\4$", "xabab"));
     assert!(runs(r"(?in)^(x)(?:(a)|b\2?)$", "xa"));
     assert!(!runs(r"(?in)^(x)(?:(a)|b\2?)$", "xb"));
+}
+
+#[test]
+fn extracts_required_literals_from_positive_lookaheads_and_groups() {
+    let req = |p: &str| translate(p, false).unwrap().required;
+    assert_eq!(req("(?in)(?=.*draw)(?=.*discard)"), vec!["discard", "draw"]);
+    assert_eq!(
+        req("(?in)(?=.*draw)(?!.*discard)(?=.*exile)"),
+        vec!["exile", "draw"]
+    );
+    assert_eq!(req("(?in)(?:(?=.*draw))?"), Vec::<String>::new());
+    assert_eq!(req("(?in)(?:(?=.*draw))+"), vec!["draw"]);
+    assert_eq!(req("(?in)(?:(?=.*draw)){0}"), Vec::<String>::new());
+    assert_eq!(req("(?in)(?=.*draw)|(?=.*discard)"), Vec::<String>::new());
+    assert_eq!(req("(?in)(?=.*(draw|exile))(?=.*card)"), vec!["card"]);
+    assert_eq!(
+        req("(?in)(?<=draw) a (?=card)"),
+        vec!["card", "draw", " a "]
+    );
+    assert_eq!(req("(?in)(?<!draw)card"), vec!["card"]);
+    assert_eq!(req("(?in)abc(def)?ghi"), vec!["abc", "ghi"]);
+    assert_eq!(req("(?in)colou?r"), vec!["colo", "r"]);
+    assert_eq!(req("(?in)drawn+"), vec!["drawn"]);
+}
+
+#[test]
+fn required_literals_never_miss_a_match_fuzz() {
+    use crate::ci_find::CiFinder;
+
+    let mut seed = 0x5EED_CAFE_1234_5678u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    let words = [
+        "draw", "discard", "exile", "card", "a", "ab", "b", "c", "12",
+    ];
+    let quants = ["", "", "?", "*", "+", "{0}", "{0,2}", "{1,2}"];
+    let prefixes = ["(?in)", "(?i)", "(?n)", "(?c)", ""];
+
+    // Corpus covering uppercase, lowercase, newlines, punctuation, Unicode.
+    let corpus = [
+        "",
+        "draw",
+        "DRAW a CARD",
+        "Draw a card, then discard a card.",
+        "Exile target card.\nDraw two cards.",
+        "discard draw exile",
+        "ab c 12",
+        "a b c",
+        "DRAWN CARD",
+        "exile\ndiscard\ndraw",
+        "abc12",
+        "foo bar baz",
+    ];
+
+    for _ in 0..400 {
+        let prefix = prefixes[(next() as usize) % prefixes.len()];
+        let parts = 1 + (next() as usize) % 4;
+        let mut pat = String::from(prefix);
+        for p in 0..parts {
+            if p > 0 && next() % 6 == 0 {
+                pat.push('|');
+            }
+            let w = words[(next() as usize) % words.len()];
+            let q = quants[(next() as usize) % quants.len()];
+            match next() % 7 {
+                0 => pat.push_str(&format!("(?=.*{w})")),
+                1 => pat.push_str(&format!("(?!.*{w})")),
+                2 => pat.push_str(&format!("(?<={w})")),
+                3 => pat.push_str(&format!("(?<!{w})")),
+                4 => pat.push_str(&format!("(?:{w}){q}")),
+                5 => {
+                    let w2 = words[(next() as usize) % words.len()];
+                    pat.push_str(&format!("(?:{w}|{w2}){q}"));
+                }
+                _ => {
+                    pat.push_str(w);
+                    if !q.is_empty() {
+                        pat.push_str(q);
+                    }
+                }
+            }
+            if next() % 3 == 0 {
+                pat.push_str(".*");
+            }
+        }
+        let Ok(t) = translate(&pat, false) else {
+            continue;
+        };
+        let Ok(engine) = Engine::compile(&t) else {
+            continue;
+        };
+        let finders: Vec<CiFinder> = t
+            .required
+            .iter()
+            .map(|lit| CiFinder::new(lit.as_bytes()).unwrap())
+            .collect();
+        for &text in &corpus {
+            let Ok(matched) = engine.is_match(text.as_bytes()) else {
+                continue;
+            };
+            if matched {
+                for (lit, finder) in t.required.iter().zip(&finders) {
+                    assert!(
+                        finder.find(text.as_bytes()),
+                        "false negative for pattern={pat:?} lit={lit:?} on text={text:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ascii_twin_matches_unicode_engine_on_ascii_texts_fuzz() {
+    let patterns = [
+        r"(?in)(\w+)\s+\1",
+        r"(?i)(\w+)\s+\1",
+        r"(?c)(\w+)\s+\1",
+        r"(?in)(\w+)\W+\1",
+        r"(?in)(\S+)\s+\1",
+        r"(?in)\y(\w+)\y.*\1",
+        r"(?in)\m(\w+)\M\s+\1",
+        r"(?in)[[:<:]](\w+)[[:>:]]\s+\1",
+        r"(?in)(?=.*\w)(?=.*\s)(\w+)\s+\1",
+        r"(?in)([\w\s]+)\1",
+        r"(?in)([^\W]+)\1",
+        r"(?in)([^\S]+)\1",
+        r"(?in)([[:alpha:]]+)\s+\1",
+        r"(?in)([[:alnum:]]+)\s+\1",
+        r"(?c)([[:upper:]]+)\s+\1",
+        r"(?c)([[:lower:]]+)\s+\1",
+        r"(?in)([[:punct:]]+)\1",
+        r"(?in)([[:print:]]+)\1",
+        r"(?in)([[:graph:]]+)\1",
+        r"(?in)([[:cntrl:]]+)\1",
+        r"(?in)([^[:alpha:]]+)\1",
+        r"(?in)([^[:punct:]]+)\1",
+        r"(?in)([^[:space:]]+)\1",
+        r"(?in)(?<=[\w])(\s+)\1",
+        r"(?in)(\w)\Y\1",
+    ];
+
+    let mut texts: Vec<String> = vec![
+        String::new(),
+        "Draw a card. Draw a card.".into(),
+        "bolt bolt".into(),
+        "Bolt BOLT".into(),
+        "a\tb  c\nc\r\x0B\x0Cd".into(),
+        "foo_123\tfoo_123".into(),
+        "--- --- !!! !!!".into(),
+        "\x01\x01\x7f\x7f".into(),
+        "1/1 creature token 1/1".into(),
+        "the the quick brown fox".into(),
+    ];
+    let mut seed = 0x1234_ABCD_9876_5432u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let alphabet: Vec<char> = (1u8..=127u8).map(char::from).collect();
+    for _ in 0..80 {
+        let len = 1 + (next() as usize) % 48;
+        let mut s = String::with_capacity(len);
+        for _ in 0..len {
+            s.push(alphabet[(next() as usize) % alphabet.len()]);
+        }
+        texts.push(s);
+    }
+
+    for pattern in patterns {
+        let t = translate(pattern, false).unwrap();
+        let twin = t
+            .ascii_twin()
+            .unwrap_or_else(|| panic!("no ascii_twin for {pattern}"));
+        let unicode_engine = Engine::compile(&t).unwrap();
+        let ascii_engine = Engine::compile(&twin).unwrap();
+        for text in &texts {
+            assert!(text.is_ascii());
+            assert_eq!(
+                unicode_engine.is_match(text.as_bytes()),
+                ascii_engine.is_match(text.as_bytes()),
+                "mismatch for pattern={pattern:?} on text={text:?}"
+            );
+        }
+    }
 }

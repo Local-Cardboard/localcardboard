@@ -8,6 +8,7 @@ use crate::format::{Generation, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::query::runs::{Cards, Lines};
+use crate::query::sort::SortOrders;
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
@@ -28,6 +29,7 @@ pub struct LoadedSnapshot {
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
     pub cards: Cards,
+    pub sort_orders: SortOrders,
     pub lines_by_printing: Lines,
     pub suggest_prefixes: Prefixes,
     /// When the build's read of Postgres began, in ms. None for a snapshot without it.
@@ -91,6 +93,7 @@ impl LoadedSnapshot {
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
             cards: Cards::of(&card),
+            sort_orders: SortOrders::of(&card),
             lines_by_printing: Lines::of(&stock, &card),
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),

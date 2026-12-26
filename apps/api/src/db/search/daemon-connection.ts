@@ -1,6 +1,10 @@
-import { connect, type Socket } from "node:net";
+import { connect, type NetConnectOpts, type Socket } from "node:net";
 
 const MAX_FRAME = 16 << 20;
+// Node's default 16 KiB socket highWaterMark triggers writableNeedDrain on concurrent bursts
+// over one Unix socket. 256 KiB absorbs 512 concurrent search frames while still exerting
+// backpressure well below 1 MiB when the daemon stops reading.
+const SOCKET_HIGH_WATER_MARK = 256 << 10;
 
 // The version of the daemon's messages that this code reads, the same as MESSAGES in handle.rs.
 export const MESSAGES = 2;
@@ -79,7 +83,11 @@ export class DaemonConnection {
     const path = this.address.startsWith("@") ? `\0${this.address.slice(1)}` : this.address;
     return new Promise((resolve, reject) => {
       // A path option, so a socket named "12345" is never read as a TCP port.
-      const socket = connect({ path });
+      // Node's net.connect forwards Duplex highWaterMark, though @types/node omits it from IpcNetConnectOpts.
+      const socket = connect({
+        path,
+        highWaterMark: SOCKET_HIGH_WATER_MARK,
+      } as NetConnectOpts);
       socket.once("error", (error: NodeJS.ErrnoException) => {
         this.opening = undefined;
         reject(new Error(`can't reach the search daemon at ${this.address} (${error.code})`));

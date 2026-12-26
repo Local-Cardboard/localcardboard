@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -203,12 +203,38 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
             .filter(|&p| p >= 0)
             .min()
     };
+    let use_precomputed = matches!(
+        order,
+        Order::Usd | Order::Edhrec | Order::Released | Order::Cmc
+    ) && total >= 256
+        && page.end.saturating_mul(4) < total;
     let rows = match unique {
         _ if page.is_empty() => Vec::new(),
         Unique::Cards if order == Order::Name && !desc => {
             by_name(c, cards, (&mut firsts, total), page, shown_for)
         }
+        Unique::Cards if use_precomputed => {
+            let mut shown_cache: HashMap<u32, u32> = HashMap::new();
+            sort.page_precomputed(&loaded.sort_orders, page, |i| {
+                if !get(listed, i) {
+                    return false;
+                }
+                let card = c.p_card[i];
+                let (start, end) = cards.range[card as usize];
+                if start + 1 == end {
+                    return true;
+                }
+                let shown = *shown_cache.entry(card).or_insert_with(|| {
+                    let first = super::first_in(listed, start as usize..end as usize).unwrap();
+                    shown_for(first) as u32
+                });
+                shown as usize == i
+            })
+        }
         Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
+        Unique::Prints if use_precomputed => {
+            sort.page_precomputed(&loaded.sort_orders, page, |i| get(listed, i))
+        }
         Unique::Prints => sort.page(ones(listed), page, lowest),
         Unique::Art if order == Order::ShopPrice => {
             sort.page(arts.into_iter(), page, lowest_by_art(q, &found, &area))

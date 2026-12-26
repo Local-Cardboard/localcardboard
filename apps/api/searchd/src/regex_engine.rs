@@ -25,6 +25,7 @@
 //! group's part of the pattern repeats. `fancy_regex` tries every way and forgets nothing, so
 //! it could find more. A back reference where that may matter is refused as too complex.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -54,6 +55,18 @@ const NOT_WORD: &str = r"[^\p{Alphabetic}\p{Nd}_]";
 const WORD_BODY: &str = r"\p{Alphabetic}\p{Nd}_";
 const SPACE_BODY: &str =
     r"\t\n\x0B\x0C\r \x{1680}\x{2000}-\x{2006}\x{2008}-\x{200A}\x{2028}\x{2029}\x{205F}\x{3000}";
+const ASCII_WORD: &str = "[A-Za-z0-9_]";
+const ASCII_NOT_WORD: &str = "[^A-Za-z0-9_]";
+const ASCII_WORD_BODY: &str = "A-Za-z0-9_";
+const ASCII_SPACE_BODY: &str = r"\t\n\x0B\x0C\r ";
+const ASCII_SPACE: &str = r"[\t\n\x0B\x0C\r ]";
+const ASCII_NOT_SPACE: &str = r"[^\t\n\x0B\x0C\r ]";
+const ASCII_WORD_BOUNDARY: &str = r"\b";
+const ASCII_NOT_WORD_BOUNDARY: &str = r"\B";
+const ASCII_WORD_START: &str = WORD_START;
+const ASCII_WORD_END: &str = WORD_END;
+const ASCII_NEVER: &str = r"[^\x00-\x7F]";
+const ASCII_NOTHING: &str = r"[^\x00-\x7F]?";
 /// Whether a character is in `SPACE_BODY`.
 pub fn is_space(c: char) -> bool {
     c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}')
@@ -147,8 +160,17 @@ pub struct Translated {
     pub source: String,
     pub backtracking: bool,
     pub linear_words: Option<String>,
+    /// Equivalent backtracking pattern for pure-ASCII text, replacing Unicode classes
+    /// with ASCII ones and using ASCII case folding for back references.
+    pub ascii_source: Option<String>,
     pub literal: Option<String>,
+    /// Lowercase ASCII literal substrings required by every match, including those inside
+    /// non-optional positive lookarounds and groups.
+    pub required: Vec<String>,
     pub pure: bool,
+    /// Whether the pattern ignores case or replaces Unicode classes on pure-ASCII texts.
+    ascii_backref: bool,
+    ascii_byte_mode: bool,
     /// How many characters, constraints, groups and branches the pattern has with its repeats
     /// written out.
     items: u32,
@@ -182,6 +204,9 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         backtracking: false,
         hard: false,
         words: Vec::new(),
+        ascii_patches: Vec::new(),
+        ascii_win: false,
+        non_ascii_literal: false,
         groups: Vec::new(),
         back_references: 0,
         maybe_named: 0,
@@ -190,6 +215,7 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         depth: 0,
         items: 0,
         literal: Literal::default(),
+        req: Req::default(),
     };
     let mut quoted = false;
     if pattern.starts_with("(?")
@@ -208,31 +234,40 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         }
         parser.at = close + 1;
     }
-    if quoted {
+    let required = if quoted {
         for &c in &chars[parser.at..] {
             parser.char(c);
         }
+        std::mem::take(&mut parser.req).finish()
     } else {
-        let (width, _) = parser.alternation()?;
+        let (width, _, required) = parser.alternation()?;
         if parser.at < chars.len() {
             return Err(PARENS);
         }
         // With a back reference, PostgreSQL can miss an empty match at the end of a text.
         parser.unsure |= parser.back_references > 0 && width.least == 0;
-    }
+        required
+    };
     if parser.unsure {
         return Err(COMPLEX);
     }
     parser.name_groups();
     let (icase, items) = (parser.icase, parser.items);
     let linear_words = parser.linear_words();
+    let ascii_source = parser.ascii_source();
+    let ascii_byte_mode = !parser.non_ascii_literal;
     let (literal, pure) = parser.literal.finish(icase);
+    let required = normalize_required(required);
     Ok(Translated {
         source: parser.out,
         backtracking: parser.backtracking,
         linear_words,
+        ascii_source,
         literal,
+        required,
         pure,
+        ascii_backref: false,
+        ascii_byte_mode,
         items,
     })
 }
@@ -297,10 +332,13 @@ struct Group {
 
 enum Atom {
     /// Something a quantifier may follow, with the number of the group it names if it's a
-    /// back reference.
+    /// back reference, whether it pushed a single ASCII char to `req.run`, and any required
+    /// literals contributed by a group.
     Item {
         width: Width,
         names: Option<usize>,
+        ascii_char: bool,
+        lits: Vec<String>,
     },
     Constraint,
 }
@@ -309,8 +347,66 @@ impl Atom {
     const CHARACTER: Atom = Atom::item(Width::ONE);
 
     const fn item(width: Width) -> Atom {
-        Atom::Item { width, names: None }
+        Atom::Item {
+            width,
+            names: None,
+            ascii_char: false,
+            lits: Vec::new(),
+        }
     }
+}
+
+/// Required lowercase ASCII literals collected within a single branch.
+#[derive(Default)]
+struct Req {
+    lits: Vec<String>,
+    run: String,
+}
+
+impl Req {
+    fn char(&mut self, c: char) -> bool {
+        if c.is_ascii_graphic() || c == ' ' {
+            self.run.push(c.to_ascii_lowercase());
+            true
+        } else {
+            self.flush();
+            false
+        }
+    }
+
+    fn flush(&mut self) {
+        if !self.run.is_empty() {
+            self.lits.push(std::mem::take(&mut self.run));
+        }
+    }
+
+    fn extend(&mut self, mut other: Vec<String>) {
+        self.flush();
+        self.lits.append(&mut other);
+    }
+
+    fn finish(mut self) -> Vec<String> {
+        self.flush();
+        self.lits
+    }
+}
+
+/// Keeps the longest non-redundant required literals, capped at 16.
+fn normalize_required(mut lits: Vec<String>) -> Vec<String> {
+    lits.retain(|s| !s.is_empty());
+    lits.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    lits.dedup();
+    let mut kept: Vec<String> = Vec::with_capacity(lits.len().min(16));
+    for lit in lits {
+        if kept.iter().any(|existing| existing.contains(&lit)) {
+            continue;
+        }
+        kept.push(lit);
+        if kept.len() == 16 {
+            break;
+        }
+    }
+    kept
 }
 
 #[derive(Default)]
@@ -372,6 +468,9 @@ struct Parser<'p> {
     backtracking: bool,
     hard: bool,
     words: Vec<(std::ops::Range<usize>, &'static str)>,
+    ascii_patches: Vec<(std::ops::Range<usize>, Cow<'static, str>)>,
+    ascii_win: bool,
+    non_ascii_literal: bool,
     /// The groups opened so far, each None until it closes.
     groups: Vec<Option<Group>>,
     back_references: usize,
@@ -383,6 +482,7 @@ struct Parser<'p> {
     depth: usize,
     items: u32,
     literal: Literal,
+    req: Req,
 }
 
 impl Parser<'_> {
@@ -398,11 +498,28 @@ impl Parser<'_> {
         self.depth == 0
     }
 
-    fn word(&mut self, regex: &str, linear: &'static str) {
+    fn word(&mut self, regex: &str, linear: &'static str, ascii: &'static str) {
         self.backtracking = true;
+        self.ascii_win = true;
         let start = self.out.len();
         self.out.push_str(regex);
-        self.words.push((start..self.out.len(), linear));
+        let range = start..self.out.len();
+        self.words.push((range.clone(), linear));
+        self.ascii_patches.push((range, Cow::Borrowed(ascii)));
+    }
+
+    fn emit_ascii(&mut self, unicode: &str, ascii: Cow<'static, str>) {
+        self.ascii_win = true;
+        let start = self.out.len();
+        self.out.push_str(unicode);
+        self.ascii_patches.push((start..self.out.len(), ascii));
+    }
+
+    fn emit_ascii_compat(&mut self, unicode: &str, ascii: &'static str) {
+        let start = self.out.len();
+        self.out.push_str(unicode);
+        self.ascii_patches
+            .push((start..self.out.len(), Cow::Borrowed(ascii)));
     }
 
     fn linear_words(&self) -> Option<String> {
@@ -420,11 +537,30 @@ impl Parser<'_> {
         Some(out)
     }
 
-    /// Reads branches up to the end of the group they're in. Gives their width, and whether
-    /// the text they match settles what each of their items matches.
-    fn alternation(&mut self) -> Result<(Width, bool), Problem> {
+    fn ascii_source(&self) -> Option<String> {
+        if !self.backtracking || !self.hard {
+            return None;
+        }
+        if !self.ascii_win && !(self.back_references > 0 && self.icase) {
+            return None;
+        }
+        let mut out = String::with_capacity(self.out.len());
+        let mut at = 0;
+        for (range, ascii) in &self.ascii_patches {
+            out.push_str(&self.out[at..range.start]);
+            out.push_str(ascii);
+            at = range.end;
+        }
+        out.push_str(&self.out[at..]);
+        Some(out)
+    }
+
+    /// Reads branches up to the end of the group they're in. Gives their width, whether
+    /// the text they match settles what each of their items matches, and the required
+    /// lowercase ASCII literals common to every branch.
+    fn alternation(&mut self) -> Result<(Width, bool, Vec<String>), Problem> {
         let first = self.groups.len();
-        let (mut width, mut settled) = self.branch()?;
+        let (mut width, mut settled, mut common) = self.branch()?;
         while self.peek() == Some('|') {
             self.at += 1;
             self.out.push('|');
@@ -437,31 +573,37 @@ impl Parser<'_> {
                     group.holds = Holds::MaybeNothing;
                 }
             }
-            width = width.or(self.branch()?.0);
+            let (next_width, _, next_lits) = self.branch()?;
+            width = width.or(next_width);
             settled = false;
+            if !common.is_empty() {
+                common.retain(|lit| next_lits.iter().any(|other| other.contains(lit.as_str())));
+            }
         }
-        Ok((width, settled))
+        Ok((width, settled, common))
     }
 
-    fn branch(&mut self) -> Result<(Width, bool), Problem> {
+    fn branch(&mut self) -> Result<(Width, bool, Vec<String>), Problem> {
+        let saved_req = std::mem::take(&mut self.req);
         let mut width = Width::NONE;
         let mut varied = 0;
         let from = self.out.len();
         self.items = self.items.saturating_add(1);
-        loop {
+        let result = loop {
             self.skip_comments();
             match self.peek() {
-                Some(')') if self.depth == 0 => return Err(PARENS),
+                Some(')') if self.depth == 0 => break Err(PARENS),
                 None | Some('|' | ')') => {
                     if self.out.len() == from {
-                        self.out.push_str(NOTHING);
+                        self.emit_ascii_compat(NOTHING, ASCII_NOTHING);
                     }
-                    return Ok((width, varied < 2));
+                    let lits = std::mem::take(&mut self.req).finish();
+                    break Ok((width, varied < 2, lits));
                 }
                 _ => {}
             }
             if self.quantifier_here() {
-                return Err(QUANTIFIER);
+                break Err(QUANTIFIER);
             }
             let start = Start {
                 out: self.out.len(),
@@ -470,10 +612,16 @@ impl Parser<'_> {
                 items: self.items,
             };
             self.items = self.items.saturating_add(1);
+            let atom = match self.atom() {
+                Ok(atom) => atom,
+                Err(e) => break Err(e),
+            };
             let Atom::Item {
                 width: mut item,
                 names,
-            } = self.atom()?
+                ascii_char,
+                lits,
+            } = atom
             else {
                 continue;
             };
@@ -482,12 +630,28 @@ impl Parser<'_> {
             // more ways to split the text.
             let mut follows_group = names.is_some();
             if self.quantifier_here() {
-                item = self.quantifier(item, &start, names)?;
+                let (q_width, keeps_one) = match self.quantifier(item, &start, names) {
+                    Ok(res) => res,
+                    Err(e) => break Err(e),
+                };
+                item = q_width;
                 follows_group = false;
+                if ascii_char {
+                    if !keeps_one {
+                        self.req.run.pop();
+                    }
+                    self.req.flush();
+                } else if keeps_one && !lits.is_empty() {
+                    self.req.extend(lits);
+                }
+            } else if !lits.is_empty() {
+                self.req.extend(lits);
             }
             width = width.then(item);
             varied += usize::from(!item.is_fixed() && !follows_group);
-        }
+        };
+        self.req = saved_req;
+        result
     }
 
     /// Skips comments, which may stand between an item and its quantifier. One that nothing
@@ -508,13 +672,14 @@ impl Parser<'_> {
         }
     }
 
-    /// Reads a quantifier and gives the width of the item it repeats, which began at `start`.
+    /// Reads a quantifier and gives the width of the item it repeats, which began at `start`,
+    /// along with whether the item must match at least once.
     fn quantifier(
         &mut self,
         item: Width,
         start: &Start,
         names: Option<usize>,
-    ) -> Result<Width, Problem> {
+    ) -> Result<(Width, bool), Problem> {
         let from = self.at;
         self.at += 1;
         let (low, high) = match self.chars[from] {
@@ -533,7 +698,10 @@ impl Parser<'_> {
         if item.most > 0 {
             match high {
                 u32::MAX => write!(self.out, "{{{low},}}").unwrap(),
-                0 => write!(self.out, "{{0}}{NOTHING}").unwrap(),
+                0 => {
+                    self.out.push_str("{0}");
+                    self.emit_ascii_compat(NOTHING, ASCII_NOTHING);
+                }
                 _ => write!(self.out, "{{{low},{high}}}").unwrap(),
             }
             let copies = if high == u32::MAX { low.max(1) } else { high };
@@ -545,6 +713,11 @@ impl Parser<'_> {
             self.out.insert_str(start.out, "(?:");
             self.out.push_str("|)");
             for (range, _) in &mut self.words {
+                if range.start >= start.out {
+                    *range = range.start + 3..range.end + 3;
+                }
+            }
+            for (range, _) in &mut self.ascii_patches {
                 if range.start >= start.out {
                     *range = range.start + 3..range.end + 3;
                 }
@@ -567,7 +740,7 @@ impl Parser<'_> {
                 self.unsure |= refers && low > 1 && item.least == 0;
             }
         }
-        Ok(item.times(low, high))
+        Ok((item.times(low, high), low >= 1))
     }
 
     /// Works out what the groups in an item hold once it has repeated.
@@ -649,8 +822,13 @@ impl Parser<'_> {
             '[' => self.bracket(),
             '\\' => self.escape(),
             c => {
-                self.char(c);
-                Ok(Atom::CHARACTER)
+                let ascii_char = self.char(c);
+                Ok(Atom::Item {
+                    width: Width::ONE,
+                    names: None,
+                    ascii_char,
+                    lits: Vec::new(),
+                })
             }
         }
     }
@@ -659,18 +837,27 @@ impl Parser<'_> {
         if self.top() {
             self.literal.end();
         }
+        self.req.flush();
     }
 
-    fn char(&mut self, c: char) {
+    fn char(&mut self, c: char) -> bool {
         if self.top() {
             self.literal.char(c);
         }
+        if !c.is_ascii() {
+            self.non_ascii_literal = true;
+        }
+        let pushed = self.req.char(c);
         match [lower(c), upper(c)] {
             [lower, upper] if self.icase && lower != upper => {
+                if !lower.is_ascii() || !upper.is_ascii() {
+                    self.non_ascii_literal = true;
+                }
                 write!(self.out, "[{lower}{upper}]").unwrap();
             }
             _ => push_char(&mut self.out, c),
         }
+        pushed
     }
 
     fn group(&mut self) -> Result<Atom, Problem> {
@@ -680,6 +867,7 @@ impl Parser<'_> {
         self.end_literal();
         let mut capture = false;
         let mut lookaround = false;
+        let mut negative = false;
         if self.peek() == Some('?') {
             let rest: String = self.chars[self.at..].iter().take(3).collect();
             let opener = [":", "=", "!", "<=", "<!"]
@@ -689,6 +877,7 @@ impl Parser<'_> {
             self.at += 1 + opener.len();
             if opener != ":" {
                 lookaround = true;
+                negative = matches!(opener, "!" | "<!");
                 self.backtracking = true;
                 self.hard = true;
             }
@@ -708,7 +897,7 @@ impl Parser<'_> {
         let inner = self.groups.len();
         self.depth += 1;
         self.around += usize::from(lookaround);
-        let (width, settled) = self.alternation()?;
+        let (width, settled, inner_lits) = self.alternation()?;
         if self.peek() != Some(')') {
             return Err(PARENS);
         }
@@ -730,9 +919,17 @@ impl Parser<'_> {
             });
         }
         Ok(if lookaround {
+            if !negative && !inner_lits.is_empty() {
+                self.req.extend(inner_lits);
+            }
             Atom::Constraint
         } else {
-            Atom::item(width)
+            Atom::Item {
+                width,
+                names: None,
+                ascii_char: false,
+                lits: inner_lits,
+            }
         })
     }
 
@@ -741,35 +938,52 @@ impl Parser<'_> {
             return Err(ESCAPE);
         };
         self.at += 1;
-        let class = |parser: &mut Parser, class: &str| {
+        let class = |parser: &mut Parser, class: &str, ascii: Option<&'static str>| {
             parser.end_literal();
-            parser.out.push_str(class);
+            if let Some(ascii) = ascii {
+                parser.emit_ascii(class, Cow::Borrowed(ascii));
+            } else {
+                parser.out.push_str(class);
+            }
             Ok(Atom::CHARACTER)
         };
-        let constraint = |parser: &mut Parser, regex: String, ascii: &'static str| {
-            parser.end_literal();
-            parser.word(&regex, ascii);
-            Ok(Atom::Constraint)
-        };
+        let constraint =
+            |parser: &mut Parser, regex: String, linear: &'static str, ascii: &'static str| {
+                parser.end_literal();
+                parser.word(&regex, linear, ascii);
+                Ok(Atom::Constraint)
+            };
         match c {
-            'd' => class(self, "[0-9]"),
-            'D' => class(self, "[^0-9]"),
-            's' => class(self, &format!("[{SPACE_BODY}]")),
-            'S' => class(self, &format!("[^{SPACE_BODY}]")),
-            'w' => class(self, WORD),
-            'W' => class(self, NOT_WORD),
+            'd' => class(self, "[0-9]", None),
+            'D' => class(self, "[^0-9]", None),
+            's' => class(self, &format!("[{SPACE_BODY}]"), Some(ASCII_SPACE)),
+            'S' => class(self, &format!("[^{SPACE_BODY}]"), Some(ASCII_NOT_SPACE)),
+            'w' => class(self, WORD, Some(ASCII_WORD)),
+            'W' => class(self, NOT_WORD, Some(ASCII_NOT_WORD)),
             'y' => constraint(
                 self,
                 format!("(?:(?<={WORD})(?!{WORD})|(?<!{WORD})(?={WORD}))"),
                 r"\b",
+                ASCII_WORD_BOUNDARY,
             ),
             'Y' => constraint(
                 self,
                 format!("(?:(?<={WORD})(?={WORD})|(?<!{WORD})(?!{WORD}))"),
                 r"\B",
+                ASCII_NOT_WORD_BOUNDARY,
             ),
-            'm' => constraint(self, format!("(?:(?<!{WORD})(?={WORD}))"), WORD_START),
-            'M' => constraint(self, format!("(?:(?<={WORD})(?!{WORD}))"), WORD_END),
+            'm' => constraint(
+                self,
+                format!("(?:(?<!{WORD})(?={WORD}))"),
+                WORD_START,
+                ASCII_WORD_START,
+            ),
+            'M' => constraint(
+                self,
+                format!("(?:(?<={WORD})(?!{WORD}))"),
+                WORD_END,
+                ASCII_WORD_END,
+            ),
             'A' => {
                 self.end_literal();
                 self.out.push_str(r"\A");
@@ -784,14 +998,20 @@ impl Parser<'_> {
                 if let Some(number) = self.named_group(c) {
                     return self.back_reference(number);
                 }
-                match char::from_u32(self.char_entry(c)?) {
+                let ascii_char = match char::from_u32(self.char_entry(c)?) {
                     Some(c) => self.char(c),
                     None => {
                         self.end_literal();
-                        self.out.push_str(NEVER);
+                        self.emit_ascii_compat(NEVER, ASCII_NEVER);
+                        false
                     }
-                }
-                Ok(Atom::CHARACTER)
+                };
+                Ok(Atom::Item {
+                    width: Width::ONE,
+                    names: None,
+                    ascii_char,
+                    lits: Vec::new(),
+                })
             }
         }
     }
@@ -834,6 +1054,8 @@ impl Parser<'_> {
         Ok(Atom::Item {
             width: group.width,
             names: Some(number),
+            ascii_char: false,
+            lits: Vec::new(),
         })
     }
 
@@ -849,6 +1071,11 @@ impl Parser<'_> {
             };
             self.out.insert_str(group.start, &opener);
             for (range, _) in &mut self.words {
+                if range.start >= group.start {
+                    *range = range.start + opener.len()..range.end + opener.len();
+                }
+            }
+            for (range, _) in &mut self.ascii_patches {
                 if range.start >= group.start {
                     *range = range.start + opener.len()..range.end + opener.len();
                 }
@@ -919,9 +1146,19 @@ impl Parser<'_> {
 
     fn bracket(&mut self) -> Result<Atom, Problem> {
         self.end_literal();
-        for (constraint, regex, linear) in [
-            ("[:<:]]", format!("(?:(?<!{WORD})(?={WORD}))"), WORD_START),
-            ("[:>:]]", format!("(?:(?<={WORD})(?!{WORD}))"), WORD_END),
+        for (constraint, regex, linear, ascii) in [
+            (
+                "[:<:]]",
+                format!("(?:(?<!{WORD})(?={WORD}))"),
+                WORD_START,
+                ASCII_WORD_START,
+            ),
+            (
+                "[:>:]]",
+                format!("(?:(?<={WORD})(?!{WORD}))"),
+                WORD_END,
+                ASCII_WORD_END,
+            ),
         ] {
             let ahead: String = self.chars[self.at..]
                 .iter()
@@ -929,7 +1166,7 @@ impl Parser<'_> {
                 .collect();
             if ahead == constraint {
                 self.at += constraint.len();
-                self.word(&regex, linear);
+                self.word(&regex, linear, ascii);
                 return Ok(Atom::Constraint);
             }
         }
@@ -938,11 +1175,22 @@ impl Parser<'_> {
             self.at += 1;
         }
         let mut body = String::new();
+        let mut ascii_body = String::new();
+        let mut has_ascii_diff = false;
         let first = self.at;
         while self.peek() != Some(']') || self.at == first {
             match self.bracket_item(self.at == first)? {
                 Item::Dash => return Err(RANGE),
-                Item::Class(class) => body.push_str(&class),
+                Item::Class(class, ascii) => {
+                    body.push_str(&class);
+                    match ascii {
+                        Some(ascii) => {
+                            ascii_body.push_str(&ascii);
+                            has_ascii_diff = true;
+                        }
+                        None => ascii_body.push_str(&class),
+                    }
+                }
                 Item::Char(start) => {
                     let mut end = start;
                     if self.dash_here() {
@@ -954,20 +1202,30 @@ impl Parser<'_> {
                         end = match self.bracket_item(false)? {
                             Item::Char(end) => end,
                             Item::Dash => u32::from('-'),
-                            Item::Class(_) => return Err(RANGE),
+                            Item::Class(..) => return Err(RANGE),
                         };
                         if end < start {
                             return Err(RANGE);
                         }
                     }
+                    let before = body.len();
                     self.push_range(&mut body, start, end);
+                    ascii_body.push_str(&body[before..]);
                 }
             }
         }
         self.at += 1;
         let not = if negated { "^" } else { "" };
         let line = if negated && self.lines { r"\n" } else { "" };
+        let start = self.out.len();
         write!(self.out, "[{not}{body}{line}]").unwrap();
+        if has_ascii_diff {
+            self.ascii_win = true;
+            self.ascii_patches.push((
+                start..self.out.len(),
+                Cow::Owned(format!("[{not}{ascii_body}{line}]")),
+            ));
+        }
         Ok(Atom::CHARACTER)
     }
 
@@ -999,7 +1257,9 @@ impl Parser<'_> {
             let name: String = self.chars[start..self.at].iter().collect();
             self.at += 2;
             if kind == ':' {
-                return self.posix_class(&name).map(Item::Class);
+                return self
+                    .posix_class(&name)
+                    .map(|(class, ascii)| Item::Class(class, ascii));
             }
             let mut chars = name.chars();
             let code = match (chars.next(), chars.next()) {
@@ -1012,7 +1272,7 @@ impl Parser<'_> {
             // Unlike a character, an equivalence class can't start or end a range.
             let mut class = String::new();
             self.push_range(&mut class, code, code);
-            return Ok(Item::Class(class));
+            return Ok(Item::Class(class, None));
         }
         if c != '\\' {
             return Ok(Item::Char(c.into()));
@@ -1022,12 +1282,12 @@ impl Parser<'_> {
         };
         self.at += 1;
         Ok(match next {
-            'd' => Item::Class("0-9".into()),
-            'D' => Item::Class("[^0-9]".into()),
-            's' => Item::Class(SPACE_BODY.into()),
-            'S' => Item::Class(format!("[^{SPACE_BODY}]")),
-            'w' => Item::Class(WORD_BODY.into()),
-            'W' => Item::Class(NOT_WORD.into()),
+            'd' => Item::Class("0-9".into(), None),
+            'D' => Item::Class("[^0-9]".into(), None),
+            's' => Item::Class(SPACE_BODY.into(), Some(ASCII_SPACE_BODY.into())),
+            'S' => Item::Class(format!("[^{SPACE_BODY}]"), Some(ASCII_NOT_SPACE.into())),
+            'w' => Item::Class(WORD_BODY.into(), Some(ASCII_WORD_BODY.into())),
+            'W' => Item::Class(NOT_WORD.into(), Some(ASCII_NOT_WORD.into())),
             next if self.named_group(next).is_some() => return Err(ESCAPE),
             next => Item::Char(self.char_entry(next)?),
         })
@@ -1035,14 +1295,18 @@ impl Parser<'_> {
 
     /// Adds the characters from one code to another to a class, and their other cases if the
     /// pattern ignores case.
-    fn push_range(&self, class: &mut String, start: u32, end: u32) {
+    fn push_range(&mut self, class: &mut String, start: u32, end: u32) {
         // The codes of surrogates are no characters either.
         let first = char::from_u32(start).or((start < 0xe000).then_some('\u{e000}'));
         let last = char::from_u32(end).unwrap_or(if end < 0xe000 { '\u{d7ff}' } else { char::MAX });
         let Some(first) = first.filter(|&first| first <= last) else {
+            self.non_ascii_literal = true;
             class.push_str(NEVER);
             return;
         };
+        if !first.is_ascii() || !last.is_ascii() {
+            self.non_ascii_literal = true;
+        }
         push_char(class, first);
         if first < last {
             class.push('-');
@@ -1053,29 +1317,38 @@ impl Parser<'_> {
             let cased = CASED[from..].iter().take_while(|&&(c, _)| c <= last);
             for case in cased.flat_map(|&(_, cases)| cases) {
                 if !(first..=last).contains(&case) {
+                    if !case.is_ascii() {
+                        self.non_ascii_literal = true;
+                    }
                     push_char(class, case);
                 }
             }
         }
     }
 
-    fn posix_class(&self, name: &str) -> Result<String, Problem> {
+    fn posix_class(&self, name: &str) -> Result<(String, Option<String>), Problem> {
         Ok(match name {
-            "upper" | "lower" if self.icase => ALPHA_BODY.into(),
-            "alpha" => ALPHA_BODY.into(),
-            "digit" => "0-9".into(),
-            "alnum" => r"\p{Alphabetic}\p{Nd}".into(),
-            "upper" => r"\p{Uppercase}\p{Lt}".into(),
-            "lower" => r"\p{Lowercase}ǅǈǋǲ".into(),
-            "space" => SPACE_BODY.into(),
-            "blank" => r" \t".into(),
-            "punct" => format!(r"[^{PRINT_BODY}{SPACE_BODY}\p{{Alphabetic}}\p{{Nd}}]"),
-            "xdigit" => "0-9A-Fa-f".into(),
-            "cntrl" => r"\p{Cc}".into(),
-            "print" => format!("[^{PRINT_BODY}]"),
-            "graph" => format!("[^{PRINT_BODY}{SPACE_BODY}]"),
-            "word" => WORD_BODY.into(),
-            "ascii" => r"\x00-\x7F".into(),
+            "upper" | "lower" if self.icase => (ALPHA_BODY.into(), Some("A-Za-z".into())),
+            "alpha" => (ALPHA_BODY.into(), Some("A-Za-z".into())),
+            "digit" => ("0-9".into(), None),
+            "alnum" => (r"\p{Alphabetic}\p{Nd}".into(), Some("A-Za-z0-9".into())),
+            "upper" => (r"\p{Uppercase}\p{Lt}".into(), Some("A-Z".into())),
+            "lower" => (r"\p{Lowercase}ǅǈǋǲ".into(), Some("a-z".into())),
+            "space" => (SPACE_BODY.into(), Some(ASCII_SPACE_BODY.into())),
+            "blank" => (r" \t".into(), None),
+            "punct" => (
+                format!(r"[^{PRINT_BODY}{SPACE_BODY}\p{{Alphabetic}}\p{{Nd}}]"),
+                Some(r"\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E".into()),
+            ),
+            "xdigit" => ("0-9A-Fa-f".into(), None),
+            "cntrl" => (r"\p{Cc}".into(), Some(r"\x00-\x1F\x7F".into())),
+            "print" => (format!("[^{PRINT_BODY}]"), Some(r"\x20-\x7E".into())),
+            "graph" => (
+                format!("[^{PRINT_BODY}{SPACE_BODY}]"),
+                Some(r"\x21-\x7E".into()),
+            ),
+            "word" => (WORD_BODY.into(), Some(ASCII_WORD_BODY.into())),
+            "ascii" => (r"\x00-\x7F".into(), None),
             _ => return Err(CLASS),
         })
     }
@@ -1092,7 +1365,7 @@ struct Start {
 enum Item {
     /// A character's code.
     Char(u32),
-    Class(String),
+    Class(String, Option<String>),
     /// A `-` with no character before it to start a range.
     Dash,
 }
@@ -1119,6 +1392,20 @@ impl Translated {
             source,
             backtracking: false,
             linear_words: None,
+            ascii_source: None,
+            ..self.clone()
+        })
+    }
+
+    /// Equivalent backtracking engine for pure-ASCII texts.
+    pub fn ascii_twin(&self) -> Option<Translated> {
+        let source = self.ascii_source.clone()?;
+        Some(Translated {
+            source,
+            backtracking: true,
+            linear_words: None,
+            ascii_source: None,
+            ascii_backref: true,
             ..self.clone()
         })
     }
@@ -1132,8 +1419,9 @@ pub fn words_differ(text: &[u8]) -> bool {
 
 pub enum Engine {
     Linear(regex::bytes::Regex),
-    /// With how many times a match may read the text between two looks at the clock.
-    Backtracking(fancy_regex::Regex, u32),
+    /// With how many times a match may read the text between two looks at the clock,
+    /// and whether the engine runs only on pure-ASCII texts.
+    Backtracking(fancy_regex::Regex, u32, bool),
 }
 
 #[derive(Debug, PartialEq)]
@@ -1206,6 +1494,69 @@ impl fancy_regex::Input for Timed<'_> {
     }
 }
 
+/// A pure-ASCII text for `ascii_twin` engines, avoiding UTF-8 boundary checks and scans.
+struct TimedAscii<'t> {
+    bytes: &'t [u8],
+    deadline: Option<Instant>,
+    every: u32,
+    left: Cell<u32>,
+}
+
+impl TimedAscii<'_> {
+    #[cold]
+    fn look_at_the_clock(&self) {
+        self.left.set(self.every);
+        if self.deadline.is_some_and(|end| Instant::now() > end) {
+            resume_unwind(Box::new(TimeUp));
+        }
+    }
+}
+
+impl fancy_regex::Input for TimedAscii<'_> {
+    type Match<'m>
+        = ()
+    where
+        Self: 'm;
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        let left = self.left.get() - 1;
+        self.left.set(left);
+        if left == 0 {
+            self.look_at_the_clock();
+        }
+        self.bytes
+    }
+
+    #[inline]
+    fn is_char_boundary(&self, at: usize) -> bool {
+        at <= self.bytes.len()
+    }
+
+    #[inline]
+    fn is_ascii(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn prev_codepoint_ix(&self, at: usize) -> usize {
+        at.saturating_sub(1)
+    }
+
+    #[inline]
+    fn make_match(&self, _: usize, _: usize) {}
+
+    #[inline]
+    fn advance_position(&self, at: usize) -> usize {
+        at + 1
+    }
+}
+
 impl Engine {
     pub fn compile(t: &Translated) -> Result<Engine, CompileError> {
         Engine::compile_within(t, &mut Budget::default())
@@ -1233,13 +1584,21 @@ impl Engine {
             e => CompileError::Invalid(e.to_string()),
         };
         let limits = budget.take(Parts::backtracking(&t.source).map_err(refused)?)?;
-        fancy_regex::RegexBuilder::new(&t.source)
-            .backref_fold(Some(lower))
+        let mut builder = fancy_regex::RegexBuilder::new(&t.source);
+        if t.ascii_backref {
+            builder.backref_fold(None);
+            if t.ascii_byte_mode {
+                builder.bytes_mode(fancy_regex::BytesMode::Ascii);
+            }
+        } else {
+            builder.backref_fold(Some(lower));
+        }
+        builder
             .backtrack_limit(BACKTRACK_LIMIT)
             .delegate_size_limit(limits.size)
             .delegate_dfa_size_limit(limits.dfa_size)
             .build()
-            .map(|re| Engine::Backtracking(re, MOST_ITEMS / t.items.max(1)))
+            .map(|re| Engine::Backtracking(re, MOST_ITEMS / t.items.max(1), t.ascii_backref))
             .map_err(refused)
     }
 
@@ -1275,7 +1634,20 @@ impl Engine {
     pub fn is_match_by(&self, text: &[u8], deadline: Option<Instant>) -> Result<bool, TooSlow> {
         match self {
             Engine::Linear(re) => Ok(re.is_match(text)),
-            &Engine::Backtracking(ref re, every) => {
+            &Engine::Backtracking(ref re, every, true) => {
+                let text = TimedAscii {
+                    bytes: text,
+                    deadline,
+                    every,
+                    left: Cell::new(every),
+                };
+                match catch_unwind(AssertUnwindSafe(|| re.is_match(&text))) {
+                    Ok(found) => found.map_err(|_| TooSlow),
+                    Err(panic) if panic.is::<TimeUp>() => Err(TooSlow),
+                    Err(panic) => resume_unwind(panic),
+                }
+            }
+            &Engine::Backtracking(ref re, every, false) => {
                 let Ok(text) = std::str::from_utf8(text) else {
                     return Ok(false);
                 };

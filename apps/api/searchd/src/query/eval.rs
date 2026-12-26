@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use memchr::memmem;
@@ -20,6 +21,13 @@ use crate::layout::{
 use crate::loaded::{self, Marks};
 
 const WORDS_A_LOOK: usize = 64;
+/// Domains with fewer printings than this scan directly instead of allocating full string
+/// or tuple bitsets (~37 KB each).
+const SMALL_DOM: usize = 512;
+
+fn is_small_dom(dom: &[u64]) -> bool {
+    bits::words_with(dom, SMALL_DOM).is_none()
+}
 
 pub(super) fn each(
     words: usize,
@@ -319,22 +327,22 @@ fn num_col(q: &Q, col: NumCol, i: usize) -> Option<f64> {
     })
 }
 
-fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
+fn named_tags(q: &Q, key: &[u8]) -> Vec<usize> {
     let c = q.c;
-    let tags = c.tag_id.len();
-    let mut seen = vec![false; tags];
     let Some(at) = q
         .str_id(key)
         .and_then(|id| c.tag_name_keys.binary_search(&(id as u32)).ok())
     else {
-        return seen;
+        return Vec::new();
     };
+    let mut visited = HashSet::new();
     let mut stack = Vec::new();
+    let mut out = Vec::new();
     for &t in &c.tag_name_items[c.tag_name_off[at] as usize..c.tag_name_off[at + 1] as usize] {
         let t = t as usize;
-        if !q.hidden[t] && !seen[t] {
-            seen[t] = true;
+        if !q.hidden[t] && visited.insert(t) {
             stack.push(t);
+            out.push(t);
         }
     }
     while let Some(t) = stack.pop() {
@@ -342,16 +350,15 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
             &c.tag_child_items[c.tag_child_off[t] as usize..c.tag_child_off[t + 1] as usize]
         {
             let child = child as usize;
-            if !seen[child] {
-                seen[child] = true;
+            if visited.insert(child) {
                 stack.push(child);
+                if !q.hidden[child] {
+                    out.push(child);
+                }
             }
         }
     }
-    for (t, s) in seen.iter_mut().enumerate() {
-        *s &= !q.hidden[t];
-    }
-    seen
+    out
 }
 
 /// Whether `hay` holds `needle`. Quicker for one short text than building a Finder.
@@ -630,16 +637,14 @@ fn stat<'a>(q: &Q<'a>, side: Side, by: &By, dom: &[u64], want: bool) -> Option<C
     Some(printings(q, terms.into_iter().flatten(), None, dom, want))
 }
 
-/// The printings whose oracle text holds what `m` finds, or None unless that's within a
-/// word.
-fn oracle_word<'a>(q: &Q<'a>, m: &Matcher, dom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
-    let part = m.word_part()?;
+/// The printings whose oracle text holds `part` (lowercase ASCII alphanumerics).
+fn oracle_word_printings<'a>(q: &Q<'a>, part: &[u8], dom: &[u64], want: bool) -> Cow<'a, [u64]> {
     let c = q.c;
     let words = Texts {
         off: c.oracle_off,
         bytes: c.oracle_bytes,
     };
-    let finder = memmem::Finder::new(&part);
+    let finder = memmem::Finder::new(part);
     let first = c.postings().terms(CardIndex::Oracle as usize).start;
     let found: Vec<usize> = if part.len() < 3 {
         words.holding(&finder).collect()
@@ -649,15 +654,58 @@ fn oracle_word<'a>(q: &Q<'a>, m: &Matcher, dom: &[u64], want: bool) -> Option<Co
             off: c.oracle_trigram_off,
             items: c.oracle_trigram_items,
         };
-        let held = trigrams
-            .holding(&part)
-            .into_iter()
-            .map(|word| word as usize);
+        let held = trigrams.holding(part).into_iter().map(|word| word as usize);
         held.filter(|&word| part.len() == 3 || finder.find(words.get(word)).is_some())
             .collect()
     };
     let terms = found.into_iter().map(|word| first + word);
-    Some(printings(q, terms, None, dom, want))
+    printings(q, terms, None, dom, want)
+}
+
+/// The printings whose oracle text holds what `m` finds, or None unless that's within a
+/// word.
+fn oracle_word<'a>(q: &Q<'a>, m: &Matcher, dom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
+    let part = m.word_part()?;
+    Some(oracle_word_printings(q, &part, dom, want))
+}
+
+/// Prefilters an oracle-text regex using `CardIndex::Oracle` postings for its required
+/// conjunctive word literals, then scans only the surviving printings.
+fn oracle_re_prefilter(
+    q: &mut Q,
+    col: &[i32],
+    at: usize,
+    m: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Res<Option<Bits>> {
+    if at != ORACLE_TEXT || bits::words_with(dom, 64).is_none() {
+        return Ok(None);
+    }
+    let words = m.oracle_required_words()?;
+    if words.is_empty() {
+        return Ok(None);
+    }
+    let mut cand = dom.to_vec();
+    for word in &words {
+        let held = oracle_word_printings(q, word, &cand, true);
+        bits::and(&mut cand, &held);
+        if cand.iter().all(|&w| w == 0) {
+            break;
+        }
+    }
+    if want {
+        if cand.iter().all(|&w| w == 0) {
+            return Ok(Some(q.zeros()));
+        }
+        return Ok(Some(eval_faces_scan(q, col, at, m, &cand, true)?));
+    }
+    let mut found = without(dom, &cand);
+    if cand.iter().any(|&w| w != 0) {
+        let more = eval_faces_scan(q, col, at, m, &cand, false)?;
+        bits::or(&mut found, &more);
+    }
+    Ok(Some(found))
 }
 
 pub(crate) fn eval_faces_scan(
@@ -668,6 +716,53 @@ pub(crate) fn eval_faces_scan(
     dom: &[u64],
     want: bool,
 ) -> Res<Bits> {
+    if is_small_dom(dom) {
+        let c = q.c;
+        let target = if want { T } else { F };
+        let mut out = vec![0u64; q.w];
+        let mut t_cache: HashMap<i32, bool> = HashMap::new();
+        let mut s_cache: HashMap<i32, bool> = HashMap::new();
+        let mut last_t = (-1i32, false);
+        for i in ones(dom) {
+            q.clock.tick()?;
+            let t = col[i];
+            let hit = if t < 0 {
+                false
+            } else if t == last_t.0 {
+                last_t.1
+            } else if let Some(&v) = t_cache.get(&t) {
+                last_t = (t, v);
+                v
+            } else {
+                let mut found = false;
+                let items = &c.tup_items
+                    [c.tup_off[t as usize] as usize..c.tup_off[t as usize + 1] as usize];
+                for &id in items {
+                    if id < 0 {
+                        continue;
+                    }
+                    let v = if let Some(&cached) = s_cache.get(&id) {
+                        cached
+                    } else {
+                        let v = matches(c, &mut q.clock, &mut q.scratch, m, id as usize)?;
+                        s_cache.insert(id, v);
+                        v
+                    };
+                    if v {
+                        found = true;
+                        break;
+                    }
+                }
+                t_cache.insert(t, found);
+                last_t = (t, found);
+                found
+            };
+            if tri(hit) == target {
+                set(&mut out, i);
+            }
+        }
+        return Ok(out);
+    }
     let loaded = q.loaded;
     let val_t = if broad(q, dom) {
         let marks = loaded.face_marks[at].get_or_init(|| {
@@ -772,37 +867,79 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 }
             }
             let dom = &*dom;
-            let s = q.strings();
-            let (mut nf, mut nt) = (vec![0; s.div_ceil(64)], vec![0; s.div_ceil(64)]);
-            mark_into(&mut nf, c.p_folded_name, dom);
-            mark_into(&mut nf, c.p_flavor_folded, dom);
-            mark_into(&mut nt, c.p_name_phrase, dom);
-            mark_into(&mut nt, c.p_flavor_front_phrase, dom);
-            let vf = holding(q, &nf, folded)?;
-            let vt = holding(q, &nt, typed)?;
-            let mut found = each(w, end, dom, want, |i| {
-                let in_name = and3(
-                    of_id(c.p_folded_name[i], |id| get(&vf, id)),
-                    of_id(c.p_name_phrase[i], |id| get(&vt, id)),
-                );
-                let ffp = c.p_flavor_front_phrase[i];
-                let in_front = if ffp < 0 {
-                    F
-                } else {
-                    tri(get(&vt, ffp as usize))
-                };
-                let mut in_flavor = and3(
-                    and3(
-                        c.p_flavor_present[i],
-                        of_id(c.p_flavor_folded[i], |id| get(&vf, id)),
-                    ),
-                    in_front,
-                );
-                if !trigram && in_flavor == NUL {
-                    in_flavor = F;
-                }
-                Ok(or3(in_name, in_flavor))
-            })?;
+            let mut found = if is_small_dom(dom) {
+                let f_finder = memmem::Finder::new(folded);
+                let t_finder = memmem::Finder::new(typed);
+                let (mut last_f, mut last_t) = ((-1i32, false), (-1i32, false));
+                let check =
+                    |id: i32, finder: &memmem::Finder, needle: &[u8], last: &mut (i32, bool)| {
+                        if id < 0 {
+                            return NUL;
+                        }
+                        if id == last.0 {
+                            return tri(last.1);
+                        }
+                        let hit = needle.is_empty()
+                            || finder.find(loaded::text(c, id as usize)).is_some();
+                        *last = (id, hit);
+                        tri(hit)
+                    };
+                each(w, end, dom, want, |i| {
+                    let in_name = and3(
+                        check(c.p_folded_name[i], &f_finder, folded, &mut last_f),
+                        check(c.p_name_phrase[i], &t_finder, typed, &mut last_t),
+                    );
+                    let ffp = c.p_flavor_front_phrase[i];
+                    let in_front = if ffp < 0 {
+                        F
+                    } else {
+                        check(ffp, &t_finder, typed, &mut last_t)
+                    };
+                    let mut in_flavor = and3(
+                        and3(
+                            c.p_flavor_present[i],
+                            check(c.p_flavor_folded[i], &f_finder, folded, &mut last_f),
+                        ),
+                        in_front,
+                    );
+                    if !trigram && in_flavor == NUL {
+                        in_flavor = F;
+                    }
+                    Ok(or3(in_name, in_flavor))
+                })?
+            } else {
+                let s = q.strings();
+                let (mut nf, mut nt) = (vec![0; s.div_ceil(64)], vec![0; s.div_ceil(64)]);
+                mark_into(&mut nf, c.p_folded_name, dom);
+                mark_into(&mut nf, c.p_flavor_folded, dom);
+                mark_into(&mut nt, c.p_name_phrase, dom);
+                mark_into(&mut nt, c.p_flavor_front_phrase, dom);
+                let vf = holding(q, &nf, folded)?;
+                let vt = holding(q, &nt, typed)?;
+                each(w, end, dom, want, |i| {
+                    let in_name = and3(
+                        of_id(c.p_folded_name[i], |id| get(&vf, id)),
+                        of_id(c.p_name_phrase[i], |id| get(&vt, id)),
+                    );
+                    let ffp = c.p_flavor_front_phrase[i];
+                    let in_front = if ffp < 0 {
+                        F
+                    } else {
+                        tri(get(&vt, ffp as usize))
+                    };
+                    let mut in_flavor = and3(
+                        and3(
+                            c.p_flavor_present[i],
+                            of_id(c.p_flavor_folded[i], |id| get(&vf, id)),
+                        ),
+                        in_front,
+                    );
+                    if !trigram && in_flavor == NUL {
+                        in_flavor = F;
+                    }
+                    Ok(or3(in_name, in_flavor))
+                })?
+            };
             if let Some(failed) = failed {
                 bits::or(&mut found, &failed);
             }
@@ -821,21 +958,80 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             matched,
             trigram,
             more,
-        } => Cow::Owned(name_plain_scan(
-            q, folded, matched, *trigram, *more, dom, want,
-        )?),
-        Op::StrCol { col, at, m } => {
-            let loaded = q.loaded;
-            let val = if broad(q, dom) {
-                let marks =
-                    loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
-                matching(q, marks, m)?
+        } => {
+            if *more && super::name_index::fits(folded, *trigram, false, dom) {
+                let held = super::name_index::plain(q, folded, *trigram, dom, want)?;
+                if want {
+                    let narrow = bits::both(dom, &held);
+                    if narrow.iter().all(|&word| word == 0) {
+                        Cow::Owned(q.zeros())
+                    } else {
+                        Cow::Owned(name_plain_scan(
+                            q, folded, matched, *trigram, true, &narrow, true,
+                        )?)
+                    }
+                } else {
+                    let narrow = without(dom, &held);
+                    let mut found = if narrow.iter().all(|&word| word == 0) {
+                        q.zeros()
+                    } else {
+                        name_plain_scan(q, folded, matched, *trigram, true, &narrow, false)?
+                    };
+                    bits::or(&mut found, &held);
+                    Cow::Owned(found)
+                }
             } else {
-                matching(q, &marked(col, dom, q.strings()), m)?
-            };
-            Cow::Owned(each(w, end, dom, want, |i| {
-                Ok(of_id(col[i], |id| get(&val, id)))
-            })?)
+                Cow::Owned(name_plain_scan(
+                    q, folded, matched, *trigram, *more, dom, want,
+                )?)
+            }
+        }
+        Op::StrCol { col, at, m } => {
+            if let Matcher::Eq(want_id) = m {
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    Ok(of_id(col[i], |id| {
+                        want_id.is_some_and(|want| id == want as usize)
+                    }))
+                })?)
+            } else if is_small_dom(dom) {
+                let mut out = vec![0u64; w];
+                let mut cache: HashMap<i32, bool> = HashMap::new();
+                let mut last = (-1i32, false);
+                for i in ones(dom) {
+                    q.clock.tick()?;
+                    let id = col[i];
+                    if id < 0 {
+                        continue;
+                    }
+                    let hit = if id == last.0 {
+                        last.1
+                    } else if let Some(&v) = cache.get(&id) {
+                        last = (id, v);
+                        v
+                    } else {
+                        let v = matches(c, &mut q.clock, &mut q.scratch, m, id as usize)?;
+                        cache.insert(id, v);
+                        last = (id, v);
+                        v
+                    };
+                    if tri(hit) == target {
+                        set(&mut out, i);
+                    }
+                }
+                Cow::Owned(out)
+            } else {
+                let loaded = q.loaded;
+                let val = if broad(q, dom) {
+                    let marks =
+                        loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
+                    matching(q, marks, m)?
+                } else {
+                    matching(q, &marked(col, dom, q.strings()), m)?
+                };
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    Ok(of_id(col[i], |id| get(&val, id)))
+                })?)
+            }
         }
         Op::Faces { col, at, m } => {
             let word = if *at == ORACLE_TEXT {
@@ -845,51 +1041,92 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             };
             match word {
                 Some(printings) => printings,
-                None => Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?),
+                None => match oracle_re_prefilter(q, col, *at, m, dom, want)? {
+                    Some(printings) => Cow::Owned(printings),
+                    None => Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?),
+                },
             }
         }
         Op::FlavorRe(m) => {
             let normal = q.loaded.normal;
-            let firsts = q.loaded.first_flavors.get_or_init(|| {
-                (0..q.n)
-                    .map(|i| match c.p_f_flavor[i] {
+            if is_small_dom(dom) {
+                let mut out = vec![0u64; w];
+                let mut cache: HashMap<i32, bool> = HashMap::new();
+                let test = |q: &mut Q, cache: &mut HashMap<i32, bool>, id: i32| -> Res<bool> {
+                    if id < 0 {
+                        return Ok(false);
+                    }
+                    if let Some(&v) = cache.get(&id) {
+                        return Ok(v);
+                    }
+                    let v = matches(c, &mut q.clock, &mut q.scratch, m, id as usize)?;
+                    cache.insert(id, v);
+                    Ok(v)
+                };
+                for i in ones(dom) {
+                    q.clock.tick()?;
+                    let first = match c.p_f_flavor[i] {
                         t if t < 0 => -1,
-                        t => q.tuple(t as usize).first().copied().unwrap_or(-1),
+                        t => c.tup_items
+                            [c.tup_off[t as usize] as usize..c.tup_off[t as usize + 1] as usize]
+                            .first()
+                            .copied()
+                            .unwrap_or(-1),
+                    };
+                    let ans = if first < 0 || !test(q, &mut cache, first)? {
+                        F
+                    } else if Some(c.p_layout[i]) == normal {
+                        T
+                    } else {
+                        tri(test(q, &mut cache, c.p_front_flavor[i])?)
+                    };
+                    if ans == target {
+                        set(&mut out, i);
+                    }
+                }
+                Cow::Owned(out)
+            } else {
+                let firsts = q.loaded.first_flavors.get_or_init(|| {
+                    (0..q.n)
+                        .map(|i| match c.p_f_flavor[i] {
+                            t if t < 0 => -1,
+                            t => q.tuple(t as usize).first().copied().unwrap_or(-1),
+                        })
+                        .collect()
+                });
+                let first_flavor = |i: usize| firsts[i];
+                let s = q.strings();
+                let mut n_first = vec![0; s.div_ceil(64)];
+                for i in ones(dom) {
+                    if first_flavor(i) >= 0 {
+                        set(&mut n_first, first_flavor(i) as usize);
+                    }
+                }
+                let v_first = matching(q, &n_first, m)?;
+                let mut n_front = vec![0; s.div_ceil(64)];
+                for i in ones(dom) {
+                    let first = first_flavor(i);
+                    if first >= 0
+                        && get(&v_first, first as usize)
+                        && Some(c.p_layout[i]) != normal
+                        && c.p_front_flavor[i] >= 0
+                    {
+                        set(&mut n_front, c.p_front_flavor[i] as usize);
+                    }
+                }
+                let v_front = matching(q, &n_front, m)?;
+                Cow::Owned(each(w, end, dom, want, |i| {
+                    let first = first_flavor(i);
+                    Ok(if first < 0 || !get(&v_first, first as usize) {
+                        F
+                    } else if Some(c.p_layout[i]) == normal {
+                        T
+                    } else {
+                        let front = c.p_front_flavor[i];
+                        tri(front >= 0 && get(&v_front, front as usize))
                     })
-                    .collect()
-            });
-            let first_flavor = |i: usize| firsts[i];
-            let s = q.strings();
-            let mut n_first = vec![0; s.div_ceil(64)];
-            for i in ones(dom) {
-                if first_flavor(i) >= 0 {
-                    set(&mut n_first, first_flavor(i) as usize);
-                }
+                })?)
             }
-            let v_first = matching(q, &n_first, m)?;
-            let mut n_front = vec![0; s.div_ceil(64)];
-            for i in ones(dom) {
-                let first = first_flavor(i);
-                if first >= 0
-                    && get(&v_first, first as usize)
-                    && Some(c.p_layout[i]) != normal
-                    && c.p_front_flavor[i] >= 0
-                {
-                    set(&mut n_front, c.p_front_flavor[i] as usize);
-                }
-            }
-            let v_front = matching(q, &n_front, m)?;
-            Cow::Owned(each(w, end, dom, want, |i| {
-                let first = first_flavor(i);
-                Ok(if first < 0 || !get(&v_first, first as usize) {
-                    F
-                } else if Some(c.p_layout[i]) == normal {
-                    T
-                } else {
-                    let front = c.p_front_flavor[i];
-                    tri(front >= 0 && get(&v_front, front as usize))
-                })
-            })?)
         }
         Op::TypeKnown { line, given } => match parse_type_known_words(line, given) {
             Some(words) => type_words(q, &words, dom, want),
@@ -1050,10 +1287,14 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             Ok(tri(!out))
         })?),
         Op::Tag { art, key } => {
+            q.clock.check()?;
             let named = named_tags(q, key);
+            if named.is_empty() {
+                return Ok(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+            }
+            let mut hit = q.zeros();
             if *art {
-                let mut hit = q.zeros();
-                for (t, _) in named.iter().enumerate().filter(|(_, n)| **n) {
+                for t in named {
                     for &il in &c.tag_illus_items
                         [c.tag_illus_off[t] as usize..c.tag_illus_off[t + 1] as usize]
                     {
@@ -1065,20 +1306,35 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                         }
                     }
                 }
-                Cow::Owned(rows_that(hit, dom, want))
             } else {
-                let mut cards = vec![false; c.card_key.len()];
-                for (t, _) in named.iter().enumerate().filter(|(_, n)| **n) {
+                let range = &q.loaded.cards.range;
+                let dedup = named.len() > 1;
+                for t in named {
                     for &card in &c.tag_card_items
                         [c.tag_card_off[t] as usize..c.tag_card_off[t + 1] as usize]
                     {
-                        cards[card as usize] = true;
+                        let (start, end) = range[card as usize];
+                        if start >= end {
+                            continue;
+                        }
+                        if dedup && get(&hit, start as usize) {
+                            continue;
+                        }
+                        for (i, &oracle_null) in c
+                            .p_oracle_null
+                            .iter()
+                            .enumerate()
+                            .take(end as usize)
+                            .skip(start as usize)
+                        {
+                            if oracle_null == 0 {
+                                set(&mut hit, i);
+                            }
+                        }
                     }
                 }
-                Cow::Owned(each(w, end, dom, want, |i| {
-                    Ok(tri(c.p_oracle_null[i] == 0 && cards[c.p_card[i] as usize]))
-                })?)
             }
+            Cow::Owned(rows_that(hit, dom, want))
         }
         Op::Price {
             col,
@@ -1261,21 +1517,45 @@ pub fn eval_pair_op<'a>(
             cmp,
             against: Against::Number(number),
         }) => {
+            q.clock.check()?;
             let turns = turns(0, |cents| number.cmp_cents(cents));
             let holding =
                 |price: &[i64]| comparing(*cmp, 0, turns, |from, to| bits::within(price, from, to));
-            let nonfoil = holding(c.p_price_nonfoil);
-            let (foil, etched) = (holding(c.p_price_foil), holding(c.p_price_etched));
-            let lines = each(q.wl, q.clock.deadline(), ldom, want, |l| {
-                let found = match s.stock_finish[l] {
-                    FINISH_NONFOIL => &nonfoil,
-                    FINISH_FOIL => &foil,
-                    FINISH_ETCHED => &etched,
-                    _ => return Ok(F),
+            let postings = s.postings();
+            let finishes = postings.terms(LineIndex::Finishes as usize);
+            let mut found = q.line_zeros();
+            for (finish, price_col) in [
+                (FINISH_NONFOIL, c.p_price_nonfoil),
+                (FINISH_FOIL, c.p_price_foil),
+                (FINISH_ETCHED, c.p_price_etched),
+            ] {
+                let Some(term_id) = finishes.clone().nth(usize::from(finish)) else {
+                    continue;
                 };
-                Ok(tri(get(found, s.stock_printing[l] as usize)))
-            });
-            return lines.map(Cow::Owned);
+                let finish_lines = postings.any([term_id]);
+                let overlap = bits::both(ldom, &finish_lines);
+                if overlap.iter().all(|&w| w == 0) {
+                    continue;
+                }
+                if is_small_dom(&overlap) {
+                    for l in ones(&overlap) {
+                        let cents = price_col[s.stock_printing[l] as usize];
+                        if cents >= 0
+                            && number
+                                .cmp_cents(cents)
+                                .is_some_and(|order| cmp.test_ord(order))
+                        {
+                            set(&mut found, l);
+                        }
+                    }
+                } else {
+                    let printings = holding(price_col);
+                    let mut lines = q.loaded.lines_by_printing.lines(s, &printings);
+                    bits::and(&mut lines, &overlap);
+                    bits::or(&mut found, &lines);
+                }
+            }
+            return Ok(Cow::Owned(rows_that(found, ldom, want)));
         }
         Op::PUsd(by) => by,
         _ => return fail("a printing op on the pair side"),
@@ -1595,5 +1875,387 @@ mod tests {
             let holds = holds_bytes(hay.as_bytes(), needle.as_bytes());
             assert_eq!(holds, hay.contains(needle), "{hay} {needle}");
         }
+    }
+
+    #[test]
+    fn name_plain_with_punctuation_matches_scan_fuzz() {
+        let samples = [
+            (Some("urzas saga"), Some("urza's saga"), F, None, None),
+            (Some("urzas saga"), Some("urzas saga"), F, None, None),
+            (Some("urzas saga"), None, F, None, None),
+            (
+                Some("fable of the mirrorbreaker"),
+                Some("fable of the mirror-breaker"),
+                F,
+                None,
+                None,
+            ),
+            (Some("fire ice"), Some("fire // ice"), F, None, None),
+            (
+                Some("limduls vault"),
+                Some("lim-dûl's vault"),
+                F,
+                None,
+                None,
+            ),
+            (
+                Some("zilortha"),
+                Some("zilortha"),
+                T,
+                Some("godzilla king"),
+                Some("godzilla, king"),
+            ),
+            (
+                Some("zilortha"),
+                Some("zilortha"),
+                NUL,
+                Some("godzilla king"),
+                Some("godzilla, king"),
+            ),
+            (None, None, T, Some("urzas mine"), Some("urza's mine")),
+            (None, None, NUL, None, None),
+        ];
+        let rows = 1400;
+        let (mut card, stock) = blank_sections(rows);
+        let mut strings = Strings::default();
+        for i in 0..rows {
+            let (f, m, fp, ff, fm) = samples[i % samples.len()];
+            card.p_folded_name[i] = strings.opt(f);
+            card.p_name_matched[i] = strings.opt(m);
+            card.p_flavor_present[i] = fp;
+            card.p_flavor_folded[i] = strings.opt(ff);
+            card.p_flavor_whole_matched[i] = strings.opt(fm);
+        }
+        let new_id = put_strings(&mut card, strings);
+        for col in [
+            &mut card.p_folded_name,
+            &mut card.p_name_matched,
+            &mut card.p_flavor_folded,
+            &mut card.p_flavor_whole_matched,
+        ] {
+            remap(col, &new_id);
+        }
+        let (_dir, loaded) = open(card, stock);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let mut q = Q::new(
+            &loaded,
+            &c,
+            &s,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(30)),
+        )
+        .unwrap();
+
+        let mut partial = q.zeros();
+        for i in (0..rows).filter(|i| i % 5 != 0) {
+            set(&mut partial, i);
+        }
+        let mut narrow = q.zeros();
+        for i in 0..80 {
+            set(&mut narrow, i);
+        }
+        for (folded, matched) in [
+            ("urzas", "urza's"),
+            ("mirrorbreaker", "mirror-breaker"),
+            ("fire", "fire //"),
+            ("limduls", "lim-dûl's"),
+            ("godzilla", "godzilla,"),
+            ("missing", "miss'ing"),
+            ("u", "u'"),
+        ] {
+            for trigram in [false, true] {
+                let op = Op::NamePlain {
+                    folded: folded.as_bytes().to_vec(),
+                    matched: matched.as_bytes().to_vec(),
+                    trigram,
+                    more: true,
+                };
+                for want in [true, false] {
+                    for dom in [q.all(), partial.clone(), narrow.clone()] {
+                        let actual = bits::both(&eval_op(&mut q, &op, &dom, want).unwrap(), &dom);
+                        let expected = name_plain_scan(
+                            &mut q,
+                            folded.as_bytes(),
+                            matched.as_bytes(),
+                            trigram,
+                            true,
+                            &dom,
+                            want,
+                        )
+                        .unwrap();
+                        assert_eq!(actual, expected, "{matched} tri={trigram} want={want}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oracle_lookahead_prefilter_matches_scan_fuzz() {
+        use crate::intern::Interner;
+
+        let face_sets: &[Option<&[&str]>] = &[
+            Some(&["Draw a card, then discard a card."]),
+            Some(&["Discard a card, then draw a card."]),
+            Some(&["Draw a card.", "Discard a card."]), // DFC: different faces!
+            Some(&["Draw two cards. Exile your graveyard."]),
+            Some(&["Target creature gets \u{2212}1/\u{2212}1 until end of turn. Draw a card."]),
+            Some(&["Flying, vigilance"]),
+            Some(&[""]),
+            None,
+        ];
+        let rows = 1200;
+        let (mut card, stock) = blank_sections(rows);
+        let (mut strings, mut tuples) = (Strings::default(), Interner::default());
+        for i in 0..rows {
+            if let Some(faces) = face_sets[i % face_sets.len()] {
+                let ids: Vec<i32> = faces.iter().map(|f| strings.intern(f)).collect();
+                card.p_f_oracle[i] = tuples.intern(&ids) as i32;
+            }
+        }
+        let new_id = put_strings(&mut card, strings);
+        (card.tup_items, card.tup_off) = tuples.into_parts();
+        remap(&mut card.tup_items, &new_id);
+        let (_dir, loaded) = open(card, stock);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let mut q = Q::new(
+            &loaded,
+            &c,
+            &s,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(30)),
+        )
+        .unwrap();
+
+        let mut narrow = q.zeros();
+        for i in 0..40 {
+            set(&mut narrow, i);
+        }
+        for pattern in [
+            "(?in)(?=.*draw)(?=.*discard)",
+            "(?in)(?=.*draw)(?!.*discard)",
+            "(?in)(?=.*draw)(?=.*exile)(?=.*graveyard)",
+            "(?c)(?=.*Draw)(?=.*discard)",
+            "(?in)(?=.*-1/-1)(?=.*draw)",
+            "(?in)(?=.*nonexistent)(?=.*draw)",
+            r"(?in)(\w+)\s+\1",
+        ] {
+            for minus in [false, true] {
+                let op = Op::read(
+                    &q,
+                    &json!({
+                        "op": "faces",
+                        "col": "fOracle",
+                        "m": { "k": "re", "src": pattern, "icase": false, "minus": minus }
+                    }),
+                )
+                .unwrap();
+                let Op::Faces { col, at, ref m } = op else {
+                    unreachable!()
+                };
+                for want in [true, false] {
+                    for dom in [q.all(), narrow.clone()] {
+                        let actual = bits::both(&eval_op(&mut q, &op, &dom, want).unwrap(), &dom);
+                        let expected = eval_faces_scan(&mut q, col, at, m, &dom, want).unwrap();
+                        assert_eq!(actual, expected, "{pattern} minus={minus} want={want}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pusd_vectorized_matches_scalar_fuzz() {
+        use crate::stock::index_lines;
+
+        let mut seed = 0x1111_2222_3333_4444u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        let printings = 300;
+        let (mut card, mut stock) = blank_sections(printings);
+        let price_choices = [-1i64, 0, 1, 99, 100, 499, 500, 501, 1000, 2500];
+        for i in 0..printings {
+            card.p_price_nonfoil[i] = price_choices[(next() as usize) % price_choices.len()];
+            card.p_price_foil[i] = price_choices[(next() as usize) % price_choices.len()];
+            card.p_price_etched[i] = price_choices[(next() as usize) % price_choices.len()];
+        }
+        stock.shop_id = vec![1, 2];
+        stock.fill_empty(
+            |name| name.starts_with("shop.") && !name.contains(".bytes"),
+            2,
+        );
+        (stock.shop_slug_off, stock.shop_name_off) = (vec![0; 3], vec![0; 3]);
+        (stock.stock_langs_off, stock.stock_langs_bytes) = crate::intern::pool(["en"]);
+        let finishes = [
+            0u8,
+            FINISH_NONFOIL,
+            FINISH_NONFOIL,
+            FINISH_FOIL,
+            FINISH_ETCHED,
+        ];
+        for i in 0..printings {
+            let copies = (next() as usize) % 6;
+            for _ in 0..copies {
+                stock.stock_printing.push(i as u32);
+                stock.stock_shop.push((next() % 2) as u32);
+                stock
+                    .stock_finish
+                    .push(finishes[(next() as usize) % finishes.len()]);
+                stock.stock_lang.push(0);
+                stock.stock_price_cents.push(100);
+            }
+        }
+        index_lines(&mut stock, printings).unwrap();
+        let (_dir, loaded) = open(card, stock);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let mut q = Q::new(
+            &loaded,
+            &c,
+            &s,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(30)),
+        )
+        .unwrap();
+
+        let all_lines = crate::query::ones_below(loaded.lines);
+        let mut foil_only = q.line_zeros();
+        let mut every_third = q.line_zeros();
+        for (l, &finish) in s.stock_finish.iter().enumerate().take(loaded.lines) {
+            if finish == FINISH_FOIL {
+                set(&mut foil_only, l);
+            }
+            if l % 3 == 0 {
+                set(&mut every_third, l);
+            }
+        }
+
+        for cmp_str in ["=", "!=", "<", "<=", ">", ">="] {
+            for num in ["-1", "0", "0.99", "5", "5.005", "10", "Infinity", "NaN"] {
+                let op = Op::read(&q, &json!({ "op": "pUsd", "cmp": cmp_str, "n": num })).unwrap();
+                let Op::PUsd(by) = op else { unreachable!() };
+                for want in [true, false] {
+                    for ldom in [&all_lines, &foil_only, &every_third] {
+                        let actual =
+                            bits::both(&eval_pair_op(&mut q, &op, ldom, want).unwrap(), ldom);
+                        let expected = each(q.wl, q.clock.deadline(), ldom, want, |l| {
+                            let i = s.stock_printing[l] as usize;
+                            let cents = match s.stock_finish[l] {
+                                FINISH_NONFOIL => c.p_price_nonfoil[i],
+                                FINISH_FOIL => c.p_price_foil[i],
+                                FINISH_ETCHED => c.p_price_etched[i],
+                                _ => -1,
+                            };
+                            Ok(compare_cents(&q, &by, i, cents))
+                        })
+                        .unwrap();
+                        assert_eq!(actual, expected, "cmp={cmp_str} num={num} want={want}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tag_eval_matches_reference_including_hidden_hierarchy() {
+        // 4 tags: 0 ("parent") -> child 1 (hidden) -> child 2 ("grandchild") -> cycle back to 0,
+        // plus tag 3 ("arttag").
+        let printings = 60;
+        let num_cards = 20;
+        let (mut card, stock) = blank_sections(printings);
+        card.card_key = (0..num_cards).map(|k| [k as u8; 16]).collect();
+        card.card_rank = (0..num_cards as u32).collect();
+        card.card_prints = vec![3; num_cards];
+        card.card_paper_prints = vec![3; num_cards];
+        card.card_sets = vec![1; num_cards];
+        card.card_paper_sets = vec![1; num_cards];
+        card.card_illustrations = vec![1; num_cards];
+        for i in 0..printings {
+            card.p_card[i] = (i / 3) as u32;
+            card.p_oracle_null[i] = u8::from(i / 3 == 19);
+        }
+        let mut strings = Strings::default();
+        let k_parent = strings.intern("function|parent");
+        let k_hidden = strings.intern("function|hidden");
+        let k_art = strings.intern("art|squirrel");
+        let new_id = put_strings(&mut card, strings);
+        let [k_parent, k_hidden, k_art] = [k_parent, k_hidden, k_art].map(|id| new_id[id as usize]);
+
+        card.tag_id = vec![[1; 16], [2; 16], [3; 16], [4; 16]];
+        let mut name_entries = vec![
+            (k_parent, vec![0u32]),
+            (k_hidden, vec![1u32]),
+            (k_art, vec![3u32]),
+        ];
+        name_entries.sort_by_key(|(k, _)| *k);
+        card.tag_name_off = vec![0];
+        for (k, items) in name_entries {
+            card.tag_name_keys.push(k);
+            card.tag_name_items.extend(items);
+            card.tag_name_off.push(card.tag_name_items.len() as u32);
+        }
+        // Children: 0 -> [1], 1 -> [2], 2 -> [0], 3 -> []
+        card.tag_child_off = vec![0, 1, 2, 3, 3];
+        card.tag_child_items = vec![1, 2, 0];
+        // Card taggings: tag 0 -> [0, 1], tag 1 (hidden) -> [5], tag 2 -> [10, 19], tag 3 -> []
+        card.tag_card_off = vec![0, 2, 3, 5, 5];
+        card.tag_card_items = vec![0, 1, 5, 10, 19];
+        // Art taggings: tag 3 -> illus 0 -> printings [4, 7]
+        card.tag_illus_off = vec![0, 0, 0, 0, 1];
+        card.tag_illus_items = vec![0];
+        card.illus_print_off = vec![0, 2];
+        card.illus_print_items = vec![4, 7];
+
+        let (_dir, loaded) = open(card, stock);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let hidden_uuid = "02020202-0202-0202-0202-020202020202";
+        let mut q = Q::new(
+            &loaded,
+            &c,
+            &s,
+            &json!({ "today": 0, "hidden": [hidden_uuid] }),
+            Clock::new(Duration::from_secs(30)),
+        )
+        .unwrap();
+        let all = q.all();
+
+        // "function|parent": hits cards 0, 1 (from tag 0) and card 10 (from grandchild tag 2
+        // reached through hidden tag 1!), skips card 5 (hidden tag 1) and card 19 (oracle_null).
+        let op_parent = Op::Tag {
+            art: false,
+            key: b"function|parent".to_vec(),
+        };
+        let got_t: Vec<usize> = ones(&eval_op(&mut q, &op_parent, &all, true).unwrap()).collect();
+        assert_eq!(got_t, vec![0, 1, 2, 3, 4, 5, 30, 31, 32]);
+        let got_f: Vec<usize> = ones(&eval_op(&mut q, &op_parent, &all, false).unwrap()).collect();
+        assert_eq!(got_f.len(), printings - 9);
+
+        // Hidden root tag directly: matches nothing (does NOT traverse children of hidden root).
+        let op_hidden = Op::Tag {
+            art: false,
+            key: b"function|hidden".to_vec(),
+        };
+        assert_eq!(
+            ones(&eval_op(&mut q, &op_hidden, &all, true).unwrap()).count(),
+            0
+        );
+        assert_eq!(
+            ones(&eval_op(&mut q, &op_hidden, &all, false).unwrap()).count(),
+            printings
+        );
+
+        // Art tag: hits printings [4, 7].
+        let op_art = Op::Tag {
+            art: true,
+            key: b"art|squirrel".to_vec(),
+        };
+        assert_eq!(
+            ones(&eval_op(&mut q, &op_art, &all, true).unwrap()).collect::<Vec<_>>(),
+            vec![4, 7]
+        );
     }
 }

@@ -30,7 +30,8 @@ struct CompiledRe {
     translated: Translated,
     engine: OnceCell<Result<Engine, CompileError>>,
     twin: Option<(Translated, OnceCell<Result<Engine, CompileError>>)>,
-    literal: Option<CiFinder>,
+    ascii_twin: Option<(Translated, OnceCell<Result<Engine, CompileError>>)>,
+    literals: Vec<CiFinder>,
     pure: bool,
 }
 
@@ -103,6 +104,45 @@ impl Matcher {
         let part = like.needle.as_bytes();
         (!part.is_empty() && part.iter().all(u8::is_ascii_alphanumeric)).then(|| part.to_vec())
     }
+
+    /// Lowercase ASCII alphanumeric words (length >= 3) that every matching text must hold,
+    /// longest first, for prefiltering with `CardIndex::Oracle`.
+    pub fn oracle_required_words(&self) -> Res<Vec<Vec<u8>>> {
+        let Matcher::Re(re) = self else {
+            return Ok(Vec::new());
+        };
+        let compiled = re.compile()?;
+        let mut words: Vec<Vec<u8>> = Vec::new();
+        let push_words = |text: &[u8], out: &mut Vec<Vec<u8>>| {
+            for part in text.split(|&b| !b.is_ascii_alphanumeric()) {
+                if part.len() >= 3 {
+                    out.push(part.to_ascii_lowercase());
+                }
+            }
+        };
+        if let Some(lit) = &re.lit {
+            push_words(lit.as_bytes(), &mut words);
+        }
+        for lit in &compiled.translated.required {
+            push_words(lit.as_bytes(), &mut words);
+        }
+        words.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        words.dedup();
+        let mut kept: Vec<Vec<u8>> = Vec::new();
+        for w in words {
+            if kept
+                .iter()
+                .any(|existing| memmem::find(existing, &w).is_some())
+            {
+                continue;
+            }
+            kept.push(w);
+            if kept.len() == 6 {
+                break;
+            }
+        }
+        Ok(kept)
+    }
 }
 
 fn lowercase(text: &str) -> String {
@@ -134,17 +174,37 @@ impl Re {
         let state = self.compiled.get_or_init(|| {
             let translated = regex_engine::translate(&self.source, self.icase)
                 .map_err(|problem| Stop::Fail(format!("invalid pattern: {problem}")))?;
-            let mut literal = translated.literal.clone().map(String::into_bytes);
-            let mut pure = translated.pure;
-            if let Some(lit) = &self.lit {
-                literal = Some(lit.to_ascii_lowercase().into_bytes());
-                pure = false;
-            }
+            let (raw_literals, pure) = if let Some(lit) = &self.lit {
+                (vec![lit.to_ascii_lowercase().into_bytes()], false)
+            } else if translated.pure {
+                (
+                    translated
+                        .literal
+                        .iter()
+                        .map(|l| l.as_bytes().to_vec())
+                        .collect(),
+                    true,
+                )
+            } else {
+                (
+                    translated
+                        .required
+                        .iter()
+                        .map(|l| l.as_bytes().to_vec())
+                        .collect(),
+                    false,
+                )
+            };
+            let literals = raw_literals
+                .iter()
+                .map(|l| ci_finder(l))
+                .collect::<Res<Vec<_>>>()?;
             Ok(CompiledRe {
                 twin: translated.linear_twin().map(|t| (t, OnceCell::new())),
+                ascii_twin: translated.ascii_twin().map(|t| (t, OnceCell::new())),
                 translated,
                 engine: OnceCell::new(),
-                literal: literal.map(|l| ci_finder(&l)).transpose()?,
+                literals,
                 pure,
             })
         });
@@ -155,10 +215,11 @@ impl Re {
         let re = self.compile()?;
         // Not every few texts, as a pattern with many repeats takes a tenth of a second on one.
         clock.check()?;
-        let engine = match &re.twin {
-            Some((twin, cell)) if ascii || !regex_engine::words_differ(text) => {
+        let engine = match (&re.twin, &re.ascii_twin) {
+            (Some((twin, cell)), _) if ascii || !regex_engine::words_differ(text) => {
                 compiled(cell, twin, clock)?
             }
+            (_, Some((twin, cell))) if ascii => compiled(cell, twin, clock)?,
             _ => compiled(&re.engine, &re.translated, clock)?,
         };
         engine
@@ -230,9 +291,9 @@ pub fn matches(
         Matcher::Re(re) => {
             let compiled_re = re.compile()?;
             let text = text_of(c, scratch, id, re.minus);
-            if let Some(literal) = &compiled_re.literal {
+            if !compiled_re.literals.is_empty() {
                 clock.tick()?;
-                let found = literal.find(text);
+                let found = compiled_re.literals.iter().all(|lit| lit.find(text));
                 if !found || compiled_re.pure {
                     return Ok(found);
                 }

@@ -78,7 +78,7 @@ import {
 } from "./daemon-ops";
 import type { SearchCard, SearchRequest, SearchResult, SearchWarning } from "./engine";
 import { correction, SUGGESTION_SIMILARITY, typedNameWords, type DidYouMean } from "./names";
-import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
+import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
 import {
   colourComparison,
   hasTrigram,
@@ -101,6 +101,7 @@ const KEPT_WARNING_WORD = "shop";
 type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & {
   area?: Area;
   includeUnstocked?: boolean;
+  read?: ReadText;
 };
 
 export async function searchWithDaemon(
@@ -187,8 +188,12 @@ class Query {
     this.today = dayOfIso(tables.dateFormat.format(new Date()));
   }
 
-  async run({ text, page, pageSize, includeUnstocked }: Page): Promise<SearchResult> {
-    const read = readText(text);
+  async run(request: Page): Promise<SearchResult> {
+    const { text, page, pageSize, includeUnstocked } = request;
+    // Consume any pre-parsed reading once so retries after a stale generation re-parse
+    // cleanly without seeing mutated term treatments.
+    const read = request.read ?? readText(text);
+    request.read = undefined;
     if (!("reading" in read)) return read;
     const { reading, displayOptions } = read;
     // Before any term is marked as ignored, as the endpoint counts them.
