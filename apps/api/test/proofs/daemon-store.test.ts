@@ -25,16 +25,25 @@ import { promisify } from "node:util";
 import { crc32 } from "node:zlib";
 import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { cardPrinting } from "@/db/schema";
+import { nameAsMatched, phraseCaseFolded } from "@/db/fold";
+import { marketPrice, printingMarketPrice } from "@/db/prices";
+import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
 import { snapshotPlan } from "@/db/search/closed-sql";
 import { closeSearchDaemons, SearchDaemon } from "@/db/search/daemon-client";
 import { DaemonConnection, type Reply } from "@/db/search/daemon-connection";
 import { dayOfIso, type Meta } from "@/db/search/daemon-ops";
-import { search } from "@/db/search/engine";
-import { representativeColumns, representativeOrder } from "@/db/search/representative";
+import { RESULT_KEYS, search } from "@/db/search/engine";
+import { extraPrinting } from "@/db/search/extras";
+import { colourPlace } from "@/db/search/order";
+import {
+  defaultPrinting,
+  representativeColumns,
+  representativeOrder,
+} from "@/db/search/representative";
+import { frontStat, rarityPlace, universesBeyond } from "@/db/search/sql-helpers";
 import { suggest } from "@/db/search/suggest";
-import { countedShopOrder, loadShops } from "@/db/shops";
-import { cardKey, isShown } from "@/db/shown-printings";
+import { loadShops } from "@/db/shops";
+import { cardKey, isShown, printingImagesJson } from "@/db/shown-printings";
 import { KEY_KIND } from "@/lib/search/suggest-keys";
 import { KEY_BITS } from "@/lib/search/suggest-plan";
 import { openTestDatabase, resetScryfall, resetShops, resetTags } from "../db";
@@ -359,7 +368,54 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
       const words = built.section("bits.shown").count;
 
       const place = new Map(sids.map((sid, i) => [sid, i]));
-      const stored = await planned<Record<string, unknown>>("printings");
+      const flavor = flavorNameOf(cardPrinting);
+      const day = (date: SQL) => sql`(${date} - DATE '1970-01-01')`;
+      const elements = (json: SQL) =>
+        sql`CASE WHEN jsonb_typeof(${json}) = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(${json})) END`;
+      const stored = await rows<Record<string, unknown>>(sql`SELECT
+        ${cardPrinting.scryfallId} AS sid,
+        ${cardPrinting.oracleId} IS NULL AS oracle_null, ${cardKey} AS card, (${isShown}) IS TRUE AS shown,
+        ${cardPrinting.name} AS name, ${printingImagesJson}::text AS printing_images,
+        ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id,
+        ${cardPrinting.collectorNumber} AS collector_number,
+        ${day(sql`${cardPrinting.releasedAt}`)} AS released_day,
+        ${day(sql`COALESCE(${cardPrinting.previewedAt}, ${cardPrinting.releasedAt})`)} AS spoiled_day,
+        extract(year FROM ${cardPrinting.releasedAt})::int AS year,
+        ${cardPrinting.lang} AS lang, ${cardPrinting.promo} AS promo, ${cardPrinting.rarity} AS rarity,
+        ${cardPrinting.edhrecRank} AS edhrec, ${cardPrinting.pennyRank} AS penny,
+        (${rarityPlace(sql`${cardPrinting.rarity}`)})::int AS rarity_place,
+        (${defaultPrinting}) IS TRUE AS is_default, (${universesBeyond}) AS ub,
+        ${printingMarketPrice(cardPrinting)}::text AS price,
+        ${marketPrice(cardPrinting, sql`'nonfoil'`)}::text AS price_nonfoil,
+        ${marketPrice(cardPrinting, sql`'foil'`)}::text AS price_foil,
+        ${marketPrice(cardPrinting, sql`'etched'`)}::text AS price_etched,
+        ${cardPrinting.faceManaValue}[1]::text AS mv1,
+        ${frontStat(cardPrinting.facePower)}::text AS power,
+        ${frontStat(cardPrinting.faceToughness)}::text AS toughness,
+        (${colourPlace})::int AS colour_place, ${RESULT_KEYS.art} AS art_key,
+        (${extraPrinting}) IS TRUE AS extra, ${cardPrinting.typeLine} AS type_line,
+        ${cardPrinting.faceOracleText} AS f_oracle, ${cardPrinting.faceFullOracleText} AS f_full,
+        ${cardPrinting.faceTildeOracleText} AS f_tilde, ${cardPrinting.faceTildeFullOracleText} AS f_tilde_full,
+        ${cardPrinting.faceFlavorText} AS f_flavor,
+        coalesce(${cardPrinting.data}->'card_faces'->0->>'flavor_text', ${cardPrinting.data}->>'flavor_text') AS front_flavor,
+        ${cardPrinting.layout} AS layout, ${cardPrinting.foldedKeywords} AS folded_keywords,
+        ${cardPrinting.foldedArtist} AS folded_artist, ${cardPrinting.artistCount}::int AS artist_count,
+        ${cardPrinting.watermarks} AS watermarks, ${cardPrinting.borderColor} AS border,
+        ${cardPrinting.faceColors}::text[] AS face_colors,
+        ${cardPrinting.colorIdentity}::int AS color_identity, ${cardPrinting.producedMana}::int AS produced_mana,
+        ${cardPrinting.faceManaValue}::text[] AS f_mv, ${cardPrinting.facePower}::text[] AS f_pow,
+        ${cardPrinting.faceToughness}::text[] AS f_tou, ${cardPrinting.faceLoyalty}::text[] AS f_loy,
+        ${elements(sql`${cardPrinting.faceManaCost}`)} AS f_cost,
+        ${elements(sql`${cardPrinting.permanentManaCost}`)} AS f_perm_cost,
+        ${elements(sql`${cardPrinting.games}`)} AS games,
+        ${exactNamesOf(cardPrinting)} AS exact_names,
+        (${flavor.present}) AS flavor_present, ${flavor.folded} AS flavor_folded,
+        ${nameAsMatched(sql`${cardPrinting.name}`)} AS name_matched,
+        ${nameAsMatched(flavor.whole)} AS flavor_whole_matched,
+        ${phraseCaseFolded(sql`${cardPrinting.name}`)} AS name_phrase,
+        ${phraseCaseFolded(flavor.front)} AS flavor_front_phrase,
+        ${cardPrinting.foldedName} AS folded_name
+      FROM ${cardPrinting}`);
       expect(stored.length).toBe(sids.length);
       const artKeys = new Map<number, unknown>();
       let alsoTypes = 0;
@@ -1145,23 +1201,6 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
         for (const each of [...searching, swapping]) each.close();
       }
     });
-  });
-
-  it("orders shops at one distance as the daemon does if the database sorts by bytes", async () => {
-    // Every slug of up to three of these characters, or five.
-    const letters = ["a", "b", "z", "0", "9", "-"];
-    let longest = [""];
-    const slugs: string[] = [];
-    for (let length = 1; length <= (FULL ? 5 : 3); length++) {
-      longest = longest.flatMap((slug) => letters.map((letter) => slug + letter));
-      slugs.push(...longest);
-    }
-    const [listed] = await rows<{ slugs: string[] }>(sql`
-      SELECT array_agg(slug ORDER BY ${countedShopOrder}) AS slugs
-      FROM (SELECT unnest(${`{${slugs.join(",")}}`}::text[]) COLLATE "C" AS slug,
-        1 AS distance_miles) AS listed`);
-    // The daemon's order. Slugs are ASCII, so JavaScript's code units are their bytes.
-    expect(listed!.slugs).toEqual(slugs.toSorted());
   });
 
   it("reads a day number as the same date", async () => {

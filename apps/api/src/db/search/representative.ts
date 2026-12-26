@@ -68,10 +68,13 @@ export const defaultPrinting: SQL = sql`${frames} AND ${traditionalBorder}
   AND NOT (${frameTreatment}) AND NOT ${fullArt} AND NOT ${textless}
   AND (${traditionalFinish}) AND NOT (${specialEdition})`;
 
-export const representativeColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
-  ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id, ${collectorNumberColumns},
+export const defaultPickColumns: SQL = sql`${cardPrinting.releasedAt} AS released_at,
+  ${cardPrinting.setCode} AS set_code, ${collectorNumberColumns},
   (${defaultPrinting}) IS TRUE AS is_default,
-  ${cardPrinting.lang} = 'en' AS english, ${cardPrinting.promo} AS promo,
+  ${cardPrinting.lang} = 'en' AS english`;
+
+export const representativeColumns: SQL = sql`${defaultPickColumns},
+  ${cardPrinting.setId} AS set_id, ${cardPrinting.promo} AS promo,
   ${universesBeyond} AS universes_beyond`;
 
 const FITTING_COPY_FIRST = sql`NOT in_stock`;

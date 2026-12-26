@@ -20,6 +20,7 @@ pub struct Plan {
 pub struct Queries {
     pub printing_ids: String,
     pub printings: String,
+    pub card_prices: String,
     pub printing_ranks: String,
     pub sets: String,
     pub print_counts: String,

@@ -62,6 +62,10 @@ enum Command {
     Check {
         #[arg(long)]
         snapshot: PathBuf,
+        /// Verify only the 64 KB directory header and section bounds, skipping full-file
+        /// checksums and table checks.
+        #[arg(long = "header-only")]
+        header_only: bool,
     },
     /// Answer searches and suggestions from a snapshot over a Unix socket, until asked
     /// to stop.
@@ -154,17 +158,36 @@ fn run(cli: Cli) -> lcb_search::Result<serde_json::Value> {
             owner: None,
             allow_any_user,
         })?,
-        Command::Check { snapshot } => {
-            let opened = Snapshot::open(&snapshot)?;
-            check::check(&opened)?;
-            json!({
-                "snapshot": snapshot,
-                "bytes": opened.len(),
-                "generation": opened.directory().generation,
-                "cardEnd": opened.directory().card_end,
-                "sections": opened.directory().sections.len(),
-                "counts": opened.directory().counts,
-            })
+        Command::Check {
+            snapshot,
+            header_only,
+        } => {
+            if header_only {
+                let file = std::fs::File::open(&snapshot)
+                    .map_err(|e| lcb_search::Error(format!("{}: {e}", snapshot.display())))?;
+                let bytes = file.metadata()?.len();
+                let directory = lcb_search::format::read_directory(&file)?;
+                lcb_search::format::check_section_bounds(&directory, bytes)?;
+                json!({
+                    "snapshot": snapshot,
+                    "bytes": bytes,
+                    "generation": directory.generation,
+                    "cardEnd": directory.card_end,
+                    "sections": directory.sections.len(),
+                    "counts": directory.counts,
+                })
+            } else {
+                let opened = Snapshot::open(&snapshot)?;
+                check::check(&opened)?;
+                json!({
+                    "snapshot": snapshot,
+                    "bytes": opened.len(),
+                    "generation": opened.directory().generation,
+                    "cardEnd": opened.directory().card_end,
+                    "sections": opened.directory().sections.len(),
+                    "counts": opened.directory().counts,
+                })
+            }
         }
     })
 }

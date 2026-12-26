@@ -42,7 +42,9 @@ cat >bin/cargo <<'SH'
 #!/bin/sh
 built="$CARGO_TARGET_DIR/release/lcb-search"
 case $* in
-  'clean --release --locked -p lcb-search --manifest-path searchd/Cargo.toml') rm -f "$built" ;;
+  'clean --release --locked -p lcb-search --manifest-path searchd/Cargo.toml')
+    echo clean >>"$HOME/log"
+    rm -f "$built" ;;
   'build --release --locked --manifest-path searchd/Cargo.toml')
     echo build >>"$HOME/log"
     [ ! -f "$HOME/fail-build" ] || exit 1
@@ -90,7 +92,8 @@ expect() {
   api/deploy/dev/search.sh >out 2>&1 || result=$?
   [[ $result == "$1" && $(xargs <log) == "$2" ]] || { echo "Expected $1 [$2], got $result [$(xargs <log)]"; cat out; exit 1; }
 }
-full='stop build snapshot start publish'
+full='stop clean build snapshot start publish'
+snap_only='stop snapshot start publish'
 
 echo ok >status
 expect 0 "$full"
@@ -116,16 +119,25 @@ cmp data "$dir/seen"
 expect 0 ''
 fi
 if runs rebuilds; then
-# The binary, the tables and the queries each need a new build. Other code doesn't.
+# A daemon source change rebuilds both binary and snapshot; drizzle and SQL-only changes skip
+# cargo clean and cargo build and rebuild only the snapshot. Other code doesn't rebuild either.
 echo newer >api/apps/api/searchd/main.rs
 commit daemon
 expect 0 "$full"
 [[ $(cat "$dir/lcb-search") == newer ]]
 echo newer >api/apps/api/drizzle/schema
 commit schema
-expect 0 "$full"
+expect 0 "$snap_only"
+[[ $(cat "$dir/lcb-search") == newer && $(cat "$dir/search.lcb-snap.bin") == 'built by newer' ]]
 echo newer >plan
-expect 0 "$full"
+expect 0 "$snap_only"
+[[ $(cat "$dir/search.lcb-snap.bin") == 'built by newer' ]]
+# Upgrading from an older built receipt without built-daemon still skips cargo clean on SQL-only edits.
+rm -f "$dir/built-daemon"
+echo newer2 >plan
+expect 0 "$snap_only"
+echo newer >plan
+expect 0 "$snap_only"
 echo note >api/README.md
 commit note
 expect 0 ''
@@ -133,7 +145,7 @@ expect 0 ''
 echo broken >api/apps/api/searchd/main.rs
 commit broken
 touch fail-build
-expect 1 'stop build'
+expect 1 'stop clean build'
 [[ ! -e $dir/search.lcb-snap.bin ]] # An API restart cannot bring the old daemon back.
 rm fail-build
 expect 0 "$full"
@@ -146,24 +158,24 @@ if [[ $part == recovery ]]; then
   expect 0 "$full"
 fi
 if runs recovery; then
-# A daemon that stays behind fails and is rebuilt until it works, even after going back to
-# the last release that did.
+# A daemon that stays behind fails and rebuilds its snapshot until it works, even after going
+# back to the last release that did, without repeating cargo clean/build when searchd didn't change.
 echo again >plan
 echo stale >status
 for _ in 1 2; do
   printf 'x\nx\nx\n' >busy
-  expect 1 "$full start publish start publish"
+  expect 1 "$snap_only start publish start publish"
   grep -q 'still stale' out
 done
 echo newer >plan
-expect 0 "$full"
+expect 0 "$snap_only"
 # A publisher that is still writing finishes before a rebuild replaces its snapshot.
 echo later >plan
 exec 8>>"$dir/search.lcb-snap.bin.lock"
 flock 8
 { sleep 0.5; echo stock >"$dir/search.lcb-snap.bin"; } &
 exec 8>&-
-expect 0 "$full"
+expect 0 "$snap_only"
 wait
 [[ $(cat "$dir/search.lcb-snap.bin") == 'built by broken' ]]
 # Leave the daemon alone when the API doesn't use it or doesn't answer.

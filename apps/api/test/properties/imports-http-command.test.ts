@@ -11,7 +11,7 @@ vi.hoisted(() => vi.resetModules());
 afterAll(() => vi.resetModules());
 
 const connectForImport = vi.hoisted(() => vi.fn(() => ({})));
-vi.mock("@/db/client", () => ({ connectForImport }));
+vi.mock("@/db/import-client", () => ({ connectForImport }));
 const publishImports = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
 vi.mock("@/db/publish-search", () => ({ publishImports }));
 

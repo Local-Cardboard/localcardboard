@@ -167,6 +167,41 @@ pub struct BackrefPrefilter {
     pub has_words: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExactNegKind {
+    Lookahead,
+    Lookbehind,
+}
+
+/// Exact linear check for a pattern of the form `Y1(?<!X)Y2` or `Y1(?!X)Y2` where both
+/// `Y = Y1 ++ Y2` (non-empty) and `X` are pure case-insensitive ASCII literals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExactNegLiteral {
+    pub kind: ExactNegKind,
+    /// Byte length of `Y1` before the negative lookaround inside `Y`.
+    pub offset: usize,
+    /// Lowercase ASCII bytes of `X`.
+    pub forbidden: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NegBypass {
+    /// Positive skeleton with every `(?!X)`/`(?<!X)` replaced by `(?:)` and word constraints
+    /// rewritten to linear twins.
+    pub positive: String,
+    /// Over-approximate linear detector `(?:X_1)|(?:X_2)|...` covering every negative lookaround.
+    pub negative: String,
+    /// True when linear word constraints (`\b`, etc.) were substituted, so the bypass is exact
+    /// only when `!words_differ(text)`.
+    pub ascii_words_only: bool,
+    /// If `positive` is purely a case-insensitive ASCII literal, its lowercase bytes.
+    pub pos_literal: Option<Vec<u8>>,
+    /// If `negative` is a single pure case-insensitive ASCII literal, its lowercase bytes.
+    pub neg_literal: Option<Vec<u8>>,
+    /// Exact single-literal negative lookaround fast check when applicable.
+    pub exact_literal: Option<ExactNegLiteral>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Translated {
     pub source: String,
@@ -177,6 +212,14 @@ pub struct Translated {
     pub alt_literals: Option<Vec<BranchLit>>,
     pub expanded: Option<Box<Translated>>,
     pub backref_prefilter: Option<BackrefPrefilter>,
+    /// Conservative CNF of required lowercase ASCII alphanumeric runs `[a-z0-9]+` (AND of ORs).
+    /// Empty means no constraint (`Top`).
+    pub required: Vec<Vec<Vec<u8>>>,
+    /// Whether the pattern contains any backreference.
+    pub has_backref: bool,
+    /// Sound linear bypass when the pattern's only backtracking features are non-nested
+    /// negative lookarounds `(?!X)` / `(?<!X)` (and optional word constraints).
+    pub neg_bypass: Option<NegBypass>,
     /// How many characters, constraints, groups and branches the pattern has with its repeats
     /// written out.
     items: u32,
@@ -241,7 +284,10 @@ fn translate_inner(
         hard: false,
         lookarounds: 0,
         has_conditional_backref: false,
+        has_positive_lookaround: false,
+        has_nested_lookaround: false,
         words: Vec::new(),
+        neg_lookarounds: Vec::new(),
         groups: Vec::new(),
         backref_spans: Vec::new(),
         back_references: 0,
@@ -249,24 +295,36 @@ fn translate_inner(
         unsure: false,
         around: 0,
         depth: 0,
+        lit_depth: 0,
         items: 0,
         literal: Literal::default(),
+        pos_literal: Literal::default(),
     };
-    let lit_set = if quoted {
+    let (req, lit_set) = if quoted {
+        let mut req = Req::default();
+        let mut run = Vec::new();
         let mut branch = LitBranch::empty();
         for &c in chars {
             parser.char(c);
             branch.push_char(c);
+            if c.is_ascii_alphanumeric() {
+                run.push(c.to_ascii_lowercase() as u8);
+            } else if !run.is_empty() {
+                req.and(Req::lit(std::mem::take(&mut run)));
+            }
         }
-        LitSet::single(branch)
+        if !run.is_empty() {
+            req.and(Req::lit(run));
+        }
+        (req, LitSet::single(branch))
     } else {
-        let (width, _, lit_set, _) = parser.alternation()?;
+        let (width, _, req, lit_set, _) = parser.alternation()?;
         if parser.at < chars.len() {
             return Err(PARENS);
         }
         // With a back reference, PostgreSQL can miss an empty match at the end of a text.
         parser.unsure |= parser.back_references > 0 && width.least == 0;
-        lit_set
+        (req, lit_set)
     };
     if parser.unsure {
         return Err(COMPLEX);
@@ -283,7 +341,9 @@ fn translate_inner(
     };
     parser.name_groups();
     let (icase, items) = (parser.icase, parser.items);
+    let has_backref = parser.back_references > 0;
     let linear_words = parser.linear_words();
+    let neg_bypass = parser.neg_bypass();
     let (literal, pure) = parser.literal.finish(icase);
     let alt_literals = lit_set.finish(icase);
     Ok(Translated {
@@ -295,6 +355,9 @@ fn translate_inner(
         alt_literals,
         expanded: expanded.map(Box::new),
         backref_prefilter,
+        required: req.clauses,
+        has_backref,
+        neg_bypass,
         items,
     })
 }
@@ -758,7 +821,7 @@ impl Atom {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Literal {
     best: String,
     run: String,
@@ -808,6 +871,107 @@ impl Literal {
     }
 }
 
+enum AtomReq {
+    None,
+    AsciiAlnum(u8),
+    Group(Req),
+}
+
+#[derive(Clone, Default)]
+struct Req {
+    clauses: Vec<Vec<Vec<u8>>>,
+}
+
+impl Req {
+    const MAX_CLAUSES: usize = 8;
+    const MAX_DISJUNCTS: usize = 16;
+
+    fn lit(bytes: Vec<u8>) -> Req {
+        if bytes.is_empty() {
+            Req::default()
+        } else {
+            Req {
+                clauses: vec![vec![bytes]],
+            }
+        }
+    }
+
+    fn min_len(clause: &[Vec<u8>]) -> usize {
+        clause.iter().map(Vec::len).min().unwrap_or(0)
+    }
+
+    fn and(&mut self, other: Req) {
+        for clause in other.clauses {
+            if !self.clauses.contains(&clause) {
+                self.clauses.push(clause);
+            }
+        }
+        if self.clauses.len() > Self::MAX_CLAUSES {
+            self.clauses
+                .sort_by_key(|c| std::cmp::Reverse((Self::min_len(c), c.len())));
+            self.clauses.truncate(Self::MAX_CLAUSES);
+        }
+    }
+
+    fn best_clause(clauses: &[Vec<Vec<u8>>]) -> Option<&[Vec<u8>]> {
+        clauses
+            .iter()
+            .max_by_key(|c| (Self::min_len(c), std::cmp::Reverse(c.len())))
+            .map(Vec::as_slice)
+    }
+
+    fn or(a: Req, b: Req) -> Req {
+        if a.clauses.is_empty() || b.clauses.is_empty() {
+            return Req::default();
+        }
+        let merge = |ca: &[Vec<u8>], cb: &[Vec<u8>]| -> Option<Vec<Vec<u8>>> {
+            let mut merged: Vec<Vec<u8>> = Vec::with_capacity(ca.len() + cb.len());
+            for lit in ca.iter().chain(cb.iter()) {
+                if !merged.contains(lit) {
+                    merged.push(lit.clone());
+                    if merged.len() > Self::MAX_DISJUNCTS {
+                        return None;
+                    }
+                }
+            }
+            Some(merged)
+        };
+        if a.clauses.len() * b.clauses.len() <= 4 {
+            let mut clauses = Vec::new();
+            for ca in &a.clauses {
+                for cb in &b.clauses {
+                    if let Some(m) = merge(ca, cb)
+                        && !clauses.contains(&m)
+                    {
+                        clauses.push(m);
+                    }
+                }
+            }
+            Req { clauses }
+        } else {
+            let Some(ca) = Self::best_clause(&a.clauses) else {
+                return Req::default();
+            };
+            let Some(cb) = Self::best_clause(&b.clauses) else {
+                return Req::default();
+            };
+            match merge(ca, cb) {
+                Some(m) => Req { clauses: vec![m] },
+                None => Req::default(),
+            }
+        }
+    }
+}
+
+struct NegLookaround {
+    full: std::ops::Range<usize>,
+    inner: std::ops::Range<usize>,
+    kind: ExactNegKind,
+    /// If at top-level and `pos_literal` is still pure, how many literal bytes preceded it.
+    pos_offset: Option<usize>,
+    pure_ci_literal: Option<Vec<u8>>,
+}
+
 struct Parser<'p> {
     chars: &'p [char],
     at: usize,
@@ -818,7 +982,10 @@ struct Parser<'p> {
     hard: bool,
     lookarounds: usize,
     has_conditional_backref: bool,
+    has_positive_lookaround: bool,
+    has_nested_lookaround: bool,
     words: Vec<(std::ops::Range<usize>, &'static str)>,
+    neg_lookarounds: Vec<NegLookaround>,
     /// The groups opened so far, each None until it closes.
     groups: Vec<Option<Group>>,
     backref_spans: Vec<BackrefSpan>,
@@ -829,8 +996,10 @@ struct Parser<'p> {
     unsure: bool,
     around: usize,
     depth: usize,
+    lit_depth: usize,
     items: u32,
     literal: Literal,
+    pos_literal: Literal,
 }
 
 impl Parser<'_> {
@@ -843,7 +1012,7 @@ impl Parser<'_> {
     }
 
     fn top(&self) -> bool {
-        self.depth == 0
+        self.depth == self.lit_depth
     }
 
     fn word(&mut self, regex: &str, linear: &'static str) {
@@ -857,27 +1026,97 @@ impl Parser<'_> {
         if self.words.is_empty() || self.hard {
             return None;
         }
-        let mut out = String::with_capacity(self.out.len());
-        let mut at = 0;
-        for (range, linear) in &self.words {
-            out.push_str(&self.out[at..range.start]);
-            out.push_str(linear);
-            at = range.end;
-        }
-        out.push_str(&self.out[at..]);
-        Some(out)
+        Some(self.rewrite_words(0..self.out.len()))
     }
 
-    /// Reads branches up to the end of the group they're in. Gives their width, and whether
-    /// the text they match settles what each of their items matches.
-    fn alternation(&mut self) -> Result<(Width, bool, LitSet, FiniteSet), Problem> {
+    fn rewrite_words(&self, range: std::ops::Range<usize>) -> String {
+        let mut out = String::with_capacity(range.len());
+        let mut at = range.start;
+        for (w, linear) in &self.words {
+            if w.start < range.start || w.end > range.end {
+                continue;
+            }
+            out.push_str(&self.out[at..w.start]);
+            out.push_str(linear);
+            at = w.end;
+        }
+        out.push_str(&self.out[at..range.end]);
+        out
+    }
+
+    fn neg_bypass(&self) -> Option<NegBypass> {
+        const MAX_BYPASS_ITEMS: u32 = 512;
+        if self.neg_lookarounds.is_empty()
+            || self.back_references > 0
+            || self.has_positive_lookaround
+            || self.has_nested_lookaround
+            || self.items > MAX_BYPASS_ITEMS
+        {
+            return None;
+        }
+        let mut positive = String::with_capacity(self.out.len());
+        let mut at = 0;
+        for nl in &self.neg_lookarounds {
+            positive.push_str(&self.rewrite_words(at..nl.full.start));
+            positive.push_str("(?:)");
+            at = nl.full.end;
+        }
+        positive.push_str(&self.rewrite_words(at..self.out.len()));
+
+        let mut negative = String::new();
+        for (k, nl) in self.neg_lookarounds.iter().enumerate() {
+            if k > 0 {
+                negative.push('|');
+            }
+            negative.push_str("(?:");
+            negative.push_str(&self.rewrite_words(nl.inner.clone()));
+            negative.push(')');
+        }
+        let (pos_lit, pos_pure) = self.pos_literal.clone().finish(self.icase);
+        let pos_literal = (pos_pure && self.words.is_empty())
+            .then(|| pos_lit.map(String::into_bytes))
+            .flatten();
+        let neg_literal = if self.neg_lookarounds.len() == 1 && self.words.is_empty() {
+            self.neg_lookarounds[0].pure_ci_literal.clone()
+        } else {
+            None
+        };
+        let exact_literal = if self.neg_lookarounds.len() == 1
+            && self.words.is_empty()
+            && pos_literal.as_ref().is_some_and(|l| !l.is_empty())
+            && let Some(offset) = self.neg_lookarounds[0].pos_offset
+            && let Some(forbidden) = self.neg_lookarounds[0].pure_ci_literal.clone()
+        {
+            Some(ExactNegLiteral {
+                kind: self.neg_lookarounds[0].kind,
+                offset,
+                forbidden,
+            })
+        } else {
+            None
+        };
+        Some(NegBypass {
+            positive,
+            negative,
+            ascii_words_only: !self.words.is_empty(),
+            pos_literal,
+            neg_literal,
+            exact_literal,
+        })
+    }
+
+    /// Reads branches up to the end of the group they're in. Gives their width, whether
+    /// the text they match settles what each of their items matches, their required runs,
+    /// their literals and the texts they match if those are few.
+    fn alternation(&mut self) -> Result<(Width, bool, Req, LitSet, FiniteSet), Problem> {
         let first = self.groups.len();
-        let (mut width, mut settled, mut lits, mut finite) = self.branch()?;
+        let (mut width, mut settled, mut req, mut lits, mut finite) = self.branch()?;
         while self.peek() == Some('|') {
             self.at += 1;
             self.out.push('|');
             if self.top() {
                 self.literal.alternated = true;
+                self.pos_literal.alternated = true;
             }
             // Where a later branch matches, the groups of those before it hold nothing.
             for group in self.groups[first..].iter_mut().flatten() {
@@ -885,18 +1124,26 @@ impl Parser<'_> {
                     group.holds = Holds::MaybeNothing;
                 }
             }
-            let (bw, _, blits, bfin) = self.branch()?;
+            let (bw, _, b_req, blits, bfin) = self.branch()?;
             width = width.or(bw);
+            req = Req::or(req, b_req);
             settled = false;
             lits.union_with(blits);
             finite = finite_union(finite, bfin);
         }
-        Ok((width, settled, lits, finite))
+        Ok((width, settled, req, lits, finite))
     }
 
-    fn branch(&mut self) -> Result<(Width, bool, LitSet, FiniteSet), Problem> {
+    fn branch(&mut self) -> Result<(Width, bool, Req, LitSet, FiniteSet), Problem> {
         let mut width = Width::NONE;
         let mut varied = 0;
+        let mut req = Req::default();
+        let mut run: Vec<u8> = Vec::new();
+        let flush_run = |req: &mut Req, run: &mut Vec<u8>| {
+            if !run.is_empty() {
+                req.and(Req::lit(std::mem::take(run)));
+            }
+        };
         let from = self.out.len();
         let mut lits = LitSet::empty();
         let mut finite: FiniteSet = Some(vec![String::new()]);
@@ -910,12 +1157,13 @@ impl Parser<'_> {
                     if self.out.len() == from {
                         self.out.push_str(NOTHING);
                     }
+                    flush_run(&mut req, &mut run);
                     let finite = if saw_atom {
                         finite.filter(|v| v.iter().all(|s| !s.is_empty()))
                     } else {
                         None
                     };
-                    return Ok((width, varied < 2, lits, finite));
+                    return Ok((width, varied < 2, req, lits, finite));
                 }
                 _ => {}
             }
@@ -929,7 +1177,7 @@ impl Parser<'_> {
                 items: self.items,
             };
             self.items = self.items.saturating_add(1);
-            let (atom, lit_atom, atom_finite) = self.atom()?;
+            let (atom, atom_req, lit_atom, atom_finite) = self.atom()?;
             saw_atom = true;
             let Atom::Item {
                 width: mut item,
@@ -938,6 +1186,10 @@ impl Parser<'_> {
             else {
                 lits.push_atom(lit_atom, 1, 1);
                 finite = None;
+                flush_run(&mut req, &mut run);
+                if let AtomReq::Group(g) = atom_req {
+                    req.and(g);
+                }
                 continue;
             };
             self.skip_comments();
@@ -951,6 +1203,34 @@ impl Parser<'_> {
                 low = qlow;
                 high = qhigh;
                 follows_group = false;
+                if low == 0 {
+                    flush_run(&mut req, &mut run);
+                } else {
+                    match atom_req {
+                        AtomReq::AsciiAlnum(b) => {
+                            for _ in 0..low.min(16) {
+                                run.push(b);
+                            }
+                            if high != low || low > 16 {
+                                flush_run(&mut req, &mut run);
+                            }
+                        }
+                        AtomReq::Group(g) => {
+                            flush_run(&mut req, &mut run);
+                            req.and(g);
+                        }
+                        AtomReq::None => flush_run(&mut req, &mut run),
+                    }
+                }
+            } else {
+                match atom_req {
+                    AtomReq::AsciiAlnum(b) => run.push(b),
+                    AtomReq::Group(g) => {
+                        flush_run(&mut req, &mut run);
+                        req.and(g);
+                    }
+                    AtomReq::None => flush_run(&mut req, &mut run),
+                }
             }
             lits.push_atom(lit_atom, low, high);
             finite = finite_concat(finite, finite_repeat(atom_finite, low, high));
@@ -997,6 +1277,7 @@ impl Parser<'_> {
         }
         if self.top() {
             self.literal.quantified(low >= 1);
+            self.pos_literal.quantified(low >= 1);
         }
         self.settle_groups(item, start, low, high);
         if item.most > 0 {
@@ -1021,6 +1302,12 @@ impl Parser<'_> {
             for span in &mut self.backref_spans {
                 if span.out.start >= start.out {
                     span.out = span.out.start + 3..span.out.end + 3;
+                }
+            }
+            for nl in &mut self.neg_lookarounds {
+                if nl.full.start >= start.out {
+                    nl.full = nl.full.start + 3..nl.full.end + 3;
+                    nl.inner = nl.inner.start + 3..nl.inner.end + 3;
                 }
             }
             for group in self.groups[start.groups..].iter_mut().flatten() {
@@ -1102,7 +1389,7 @@ impl Parser<'_> {
         Ok((low, high.unwrap_or(u32::MAX)))
     }
 
-    fn atom(&mut self) -> Result<(Atom, LitAtom, FiniteSet), Problem> {
+    fn atom(&mut self) -> Result<(Atom, AtomReq, LitAtom, FiniteSet), Problem> {
         let src_start = self.at;
         let c = self.peek().unwrap();
         self.at += 1;
@@ -1112,23 +1399,31 @@ impl Parser<'_> {
                 self.end_literal();
                 self.out
                     .push_str(if self.lines { r"[^\n]" } else { r"(?s:.)" });
-                Ok((Atom::CHARACTER, LitAtom::Opaque, None))
+                Ok((Atom::CHARACTER, AtomReq::None, LitAtom::Opaque, None))
             }
             '^' => {
                 self.end_literal();
                 self.out.push_str(if self.lines { "(?m:^)" } else { r"\A" });
-                Ok((Atom::Constraint, LitAtom::Opaque, None))
+                Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             '$' => {
                 self.end_literal();
                 self.out.push_str(if self.lines { "(?m:$)" } else { r"\z" });
-                Ok((Atom::Constraint, LitAtom::Opaque, None))
+                Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
-            '[' => self.bracket(),
+            '[' => {
+                let (atom, lit, finite) = self.bracket()?;
+                Ok((atom, AtomReq::None, lit, finite))
+            }
             '\\' => self.escape(src_start),
             c => {
                 self.char(c);
-                Ok((Atom::CHARACTER, LitAtom::Char(c), self.finite_char(c)))
+                let ar = if c.is_ascii_alphanumeric() {
+                    AtomReq::AsciiAlnum(c.to_ascii_lowercase() as u8)
+                } else {
+                    AtomReq::None
+                };
+                Ok((Atom::CHARACTER, ar, LitAtom::Char(c), self.finite_char(c)))
             }
         }
     }
@@ -1149,12 +1444,14 @@ impl Parser<'_> {
     fn end_literal(&mut self) {
         if self.top() {
             self.literal.end();
+            self.pos_literal.end();
         }
     }
 
     fn char(&mut self, c: char) {
         if self.top() {
             self.literal.char(c);
+            self.pos_literal.char(c);
         }
         match [lower(c), upper(c)] {
             [lower, upper] if self.icase && lower != upper => {
@@ -1164,13 +1461,14 @@ impl Parser<'_> {
         }
     }
 
-    fn group(&mut self, src_start: usize) -> Result<(Atom, LitAtom, FiniteSet), Problem> {
+    fn group(&mut self, src_start: usize) -> Result<(Atom, AtomReq, LitAtom, FiniteSet), Problem> {
         if self.depth >= MAX_DEPTH {
             return Err(COMPLEX);
         }
-        self.end_literal();
+        let full_start = self.out.len();
         let mut capture = false;
         let mut lookaround = false;
+        let mut neg_lookaround: Option<ExactNegKind> = None;
         if self.peek() == Some('?') {
             let rest: String = self.chars[self.at..].iter().take(3).collect();
             let opener = [":", "=", "!", "<=", "<!"]
@@ -1183,12 +1481,31 @@ impl Parser<'_> {
                 self.backtracking = true;
                 self.hard = true;
                 self.lookarounds += 1;
+                if self.around > 0 {
+                    self.has_nested_lookaround = true;
+                }
+                if opener == "!" {
+                    neg_lookaround = Some(ExactNegKind::Lookahead);
+                } else if opener == "<!" {
+                    neg_lookaround = Some(ExactNegKind::Lookbehind);
+                } else {
+                    self.has_positive_lookaround = true;
+                }
+            }
+            if neg_lookaround.is_some() {
+                if self.top() {
+                    self.literal.end();
+                }
+            } else {
+                self.end_literal();
             }
             self.out.push_str("(?");
             self.out.push_str(opener);
         } else if self.around > 0 {
+            self.end_literal();
             self.out.push_str("(?:");
         } else {
+            self.end_literal();
             capture = true;
             self.out.push('(');
         }
@@ -1200,22 +1517,64 @@ impl Parser<'_> {
             self.groups.push(None);
         }
         let inner = self.groups.len();
+        let pos_offset = if neg_lookaround.is_some()
+            && self.around == 0
+            && self.depth == 0
+            && !self.pos_literal.impure
+            && !self.pos_literal.alternated
+        {
+            Some(self.pos_literal.run.len())
+        } else {
+            None
+        };
         self.depth += 1;
+        let saved_lit_depth = self.lit_depth;
+        let saved_lit = if let Some(kind) = neg_lookaround
+            && self.around == 0
+        {
+            let prev = std::mem::take(&mut self.literal);
+            let prev_pos = std::mem::take(&mut self.pos_literal);
+            self.lit_depth = self.depth;
+            Some((kind, prev, prev_pos))
+        } else {
+            None
+        };
         self.around += usize::from(lookaround);
-        let (width, settled, lits, finite) = self.alternation()?;
+        let (width, settled, inner_req, lits, finite) = self.alternation()?;
         if self.peek() != Some(')') {
             return Err(PARENS);
         }
         self.at += 1;
+        let inner_end = self.out.len();
         self.depth -= 1;
+        self.lit_depth = saved_lit_depth;
         self.around -= usize::from(lookaround);
         let end = self.out.len();
         self.out.push(')');
+        let full_end = self.out.len();
+        if let Some((kind, prev, prev_pos)) = saved_lit {
+            let inner_lit = std::mem::replace(&mut self.literal, prev);
+            self.pos_literal = prev_pos;
+            let (lit, pure) = inner_lit.finish(self.icase);
+            let pure_ci_literal = pure.then(|| lit.map(String::into_bytes)).flatten();
+            self.neg_lookarounds.push(NegLookaround {
+                full: full_start..full_end,
+                inner: start..inner_end,
+                kind,
+                pos_offset,
+                pure_ci_literal,
+            });
+        }
         if !settled {
             for group in self.groups[inner..].iter_mut().flatten() {
                 group.holds = Holds::Unsure;
             }
         }
+        let atom_req = if neg_lookaround.is_some() {
+            AtomReq::None
+        } else {
+            AtomReq::Group(inner_req)
+        };
         if capture {
             let has_backref = self.back_references > br_before || self.groups.len() > inner;
             let has_lookaround = self.lookarounds > la_before;
@@ -1232,16 +1591,16 @@ impl Parser<'_> {
                 has_lookaround,
                 finite,
             });
-            return Ok((Atom::item(width), LitAtom::Group(lits), None));
+            return Ok((Atom::item(width), atom_req, LitAtom::Group(lits), None));
         }
         if lookaround {
-            Ok((Atom::Constraint, LitAtom::Opaque, None))
+            Ok((Atom::Constraint, atom_req, LitAtom::Opaque, None))
         } else {
-            Ok((Atom::item(width), LitAtom::Group(lits), finite))
+            Ok((Atom::item(width), atom_req, LitAtom::Group(lits), finite))
         }
     }
 
-    fn escape(&mut self, src_start: usize) -> Result<(Atom, LitAtom, FiniteSet), Problem> {
+    fn escape(&mut self, src_start: usize) -> Result<(Atom, AtomReq, LitAtom, FiniteSet), Problem> {
         let Some(c) = self.peek() else {
             return Err(ESCAPE);
         };
@@ -1249,12 +1608,12 @@ impl Parser<'_> {
         let class = |parser: &mut Parser, class: &str, finite: FiniteSet| {
             parser.end_literal();
             parser.out.push_str(class);
-            Ok((Atom::CHARACTER, LitAtom::Opaque, finite))
+            Ok((Atom::CHARACTER, AtomReq::None, LitAtom::Opaque, finite))
         };
         let constraint = |parser: &mut Parser, regex: String, ascii: &'static str, lit: LitAtom| {
             parser.end_literal();
             parser.word(&regex, ascii);
-            Ok((Atom::Constraint, lit, None))
+            Ok((Atom::Constraint, AtomReq::None, lit, None))
         };
         match c {
             'd' => class(
@@ -1294,27 +1653,32 @@ impl Parser<'_> {
             'A' => {
                 self.end_literal();
                 self.out.push_str(r"\A");
-                Ok((Atom::Constraint, LitAtom::Opaque, None))
+                Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             'Z' => {
                 self.end_literal();
                 self.out.push_str(r"\z");
-                Ok((Atom::Constraint, LitAtom::Opaque, None))
+                Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             _ => {
                 if let Some(number) = self.named_group(c) {
                     let atom = self.back_reference(number, src_start)?;
-                    return Ok((atom, LitAtom::Opaque, None));
+                    return Ok((atom, AtomReq::None, LitAtom::Opaque, None));
                 }
                 match char::from_u32(self.char_entry(c)?) {
                     Some(c) => {
                         self.char(c);
-                        Ok((Atom::CHARACTER, LitAtom::Char(c), self.finite_char(c)))
+                        let ar = if c.is_ascii_alphanumeric() {
+                            AtomReq::AsciiAlnum(c.to_ascii_lowercase() as u8)
+                        } else {
+                            AtomReq::None
+                        };
+                        Ok((Atom::CHARACTER, ar, LitAtom::Char(c), self.finite_char(c)))
                     }
                     None => {
                         self.end_literal();
                         self.out.push_str(NEVER);
-                        Ok((Atom::CHARACTER, LitAtom::Opaque, None))
+                        Ok((Atom::CHARACTER, AtomReq::None, LitAtom::Opaque, None))
                     }
                 }
             }
@@ -1598,6 +1962,12 @@ impl Parser<'_> {
             for (range, _) in &mut self.words {
                 if range.start >= group.start {
                     *range = range.start + opener.len()..range.end + opener.len();
+                }
+            }
+            for nl in &mut self.neg_lookarounds {
+                if nl.full.start >= group.start {
+                    nl.full = nl.full.start + opener.len()..nl.full.end + opener.len();
+                    nl.inner = nl.inner.start + opener.len()..nl.inner.end + opener.len();
                 }
             }
         }
@@ -1908,26 +2278,33 @@ impl Translated {
             linear_words: None,
             expanded: None,
             backref_prefilter: None,
+            neg_bypass: None,
             ..self.clone()
         })
     }
 
     pub fn backref_prefilter_translated(&self) -> Option<(Translated, bool)> {
         let pre = self.backref_prefilter.as_ref()?;
-        Some((
-            Translated {
-                source: pre.source.clone(),
-                backtracking: false,
-                linear_words: None,
-                literal: None,
-                pure: false,
-                alt_literals: None,
-                expanded: None,
-                backref_prefilter: None,
-                items: self.items,
-            },
-            pre.has_words,
-        ))
+        let mut linear = Translated::linear_of(pre.source.clone());
+        linear.items = self.items;
+        Some((linear, pre.has_words))
+    }
+
+    pub fn linear_of(source: String) -> Translated {
+        Translated {
+            source,
+            backtracking: false,
+            linear_words: None,
+            literal: None,
+            pure: false,
+            required: Vec::new(),
+            has_backref: false,
+            neg_bypass: None,
+            alt_literals: None,
+            expanded: None,
+            backref_prefilter: None,
+            items: 0,
+        }
     }
 }
 

@@ -65,26 +65,28 @@ impl CiFinder {
     }
 
     pub fn find(&self, hay: &[u8]) -> bool {
+        self.find_from(hay, 0).is_some()
+    }
+
+    /// The byte offset of the first ASCII case-insensitive match at or after `from`.
+    pub fn find_from(&self, hay: &[u8], mut from: usize) -> Option<usize> {
         match &self.how {
-            Finding::Empty => true,
-            Finding::Regex(re) => re.is_match(hay),
+            Finding::Empty => (from <= hay.len()).then_some(from),
+            Finding::Regex(re) => re.find_at(hay, from).map(|m| m.start()),
             Finding::Packed(searcher, prefix) => {
                 let n = self.needle.len();
-                let mut from = 0;
                 while from + n <= hay.len() {
                     let span = aho_corasick::Span::from(from..hay.len());
-                    let Some(found) = searcher.find_in(hay, span) else {
-                        return false;
-                    };
+                    let found = searcher.find_in(hay, span)?;
                     let at = found.start();
                     if at + n <= hay.len()
                         && hay[at + prefix..at + n].eq_ignore_ascii_case(&self.needle[*prefix..])
                     {
-                        return true;
+                        return Some(at);
                     }
                     from = at + 1;
                 }
-                false
+                None
             }
         }
     }

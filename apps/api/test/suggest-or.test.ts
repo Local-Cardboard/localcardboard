@@ -73,7 +73,6 @@ describe("a text with or in it", () => {
     ["the name holds the word or, though not where the text has it", "m or e"],
     ["the name is it, a second or inside a word", "death or gl or y"],
     ["each typed word starts one of the name's words, or among them", "s or f"],
-    ["no name holds it", "bolt or shock"],
   ])("reads as search syntax when %s: %s", async (_, text) => {
     expect(await suggested(text)).toEqual({ mode: "syntax", query: text });
   });

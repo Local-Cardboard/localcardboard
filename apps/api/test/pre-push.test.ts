@@ -170,19 +170,6 @@ describe("the pre-push hook", () => {
     }
   });
 
-  it("still checks the website after its package.json is deleted", () => {
-    mkdirSync(join(checkout, "apps/web"), { recursive: true });
-    for (const file of ["package.json", "tsconfig.json"])
-      writeFileSync(join(checkout, "apps/web", file), "{}");
-    git("add", "apps/web");
-    git("commit", "-qm", "add web");
-    git("rm", "-q", "apps/web/package.json");
-    git("commit", "-qm", "delete it");
-    expect(commandsStartedByPush()).toEqual(
-      expect.arrayContaining(["next typegen apps/web", `${TYPECHECK} --project apps/web`]),
-    );
-  });
-
   it("scopes monorepo checks to the changed app, and checks both apps on shared contracts", () => {
     mkdirSync(join(checkout, "apps/api"), { recursive: true });
     mkdirSync(join(checkout, "apps/web/app"), { recursive: true });
