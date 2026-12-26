@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { isDistance, isOnEarth } from "@/db/geography";
 import { goPath } from "@/db/go-endpoint";
-import type { Db } from "@/db/query";
+import { isAborted, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import { deckSubmissionHeaders, type DeckChecked, type DeckRequest } from "@/lib/contract";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
@@ -13,7 +13,7 @@ import {
 import { moneyFromCents } from "@/lib/money";
 import { readJsonBody } from "@/lib/json-body";
 import { describeProblem } from "@/lib/parse";
-import { BUSY_SECONDS, refuse, refuseTooLarge } from "@/lib/refusal";
+import { BUSY_SECONDS, clientLeft, refuse, refuseTooLarge } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { visitorFrom } from "@/lib/visitor";
 import { checkDeck, DECK_TIME_LIMIT_MS, type DeckCheck } from "./check";
@@ -32,7 +32,6 @@ import { submissionAttempt } from "./submission-claims";
 
 const MOST_BODY_BYTES = 200_000;
 const NOT_KEPT = { "Cache-Control": "no-store" };
-const CLIENT_LEFT = 499;
 // Two Postgres connections run deck checks and two more wait at the pool gate. Up to 44
 // more can wait in line while places keep opening, sharing the five-second check budget.
 const SLOTS = 4;
@@ -359,14 +358,7 @@ export async function answerDeck(
   if (body.kind !== "json") {
     releaseReserved();
     if (body.kind === "left") {
-      // 499 is the status nginx logs for a client that closed its request. It is
-      // not a 5xx, so the request log does not count it as our failure. No one
-      // gets this answer, since the connection is gone.
-      const refusal = { ok: false, refusal: "left", message: "The body stopped before its end" };
-      return {
-        response: Response.json(refusal, { status: CLIENT_LEFT, headers: NOT_KEPT }),
-        late: false,
-      };
+      return clientLeft("The body stopped before its end");
     }
     if (body.kind === "too-large") {
       const message = `The deck check's body holds at most ${MOST_BODY_BYTES} bytes`;
@@ -441,12 +433,21 @@ export async function answerDeck(
         attempt.started = true;
       }
       const include = new Set(asked.data.include);
-      const check = await checkDeck(dbFor("deck"), deck, {
-        include,
-        mode,
-        area,
-        timeLimitMs: admission.timeLeftMs(),
-      });
+      let check: DeckCheck;
+      try {
+        check = await checkDeck(dbFor("deck"), deck, {
+          include,
+          mode,
+          area,
+          timeLimitMs: admission.timeLeftMs(),
+          // A link has spent its Moxfield read, so finish it for any retry; a pasted list
+          // cancels its Postgres query as soon as every connected caller leaves.
+          signal: list !== undefined ? signal : undefined,
+        });
+      } catch (error) {
+        if (isAborted(error)) return { aborted: true as const };
+        throw error;
+      }
       if (!check.ok) {
         const message = "The deck check took longer than its time limit";
         return refuse({ refusal: check.refusal, message }, true);

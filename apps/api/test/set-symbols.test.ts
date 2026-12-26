@@ -106,9 +106,20 @@ describe("set symbols", () => {
     expect(shown.headers.get("Content-Type")).toBe("image/svg+xml");
     expect(shown.headers.get("Content-Security-Policy")).toContain("sandbox");
     expect(shown.headers.get("Cache-Control")).toContain("immutable");
-    expect((await openSymbol("/api/set-symbols/m11.svg")).headers.get("Cache-Control")).toBe(
-      "no-cache",
-    );
+    // Repeat versioned reads are served from the in-process cache without querying Postgres.
+    const dbReads = vi.spyOn(database.db, "transaction");
+    try {
+      const cached = await openSymbol(first);
+      expect(await cached.text()).toBe(svg("m11"));
+      expect(cached.headers.get("Cache-Control")).toContain("immutable");
+      expect(dbReads).not.toHaveBeenCalled();
+      expect((await openSymbol("/api/set-symbols/m11.svg")).headers.get("Cache-Control")).toBe(
+        "no-cache",
+      );
+      expect(dbReads).toHaveBeenCalledTimes(1);
+    } finally {
+      dbReads.mockRestore();
+    }
     expect((await openSymbol("/api/set-symbols/default.svg")).status).toBe(404);
 
     // Nothing is missing, so nothing is asked for. --force reads them all again.
@@ -121,6 +132,24 @@ describe("set symbols", () => {
     expect(redrawn).not.toBe(first);
     // The old address must not be kept with the new picture.
     expect((await openSymbol(first)).headers.get("Cache-Control")).toBe("no-cache");
+
+    // The import runs in another process, which can't tell this one to forget. Each address
+    // still gets its own picture, and only the address that names the picture keeps it.
+    expect(await (await openSymbol(redrawn)).text()).toBe(svg("redrawn"));
+    await database.rows(sql`UPDATE set_symbol SET svg = ${svg("again")} WHERE name = 'm11'`);
+    const again = (await openCard(syntheticId(1))).printing.setSymbol!;
+    expect(again).not.toBe(redrawn);
+    const pictures = await Promise.all(
+      [again, "/api/set-symbols/m11.svg", redrawn].map(async (address) => {
+        const shown = await openSymbol(address);
+        return { picture: await shown.text(), caching: shown.headers.get("Cache-Control") };
+      }),
+    );
+    expect(pictures).toEqual([
+      { picture: svg("again"), caching: expect.stringContaining("immutable") },
+      { picture: svg("again"), caching: "no-cache" },
+      { picture: svg("redrawn"), caching: expect.stringContaining("immutable") },
+    ]);
     expect(await database.db.select().from(searchPublication)).toEqual([]);
   });
 

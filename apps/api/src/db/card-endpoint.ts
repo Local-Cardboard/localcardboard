@@ -1,13 +1,13 @@
 import type { CardResponse } from "@/lib/contract";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
-import { BUSY_SECONDS, refuse } from "@/lib/refusal";
+import { BUSY_SECONDS, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { readUrlArea } from "@/lib/search-area";
 import { isScryfallId } from "@/lib/scryfall/shapes";
 import { shopSlug } from "@/lib/shop-file";
 import { readCardPage, type CardSubject, type PrintingListingsOption } from "./card-page";
 import { offerPlansFor } from "./offer-plans";
-import { isTimedOut, lostConnection, readsBefore, type Db } from "./query";
+import { isAborted, isTimedOut, lostConnection, readsBefore, type Db } from "./query";
 import { RequestLine } from "./request-line";
 import { prepareSqlSearch } from "./search/engine";
 
@@ -114,7 +114,7 @@ export async function answerCard(
   }
   try {
     const deadline = start + timeLimitMs;
-    const read = readsBefore(db, deadline, quote && "repeatable read");
+    const read = readsBefore(db, deadline, quote && "repeatable read", request.signal);
     const options = {
       ...asked,
       cursor,
@@ -125,7 +125,7 @@ export async function answerCard(
     const lookUp = () =>
       read(async (tx): Promise<CardResponse> => {
         if (!quote) return readCardPage(tx, subject, options);
-        const nested = readsBefore(tx, deadline);
+        const nested = readsBefore(tx, deadline, undefined, request.signal);
         const prepared = await prepareSqlSearch(nested, quote.text, {
           area: asked.area,
           hiddenTags: hiddenTagIds(),
@@ -157,6 +157,7 @@ export async function answerCard(
       }),
     );
   } catch (error) {
+    if (isAborted(error)) return clientLeft();
     if (!isTimedOut(error)) throw error;
     return answer(TIMED_OUT);
   } finally {

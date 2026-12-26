@@ -1,6 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DeadlineExceeded, type Db } from "@/db/query";
+import postgres from "postgres";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { DeadlineExceeded, isAborted, type Db } from "@/db/query";
 import { publishedGeneration } from "@/db/search/daemon-client";
+import { getDatabaseUrl } from "@/lib/env";
+import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
 
 const GEN_A = "a".repeat(64);
 const GEN_B = "b".repeat(64);
@@ -224,5 +227,86 @@ describe("publishedGeneration next-batch coalescing", () => {
     expect(store.queries).toHaveLength(3);
     store.queries[2]!.finish();
     expect(await recovered).toBe(GEN_B);
+  });
+});
+
+describe.runIf(hasRealPostgres)("publishedGeneration when callers leave", () => {
+  let database: TestDatabase;
+  let other: ReturnType<typeof postgres>;
+
+  beforeAll(async () => {
+    database = await openTestDatabase();
+    other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
+  });
+
+  afterAll(async () => {
+    await other.end();
+    await database.close();
+  });
+
+  const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+  const lockWaits = (count: number) =>
+    vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(count), {
+      timeout: 4_000,
+      interval: 10,
+    });
+  // One caller whose read holds the only connection, then two who share the next read.
+  const threeCallers = async () => {
+    const callers = [1, 2, 3].map(() => {
+      const leaving = new AbortController();
+      const reading = publishedGeneration(
+        database.db,
+        performance.now() + 5_000,
+        false,
+        leaving.signal,
+      );
+      const outcome = reading.then(
+        (generation) => ({ generation }),
+        (error: unknown) => (isAborted(error) ? "left" : error),
+      );
+      return { leave: () => leaving.abort(), outcome };
+    });
+    await lockWaits(1);
+    return callers;
+  };
+
+  it("stops a lone caller's read, and keeps a shared read while one caller still waits for it", async () => {
+    let callers!: Awaited<ReturnType<typeof threeCallers>>;
+    await other.begin(async (tx) => {
+      await tx`LOCK TABLE search_publication IN ACCESS EXCLUSIVE MODE`;
+      callers = await threeCallers();
+      callers[0]!.leave();
+      expect(await callers[0]!.outcome).toBe("left");
+      // The first read is gone, so the one now waiting is the read the other two share.
+      await lockWaits(1);
+      callers[1]!.leave();
+      expect(await callers[1]!.outcome).toBe("left");
+      // Give a wrong cancel time to reach Postgres. The last caller's read must still be there.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await waitingOnLock()).toHaveLength(1);
+    });
+    expect(await callers[2]!.outcome).toHaveProperty("generation");
+  });
+
+  it("stops a shared read in Postgres once all its callers left, and reads again afterwards", async () => {
+    await other.begin(async (tx) => {
+      await tx`LOCK TABLE search_publication IN ACCESS EXCLUSIVE MODE`;
+      const callers = await threeCallers();
+      callers[0]!.leave();
+      expect(await callers[0]!.outcome).toBe("left");
+      await lockWaits(1);
+      callers[1]!.leave();
+      callers[2]!.leave();
+      expect(await Promise.all([callers[1]!.outcome, callers[2]!.outcome])).toEqual([
+        "left",
+        "left",
+      ]);
+      // The lock is still held, so a read left running would still wait on it.
+      await lockWaits(0);
+    });
+    const [stored] = await other`SELECT count(*)::int AS n FROM search_publication`;
+    const again = await publishedGeneration(database.db, performance.now() + 5_000);
+    expect(again === undefined || stored!.n === 1).toBe(true);
   });
 });

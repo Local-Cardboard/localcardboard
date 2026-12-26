@@ -1,9 +1,16 @@
 import { recordShopClickWithWebsite } from "@/db/clicks";
-import { DeadlineExceeded, isTimedOut, readsBefore, writeBefore, type Db } from "@/db/query";
+import {
+  DeadlineExceeded,
+  isAborted,
+  isTimedOut,
+  readsBefore,
+  writeBefore,
+  type Db,
+} from "@/db/query";
 import type { ClickPage } from "@/db/schema";
 import { countedShopWebsite } from "@/db/shops";
 import { isCrawler } from "@/lib/crawler";
-import { refuse } from "@/lib/refusal";
+import { clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 
 const TIME_LIMIT_MS = 1_000;
@@ -47,12 +54,22 @@ export async function answerGo(
   const slug = asked.get("shop") ?? "";
   // Postgres refuses text with a NUL byte, and no listed shop's slug has one.
   if (slug.includes("\0")) return notListed();
+  if (request.signal.aborted) return clientLeft();
   const deadline = performance.now() + timeLimitMs;
+  // The lookup alone is one statement, so it skips the transaction "main" otherwise opens.
+  const lookUp = () =>
+    readsBefore(
+      db,
+      deadline,
+      undefined,
+      request.signal,
+    )((tx) => countedShopWebsite(tx, slug), { single: true });
   if (!isClick(request)) {
     let website: string | undefined;
     try {
-      website = await readsBefore(db, deadline)((tx) => countedShopWebsite(tx, slug));
+      website = await lookUp();
     } catch (error) {
+      if (isAborted(error)) return clientLeft();
       if (!isTimedOut(error)) throw error;
       return timedOut();
     }
@@ -66,17 +83,23 @@ export async function answerGo(
   const writeDeadline =
     timeLimitMs > FALLBACK_RESERVE_MS ? deadline - FALLBACK_RESERVE_MS : deadline;
   try {
-    const found = await writeBefore(db, writeDeadline, (tx) =>
-      recordShopClickWithWebsite(tx, { slug, page, scryfallId }),
+    const found = await writeBefore(
+      db,
+      writeDeadline,
+      (tx) => recordShopClickWithWebsite(tx, { slug, page, scryfallId }),
+      request.signal,
     );
     if (found === undefined) return notListed();
     return redirect(found.website, found.stored ? undefined : true);
   } catch (error) {
+    // A player who left gets no lookup. Their click rolled back with the cancelled statement.
+    if (isAborted(error) || request.signal.aborted) return clientLeft();
     if (error instanceof DeadlineExceeded) return timedOut();
     let website: string | undefined;
     try {
-      website = await readsBefore(db, deadline)((tx) => countedShopWebsite(tx, slug));
+      website = await lookUp();
     } catch (readError) {
+      if (isAborted(readError)) return clientLeft();
       if (!isTimedOut(readError)) throw readError;
       return timedOut();
     }

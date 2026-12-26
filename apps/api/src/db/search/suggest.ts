@@ -43,6 +43,7 @@ export async function suggestFromDaemon(
   text: string,
   deadline: number,
   pairedBudgetMs?: number,
+  signal?: AbortSignal,
 ): Promise<SuggestResponse | undefined> {
   const immediate = immediateSuggest(text);
   if (immediate) return immediate;
@@ -52,6 +53,7 @@ export async function suggestFromDaemon(
     (daemon, reserveFallback, generation, until) =>
       suggestFrom(daemon.ranker(until, reserveFallback, generation), text),
     pairedBudgetMs,
+    signal,
   );
 }
 

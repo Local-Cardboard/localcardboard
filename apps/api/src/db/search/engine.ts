@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
 import { joinableMarketPrice, printingMarketPrice } from "@/db/prices";
 import {
+  AbortedError,
   causeWithCode,
   isTimedOut,
   readsBefore,
@@ -122,9 +123,11 @@ export async function searchWithTimeLimit<Refused = never>(
   request: SearchRequest,
   timeLimitMs: number,
   beforePostgres?: () => Refused | undefined,
+  signal?: AbortSignal,
 ): Promise<SearchResult | Refused> {
+  if (signal?.aborted) throw new AbortedError();
   const deadline = performance.now() + timeLimitMs;
-  const read = readsBefore(db, deadline);
+  const read = readsBefore(db, deadline, undefined, signal);
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE, includeUnstocked } = request;
   const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
   if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
@@ -138,7 +141,7 @@ export async function searchWithTimeLimit<Refused = never>(
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
   const asked = { text, area, page, pageSize, includeUnstocked };
-  const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline);
+  const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline, signal);
   if (fromDaemon) return fromDaemon;
 
   const refused = beforePostgres?.();
@@ -180,7 +183,7 @@ export async function searchWithTimeLimit<Refused = never>(
       );
     });
     const { prepared, found } = checksTables
-      ? await readSnapshot(db, deadline, lookUp)
+      ? await readSnapshot(db, deadline, lookUp, signal)
       : await lookUp(read);
     if (!found) return prepared;
     const didYouMean = foundNothing(found)
