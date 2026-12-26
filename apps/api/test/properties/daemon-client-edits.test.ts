@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { refreshCardNames } from "@/db/card-names";
 import { countChanged } from "@/db/query";
 import { readSearchState, refreshFor } from "@/db/search-edits";
+import { refreshSearchFacts } from "@/db/search-facts";
 import { loadShops } from "@/db/shops";
 import {
   hasRealPostgres,
@@ -23,9 +24,9 @@ const FULL = [
 ];
 const STOCK = ["shop", "stock_arrival", "stock_line"];
 const NOTHING = [
-  ...["card_printing_hash", "card_rulings", "card_symbol", "deck_submission", "dropped_stock_line"],
-  ...["import_run", "moxfield_pace", "search_publication", "set_symbol", "shop_click"],
-  ...["shop_weekly_event"],
+  ...["card_printing_hash", "card_rulings", "card_search_facts", "card_symbol", "deck_submission"],
+  ...["dropped_stock_line", "import_run", "moxfield_pace", "printing_search_facts"],
+  ...["search_facts_state", "search_publication", "set_symbol", "shop_click", "shop_weekly_event"],
 ];
 const TABLES = [...FULL, ...STOCK, ...NOTHING];
 
@@ -71,6 +72,7 @@ describe.runIf(hasRealPostgres)("an edit made in the database by hand", () => {
     await loadShops(database.db, testShops);
     await loadPrintings(database, searchLines);
     await refreshCardNames(database.db);
+    await refreshSearchFacts(database.db);
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea") },
     ]);

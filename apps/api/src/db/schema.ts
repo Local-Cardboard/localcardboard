@@ -1022,6 +1022,82 @@ export const cardNameMwkey = pgTable("card_name_mwkey", {
   rowIds: integer("row_ids").array().notNull(),
 });
 
+// Precomputed per-card print, set and illustration counts for SQL search words
+// (prints, paperprints, sets, papersets, illustrations, is:unique) and snapshot builds.
+// Only read when search_facts_state('cards').fresh is true.
+export const cardSearchFacts = pgTable(
+  "card_search_facts",
+  {
+    cardKey: uuid("card_key").primaryKey(),
+    prints: integer().notNull(),
+    paperPrints: integer("paper_prints").notNull(),
+    sets: integer().notNull(),
+    paperSets: integer("paper_sets").notNull(),
+    illustrations: integer().notNull(),
+  },
+  (table) => [
+    index("card_search_facts_prints_idx").on(table.prints, table.cardKey),
+    index("card_search_facts_paper_prints_idx").on(table.paperPrints, table.cardKey),
+    index("card_search_facts_sets_idx").on(table.sets, table.cardKey),
+    index("card_search_facts_paper_sets_idx").on(table.paperSets, table.cardKey),
+    index("card_search_facts_illustrations_idx").on(table.illustrations, table.cardKey),
+  ],
+);
+
+// Precomputed per-printing history and market-price flags for SQL search words
+// (new:art, new:artist, new:rarity, new:flavor, new:frame, cheapest:usd).
+// Only read when the matching search_facts_state row is fresh.
+export const printingSearchFacts = pgTable(
+  "printing_search_facts",
+  {
+    scryfallId: uuid("scryfall_id")
+      .primaryKey()
+      .references(() => cardPrinting.scryfallId, { onDelete: "cascade" }),
+    newArt: boolean("new_art").notNull(),
+    newArtist: boolean("new_artist").notNull(),
+    newRarity: boolean("new_rarity").notNull(),
+    newFlavor: boolean("new_flavor").notNull(),
+    newFrame: boolean("new_frame").notNull(),
+    cheapestUsd: boolean("cheapest_usd").notNull(),
+  },
+  (table) => [
+    index("printing_search_facts_new_art_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.newArt}`),
+    index("printing_search_facts_not_new_artist_idx")
+      .on(table.scryfallId)
+      .where(sql`NOT ${table.newArtist}`),
+    index("printing_search_facts_new_rarity_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.newRarity}`),
+    index("printing_search_facts_new_flavor_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.newFlavor}`),
+    index("printing_search_facts_new_frame_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.newFrame}`),
+    index("printing_search_facts_cheapest_usd_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.cheapestUsd}`),
+  ],
+);
+
+export const searchFactsKinds = ["cards", "prices"] as const;
+export type SearchFactsKind = (typeof searchFactsKinds)[number];
+const searchFactsKindList = sql.raw(searchFactsKinds.map((kind) => `'${kind}'`).join(", "));
+
+// Freshness flags for card_search_facts and printing_search_facts. Statement triggers on
+// card_printing, digital_printing, card_set and card_price clear the matching flag so any
+// direct write immediately falls back to live SQL without staleness.
+export const searchFactsState = pgTable(
+  "search_facts_state",
+  {
+    kind: text().$type<SearchFactsKind>().primaryKey(),
+    fresh: boolean().notNull().default(false),
+  },
+  (table) => [check("search_facts_state_kind", sql`${table.kind} IN (${searchFactsKindList})`)],
+);
+
 export const importStatus = pgEnum("import_status", ["succeeded", "unchanged", "failed"]);
 
 export const importRun = pgTable(

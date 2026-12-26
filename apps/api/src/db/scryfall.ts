@@ -21,6 +21,7 @@ import {
   cardType,
   digitalPrinting,
 } from "./schema";
+import { markSearchFactsFresh, readSearchFactsFreshness, refreshSearchFacts } from "./search-facts";
 import {
   copyFor,
   insertRows,
@@ -144,6 +145,7 @@ export async function saveSnapshot(
   { allowMissing }: { allowMissing: boolean },
   copy: CopyLines | null | undefined = copyFor(tx),
 ): Promise<ImportSave<ScryfallCounts>> {
+  const beforeFresh = await readSearchFactsFreshness(tx, { lock: true });
   const { cardFile } = snapshot;
   await insertRows(
     tx,
@@ -204,11 +206,12 @@ export async function saveSnapshot(
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
   };
-  if (mergedChanges || setCodesUpdated > 0) {
-    await refreshCardNames(tx, copy);
-    return { counts, refresh: "full" };
-  }
-  for (const { before, after } of compare) {
+  const catalogueChanged = mergedChanges || setCodesUpdated > 0;
+  if (catalogueChanged) await refreshCardNames(tx, copy);
+  let digitalChanged = false;
+  let otherChanged = false;
+  // A renamed set's codes changed the catalogue already, so the compared tables are not read.
+  for (const { before, after } of catalogueChanged ? [] : compare) {
     const differences = await count(
       tx,
       sql`SELECT count(*) AS n FROM (
@@ -216,9 +219,22 @@ export async function saveSnapshot(
         (TABLE ${after} EXCEPT TABLE ${before})
       ) AS differences`,
     );
-    if (differences > 0) return { counts, refresh: "full" };
+    if (differences > 0) {
+      if (after === digitalPrinting) digitalChanged = true;
+      else otherChanged = true;
+    }
   }
-  return { counts, refresh: null };
+  // Every statement above that names card_printing, digital_printing or card_set cleared
+  // the freshness flags, even one that changed no row. The search facts read only shown
+  // printings, sets and digital printings, so they are recomputed when one of those changed
+  // or they were stale before this run, and otherwise marked fresh again as they stand.
+  if (catalogueChanged || digitalChanged || !beforeFresh.cards) {
+    await refreshSearchFacts(tx);
+  } else {
+    await markSearchFactsFresh(tx, beforeFresh.prices ? ["cards", "prices"] : ["cards"]);
+  }
+  const changed = catalogueChanged || digitalChanged || otherChanged;
+  return { counts, refresh: changed ? "full" : null };
 }
 
 async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {

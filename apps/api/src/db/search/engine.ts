@@ -12,6 +12,7 @@ import {
   type TimedRead,
 } from "@/db/query";
 import { cardPrinting, cardType } from "@/db/schema";
+import { readSearchFactsFreshness } from "@/db/search-facts";
 import {
   cardKey,
   readShownPrinting,
@@ -40,7 +41,7 @@ import { isWords } from "./is-words";
 import { nameWords, requiresNameFragment, suggestCorrection, type DidYouMean } from "./names";
 import { resultOrder, type ResultOrder } from "./order";
 import { printingNicknameWords } from "./printing-nicknames";
-import { printingWords } from "./printing-words";
+import { negatedNewArtistCondition, printingWords } from "./printing-words";
 import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
 import { picksByDefault, picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
@@ -185,12 +186,14 @@ export async function searchWithTimeLimit<Refused = never>(
     return { prepared, found };
   };
   try {
-    // A shop, tag or type catalog can change between the checks and the cards. Keep those
-    // reads on one snapshot. Searches with no catalogue checks still need only one statement.
+    // A shop, tag, type catalog or search-facts freshness flag can change between the checks
+    // and the cards. Keep those reads on one snapshot. Searches with no catalogue checks
+    // still need only one statement.
     const checksTables =
       typed.reading.terms.some((term) => {
         if (term.treatment.kind !== "searched") return false;
         return (
+          usesSearchFacts(term) ||
           groupKeptWarnings[term.word] ||
           (term.form !== "regex" && termChecks(term, context).length > 0)
         );
@@ -246,6 +249,11 @@ async function prepareSearch(
       displayOptions.unique,
     );
     const preference = displayOptions.prefer ?? order.pick;
+    const freshFacts = reading.terms.some(
+      (term) => term.treatment.kind === "searched" && usesSearchFacts(term),
+    )
+      ? await read((tx) => readSearchFactsFreshness(tx))
+      : { cards: false, prices: false };
 
     const typeCandidates = collectOrTypeCandidates(filter);
     const knownTypes =
@@ -254,6 +262,7 @@ async function prepareSearch(
     const match: SearchContext = {
       ...context,
       narrowedByName,
+      freshFacts,
       ...(knownTypes && { knownTypes }),
       ...(checkExtras.narrowArtTags.size > 0 && { narrowArtTags: checkExtras.narrowArtTags }),
       ...(checkExtras.narrowFunctionTags.size > 0 && {
@@ -311,6 +320,22 @@ async function suggestionIfInTime(
 function termChecks(term: Term, context: SearchContext) {
   const searched = asNameWord(term) ?? term;
   return [groupChecks[searched.word]?.(searched, context) ?? []].flat();
+}
+
+const SEARCH_FACT_WORDS = new Set([
+  "new",
+  "cheapest",
+  "prints",
+  "paperprints",
+  "sets",
+  "papersets",
+  "illustrations",
+]);
+
+function usesSearchFacts(term: Term): boolean {
+  if (asNameWord(term)) return false;
+  if (SEARCH_FACT_WORDS.has(term.word)) return true;
+  return term.word === "is" && canonicalValue("is", term.value) === "unique";
 }
 
 interface CheckExtras {
@@ -542,6 +567,10 @@ function dedupeParts(parts: readonly Part[]): Part[] {
 }
 
 function condition(part: Part, side: Side, context: SearchContext): SQL {
+  if (part.type === "term" && part.negated && !asNameWord(part)) {
+    const direct = negatedNewArtistCondition(part, context);
+    if (direct) return direct;
+  }
   const innerContext = part.negated
     ? { ...context, underNegation: !context.underNegation }
     : context;

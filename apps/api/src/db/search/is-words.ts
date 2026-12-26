@@ -3,6 +3,7 @@ import { nameAsMatched } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
 import {
   cardPrinting,
+  cardSearchFacts,
   exactNamesOf,
   indexedRulesText,
   isModal,
@@ -95,7 +96,11 @@ const reprints: IsWords = {
   // new in one set the same day are both first prints.
   firstprint: () => sql`NOT ${reprint}`,
   // Printed in one set alone, however many times in it, digital sets counted (#166).
-  unique: () => cardsWhoseEveryGame(sql`${setCount} = 1`),
+  unique: (_term, context) => {
+    if (!context.freshFacts?.cards) return cardsWhoseEveryGame(sql`${setCount} = 1`);
+    return sql`EXISTS (SELECT 1 FROM ${cardSearchFacts}
+      WHERE ${cardSearchFacts.cardKey} = ${cardKey} AND ${cardSearchFacts.sets} = 1)`;
+  },
   // Every printing on Scryfall, and ours are all paper printings.
   paperart: () => sql`true`,
 };

@@ -1,0 +1,953 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "756a0b6e-9032-4b4b-83b0-9be1432b973c",
+  "prevIds": [
+    "948ee3c2-3fe1-407f-a249-0881069d0337"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_search_facts"
+      ],
+      "writes": [
+        "s|tbl|public.card_search_facts",
+        "n|tbl|public.card_search_facts",
+        "e|tbl|public.card_search_facts",
+        "n|rel|public.card_search_facts",
+        "n|type|public.card_search_facts",
+        "n|rel|public.card_search_facts_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "printing_search_facts"
+      ],
+      "writes": [
+        "s|tbl|public.printing_search_facts",
+        "n|tbl|public.printing_search_facts",
+        "e|tbl|public.printing_search_facts",
+        "n|rel|public.printing_search_facts",
+        "n|type|public.printing_search_facts",
+        "n|rel|public.printing_search_facts_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "search_facts_state"
+      ],
+      "writes": [
+        "s|tbl|public.search_facts_state",
+        "n|tbl|public.search_facts_state",
+        "e|tbl|public.search_facts_state",
+        "n|rel|public.search_facts_state",
+        "n|type|public.search_facts_state",
+        "n|rel|public.search_facts_state_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_search_facts",
+        "card_search_facts_prints_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_search_facts_prints_idx",
+        "n|idx|public.card_search_facts_prints_idx",
+        "e|idx|public.card_search_facts_prints_idx",
+        "n|rel|public.card_search_facts_prints_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_search_facts",
+        "n|sch|public",
+        "n|col|public.card_search_facts.prints",
+        "n|col|public.card_search_facts.card_key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_search_facts",
+        "card_search_facts_paper_prints_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_search_facts_paper_prints_idx",
+        "n|idx|public.card_search_facts_paper_prints_idx",
+        "e|idx|public.card_search_facts_paper_prints_idx",
+        "n|rel|public.card_search_facts_paper_prints_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_search_facts",
+        "n|sch|public",
+        "n|col|public.card_search_facts.paper_prints",
+        "n|col|public.card_search_facts.card_key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_search_facts",
+        "card_search_facts_sets_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_search_facts_sets_idx",
+        "n|idx|public.card_search_facts_sets_idx",
+        "e|idx|public.card_search_facts_sets_idx",
+        "n|rel|public.card_search_facts_sets_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_search_facts",
+        "n|sch|public",
+        "n|col|public.card_search_facts.sets",
+        "n|col|public.card_search_facts.card_key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_search_facts",
+        "card_search_facts_paper_sets_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_search_facts_paper_sets_idx",
+        "n|idx|public.card_search_facts_paper_sets_idx",
+        "e|idx|public.card_search_facts_paper_sets_idx",
+        "n|rel|public.card_search_facts_paper_sets_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_search_facts",
+        "n|sch|public",
+        "n|col|public.card_search_facts.paper_sets",
+        "n|col|public.card_search_facts.card_key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_search_facts",
+        "card_search_facts_illustrations_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_search_facts_illustrations_idx",
+        "n|idx|public.card_search_facts_illustrations_idx",
+        "e|idx|public.card_search_facts_illustrations_idx",
+        "n|rel|public.card_search_facts_illustrations_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_search_facts",
+        "n|sch|public",
+        "n|col|public.card_search_facts.illustrations",
+        "n|col|public.card_search_facts.card_key"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "printing_search_facts",
+        "printing_search_facts_new_art_idx"
+      ],
+      "writes": [
+        "s|idx|public.printing_search_facts_new_art_idx",
+        "n|idx|public.printing_search_facts_new_art_idx",
+        "e|idx|public.printing_search_facts_new_art_idx",
+        "n|rel|public.printing_search_facts_new_art_idx"
+      ],
+      "reads": [
+        "n|tbl|public.printing_search_facts",
+        "n|sch|public",
+        "n|col|public.printing_search_facts.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "printing_search_facts",
+        "printing_search_facts_not_new_artist_idx"
+      ],
+      "writes": [
+        "s|idx|public.printing_search_facts_not_new_artist_idx",
+        "n|idx|public.printing_search_facts_not_new_artist_idx",
+        "e|idx|public.printing_search_facts_not_new_artist_idx",
+        "n|rel|public.printing_search_facts_not_new_artist_idx"
+      ],
+      "reads": [
+        "n|tbl|public.printing_search_facts",
+        "n|sch|public",
+        "n|col|public.printing_search_facts.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "printing_search_facts",
+        "printing_search_facts_new_rarity_idx"
+      ],
+      "writes": [
+        "s|idx|public.printing_search_facts_new_rarity_idx",
+        "n|idx|public.printing_search_facts_new_rarity_idx",
+        "e|idx|public.printing_search_facts_new_rarity_idx",
+        "n|rel|public.printing_search_facts_new_rarity_idx"
+      ],
+      "reads": [
+        "n|tbl|public.printing_search_facts",
+        "n|sch|public",
+        "n|col|public.printing_search_facts.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "printing_search_facts",
+        "printing_search_facts_new_flavor_idx"
+      ],
+      "writes": [
+        "s|idx|public.printing_search_facts_new_flavor_idx",
+        "n|idx|public.printing_search_facts_new_flavor_idx",
+        "e|idx|public.printing_search_facts_new_flavor_idx",
+        "n|rel|public.printing_search_facts_new_flavor_idx"
+      ],
+      "reads": [
+        "n|tbl|public.printing_search_facts",
+        "n|sch|public",
+        "n|col|public.printing_search_facts.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "printing_search_facts",
+        "printing_search_facts_new_frame_idx"
+      ],
+      "writes": [
+        "s|idx|public.printing_search_facts_new_frame_idx",
+        "n|idx|public.printing_search_facts_new_frame_idx",
+        "e|idx|public.printing_search_facts_new_frame_idx",
+        "n|rel|public.printing_search_facts_new_frame_idx"
+      ],
+      "reads": [
+        "n|tbl|public.printing_search_facts",
+        "n|sch|public",
+        "n|col|public.printing_search_facts.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "printing_search_facts",
+        "printing_search_facts_cheapest_usd_idx"
+      ],
+      "writes": [
+        "s|idx|public.printing_search_facts_cheapest_usd_idx",
+        "n|idx|public.printing_search_facts_cheapest_usd_idx",
+        "e|idx|public.printing_search_facts_cheapest_usd_idx",
+        "n|rel|public.printing_search_facts_cheapest_usd_idx"
+      ],
+      "reads": [
+        "n|tbl|public.printing_search_facts",
+        "n|sch|public",
+        "n|col|public.printing_search_facts.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "printing_search_facts"
+      ],
+      "writes": [
+        "s|fk|public.printing_search_facts.printing_search_facts_7fKPASOrs14T_fkey",
+        "n|fk|public.printing_search_facts.printing_search_facts_7fKPASOrs14T_fkey",
+        "e|fk|public.printing_search_facts.printing_search_facts_7fKPASOrs14T_fkey",
+        "n|con|public.printing_search_facts.printing_search_facts_7fKPASOrs14T_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.printing_search_facts",
+        "n|sch|public",
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.printing_search_facts.scryfall_id",
+        "n|col|public.card_printing.scryfall_id",
+        "e|uniqueness|public.card_printing.scryfall_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "card_search_facts",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "printing_search_facts",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "search_facts_state",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "card_key",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "prints",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "paper_prints",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "sets",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "paper_sets",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "illustrations",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "scryfall_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "new_art",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "new_artist",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "new_rarity",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "new_flavor",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "new_frame",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "cheapest_usd",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "search_facts_state",
+        "name": "kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "search_facts_state",
+        "name": "fresh",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "card_search_facts_prints_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "prints",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "card_key",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "card_search_facts_paper_prints_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "paper_prints",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "card_key",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "card_search_facts_sets_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "sets",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "card_key",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "card_search_facts_paper_sets_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "paper_sets",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "card_key",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "card_search_facts_illustrations_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "illustrations",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "card_key",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "printing_search_facts_new_art_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"new_art\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "printing_search_facts_not_new_artist_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "NOT \"new_artist\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "printing_search_facts_new_rarity_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"new_rarity\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "printing_search_facts_new_flavor_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"new_flavor\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "printing_search_facts_new_frame_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"new_frame\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "printing_search_facts_cheapest_usd_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"cheapest_usd\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "printing_search_facts_7fKPASOrs14T_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "scryfall_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "card_printing",
+        "columnsTo": [
+          "scryfall_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_search_facts",
+        "name": "card_search_facts_pkey",
+        "columns": [
+          "card_key"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "printing_search_facts",
+        "name": "printing_search_facts_pkey",
+        "columns": [
+          "scryfall_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "search_facts_state",
+        "name": "search_facts_state_pkey",
+        "columns": [
+          "kind"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "search_facts_state",
+        "name": "search_facts_state_kind",
+        "value": "\"kind\" IN ('cards', 'prices')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

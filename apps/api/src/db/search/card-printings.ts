@@ -39,7 +39,7 @@ export function cardsWithPrinting(
 // set's digital-only printings digital.
 const inPaperSet = ownSetIsOne(digitalPrinting, isCurrent(cardSet));
 const digitalCard = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
-const everyGame = sql`(
+export const everyGame = sql`(
   SELECT ${cardKey} AS card, ${cardPrinting.setCode} AS set_code,
     ${cardPrinting.variation} AS variation, true AS paper
   FROM ${cardPrinting} WHERE ${isShown}
