@@ -125,6 +125,8 @@ describe.skipIf(!hasRealPostgres)("the work a search does", () => {
     ...["o:flying", "f:vintage", "is:nonfoil", "usd>0", "lang:en", "-is:promo"],
   ];
   const MISJUDGED = ["r:common", "year>2000", "id:g"];
+  // So many that Postgres expects one result on the page too, not only one printing.
+  const ONE_EXPECTED = [...MISJUDGED, "c:g", "mv=1", "o:flying", "f:vintage"];
   const anyOf = (...values: string[]) => fc.constantFrom(...values);
   const asked = fc.record({
     words: fc.uniqueArray(anyOf(...BROAD), { minLength: 1, maxLength: 6 }),
@@ -165,6 +167,10 @@ describe.skipIf(!hasRealPostgres)("the work a search does", () => {
           const steps = plan.map((node) => `${node["Node Type"]} ${readBy(node)}`);
           const longest = plan.findIndex((node) => readBy(node) > FEW * PRICES);
           expect(steps[longest], text).toBeUndefined();
+          // The page's shop lists are put together once, not again for each card shown.
+          const sorts = plan.filter((node) => node["Node Type"] === "Sort");
+          const mostSorts = Math.max(...sorts.map((node) => node["Actual Loops"]));
+          expect(mostSorts, `${text}: sorts`).toBeLessThan(FEW);
           const picks = resultsStep(plan)["Node Type"] === "Unique";
           expect(picks, `${text}: picks`).toBe(unique !== "prints");
         },
@@ -179,6 +185,7 @@ describe.skipIf(!hasRealPostgres)("the work a search does", () => {
           // Postgres expects one printing of these and finds nearly all.
           [{ words: MISJUDGED, prefer: "best", order: "name" }, "cards", 1, "include:unstocked"],
           [{ words: [...MISJUDGED, "c:g"], prefer: "best", order: "name" }, "cards", 175, ""],
+          [{ words: ONE_EXPECTED, prefer: "best", order: "name" }, "cards", 175, ""],
           [{ words: MISJUDGED, prefer: "usd-high", order: "name" }, "cards", 175, ""],
           [{ words: MISJUDGED, prefer: "best", order: "usd" }, "prints", 175, ""],
           [{ words: MISJUDGED, prefer: "best", order: "shopprice" }, "cards", 175, ""],
