@@ -77,7 +77,8 @@ export async function checkDeck(
   const basicLands = [...BASIC_LANDS].join(",");
   const quantities = counted.map(({ quantity }) => quantity).join(",");
   const nonBasic = sql`card_key IS NOT NULL AND card_key <> ALL(string_to_array(${basicLands}, ','))`;
-  const qty = sql`(string_to_array(${quantities}, ',')::int[])[place + 1]`;
+  // The subselect reads the list once. Without it, a reused plan reads it again for each entry.
+  const qty = sql`((SELECT string_to_array(${quantities}, ',')::int[]))[place + 1]`;
   const stockJson = deckStockJson(
     mode === "exact"
       ? {

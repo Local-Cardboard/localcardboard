@@ -81,6 +81,8 @@ const DIRECT_READ_POOLS: ReadonlySet<PoolName> = new Set([
   "publication",
 ]);
 
+const GENERIC_PLAN_POOLS: ReadonlySet<PoolName> = new Set(["deck", "suggest"]);
+
 const pools = new Map<PoolName, Db>();
 
 function openPool(name: PoolName): Db {
@@ -90,8 +92,9 @@ function openPool(name: PoolName): Db {
     // connection startup lets single-statement reads avoid a per-read transaction and set_config.
     jit: "off",
     statement_timeout: String(POOL_STATEMENT_TIMEOUT_MS[name]),
-    // Suggest always forces generic plans so short name queries reuse prepared plans.
-    ...(name === "suggest" && { plan_cache_mode: "force_generic_plan" }),
+    // Planning a deck check or a short name suggestion can take longer than running it. Reuse
+    // prepared plans: Postgres's own choice for a deck check turns on a 0.01% cost difference.
+    ...(GENERIC_PLAN_POOLS.has(name) && { plan_cache_mode: "force_generic_plan" }),
   };
   const client = postgres(withoutManagedSettings(getDatabaseUrl(), Object.keys(connection)), {
     max: name === "main" ? getDatabasePoolMax() : POOL_SIZES[name],

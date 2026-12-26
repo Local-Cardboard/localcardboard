@@ -584,6 +584,42 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
   });
 });
 
+describe.runIf(hasRealPostgres)("the deck pool's prepared plans", () => {
+  beforeEach(closeDbs);
+  afterEach(closeDbs);
+
+  it("plans a repeated deck check once", async () => {
+    for (let check = 0; check < 3; check++) expect((await deckPost()).status).toBe(200);
+    const plans = await getDb("deck").$client`
+      SELECT generic_plans::int AS reused, custom_plans::int AS planned_again
+      FROM pg_prepared_statements WHERE statement LIKE ${"%long_flavor%"}`;
+    expect([...plans]).toEqual([{ reused: 3, planned_again: 0 }]);
+  });
+
+  // In a reused plan the list isn't a constant, so splitting it for each entry again made the
+  // work grow with the square of the deck's size.
+  it("splits a deck's quantities once, not for each entry", async () => {
+    for (const mode of ["any", "exact"]) {
+      await closeDbs();
+      const body = JSON.stringify({ list: "2 Lightning Bolt", mode });
+      const headers = { "Content-Type": "application/json" };
+      const asked = new Request("http://127.0.0.1/api/deck", { method: "POST", headers, body });
+      expect((await POST(asked)).status).toBe(200);
+      const sql = getDb("deck").$client;
+      const [prepared] = await sql<{ statement: string }[]>`
+        SELECT statement FROM pg_prepared_statements WHERE statement LIKE ${"%long_flavor%"}`;
+      const plan = await sql.unsafe<{ "QUERY PLAN": string }[]>(
+        `EXPLAIN (GENERIC_PLAN, VERBOSE, COSTS off) ${prepared!.statement}`,
+      );
+      const lines = plan
+        .map((row) => row["QUERY PLAN"])
+        .filter((line) => line.includes("place + 1"));
+      expect(lines, mode).not.toEqual([]);
+      for (const line of lines) expect(line, mode).not.toContain("string_to_array");
+    }
+  });
+});
+
 describe.runIf(hasRealPostgres)("a DATABASE_URL with an application_name", () => {
   // getDb keeps the pools it opens. Open them again on the URL under test.
   beforeEach(closeDbs);
