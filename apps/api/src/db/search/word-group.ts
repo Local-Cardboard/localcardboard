@@ -71,4 +71,7 @@ export interface SearchContext {
 export interface ValueCheck {
   known: SQL;
   reason: string;
+  // Optional boolean expression evaluated in the same check query when `known` is true
+  // (e.g. whether a tag is narrow enough for an indexed plan), avoiding a second round trip.
+  extra?: SQL;
 }

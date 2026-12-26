@@ -1,6 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
 import { holdsControlCharacter } from "@/db/fold";
-import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting, tag, tagging } from "@/db/schema";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import type { Term } from "@/lib/search/reader";
@@ -9,53 +8,13 @@ import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
 // Above ~4,250 tagging rows (~4,000 distinct illustrations), GIN && on
 // card_printing_illustration_ids_idx merges thousands of posting lists and becomes
 // slower than scanning card_printing with a hashed lookup (e.g. art:animal has 17,551
-// rows / 13,430 illustrations: ~3.1 s via GIN vs ~0.38 s via scan).
+// rows / 13,430 illustrations: ~3.1 s via GIN vs ~0.39 s via scan).
 export const ART_GIN_MAX_TAGGINGS = 4_250;
 
 // Above ~10,000 distinct oracle IDs (e.g. otag:triggered-ability with 17,622 oracles /
 // ~47k printings), oracle_id = ANY(ARRAY(...)) underestimates matching rows and drives
-// tens of thousands of stock_line index probes instead of a Hash Join.
+// tens of thousands of stock index probes instead of a Hash Join.
 export const FUNCTION_INDEX_MAX_ORACLES = 10_000;
-
-export async function isNarrowArtTag(
-  read: TimedRead,
-  term: Term,
-  context: SearchContext,
-): Promise<boolean> {
-  const searched = searchedTags("art", term, context);
-  const [row] = await read((tx) =>
-    rows<{ narrow: boolean }>(
-      tx,
-      sql`SELECT count(*) <= ${ART_GIN_MAX_TAGGINGS} AS narrow FROM (
-        SELECT 1 FROM ${tagging}
-        WHERE ${tagging.tagId} = ANY(ARRAY(${searched}))
-          AND ${tagging.illustrationId} IS NOT NULL
-        LIMIT ${ART_GIN_MAX_TAGGINGS + 1}
-      ) AS t`,
-    ),
-  );
-  return row?.narrow === true;
-}
-
-export async function isNarrowFunctionTag(
-  read: TimedRead,
-  term: Term,
-  context: SearchContext,
-): Promise<boolean> {
-  const searched = searchedTags("function", term, context);
-  const [row] = await read((tx) =>
-    rows<{ narrow: boolean }>(
-      tx,
-      sql`SELECT count(*) <= ${FUNCTION_INDEX_MAX_ORACLES} AS narrow FROM (
-        SELECT DISTINCT ${tagging.oracleId} FROM ${tagging}
-        WHERE ${tagging.tagId} = ANY(ARRAY(${searched}))
-          AND ${tagging.oracleId} IS NOT NULL
-        LIMIT ${FUNCTION_INDEX_MAX_ORACLES + 1}
-      ) AS t`,
-    ),
-  );
-  return row?.narrow === true;
-}
 
 export const tagWords: WordGroup = {
   conditions: {
@@ -63,8 +22,8 @@ export const tagWords: WordGroup = {
     art: artTagCondition,
   },
   checks: {
-    function: (term, { hiddenTags }) => tagCheck("function", term, hiddenTags),
-    art: (term, { hiddenTags }) => tagCheck("art", term, hiddenTags),
+    function: (term, context) => tagCheck("function", term, context),
+    art: (term, context) => tagCheck("art", term, context),
   },
 };
 
@@ -87,10 +46,8 @@ function functionTagCondition(term: Term, context: SearchContext): SQL {
 
 // Narrow positive art: terms probe card_printing_illustration_ids_idx with && against a
 // deduplicated array built once via tagging_art_idx. Broad positive art: terms, negated
-// terms, name-narrowed and one-card searches use a hashed IN lookup instead: for full
-// table scans, checking illustration_ids[1] and [2] directly avoids per-row unnest
-// overhead (99.9%+ of printings have <= 2 illustrations) while falling back to EXISTS
-// for any > 2-illustration printing.
+// terms, name-narrowed and one-card searches keep the hashed IN check so each printing
+// tests in O(1) without merging thousands of GIN posting lists.
 function artTagCondition(term: Term, context: SearchContext): SQL {
   const searched = searchedTags("art", term, context);
   const canUseGin =
@@ -104,17 +61,9 @@ function artTagCondition(term: Term, context: SearchContext): SQL {
       WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL`;
     return sql`${cardPrinting.illustrationIds} && ARRAY(${illustrations})`;
   }
-  const matched = sql`SELECT ${tagging.illustrationId} FROM ${tagging}
-    WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL`;
-  const byUnnest = sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
-    WHERE (picture.id IN (${matched})) IS TRUE)`;
-  if (context.narrowedByName || context.oneCard) {
-    return byUnnest;
-  }
-  return sql`(((${cardPrinting.illustrationIds})[1] IN (${matched})) IS TRUE
-    OR (cardinality(${cardPrinting.illustrationIds}) >= 2
-      AND ((${cardPrinting.illustrationIds})[2] IN (${matched})) IS TRUE)
-    OR (cardinality(${cardPrinting.illustrationIds}) > 2 AND ${byUnnest}))`;
+  return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
+    WHERE (picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
+      WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
 }
 
 // The IDs of the tags a term searches: those it names and every tag under them, down
@@ -232,10 +181,31 @@ function squashed(name: SQL): SQL {
   return sql`squashed_tag_name(${name})`;
 }
 
-function tagCheck(kind: TagKind, term: Term, hiddenTags: readonly string[]): ValueCheck[] {
+function tagNarrowSql(kind: TagKind, term: Term, context: SearchContext): SQL {
+  const searched = searchedTags(kind, term, context);
+  if (kind === "art") {
+    return sql`SELECT count(*) <= ${ART_GIN_MAX_TAGGINGS} FROM (
+      SELECT 1 FROM ${tagging}
+      WHERE ${tagging.tagId} = ANY(ARRAY(${searched}))
+        AND ${tagging.illustrationId} IS NOT NULL
+      LIMIT ${ART_GIN_MAX_TAGGINGS + 1}
+    ) AS t`;
+  }
+  return sql`SELECT count(*) <= ${FUNCTION_INDEX_MAX_ORACLES} FROM (
+    SELECT DISTINCT ${tagging.oracleId} FROM ${tagging}
+    WHERE ${tagging.tagId} = ANY(ARRAY(${searched}))
+      AND ${tagging.oracleId} IS NOT NULL
+    LIMIT ${FUNCTION_INDEX_MAX_ORACLES + 1}
+  ) AS t`;
+}
+
+function tagCheck(kind: TagKind, term: Term, context: SearchContext): ValueCheck[] {
+  const { hiddenTags } = context;
+  const extra = context.oneCard ? undefined : tagNarrowSql(kind, term, context);
   const missing: ValueCheck = {
     known: sql`EXISTS (${namedTags(kind, term, [])})`,
     reason: `no ${kind} tag is named "${term.value}"`,
+    ...(hiddenTags.length === 0 && extra ? { extra } : {}),
   };
   if (hiddenTags.length === 0) return [missing];
   return [
@@ -243,6 +213,7 @@ function tagCheck(kind: TagKind, term: Term, hiddenTags: readonly string[]): Val
     {
       known: sql`EXISTS (${namedTags(kind, term, hiddenTags)})`,
       reason: `the ${kind} tag "${term.value}" is hidden`,
+      ...(extra ? { extra } : {}),
     },
   ];
 }

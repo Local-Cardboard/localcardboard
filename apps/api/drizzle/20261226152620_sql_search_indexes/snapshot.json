@@ -2,11 +2,32 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "8fe3ccad-a8a6-4efb-a73d-0a0d19786cb2",
+  "id": "12367fd5-3ed1-4651-9583-6007589632f2",
   "prevIds": [
     "ff91768f-b493-4c20-a2ef-8991309d70ea"
   ],
   "footprints": [
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "stock_line",
+        "stock_line_in_stock_shop_price_idx"
+      ],
+      "writes": [
+        "s|idx|public.stock_line_in_stock_shop_price_idx",
+        "n|idx|public.stock_line_in_stock_shop_price_idx",
+        "e|idx|public.stock_line_in_stock_shop_price_idx",
+        "n|rel|public.stock_line_in_stock_shop_price_idx"
+      ],
+      "reads": [
+        "e|tbl|public.stock_line",
+        "n|sch|public",
+        "e|col|public.stock_line.shop_price"
+      ],
+      "sharedWrites": []
+    },
     {
       "statementType": "create_index",
       "statementTarget": [
@@ -662,6 +683,10 @@
         "concurrently": false,
         "entityType": "indexes"
       }
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"stock_line_in_stock_shop_price_idx\"]"
     }
   ]
 }

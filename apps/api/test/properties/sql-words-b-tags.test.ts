@@ -279,12 +279,15 @@ describe("art: and function:", () => {
         await fc.assert(
           fc.asyncProperty(known, async (term) => {
             const plan = await planOf(tx, sql`ANALYZE, TIMING off, SUMMARY off`, term);
-            // Each SubPlan or InitPlan for the tags' IDs and tagged items must run once,
-            // never once per printing.
+            // The innermost SubPlan/InitPlan for the tags' IDs and tagged items must run
+            // once, never once per printing (art: scan fallback has an outer EXISTS SubPlan
+            // per printing wrapping the single hashed tag-list SubPlan).
             const isList = (node: PlanNode) =>
               node["Parent Relationship"] === "SubPlan" ||
               node["Parent Relationship"] === "InitPlan";
-            const lists = plan.filter(isList);
+            const lists = plan.filter(
+              (node) => isList(node) && !nodesOf(node).slice(1).some(isList),
+            );
             expect(lists.length).toBeGreaterThan(0);
             expect(lists.every((node) => node["Actual Loops"] === 1)).toBe(true);
             const [answer] = await onPostgres(tx, [`${term.word}:"${term.value}"`]);

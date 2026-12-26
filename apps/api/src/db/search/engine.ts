@@ -45,7 +45,7 @@ import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
 import { picksByDefault, picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
 import { hasAnyType, termPattern, typesFoundBy } from "./sql-helpers";
-import { cardTaggings, isNarrowArtTag, isNarrowFunctionTag, tagWords } from "./tags";
+import { cardTaggings, tagWords } from "./tags";
 import { plainTypeValue, textWords } from "./text";
 import {
   KEPT_TERM_WARNINGS,
@@ -234,7 +234,7 @@ async function prepareSearch(
   if (!("reading" in typed)) return typed;
   const { reading, displayOptions } = typed;
   try {
-    await markIgnoredTerms(read, reading, context);
+    const checkExtras = await markIgnoredTerms(read, reading, context);
     await collectKeptWarnings(read, reading, context, kept);
     const warnings = warningsFor(reading, kept);
     const filter = searchedPart(reading, displayOptions, warnings);
@@ -250,20 +250,18 @@ async function prepareSearch(
     const knownTypes =
       typeCandidates.size > 0 ? await readKnownTypes(read, [...typeCandidates]) : undefined;
     const narrowedByName = requiresNameFragment(filter) || Boolean(context.oneCard);
-    const narrowTags =
-      !narrowedByName && !context.oneCard ? await findNarrowTags(read, filter, context) : undefined;
     const match: SearchContext = {
       ...context,
       narrowedByName,
       ...(knownTypes && { knownTypes }),
-      ...(narrowTags?.art && { narrowArtTags: narrowTags.art }),
-      ...(narrowTags?.fn && { narrowFunctionTags: narrowTags.fn }),
+      ...(checkExtras.narrowArtTags.size > 0 && { narrowArtTags: checkExtras.narrowArtTags }),
+      ...(checkExtras.narrowFunctionTags.size > 0 && {
+        narrowFunctionTags: checkExtras.narrowFunctionTags,
+      }),
     };
     const extraTerms = displayOptions.extrasShown ? true : extrasCheck(filter);
     const defaultExtras = extraTerms !== true && extraTerms.length === 0;
-    const extras = displayOptions.extrasShown
-      ? sql`true`
-      : extrasCondition(filter, match.narrowedByName);
+    const extras = displayOptions.extrasShown ? sql`true` : extrasCondition(filter, narrowedByName);
     const printing = condition(filter, "printing", match);
     const pair = hasCopyWord(filter) ? condition(filter, "pair", match) : undefined;
     const printingCanMatch = pair ? printingTruth(filter).t : true;
@@ -309,46 +307,14 @@ async function suggestionIfInTime(
   }
 }
 
-async function findNarrowTags(
-  read: TimedRead,
-  filter: Part,
-  context: SearchContext,
-): Promise<{ art?: ReadonlySet<string>; fn?: ReadonlySet<string> } | undefined> {
-  const positiveArt = new Map<string, Term>();
-  const positiveFn = new Map<string, Term>();
-  const collect = (part: Part, underNegation: boolean): void => {
-    const nextNegated = part.negated ? !underNegation : underNegation;
-    if (part.type === "term") {
-      if (!nextNegated && part.treatment.kind === "searched") {
-        if (part.word === "art") positiveArt.set(part.value, part);
-        else if (part.word === "function") positiveFn.set(part.value, part);
-      }
-      return;
-    }
-    for (const child of part.parts) collect(child, nextNegated);
-  };
-  collect(filter, false);
-  if (positiveArt.size === 0 && positiveFn.size === 0) return undefined;
-  let art: Set<string> | undefined;
-  if (positiveArt.size > 0) {
-    art = new Set<string>();
-    for (const [value, term] of positiveArt) {
-      if (await isNarrowArtTag(read, term, context)) art.add(value);
-    }
-  }
-  let fn: Set<string> | undefined;
-  if (positiveFn.size > 0) {
-    fn = new Set<string>();
-    for (const [value, term] of positiveFn) {
-      if (await isNarrowFunctionTag(read, term, context)) fn.add(value);
-    }
-  }
-  return { art, fn };
-}
-
 function termChecks(term: Term, context: SearchContext) {
   const searched = asNameWord(term) ?? term;
   return [groupChecks[searched.word]?.(searched, context) ?? []].flat();
+}
+
+interface CheckExtras {
+  narrowArtTags: Set<string>;
+  narrowFunctionTags: Set<string>;
 }
 
 // The checks only the database can make, each ignoring its term with a warning, as on
@@ -359,9 +325,28 @@ async function markIgnoredTerms(
   read: TimedRead,
   reading: SearchReading,
   context: SearchContext,
-): Promise<void> {
+): Promise<CheckExtras> {
   const checkedPatterns = new Map<string, string | undefined>();
   const checkedValues = new Map<string, Treatment | undefined>();
+  const narrowArtTags = new Set<string>();
+  const narrowFunctionTags = new Set<string>();
+  // Skip evaluating tag-size extra checks when every occurrence of a tag is negated.
+  const positiveTagKeys = new Set<string>();
+  const markPositiveTags = (part: Part | null | undefined, underNegation: boolean): void => {
+    if (!part) return;
+    const nextNegated = part.negated ? !underNegation : underNegation;
+    if (part.type === "term") {
+      if (!nextNegated && part.treatment.kind === "searched") {
+        if (part.word === "art" || part.word === "function") {
+          positiveTagKeys.add(`${part.word}\0${part.value}`);
+        }
+      }
+      return;
+    }
+    for (const child of part.parts) markPositiveTags(child, nextNegated);
+  };
+  markPositiveTags(reading.root, false);
+
   for (const term of reading.terms) {
     if (term.treatment.kind !== "searched") continue;
     if (term.form === "regex") {
@@ -383,21 +368,42 @@ async function markIgnoredTerms(
       if (checkedValues.has(key)) {
         ignored = checkedValues.get(key);
       } else {
+        const wantExtra = positiveTagKeys.has(key);
         for (const check of checks) {
-          if (await read((tx) => isKnown(tx, check.known))) continue;
-          ignored = { kind: "unknown", reason: check.reason };
-          break;
+          const result = await read((tx) =>
+            checkValue(tx, check.known, wantExtra ? check.extra : undefined),
+          );
+          if (!result.known) {
+            ignored = { kind: "unknown", reason: check.reason };
+            break;
+          }
+          if (result.extra) {
+            if (searched.word === "art") narrowArtTags.add(searched.value);
+            else if (searched.word === "function") narrowFunctionTags.add(searched.value);
+          }
         }
         checkedValues.set(key, ignored);
       }
       if (ignored) term.treatment = { ...ignored };
     }
   }
+  return { narrowArtTags, narrowFunctionTags };
 }
 
-async function isKnown(db: Db, known: SQL): Promise<boolean> {
-  const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${known} AS known`);
-  return row?.known === true;
+async function checkValue(
+  db: Db,
+  known: SQL,
+  extra?: SQL,
+): Promise<{ known: boolean; extra: boolean }> {
+  if (!extra) {
+    const [row] = await rows<{ known: boolean }>(db, sql`SELECT ${known} AS known`);
+    return { known: row?.known === true, extra: false };
+  }
+  const [row] = await rows<{ known: boolean; extra: boolean }>(
+    db,
+    sql`SELECT ${known} AS known, CASE WHEN ${known} THEN (${extra}) ELSE false END AS extra`,
+  );
+  return { known: row?.known === true, extra: row?.extra === true };
 }
 
 async function readKnownTypes(

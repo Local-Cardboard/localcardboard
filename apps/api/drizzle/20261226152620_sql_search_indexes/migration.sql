@@ -9,4 +9,5 @@ CREATE INDEX "stock_line_made_up_shop_id_idx" ON "stock_line" ("shop_id") WHERE 
 CREATE INDEX "stock_line_in_stock_scryfall_shop_idx" ON "stock_line" ("scryfall_id","shop_price","shop_id","finish","lang") WHERE "in_stock";--> statement-breakpoint
 CREATE INDEX "stock_line_in_stock_price_idx" ON "stock_line" ("shop_price","shop_id","scryfall_id") WHERE "in_stock" AND "shop_price" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "stock_line_in_stock_finish_idx" ON "stock_line" ("finish","scryfall_id","shop_id","shop_price") WHERE "in_stock" AND "finish" <> 'nonfoil';--> statement-breakpoint
-CREATE INDEX "stock_line_in_stock_lang_idx" ON "stock_line" ("lang","scryfall_id","shop_id","shop_price") WHERE "in_stock" AND "lang" <> 'en';
+CREATE INDEX "stock_line_in_stock_lang_idx" ON "stock_line" ("lang","scryfall_id","shop_id","shop_price") WHERE "in_stock" AND "lang" <> 'en';--> statement-breakpoint
+DROP INDEX "stock_line_in_stock_shop_price_idx";
