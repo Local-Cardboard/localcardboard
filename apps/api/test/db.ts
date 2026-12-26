@@ -8,6 +8,7 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { afterAll, beforeAll } from "vitest";
+import { cardName } from "@/db/card-names";
 import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
 import { insertRows, type ImportDb } from "@/db/staging";
@@ -247,6 +248,7 @@ export async function resetScryfall(database: TestDatabase): Promise<void> {
   await database.rows(
     sql`TRUNCATE shop_click, stock_line, dropped_stock_line, card_price, card_printing, card_set, set_symbol, card_symbol, card_rulings, card_keyword, digital_printing, card_type, import_run, card_name_index, card_name_vocab, card_name_vkey, card_name_mwkey RESTART IDENTITY`,
   );
+  await database.rows(sql`REFRESH MATERIALIZED VIEW ${cardName}`);
 }
 
 export async function resetTags(database: TestDatabase): Promise<void> {

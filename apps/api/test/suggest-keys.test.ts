@@ -3,7 +3,6 @@ import {
   acronymsOf,
   britishNormalize,
   consonantSkeleton,
-  deletes1,
   firstCharMask,
   indexRows,
   KEY_KIND,
@@ -76,21 +75,6 @@ describe("britishNormalize", () => {
     expect(britishNormalize("brainstorm")).toBeNull();
     expect(britishNormalize("ore")).toBeNull();
     expect(britishNormalize(`colour${"s".repeat(59)}`)).toBeNull();
-  });
-});
-
-describe("deletes1", () => {
-  it("drops each letter in turn, the first of a double only", () => {
-    expect(deletes1("boot")).toEqual(["oot", "bot", "boo"]);
-    expect(deletes1("middle")).toEqual(["iddle", "mddle", "midle", "midde", "middl"]);
-  });
-
-  it("reads only a word's first 64 letters", () => {
-    const long = "abcdefghij".repeat(7);
-    const deletes = deletes1(long);
-    expect(deletes).toHaveLength(64);
-    expect(deletes[0]).toBe(long.slice(1, 64));
-    expect(deletes.at(-1)).toBe(long.slice(0, 63));
   });
 });
 

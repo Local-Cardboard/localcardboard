@@ -32,7 +32,7 @@ const POOL_SIZES = {
   // The health route runs one set of checks at a time. Its own pool keeps a busy site
   // from reading as down.
   health: 1,
-  shops: 1,
+  shops: 4,
   // A pause must reach other processes even when both deck connections are busy.
   moxfield: 1,
   // Searches and suggestions read which generation is published before each lookup. In its own

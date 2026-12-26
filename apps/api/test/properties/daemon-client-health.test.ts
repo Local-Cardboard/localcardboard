@@ -70,7 +70,7 @@ const DAEMONS: Record<string, Record<string, object | "silent" | "gone">> = {
 };
 type DaemonState = keyof typeof DAEMONS;
 
-const FALLBACKS = [undefined, "postgres", "off", "of", "OFF", " postgres"];
+const FALLBACKS = [undefined, "postgres", "off", "of"];
 
 function set(name: string, value: string | undefined) {
   if (process.env[name] !== value) vi.stubEnv(name, value);

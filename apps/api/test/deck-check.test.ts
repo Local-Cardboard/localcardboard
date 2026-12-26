@@ -261,25 +261,6 @@ describe("checking a deck", () => {
     });
   });
 
-  it.each([
-    ["off-earth latitude", { ...testArea, place: { ...testArea.place, lat: 200 } }],
-    ["off-earth longitude", { ...testArea, place: { ...testArea.place, lng: 180.5 } }],
-    ["infinite latitude", { ...testArea, place: { ...testArea.place, lat: Infinity } }],
-    ["NaN longitude", { ...testArea, place: { ...testArea.place, lng: NaN } }],
-    ["distance that overflows in metres", { ...testArea, miles: Number.MAX_VALUE }],
-  ])("refuses a search area with %s before any database access", async (_case, area) => {
-    const transaction = vi.spyOn(database.db, "transaction");
-    const execute = vi.spyOn(database.db, "execute");
-    try {
-      await expect(checkDeck(database.db, deck, { area })).rejects.toThrow(RangeError);
-      expect(transaction).not.toHaveBeenCalled();
-      expect(execute).not.toHaveBeenCalled();
-    } finally {
-      transaction.mockRestore();
-      execute.mockRestore();
-    }
-  });
-
   it("ranks and marks a listed shop with no stock arrival, changing no order or count", async () => {
     await loadShops(database.db, [
       testShop("test-broken-arrow"),

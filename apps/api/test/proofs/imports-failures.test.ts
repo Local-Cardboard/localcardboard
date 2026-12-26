@@ -12,7 +12,7 @@ import { connectForImport } from "@/db/import-client";
 import type { RunOutcome } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { createStaging, insertRows } from "@/db/staging";
-import { applyTags, TAG_STAGING } from "@/db/tags";
+import { applyTags, stageTags, TAG_STAGING } from "@/db/tags";
 import { createHttpClient } from "@/lib/http-client";
 import { importPrices } from "@/lib/mtgjson/import";
 import { importScryfall } from "@/lib/scryfall/import";
@@ -365,7 +365,7 @@ describe.runIf(hasRealPostgres)("two tag files saved at once", () => {
       ...{ id, kind, slug: kind, label: kind, aliases: [], description: null },
       ...{ parentIds: [], childIds: [], taggings: [syntheticId(2)] },
     };
-    await insertRows(tx, TAG_STAGING.tags, [[id, JSON.stringify(tag)]]);
+    await stageTags((table, stagedRows) => insertRows(tx, table, stagedRows), [tag]);
     const tally = new TagTally();
     tally.count(tag, "tags", 1);
     const counts = await applyTags(tx, { kind, allowMissing: true, tally });

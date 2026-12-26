@@ -532,7 +532,7 @@ jobs:
 
   # Vitest picks each shard's files by the hash of their path. The shards pick their own checks
   # rather than wait for another job to, as they take longest. Four at a time on 4 CPUs, one
-  # test file for each. The slowest file takes 30 s, so a fifth shard would save little.
+  # test file for each. The slowest file takes about 21 s.
   test:
     name: Tests (${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: tree-check
@@ -557,13 +557,16 @@ jobs:
 
       # Job services start before change detection. Start PostGIS only for backend checks, and
       # before the setup steps, so that it gets ready while they run.
+      # The database goes when the job ends, so it never waits for the disk. Leave
+      # synchronous_commit alone: tests read it, and VACUUM needs it on (LCB-301).
       - name: Start PostgreSQL
         id: postgres
         if: steps.changes.outputs.backend == 'true'
         run: |
           container=$(docker run --detach --rm \
             -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=ci \
-            -p 127.0.0.1:5432:5432 postgis/postgis:18-3.6)
+            -p 127.0.0.1:5432:5432 postgis/postgis:18-3.6 \
+            -c fsync=off -c full_page_writes=off)
           echo "container=$container" >> "$GITHUB_OUTPUT"
 
       - *node
@@ -573,14 +576,16 @@ jobs:
       - *install
 
       # Named for the sources it is built from, so a hit is an lcb-search of this tree and needs
-      # no toolchain. Only shard 1 saves one, after a miss.
+      # no toolchain. daemon-cache.yml saves main's, which every PR can restore. After a miss,
+      # as when a PR changes those sources, shard 1 saves one that only this PR's later runs
+      # can restore. The key is in both files: change it in both.
       - name: Restore the search daemon
         id: daemon-cache
         if: steps.changes.outputs.rust == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/api/searchd/target/debug/lcb-search
-          key: lcb-search-debug-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.*', 'apps/api/searchd/src/**') }}
+          key: lcb-search-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.*', 'apps/api/searchd/src/**') }}
 
       - name: Restore Cargo cache for the build
         if: steps.changes.outputs.rust == 'true' && steps.daemon-cache.outputs.cache-hit != 'true'

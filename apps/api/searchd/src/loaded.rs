@@ -1,18 +1,21 @@
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use serde_json::Value;
 
 use crate::format::{Generation, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
+use crate::query::arts::Arts;
+use crate::query::mem_index::{CostIndex, StatExtIndex, TextExtIndex};
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::query::runs::{Cards, Lines};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
 pub struct LoadedSnapshot {
-    pub path: PathBuf,
+    file_id: (u64, u64),
     snapshot: Snapshot,
     pub printings: usize,
     pub words: usize,
@@ -24,6 +27,11 @@ pub struct LoadedSnapshot {
     /// The printings a search shows unless it asks for extras.
     pub shown_by_default: Vec<u64>,
     pub art_keys: usize,
+    pub arts: Arts,
+    pub stat_ext: StatExtIndex,
+    pub cost_index: CostIndex,
+    pub perm_cost_index: CostIndex,
+    pub text_ext: TextExtIndex,
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
@@ -52,6 +60,8 @@ impl LoadedSnapshot {
     pub fn open(path: &Path) -> Result<LoadedSnapshot> {
         let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?;
         check::check(&Snapshot::from_file(&file)?)?;
+        let meta_fs = file.metadata()?;
+        let file_id = (meta_fs.dev(), meta_fs.ino());
         let snapshot = Snapshot::from_file(&file)?;
         let directory = snapshot.directory();
         let counts = &directory.counts;
@@ -73,9 +83,14 @@ impl LoadedSnapshot {
             .filter_map(|&k| usize::try_from(k).ok()?.checked_add(1))
             .max()
             .unwrap_or(0);
+        let cards = Cards::of(&card);
+        let arts = Arts::of(&card, &cards);
+        let stat_ext = StatExtIndex::of(&card);
+        let cost_index = CostIndex::of(&card, card.p_f_cost);
+        let perm_cost_index = CostIndex::of(&card, card.p_f_perm_cost);
         let lines = counts.lines as usize;
         Ok(LoadedSnapshot {
-            path: path.to_path_buf(),
+            file_id,
             printings: counts.printings as usize,
             words: counts.words as usize,
             lines,
@@ -87,10 +102,15 @@ impl LoadedSnapshot {
                 .map(|(shown, extra)| shown & !extra)
                 .collect(),
             art_keys,
+            arts,
+            stat_ext,
+            cost_index,
+            perm_cost_index,
+            text_ext: TextExtIndex::default(),
             str_marks: Default::default(),
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
-            cards: Cards::of(&card),
+            cards,
             lines_by_printing: Lines::of(&stock, &card),
             suggest_prefixes: Prefixes::of(&card),
             built_at_ms: meta["builtAtMs"].as_i64(),
@@ -101,6 +121,10 @@ impl LoadedSnapshot {
             stock: unsafe { std::mem::transmute::<StockView<'_>, StockView<'static>>(stock) },
             snapshot,
         })
+    }
+
+    pub fn file_id(&self) -> (u64, u64) {
+        self.file_id
     }
 
     pub fn bytes(&self) -> u64 {

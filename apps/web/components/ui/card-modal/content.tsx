@@ -1,13 +1,14 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
+import { memo } from "react";
 import { CardText, ManaCost, MarketPrices } from "./card-info";
 import { type CardDetails, type CardModalProps, CardProvider } from "./context";
 import { body, column, Header } from "./frame";
 import { Printings, useMedia } from "./printings";
 import { Shops } from "./shops";
 
-function Details() {
+const Details = memo(function Details() {
   // Shops fit beside the cards first, and the list needs more room still.
   const shopsBeside = useMedia("(min-width: 64rem)");
   return (
@@ -22,7 +23,7 @@ function Details() {
       </div>
     </div>
   );
-}
+});
 
 /** The card modal once its card is here. It loads after the page, through `load-content.ts`. */
 export function Content(props: CardModalProps & { details: CardDetails }) {

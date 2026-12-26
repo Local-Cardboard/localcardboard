@@ -43,6 +43,7 @@ fn any_client(outbox: &[u8]) -> Client {
         stream: unsafe { UnixStream::from_raw_fd(3) },
         owner: true,
         inbox: Vec::new(),
+        inbox_pos: 0,
         outbox: outbox.to_vec(),
         sent,
         waiting: 0,
