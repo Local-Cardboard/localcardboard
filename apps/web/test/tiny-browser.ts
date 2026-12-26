@@ -36,6 +36,7 @@ const SLIDE = 100;
 class Box {
   childNodes: Box[] = [];
   parentNode: Box | null = null;
+  attributes = new Map<string, string>();
   style = {};
   scrollLeft = 0;
   clientWidth = SLIDE;
@@ -83,15 +84,28 @@ class Box {
     child.parentNode = null;
     return child;
   }
-  setAttribute() {}
-  removeAttribute() {}
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, String(value));
+  }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
+  }
+  removeAttribute(name: string) {
+    this.attributes.delete(name);
+  }
   addEventListener() {}
   removeEventListener() {}
-  matches() {
-    return false;
+  matches(selector: string) {
+    const match = /^([a-z0-9]+)(?:\[([^\]]+)\])?$/i.exec(selector);
+    if (!match) return false;
+    if (this.nodeName !== match[1]!.toUpperCase()) return false;
+    return !match[2] || this.attributes.has(match[2]);
   }
-  querySelector() {
-    return null;
+  closest(selector: string): Box | null {
+    return this.matches(selector) ? this : (this.parentNode?.closest(selector) ?? null);
+  }
+  querySelector(selector: string): Box | null {
+    return this.all().find((one) => one.matches(selector)) ?? null;
   }
   scrollTo({ left }: { left: number }) {
     this.scrollLeft = left;
@@ -243,7 +257,20 @@ export interface Asked {
 }
 
 /** Opens the page at an address such as "/?card=bolt&printing=a", with the strip if asked. */
-export async function openCard(address: string, { strip = false, state = null as unknown } = {}) {
+export async function openCard(
+  address: string,
+  {
+    strip = false,
+    state = null as unknown,
+    initialCard,
+    initialContacts,
+  }: {
+    strip?: boolean;
+    state?: unknown;
+    initialCard?: Parameters<typeof OpenCard>[0]["initialCard"];
+    initialContacts?: Parameters<typeof OpenCard>[0]["initialContacts"];
+  } = {},
+) {
   withStrip = strip;
   const asked: Asked[] = [];
   /** Answers each request for the shops' contacts. */
@@ -284,7 +311,7 @@ export async function openCard(address: string, { strip = false, state = null as
     });
   const replace = vi.fn<(address: string) => void>();
   const mode = location.searchParams.get("mode") === "mock" ? "mock" : "live";
-  const page = createElement(OpenCard, { cards: [], mode });
+  const page = createElement(OpenCard, { mode, initialCard, initialContacts });
   const drawn = await draw(
     createElement(
       AppRouterContext,

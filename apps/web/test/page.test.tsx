@@ -142,3 +142,62 @@ it.each([
   expect(init.redirect).toBe(sent ? "error" : "follow");
   expect(String(url)).not.toContain("192.0.2.1");
 });
+
+it("skips the default Lightning Bolt search on a shared card link and loads the card on the server", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  const request = vi.fn(async (url: URL) => {
+    if (url.pathname === "/api/cards/bolt") {
+      return Response.json({
+        ok: true,
+        card: {
+          cardKey: "bolt",
+          name: "Lightning Bolt",
+          typeLine: "Instant",
+          manaCost: "{R}",
+          power: null,
+          toughness: null,
+          loyalty: null,
+          defense: null,
+          oracleText: "Deal 3 damage.",
+        },
+        printing: {
+          scryfallId: "p1",
+          setCode: "clu",
+          collectorNumber: "141",
+          releasedAt: "2024-02-23",
+          language: "en",
+          setName: "Ravnica: Clue Edition",
+          setSymbol: null,
+          setType: "draft_innovation",
+          rarity: "uncommon",
+          layout: "normal",
+          legalities: { modern: "legal" },
+          finishes: ["nonfoil"],
+          marketPrices: {},
+          artist: "Christopher Moeller",
+          flavorText: null,
+          images: [
+            {
+              face: 0,
+              name: "Lightning Bolt",
+              urls: { thumb: "/t.webp", grid: "/g.webp", display: "/d.webp" },
+            },
+          ],
+        },
+        faces: [],
+        rulings: [],
+        shops: [],
+        coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
+        printings: [],
+        nextCursor: null,
+      });
+    }
+    return Response.json({ ok: true, shops: [] });
+  });
+  vi.stubGlobal("fetch", request);
+  const html = await render({ card: "bolt", printing: "p1" });
+  const paths = request.mock.calls.map(([url]) => new URL(url).pathname);
+  expect(paths).not.toContain("/api/search");
+  expect(paths).toContain("/api/cards/bolt");
+  expect(html).not.toContain("CLU #141");
+});

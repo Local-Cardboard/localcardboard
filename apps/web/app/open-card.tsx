@@ -3,13 +3,106 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CardModal } from "../components/ui/card-modal";
+import { shownCardName } from "../components/ui/card-modal/card-link";
 import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/card-modal/context";
 import { SearchBar } from "../components/ui/search-bar";
 import type { CardReply } from "./card-details/load";
 import { request, requestAgain, useReturns } from "./request";
 
 type Mode = "live" | "mock";
-type Shown = { cardKey: string; name: string };
+type Contacts = Record<string, ShopContact>;
+
+export type InitialCard = {
+  card: string;
+  printing?: string;
+  mode: Mode;
+  reply: Exclude<CardReply, { status: "failed" }>;
+};
+
+const CONTACTS_TTL_MS = 60_000;
+
+let keptContacts:
+  | { origin: string; mode: Mode; fetcher: typeof fetch; until: number; contacts: Contacts }
+  | undefined;
+let askingContacts:
+  | {
+      origin: string;
+      mode: Mode;
+      fetcher: typeof fetch;
+      stop: AbortController;
+      waiters: number;
+      promise: Promise<Contacts | undefined>;
+    }
+  | undefined;
+
+function currentOrigin() {
+  return typeof location === "undefined" ? "" : location.origin;
+}
+
+function cachedContacts(mode: Mode): Contacts | undefined {
+  if (typeof fetch === "undefined") return undefined;
+  const origin = currentOrigin();
+  if (
+    keptContacts &&
+    keptContacts.origin === origin &&
+    keptContacts.mode === mode &&
+    keptContacts.fetcher === fetch &&
+    performance.now() < keptContacts.until
+  ) {
+    return keptContacts.contacts;
+  }
+  return undefined;
+}
+
+function keepContacts(mode: Mode, contacts: Contacts, startedAt = performance.now()) {
+  if (typeof fetch === "undefined" || Object.keys(contacts).length === 0) return;
+  keptContacts = {
+    origin: currentOrigin(),
+    mode,
+    fetcher: fetch,
+    until: startedAt + CONTACTS_TTL_MS,
+    contacts,
+  };
+}
+
+/** Shares one /shop-contacts fetch across concurrent opens and caches non-empty replies for 60s. */
+async function fetchContacts(mode: Mode, signal: AbortSignal): Promise<Contacts | undefined> {
+  const hit = cachedContacts(mode);
+  if (hit) return hit;
+  const origin = currentOrigin();
+  let shared = askingContacts;
+  if (!shared || shared.origin !== origin || shared.mode !== mode || shared.fetcher !== fetch) {
+    const startedAt = performance.now();
+    const stop = new AbortController();
+    const promise = request<Contacts>(`/shop-contacts?mode=${mode}`, stop.signal)
+      .then((found) => {
+        if (found) keepContacts(mode, found, startedAt);
+        return found;
+      })
+      .finally(() => {
+        if (askingContacts === shared) askingContacts = undefined;
+      });
+    shared = { origin, mode, fetcher: fetch, stop, waiters: 0, promise };
+    askingContacts = shared;
+  }
+  const entry = shared;
+  entry.waiters++;
+  const onAbort = () => {
+    entry.waiters--;
+    if (entry.waiters === 0) {
+      entry.stop.abort();
+      if (askingContacts === entry) askingContacts = undefined;
+    }
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const found = await entry.promise;
+    return signal.aborted ? undefined : found;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    if (!signal.aborted) entry.waiters--;
+  }
+}
 
 async function ask(params: Record<string, string>, signal?: AbortSignal): Promise<CardReply> {
   try {
@@ -19,6 +112,15 @@ async function ask(params: Record<string, string>, signal?: AbortSignal): Promis
     // Also when the player moved on, and then nobody reads this.
   }
   return { status: "failed" };
+}
+
+/** Speculative prefetch that never marks the page incomplete on bfcache restore if dropped. */
+async function askQuiet(params: Record<string, string>, signal: AbortSignal): Promise<CardReply> {
+  const reply = await requestAgain<CardReply>(
+    `/card-details?${new URLSearchParams(params)}`,
+    signal,
+  );
+  return reply ?? { status: "failed" };
 }
 
 const summarize = ({ printing, shops }: CardDetails): ModalPrinting => ({
@@ -61,16 +163,53 @@ const merge = (old: ModalPrinting[], page: ModalPrinting[]) => [
   ...page.filter((one) => !old.some(({ scryfallId }) => scryfallId === one.scryfallId)),
 ];
 
+function initialPrintings(initial: InitialCard | undefined, first: string | undefined) {
+  if (!initial) return [];
+  if (initial.reply.status === "found") {
+    const { details } = initial.reply;
+    const own = summarize(details);
+    const list = details.printings;
+    const at = list.findIndex(({ scryfallId }) => scryfallId === own.scryfallId);
+    return at < 0 ? [own, ...list] : list.with(at, own);
+  }
+  if (initial.reply.status === "gone") {
+    return initial.reply.printings.filter(({ scryfallId }) => scryfallId !== first);
+  }
+  return [];
+}
+
 /** Loads one card and whichever printing the player is on. Keeps replies only while it's open. */
-function useCardDetails(card: string, first: string | undefined, mode: Mode, returns: number) {
-  const [printing, setPrinting] = useState(first);
-  const [found, setFound] = useState<ReadonlyMap<string, CardDetails>>(new Map());
-  const [latest, setLatest] = useState<CardDetails>();
-  const [printings, setPrintings] = useState<ModalPrinting[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [problem, setProblem] = useState<Exclude<CardReply, { status: "found" }>>();
+function useCardDetails(
+  card: string,
+  first: string | undefined,
+  mode: Mode,
+  returns: number,
+  initial?: InitialCard,
+) {
+  const initialDetails = initial?.reply.status === "found" ? initial.reply.details : undefined;
+  const initialProblem = initial && initial.reply.status !== "found" ? initial.reply : undefined;
+
+  const [printing, setPrinting] = useState(() => initialDetails?.printing.scryfallId ?? first);
+  const [found, setFound] = useState<ReadonlyMap<string, CardDetails>>(() =>
+    initialDetails ? new Map([[initialDetails.printing.scryfallId, initialDetails]]) : new Map(),
+  );
+  const [latest, setLatest] = useState<CardDetails | undefined>(() => initialDetails);
+  const [printings, setPrintings] = useState<ModalPrinting[]>(() =>
+    initialPrintings(initial, first),
+  );
+  const [cursor, setCursor] = useState<string | null>(() =>
+    initial?.reply.status === "found"
+      ? initial.reply.details.nextCursor
+      : initial?.reply.status === "gone"
+        ? initial.reply.nextCursor
+        : null,
+  );
+  const [problem, setProblem] = useState<Exclude<CardReply, { status: "found" }> | undefined>(
+    () => initialProblem,
+  );
   const [attempt, setAttempt] = useState(0);
   const paging = useRef(false);
+  const moreStop = useRef<AbortController>(undefined);
   const asking = useRef<AbortController>(undefined);
   /** Which way the player last stepped through the list: 1, -1, or 0 before their first step. */
   const [way, setWay] = useState(0);
@@ -80,14 +219,14 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
     undefined,
   );
   /** Printings that loaded since the player last came back to the page. */
-  const fresh = useRef(new Set<string>());
+  const fresh = useRef(new Set<string>(initialDetails ? [initialDetails.printing.scryfallId] : []));
 
   const current = printing ? found.get(printing) : undefined;
   const params = { card, mode, ...(printing && { printing }) };
 
   /** Asks for one printing's own details, without the list. */
-  const askOne = (id: string, signal: AbortSignal) =>
-    ask({ card, mode, printing: id, size: "1" }, signal);
+  const askOne = (id: string, signal: AbortSignal, quiet = false) =>
+    (quiet ? askQuiet : ask)({ card, mode, printing: id, size: "1" }, signal);
   const keep = (details: CardDetails) => {
     const id = details.printing.scryfallId;
     setFound((old) => new Map(old).set(id, details));
@@ -136,8 +275,9 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
   });
 
   const loaded = current !== undefined;
+  const resolvedInitial = problem !== undefined && attempt === 0 && initialProblem !== undefined;
   useEffect(() => {
-    if (loaded) return;
+    if (loaded || resolvedInitial) return;
     const stop = new AbortController();
     asking.current = stop;
     // Stepping quickly passes several printings. Ask only for the one it stops on.
@@ -146,7 +286,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
       clearTimeout(timer);
       stop.abort();
     };
-  }, [printing, loaded, attempt]);
+  }, [printing, loaded, resolvedInitial, attempt]);
 
   /** Swaps in what changed while the player was away. If that can't load, the card stays as it is. */
   const refresh = useEffectEvent(async (id: string, signal: AbortSignal) => {
@@ -189,7 +329,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
   const loadAhead = useEffectEvent(async (id: string) => {
     if (early.has(id)) return;
     const stop = new AbortController();
-    const reply = askOne(id, stop.signal);
+    const reply = askOne(id, stop.signal, true);
     coming.current = { id, stop, reply };
     const answer = await reply;
     if (answer.status !== "found") return;
@@ -202,7 +342,13 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
     const timer = setTimeout(() => void loadAhead(next), 80);
     return () => clearTimeout(timer);
   }, [next]);
-  useEffect(() => () => coming.current?.stop.abort(), []);
+  useEffect(
+    () => () => {
+      coming.current?.stop.abort();
+      moreStop.current?.abort();
+    },
+    [],
+  );
 
   const choose = (id: string | undefined) => {
     // The last request's reply could still arrive before React draws this choice, and undo it.
@@ -223,10 +369,13 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
   const loadMore = async () => {
     if (!cursor || paging.current) return;
     paging.current = true;
+    const stop = new AbortController();
+    moreStop.current = stop;
     // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
-    const reply = await ask({ card, mode, cursor });
+    const reply = await ask({ card, mode, cursor }, stop.signal);
     paging.current = false;
-    if (reply.status !== "found") return;
+    if (moreStop.current === stop) moreStop.current = undefined;
+    if (stop.signal.aborted || reply.status !== "found") return;
     setPrintings((old) => merge(old, reply.details.printings));
     setCursor(reply.details.nextCursor);
   };
@@ -246,34 +395,68 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
   };
 }
 
-function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode }) {
+function Opened({
+  card,
+  name,
+  mode,
+  initialCard,
+  initialContacts,
+}: {
+  card: string;
+  name?: string;
+  mode: Mode;
+  initialCard?: InitialCard;
+  initialContacts?: Contacts;
+}) {
   const router = useRouter();
   const params = useSearchParams();
   const first = params.get("printing") ?? undefined;
+  const matchingInitial =
+    initialCard &&
+    initialCard.card === card &&
+    initialCard.printing === first &&
+    initialCard.mode === mode
+      ? initialCard
+      : undefined;
   const returns = useReturns();
-  const { choose, retry, ...shown } = useCardDetails(card, first, mode, returns);
+  const { choose, retry, ...shown } = useCardDetails(card, first, mode, returns, matchingInitial);
   /** The result tile that opened this card, if one did. */
   const [tile] = useState<{ printing?: string; picture?: string }>(() => ({
     printing: first,
     picture: typeof history === "undefined" ? undefined : history.state?.picture,
   }));
-  const [contacts, setContacts] = useState<Record<string, ShopContact>>({});
+  const [contacts, setContacts] = useState<Contacts>(() => {
+    if (initialContacts && Object.keys(initialContacts).length > 0) return initialContacts;
+    return cachedContacts(mode) ?? {};
+  });
 
   useEffect(() => {
+    if (initialContacts && Object.keys(initialContacts).length > 0) {
+      keepContacts(mode, initialContacts);
+    }
+    const hit = cachedContacts(mode);
+    if (hit) {
+      setContacts(hit);
+      return;
+    }
     const stop = new AbortController();
-    request<Record<string, ShopContact>>(`/shop-contacts?mode=${mode}`, stop.signal)
+    fetchContacts(mode, stop.signal)
       .then((found) => found && setContacts(found))
       // The modal leaves out the contacts it doesn't have.
       .catch(() => {});
     return () => stop.abort();
-  }, [mode]);
+  }, [mode, initialContacts]);
   useEffect(() => {
     if (returns === 0) return;
     const stop = new AbortController();
+    const startedAt = performance.now();
     const address = `/shop-contacts?mode=${mode}`;
-    void requestAgain<Record<string, ShopContact>>(address, stop.signal).then((found) => {
+    void requestAgain<Contacts>(address, stop.signal).then((found) => {
       // They come back empty when the site couldn't load them. Keep the ones here.
-      if (found && Object.keys(found).length > 0) setContacts(found);
+      if (found && Object.keys(found).length > 0) {
+        keepContacts(mode, found, startedAt);
+        setContacts(found);
+      }
     });
     return () => stop.abort();
   }, [mode, returns]);
@@ -331,10 +514,34 @@ function Opened({ card, name, mode }: { card: string; name?: string; mode: Mode 
 }
 
 /** Opens the card modal while the page's address names a card. */
-export function OpenCard({ cards, mode }: { cards: Shown[]; mode: Mode }) {
+export function OpenCard({
+  mode,
+  initialName,
+  initialCard,
+  initialContacts,
+}: {
+  mode: Mode;
+  initialName?: string;
+  initialCard?: InitialCard;
+  initialContacts?: Contacts;
+}) {
   // Null when the page renders outside Next, as in tests.
   const card = (useSearchParams() as URLSearchParams | null)?.get("card");
+  // Once the initial card closes, never reuse its SSR snapshot if the player opens it again later.
+  const [freshInitial, setFreshInitial] = useState(true);
+  useEffect(() => {
+    if (!card && freshInitial) setFreshInitial(false);
+  }, [card, freshInitial]);
   if (!card) return null;
-  const name = cards.find(({ cardKey }) => cardKey === card)?.name;
-  return <Opened key={card} card={card} name={name} mode={mode} />;
+  const name = shownCardName(card) ?? (initialCard?.card === card ? initialName : undefined);
+  return (
+    <Opened
+      key={card}
+      card={card}
+      name={name}
+      mode={mode}
+      initialCard={freshInitial ? initialCard : undefined}
+      initialContacts={freshInitial ? initialContacts : undefined}
+    />
+  );
 }

@@ -223,7 +223,7 @@ describe("a player's way back from a card", () => {
         const pushState = (next: unknown, _: string, url: string) =>
           add({ address: new URL(url, SITE).href, state: { ...marked, ...(next as object) } });
         vi.stubGlobal("history", { pushState });
-        link.props.onNavigate({ preventDefault() {} });
+        link.props.onClick!({ preventDefault() {} } as never);
         vi.unstubAllGlobals();
       }
       return moves;
@@ -512,7 +512,7 @@ describe("the shops with a printing", () => {
 it("asks the API at most twice for one card", async () => {
   onTestFinished(() => void vi.unstubAllGlobals());
   const refusals = ["printing-unavailable", "invalid-cursor", "not-found", "bad-request", "busy"];
-  const details = { ...found("a", ["a"]).details, shops: [] };
+  const details = { ok: true, ...found("a", ["a"]).details, shops: [] };
   const kinds = [...refusals, "found", "broken", "offline"];
   for (const [cursor, printing] of [undefined, "b"].flatMap((cursor) =>
     [undefined, "whole", "damaged"].map((printing) => [cursor, printing]),

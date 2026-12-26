@@ -16,8 +16,61 @@ export type ShopContact = { phone: string | null; address: string };
 
 /** A printing in the modal's list. The API also sends its listings, which the website doesn't use. */
 export type ModalPrinting = Omit<PrintingSummary, "listings">;
-/** What the API sends for one card, with that list. */
-export type CardDetails = Omit<CardFound, "printings"> & { printings: ModalPrinting[] };
+type ModalCard = Pick<
+  CardFound["card"],
+  | "cardKey"
+  | "name"
+  | "typeLine"
+  | "manaCost"
+  | "power"
+  | "toughness"
+  | "loyalty"
+  | "defense"
+  | "oracleText"
+>;
+type ModalCardPrinting = Pick<
+  CardFound["printing"],
+  | "scryfallId"
+  | "setCode"
+  | "collectorNumber"
+  | "releasedAt"
+  | "language"
+  | "setName"
+  | "setSymbol"
+  | "setType"
+  | "rarity"
+  | "layout"
+  | "legalities"
+  | "finishes"
+  | "marketPrices"
+  | "artist"
+  | "flavorText"
+  | "images"
+>;
+type ModalFace = Pick<
+  CardFound["faces"][number],
+  | "name"
+  | "typeLine"
+  | "manaCost"
+  | "power"
+  | "toughness"
+  | "loyalty"
+  | "defense"
+  | "oracleText"
+  | "artist"
+  | "flavorText"
+  | "image"
+>;
+/** What the card modal reads for one card, leaving out fields the site never shows (such as rulings). */
+export type CardDetails = {
+  card: ModalCard;
+  printing: ModalCardPrinting;
+  faces: ModalFace[];
+  shops: CardFound["shops"];
+  coverage: CardFound["coverage"];
+  printings: ModalPrinting[];
+  nextCursor: CardFound["nextCursor"];
+};
 
 export type CardModalProps = {
   /** Shown until the card's own details arrive. */
