@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { Suspense } from "react";
+import { type ReactNode, Suspense } from "react";
 import { preload } from "react-dom";
 import { ContentAhead } from "../components/ui/card-modal/load-content";
 import { Logo } from "../components/ui/logo";
@@ -25,6 +25,25 @@ const link = "text-content-primary underline underline-offset-4";
 
 /** The player API refuses a longer search. It counts an emoji as one character. */
 const MAX_SEARCH_CHARACTERS = 1000;
+
+/**
+ * How long the page waits for its results before it shows "Searching…" instead. React hides results
+ * that stream in later until 300 ms after the first paint, so streaming quick ones only delays them.
+ */
+const QUICK_RESULTS_MS = 100;
+
+/** Whether everything the results need arrives soon enough to send in one piece. */
+async function arrivesQuickly(needed: Promise<unknown>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLong = new Promise<false>((resolve) => {
+    timer = setTimeout(resolve, QUICK_RESULTS_MS, false);
+  });
+  try {
+    return await Promise.race([needed.then(() => true), tooLong]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function ModeLine({
   live,
@@ -208,6 +227,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
       : { q: query }),
   });
 
+  // Without a boundary to stream behind, the shell and the results reach the player together.
+  const Wait = (await arrivesQuickly(Promise.all([pending, pendingCard, pendingContacts])))
+    ? ({ children }: { children: ReactNode; fallback: ReactNode }) => children
+    : Suspense;
+
   return (
     <SearchShell>
       <main className="grid grid-cols-1 gap-4 px-4 py-6 md:px-6">
@@ -221,14 +245,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
               query={query}
               keep={{ mode: live ? "live" : "mock" }}
               alert={
-                <Suspense fallback={null}>
+                <Wait fallback={null}>
                   <SearchRefusal pending={pending} />
-                </Suspense>
+                </Wait>
               }
             />
           </div>
         </div>
-        <Suspense
+        <Wait
           fallback={
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               {/* A shared card link without a search has no search to wait for. */}
@@ -253,7 +277,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
             origin={origin}
             switchParams={switchParams}
           />
-        </Suspense>
+        </Wait>
         {cardId && <ContentAhead />}
       </main>
     </SearchShell>
