@@ -194,6 +194,33 @@ it("streams the search shell before the API responds", async () => {
   expect(rest).toContain("M11 #149");
 });
 
+// React's streaming script keeps late content hidden until 300 ms after the first paint.
+it("sends quick results with the page instead of streaming them in", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  const card = {
+    name: "Lightning Bolt",
+    cardKey: "bolt",
+    printing: { scryfallId: "print", setCode: "m11", collectorNumber: "149", images: [] },
+    shops: [{ slug: "test", name: "Test Shop", lowestShopPrice: "1.25" }],
+  };
+  for (const [reply, shown] of [
+    [{ ok: true, total: 1, leftOut: 0, cards: [card], warnings: [] }, "Test Shop $1.25"],
+    [{ ok: false, message: "Close the bracket", warnings: [] }, "Close the bracket"],
+  ] as const) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise((answer) => setTimeout(answer, 10, Response.json(reply)))),
+    );
+    // Read right away, as a browser does. Waiting for the whole page would hide any streaming.
+    const page = await Home({ searchParams: Promise.resolve({ q: "Lightning Bolt" }) });
+    const html = await new Response(await renderToReadableStream(page)).text();
+    expect(text(html)).toContain(shown);
+    expect(html).not.toContain("Searching…");
+    // Streamed content arrives in a hidden block that a script moves into place.
+    expect(html).not.toMatch(/<div hidden id="S:|\$RC\(/);
+  }
+});
+
 it("explains a search that can't run beside the search bar", async () => {
   vi.stubEnv("API_BASE_URL", "https://example.test");
   const reply = { ok: false, refusal: "unpaired-bracket", message: "Close the bracket" };
