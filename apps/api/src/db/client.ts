@@ -1,10 +1,15 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres, { type Options, type Sql } from "postgres";
 import { getDatabaseIdleConnections, getDatabasePoolMax, getDatabaseUrl } from "@/lib/env";
 import { forgetOfferPlans } from "./offer-plans";
 import { markPoolSettings, type Db as PgDb } from "./query";
 
-type Db = PostgresJsDatabase & { $client: Sql };
+// Its end() waits for every query, so it takes no time limit.
+interface PoolClient extends Sql {
+  end: () => Promise<void>;
+}
+type Db = PostgresJsDatabase & { $client: PoolClient };
 
 const IDLE_TIMEOUT_SECONDS = 20;
 // Fail a read that can't get a new connection in this time, instead of waiting 30 s.
@@ -107,45 +112,70 @@ function openPool(name: PoolName): Db {
     connect_timeout: CONNECT_TIMEOUT_SECONDS,
     query_timeout: queryTimeout,
     cancel_timeout: CANCEL_TIMEOUT_SECONDS,
-    backoff: (tries) => Math.min(3 ** tries / 100, MAX_RECONNECT_WAIT_SECONDS),
     // Names each connection in pg_stat_activity, so an operator can see which pool holds it.
     connection,
   };
-  const { client, renew } = renewable(
-    () => postgres(url, options),
-    queryTimeout + CANCEL_TIMEOUT_SECONDS,
-  );
+  const { client, renew } = renewable((onFailedTry) => {
+    const backoff = (tries: number) => {
+      onFailedTry?.();
+      return Math.min(3 ** tries / 100, MAX_RECONNECT_WAIT_SECONDS);
+    };
+    return postgres(url, { ...options, backoff });
+  }, queryTimeout + CANCEL_TIMEOUT_SECONDS);
   const db: Db = drizzle({ client });
   markPoolSettings(db, connection, DIRECT_READ_POOLS.has(name), renew);
   return db;
 }
 
-// A client that can replace all its connections at once. The old ones finish their queries, and
-// never hold up the new ones: the driver's own close() waits, in the pool's place, for Postgres
-// to answer, which it never does on a connection that has gone silent. After endSeconds, longer
-// than any query may take, they are cut off.
-function renewable(open: () => Sql, endSeconds: number): { client: Sql; renew: () => void } {
+// A client that can replace all its connections. The driver's own close() waits, in the pool's
+// place, for Postgres to answer, which it never does on a connection that has gone silent. So
+// another client takes over once it has a connection, and the pool keeps what it has if Postgres
+// accepts no new ones. The old client finishes what it was given, and after endSeconds, longer
+// than any query may take, is cut off.
+function renewable(open: (onFailedTry?: () => void) => Sql, endSeconds: number) {
   let current = open();
   let closed = false;
   const ending = new Set<Promise<void>>();
-  const end = async (options?: { timeout?: number }) => {
+  const untilDone = (work: Promise<void>) => {
+    const done = work.finally(() => ending.delete(done));
+    ending.add(done);
+  };
+  const retire = async (old: Sql) => {
+    // An ended client no longer tries to connect again for what still waits for a connection.
+    while (old.stats.waiting > 0) await delay(20);
+    await old.end({ timeout: endSeconds });
+  };
+  const end = async () => {
     closed = true;
-    await Promise.all([current.end(options), ...ending]);
+    await Promise.all([current.end(), ...ending]);
   };
   return {
     // Every use goes to the current client, so nobody keeps an old one.
     client: new Proxy(current, {
       get: (_, key) => (key === "end" ? end : (Reflect.get(current, key) as unknown)),
       apply: (_, self, args) => Reflect.apply(current, self, args) as unknown,
-    }),
-    renew() {
+    }) as PoolClient,
+    // Whether another client took over.
+    async renew(): Promise<boolean> {
       // With no connection left there is nothing to replace, and a new client would forget how
       // long the driver waits between tries.
-      if (closed || current.stats.connections === 0) return;
-      const ended = current.end({ timeout: endSeconds }).finally(() => ending.delete(ended));
-      ending.add(ended);
-      current = open();
-      drizzle({ client: current }); // Sets how the client reads and writes dates.
+      if (current.stats.connections === 0) return false;
+      let next!: Sql;
+      const connected = await new Promise<boolean>((resolve) => {
+        next = open(() => resolve(false)); // The driver would keep trying for seconds.
+        next.unsafe("SELECT 1").then(
+          () => resolve(true),
+          () => resolve(false),
+        );
+      });
+      if (!connected || closed) {
+        untilDone(next.end({ timeout: 0 }));
+        return false;
+      }
+      drizzle({ client: next }); // Sets how the client reads and writes dates.
+      untilDone(retire(current));
+      current = next;
+      return true;
     },
   };
 }

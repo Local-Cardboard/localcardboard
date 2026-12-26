@@ -101,8 +101,9 @@ export function errorCode(error: unknown): string | undefined {
 interface PoolReadSettings {
   readonly settings: Readonly<Record<string, string>>;
   readonly implicitDirect: boolean;
-  // Replaces the pool's connections. The old ones still finish their queries.
-  readonly renew?: () => void;
+  // Replaces the pool's connections if new ones can be had. The old ones finish their queries.
+  readonly renew?: () => Promise<boolean>;
+  renewing?: Promise<void>;
   renewed: number;
 }
 const poolSettings = new WeakMap<Db, PoolReadSettings>();
@@ -111,19 +112,22 @@ export function markPoolSettings(
   db: Db,
   settings: Readonly<Record<string, string>>,
   implicitDirect = true,
-  renew?: () => void,
+  renew?: () => Promise<boolean>,
 ): void {
   poolSettings.set(db, { settings, implicitDirect, renew, renewed: 0 });
 }
 
 // What ended one connection, such as a Postgres restart, usually ended the pool's others too,
 // and the driver hands out a dead one until it sees the socket close. Work sent before the
-// last renewal needs no other.
-function renewPool(db: Db, sent: number): void {
+// last renewal needs no other, and work lost during one waits for the same one.
+async function renewPool(db: Db, sent: number): Promise<void> {
   const pool = poolSettings.get(db);
   if (!pool?.renew || pool.renewed > sent) return;
-  pool.renewed = ++order;
-  pool.renew();
+  pool.renewing ??= pool
+    .renew()
+    .then((renewed) => void (renewed && (pool.renewed = ++order)))
+    .finally(() => (pool.renewing = undefined));
+  await pool.renewing;
 }
 
 function canReadDirectly(
@@ -490,11 +494,16 @@ function pooledReadBefore<T>(
         // read, or a transaction lost at its BEGIN, before any of its work was sent. Later than
         // that a write may have been stored, so it is never repeated here.
         const sent = ++order;
+        const stopped = new Promise<void>((resolve) => {
+          cancelController.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
         attempt()
           .catch(async (error: unknown) => {
             if (!lostConnection(error)) throw error;
-            renewPool(db, sent);
+            const renewed = renewPool(db, sent);
             if (!isFirstLoss(db, sent, signal)) throw noteLostTwice(error);
+            // Whoever repeats the work needs a new connection, but only while there is time.
+            if (!cancelController.signal.aborted) await Promise.race([renewed, stopped]);
             if (begun || cancelController.signal.aborted || performance.now() >= until) {
               throw error;
             }

@@ -370,16 +370,16 @@ describe.runIf(hasRealPostgres)("a write whose session ends while it runs", () =
 
 // Stands between the pools and Postgres. drop() ends connections without a word, as a killed
 // server does. silence() leaves them open and passes nothing on, not even their end, as a
-// network that lost them does. hangUp() ends them all and each new one as it opens, and stop()
-// refuses new ones.
+// network that lost them does. refuse() refuses new ones, and stop() ends all of them too.
+// Setting hangUps ends that many new ones as they open.
 async function relayPostgres() {
   const url = getDatabaseUrl();
   const { path, host, port } = getDb().$client.options;
   const links: [Socket, Socket][] = [];
-  const seen = { opened: 0, hungUp: false, lastUsed: undefined as [Socket, Socket] | undefined };
+  const seen = { opened: 0, hangUps: 0, lastUsed: undefined as [Socket, Socket] | undefined };
   const relay = createServer((player) => {
     seen.opened++;
-    if (seen.hungUp) return void player.destroy();
+    if (seen.hangUps > 0) return void (seen.hangUps--, player.destroy());
     const server = path ? connect(path) : connect(port[0]!, host[0]!);
     for (const socket of [player, server]) socket.on("error", () => {});
     const link: [Socket, Socket] = [player, server];
@@ -396,15 +396,12 @@ async function relayPostgres() {
   vi.stubEnv("DATABASE_URL", url + relayed);
   const drop = (some = links) => some.flat().forEach((socket) => socket.destroy());
   const silence = (some = links) => some.flat().forEach((socket) => socket.unpipe().pause());
-  const hangUp = () => {
-    Object.assign(seen, { opened: 0, hungUp: true });
-    drop();
-  };
+  const refuse = () => void relay.close();
   const stop = () => {
-    relay.close();
+    refuse();
     drop();
   };
-  return { links, seen, drop, silence, hangUp, stop };
+  return { links, seen, drop, silence, refuse, stop };
 }
 
 // As many reads as the shop list's pool holds connections. Two on one would run out of time.
@@ -463,6 +460,50 @@ describe.runIf(hasRealPostgres)("after connections drop without a word", () => {
     }
   });
 
+  it.each(["refused", "closed"])("keeps the others while a new one is %s", async (how) => {
+    const relay = await relayPostgres();
+    try {
+      await fillPools(["shops"]);
+      await getDb("shops").$client`SELECT 1`;
+      const { opened } = relay.seen;
+      if (how === "refused") relay.refuse();
+      else relay.seen.hangUps = 1;
+      relay.drop([relay.seen.lastUsed!]);
+      for (let n = 0; n < 10; n++) expect((await shops(at("/api/shops"))).status).toBe(200);
+      expect(getDb("shops").$client.stats.connections).toBe(3);
+      await delay(100); // The driver's first wait before it tries again is at most 30 ms.
+      expect(relay.seen.opened - opened).toBe(how === "refused" ? 0 : 1);
+    } finally {
+      relay.stop();
+    }
+  });
+
+  it("answers what waited for a connection when the others were replaced", async () => {
+    const relay = await relayPostgres();
+    const db = getDb("shops");
+    const read = () => readsBefore(db, performance.now() + 1_000)((tx) => rows(tx, sql`SELECT 1`));
+    try {
+      let release!: () => void;
+      const both = new Promise<void>((resolve) => (release = resolve));
+      let held = 0;
+      const hold = async () => (++held === 2 && release(), both);
+      await Promise.all([db.$client.begin(hold), db.$client.begin(hold)]);
+      await read();
+      const silent = relay.seen.lastUsed!;
+      const stuck = read().catch(() => "stuck");
+      relay.silence([silent]);
+      relay.drop(relay.links.filter((link) => link !== silent));
+      relay.seen.hangUps = 1;
+      const start = performance.now();
+      expect(await Promise.all([read(), read()])).toHaveLength(2);
+      expect(performance.now() - start).toBeLessThan(800);
+      relay.drop([silent]);
+      await stuck;
+    } finally {
+      relay.stop();
+    }
+  });
+
   it("uses the whole pool again once the driver gives up on a silent one", async () => {
     const relay = await relayPostgres();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
@@ -485,7 +526,8 @@ describe.runIf(hasRealPostgres)("after connections drop without a word", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     try {
       await fillPools(["shops"]);
-      relay.hangUp();
+      Object.assign(relay.seen, { opened: 0, hangUps: Infinity });
+      relay.drop();
       let asked = 0;
       const outage = performance.now() + 12_000;
       while (performance.now() < outage) {
@@ -534,6 +576,22 @@ describe.runIf(hasRealPostgres)("while a pool replaces its connections", () => {
     expect(finished).toBe(true);
     expect(await running).toEqual([{ n: 1 }]);
     expect(sent).toBe(1);
+  });
+
+  it("lets a query on main run for as long as it may", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      await fillPools(["main"]);
+      const { $client } = getDb("main");
+      const running = $client`SELECT 1::int AS n FROM pg_sleep(1)`.then((found) => [...found]);
+      await vi.waitFor(() => expect($client.stats.idle).toBe($client.options.max - 1));
+      endSessions(["idle"]);
+      expect((await go(at("/api/go?shop=test-downtown", { method: "HEAD" }))).status).toBe(302);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(await running).toEqual([{ n: 1 }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens nothing once it is closed", async () => {

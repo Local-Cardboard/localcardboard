@@ -149,19 +149,21 @@ describe("writeBefore on a pool", () => {
 describe("a pool whose connections end", () => {
   const closed = () => Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
   // Loses the first transactions at BEGIN, or once their work is done.
-  function endingPool(...losses: ("begin" | "commit")[]) {
+  // A promise loses its BEGIN once it settles.
+  function endingPool(...losses: ("begin" | "commit" | Promise<void>)[]) {
     let begun = 0;
     const db = {
       $client: { options: { max: 1 } },
       async transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
         const loss = losses[begun++];
-        if (loss === "begin") throw closed();
+        if (loss instanceof Promise) await loss;
+        if (loss && loss !== "commit") throw closed();
         const done = await work({ execute: () => Promise.resolve([]) });
         if (loss === "commit") throw closed();
         return done;
       },
     } as unknown as Db;
-    const renew = vi.fn();
+    const renew = vi.fn(async () => true);
     markPoolSettings(db, {}, false, renew);
     return { db, renew, begun: () => begun };
   }
@@ -209,6 +211,33 @@ describe("a pool whose connections end", () => {
     const read = readsBefore(db, soon(), "repeatable read", signal);
     expect(await Promise.all([read(async () => 1), read(async () => 2)])).toEqual([1, 2]);
     expect(renew).toHaveBeenCalledOnce();
+  });
+
+  // One write is lost once the other has asked for new connections and gone on.
+  it.each([
+    { got: "came", renewed: true, times: 1 },
+    { got: "didn't come", renewed: false, times: 2 },
+  ])("asks for new connections $times time(s) if they $got", async ({ renewed, times }) => {
+    let loseLate!: () => void;
+    const late = new Promise<void>((resolve) => (loseLate = resolve));
+    const { db, renew } = endingPool("begin", late);
+    Object.assign(db, { $client: { options: { max: 2 } } });
+    renew.mockResolvedValue(renewed);
+    const [first, second] = [1, 2].map((n) => writeBefore(db, soon(), async () => n));
+    expect(await first).toBe(1);
+    loseLate();
+    expect(await second).toBe(2);
+    expect(renew).toHaveBeenCalledTimes(times);
+  });
+
+  it("waits for new connections no longer than its time, and gives its place back", async () => {
+    const { db, renew } = endingPool("begin");
+    renew.mockReturnValue(new Promise(() => {}));
+    const lost = await writeBefore(db, performance.now() + 50, async () => 1).catch(
+      (error: unknown) => error,
+    );
+    expect(isTimedOut(lost)).toBe(true);
+    expect(await writeBefore(db, soon(), async () => 2)).toBe(2);
   });
 
   it("repeats nothing for a request that has left, or whose time is up", async () => {
@@ -453,12 +482,15 @@ describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wr
         db,
         performance.now() + 2_000,
       )((tx) => rows<{ pid: number }>(tx, sql`SELECT pg_backend_pid()::int AS pid`));
+      // A session that was told to end can still look active, so each is ended only once.
+      const told: number[] = [];
       const endReader = () =>
         vi.waitFor(async () => {
-          const ended = await admin`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+          const ended = await admin`SELECT pid, pg_terminate_backend(pid) FROM pg_stat_activity
             WHERE datname = current_database() AND state = 'active' AND query LIKE '%lost read%'
-              AND pid <> pg_backend_pid()`;
+              AND pid <> pg_backend_pid() AND pid <> ALL(${told}::int[])`;
           expect(ended).toHaveLength(1);
+          told.push(ended[0]!.pid as number);
         });
       const sleep = () =>
         readsBefore(
