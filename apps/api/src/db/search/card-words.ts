@@ -1,5 +1,5 @@
 import { sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, hasNonCanonicalManaCost, maxStat } from "@/db/schema";
 import {
   readColours,
   readProducedMana,
@@ -23,13 +23,15 @@ import {
   BANNED,
   colourComparison,
   compared,
+  compareInteger,
+  inList,
+  INT4_RANGE,
   LEGAL,
   legalityIn,
   MULTICOLOUR_AS_COUNT,
   numberValue,
   operator,
   RARITIES,
-  rarityPlace,
   RESTRICTED,
   valuesOf,
 } from "./sql-helpers";
@@ -135,13 +137,31 @@ function compareNumbers(count: SQL, comparison: Comparison, value: number): SQL 
   return sql`${count} ${operator(comparison)} ${number}`;
 }
 
+function canonicalExactManaCost(wanted: ManaCost): string | undefined {
+  const entries = Object.entries(wanted.symbols);
+  if (entries.length > 1) return undefined;
+  if (entries.length === 0) return `{${wanted.generic}}`;
+  const [symbol, count] = entries[0]!;
+  const prefix = wanted.generic > 0n ? `{${wanted.generic}}` : "";
+  return prefix + symbol.repeat(count);
+}
+
 // `m:` tests each face's mana cost. "Greater" means the same symbols and more, "less" a
 // subset, and `:` at least these symbols.
 function manaCondition(term: Term): SQL {
   const wanted = readValue(readManaCost(term.value), "mana");
   const test = compareCosts(sql.raw("face.cost"), term.comparison, wanted);
-  return sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cardPrinting.faceManaCost})
+  const faceMatches = sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cardPrinting.faceManaCost})
     AS face (cost) WHERE ${test})`;
+  if (term.comparison === "=") {
+    const canonical = canonicalExactManaCost(wanted);
+    if (canonical !== undefined) {
+      const exact = JSON.stringify([canonical]);
+      return sql`(${cardPrinting.faceManaCost} @> ${exact}::text::jsonb
+        OR (${hasNonCanonicalManaCost(cardPrinting)} AND ${faceMatches}))`;
+    }
+  }
+  return faceMatches;
 }
 
 function compareCosts(cost: SQL, comparison: Comparison, wanted: ManaCost): SQL {
@@ -237,8 +257,19 @@ const NUMBER_ON_LEFT: Record<Comparison, Comparison> = {
   ">=": "<=",
 };
 
+const MAX_STAT_COLUMN: Partial<Record<Side, typeof cardPrinting.facePower>> = {
+  pow: cardPrinting.facePower,
+  tou: cardPrinting.faceToughness,
+  loy: cardPrinting.faceLoyalty,
+};
+
 function sideCondition(side: Side, value: StatValue, comparison: Comparison): SQL {
   if (value.kind === "number") {
+    const stats = MAX_STAT_COLUMN[side];
+    if (stats && (comparison === ">" || comparison === ">=")) {
+      const highest = maxStat(stats);
+      return sql`(${highest} IS NOT NULL AND ${highest} ${operator(comparison)} ${value.number}::numeric)`;
+    }
     return compared(sql`${value.number}::numeric`, NUMBER_ON_LEFT[comparison], {
       kind: "stat",
       stat: side,
@@ -273,13 +304,35 @@ function legalityCondition(term: Term, legalities: string[]): SQL {
 function rarityCondition(term: Term): SQL {
   const typed = term.value.toLowerCase();
   const wanted = RARITIES.findIndex((rarity) => rarity === typed || rarity[0] === typed);
-  const place = rarityPlace(sql`${cardPrinting.rarity}`);
-  return sql`coalesce(${place} ${operator(term.comparison)} ${wanted + 1}, false)`;
+  const matched = RARITIES.filter((_, place) => {
+    switch (term.comparison) {
+      case ":":
+      case "=":
+        return place === wanted;
+      case "!=":
+        return place !== wanted;
+      case "<":
+        return place < wanted;
+      case "<=":
+        return place <= wanted;
+      case ">":
+        return place > wanted;
+      case ">=":
+        return place >= wanted;
+    }
+  });
+  if (matched.length === 0) return sql`false`;
+  if (matched.length === 1) return sql`${cardPrinting.rarity} = ${matched[0]!}`;
+  return sql`${cardPrinting.rarity} IN (${inList(matched)})`;
 }
 
 // A card without an EDHREC rank, a basic land among them, matches no comparison, so a
 // minus sign finds it, as Scryfall's syntax guide reads a minus sign.
 function edhrecRankCondition(term: Term): SQL {
-  const rank = compared(cardPrinting.edhrecRank, term.comparison, numberValue(term));
+  const value = numberValue(term);
+  if (value.kind === "number") {
+    return compareInteger(cardPrinting.edhrecRank, term.comparison, value.number, INT4_RANGE, true);
+  }
+  const rank = compared(cardPrinting.edhrecRank, term.comparison, value);
   return sql`coalesce(${rank}, false)`;
 }

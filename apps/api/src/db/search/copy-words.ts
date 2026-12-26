@@ -72,7 +72,11 @@ function usdCondition(term: Term): CopyCondition {
 }
 
 function shopPriceCondition(term: Term): CopyCondition {
-  const meets = compared(copy.shopPrice, term.comparison, numberValue(term));
+  const value = numberValue(term);
+  const meets = compared(copy.shopPrice, term.comparison, value);
+  if (value.kind === "number") {
+    return { pair: sql`(${copy.shopPrice} IS NOT NULL AND ${meets})`, printing: NEEDS_A_COPY };
+  }
   return { pair: sql`coalesce(${meets}, false)`, printing: NEEDS_A_COPY };
 }
 
