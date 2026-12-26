@@ -1,8 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { milesBetween } from "@/db/geography";
 import type { Db } from "@/db/query";
+import { shop } from "@/db/schema";
 import { answerShops } from "@/db/shops-endpoint";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
@@ -193,6 +196,29 @@ describe("GET /api/shops", () => {
     expect(wider.length).toBeGreaterThan(2);
     expect(wider).toEqual([...wider].sort((a, b) => a - b));
     expect(Math.max(...wider)).toBeLessThanOrEqual(5);
+
+    // JS WGS-84 geodesic distances match PostGIS ST_Distance to sub-millimetre accuracy.
+    const postgisRows = await database.rows<{ slug: string; miles: number }>(
+      sql`SELECT ${shop.slug} AS slug, ${milesBetween(shop.location, testPoint)} AS miles
+        FROM ${shop} WHERE ${shop.listed}`,
+    );
+    const bySlug = new Map(postgisRows.map((row) => [row.slug, row.miles]));
+    const everywhere = (await get(area(20_000))).body.shops!;
+    for (const found of everywhere) {
+      expect(found.distanceMiles).toBeCloseTo(bySlug.get(found.slug)!, 6);
+    }
+  });
+
+  it("sees a direct SQL update to a shop immediately on the next request", async () => {
+    const marker = "555-0199-fresh";
+    const original = (await get("")).body.shops!.find((s) => s.slug === "test-downtown")!.phone;
+    try {
+      await database.rows(sql`UPDATE shop SET phone = ${marker} WHERE slug = 'test-downtown'`);
+      const next = (await get("")).body.shops!.find((s) => s.slug === "test-downtown")!;
+      expect(next.phone).toBe(marker);
+    } finally {
+      await database.rows(sql`UPDATE shop SET phone = ${original} WHERE slug = 'test-downtown'`);
+    }
   });
 
   it("uses the first place and miles when either is repeated", async () => {
