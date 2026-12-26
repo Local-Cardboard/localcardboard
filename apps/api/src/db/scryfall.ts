@@ -259,6 +259,26 @@ async function keepSkippedPrintings(db: Db, oddIds: string[]): Promise<void> {
 // were compressed and out of line (LOC-200). Deleting no keys hands back the same bytes.
 const STAGED_DATA = "s.data - '{}'::text[]";
 
+// A freshly migrated database can record relpages = 0, reltuples = 0 after ANALYZE on an
+// empty table. With nested loops allowed, Postgres plans INSERT ... WHERE NOT EXISTS as a
+// Nested Loop Anti Join whose inner Seq Scan rescans every page inserted so far (O(N^2)).
+async function insertNewRows(
+  db: Db,
+  target: string,
+  staging: string,
+  keyMatch: string,
+): Promise<number> {
+  await db.execute(sql`SET LOCAL enable_nestloop = off`);
+  const added = await countChanged(
+    db,
+    `INSERT INTO ${target} (data)
+     SELECT ${STAGED_DATA} FROM ${staging} s
+     WHERE NOT EXISTS (SELECT 1 FROM ${target} t WHERE ${keyMatch}) RETURNING 1`,
+  );
+  await db.execute(sql`SET LOCAL enable_nestloop TO DEFAULT`);
+  return added;
+}
+
 async function mergePrintings(
   db: Db,
 ): Promise<TableCounts & { present: number; gainedFinish: number }> {
@@ -299,12 +319,7 @@ async function mergePrintings(
      WHERE t.scryfall_id = s.key AND t.missing_since IS NOT NULL RETURNING 1`,
   );
 
-  const added = await countChanged(
-    db,
-    `INSERT INTO card_printing (data)
-     SELECT ${STAGED_DATA} FROM ${staged} s
-     WHERE NOT EXISTS (SELECT 1 FROM card_printing t WHERE t.scryfall_id = s.key) RETURNING 1`,
-  );
+  const added = await insertNewRows(db, "card_printing", staged, "t.scryfall_id = s.key");
 
   // Record or refresh hashes in the side table so backfills and price-only changes
   // never touch card_printing's heap pages or its 17 indexes.
@@ -367,12 +382,7 @@ async function mergeTable(
      WHERE ${keyMatch} AND t.missing_since IS NOT NULL RETURNING 1`,
   );
 
-  const added = await countChanged(
-    db,
-    `INSERT INTO ${target} (data)
-     SELECT ${STAGED_DATA} FROM ${staging} s
-     WHERE NOT EXISTS (SELECT 1 FROM ${target} t WHERE ${keyMatch}) RETURNING 1`,
-  );
+  const added = await insertNewRows(db, target, staging, keyMatch);
 
   return { added, changed, markedMissing, returned, present, gainedFinish };
 }
