@@ -1,9 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import type { Claim, SubmissionAttempt } from "./submission-claims";
 
 const MAX_ANSWERS = 64;
+// Replies below 4 KiB save little when compressed and stay uncompressed for exact sizing.
+const COMPRESS_MIN_BYTES = 4_096;
 const STOPPED = "The check was stopped";
 
 export interface RepeatLimits {
@@ -14,14 +17,36 @@ export interface RepeatLimits {
 interface Snapshot {
   status: number;
   headers: Headers;
-  body: ArrayBuffer;
+  body: Uint8Array<ArrayBuffer>;
+  compressed: boolean;
   late: boolean;
+}
+
+export interface DirectReply {
+  status?: number;
+  headers?: HeadersInit;
+  bodyBytes: Uint8Array;
+  late: boolean;
+}
+
+/** A JSON reply written out once, for `answerOnce` to keep and send without reading it back. */
+export function jsonReply(
+  value: unknown,
+  { status = 200, headers: given }: { status?: number; headers?: HeadersInit } = {},
+  late = false,
+): DirectReply {
+  const headers = new Headers(given);
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  return { status, headers, bodyBytes: Buffer.from(JSON.stringify(value), "utf8"), late };
 }
 
 // The work stopped before it started. `refused` answers the request whose own submission
 // ID could not start it, and each copy of that attempt. Other copies that joined look again.
 type Stopped = { aborted: true } | { refused: () => Answer };
-type Work = (signal: AbortSignal, attempt?: SharedAttempt) => Promise<Answer | Stopped>;
+type Work = (
+  signal: AbortSignal,
+  attempt?: SharedAttempt,
+) => Promise<Answer | DirectReply | Stopped>;
 
 /** An attempt as its copies in this process share it, with one claim for them all. */
 export interface SharedAttempt extends SubmissionAttempt {
@@ -136,6 +161,49 @@ function keep(
   state.bytes += size;
 }
 
+function detachBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+  ) {
+    return bytes as Uint8Array<ArrayBuffer>;
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
+function isJsonReply(headers: Headers): boolean {
+  if (headers.has("content-encoding")) return false;
+  const type = headers.get("content-type");
+  return type !== null && /^application\/json(?:\s*;|$)/i.test(type.trim());
+}
+
+/** Whether an HTTP Accept-Encoding header permits gzip encoding. */
+export function acceptsGzip(header: string | null): boolean {
+  if (!header) return false;
+  for (const part of header.split(",")) {
+    const [encoding, ...params] = part.trim().toLowerCase().split(";");
+    if (encoding?.trim() !== "gzip") continue;
+    const q = params.find((param) => param.trim().startsWith("q="));
+    if (!q) return true;
+    const weight = Number(q.trim().slice(2));
+    if (Number.isFinite(weight) && weight > 0) return true;
+  }
+  return false;
+}
+
+function toSnapshot(status: number, headers: Headers, raw: Uint8Array, late: boolean): Snapshot {
+  if (raw.byteLength >= COMPRESS_MIN_BYTES && isJsonReply(headers)) {
+    const zipped = gzipSync(raw, { level: 1 });
+    if (zipped.byteLength < raw.byteLength) {
+      return { status, headers, body: detachBytes(zipped), compressed: true, late };
+    }
+  }
+  return { status, headers, body: detachBytes(raw), compressed: false, late };
+}
+
 async function run(
   state: Submissions,
   key: string,
@@ -149,10 +217,16 @@ async function run(
     const answer = await work();
     // Give back an unused claim before anyone looks again. A copy that still needs it claims anew.
     if (attempt && !attempt.started) await attempt.release();
-    if (!("response" in answer)) return answer;
-    const { response, late } = answer;
-    const body = await response.arrayBuffer();
-    reply = { status: response.status, headers: response.headers, body, late };
+    if ("bodyBytes" in answer) {
+      const headers = new Headers(answer.headers);
+      reply = toSnapshot(answer.status ?? 200, headers, answer.bodyBytes, answer.late);
+    } else if ("response" in answer) {
+      const { response, late } = answer;
+      const raw = new Uint8Array(await response.arrayBuffer());
+      reply = toSnapshot(response.status, response.headers, raw, late);
+    } else {
+      return answer;
+    }
   } finally {
     // Reinsert in completion order so the oldest finished answer goes first.
     state.entries.delete(key);
@@ -176,9 +250,40 @@ async function follow(entry: Answering, signal: AbortSignal) {
   }
 }
 
-function respond({ body, status, headers, late }: Snapshot, repeat: boolean): Answer {
+function respond(
+  { body, compressed, status, headers, late }: Snapshot,
+  repeat: boolean,
+  clientWantsGzip: boolean,
+): Answer {
+  if (!compressed) {
+    return {
+      response: new Response(body, { status, headers }),
+      late,
+      ...(repeat && { repeat: true }),
+    };
+  }
+  const outHeaders = new Headers(headers);
+  const vary = outHeaders.get("Vary");
+  if (!vary) outHeaders.set("Vary", "Accept-Encoding");
+  else if (
+    !vary
+      .toLowerCase()
+      .split(",")
+      .some((token) => token.trim() === "accept-encoding")
+  ) {
+    outHeaders.set("Vary", `${vary}, Accept-Encoding`);
+  }
+  if (clientWantsGzip) {
+    outHeaders.set("Content-Encoding", "gzip");
+    outHeaders.delete("Content-Length");
+    return {
+      response: new Response(body, { status, headers: outHeaders }),
+      late,
+      ...(repeat && { repeat: true }),
+    };
+  }
   return {
-    response: new Response(body, { status, headers }),
+    response: new Response(detachBytes(gunzipSync(body)), { status, headers: outHeaders }),
     late,
     ...(repeat && { repeat: true }),
   };
@@ -188,6 +293,8 @@ interface Arrival {
   submission?: SubmissionAttempt;
   // Called when this request needs no check place of its own.
   onReuse?: () => void;
+  // Whether the caller accepts gzip-encoded replies.
+  acceptsGzip?: boolean;
 }
 
 /**
@@ -200,16 +307,22 @@ export async function answerOnce(
   signal: AbortSignal,
   work: Work,
   limits: RepeatLimits,
-  { submission, onReuse }: Arrival = {},
+  { submission, onReuse, acceptsGzip: clientWantsGzip = false }: Arrival = {},
 ): Promise<Answer> {
   const state = submissions();
-  if (!submission) return answerShared(state, bytes, signal, work, limits, { onReuse });
+  if (!submission) {
+    return answerShared(state, bytes, signal, work, limits, { onReuse, clientWantsGzip });
+  }
   const name = `${submission.id} ${submission.recovery}`;
   const attempt = state.attempts.get(name) ?? { ...submission, copies: 0, started: false };
   state.attempts.set(name, attempt);
   attempt.copies++;
   try {
-    return await answerShared(state, bytes, signal, work, limits, { attempt, onReuse });
+    return await answerShared(state, bytes, signal, work, limits, {
+      attempt,
+      onReuse,
+      clientWantsGzip,
+    });
   } finally {
     if (--attempt.copies === 0) {
       state.attempts.delete(name);
@@ -224,7 +337,11 @@ async function answerShared(
   signal: AbortSignal,
   work: Work,
   limits: RepeatLimits,
-  { attempt, onReuse }: { attempt?: SharedAttempt; onReuse?: () => void },
+  {
+    attempt,
+    onReuse,
+    clientWantsGzip,
+  }: { attempt?: SharedAttempt; onReuse?: () => void; clientWantsGzip: boolean },
 ): Promise<Answer> {
   const key = createHash("sha256").update(state.salt).update(bytes).digest("hex");
   let recorded: Promise<Claim> | undefined;
@@ -269,7 +386,7 @@ async function answerShared(
     };
     if (entry?.kind === "answered") {
       share();
-      return respond(entry.reply, true);
+      return respond(entry.reply, true, clientWantsGzip);
     }
     const joined = entry !== undefined;
     if (!entry) {
@@ -303,7 +420,7 @@ async function answerShared(
     });
     if ("status" in reply) {
       share();
-      return respond(reply, joined);
+      return respond(reply, joined, clientWantsGzip);
     }
     // A copy of the refused attempt would be refused the same way, and only after waiting
     // for Postgres again if the claim went unconfirmed.

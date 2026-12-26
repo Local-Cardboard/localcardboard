@@ -9,7 +9,7 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { applyRulings, RULING_STAGING } from "@/db/rulings";
 import { cardRulings, importRun, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
@@ -344,6 +344,7 @@ describe("the answer to a symbol's address", () => {
           "cache-control": query.startsWith(`?v=${version}`)
             ? "public, max-age=31536000, immutable"
             : "no-cache",
+          etag: `"${version}"`,
         });
         expect(await response.text()).toBe(drawings[name]);
       }

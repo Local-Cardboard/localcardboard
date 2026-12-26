@@ -1,0 +1,145 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "c1b07034-90a7-40b0-b61a-75b4d379c194",
+  "prevIds": [
+    "7d0e7278-d910-4717-bb18-9591d360b248"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_printing_hash"
+      ],
+      "writes": [
+        "s|tbl|public.card_printing_hash",
+        "n|tbl|public.card_printing_hash",
+        "e|tbl|public.card_printing_hash",
+        "n|rel|public.card_printing_hash",
+        "n|type|public.card_printing_hash",
+        "n|rel|public.card_printing_hash_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "card_printing_hash"
+      ],
+      "writes": [
+        "s|fk|public.card_printing_hash.card_printing_hash_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|fk|public.card_printing_hash.card_printing_hash_scryfall_id_card_printing_scryfall_id_fkey",
+        "e|fk|public.card_printing_hash.card_printing_hash_scryfall_id_card_printing_scryfall_id_fkey",
+        "n|con|public.card_printing_hash.card_printing_hash_scryfall_id_card_printing_scryfall_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing_hash",
+        "n|sch|public",
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing_hash.scryfall_id",
+        "n|col|public.card_printing.scryfall_id",
+        "e|uniqueness|public.card_printing.scryfall_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "card_printing_hash",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing_hash",
+        "name": "scryfall_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing_hash",
+        "name": "set_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing_hash",
+        "name": "source_hash",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing_hash",
+        "name": "card_printing_hash_scryfall_id_card_printing_scryfall_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "scryfall_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "card_printing",
+        "columnsTo": [
+          "scryfall_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing_hash",
+        "name": "card_printing_hash_pkey",
+        "columns": [
+          "scryfall_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

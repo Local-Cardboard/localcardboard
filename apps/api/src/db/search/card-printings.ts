@@ -1,15 +1,32 @@
 import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { cardPrinting, cardSet, digitalPrinting, searchFactsState } from "@/db/schema";
+import { cardPrinting, cardSet, digitalPrinting } from "@/db/schema";
 import { cardKey, cardKeyOf, isShown, isShownPrinting } from "@/db/shown-printings";
 import { isCurrent, ownSetIsOne } from "./set-lookup";
 import { hasPromoType } from "./sql-helpers";
 
-export const cardsFactsAreFresh: SQL = sql`((SELECT ${searchFactsState.fresh} FROM ${searchFactsState} WHERE ${searchFactsState.kind} = 'cards') IS TRUE)`;
-
 export function cardsWhose(test: SQL): SQL {
   return sql`(${cardKey} IN (
     SELECT ${cardKey} FROM ${cardPrinting} WHERE ${isShown} GROUP BY 1 HAVING ${test})) IS TRUE`;
+}
+
+// Cards with at least one shown printing satisfying `condition`, without grouping the
+// whole table. When `useIndex` is set (e.g. a selective positive `in:<set>`), probe
+// card_printing_oracle_id_idx and card_printing_pkey instead of scanning all printings.
+export function cardsWithPrinting(
+  condition: SQL,
+  { useIndex = false }: { useIndex?: boolean } = {},
+): SQL {
+  if (useIndex) {
+    const matchedOracles = sql`SELECT DISTINCT ${cardPrinting.oracleId} FROM ${cardPrinting}
+      WHERE ${isShown} AND ${cardPrinting.oracleId} IS NOT NULL AND (${condition})`;
+    const matchedSolo = sql`SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting}
+      WHERE ${isShown} AND ${cardPrinting.oracleId} IS NULL AND (${condition})`;
+    return sql`((${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ANY(ARRAY(${matchedOracles})))
+      OR (${cardPrinting.oracleId} IS NULL AND ${cardPrinting.scryfallId} = ANY(ARRAY(${matchedSolo}))))`;
+  }
+  return sql`(${cardKey} IN (
+    SELECT DISTINCT ${cardKey} FROM ${cardPrinting} WHERE ${isShown} AND (${condition}))) IS TRUE`;
 }
 
 // A card's printings in every game, for the counts Scryfall takes over all of them (the

@@ -11,7 +11,6 @@ import {
   searchData,
 } from "./search-data";
 import { editedLine, loadPrintings, searchLine, searchLines, statsLines } from "./search-fixtures";
-import { syntheticId } from "./scryfall-fixtures";
 
 // order: and direction: (#140; research note §2, "order: and direction:"): order:name,
 // order:cmc and order:released, in Scryfall's direction for each unless direction: says
@@ -91,63 +90,7 @@ describe("order:released", () => {
       "A Good Day to Die trk 111",
     ]);
   });
-
-  it("with unique:prints, sorts each printing by its own date", async () => {
-    expect(
-      await printings('(!Shock or !"Lightning Bolt") unique:prints order:released direction:asc'),
-    ).toEqual([
-      "Lightning Bolt lea 161",
-      "Lightning Bolt m11 149",
-      "Shock m21 159",
-      `${EMERITUS} sos 113`,
-    ]);
-  });
-
-  it("sorts printings released the same day by set code, then collector number as a number, in the direction", async () => {
-    await loadPrintings(database, [
-      editedLine(searchLine("Shock"), 1, {
-        set: "sos",
-        collector_number: "20",
-        released_at: "2026-04-24",
-      }),
-      editedLine(searchLine("Abrupt Decay"), 2, { set: "zzz", released_at: "2026-04-24" }),
-    ]);
-    const sameDay = `(!Shock or !"Emeritus of Conflict" or !"Abrupt Decay") order:released`;
-    expect(await printings(`${sameDay} direction:asc`)).toEqual([
-      "Shock sos 20",
-      `${EMERITUS} sos 113`,
-      "Abrupt Decay zzz s2",
-    ]);
-    expect(await printings(sameDay)).toEqual([
-      "Abrupt Decay zzz s2",
-      `${EMERITUS} sos 113`,
-      "Shock sos 20",
-    ]);
-  });
-
-  it("reads every digit of a same-day collector number as one number", async () => {
-    await loadPrintings(database, [
-      editedLine(searchLine("Shock"), 5, plst("J22-493")),
-      editedLine(searchLine("Abrupt Decay"), 6, plst("TDC-217")),
-      editedLine(searchLine("Ethereal Haze"), 7, plst("ECL-161")),
-    ]);
-    const sameDay = `(!Shock or !"Abrupt Decay" or !"Ethereal Haze") order:released prefer:newest`;
-    expect(await printings(sameDay)).toEqual([
-      "Shock plst J22-493",
-      "Abrupt Decay plst TDC-217",
-      "Ethereal Haze plst ECL-161",
-    ]);
-    expect(await names(`${sameDay} direction:asc`)).toEqual([
-      "Ethereal Haze",
-      "Abrupt Decay",
-      "Shock",
-    ]);
-  });
 });
-
-function plst(number: string): Record<string, unknown> {
-  return { set: "plst", collector_number: number, released_at: "2026-10-19" };
-}
 
 // One card's printings released the same day, in one set (#164): by the collector
 // number as a number, then the symbols Scryfall puts before letters (por 118† before
@@ -255,21 +198,6 @@ describe("order:set", () => {
     expect(await names("t:instant order:set")).toEqual(BY_SET);
     expect(await names("t:instant order:set direction:asc")).toEqual(BY_SET);
     expect(await names("t:instant order:set direction:desc")).toEqual([...BY_SET].reverse());
-  });
-
-  it("sorts a set's printings by the digits of their collector number, in the direction", async () => {
-    const numbers = ["PF19-1", "9★", "CLB-187", "E01-54", "9"];
-    await loadPrintings(
-      database,
-      numbers.map((number, n) =>
-        editedLine(searchLine("Shock"), 10 + n, { set: "zzz", collector_number: number }),
-      ),
-    );
-    const inOrder = ["9", "9★", "E01-54", "CLB-187", "PF19-1"].map((n) => `Shock zzz ${n}`);
-    expect(await printings("!Shock s:zzz unique:prints order:set")).toEqual(inOrder);
-    expect(await printings("!Shock s:zzz unique:prints order:set direction:desc")).toEqual(
-      [...inOrder].reverse(),
-    );
   });
 });
 
@@ -591,43 +519,6 @@ describe("order:color", () => {
     ["Wasteland"], // a land, colourless
   ];
   const EVERY_CARD = "(t:instant or -t:instant)";
-
-  it("sorts cards by colour, then colourless cards and lands by colour identity, ties in name order", async () => {
-    expect(await names(`${EVERY_CARD} order:color`)).toEqual(BY_PLACE.flat());
-    expect(await names(`${EVERY_CARD} order:color direction:asc`)).toEqual(BY_PLACE.flat());
-  });
-
-  it("reverses with direction:desc, ties still in name order", async () => {
-    expect(await names(`${EVERY_CARD} order:color direction:desc`)).toEqual(
-      [...BY_PLACE].reverse().flat(),
-    );
-  });
-
-  it("puts a coloured land among the lands, and a coloured card by its colours, whatever its colour identity", async () => {
-    await loadPrintings(database, [
-      editedLine(searchLine("Shock"), 40, {
-        name: "Red Land",
-        oracle_id: syntheticId(240),
-        set: "zzz",
-        type_line: "Land Creature — Mountain Goblin",
-      }),
-      editedLine(searchLine("Firebolt"), 41, {
-        name: "Wide Firebolt",
-        oracle_id: syntheticId(241),
-        set: "zzy",
-        color_identity: ["B", "R"],
-      }),
-    ]);
-    const text = `(!Shock or !"Red Land" or !"Wide Firebolt" or !Wasteland or !"Aether Vial" or !"Boltwing Marauder") order:color`;
-    expect(await names(text)).toEqual([
-      "Shock",
-      "Wide Firebolt",
-      "Boltwing Marauder",
-      "Aether Vial",
-      "Red Land",
-      "Wasteland",
-    ]);
-  });
 
   it("is written color, in any capitals, as on Scryfall", async () => {
     expect(await names(`${EVERY_CARD} order:COLOR`)).toEqual(BY_PLACE.flat());

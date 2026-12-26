@@ -6,11 +6,25 @@ export const UNSTORABLE_PROBLEM =
   "has U+0000 or half of a surrogate pair, which Postgres can't store";
 
 export function hasNulCharacter(text: string): boolean {
-  return /\0/.test(text);
+  return typeof text === "string" && text.includes("\0");
 }
 
 export function hasUnpairedSurrogate(text: string): boolean {
-  return /\p{Surrogate}/u.test(text);
+  if (typeof text !== "string") return false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdfff) {
+      if (code <= 0xdbff && i + 1 < text.length) {
+        const next = text.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i++;
+          continue;
+        }
+      }
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isStorableText(text: string): boolean {

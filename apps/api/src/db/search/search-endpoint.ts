@@ -1,6 +1,6 @@
 import { longSearchDb } from "@/db/client";
 import { goPath } from "@/db/go-endpoint";
-import { DeadlineExceeded, lostConnection, type Db } from "@/db/query";
+import { DeadlineExceeded, isAborted, lostConnection, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import type { SearchResponse } from "@/lib/contract";
 import { countsSearchVisitors, getSearchDaemon } from "@/lib/env";
@@ -18,7 +18,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from "./engine";
-import { readText, timedOut } from "./refusals";
+import { readText, timedOut, type ReadText } from "./refusals";
 
 const MOST_CARDS_A_PAGE = 175;
 
@@ -144,6 +144,7 @@ export async function answerSearch(
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return refuse({ refusal: "bad-request", message: asked.error });
+  if (request.signal.aborted) return busyAnswer();
   const started = performance.now();
   const read = readText(asked.text);
   const long = "reading" in read && isLongSearch(read.reading);
@@ -152,16 +153,19 @@ export async function answerSearch(
   const until = started + Math.min(MAX_WAIT_MS, timeLimitMs);
   const visitor = visitorKey(request.headers);
   const caller: Caller = { deadline: started + timeLimitMs, signal: request.signal };
+  let firstRead: ReadText | undefined = read;
   for (;;) {
     if (visitor) {
       caller.turn = await visitorTurn(slots, visitor, request.signal, until, started);
       if (!caller.turn) return busyAnswer();
     }
+    const parsed = firstRead;
+    firstRead = undefined;
     let result: SearchResult | "full" | "busy";
     try {
       result = slots.line.take(activeLimit(slots))
-        ? await lookUp(from, slots, asked, caller, caller.deadline, [caller])
-        : await waitForSearch(from, slots, asked, caller, started, until, timeLimitMs);
+        ? await lookUp(from, slots, asked, caller, caller.deadline, [caller], parsed)
+        : await waitForSearch(from, slots, asked, caller, started, until, timeLimitMs, parsed);
     } finally {
       if (!caller.turn?.searching) caller.turn?.end();
     }
@@ -186,28 +190,56 @@ async function lookUp(
   { turn }: Caller,
   deadline: number,
   callers: Caller[],
+  parsed?: ReadText,
 ) {
   if (turn) turn.searching = true;
   let postgres = false;
-  const read = (ms: number) =>
-    searchWithTimeLimit(db, asked, ms, () => {
-      if (postgres) return undefined;
-      if (slots.postgres >= POSTGRES_SLOTS || turn?.visitor.onPostgres) return "full" as const;
-      slots.postgres++;
-      if (turn) turn.visitor.onPostgres = true;
-      postgres = true;
-      return undefined;
-    });
+  // Cancel the shared lookup only once every player waiting for it has left.
+  const groupCancel = new AbortController();
+  const checkCallers = () => {
+    if (callers.every((c) => c.signal.aborted)) groupCancel.abort();
+  };
+  for (const c of callers) {
+    if (!c.signal.aborted) c.signal.addEventListener("abort", checkCallers, { once: true });
+  }
+  checkCallers();
+  let nextRead = parsed;
+  const read = (ms: number) => {
+    const pass = nextRead;
+    nextRead = undefined;
+    return searchWithTimeLimit(
+      db,
+      asked,
+      ms,
+      () => {
+        if (postgres) return undefined;
+        if (slots.postgres >= POSTGRES_SLOTS || turn?.visitor.onPostgres) return "full" as const;
+        slots.postgres++;
+        if (turn) turn.visitor.onPostgres = true;
+        postgres = true;
+        return undefined;
+      },
+      groupCancel.signal,
+      pass,
+    );
+  };
   try {
     return await read(deadline - performance.now());
   } catch (error) {
+    if (isAborted(error)) return "busy" as const;
     if (!lostConnection(error)) throw error;
     // A player who left can no longer extend the group's time or cause a retry.
     const retryBy = Math.max(...callers.map((c) => (c.signal.aborted ? 0 : c.deadline)));
     const remaining = retryBy - performance.now();
     if (remaining <= 0) throw error;
-    return await read(remaining);
+    try {
+      return await read(remaining);
+    } catch (retryError) {
+      if (isAborted(retryError)) return "busy" as const;
+      throw retryError;
+    }
   } finally {
+    for (const c of callers) c.signal.removeEventListener("abort", checkCallers);
     // Count this search off Postgres first. The last one to leave it makes room for more.
     if (postgres) {
       slots.postgres--;
@@ -220,7 +252,7 @@ async function lookUp(
 
 interface SharedRead {
   deadline: number;
-  result: Promise<SearchResult | "full">;
+  result: Promise<SearchResult | "full" | "busy">;
 }
 
 async function answerBy(read: SharedRead, deadline: number) {
@@ -254,6 +286,7 @@ async function waitForSearch(
   started: number,
   until: number,
   timeLimitMs: number,
+  parsed?: ReadText,
 ): Promise<SearchResult | "full" | "busy"> {
   if (!getSearchDaemon()?.standby) return "busy";
   let searches = waiting.get(db);
@@ -281,7 +314,7 @@ async function waitForSearch(
     searches.delete(key);
     const callers = [caller, ...batch.waiting];
     const deadline = Math.max(...callers.map((other) => other.deadline));
-    batch.read = { deadline, result: lookUp(db, slots, asked, caller, deadline, callers) };
+    batch.read = { deadline, result: lookUp(db, slots, asked, caller, deadline, callers, parsed) };
     batch.started.abort();
   }
   return answerBy(batch.read, caller.deadline);

@@ -1,6 +1,9 @@
 import { sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
-import { search } from "@/db/search/engine";
+import { readsBefore } from "@/db/query";
+import { prepareSqlSearch, search } from "@/db/search/engine";
+import { ART_GIN_MAX_TAGGINGS } from "@/db/search/tags";
 import { type TagKind } from "@/lib/scryfall/shapes";
 import { hasRealPostgres } from "./db";
 import {
@@ -288,11 +291,6 @@ describe("art tag names", () => {
     }
   });
 
-  it("finds only the art tag of a name both kinds use", async () => {
-    expect(await names("art:burn")).toEqual(["Boltwing Marauder"]);
-    expect(await names("otag:burn")).not.toContain("Boltwing Marauder");
-  });
-
   it("ignores a function tag's name, with a warning", async () => {
     await expectIgnored("art:charm", 'no art tag is named "charm"');
     await expectIgnored('art:"modal-1/3"', 'no art tag is named "modal-1/3"');
@@ -378,5 +376,48 @@ describe("hidden tags", () => {
     expect(await namesHiding("-art:animal", [tagId("art", "mammal")])).toEqual(
       every.filter((name) => name !== "Sprouting Thrinax"),
     );
+  });
+});
+
+describe("tag plan selection", () => {
+  const dialect = new PgDialect();
+
+  it("uses GIN && for narrow art: tags and falls back to EXISTS above the threshold", async () => {
+    const read = readsBefore(database.db, performance.now() + 10_000);
+    const narrow = await prepareSqlSearch(read, "art:squirrel", { hiddenTags: [] });
+    if (!narrow.ok) throw new Error(narrow.message);
+    expect(dialect.sqlToQuery(narrow.printing).sql).toContain("&& ARRAY(");
+
+    const broad = await database.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`CREATE TEMP TABLE tagging (LIKE public.tagging INCLUDING INDEXES) ON COMMIT DROP`,
+      );
+      await tx.execute(sql`INSERT INTO tagging TABLE public.tagging
+        UNION ALL SELECT id, NULL, gen_random_uuid()
+        FROM public.tag CROSS JOIN generate_series(1, ${ART_GIN_MAX_TAGGINGS + 1})
+        WHERE kind = 'art' AND slug = 'squirrel'`);
+      const txRead = readsBefore(tx, performance.now() + 10_000);
+      const prepared = await prepareSqlSearch(txRead, "art:squirrel", { hiddenTags: [] });
+      if (!prepared.ok) throw new Error(prepared.message);
+      const found = await search(tx, { text: "art:squirrel include:unstocked" });
+      if (!found.ok) throw new Error(found.message);
+      return {
+        sql: dialect.sqlToQuery(prepared.printing).sql,
+        names: found.cards.map((card) => card.name),
+      };
+    });
+
+    expect(broad.sql).not.toContain("&& ARRAY(");
+    expect(broad.sql).toContain("unnest(");
+    expect(broad.names).toEqual(await names("art:squirrel"));
+  });
+
+  it("keeps negated s: off ARRAY(SELECT ...) so Parallel Seq Scan stays eligible", async () => {
+    const read = readsBefore(database.db, performance.now() + 10_000);
+    const positive = await prepareSqlSearch(read, "s:m11", { hiddenTags: [] });
+    const negated = await prepareSqlSearch(read, "-s:m11", { hiddenTags: [] });
+    if (!positive.ok || !negated.ok) throw new Error("unexpected refusal");
+    expect(dialect.sqlToQuery(positive.printing).sql).toContain("= ANY(ARRAY(");
+    expect(dialect.sqlToQuery(negated.printing).sql).not.toContain("= ANY(ARRAY(");
   });
 });

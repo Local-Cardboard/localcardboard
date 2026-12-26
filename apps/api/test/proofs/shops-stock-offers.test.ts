@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
-import { closeDbs, connectForImport, getDb } from "@/db/client";
+import { closeDbs, getDb } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { rows } from "@/db/query";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";

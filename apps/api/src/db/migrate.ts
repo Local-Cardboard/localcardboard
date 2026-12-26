@@ -14,6 +14,7 @@ import { rows } from "./query";
 import { cardNameIndex, cardPrinting } from "./schema";
 import { SCRYFALL_SOURCE } from "./scryfall";
 import { readSearchFactsFreshness, refreshSearchFacts } from "./search-facts";
+import { copyText } from "./staging";
 
 async function needsPrintingVacuum(client: Client, retry = false): Promise<boolean> {
   const { rows } = await client.query<{ needs_vacuum: boolean }>(
@@ -71,7 +72,7 @@ async function backfillCardNameIndex(client: Client): Promise<void> {
         OR (SELECT min(${indexVersion}) FROM ${cardNameIndex}) IS DISTINCT FROM ${CARD_NAME_INDEX_VERSION}
       ) AS stale`,
     );
-    if (stale) await rebuildCardNameIndex(tx);
+    if (stale) await rebuildCardNameIndex(tx, copyText(client));
   });
 }
 
@@ -147,6 +148,7 @@ async function main() {
   try {
     try {
       await client.connect();
+      await client.query("SET jit = off");
       await restorePrintingVisibility(client, retry);
     } catch (error) {
       throw new Error(

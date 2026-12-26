@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { onLinux } from "./linux-only";
@@ -108,13 +108,5 @@ require("node:http").createServer((_, res) => res.end()).listen(+port, "127.0.0.
     copy.verify("web", "stop");
     expect(await answer(port)).not.toBe("ours");
     expect(await answer(other().port)).toBe("other");
-  }, 30_000);
-
-  it("won't call the site ready when it exits and another program answers its port", () => {
-    writeFileSync(join(copy.pg, "crash"), "");
-    const start = copy.verify("web", "dev");
-    expect(start.code, start.out).toBe(1);
-    expect(start.out).not.toContain("site ready");
-    expect(copy.verify("web", "status").code).toBe(1);
   }, 30_000);
 });

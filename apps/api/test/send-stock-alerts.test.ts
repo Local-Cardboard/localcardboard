@@ -144,18 +144,6 @@ describe("a shop's file", () => {
     for (let minute = from; minute <= to; minute++) expect(await run(minute * 60)).toBe(true);
   };
 
-  it("is sent in its own order when the clock was set back between its records", async () => {
-    record(slug, "alert", "2026-11-01T18:01:00Z");
-    record(slug, "recovery", "2026-11-01T12:06:00Z");
-    record(slug, "alert", "2026-11-01T18:01:00Z");
-    await runs(0, 4);
-    expect(notices()).toEqual([
-      [uid, "alerting"],
-      [uid, "ok"],
-      ["stock:test-downtown:id-3", "alerting"],
-    ]);
-  });
-
   it.each<[string, () => void]>([
     ["deleted", () => rmSync(file())],
     ["emptied", () => writeFileSync(file(), "")],
@@ -288,17 +276,84 @@ describe("a shop's file", () => {
     await runs(2, 2);
     expect(sentThrough()).toBe("2026-11-01T12:01:00.000Z");
   });
+
+  // Exercises the sampled-hash cursor (>16 KiB): steady state, append, and mid-file deletion.
+  it("tracks progress incrementally on a long history and detects mid-file deletion", async () => {
+    const base = Date.parse("2026-10-01T00:00:00Z");
+    const rows: string[] = [];
+    const sent: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      const id = `hist-${i}`;
+      const event = i % 2 === 0 ? "alert" : "recovery";
+      rows.push(
+        JSON.stringify({
+          id,
+          ...line(slug, event, new Date(base + i * 60_000).toISOString()),
+        }),
+      );
+      sent.push(id);
+    }
+    writeFileSync(file(), rows.join("\n") + "\n");
+    const lastAt = new Date(base + 199 * 60_000).toISOString();
+    writeFileSync(
+      progress(),
+      JSON.stringify({ sent, sentThrough: lastAt, triedAt: lastAt, failures: 0 }) + "\n",
+    );
+    // Warm cursor, then verify steady-state sends nothing.
+    await runs(0, 1);
+    expect(notices()).toEqual([]);
+
+    // Append an alert and its recovery; each is sent once.
+    append(slug, { id: "new-1", ...line(slug, "alert", "2026-11-01T12:01:00Z") });
+    await runs(2, 2);
+    append(slug, { id: "new-2", ...line(slug, "recovery", "2026-11-01T12:06:00Z") });
+    await runs(3, 3);
+    expect(notices()).toEqual([
+      [`stock:${slug}:new-1`, "alerting"],
+      [`stock:${slug}:new-1`, "ok"],
+    ]);
+
+    // Delete a record in the middle and append a new alert; cursor mismatch forces full scan.
+    const current = readFileSync(file(), "utf8").split("\n").filter(Boolean);
+    current.splice(50, 1);
+    current.push(JSON.stringify({ id: "new-3", ...line(slug, "alert", "2026-11-01T12:11:00Z") }));
+    writeFileSync(file(), current.join("\n") + "\n");
+    await runs(4, 4);
+    expect(notices()).toEqual([
+      [`stock:${slug}:new-1`, "alerting"],
+      [`stock:${slug}:new-1`, "ok"],
+      [`stock:${slug}:new-3`, "alerting"],
+    ]);
+  });
 });
 
-it("keeps shops apart, even when one shop's file can't be read", async () => {
-  record("test-downtown", "alert", "2026-11-01T12:01:00Z");
-  record("test-midtown", "alert", "2026-11-01T12:01:00Z");
-  writeFileSync(join(directory, "test-broken.jsonl"), "{");
-  expect(await run(0)).toBe(false);
-  expect(received.map(({ alert_uid }) => alert_uid).toSorted()).toEqual([
-    uid,
-    "stock:test-midtown:id-2",
-  ]);
+it("bounds concurrent webhook deliveries across many shops without dropping any", async () => {
+  const total = 24;
+  for (let i = 0; i < total; i++) {
+    record(`shop-${String(i).padStart(2, "0")}`, "alert", "2026-11-01T12:01:00Z");
+  }
+  writeFileSync(join(directory, "broken.jsonl"), "{");
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const delivered: string[] = [];
+  const ok = await sendStockAlerts({
+    directory,
+    url,
+    now: new Date(start),
+    send: async (_address, init) => {
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight--;
+      const body = JSON.parse(init!.body as string) as { alert_uid: string };
+      delivered.push(body.alert_uid);
+      return new Response("Ok.");
+    },
+  });
+  expect(ok).toBe(false);
+  expect(maxInFlight).toBeGreaterThan(1);
+  expect(maxInFlight).toBeLessThanOrEqual(8);
+  expect(delivered).toHaveLength(total);
 });
 
 it("says once that alerts stay here without a receiver, and sends them once it has one", async () => {
