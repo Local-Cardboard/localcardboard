@@ -2,6 +2,7 @@ pub mod arts;
 pub mod bits;
 pub mod decimal;
 pub mod eval;
+pub mod indexes;
 pub mod matcher;
 pub mod mem_index;
 pub mod name_index;

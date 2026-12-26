@@ -132,6 +132,7 @@ impl Found {
 }
 
 /// Picks the pictured printing of each result.
+#[derive(Clone, Copy)]
 pub struct Pick<'a> {
     pub c: &'a CardView<'a>,
     pub prefer: Prefer,

@@ -206,6 +206,14 @@ impl Arts {
         &self.shared_printings[self.shared_off[id] as usize..self.shared_off[id + 1] as usize]
     }
 
+    /// The dense id of the art printing `i` shares and all its printings in ascending
+    /// order, or None when no other printing shares its art.
+    #[inline]
+    pub fn sharing(&self, i: usize) -> Option<(u32, &[u32])> {
+        let id = self.printing_shared[i];
+        (id != SINGLETON).then(|| (id, self.shared_members(id as usize)))
+    }
+
     /// How many distinct arts `printings` hold.
     pub fn count(&self, cards: &Cards, printings: &[u64]) -> usize {
         let singletons: usize = printings

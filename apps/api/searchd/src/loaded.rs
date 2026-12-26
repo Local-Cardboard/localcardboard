@@ -8,9 +8,13 @@ use serde_json::Value;
 use crate::format::{Generation, Snapshot};
 use crate::layout::{CardView, META_JSON, StockView};
 use crate::query::arts::Arts;
+use crate::query::indexes::{
+    CnIndex, FlavorIndex, KeywordIndex, RegexFallback, SetCodeIndex, card_col_in_run_order,
+};
 use crate::query::mem_index::{CostIndex, StatExtIndex, TextExtIndex};
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::query::runs::{Cards, Lines};
+use crate::query::sort::{STATIC_ORDERS, SortedOrder};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
@@ -35,6 +39,14 @@ pub struct LoadedSnapshot {
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
     pub first_flavors: OnceLock<Vec<i32>>,
+    pub flavor_index: OnceLock<FlavorIndex>,
+    pub name_regex_fallback: OnceLock<RegexFallback>,
+    pub type_regex_fallback: OnceLock<RegexFallback>,
+    pub keyword_index: OnceLock<KeywordIndex>,
+    pub set_code_index: OnceLock<SetCodeIndex>,
+    pub cn_index: OnceLock<CnIndex>,
+    pub card_num_cols: [OnceLock<Box<[i32]>>; 5],
+    pub sort_orders: [OnceLock<SortedOrder>; STATIC_ORDERS],
     pub cards: Cards,
     pub lines_by_printing: Lines,
     pub suggest_prefixes: Prefixes,
@@ -110,6 +122,14 @@ impl LoadedSnapshot {
             str_marks: Default::default(),
             face_marks: Default::default(),
             first_flavors: OnceLock::new(),
+            flavor_index: OnceLock::new(),
+            name_regex_fallback: OnceLock::new(),
+            type_regex_fallback: OnceLock::new(),
+            keyword_index: OnceLock::new(),
+            set_code_index: OnceLock::new(),
+            cn_index: OnceLock::new(),
+            card_num_cols: Default::default(),
+            sort_orders: Default::default(),
             cards,
             lines_by_printing: Lines::of(&stock, &card),
             suggest_prefixes: Prefixes::of(&card),
@@ -141,6 +161,57 @@ impl LoadedSnapshot {
 
     pub fn stock(&self) -> StockView<'_> {
         self.stock
+    }
+
+    pub fn first_flavors(&self) -> &[i32] {
+        self.first_flavors.get_or_init(|| {
+            let c = &self.card;
+            (0..self.printings)
+                .map(|i| match c.p_f_flavor[i] {
+                    t if t < 0 => -1,
+                    t => {
+                        let t = t as usize;
+                        c.tup_items[c.tup_off[t] as usize..c.tup_off[t + 1] as usize]
+                            .first()
+                            .copied()
+                            .unwrap_or(-1)
+                    }
+                })
+                .collect()
+        })
+    }
+
+    pub fn flavor_index(&self) -> &FlavorIndex {
+        self.flavor_index
+            .get_or_init(|| FlavorIndex::of(&self.card, self.first_flavors()))
+    }
+
+    pub fn name_regex_fallback(&self) -> &RegexFallback {
+        self.name_regex_fallback
+            .get_or_init(|| RegexFallback::for_names(&self.card))
+    }
+
+    pub fn type_regex_fallback(&self) -> &RegexFallback {
+        self.type_regex_fallback
+            .get_or_init(|| RegexFallback::for_types(&self.card))
+    }
+
+    pub fn keyword_index(&self) -> &KeywordIndex {
+        self.keyword_index
+            .get_or_init(|| KeywordIndex::of(&self.card))
+    }
+
+    pub fn set_code_index(&self) -> &SetCodeIndex {
+        self.set_code_index
+            .get_or_init(|| SetCodeIndex::of(&self.card))
+    }
+
+    pub fn cn_index(&self) -> &CnIndex {
+        self.cn_index.get_or_init(|| CnIndex::of(&self.card))
+    }
+
+    pub fn card_num_col(&self, slot: usize, col: &[i32]) -> &[i32] {
+        self.card_num_cols[slot].get_or_init(|| card_col_in_run_order(&self.card, col))
     }
 
     pub fn meta_json(&self) -> Result<&str> {
