@@ -57,3 +57,20 @@ export function refuseTooLarge(message: string, { unread }: { unread: boolean })
 
 /** How long a client is asked to wait after a busy or timed-out refusal. */
 export const BUSY_SECONDS = 1;
+
+/**
+ * 499 is the status nginx logs for a client that closed its request. It is not a 5xx, so
+ * the request log does not count it as our failure. No one receives this answer.
+ */
+export const CLIENT_LEFT = 499;
+
+export function clientLeft(message = "The client closed the connection"): Answer {
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  return {
+    response: Response.json(
+      { ok: false, refusal: "left", message },
+      { status: CLIENT_LEFT, headers },
+    ),
+    late: false,
+  };
+}

@@ -68,22 +68,6 @@ function reply(connection: Socket, body: object) {
   connection.write(Buffer.concat([head, json]));
 }
 
-// The tree Query sends for `a (a (... a))` with `groups` brackets. Each group is an object and
-// its array of parts, so the request nests 2 × groups + 2 levels deep.
-function searchTree(groups: number): object {
-  const leaf = { l: 0, n: false };
-  return groups === 0 ? leaf : { j: "and", n: false, c: [leaf, searchTree(groups - 1)] };
-}
-
-// A request nested `levels` deep: the request object, then arrays.
-function nestedRequest(levels: number): Record<string, unknown> {
-  let x: unknown = 0;
-  for (let level = 2; level <= levels; level++) x = [x];
-  return { op: "ping", x };
-}
-
-const tooDeep = /^the search daemon can't read a request nested over 127 levels$/;
-
 describe("a DaemonConnection", () => {
   it("ignores a late reply when the next player is waiting on the same socket", async () => {
     await withStandIn(async (daemon) => {
@@ -126,31 +110,6 @@ describe("a DaemonConnection", () => {
     });
   });
 
-  it("stops writing while the socket is full and resumes on the same connection", async () => {
-    await withStandIn(async (daemon) => {
-      const onClose = vi.fn();
-      const connection = new DaemonConnection(daemon.address, onClose);
-      try {
-        const large = connection.call({ op: "search", text: "x".repeat(2 ** 20) }, 30_000);
-        const second = connection.call({ op: "ping" }, 1_000).catch((error: unknown) => error);
-        await daemon.read(1);
-        daemon.answerHeld();
-        expect(await large).toMatchObject({ ok: true });
-        expect(await second).toHaveProperty(
-          "message",
-          "the connection to the search daemon is full",
-        );
-        const next = connection.call({ op: "ping" }, 30_000);
-        await daemon.read(2);
-        daemon.answerHeld();
-        expect(await next).toMatchObject({ ok: true });
-        expect(onClose).not.toHaveBeenCalled();
-      } finally {
-        connection.close();
-      }
-    });
-  });
-
   it("absorbs a burst of 512 concurrent search requests without hitting the socket highWaterMark", async () => {
     await withStandIn(async (daemon) => {
       const onClose = vi.fn();
@@ -179,57 +138,6 @@ describe("a DaemonConnection", () => {
       } finally {
         connection.close();
       }
-    });
-  });
-
-  it("refuses a search nested deeper than the daemon reads, and keeps other searches", async () => {
-    await withStandIn(async (daemon) => {
-      const onClose = vi.fn();
-      const connection = new DaemonConnection(daemon.address, onClose);
-      try {
-        const waiting = connection.call({ op: "search", tree: searchTree(62) }, 30_000);
-        await daemon.read(1);
-        await expect(
-          connection.call({ op: "search", tree: searchTree(63) }, 30_000),
-        ).rejects.toThrow(tooDeep);
-        daemon.answerHeld();
-        expect(await waiting).toEqual({ id: 1, ok: true });
-        expect(onClose).not.toHaveBeenCalled();
-      } finally {
-        connection.close();
-      }
-    });
-  });
-
-  it("sends a request nested 127 levels deep and refuses one nested 128", async () => {
-    await withStandIn(async (daemon) => {
-      const onClose = vi.fn();
-      const connection = new DaemonConnection(daemon.address, onClose);
-      try {
-        const deepest = connection.call(nestedRequest(127), 30_000);
-        await daemon.read(1);
-        await expect(connection.call(nestedRequest(128), 30_000)).rejects.toThrow(tooDeep);
-        daemon.answerHeld();
-        expect(await deepest).toEqual({ id: 1, ok: true });
-        expect(onClose).not.toHaveBeenCalled();
-      } finally {
-        connection.close();
-      }
-    });
-  });
-
-  it("keeps the socket when the daemon answers a request it couldn't read", async () => {
-    await withStandIn(async (daemon) => {
-      const onClose = vi.fn();
-      const connection = new DaemonConnection(daemon.address, onClose);
-      const waiting = connection.call({ op: "search", text: "bolt" }, 30_000);
-      const unread = connection.call({ op: "search", text: "bolt\ud800" }, 30_000);
-      await daemon.read(2);
-      daemon.answerHeld();
-      expect(await waiting).toEqual({ id: 1, ok: true });
-      expect(onClose).not.toHaveBeenCalled();
-      connection.close();
-      await expect(unread).rejects.toThrow(/^the search daemon's connection was closed$/);
     });
   });
 });

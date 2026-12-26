@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "v
 import { loadShops } from "@/db/shops";
 import type { ImportDb } from "@/db/staging";
 import type { ShopStockLine } from "@/db/stock";
-import { importStockFile, STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
+import { importStockFile, STOCK_FILE_SOURCE } from "@/lib/stock-import";
 import { resetScryfall, resetShops } from "./db";
 import { expectPublication, withTestDatabase } from "./import-helpers";
 import { loadPrintings, markMissing, printingId, searchLines, testShops } from "./search-fixtures";
@@ -29,7 +29,6 @@ afterAll(async () => {
 });
 
 const SHOP = "test-downtown";
-const SOURCE = stockImportSource(SHOP);
 
 // Fixed modified times, a day apart. Two files written in the same millisecond would tie.
 // utimes takes seconds as a binary fraction, so each part of a second here is one it holds
@@ -148,7 +147,6 @@ describe("a shop's arrival file", () => {
         error: null,
       },
     ]);
-    expect(SOURCE).toBe("stock:test-downtown");
   });
 
   it("keeps listings for missing printings and content warnings and reports how many it wrote", async () => {

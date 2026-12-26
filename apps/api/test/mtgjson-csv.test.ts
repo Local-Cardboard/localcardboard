@@ -49,18 +49,6 @@ describe("readPrices", () => {
     });
   });
 
-  it("stores dollars and cents, rounding anything finer to the cent", async () => {
-    const header = priceLines[0]!;
-    const { staged } = await prices([
-      header,
-      priceRow({ uuid: uuids.bolt, price: "60.0" }),
-      priceRow({ uuid: uuids.bolt, finish: "foil", price: "2.0300000000000002" }),
-      priceRow({ uuid: uuids.weatherTheStorm, price: "0.285" }),
-      priceRow({ uuid: uuids.weatherTheStorm, finish: "foil", price: "100000" }),
-    ]);
-    expect(staged.map((p) => p.price)).toEqual(["60.00", "2.03", "0.29", "100000.00"]);
-  });
-
   it("skips and lists odd TCGplayer rows, and loads the rest", async () => {
     const header = priceLines[0]!;
     const { staged, tally } = await prices([

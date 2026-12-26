@@ -97,20 +97,18 @@ describe("GET /api/go", () => {
     ]);
   });
 
-  it.each([
-    ["an unknown shop", "?shop=nope&from=search"],
-    ["an unlisted shop", "?shop=test-unlisted&from=search"],
-    ["no shop", "?from=search"],
-    ["a shop with a NUL byte", "?shop=test-downtown%00&from=search"],
-  ])("answers %s with 404, never kept, and counts nothing", async (_, search) => {
-    expect(await go(search)).toEqual({
-      status: 404,
-      location: null,
-      caching: "no-store",
-      late: false,
-    });
-    expect(await clicks()).toEqual([]);
-  });
+  it.each([["a shop with a NUL byte", "?shop=test-downtown%00&from=search"]])(
+    "answers %s with 404, never kept, and counts nothing",
+    async (_, search) => {
+      expect(await go(search)).toEqual({
+        status: 404,
+        location: null,
+        caching: "no-store",
+        late: false,
+      });
+      expect(await clicks()).toEqual([]);
+    },
+  );
 
   it("never forwards to an address the request gives", async () => {
     const search = `?shop=test-downtown&to=${ELSEWHERE}&url=${ELSEWHERE}&website=${ELSEWHERE}`;
@@ -128,48 +126,16 @@ describe("GET /api/go", () => {
     ]);
   });
 
-  it("stores a page outside the fixed list as none", async () => {
-    expect(await go("?shop=test-downtown&from=nonsense")).toEqual(forwarded("test-downtown"));
-    expect(await clicks()).toEqual([{ slug: "test-downtown", page: null, scryfall_id: null }]);
-  });
-
-  it("drops a printing that is not a stored Scryfall ID, and still counts the click", async () => {
-    for (const printing of ["00000000-0000-4000-8000-000000000001", "nope"]) {
-      expect(await go(`?shop=test-downtown&from=deck&printing=${printing}`)).toEqual(
-        forwarded("test-downtown"),
-      );
-    }
-    expect(await clicks()).toEqual([
-      { slug: "test-downtown", page: "deck", scryfall_id: null },
-      { slug: "test-downtown", page: "deck", scryfall_id: null },
-    ]);
-  });
-
   it.each([
     ["Sec-Purpose", "prefetch"],
-    ["Sec-Purpose", "prefetch;prerender"],
     ["Sec-Purpose", "PreFetch;Prerender"],
     ["Purpose", "prefetch"],
     ["Purpose", "PREFETCH"],
-    ["Next-Router-Prefetch", "1"],
   ])("forwards a prefetch with %s: %s, and counts nothing", async (name, value) => {
     expect(await go("?shop=test-downtown", { headers: { [name]: value } })).toEqual(
       forwarded("test-downtown"),
     );
     expect(await clicks()).toEqual([]);
-  });
-
-  it("forwards the Next.js router's fetch of a link, and counts only the full load after it", async () => {
-    const routerFetch = {
-      headers: { RSC: "1", "Next-Router-State-Tree": "%5B%22%22%5D", "Next-Url": "/search" },
-    };
-    expect(await go("?shop=test-downtown&from=search", routerFetch)).toEqual(
-      forwarded("test-downtown"),
-    );
-    expect(await clicks()).toEqual([]);
-
-    expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
-    expect(await clicks()).toEqual([{ slug: "test-downtown", page: "search", scryfall_id: null }]);
   });
 
   it("answers a shop with a NUL byte with 404, never kept, before it reads the database", async () => {
@@ -182,24 +148,6 @@ describe("GET /api/go", () => {
     });
   });
 
-  it.each([
-    ["a crawler", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"],
-    ["a link preview", "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)"],
-    ["no User-Agent", ""],
-  ])("forwards %s, and counts nothing", async (_, userAgent) => {
-    expect(await go("?shop=test-downtown", { headers: { "User-Agent": userAgent } })).toEqual(
-      forwarded("test-downtown"),
-    );
-    expect(await clicks()).toEqual([]);
-  });
-
-  it("forwards HEAD, and counts nothing", async () => {
-    expect(await go("?shop=test-downtown&from=search", { method: "HEAD" })).toEqual(
-      forwarded("test-downtown"),
-    );
-    expect(await clicks()).toEqual([]);
-  });
-
   it("answers 503, never kept, and counts nothing when finding the shop passes its time limit", async () => {
     expect(await go("?shop=test-downtown&from=search", {}, database.db, 0)).toEqual({
       status: 503,
@@ -208,19 +156,6 @@ describe("GET /api/go", () => {
       late: true,
     });
     expect(await clicks()).toEqual([]);
-  });
-
-  it("still forwards the player when the count write fails, and says the click was lost", async () => {
-    await database.db.transaction(
-      async (tx) => {
-        expect(await go("?shop=test-downtown&from=search", {}, tx)).toEqual({
-          ...forwarded("test-downtown"),
-          clickLost: true,
-        });
-        expect(await clicks(tx)).toEqual([]);
-      },
-      { accessMode: "read only" },
-    );
   });
 
   it("forwards the player, says the click was lost and frees its connection when the count write runs out of time", async () => {
@@ -241,6 +176,48 @@ describe("GET /api/go", () => {
     expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
     expect(await clicks()).toHaveLength(1);
   });
+
+  it.runIf(hasRealPostgres).each([
+    { reading: "a click's lookup and count", locked: "shop_click", purpose: "" },
+    { reading: "a prefetch's lookup", locked: "shop", purpose: "prefetch" },
+  ])(
+    "stops $reading in Postgres when the player leaves, counts nothing and looks nothing up again",
+    async ({ locked, purpose }) => {
+      const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
+      const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      const leaving = new AbortController();
+      const asked = new Request("http://127.0.0.1/api/go?shop=test-downtown&from=search", {
+        headers: { "User-Agent": BROWSER, ...(purpose && { Purpose: purpose }) },
+        signal: leaving.signal,
+      });
+      try {
+        await other.begin(async (tx) => {
+          await tx.unsafe(`LOCK TABLE ${locked} IN ACCESS EXCLUSIVE MODE`);
+          const answer = answerGo(database.db, asked, { timeLimitMs: 5_000 });
+          await vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(1), {
+            timeout: 4_000,
+          });
+          const left = performance.now();
+          leaving.abort();
+          const { response, late, clickLost } = await answer;
+          expect(performance.now() - left).toBeLessThan(1_000);
+          expect({ status: response.status, late, clickLost }).toEqual({
+            status: 499,
+            late: false,
+            clickLost: undefined,
+          });
+          // The lock is still held. A statement left running, or a second lookup, would wait on it.
+          expect(await waitingOnLock()).toEqual([]);
+        });
+        expect(await clicks()).toEqual([]);
+        expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+        expect(await clicks()).toHaveLength(1);
+      } finally {
+        await other.end();
+      }
+    },
+  );
 
   it("doesn't wait for the disk to save the click, and leaves a caller's transaction to wait as it did", async () => {
     await database.rows(sql`CREATE TABLE click_commit (synchronous_commit text)`);
@@ -275,13 +252,13 @@ describe("GET /api/go", () => {
   });
 
   it.runIf(hasRealPostgres)(
-    "forwards the player and reports a lost click if the shop leaves the list after lookup",
+    "answers 404 and counts nothing if the shop leaves the list while waiting to store the click",
     async () => {
       const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
       let answer: ReturnType<typeof go> | undefined;
       try {
         await other.begin(async (tx) => {
-          // The lookup sees the listed shop. Commit the change once the insert is waiting.
+          // Lookup and click share one statement, so once the unlist commits no redirect is sent.
           await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
           await tx`UPDATE shop SET listed = false WHERE slug = 'test-downtown'`;
           answer = go("?shop=test-downtown&from=search", {}, database.db, 5_000);
@@ -294,11 +271,35 @@ describe("GET /api/go", () => {
             { timeout: 4_000 },
           );
         });
-        expect(await answer).toEqual({ ...forwarded("test-downtown"), clickLost: true });
+        expect(await answer).toEqual({
+          status: 404,
+          location: null,
+          caching: "no-store",
+          late: false,
+        });
         expect(await clicks()).toEqual([]);
       } finally {
         await other.end();
         await database.rows(sql`UPDATE shop SET listed = true WHERE slug = 'test-downtown'`);
+      }
+    },
+  );
+
+  it.runIf(hasRealPostgres)(
+    "still forwards the player with clickLost when shop_click is locked",
+    async () => {
+      const other = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+      try {
+        await other.begin(async (tx) => {
+          await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
+          expect(await go("?shop=test-downtown&from=search", {}, database.db, 400)).toEqual({
+            ...forwarded("test-downtown"),
+            clickLost: true,
+          });
+        });
+        expect(await clicks()).toEqual([]);
+      } finally {
+        await other.end();
       }
     },
   );

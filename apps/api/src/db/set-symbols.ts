@@ -49,6 +49,14 @@ export function readWantedSymbols(db: Db, { force }: { force: boolean }): Promis
   );
 }
 
+// Bumped whenever an in-process import updates existing symbols so any cached versioned SVG
+// in this process re-reads Postgres and returns no-cache for superseded ?v= addresses.
+let symbolCacheGeneration = 0;
+
+export function setSymbolCacheGeneration(): number {
+  return symbolCacheGeneration;
+}
+
 export async function saveSetSymbols(tx: Db): Promise<{ added: number; changed: number }> {
   const staging = sql.identifier(SET_SYMBOL_STAGING.symbols.name);
   const saved = await rows<{ added: boolean }>(
@@ -59,7 +67,9 @@ export async function saveSetSymbols(tx: Db): Promise<{ added: number; changed: 
         RETURNING xmax = 0 AS added`,
   );
   const added = saved.filter((row) => row.added).length;
-  return { added, changed: saved.length - added };
+  const changed = saved.length - added;
+  if (changed > 0) symbolCacheGeneration++;
+  return { added, changed };
 }
 
 export async function readSetSymbol(

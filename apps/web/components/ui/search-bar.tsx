@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 import { Button } from "./button";
 
 type SearchBarProps = {
@@ -9,17 +9,33 @@ type SearchBarProps = {
   keep?: Record<string, string>;
   /** Why this search can't run. */
   error?: string;
+  /** Marks the field invalid when a refusal alert streams in separately via `alert`. */
+  invalid?: boolean;
+  /** Shared ID linking the field to a streamed refusal alert. */
+  errorId?: string;
+  /** Streamed refusal alert rendered below the field. */
+  alert?: ReactNode;
 };
 
-export function SearchBar({ action, query = "", keep = {}, error }: SearchBarProps) {
-  const errorId = useId();
+export function SearchBar({
+  action,
+  query = "",
+  keep = {},
+  error,
+  invalid,
+  errorId: givenErrorId,
+  alert,
+}: SearchBarProps) {
+  const generatedId = useId();
+  const errorId = givenErrorId ?? generatedId;
+  const isInvalid = Boolean(error || invalid);
   return (
     <form action={action} role="search" className="grid gap-2">
       {Object.entries(keep).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
       <div
-        className={`flex gap-1 rounded-control border bg-surface-raised p-1 outline-offset-2 outline-border-strong has-[input:focus-visible]:outline-2 ${error ? "border-danger" : "border-border-strong"}`}
+        className={`flex gap-1 rounded-control border bg-surface-raised p-1 outline-offset-2 outline-border-strong has-[input:focus-visible]:outline-2 has-[~[role=alert]]:border-danger ${isInvalid ? "border-danger" : "border-border-strong"}`}
       >
         <input
           key={query}
@@ -27,8 +43,8 @@ export function SearchBar({ action, query = "", keep = {}, error }: SearchBarPro
           name="q"
           defaultValue={query}
           aria-label="Card search"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
+          aria-invalid={isInvalid ? true : undefined}
+          aria-describedby={isInvalid ? errorId : undefined}
           placeholder="Search for a card"
           autoCapitalize="none"
           autoComplete="off"
@@ -45,6 +61,7 @@ export function SearchBar({ action, query = "", keep = {}, error }: SearchBarPro
           {error}
         </p>
       )}
+      {alert}
     </form>
   );
 }

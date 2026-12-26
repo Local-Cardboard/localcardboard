@@ -318,8 +318,8 @@ describe.runIf(hasRealPostgres)("a test file that mocks a module test/db.ts impo
   const FILES = {
     "mocks the client": `
       import { expect, it, vi } from "vitest";
-      import * as client from "@/db/client";
-      vi.mock("@/db/client", () => ({ connectForImport: vi.fn(), getDb: vi.fn(), closeDbs: vi.fn() }));
+      import * as client from "@/db/import-client";
+      vi.mock("@/db/import-client", () => ({ connectForImport: vi.fn() }));
       it("has its mock", () => expect(vi.isMockFunction(client.connectForImport)).toBe(true));`,
     "mocks the staging tables": `
       import { expect, it, vi } from "vitest";

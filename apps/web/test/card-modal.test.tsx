@@ -1,12 +1,14 @@
 import type { CardFound, PrintingShop, StockLine } from "@localcardboard/contracts";
+import { Profiler } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import { sampleCard } from "../app/card-details/samples";
-import { MarketPrices } from "../components/ui/card-modal/card-info";
+import { sampleCard, sampleContacts } from "../app/card-details/samples";
+import { CardText, ManaCost, MarketPrices } from "../components/ui/card-modal/card-info";
 import {
   type CardDetails,
   type CardModalProps,
   CardProvider,
+  useCardFace,
 } from "../components/ui/card-modal/context";
 import {
   filterOptions,
@@ -15,8 +17,10 @@ import {
   NO_FILTERS,
   summary,
 } from "../components/ui/card-modal/listings";
+import { Printings } from "../components/ui/card-modal/printings";
 import { Shops } from "../components/ui/card-modal/shops";
 import { askApi } from "./ask-api";
+import { draw, found, openCardOnce } from "./tiny-browser";
 
 beforeEach(() => vi.stubGlobal("localStorage", { getItem: () => null }));
 
@@ -93,7 +97,7 @@ it("shows an unknown market price for a shop's finish that the printing doesn't 
   chosen.mockRestore();
   expect(text).toContain("Market price, nonfoil $— Price unknown");
   expect(text).not.toMatch(/doesn’t come in|9\.99|TCGplayer/);
-  expect(text).toContain("Near Mint, nonfoil");
+  expect(text).toContain("Moderately Played, nonfoil");
   expect(text).toContain("$1.50");
 
   // The shop still has that copy while another filter hides it.
@@ -205,4 +209,158 @@ it("names every language a card can be printed in, in Chrome too", () => {
   });
   const languages = askApi("scryfall/languages", "api.scryfallLanguages") as string[];
   expect(languages.filter((code) => label("language", code) === code)).toEqual([]);
+});
+
+it("mounts folded shop listings only when expanded and keeps action/price triggers lightweight", async () => {
+  const details = bolt();
+  const page = await draw(
+    <CardProvider
+      details={details}
+      printings={details.printings}
+      printing={details.printing.scryfallId}
+      status="ready"
+      contacts={sampleContacts}
+      link="/"
+      onRetry={() => {}}
+      onPrintingChange={() => {}}
+      onClose={() => {}}
+    >
+      <Shops />
+    </CardProvider>,
+  );
+  onTestFinished(page.close);
+
+  // Folded multi-listing shop (Lantern Games) doesn't mount hidden Listing rows until toggled open.
+  expect(page.page.textContent).not.toContain("Near Mint, nonfoil");
+  expect(page.page.textContent).toContain("3 listings · In stock");
+
+  // Shop actions render a plain menu button with ARIA state before any Menu popup is opened.
+  const more = page.page.all().find((el) => {
+    const props = el.props as Record<string, unknown>;
+    return el.tagName === "BUTTON" && props["aria-label"] === "More for Lantern Games";
+  });
+  const moreProps = more?.props as Record<string, unknown> | undefined;
+  expect(moreProps?.["aria-haspopup"]).toBe("menu");
+  expect(moreProps?.["aria-expanded"]).toBe(false);
+
+  // Expanding Lantern Games' fold mounts its listings on demand.
+  const fold = page.page.all().find((el) => el.tagName === "DETAILS")!;
+  (fold as unknown as { open: boolean }).open = true;
+  (fold.props.onToggle as unknown as (event: { currentTarget: { open: boolean } }) => void)({
+    currentTarget: { open: true },
+  });
+  await page.wait();
+  expect(page.page.textContent).toContain("Near Mint, nonfoil");
+  expect(page.page.textContent).toContain("Lightly Played, foil");
+  expect(page.page.textContent).toContain("Damaged, nonfoil");
+});
+
+it("isolates double-faced card flips and shop contact updates from unrelated subtrees", async () => {
+  const base = bolt();
+  const urls = {
+    thumb: "https://img.test/t",
+    grid: "https://img.test/g",
+    display: "https://img.test/d",
+  };
+  const details: CardDetails = {
+    ...base,
+    printing: {
+      ...base.printing,
+      images: [
+        { face: 0, name: "Front", urls },
+        { face: 1, name: "Back", urls },
+      ],
+    },
+    faces: [
+      { ...base.card, name: "Front", artist: "A", flavorText: null },
+      { ...base.card, name: "Back", artist: "B", flavorText: null },
+    ] as unknown as CardFound["faces"],
+  };
+
+  let shopsRenders = 0;
+  let marketRenders = 0;
+  let turnFace: (() => void) | undefined;
+  const TurnBridge = () => {
+    turnFace = useCardFace().turn;
+    return null;
+  };
+
+  const page = await draw(
+    <CardProvider
+      details={details}
+      printings={details.printings}
+      printing={details.printing.scryfallId}
+      status="ready"
+      contacts={sampleContacts}
+      link="/"
+      onRetry={() => {}}
+      onPrintingChange={() => {}}
+      onClose={() => {}}
+    >
+      <TurnBridge />
+      <ManaCost />
+      <Printings>
+        <CardText className="" />
+      </Printings>
+      <Profiler
+        id="market"
+        onRender={() => {
+          marketRenders++;
+        }}
+      >
+        <MarketPrices />
+      </Profiler>
+      <Profiler
+        id="shops"
+        onRender={() => {
+          shopsRenders++;
+        }}
+      >
+        <Shops />
+      </Profiler>
+    </CardProvider>,
+  );
+  onTestFinished(page.close);
+
+  expect(shopsRenders).toBe(1);
+  expect(marketRenders).toBe(1);
+  expect(page.page.textContent).toContain("Front");
+
+  turnFace!();
+  await page.wait();
+  expect(page.page.textContent).toContain("Back");
+  // Neither Shops nor MarketPrices subscribes to CardFaceContext, so neither re-renders on flip.
+  expect(shopsRenders).toBe(1);
+  expect(marketRenders).toBe(1);
+});
+
+it("resolves scroll settle in O(1) layout reads across many printings", async () => {
+  const ids = Array.from({ length: 144 }, (_, i) => `p-${i}`);
+  const page = await openCardOnce("/?card=bolt&printing=p-0", { strip: true });
+  page.asked[0]!.answer(found("p-0", ids));
+  await page.wait();
+
+  const strip = page.strip();
+  let offsetLeftReads = 0;
+  const proto = Object.getPrototypeOf(strip) as Record<string, unknown>;
+  const desc = Object.getOwnPropertyDescriptor(proto, "offsetLeft")!;
+  Object.defineProperty(proto, "offsetLeft", {
+    configurable: true,
+    get() {
+      offsetLeftReads++;
+      return desc.get!.call(this);
+    },
+  });
+  onTestFinished(() => {
+    Object.defineProperty(proto, "offsetLeft", desc);
+  });
+
+  strip.props.onTouchStart!();
+  strip.scrollLeft = 72 * strip.clientWidth;
+  offsetLeftReads = 0;
+  strip.props.onScroll!();
+  await page.wait(120);
+
+  expect(page.shown().printing).toBe("p-72");
+  expect(offsetLeftReads).toBeLessThanOrEqual(8);
 });

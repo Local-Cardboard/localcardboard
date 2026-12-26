@@ -1,6 +1,6 @@
 import { longSearchDb } from "@/db/client";
 import { goPath } from "@/db/go-endpoint";
-import { DeadlineExceeded, lostConnection, type Db } from "@/db/query";
+import { DeadlineExceeded, isAborted, lostConnection, type Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import type { SearchResponse } from "@/lib/contract";
 import { countsSearchVisitors, getSearchDaemon } from "@/lib/env";
@@ -144,6 +144,7 @@ export async function answerSearch(
 ): Promise<Answer> {
   const asked = readRequest(new URL(request.url).searchParams);
   if ("error" in asked) return refuse({ refusal: "bad-request", message: asked.error });
+  if (request.signal.aborted) return busyAnswer();
   const started = performance.now();
   const read = readText(asked.text);
   const long = "reading" in read && isLongSearch(read.reading);
@@ -193,6 +194,15 @@ async function lookUp(
 ) {
   if (turn) turn.searching = true;
   let postgres = false;
+  // Cancel the shared lookup only once every player waiting for it has left.
+  const groupCancel = new AbortController();
+  const checkCallers = () => {
+    if (callers.every((c) => c.signal.aborted)) groupCancel.abort();
+  };
+  for (const c of callers) {
+    if (!c.signal.aborted) c.signal.addEventListener("abort", checkCallers, { once: true });
+  }
+  checkCallers();
   let nextRead = parsed;
   const read = (ms: number) => {
     const pass = nextRead;
@@ -209,19 +219,27 @@ async function lookUp(
         postgres = true;
         return undefined;
       },
+      groupCancel.signal,
       pass,
     );
   };
   try {
     return await read(deadline - performance.now());
   } catch (error) {
+    if (isAborted(error)) return "busy" as const;
     if (!lostConnection(error)) throw error;
     // A player who left can no longer extend the group's time or cause a retry.
     const retryBy = Math.max(...callers.map((c) => (c.signal.aborted ? 0 : c.deadline)));
     const remaining = retryBy - performance.now();
     if (remaining <= 0) throw error;
-    return await read(remaining);
+    try {
+      return await read(remaining);
+    } catch (retryError) {
+      if (isAborted(retryError)) return "busy" as const;
+      throw retryError;
+    }
   } finally {
+    for (const c of callers) c.signal.removeEventListener("abort", checkCallers);
     // Count this search off Postgres first. The last one to leave it makes room for more.
     if (postgres) {
       slots.postgres--;
@@ -234,7 +252,7 @@ async function lookUp(
 
 interface SharedRead {
   deadline: number;
-  result: Promise<SearchResult | "full">;
+  result: Promise<SearchResult | "full" | "busy">;
 }
 
 async function answerBy(read: SharedRead, deadline: number) {

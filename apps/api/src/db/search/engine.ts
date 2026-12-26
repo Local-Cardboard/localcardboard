@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
 import { joinableMarketPrice, printingMarketPrice } from "@/db/prices";
 import {
+  AbortedError,
   causeWithCode,
   isTimedOut,
   readsBefore,
@@ -35,14 +36,14 @@ import {
 } from "./copies";
 import { copyWords } from "./copy-words";
 import { searchWithDaemon } from "./daemon-search";
-import { extrasCondition } from "./extras";
+import { extrasCheck, extrasCondition } from "./extras";
 import { isWords } from "./is-words";
 import { nameWords, requiresNameFragment, suggestCorrection, type DidYouMean } from "./names";
 import { resultOrder, type ResultOrder } from "./order";
 import { printingNicknameWords } from "./printing-nicknames";
 import { printingWords } from "./printing-words";
 import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
-import { picksByMarketPrice, representativeOrder } from "./representative";
+import { picksByDefault, picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
 import { termPattern } from "./sql-helpers";
 import { cardTaggings, tagWords } from "./tags";
@@ -122,10 +123,12 @@ export async function searchWithTimeLimit<Refused = never>(
   request: SearchRequest,
   timeLimitMs: number,
   beforePostgres?: () => Refused | undefined,
+  signal?: AbortSignal,
   parsed?: ReadText,
 ): Promise<SearchResult | Refused> {
+  if (signal?.aborted) throw new AbortedError();
   const deadline = performance.now() + timeLimitMs;
-  const read = readsBefore(db, deadline);
+  const read = readsBefore(db, deadline, undefined, signal);
   const { text, area, page = 1, pageSize = DEFAULT_PAGE_SIZE, includeUnstocked } = request;
   const context: SearchContext = { hiddenTags: request.hiddenTags ?? hiddenTagIds(), area };
   if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
@@ -139,7 +142,7 @@ export async function searchWithTimeLimit<Refused = never>(
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
   const asked = { text, area, page, pageSize, includeUnstocked, read: parsed };
-  const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline);
+  const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline, signal);
   if (fromDaemon) return fromDaemon;
 
   const refused = beforePostgres?.();
@@ -181,11 +184,17 @@ export async function searchWithTimeLimit<Refused = never>(
       );
     });
     const { prepared, found } = checksTables
-      ? await readSnapshot(db, deadline, lookUp)
+      ? await readSnapshot(db, deadline, lookUp, signal)
       : await lookUp(read);
     if (!found) return prepared;
     const didYouMean = foundNothing(found)
-      ? await suggestionIfInTime(read, prepared.reading.root!, prepared.extras, text)
+      ? await suggestionIfInTime(
+          read,
+          prepared.reading.root!,
+          prepared.extras,
+          text,
+          prepared.defaultExtras,
+        )
       : undefined;
     return {
       ok: true,
@@ -219,10 +228,19 @@ async function prepareSearch(
     const warnings = warningsFor(reading, kept);
     const filter = searchedPart(reading, displayOptions, warnings);
     if ("ok" in filter) return filter;
-    const order = resultOrder(displayOptions.order, displayOptions.direction);
+    const order = resultOrder(
+      displayOptions.order,
+      displayOptions.direction,
+      displayOptions.unique,
+    );
     const preference = displayOptions.prefer ?? order.pick;
 
-    const match = { ...context, narrowedByName: requiresNameFragment(filter) };
+    const match = {
+      ...context,
+      narrowedByName: requiresNameFragment(filter) || Boolean(context.oneCard),
+    };
+    const extraTerms = displayOptions.extrasShown ? true : extrasCheck(filter);
+    const defaultExtras = extraTerms !== true && extraTerms.length === 0;
     const extras = displayOptions.extrasShown
       ? sql`true`
       : extrasCondition(filter, match.narrowedByName);
@@ -238,6 +256,7 @@ async function prepareSearch(
       displayOptions,
       reading,
       extras,
+      defaultExtras,
       taggings: cardTaggings(reading.terms, context),
       warnings,
     };
@@ -256,9 +275,10 @@ async function suggestionIfInTime(
   typed: Part,
   extras: SQL,
   text: string,
+  defaultExtras: boolean,
 ): Promise<DidYouMean | undefined> {
   try {
-    return await suggestCorrection(read, typed, extras, text);
+    return await suggestCorrection(read, typed, extras, text, defaultExtras);
   } catch (error) {
     if (!isTimedOut(error)) throw error;
     return undefined;
@@ -465,10 +485,15 @@ async function findCards(
   // and ran past the time limit.
   const pricesPick = unique !== "prints" && picksByMarketPrice(preference);
   const pricesMatching = pricesPick || (order.marketPrice && unique === "prints");
+  const includeDefault = unique !== "cards" || picksByDefault(preference);
   const matching = matchingAndFitting(
     pricesPick || order.marketPrice
-      ? { ...fitting, orderColumns: sql`${fitting.orderColumns}, ${cardPrinting.finishes}` }
-      : fitting,
+      ? {
+          ...fitting,
+          orderColumns: sql`${fitting.orderColumns}, ${cardPrinting.finishes}`,
+          includeDefault,
+        }
+      : { ...fitting, includeDefault },
   );
   const matchingPrice = joinableMarketPrice(
     { scryfallId: sql`matching.scryfall_id`, finishes: sql`matching.finishes` },

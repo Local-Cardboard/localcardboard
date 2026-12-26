@@ -6,8 +6,8 @@ import {
   type ImportSource,
   type RunOutcome,
 } from "@/db/import-run";
-import { drainRows, toRows, type ImportDb, type Stager } from "@/db/staging";
-import { applyTags, TAG_STAGING, type TagCounts } from "@/db/tags";
+import { drainRows, type ImportDb, type Stager } from "@/db/staging";
+import { applyTags, stageTags, TAG_STAGING, type TagCounts } from "@/db/tags";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import type { OddRecord } from "@/lib/odd-records";
 import { fetchBulkListing } from "./api";
@@ -41,10 +41,7 @@ function tagReader(kind: TagKind, client: HttpClient) {
         const path = join(folder, basename(new URL(file.uri).pathname));
         await client.download(file.uri, path, { bytes: file.listing.compressed_size });
         const tags = readTags(kind, path, tally);
-        await stage(
-          TAG_STAGING.tags,
-          toRows(tags, (tag) => [tag.id, JSON.stringify(tag)]),
-        );
+        await stageTags(stage, tags);
       }),
   };
 }

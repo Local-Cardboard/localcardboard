@@ -357,6 +357,39 @@ export function mightGiveType(printing: { faceTildeOracleText: SQLWrapper }): SQ
   return sql`(${sql.join(faces, sql` OR `)})`;
 }
 
+// Highest stat value across the card and its first two faces (shapes.ts restricts stats to
+// those two faces, so face_power/face_toughness/face_loyalty always have three entries).
+export function maxStat(stats: SQLWrapper): SQL {
+  return sql`GREATEST((${stats})[1], (${stats})[2], (${stats})[3])`;
+}
+
+// A mode line in a card's rules text: a bullet, Spree's + cost, or any number of paw prints.
+// Joining the faces into one regex keeps the top-level operator `~` (so Postgres estimates
+// ~0.5% selectivity instead of 97% for five OR'd COALESCE expressions) while staying non-null.
+const MODE_LINE = String.raw`(^|\n)(•|\+ \{|(\{P\})+ —)`;
+
+export function isModal(printing: { faceFullOracleText: SQLWrapper }): SQL {
+  const faces = Array.from({ length: MOST_FACES }, (_, number) => {
+    const index = sql.raw(String(number + 1));
+    return sql`COALESCE((${printing.faceFullOracleText})[${index}], '')`;
+  });
+  return sql`((${sql.join(faces, sql` || E'\\n' || `)}) ~ '${sql.raw(MODE_LINE)}')`;
+}
+
+// A face mana cost that isn't in canonical single-generic-first form: a numeric symbol after
+// another symbol ({X}{1}{B}, {1}{1}, {2}{C}{C}{C}{2}), a leading zero ({01}), or {0} beside
+// another symbol ({0}{W}). Only ~173 paper printings match, so exact m= queries with one
+// symbol kind combine the face_mana_cost GIN index with this tiny partial index.
+const NON_CANONICAL_MANA_COST = String.raw`(\}[^\x1f]*\{[0-9]+\}|\{0[0-9]+\}|\{0\}\{|\}\{0\})`;
+
+export function hasNonCanonicalManaCost(printing: { faceManaCost: SQLWrapper }): SQL {
+  const faces = Array.from({ length: MOST_FACES }, (_, number) => {
+    const face = sql.raw(String(number));
+    return sql`COALESCE(${printing.faceManaCost}->>${face}, '')`;
+  });
+  return sql`((${sql.join(faces, sql` || E'\\x1f' || `)}) ~ '${sql.raw(NON_CANONICAL_MANA_COST)}')`;
+}
+
 // The importer skips unchanged Scryfall objects. Change lookup formulas in a
 // migration so Postgres recomputes the generated columns for existing rows too.
 export const cardPrinting = pgTable(
@@ -641,6 +674,47 @@ export const cardPrinting = pgTable(
         table.missingSince,
       )
       .where(sql`(${table.legalities}->>'vintage') = 'not_legal'`),
+    index("card_printing_high_rarity_idx")
+      .on(table.rarity)
+      .where(sql`${table.rarity} IN ('mythic', 'special', 'bonus')`),
+    // Non-partial expression indexes so Postgres reads their histograms for selectivity
+    // estimation (selfuncs.c skips expression-index stats on partial indexes).
+    index("card_printing_max_power_idx").on(sql`(${maxStat(table.facePower)})`),
+    index("card_printing_max_toughness_idx").on(sql`(${maxStat(table.faceToughness)})`),
+    index("card_printing_max_loyalty_idx").on(sql`(${maxStat(table.faceLoyalty)})`),
+    index("card_printing_face_mana_cost_idx").using("gin", table.faceManaCost),
+    index("card_printing_non_canonical_mana_cost_idx")
+      .on(table.scryfallId)
+      .where(hasNonCanonicalManaCost(table)),
+    index("card_printing_multi_artist_idx")
+      .on(table.artistCount)
+      .where(sql`${table.artistCount} >= 2`),
+    index("card_printing_collector_digits_idx").on(table.collectorDigits),
+    index("card_printing_released_at_idx").on(table.releasedAt),
+    index("card_printing_modal_idx").on(table.scryfallId).where(isModal(table)),
+    index("card_printing_edhrec_rank_idx")
+      .on(table.edhrecRank)
+      .where(sql`${table.edhrecRank} IS NOT NULL`),
+    index("card_printing_promo_types_idx").using("gin", table.promoTypes),
+    index("card_printing_frame_effects_idx").using("gin", table.frameEffects),
+    index("card_printing_non_2015_frame_idx")
+      .on(table.frame)
+      .where(sql`${table.frame} <> '2015'`),
+    index("card_printing_variation_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.variation}`),
+    index("card_printing_oversized_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.oversized}`),
+    index("card_printing_textless_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.textless}`),
+    index("card_printing_game_changer_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.gameChanger}`),
+    index("card_printing_reserved_idx")
+      .on(table.scryfallId)
+      .where(sql`${table.reserved}`),
   ],
 );
 
@@ -746,6 +820,18 @@ export const digitalPrinting = pgTable(
   },
   (table) => [index("digital_printing_oracle_id_idx").on(table.oracleId)],
 );
+
+// Hash of the Scryfall card-file line and set-code override that last produced each
+// paper printing, plus its tally metadata, so unchanged printings skip validation and
+// staging on later runs. Kept beside card_printing so backfilling or refreshing hashes
+// never rewrites card_printing's packed heap pages or its 17 GIN and B-tree indexes.
+export const cardPrintingHash = pgTable("card_printing_hash", {
+  scryfallId: uuid("scryfall_id")
+    .primaryKey()
+    .references(() => cardPrinting.scryfallId, { onDelete: "cascade" }),
+  setId: uuid("set_id").notNull(),
+  sourceHash: text("source_hash").notNull(),
+});
 
 // The types in Scryfall's type catalogs (/catalog/card-types, supertypes, creature-types
 // and the rest), which t: matches only whole: t:land doesn't find a Lander, t:legend
@@ -925,6 +1011,11 @@ export const stockLine = pgTable(
     scryfallId: uuid("scryfall_id")
       .notNull()
       .references(() => cardPrinting.scryfallId),
+    // Denormalized COALESCE(oracle_id, scryfall_id) from card_printing so deck checks read
+    // each shop's cards directly without fanning out through every printing. Kept nullable
+    // in DDL so an older API during rollout or rollback can insert without it while triggers
+    // keep it populated.
+    cardKey: uuid("card_key"),
     finish: text().$type<Finish>().notNull(),
     condition: text().$type<Condition>().notNull(),
     lang: text().notNull(),
@@ -939,6 +1030,12 @@ export const stockLine = pgTable(
       columns: [table.shopId, table.scryfallId, table.finish, table.condition, table.lang],
     }),
     index("stock_line_scryfall_id_idx").on(table.scryfallId),
+    index("stock_line_in_stock_shop_price_idx")
+      .on(table.shopPrice)
+      .where(sql`${table.inStock} AND ${table.shopPrice} IS NOT NULL`),
+    index("stock_line_shop_card_key_in_stock_idx")
+      .on(table.shopId, table.cardKey, table.shopPrice.asc().nullsLast())
+      .where(sql`${table.inStock} AND ${table.cardKey} IS NOT NULL`),
     check("stock_line_finish", sql`${table.finish} IN (${finishList})`),
     check("stock_line_condition", sql`${table.condition} IN (${conditionList})`),
     check("stock_line_lang", sql`${table.lang} IN (${languageList})`),

@@ -2,12 +2,12 @@
 
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import type { StockCoverage, StockLine } from "@localcardboard/contracts";
-import { type ReactNode, useId, useState } from "react";
+import type { PrintingShop, StockCoverage, StockLine } from "@localcardboard/contracts";
+import { memo, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../button";
 import { NoPrice } from "../shop-prices";
 import { Caret, Fold, textLink } from "./card-info";
-import { type ShopContact, useCard } from "./context";
+import { type ShopContact, useCardContacts, useCardSelection, useCardShops } from "./context";
 import {
   age,
   type FilterName,
@@ -27,7 +27,7 @@ const item =
 const rule = "not-first:border-t not-first:border-content-on-shops/14";
 
 function FilterMenu({ name, title }: { name: FilterName; title: string }) {
-  const { options, filters, toggle } = useCard();
+  const { options, filters, toggle } = useCardShops();
   const count = filters[name].length;
   if (options[name].length === 0) return null;
   return (
@@ -63,8 +63,9 @@ function FilterMenu({ name, title }: { name: FilterName; title: string }) {
   );
 }
 
-function Toolbar() {
-  const { current, filters, filtering, toggle, clear, sort, setSort, shops } = useCard();
+const Toolbar = memo(function Toolbar() {
+  const { current } = useCardSelection();
+  const { filters, filtering, toggle, clear, sort, setSort, shops } = useCardShops();
   const id = useId();
   const near = current?.shops.some(({ distanceMiles }) => distanceMiles !== undefined);
   const sorts: Record<Sort, string> = {
@@ -133,46 +134,135 @@ function Toolbar() {
       )}
     </div>
   );
-}
+});
 
 const CONFIRM = "Contact the shop to confirm the current price.";
 
-function ListingPrice({ price }: { price: string | null }) {
+/** Mounts the Base UI Popover only while the player inspects this unknown price. */
+function UnknownPrice({ confirmId }: { confirmId: string }) {
   const [open, setOpen] = useState(false);
-  const id = useId();
-  if (price !== null) return <span className="font-semibold tabular-nums">${price}</span>;
+  const [mounted, setMounted] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const skipClick = useRef(false);
+
+  useEffect(
+    () => () => {
+      clearTimeout(hoverTimer.current);
+      clearTimeout(closeTimer.current);
+    },
+    [],
+  );
+
+  const show = () => {
+    clearTimeout(hoverTimer.current);
+    clearTimeout(closeTimer.current);
+    setMounted(true);
+    setOpen(true);
+  };
+  const hide = () => {
+    clearTimeout(hoverTimer.current);
+    clearTimeout(closeTimer.current);
+    setOpen(false);
+  };
+  const hideSoon = () => {
+    clearTimeout(hoverTimer.current);
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => setOpen(false), 100);
+  };
+
   return (
-    <Popover.Root open={open} onOpenChange={(next) => setOpen(next)}>
-      <Popover.Trigger
-        openOnHover
-        delay={150}
-        aria-describedby={id}
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        aria-describedby={confirmId}
+        aria-expanded={open}
+        onPointerEnter={(event) => {
+          if (event.pointerType === "touch") return;
+          clearTimeout(closeTimer.current);
+          clearTimeout(hoverTimer.current);
+          hoverTimer.current = setTimeout(show, 150);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === "touch") return;
+          hideSoon();
+        }}
+        onPointerDown={() => {
+          if (!open) skipClick.current = false;
+        }}
+        onClick={() => {
+          if (skipClick.current) {
+            skipClick.current = false;
+            return;
+          }
+          if (open) hide();
+          else show();
+        }}
         // Hover and tap open it already. This adds keyboard focus.
         onFocus={(event) => {
-          if (event.currentTarget.matches(":focus-visible")) setOpen(true);
+          if (event.currentTarget.matches(":focus-visible")) show();
         }}
-        onBlur={() => setOpen(false)}
+        onBlur={hide}
         className="relative cursor-help text-content-on-shops-secondary underline decoration-dotted underline-offset-4 before:absolute before:-inset-y-2.5 before:end-0 before:-start-6"
       >
         <NoPrice />
-      </Popover.Trigger>
-      <span id={id} hidden>
-        {CONFIRM}
-      </span>
-      <Popover.Portal>
-        <Popover.Positioner sideOffset={6} align="end">
-          <Popover.Popup initialFocus={false} finalFocus={false} className={popup}>
-            <Popover.Description className="max-w-64 px-3 py-2 text-label">
-              {CONFIRM}
-            </Popover.Description>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+      </button>
+      {mounted && (
+        <Popover.Root
+          open={open}
+          onOpenChange={(next, details) => {
+            if (!next && details.reason === "outside-press") {
+              const target = details.event?.target;
+              if (target instanceof Node && trigger.current?.contains(target)) {
+                skipClick.current = true;
+              }
+            }
+            setOpen(next);
+          }}
+          onOpenChangeComplete={(next) => {
+            if (!next) setMounted(false);
+          }}
+        >
+          <Popover.Portal>
+            <Popover.Positioner anchor={trigger} sideOffset={6} align="end">
+              <Popover.Popup
+                initialFocus={false}
+                finalFocus={false}
+                onPointerEnter={() => clearTimeout(closeTimer.current)}
+                onPointerLeave={(event) => {
+                  if (event.pointerType === "touch") return;
+                  hideSoon();
+                }}
+                className={popup}
+              >
+                <Popover.Description className="max-w-64 px-3 py-2 text-label">
+                  {CONFIRM}
+                </Popover.Description>
+              </Popover.Popup>
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+    </>
   );
 }
 
-function Listing({ line, className = "" }: { line: StockLine; className?: string }) {
+function ListingPrice({ price, confirmId }: { price: string | null; confirmId: string }) {
+  if (price !== null) return <span className="font-semibold tabular-nums">${price}</span>;
+  return <UnknownPrice confirmId={confirmId} />;
+}
+
+function Listing({
+  line,
+  confirmId,
+  className = "",
+}: {
+  line: StockLine;
+  confirmId: string;
+  className?: string;
+}) {
   const { condition, finish, language, quantity, shopPrice, madeUp } = line;
   return (
     <li className={`flex items-start justify-between gap-3 pt-2 pe-2 ${className}`}>
@@ -186,27 +276,50 @@ function Listing({ line, className = "" }: { line: StockLine; className?: string
           {madeUp && " · Made-up stock"}
         </p>
       </div>
-      <ListingPrice price={shopPrice} />
+      <ListingPrice price={shopPrice} confirmId={confirmId} />
     </li>
   );
 }
 
-/** Holds its space from the start, so names don't move when the contacts arrive. */
-function ShopActions({ shop, contact }: { shop: string; contact?: ShopContact }) {
-  if (!contact) return <span className="size-11 shrink-0" />;
+function ShopListings({ lines, confirmId }: { lines: StockLine[]; confirmId: string }) {
+  return (
+    <ul>
+      {lines.map((line) => (
+        <Listing
+          key={`${line.finish} ${line.condition} ${line.language}`}
+          line={line}
+          confirmId={confirmId}
+          className="border-t border-content-on-shops/14 pb-2"
+        />
+      ))}
+    </ul>
+  );
+}
+
+function ShopActionsMenu({
+  id,
+  shop,
+  contact,
+  anchor,
+  open,
+  onOpenChange,
+  onOpenChangeComplete,
+}: {
+  id: string;
+  shop: string;
+  contact: ShopContact;
+  anchor: RefObject<HTMLButtonElement | null>;
+  open: boolean;
+  onOpenChange: (next: boolean, details: Menu.Root.ChangeEventDetails) => void;
+  onOpenChangeComplete: (next: boolean) => void;
+}) {
   const { phone, address } = contact;
   const directions = new URLSearchParams({ api: "1", destination: `${shop}, ${address}` });
   return (
-    <Menu.Root>
-      <Menu.Trigger
-        aria-label={`More for ${shop}`}
-        className="-my-1 grid size-11 shrink-0 cursor-pointer place-content-center rounded-control text-label transition-colors duration-feedback ease-feedback hover:bg-content-on-shops/10 data-popup-open:bg-content-on-shops/10"
-      >
-        <span aria-hidden="true">•••</span>
-      </Menu.Trigger>
+    <Menu.Root open={open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
       <Menu.Portal>
-        <Menu.Positioner sideOffset={2} align="end">
-          <Menu.Popup className={popup}>
+        <Menu.Positioner anchor={anchor} sideOffset={2} align="end">
+          <Menu.Popup id={id} aria-label={`More for ${shop}`} finalFocus={anchor} className={popup}>
             <Menu.LinkItem
               href={`https://www.google.com/maps/dir/?${directions}`}
               target="_blank"
@@ -227,89 +340,178 @@ function ShopActions({ shop, contact }: { shop: string; contact?: ShopContact })
   );
 }
 
+/** Mounts the Base UI Menu only when the player opens this shop's actions. */
+const ShopActionsButton = memo(function ShopActionsButton({
+  shop,
+  contact,
+}: {
+  shop: string;
+  contact: ShopContact;
+}) {
+  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const skipClick = useRef(false);
+  const menuId = useId();
+
+  const openMenu = () => {
+    setMounted(true);
+    setOpen(true);
+  };
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        aria-label={`More for ${shop}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        data-popup-open={open ? "" : undefined}
+        onPointerDown={() => {
+          if (!open) skipClick.current = false;
+        }}
+        onClick={() => {
+          if (skipClick.current) {
+            skipClick.current = false;
+            return;
+          }
+          if (open) setOpen(false);
+          else openMenu();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            openMenu();
+          }
+        }}
+        className="-my-1 grid size-11 shrink-0 cursor-pointer place-content-center rounded-control text-label transition-colors duration-feedback ease-feedback hover:bg-content-on-shops/10 data-popup-open:bg-content-on-shops/10"
+      >
+        <span aria-hidden="true">•••</span>
+      </button>
+      {mounted && (
+        <ShopActionsMenu
+          id={menuId}
+          shop={shop}
+          contact={contact}
+          anchor={trigger}
+          open={open}
+          onOpenChange={(next, details) => {
+            if (!next && details.reason === "outside-press") {
+              const target = details.event?.target;
+              if (target instanceof Node && trigger.current?.contains(target)) {
+                skipClick.current = true;
+              }
+            }
+            setOpen(next);
+          }}
+          onOpenChangeComplete={(next) => {
+            if (!next) setMounted(false);
+          }}
+        />
+      )}
+    </>
+  );
+});
+
+/** Holds its space from the start, so names don't move when the contacts arrive. */
+function ShopActions({ slug, shop }: { slug: string; shop: string }) {
+  const contacts = useCardContacts();
+  const contact = contacts?.[slug];
+  if (!contact) return <span className="size-11 shrink-0" />;
+  return <ShopActionsButton shop={shop} contact={contact} />;
+}
+
 const OPEN = { open: "Open now", closed: "Closed now", unknown: "Hours unknown" };
 
-function ShopList() {
-  const { shops, contacts } = useCard();
+const ShopRow = memo(function ShopRow({
+  shop,
+  confirmId,
+}: {
+  shop: PrintingShop;
+  confirmId: string;
+}) {
+  const { slug, name, distanceMiles, openNow, goPath, lines } = shop;
+  const { count, range, unpriced } = summary(lines);
   return (
-    <ul className={area}>
-      {shops.map((shop) => {
-        const { slug, name, distanceMiles, openNow, goPath, lines } = shop;
-        const { count, range, unpriced } = summary(lines);
-        return (
-          <li key={slug} className={`py-3 ps-4 pe-2 ${rule}`}>
-            <div className="flex items-start gap-2">
-              <div className="min-w-0 grow">
-                {goPath ? (
-                  // A plain link, so nothing prefetches it. The API counts every visit as a click.
-                  <a
-                    href={goPath}
-                    className={`relative font-semibold before:absolute before:-inset-x-1 before:-inset-y-3 ${textLink}`}
-                  >
-                    {name}
-                  </a>
-                ) : (
-                  <span className="font-semibold">{name}</span>
+    <li className={`py-3 ps-4 pe-2 ${rule}`}>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 grow">
+          {goPath ? (
+            // A plain link, so nothing prefetches it. The API counts every visit as a click.
+            <a
+              href={goPath}
+              className={`relative font-semibold before:absolute before:-inset-x-1 before:-inset-y-3 ${textLink}`}
+            >
+              {name}
+            </a>
+          ) : (
+            <span className="font-semibold">{name}</span>
+          )}
+          <p className="text-label text-content-on-shops-secondary tabular-nums">
+            {distanceMiles !== undefined && `${distanceMiles.toFixed(1)} mi · `}
+            {OPEN[openNow]} · Reported {age(reported(shop))}
+          </p>
+        </div>
+        <ShopActions slug={slug} shop={name} />
+      </div>
+      {lines.length === 1 ? (
+        <ul>
+          <Listing line={lines[0]!} confirmId={confirmId} />
+        </ul>
+      ) : (
+        <Fold
+          title={
+            <>
+              <span className="min-w-0 grow">
+                {count}
+                {lines.some(({ madeUp }) => madeUp) && (
+                  <span className="block text-label text-content-on-shops-secondary">
+                    Includes made-up stock
+                  </span>
                 )}
-                <p className="text-label text-content-on-shops-secondary tabular-nums">
-                  {distanceMiles !== undefined && `${distanceMiles.toFixed(1)} mi · `}
-                  {OPEN[openNow]} · Reported {age(reported(shop))}
-                </p>
-              </div>
-              <ShopActions shop={name} contact={contacts?.[slug]} />
-            </div>
-            {lines.length === 1 ? (
-              <ul>
-                {lines.map((line) => (
-                  <Listing key={slug} line={line} />
-                ))}
-              </ul>
-            ) : (
-              <Fold
-                title={
-                  <>
-                    <span className="min-w-0 grow">
-                      {count}
-                      {lines.some(({ madeUp }) => madeUp) && (
-                        <span className="block text-label text-content-on-shops-secondary">
-                          Includes made-up stock
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-end tabular-nums">
-                      {range ? (
-                        <span className="font-semibold">{range}</span>
-                      ) : (
-                        <span className="text-content-on-shops-secondary">
-                          <NoPrice />
-                        </span>
-                      )}
-                      {unpriced && (
-                        <span className="block text-label text-content-on-shops-secondary">
-                          {unpriced}
-                        </span>
-                      )}
-                    </span>
-                  </>
-                }
-              >
-                <ul>
-                  {lines.map((line) => (
-                    <Listing
-                      key={`${line.finish} ${line.condition} ${line.language}`}
-                      line={line}
-                      className="border-t border-content-on-shops/14 pb-2"
-                    />
-                  ))}
-                </ul>
-              </Fold>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+              </span>
+              <span className="text-end tabular-nums">
+                {range ? (
+                  <span className="font-semibold">{range}</span>
+                ) : (
+                  <span className="text-content-on-shops-secondary">
+                    <NoPrice />
+                  </span>
+                )}
+                {unpriced && (
+                  <span className="block text-label text-content-on-shops-secondary">
+                    {unpriced}
+                  </span>
+                )}
+              </span>
+            </>
+          }
+        >
+          <ShopListings lines={lines} confirmId={confirmId} />
+        </Fold>
+      )}
+    </li>
   );
-}
+});
+
+const ShopList = memo(function ShopList() {
+  const { shops } = useCardShops();
+  const confirmId = useId();
+  return (
+    <>
+      <span id={confirmId} hidden>
+        {CONFIRM}
+      </span>
+      <ul className={area}>
+        {shops.map((shop) => (
+          <ShopRow key={shop.slug} shop={shop} confirmId={confirmId} />
+        ))}
+      </ul>
+    </>
+  );
+});
 
 function Notice({ children }: { children: ReactNode }) {
   return (
@@ -336,7 +538,8 @@ function coverageNote({ status, countedShops, shopsWithArrivals }: StockCoverage
 
 /** Nothing to list. Says why, and offers the quickest way on. */
 function Nobody() {
-  const { current, clear, printings, printing, onPrintingChange } = useCard();
+  const { current, printings, printing, onPrintingChange } = useCardSelection();
+  const { clear } = useCardShops();
   if (current && current.shops.length > 0) {
     return (
       <Notice>
@@ -363,8 +566,9 @@ function Nobody() {
   );
 }
 
-export function Shops() {
-  const { current, status, message, onRetry, shops } = useCard();
+export const Shops = memo(function Shops() {
+  const { current, status, message, onRetry } = useCardSelection();
+  const { shops } = useCardShops();
   return (
     <section aria-label="Shops" className="grid min-w-0 content-start gap-4">
       {current ? (
@@ -388,4 +592,4 @@ export function Shops() {
       )}
     </section>
   );
-}
+});
