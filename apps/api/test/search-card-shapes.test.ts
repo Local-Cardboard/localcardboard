@@ -33,22 +33,11 @@ describe("is:frenchvanilla", () => {
     // protection from red"), Igneous Pouncer ("Swampcycling {2}, mountaincycling {2}") and
     // Bloodbraid Challenger ("Escape—{3}{R}{G}, Exile three other cards …"); is:frenchvanilla
     // -t:creature and is:frenchvanilla t:land find nothing, and is:frenchvanilla -is:vanilla
-    // gives all 1,089.
+    // gives all 1,089. It leaves out Black Knight ("Protection from white" on its own line),
+    // Arcbound Worker ("Modular 1"), Bayou Dragonfly ("Flying; swampwalk"), Boros Recruit (a
+    // line of hybrid reminder text), Geyser Leaper ("Waterbend {4}: …"), Yue ("Waterbend {5},
+    // {T}: …"), Djinn of Fool's Fall ("Plot {3}{U}") and Mulldrifter.
     expect(await names("is:frenchvanilla")).toEqual(FRENCH_VANILLA);
-  });
-
-  it("leaves out a line that goes on in another way after its keyword", async () => {
-    // Scryfall leaves out Black Knight ("Protection from white" on its own line), Arcbound
-    // Worker ("Modular 1"), Bayou Dragonfly ("Flying; swampwalk"), Boros Recruit (a line of
-    // hybrid reminder text), Geyser Leaper ("Waterbend {4}: …"), Yue ("Waterbend {5}, {T}: …"),
-    // Djinn of Fool's Fall ("Plot {3}{U}") and Mulldrifter.
-    const found = await names("is:frenchvanilla");
-    for (const card of [
-      ...["Black Knight", "Arcbound Worker", "Bayou Dragonfly", "Boros Recruit", "Geyser Leaper"],
-      ...[YUE, "Djinn of Fool's Fall", "Mulldrifter", "Grizzly Bears"],
-    ]) {
-      expect(found).not.toContain(card);
-    }
   });
 });
 

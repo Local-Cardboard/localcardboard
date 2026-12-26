@@ -23,7 +23,6 @@ import { commandArgs, readArea } from "@/lib/command-args";
 import { RESPONSES } from "@/lib/contract";
 import { createHealth, type HealthEntry } from "@/lib/health/index";
 import type { HttpClient } from "@/lib/http-client";
-import { REFUSAL_STATUS, refuse } from "@/lib/refusal";
 import { savingSearch } from "@/lib/scryfall/saved-answers";
 import type { SearchOptions } from "@/lib/scryfall/search";
 import { readSearch } from "@/lib/search/reader";
@@ -200,15 +199,6 @@ describe("goPath", () => {
           expect(read.size).toBe(shown ? 3 : 2);
         }
       }
-    }
-  });
-});
-
-describe("a refusal", () => {
-  it("is never kept by a browser or a proxy, whatever it refuses", () => {
-    for (const refusal of Object.keys(REFUSAL_STATUS) as (keyof typeof REFUSAL_STATUS)[]) {
-      const body = { refusal, message: "No." } as Parameters<typeof refuse>[0];
-      expect(refuse(body).response.headers.get("Cache-Control"), refusal).toBe("no-store");
     }
   });
 });

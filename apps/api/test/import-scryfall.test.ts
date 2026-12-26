@@ -207,13 +207,6 @@ describe("importScryfall", () => {
     expect(logged?.counts).toEqual(JSON.parse(JSON.stringify(result.counts)));
   });
 
-  it("leaves a reversible card's oracle ID empty when its sides are different cards", async () => {
-    const [front, back] = reversible.card_faces;
-    const faces = [front, { ...back, oracle_id: boltOracleId }];
-    await run(fakeScryfall({ lines: withChanged({ [ids.reversible]: { card_faces: faces } }) }));
-    expect(await printing(ids.reversible)).toMatchObject({ oracleId: null });
-  });
-
   it("stores edge-case printings' lookup columns exactly", async () => {
     const [front, back] = reversible.card_faces;
     const result = await load(

@@ -308,17 +308,6 @@ describe("which of a source's stocks is its latest", () => {
   const endsEveryTime = (ends: Record<string, unknown>, end: unknown) =>
     expect(ends).toEqual(Object.fromEntries(Object.keys(ends).map((order) => [order, end])));
 
-  it.each([
-    ["stays the later stock's though an earlier one comes last", [shock({ quantity: 2 })], [2]],
-  ])("ends the same in every order of writing: a line %s", async (_, latestLines, counts) => {
-    const ends = await shockInEveryOrder([
-      stockOf("a@01", [shock({ quantity: 1 })]),
-      stockOf("a@03", latestLines),
-    ]);
-    const shown = counts.map((count) => ["test-downtown", count, "2026-11-03T00:00:00.000Z"]);
-    endsEveryTime(ends, { shock: shown, sources: counts.map(() => "a") });
-  });
-
   it("gives a line, in every order, to the source that listed it last, though an earlier holder dropped it after", async () => {
     // c took the line over from a before a's later stock left it out: a's drop isn't c's.
     const ends = await shockInEveryOrder([

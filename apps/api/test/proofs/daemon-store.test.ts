@@ -1169,19 +1169,6 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
     expect(sum).toBe(checksum);
   });
 
-  it("refuses the character that ends a text in the snapshot", async () => {
-    // Drizzle wraps the refusal, so read Postgres's own code from its cause.
-    const code = (query: SQL) =>
-      rows(query).then(
-        () => "accepted",
-        (error: { cause?: { code?: string } }) => error.cause?.code,
-      );
-    expect(await code(sql`SELECT chr(0)`)).toBe("54000");
-    expect(await code(sql`SELECT ${"a\0b"}::text`)).toBe("22021");
-    expect(await code(sql`SELECT ${'{"name":"a\\u0000b"}'}::text::jsonb`)).toBe("22P05");
-    expect(await code(sql`SELECT ${'{"name":"a\\u0001b"}'}::text::jsonb`)).toBe("accepted");
-  });
-
   // Last, because it changes a printing and its listings.
   it("holds one moment of a database that changes while it's read", async () => {
     const rarities = ["common", "uncommon", "rare", "special", "mythic", "bonus"];

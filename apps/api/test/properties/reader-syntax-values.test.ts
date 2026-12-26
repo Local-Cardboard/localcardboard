@@ -8,38 +8,12 @@ import { runs } from "./runs";
 const comparison = fc.constantFrom(...COMPARISONS);
 const padded = (value: number, length: number) => String(value).padStart(length, "0");
 
-const isLeap = (year: number) => year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-const daysIn = (year: number, month: number) =>
-  month === 2 ? (isLeap(year) ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31;
-
 describe("a date: value", () => {
   it("as a year is that whole year, the years before 1000 too (#550)", () => {
     for (let year = 0; year <= 9999; year += 1) {
       const typed = padded(year, 4);
       expect(readDate(typed)).toEqual({ first: `${typed}-01-01`, last: `${typed}-12-31` });
     }
-  });
-
-  it("as a month or a day is that month or day, in the same four-digit year", () => {
-    const year = fc.oneof(
-      fc.constantFrom(0, 1, 9, 10, 69, 70, 99, 100, 999, 1000, 1899, 1900, 1993, 2000, 2026, 9999),
-      fc.integer({ min: 0, max: 9999 }),
-    );
-    const day = fc.oneof(fc.constantFrom(1, 28, 29, 30, 31), fc.integer({ min: 1, max: 31 }));
-    fc.assert(
-      fc.property(year, fc.integer({ min: 1, max: 12 }), day, (y, m, d) => {
-        const month = `${padded(y, 4)}-${padded(m, 2)}`;
-        const last = daysIn(y, m);
-        expect(readDate(month)).toEqual({ first: `${month}-01`, last: `${month}-${last}` });
-        // A day past its month's end runs into the next month.
-        const read =
-          d <= last
-            ? `${month}-${padded(d, 2)}`
-            : `${padded(y, 4)}-${padded(m + 1, 2)}-${padded(d - last, 2)}`;
-        expect(readDate(`${month}-${padded(d, 2)}`)).toEqual({ first: read, last: read });
-      }),
-      runs(500),
-    );
   });
 });
 

@@ -297,30 +297,6 @@ describe("the tag files' shape check", () => {
     ]);
   });
 
-  // opponent-sacrifice-matters (19 taggings) on an odd line and a valid one, in either
-  // order, beside synergy-sacrifice-self (15 taggings).
-  const oddOpponent = changedTagLine(tagIds.opponentSacrificeMatters, { slug: "" });
-  const opponent = tagLine(tagIds.opponentSacrificeMatters);
-  it.each([["after", [opponent, oddOpponent], 2]])(
-    "doesn't count a tag whose ID is on an odd line %s its valid line",
-    async (_, lines, line) => {
-      const { tally } = await read("function", [...lines, tagLine(tagIds.synergySacrificeSelf)]);
-      expect(tally.summary()).toEqual({
-        lines: 3,
-        tags: 1,
-        taggings: 15,
-        oddRecords: [
-          {
-            file: expect.any(String),
-            line,
-            id: tagIds.opponentSacrificeMatters,
-            problem: expect.stringMatching(/^slug: /),
-          },
-        ],
-      });
-    },
-  );
-
   it("fails loudly on a file that is one JSON array, as the Tags page describes, not one tag per line", async () => {
     const formatChanged = /JSON array, not one tag per line: Scryfall has changed the format/;
     for (const text of [

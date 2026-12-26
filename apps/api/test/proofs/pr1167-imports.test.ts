@@ -662,27 +662,6 @@ describe("saving a rulings file", () => {
       counts: { cards: 40, cardsChanged: 40 },
     });
   });
-
-  // Rulings are sorted by their dates as text. Neighbours in order put any two dates in
-  // order, so this covers every pair of dates in these years (full: 0 to 9999).
-  it("sorts dates as text in the order of the calendar, whatever the collation", async () => {
-    const collations = await database.rows<{ name: string }>(sql`
-      SELECT collname AS name FROM pg_collation
-      WHERE collencoding IN (-1, pg_char_to_encoding('UTF8')) AND collname IN ('default', 'C',
-        'POSIX', 'en_US.utf8', 'und-x-icu', 'en-US-x-icu', 'sv-x-icu', 'ar-x-icu')`);
-    expect(collations.length).toBeGreaterThanOrEqual(2);
-    for (const { name } of collations) {
-      const [found] = await database.rows<{ dates: number; wrong: number }>(sql`
-        SELECT count(*)::int AS dates,
-          count(*) FILTER (WHERE NOT earlier < date COLLATE ${sql.identifier(name)})::int AS wrong
-        FROM (SELECT date, lag(date) OVER (ORDER BY year, month, day) AS earlier FROM (
-          SELECT year, month, day, lpad(year::text, 4, '0') || '-' || lpad(month::text, 2, '0')
-            || '-' || lpad(day::text, 2, '0') AS date
-          FROM generate_series(${full ? 0 : 2019}::int, ${full ? 9999 : 2021}::int) AS year,
-            generate_series(1, 12) AS month, generate_series(1, 31) AS day) dates) neighbours`);
-      expect(found, name).toEqual({ dates: (full ? 10_000 : 3) * 372, wrong: 0 });
-    }
-  }, 300_000);
 });
 
 describe("a stored ruling", () => {

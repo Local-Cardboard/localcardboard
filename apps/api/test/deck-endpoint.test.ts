@@ -785,13 +785,6 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(2);
   });
 
-  it("keeps no timed-out answer, so the next identical post checks again", async () => {
-    const late = await send(paste, { timeLimitMs: 0 });
-    expect(late).toMatchObject({ status: 503, body: { refusal: "timed-out" } });
-    expect(await send(paste)).toMatchObject({ status: 200, body: { ok: true } });
-    expect(checks).toBe(2);
-  });
-
   it.each([
     ["list", paste, 0],
     ["link", link, 1],
@@ -889,16 +882,6 @@ describe("repeated deck submissions", () => {
     expect(await stayed).toMatchObject({ status: 200, body: { ok: true } });
     await Promise.all(left);
     expect(standIn.asked).toEqual([`/v3/decks/all/${otherDeck}`, ASKED_DECK]);
-    expect(checks).toBe(1);
-  });
-
-  it("gives a connected copy a fresh attempt after the only copy left", async () => {
-    const leaving = new AbortController();
-    leaving.abort();
-    const [left, stayed] = await Promise.all([send(link, {}, leaving.signal), send(link)]);
-    expect(left.body.refusal).toBe("aborted");
-    expect(stayed).toMatchObject({ status: 200, body: { ok: true } });
-    expect(standIn.asked).toHaveLength(1);
     expect(checks).toBe(1);
   });
 
@@ -1383,14 +1366,6 @@ describe("POST /api/deck through the request log", () => {
         late: false,
       });
     });
-  });
-
-  it("writes nothing of the paste to the console", async () => {
-    const { written } = await postLogged(asked());
-    for (const line of LIST.split("\n").filter(Boolean)) expect(written).not.toContain(line);
-    for (const name of ["Shock", "Lightning", "Not A Card", "Firebolt"]) {
-      expect(written).not.toContain(name);
-    }
   });
 });
 

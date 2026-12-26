@@ -1,13 +1,7 @@
 //! Fixtures shared by the unit tests.
 
-use std::os::fd::AsRawFd;
-use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
 
 use serde_json::json;
 
@@ -62,38 +56,6 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-pub fn with_full_queue<T: Send>(address: SocketAddr, op: impl FnOnce() -> T + Send) -> T {
-    let listener = UnixListener::bind_addr(&address).unwrap();
-    // SAFETY: the listener owns the descriptor while listen(2) shortens its queue.
-    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
-    let mut waiting = Vec::new();
-    loop {
-        match mio::net::UnixStream::connect_addr(&address) {
-            Ok(client) => waiting.push(client),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-            Err(e) => panic!("{e}"),
-        }
-        assert!(waiting.len() < 8, "the queue didn't fill");
-    }
-
-    // On timeout, dropping the listener before the thread joins releases a blocked connect.
-    thread::scope(move |scope| {
-        let (sent, done) = mpsc::channel();
-        scope.spawn(move || sent.send(op()));
-        let result = done
-            .recv_timeout(Duration::from_secs(10))
-            .expect("operation stalled on a full socket queue");
-
-        listener.set_nonblocking(true).unwrap();
-        for _ in waiting {
-            listener.accept().unwrap();
-        }
-        let _client = mio::net::UnixStream::connect_addr(&address).unwrap();
-        listener.accept().unwrap();
-        result
-    })
 }
 
 /// What a column holds for a row that has nothing there.

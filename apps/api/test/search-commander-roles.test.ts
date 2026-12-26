@@ -61,23 +61,9 @@ describe("is:commander", () => {
   it("finds the legendary creatures and Vehicles, Backgrounds and cards that say so", async () => {
     // As on Scryfall: Backgrounds, Vehicles and Spacecraft with power and toughness, and
     // planeswalkers that say "~ can be your commander" or are creatures off the
-    // battlefield.
+    // battlefield. It reads the front face, and leaves out meld results and cards banned in
+    // Commander, but not those legal nowhere (Acornelia).
     expect(await names("is:commander")).toEqual(COMMANDERS);
-  });
-
-  it("reads the front face, and leaves out meld results", async () => {
-    // As on Scryfall.
-    const commanders = await names("is:commander");
-    expect(commanders).toContain(JACE);
-    expect(commanders).not.toContain("Brisela, Voice of Nightmares");
-    expect(commanders).not.toContain("Teferi, Hero of Dominaria");
-  });
-
-  it("leaves out cards banned in Commander, but not those legal nowhere", async () => {
-    // As on Scryfall.
-    const commanders = await names("is:commander");
-    expect(commanders).not.toContain("Griselbrand");
-    expect(commanders).toContain(ACORNELIA);
   });
 });
 

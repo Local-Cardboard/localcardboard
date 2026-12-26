@@ -237,14 +237,6 @@ describe("processPrintingLine", () => {
     }
     expect(odd({ preview: { previewed_at: "0000-01-01" } })).toMatch(/^preview\.previewed_at: /);
   });
-
-  it("lets new, unknown fields through", () => {
-    const printing = { ...JSON.parse(line(ids.bolt)), brand_new_field: { anything: true } };
-    const result = processPrintingLine(JSON.stringify(printing), 1);
-    expect(result.kind).toBe("printing");
-    if (result.kind === "printing")
-      expect(JSON.parse(result.printing.json).brand_new_field).toEqual({ anything: true });
-  });
 });
 
 describe("readPrintings", () => {

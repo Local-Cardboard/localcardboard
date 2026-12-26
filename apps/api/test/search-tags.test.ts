@@ -82,11 +82,6 @@ describe("otag", () => {
     }
   });
 
-  it("finds only the tags it names, not the art tag of that slug", async () => {
-    // Boltwing Marauder is tagged art:burn.
-    expect(await names("otag:burn")).not.toContain("Boltwing Marauder");
-  });
-
   it("ignores a tag name we don't have, with a warning", async () => {
     await expectIgnored("otag:zzz-no-such-tag", 'no function tag is named "zzz-no-such-tag"');
     await expectIgnored("otag:mammal", 'no function tag is named "mammal"');

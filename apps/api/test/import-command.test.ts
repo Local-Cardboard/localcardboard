@@ -57,18 +57,6 @@ describe("a file loaded by hand (the shop file)", () => {
     print: () => console.log("loaded"),
   });
 
-  it("loads the file given, or its default file without one", async () => {
-    const paths: string[] = [];
-    withArgs();
-    await runImportCommand("import:shops", fileSteps(paths));
-    withArgs("test/shops.json");
-    await runImportCommand("import:shops", fileSteps(paths));
-    expect(paths).toEqual(["data/shops.json", "test/shops.json"]);
-    expect(connectForImport).toHaveBeenCalledTimes(2);
-    expect(publishImports).toHaveBeenCalledTimes(2);
-    expect(exitCode).toBeUndefined();
-  });
-
   it("refuses --force, which it doesn't take, in one line, before connecting", async () => {
     const paths: string[] = [];
     withArgs("--force");

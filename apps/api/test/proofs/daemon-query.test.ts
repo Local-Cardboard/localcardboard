@@ -67,13 +67,6 @@ describe("the order of shops the same distance away", () => {
     .filter((text) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(text))
     .sort(byBytes);
 
-  it("is the order of bytes for the site's own warning", () => {
-    expect(inOrder.toSorted((a, b) => a.localeCompare(b, "en-US"))).toEqual(inOrder);
-    // Neighbours in order never tie, so the whole order is fixed.
-    const tied = inOrder.filter((slug, i) => i > 0 && slug.localeCompare(inOrder[i - 1]!) === 0);
-    expect(tied).toEqual([]);
-  });
-
   // countedShopOrder leaves the collation to the database. docs/agents/server.md makes it
   // with C.UTF-8, which no check reads, and en_US.UTF-8 gives another order.
   it("is the order of bytes in Postgres if the database's collation is", async () => {

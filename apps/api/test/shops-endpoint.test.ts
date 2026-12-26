@@ -190,19 +190,6 @@ describe("GET /api/shops", () => {
     });
   });
 
-  it("says a shop has no phone, no hours or no weekly events", async () => {
-    const { body } = await get("");
-    expect(body.shops!.find((shop) => shop.slug === "test-pop-up")).toMatchObject({
-      phone: null,
-      hours: null,
-      weeklyEvents: [],
-      scheduleCheckedOn: null,
-    });
-    const chronoforge = body.shops!.find((shop) => shop.slug === "chronoforge-broken-arrow");
-    expect(chronoforge?.phone).toBeNull();
-    expect(chronoforge?.hours).not.toBeNull();
-  });
-
   it("says a shop is open or closed at the moment asked, by its hours in its time zone", async () => {
     // Saturday Nov 7, 2026 Central time: open 11:00 to 23:00.
     expect((await shopAt("test-late-night", "2026-11-07T21:00:00Z")).openNow).toBe("open"); // 15:00

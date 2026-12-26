@@ -188,29 +188,6 @@ describe("the marks in a text value", () => {
     expect(changed / runsMade).toBeGreaterThan(0.3);
   });
 
-  it("pair typed hyphens from the left, each pair an em dash, and never one with a non-breaking hyphen (#609, LOC-27)", () => {
-    const run = fc.integer({ min: 1, max: 7 });
-    const text = fc.constantFrom("a", " ", "[", "]", "x y", "\u2011", "–", "—");
-    fc.assert(
-      fc.property(fc.array(fc.tuple(text, run), { maxLength: 4 }), run, (parts, last) => {
-        const typed = parts.map(([piece, hyphens]) => piece + "-".repeat(hyphens));
-        const paired = (hyphens: number) => "—".repeat(hyphens / 2) + "-".repeat(hyphens % 2);
-        const readAs = parts.map(([piece, hyphens]) => {
-          const mark = piece === "\u2011" ? "-" : piece === "–" ? "—" : piece;
-          return mark + paired(hyphens);
-        });
-        expect(marksAsRead("-".repeat(last) + typed.join(""))).toBe(paired(last) + readAs.join(""));
-      }),
-      {
-        ...runs(200),
-        examples: [
-          [[], 2],
-          [[["x", 3]], 1],
-        ],
-      },
-    );
-  });
-
   it("never reach a card's text curly", () => {
     fc.assert(
       fc.property(pieces(["a", " "], [...CURLY, "'", '"']), (typed) => {

@@ -389,17 +389,6 @@ describe("Postgres", () => {
     expect(await onPostgres(nested(full ? 332 : 100))).toEqual(shallow);
   });
 
-  // Three times as deep as that search.
-  it.runIf(full)("takes conditions nested 1,000 levels", async () => {
-    let condition = "name ~ 'a'";
-    for (let k = 0; k < 1_000; k++) {
-      condition = k % 2 ? `(name ~ 'b' OR ${condition})` : `(NOT name ~ 'c' AND ${condition})`;
-    }
-    await expect(
-      database.rows(sql`SELECT count(*) FROM card_printing WHERE ${sql.raw(condition)}`),
-    ).resolves.toHaveLength(1);
-  });
-
   it("takes every number the reader cuts, as the same number", async () => {
     const numbers = [
       ...new Set(

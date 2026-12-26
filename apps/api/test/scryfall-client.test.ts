@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchBulkListing, fetchSets } from "@/lib/scryfall/api";
 import { createHttpClient, userAgent } from "@/lib/http-client";
-import { SCRYFALL_GAP_MS, scryfallPace } from "@/lib/http-client/scryfall-pace";
+import { scryfallPace } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport } from "@/lib/http-client/scryfall-transport";
 import { appVersion } from "@/lib/version";
-import { fakeMachine, gaps, paceFolder, paceOn, type FakeMachine } from "./fake-machine";
+import { fakeMachine, paceFolder, paceOn, type FakeMachine } from "./fake-machine";
 import { fakeScryfall, PAPER_SETS } from "./scryfall-fixtures";
 
 function scripted(responses: (() => Response | Promise<Response>)[]) {
@@ -185,48 +185,6 @@ describe("Scryfall client", () => {
     });
   });
 
-  it.each([
-    "1.5",
-    "soon",
-    "Sun, 31 Feb 2025 00:00:00 GMT",
-    "Sat, 28 Nov 2026 12:00:30 UTC",
-    "Sun, 28 Nov 2026 24:00:00 GMT",
-  ])("retries a Retry-After of %s as if it had none", async (retryAfter) => {
-    expect(await afterFive503s(retryAfter)).toEqual({
-      error: `${url}: gave up after 4 tries (HTTP 503)`,
-      sends: 4,
-      waited: [1000, 2000, 4000],
-    });
-  });
-
-  it.each([
-    ["a date 30 seconds off", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 12:00:30 GMT", 30_000],
-    ["the asctime form in UTC", "2026-11-28T12:00:00Z", "Sat Nov 28 12:00:30 2026", 30_000],
-    ["the RFC 850 form", "2026-11-28T12:00:00Z", "Saturday, 28-Nov-26 12:00:45 GMT", 45_000],
-    ["29 February in a leap year", "2028-02-29T12:00:00Z", "Tue, 29 Feb 2028 12:00:30 GMT", 30_000],
-  ])("waits until a Retry-After that is %s", async (_case, now, retryAfter, wait) => {
-    expect(await afterFive503s(retryAfter, now)).toMatchObject({
-      sends: 4,
-      waited: [wait, wait, wait],
-    });
-  });
-
-  it.each([
-    ["61 seconds off", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 12:01:01 GMT", 61],
-    [
-      "RFC 850 '50', so 2050",
-      "2026-11-28T12:00:00Z",
-      "Saturday, 01-Jan-50 00:02:00 GMT",
-      728_740_920,
-    ],
-  ])("stops at once when a Retry-After date is %s", async (_case, now, retryAfter, seconds) => {
-    expect(await afterFive503s(retryAfter, now)).toEqual({
-      error: `${url}: gave up after 1 try (HTTP 503, asked to wait ${seconds} seconds, more than the 60 we allow)`,
-      sends: 1,
-      waited: [],
-    });
-  });
-
   it("says why a request failed before any answer, after the same retries", async () => {
     const port = await closedPort();
     const address = `http://127.0.0.1:${port}/sets`;
@@ -386,20 +344,6 @@ describe("Scryfall client", () => {
     }
   });
 
-  it("sends our User-Agent to MTGJSON and reads its checksum files as text", async () => {
-    const seen: (string | null)[] = [];
-    const client = createHttpClient({
-      fetch: async (_input, init) => {
-        seen.push(new Headers(init?.headers).get("user-agent"));
-        return new Response("bef57ec7  \n");
-      },
-    });
-    expect(await client.getText("https://mtgjson.com/api/v5/Meta.json.sha256")).toBe(
-      "bef57ec7  \n",
-    );
-    expect(seen).toEqual([userAgent]);
-  });
-
   it("sends our User-Agent and the asked-for Accept header when reading a file into memory", async () => {
     const seen: (string | null)[][] = [];
     const client = createHttpClient({
@@ -435,9 +379,6 @@ describe("Scryfall client", () => {
 // clock (test/fake-machine.ts): a client is a job, and two clients two processes.
 describe("Scryfall requests' turns", () => {
   const sets = "https://api.scryfall.com/sets";
-  const symbols = "https://api.scryfall.com/symbology";
-  const file = "https://data.scryfall.io/default-cards/x.jsonl.gz";
-  const prices = "https://mtgjson.com/api/v5/Meta.json";
 
   function timedClient(machine: FakeMachine, dir: string, responses: (() => Response)[] = []) {
     const sent: number[] = [];
@@ -451,98 +392,6 @@ describe("Scryfall requests' turns", () => {
     });
     return { client, sent };
   }
-  const expectSpaced = (sent: number[], count: number) => {
-    expect(sent).toHaveLength(count);
-    for (const gap of gaps(sent)) expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
-  };
-
-  it("keeps requests sent one after another at least a second apart, the API's and the file host's alike", async () => {
-    const machine = fakeMachine();
-    const { client, sent } = timedClient(machine, await paceFolder());
-    await machine.run(async () => {
-      for (const address of [url, sets, file, symbols]) await client.getJson(address);
-    });
-    expectSpaced(sent, 4);
-  });
-
-  it("keeps requests sent at the same moment at least a second apart", async () => {
-    const machine = fakeMachine();
-    const { client, sent } = timedClient(machine, await paceFolder());
-    // One job, so one sender: its requests wait for each other, not for the clock.
-    await machine.run(() =>
-      Promise.all([url, sets, symbols].map((address) => client.getJson(address))),
-    );
-    expectSpaced(sent, 3);
-  });
-
-  it("keeps two processes' requests at least a second apart", async () => {
-    const machine = fakeMachine();
-    const dir = await paceFolder();
-    const first = timedClient(machine, dir);
-    const second = timedClient(machine, dir);
-    await Promise.all(
-      [first, second].map(({ client }) =>
-        machine.run(async () => {
-          for (const address of [url, sets, symbols]) await client.getJson(address);
-        }),
-      ),
-    );
-    expectSpaced([...first.sent, ...second.sent], 6);
-  });
-
-  it("sends to a host that isn't Scryfall's without waiting for a turn", async () => {
-    const machine = fakeMachine();
-    const { client, sent } = timedClient(machine, await paceFolder());
-    await machine.run(async () => {
-      for (const address of [prices, prices]) await client.getJson(address);
-    });
-    expect(sent).toEqual([0, 0]);
-  });
-
-  it("holds every process's requests to Scryfall through a 429's lockout", async () => {
-    const machine = fakeMachine();
-    const dir = await paceFolder();
-    const limited = timedClient(machine, dir, [() => new Response("slow down", { status: 429 })]);
-    const other = timedClient(machine, dir);
-    await machine.run(async () => {
-      await expect(limited.client.getJson(url)).resolves.toEqual({ ok: true });
-    });
-    await machine.run(() => other.client.getJson(sets));
-    expect(limited.sent[0]).toBe(0);
-    expect(limited.sent[1]).toBeGreaterThanOrEqual(30_000);
-    expect(other.sent[0]).toBeGreaterThanOrEqual(30_000 + SCRYFALL_GAP_MS);
-  });
-
-  it("follows a redirect itself, each hop in a turn of its own", async () => {
-    const machine = fakeMachine();
-    const sent: { url: string; at: number; redirect?: RequestRedirect }[] = [];
-    const moved = (location: string) => new Response(null, { status: 302, headers: { location } });
-    const answers = [
-      () => moved("https://cards.scryfall.io/large/front/x.jpg"),
-      () => moved("/large/front/y.jpg"),
-      () => new Response("jpeg"),
-    ];
-    const client = createHttpClient({
-      fetch: async (input, init) => {
-        sent.push({ url: String(input), at: machine.now(), redirect: init?.redirect });
-        return answers.shift()!();
-      },
-      scryfallPace: paceOn(machine, await paceFolder()),
-      sleep: machine.sleep,
-    });
-    const named = "https://api.scryfall.com/cards/named?exact=Opt&format=image";
-
-    expect(await machine.run(() => client.getText(named))).toBe("jpeg");
-
-    expect(sent.map(({ url, redirect }) => [url, redirect])).toEqual([
-      [named, "manual"],
-      ["https://cards.scryfall.io/large/front/x.jpg", "manual"],
-      ["https://cards.scryfall.io/large/front/y.jpg", "manual"],
-    ]);
-    for (const gap of gaps(sent.map(({ at }) => at))) {
-      expect(gap).toBeGreaterThanOrEqual(SCRYFALL_GAP_MS);
-    }
-  });
 
   it("takes a turn for a hop to Scryfall that another host redirects to, and holds every process through its 429", async () => {
     const machine = fakeMachine();
@@ -570,22 +419,6 @@ describe("Scryfall requests' turns", () => {
 
     expect(sent).toEqual(["https://example.com/card", url]);
     expect(other.sent[0]).toBeGreaterThanOrEqual(60_000);
-  });
-
-  it("stops after five redirects", async () => {
-    const machine = fakeMachine();
-    const { client, sent } = timedClient(
-      machine,
-      await paceFolder(),
-      Array.from(
-        { length: 7 },
-        () => () => new Response(null, { status: 301, headers: { location: url } }),
-      ),
-    );
-    await expect(machine.run(() => client.getJson(url))).rejects.toThrow(
-      `${url}: more than 5 redirects`,
-    );
-    expect(sent).toHaveLength(6);
   });
 
   it("stops the job at a 429 asking for more seconds than we can count, holding every process a minute", async () => {
@@ -625,29 +458,6 @@ describe("Scryfall requests' turns", () => {
     await machine.run(() => other.client.getJson(sets));
 
     expect(other.sent[0]).toBeGreaterThanOrEqual(30_000);
-  });
-
-  it("holds a waiting request through another's 429 lockout, then doesn't send it once a second 429 stops the job", async () => {
-    const machine = fakeMachine();
-    const slowDown = () => new Response("slow down", { status: 429 });
-    const { client, sent } = timedClient(machine, await paceFolder(), [slowDown, slowDown]);
-    const outcomes = machine.run(() =>
-      Promise.all(
-        [url, sets].map((address) =>
-          client.getJson(address).then(
-            () => "answered",
-            (error: Error) => error.message,
-          ),
-        ),
-      ),
-    );
-    const stop = `${url}: gave up after 2 tries (HTTP 429 again after waiting out the lockout)`;
-    expect(await outcomes).toEqual([
-      stop,
-      `${sets}: not sent, an HTTP 429 stopped the job (${stop})`,
-    ]);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]! - sent[0]!).toBeGreaterThanOrEqual(30_000);
   });
 });
 

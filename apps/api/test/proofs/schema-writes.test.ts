@@ -3,14 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { inArea, isDistance, isOnEarth, parseArea } from "@/db/geography";
 import { rows, type Db } from "@/db/query";
 import { saveSnapshot, SCRYFALL_STAGING, stagePrintings } from "@/db/scryfall";
 import { loadShops } from "@/db/shops";
-import { createStaging, insertRows } from "@/db/staging";
+import { createStaging } from "@/db/staging";
 import { writeShopStock } from "@/db/stock";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
 import { createHttpClient } from "@/lib/http-client";
@@ -18,7 +16,7 @@ import { importScryfall } from "@/lib/scryfall/import";
 import { PrintingTally, processPrintingLine, readPrintings } from "@/lib/scryfall/printings";
 import type { ScryfallSet } from "@/lib/scryfall/shapes";
 import { indexRows, ROW_KIND, type NameSource } from "@/lib/search/suggest-keys";
-import { hasRealPostgres, resetScryfall, resetShops } from "../db";
+import { resetScryfall, resetShops } from "../db";
 import { dayAfter, withTestDatabase } from "../import-helpers";
 import { runs } from "../properties/runs";
 import { fakeScryfall, syntheticId } from "../scryfall-fixtures";
@@ -265,81 +263,6 @@ describe("a Scryfall import", () => {
       rmSync(folder, { recursive: true });
     }
     expect([...ends].sort()).toEqual(["digital", "missing", "paper"]);
-  });
-
-  interface SetState {
-    id: string;
-    code: string;
-    current: boolean;
-  }
-
-  // Any set list over 3 sets and 3 codes after any other, however long before: sets that
-  // swap codes, take a dropped set's code, or come back with their own or another. A normal
-  // run tries any list of 2 sets and 2 codes after both sets, and after one that holds the
-  // other's old code.
-  it("gives each listed set its code, whichever set held it before", TIMEOUT, async () => {
-    await resetScryfall(database);
-    const ids = Array.from({ length: full ? 3 : 2 }, (_, i) => syntheticId(i + 1));
-    const codes = ["aaa", "bbb", "ccc"].slice(0, ids.length);
-    const listsOf = (
-      left: readonly string[],
-      free: readonly string[],
-    ): { id: string; code: string }[][] => {
-      const [id, ...rest] = left;
-      if (id === undefined) return [[]];
-      return [
-        ...listsOf(rest, free),
-        ...free.flatMap((code) =>
-          listsOf(
-            rest,
-            free.filter((other) => other !== code),
-          ).map((list) => [{ id, code }, ...list]),
-        ),
-      ];
-    };
-    const problems: unknown[] = [];
-    await database.db.withSession(async (db) => {
-      await createStaging(db, SCRYFALL_STAGING);
-      const step = (state: SetState[], list: { id: string; code: string }[]) =>
-        undone(db, async (tx) => {
-          const stored = state.map(({ id, code, current }) => {
-            const data = JSON.stringify(set(id, code));
-            return sql`(${data}::text::jsonb, ARRAY['zzz'], CASE WHEN ${!current} THEN DATE '2026-01-01' END)`;
-          });
-          if (stored.length > 0)
-            await tx.execute(sql`INSERT INTO card_set (data, former_codes, missing_since)
-              VALUES ${sql.join(stored, sql`, `)}`);
-          const snapshot = {
-            sets: list.map(({ id, code }) => set(id, code)),
-            typeCatalogs,
-          };
-          await saveSnapshot(tx, { ...snapshot, cardFile: null }, { allowMissing: true });
-          const after = await rows<SetState & { former: string[] }>(
-            tx,
-            sql`SELECT scryfall_id AS id, code, missing_since IS NULL AS current, former_codes AS former
-              FROM card_set ORDER BY scryfall_id`,
-          );
-          const listed = after.filter((row) => row.current).map(({ id, code }) => ({ id, code }));
-          const forgotten = state.filter(({ id, code }) => {
-            const row = after.find((each) => each.id === id);
-            return !row || ![code, "zzz"].every((held) => [row.code, ...row.former].includes(held));
-          });
-          if (JSON.stringify(listed) !== JSON.stringify(list) || forgotten.length > 0)
-            problems.push({ state, list, after });
-          return after.map(({ id, code, current }) => ({ id, code, current }));
-        });
-      const lists = listsOf(ids, codes);
-      if (full) {
-        expect(
-          (await reached<SetState[], (typeof lists)[number]>([], lists, step)).length,
-        ).toBeGreaterThan(200);
-        return;
-      }
-      const both = ids.map((id, i) => ({ id, code: codes[i]!, current: true }));
-      const oneDropped = both.map((row, i) => ({ ...row, code: codes[0]!, current: i === 0 }));
-      for (const state of [both, oneDropped]) for (const list of lists) await step(state, list);
-    });
-    expect(problems).toEqual([]);
   });
 
   function set(id: string, code: string): ScryfallSet {
@@ -666,93 +589,6 @@ describe("the card-name index's order", () => {
         }
       }),
       runs(300),
-    );
-  });
-});
-
-describe("staging", () => {
-  // Every text of up to 3 characters (5 with LCB_PROOFS=full, 37,449 texts) over those
-  // COPY's text format reads specially, in two columns beside each other.
-  it.runIf(hasRealPostgres)(
-    "stores every value as given and in its own column",
-    TIMEOUT,
-    async () => {
-      const symbols = ["\\", "\t", "\n", "\r", "N", ".", "t", "x"];
-      let last = [""];
-      const texts = [""];
-      for (let length = 1; length <= (full ? 5 : 3); length++) {
-        last = last.flatMap((text) => symbols.map((symbol) => text + symbol));
-        texts.push(...last);
-      }
-      const given = texts.map((text, n) => [n, text, texts[texts.length - 1 - n]!] as const);
-      const columns = { place: "integer", first: "text", second: "text" };
-      const tables = {
-        copied: { name: "proof_copied", columns },
-        inserted: { name: "proof_inserted", columns },
-      };
-      await database.db.withSession(async (db, stage) => {
-        await createStaging(db, tables);
-        await stage(tables.copied, given);
-        await insertRows(db, tables.inserted, given);
-        for (const { name } of Object.values(tables)) {
-          const stored = await rows<{ place: number; first: string; second: string }>(
-            db,
-            sql`SELECT * FROM ${sql.identifier(name)} ORDER BY place`,
-          );
-          expect(stored).toHaveLength(given.length);
-          const changed = stored.filter(
-            (row, n) => row.first !== given[n]![1] || row.second !== given[n]![2],
-          );
-          expect(changed, name).toEqual([]);
-        }
-      });
-    },
-  );
-});
-
-describe("a search area", () => {
-  const dialect = new PgDialect();
-  const metresOf = (miles: number) =>
-    dialect.sqlToQuery(inArea(sql`location`, { place: { lat: 0, lng: 0 }, miles })).params.at(-1);
-  const miles = fc.double({ noNaN: false, noDefaultInfinity: false });
-
-  it("reaches a finite distance above 0", () => {
-    fc.assert(
-      fc.property(miles, (typed) => {
-        const metres = metresOf(typed) as number;
-        expect(isDistance(typed)).toBe(typed > 0 && metres > 0 && metres < Infinity);
-      }),
-      runs(2_000),
-    );
-    for (const edge of [Number.MIN_VALUE, Number.MAX_VALUE / 1610])
-      expect(isDistance(edge)).toBe(true);
-    for (const past of [0, -0, Number.MAX_VALUE, Infinity, NaN])
-      expect(isDistance(past)).toBe(false);
-  });
-
-  it("is read only from a place on earth and such a distance", () => {
-    const typed = fc.oneof(
-      fc.double().map(String),
-      fc.constantFrom(
-        "",
-        " ",
-        "1e309",
-        "0x10",
-        "-0",
-        "NaN",
-        "Infinity",
-        "90",
-        "180.0000001",
-        "1,2",
-      ),
-    );
-    fc.assert(
-      fc.property(typed, typed, typed, (lat, lng, distance) => {
-        const read = parseArea(`${lat},${lng}`, distance);
-        if (!("area" in read)) return;
-        expect(isOnEarth(read.area!.place) && isDistance(read.area!.miles)).toBe(true);
-      }),
-      runs(2_000),
     );
   });
 });

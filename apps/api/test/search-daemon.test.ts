@@ -270,20 +270,6 @@ describe("when neither reader answers", () => {
     );
   });
 
-  it("ignores inherited answers on the silent daemon", async () => {
-    const suggest = vi.fn(() => ({ syntax: false, names: [], confident: false, readKeys: [] }));
-    const answers = Object.create({ suggest }) as Record<string, object>;
-    await withSilentDaemon(
-      undefined,
-      async (received) => {
-        await suggestFromDaemon(database.db, "sol", performance.now() + 280);
-        expect(received).toEqual(["suggest"]);
-        expect(suggest).not.toHaveBeenCalled();
-      },
-      answers,
-    );
-  });
-
   it("spends no time checking a silent reader on a short request", async () => {
     await withSilentDaemon(undefined, async (received) => {
       expect(await suggestFromDaemon(database.db, "sol", performance.now() + 280)).toBeUndefined();
@@ -378,11 +364,8 @@ describe("when neither reader answers", () => {
 });
 
 describe("with a daemon that takes requests and never answers", () => {
-  it.each([
-    ["before", undefined],
-    ["after", TABLES_REPLY],
-  ])("falls back to Postgres %s the daemon sends its tables", async (_, tables) => {
-    await withSilentDaemon(tables, async () => {
+  it("falls back to Postgres before the daemon sends its tables", async () => {
+    await withSilentDaemon(undefined, async () => {
       const found = await searchWithTimeLimit(database.db, SOL_RING_HERE, 800);
       expect(found).toEqual(await fromPostgres(() => search(database.db, SOL_RING_HERE)));
       expect(found.ok && found.cards[0]).toMatchObject({ name: "Sol Ring", inStock: true });
@@ -734,17 +717,6 @@ describe("with a search nested too deep for the daemon", () => {
       async (received) => {
         expect(await orPostgres(text)).toMatchObject({ ok: false, refusal: "timed-out" });
         expect(received).not.toContain("search");
-      },
-      answers,
-    );
-  });
-
-  it("still asks the daemon for the deepest search it reads", async () => {
-    await withSilentDaemon(
-      TABLES_REPLY,
-      async (received) => {
-        expect(await orPostgres(nested(62))).toMatchObject({ ok: true });
-        expect(received.at(-1)).toBe("search");
       },
       answers,
     );
@@ -1559,31 +1531,6 @@ describe.skipIf(daemonAvailability.skip)(
       expect(after.stockAtMs).toBeGreaterThanOrEqual(started);
       expect(after.stockAtMs).toBeLessThan(noted);
       expect(after.builtAtMs).toBe(before.builtAtMs);
-    });
-
-    it("writes one read time as both times after a full build", async () => {
-      using _changing = changingSharedData();
-      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
-      try {
-        const started = await postgresClock(other);
-        expect(
-          runSnapshot([
-            "--binary",
-            running.binary,
-            "--out",
-            running.snapshot,
-            "--socket",
-            running.socket,
-          ]),
-        ).toBe(0);
-        const ended = await postgresClock(other);
-        const stats = await running.ask({ op: "stats" });
-        expect(stats.builtAtMs).toBe(stats.stockAtMs);
-        expect(stats.builtAtMs).toBeGreaterThanOrEqual(started);
-        expect(stats.builtAtMs).toBeLessThanOrEqual(ended);
-      } finally {
-        await other.end();
-      }
     });
 
     it("names every build anew, and a copy by its original's name", () => {

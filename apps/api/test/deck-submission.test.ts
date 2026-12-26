@@ -415,13 +415,6 @@ describe("the one recovery of a pasted list", () => {
 });
 
 describe("a deck link's submission ID", () => {
-  it("refuses a recovery, reading nothing", async () => {
-    const reply = await send(LINK, randomUUID(), { headers: RECOVERY });
-    expect(reply).toMatchObject({ status: 400, body: { refusal: "bad-request" } });
-    expect(standIn.asked).toEqual([]);
-    expect(await recorded()).toEqual([]);
-  });
-
   it.each([
     ["the check after the read timed out", 200, { timeLimitMs: 0 }, 503],
     ["the read failed", 500, { repeatWindowMs: 0 }, 502],

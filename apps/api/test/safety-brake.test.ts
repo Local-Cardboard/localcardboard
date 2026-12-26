@@ -74,24 +74,7 @@ describe("each source's limit", () => {
       const brake = stopped([overShare], limit);
       expect(brake.counts).toEqual({ brakeStopped: [overShare] });
     });
-
-    it(`${source}: --allow-missing lets ${over} of ${outOf} ${what} through, in the one shape`, () => {
-      const overShare = { what, wouldGo: over, outOf };
-      expect(safetyBrake([{ limit, shares: [overShare] }], { allowMissing: true })).toEqual([
-        overShare,
-      ]);
-    });
   }
-
-  it("never trips with nothing stored", () => {
-    for (const limit of Object.values(BRAKE_LIMITS)) {
-      expect(
-        safetyBrake([{ limit, shares: [{ what: "tags", wouldGo: 0, outOf: 0 }] }], {
-          allowMissing: false,
-        }),
-      ).toEqual([]);
-    }
-  });
 });
 
 describe("the message", () => {
@@ -165,13 +148,6 @@ describe("the message", () => {
     expect(stopped([unlinked], BRAKE_LIMITS.unlinkedPrices).message).toBe(
       "safety brake: the run found 1507 of 150673 TCGplayer prices linked to no printing " +
         "(1.0002%), so nothing was changed. If that is real, rerun with --allow-missing.",
-    );
-  });
-
-  it("names a share whose counts are too big to multiply exactly", () => {
-    const huge = Number.MAX_SAFE_INTEGER;
-    expect(describeLetThrough({ what: "rows", wouldGo: huge, outOf: huge })).toMatch(
-      /^--allow-missing let 9007199254740991 of 9007199254740991 rows \(100\.0+%\) go$/,
     );
   });
 

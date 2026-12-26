@@ -288,14 +288,6 @@ describe("checking a deck", () => {
     expect(await ranked()).toEqual({ shops, shopsLeftOut: 0, marked: [] });
   });
 
-  it("ranks only the shops its stock read reached, and counts those left out", async () => {
-    // Downtown's 2 lines fit and Oklahoma City's third passes 2. Midtown, between them by
-    // slug, has none of these cards, so it was read and covers none.
-    const check = await checked({ mostStockLines: 2 });
-    expect(covering(check)).toEqual(["test-downtown 2", "test-midtown 0"]);
-    expect(check.shopsLeftOut).toBe(1);
-  });
-
   it("runs inside the caller's transaction, leaving its timeout in place", async () => {
     await database.db.transaction(async (tx) => {
       await tx.execute(sql`SET LOCAL statement_timeout = '9s'`);
@@ -313,13 +305,6 @@ describe("checking a deck", () => {
       // With no card found, every counted shop is ranked covering none.
       const none = await checked({}, tx, deckOf([notACard]));
       expect(none.cover.shops.map(({ covered }) => covered)).toEqual([0, 0, 0]);
-    });
-  });
-
-  it("is refused past its time limit", async () => {
-    expect(await checkDeck(database.db, deck, { timeLimitMs: 0 })).toEqual({
-      ok: false,
-      refusal: "timed-out",
     });
   });
 

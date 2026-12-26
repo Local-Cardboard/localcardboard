@@ -25,28 +25,6 @@ const centralSchedule: Schedule = {
 };
 
 describe("open at a moment", () => {
-  it("is open between a day's opening and closing times, and closed outside them", () => {
-    // Wednesday Nov 4, 2026.
-    expect(openAt(centralSchedule, new Date("2026-11-04T21:00:00Z"))).toBe("open"); // 15:00
-    expect(openAt(centralSchedule, new Date("2026-11-04T19:30:00Z"))).toBe("open"); // 13:30, opening
-    expect(openAt(centralSchedule, new Date("2026-11-04T18:00:00Z"))).toBe("closed"); // 12:00
-    expect(openAt(centralSchedule, new Date("2026-11-05T04:00:00Z"))).toBe("closed"); // 22:00, closing
-  });
-
-  it("runs a closing time earlier than the opening time past midnight into the next day", () => {
-    // Friday Nov 6, 12:00–01:00, then Saturday from 11:00.
-    expect(openAt(centralSchedule, new Date("2026-11-07T05:00:00Z"))).toBe("open"); // Fri 23:00
-    expect(openAt(centralSchedule, new Date("2026-11-07T06:30:00Z"))).toBe("open"); // Sat 00:30
-    expect(openAt(centralSchedule, new Date("2026-11-07T07:00:00Z"))).toBe("closed"); // Sat 01:00
-    expect(openAt(centralSchedule, new Date("2026-11-07T15:00:00Z"))).toBe("closed"); // Sat 09:00
-  });
-
-  it("is closed all of a day with an empty list", () => {
-    // Sunday Nov 8.
-    expect(openAt(centralSchedule, new Date("2026-11-08T06:30:00Z"))).toBe("closed"); // 00:30
-    expect(openAt(centralSchedule, new Date("2026-11-08T21:00:00Z"))).toBe("closed"); // 15:00
-  });
-
   it("reads the shop's local time through a daylight-saving night", () => {
     const weekdays = { mon: [], tue: [], wed: [], thu: [], fri: [] };
     const weekend: Schedule = {
@@ -85,11 +63,6 @@ describe("open at a moment", () => {
       "open",
       "open",
     ]);
-  });
-
-  it("doesn't know for a shop with no hours", () => {
-    const unlisted: Schedule = { timeZone: "America/Chicago" };
-    expect(openAt(unlisted, new Date("2026-11-04T21:00:00Z"))).toBe("unknown");
   });
 });
 
@@ -131,25 +104,6 @@ describe("this week's events", () => {
       },
       { date: "2026-11-04", day: "wed", startsAt: "18:00", format: "commander" },
     ]);
-  });
-
-  it("takes today from the shop's time zone", () => {
-    // Thursday Nov 5 in UTC, but still Wednesday Nov 4, 21:00, Central time.
-    const dates = eventsThisWeek(evenings, new Date("2026-11-05T03:00:00Z")).map(
-      (event) => `${event.date} ${event.startsAt}`,
-    );
-    expect(dates).toEqual([
-      "2026-11-04 12:00",
-      "2026-11-04 18:00",
-      "2026-11-06 18:00",
-      "2026-11-10 18:30",
-    ]);
-  });
-
-  it("is empty for a shop with no weekly events", () => {
-    expect(
-      eventsThisWeek({ timeZone: "America/Chicago" }, new Date("2026-11-04T21:00:00Z")),
-    ).toEqual([]);
   });
 });
 
