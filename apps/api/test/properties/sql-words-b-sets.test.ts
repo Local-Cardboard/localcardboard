@@ -665,20 +665,20 @@ describe("sets that share a code (#806)", () => {
     await engines.expectFound(typeSearches(CATALOGUE));
 
     let shared = 0;
-    await fc.assert(
-      fc.asyncProperty(catalogues, async (catalogue) => {
-        if (sharesACode(catalogue)) shared += 1;
-        const expected = typeSearches(catalogue);
-        await onlyWith(catalogue, async (tx) => {
-          const answers = await onPostgres(
-            tx,
-            expected.map(([text]) => text),
-          );
-          expect(expected.map(([text], k) => [text, answers[k]])).toEqual(expected);
-        });
-      }),
-      runs(12),
-    );
+    const law = async (catalogue: Catalogue) => {
+      if (sharesACode(catalogue)) shared += 1;
+      const expected = typeSearches(catalogue);
+      await onlyWith(catalogue, async (tx) => {
+        const answers = await onPostgres(
+          tx,
+          expected.map(([text]) => text),
+        );
+        expect(expected.map(([text], k) => [text, answers[k]])).toEqual(expected);
+      });
+    };
+    await fc.assert(fc.asyncProperty(catalogues, law), runs(12));
+    // About one run in 13,000 drew too few that share a code, so some always do (LCB-517).
+    await fc.assert(fc.asyncProperty(catalogues.filter(sharesACode), law), runs(3));
     expect(shared).toBeGreaterThan(runs(12).numRuns / 6);
   });
 

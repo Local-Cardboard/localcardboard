@@ -330,7 +330,8 @@ describe.skipIf(availability.skip)("the search daemon", () => {
         asked++;
         if (postgres.ok && postgres.total > 0) found++;
       }),
-      runs(40),
+      // About half find something. Of 40, too few did about once in 10,000 runs (LCB-517).
+      runs(80),
     );
     expect(found).toBeGreaterThan(asked / 5);
   });
