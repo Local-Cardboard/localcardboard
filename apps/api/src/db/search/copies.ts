@@ -23,6 +23,7 @@ export const copy = {
 export interface FittingSearch {
   printing: SQL | undefined;
   pair: SQL | undefined;
+  selectiveCopy: boolean;
   extras: SQL;
   area: Area | undefined;
   result: SQL;
@@ -34,11 +35,11 @@ const printingColumns = (result: SQL, orderColumns: SQL) =>
   ${cardKey} AS card, ${result} AS result, ${representativeColumns}, ${orderColumns}`;
 
 export function matchingAndFitting(search: FittingSearch): SQL {
-  const { printing, pair, extras, area, result } = search;
+  const { printing, pair, selectiveCopy, extras, area, result } = search;
   const fittingColumns = sql`stock_copy.shop_id, stock_copy.shop_price`;
   const matchingColumns = printingColumns(result, search.orderColumns);
   if (!pair) {
-    const matchingCopies = joinCopies(sql`matching.scryfall_id`, area);
+    const matchingCopies = joinCopies(sql`matching.scryfall_id`, area, true);
     return sql`matching AS (
       SELECT ${matchingColumns} FROM ${cardPrinting}
       WHERE ${isShown} AND (${printing!}) AND (${extras})
@@ -50,12 +51,12 @@ export function matchingAndFitting(search: FittingSearch): SQL {
     )`;
   }
   const printingCopies = joinCopies(cardPrinting.scryfallId, area);
-  // Keep extras out of fitting_raw: extras holds hashed subplans whose startup cost
-  // makes Postgres refuse Nested Loop lookups into card_printing_pkey for selective
-  // copy filters (shopprice>100, is:etched, lang:ja, usd>100). Filtering extras on the
-  // distinct candidate printings in matching / extra_fitted keeps card_printing_pkey
-  // lookups fast and drops any extra printings when fitting joins matching.
-  if (!printing) {
+  // For selective copy filters (shopprice>100, is:etched, lang:ja, usd>100, shop:slug),
+  // keep extras out of fitting_raw so its subplan startup cost doesn't block
+  // card_printing_pkey lookups, then filter extras on the distinct candidate printings.
+  // For broad copy filters (is:nonfoil, is:foil, usd<5, shopprice<5), keep extras in
+  // fitting so Postgres hash-joins card_printing once instead of nesting per-copy lookups.
+  if (selectiveCopy && !printing) {
     return sql`fitting_raw AS MATERIALIZED (
       SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${fittingColumns}
       FROM ${cardPrinting}
@@ -75,7 +76,8 @@ export function matchingAndFitting(search: FittingSearch): SQL {
       JOIN matching ON matching.scryfall_id = fitting_raw.scryfall_id
     )`;
   }
-  return sql`fitting_raw AS MATERIALIZED (
+  if (selectiveCopy) {
+    return sql`fitting_raw AS MATERIALIZED (
       SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${fittingColumns}
       FROM ${cardPrinting}
       ${printingCopies}
@@ -104,10 +106,50 @@ export function matchingAndFitting(search: FittingSearch): SQL {
       FROM fitting_raw
       JOIN matching ON matching.scryfall_id = fitting_raw.scryfall_id
     )`;
+  }
+  if (!printing) {
+    return sql`fitting AS MATERIALIZED (
+      SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
+        ${fittingColumns}
+      FROM ${cardPrinting}
+      ${printingCopies}
+      WHERE ${isShown} AND (${pair}) AND (${extras})
+    ),
+    matching AS (
+      SELECT ${matchingColumns}
+      FROM ${cardPrinting}
+      WHERE (${cardPrinting.scryfallId} IN (SELECT DISTINCT scryfall_id FROM fitting)) IS TRUE
+    )`;
+  }
+  return sql`fitting AS MATERIALIZED (
+      SELECT ${cardKey} AS card, ${result} AS result, ${cardPrinting.scryfallId} AS scryfall_id,
+        ${fittingColumns}
+      FROM ${cardPrinting}
+      ${printingCopies}
+      WHERE ${isShown} AND (${pair}) AND (${extras})
+    ),
+    printing_match AS (
+      SELECT ${matchingColumns} FROM ${cardPrinting}
+      WHERE ${isShown} AND (${printing}) AND (${extras})
+    ),
+    matching AS (
+      SELECT * FROM printing_match
+      UNION ALL
+      SELECT ${matchingColumns}
+      FROM ${cardPrinting}
+      WHERE (${cardPrinting.scryfallId} IN (
+        SELECT DISTINCT fitting.scryfall_id FROM fitting
+        WHERE (fitting.scryfall_id IN (SELECT scryfall_id FROM printing_match)) IS NOT TRUE
+      )) IS TRUE
+    )`;
 }
 
-function joinCopies(printingId: SQL | typeof cardPrinting.scryfallId, area: Area | undefined): SQL {
-  const copies = stockSummaryOfShown({ area });
+function joinCopies(
+  printingId: SQL | typeof cardPrinting.scryfallId,
+  area: Area | undefined,
+  forMatching = false,
+): SQL {
+  const copies = stockSummaryOfShown({ area, forMatching });
   return sql`JOIN ${copies} AS stock_copy ON stock_copy.scryfall_id = ${printingId}`;
 }
 

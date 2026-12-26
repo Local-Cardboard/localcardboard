@@ -987,6 +987,9 @@ export const stockLine = pgTable(
     primaryKey({
       columns: [table.shopId, table.scryfallId, table.finish, table.condition, table.lang],
     }),
+    // Superseded for every in_stock read by stock_line_in_stock_scryfall_shop_idx.
+    // Kept in this additive migration so rollout/rollback never locks stock_line;
+    // drop in a follow-up migration once the covering index is live.
     index("stock_line_scryfall_id_idx").on(table.scryfallId),
     index("stock_line_made_up_shop_id_idx")
       .on(table.shopId)

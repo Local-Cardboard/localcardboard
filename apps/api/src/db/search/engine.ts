@@ -34,7 +34,7 @@ import {
   type FittingSearch,
   type SearchShop,
 } from "./copies";
-import { copyWords } from "./copy-words";
+import { copyWords, isSelectiveCopyTerm } from "./copy-words";
 import { searchWithDaemon } from "./daemon-search";
 import { extrasCondition } from "./extras";
 import { isWords } from "./is-words";
@@ -151,11 +151,20 @@ export async function searchWithTimeLimit<Refused = never>(
   const lookUp = async (step: TimedRead) => {
     const prepared = await prepareSearch(step, typed, context, kept);
     if (!prepared.ok) return { prepared, found: undefined };
-    const { printing, printingCanMatch, pair, preference, order, displayOptions, extras } =
-      prepared;
+    const {
+      printing,
+      printingCanMatch,
+      selectiveCopy,
+      pair,
+      preference,
+      order,
+      displayOptions,
+      extras,
+    } = prepared;
     const fitting = {
       printing: pair && !printingCanMatch ? undefined : printing,
       pair,
+      selectiveCopy,
       extras,
       area,
       result: prepared.result,
@@ -231,10 +240,12 @@ async function prepareSearch(
     const printing = condition(filter, "printing", match);
     const pair = hasCopyWord(filter) ? condition(filter, "pair", match) : undefined;
     const printingCanMatch = pair ? printingTruth(filter).t : true;
+    const selectiveCopy = pair ? hasSelectiveCopyFilter(filter) : false;
     return {
       ok: true as const,
       printing,
       printingCanMatch,
+      selectiveCopy,
       pair,
       result: resultKey(displayOptions.unique),
       preference,
@@ -394,6 +405,14 @@ function copyConditionMaker(
 function hasCopyWord(part: Part): boolean {
   if (part.type === "group") return part.parts.some(hasCopyWord);
   return copyConditionMaker(asNameWord(part) ?? part) !== undefined;
+}
+
+function hasSelectiveCopyFilter(part: Part): boolean {
+  if (part.negated) return false;
+  if (part.type === "group") return part.join === "and" && part.parts.some(hasSelectiveCopyFilter);
+  const searched = asNameWord(part) ?? part;
+  if (readsNoNumber(searched)) return false;
+  return isSelectiveCopyTerm(searched);
 }
 
 // Possible SQL truth values of a part on the printing side (True, False, Null).

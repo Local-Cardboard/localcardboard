@@ -63,13 +63,30 @@ function languageCondition(term: Term): CopyCondition {
   };
 }
 
+export function isSelectiveCopyTerm(term: Term): boolean {
+  if (term.negated) return false;
+  if (term.word === "shop") return true;
+  if (term.word === "shopprice" || term.word === "usd") return isSelectivePrice(term);
+  if (term.word === "lang") {
+    const code = readValue(readLanguage(term.value), "lang");
+    return code !== ANY_LANGUAGE && code !== "en";
+  }
+  if (term.word === "is")
+    return (
+      term.value.toLowerCase() === "etched" ||
+      term.value.toLowerCase() === "etch" ||
+      term.value.toLowerCase() === "etchedfoil"
+    );
+  return false;
+}
+
 function isSelectivePrice(term: Term): boolean {
   const value = numberValue(term);
   if (value.kind !== "number") return false;
   const amount = Number(value.number);
   if (!Number.isFinite(amount)) return false;
   if (term.comparison === ":" || term.comparison === "=") return true;
-  if ((term.comparison === ">" || term.comparison === ">=") && amount >= 5) return true;
+  if ((term.comparison === ">" || term.comparison === ">=") && amount >= 20) return true;
   if ((term.comparison === "<" || term.comparison === "<=") && amount <= 0.1) return true;
   return false;
 }
