@@ -869,7 +869,7 @@ fn required_runs_never_miss_a_match_fuzz() {
         let parts = 1 + (next() as usize) % 4;
         let mut pat = String::from(prefix);
         for p in 0..parts {
-            if p > 0 && next() % 6 == 0 {
+            if p > 0 && next().is_multiple_of(6) {
                 pat.push('|');
             }
             let w = words[(next() as usize) % words.len()];
@@ -889,7 +889,7 @@ fn required_runs_never_miss_a_match_fuzz() {
                     pat.push_str(q);
                 }
             }
-            if next() % 3 == 0 {
+            if next().is_multiple_of(3) {
                 pat.push_str(".*");
             }
         }

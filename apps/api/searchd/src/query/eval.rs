@@ -2345,9 +2345,10 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                         if start == end || repeats && get(&hit, start as usize) {
                             continue;
                         }
-                        for i in start as usize..end as usize {
-                            if c.p_oracle_null[i] == 0 {
-                                set(&mut hit, i);
+                        let (start, end) = (start as usize, end as usize);
+                        for (i, &null) in c.p_oracle_null[start..end].iter().enumerate() {
+                            if null == 0 {
+                                set(&mut hit, start + i);
                             }
                         }
                     }
@@ -2572,45 +2573,21 @@ pub fn eval_pair_op<'a>(
             cmp,
             against: Against::Number(number),
         }) => {
-            q.clock.check()?;
             let turns = turns(0, |cents| number.cmp_cents(cents));
             let holding =
                 |price: &[i64]| comparing(*cmp, 0, turns, |from, to| bits::within(price, from, to));
-            // The listings of each finish come from the index, and those of the printings
-            // whose price for that finish fits from the printings' runs of listings.
-            let postings = s.postings();
-            let finishes = postings.terms(LineIndex::Finishes as usize);
-            let mut found = q.line_zeros();
-            for (finish, price) in [
-                (FINISH_NONFOIL, c.p_price_nonfoil),
-                (FINISH_FOIL, c.p_price_foil),
-                (FINISH_ETCHED, c.p_price_etched),
-            ] {
-                let Some(term) = finishes.clone().nth(usize::from(finish)) else {
-                    continue;
+            let nonfoil = holding(c.p_price_nonfoil);
+            let (foil, etched) = (holding(c.p_price_foil), holding(c.p_price_etched));
+            let lines = each(q.wl, q.clock.deadline(), ldom, want, |l| {
+                let found = match s.stock_finish[l] {
+                    FINISH_NONFOIL => &nonfoil,
+                    FINISH_FOIL => &foil,
+                    FINISH_ETCHED => &etched,
+                    _ => return Ok(F),
                 };
-                let in_finish = bits::both(ldom, &postings.any([term]));
-                if in_finish.iter().all(|&word| word == 0) {
-                    continue;
-                }
-                if is_small_dom(&in_finish) {
-                    for l in ones(&in_finish) {
-                        let cents = price[s.stock_printing[l] as usize];
-                        let fits = cents >= 0
-                            && number
-                                .cmp_cents(cents)
-                                .is_some_and(|order| cmp.test_ord(order));
-                        if fits {
-                            set(&mut found, l);
-                        }
-                    }
-                } else {
-                    let mut lines = q.loaded.lines_by_printing.lines(s, &holding(price));
-                    bits::and(&mut lines, &in_finish);
-                    bits::or(&mut found, &lines);
-                }
-            }
-            return Ok(Cow::Owned(rows_that(found, ldom, want)));
+                Ok(tri(get(found, s.stock_printing[l] as usize)))
+            });
+            return lines.map(Cow::Owned);
         }
         Op::PUsd(by) => by,
         _ => return fail("a printing op on the pair side"),
@@ -3712,7 +3689,7 @@ mod tests {
             seed
         };
 
-        let printings = 300;
+        let printings = 3000;
         let (mut card, mut stock) = blank_sections(printings);
         let price_choices = [-1i64, 0, 1, 99, 100, 499, 500, 501, 1000, 2500];
         for i in 0..printings {
@@ -3761,12 +3738,16 @@ mod tests {
         let all_lines = crate::query::ones_below(loaded.lines);
         let mut foil_only = q.line_zeros();
         let mut every_third = q.line_zeros();
+        let mut every_fortieth = q.line_zeros();
         for (l, &finish) in s.stock_finish.iter().enumerate().take(loaded.lines) {
             if finish == FINISH_FOIL {
                 set(&mut foil_only, l);
             }
             if l % 3 == 0 {
                 set(&mut every_third, l);
+            }
+            if l % 40 == 0 {
+                set(&mut every_fortieth, l);
             }
         }
 
@@ -3775,7 +3756,7 @@ mod tests {
                 let op = Op::read(&q, &json!({ "op": "pUsd", "cmp": cmp_str, "n": num })).unwrap();
                 let Op::PUsd(by) = op else { unreachable!() };
                 for want in [true, false] {
-                    for ldom in [&all_lines, &foil_only, &every_third] {
+                    for ldom in [&all_lines, &foil_only, &every_third, &every_fortieth] {
                         let actual =
                             bits::both(&eval_pair_op(&mut q, &op, ldom, want).unwrap(), ldom);
                         let expected = each(q.wl, q.clock.deadline(), ldom, want, |l| {
@@ -4073,7 +4054,7 @@ mod tests {
             // A few printings, then the same with others added until they count as many.
             let (mut few, mut many) = (q.zeros(), q.zeros());
             let share = 2 + next() as usize % 40;
-            for i in (0..n).filter(|_| next() as usize % share == 0) {
+            for i in (0..n).filter(|_| (next() as usize).is_multiple_of(share)) {
                 set(&mut few, i);
             }
             assert!(is_small_dom(&few), "round {round}");
