@@ -276,6 +276,55 @@ describe("a shop's file", () => {
     await runs(2, 2);
     expect(sentThrough()).toBe("2026-11-01T12:01:00.000Z");
   });
+
+  // Exercises the sampled-hash cursor (>16 KiB): steady state, append, and mid-file deletion.
+  it("tracks progress incrementally on a long history and detects mid-file deletion", async () => {
+    const base = Date.parse("2026-10-01T00:00:00Z");
+    const rows: string[] = [];
+    const sent: string[] = [];
+    for (let i = 0; i < 200; i++) {
+      const id = `hist-${i}`;
+      const event = i % 2 === 0 ? "alert" : "recovery";
+      rows.push(
+        JSON.stringify({
+          id,
+          ...line(slug, event, new Date(base + i * 60_000).toISOString()),
+        }),
+      );
+      sent.push(id);
+    }
+    writeFileSync(file(), rows.join("\n") + "\n");
+    const lastAt = new Date(base + 199 * 60_000).toISOString();
+    writeFileSync(
+      progress(),
+      JSON.stringify({ sent, sentThrough: lastAt, triedAt: lastAt, failures: 0 }) + "\n",
+    );
+    // Warm cursor, then verify steady-state sends nothing.
+    await runs(0, 1);
+    expect(notices()).toEqual([]);
+
+    // Append an alert and its recovery; each is sent once.
+    append(slug, { id: "new-1", ...line(slug, "alert", "2026-11-01T12:01:00Z") });
+    await runs(2, 2);
+    append(slug, { id: "new-2", ...line(slug, "recovery", "2026-11-01T12:06:00Z") });
+    await runs(3, 3);
+    expect(notices()).toEqual([
+      [`stock:${slug}:new-1`, "alerting"],
+      [`stock:${slug}:new-1`, "ok"],
+    ]);
+
+    // Delete a record in the middle and append a new alert; cursor mismatch forces full scan.
+    const current = readFileSync(file(), "utf8").split("\n").filter(Boolean);
+    current.splice(50, 1);
+    current.push(JSON.stringify({ id: "new-3", ...line(slug, "alert", "2026-11-01T12:11:00Z") }));
+    writeFileSync(file(), current.join("\n") + "\n");
+    await runs(4, 4);
+    expect(notices()).toEqual([
+      [`stock:${slug}:new-1`, "alerting"],
+      [`stock:${slug}:new-1`, "ok"],
+      [`stock:${slug}:new-3`, "alerting"],
+    ]);
+  });
 });
 
 it("says once that alerts stay here without a receiver, and sends them once it has one", async () => {
