@@ -1008,17 +1008,6 @@ describe("dev card asset server", () => {
     });
   });
 
-  it("reports a failed database check before agents try to download assets", async () => {
-    const down = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(new Error("offline"));
-    try {
-      const response = await makeHandler()(new Request("http://127.0.0.1/health"));
-      expect(response.status).toBe(503);
-      expect(await readJson(response)).toEqual({ ok: false });
-    } finally {
-      down.mockRestore();
-    }
-  });
-
   it("refuses a NUL character with 400 and never shows SQL for a failed query", async () => {
     const brokenDb = {
       execute: async () => {

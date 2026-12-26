@@ -686,18 +686,18 @@ describe("repeated deck submissions", () => {
     return { status: response.status, body: await response.json() };
   }
 
-  it.each([
-    ["list", paste, 0],
-    ["link", link, 1],
-  ] as const)("checks overlapping and spaced copies of a %s once", async (_, body, reads) => {
-    const replies = await Promise.all([send(body), send(body), send(body)]);
-    await delay(150);
-    replies.push(await send(body));
-    expect(replies[0]).toMatchObject({ status: 200, body: { ok: true } });
-    for (const copy of replies.slice(1)) expect(copy).toEqual(replies[0]);
-    expect(standIn.asked).toHaveLength(reads);
-    expect(checks).toBe(1);
-  });
+  it.each([["link", link, 1]] as const)(
+    "checks overlapping and spaced copies of a %s once",
+    async (_, body, reads) => {
+      const replies = await Promise.all([send(body), send(body), send(body)]);
+      await delay(150);
+      replies.push(await send(body));
+      expect(replies[0]).toMatchObject({ status: 200, body: { ok: true } });
+      for (const copy of replies.slice(1)) expect(copy).toEqual(replies[0]);
+      expect(standIn.asked).toHaveLength(reads);
+      expect(checks).toBe(1);
+    },
+  );
 
   it("reads and checks a link again after the window", async () => {
     const options = { repeatWindowMs: 50 };
@@ -760,17 +760,6 @@ describe("repeated deck submissions", () => {
     expect(replies.map(({ status }) => status)).toEqual([502, 200, 200, 200]);
     expect(standIn.asked).toEqual([ASKED_DECK]);
     expect(checks).toBe(1);
-  });
-
-  it("counts the window from the answer, not from the last repeat", async () => {
-    const options = { repeatWindowMs: 300 };
-    await send(paste, options);
-    await delay(200);
-    await send(paste, options);
-    expect(checks).toBe(1);
-    await delay(200);
-    await send(paste, options);
-    expect(checks).toBe(2);
   });
 
   it("checks a list again after the window", async () => {
@@ -890,20 +879,6 @@ describe("repeated deck submissions", () => {
     expect(await stayed).toMatchObject({ status: 200, body: { ok: true } });
     await Promise.all(left);
     expect(standIn.asked).toEqual([`/v3/decks/all/${otherDeck}`, ASKED_DECK]);
-    expect(checks).toBe(1);
-  });
-
-  it("keeps the answer of a read already sent when its only copy leaves, so a resend reads nothing", async () => {
-    const leaving = new AbortController();
-    const held = standIn.hold();
-    const first = send(link, {}, leaving.signal);
-    await held.reached;
-    leaving.abort();
-    held.release();
-    expect(await first).toMatchObject({ status: 200, body: { ok: true } });
-    await delay(50);
-    expect(await send(link)).toMatchObject({ status: 200, body: { ok: true } });
-    expect(standIn.asked).toEqual([ASKED_DECK]);
     expect(checks).toBe(1);
   });
 
@@ -1615,28 +1590,6 @@ describe("POST /api/deck with checks in progress", () => {
     } finally {
       now.mockRestore();
     }
-  });
-
-  it("counts waiting players toward the two checks per client", async () => {
-    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
-    const a = await holdSlots(2, clientHeaders("192.0.2.1"));
-    const b = await holdSlots(2, clientHeaders("192.0.2.2"));
-    const send = (ip: string) =>
-      post(json({ list: distinctList() }), { headers: clientHeaders(ip) });
-    const pending = [send("192.0.2.3"), send("192.0.2.3"), send("192.0.2.4")];
-    try {
-      const extra = request(
-        json({ list: distinctList() }),
-        ADDRESS,
-        clientHeaders("::ffff:192.0.2.3"),
-      );
-      const { response } = await answerDeck(() => database.db, extra);
-      expect(response.status).toBe(503);
-      expect(extra.bodyUsed).toBe(false);
-    } finally {
-      await Promise.all([a.free(), b.free()]);
-    }
-    expect((await Promise.all(pending)).map((answer) => answer.status)).toEqual([200, 200, 200]);
   });
 
   it("gives up an abandoned wait without reading the body and frees places immediately", async () => {

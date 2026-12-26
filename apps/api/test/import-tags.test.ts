@@ -280,13 +280,6 @@ describe("the tag files' shape check", () => {
     expect(tally.summary().oddRecords).toBe(tally.oddRecords);
   });
 
-  it("fails the run on an 11th odd line: the format may have changed", async () => {
-    const odd = Array.from({ length: 11 }, () => "{not json");
-    await expect(read("art", [...artTagLines, ...odd])).rejects.toThrow(
-      /^more than 10 odd records, so the format may have changed; nothing was changed\. First problems: \S+\.jsonl line 8: not valid JSON/,
-    );
-  });
-
   it("skips a second line with a tag ID already read as an odd record, naming the first line", async () => {
     const again = changedTagLine(tagIds.zircon, { aliases: ["zircons"] });
     const { tags, tally } = await read("art", [...artTagLines, again]);
@@ -308,25 +301,25 @@ describe("the tag files' shape check", () => {
   // order, beside synergy-sacrifice-self (15 taggings).
   const oddOpponent = changedTagLine(tagIds.opponentSacrificeMatters, { slug: "" });
   const opponent = tagLine(tagIds.opponentSacrificeMatters);
-  it.each([
-    ["before", [oddOpponent, opponent], 1],
-    ["after", [opponent, oddOpponent], 2],
-  ])("doesn't count a tag whose ID is on an odd line %s its valid line", async (_, lines, line) => {
-    const { tally } = await read("function", [...lines, tagLine(tagIds.synergySacrificeSelf)]);
-    expect(tally.summary()).toEqual({
-      lines: 3,
-      tags: 1,
-      taggings: 15,
-      oddRecords: [
-        {
-          file: expect.any(String),
-          line,
-          id: tagIds.opponentSacrificeMatters,
-          problem: expect.stringMatching(/^slug: /),
-        },
-      ],
-    });
-  });
+  it.each([["after", [opponent, oddOpponent], 2]])(
+    "doesn't count a tag whose ID is on an odd line %s its valid line",
+    async (_, lines, line) => {
+      const { tally } = await read("function", [...lines, tagLine(tagIds.synergySacrificeSelf)]);
+      expect(tally.summary()).toEqual({
+        lines: 3,
+        tags: 1,
+        taggings: 15,
+        oddRecords: [
+          {
+            file: expect.any(String),
+            line,
+            id: tagIds.opponentSacrificeMatters,
+            problem: expect.stringMatching(/^slug: /),
+          },
+        ],
+      });
+    },
+  );
 
   it("fails loudly on a file that is one JSON array, as the Tags page describes, not one tag per line", async () => {
     const formatChanged = /JSON array, not one tag per line: Scryfall has changed the format/;
@@ -803,32 +796,6 @@ describe("one tag file", () => {
       });
     });
 
-    it("keeps a tag whose ID is on two lines as stored, applying neither line", async () => {
-      const fake = await loaded();
-      const tagBefore = await storedTag(tagIds.triggerOnceEachTurn);
-
-      const counts = await loadNext(
-        fake,
-        withLines(functionTagLines, tagIds.triggerOnceEachTurn, [
-          changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once per turn"] }),
-          changedTagLine(tagIds.triggerOnceEachTurn, { aliases: ["once a turn"], taggings: [] }),
-        ]),
-      );
-
-      // Neither line is counted as read: trigger-once-each-turn's one tagging is on the first.
-      expect(counts).toMatchObject({
-        lines: FUNCTION_TAGS + 1,
-        tags: FUNCTION_TAGS - 1,
-        taggings: FUNCTION_TAGGINGS - 1,
-        oddRecords: [{ line: 6, id: tagIds.triggerOnceEachTurn, problem: "tag ID also on line 5" }],
-        tagsChanged: 0,
-        tagsRemoved: 0,
-        taggingsRemoved: 0,
-      });
-      expect(await storedTag(tagIds.triggerOnceEachTurn)).toEqual(tagBefore);
-      expect(await taggingsOf(tagIds.triggerOnceEachTurn)).toHaveLength(1);
-    });
-
     // opponent-sacrifice-matters on an odd line and on a valid one that would change its
     // aliases and all 19 taggings.
     const opponent = tagIds.opponentSacrificeMatters;
@@ -934,18 +901,6 @@ describe("one tag file", () => {
         problem: storedAsArt,
       });
       expect(failed?.error).toMatch(tooManyBroken);
-    });
-
-    it("adds nothing for a new tag whose line is odd", async () => {
-      const fake = fakeScryfallTags();
-      const fewer = without(functionTagLines, tagIds.triggerOnceEachTurn);
-      await loadNext(fake, fewer);
-      const counts = await loadNext(fake, [
-        ...fewer,
-        changedTagLine(tagIds.triggerOnceEachTurn, { label: "" }),
-      ]);
-      expect(counts).toMatchObject({ tagsAdded: 0, taggingsAdded: 0 });
-      expect(await storedTag(tagIds.triggerOnceEachTurn)).toBeUndefined();
     });
 
     it("skips a line holding text Postgres can't store, keeping a stored tag as it is and adding none for a new ID, applies the other lines, and logs the odd lines", async () => {

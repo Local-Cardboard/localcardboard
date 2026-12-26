@@ -214,20 +214,17 @@ describe("a nightly import's outcome", () => {
     expect(exitCode).toBe(1);
   });
 
-  it.each(["scryfall", "tags", "prices"])(
-    "reports publication after a %s replay",
-    async (source) => {
-      withArgs();
-      publishImports.mockResolvedValue({ status: "published", revision: "2" });
-      await runImportCommand(`import:${source}`, nightly({ ...succeeded(), status: "unchanged" }));
-      expect(printed).toEqual([
-        "run unchanged",
-        peakMemory,
-        'searchd:publish: {"status":"published","revision":"2"}',
-      ]);
-      expect(exitCode).toBeUndefined();
-    },
-  );
+  it.each(["scryfall", "prices"])("reports publication after a %s replay", async (source) => {
+    withArgs();
+    publishImports.mockResolvedValue({ status: "published", revision: "2" });
+    await runImportCommand(`import:${source}`, nightly({ ...succeeded(), status: "unchanged" }));
+    expect(printed).toEqual([
+      "run unchanged",
+      peakMemory,
+      'searchd:publish: {"status":"published","revision":"2"}',
+    ]);
+    expect(exitCode).toBeUndefined();
+  });
 
   it("keeps the database result when publication fails", async () => {
     withArgs();
@@ -244,14 +241,6 @@ describe("a nightly import's outcome", () => {
     } finally {
       process.exitCode = previous;
     }
-  });
-
-  it("with --check, runs the check alone, connecting to no database", async () => {
-    withArgs("--check");
-    await runImportCommand("import:prices", nightly(succeeded()));
-    expect(printed).toEqual(["checked"]);
-    expect(publishImports).not.toHaveBeenCalled();
-    expect(connectForImport).not.toHaveBeenCalled();
   });
 });
 

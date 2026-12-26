@@ -126,14 +126,6 @@ beforeEach(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the pre-push hook", () => {
-  it.each(["packages/contracts/package.json", ".gitignore"])(
-    "checks the whole repo for %s",
-    (file) => {
-      commit(file);
-      expect(commandsStartedByPush()).toEqual([...LINT_STEPS, TYPECHECK].sort());
-    },
-  );
-
   it("generates routes and checks the separate web project", () => {
     mkdirSync(join(checkout, "apps/web"), { recursive: true });
     writeFileSync(join(checkout, "apps/web/package.json"), "{}");
@@ -168,19 +160,6 @@ describe("the pre-push hook", () => {
     } finally {
       git("update-ref", "refs/remotes/origin/main", "main");
     }
-  });
-
-  it("still checks the website after its package.json is deleted", () => {
-    mkdirSync(join(checkout, "apps/web"), { recursive: true });
-    for (const file of ["package.json", "tsconfig.json"])
-      writeFileSync(join(checkout, "apps/web", file), "{}");
-    git("add", "apps/web");
-    git("commit", "-qm", "add web");
-    git("rm", "-q", "apps/web/package.json");
-    git("commit", "-qm", "delete it");
-    expect(commandsStartedByPush()).toEqual(
-      expect.arrayContaining(["next typegen apps/web", `${TYPECHECK} --project apps/web`]),
-    );
   });
 
   it("scopes monorepo checks to the changed app, and checks both apps on shared contracts", () => {

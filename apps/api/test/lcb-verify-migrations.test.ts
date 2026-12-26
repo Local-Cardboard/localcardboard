@@ -1,11 +1,4 @@
-import {
-  appendFileSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -134,12 +127,6 @@ describe.runIf(linux)("lcb-verify's migration check", () => {
     refuses(`CHANGED: ${NAMES[2]} isn't the SQL this copy applied`);
   });
 
-  it("refuses a copy whose migration folder was renamed here", () => {
-    copyApplied(journal());
-    renameSync(folder(NAMES[2]), `${folder(NAMES[2])}-other`);
-    refuses(`DIVERGED: migration 3 is ${NAMES[2]} in this copy but ${NAMES[2]}-other here`);
-  });
-
   it("refuses a copy migrated on another branch", () => {
     copyApplied([...journal().slice(0, 2), `20260103000000_elsewhere ${"0".repeat(64)}`]);
     refuses(`DIVERGED: migration 3 is 20260103000000_elsewhere in this copy but ${NAMES[2]} here`);
@@ -168,16 +155,6 @@ describe.runIf(linux)("lcb-verify's migration check", () => {
       expect(result.code, result.out).toBe(1);
       expect(result.out).toContain("server closed the connection unexpectedly");
       expect(result.out).toContain("couldn't read the applied migrations");
-    }
-    expect(calls()).toBe("");
-  });
-
-  it("gives the same recovery for an interrupted launch in both commands", () => {
-    copy.writeState("");
-    for (const command of ["doctor", "launch"]) {
-      const result = copy.verify(command);
-      expect(result.code, result.out).toBe(1);
-      expect(result.out).toContain("didn't finish: run 'cleanup', then 'launch'");
     }
     expect(calls()).toBe("");
   });

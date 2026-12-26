@@ -110,10 +110,6 @@ describe("GET /api/suggest", () => {
     expect(await get(typed(tooLong))).toMatchObject({ status: 200, body: noNames(tooLong) });
   });
 
-  it("answers a text holding a NUL character, which search refuses, with no names", async () => {
-    expect(await get(typed("bolt\0"))).toMatchObject({ status: 200, body: noNames("bolt\0") });
-  });
-
   it.each([
     ["over 1,000 characters", "a".repeat(1_001)],
     ["holding a NUL character", "bolt\0"],

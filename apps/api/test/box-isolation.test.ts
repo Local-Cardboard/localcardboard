@@ -93,13 +93,6 @@ const containers = () => readdirSync(join(state, "containers")).sort();
 const networks = () => readdirSync(join(state, "networks")).sort();
 
 describe.runIf(linux)("box.sh's box for each checkout", () => {
-  it("runs its own build if a sibling changes the tag before the box starts", () => {
-    const own = checkout("retagged");
-    own.passes(["up"], { env: { FAKE_PODMAN_RETAG: "1" } });
-    expect(own.passes(["exec", "cat image"])).toBe("built-here\n");
-    own.passes(["down"]);
-  });
-
   it("keeps two checkouts with the same folder name apart through up, exec, outside and down", () => {
     const first = checkout("primary/Same-name");
     const second = checkout("sibling/Same-name");

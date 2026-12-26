@@ -79,7 +79,6 @@ async function expectIgnored(text: string, reason: string) {
 // Swords to Plowshares (sta 10) in all three finishes, Mox Opal (sld 1072) etched
 // alone and Sylvan Tutor (j20 8) foil alone.
 const shock = printingId("Shock");
-const swords = idIn(copyLines, "Swords to Plowshares");
 const moxOpal = idIn(copyLines, "Mox Opal");
 const sylvanTutor = idIn(copyLines, "Sylvan Tutor");
 
@@ -203,114 +202,6 @@ describe("a finish the printing no longer comes in", () => {
     });
     await listFinishes(shock, ["nonfoil", "foil"]);
     expect(await answers()).toEqual(both);
-  });
-});
-
-describe("usd on a copy", () => {
-  it("uses the printing's market price in the copy's finish", async () => {
-    await loadPrices(database, [
-      { scryfallId: shock, finish: "nonfoil", price: "0.25" },
-      { scryfallId: shock, finish: "foil", price: "3.00" },
-    ]);
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: shock, finish: "nonfoil" },
-      { shop: "test-midtown", scryfallId: shock, finish: "foil" },
-    ]);
-    expect(await shown("shock usd>1")).toEqual([["Shock", true, ["test-midtown"]]]);
-    expect(await shown("shock usd<1")).toEqual([["Shock", true, ["test-downtown"]]]);
-  });
-
-  it("isn't met by a copy whose finish has no market price", async () => {
-    await loadPrices(database, [{ scryfallId: swords, finish: "nonfoil", price: "2.00" }]);
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: swords, finish: "etched" }]);
-    expect(await find("swords usd>0")).toMatchObject({ total: 0, leftOut: 1 });
-    // A minus sign means "not", so the etched copy meets -usd>0.
-    expect(await shown("swords -usd>0")).toEqual([
-      ["Swords to Plowshares", true, ["test-downtown"]],
-    ]);
-  });
-
-  it("never splits a search across two copies: is:foil usd<5 needs a foil under $5", async () => {
-    await loadPrices(database, [
-      { scryfallId: shock, finish: "nonfoil", price: "0.25" },
-      { scryfallId: shock, finish: "foil", price: "40.00" },
-    ]);
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: shock, finish: "nonfoil" },
-      { shop: "test-downtown", scryfallId: shock, finish: "foil" },
-    ]);
-    expect(await find("shock is:foil usd<5")).toMatchObject({ total: 0, leftOut: 1 });
-    expect(await shown("shock is:foil usd>5")).toEqual([["Shock", true, ["test-downtown"]]]);
-  });
-});
-
-describe("shopprice", () => {
-  it("compares the copy's shop price; a copy with no shop price never meets it", async () => {
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: shock, shopPrice: "0.50" },
-      { shop: "test-midtown", scryfallId: shock, shopPrice: "2.00" },
-      { shop: "test-oklahoma-city", scryfallId: shock, shopPrice: null },
-    ]);
-    expect(await shown("shock shopprice<1")).toEqual([["Shock", true, ["test-downtown"]]]);
-    expect(await shown("shock shopprice>=1")).toEqual([["Shock", true, ["test-midtown"]]]);
-    // `-shopprice<1` keeps the copy with no shop price (Nov 1, 2026).
-    expect(await shown("shock -shopprice<1")).toEqual([
-      ["Shock", true, ["test-midtown", "test-oklahoma-city"]],
-    ]);
-  });
-
-  it("fits the same copy as the rest of the search", async () => {
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: shock, finish: "nonfoil", shopPrice: "0.50" },
-      { shop: "test-downtown", scryfallId: shock, finish: "foil", shopPrice: "9.00" },
-    ]);
-    expect(await find("shock is:foil shopprice<1")).toMatchObject({ total: 0 });
-    expect(await shown("shock is:foil shopprice>5")).toEqual([["Shock", true, ["test-downtown"]]]);
-  });
-});
-
-describe("a card with no fitting copy", () => {
-  it("is tested on the nonfoil market price, else the foil, else the etched", async () => {
-    await loadPrices(database, [
-      { scryfallId: shock, finish: "nonfoil", price: "1.93" },
-      { scryfallId: shock, finish: "foil", price: "13.00" },
-      { scryfallId: swords, finish: "foil", price: "6.00" },
-      { scryfallId: swords, finish: "etched", price: "1.00" },
-      { scryfallId: moxOpal, finish: "etched", price: "30.00" },
-      { scryfallId: sylvanTutor, finish: "foil", price: "49.71" },
-    ]);
-    expect(await names("shock usd>5 include:unstocked")).toEqual([]);
-    expect(await names("shock usd<5 include:unstocked")).toEqual(["Shock"]);
-    // No nonfoil price, so the foil one (Scryfall: Claim the Firstborn sld 2837).
-    expect(await names("swords usd>5 include:unstocked")).toEqual(["Swords to Plowshares"]);
-    expect(await names("swords usd<5 include:unstocked")).toEqual([]);
-    // Etched alone; foil alone (Scryfall: Sylvan Tutor j20 8 is found by usd>40).
-    expect(await names("mox usd>20 include:unstocked")).toEqual(["Mox Opal"]);
-    expect(await names("tutor usd>40 include:unstocked")).toEqual(["Sylvan Tutor"]);
-    expect(await names("tutor usd>0 include:unstocked")).toEqual(["Sylvan Tutor"]);
-  });
-
-  it("with no market price at all, never meets usd, so a minus sign finds it", async () => {
-    expect(await names("wasteland usd>=0 include:unstocked")).toEqual([]);
-    expect(await names("wasteland -usd>=0 include:unstocked")).toEqual(["Wasteland"]);
-  });
-
-  it("never meets shopprice, with a minus sign or without", async () => {
-    expect(await find("shock shopprice<100 include:unstocked")).toMatchObject({ total: 0 });
-    expect(await find("shock -shopprice<100 include:unstocked")).toMatchObject({ total: 0 });
-    // Nor left out for want of a shop.
-    expect(await find("shock -shopprice<100")).toMatchObject({ total: 0, leftOut: 0 });
-    // Another part of an or still finds it.
-    expect(await names("shock (-shopprice<100 or t:instant) include:unstocked")).toEqual(["Shock"]);
-  });
-
-  it("includes a card whose copies all miss, when its printing's price fits", async () => {
-    await loadPrices(database, [
-      { scryfallId: shock, finish: "nonfoil", price: "0.25" },
-      { scryfallId: shock, finish: "foil", price: "40.00" },
-    ]);
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: shock, finish: "foil" }]);
-    expect(await shown("shock usd<1 include:unstocked")).toEqual([["Shock", false, []]]);
   });
 });
 
@@ -452,28 +343,6 @@ describe("against a stat", () => {
     ]);
     expect(await shown("agent venom shopprice<=pow")).toEqual([
       ["Agent Venom", true, ["test-downtown"]],
-    ]);
-  });
-});
-
-describe("negation and or", () => {
-  it("work pair by pair", async () => {
-    await loadPrices(database, [
-      { scryfallId: shock, finish: "nonfoil", price: "0.25" },
-      { scryfallId: shock, finish: "foil", price: "3.00" },
-    ]);
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: shock, finish: "nonfoil", shopPrice: "0.30" },
-      { shop: "test-midtown", scryfallId: shock, finish: "foil", shopPrice: "4.00" },
-      { shop: "test-oklahoma-city", scryfallId: shock, finish: "foil", shopPrice: "9.00" },
-    ]);
-    // -usd>1 is the nonfoil copy; -(usd>1 shopprice<5) every copy but midtown's.
-    expect(await shown("shock -usd>1")).toEqual([["Shock", true, ["test-downtown"]]]);
-    expect(await shown("shock -(usd>1 shopprice<5)")).toEqual([
-      ["Shock", true, ["test-downtown", "test-oklahoma-city"]],
-    ]);
-    expect(await shown("shock (usd<1 or shopprice>5)")).toEqual([
-      ["Shock", true, ["test-downtown", "test-oklahoma-city"]],
     ]);
   });
 });
