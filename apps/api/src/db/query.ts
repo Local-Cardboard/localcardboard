@@ -92,6 +92,8 @@ function canReadDirectly(
   const entry = poolSettings.get(db);
   if (!entry || (!entry.implicitDirect && !single)) return false;
   if (entry.settings.jit !== "off") return false;
+  const serverTimeoutMs = Number(entry.settings.statement_timeout);
+  if (!Number.isFinite(serverTimeoutMs) || serverTimeoutMs <= 0) return false;
   if (!setting) return true;
   return entry.settings[setting.name] === setting.value;
 }
@@ -111,11 +113,12 @@ function wrapClient(client: SignalClient, signal: AbortSignal): SignalClient {
   const wrapped: SignalClient = Object.assign(Object.create(client) as SignalClient, {
     unsafe(...args: unknown[]) {
       const query = client.unsafe!(...args);
-      if (query && typeof query.signal === "function") {
-        // postgres.js v4 only sets query.cancelled before a query acquires a connection;
-        // without it, a 57014 on an idle-connection prepared statement triggers a silent retry.
+      if (query && typeof query === "object" && typeof query.signal === "function") {
+        // Workaround for postgres@4.1.1: pool.cancel(q) returns q.connection.cancel(q)
+        // without setting q.cancelled = true, so a 57014 on an unbound prepared statement
+        // on an idle connection triggers connection.js's retryable(x) silent retry.
         const markCancelled = () => {
-          query.cancelled = true;
+          if (!Object.isFrozen(query)) query.cancelled = true;
         };
         if (signal.aborted) markCancelled();
         else signal.addEventListener("abort", markCancelled, { once: true });
@@ -182,15 +185,30 @@ export function readsBefore(
       }
       return value;
     };
-    const result = nested
-      ? await db
-          .transaction((tx) => run(signal ? withQuerySignal(tx, signal) : tx))
+    const runNested = async () => {
+      let nestedCancel: AbortController | undefined;
+      let forwardAbort: (() => void) | undefined;
+      if (signal) {
+        nestedCancel = new AbortController();
+        forwardAbort = () => nestedCancel!.abort();
+        if (signal.aborted) nestedCancel.abort();
+        else signal.addEventListener("abort", forwardAbort, { once: true });
+      }
+      try {
+        return await db
+          .transaction((tx) => run(nestedCancel ? withQuerySignal(tx, nestedCancel.signal) : tx))
           .catch((error: unknown) => {
             if (signal?.aborted && (isAborted(error) || causeWithCode(error, "57014"))) {
               throw new AbortedError();
             }
             throw error;
-          })
+          });
+      } finally {
+        if (signal && forwardAbort) signal.removeEventListener("abort", forwardAbort);
+      }
+    };
+    const result = nested
+      ? await runNested()
       : await pooledReadBefore(db, until, run, { isolationLevel, signal, direct: false });
     if (performance.now() >= until) throw new DeadlineExceeded();
     return result;
@@ -320,6 +338,7 @@ function pooledReadBefore<T>(
   return new Promise((resolve, reject) => {
     let settled = false;
     let admitted = false;
+    let cancelReason: "none" | "abort" | "timeout" = "none";
     let timer: NodeJS.Timeout | undefined;
     let cancelTimer: NodeJS.Timeout | undefined;
     const cancelController = new AbortController();
@@ -354,6 +373,7 @@ function pooledReadBefore<T>(
       }
       // Cancel the running Postgres query and wait for it to settle so callers never
       // release their request-line or pool place while the query is still active.
+      if (cancelReason === "none" && performance.now() < until) cancelReason = "abort";
       cancelController.abort();
     };
     const expireAt = (time: number) => {
@@ -370,7 +390,10 @@ function pooledReadBefore<T>(
       },
       expire() {
         gate?.waiting.delete(waiter);
-        if (admitted) cancelController.abort();
+        if (admitted) {
+          if (cancelReason === "none") cancelReason = "timeout";
+          cancelController.abort();
+        }
         finishReject(new DeadlineExceeded());
       },
       admit() {
@@ -389,9 +412,16 @@ function pooledReadBefore<T>(
             return;
           }
           expireAt(until + ANSWER_GRACE_MS);
-          cancelTimer = setTimeout(() => cancelController.abort(), remaining);
+          cancelTimer = setTimeout(() => {
+            if (cancelReason === "none") cancelReason = "timeout";
+            cancelController.abort();
+          }, remaining);
           const signaled = withQuerySignal(db, cancelController.signal);
-          work = Promise.resolve().then(() => run(signaled));
+          try {
+            work = Promise.resolve(run(signaled));
+          } catch (error) {
+            work = Promise.reject(error);
+          }
         } else {
           work = db.transaction((tx) => {
             // The caller waits no longer than this. The read keeps its place on the connection
@@ -409,16 +439,12 @@ function pooledReadBefore<T>(
             (value) => finishResolve(value),
             (error: unknown) => {
               if (
-                signal?.aborted &&
+                cancelReason === "abort" &&
                 performance.now() < until &&
                 (isAborted(error) || causeWithCode(error, "57014"))
               ) {
                 finishReject(new AbortedError());
-              } else if (
-                direct &&
-                cancelController.signal.aborted &&
-                causeWithCode(error, "57014")
-              ) {
+              } else if (direct && causeWithCode(error, "57014")) {
                 finishReject(new DeadlineExceeded());
               } else finishReject(error);
             },

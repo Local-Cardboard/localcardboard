@@ -1,7 +1,19 @@
+import { connect, createServer, type Socket } from "node:net";
 import { sql } from "drizzle-orm";
+import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { closeDbs, getDb } from "@/db/client";
-import { isAborted, isTimedOut, readsBefore, rows, writeBefore, type Db } from "@/db/query";
+import { closeDbs, getDb, type PoolName } from "@/db/client";
+import {
+  DeadlineExceeded,
+  isAborted,
+  isTimedOut,
+  lostConnection,
+  readsBefore,
+  rows,
+  writeBefore,
+  type Db,
+} from "@/db/query";
+import { getDatabaseUrl } from "@/lib/env";
 import { hasRealPostgres } from "./db";
 
 // A stand-in for a postgres.js pool of two connections. It counts the transactions it
@@ -195,4 +207,368 @@ describe("abort propagation on a pool", () => {
       }
     },
   );
+});
+
+describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wrapClient", () => {
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await closeDbs();
+  });
+
+  it("sets jit=off and per-pool server-side statement_timeout ceilings, even if DATABASE_URL overrides them", async () => {
+    const url = getDatabaseUrl();
+    const join = url.includes("?") ? "&" : "?";
+    vi.stubEnv("DATABASE_URL", `${url}${join}statement_timeout=0&jit=on`);
+
+    const expected: Record<PoolName, string> = {
+      main: "30s",
+      cards: "1s",
+      deck: "5s",
+      search: "5s",
+      longSearch: "5s",
+      suggest: "200ms",
+      health: "2s",
+      shops: "1s",
+      moxfield: "5s",
+      publication: "5s",
+      claims: "1s",
+    };
+
+    for (const [name, timeout] of Object.entries(expected) as [PoolName, string][]) {
+      const [found] = await getDb(name).$client`SELECT
+        current_setting('jit') AS jit,
+        current_setting('statement_timeout') AS timeout`;
+      expect(found, name).toEqual({ jit: "off", timeout });
+    }
+  });
+
+  it("enforces Postgres's server-side statement_timeout on direct 1-RTT reads even if the client deadline is looser", async () => {
+    const db = getDb("suggest"); // 200ms server-side statement_timeout ceiling
+    const beginSpy = vi.spyOn(db, "transaction");
+    const started = performance.now();
+    // Caller asks for 5s, so Node's cancelTimer won't fire for 5s; Postgres itself must cancel at 200ms.
+    const error = await readsBefore(
+      db,
+      performance.now() + 5_000,
+    )((tx) => tx.execute(sql`SELECT pg_sleep(2)`)).catch((e: unknown) => e);
+    const elapsed = performance.now() - started;
+
+    expect(beginSpy).not.toHaveBeenCalled();
+    expect(error).toBeInstanceOf(DeadlineExceeded);
+    expect(isTimedOut(error)).toBe(true);
+    expect(elapsed).toBeGreaterThanOrEqual(150);
+    expect(elapsed).toBeLessThan(1_000);
+  });
+
+  it("keeps moxfield and claims pools inside transactions rather than direct 1-RTT mode", async () => {
+    for (const name of ["moxfield", "claims"] as const) {
+      const db = getDb(name);
+      const beginSpy = vi.spyOn(db, "transaction");
+      const [row] = await readsBefore(
+        db,
+        performance.now() + 2_000,
+      )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
+      expect(row).toEqual({ n: 1 });
+      expect(beginSpy, name).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("cancels a prepared statement blocked on a lock with zero silent retries and reuses the same connection cleanly", async () => {
+    const db = getDb("shops"); // max: 1
+    const [before] = await readsBefore(
+      db,
+      performance.now() + 2_000,
+    )((tx) =>
+      rows<{ pid: number; n: string }>(
+        tx,
+        sql`SELECT pg_backend_pid()::int AS pid, count(*) AS n FROM shop WHERE id >= ${0}`,
+      ),
+    );
+    const backendPid = before!.pid;
+
+    const locker = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
+    try {
+      await locker.begin(async (tx) => {
+        await tx`LOCK TABLE shop IN ACCESS EXCLUSIVE MODE`;
+        const cancel = new AbortController();
+        const started = performance.now();
+        // Same parameterized prepared query blocked during Bind on the lock.
+        const blocked = readsBefore(
+          db,
+          performance.now() + 1_000,
+          undefined,
+          cancel.signal,
+        )((readTx) =>
+          rows<{ pid: number; n: string }>(
+            readTx,
+            sql`SELECT pg_backend_pid()::int AS pid, count(*) AS n FROM shop WHERE id >= ${0}`,
+          ),
+        );
+        const settled = blocked.catch((e: unknown) => e);
+        await vi.waitFor(async () => {
+          const [row] = await locker`SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE pid = ${backendPid} AND wait_event_type = 'Lock'`;
+          expect(row?.n).toBe(1);
+        });
+        cancel.abort();
+        const err = await settled;
+        expect(isAborted(err)).toBe(true);
+        expect(performance.now() - started).toBeLessThan(500);
+        // Zero silent retry: backend is immediately idle, not waiting on Lock again.
+        const [active] = await locker`SELECT state, wait_event_type FROM pg_stat_activity
+          WHERE pid = ${backendPid}`;
+        expect(active).toEqual({ state: "idle", wait_event_type: "Client" });
+      });
+    } finally {
+      await locker.end();
+    }
+
+    // Immediate next prepared query runs on the exact same pooled connection with clean protocol state.
+    const [after] = await readsBefore(
+      db,
+      performance.now() + 2_000,
+    )((tx) =>
+      rows<{ pid: number; n: string }>(
+        tx,
+        sql`SELECT pg_backend_pid()::int AS pid, count(*) AS n FROM shop WHERE id >= ${0}`,
+      ),
+    );
+    expect(after!.pid).toBe(backendPid);
+    expect(after!.n).toBe(before!.n);
+  });
+
+  it("propagates 57P01 and ECONNRESET on live and aborted queries without leaking the pool slot", async () => {
+    // 1. 57P01 via pg_terminate_backend on a live query vs an aborted query.
+    const db = getDb("shops");
+    const admin = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+    try {
+      const [first] = await readsBefore(
+        db,
+        performance.now() + 2_000,
+      )((tx) => rows<{ pid: number }>(tx, sql`SELECT pg_backend_pid()::int AS pid`));
+      const liveSleep = readsBefore(
+        db,
+        performance.now() + 2_000,
+      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`));
+      await vi.waitFor(async () => {
+        const [row] = await admin`SELECT state FROM pg_stat_activity WHERE pid = ${first!.pid}`;
+        expect(row?.state).toBe("active");
+      });
+      await admin`SELECT pg_terminate_backend(${first!.pid})`;
+      const liveErr = await liveSleep.catch((e: unknown) => e);
+      expect(lostConnection(liveErr)).toBe(true);
+      expect(isAborted(liveErr)).toBe(false);
+
+      // Pool reconnects cleanly on the next read.
+      const [second] = await readsBefore(
+        db,
+        performance.now() + 2_000,
+      )((tx) => rows<{ pid: number }>(tx, sql`SELECT pg_backend_pid()::int AS pid`));
+      expect(second!.pid).not.toBe(first!.pid);
+
+      // Terminated backend while caller also aborts settles cleanly without hanging or leaking slot.
+      const cancel = new AbortController();
+      const abortedSleep = readsBefore(
+        db,
+        performance.now() + 2_000,
+        undefined,
+        cancel.signal,
+      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`));
+      await vi.waitFor(async () => {
+        const [row] = await admin`SELECT state FROM pg_stat_activity WHERE pid = ${second!.pid}`;
+        expect(row?.state).toBe("active");
+      });
+      cancel.abort();
+      await admin`SELECT pg_terminate_backend(${second!.pid})`;
+      const abortedErr = await abortedSleep.catch((e: unknown) => e);
+      expect(isAborted(abortedErr) || lostConnection(abortedErr)).toBe(true);
+
+      const [recovered] = await readsBefore(
+        db,
+        performance.now() + 2_000,
+      )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
+      expect(recovered).toEqual({ n: 1 });
+    } finally {
+      await admin.end();
+    }
+
+    // 2. Real TCP reset (ECONNRESET / CONNECTION_CLOSED) through a loopback proxy.
+    await closeDbs();
+    const baseUrl = getDatabaseUrl();
+    const { path, host, port } = getDb().$client.options;
+    await closeDbs();
+    const clientSockets = new Set<Socket>();
+    const serverSockets = new Set<Socket>();
+    const proxy = createServer((clientSocket) => {
+      const serverSocket = path ? connect(path) : connect(port[0]!, host[0]!);
+      clientSockets.add(clientSocket);
+      serverSockets.add(serverSocket);
+      clientSocket.pipe(serverSocket);
+      serverSocket.pipe(clientSocket);
+      const drop = () => {
+        clientSockets.delete(clientSocket);
+        serverSockets.delete(serverSocket);
+        clientSocket.destroy();
+        serverSocket.destroy();
+      };
+      clientSocket.on("error", drop).on("close", drop);
+      serverSocket.on("error", drop).on("close", drop);
+    });
+    const resetClients = () => {
+      for (const s of clientSockets) s.resetAndDestroy();
+      for (const s of serverSockets) s.destroy();
+    };
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyPort = (proxy.address() as { port: number }).port;
+    const parsed = new URL(baseUrl);
+    const auth = parsed.username
+      ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ""}@`
+      : "";
+    vi.stubEnv("DATABASE_URL", `postgresql://${auth}127.0.0.1:${proxyPort}${parsed.pathname}`);
+
+    try {
+      const proxied = getDb("shops");
+      const [ok] = await readsBefore(
+        proxied,
+        performance.now() + 2_000,
+      )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
+      expect(ok).toEqual({ n: 1 });
+
+      // Live query hit by TCP RST reports lostConnection, never AbortedError.
+      const sleeping = readsBefore(
+        proxied,
+        performance.now() + 2_000,
+      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`));
+      setTimeout(resetClients, 40);
+      const resetErr = await sleeping.catch((e: unknown) => e);
+      expect(lostConnection(resetErr)).toBe(true);
+      expect(isAborted(resetErr)).toBe(false);
+
+      // Next read reconnects cleanly over the proxy.
+      const [afterReset] = await readsBefore(
+        proxied,
+        performance.now() + 2_000,
+      )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
+      expect(afterReset).toEqual({ n: 1 });
+
+      // TCP RST simultaneous with abort settles cleanly and does not leak the pool slot.
+      const cancel = new AbortController();
+      const abortedReset = readsBefore(
+        proxied,
+        performance.now() + 2_000,
+        undefined,
+        cancel.signal,
+      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`));
+      setTimeout(() => {
+        resetClients();
+        cancel.abort();
+      }, 40);
+      const abortedResetErr = await abortedReset.catch((e: unknown) => e);
+      expect(lostConnection(abortedResetErr) || isAborted(abortedResetErr)).toBe(true);
+
+      const [afterAbortedReset] = await readsBefore(
+        proxied,
+        performance.now() + 2_000,
+      )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
+      expect(afterAbortedReset).toEqual({ n: 1 });
+    } finally {
+      await closeDbs();
+      for (const s of clientSockets) s.destroy();
+      for (const s of serverSockets) s.destroy();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+  });
+
+  it("handles concurrent cancel + timeout race at the exact deadline boundary cleanly", async () => {
+    const db = getDb("shops");
+    // Run several boundary races where abort fires right at the deadline.
+    for (let i = 0; i < 6; i++) {
+      const cancel = new AbortController();
+      const budgetMs = 40;
+      const run = readsBefore(
+        db,
+        performance.now() + budgetMs,
+        undefined,
+        cancel.signal,
+      )((tx) => tx.execute(sql`SELECT pg_sleep(0.5)`));
+      setTimeout(() => cancel.abort(), budgetMs + (i % 3) - 1);
+      const err = await run.catch((e: unknown) => e);
+      expect(isAborted(err) || isTimedOut(err)).toBe(true);
+    }
+    // Pool gate is healthy after all boundary races.
+    const [ok] = await readsBefore(
+      db,
+      performance.now() + 2_000,
+    )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
+    expect(ok).toEqual({ n: 1 });
+  });
+
+  it("produces zero unhandled rejections when signal aborts synchronously before or during execute", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const db = getDb("shops");
+      // 1. Pre-aborted signal on direct read.
+      const pre = new AbortController();
+      pre.abort();
+      const err1 = await readsBefore(
+        db,
+        performance.now() + 2_000,
+        undefined,
+        pre.signal,
+      )((tx) => tx.execute(sql`SELECT 1`)).catch((e: unknown) => e);
+      expect(isAborted(err1)).toBe(true);
+
+      // 2. Abort synchronously inside callback BEFORE execute() runs.
+      const beforeExec = new AbortController();
+      const err2 = await readsBefore(
+        db,
+        performance.now() + 2_000,
+        undefined,
+        beforeExec.signal,
+      )((tx) => {
+        beforeExec.abort();
+        return tx.execute(sql`SELECT 1`);
+      }).catch((e: unknown) => e);
+      expect(isAborted(err2)).toBe(true);
+
+      // 3. Abort synchronously IMMEDIATELY AFTER execute() starts (before awaiting).
+      const duringExec = new AbortController();
+      const err3 = await readsBefore(
+        db,
+        performance.now() + 2_000,
+        undefined,
+        duringExec.signal,
+      )((tx) => {
+        const pending = tx.execute(sql`SELECT pg_sleep(0.5)`);
+        duringExec.abort();
+        return pending;
+      }).catch((e: unknown) => e);
+      expect(isAborted(err3)).toBe(true);
+
+      // 4. Synchronous throw inside direct callback.
+      const boom = new Error("sync boom");
+      const err4 = await readsBefore(
+        db,
+        performance.now() + 2_000,
+      )(() => {
+        throw boom;
+      }).catch((e: unknown) => e);
+      expect(err4).toBe(boom);
+
+      // Give microtasks/timers a chance to surface any unhandled rejection.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(unhandled).toEqual([]);
+
+      // Pool gate still works cleanly.
+      const [ok] = await readsBefore(
+        db,
+        performance.now() + 2_000,
+      )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
+      expect(ok).toEqual({ n: 1 });
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });

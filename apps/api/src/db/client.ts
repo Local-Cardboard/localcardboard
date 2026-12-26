@@ -51,6 +51,40 @@ const POOL_SIZES = {
 // On the site only the shop link and its click use "main".
 export type PoolName = "main" | keyof typeof POOL_SIZES;
 
+// Hard server-side statement_timeout ceiling (ms) per pool, matching each pool's maximum
+// route time limit. Client-side AbortSignal still enforces tighter per-request deadlines and
+// dropped-connection cancels, while Postgres stops runaway queries even if Node stalls.
+const POOL_STATEMENT_TIMEOUT_MS: Record<PoolName, number> = {
+  main: MAIN_QUERY_TIMEOUT_SECONDS * 1_000,
+  cards: 1_000,
+  deck: 5_000,
+  search: 5_000,
+  longSearch: 5_000,
+  suggest: 200,
+  health: 2_000,
+  shops: 1_000,
+  moxfield: 5_000,
+  publication: 5_000,
+  claims: 1_000,
+};
+
+// Pools whose readsBefore() calls are guaranteed to be single-statement reads when no
+// isolationLevel or per-read setting override is requested. Excluded:
+// - "main": ad-hoc callers and tools may run multi-statement reads with SET LOCAL;
+//   single-statement callers such as /api/go opt in explicitly with { single: true }.
+// - "moxfield": claimMoxfieldSlot() runs INSERT + SELECT FOR UPDATE + UPDATE atomically.
+// - "claims": takeClaim() and sweepSubmissions() run write transactions.
+const DIRECT_READ_POOLS: ReadonlySet<PoolName> = new Set([
+  "cards",
+  "deck",
+  "search",
+  "longSearch",
+  "suggest",
+  "health",
+  "shops",
+  "publication",
+]);
+
 const pools = new Map<PoolName, Db>();
 
 function openPool(name: PoolName): Db {
@@ -59,6 +93,7 @@ function openPool(name: PoolName): Db {
     // Reads take milliseconds, and LLVM JIT compilation can take seconds. Setting it once at
     // connection startup lets single-statement reads avoid a per-read transaction and set_config.
     jit: "off",
+    statement_timeout: String(POOL_STATEMENT_TIMEOUT_MS[name]),
     // Suggest always forces generic plans so short name queries reuse prepared plans.
     ...(name === "suggest" && { plan_cache_mode: "force_generic_plan" }),
   };
@@ -77,9 +112,7 @@ function openPool(name: PoolName): Db {
     connection,
   });
   const db: Db = drizzle({ client });
-  // On "main", ad-hoc callers may run multi-statement reads with SET LOCAL; only explicit
-  // single-statement reads (such as /api/go) bypass transactions there.
-  markPoolSettings(db, connection, name !== "main");
+  markPoolSettings(db, connection, DIRECT_READ_POOLS.has(name));
   return db;
 }
 
