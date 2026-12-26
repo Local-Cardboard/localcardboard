@@ -123,7 +123,7 @@ const SET_WORDS: Record<ExtrasSetTerm["kind"], (term: Term) => SQL> = {
 // A set word's term, which shows extras when a set it names has an extra printing.
 export type ExtrasSetTerm = { kind: "s" | "b" | "g"; term: Term };
 
-const extraByName = extraPrintingWith(sql`EXISTS (${hasJokePrinting(sql`TRUE`)})`);
+export const extraByName = extraPrintingWith(sql`EXISTS (${hasJokePrinting(sql`TRUE`)})`);
 
 // The condition that leaves extras out of the part's results, unless the part names
 // them. One term that names them anywhere shows them for the whole search, as on

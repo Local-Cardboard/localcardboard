@@ -1,5 +1,6 @@
 {
   "autoMemoryEnabled": false,
+  "bashOutputMaxChars": 100000,
   "permissions": {
     "allow": [
       "Bash(git pull)",
@@ -44,6 +45,16 @@
           {
             "type": "command",
             "command": "cd \"$CLAUDE_PROJECT_DIR\" && node tools/linear-skill-hook.ts",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && node tools/foreground-wait-hook.ts",
             "timeout": 10
           }
         ]

@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { importRun } from "@/db/schema";
 import type { ImportDb } from "@/db/staging";
 import { createHttpClient } from "@/lib/http-client";

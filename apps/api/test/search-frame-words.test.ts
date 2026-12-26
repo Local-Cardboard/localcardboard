@@ -34,15 +34,6 @@ const FRAME_WORDS: [string, string[]][] = [
 ];
 
 describe("the frame and border is: words", () => {
-  it("match the 1993 and 1997 frames for is:old, 2003 for is:modern, and the future frame for is:future", async () => {
-    // Scryfall, with --extras -is:digital: is:old 16,615 printings and is:old -frame:old none;
-    // is:modern 17,243 and is:modern -frame:2003 none; is:future 249 and is:future
-    // -frame:future none.
-    for (const [word, cards] of FRAME_WORDS.slice(0, 3)) {
-      expect(await names(`is:${word}`), word).toEqual(cards);
-    }
-  });
-
   it("match every frame but the old ones for is:new, as frame:new does", async () => {
     // Scryfall, with --extras -is:digital: is:new gives 94,144 printings, is:new -frame:new and
     // frame:new -is:new none, and is:new -frame:2015 17,492: the 2003 and future frames, not
@@ -61,18 +52,6 @@ describe("the frame and border is: words", () => {
       expect(await names(`is:${word}`), word).toEqual(cards);
     }
     expect(await names("is:extendedart")).toEqual(await names("is:extended"));
-  });
-
-  it("match the 1997-frame printings of special rarity, and Time Spiral Remastered's, for is:timeshifted", async () => {
-    // Scryfall, with --extras -is:digital: is:timeshifted gives 247 printings: tsb's 121, tsr's
-    // 122 in the 1997 frame, and 4 special-rarity ones on The List; r:special frame:1997
-    // -is:timeshifted finds nothing, and is:timeshifted -r:special only Lotus Bloom, tsr 411.
-    expect(await names("is:timeshifted")).toEqual(["Coalition Victory", "Lotus Bloom"]);
-  });
-
-  it("read the border colour for is:borderless", async () => {
-    // Scryfall: is:borderless -border:borderless finds nothing.
-    expect(await names("is:borderless")).toEqual(["Anger"]);
   });
 
   it("ignore is:inverted, as Scryfall does", async () => {

@@ -10,7 +10,7 @@ import type {
   StockLine,
 } from "@localcardboard/contracts";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadCard } from "../../app/card-details/load";
 import { sampleCard } from "../../app/card-details/samples";
@@ -19,7 +19,9 @@ import {
   type CardDetails,
   type CardModalProps,
   CardProvider,
-  useCard,
+  useCardFace,
+  useCardSelection,
+  useCardShops,
 } from "../../components/ui/card-modal/context";
 import {
   age,
@@ -49,9 +51,9 @@ const line = (details: Partial<StockLine>): StockLine => ({
 
 /** What the modal's parts read, for these props. */
 function read(props: CardModalProps & { details: CardDetails }) {
-  let card: ReturnType<typeof useCard> | undefined;
+  let card: (ReturnType<typeof useCardSelection> & ReturnType<typeof useCardShops>) | undefined;
   const Read = () => {
-    card = useCard();
+    card = { ...useCardSelection(), ...useCardShops() };
     return null;
   };
   const children = createElement(Read);
@@ -216,14 +218,18 @@ describe("a player's way back from a card", () => {
     if (!isCard(address)) {
       const { default: Home } = await import("../../app/page");
       const params = Object.fromEntries(new URL(address).searchParams);
-      const html = renderToStaticMarkup(await Home({ searchParams: Promise.resolve(params) }));
+      const stream = await renderToReadableStream(
+        await Home({ searchParams: Promise.resolve(params) }),
+      );
+      await stream.allReady;
+      const html = await new Response(stream).text();
       const links = [...html.matchAll(/href="([^"]*card=[^"]*)"/g)];
       for (const [, href] of links) {
         const link = CardLink({ href: href!.replaceAll("&amp;", "&"), children: null });
         const pushState = (next: unknown, _: string, url: string) =>
           add({ address: new URL(url, SITE).href, state: { ...marked, ...(next as object) } });
         vi.stubGlobal("history", { pushState });
-        link.props.onNavigate({ preventDefault() {} });
+        link.props.onClick!({ preventDefault() {} } as never);
         vi.unstubAllGlobals();
       }
       return moves;
@@ -299,9 +305,9 @@ describe("a printing's faces", () => {
     const sample = sampleCard("bolt");
     if (sample.status !== "found") throw new Error("The sample is missing");
     const { details } = sample;
-    let card: ReturnType<typeof useCard> | undefined;
+    let card: ReturnType<typeof useCardFace> | undefined;
     const Read = () => {
-      card = useCard();
+      card = useCardFace();
       return null;
     };
     for (let count = 1; count <= 5; count++) {
@@ -512,7 +518,7 @@ describe("the shops with a printing", () => {
 it("asks the API at most twice for one card", async () => {
   onTestFinished(() => void vi.unstubAllGlobals());
   const refusals = ["printing-unavailable", "invalid-cursor", "not-found", "bad-request", "busy"];
-  const details = { ...found("a", ["a"]).details, shops: [] };
+  const details = { ok: true, ...found("a", ["a"]).details, shops: [] };
   const kinds = [...refusals, "found", "broken", "offline"];
   for (const [cursor, printing] of [undefined, "b"].flatMap((cursor) =>
     [undefined, "whole", "damaged"].map((printing) => [cursor, printing]),

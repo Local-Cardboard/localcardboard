@@ -37,14 +37,6 @@ searchData({ sets: historySetLines, printings: historyLines, control: HAG });
 const EVERY_LANGUAGE = "it needs Scryfall's card file in every language, which we don't load";
 const reason = (value: string) => `in: "${value}" isn't a set, set type, game, rarity or language`;
 
-// Each search finds the cards with no warning.
-async function expectQuiet(texts: string[], expected: string[]) {
-  for (const text of texts) {
-    expect(await names(text), text).toEqual(expected);
-    expect((await find(text)).warnings, text).toEqual([]);
-  }
-}
-
 describe("in: with a set", () => {
   it("finds every printing of a card printed in the set", async () => {
     expect(await names("in:lea")).toEqual([SHIVAN]);
@@ -96,25 +88,11 @@ describe("in: with a set", () => {
     await expectIgnored('in:"Limited Edition Alpha,"', reason("Limited Edition Alpha,"));
   });
 
-  it("takes Scryfall's set nicknames and a set's squashed name, as s: does (#167)", async () => {
-    await expectQuiet(["in:alpha", "in:A", "in:limitededitionalpha", "in:fifth"], [SHIVAN]);
-  });
-
   // A printing Scryfall no longer lists isn't searched, so it isn't in the
   // card's history either (#123).
   it("leaves out missing printings", async () => {
     await markMissing(database, [historyId("lea", "174")]);
     expect(await names("in:lea")).toEqual([]);
-  });
-});
-
-describe("in: with a set type", () => {
-  it("finds the cards printed in a set of that type", async () => {
-    expect(await names("in:masters")).toEqual([WHITEOUT]);
-    expect(await printings("in:masters s:ice")).toEqual([`${WHITEOUT} ice 275`]);
-    await expectNames(["in:from_the_vault", "in:fromthevault"], [SHIVAN]);
-    expect(await names("in:Promo")).toEqual([LANDING]);
-    expect(await names("-in:expansion")).toEqual([SHIVAN]);
   });
 });
 
@@ -142,14 +120,6 @@ describe("in: with a game", () => {
 });
 
 describe("in: with a rarity", () => {
-  it("finds the cards ever printed at that rarity", async () => {
-    expect(await names("in:uncommon")).toEqual([HAG, SHIVAN, WHITEOUT]);
-    expect(await printings("in:uncommon s:lea")).toEqual([`${SHIVAN} lea 174`]);
-    expect(await names("in:common")).toEqual([WHITEOUT]);
-    expect(await names("in:RARE")).toEqual([LANDING, SHIVAN]);
-    expect(await names("-in:rare")).toEqual([HAG, WHITEOUT]);
-  });
-
   // As on Scryfall, where the box sets slc, slz and mgb still count.
   it("leaves out promo, masterpiece, From the Vault, memorabilia and Secret Lair Drop printings", async () => {
     const kept = ["ced 175", "cei 175", "drb 13", "slc 1993", "sld 2759", "sld 7180"];

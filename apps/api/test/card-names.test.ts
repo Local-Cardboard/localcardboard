@@ -6,7 +6,9 @@ import {
   rebuildCardNameIndex,
   refreshCardNames,
 } from "@/db/card-names";
-import { connectForImport } from "@/db/client";
+import { nameAsMatched, nameAsMatchedText } from "@/db/fold";
+import { connectForImport } from "@/db/import-client";
+import { rows } from "@/db/query";
 import {
   cardNameIndex,
   cardNameMwkey,
@@ -461,6 +463,139 @@ describe("card_name_index", () => {
       expect(await keys()).toEqual(keysBefore);
     } finally {
       await database.rows(sql`ALTER TABLE ${cardNameMwkey} DROP CONSTRAINT ${check}`);
+    }
+  });
+
+  it("matches SQL nameAsMatched in JS across ligatures, special letters, punctuation and dropped marks", async () => {
+    const samples = [
+      "Lightning Bolt",
+      "Æther Vial",
+      "Bjørn, Þe Straße Phœnix",
+      "ẞ ÐĐØÞĦĲĿŁŊŒŦ ĸŉı",
+      "Σigma İdot Lim-Dûl",
+      "+2 Mace // Drag★on",
+      "A — B – C ‘D’ “E” \u0085\u200b\u2011 :: #+=^~",
+      "Godzilla, King of the Monsters",
+    ];
+    for (const sample of samples) {
+      const [row] = await database.rows<{ matched: string }>(
+        sql`SELECT ${nameAsMatched(sql`${sample}`)} AS matched`,
+      );
+      expect(nameAsMatchedText(sample), sample).toBe(row!.matched);
+    }
+  });
+
+  it("rebuilds adaptively across 0-change, EDHREC rank update, small/large shifts, cold tables and unnest fallback", async () => {
+    const snapshot4 = async () => {
+      const [idx, vocab, vkey, mwkey] = await Promise.all([
+        database.rows(sql`SELECT * FROM ${cardNameIndex} ORDER BY ${cardNameIndex.rowId}`),
+        database.rows(sql`SELECT * FROM ${cardNameVocab} ORDER BY ${cardNameVocab.wordId}`),
+        database.rows(sql`SELECT * FROM ${cardNameVkey} ORDER BY ${cardNameVkey.k}`),
+        database.rows(sql`SELECT * FROM ${cardNameMwkey} ORDER BY ${cardNameMwkey.k}`),
+      ]);
+      return { idx, vocab, vkey, mwkey };
+    };
+    const coldRebuild = async () => {
+      for (const table of [cardNameIndex, cardNameVocab, cardNameVkey, cardNameMwkey]) {
+        await database.rows(sql`DELETE FROM ${table}`);
+      }
+      await rebuildCardNameIndex(database.db, null);
+      return snapshot4();
+    };
+    const xminOf = async (
+      table: "card_name_index" | "card_name_vocab" | "card_name_vkey" | "card_name_mwkey",
+    ) => {
+      const [row] = await database.rows<{ xmin: string | null }>(
+        sql`SELECT max(xmin::text) AS xmin FROM ${sql.identifier(table)}`,
+      );
+      return row?.xmin ?? null;
+    };
+
+    // Include a 4-word card whose acronym is literally "null" to verify PG text[] COPY escaping.
+    const bolt = lineNamed("Lightning Bolt");
+    const nullAcronym = editedLine(bolt, 30, {
+      oracle_id: syntheticId(30),
+      name: "Narset Unmakes Lost Lands",
+      edhrec_rank: 500,
+    });
+    const extraCards = Array.from({ length: 12 }, (_, i) =>
+      editedLine(bolt, 40 + i, {
+        oracle_id: syntheticId(40 + i),
+        name: `Test Card ${String.fromCharCode(65 + i)}`,
+        edhrec_rank: 1000 + i * 100,
+      }),
+    );
+    const baseLines = [...printings, godzillaBolt, rickRing, nullAcronym, ...extraCards];
+    await load(baseLines);
+
+    // Acronym "null" must stay the string "null", not SQL NULL.
+    const [narset] = await database.rows<{ acronyms: string[] }>(
+      sql`SELECT ${cardNameIndex.acronyms} FROM ${cardNameIndex} WHERE ${cardNameIndex.name} = 'Narset Unmakes Lost Lands'`,
+    );
+    expect(narset?.acronyms).toEqual(["null"]);
+
+    // Case B: 0 changes -> early exit with 0 writes.
+    const xminBeforeB = {
+      idx: await xminOf("card_name_index"),
+      vocab: await xminOf("card_name_vocab"),
+      vkey: await xminOf("card_name_vkey"),
+      mwkey: await xminOf("card_name_mwkey"),
+    };
+    await rebuildCardNameIndex(database.db);
+    expect({
+      idx: await xminOf("card_name_index"),
+      vocab: await xminOf("card_name_vocab"),
+      vkey: await xminOf("card_name_vkey"),
+      mwkey: await xminOf("card_name_mwkey"),
+    }).toEqual(xminBeforeB);
+
+    // Case A1 (wordsChanged = false): swap two adjacent EDHREC ranks (< 25% rows changed).
+    const vkeyXminBeforeA1 = await xminOf("card_name_vkey");
+    await database.rows(
+      sql`UPDATE ${cardPrinting}
+          SET data = jsonb_set(data, '{edhrec_rank}', '1150'::jsonb)
+          WHERE ${cardPrinting.name} = 'Test Card A'`,
+    );
+    await refreshCardNames(database.db);
+    // card_name_vkey must be completely untouched when vocabulary words didn't change.
+    expect(await xminOf("card_name_vkey")).toBe(vkeyXminBeforeA1);
+    const afterA1 = await snapshot4();
+    expect(afterA1).toEqual(await coldRebuild());
+
+    // Case A1 (wordsChanged = true, low row_id shift): append a card at the end with a brand new word.
+    const tailCard = editedLine(bolt, 99, {
+      oracle_id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      name: "Zyxwvut Tail",
+      edhrec_rank: 9999,
+    });
+    await database.rows(sql`INSERT INTO ${cardPrinting} (data) VALUES (${tailCard}::text::jsonb)`);
+    await refreshCardNames(database.db);
+    const afterTail = await snapshot4();
+    expect(afterTail).toEqual(await coldRebuild());
+
+    // Case A2 (large shift >= 25%): insert a card at card_key 0000...0001 shifting every row_id by +1.
+    const headCard = editedLine(bolt, 98, {
+      oracle_id: "00000000-0000-0000-0000-000000000001",
+      name: "Aaahead Shift",
+      edhrec_rank: 2,
+    });
+    await database.rows(sql`INSERT INTO ${cardPrinting} (data) VALUES (${headCard}::text::jsonb)`);
+    await refreshCardNames(database.db);
+    const afterA2 = await snapshot4();
+    expect(afterA2).toEqual(await coldRebuild());
+
+    // Case C on real Postgres node-postgres (COPY path) vs unnest fallback (copy = null).
+    if (hasRealPostgres) {
+      const fromCopy = await connectForImport().withSession(async (db) => {
+        const [jit] = await rows<{ jit: string }>(db, sql`SHOW jit`);
+        expect(jit).toEqual({ jit: "off" });
+        for (const table of [cardNameIndex, cardNameVocab, cardNameVkey, cardNameMwkey]) {
+          await db.execute(sql`DELETE FROM ${table}`);
+        }
+        await rebuildCardNameIndex(db);
+        return snapshot4();
+      });
+      expect(fromCopy).toEqual(afterA2);
     }
   });
 });

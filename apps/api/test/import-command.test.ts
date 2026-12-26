@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hasRealPostgres, openTestDatabase } from "./db";
 
 const connectForImport = vi.hoisted(() => vi.fn(() => ({})));
-vi.mock("@/db/client", () => ({ connectForImport }));
+vi.mock("@/db/import-client", () => ({ connectForImport }));
 const publishImports = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
 vi.mock("@/db/publish-search", () => ({ publishImports }));
 
@@ -69,20 +69,17 @@ describe("a file loaded by hand (the shop file)", () => {
     expect(exitCode).toBeUndefined();
   });
 
-  it.each(["--force", "--allow-missing", "--check"])(
-    "refuses %s, which it doesn't take, in one line, before connecting",
-    async (flag) => {
-      const paths: string[] = [];
-      withArgs(flag);
-      await runImportCommand("import:shops", fileSteps(paths));
-      expect(printed).toEqual([
-        expect.stringMatching(`^error import:shops: Unknown option '${flag}'`),
-      ]);
-      expect(exitCode).toBe(1);
-      expect(paths).toEqual([]);
-      expect(connectForImport).not.toHaveBeenCalled();
-    },
-  );
+  it("refuses --force, which it doesn't take, in one line, before connecting", async () => {
+    const paths: string[] = [];
+    withArgs("--force");
+    await runImportCommand("import:shops", fileSteps(paths));
+    expect(printed).toEqual([
+      expect.stringMatching("^error import:shops: Unknown option '--force'"),
+    ]);
+    expect(exitCode).toBe(1);
+    expect(paths).toEqual([]);
+    expect(connectForImport).not.toHaveBeenCalled();
+  });
 });
 
 describe("a shop's file loaded by hand (a stock arrival)", () => {
@@ -120,11 +117,6 @@ describe("a shop's file loaded by hand (a stock arrival)", () => {
       "two files",
       ["test-downtown", "a.json", "b.json"],
       "takes a shop's slug and one file, not: test-downtown a.json b.json",
-    ],
-    [
-      "--allow-missing",
-      ["test-downtown", "a.json", "--allow-missing"],
-      "Unknown option '--allow-missing'",
     ],
     ["--check", ["test-downtown", "a.json", "--check"], "Unknown option '--check'"],
   ])("refuses %s in one line, before connecting", async (_, args, error) => {
@@ -214,20 +206,17 @@ describe("a nightly import's outcome", () => {
     expect(exitCode).toBe(1);
   });
 
-  it.each(["scryfall", "tags", "prices"])(
-    "reports publication after a %s replay",
-    async (source) => {
-      withArgs();
-      publishImports.mockResolvedValue({ status: "published", revision: "2" });
-      await runImportCommand(`import:${source}`, nightly({ ...succeeded(), status: "unchanged" }));
-      expect(printed).toEqual([
-        "run unchanged",
-        peakMemory,
-        'searchd:publish: {"status":"published","revision":"2"}',
-      ]);
-      expect(exitCode).toBeUndefined();
-    },
-  );
+  it("reports publication after a replay", async () => {
+    withArgs();
+    publishImports.mockResolvedValue({ status: "published", revision: "2" });
+    await runImportCommand("import:scryfall", nightly({ ...succeeded(), status: "unchanged" }));
+    expect(printed).toEqual([
+      "run unchanged",
+      peakMemory,
+      'searchd:publish: {"status":"published","revision":"2"}',
+    ]);
+    expect(exitCode).toBeUndefined();
+  });
 
   it("keeps the database result when publication fails", async () => {
     withArgs();
@@ -244,14 +233,6 @@ describe("a nightly import's outcome", () => {
     } finally {
       process.exitCode = previous;
     }
-  });
-
-  it("with --check, runs the check alone, connecting to no database", async () => {
-    withArgs("--check");
-    await runImportCommand("import:prices", nightly(succeeded()));
-    expect(printed).toEqual(["checked"]);
-    expect(publishImports).not.toHaveBeenCalled();
-    expect(connectForImport).not.toHaveBeenCalled();
   });
 });
 

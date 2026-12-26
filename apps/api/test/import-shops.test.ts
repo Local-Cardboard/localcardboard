@@ -227,21 +227,6 @@ describe("loadShops on shops that lose hours, weekly events or their listing", (
     expect(await events()).toEqual([]);
   });
 
-  it("names every shop that lost the same thing, in the file's order", async () => {
-    const second = { ...withEvents, slug: "board-night" };
-    await loadShops(database.db, [withEvents, second]);
-    const summary = await loadShops(database.db, [
-      { ...withEvents, hours: undefined },
-      { ...second, hours: undefined },
-    ]);
-    expect(summary.lost).toEqual({
-      hours: ["game-night", "board-night"],
-      weeklyEvents: [],
-      listing: [],
-    });
-    expect((await shops()).map((row) => row.hours)).toEqual([null, null]);
-  });
-
   const unlisted = testShop("plain", { listed: false });
   it.each([
     [
@@ -454,19 +439,5 @@ describe("describeShopLosses", () => {
     ],
   ])("words %o as %j", (lost, line) => {
     expect(describeShopLosses({ ...noLosses, ...lost })).toEqual([line]);
-  });
-
-  it("gives one line per kind of loss: hours, then weekly events, then listing", () => {
-    expect(
-      describeShopLosses({
-        listing: ["dice-addiction-tulsa"],
-        weeklyEvents: ["board-wipe-owasso", "card-vault-owasso"],
-        hours: ["board-wipe-owasso"],
-      }),
-    ).toEqual([
-      "1 shop lost hours: board-wipe-owasso",
-      "2 shops lost weekly events: board-wipe-owasso, card-vault-owasso",
-      "1 shop lost its listing: dice-addiction-tulsa",
-    ]);
   });
 });

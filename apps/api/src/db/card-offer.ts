@@ -29,7 +29,7 @@ export function offerMatches(
   selected: SQL,
 ): SQL {
   const shopId = sql`(SELECT id FROM listed WHERE slug = ${shop})`;
-  const printings = sql`SELECT scryfall_id FROM ranked`;
+  const printings = sql`SELECT scryfall_id FROM candidates`;
   const stock = pricedStockRows(printings, shopId);
   const group = sql`(SELECT ${result} FROM ${cardPrinting}
     WHERE ${cardPrinting.scryfallId} = ${selected})`;

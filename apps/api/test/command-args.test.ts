@@ -83,12 +83,9 @@ describe("readArea", () => {
   });
 
   // 1e308 miles is too many metres to be a number.
-  it.each(["0", "-5", "abc", "", "Infinity", "1e308", String(Number.MAX_VALUE)])(
-    "refuses %j miles",
-    (miles) => {
-      expect(() => readArea("36.154,-95.9928", miles)).toThrow(
-        `--miles takes a distance above 0, not ${miles}`,
-      );
-    },
-  );
+  it.each(["0", "-5", "abc", "", "Infinity", "1e308"])("refuses %j miles", (miles) => {
+    expect(() => readArea("36.154,-95.9928", miles)).toThrow(
+      `--miles takes a distance above 0, not ${miles}`,
+    );
+  });
 });

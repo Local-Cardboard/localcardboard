@@ -57,6 +57,7 @@ struct Client {
     stream: UnixStream,
     owner: bool,
     inbox: Vec<u8>,
+    inbox_pos: usize,
     outbox: Vec<u8>,
     sent: usize,
     waiting: usize,
@@ -121,8 +122,30 @@ impl Client {
         }
     }
 
+    fn unread(&self) -> &[u8] {
+        &self.inbox[self.inbox_pos..]
+    }
+
+    fn compact_inbox(&mut self) {
+        let remaining = self.inbox.len() - self.inbox_pos;
+        if remaining == 0 {
+            if self.inbox.capacity() > 64 << 10 {
+                self.inbox = Vec::new();
+            } else {
+                self.inbox.clear();
+            }
+        } else {
+            self.inbox.copy_within(self.inbox_pos.., 0);
+            self.inbox.truncate(remaining);
+        }
+        self.inbox_pos = 0;
+    }
+
     fn read(&mut self, chunk: &mut [u8], turn: &mut usize) {
-        while self.inbox.len() < 4 + MAX_FRAME && *turn > 0 {
+        if self.inbox_pos > 0 && self.inbox.len() >= 4 + MAX_FRAME {
+            self.compact_inbox();
+        }
+        while self.unread().len() < 4 + MAX_FRAME && *turn > 0 {
             *turn -= 1;
             match (&self.stream).read(chunk) {
                 Ok(0) => {
@@ -144,33 +167,42 @@ impl Client {
     }
 
     fn stalled(&self) -> bool {
-        !self.inbox.is_empty()
+        let unread = self.unread();
+        !unread.is_empty()
             && !self.ended
             && self.unsent() < BACKLOG
             && self.last_active.elapsed() > PARTIAL_FRAME_TIMEOUT
-            && self
-                .inbox
+            && unread
                 .first_chunk::<4>()
-                .is_none_or(|len| self.inbox.len() < 4 + u32::from_le_bytes(*len) as usize)
+                .is_none_or(|len| unread.len() < 4 + u32::from_le_bytes(*len) as usize)
     }
 
     fn next_frame(&mut self) -> Option<Frame> {
-        let len = u32::from_le_bytes(*self.inbox.first_chunk::<4>()?) as usize;
+        let unread = self.unread();
+        let len = u32::from_le_bytes(*unread.first_chunk::<4>()?) as usize;
         if len > MAX_FRAME {
             self.inbox = Vec::new();
+            self.inbox_pos = 0;
             return Some(Frame::Over(format!("a {len}-byte frame is over the limit")));
         }
-        if self.inbox.len() < 4 + len {
+        if unread.len() < 4 + len {
             return None;
         }
-        let frame = match serde_json::from_slice(&self.inbox[4..4 + len]) {
+        let frame = match serde_json::from_slice(&unread[4..4 + len]) {
             Ok(req @ Value::Object(_)) => Frame::Request(req),
             Ok(_) => Frame::Bad("a request is a JSON object".into()),
             Err(e) => Frame::Bad(format!("bad JSON: {e}")),
         };
-        self.inbox.drain(..4 + len);
-        if self.inbox.is_empty() && self.inbox.capacity() > 64 << 10 {
-            self.inbox = Vec::new();
+        self.inbox_pos += 4 + len;
+        if self.inbox_pos == self.inbox.len() {
+            if self.inbox.capacity() > 64 << 10 {
+                self.inbox = Vec::new();
+            } else {
+                self.inbox.clear();
+            }
+            self.inbox_pos = 0;
+        } else if self.inbox_pos >= self.inbox.len() / 2 {
+            self.compact_inbox();
         }
         Some(frame)
     }
@@ -326,6 +358,7 @@ impl Clients {
                 stream,
                 owner,
                 inbox: Vec::new(),
+                inbox_pos: 0,
                 outbox: Vec::new(),
                 sent: 0,
                 waiting: 0,
@@ -393,9 +426,9 @@ impl Clients {
             if client.ended {
                 return;
             }
-            let had = client.inbox.len();
+            let had = client.unread().len();
             client.read(&mut self.chunk, &mut turn);
-            if client.inbox.len() == had {
+            if client.unread().len() == had {
                 return;
             }
         }

@@ -833,3 +833,83 @@ fn keeps_an_empty_search_when_did_you_mean_runs_out_of_time() {
         Some(Stop::Fail("dym word out of range".into()))
     );
 }
+
+#[test]
+fn same_inode_reload_reuses_snapshot_and_updates_stored_path() {
+    let dir = TempDir::new();
+    let initial = dir.join("initial.bin");
+    let candidate = dir.join("candidate.bin");
+    let installed = dir.join("installed.bin");
+    let copied = dir.join("copied.bin");
+    let (g1, g2, g3) = (
+        Generation::named(1),
+        Generation::named(2),
+        Generation::named(3),
+    );
+    padded_snapshot(&initial, g1.clone(), 0);
+    padded_snapshot(&candidate, g2.clone(), 0);
+
+    let state = State {
+        current: ArcSwap::from_pointee(LoadedSnapshot::open(&initial).unwrap()),
+        reloading: Mutex::new(initial.clone()),
+        served: AtomicU64::new(0),
+        started: Instant::now(),
+        threads: 1,
+        max_queue: 4,
+        owner: peer::own_uid(),
+        allow_any_user: false,
+    };
+
+    let parse = |frame: Vec<u8>| -> Value { serde_json::from_slice(&frame[4..]).unwrap() };
+
+    // Loading a new inode replaces State.current.
+    let before = state.current.load_full();
+    let r1 = parse(reload(
+        &state,
+        &json!({ "id": 1, "op": "reload", "path": candidate.to_str().unwrap() }),
+    ));
+    assert_eq!(r1["ok"], true, "{r1}");
+    assert_eq!(r1["generation"], g2.as_str());
+    let loaded_candidate = state.current.load_full();
+    assert!(!Arc::ptr_eq(&before, &loaded_candidate));
+
+    // Rename candidate -> installed (same dev/ino), then reload installed: fast path reuses Arc.
+    fs::rename(&candidate, &installed).unwrap();
+    assert!(same_snapshot(&installed, &loaded_candidate));
+    let r2 = parse(reload(
+        &state,
+        &json!({ "id": 2, "op": "reload", "path": installed.to_str().unwrap() }),
+    ));
+    assert_eq!(r2["ok"], true, "{r2}");
+    assert_eq!(r2["generation"], g2.as_str());
+    assert!(
+        Arc::ptr_eq(&loaded_candidate, &state.current.load_full()),
+        "same-inode reload should reuse the already-loaded snapshot"
+    );
+
+    // A path-less reload now resolves to `installed` (not the deleted `candidate`).
+    let r3 = parse(reload(&state, &json!({ "id": 3, "op": "reload" })));
+    assert_eq!(r3["ok"], true, "{r3}");
+    assert_eq!(r3["generation"], g2.as_str());
+    assert!(Arc::ptr_eq(&loaded_candidate, &state.current.load_full()));
+
+    // A separate copy has a different inode, so same_snapshot is false and reload opens it.
+    fs::copy(&installed, &copied).unwrap();
+    assert!(!same_snapshot(&copied, &loaded_candidate));
+    let r4 = parse(reload(
+        &state,
+        &json!({ "id": 4, "op": "reload", "path": copied.to_str().unwrap() }),
+    ));
+    assert_eq!(r4["ok"], true, "{r4}");
+    assert_eq!(r4["generation"], g2.as_str());
+    assert!(!Arc::ptr_eq(&loaded_candidate, &state.current.load_full()));
+
+    // Replacing `installed` with a new generation takes the full open path.
+    padded_snapshot(&installed, g3.clone(), 0);
+    let r5 = parse(reload(
+        &state,
+        &json!({ "id": 5, "op": "reload", "path": installed.to_str().unwrap() }),
+    ));
+    assert_eq!(r5["ok"], true, "{r5}");
+    assert_eq!(r5["generation"], g3.as_str());
+}
