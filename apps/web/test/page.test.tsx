@@ -221,6 +221,26 @@ it("sends quick results with the page instead of streaming them in", async () =>
   }
 });
 
+it("shows a shared card without waiting for a shop list that never comes", async () => {
+  vi.stubEnv("API_BASE_URL", "https://stuck-shops.test");
+  const asked: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: URL) => {
+      asked.push(url.pathname);
+      if (url.pathname === "/api/shops") return new Promise(() => {});
+      return Promise.resolve(
+        Response.json({ ok: false, message: "No such card" }, { status: 404 }),
+      );
+    }),
+  );
+  const page = await Home({ searchParams: Promise.resolve({ q: "bolt", card: "bolt" }) });
+  const html = await new Response(await renderToReadableStream(page)).text();
+  expect(asked).toContain("/api/shops");
+  expect(text(html)).toContain("No such card");
+  expect(html).not.toContain("Searching…");
+});
+
 it("explains a search that can't run beside the search bar", async () => {
   vi.stubEnv("API_BASE_URL", "https://example.test");
   const reply = { ok: false, refusal: "unpaired-bracket", message: "Close the bracket" };

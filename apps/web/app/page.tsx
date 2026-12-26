@@ -32,14 +32,14 @@ const MAX_SEARCH_CHARACTERS = 1000;
  */
 const QUICK_RESULTS_MS = 100;
 
-/** Whether everything the results need arrives soon enough to send in one piece. */
-async function arrivesQuickly(needed: Promise<unknown>) {
+/** What a promise gives if it does so within that time, or else nothing. */
+async function ifQuick<T>(wanted: Promise<T>): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const tooLong = new Promise<false>((resolve) => {
-    timer = setTimeout(resolve, QUICK_RESULTS_MS, false);
+  const tooLong = new Promise<undefined>((resolve) => {
+    timer = setTimeout(resolve, QUICK_RESULTS_MS);
   });
   try {
-    return await Promise.race([needed.then(() => true), tooLong]);
+    return await Promise.race([wanted, tooLong]);
   } finally {
     clearTimeout(timer);
   }
@@ -216,7 +216,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
   const pendingCard = cardId
     ? loadCard({ card: cardId, printing: printingId }, api)
     : Promise.resolve(undefined);
-  const pendingContacts = cardId ? loadContacts(api) : Promise.resolve(undefined);
+  // The card modal asks for contacts it doesn't get here, so slow ones never hold up the page.
+  const pendingContacts = cardId ? ifQuick(loadContacts(api)) : Promise.resolve(undefined);
   const pending: Promise<SearchResult> = sharedCardOnly
     ? Promise.resolve(undefined)
     : search(query, api, await visitorAddress(api, headers));
@@ -228,7 +229,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
   });
 
   // Without a boundary to stream behind, the shell and the results reach the player together.
-  const Wait = (await arrivesQuickly(Promise.all([pending, pendingCard, pendingContacts])))
+  const Wait = (await ifQuick(Promise.all([pending, pendingCard, pendingContacts])))
     ? ({ children }: { children: ReactNode; fallback: ReactNode }) => children
     : Suspense;
 
