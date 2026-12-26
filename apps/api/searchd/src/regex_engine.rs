@@ -69,6 +69,13 @@ const NEVER: &str = r"[^\x00-\x{10FFFF}]";
 /// and after what repeats no times. `fancy_regex` would pass those without reading the text,
 /// which is when a match looks at the clock.
 const NOTHING: &str = r"[^\x00-\x{10FFFF}]?";
+/// The same classes cut down to ASCII, for a pattern that only reads texts of ASCII.
+const ASCII_WORD: &str = "[A-Za-z0-9_]";
+const ASCII_NOT_WORD: &str = "[^A-Za-z0-9_]";
+const ASCII_WORD_BODY: &str = "A-Za-z0-9_";
+const ASCII_SPACE_BODY: &str = r"\t\n\x0B\x0C\r ";
+const ASCII_NEVER: &str = r"[^\x00-\x7F]";
+const ASCII_NOTHING: &str = r"[^\x00-\x7F]?";
 const WORD_START: &str = r"\b{start}";
 const WORD_END: &str = r"\b{end}";
 /// PostgreSQL's most repetitions in a bound (DUPMAX).
@@ -431,6 +438,12 @@ pub struct Translated {
     pub neg_bypass: Option<NegBypass>,
     /// What every text the pattern matches starts with, if all its branches say.
     pub start_prefix: Option<StartPrefix>,
+    /// `source` with each class cut down to its ASCII characters, which finds the same in a
+    /// text of ASCII alone in as many steps. Only for a pattern with a lookaround or a back
+    /// reference, which no linear engine runs, and with no character beyond ASCII.
+    pub ascii_source: Option<String>,
+    /// Whether `source` is such a pattern, for an engine that reads bytes.
+    ascii: bool,
     /// How many characters, constraints, groups and branches the pattern has with its repeats
     /// written out.
     items: u32,
@@ -475,15 +488,17 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         }
         at = close + 1;
     }
-    translate_inner(&chars[at..], icase, lines, quoted, true)
+    translate_inner(&chars[at..], icase, lines, quoted, true, false)
 }
 
+/// `ascii` asks only for the pattern's source for texts of ASCII alone.
 fn translate_inner(
     chars: &[char],
     icase: bool,
     lines: bool,
     quoted: bool,
     allow_expand: bool,
+    ascii: bool,
 ) -> Result<Translated, Problem> {
     let mut parser = Parser {
         chars,
@@ -511,6 +526,9 @@ fn translate_inner(
         literal: Literal::default(),
         pos_literal: Literal::default(),
         hint: StartHint::Other,
+        ascii,
+        wide_classes: false,
+        beyond_ascii: false,
     };
     let (req, lit_set, leads) = if quoted {
         let mut req = Req::default();
@@ -541,6 +559,20 @@ fn translate_inner(
     if parser.unsure {
         return Err(COMPLEX);
     }
+    if ascii {
+        parser.name_groups();
+        let mut twin = Translated::linear_of(parser.out);
+        twin.items = parser.items;
+        return Ok(twin);
+    }
+    // Only a pattern no linear engine runs, and only where ASCII's classes are smaller or a
+    // back reference compares letters in any case, which takes a call for each otherwise.
+    let ascii_source = (parser.hard
+        && !parser.beyond_ascii
+        && (parser.wide_classes || parser.back_references > 0 && parser.icase))
+        .then(|| translate_inner(chars, icase, lines, quoted, false, true).ok())
+        .flatten()
+        .map(|twin| twin.source);
     let expanded = if allow_expand {
         parser.expand_finite_groups()
     } else {
@@ -571,6 +603,8 @@ fn translate_inner(
         has_backref,
         neg_bypass,
         start_prefix: leads.start_prefix,
+        ascii_source,
+        ascii: false,
         items,
     })
 }
@@ -1215,9 +1249,39 @@ struct Parser<'p> {
     pos_literal: Literal,
     /// What the atom just read says about how a match starts.
     hint: StartHint,
+    /// Whether to write each class with its ASCII characters alone.
+    ascii: bool,
+    /// Whether the pattern has a class that is smaller in ASCII.
+    wide_classes: bool,
+    /// Whether the pattern names a character beyond ASCII.
+    beyond_ascii: bool,
 }
 
 impl Parser<'_> {
+    /// One of two ways to write a class: for any text, or for a text of ASCII alone.
+    fn class(&mut self, any: &'static str, ascii: &'static str) -> &'static str {
+        self.wide_classes = true;
+        if self.ascii { ascii } else { any }
+    }
+
+    fn word_class(&mut self) -> &'static str {
+        self.class(WORD, ASCII_WORD)
+    }
+
+    fn space_body(&mut self) -> &'static str {
+        self.class(SPACE_BODY, ASCII_SPACE_BODY)
+    }
+
+    /// What matches no character. The usual one names characters beyond ASCII, which an
+    /// engine reading bytes refuses.
+    fn never(&self) -> &'static str {
+        if self.ascii { ASCII_NEVER } else { NEVER }
+    }
+
+    fn nothing(&self) -> &'static str {
+        if self.ascii { ASCII_NOTHING } else { NOTHING }
+    }
+
     fn peek(&self) -> Option<char> {
         self.chars.get(self.at).copied()
     }
@@ -1372,7 +1436,7 @@ impl Parser<'_> {
                 Some(')') if self.depth == 0 => return Err(PARENS),
                 None | Some('|' | ')') => {
                     if self.out.len() == from {
-                        self.out.push_str(NOTHING);
+                        self.out.push_str(self.nothing());
                     }
                     flush_run(&mut req, &mut run);
                     let finite = if saw_atom {
@@ -1503,7 +1567,7 @@ impl Parser<'_> {
         if item.most > 0 {
             match high {
                 u32::MAX => write!(self.out, "{{{low},}}").unwrap(),
-                0 => write!(self.out, "{{0}}{NOTHING}").unwrap(),
+                0 => write!(self.out, "{{0}}{}", self.nothing()).unwrap(),
                 _ => write!(self.out, "{{{low},{high}}}").unwrap(),
             }
             let copies = if high == u32::MAX { low.max(1) } else { high };
@@ -1679,9 +1743,13 @@ impl Parser<'_> {
         }
         match [lower(c), upper(c)] {
             [lower, upper] if self.icase && lower != upper => {
+                self.beyond_ascii |= !lower.is_ascii() || !upper.is_ascii();
                 write!(self.out, "[{lower}{upper}]").unwrap();
             }
-            _ => push_char(&mut self.out, c),
+            _ => {
+                self.beyond_ascii |= !c.is_ascii();
+                push_char(&mut self.out, c);
+            }
         }
     }
 
@@ -1854,34 +1922,60 @@ impl Parser<'_> {
                 )
             }
             'D' => class(self, "[^0-9]", None),
-            's' => class(self, &format!("[{SPACE_BODY}]"), None),
-            'S' => class(self, &format!("[^{SPACE_BODY}]"), None),
-            'w' => class(self, WORD, None),
-            'W' => class(self, NOT_WORD, None),
-            'y' => constraint(
-                self,
-                format!("(?:(?<={WORD})(?!{WORD})|(?<!{WORD})(?={WORD}))"),
-                r"\b",
-                LitAtom::WordAny,
-            ),
-            'Y' => constraint(
-                self,
-                format!("(?:(?<={WORD})(?={WORD})|(?<!{WORD})(?!{WORD}))"),
-                r"\B",
-                LitAtom::Opaque,
-            ),
-            'm' => constraint(
-                self,
-                format!("(?:(?<!{WORD})(?={WORD}))"),
-                WORD_START,
-                LitAtom::WordStart,
-            ),
-            'M' => constraint(
-                self,
-                format!("(?:(?<={WORD})(?!{WORD}))"),
-                WORD_END,
-                LitAtom::WordEnd,
-            ),
+            's' => {
+                let space = self.space_body();
+                class(self, &format!("[{space}]"), None)
+            }
+            'S' => {
+                let space = self.space_body();
+                class(self, &format!("[^{space}]"), None)
+            }
+            'w' => {
+                let word = self.word_class();
+                class(self, word, None)
+            }
+            'W' => {
+                let not_word = self.class(NOT_WORD, ASCII_NOT_WORD);
+                class(self, not_word, None)
+            }
+            // A constraint keeps its lookarounds for a text of ASCII too, as the engine's
+            // own word boundary takes fewer steps, and a match is stopped by their number.
+            'y' => {
+                let word = self.word_class();
+                constraint(
+                    self,
+                    format!("(?:(?<={word})(?!{word})|(?<!{word})(?={word}))"),
+                    r"\b",
+                    LitAtom::WordAny,
+                )
+            }
+            'Y' => {
+                let word = self.word_class();
+                constraint(
+                    self,
+                    format!("(?:(?<={word})(?={word})|(?<!{word})(?!{word}))"),
+                    r"\B",
+                    LitAtom::Opaque,
+                )
+            }
+            'm' => {
+                let word = self.word_class();
+                constraint(
+                    self,
+                    format!("(?:(?<!{word})(?={word}))"),
+                    WORD_START,
+                    LitAtom::WordStart,
+                )
+            }
+            'M' => {
+                let word = self.word_class();
+                constraint(
+                    self,
+                    format!("(?:(?<={word})(?!{word}))"),
+                    WORD_END,
+                    LitAtom::WordEnd,
+                )
+            }
             'A' => {
                 self.end_literal();
                 self.out.push_str(r"\A");
@@ -1912,7 +2006,7 @@ impl Parser<'_> {
                     }
                     None => {
                         self.end_literal();
-                        self.out.push_str(NEVER);
+                        self.out.push_str(self.never());
                         Ok((Atom::CHARACTER, AtomReq::None, LitAtom::Opaque, None))
                     }
                 }
@@ -2051,7 +2145,7 @@ impl Parser<'_> {
             return None;
         }
         let expanded_chars: Vec<char> = expanded.chars().collect();
-        translate_inner(&expanded_chars, self.icase, self.lines, false, false).ok()
+        translate_inner(&expanded_chars, self.icase, self.lines, false, false, false).ok()
     }
 
     /// Builds a linear `regex::bytes` superset prefilter by replacing each `\k` with a
@@ -2271,19 +2365,9 @@ impl Parser<'_> {
 
     fn bracket(&mut self) -> Result<(Atom, LitAtom, FiniteSet), Problem> {
         self.end_literal();
-        for (constraint, regex, linear, lit) in [
-            (
-                "[:<:]]",
-                format!("(?:(?<!{WORD})(?={WORD}))"),
-                WORD_START,
-                LitAtom::WordStart,
-            ),
-            (
-                "[:>:]]",
-                format!("(?:(?<={WORD})(?!{WORD}))"),
-                WORD_END,
-                LitAtom::WordEnd,
-            ),
+        for (constraint, start, linear, lit) in [
+            ("[:<:]]", true, WORD_START, LitAtom::WordStart),
+            ("[:>:]]", false, WORD_END, LitAtom::WordEnd),
         ] {
             let ahead: String = self.chars[self.at..]
                 .iter()
@@ -2291,6 +2375,12 @@ impl Parser<'_> {
                 .collect();
             if ahead == constraint {
                 self.at += constraint.len();
+                let word = self.word_class();
+                let regex = if start {
+                    format!("(?:(?<!{word})(?={word}))")
+                } else {
+                    format!("(?:(?<={word})(?!{word}))")
+                };
                 self.word(&regex, linear);
                 return Ok((Atom::Constraint, lit, None));
             }
@@ -2427,10 +2517,10 @@ impl Parser<'_> {
         Ok(match next {
             'd' => Item::Class("0-9".into()),
             'D' => Item::Class("[^0-9]".into()),
-            's' => Item::Class(SPACE_BODY.into()),
-            'S' => Item::Class(format!("[^{SPACE_BODY}]")),
-            'w' => Item::Class(WORD_BODY.into()),
-            'W' => Item::Class(NOT_WORD.into()),
+            's' => Item::Class(self.space_body().into()),
+            'S' => Item::Class(format!("[^{}]", self.space_body())),
+            'w' => Item::Class(self.class(WORD_BODY, ASCII_WORD_BODY).into()),
+            'W' => Item::Class(self.class(NOT_WORD, ASCII_NOT_WORD).into()),
             next if self.named_group(next).is_some() => return Err(ESCAPE),
             next => Item::Char(self.char_entry(next)?),
         })
@@ -2438,14 +2528,16 @@ impl Parser<'_> {
 
     /// Adds the characters from one code to another to a class, and their other cases if the
     /// pattern ignores case.
-    fn push_range(&self, class: &mut String, start: u32, end: u32) {
+    fn push_range(&mut self, class: &mut String, start: u32, end: u32) {
         // The codes of surrogates are no characters either.
         let first = char::from_u32(start).or((start < 0xe000).then_some('\u{e000}'));
         let last = char::from_u32(end).unwrap_or(if end < 0xe000 { '\u{d7ff}' } else { char::MAX });
         let Some(first) = first.filter(|&first| first <= last) else {
+            self.beyond_ascii = true;
             class.push_str(NEVER);
             return;
         };
+        self.beyond_ascii |= !last.is_ascii();
         push_char(class, first);
         if first < last {
             class.push('-');
@@ -2456,31 +2548,38 @@ impl Parser<'_> {
             let cased = CASED[from..].iter().take_while(|&&(c, _)| c <= last);
             for case in cased.flat_map(|&(_, cases)| cases) {
                 if !(first..=last).contains(&case) {
+                    self.beyond_ascii |= !case.is_ascii();
                     push_char(class, case);
                 }
             }
         }
     }
 
-    fn posix_class(&self, name: &str) -> Result<String, Problem> {
-        Ok(match name {
-            "upper" | "lower" if self.icase => ALPHA_BODY.into(),
-            "alpha" => ALPHA_BODY.into(),
-            "digit" => "0-9".into(),
-            "alnum" => r"\p{Alphabetic}\p{Nd}".into(),
-            "upper" => r"\p{Uppercase}\p{Lt}".into(),
-            "lower" => r"\p{Lowercase}ǅǈǋǲ".into(),
-            "space" => SPACE_BODY.into(),
-            "blank" => r" \t".into(),
-            "punct" => format!(r"[^{PRINT_BODY}{SPACE_BODY}\p{{Alphabetic}}\p{{Nd}}]"),
-            "xdigit" => "0-9A-Fa-f".into(),
-            "cntrl" => r"\p{Cc}".into(),
-            "print" => format!("[^{PRINT_BODY}]"),
-            "graph" => format!("[^{PRINT_BODY}{SPACE_BODY}]"),
-            "word" => WORD_BODY.into(),
-            "ascii" => r"\x00-\x7F".into(),
+    fn posix_class(&mut self, name: &str) -> Result<String, Problem> {
+        // Each class for any text, and the characters of ASCII it holds.
+        let (any, ascii): (String, &'static str) = match name {
+            "upper" | "lower" if self.icase => (ALPHA_BODY.into(), "A-Za-z"),
+            "alpha" => (ALPHA_BODY.into(), "A-Za-z"),
+            "digit" => return Ok("0-9".into()),
+            "alnum" => (r"\p{Alphabetic}\p{Nd}".into(), "A-Za-z0-9"),
+            "upper" => (r"\p{Uppercase}\p{Lt}".into(), "A-Z"),
+            "lower" => (r"\p{Lowercase}ǅǈǋǲ".into(), "a-z"),
+            "space" => (SPACE_BODY.into(), ASCII_SPACE_BODY),
+            "blank" => return Ok(r" \t".into()),
+            "punct" => (
+                format!(r"[^{PRINT_BODY}{SPACE_BODY}\p{{Alphabetic}}\p{{Nd}}]"),
+                r"\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E",
+            ),
+            "xdigit" => return Ok("0-9A-Fa-f".into()),
+            "cntrl" => (r"\p{Cc}".into(), r"\x00-\x1F\x7F"),
+            "print" => (format!("[^{PRINT_BODY}]"), r"\x20-\x7E"),
+            "graph" => (format!("[^{PRINT_BODY}{SPACE_BODY}]"), r"\x21-\x7E"),
+            "word" => (WORD_BODY.into(), ASCII_WORD_BODY),
+            "ascii" => return Ok(r"\x00-\x7F".into()),
             _ => return Err(CLASS),
-        })
+        };
+        self.wide_classes = true;
+        Ok(if self.ascii { ascii.into() } else { any })
     }
 }
 
@@ -2525,6 +2624,23 @@ impl Translated {
             expanded: None,
             backref_prefilter: None,
             neg_bypass: None,
+            ascii_source: None,
+            ..self.clone()
+        })
+    }
+
+    /// The pattern for texts of ASCII alone, if it has one.
+    pub fn ascii_twin(&self) -> Option<Translated> {
+        let source = self.ascii_source.clone()?;
+        Some(Translated {
+            source,
+            backtracking: true,
+            ascii: true,
+            linear_words: None,
+            expanded: None,
+            backref_prefilter: None,
+            neg_bypass: None,
+            ascii_source: None,
             ..self.clone()
         })
     }
@@ -2550,6 +2666,8 @@ impl Translated {
             expanded: None,
             backref_prefilter: None,
             start_prefix: None,
+            ascii_source: None,
+            ascii: false,
             items: 0,
         }
     }
@@ -2565,6 +2683,8 @@ pub enum Engine {
     Linear(regex::bytes::Regex),
     /// With how many times a match may read the text between two looks at the clock.
     Backtracking(fancy_regex::Regex, u32),
+    /// The same for texts of ASCII alone, which it reads as bytes.
+    AsciiBacktracking(fancy_regex::Regex, u32),
 }
 
 #[derive(Debug, PartialEq)]
@@ -2637,6 +2757,63 @@ impl fancy_regex::Input for Timed<'_> {
     }
 }
 
+/// A text of ASCII alone, where every byte is a character.
+struct TimedAscii<'t> {
+    bytes: &'t [u8],
+    deadline: Option<Instant>,
+    every: u32,
+    left: Cell<u32>,
+}
+
+impl TimedAscii<'_> {
+    #[cold]
+    fn look_at_the_clock(&self) {
+        self.left.set(self.every);
+        if self.deadline.is_some_and(|end| Instant::now() > end) {
+            resume_unwind(Box::new(TimeUp));
+        }
+    }
+}
+
+impl fancy_regex::Input for TimedAscii<'_> {
+    type Match<'m>
+        = ()
+    where
+        Self: 'm;
+
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        let left = self.left.get() - 1;
+        self.left.set(left);
+        if left == 0 {
+            self.look_at_the_clock();
+        }
+        self.bytes
+    }
+
+    fn is_char_boundary(&self, at: usize) -> bool {
+        at <= self.bytes.len()
+    }
+
+    fn is_ascii(&self) -> bool {
+        true
+    }
+
+    fn prev_codepoint_ix(&self, at: usize) -> usize {
+        at.saturating_sub(1)
+    }
+
+    fn make_match(&self, _: usize, _: usize) {}
+
+    fn advance_position(&self, at: usize) -> usize {
+        at + 1
+    }
+}
+
 /// The most translations kept, each of a pattern no longer than
 /// `TRANSLATE_CACHE_MAX_PATTERN_BYTES` that takes no more than `TRANSLATE_CACHE_MAX_BYTES`.
 const TRANSLATE_CACHE_CAP: usize = 256;
@@ -2694,7 +2871,8 @@ impl<K: Eq + Hash, V: Clone> LruCache<K, V> {
 
 type TranslateKey = (String, bool);
 type TranslateVal = Result<Arc<Translated>, Problem>;
-type EngineKey = (String, bool, u32);
+/// A pattern's source, whether it backtracks, whether it reads only ASCII, and its items.
+type EngineKey = (String, bool, bool, u32);
 
 #[derive(Clone)]
 struct CachedEngine {
@@ -2730,6 +2908,7 @@ impl Translated {
             .sum::<usize>();
         self.source.len()
             + text(&self.linear_words)
+            + text(&self.ascii_source)
             + text(&self.literal)
             + neg
             + literals
@@ -2815,7 +2994,7 @@ impl Engine {
         t: &Translated,
         budget: &mut Budget,
     ) -> Result<Arc<Engine>, CompileError> {
-        let key = (t.source.clone(), t.backtracking, t.items);
+        let key = (t.source.clone(), t.backtracking, t.ascii, t.items);
         let hit = {
             let mut cache = ENGINE_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
             cache.get(&key)
@@ -2864,14 +3043,26 @@ impl Engine {
         if !t.backtracking {
             return Engine::linear(&t.source, size, dfa_size);
         }
-        fancy_regex::RegexBuilder::new(&t.source)
-            .backref_fold(Some(lower))
+        let mut builder = fancy_regex::RegexBuilder::new(&t.source);
+        builder
             .backtrack_limit(BACKTRACK_LIMIT)
             .delegate_size_limit(size)
-            .delegate_dfa_size_limit(dfa_size)
-            .build()
-            .map(|re| Engine::Backtracking(re, MOST_ITEMS / t.items.max(1)))
-            .map_err(fancy_refused)
+            .delegate_dfa_size_limit(dfa_size);
+        let every = MOST_ITEMS / t.items.max(1);
+        if t.ascii {
+            // Letters of ASCII compare in any case without `lower`.
+            builder
+                .bytes_mode(fancy_regex::BytesMode::Ascii)
+                .build()
+                .map(|re| Engine::AsciiBacktracking(re, every))
+                .map_err(fancy_refused)
+        } else {
+            builder
+                .backref_fold(Some(lower))
+                .build()
+                .map(|re| Engine::Backtracking(re, every))
+                .map_err(fancy_refused)
+        }
     }
 
     fn linear(source: &str, size: usize, dfa_size: usize) -> Result<Engine, CompileError> {
@@ -2912,6 +3103,20 @@ impl Engine {
                 };
                 let text = Timed {
                     text,
+                    deadline,
+                    every,
+                    left: Cell::new(every),
+                };
+                match catch_unwind(AssertUnwindSafe(|| re.is_match(&text))) {
+                    Ok(found) => found.map_err(|_| TooSlow),
+                    Err(panic) if panic.is::<TimeUp>() => Err(TooSlow),
+                    Err(panic) => resume_unwind(panic),
+                }
+            }
+            &Engine::AsciiBacktracking(ref re, every) => {
+                debug_assert!(text.is_ascii());
+                let text = TimedAscii {
+                    bytes: text,
                     deadline,
                     every,
                     left: Cell::new(every),

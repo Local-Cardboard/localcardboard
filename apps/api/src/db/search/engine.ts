@@ -41,7 +41,7 @@ import { nameWords, requiresNameFragment, suggestCorrection, type DidYouMean } f
 import { resultOrder, type ResultOrder } from "./order";
 import { printingNicknameWords } from "./printing-nicknames";
 import { printingWords } from "./printing-words";
-import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
+import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
 import { picksByDefault, picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
 import { hasAnyType, termPattern, typesFoundBy } from "./sql-helpers";
@@ -124,6 +124,7 @@ export async function searchWithTimeLimit<Refused = never>(
   timeLimitMs: number,
   beforePostgres?: () => Refused | undefined,
   signal?: AbortSignal,
+  parsed?: ReadText,
 ): Promise<SearchResult | Refused> {
   if (signal?.aborted) throw new AbortedError();
   const deadline = performance.now() + timeLimitMs;
@@ -140,14 +141,14 @@ export async function searchWithTimeLimit<Refused = never>(
   if (area && !isDistance(area.miles)) {
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
-  const asked = { text, area, page, pageSize, includeUnstocked };
+  const asked = { text, area, page, pageSize, includeUnstocked, read: parsed };
   const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline, signal);
   if (fromDaemon) return fromDaemon;
 
   const refused = beforePostgres?.();
   if (refused !== undefined) return refused;
 
-  const typed = readText(text);
+  const typed = asked.read ?? readText(text);
   if (!("reading" in typed)) return typed;
   const kept: SearchWarning[] = [];
   const lookUp = async (step: TimedRead) => {

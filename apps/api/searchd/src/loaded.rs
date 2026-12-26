@@ -51,7 +51,8 @@ pub struct LoadedSnapshot {
     pub cn_index: OnceLock<CnIndex>,
     pub card_num_cols: [OnceLock<Box<[i32]>>; 5],
     pub sort_orders: [OnceLock<SortedOrder>; STATIC_ORDERS],
-    // The next ten are built from the card part alone, never from stock.
+    // The next eleven are built from the card part alone, never from stock.
+    card_ranges: OnceLock<Box<[(u32, u32)]>>,
     str_has_newline: [OnceLock<bool>; STR_COLUMNS],
     oracle_id_index: OnceLock<OracleIdIndex>,
     watermarks_index: OnceLock<IntCsrIndex>,
@@ -145,6 +146,7 @@ impl LoadedSnapshot {
             cn_index: OnceLock::new(),
             card_num_cols: Default::default(),
             sort_orders: Default::default(),
+            card_ranges: OnceLock::new(),
             str_has_newline: Default::default(),
             oracle_id_index: OnceLock::new(),
             watermarks_index: OnceLock::new(),
@@ -237,6 +239,24 @@ impl LoadedSnapshot {
 
     pub fn card_num_col(&self, slot: usize, col: &[i32]) -> &[i32] {
         self.card_num_cols[slot].get_or_init(|| card_col_in_run_order(&self.card, col))
+    }
+
+    /// Where each card's printings start and end, by the card's number. A card with no
+    /// printing has an empty range.
+    pub fn card_ranges(&self) -> &[(u32, u32)] {
+        self.card_ranges.get_or_init(|| {
+            let c = &self.card;
+            let mut ranges = vec![(0u32, 0u32); c.card_key.len()];
+            let mut start = 0usize;
+            for run in c.p_card.chunk_by(|a, b| a == b) {
+                let end = start + run.len();
+                if let Some(range) = ranges.get_mut(run[0] as usize) {
+                    *range = (start as u32, end as u32);
+                }
+                start = end;
+            }
+            ranges.into_boxed_slice()
+        })
     }
 
     pub fn oracle_id_index(&self) -> &OracleIdIndex {

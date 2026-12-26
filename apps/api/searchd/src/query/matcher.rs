@@ -9,7 +9,7 @@ use crate::ci_find::{CiFinder, MultiCiFinder};
 use crate::layout::{CardView, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII};
 use crate::loaded;
 use crate::regex_engine::{
-    self, CompileError, Engine, ExactNegKind, ExactNegLiteral, StartPrefix, Translated,
+    self, Budget, CompileError, Engine, ExactNegKind, ExactNegLiteral, StartPrefix, Translated,
 };
 
 pub enum Matcher {
@@ -53,6 +53,8 @@ struct CompiledRe {
     translated: Translated,
     engine: EngineCell,
     twin: Option<(Translated, EngineCell)>,
+    /// The pattern for texts of ASCII alone, and its engine if that could be built.
+    ascii_twin: Option<(Translated, OnceCell<Option<Arc<Engine>>>)>,
     backref_prefilter: Option<Prefilter>,
     neg_bypass: Option<CompiledNegBypass>,
     literal: Option<CiFinder>,
@@ -304,6 +306,7 @@ impl Re {
                 .transpose()?;
             Ok(CompiledRe {
                 twin: translated.linear_twin().map(|t| (t, OnceCell::new())),
+                ascii_twin: translated.ascii_twin().map(|t| (t, OnceCell::new())),
                 required: required_clauses(&translated),
                 backref_prefilter,
                 neg_bypass,
@@ -442,7 +445,20 @@ impl Re {
             Some((twin, cell)) if ascii || !regex_engine::words_differ(text) => {
                 compiled(cell, twin, clock)?
             }
-            _ => compiled(&re.engine, &re.translated, clock)?,
+            _ => {
+                // The pattern's own engine is built first even where its twin runs, so that
+                // the search's patterns take what they did and fail where they did.
+                let engine = compiled(&re.engine, &re.translated, clock)?;
+                match &re.ascii_twin {
+                    Some((twin, cell)) if ascii => {
+                        let quicker = cell.get_or_init(|| {
+                            Engine::compile_within_shared(twin, &mut Budget::default()).ok()
+                        });
+                        quicker.as_deref().unwrap_or(engine)
+                    }
+                    _ => engine,
+                }
+            }
         };
         engine
             .is_match_by(text, Some(clock.deadline()))

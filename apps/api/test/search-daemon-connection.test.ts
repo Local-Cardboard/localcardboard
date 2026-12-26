@@ -109,4 +109,35 @@ describe("a DaemonConnection", () => {
       }
     });
   });
+
+  it("absorbs a burst of 512 concurrent search requests without hitting the socket highWaterMark", async () => {
+    await withStandIn(async (daemon) => {
+      const onClose = vi.fn();
+      const connection = new DaemonConnection(daemon.address, onClose);
+      try {
+        const warmup = connection.call({ op: "ping" }, 30_000);
+        await daemon.read(1);
+        daemon.answerHeld();
+        await warmup;
+        const body = {
+          op: "search",
+          leaves: [{ p: { op: "namePlain", folded: "bolt", matched: "bolt", trigram: true } }],
+          tree: { l: 0, n: false },
+          unique: "cards",
+          order: "name",
+          page: 1,
+          pageSize: 60,
+        };
+        const calls = Array.from({ length: 512 }, () => connection.call(body, 30_000));
+        await daemon.read(513);
+        daemon.answerHeld();
+        const replies = await Promise.all(calls);
+        expect(replies).toHaveLength(512);
+        expect(replies.every((r) => r.ok)).toBe(true);
+        expect(onClose).not.toHaveBeenCalled();
+      } finally {
+        connection.close();
+      }
+    });
+  });
 });

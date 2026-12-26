@@ -197,6 +197,8 @@ pub fn open(mut card: CardSections, mut stock: StockSections) -> (TempDir, Loade
         number_tuples: card.ntup_off.len() as u64 - 1,
         shops: stock.shop_id.len() as u64,
         lines: stock.stock_printing.len() as u64,
+        tags: card.tag_id.len() as u64,
+        illustrations: card.illus_print_off.len().saturating_sub(1) as u64,
         ..Counts::default()
     };
     let shops = vec![true; stock.shop_id.len()];
