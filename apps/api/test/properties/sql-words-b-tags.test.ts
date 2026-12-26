@@ -194,6 +194,7 @@ interface PlanNode {
   "Relation Name"?: string;
   "CTE Name"?: string;
   "Actual Loops"?: number;
+  "Actual Rows"?: number;
   Plans?: PlanNode[];
 }
 
@@ -296,6 +297,9 @@ describe("art: and function:", () => {
                 lists.map((node) => node["Actual Loops"]),
                 text,
               ).toEqual([1]);
+              // A list kept in a CTE is filled once, yet could still be read for each printing.
+              const read = plan.map((node) => node["Actual Rows"]! * node["Actual Loops"]!);
+              expect(Math.max(...read), text).toBeLessThan(40_000);
             }
             const [answer] = await onPostgres(tx, [`${term.word}:"${term.value}"`]);
             expect(answer).toEqual(finds(term.kind, term.value, new Set()));
