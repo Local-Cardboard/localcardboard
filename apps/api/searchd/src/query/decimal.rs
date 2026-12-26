@@ -2,7 +2,21 @@ use std::cmp::Ordering;
 
 use serde_json::Value;
 
+use super::ops::Cmp;
 use super::{Res, fail};
+
+/// A single IEEE-754 comparison equivalent to `ExactNumber::cmp_f64(v).is_some_and(|o| cmp.test_ord(o))`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum F64Test {
+    Never,
+    NotNan,
+    Eq(f64),
+    Ne(f64),
+    Lt(f64),
+    Le(f64),
+    Gt(f64),
+    Ge(f64),
+}
 
 /// Past any `i64` either side of 0, so a clamped price never equals a stored one.
 const CENTS_CAP: i128 = 100_000_000_000_000_000_000;
@@ -125,6 +139,36 @@ impl ExactNumber {
         }
     }
 
+    /// Reduces `self.cmp_f64(v).is_some_and(|o| cmp.test_ord(o))` to a branchless IEEE-754 test
+    /// suitable for SIMD scanning over `&[f64]`.
+    pub fn f64_test(&self, cmp: Cmp) -> F64Test {
+        if self.f.is_nan() {
+            return F64Test::Never;
+        }
+        match self.bias.cmp(&0) {
+            Ordering::Equal => match cmp {
+                Cmp::Eq => F64Test::Eq(self.f),
+                Cmp::Ne => F64Test::Ne(self.f),
+                Cmp::Lt => F64Test::Lt(self.f),
+                Cmp::Le => F64Test::Le(self.f),
+                Cmp::Gt => F64Test::Gt(self.f),
+                Cmp::Ge => F64Test::Ge(self.f),
+            },
+            Ordering::Greater => match cmp {
+                Cmp::Eq => F64Test::Never,
+                Cmp::Ne => F64Test::NotNan,
+                Cmp::Lt | Cmp::Le => F64Test::Le(self.f),
+                Cmp::Gt | Cmp::Ge => F64Test::Gt(self.f),
+            },
+            Ordering::Less => match cmp {
+                Cmp::Eq => F64Test::Never,
+                Cmp::Ne => F64Test::NotNan,
+                Cmp::Lt | Cmp::Le => F64Test::Lt(self.f),
+                Cmp::Gt | Cmp::Ge => F64Test::Ge(self.f),
+            },
+        }
+    }
+
     /// How `cents` / 100 compares with the number, or `None` when it is NaN.
     pub fn cmp_cents(&self, cents: i64) -> Option<Ordering> {
         if self.f.is_nan() {
@@ -134,6 +178,28 @@ impl ExactNumber {
             Ordering::Equal => Some(reverse_sign(self.cents_bias)),
             unequal => Some(unequal),
         }
+    }
+
+    /// Exact `(equal, greater)` cutoffs in `0..=(i64::MAX as u64 + 1)` for `cmp_cents` on
+    /// non-negative `i64` cents, or `None` when NaN:
+    /// - `c < equal` iff `cmp_cents(c) == Some(Less)`
+    /// - `equal <= c < greater` iff `cmp_cents(c) == Some(Equal)`
+    /// - `c >= greater` iff `cmp_cents(c) == Some(Greater)`
+    pub fn cents_cuts(&self) -> Option<(u64, u64)> {
+        const MAX_U: u64 = (i64::MAX as u64) + 1;
+        if self.f.is_nan() {
+            return None;
+        }
+        if self.cents < 0 {
+            return Some((0, 0));
+        }
+        if self.cents > i128::from(i64::MAX) {
+            return Some((MAX_U, MAX_U));
+        }
+        let v = self.cents as u64;
+        let equal = if self.cents_bias > 0 { v + 1 } else { v };
+        let greater = if self.cents_bias >= 0 { v + 1 } else { v };
+        Some((equal, greater))
     }
 }
 
@@ -290,5 +356,64 @@ mod tests {
         assert_eq!(stat(1e300).cmp_cents(i64::MAX), Some(Less));
         assert_eq!(stat(f64::INFINITY).cmp_cents(i64::MAX), Some(Less));
         assert_eq!(stat(f64::NEG_INFINITY).cmp_cents(0), Some(Greater));
+    }
+
+    #[test]
+    fn cents_cuts_matches_cmp_cents_across_edge_values() {
+        let numbers = [
+            ExactNumber::of_f64(f64::NAN),
+            ExactNumber::of_f64(f64::NEG_INFINITY),
+            ExactNumber::of_f64(f64::INFINITY),
+            ExactNumber::of_f64(-10.0),
+            ExactNumber::of_f64(-0.005),
+            ExactNumber::of_f64(-0.0),
+            ExactNumber::of_f64(0.0),
+            ExactNumber::of_f64(0.001),
+            ExactNumber::of_f64(0.01),
+            ExactNumber::of_f64(0.5),
+            ExactNumber::of_f64(1.005),
+            ExactNumber::of_f64(2.5),
+            ExactNumber::of_f64(1e18),
+            ExactNumber::of_f64(1e300),
+            n("92233720368547758.07"),
+            n("92233720368547758.071"),
+            n("92233720368547758.069"),
+        ];
+        let probe_cents = [
+            0i64,
+            1,
+            2,
+            50,
+            100,
+            101,
+            249,
+            250,
+            251,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
+        for num in numbers {
+            match num.cents_cuts() {
+                None => {
+                    for c in probe_cents {
+                        assert_eq!(num.cmp_cents(c), None);
+                    }
+                }
+                Some((eq, gt)) => {
+                    assert!(eq <= gt);
+                    for c in probe_cents {
+                        let u = c as u64;
+                        let expected = if u < eq {
+                            Some(Less)
+                        } else if u < gt {
+                            Some(Equal)
+                        } else {
+                            Some(Greater)
+                        };
+                        assert_eq!(num.cmp_cents(c), expected, "c={c} eq={eq} gt={gt}");
+                    }
+                }
+            }
+        }
     }
 }

@@ -153,6 +153,53 @@ it("shows only the chosen printing's lines and counts each shop once, even off t
   expect(all.shops[1]?.openNow).toBe("unknown");
 });
 
+it("skips per-printing listings when printingListings=none while keeping shopCount and selected shops", async () => {
+  await loadShops(database.db, testShops);
+  await loadStock(database, [
+    { ...line, quantity: 2, shopPrice: "1.23", lang: "ja" },
+    { ...line, finish: "foil", condition: "lightly_played", quantity: null, shopPrice: null },
+    { ...line, condition: "damaged", quantity: 0 },
+    { ...line, scryfallId: first },
+    { ...line, shop: "test-midtown" },
+    { ...line, shop: "test-unlisted" },
+  ]);
+  for (const base of [area, ""]) {
+    const full = await open(base);
+    const explicitAll = await open(`${base}${base ? "&" : ""}printingListings=all`);
+    const compact = await open(`${base}${base ? "&" : ""}printingListings=none`);
+    expect(explicitAll).toEqual(full);
+    expect(compact).toEqual({
+      ...full,
+      printings: full.printings.map((printing) => ({ ...printing, listings: [] })),
+    });
+    expect(compact.shops).toEqual(full.shops);
+    expect(compact.printings.map((p) => [p.scryfallId, p.shopCount])).toEqual(
+      full.printings.map((p) => [p.scryfallId, p.shopCount]),
+    );
+  }
+  const compactByKey = await answerCard(
+    database.db,
+    new Request(
+      `http://localhost/api/cards/${cardKey}?${area}&printing=${syntheticId(99)}&printingListings=none`,
+    ),
+    { cardKey },
+  );
+  expect(compactByKey.response.status).toBe(409);
+  const gone = inContract(
+    "GET /api/cards/{cardKey}",
+    409,
+    (await compactByKey.response.json()) as CardResponse,
+  );
+  expect(gone).toMatchObject({
+    ok: false,
+    refusal: "printing-unavailable",
+    printings: [
+      { scryfallId: first, shopCount: 1, listings: [] },
+      { scryfallId: printingId, shopCount: 1, listings: [] },
+    ],
+  });
+});
+
 it("lets the page filter other printings to the shops and lowest prices search finds", async () => {
   await loadShops(database.db, testShops);
   await loadStock(database, [

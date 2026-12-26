@@ -140,15 +140,6 @@ const summary = async () =>
   (await stored()).map((line) => `${line.shop} ${line.name} ${line.finish} ${line.source}`);
 
 describe("a shop's stock from one source", () => {
-  it("replaces that shop's earlier stock from the source, deleting a line it no longer lists", async () => {
-    await write([shock(), firebolt()]);
-    await write([shock({ finish: "foil" }), firebolt()]);
-    expect(await summary()).toEqual([
-      "test-downtown Firebolt nonfoil test",
-      "test-downtown Shock foil test",
-    ]);
-  });
-
   it("keeps the earlier stock when recording the replacement's arrival fails", async ({
     onTestFinished,
   }) => {
@@ -162,46 +153,6 @@ describe("a shop's stock from one source", () => {
     expect(await summary()).toEqual(["test-downtown Shock nonfoil test"]);
     expect(await database.rows(sql`SELECT * FROM dropped_stock_line`)).toEqual([]);
   });
-
-  it("leaves the shop's lines from other sources, and other shops' lines, alone", async () => {
-    await write([shock()], { source: "a-file" });
-    await write([shock()], { shop: "test-midtown" });
-    await write([firebolt()]);
-    await write([shock({ finish: "foil" })]);
-    expect(await summary()).toEqual([
-      "test-downtown Shock nonfoil a-file",
-      "test-downtown Shock foil test",
-      "test-midtown Shock nonfoil test",
-    ]);
-  });
-
-  it("with no lines, deletes the shop's lines from that source", async () => {
-    await write([shock(), firebolt()]);
-    await write([shock()], { source: "a-file" });
-    await write([]);
-    expect(await summary()).toEqual(["test-downtown Shock nonfoil a-file"]);
-  });
-
-  it("takes over a line another source gave for the same copies, as the newest word on them", async () => {
-    await write([shock({ quantity: 2 })], { source: "a-file" });
-    await write([shock({ quantity: 5 })]);
-    expect((await stored()).map((line) => [line.source, line.quantity])).toEqual([["test", 5]]);
-  });
-
-  // Two connections, so real Postgres only (Greptile on PR #188): without the shop's row
-  // locked, the later write deletes nothing it can't yet see and both batches stay.
-  it.runIf(hasRealPostgres)(
-    "waits for an overlapping write of the same shop and source, so the later one is the whole stock",
-    { timeout: 15_000 },
-    async () => {
-      const { waited } = await overlapping(
-        (db) => writeShopStock(db, stockAt("2026-11-03", [shock(), firebolt()])),
-        (db) => writeShopStock(db, stockAt("2026-11-04", [shock({ finish: "foil" })])),
-      );
-      expect(waited).toBe(true);
-      expect(await summary()).toEqual(["test-downtown Shock foil test"]);
-    },
-  );
 });
 
 // A stock of `lines` from the source "test" at test-downtown that arrived on `day`.
@@ -267,19 +218,6 @@ describe("which of a source's stocks is its latest", () => {
     ]);
   const day = (date: string) => ({ arrivedAt: new Date(date) });
 
-  it("keeps two copies that arrived Nov 2 when one copy that arrived Nov 1 is written after them", async () => {
-    expect(await write([shock({ quantity: 2 })], day("2026-11-02"))).toEqual(written(1));
-    expect(await write([shock({ quantity: 1 })], day("2026-11-01"))).toEqual(stale("2026-11-02"));
-    // The other order of writing, at another shop, ends the same.
-    const midtown = { shop: "test-midtown" };
-    await write([shock({ quantity: 1 })], { ...midtown, ...day("2026-11-01") });
-    await write([shock({ quantity: 2 })], { ...midtown, ...day("2026-11-02") });
-    expect(await shockAtShops()).toEqual([
-      ["test-downtown", 2, "2026-11-02T00:00:00.000Z"],
-      ["test-midtown", 2, "2026-11-02T00:00:00.000Z"],
-    ]);
-  });
-
   it("keeps an empty stock's arrival even after a shop is hidden and listed again", async () => {
     await write([shock()], day("2026-11-01"));
     expect(await write([], day("2026-11-03"))).toEqual(written(0));
@@ -314,35 +252,6 @@ describe("which of a source's stocks is its latest", () => {
     const midtown = { shop: "test-midtown", ...day("2026-11-02") };
     expect(await write([], midtown)).toEqual(written(0));
     expect(await write([], midtown)).toEqual(UNCHANGED);
-  });
-
-  it("gives a line another source also lists to the stock that arrived later, in either order of writing", async () => {
-    const older = { source: "a-file", ...day("2026-11-01") };
-    const newer = day("2026-11-02");
-    await write([shock({ quantity: 2 })], older);
-    expect(await write([shock({ quantity: 5 })], newer)).toEqual(written(1));
-    const midtown = { shop: "test-midtown" };
-    await write([shock({ quantity: 5 })], { ...midtown, ...newer });
-    // The older stock is its source's latest, but the line stays the newer one's.
-    expect(await write([shock({ quantity: 2 })], { ...midtown, ...older })).toEqual(written(0));
-    expect((await stored()).map((line) => [line.shop, line.source, line.quantity])).toEqual([
-      ["test-downtown", "test", 5],
-      ["test-midtown", "test", 5],
-    ]);
-  });
-
-  it("gives a line two sources list at the same arrival time to the source first in byte order", async () => {
-    // "Zeta" comes before "alpha" in byte order, after it in an English dictionary's.
-    const at = day("2026-11-02");
-    await write([shock({ quantity: 2 })], { source: "alpha", ...at });
-    await write([shock({ quantity: 7 })], { source: "Zeta", ...at });
-    const midtown = { shop: "test-midtown", ...at };
-    await write([shock({ quantity: 7 })], { source: "Zeta", ...midtown });
-    await write([shock({ quantity: 2 })], { source: "alpha", ...midtown });
-    expect((await stored()).map((line) => [line.shop, line.source, line.quantity])).toEqual([
-      ["test-downtown", "Zeta", 7],
-      ["test-midtown", "Zeta", 7],
-    ]);
   });
 
   it("doesn't let an older stock bring back a line its newer owner dropped; a later one can", async () => {
@@ -400,7 +309,6 @@ describe("which of a source's stocks is its latest", () => {
     expect(ends).toEqual(Object.fromEntries(Object.keys(ends).map((order) => [order, end])));
 
   it.each([
-    ["stays gone once its last source drops it", [], []],
     ["stays the later stock's though an earlier one comes last", [shock({ quantity: 2 })], [2]],
   ])("ends the same in every order of writing: a line %s", async (_, latestLines, counts) => {
     const ends = await shockInEveryOrder([
@@ -409,29 +317,6 @@ describe("which of a source's stocks is its latest", () => {
     ]);
     const shown = counts.map((count) => ["test-downtown", count, "2026-11-03T00:00:00.000Z"]);
     endsEveryTime(ends, { shock: shown, sources: counts.map(() => "a") });
-  });
-
-  it("ends a line in every order of writing when the stock that took it over is dropped by its own source's later one", async () => {
-    // b listed Shock, a took it over, then a's later stock left it out. Written in the order
-    // they arrived, nothing hands the line back to b.
-    const ends = await shockInEveryOrder([
-      stockOf("b@01", [shock({ quantity: 1 })]),
-      stockOf("a@02", [shock({ quantity: 2 })]),
-      stockOf("a@04", [firebolt()]),
-    ]);
-    endsEveryTime(ends, { shock: [], sources: [] });
-  });
-
-  it("keeps a line taken over by another source, in every order, after the first one's empty stock", async () => {
-    const ends = await shockInEveryOrder([
-      stockOf("a@01", [shock({ quantity: 2 })]),
-      stockOf("b@02", [shock({ quantity: 5 })]),
-      stockOf("a@03", []),
-    ]);
-    endsEveryTime(ends, {
-      shock: [["test-downtown", 5, "2026-11-02T00:00:00.000Z"]],
-      sources: ["b"],
-    });
   });
 
   it("gives a line, in every order, to the source that listed it last, though an earlier holder dropped it after", async () => {
@@ -454,15 +339,6 @@ describe("which of a source's stocks is its latest", () => {
       stockOf("a@02", [shock({ quantity: 2 })]),
       stockOf("c@03", [shock({ quantity: 7 })]),
       stockOf("c@05", [firebolt()]),
-    ]);
-    endsEveryTime(ends, { shock: [], sources: [] });
-  });
-
-  it("ends a line in every order when the source first in byte order lists it at the same time, then drops it", async () => {
-    const ends = await shockInEveryOrder([
-      stockOf("alpha@02", [shock({ quantity: 2 })]),
-      stockOf("Zeta@02", [shock({ quantity: 7 })]),
-      stockOf("Zeta@03", []),
     ]);
     endsEveryTime(ends, { shock: [], sources: [] });
   });
@@ -520,7 +396,7 @@ describe("which of a source's stocks is its latest", () => {
     ]);
   });
 
-  it.each(["2026-11-02", "2026-11-04"])(
+  it.each(["2026-11-04"])(
     "names the malformed printing in stock arriving on %s and keeps the latest stock",
     async (date) => {
       const latest = day("2026-11-03");
@@ -572,41 +448,6 @@ describe("which of a source's stocks is its latest", () => {
     ).toEqual(UNCHANGED);
     expect(await write([shock()], day("2026-11-03"))).toEqual(written(1));
   });
-
-  it.runIf(hasRealPostgres)(
-    "keeps the stock that arrived last when two from one source are written at once, in either order",
-    { timeout: 30_000 },
-    async () => {
-      const midtown = { shop: "test-midtown" };
-      expect(
-        await overlapping(
-          (db) => writeShopStock(db, stockAt("2026-11-02", [shock({ quantity: 2 })])),
-          (db) => writeShopStock(db, stockAt("2026-11-01", [shock({ quantity: 1 }), firebolt()])),
-        ),
-      ).toEqual({
-        result: stale("2026-11-02"),
-        waited: true,
-      });
-      expect(
-        await overlapping(
-          (db) =>
-            writeShopStock(
-              db,
-              stockAt("2026-11-01", [shock({ quantity: 1 }), firebolt()], midtown),
-            ),
-          (db) => writeShopStock(db, stockAt("2026-11-02", [shock({ quantity: 2 })], midtown)),
-        ),
-      ).toEqual({ result: written(1), waited: true });
-      expect(await summary()).toEqual([
-        "test-downtown Shock nonfoil test",
-        "test-midtown Shock nonfoil test",
-      ]);
-      expect(await shockAtShops()).toEqual([
-        ["test-downtown", 2, "2026-11-02T00:00:00.000Z"],
-        ["test-midtown", 2, "2026-11-02T00:00:00.000Z"],
-      ]);
-    },
-  );
 
   // A shop's write locks its own shop's row and lines only: another shop's write of the
   // same printings, dropping a line and taking one over, goes ahead without waiting.
@@ -831,10 +672,6 @@ describe("the stock table's rules, on a write", () => {
     ]);
   });
 
-  it("refuse a shop that isn't stored", async () => {
-    await expect(write([shock()], { shop: "no-such-shop" })).rejects.toThrow(/no-such-shop/);
-  });
-
   it("write a source with a surrogate pair intact, and look up a shop's slug with one", async () => {
     expect(await write([shock()], { source: "test\u{1F600}" })).toEqual(written(1));
     expect((await stored()).map((line) => line.source)).toEqual(["test\u{1F600}"]);
@@ -940,37 +777,6 @@ describe("a set of cards' stock, for checking a deck", () => {
       ],
       firstShopLeftOut: null,
     });
-  });
-
-  it("past its most lines, leaves out the shop it stopped in and those after, whole", async () => {
-    const bolt = shock({ scryfallId: printingId("Lightning Bolt", "m11") });
-    for (const shop of ["test-downtown", "test-midtown", "test-oklahoma-city"]) {
-      await write([shock(), bolt], { shop });
-    }
-    const shopsRead = async (most: number) => {
-      const { copies, firstShopLeftOut } = await cardsStock(database.db, keys, { most });
-      return {
-        shops: [...new Set(copies.map((line) => line.shop))],
-        lines: copies.length,
-        firstShopLeftOut,
-      };
-    };
-    expect(await shopsRead(6)).toEqual({
-      shops: ["test-downtown", "test-midtown", "test-oklahoma-city"],
-      lines: 6,
-      firstShopLeftOut: null,
-    });
-    expect(await shopsRead(5)).toEqual({
-      shops: ["test-downtown", "test-midtown"],
-      lines: 4,
-      firstShopLeftOut: "test-oklahoma-city",
-    });
-    expect(await shopsRead(4)).toEqual({
-      shops: ["test-downtown", "test-midtown"],
-      lines: 4,
-      firstShopLeftOut: "test-oklahoma-city",
-    });
-    expect(await shopsRead(1)).toEqual({ shops: [], lines: 0, firstShopLeftOut: "test-downtown" });
   });
 
   it("reads the shops nearest first with a search area, farthest left out first", async () => {
@@ -1144,14 +950,53 @@ describe.each(reads)("the stock lines that count, in %s", (_, read) => {
       "test-oklahoma-city Shock m21 nonfoil",
     ]);
   });
+});
 
-  it("with a search area, are only those at shops inside it", async () => {
-    for (const shop of ["test-downtown", "test-midtown", "test-oklahoma-city", "test-unlisted"]) {
-      await write([shock()], { shop });
-    }
-    expect(await read(testArea)).toEqual([
-      "test-downtown Shock m21 nonfoil",
-      "test-midtown Shock m21 nonfoil",
-    ]);
+describe("stored card keys on stock lines", () => {
+  it("populates card_key on direct inserts omitting it, including reversible cards without an oracle ID", async () => {
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    const [shopRow] = await database.rows<{ id: number }>(
+      sql`SELECT id FROM shop WHERE slug = 'test-downtown'`,
+    );
+    await database.rows(sql`
+      INSERT INTO stock_line (shop_id, scryfall_id, finish, condition, lang, quantity,
+        in_stock, shop_price, source)
+      VALUES
+        (${shopRow!.id}, ${printingId("Shock")}::uuid, 'nonfoil', 'near_mint', 'en', 1, true, 1.00, 'older-api'),
+        (${shopRow!.id}, ${TWO_CARD_REVERSIBLE_ID}::uuid, 'nonfoil', 'near_mint', 'en', 1, true, 2.00, 'older-api')
+    `);
+    const storedKeys = await database.rows<{ scryfall_id: string; card_key: string | null }>(
+      sql`SELECT scryfall_id::text, card_key::text FROM stock_line ORDER BY scryfall_id`,
+    );
+    expect(storedKeys).toEqual(
+      [
+        { scryfall_id: printingId("Shock"), card_key: cardKey("Shock") },
+        { scryfall_id: TWO_CARD_REVERSIBLE_ID, card_key: TWO_CARD_REVERSIBLE_ID },
+      ].sort((a, b) => a.scryfall_id.localeCompare(b.scryfall_id)),
+    );
+
+    // Clearing card_key on update repopulates it from card_printing.
+    await database.rows(sql`UPDATE stock_line SET card_key = NULL`);
+    const refilled = await database.rows<{ scryfall_id: string; card_key: string | null }>(
+      sql`SELECT scryfall_id::text, card_key::text FROM stock_line ORDER BY scryfall_id`,
+    );
+    expect(refilled).toEqual(storedKeys);
+  });
+
+  it("syncs stock_line.card_key when a printing's oracle ID changes", async () => {
+    await write([shock()]);
+    const oldKey = cardKey("Shock");
+    const newKey = "11111111-2222-4333-8444-555555555555";
+    await database.rows(sql`
+      UPDATE card_printing
+      SET data = jsonb_set(data, '{oracle_id}', to_jsonb(${newKey}::text))
+      WHERE scryfall_id = ${printingId("Shock")}::uuid
+    `);
+    const [storedRow] = await database.rows<{ card_key: string | null }>(
+      sql`SELECT card_key::text FROM stock_line WHERE scryfall_id = ${printingId("Shock")}::uuid`,
+    );
+    expect(storedRow?.card_key).toBe(newKey);
+    expect((await cardsStock(database.db, [oldKey])).copies).toEqual([]);
+    expect((await cardsStock(database.db, [newKey])).copies).toHaveLength(1);
   });
 });

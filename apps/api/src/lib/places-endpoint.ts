@@ -2,7 +2,7 @@ import { placesRequest, type PlacesResponse } from "./contract";
 import { getPhotonUrl, InvalidSetting } from "./env";
 import { readJsonBody } from "./json-body";
 import { findPlaces } from "./photon";
-import { refuse, refuseTooLarge } from "./refusal";
+import { clientLeft, refuse, refuseTooLarge } from "./refusal";
 import type { Answer } from "./request-log";
 
 // The errors can name the address asked, which holds what the player typed. Log only a code.
@@ -38,15 +38,20 @@ export async function answerPlaces(request: Request): Promise<Answer> {
       message: "Enter a city or ZIP code in 100 characters or fewer.",
     });
   }
+  if (request.signal.aborted) return clientLeft();
   try {
     const photon = getPhotonUrl();
     if (!photon) return unavailable("LCB_PHOTON_URL is missing");
-    const body: PlacesResponse = { ok: true, places: await findPlaces(photon, text) };
+    const body: PlacesResponse = {
+      ok: true,
+      places: await findPlaces(photon, text, request.signal),
+    };
     return {
       response: Response.json(body, { headers: { "Cache-Control": "no-store" } }),
       late: false,
     };
   } catch (error) {
+    if (request.signal.aborted) return clientLeft();
     return unavailable(
       reasonFor(error),
       error instanceof DOMException && error.name === "TimeoutError",

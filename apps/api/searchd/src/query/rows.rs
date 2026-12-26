@@ -82,8 +82,9 @@ pub fn write(
                     room.put_some(text, usize::from(text[15]));
                 } else {
                     let line = s.priced_lines[rank as usize] as usize;
-                    let text = written(s.stock_shop[line], s.stock_price_cents[line]);
-                    room.put(text.as_bytes());
+                    let mut buf = [0u8; 36];
+                    let len = format_line(&mut buf, s.stock_shop[line], s.stock_price_cents[line]);
+                    room.put(&buf[..len]);
                 }
             }
             room.put_some(b"],", 2);
@@ -108,24 +109,70 @@ pub fn write(
 /// Longer than any text a listing's section holds.
 pub const TOO_LONG: u8 = 16;
 
+#[inline]
+fn write_u64(out: &mut [u8], mut n: u64) -> usize {
+    let mut tmp = [0u8; 20];
+    let mut pos = 20;
+    loop {
+        pos -= 1;
+        tmp[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let len = 20 - pos;
+    out[..len].copy_from_slice(&tmp[pos..]);
+    len
+}
+
+/// Formats a listing's shop and price into `buf`, returning its byte length (at most 34).
+#[inline]
+fn format_line(buf: &mut [u8; 36], shop: u32, cents: i64) -> usize {
+    let mut at = 0;
+    buf[at] = b',';
+    at += 1;
+    at += write_u64(&mut buf[at..], u64::from(shop));
+    match u64::try_from(cents) {
+        Ok(cents) => {
+            buf[at] = b',';
+            buf[at + 1] = b'"';
+            at += 2;
+            at += write_u64(&mut buf[at..], cents / 100);
+            let rem = (cents % 100) as u8;
+            buf[at] = b'.';
+            buf[at + 1] = b'0' + rem / 10;
+            buf[at + 2] = b'0' + rem % 10;
+            buf[at + 3] = b'"';
+            at += 4;
+        }
+        Err(_) => {
+            buf[at..at + 5].copy_from_slice(b",null");
+            at += 5;
+        }
+    }
+    at
+}
+
 /// A listing's shop and price as a row holds them, then how long that text is.
 pub fn line_text(shop: u32, cents: i64) -> [u8; 16] {
-    let text = written(shop, cents);
+    let mut buf = [0u8; 36];
+    let len = format_line(&mut buf, shop, cents);
     let mut out = [0; 16];
-    if text.len() < out.len() {
-        out[..text.len()].copy_from_slice(text.as_bytes());
-        out[15] = text.len() as u8;
+    if len < out.len() {
+        out[..len].copy_from_slice(&buf[..len]);
+        out[15] = len as u8;
     } else {
         out[15] = TOO_LONG;
     }
     out
 }
 
+#[cfg(test)]
 fn written(shop: u32, cents: i64) -> String {
-    match u64::try_from(cents) {
-        Ok(cents) => format!(",{shop},\"{}.{:02}\"", cents / 100, cents % 100),
-        Err(_) => format!(",{shop},null"),
-    }
+    let mut buf = [0u8; 36];
+    let len = format_line(&mut buf, shop, cents);
+    String::from_utf8(buf[..len].to_vec()).unwrap()
 }
 
 /// A result on the page.
@@ -142,9 +189,10 @@ pub struct Page<'a> {
     s: &'a StockView<'a>,
     /// Each shop's place among the counted ones. `OUTSIDE` for the others.
     place: Vec<usize>,
-    places: usize,
-    /// The lowest price at each of 64 places.
-    lowest: [u32; 64],
+    /// The lowest price at each counted place.
+    lowest: Vec<u32>,
+    /// Which counted places saw a listing on the current row.
+    seen: Vec<u64>,
     pub rows: Vec<Row>,
     pub prices: Vec<u32>,
 }
@@ -159,11 +207,12 @@ impl<'a> Page<'a> {
         for (at, &shop) in shops.iter().enumerate() {
             place[shop] = at;
         }
+        let places = shops.len();
         Page {
             s,
             place,
-            places: shops.len(),
-            lowest: [NO_PRICE; 64],
+            lowest: vec![NO_PRICE; places],
+            seen: vec![0; places.div_ceil(64)],
             rows: Vec::with_capacity(rows),
             prices: Vec::with_capacity(rows * 4),
         }
@@ -176,26 +225,26 @@ impl<'a> Page<'a> {
         &mut self,
         printings: &[usize],
         lines_of: impl Fn(usize) -> Range<usize>,
-        counts: impl Fn(usize, usize) -> bool,
+        mut counts: impl FnMut(usize, usize) -> bool,
     ) {
+        if self.lowest.is_empty() {
+            for &row in printings {
+                self.end_row(row);
+            }
+            return;
+        }
         for &row in printings {
             let all = lines_of(row);
-            let printings = &self.s.stock_printing[all.clone()];
-            let shops = &self.s.stock_shop[all.clone()];
-            let ranks = &self.s.stock_price_rank[all.clone()];
-            let mut first = 0;
-            loop {
-                let mut seen = 0;
-                for at in 0..printings.len() {
-                    if counts(printings[at] as usize, all.start + at) {
-                        seen |= self.see(first, shops[at], ranks[at]);
+            if !all.is_empty() {
+                let line_printings = &self.s.stock_printing[all.clone()];
+                let shops = &self.s.stock_shop[all.clone()];
+                let ranks = &self.s.stock_price_rank[all.clone()];
+                for at in 0..line_printings.len() {
+                    if counts(line_printings[at] as usize, all.start + at) {
+                        self.see(shops[at], ranks[at]);
                     }
                 }
-                self.keep(seen);
-                first += 64;
-                if first >= self.places {
-                    break;
-                }
+                self.keep();
             }
             self.end_row(row);
         }
@@ -203,34 +252,40 @@ impl<'a> Page<'a> {
 
     /// Adds a row for `printing` whose prices come from all of `lines`.
     pub fn add_row(&mut self, printing: usize, lines: &[usize]) {
-        for first in (0..self.places).step_by(64) {
-            let mut seen = 0;
+        if !self.lowest.is_empty() && !lines.is_empty() {
             for &l in lines {
-                seen |= self.see(first, self.s.stock_shop[l], self.s.stock_price_rank[l]);
+                self.see(self.s.stock_shop[l], self.s.stock_price_rank[l]);
             }
-            self.keep(seen);
+            self.keep();
         }
         self.end_row(printing);
     }
 
-    /// Takes in a price, and gives its shop's bit if that shop is one of 64 from `first`.
+    /// Takes in a price for a counted shop.
     #[inline(always)]
-    fn see(&mut self, first: usize, shop: u32, rank: u32) -> u64 {
-        let at = self.place[shop as usize].wrapping_sub(first);
-        let Some(lowest) = self.lowest.get_mut(at) else {
-            return 0;
-        };
-        *lowest = rank.min(*lowest);
-        1 << at
+    fn see(&mut self, shop: u32, rank: u32) {
+        let at = self.place[shop as usize];
+        if at < self.lowest.len() {
+            let lowest = &mut self.lowest[at];
+            if rank < *lowest {
+                *lowest = rank;
+            }
+            self.seen[at >> 6] |= 1u64 << (at & 63);
+        }
     }
 
-    /// Adds the lowest price at each place `seen` holds to the row's, and forgets it.
+    /// Adds the lowest price at each seen place to the row's, and forgets it.
     #[inline(always)]
-    fn keep(&mut self, mut seen: u64) {
-        while seen != 0 {
-            let lowest = &mut self.lowest[seen.trailing_zeros() as usize];
-            seen &= seen - 1;
-            self.prices.push(std::mem::replace(lowest, NO_PRICE));
+    fn keep(&mut self) {
+        for (w, word) in self.seen.iter_mut().enumerate() {
+            let mut m = std::mem::replace(word, 0);
+            let base = w << 6;
+            while m != 0 {
+                let at = base | m.trailing_zeros() as usize;
+                m &= m - 1;
+                self.prices
+                    .push(std::mem::replace(&mut self.lowest[at], NO_PRICE));
+            }
         }
     }
 
@@ -295,5 +350,84 @@ mod tests {
         );
         assert_eq!(written(&[0], |_| 2..4), "<a0,2,null]|");
         assert_eq!(written(&[], |_| 0..0), "|");
+    }
+
+    #[test]
+    fn page_add_rows_matches_reference_across_shop_counts() {
+        for n_shops in [0usize, 1, 16, 64, 65, 200, 1000] {
+            let (_, mut stock) = empty_sections();
+            stock.shop_id = (0..n_shops as i32).collect();
+            stock.shop_slug_rank = (0..n_shops as u32).rev().collect();
+            let n_rows = 8usize;
+            for p in 0..n_rows as u32 {
+                if n_shops == 0 {
+                    continue;
+                }
+                for j in 0..(n_shops.min(180) + 7) {
+                    stock.stock_printing.push(p);
+                    stock
+                        .stock_shop
+                        .push(((p as usize * 13 + j * 7) % n_shops) as u32);
+                    let price = if j % 9 == 0 {
+                        -1
+                    } else {
+                        ((j * 31 + p as usize * 17) % 900) as i64
+                    };
+                    stock.stock_price_cents.push(price);
+                }
+            }
+            index_lines(&mut stock, n_rows).unwrap();
+            let s = stock.view();
+            let inside: Vec<bool> = (0..n_shops).map(|k| k % 5 != 2).collect();
+            let miles: Vec<f64> = (0..n_shops)
+                .map(|k| {
+                    if inside[k] {
+                        (k % 23) as f64 * 0.7
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect();
+            let area = Area { inside, miles };
+            let rows: Vec<usize> = (0..n_rows).collect();
+            let lines_of =
+                |row: usize| s.stock_line_start[row] as usize..s.stock_line_start[row + 1] as usize;
+            let counts = |p: usize, l: usize| !(p + l).is_multiple_of(3);
+
+            let mut by_rows = Page::new(&area, &s, rows.len());
+            by_rows.add_rows(&rows, lines_of, counts);
+
+            let mut by_row = Page::new(&area, &s, rows.len());
+            for &r in &rows {
+                let kept: Vec<usize> = lines_of(r)
+                    .filter(|&l| counts(s.stock_printing[l] as usize, l))
+                    .collect();
+                by_row.add_row(r, &kept);
+            }
+            assert_eq!(by_rows.rows, by_row.rows, "n_shops={n_shops}");
+            assert_eq!(by_rows.prices, by_row.prices, "n_shops={n_shops}");
+
+            // Verify against brute-force per-shop nearest-first order.
+            let nearest = area.nearest_first(&s);
+            let mut from = 0usize;
+            for (r, row) in by_rows.rows.iter().enumerate() {
+                let got = &by_rows.prices[from..row.prices_end as usize];
+                from = row.prices_end as usize;
+                let mut want = Vec::new();
+                for &shop in &nearest {
+                    if let Some(best_rank) = lines_of(r)
+                        .filter(|&l| {
+                            s.stock_shop[l] as usize == shop
+                                && counts(s.stock_printing[l] as usize, l)
+                        })
+                        .map(|l| s.stock_price_rank[l])
+                        .min()
+                    {
+                        want.push(best_rank);
+                    }
+                }
+                assert_eq!(got, want.as_slice(), "n_shops={n_shops} row={r}");
+            }
+        }
     }
 }

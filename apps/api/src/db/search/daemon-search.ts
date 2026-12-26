@@ -60,6 +60,7 @@ import {
   NULL_DAY,
   numberOp,
   numberOrStat,
+  openAsciiTrigramMatcher,
   popcount,
   priceOp,
   reMatcher,
@@ -78,7 +79,7 @@ import {
 } from "./daemon-ops";
 import type { SearchCard, SearchRequest, SearchResult, SearchWarning } from "./engine";
 import { correction, SUGGESTION_SIMILARITY, typedNameWords, type DidYouMean } from "./names";
-import { readText, searchedPart, timedOut, warningsFor } from "./refusals";
+import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
 import {
   colourComparison,
   hasTrigram,
@@ -101,6 +102,7 @@ const KEPT_WARNING_WORD = "shop";
 type Page = Required<Pick<SearchRequest, "text" | "page" | "pageSize">> & {
   area?: Area;
   includeUnstocked?: boolean;
+  read?: ReadText;
 };
 
 export async function searchWithDaemon(
@@ -108,15 +110,21 @@ export async function searchWithDaemon(
   request: Page,
   hiddenTags: readonly string[],
   deadline: number,
+  signal?: AbortSignal,
 ): Promise<SearchResult | undefined> {
   try {
-    return await throughDaemon(db, deadline, (daemon, reserveFallback, generation) =>
-      daemon.withTables(
-        deadline,
-        (tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
-        reserveFallback,
-        generation,
-      ),
+    return await throughDaemon(
+      db,
+      deadline,
+      (daemon, reserveFallback, generation) =>
+        daemon.withTables(
+          deadline,
+          (tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
+          reserveFallback,
+          generation,
+        ),
+      undefined,
+      signal,
     );
   } catch (error) {
     if (!isTimedOut(error)) throw error;
@@ -187,8 +195,12 @@ class Query {
     this.today = dayOfIso(tables.dateFormat.format(new Date()));
   }
 
-  async run({ text, page, pageSize, includeUnstocked }: Page): Promise<SearchResult> {
-    const read = readText(text);
+  async run(request: Page): Promise<SearchResult> {
+    const { text, page, pageSize, includeUnstocked } = request;
+    // Consume any pre-parsed reading once so retries after a stale generation re-parse
+    // cleanly without seeing mutated term treatments.
+    const read = request.read ?? readText(text);
+    request.read = undefined;
     if (!("reading" in read)) return read;
     const { reading, displayOptions } = read;
     // Before any term is marked as ignored, as the endpoint counts them.
@@ -746,25 +758,60 @@ function suggestCorrection(
   return name === undefined ? undefined : correction(root, text, words, name);
 }
 
-function bestFace(typedWords: string, names: string[]): string | undefined {
-  const typed = trigramSet(unaccentedLower(nameLettersAsRead(typedWords)));
+// @internal
+export function bestFace(typedWords: string, names: string[]): string | undefined {
+  const typedLetters = unaccentedLower(nameLettersAsRead(typedWords));
+  const ascii = openAsciiTrigramMatcher(typedLetters);
+  let typedSet: Set<string> | undefined = ascii ? undefined : trigramSet(typedLetters);
+  const typedSize = ascii ? ascii.size : typedSet!.size;
+  if (typedSize === 0) {
+    ascii?.release();
+    return undefined;
+  }
+  const minTrigrams = typedSize * SUGGESTION_SIMILARITY;
   let best: { face: string; score: number; folded: string } | undefined;
-  for (const name of names) {
-    const faces = name.includes(" // ") ? [...name.split(" // "), name] : [name];
-    for (const face of faces) {
+
+  const consider = (source: string, start: number, end: number) => {
+    let score = ascii ? ascii.score(source, start, end, minTrigrams) : -1;
+    let face: string | undefined;
+    if (score < 0) {
+      face = start === 0 && end === source.length ? source : source.slice(start, end);
       const letters = unaccentedLower(nameLettersAsRead(face));
       // A text has at most one trigram more than it has characters, so this face is too short.
-      if (letters.length + 1 < typed.size * SUGGESTION_SIMILARITY) continue;
-      const score = similarity(typed, letters);
-      if (score < SUGGESTION_SIMILARITY) continue;
-      const folded = foldName(face);
-      const sooner =
-        !best ||
-        score > best.score ||
-        (score === best.score &&
-          (folded < best.folded || (folded === best.folded && face < best.face)));
-      if (sooner) best = { face, score, folded };
+      if (letters.length + 1 < minTrigrams) return;
+      typedSet ??= trigramSet(typedLetters);
+      score = similarity(typedSet, letters);
     }
+    if (score < SUGGESTION_SIMILARITY || (best && score < best.score)) return;
+    face ??= start === 0 && end === source.length ? source : source.slice(start, end);
+    const folded = foldName(face);
+    const sooner =
+      !best ||
+      score > best.score ||
+      (score === best.score &&
+        (folded < best.folded || (folded === best.folded && face < best.face)));
+    if (sooner) best = { face, score, folded };
+  };
+
+  try {
+    for (const name of names) {
+      const sep = name.indexOf(" // ");
+      if (sep === -1) {
+        consider(name, 0, name.length);
+      } else {
+        let pos = 0;
+        let next = sep;
+        while (next !== -1) {
+          consider(name, pos, next);
+          pos = next + 4;
+          next = name.indexOf(" // ", pos);
+        }
+        consider(name, pos, name.length);
+        consider(name, 0, name.length);
+      }
+    }
+  } finally {
+    ascii?.release();
   }
   return best?.face;
 }

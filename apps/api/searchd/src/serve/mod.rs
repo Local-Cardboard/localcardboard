@@ -38,7 +38,7 @@ pub fn default_threads() -> usize {
 
 pub struct State {
     pub current: ArcSwap<LoadedSnapshot>,
-    reloading: Mutex<()>,
+    reloading: Mutex<PathBuf>,
     served: AtomicU64,
     started: Instant,
     threads: usize,
@@ -169,7 +169,7 @@ pub fn serve(options: Options) -> Result<Value> {
     let (listener, made) = address.bind()?;
     let state = Arc::new(State {
         current: ArcSwap::from_pointee(loaded),
-        reloading: Mutex::new(()),
+        reloading: Mutex::new(options.snapshot),
         served: AtomicU64::new(0),
         started: Instant::now(),
         threads: options.threads.max(1),
@@ -189,26 +189,50 @@ pub fn serve(options: Options) -> Result<Value> {
     }))
 }
 
+fn same_snapshot(path: &Path, current: &LoadedSnapshot) -> bool {
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    if (meta.dev(), meta.ino()) != current.file_id() || meta.len() != current.bytes() {
+        return false;
+    }
+    format::read_directory(&file).is_ok_and(|dir| dir.generation == *current.generation())
+}
+
 fn reload(state: &State, req: &Value) -> Vec<u8> {
     let began = Instant::now();
     let id = req.get("id");
-    // It guards no data, so one reload's panic mustn't stop the next.
-    let _one_at_a_time = state
+    // One reload runs at a time; a panic leaves the previous path intact.
+    let mut current_path = state
         .reloading
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     #[cfg(test)]
     assert!(req.get("panics").is_none(), "a reload that panics");
-    let previous = state.current.load_full();
     let path = match req.get("path").and_then(Value::as_str) {
         Some(path) => PathBuf::from(path),
-        None => previous.path.clone(),
+        None => current_path.clone(),
     };
-    match LoadedSnapshot::reload(Path::new(&path), &previous) {
+    // One decision for every reload. The file already served: nothing to load. The same
+    // card part with new stock: `LoadedSnapshot::reload` keeps the card part and makes
+    // everything that reads stock again. Anything else: it opens and checks the whole file.
+    let current = state.current.load();
+    if same_snapshot(&path, &current) {
+        *current_path = path;
+        let mut out = handle::begin(id);
+        out.extend_from_slice(b"\"ok\":true,\"generation\":");
+        json_out::str(&mut out, current.generation().as_str().as_bytes());
+        return handle::finish(out, began);
+    }
+    match LoadedSnapshot::reload(Path::new(&path), &current) {
         Ok(fresh) => {
             let mut out = handle::begin(id);
             out.extend_from_slice(b"\"ok\":true,\"generation\":");
             json_out::str(&mut out, fresh.generation().as_str().as_bytes());
+            *current_path = path;
             state.current.store(Arc::new(fresh));
             handle::finish(out, began)
         }

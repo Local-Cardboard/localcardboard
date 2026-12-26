@@ -157,6 +157,9 @@ it.skipIf(!hasRealPostgres)(
   () =>
     withPrinting(async (database) => {
       await database.rows(refreshCardName);
+      // Leaves db:migrate no VACUUM to do. The polling below would make it fail whenever another
+      // database has an older transaction open.
+      await database.rows(sql`VACUUM card_printing`);
       const importing = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
       const lock = importRunLock(SCRYFALL_SOURCE);
       let migration: Promise<unknown> | undefined;

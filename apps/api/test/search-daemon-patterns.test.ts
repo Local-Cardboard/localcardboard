@@ -21,25 +21,38 @@ const RULES_TEXTS = {
   "Capital İ": "Has flyİng",
   Digits: "123",
   "Discard after draw": "Draw a card.\nThen discard a card.",
+  "Double draw": "Draw then draw again.",
+  "Escaped meta": "Gain ^power and cost$.",
   "Green then aa": "{G}{G}aa",
   "Half a life": "Gain 3½ life",
+  "Hyphen minus": "Target creature gets -1/-1 until end of turn.",
   "Hyphen then z": "-z",
   Letters: "abc",
   "Letters a and x": "ax",
   "Line after a": "a\nb",
   "Only b": "b",
+  "Only vigilance": "Vigilance",
   "Red after two": "Add {R}{R} or {R}",
+  "Self enters": "This creature enters tapped.",
   "Sword bearer": "Equip a sword",
   "Three green": "Add {G}{G}2",
   "Three red": "Add {R}{R}{R}",
   "Twice then 2": "aa2",
+  "Unicode minus": "Target creature gets −1/−1 until end of turn.",
+  Withdrawn: "Card is withdrawn.",
+};
+
+// Multi-face card to verify indexedRulesText space-joined face boundaries never cause
+// false positives across faces or false negatives at face start/end anchors.
+const MULTI_FACE = {
+  "Split Boundary": ["First strike", "Deathtouch"] as const,
 };
 
 // No card has a stat like these yet. A double can hold a half, the only fraction on a real
 // card, but not a tenth.
 const STATS = { "Tenth of a power": ["0.1", "1"], "Fifth of a power": ["0.2", "1"] };
 
-type Name = keyof typeof RULES_TEXTS | keyof typeof STATS;
+type Name = keyof typeof RULES_TEXTS | keyof typeof MULTI_FACE | keyof typeof STATS;
 
 const LAWS: [law: string, text: string, finds: Name[]][] = [
   [
@@ -114,6 +127,60 @@ const LAWS: [law: string, text: string, finds: Name[]][] = [
   ["finds none below 0.1 with pow<0.1", "pow<0.1", []],
   ["finds what's above 0.1 with pow>0.1", "pow>0.1", ["Fifth of a power"]],
   ["finds a total of 1.1 with powtou=1.1", "powtou=1.1", ["Tenth of a power"]],
+  // Tricky o:/regex/ cases exercising rulesRegexPrefilter soundness against the daemon.
+  ["matches case-insensitively with a trigram", "o:/DRAW A CARD/", ["Discard after draw"]],
+  ["keeps positive lookahead semantics", "o:/draw(?= a card)/", ["Discard after draw"]],
+  ["keeps negative lookahead semantics", "o:/draw(?! a card)/", ["Double draw", "Withdrawn"]],
+  ["keeps back-reference with a trigram", String.raw`o:/(draw).*\1/`, ["Double draw"]],
+  [
+    "respects word boundaries \\b at start, middle and end",
+    String.raw`o:/\bdraw\b/`,
+    ["Discard after draw", "Double draw"],
+  ],
+  [
+    "respects Postgres \\m and \\M word boundaries",
+    String.raw`o:/\mdraw\M/`,
+    ["Discard after draw", "Double draw"],
+  ],
+  ["matches escaped dot and braces", String.raw`o:/draw a card\./`, ["Discard after draw"]],
+  ["matches escaped mana braces", String.raw`o:/\{G\}\{G\}/`, ["Green then aa", "Three green"]],
+  ["matches escaped literal ^ and $", String.raw`o:/\^power and cost\$/`, ["Escaped meta"]],
+  [
+    "matches both ASCII hyphen and Unicode minus with a trigram",
+    String.raw`o:/-1\/-1 until/`,
+    ["Hyphen minus", "Unicode minus"],
+  ],
+  [
+    "matches \\smm shorthand across ASCII hyphen and Unicode minus",
+    String.raw`o:/\smm until/`,
+    ["Hyphen minus", "Unicode minus"],
+  ],
+  [
+    "keeps optional group and quantifier branches sound",
+    "o:/(draw )?then (discard|draw)/",
+    ["Discard after draw", "Double draw"],
+  ],
+  [
+    "keeps top-level alternation with a short branch sound",
+    "o:/^only|draw a card/",
+    ["Discard after draw"],
+  ],
+  ["keeps empty alternation branch sound (matches every card)", "o:/|draw/ half", ["Half a life"]],
+  [
+    "anchors ^ and $ match a single-face card despite space-joined indexedRulesText",
+    "o:/^vigilance$/",
+    ["Only vigilance"],
+  ],
+  ["anchors ^ and $ match each face of a multi-face card", "o:/^deathtouch$/", ["Split Boundary"]],
+  ["anchor $ matches the front face of a multi-face card", "o:/first strike$/", ["Split Boundary"]],
+  ["never matches across the face separator in indexedRulesText", "o:/strike deathtouch/", []],
+  ["skips indexedRulesText when pattern holds ~", "o:/~ enters/", ["Self enters"]],
+  [
+    "negated -o:/regex/ excludes matching cards",
+    "-o:/draw.*card/ (discard or double)",
+    ["Double draw"],
+  ],
+  ["matches Unicode in regex with trigram", "o:/s[eé]ance/", ["Capital É"]],
 ];
 
 // What a group holds in these depends on how Postgres happens to split the text. The daemon
@@ -163,6 +230,16 @@ beforeAll(async () => {
     printings: [
       ...Object.entries(RULES_TEXTS).map(([name, oracle_text], k) =>
         card(k + 1, name, { oracle_text }),
+      ),
+      ...Object.entries(MULTI_FACE).map(([name, [front, back]], k) =>
+        card(50 + k, name, {
+          layout: "split",
+          oracle_text: undefined,
+          card_faces: [
+            { name: `${name} A`, type_line: "Instant", oracle_text: front },
+            { name: `${name} B`, type_line: "Instant", oracle_text: back },
+          ],
+        }),
       ),
       ...Object.entries(STATS).map(([name, [power, toughness]], k) =>
         card(100 + k, name, { type_line: "Creature — Elf", power, toughness }),

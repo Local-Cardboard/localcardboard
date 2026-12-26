@@ -225,3 +225,101 @@ it("opens a stocked printing that a plain search leaves out as an extra", async 
     await importPrintings();
   }
 });
+
+it("matches full-page order and cursors on pageSize=1 across stocked, unstocked, area and 409 paths", async () => {
+  const singleKey = "00000000-0000-4000-8000-000000000501";
+  const singleId = syntheticId(51);
+  const hiddenId = syntheticId(52);
+  await importPrintings([
+    syntheticPrinting(51, { oracle_id: singleKey, name: "Solo Card" }),
+    syntheticPrinting(52, { content_warning: true }),
+  ]);
+  try {
+    await loadShops(database.db, testShops);
+    // Partial stock: 1 of 4 printings stocked in area, another only outside area.
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: older, shopPrice: "2.50" },
+      { shop: "test-oklahoma-city", scryfallId: oldest, shopPrice: "1.25" },
+    ]);
+
+    const readJson = async (
+      path: { cardKey: string } | { printingId: string },
+      query: string,
+      status = 200,
+    ) => {
+      const { response } = await answerCard(
+        database.db,
+        new Request(`http://localhost/?${query}`),
+        path,
+      );
+      expect(response.status).toBe(status);
+      const route =
+        "cardKey" in path ? "GET /api/cards/{cardKey}" : "GET /api/printings/{printingId}";
+      return inContract(route, status, (await response.json()) as CardResponse);
+    };
+
+    for (const areaQuery of ["", AREA_QUERY, "place=0,0&miles=1"]) {
+      const prefix = areaQuery ? `${areaQuery}&` : "";
+      for (const chosen of [newest, older, oldest]) {
+        const full = await readJson({ cardKey }, `${prefix}printing=${chosen}&pageSize=48`);
+        const one = await readJson({ cardKey }, `${prefix}printing=${chosen}&pageSize=1`);
+        const byPrinting = await readJson({ printingId: chosen }, `${prefix}pageSize=1`);
+        if (!full.ok || !one.ok || !byPrinting.ok) throw new Error("expected 200");
+        expect(one).toEqual({
+          ...full,
+          printings: full.printings.slice(0, 1),
+          nextCursor: full.printings[0]!.scryfallId,
+        });
+        expect(byPrinting).toEqual(one);
+
+        // Following pageSize=1's nextCursor yields the exact remaining printings in full's order.
+        const rest = await readJson(
+          { cardKey },
+          `${prefix}printing=${chosen}&pageSize=48&cursor=${one.nextCursor}`,
+        );
+        if (!rest.ok) throw new Error(rest.refusal);
+        expect(rest.printings).toEqual(full.printings.slice(1));
+        expect(rest.nextCursor).toBeNull();
+      }
+
+      // Unavailable printings (wrong card, hidden, unknown) still return page 1 and nextCursor.
+      for (const badId of [singleId, hiddenId, syntheticId(99)]) {
+        const fullRefusal = await readJson(
+          { cardKey },
+          `${prefix}printing=${badId}&pageSize=48`,
+          409,
+        );
+        const oneRefusal = await readJson(
+          { cardKey },
+          `${prefix}printing=${badId}&pageSize=1`,
+          409,
+        );
+        if (fullRefusal.ok || oneRefusal.ok) throw new Error("expected 409");
+        expect(oneRefusal).toEqual({
+          ...fullRefusal,
+          printings:
+            fullRefusal.refusal === "printing-unavailable" ? fullRefusal.printings.slice(0, 1) : [],
+          nextCursor:
+            fullRefusal.refusal === "printing-unavailable"
+              ? fullRefusal.printings[0]!.scryfallId
+              : null,
+        });
+      }
+
+      // Single-printing card has nextCursor: null on pageSize=1.
+      const soloFull = await readJson(
+        { cardKey: singleKey },
+        `${prefix}printing=${singleId}&pageSize=48`,
+      );
+      const soloOne = await readJson(
+        { cardKey: singleKey },
+        `${prefix}printing=${singleId}&pageSize=1`,
+      );
+      expect(soloOne).toEqual(soloFull);
+      if (!soloOne.ok) throw new Error(soloOne.refusal);
+      expect(soloOne.nextCursor).toBeNull();
+    }
+  } finally {
+    await importPrintings();
+  }
+});

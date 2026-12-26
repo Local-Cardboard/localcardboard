@@ -1,11 +1,17 @@
-import { sql, type SQL } from "drizzle-orm";
-import { foldAeLigature, foldName, holdsControlCharacter } from "@/db/fold";
+import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { foldAeLigature, foldName, holdsControlCharacter, lettersLowered } from "@/db/fold";
 import { joinableMarketPrice } from "@/db/prices";
-import { cardPrinting, cardSet, type Finish } from "@/db/schema";
+import {
+  cardPrinting,
+  cardSearchFacts,
+  cardSet,
+  printingSearchFacts,
+  type Finish,
+} from "@/db/schema";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { readDate } from "@/lib/search/dates";
-import type { Term } from "@/lib/search/reader";
-import { readNumberValue } from "@/lib/search/stats";
+import type { Comparison, Term } from "@/lib/search/reader";
+import { readNumberValue, type StatValue } from "@/lib/search/stats";
 import { canonicalValue, frameEditionsOf } from "@/lib/search/words";
 import {
   cardsWhose,
@@ -24,17 +30,21 @@ import { isCurrent, setTypeIs } from "./set-lookup";
 import {
   borderless,
   compared,
+  compareInteger,
   DOUBLE_FACED_TOKEN,
   hasFrameEffect,
   inFrames,
+  INT2_RANGE,
+  INT4_RANGE,
   layoutIn,
   layoutOrFaceLayoutIn,
   numberValue,
   operator,
+  splitDecimal,
   TODAY,
   token,
 } from "./sql-helpers";
-import type { ValueCheck, WordGroup } from "./word-group";
+import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
 
 // Two faces of its own, each with its own picture: not meld, flip, split, adventure or
 // prepare cards, whose faces share one side.
@@ -51,23 +61,26 @@ const doubleFaced = layoutIs(
 export const printingWords: WordGroup = {
   conditions: {
     a: artistCondition,
-    artists: (term) => compared(cardPrinting.artistCount, term.comparison, numberValue(term)),
+    artists: artistCountCondition,
     wm: watermarkCondition,
-    border: (term) => sql`${cardPrinting.borderColor} = lower(${term.value})`,
-    // A printing with no stamp still matches -stamp:oval on Scryfall.
-    stamp: (term) => sql`coalesce(${cardPrinting.securityStamp} = lower(${term.value}), false)`,
+    border: borderCondition,
+    stamp: stampCondition,
     frame: frameCondition,
     // layout: reads a face's layout too, as the is: words do.
     layout: (term) => layoutOrFaceLayoutIn([canonicalValue("layout", term.value)!]),
     year: yearCondition,
     date: dateCondition,
     new: newCondition,
-    prints: (term) => countIs(printCount, everyGame, term),
-    paperprints: (term) => countIs(paperPrintCount, everyGame, term),
-    sets: (term) => countIs(setCount, everyGame, term),
-    papersets: (term) => countIs(paperSetCount, everyGame, term),
-    illustrations: (term) => countIs(illustrationCount, shown, term),
-    cheapest: () => cheapestPrinting,
+    prints: (term, context) =>
+      countIs(printCount, cardSearchFacts.prints, everyGame, term, context),
+    paperprints: (term, context) =>
+      countIs(paperPrintCount, cardSearchFacts.paperPrints, everyGame, term, context),
+    sets: (term, context) => countIs(setCount, cardSearchFacts.sets, everyGame, term, context),
+    papersets: (term, context) =>
+      countIs(paperSetCount, cardSearchFacts.paperSets, everyGame, term, context),
+    illustrations: (term, context) =>
+      countIs(illustrationCount, cardSearchFacts.illustrations, shown, term, context),
+    cheapest: (_term, context) => cheapestCondition(context),
   },
   isWords: {
     // The frame and border words (#94). is:futureshifted is frame:future.
@@ -132,13 +145,36 @@ function frameCondition(term: Term): SQL {
   return hasFrameEffect(canonicalValue(term.word, term.value) ?? term.value);
 }
 
+// A printing with no stamp still matches -stamp:oval on Scryfall, so no stamp is false, not
+// null. Written with IS NOT NULL so Postgres probes card_printing_security_stamp_idx. Oval
+// is 3 stamped printings in 4, and reading that many through the index took a fifth longer
+// than the parallel scan, so stamp:oval keeps the form the index can't answer.
+function stampCondition(term: Term): SQL {
+  const stamp = sql`${cardPrinting.securityStamp} = lower(${term.value})`;
+  if (lettersLowered(term.value) === "oval") return sql`coalesce(${stamp}, false)`;
+  return sql`(${cardPrinting.securityStamp} IS NOT NULL AND ${stamp})`;
+}
+
+function borderCondition(term: Term): SQL {
+  if (lettersLowered(term.value) === "black") return sql`${cardPrinting.borderColor} = 'black'`;
+  return sql`(${cardPrinting.borderColor} <> 'black' AND ${cardPrinting.borderColor} = lower(${term.value}))`;
+}
+
 function meldRoleIs(role: "meld_part" | "meld_result"): () => SQL {
-  return () => sql`${cardPrinting.meldRole} IS NOT DISTINCT FROM ${role}`;
+  return () => sql`(${cardPrinting.meldRole} IS NOT NULL AND ${cardPrinting.meldRole} = ${role})`;
 }
 
 function layoutIs(...layouts: string[]): () => SQL {
   const condition = layoutOrFaceLayoutIn(layouts);
   return () => condition;
+}
+
+function artistCountCondition(term: Term): SQL {
+  const value = numberValue(term);
+  if (value.kind === "number") {
+    return compareInteger(cardPrinting.artistCount, term.comparison, value.number, INT2_RANGE);
+  }
+  return compared(cardPrinting.artistCount, term.comparison, value);
 }
 
 // `year<=1994` compares the release year, and `year>tou` the year with each face's
@@ -147,7 +183,50 @@ function layoutIs(...layouts: string[]): () => SQL {
 function yearCondition(term: Term): SQL {
   const year = readNumberValue(term.value);
   if (!year.ok) return sql`false`;
+  if (year.value.kind === "number") {
+    const sargable = sargableYearCondition(term.comparison, year.value.number);
+    if (sargable) return sargable;
+  }
   return compared(sql`extract(year from ${cardPrinting.releasedAt})`, term.comparison, year.value);
+}
+
+function yearIso(year: bigint, suffix: "01-01" | "12-31"): SQL {
+  return sql`${`${String(year).padStart(4, "0")}-${suffix}`}::date`;
+}
+
+function sargableYearCondition(comparison: Comparison, number: string): SQL | undefined {
+  const { floor, hasFraction } = splitDecimal(number);
+  const released = cardPrinting.releasedAt;
+  const inIsoRange = (y: bigint) => y >= 1n && y <= 9_999n;
+  switch (comparison) {
+    case ":":
+    case "=":
+      if (hasFraction || floor === 0n) return sql`false`;
+      if (inIsoRange(floor)) {
+        return sql`${released} BETWEEN ${yearIso(floor, "01-01")} AND ${yearIso(floor, "12-31")}`;
+      }
+      return undefined;
+    case "!=":
+      if (hasFraction || floor === 0n) return sql`true`;
+      if (inIsoRange(floor)) {
+        return sql`${released} NOT BETWEEN ${yearIso(floor, "01-01")} AND ${yearIso(floor, "12-31")}`;
+      }
+      return undefined;
+    case "<":
+    case "<=": {
+      const upper = comparison === "<" && !hasFraction ? floor - 1n : floor;
+      if (upper === 0n) return sql`${released} < '0001-01-01'::date`;
+      if (inIsoRange(upper)) return sql`${released} <= ${yearIso(upper, "12-31")}`;
+      return undefined;
+    }
+    case ">":
+    case ">=": {
+      const lower = comparison === ">" || hasFraction ? floor + 1n : floor;
+      if (lower === 0n) return sql`${released} >= '0001-01-01'::date`;
+      if (inIsoRange(lower)) return sql`${released} >= ${yearIso(lower, "01-01")}`;
+      return undefined;
+    }
+  }
 }
 
 // `date>=2021-04-23` compares the release date. A year, or a year and month, is that
@@ -164,7 +243,7 @@ function dateCondition(term: Term): SQL {
     return periodCondition(sql`current_date`, sql`current_date`, term);
   }
   const released = setReleaseDate(term);
-  return sql`COALESCE(${periodCondition(released, released, term)}, false)`;
+  return sql`(${released} IS NOT NULL AND ${singleDayCondition(released, term.comparison)})`;
 }
 
 // Postgres has no year 0000, and Scryfall reads 0000 as before every card.
@@ -191,6 +270,10 @@ function setCoded(term: Term): SQL {
   return sql`${cardSet.code} = lower(${term.value}) AND ${isCurrent(cardSet)}`;
 }
 
+function singleDayCondition(day: SQL, comparison: Comparison): SQL {
+  return sql`${cardPrinting.releasedAt} ${operator(comparison)} ${day}`;
+}
+
 function periodCondition(first: SQL, last: SQL, term: Term): SQL {
   const released = cardPrinting.releasedAt;
   const { comparison } = term;
@@ -202,11 +285,42 @@ function periodCondition(first: SQL, last: SQL, term: Term): SQL {
   return sql`${released} ${operator(comparison)} ${bound}`;
 }
 
-function newCondition(term: Term): SQL {
-  const makeCondition = isNew[canonicalValue(term.word, term.value) ?? ""];
-  if (!makeCondition) throw new Error(`search has no condition for new:${term.value}`);
-  return makeCondition();
+export function negatedNewArtistCondition(term: Term, context: SearchContext): SQL | undefined {
+  if (
+    !context.freshFacts?.cards ||
+    term.word !== "new" ||
+    canonicalValue(term.word, term.value) !== "artist"
+  ) {
+    return undefined;
+  }
+  return sql`EXISTS (SELECT 1 FROM ${printingSearchFacts}
+    WHERE ${printingSearchFacts.scryfallId} = ${cardPrinting.scryfallId}
+      AND NOT ${printingSearchFacts.newArtist})`;
 }
+
+function newCondition(term: Term, context: SearchContext): SQL {
+  const canonical = canonicalValue(term.word, term.value) ?? "";
+  const makeCondition = isNew[canonical];
+  if (!makeCondition) throw new Error(`search has no condition for new:${term.value}`);
+  const factColumn = NEW_FACT_COLUMN[canonical];
+  if (!factColumn || !context.freshFacts?.cards) return makeCondition();
+  if (canonical === "artist") {
+    return sql`NOT EXISTS (SELECT 1 FROM ${printingSearchFacts}
+      WHERE ${printingSearchFacts.scryfallId} = ${cardPrinting.scryfallId}
+        AND NOT ${factColumn})`;
+  }
+  return sql`EXISTS (SELECT 1 FROM ${printingSearchFacts}
+    WHERE ${printingSearchFacts.scryfallId} = ${cardPrinting.scryfallId}
+      AND ${factColumn})`;
+}
+
+const NEW_FACT_COLUMN: Record<string, SQLWrapper> = {
+  rarity: printingSearchFacts.newRarity,
+  art: printingSearchFacts.newArt,
+  artist: printingSearchFacts.newArtist,
+  flavor: printingSearchFacts.newFlavor,
+  frame: printingSearchFacts.newFrame,
+};
 
 const isNew: Record<string, () => SQL> = {
   rarity: () => firstWith(sql`${cardPrinting.rarity}`, NEW_FIRST),
@@ -222,12 +336,12 @@ const isNew: Record<string, () => SQL> = {
   frame: () => firstWith(sql`${cardPrinting.frame}`),
 };
 
-const artist = sql`NULLIF(${cardPrinting.foldedArtist}, '')`;
+export const artist = sql`NULLIF(${cardPrinting.foldedArtist}, '')`;
 
 // Its front face's flavour text in small letters with only its letters and digits, as
 // Scryfall compares them. None when it has none.
 const frontText = frontFlavor();
-const flavor = sql`NULLIF(regexp_replace(lower(${frontText}), '[^[:alnum:]]+', '', 'g'), '')`;
+export const flavor = sql`NULLIF(regexp_replace(lower(${frontText}), '[^[:alnum:]]+', '', 'g'), '')`;
 
 // The flavour text column's first entry is the back's when only the back has one, so a
 // card with faces is read from the stored card object. Only those, as reading every
@@ -243,7 +357,7 @@ function frontFlavor(): SQL {
 }
 
 // An art-series printing or a card front is never new on Scryfall.
-const picturePrinting = layoutIn(["art_series", "front_card"]);
+export const picturePrinting = layoutIn(["art_series", "front_card"]);
 
 function firstWith(value: SQL, order: SQL = BY_DATE): SQL {
   return sql`(${cardPrinting.scryfallId} IN (
@@ -261,12 +375,12 @@ function firstWith(value: SQL, order: SQL = BY_DATE): SQL {
 // The oldest by release date, for every new: word but new:rarity. Of those out the same
 // day, the order Scryfall mostly counts first: new in its set by its reprint flag, then
 // the number in its collector number, then not a variation, then the Scryfall ID.
-const BY_DATE = sql`released, reprint, number, variation, id`;
+export const BY_DATE = sql`released, reprint, number, variation, id`;
 
 // For new:rarity, "printed at a new rarity for the first time" in Scryfall's guide: the
 // new printing first, whatever its date, then the oldest, then not a promo, then as
 // BY_DATE.
-const NEW_FIRST = sql`reprint, released, promo, number, variation, id`;
+export const NEW_FIRST = sql`reprint, released, promo, number, variation, id`;
 
 // The print counts (#123) count every printing of the card, whatever the rest of the
 // search matches. prints and sets count its digital-only printings too, and paperprints
@@ -278,9 +392,27 @@ const everyGame = { cardsWhose: cardsWhoseEveryGame, totals: everyGameTotals };
 // no art adds none.
 export const illustrationCount = sql`count(DISTINCT ${frontArt})`;
 
+// A whole number is compared as an integer, so Postgres can use the index on the
+// card_search_facts column. A stat is compared as each printing's own.
+function compareIntFact(column: SQLWrapper, comparison: Comparison, value: StatValue): SQL {
+  if (value.kind !== "number") return compared(column, comparison, value);
+  return compareInteger(column, comparison, value.number, INT4_RANGE);
+}
+
 // A card's count against the term's value, or against a stat, each printing's own.
-function countIs(count: SQL, printings: typeof shown, term: Term): SQL {
+function countIs(
+  count: SQL,
+  factColumn: SQLWrapper,
+  printings: typeof shown,
+  term: Term,
+  context: SearchContext,
+): SQL {
   const value = numberValue(term);
+  if (context.freshFacts?.cards) {
+    return sql`EXISTS (SELECT 1 FROM ${cardSearchFacts}
+      WHERE ${cardSearchFacts.cardKey} = ${cardKey}
+        AND ${compareIntFact(factColumn, term.comparison, value)})`;
+  }
   if (value.kind === "number") return printings.cardsWhose(compared(count, term.comparison, value));
   return printingsWhoseTotal(printings.totals(count), (total) =>
     compared(total, term.comparison, value),
@@ -292,7 +424,7 @@ function countIs(count: SQL, printings: typeof shown, term: Term): SQL {
 // cheapest:usd` finds no Counterspell. prefer:usd-low is in representative.ts.
 //
 // It reads the nonfoil market price, else the foil, never the etched, unlike usd.
-const CHEAPEST_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil"];
+export const CHEAPEST_PRICE_ORDER: readonly Finish[] = ["nonfoil", "foil"];
 
 const priced = joinableMarketPrice(cardPrinting, { finishes: CHEAPEST_PRICE_ORDER });
 
@@ -300,16 +432,24 @@ const priced = joinableMarketPrice(cardPrinting, { finishes: CHEAPEST_PRICE_ORDE
 // Scryfall's does, though a memorabilia printing at that price is found. So a card priced
 // only in memorabilia sets has no lowest and isn't found.
 const memorabilia = setTypeIs("memorabilia");
-const notMemorabilia = sql`NOT ${memorabilia}`;
+export const notMemorabilia = sql`NOT ${memorabilia}`;
 
-// Every printing at the card's lowest market price, so a tie finds each. `IS TRUE`, as
-// cardsWhose, so Postgres hashes the list.
-const cheapestPrinting: SQL = sql`(${cardPrinting.scryfallId} IN (
-  SELECT scryfall_id FROM (
-    SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${priced.price} AS price,
-      min(${priced.price}) FILTER (WHERE ${notMemorabilia}) OVER (PARTITION BY ${cardKey}) AS lowest
-    FROM ${cardPrinting}
-    JOIN ${priced.prices}
-    WHERE ${isShown}
-  ) AS each_printing
-  WHERE price = lowest)) IS TRUE`;
+// Every printing at the card's lowest market price, so a tie finds each.
+export const cheapestPrintingIds: SQL = sql`SELECT scryfall_id FROM (
+  SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${priced.price} AS price,
+    min(${priced.price}) FILTER (WHERE ${notMemorabilia}) OVER (PARTITION BY ${cardKey}) AS lowest
+  FROM ${cardPrinting}
+  JOIN ${priced.prices}
+  WHERE ${isShown}
+) AS each_printing
+WHERE price = lowest`;
+
+// `IS TRUE`, as cardsWhose, so Postgres hashes the list.
+const cheapestPrinting: SQL = sql`(${cardPrinting.scryfallId} IN (${cheapestPrintingIds})) IS TRUE`;
+
+function cheapestCondition(context: SearchContext): SQL {
+  if (!context.freshFacts?.prices) return cheapestPrinting;
+  return sql`EXISTS (SELECT 1 FROM ${printingSearchFacts}
+    WHERE ${printingSearchFacts.scryfallId} = ${cardPrinting.scryfallId}
+      AND ${printingSearchFacts.cheapestUsd})`;
+}

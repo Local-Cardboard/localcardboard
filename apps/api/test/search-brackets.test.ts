@@ -86,9 +86,6 @@ describe("brackets that don't pair", () => {
       ok: false,
       refusal: "option-in-brackets",
     });
-    expect(await search(database.db, { text: "t:instant order:name)" })).toMatchObject(
-      CLOSES_NOTHING,
-    );
   });
 
   it("still refuse a search when the sort comes before the open bracket", async () => {

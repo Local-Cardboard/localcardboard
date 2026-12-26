@@ -1,5 +1,6 @@
 //! Fixtures shared by the unit tests.
 
+use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{SocketAddr, UnixListener};
 use std::path::{Path, PathBuf};
@@ -9,11 +10,11 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::builder::assemble::string_flags;
 use crate::builder::index;
-use crate::format::{self, Counts, Generation};
+use crate::format::{self, Counts, Generation, Snapshot};
 use crate::intern::Strings;
 use crate::layout::{CardSections, META_JSON, StockSections, is_printing_column};
 use crate::loaded::LoadedSnapshot;
@@ -186,8 +187,22 @@ pub fn put_strings(card: &mut CardSections, strings: Strings) -> Vec<u32> {
 
 /// Works out the indexes of the sections, writes them and opens them.
 pub fn open(mut card: CardSections, mut stock: StockSections) -> (TempDir, LoadedSnapshot) {
-    index::fill(&mut card).unwrap();
-    index_lines(&mut stock, card.p_sid.len()).unwrap();
+    let dir = TempDir::new();
+    let path = dir.join("snapshot.bin");
+    write(&path, &mut card, &mut stock, &Generation::named(1));
+    let loaded = LoadedSnapshot::open(&path).unwrap();
+    (dir, loaded)
+}
+
+/// Works out the indexes of the sections and writes them to `path` as a whole snapshot.
+pub fn write(
+    path: &Path,
+    card: &mut CardSections,
+    stock: &mut StockSections,
+    generation: &Generation,
+) {
+    index::fill(card).unwrap();
+    index_lines(stock, card.p_sid.len()).unwrap();
     let counts = Counts {
         printings: card.p_sid.len() as u64,
         words: card.bits_shown.len() as u64,
@@ -197,26 +212,59 @@ pub fn open(mut card: CardSections, mut stock: StockSections) -> (TempDir, Loade
         number_tuples: card.ntup_off.len() as u64 - 1,
         shops: stock.shop_id.len() as u64,
         lines: stock.stock_printing.len() as u64,
+        tags: card.tag_id.len() as u64,
+        illustrations: card.illus_print_off.len().saturating_sub(1) as u64,
         ..Counts::default()
     };
     let shops = vec![true; stock.shop_id.len()];
-    let generation = Generation::named(1);
+    let sets = card
+        .p_own_set
+        .iter()
+        .copied()
+        .max()
+        .map_or(0, |m| (m + 1).max(0) as usize);
     let meta = json!({
         "generation": generation,
         "closedKeys": [],
         "shops": { "slug": shops, "arrived": shops },
+        "sets": { "code": vec!["s"; sets] },
     });
-    let dir = TempDir::new();
-    let path = dir.join("snapshot.bin");
-    format::write_atomically(&path, |writer| {
+    format::write_atomically(path, |writer| {
         card.write(writer)?;
         writer.end_card_part()?;
         stock.write(writer)?;
         let meta = serde_json::to_vec(&meta)?;
         writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-        Ok((generation, counts))
+        Ok((generation.clone(), counts))
     })
     .unwrap();
-    let loaded = LoadedSnapshot::open(&path).unwrap();
-    (dir, loaded)
+}
+
+/// Writes `out` as `update-stock` does: the card part of the snapshot at `base`, copied,
+/// then `stock` and the metadata with the new shops and generation.
+pub fn write_restocked(
+    base: &Path,
+    out: &Path,
+    stock: &mut StockSections,
+    generation: &Generation,
+) {
+    let snapshot = Snapshot::open(base).unwrap();
+    let directory = snapshot.directory().clone();
+    index_lines(stock, directory.counts.printings as usize).unwrap();
+    let mut meta: Value = serde_json::from_slice(snapshot.raw(META_JSON).unwrap()).unwrap();
+    let shops = vec![true; stock.shop_id.len()];
+    meta["shops"] = json!({ "slug": shops, "arrived": shops });
+    meta["generation"] = json!(generation);
+    let meta = serde_json::to_vec(&meta).unwrap();
+    let mut counts = directory.counts.clone();
+    counts.shops = stock.shop_id.len() as u64;
+    counts.lines = stock.stock_printing.len() as u64;
+    let mut source = File::open(base).unwrap();
+    format::write_atomically(out, |writer| {
+        writer.copy_card_part(&mut source, &directory)?;
+        stock.write(writer)?;
+        writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
+        Ok((generation.clone(), counts))
+    })
+    .unwrap();
 }

@@ -18,36 +18,59 @@ export type Ranker = (query: SuggestQuery, every: boolean) => Promise<Ranked>;
 
 const NOTHING: Ranked = { syntax: false, names: [], confident: false, readKeys: [] };
 
+/**
+ * Answer for a typed text that needs neither the database nor the search daemon:
+ * search syntax, unreadable text, or fewer than two searchable letters.
+ */
+export function immediateSuggest(text: string): SuggestResponse | undefined {
+  const query = queryOf(text);
+  if (query === "syntax") return { mode: "syntax", query: text };
+  if (query === null || query.typedFolded.length < FEWEST_LETTERS) {
+    return { mode: "name", query: text, names: [], confident: false };
+  }
+  return undefined;
+}
+
 export async function suggest(db: Db, text: string): Promise<SuggestResponse> {
+  const immediate = immediateSuggest(text);
+  if (immediate) return immediate;
   const deadline = performance.now() + DAEMON_TIME_LIMIT_MS;
   return (await suggestFromDaemon(db, text, deadline)) ?? suggestFrom(postgresRanker(db), text);
 }
 
-export function suggestFromDaemon(
+export async function suggestFromDaemon(
   db: Db,
   text: string,
   deadline: number,
   pairedBudgetMs?: number,
+  signal?: AbortSignal,
 ): Promise<SuggestResponse | undefined> {
+  const immediate = immediateSuggest(text);
+  if (immediate) return immediate;
   return throughDaemon(
     db,
     deadline,
     (daemon, reserveFallback, generation, until) =>
       suggestFrom(daemon.ranker(until, reserveFallback, generation), text),
     pairedBudgetMs,
+    signal,
   );
 }
 
 async function suggestFrom(ranker: Ranker, text: string): Promise<SuggestResponse> {
   const query = queryOf(text);
   if (query === "syntax") return { mode: "syntax", query: text };
-  const { syntax, names, confident } = query === null ? NOTHING : await ranker(query, false);
+  const { syntax, names, confident } =
+    query === null || query.typedFolded.length < FEWEST_LETTERS
+      ? NOTHING
+      : await ranker(query, false);
   if (syntax) return { mode: "syntax", query: text };
   return { mode: "name", query: text, names, confident };
 }
 
 /** The cards whose names the answer to a typed text read, listed or not. */
 export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> {
+  if (immediateSuggest(text)) return [];
   const deadline = performance.now() + DAEMON_TIME_LIMIT_MS;
   const fromDaemon = await throughDaemon(db, deadline, (daemon, reserveFallback, generation) =>
     answerReadsFrom(daemon.ranker(deadline, reserveFallback, generation), text),
@@ -57,7 +80,7 @@ export async function cardsAnswerReads(db: Db, text: string): Promise<string[]> 
 
 async function answerReadsFrom(ranker: Ranker, text: string): Promise<string[]> {
   const query = queryOf(text);
-  if (query === "syntax" || query === null) return [];
+  if (query === "syntax" || query === null || query.typedFolded.length < FEWEST_LETTERS) return [];
   const ranked = await ranker(query, true);
   return ranked.syntax ? [] : ranked.readKeys;
 }
@@ -70,7 +93,7 @@ function postgresRanker(db: Db, use: "once" | "typing" = "once"): Ranker {
   return async (query, every) => {
     if (query.typedFolded.length < FEWEST_LETTERS) return NOTHING;
     const plan = planOf(query);
-    return rank(plan, await suggestCandidates(db, plan, every ? "all" : use), every);
+    return rank(plan, await suggestCandidates(db, plan, every ? "all" : use, !every), every);
   };
 }
 

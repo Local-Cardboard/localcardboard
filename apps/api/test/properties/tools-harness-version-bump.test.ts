@@ -134,7 +134,7 @@ describe("a change's version check", () => {
       "src/tools/places-index.ts",
       "src/tools/suggest-bench.ts",
       "src/db/shown-printings.ts",
-      "src/db/search/printing-nicknames.ts",
+      "src/db/schema.ts",
     ]);
     const watched = asks.filter((path) => !elsewhere.has(path));
     expect(watched).toEqual(

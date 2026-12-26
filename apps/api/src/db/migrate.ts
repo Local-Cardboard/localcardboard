@@ -9,9 +9,12 @@ import { ROW_KIND } from "@/lib/search/suggest-keys";
 import { API_ROOT, apiBin } from "@/tools/api-paths";
 import { CARD_NAME_INDEX_VERSION, cardName, rebuildCardNameIndex } from "./card-names";
 import { importRunLock } from "./import-run";
+import { MTGJSON_SOURCE } from "./prices";
 import { rows } from "./query";
-import { cardNameIndex } from "./schema";
+import { cardNameIndex, cardPrinting } from "./schema";
 import { SCRYFALL_SOURCE } from "./scryfall";
+import { readSearchFactsFreshness, refreshSearchFacts } from "./search-facts";
+import { copyText } from "./staging";
 
 async function needsPrintingVacuum(client: Client, retry = false): Promise<boolean> {
   const { rows } = await client.query<{ needs_vacuum: boolean }>(
@@ -69,8 +72,32 @@ async function backfillCardNameIndex(client: Client): Promise<void> {
         OR (SELECT min(${indexVersion}) FROM ${cardNameIndex}) IS DISTINCT FROM ${CARD_NAME_INDEX_VERSION}
       ) AS stale`,
     );
-    if (stale) await rebuildCardNameIndex(tx);
+    if (stale) await rebuildCardNameIndex(tx, copyText(client));
   });
+}
+
+// Each Scryfall and price import maintains card_search_facts and printing_search_facts.
+// This builds them when a migration has just made the tables or a rollback left them
+// stale, once any running Scryfall or price import ends.
+async function backfillSearchFacts(client: Client): Promise<void> {
+  const rebuilt = await drizzle({ client }).transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${importRunLock(SCRYFALL_SOURCE)})`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${importRunLock(MTGJSON_SOURCE)})`);
+    const [{ hasPrintings } = { hasPrintings: false }] = await rows<{ hasPrintings: boolean }>(
+      tx,
+      sql`SELECT EXISTS (SELECT FROM ${cardPrinting}) AS "hasPrintings"`,
+    );
+    if (!hasPrintings) return false;
+    const fresh = await readSearchFactsFreshness(tx);
+    if (fresh.cards && fresh.prices) return false;
+    await refreshSearchFacts(tx);
+    return true;
+  });
+  if (rebuilt) {
+    await client.query(
+      "ANALYZE public.card_search_facts, public.printing_search_facts, public.search_facts_state",
+    );
+  }
 }
 
 // The name folds use lower(), which in a database whose locale is C leaves every letter but
@@ -121,6 +148,7 @@ async function main() {
   try {
     try {
       await client.connect();
+      await client.query("SET jit = off");
       await restorePrintingVisibility(client, retry);
     } catch (error) {
       throw new Error(
@@ -132,6 +160,13 @@ async function main() {
     } catch (error) {
       throw new Error(
         `Migrations are committed. Building the card-name index failed. Rerun npm run db:migrate to retry.\n${errorMessage(disconnect ?? error)}`,
+      );
+    }
+    try {
+      await backfillSearchFacts(client);
+    } catch (error) {
+      throw new Error(
+        `Migrations are committed. Building the search facts failed. Rerun npm run db:migrate to retry.\n${errorMessage(disconnect ?? error)}`,
       );
     }
   } finally {

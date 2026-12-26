@@ -6,7 +6,7 @@ use std::ops::Range;
 use serde_json::Value;
 
 use super::runs::Cards;
-use super::{Bits, F, NUL, Q, Res, T, bits, first_in, get, need_num, ones};
+use super::{Bits, F, NUL, Q, Res, T, bits, first_in, get, need_num};
 use crate::geo;
 use crate::layout::{CardView, StockView};
 
@@ -45,11 +45,15 @@ impl Area {
             };
             let miles = need_num(a, "miles")?;
             let most = miles * geo::METRES_PER_MILE;
+            let bounds = geo::Bounds::new(place, most);
             for k in (0..shops).filter(|&k| s.shop_listed[k] != 0) {
                 let shop = geo::Place {
                     lat: s.shop_lat[k],
                     lng: s.shop_lng[k],
                 };
+                if !bounds.might_contain(shop) {
+                    continue;
+                }
                 let metres = geo::metres(place, shop);
                 if metres <= most {
                     area.inside[k] = true;
@@ -83,6 +87,24 @@ impl Area {
         }
         shop_rows(by_shop, by_shop.len() / self.inside.len(), &self.inside)
     }
+
+    /// The rows any shop inside has, when each row belongs to exactly one shop and `every`
+    /// holds their disjoint union (e.g. `stock_shop_bits`, never `stock_shop_printings`).
+    pub fn union_disjoint<'b>(
+        &self,
+        by_shop: &'b [u64],
+        every: impl FnOnce() -> Cow<'b, [u64]>,
+    ) -> Cow<'b, [u64]> {
+        if self.inside.iter().all(|&inside| inside) {
+            return every();
+        }
+        shop_rows_disjoint(
+            by_shop,
+            by_shop.len() / self.inside.len(),
+            &self.inside,
+            every,
+        )
+    }
 }
 
 /// The rows any of the chosen shops has, from a bitset of `words` words per shop.
@@ -90,6 +112,27 @@ pub fn shop_rows<'a>(by_shop: &'a [u64], words: usize, chosen: &[bool]) -> Cow<'
     let mut shops = ones_of(chosen).map(|k| &by_shop[k * words..(k + 1) * words]);
     let mut any = shops.next().map_or(vec![0; words].into(), Cow::Borrowed);
     shops.for_each(|rows| bits::or(any.to_mut(), rows));
+    any
+}
+
+/// The rows any of the chosen shops has, when each row belongs to at most one shop and
+/// `every` holds their union. Uses complement subtraction when more than half of shops are chosen.
+pub fn shop_rows_disjoint<'a>(
+    by_shop: &'a [u64],
+    words: usize,
+    chosen: &[bool],
+    every: impl FnOnce() -> Cow<'a, [u64]>,
+) -> Cow<'a, [u64]> {
+    let picked = chosen.iter().filter(|&&c| c).count();
+    if picked * 2 <= chosen.len() {
+        return shop_rows(by_shop, words, chosen);
+    }
+    let mut any = every();
+    for (k, &is_chosen) in chosen.iter().enumerate() {
+        if !is_chosen {
+            bits::and_not(any.to_mut(), &by_shop[k * words..(k + 1) * words]);
+        }
+    }
     any
 }
 
@@ -132,6 +175,7 @@ impl Found {
 }
 
 /// Picks the pictured printing of each result.
+#[derive(Clone, Copy)]
 pub struct Pick<'a> {
     pub c: &'a CardView<'a>,
     pub prefer: Prefer,
@@ -143,7 +187,7 @@ impl Pick<'_> {
         self.c.p_released[i] > self.today
     }
 
-    fn rank(&self, i: usize) -> u64 {
+    pub(crate) fn rank(&self, i: usize) -> u64 {
         let c = self.c;
         let tail = |p: u64| p << 25 | u64::from(self.future(i)) << 24 | u64::from(c.rank_tail[i]);
         match self.prefer {
@@ -213,35 +257,20 @@ pub fn lines_of(s: &StockView, printing: usize) -> Range<usize> {
     s.stock_line_start[printing] as usize..s.stock_line_start[printing + 1] as usize
 }
 
-/// Which art a printing has. None when nothing else shares it.
-fn art_of(c: &CardView, i: usize) -> Option<usize> {
-    usize::try_from(c.p_art_key[i]).ok()
-}
-
 /// How many arts `printings` have.
 pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
-    let mut seen = vec![false; q.loaded.card_part.art_keys];
-    ones(printings)
-        .filter(|&i| art_of(q.c, i).is_none_or(|art| !std::mem::replace(&mut seen[art], true)))
-        .count()
+    q.loaded
+        .card_part
+        .arts
+        .count(&q.loaded.card_part.cards, printings)
 }
 
 /// The pictured printing for each art among `listed`.
 pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> Vec<usize> {
-    let mut shown: Vec<Option<u32>> = vec![None; q.loaded.card_part.art_keys];
-    let mut own = Vec::new();
-    let key = |i: usize| (!get(in_stock, i), pick.rank(i));
-    for i in ones(listed) {
-        let Some(art) = art_of(q.c, i) else {
-            own.push(i);
-            continue;
-        };
-        if shown[art].is_none_or(|now| key(i) < key(now as usize)) {
-            shown[art] = Some(i as u32);
-        }
-    }
-    own.extend(shown.into_iter().flatten().map(|i| i as usize));
-    own
+    q.loaded
+        .card_part
+        .arts
+        .one_of_each(&q.loaded.card_part.cards, pick, listed, in_stock)
 }
 
 /// The lowest price in cents at a counted shop for each art, by one of its printings.
@@ -250,48 +279,15 @@ pub fn lowest_by_art<'a>(
     found: &Found,
     area: &Area,
 ) -> impl Fn(usize) -> Option<i64> + 'a {
-    let (c, s) = (q.c, q.s);
-    let mut shared = vec![None; q.loaded.card_part.art_keys];
-    let mut own = std::collections::HashMap::new();
-    for l in found.lines(s, area, 0..s.stock_printing.len()) {
-        let (i, cents) = (s.stock_printing[l] as usize, s.stock_price_cents[l]);
-        if cents < 0 {
-            continue;
-        }
-        let lowest = match art_of(c, i) {
-            Some(art) => &mut shared[art],
-            None => own.entry(i).or_insert(None),
-        };
-        *lowest = Some(lowest.map_or(cents, |low: i64| low.min(cents)));
-    }
-    move |i| match art_of(c, i) {
-        Some(art) => shared[art],
-        None => own.get(&i).copied().flatten(),
-    }
+    q.loaded.card_part.arts.lowest_by_art(found, q.s, area)
 }
 
 /// The listings that count towards the prices of each row on an art page.
 pub fn lines_by_art(q: &Q, found: &Found, area: &Area, rows: &[usize]) -> Vec<Vec<usize>> {
-    let (c, s) = (q.c, q.s);
-    let row_of: std::collections::HashMap<usize, usize> = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(x, &i)| Some((art_of(c, i)?, x)))
-        .collect();
-    let mut lines = vec![Vec::new(); rows.len()];
-    if !row_of.is_empty() {
-        for i in ones(&found.in_stock) {
-            if let Some(&x) = art_of(c, i).and_then(|art| row_of.get(&art)) {
-                lines[x].extend(found.lines(s, area, lines_of(s, i)));
-            }
-        }
-    }
-    for (x, &i) in rows.iter().enumerate() {
-        if art_of(c, i).is_none() {
-            lines[x].extend(found.lines(s, area, lines_of(s, i)));
-        }
-    }
-    lines
+    q.loaded
+        .card_part
+        .arts
+        .lines_for_rows(found, q.s, area, rows)
 }
 
 #[cfg(kani)]
@@ -300,7 +296,7 @@ mod proofs;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::set;
+    use crate::query::{ones, set};
     use crate::testing::empty_sections;
 
     #[test]
@@ -340,6 +336,143 @@ mod tests {
                 let shown = pick.card(&Cards::of(c), &listed, &in_stock, first);
                 assert_eq!(Some(shown), best);
             }
+        }
+    }
+
+    #[test]
+    fn union_disjoint_matches_union_for_every_fill_ratio() {
+        use crate::query::ones_below;
+
+        for (shops, lines) in [
+            (0usize, 0usize),
+            (1, 0),
+            (1, 17),
+            (2, 130),
+            (16, 200),
+            (200, 1000),
+        ] {
+            let words = lines.div_ceil(64);
+            let mut by_shop = vec![0u64; shops * words];
+            for l in 0..lines {
+                // Leave some shops completely empty when shops >= 4.
+                let s = if shops >= 4 && l % 17 == 0 {
+                    0
+                } else if shops >= 4 {
+                    1 + (l % (shops - 2).max(1))
+                } else {
+                    l % shops
+                };
+                set(&mut by_shop[s * words..], l);
+            }
+            let every = || Cow::Owned(ones_below(lines));
+            let ratios: &[usize] = if shops == 0 {
+                &[0]
+            } else {
+                &[
+                    0,
+                    1,
+                    shops / 2,
+                    (shops / 2 + 1).min(shops),
+                    shops.saturating_sub(1),
+                    shops,
+                ]
+            };
+            for &picked in ratios {
+                let mut inside = vec![false; shops];
+                for flag in inside.iter_mut().take(picked) {
+                    *flag = true;
+                }
+                let area = Area {
+                    inside: inside.clone(),
+                    miles: vec![f64::NAN; shops],
+                };
+                let got = area.union_disjoint(&by_shop, every);
+                let want = area.union(&by_shop, every);
+                assert_eq!(got.as_ref(), want.as_ref(), "shops={shops} picked={picked}");
+                let got_fn = shop_rows_disjoint(&by_shop, words, &inside, every);
+                let want_fn = shop_rows(&by_shop, words, &inside);
+                assert_eq!(
+                    got_fn.as_ref(),
+                    want_fn.as_ref(),
+                    "fn shops={shops} picked={picked}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lines_by_art_matches_brute_force_scan() {
+        use crate::query::{Clock, ones_below};
+        use crate::testing::{blank_sections, open};
+        use std::time::Duration;
+
+        let n = 80;
+        let (mut card, mut stock) = blank_sections(n);
+        for (i, slot) in card.p_art_key.iter_mut().enumerate().take(n) {
+            *slot = if i % 5 == 0 { -1 } else { (i % 12) as i32 };
+        }
+        stock.shop_id = vec![1, 2, 3, 4];
+        stock.fill_empty(
+            |name| name.starts_with("shop.") && !name.contains(".bytes"),
+            4,
+        );
+        stock.shop_slug_off = vec![0; 5];
+        stock.shop_name_off = vec![0; 5];
+        stock.stock_langs_off = vec![0, 0];
+        for i in 0..n {
+            if i % 3 == 0 {
+                continue;
+            }
+            for k in 0..3 {
+                stock.stock_printing.push(i as u32);
+                stock.stock_shop.push(((i + k) % 4) as u32);
+                stock.stock_finish.push(1);
+                stock.stock_lang.push(0);
+                stock.stock_price_cents.push((i as i64 + k as i64) * 50);
+            }
+        }
+        let (_dir, loaded) = open(card, stock);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let clock = Clock::new(Duration::from_secs(60));
+        let q = Q::new(&loaded, &c, &s, &serde_json::json!({ "today": 0 }), clock).unwrap();
+        let area = Area {
+            inside: vec![true, false, true, true],
+            miles: vec![1.0, f64::NAN, 2.0, 3.0],
+        };
+        let mut fitting = ones_below(loaded.lines);
+        fitting[0] &= !0b1010_1010;
+        let mut in_stock = vec![0u64; loaded.words];
+        for i in (0..n).filter(|i| i % 2 == 0) {
+            set(&mut in_stock, i);
+        }
+        for fits in [None, Some(fitting)] {
+            let found = Found {
+                matching: ones_below(n),
+                in_stock: in_stock.clone(),
+                fitting: fits,
+            };
+            // Distinct arts (as one_of_each_art produces), mixing shared arts, unshared arts, and out-of-stock rows.
+            let rows = vec![0, 1, 2, 5, 10, 11, 15, 20];
+            let got = lines_by_art(&q, &found, &area, &rows);
+            // Brute-force reference: scan every printing in `found.in_stock`.
+            let art_of = |c: &CardView, i: usize| usize::try_from(c.p_art_key[i]).ok();
+            let row_of: std::collections::HashMap<usize, usize> = rows
+                .iter()
+                .enumerate()
+                .filter_map(|(x, &i)| Some((art_of(&c, i)?, x)))
+                .collect();
+            let mut want = vec![Vec::new(); rows.len()];
+            for i in ones(&found.in_stock) {
+                if let Some(&x) = art_of(&c, i).and_then(|art| row_of.get(&art)) {
+                    want[x].extend(found.lines(&s, &area, lines_of(&s, i)));
+                }
+            }
+            for (x, &i) in rows.iter().enumerate() {
+                if art_of(&c, i).is_none() {
+                    want[x].extend(found.lines(&s, &area, lines_of(&s, i)));
+                }
+            }
+            assert_eq!(got, want);
         }
     }
 }
