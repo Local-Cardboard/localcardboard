@@ -2,8 +2,8 @@ import { parseArgs } from "node:util";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { recordSearchChange } from "@/db/import-run";
+import { joinableFinishMarketPrice } from "@/db/prices";
 import { type Db, rows } from "@/db/query";
-import { marketPrice } from "@/db/prices";
 import { cardPrinting, type Finish, finishes, shop } from "@/db/schema";
 import { MADE_UP_SOURCE, type ShopStockLine, writeShopStock } from "@/db/stock";
 import { errorMessage } from "@/lib/error-message";
@@ -38,9 +38,9 @@ export function databaseFactsProblem(facts: { localSocket: boolean; label: strin
 }
 
 async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
-  const finish = sql`(${cardPrinting.data}->'finishes'->>0)`;
+  const finish = sql`(${cardPrinting.finishes}->>0)`;
   const pick = sql`hashtext(${shop.slug} || ${cardPrinting.scryfallId}::text)`;
-  const price = marketPrice(cardPrinting, finish);
+  const market = joinableFinishMarketPrice(cardPrinting, finish);
   const finishList = sql.join(
     finishes.map((name) => sql`${name}`),
     sql`, `,
@@ -57,9 +57,10 @@ async function pickMadeUpStock(db: Db): Promise<Map<string, ShopStockLine[]>> {
     sql`SELECT ${shop.slug} AS slug, ${cardPrinting.scryfallId} AS scryfall_id,
         ${finish} AS finish, ${cardPrinting.lang} AS lang,
         1 + abs(${pick} / 20) % 4 AS quantity,
-        round(${price} * 1.1, 2)::text AS shop_price
+        round(${market.price} * 1.1, 2)::text AS shop_price
       FROM ${shop}
       CROSS JOIN ${cardPrinting}
+      LEFT JOIN ${market.prices}
       -- A stock choice, not shown-printings.ts's rule: stock may sit on content-warning printings.
       WHERE ${shop.listed} AND ${cardPrinting.missingSince} IS NULL
         AND ${finish} IN (${finishList})

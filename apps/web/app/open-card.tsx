@@ -1,12 +1,38 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { CardModal } from "../components/ui/card-modal";
 import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/card-modal/context";
 import { SearchBar } from "../components/ui/search-bar";
 import type { CardReply } from "./card-details/load";
 import { request, requestAgain, useReturns } from "./request";
+
+const CardModal = dynamic(() =>
+  import("../components/ui/card-modal").then(
+    (code) => code.CardModal,
+    async (error: unknown) => {
+      // After a new version of the site, the old chunk is gone. Reload once if the page answers.
+      const reloaded =
+        typeof performance !== "undefined" &&
+        performance
+          .getEntriesByType("navigation")
+          .some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
+      if (
+        typeof window !== "undefined" &&
+        !reloaded &&
+        (await fetch(location.href, { method: "HEAD", signal: AbortSignal.timeout(10_000) }).then(
+          ({ ok }) => ok,
+          () => false,
+        ))
+      ) {
+        location.reload();
+        return () => null;
+      }
+      throw error;
+    },
+  ),
+);
 
 type Mode = "live" | "mock";
 type Shown = { cardKey: string; name: string };
@@ -56,10 +82,10 @@ function searchFor(name: string, printing?: CardDetails["printing"]) {
 }
 
 /** Adds a page of printings. Stock changes can move one between pages, so some repeat. */
-const merge = (old: ModalPrinting[], page: ModalPrinting[]) => [
-  ...old,
-  ...page.filter((one) => !old.some(({ scryfallId }) => scryfallId === one.scryfallId)),
-];
+const merge = (old: ModalPrinting[], page: ModalPrinting[]) => {
+  const seen = new Set(old.map(({ scryfallId }) => scryfallId));
+  return [...old, ...page.filter(({ scryfallId }) => !seen.has(scryfallId))];
+};
 
 /** Loads one card and whichever printing the player is on. Keeps replies only while it's open. */
 function useCardDetails(card: string, first: string | undefined, mode: Mode, returns: number) {
@@ -74,8 +100,11 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
   const asking = useRef<AbortController>(undefined);
   /** Which way the player last stepped through the list: 1, -1, or 0 before their first step. */
   const [way, setWay] = useState(0);
-  /** Printings loaded before the player stepped to them, and the one on its way. */
-  const [early, setEarly] = useState<ReadonlyMap<string, CardDetails>>(new Map());
+  /** Printings loaded before the player stepped to them (in a ref so arrival triggers no re-render). */
+  const early = useRef(new Map<string, CardDetails>());
+  /** Printings whose large card image has decoded, plus any in-flight low-priority picture preload. */
+  const drawn = useRef(new Set<string>());
+  const preload = useRef<{ src: string; image: HTMLImageElement }>(undefined);
   const coming = useRef<{ id: string; stop: AbortController; reply: Promise<CardReply> }>(
     undefined,
   );
@@ -156,14 +185,13 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
     fresh.current.add(id);
     if (reply.status === "found") {
       const { details } = reply;
-      setPrintings((old) =>
-        old.map((one) => details.printings.find((p) => p.scryfallId === one.scryfallId) ?? one),
-      );
+      const byId = new Map(details.printings.map((p) => [p.scryfallId, p]));
+      setPrintings((old) => old.map((one) => byId.get(one.scryfallId) ?? one));
       keep(details);
     } else {
       // It's gone. Loading it again says so, and offers another.
       coming.current = undefined;
-      setEarly((old) => new Map([...old].filter(([one]) => one !== id)));
+      early.current.delete(id);
       setLatest(undefined);
       setFound((old) => new Map([...old].filter(([one]) => one !== id)));
     }
@@ -183,18 +211,53 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
 
   const placeOf = (id: string | undefined) =>
     printings.findIndex(({ scryfallId }) => scryfallId === id);
-  const beside = loaded ? printings[placeOf(printing) + way]?.scryfallId : undefined;
+  const beside = loaded && way !== 0 ? printings[placeOf(printing) + way]?.scryfallId : undefined;
   const next = beside && !found.has(beside) ? beside : undefined;
+
+  const stopPreload = () => {
+    if (!preload.current) return;
+    preload.current.image.src = "";
+    preload.current = undefined;
+  };
+  /** Preloads the next printing's large card image imperatively once the current one is drawn. */
+  const syncPreload = useEffectEvent(() => {
+    const src =
+      loaded && printing && beside && drawn.current.has(printing)
+        ? early.current.get(beside)?.printing.images[0]?.urls.display
+        : undefined;
+    if (!src) {
+      stopPreload();
+      return;
+    }
+    if (preload.current?.src === src) return;
+    stopPreload();
+    const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
+    if (connection?.saveData) return;
+    const img = new Image();
+    img.fetchPriority = "low";
+    img.src = src;
+    preload.current = { src, image: img };
+  });
+  useEffect(() => {
+    syncPreload();
+  }, [loaded, printing, beside]);
+
+  const onPictureDrawn = useEffectEvent((id: string) => {
+    drawn.current.add(id);
+    syncPreload();
+  });
+
   /** Loads the next printing the way the player is stepping, so another step shows it at once. */
   const loadAhead = useEffectEvent(async (id: string) => {
-    if (early.has(id)) return;
+    if (early.current.has(id)) return;
     const stop = new AbortController();
     const reply = askOne(id, stop.signal);
     coming.current = { id, stop, reply };
     const answer = await reply;
     if (answer.status !== "found") return;
     fresh.current.add(id);
-    setEarly((old) => new Map(old).set(id, answer.details));
+    early.current.set(id, answer.details);
+    syncPreload();
   });
   useEffect(() => {
     if (!next) return;
@@ -202,7 +265,13 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
     const timer = setTimeout(() => void loadAhead(next), 80);
     return () => clearTimeout(timer);
   }, [next]);
-  useEffect(() => () => coming.current?.stop.abort(), []);
+  useEffect(
+    () => () => {
+      coming.current?.stop.abort();
+      stopPreload();
+    },
+    [],
+  );
 
   const choose = (id: string | undefined) => {
     // The last request's reply could still arrive before React draws this choice, and undo it.
@@ -216,7 +285,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
     // Asks again even when this printing was already the chosen one.
     setAttempt((count) => count + 1);
     const kept = id && found.get(id);
-    const ahead = id && early.get(id);
+    const ahead = id && early.current.get(id);
     if (kept) setLatest(kept);
     else if (ahead) keep(ahead);
   };
@@ -237,7 +306,7 @@ function useCardDetails(card: string, first: string | undefined, mode: Mode, ret
     more: cursor !== null,
     onMore: () => void loadMore(),
     details: latest,
-    nextPicture: beside && early.get(beside)?.printing.images[0]?.urls.display,
+    onPictureDrawn,
     status: loaded ? ("ready" as const) : (problem?.status ?? ("loading" as const)),
     message: problem?.status === "failed" ? problem.message : undefined,
     name: problem?.status === "gone" ? problem.name : undefined,

@@ -128,6 +128,14 @@ impl Matcher {
         let part = like.needle.as_bytes();
         (!part.is_empty() && part.iter().all(u8::is_ascii_alphanumeric)).then(|| part.to_vec())
     }
+
+    /// The lowercase needle of an `Ilike` matcher, if any.
+    pub fn ilike_needle(&self) -> Option<&str> {
+        match self {
+            Matcher::Ilike(like) => Some(&like.needle),
+            _ => None,
+        }
+    }
 }
 
 fn lowercase(text: &str) -> String {

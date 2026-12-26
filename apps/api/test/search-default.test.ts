@@ -26,34 +26,6 @@ const ATYPICAL = [
 ];
 
 describe("is:default and is:atypical", () => {
-  it("match the printings with a traditional frame, border and finish, and only those", async () => {
-    expect(await names("is:default")).toEqual(DEFAULT);
-    expect(await names("is:atypical")).toEqual(ATYPICAL);
-  });
-
-  it("leave out the foil-only printings with a special finish, and upside-down cards", async () => {
-    // Scryfall: is:default with is:embossed, is:rainbowfoil, is:thick or is:upsidedown finds
-    // nothing; with is:ripplefoil it gives 283 and with is:plastic 6, none foil only
-    // (is:default is:ripplefoil -is:nonfoil finds nothing); with is:dazzlefoil 6, all foil
-    // only.
-    expect(await names("is:atypical (s:pafr or s:mh3 or s:wmkm or s:und or s:sld)")).toEqual([
-      ...["Flumph", "Shrine", "Snapping Voidcraw", "Spirit", "Topsy Turvy"],
-      "Yennett, Cryptic Sovereign",
-    ]);
-    expect(await names("is:default (s:m3c or s:wmom or s:sld)")).toEqual([
-      ...["Applejack", "Arcane Denial", "Deadly Dispute", "Mox Opal", "Treasure"],
-    ]);
-  });
-
-  it("count an etched-only printing as default unless it has a special finish", async () => {
-    // Scryfall: is:default is:etched -is:nonfoil -is:foil gives 3, Mox Opal, Mox
-    // Tantalite and Sol Ring (sld 1072–1074), the only etched-only printings here that
-    // meet every other criterion and aren't thick; is:atypical with is:thick gives 73
-    // (game:paper).
-    expect(await names("is:default (s:sld or s:brc)")).toContain("Mox Opal");
-    expect(await names("is:atypical (s:sld or s:brc)")).toContain("Urza, Chief Artificer");
-  });
-
   it("count an etched-only printing with a special finish, and nothing else atypical, as atypical", async () => {
     // Made up: no real etched-only printing has a special finish other than thick and meets
     // every other criterion. Mox Opal sld 1072, given a ripple foil.

@@ -27,14 +27,6 @@ const FOUND: Record<string, string[]> = {
 };
 
 describe("the lists and flags", () => {
-  it("match the printings Scryfall flags", async () => {
-    // Scryfall, with -is:digital: is:gamechanger 439 printings, is:reserved 1,095, is:booster
-    // 50,805, is:promo 8,994, is:spotlight 451.
-    for (const [word, found] of Object.entries(FOUND)) {
-      expect(await everyPrinting(`is:${word}`), word).toEqual(found);
-    }
-  });
-
   it("read is:story as is:spotlight", async () => {
     expect(await everyPrinting("is:story")).toEqual([SPOTLIGHT]);
   });

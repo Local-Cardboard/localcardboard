@@ -47,8 +47,8 @@ export function listCountedShops(db: Db, filter: CountedShopFilter = {}): Promis
 export async function countedShopWebsite(db: Db, slug: string): Promise<string | undefined> {
   const [found] = await rows<{ website: string }>(
     db,
-    sql`SELECT ${shop.website} AS website FROM ${countedShops()} AS listed
-      JOIN ${shop} ON ${shop.id} = listed.id WHERE listed.slug = ${slug}`,
+    sql`SELECT ${shop.website} AS website FROM ${shop}
+      WHERE ${shop.listed} AND ${shop.slug} = ${slug}`,
   );
   return found?.website;
 }
@@ -126,6 +126,7 @@ export function countedShopDetailsJson(filter: CountedShopFilter = {}): SQL {
   );
   const weeklyEvents = sql`(SELECT COALESCE(json_agg(${jsonObject(eventFields)} ORDER BY ${shopWeeklyEvent.id}), '[]')
     FROM ${shopWeeklyEvent} WHERE ${shopWeeklyEvent.shopId} = ${shop.id})`;
+  const hasFilter = filter.area !== undefined || filter.name !== undefined;
   const details: Record<keyof ShopDetailsJson, SQL | Record<keyof LatLng, SQL>> = {
     slug: sql`${shop.slug}`,
     name: sql`${shop.name}`,
@@ -143,8 +144,12 @@ export function countedShopDetailsJson(filter: CountedShopFilter = {}): SQL {
     timeZone: sql`${shop.timeZone}`,
     hours: sql`${shop.hours}`,
     weeklyEvents,
-    distanceMiles: sql`listed.distance_miles`,
+    distanceMiles: hasFilter ? sql`listed.distance_miles` : sql`NULL::double precision`,
   };
+  if (!hasFilter) {
+    return sql`(SELECT COALESCE(json_agg(${jsonObject(details)} ORDER BY ${shop.slug}), '[]')::text
+      FROM ${shop} WHERE ${shop.listed})`;
+  }
   return sql`(SELECT COALESCE(json_agg(${jsonObject(details)} ORDER BY listed.distance_miles, listed.slug), '[]')::text
     FROM ${countedShops(filter)} AS listed JOIN ${shop} ON ${shop.id} = listed.id)`;
 }

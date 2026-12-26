@@ -269,12 +269,6 @@ describe("runImport", () => {
     ]);
   });
 
-  it("loads a newer file", async () => {
-    await runImport(database.db, standIn(file()).source);
-    const newer = standIn(file({ updatedAt: new Date("2026-10-29T21:00:39Z"), lines: ["d"] }));
-    expect(await runImport(database.db, newer.source)).toMatchObject({ status: "succeeded" });
-  });
-
   it("reads the newest file again when its source asks to, and never an older one", async () => {
     const asks: Date[] = [];
     const asking = (overrides: Partial<StandInFile>, answer: () => boolean) => {

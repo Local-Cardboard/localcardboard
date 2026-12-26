@@ -162,13 +162,23 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     let (matching, in_stock) = (&found.matching[..], &found.in_stock[..]);
     let listed = if unstocked { matching } else { in_stock };
-    let (mut firsts, mut arts) = (Vec::new(), Vec::new());
+    let page_start = page.saturating_sub(1).saturating_mul(page_size);
+    let page_req = page_start..page_start.saturating_add(page_size);
+    let (mut firsts, mut arts, mut art_name_rows) = (Vec::new(), Vec::new(), None);
     let static_order_idx = order.static_index();
     let total;
     let mut use_art_fast = false;
     match unique {
         Unique::Cards => (firsts, total) = cards.runs.firsts(listed),
         Unique::Prints => total = bits::count(listed),
+        Unique::Art if order == Order::Name && !desc => {
+            let (rows, count) =
+                loaded
+                    .arts
+                    .by_name(c, cards, &pick, listed, in_stock, page_req.clone());
+            art_name_rows = Some(rows);
+            total = count;
+        }
         Unique::Art => {
             if static_order_idx.is_some() || order == Order::ShopPrice {
                 total = count_arts(q, listed);
@@ -196,8 +206,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Cards => loaded.lines_by_printing.of_card(c.p_card[i]),
         _ => lines_of(s, i),
     };
-    let page = page.saturating_sub(1).saturating_mul(page_size);
-    let page = page..page.saturating_add(page_size).min(total);
+    let page = page_req.start..page_req.end.min(total);
     let shown_for = move |first: usize| pick.card(cards, listed, in_stock, first);
     let sort = Sort {
         c,
@@ -279,19 +288,16 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
                         })
                     }
                     Unique::Art => {
-                        let art_idx = loaded.art_index();
                         let mut shown_cache: HashMap<u32, u32> = HashMap::new();
                         sort.page_ordered(so, page, |i| {
                             if !get(listed, i) {
                                 return false;
                             }
-                            if get(&art_idx.solo_art, i) {
+                            let Some((art, members)) = loaded.arts.sharing(i) else {
                                 return true;
-                            }
-                            let art = c.p_art_key[i] as u32;
+                            };
                             let shown = *shown_cache.entry(art).or_insert_with(|| {
-                                art_idx
-                                    .members(art as usize)
+                                members
                                     .iter()
                                     .copied()
                                     .map(|p| p as usize)
@@ -307,6 +313,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         }
         Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
         Unique::Prints => sort.page(ones(listed), page, lowest),
+        Unique::Art if order == Order::Name && !desc => art_name_rows.unwrap_or_default(),
         Unique::Art if order == Order::ShopPrice => {
             let arts = if use_art_fast {
                 one_of_each_art(q, &pick, listed, in_stock)
@@ -462,7 +469,6 @@ pub(crate) fn shop_price_page(
 ) -> Vec<usize> {
     let (loaded, c, s) = (q.loaded, q.c, q.s);
     let cards = &loaded.cards;
-    let art_idx = (unique == Unique::Art).then(|| loaded.art_index());
     let mut rows = Vec::with_capacity(page.len());
     let mut tier: Vec<usize> = Vec::new();
     let mut seen: HashSet<i32> = HashSet::new();
@@ -556,41 +562,35 @@ pub(crate) fn shop_price_page(
                 tier.push(pick.card(cards, listed, in_stock, first));
             }
             Unique::Art => {
-                let art_idx = art_idx.unwrap();
-                let solo = get(&art_idx.solo_art, i);
-                let key = if solo {
-                    -(i as i32) - 1
-                } else {
-                    c.p_art_key[i]
+                let shared = loaded.arts.sharing(i);
+                let key = match shared {
+                    None => -(i as i32) - 1,
+                    Some((art, _)) => art as i32,
                 };
                 if seen.contains(&key) {
                     continue;
                 }
                 if sort.desc {
-                    let cheaper = if solo {
-                        has_cheaper_in(lines_of(s, i), p)
-                    } else {
-                        art_idx
-                            .members(key as usize)
+                    let cheaper = match shared {
+                        None => has_cheaper_in(lines_of(s, i), p),
+                        Some((_, members)) => members
                             .iter()
-                            .any(|&m| has_cheaper_in(lines_of(s, m as usize), p))
+                            .any(|&m| has_cheaper_in(lines_of(s, m as usize), p)),
                     };
                     if cheaper {
                         continue;
                     }
                 }
                 seen.insert(key);
-                let shown = if solo {
-                    i
-                } else {
-                    art_idx
-                        .members(key as usize)
+                let shown = match shared {
+                    None => i,
+                    Some((_, members)) => members
                         .iter()
                         .copied()
                         .map(|m| m as usize)
                         .filter(|&m| get(listed, m))
                         .min_by_key(|&m| (!get(in_stock, m), pick.rank(m)))
-                        .unwrap()
+                        .unwrap(),
                 };
                 tier.push(shown);
             }
@@ -619,14 +619,12 @@ pub(crate) fn shop_price_page(
             |_| None,
         ),
         Unique::Art => {
-            let art_idx = art_idx.unwrap();
             let unpriced = one_of_each_art(q, pick, listed, in_stock)
                 .into_iter()
                 .filter(|&i| {
-                    let key = if get(&art_idx.solo_art, i) {
-                        -(i as i32) - 1
-                    } else {
-                        c.p_art_key[i]
+                    let key = match loaded.arts.sharing(i) {
+                        None => -(i as i32) - 1,
+                        Some((art, _)) => art as i32,
                     };
                     !seen.contains(&key)
                 });

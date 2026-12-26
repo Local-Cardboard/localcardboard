@@ -284,7 +284,6 @@ proptest! {
         prop_assert_eq!(count_arts(&q, &listed), arts.len());
 
         let shown_for = |first: usize| pick.card(cards, &listed, &in_stock, first);
-        let art_idx = loaded.art_index();
 
         // Check ALL 12 static orders across asc/desc and all 3 Unique modes.
         for order in ALL_STATIC_ORDERS {
@@ -354,13 +353,11 @@ proptest! {
                                 if !get(&listed, i) {
                                     return false;
                                 }
-                                if get(&art_idx.solo_art, i) {
+                                let Some((art, members)) = loaded.arts.sharing(i) else {
                                     return true;
-                                }
-                                let art = c.p_art_key[i] as u32;
+                                };
                                 let shown = *cache.entry(art).or_insert_with(|| {
-                                    art_idx
-                                        .members(art as usize)
+                                    members
                                         .iter()
                                         .copied()
                                         .map(|p| p as usize)

@@ -148,34 +148,37 @@ async function findPrintingsByName(
     sql`${cardPrinting.name} ILIKE ${`%${text.replace(/[\\%_]/g, "\\$&")}%`} ESCAPE '\\'`;
   const matches =
     name === asFaces ? contains(name) : sql`(${contains(name)} OR ${contains(asFaces)})`;
+  // Pack each printing's tie-break tuple into one C-collated key so a single HashAggregate
+  // picks the winning printing and counts matching printings per card_key without sorting
+  // every matching row twice or spilling to disk on broad 1-2 character queries.
+  const closeness = sql`CASE
+    WHEN lower(${cardPrinting.name}) IN (lower(${name}::text), lower(${asFaces}::text)) THEN '0'
+    WHEN strpos(${cardPrinting.name}, ' // ') > 0
+      AND lower(${name}::text) = ANY(string_to_array(lower(${cardPrinting.name}), ' // '))
+      THEN '1'
+    ELSE '2'
+  END`;
+  const bestKey = sql`(${closeness}
+    || CASE WHEN ${extraPrinting} THEN '1' ELSE '0' END
+    || CASE WHEN ${cardPrinting.lang} = 'en' THEN '0' ELSE '1' END
+    || lpad((DATE '9999-12-31' - ${cardPrinting.releasedAt})::text, 7, '0')
+    || ${cardPrinting.scryfallId}::text
+    || ${cardPrinting.name}) COLLATE "C"`;
   const found = await rows<{ scryfall_id: string; total: number }>(
     db,
     sql`
       WITH card AS (
-        SELECT DISTINCT ON (card_key) card_key, scryfall_id, name, closeness, extra, printings
-        FROM (
-          SELECT
-            ${cardKey} AS card_key,
-            ${cardPrinting.scryfallId} AS scryfall_id,
-            ${cardPrinting.name} AS name,
-            CASE
-              WHEN lower(${cardPrinting.name}) IN (lower(${name}::text), lower(${asFaces}::text)) THEN 0
-              WHEN lower(${name}::text) = ANY(string_to_array(lower(${cardPrinting.name}), ' // '))
-                THEN 1
-              ELSE 2
-            END AS closeness,
-            ${extraPrinting} AS extra,
-            count(*) OVER (PARTITION BY ${cardKey}) AS printings,
-            ${cardPrinting.lang} = 'en' AS english,
-            ${cardPrinting.releasedAt} AS released_at
-          FROM ${cardPrinting}
-          WHERE ${isShown} AND ${cardPrinting.foldedName} LIKE ${`%${folded}%`} AND ${matches}
-        ) printing
-        ORDER BY card_key, closeness, extra, english DESC, released_at DESC, scryfall_id
+        SELECT
+          ${cardKey} AS card_key,
+          count(*)::int AS printings,
+          min(${bestKey}) AS best
+        FROM ${cardPrinting}
+        WHERE ${isShown} AND ${cardPrinting.foldedName} LIKE ${`%${folded}%`} AND ${matches}
+        GROUP BY 1
       )
-      SELECT scryfall_id::text, count(*) OVER ()::int AS total
+      SELECT substr(best, 11, 36) AS scryfall_id, count(*) OVER ()::int AS total
       FROM card
-      ORDER BY closeness, extra, printings DESC, name, card_key
+      ORDER BY substr(best, 1, 2) COLLATE "C", printings DESC, substr(best, 47) COLLATE "default", card_key
       LIMIT ${limit}
     `,
   );

@@ -381,8 +381,11 @@ describe.runIf(hasRealPostgres)("a request that reads Postgres", () => {
       go: () => answerGo(getDb(), requests.go(), { timeLimitMs }),
       deck: () => answerDeck(getDb, requests.deck(), { timeLimitMs }),
     });
+    // Only the tables this role may lock. PostGIS's spatial_ref_sys is a superuser's, as CI's
+    // role is, and any other role failed whenever a run drew it.
     const found = await database.rows<{ name: string }>(
-      sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY 1`,
+      sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public'
+        AND has_table_privilege(format('%I.%I', schemaname, tablename), 'UPDATE') ORDER BY 1`,
     );
     const tables = found.map(({ name }) => name);
     const locker = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });

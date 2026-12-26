@@ -11,6 +11,7 @@ import {
   phraseCaseFolded,
   phraseValueCaseFolded,
 } from "@/db/fold";
+import { cardName } from "@/db/card-names";
 import { rows, type TimedRead } from "@/db/query";
 import { cardPrinting, flavorNameOf } from "@/db/schema";
 import { isShown } from "@/db/shown-printings";
@@ -18,6 +19,7 @@ import { postgresPattern } from "@/lib/search/patterns";
 import { readAnyLength, readSearch, type Part, type Term } from "@/lib/search/reader";
 import { asNameWord } from "@/lib/search/words";
 import { exactNameCondition, exactNameInput } from "./exact-name-check";
+import { extraByName } from "./extras";
 import { hasTrigram } from "./sql-helpers";
 import type { WordGroup } from "./word-group";
 
@@ -149,10 +151,11 @@ export async function suggestCorrection(
   search: Part,
   extras: SQL,
   text: string,
+  defaultExtras = false,
 ): Promise<DidYouMean | undefined> {
   const words = typedNameWords(search);
   if (words.length === 0) return undefined;
-  const name = await suggestedName(read, words, extras);
+  const name = await suggestedName(read, words, extras, defaultExtras);
   return name === undefined ? undefined : correction(search, text, words, name);
 }
 
@@ -188,24 +191,91 @@ function leftOut(part: Part): boolean {
   return part.treatment.kind !== "searched" && part.treatment.kind !== "replaced";
 }
 
+function plainCardNameCondition(term: Term): SQL {
+  const read = marksAsRead(term.value);
+  const matched = nameWordAsMatched(read);
+  if (matched === "") return sql`TRUE`;
+  if (holdsControlCharacter(read)) return sql`FALSE`;
+  const folded = foldName(sql`${nameLettersAsRead(read)}::text`);
+  const inName = sql`${cardName.folded} LIKE '%' || ${folded} || '%'`;
+  return /[^a-z0-9]/.test(matched)
+    ? sql`(${inName} AND strpos(${nameAsMatched(sql`${cardName.name}`)}, ${matched}) > 0)`
+    : inName;
+}
+
+// Same as nameCondition for a plain word, without foundOnce: used only when filtering
+// the small set of printings with a flavour name after a candidate has already been found.
+function plainNameOrFlavorCondition(term: Term): SQL {
+  const read = marksAsRead(term.value);
+  const matched = nameWordAsMatched(read);
+  if (matched === "") return sql`TRUE`;
+  if (holdsControlCharacter(read)) return sql`FALSE`;
+  const folded = foldName(sql`${nameLettersAsRead(read)}::text`);
+  const holdsMoreThanLettersAndDigits = /[^a-z0-9]/.test(matched);
+  const within = (text: SQL) => sql`strpos(${nameAsMatched(text)}, ${matched}) > 0`;
+  const inName = sql`${cardPrinting.foldedName} LIKE '%' || ${folded} || '%'`;
+  const nameMatches = holdsMoreThanLettersAndDigits
+    ? sql`(${inName} AND ${within(sql`${cardPrinting.name}`)})`
+    : inName;
+  const test = holdsMoreThanLettersAndDigits ? within(flavorName.whole) : sql`TRUE`;
+  return sql`(${nameMatches} OR ${flavorNameHolds(folded, test)})`;
+}
+
 async function suggestedName(
   read: TimedRead,
   words: Term[],
   extras: SQL,
+  defaultExtras: boolean,
 ): Promise<string | undefined> {
   const typedWords = words.map(({ typed, value }) => `${typed}${value}`).join(" ");
   const typed = sql`${typedWords}::text`;
   const spaced = nameLowered(typed);
   const folded = foldName(typed);
+  const setting = {
+    name: "pg_trgm.word_similarity_threshold",
+    value: String(LOOKUP_WORD_SIMILARITY),
+  };
+  const resolved = words.map((word) => asNameWord(word) ?? word);
+  if (defaultExtras && resolved.every((word) => word.form === "plain")) {
+    const face = sql`u.f`;
+    const score = sql`similarity(${spaced}, ${nameLowered(face)})`;
+    const faces = sql`unnest(string_to_array(${cardName.name}, ' // ') || ${cardName.name}) AS u (f)`;
+    const cardNameWordsMatch = sql.join(resolved.map(plainCardNameCondition), sql` AND `);
+    const flavorWordsMatch = sql.join(resolved.map(plainNameOrFlavorCondition), sql` AND `);
+    // Correlating best.name IS NOT NULL inside NOT EXISTS keeps the flavour-name check
+    // from running unless a candidate was found, while staying a single timed statement.
+    const query = sql`
+      WITH best AS MATERIALIZED (
+        SELECT f AS name FROM (
+          SELECT ${face} AS f, ${score} AS score
+          FROM ${cardName}, ${faces}
+          WHERE ${cardName.face} = ${cardName.name}
+            AND ${folded} <> '' AND ${folded} <% ${cardName.folded}
+        ) AS candidates
+        WHERE score >= ${SUGGESTION_SIMILARITY}
+          AND NOT EXISTS (
+            SELECT FROM ${cardName}
+            WHERE ${cardName.face} = ${cardName.name} AND ${cardNameWordsMatch})
+        ORDER BY score DESC, ${foldName(sql`f`)} COLLATE "C", f COLLATE "C"
+        LIMIT 1
+      )
+      SELECT best.name FROM best
+      WHERE NOT EXISTS (
+        SELECT FROM ${cardPrinting}
+        WHERE best.name IS NOT NULL
+          AND ${isShown} AND NOT ${extraByName} AND ${flavorName.present} AND ${flavorWordsMatch})`;
+    const [best] = await read((tx) => rows<{ name: string }>(tx, query), {
+      maxMs: SUGGESTION_TIME_LIMIT_MS,
+      setting,
+    });
+    return best?.name;
+  }
   const face = sql`face`;
   const spacedFace = nameLowered(face);
   const foldedFace = foldName(face);
   const score = sql`similarity(${spaced}, ${spacedFace})`;
   const faces = sql`unnest(string_to_array(${cardPrinting.name}, ' // ') || ${cardPrinting.name})`;
-  const wordsMatch = sql.join(
-    words.map((word) => nameCondition(asNameWord(word) ?? word)),
-    sql` AND `,
-  );
+  const wordsMatch = sql.join(resolved.map(nameCondition), sql` AND `);
   const query = sql`
     SELECT face AS name FROM (
       SELECT face, ${score} AS score
@@ -218,10 +288,6 @@ async function suggestedName(
         SELECT FROM ${cardPrinting} WHERE ${isShown} AND ${extras} AND ${wordsMatch})
     ORDER BY score DESC, ${foldedFace} COLLATE "C", face COLLATE "C"
     LIMIT 1`;
-  const setting = {
-    name: "pg_trgm.word_similarity_threshold",
-    value: String(LOOKUP_WORD_SIMILARITY),
-  };
   const [best] = await read((tx) => rows<{ name: string }>(tx, query), {
     maxMs: SUGGESTION_TIME_LIMIT_MS,
     setting,
