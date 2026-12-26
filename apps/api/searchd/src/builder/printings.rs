@@ -4,6 +4,7 @@ use postgres::types::FromSqlOwned;
 use postgres::{Row, Transaction};
 use serde_json::{Value, json};
 
+use super::closed::{ExtraMaps, ExtraPrintingData};
 use super::fold::{
     colour_place, exact_names, flavor_fields, format_art_key, name_as_matched, parse_finishes_mask,
     phrase_case_folded, rarity_place, render_printing_images, visit_json_text_array,
@@ -80,6 +81,9 @@ pub struct Printings {
     pub cards: Vec<Uuid>,
     pub card_index: HashMap<Uuid, u32>,
     pub illustrations: HashMap<Uuid, u32>,
+    /// What `closed.rs` reads beyond the sections, in snapshot order like them. Absent when
+    /// the plan's printings query doesn't select those columns.
+    pub extra: ExtraPrintingData,
 }
 
 /// TCGplayer market prices in cents, indexed by printing Scryfall ID:
@@ -141,6 +145,7 @@ pub struct PrintingChunk {
     image_json: Vec<u8>,
     illus_off: Vec<u32>,
     illus_items: Vec<Uuid>,
+    closed_extra: ExtraPrintingData,
 
     sid: Vec<[u8; 16]>,
     oracle_null: Vec<u8>,
@@ -215,6 +220,7 @@ impl Default for PrintingChunk {
             image_json: Vec::new(),
             illus_off: vec![0],
             illus_items: Vec::new(),
+            closed_extra: ExtraPrintingData::default(),
             sid: Vec::new(),
             oracle_null: Vec::new(),
             card: Vec::new(),
@@ -352,6 +358,7 @@ pub fn read_printing_chunk(
     let mut id_buf = Vec::with_capacity(8);
     let mut art_buf = String::with_capacity(64);
     let mut at = None;
+    let mut extra_at: Option<Option<[usize; 9]>> = None;
     db::stream(transaction, "printing_cur", &sql, PRINTING_BATCH, |row| {
         db::named_columns! { at in row =>
             sid oracle_null card shown name img_is_card img_or_faces set_code set_id
@@ -363,10 +370,32 @@ pub fn read_printing_chunk(
             games_json illus flavor_present own_flavor_name face_flavor_names face_names
             folded_name
         }
+        let extra_at = *extra_at.get_or_insert_with(|| {
+            let found = db::columns(
+                row,
+                [
+                    "frame",
+                    "security_stamp",
+                    "meld_role",
+                    "face_layouts",
+                    "frame_effects",
+                    "promo_types",
+                    "present_fields",
+                    "legalities",
+                    "flags",
+                ],
+            )
+            .ok();
+            if found.is_some() {
+                out.closed_extra = ExtraPrintingData::with_capacity(0);
+            }
+            found
+        });
         let id: Uuid = db::get(row, sid)?;
         let slot = sids
             .binary_search(&id.0)
             .map_err(|_| Error(format!("printing {id} isn't in the snapshot")))?;
+        let chunk_row = out.slots.len();
 
         let strings = &mut out.strings;
         let tuples = &mut out.tuples;
@@ -546,6 +575,34 @@ pub fn read_printing_chunk(
         out.flavor_front_phrase
             .push(strings.opt(f_front.as_deref()));
         out.folded_name.push(strings.opt(text(folded_name)?));
+        if let Some(
+            [
+                frame,
+                security_stamp,
+                meld_role,
+                face_layouts,
+                frame_effects,
+                promo_types,
+                present_fields,
+                legalities,
+                flags,
+            ],
+        ) = extra_at
+        {
+            out.closed_extra.push_row(
+                chunk_row,
+                row,
+                frame,
+                security_stamp,
+                meld_role,
+                face_layouts,
+                frame_effects,
+                promo_types,
+                present_fields,
+                legalities,
+                flags,
+            )?;
+        }
         Ok(())
     })?;
     Ok(out)
@@ -591,7 +648,25 @@ pub fn merge_printings(
         cards: Vec::new(),
         card_index: HashMap::new(),
         illustrations: HashMap::new(),
+        extra: ExtraPrintingData::default(),
     };
+
+    // Every chunk ran the same query, so either all of them read the columns `closed.rs`
+    // needs or none did. A chunk whose page range held no rows never saw the columns.
+    let has_extra = chunks
+        .iter()
+        .all(|chunk| chunk.slots.is_empty() || chunk.closed_extra.present);
+    let mut extra = if has_extra {
+        ExtraPrintingData::with_capacity(n)
+    } else {
+        ExtraPrintingData::default()
+    };
+    let extra_maps: Vec<Option<ExtraMaps>> = chunks
+        .iter()
+        .map(|chunk| {
+            (has_extra && chunk.closed_extra.present).then(|| extra.maps_from(&chunk.closed_extra))
+        })
+        .collect();
 
     // Remap every chunk's deduplicated strings once into `out.strings`. String IDs are
     // sorted alphabetically during `assemble`, so insertion order into `out.strings` does
@@ -865,6 +940,10 @@ pub fn merge_printings(
         c.p_flavor_front_phrase
             .push(map_str(smap, ch.flavor_front_phrase[ri]));
         c.p_folded_name.push(map_str(smap, ch.folded_name[ri]));
+        if let Some(maps) = &extra_maps[ci] {
+            extra.push_from(&ch.closed_extra, maps, ri, i);
+        }
     }
+    out.extra = extra;
     Ok(out)
 }

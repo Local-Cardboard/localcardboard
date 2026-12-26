@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 
@@ -13,6 +14,8 @@ pub struct Plan {
     pub hidden_tags: Vec<String>,
     pub queries: Queries,
     pub terms: Vec<Term>,
+    #[serde(default)]
+    pub land_lists: HashMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -25,6 +28,8 @@ pub struct Queries {
     pub sets: String,
     pub print_counts: String,
     pub illustration_counts: String,
+    #[serde(default)]
+    pub digital_printings: Option<String>,
     pub card_types: String,
     pub keywords: String,
     pub tags: String,
@@ -55,6 +60,8 @@ pub struct StockPlan {
 pub struct Term {
     pub key: String,
     pub sql: String,
+    #[serde(default)]
+    pub native: bool,
 }
 
 fn read_text(path: &Path) -> Result<String> {
