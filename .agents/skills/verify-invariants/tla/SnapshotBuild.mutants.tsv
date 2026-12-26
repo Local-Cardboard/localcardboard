@@ -1,7 +1,19 @@
-# Each line: config, the invariant TLC must then report broken, a name, text in the model, what
-# replaces it.
-SnapshotBuild.cfg	EveryTaskOnce	two workers can take one task	/\ next' = next + 1	/\ next' \in {next, next + 1}
-SnapshotBuild.cfg	EveryTaskOnce	a failed worker is forgotten	at[w] \notin {"failed", "panicked"}	at[w] # "panicked"
-SnapshotBuild.cfg	EveryTaskOnce	a panic is forgotten	at[w] \notin {"failed", "panicked"}	at[w] # "failed"
-SnapshotBuild.cfg	EveryTaskOnce	workers stop once the printings are read	printings' = "read" /\ stop' = stop	printings' = "read" /\ stop' = TRUE
-SnapshotBuild.cfg	EveryTaskOnce	a failure to read the printings is forgotten	IF printings = "read" /\ \A	IF \A
+# Each line: config, the property TLC must then report broken, a name, text in the model, what
+# replaces it. Liveness is a property over time.
+SnapshotBuild.cfg	EveryTaskOnce	the first task can be taken twice	/\ next' = next + 1	/\ next' \in {next + 1} \cup {n \in {next} \cap {1} : \A v \in Threads : task[v] # n /\ done[v][n] = 0}
+SnapshotBuild.cfg	EveryTaskOnce	a task that fails is skipped	/\ done' = [done EXCEPT ![w][task[w]] = @ + 1]	/\ \E read \in {0, 1} : done' = [done EXCEPT ![w][task[w]] = @ + read]
+SnapshotBuild.cfg	EveryTaskOnce	the others stop once one task is read	/\ stop' = stop	/\ stop' = TRUE
+SnapshotBuild.cfg	EveryTaskOnce	a failed worker is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "queue" /\ w # Main THEN {"panicked"} ELSE {"failed", "panicked"})
+SnapshotBuild.cfg	EveryTaskOnce	a worker's panic is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "queue" /\ w # Main THEN {"failed"} ELSE {"failed", "panicked"})
+SnapshotBuild.cfg	EveryTaskOnce	the main thread's own failure is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "queue" /\ w = Main THEN {"panicked"} ELSE {"failed", "panicked"})
+SnapshotBuild.cfg	EveryTaskOnce	the main thread's own results are left out	gathered[t] + done[w][t]	gathered[t] + (IF w = Main THEN 0 ELSE done[w][t])
+SnapshotBuild.cfg	EveryTaskOnce	the main thread doesn't wait for the workers	\A w \in Threads \ {Main} : at[w] \in Over	stage = "queue" \/ \A w \in Threads \ {Main} : at[w] \in Over
+SnapshotBuild.cfg	Liveness	the main thread locks the results before it joins the workers	<<"joining", "locking", "adding">>	<<"locking", "joining", "adding">>
+SnapshotBuild.cfg	EveryPartOnce	a failed worker in build_tags_and_names is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "tables" /\ w # Main THEN {"panicked"} ELSE {"failed", "panicked"})
+SnapshotBuild.cfg	EveryPartOnce	a worker's panic in build_tags_and_names is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "tables" /\ w # Main THEN {"failed"} ELSE {"failed", "panicked"})
+SnapshotBuild.cfg	EveryPartOnce	with one job, the parts other threads would take are left out	IF Shared \/ Alone THEN	IF Shared THEN
+SnapshotBuild.cfg	EveryPartOnce	a closure can be taken twice	/\ left' = left \ {Min(mine)}	/\ left' \in {left, left \ {Min(mine)}}
+SnapshotBuild.cfg	EveryPartOnce	a panic in run_tasks is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "assemble" THEN {"failed"} ELSE {"failed", "panicked"})
+SnapshotBuild.cfg	EveryPartOnce	an error in a slot is forgotten	IF ~slotError /\ \A	IF \A
+SnapshotBuild.cfg	EveryPartOnce	a checksum's panic is forgotten	at[w] \notin {"failed", "panicked"}	at[w] \notin (IF stage = "write" /\ w # Main THEN {"failed"} ELSE {"failed", "panicked"})
+SnapshotBuildFour.cfg	EveryPartOnce	with four jobs, the name keys get no thread	w = 3 -> {4, 5}	w = 3 -> {4}
