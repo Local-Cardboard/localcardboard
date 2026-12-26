@@ -59,10 +59,141 @@ export class DaemonOutOfTime extends Error {
 
 const pendingStock = new WeakMap<Db, { generation: string; until: number }>();
 
+type PublicationRow = typeof searchPublication.$inferSelect;
+type PublicationQuery = (tx: Db) => Promise<PublicationRow[]>;
+
+interface PublicationWaiter {
+  deadline: number;
+  query: PublicationQuery;
+  resolve: (rows: PublicationRow[]) => void;
+  reject: (error: unknown) => void;
+  timer: NodeJS.Timeout | undefined;
+  settled: boolean;
+}
+
+interface PublicationBatcher {
+  inFlight: number;
+  waiting: Set<PublicationWaiter>;
+}
+
+const publicationBatches = new WeakMap<Db, PublicationBatcher>();
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+// Allow up to two concurrent publication reads on pools with >=2 connections so a single
+// silent connection never stalls other lookups behind it, while larger bursts coalesce into
+// one strictly linearizable next-batch SELECT whose query begins after every waiter arrived.
+function publicationConcurrency(db: Db): number {
+  const max = (db as { $client?: { options?: { max?: number } } }).$client?.options?.max;
+  return max && max > 1 ? 2 : 1;
+}
+
+function settlePublicationWaiter(waiter: PublicationWaiter, settle: () => void): void {
+  if (waiter.settled) return;
+  waiter.settled = true;
+  clearTimeout(waiter.timer);
+  waiter.timer = undefined;
+  settle();
+}
+
+function drainPublicationBatch(db: Db, batcher: PublicationBatcher): void {
+  const limit = publicationConcurrency(db);
+  while (batcher.inFlight < limit && batcher.waiting.size > 0) {
+    const now = performance.now();
+    const live: PublicationWaiter[] = [];
+    let maxDeadline = -Infinity;
+    for (const waiter of batcher.waiting) {
+      batcher.waiting.delete(waiter);
+      if (waiter.settled) continue;
+      if (now >= waiter.deadline) {
+        settlePublicationWaiter(waiter, () => waiter.reject(new DeadlineExceeded()));
+      } else {
+        live.push(waiter);
+        if (waiter.deadline > maxDeadline) maxDeadline = waiter.deadline;
+      }
+    }
+    if (live.length === 0) return;
+
+    batcher.inFlight++;
+    void runPublicationBatch(db, batcher, live, maxDeadline);
+  }
+}
+
+async function runPublicationBatch(
+  db: Db,
+  batcher: PublicationBatcher,
+  live: PublicationWaiter[],
+  maxDeadline: number,
+): Promise<void> {
+  try {
+    const result = await readsBefore(db, maxDeadline)(live[0]!.query);
+    const finishedAt = performance.now();
+    for (const waiter of live) {
+      if (waiter.settled) continue;
+      if (finishedAt >= waiter.deadline) {
+        settlePublicationWaiter(waiter, () => waiter.reject(new DeadlineExceeded()));
+      } else {
+        settlePublicationWaiter(waiter, () => waiter.resolve(result));
+      }
+    }
+  } catch (error) {
+    for (const waiter of live) {
+      if (waiter.settled) continue;
+      settlePublicationWaiter(waiter, () => waiter.reject(error));
+    }
+  } finally {
+    batcher.inFlight--;
+    drainPublicationBatch(db, batcher);
+  }
+}
+
+function publicationReader(db: Db, deadline: number) {
+  if (is(db, PgAsyncTransaction)) return readsBefore(db, deadline);
+  return async (query: PublicationQuery): Promise<PublicationRow[]> => {
+    const leftMs = deadline - performance.now();
+    if (leftMs <= 0) throw new DeadlineExceeded();
+
+    let batcher = publicationBatches.get(db);
+    if (!batcher) {
+      batcher = { inFlight: 0, waiting: new Set() };
+      publicationBatches.set(db, batcher);
+    }
+    if (batcher.inFlight < publicationConcurrency(db)) {
+      batcher.inFlight++;
+      try {
+        return await readsBefore(db, deadline)(query);
+      } finally {
+        batcher.inFlight--;
+        drainPublicationBatch(db, batcher);
+      }
+    }
+
+    return new Promise<PublicationRow[]>((resolve, reject) => {
+      const waiter: PublicationWaiter = {
+        deadline,
+        query,
+        resolve,
+        reject,
+        timer: undefined,
+        settled: false,
+      };
+      if (Number.isFinite(leftMs)) {
+        waiter.timer = setTimeout(
+          () => {
+            batcher.waiting.delete(waiter);
+            settlePublicationWaiter(waiter, () => reject(new DeadlineExceeded()));
+          },
+          Math.min(Math.ceil(leftMs), MAX_TIMEOUT_MS),
+        );
+      }
+      batcher.waiting.add(waiter);
+    });
+  };
+}
+
 // Check Postgres on each new lookup, even after a successful health check.
 // An importer can commit without a socket or stop before sending a notification.
 export async function publishedGeneration(db: Db, deadline: number, waitForStock = false) {
-  const read = readsBefore(db, deadline);
+  const read = publicationReader(db, deadline);
   for (;;) {
     const [row] = await read((tx) => tx.select().from(searchPublication));
     if (!row?.generation) return undefined;

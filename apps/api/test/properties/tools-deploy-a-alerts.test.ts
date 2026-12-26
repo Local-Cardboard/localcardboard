@@ -196,6 +196,7 @@ print(json.dumps([report(week) for week in json.load(sys.stdin)]))`;
     "nightly.yml": checking.map((name) => `CI / ${name}`),
     "proofs.yml": [...jobsOf("proofs.yml").keys()],
     "ci.yml": [...ciJobs.keys()],
+    "daemon-cache.yml": [...jobsOf("daemon-cache.yml").keys()],
     "dev-sync-alert.yml": ["File it in Linear"],
     "pr-title.yml": ["PR title"],
   };

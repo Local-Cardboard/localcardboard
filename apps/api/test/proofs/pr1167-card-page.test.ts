@@ -104,7 +104,8 @@ describe("a card page's listings", () => {
         ),
       );
       for (const [query, seen] of Object.entries(counted)) {
-        const { printings, shops: withFirst } = await openCard(query);
+        const fullPage = await openCard(query);
+        const { printings, shops: withFirst } = fullPage;
         const having = (printing: string) =>
           held.filter(
             (cell) => cell.has === 2 && cell.printing === printing && seen.has(cell.shop),
@@ -114,6 +115,11 @@ describe("a card page's listings", () => {
           expect(shopCount).toBe(expected.length);
           expect(new Set(listings.map(({ shop }) => shop))).toEqual(new Set(expected));
         }
+        const compact = await openCard(`${query}${query ? "&" : ""}printingListings=none`);
+        expect(compact).toEqual({
+          ...fullPage,
+          printings: printings.map((entry) => ({ ...entry, listings: [] })),
+        });
         const inStock = printings.map(({ listings }) => listings.length > 0);
         expect(inStock).toEqual(inStock.toSorted((a, b) => Number(b) - Number(a)));
         expect(withFirst.map(({ slug }) => slug).toSorted()).toEqual(

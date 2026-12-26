@@ -23,6 +23,7 @@ import {
   cardStockRows,
   hasCountedStock,
   printingListingsByPrinting,
+  printingShopCount,
   stockedPrintings,
   stockArrivals,
   stockCoverage,
@@ -30,12 +31,14 @@ import {
 } from "./stock";
 
 export type CardSubject = { cardKey: string; printingId?: string } | { printingId: string };
+export type PrintingListingsOption = "all" | "none";
 
 interface PageOptions {
   area?: Area;
   offer?: OfferSelection & { plans: OfferPlans };
   cursor: string | null;
   pageSize: number;
+  printingListings?: PrintingListingsOption;
   now: Date;
 }
 
@@ -54,14 +57,18 @@ interface PageRow {
 }
 
 type ListingRow = Omit<PrintingListing, "madeUp"> & { madeUp: boolean };
-type SummaryRow = Omit<PrintingSummary, "shopCount" | "listings"> & { listings: ListingRow[] };
+type SummaryRow = Omit<PrintingSummary, "shopCount" | "listings"> &
+  ({ listings: ListingRow[]; shopCount?: undefined } | { shopCount: number; listings?: undefined });
 
-function summaryOf({ thumbnail, listings, ...printing }: SummaryRow): PrintingSummary {
+function summaryOf({ thumbnail, listings, shopCount, ...printing }: SummaryRow): PrintingSummary {
   return {
     ...printing,
     thumbnail: isCardImage(thumbnail) ? thumbnail : null,
-    shopCount: new Set(listings.map((listing) => listing.shop)).size,
-    listings: listings.map(({ madeUp, ...listing }) => ({ ...listing, ...(madeUp && { madeUp }) })),
+    shopCount: shopCount ?? new Set(listings.map((listing) => listing.shop)).size,
+    listings: (listings ?? []).map(({ madeUp, ...listing }) => ({
+      ...listing,
+      ...(madeUp && { madeUp }),
+    })),
   };
 }
 
@@ -112,7 +119,7 @@ export const NOT_FOUND = {
 export async function readCardPage(
   db: Db,
   subject: CardSubject,
-  { area, cursor, pageSize, now, offer }: PageOptions,
+  { area, cursor, pageSize, printingListings = "all", now, offer }: PageOptions,
 ): Promise<CardResponse> {
   const key =
     "cardKey" in subject
@@ -176,6 +183,17 @@ export async function readCardPage(
     cursor === null
       ? sql`(SELECT count(*) > ${pageSize} FROM (SELECT FROM candidates LIMIT ${pageSize + 1}) _)`
       : sql`(SELECT count(*) > ${pageSize} FROM page_plus)`;
+  // Both paths fill page_rows, so one choice here covers them. Without listings, count each
+  // printing's shops and skip reading the page's listings.
+  const withListings = printingListings !== "none";
+  const printingStock = withListings
+    ? sql`'listings', COALESCE(pl.listings, '[]'::json)`
+    : sql`'shopCount', ${printingShopCount(sql`p.scryfall_id`, listed)}`;
+  const pageListings = withListings
+    ? sql`,
+      page_listings AS (${printingListingsByPrinting(sql`SELECT scryfall_id FROM page_rows`, listed)})`
+    : sql``;
+  const joinListings = withListings ? sql`LEFT JOIN page_listings pl USING (scryfall_id)` : sql``;
   const cardPage = sql`
       WITH candidates AS MATERIALIZED (
         SELECT ${cardKey} AS card_key, ${cardPrinting.name} AS name,
@@ -183,8 +201,7 @@ export async function readCardPage(
         FROM ${cardPrinting} WHERE ${isShown} AND ${isOfCard(key)}
       ), listed AS MATERIALIZED ${countedShops({ area })},
       ${pagingCtes},
-      chosen AS MATERIALIZED (${chosenCte}),
-      page_listings AS (${printingListingsByPrinting(sql`SELECT scryfall_id FROM page_rows`, listed)})
+      chosen AS MATERIALIZED (${chosenCte})${pageListings}
       SELECT first.card_key, first.name, ${pricedPrintingJson(chosenId)} AS selected,
         ${setSymbolPath(sql`(SELECT ${cardPrinting.setId} FROM ${cardPrinting}
           WHERE ${cardPrinting.scryfallId} = ${chosenId})`)} AS set_symbol,
@@ -198,7 +215,7 @@ export async function readCardPage(
         (SELECT COALESCE(json_agg(copies), '[]'::json) FROM (${stock}) copies) AS lines,
         ${hasMore} AS has_more,
         (SELECT COALESCE(json_agg(json_build_object(
-          'listings', COALESCE(pl.listings, '[]'::json),
+          ${printingStock},
           'scryfallId', p.scryfall_id, 'setCode', p.set_code, 'setName', p.data->>'set_name',
           'setSymbol', ${setSymbolPath(sql`p.set_id`)},
           'collectorNumber', p.collector_number,
@@ -206,7 +223,7 @@ export async function readCardPage(
           'thumbnail', COALESCE(p.data #>> '{image_uris,thumb}', p.data #>> '{card_faces,0,image_uris,thumb}')
         ) ORDER BY page_rows.grp, page_rows.ord), '[]'::json)
         FROM page_rows JOIN ${cardPrinting} p USING (scryfall_id)
-        LEFT JOIN page_listings pl USING (scryfall_id)) AS printings
+        ${joinListings}) AS printings
       FROM first
     `;
   const query = db

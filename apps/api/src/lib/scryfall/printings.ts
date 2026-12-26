@@ -1,9 +1,8 @@
 import { hash } from "node:crypto";
-import type { z } from "zod";
 import { gzipLines } from "@/lib/gzip-lines";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
 import { describeProblem, unstorableText } from "@/lib/parse";
-import { isScryfallId, printingShape } from "./shapes";
+import { fastValidatePrinting, isScryfallId, printingShape, type Printing } from "./shapes";
 
 export interface StagedPrinting {
   id: string;
@@ -50,20 +49,23 @@ export function processPrintingLine(
     return { kind: "odd", odd: { line: lineNumber, problem: "not valid JSON" } };
   }
 
-  const result = printingShape.safeParse(value);
-  if (!result.success) {
-    const rawId = (value as { id?: unknown } | null)?.id;
-    return {
-      kind: "odd",
-      odd: {
-        line: lineNumber,
-        ...(isScryfallId(rawId) ? { id: rawId.toLowerCase() } : {}),
-        problem: describeProblem(result.error),
-      },
-    };
+  let printing =
+    !line.includes("__proto__") && !line.includes("\\u") ? fastValidatePrinting(value) : undefined;
+  if (printing === undefined) {
+    const result = printingShape.safeParse(value);
+    if (!result.success) {
+      const rawId = (value as { id?: unknown } | null)?.id;
+      return {
+        kind: "odd",
+        odd: {
+          line: lineNumber,
+          ...(isScryfallId(rawId) ? { id: rawId.toLowerCase() } : {}),
+          problem: describeProblem(result.error),
+        },
+      };
+    }
+    printing = result.data;
   }
-
-  const printing = result.data;
   const id = printing.id.toLowerCase();
   const unstorable = (problem: string): PrintingLineResult => ({
     kind: "odd",
@@ -107,7 +109,7 @@ export function processPrintingLine(
   };
 }
 
-function oracleIdOf({ oracle_id, card_faces }: z.infer<typeof printingShape>): string | null {
+function oracleIdOf({ oracle_id, card_faces }: Printing): string | null {
   if (oracle_id) return oracle_id.toLowerCase();
   const [front, back] = (card_faces ?? []).map((face) => face.oracle_id?.toLowerCase());
   return card_faces?.length === 2 && front && front === back ? front : null;

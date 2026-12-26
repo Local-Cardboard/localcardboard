@@ -21,6 +21,7 @@ import { PRINTING_MODES } from "./cover";
 import { OPTIONAL_SECTIONS, type DeckEntry, type DeckList } from "./deck-list";
 import { readPastedDeck } from "./read-paste";
 import {
+  acceptsGzip,
   answerOnce,
   isKnownSubmission,
   unrecorded,
@@ -37,7 +38,8 @@ const CLIENT_LEFT = 499;
 const SLOTS = 4;
 const SLOTS_PER_CLIENT = 2;
 const MAX_WAIT_MS = 4_000;
-const MAX_STALL_MS = 200;
+// Slow 200-300 ms deck checks should not evict waiting players; keep under the 1 s claim limit.
+const MAX_STALL_MS = 800;
 const MAX_WAITING = 44;
 // If reading a body after waiting in line takes longer than this, release the place so
 // slow uploads cannot hold active check slots.
@@ -408,7 +410,9 @@ export async function answerDeck(
         return refuse({ refusal: check.refusal, message }, true);
       }
       return {
-        response: Response.json(deckAnswer(deck, check), { headers: NOT_KEPT }),
+        status: 200,
+        headers: { ...NOT_KEPT, "Content-Type": "application/json" },
+        bodyBytes: Buffer.from(JSON.stringify(deckAnswer(deck, check)), "utf8"),
         late: false,
       };
     } finally {
@@ -418,5 +422,6 @@ export async function answerDeck(
   return answerOnce(body.bytes, request.signal, checkSubmission, limits, {
     submission,
     onReuse: releaseReserved,
+    acceptsGzip: acceptsGzip(request.headers.get("accept-encoding")),
   });
 }
