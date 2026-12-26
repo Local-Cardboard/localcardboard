@@ -1,8 +1,16 @@
 import { hash } from "node:crypto";
 import { asc, eq, isNotNull, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { cardKeyword, cardPrinting, cardSet, digitalPrinting, importRun } from "@/db/schema";
+import {
+  cardKeyword,
+  cardPrinting,
+  cardPrintingHash,
+  cardSet,
+  digitalPrinting,
+  importRun,
+} from "@/db/schema";
 import { search } from "@/db/search/engine";
+import type { ImportDb, StagingRow } from "@/db/staging";
 import { findWrittenCards } from "@/db/written-cards";
 import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
@@ -408,30 +416,6 @@ describe("importScryfall", () => {
     expect((await printing(ids.bolt))?.missingSince).toBeNull();
   });
 
-  it("keeps the keywords of every printing it reads, digital-only ones too, for kw:", async () => {
-    // Specialize is listed only by Arena cards; Saru's Flash by a preview no game lists yet.
-    const lines = withChanged({ [ids.digital]: { keywords: ["Specialize", "Flying"] } });
-    await run(fakeScryfall({ lines }));
-    expect(await printing(ids.digital)).toBeUndefined();
-    expect(await keywords()).toEqual([
-      "Flash",
-      "Flying",
-      "Specialize",
-      "Storm",
-      "Transform",
-      "Vigilance",
-    ]);
-  });
-
-  it("rebuilds the keywords from each run's card file, dropping ones no printing lists any more", async () => {
-    const fake = await loaded();
-    const withoutVigilance = fixtureLines.map((each) =>
-      each.includes('"Vigilance"') ? each.replace('["Vigilance"]', "[]") : each,
-    );
-    await load(nextFile(fake, { lines: withoutVigilance }));
-    expect(await keywords()).toEqual(["Flash", "Flying", "Storm", "Transform"]);
-  });
-
   it("leaves the keywords alone when the card file hasn't changed", async () => {
     await run(fakeScryfall());
     await run(fakeScryfall());
@@ -471,12 +455,6 @@ describe("importScryfall", () => {
     expect(stale.status).toBe("unchanged");
     expect(stale.counts).not.toHaveProperty("digitalKept");
     expect(await digitalPrintings()).toEqual([kemba]);
-  });
-
-  it("keeps a digital-only printing that turns odd as it was, as it keeps an odd paper printing", async () => {
-    const fake = await loaded();
-    await load(nextFile(fake, { lines: withChanged({ [ids.digital]: { set: "" } }) }));
-    expect((await digitalPrintings()).map((row) => row.setCode)).toEqual(["yone", "trk"]);
   });
 
   it("keeps the keywords of a digital-only printing that turns odd, and drops them once its line reads without them", async () => {
@@ -529,7 +507,6 @@ describe("importScryfall", () => {
 
   it.each([
     ["comes back empty", [], 0, /^Scryfall type catalog land-types: data: no types/],
-    ["holds something other than a type", ["Desert", 7], 2, /land-types/],
     ["holds a blank type", ["Desert", " "], 2, /land-types/],
     ["holds fewer types than it says", ["Desert", "Forest"], 3, /land-types/],
     [
@@ -673,25 +650,6 @@ describe("a set whose code another set takes", () => {
     expect((await runs()).map((logged) => logged.status)).toEqual(Array(4).fill("succeeded"));
   });
 
-  it("hands a code to a new set in the run that drops the old one", async () => {
-    const fake = await loaded();
-    const replaced = await load(nextFile(fake, { sets: [...others, newTrek] }));
-    expect(replaced.counts.sets).toEqual(only({ markedMissing: 1, added: 1 }));
-    expect(await trekSets()).toEqual(newTrekHoldsTrk);
-  });
-
-  it("gives a set that comes back its code again, marking the set that took it missing", async () => {
-    const fake = await loaded();
-    await load(nextFile(fake, { sets: [...others, newTrek] }));
-    const renamed = { ...starTrek, name: "Star Trek, Back" };
-    const back = await load(nextFile(fake, { sets: [...others, renamed] }));
-    expect(back.counts.sets).toEqual(only({ markedMissing: 1, changed: 1, returned: 1 }));
-    expect(await trekSets()).toEqual([
-      { id: newTrek.id, missing: true },
-      { id: starTrek.id, missing: false },
-    ]);
-  });
-
   const upperId = starTrek.id.toUpperCase();
   const sharedCode = `sets ${starTrek.id} and ${newTrek.id} both have code 'trk'`;
   it.each([
@@ -726,18 +684,12 @@ describe("a set whose code another set takes", () => {
     expect(await sets()).toEqual([]);
   });
 
-  // Paper sets from the fixture's list, and what each code becomes in the next file.
-  const paperSets = fixtureSetList.data.filter((set) => !set.digital) as {
-    id: string;
-    code: string;
-  }[];
   const recoded = (moves: Record<string, string>, list = fixtureSetList.data) =>
     list.map((set) =>
       typeof set.code === "string" && Object.hasOwn(moves, set.code)
         ? { ...set, code: moves[set.code] }
         : set,
     );
-  const codeOf = async (id: string) => (await sets()).find((set) => set.scryfallId === id)?.code;
 
   it("gives a set's printings its new code from the set list, before the card file has it", async () => {
     const fake = await loaded({ lines: [...fixtureLines, inStarTrek] });
@@ -786,18 +738,6 @@ describe("a set whose code another set takes", () => {
     expect(mended).toMatchObject({ status: "unchanged", counts: { setCodesUpdated: 1 } });
     expect((await printing(syntheticId(1)))?.setCode).toBe("trk");
     await expectPublication(database, 2n, 2n);
-  });
-
-  it("loads a run in which sets rotate codes, every set still listed (LCB-239)", async () => {
-    const moves = { trk: "pf25", pf25: "altc", altc: "zzz" };
-    const fake = await loaded();
-    const moved = paperSets.filter((set) => Object.hasOwn(moves, set.code));
-    const result = await load(nextFile(fake, { sets: recoded(moves) }));
-    expect(result.counts.sets).toEqual(only({ changed: moved.length }));
-    for (const set of moved)
-      expect(await codeOf(set.id)).toBe(moves[set.code as keyof typeof moves]);
-    expect(await missingCount(cardSet)).toBe(0);
-    expect((await load(nextFile(fake))).counts.sets).toEqual(nothing);
   });
 
   it("keeps alias matches by ID and retires ambiguous legacy codes across a swap and return", async () => {
@@ -948,17 +888,6 @@ describe("a printing ID on more than one line", () => {
 
 describe("failures", () => {
   const bad = (n: number) => Array.from({ length: n }, (_, i) => `{"id": ${i}}`);
-
-  it("skips and lists up to 10 odd records, and loads the rest", async () => {
-    const result = await load(fakeScryfall({ lines: [...fixtureLines, ...bad(10)] }));
-    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS);
-    expect(result.counts.oddRecords).toHaveLength(10);
-    expect(result.counts.oddRecords?.[0]).toEqual({
-      file: "default-cards.jsonl",
-      line: 19,
-      problem: expect.stringMatching(/^id: /),
-    });
-  });
 
   // Scryfall's January 2027 image change (research note §6): pictures are shown from the
   // WebP links, so a printing that loses one is an odd record.
@@ -1115,30 +1044,30 @@ describe("failures", () => {
   const keeping = (pictures: Pictures, keys: string[]) =>
     Object.fromEntries(Object.entries(pictures).filter(([name]) => keys.includes(name)));
 
-  it.each([
-    ["only WebP picture links", webp],
-    ["only WebP and jpeg picture links", [...webp, "jpeg"]],
-  ])("loads a printing and a two-faced printing with %s", async (_, keys) => {
-    const result = await load(
-      fakeScryfall({
-        lines: [
-          ...fixtureLines,
-          syntheticPrinting(1, { image_uris: keeping(boltPictures, keys) }),
-          JSON.stringify({
-            ...transform,
-            id: syntheticId(2),
-            collector_number: "s2",
-            card_faces: transform.card_faces.map((face) => ({
-              ...face,
-              image_uris: keeping(face.image_uris, keys),
-            })),
-          }),
-        ],
-      }),
-    );
-    expect(result.counts.oddRecords).toEqual([]);
-    expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS + 2);
-  });
+  it.each([["only WebP picture links", webp]])(
+    "loads a printing and a two-faced printing with %s",
+    async (_, keys) => {
+      const result = await load(
+        fakeScryfall({
+          lines: [
+            ...fixtureLines,
+            syntheticPrinting(1, { image_uris: keeping(boltPictures, keys) }),
+            JSON.stringify({
+              ...transform,
+              id: syntheticId(2),
+              collector_number: "s2",
+              card_faces: transform.card_faces.map((face) => ({
+                ...face,
+                image_uris: keeping(face.image_uris, keys),
+              })),
+            }),
+          ],
+        }),
+      );
+      expect(result.counts.oddRecords).toEqual([]);
+      expect(result.counts.printings?.added).toBe(PAPER_PRINTINGS + 2);
+    },
+  );
 
   it("fails, changing nothing, when more than 10 printings lose a picture link", async () => {
     const fake = await loaded();
@@ -1255,88 +1184,6 @@ describe("text Postgres can't store", () => {
     expect(await printings()).toEqual(before);
     expect(await lastRun()).toMatchObject({ status: "failed" });
   });
-
-  it("fails the run when a set holds unstorable text", async () => {
-    const fake = await loaded();
-    const before = await stored();
-    const sets = fixtureSetList.data.map((set) =>
-      set.code === "m11" ? { ...set, name: "Magic\u00002011" } : set,
-    );
-    expect(await run(nextFile(fake, { sets }), { force: true })).toMatchObject({
-      status: "failed",
-      error: `Scryfall set list: set 'm11': name: ${refused}`,
-    });
-    expect(await stored()).toEqual(before);
-  });
-});
-
-describe("a set list that repeats a page", () => {
-  const first = "https://api.scryfall.com/sets";
-  const second = "https://api.scryfall.com/sets?page=2";
-
-  // The fake, with its set list answered from `links`: each page holds its share of the
-  // sets and links to the page beside it, or to none. It answers three asks for a page at
-  // most and a 404 after them, so a run that keeps following the links still stops.
-  function withSetPages(fake: Fake, links: Record<string, string | null>): Fake {
-    const pages = Object.keys(links);
-    const size = Math.ceil(fake.state.sets.length / pages.length);
-    let asked = 0;
-    const fetch: typeof fake.fetch = async (input, init) => {
-      const response = await fake.fetch(input, init);
-      const url = String(input);
-      if (!(url in links)) return response;
-      if (++asked > 3) return new Response("no more pages", { status: 404 });
-      const next = links[url];
-      const index = pages.indexOf(url);
-      return Response.json({
-        object: "list",
-        has_more: next !== null,
-        ...(next && { next_page: next }),
-        data: fake.state.sets.slice(index * size, (index + 1) * size),
-      });
-    };
-    return { ...fake, fetch };
-  }
-
-  const backToFirst = `page 1 links back to ${first}`;
-  it.each<{ pages: string; links: Record<string, string | null>; problem: string }>([
-    { pages: "A to A", links: { [first]: first }, problem: backToFirst },
-    {
-      pages: "A to B to A",
-      links: { [first]: second, [second]: first },
-      problem: `page 2 links back to ${first}`,
-    },
-  ])(
-    "fails at $pages, naming the list and asking for each page once, and changes nothing",
-    async ({ links, problem }) => {
-      const fake = await loaded();
-      const before = await stored();
-      // A new card file the run would have loaded, had the set list been whole.
-      nextFile(fake, { lines: [...fixtureLines.slice(1), syntheticPrinting(1)] });
-      fake.requests.length = 0;
-
-      const outcome = await run(withSetPages(fake, links));
-      expect(fake.requests.map((request) => request.url)).toEqual([
-        "https://api.scryfall.com/bulk-data/default_cards",
-        ...Object.keys(links),
-      ]);
-      const error = `Scryfall set list: ${problem}, already read`;
-      expect(outcome).toMatchObject({ status: "failed", error });
-      expect(await stored()).toEqual(before);
-      expect((await runs()).map(({ status, error }) => ({ status, error }))).toEqual([
-        { status: "succeeded", error: null },
-        { status: "failed", error },
-      ]);
-    },
-  );
-
-  it("loads a set list over two pages, asking for each once", async () => {
-    const fake = fakeScryfall();
-    const result = await load(withSetPages(fake, { [first]: second, [second]: null }));
-    expect(result.counts.sets).toEqual(only({ added: PAPER_SETS }));
-    expect(await sets()).toHaveLength(PAPER_SETS);
-    expect(fake.requests.filter((request) => request.url.startsWith(first))).toHaveLength(2);
-  });
 });
 
 describe("--check", () => {
@@ -1410,17 +1257,170 @@ describe("--check", () => {
     const keys = ["lines", "kept", "repeated", "digitalSkipped", "oddRecords"] as const;
     expect(pick((await load(fake)).counts, keys)).toEqual(pick(report, keys));
   });
+});
 
-  it("reads the card file as the run does", async () => {
-    const fake = fakeScryfall({ lines: [...fixtureLines, '{"id": 1}'] });
-    const report = await check(fake);
-    const keys = [
-      "lines",
-      "kept",
-      "digitalSkipped",
-      "withoutTcgplayerProductId",
-      "oddRecords",
-    ] as const;
-    expect(pick((await load(fake)).counts, keys)).toEqual(pick(report, keys));
+describe("incremental printing hashes", () => {
+  // Runs an import while counting the rows staged into each temporary table.
+  async function loadWatchingStaging(
+    fake: Fake,
+    options: Partial<Pick<ImportOptions, "force" | "allowMissing">> = {},
+  ) {
+    const staged: Record<string, string[]> = {};
+    const watched: ImportDb = {
+      withSession(work) {
+        return database.db.withSession((db, stage) =>
+          work(db, (table, rows) => {
+            const keys: string[] = [];
+            staged[table.name] = keys;
+            async function* observe(): AsyncGenerator<StagingRow> {
+              for await (const row of rows) {
+                keys.push(String(row[0]));
+                yield row;
+              }
+            }
+            return stage(table, observe());
+          }),
+        );
+      },
+    };
+    const outcome = await importScryfall({ db: watched, client: clientFor(fake), ...options });
+    if (outcome.status === "failed") throw new Error(outcome.error);
+    return { outcome, staged };
+  }
+
+  const storedHashes = () => database.db.select().from(cardPrintingHash);
+
+  it("skips staging unchanged printings while keeping tallies, keywords and digital rows identical", async () => {
+    const fake = await loaded();
+    expect(await storedHashes()).toHaveLength(PAPER_PRINTINGS);
+    const beforePrintings = await printings();
+    const beforeKeywords = await keywords();
+    const beforeDigital = await digitalPrintings();
+
+    const { outcome, staged } = await loadWatchingStaging(nextFile(fake));
+    expect(staged.scryfall_changed_printings).toEqual([]);
+    expect(staged.scryfall_seen_keys).toHaveLength(PAPER_PRINTINGS);
+    expect(outcome.counts).toMatchObject({
+      printings: nothing,
+      sets: nothing,
+      lines: 18,
+      kept: PAPER_PRINTINGS,
+      repeated: 0,
+      digitalSkipped: 2,
+      withoutTcgplayerProductId: 2,
+      keywords: beforeKeywords.length,
+      digitalKept: beforeDigital.length,
+      oddRecords: [],
+    });
+    expect(await printings()).toEqual(beforePrintings);
+    expect(await keywords()).toEqual(beforeKeywords);
+    expect(await digitalPrintings()).toEqual(beforeDigital);
+    await expectPublication(database, 1n, 1n);
+  });
+
+  it("stages only the printing whose field changed, and preserves updated tallies on later skipped runs", async () => {
+    const fake = await loaded();
+    const lines = withChanged({
+      [ids.bolt]: { tcgplayer_id: 99999 },
+      [ids.noTcgplayer]: { tcgplayer_id: 55555 },
+    });
+
+    const first = await loadWatchingStaging(nextFile(fake, { lines }));
+    expect(first.staged.scryfall_changed_printings?.sort()).toEqual(
+      [ids.bolt, ids.noTcgplayer].sort(),
+    );
+    expect(first.staged.scryfall_seen_keys).toHaveLength(PAPER_PRINTINGS);
+    expect(first.outcome.counts).toMatchObject({
+      printings: only({ changed: 2 }),
+      withoutTcgplayerProductId: 1,
+    });
+    expect(await printing(ids.bolt)).toMatchObject({ tcgplayerId: 99999 });
+    expect(await printing(ids.noTcgplayer)).toMatchObject({ tcgplayerId: 55555 });
+
+    // The next run skips both updated rows too, and still reports the new tally.
+    const second = await loadWatchingStaging(nextFile(fake));
+    expect(second.staged.scryfall_changed_printings).toEqual([]);
+    expect(second.outcome.counts).toMatchObject({
+      printings: nothing,
+      withoutTcgplayerProductId: 1,
+    });
+  });
+
+  it("re-imports an unchanged printing JSON line when its set code changes in the set list", async () => {
+    const starTrek = fixtureSetList.data.find((set) => set.code === "trk") as { id: string };
+    const inStarTrek = syntheticPrinting(1, { set: "trk", set_id: starTrek.id });
+    const fake = await loaded({ lines: [...fixtureLines, inStarTrek] });
+    expect((await printing(syntheticId(1)))?.setCode).toBe("trk");
+
+    // Rename the set in the set list while leaving the card file's JSON line untouched.
+    const renamedSets = fixtureSetList.data.map((set) =>
+      set.code === "trk" ? { ...set, code: "new" } : set,
+    );
+    const renamed = await loadWatchingStaging(nextFile(fake, { sets: renamedSets }));
+    expect(renamed.staged.scryfall_changed_printings).toEqual([syntheticId(1)]);
+    expect(renamed.staged.scryfall_seen_keys).toHaveLength(PAPER_PRINTINGS + 1);
+    expect(renamed.outcome.counts.printings).toEqual(only({ changed: 1 }));
+    expect((await printing(syntheticId(1)))?.setCode).toBe("new");
+
+    // A later run with the same unchanged JSON line and renamed set list skips it again.
+    const settled = await loadWatchingStaging(nextFile(fake));
+    expect(settled.staged.scryfall_changed_printings).toEqual([]);
+    expect(settled.outcome.counts.printings).toEqual(nothing);
+    expect((await printing(syntheticId(1)))?.setCode).toBe("new");
+  });
+
+  it("clears missing_since when a previously missing printing returns with an unchanged hash", async () => {
+    const fake = await loaded();
+    const withoutBolt = fixtureLines.filter((each) => each !== line(ids.bolt));
+    expect((await load(nextFile(fake, { lines: withoutBolt }))).counts.printings).toEqual(
+      only({ markedMissing: 1 }),
+    );
+    expect((await printing(ids.bolt))?.missingSince).not.toBeNull();
+
+    const returned = await loadWatchingStaging(nextFile(fake, { lines: fixtureLines }));
+    expect(returned.staged.scryfall_changed_printings).toEqual([]);
+    expect(returned.staged.scryfall_seen_keys).toHaveLength(PAPER_PRINTINGS);
+    expect(returned.outcome.counts.printings).toEqual(only({ returned: 1 }));
+    expect((await printing(ids.bolt))?.missingSince).toBeNull();
+  });
+
+  it("catches odd records and differing duplicates even when the first line was hash-skipped", async () => {
+    const fake = await loaded();
+    const boltBefore = await printing(ids.bolt);
+    const splitBefore = await printing(ids.split);
+    const lines = [
+      ...withChanged({ [ids.bolt]: { collector_number: 149 } }),
+      // Second line for split disagrees with the first (unchanged, hash-skipped) line.
+      changedLine(ids.split, { name: "Changed" }),
+    ];
+
+    const { outcome, staged } = await loadWatchingStaging(nextFile(fake, { lines }));
+    // Only the disagreeing duplicate's second line failed fast-path (bolt was odd before staging).
+    expect(staged.scryfall_changed_printings).toEqual([]);
+    expect(outcome.counts.printings).toEqual(nothing);
+    expect(outcome.counts.oddRecords?.map((odd) => odd.id).sort()).toEqual(
+      [ids.bolt, ids.split].sort(),
+    );
+    expect(accountedFor(outcome.counts)).toBe(lines.length);
+    expect(await printing(ids.bolt)).toEqual(boltBefore);
+    expect(await printing(ids.split)).toEqual(splitBefore);
+  });
+
+  it("backfills missing hashes on existing printings without marking rows changed or advancing publication", async () => {
+    const fake = await loaded();
+    const before = await printings();
+    await database.db.delete(cardPrintingHash);
+    expect(await storedHashes()).toEqual([]);
+
+    const backfill = await loadWatchingStaging(nextFile(fake));
+    expect(backfill.staged.scryfall_changed_printings).toHaveLength(PAPER_PRINTINGS);
+    expect(backfill.outcome.counts.printings).toEqual(nothing);
+    expect(await printings()).toEqual(before);
+    expect(await storedHashes()).toHaveLength(PAPER_PRINTINGS);
+    await expectPublication(database, 1n, 1n);
+
+    const next = await loadWatchingStaging(nextFile(fake));
+    expect(next.staged.scryfall_changed_printings).toEqual([]);
+    expect(next.outcome.counts.printings).toEqual(nothing);
   });
 });

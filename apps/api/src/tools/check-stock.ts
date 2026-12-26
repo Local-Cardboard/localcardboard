@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
 import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";

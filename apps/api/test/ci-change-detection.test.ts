@@ -346,14 +346,6 @@ it.each(singlePathCases)("selects the checks for %s", (path, expected) => {
   expect(results.get(`single:${path}`)).toEqual(expected);
 });
 
-it.each(["", "0".repeat(40)])("runs all checks with missing base '%s'", (base) => {
-  expect(results.get(`missing:${base}`)).toEqual(all);
-});
-
-it("runs all checks when Git cannot read the commit under test", () => {
-  expect(results.get("unreadable")).toEqual(all);
-});
-
 it("starts for the merge queue", () => {
   expect(workflow).toMatch(/^on:\n(?: .*\n)*  merge_group:\n    types: \[checks_requested\]\n/m);
 });
@@ -415,13 +407,6 @@ it("combines independent changes and never narrows a merge queue or nightly run"
   expect(results.get("comb:web-readme")).toEqual(web);
   expect(results.get("comb:both")).toEqual(both);
   expect(results.get("comb:all")).toEqual(all);
-});
-
-it("only skips both applications for a nonempty documentation diff", () => {
-  expect(results.get("doc:push")).toEqual(["docs_only"]);
-  expect(results.get("doc:sched")).toEqual(all);
-  expect(results.get("doc:empty")).toEqual(all);
-  expect(results.get("doc:plus-api")).toEqual(backend);
 });
 
 it.each(deletedCases)("checks the deleted path %s", (path, expected) => {

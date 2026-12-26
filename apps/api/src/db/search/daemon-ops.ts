@@ -273,6 +273,161 @@ export function similarity(typed: ReadonlySet<string>, name: string): number {
   return Math.fround(shared / (typed.size + other.size - shared));
 }
 
+// ASCII code table for pg_trgm's word characters: '0'-'9' -> 1..10, 'a'-'z'/'A'-'Z' -> 11..36,
+// everything else -> 0. Packing three 0..36 codes into base 37 fits in 0..50,652.
+const ASCII_CODE = new Uint8Array(128);
+for (let c = 48; c <= 57; c++) ASCII_CODE[c] = c - 47;
+for (let c = 65; c <= 90; c++) ASCII_CODE[c] = c - 54;
+for (let c = 97; c <= 122; c++) ASCII_CODE[c] = c - 86;
+
+// A string of length L has at most L + 1 trigrams, so <= 480 chars has <= 481 unique trigrams,
+// keeping the 1,024-slot open-addressed table under 50% load.
+const MAX_ASCII_TRIGRAM_LEN = 480;
+const SEEN_MASK = 1023;
+const typedBits = new Uint32Array(1584); // ceil(37^3 / 32)
+const typedCodes = new Int32Array(512);
+const seenKey = new Int32Array(1024);
+const seenStamp = new Int32Array(1024);
+let seenEpoch = 0;
+
+function nextEpoch(): number {
+  if (seenEpoch >= 0x7fffffff) {
+    seenStamp.fill(0);
+    seenEpoch = 1;
+  } else {
+    seenEpoch++;
+  }
+  return seenEpoch;
+}
+
+export interface AsciiTrigramMatcher {
+  size: number;
+  // Scores text[start..end] without allocating when it is ASCII and within the length bound;
+  // returns -1 when the caller must fall back to the Unicode trigram path.
+  score(text: string, start: number, end: number, minTrigrams: number): number;
+  release(): void;
+}
+
+// Builds a zero-alloc ASCII trigram matcher for already-lowered `typedLetters`.
+// Returns null if `typedLetters` contains any non-ASCII character or exceeds the bound.
+// Callers MUST call release() synchronously before returning (in a finally block).
+export function openAsciiTrigramMatcher(typedLetters: string): AsciiTrigramMatcher | null {
+  const len = typedLetters.length;
+  if (len > MAX_ASCII_TRIGRAM_LEN) return null;
+  let size = 0;
+  let prev2 = 0;
+  let prev1 = 0;
+  let inWord = false;
+  const addTyped = (tri: number) => {
+    const word = tri >>> 5;
+    const bit = 1 << (tri & 31);
+    if ((typedBits[word]! & bit) === 0) {
+      typedBits[word]! |= bit;
+      typedCodes[size++] = tri;
+    }
+  };
+  for (let i = 0; i < len; i++) {
+    const c = typedLetters.charCodeAt(i);
+    if (c >= 128) {
+      for (let k = 0; k < size; k++) typedBits[typedCodes[k]! >>> 5] = 0;
+      return null;
+    }
+    const code = ASCII_CODE[c]!;
+    if (code !== 0) {
+      addTyped((prev2 * 37 + prev1) * 37 + code);
+      prev2 = prev1;
+      prev1 = code;
+      inWord = true;
+    } else if (inWord) {
+      addTyped((prev2 * 37 + prev1) * 37);
+      prev2 = 0;
+      prev1 = 0;
+      inWord = false;
+    }
+  }
+  if (inWord) addTyped((prev2 * 37 + prev1) * 37);
+
+  return {
+    size,
+    score(text: string, start: number, end: number, minTrigrams: number): number {
+      const sliceLen = end - start;
+      if (sliceLen > MAX_ASCII_TRIGRAM_LEN) return -1;
+      if (sliceLen + 1 < minTrigrams) {
+        for (let i = start; i < end; i++) {
+          if (text.charCodeAt(i) >= 128) return -1;
+        }
+        return 0;
+      }
+      const epoch = nextEpoch();
+      let p2 = 0;
+      let p1 = 0;
+      let inside = false;
+      let otherSize = 0;
+      let shared = 0;
+      for (let i = start; i < end; i++) {
+        const c = text.charCodeAt(i);
+        if (c >= 128) return -1;
+        const code = ASCII_CODE[c]!;
+        if (code !== 0) {
+          const tri = (p2 * 37 + p1) * 37 + code;
+          let slot = (Math.imul(tri, 2654435761) >>> 22) & SEEN_MASK;
+          for (;;) {
+            if (seenStamp[slot] !== epoch) {
+              seenStamp[slot] = epoch;
+              seenKey[slot] = tri;
+              otherSize++;
+              if ((typedBits[tri >>> 5]! >>> (tri & 31)) & 1) shared++;
+              break;
+            }
+            if (seenKey[slot] === tri) break;
+            slot = (slot + 1) & SEEN_MASK;
+          }
+          p2 = p1;
+          p1 = code;
+          inside = true;
+        } else if (inside) {
+          const tri = (p2 * 37 + p1) * 37;
+          let slot = (Math.imul(tri, 2654435761) >>> 22) & SEEN_MASK;
+          for (;;) {
+            if (seenStamp[slot] !== epoch) {
+              seenStamp[slot] = epoch;
+              seenKey[slot] = tri;
+              otherSize++;
+              if ((typedBits[tri >>> 5]! >>> (tri & 31)) & 1) shared++;
+              break;
+            }
+            if (seenKey[slot] === tri) break;
+            slot = (slot + 1) & SEEN_MASK;
+          }
+          p2 = 0;
+          p1 = 0;
+          inside = false;
+        }
+      }
+      if (inside) {
+        const tri = (p2 * 37 + p1) * 37;
+        let slot = (Math.imul(tri, 2654435761) >>> 22) & SEEN_MASK;
+        for (;;) {
+          if (seenStamp[slot] !== epoch) {
+            seenStamp[slot] = epoch;
+            seenKey[slot] = tri;
+            otherSize++;
+            if ((typedBits[tri >>> 5]! >>> (tri & 31)) & 1) shared++;
+            break;
+          }
+          if (seenKey[slot] === tri) break;
+          slot = (slot + 1) & SEEN_MASK;
+        }
+      }
+      if (size === 0 || otherSize === 0 || shared === 0) return 0;
+      return Math.fround(shared / (size + otherSize - shared));
+    },
+    release(): void {
+      for (let k = 0; k < size; k++) typedBits[typedCodes[k]! >>> 5] = 0;
+    },
+  };
+}
+
 export function setsOf(
   sets: SetTable,
   values: readonly string[],

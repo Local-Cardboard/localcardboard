@@ -152,6 +152,22 @@ export function nameAsMatched(text: SQL): SQL {
   return sql`translate(${nameLowered(text)}, ${DROPPED_IN_SQL}, '')`;
 }
 
+const DROPPED_CHARACTERS = new RegExp(`[${DROPPED_FROM_NAMES.replace(/[\\\]^-]/g, "\\$&")}]`, "g");
+const ASCII_ONLY = /^[\x00-\x7f]*$/;
+
+// JavaScript equivalent of nameAsMatched(SQL), so building card_name_index avoids nested
+// translate/replace/normalize/regexp_replace calls in Postgres for every row.
+export function nameAsMatchedText(value: string): string {
+  const lowered = ASCII_ONLY.test(value)
+    ? value.toLowerCase()
+    : lettersLowered(
+        nameLettersAsRead(value)
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, ""),
+      );
+  return lowered.replace(DROPPED_CHARACTERS, "");
+}
+
 // A typed quoted phrase as Scryfall matches it with a name, keeping its marks and
 // accents: composed, its escapes read (escapesAsRead), and each run of spaces one space,
 // U+0085 and U+200B among them. Null where escapesAsRead gives null (#617).

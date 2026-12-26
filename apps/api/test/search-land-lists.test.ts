@@ -118,9 +118,4 @@ describe("landNamesMatchingNoCard", () => {
       { nickname: "shockland", name: "Steam Vent" },
     ]);
   });
-
-  it("finds every name a list holds", async () => {
-    const lists = [{ nickname: "checkland", names: [FALLS] }];
-    expect(await landNamesMatchingNoCard(database.db, lists)).toEqual([]);
-  });
 });

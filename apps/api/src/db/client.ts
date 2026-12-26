@@ -1,12 +1,8 @@
-import { DrizzleQueryError } from "drizzle-orm";
-import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { Client } from "pg";
 import postgres, { type Sql } from "postgres";
 import { getDatabaseIdleConnections, getDatabasePoolMax, getDatabaseUrl } from "@/lib/env";
 import { forgetOfferPlans } from "./offer-plans";
 import type { Db as PgDb } from "./query";
-import { copyRows, type ImportDb } from "./staging";
 
 type Db = PostgresJsDatabase & { $client: Sql };
 
@@ -23,10 +19,10 @@ const QUERY_TIMEOUT_SECONDS = 10;
 const MAIN_QUERY_TIMEOUT_SECONDS = 30;
 
 // Give each heavy workload a small pool so it can't take the connections other
-// requests need, especially shop links and clicks. We chose these sizes on the older
-// 2-CPU rehearsal box, where two busy connections could use both CPUs.
+// requests need, especially shop links and clicks. Cards match card-endpoint's SLOTS (4),
+// since each card read uses ~0.5-2 MiB of sort/CTE memory even for 881-printing cards.
 const POOL_SIZES = {
-  cards: 1,
+  cards: 4,
   deck: 2,
   search: 2,
   // Long searches, such as those with a pattern, have connections of their own.
@@ -36,7 +32,7 @@ const POOL_SIZES = {
   // The health route runs one set of checks at a time. Its own pool keeps a busy site
   // from reading as down.
   health: 1,
-  shops: 1,
+  shops: 4,
   // A pause must reach other processes even when both deck connections are busy.
   moxfield: 1,
   // Searches and suggestions read which generation is published before each lookup. In its own
@@ -109,27 +105,4 @@ export async function closeDbs(): Promise<void> {
   const open = [...pools.values()];
   pools.clear();
   await Promise.all(open.map((db) => db.$client.end()));
-}
-
-export function connectForImport(): ImportDb {
-  const connectionString = getDatabaseUrl();
-  return {
-    async withSession(work) {
-      const client = new Client({ connectionString });
-      // A disconnect between queries emits 'error', sometimes more than once.
-      let disconnect: Error | undefined;
-      client.on("error", (error) => {
-        disconnect ??= error;
-      });
-      try {
-        await client.connect();
-        return await work(drizzlePg({ client }), copyRows(client));
-      } catch (error) {
-        if (disconnect && error instanceof DrizzleQueryError) throw disconnect;
-        throw error;
-      } finally {
-        await client.end();
-      }
-    },
-  };
 }

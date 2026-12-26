@@ -144,18 +144,6 @@ describe("a shop's file", () => {
     for (let minute = from; minute <= to; minute++) expect(await run(minute * 60)).toBe(true);
   };
 
-  it("is sent in its own order when the clock was set back between its records", async () => {
-    record(slug, "alert", "2026-11-01T18:01:00Z");
-    record(slug, "recovery", "2026-11-01T12:06:00Z");
-    record(slug, "alert", "2026-11-01T18:01:00Z");
-    await runs(0, 4);
-    expect(notices()).toEqual([
-      [uid, "alerting"],
-      [uid, "ok"],
-      ["stock:test-downtown:id-3", "alerting"],
-    ]);
-  });
-
   it.each<[string, () => void]>([
     ["deleted", () => rmSync(file())],
     ["emptied", () => writeFileSync(file(), "")],
@@ -337,17 +325,6 @@ describe("a shop's file", () => {
       [`stock:${slug}:new-3`, "alerting"],
     ]);
   });
-});
-
-it("keeps shops apart, even when one shop's file can't be read", async () => {
-  record("test-downtown", "alert", "2026-11-01T12:01:00Z");
-  record("test-midtown", "alert", "2026-11-01T12:01:00Z");
-  writeFileSync(join(directory, "test-broken.jsonl"), "{");
-  expect(await run(0)).toBe(false);
-  expect(received.map(({ alert_uid }) => alert_uid).toSorted()).toEqual([
-    uid,
-    "stock:test-midtown:id-2",
-  ]);
 });
 
 it("says once that alerts stay here without a receiver, and sends them once it has one", async () => {

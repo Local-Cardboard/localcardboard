@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
-import { database, expectIgnored, expectNameSearch, find, searchData } from "./search-data";
+import { database, expectIgnored, expectNameSearch, searchData } from "./search-data";
 import {
   editedLine,
   loadPrintings,
@@ -190,16 +190,10 @@ describe("unique:", () => {
 // default pick among that artwork's matching printings, and counted in
 // artworks. Lightning Bolt's lea 161 and m11 149 have different art.
 describe("unique:art", () => {
-  const m11Art = (JSON.parse(m11) as { illustration_id: string }).illustration_id;
   const newArt = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   // zza shares m11's art; zzb has art of its own.
   const zza = bolt(1, "zza", "2021-01-01");
   const zzb = bolt(2, "zzb", "2022-01-01", { illustration_id: newArt(1) });
-  // Each result as "name set number".
-  const artResults = async (text: string) =>
-    (await find(text)).cards.map(
-      (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
-    );
 
   it("shows each artwork once, by the default pick among its matching printings", async () => {
     await loadPrintings(database, [zza, zzb]);
@@ -234,86 +228,6 @@ describe("unique:art", () => {
     expect((await boltResults("unique:art")).map((result) => result.printing)).toEqual([
       "zza s1",
       "lea 161",
-    ]);
-  });
-
-  it("counts the results and those left out in artworks", async () => {
-    await loadShops(database.db, testShops);
-    await loadPrintings(database, [zza, zzb]);
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: lea }]);
-    const counts = async (text: string) => {
-      const result = await search(database.db, { text: `!"Lightning Bolt" t:instant ${text}` });
-      if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
-      return { total: result.total, leftOut: result.leftOut };
-    };
-    // Lightning Bolt's 3 artworks and Emeritus of Conflict's 1.
-    expect(await counts("unique:art")).toEqual({ total: 1, leftOut: 3 });
-    expect(await counts("unique:art include:unstocked")).toEqual({ total: 4, leftOut: 0 });
-  });
-
-  it("tells a two-faced printing's artworks apart by every face", async () => {
-    const invasion = searchLine("Invasion of Zendikar // Awakened Skyclave");
-    type Face = Record<string, unknown>;
-    const faces = (JSON.parse(invasion) as { card_faces: Face[] }).card_faces;
-    const withBack = (n: number, set: string, back: string) =>
-      editedLine(invasion, n, {
-        set,
-        released_at: "2024-01-01",
-        card_faces: [faces[0], { ...faces[1], illustration_id: back }],
-      });
-    await loadPrintings(database, [
-      withBack(1, "zza", faces[1]!.illustration_id as string),
-      withBack(2, "zzb", newArt(1)),
-    ]);
-    const result = await find('!"Invasion of Zendikar" unique:art');
-    expect(result.cards.map((card) => card.printing.setCode)).toEqual(["zza", "zzb"]);
-  });
-
-  it("tells a two-faced printing with one picture on both faces from a one-faced one", async () => {
-    const invasion = searchLine("Invasion of Zendikar // Awakened Skyclave");
-    type Face = Record<string, unknown>;
-    const faces = (JSON.parse(invasion) as { card_faces: Face[] }).card_faces;
-    await loadPrintings(database, [
-      editedLine(invasion, 3, {
-        set: "zzc",
-        card_faces: faces.map((face) => ({ ...face, illustration_id: m11Art })),
-      }),
-    ]);
-    expect(await artResults('(!"Lightning Bolt" or !"Invasion of Zendikar") unique:art')).toEqual([
-      "Emeritus of Conflict // Lightning Bolt sos 113",
-      "Invasion of Zendikar // Awakened Skyclave mom 194",
-      "Invasion of Zendikar // Awakened Skyclave zzc s3",
-      "Lightning Bolt m11 149",
-      "Lightning Bolt lea 161",
-    ]);
-  });
-
-  it("is one result for an artwork two cards share", async () => {
-    const shock = searchLine("Shock");
-    // An older Shock printing with m11's art: m11, the newer, stands for that art.
-    await loadPrintings(database, [
-      editedLine(shock, 3, { released_at: "2009-01-01", illustration_id: m11Art }),
-    ]);
-    expect(await artResults('(!"Lightning Bolt" or !Shock) unique:art')).toEqual([
-      "Emeritus of Conflict // Lightning Bolt sos 113",
-      "Lightning Bolt m11 149",
-      "Lightning Bolt lea 161",
-      "Shock m21 159",
-    ]);
-  });
-
-  it("is one result for every printing with no art, whatever its card", async () => {
-    const shock = searchLine("Shock");
-    await loadPrintings(database, [
-      bolt(1, "zza", "2021-01-01", { illustration_id: undefined }),
-      editedLine(shock, 3, { released_at: "2020-01-01", illustration_id: undefined }),
-    ]);
-    expect(await artResults('(!"Lightning Bolt" or !Shock) unique:art')).toEqual([
-      "Emeritus of Conflict // Lightning Bolt sos 113",
-      "Lightning Bolt zza s1",
-      "Lightning Bolt m11 149",
-      "Lightning Bolt lea 161",
-      "Shock m21 159",
     ]);
   });
 

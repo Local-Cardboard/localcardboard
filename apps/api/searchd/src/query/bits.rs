@@ -3,6 +3,8 @@
 
 use std::sync::LazyLock;
 
+use super::decimal::F64Test;
+
 /// Moves scattered bits together and back, as `pext` and `pdep` do.
 trait Cpu {
     /// The bits of `x` under `mask`, packed from bit 0.
@@ -143,6 +145,30 @@ kernels! {
         rows_within(values, from, to)
     }
 
+    /// The rows whose `i32` value equals `target`.
+    pub fn small_eq<C>(values: &[i32], target: i32) -> Vec<u64> {
+        rows_where_i32(values, |v| v == target)
+    }
+
+    /// The rows whose `i32` value is non-negative and not equal to `unwanted`.
+    pub fn small_ne_nonneg<C>(values: &[i32], unwanted: i32) -> Vec<u64> {
+        rows_where_i32(values, |v| (v >= 0) & (v != unwanted))
+    }
+
+    /// The rows whose `f64` value satisfies `test`.
+    pub fn f64_matching<C>(values: &[f64], test: F64Test) -> Vec<u64> {
+        match test {
+            F64Test::Never => vec![0; values.len().div_ceil(64)],
+            F64Test::NotNan => rows_where_f64(values, |v| !v.is_nan()),
+            F64Test::Eq(f) => rows_where_f64(values, |v| v == f),
+            F64Test::Ne(f) => rows_where_f64(values, |v| (v < f) | (v > f)),
+            F64Test::Lt(f) => rows_where_f64(values, |v| v < f),
+            F64Test::Le(f) => rows_where_f64(values, |v| v <= f),
+            F64Test::Gt(f) => rows_where_f64(values, |v| v > f),
+            F64Test::Ge(f) => rows_where_f64(values, |v| v >= f),
+        }
+    }
+
     /// Adds the bits of `with` to `bits`.
     pub fn or<C>(bits: &mut [u64], with: &[u64]) {
         for (word, with) in bits.iter_mut().zip(with) {
@@ -256,6 +282,38 @@ fn rows_within<V: Copy + Into<i64>>(values: &[V], from: i64, to: i64) -> Vec<u64
         }
         for (at, &eight) in held.as_chunks().0.iter().enumerate() {
             // Multiplying gathers the eight bytes' low bits in the highest byte.
+            let bits = u64::from_le_bytes(eight).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+            *row |= bits << (8 * at);
+        }
+    }
+    rows
+}
+
+#[inline(always)]
+fn rows_where_i32(values: &[i32], pred: impl Fn(i32) -> bool) -> Vec<u64> {
+    let mut rows = vec![0; values.len().div_ceil(64)];
+    for (row, values) in rows.iter_mut().zip(values.chunks(64)) {
+        let mut held = [0u8; 64];
+        for (held, &value) in held.iter_mut().zip(values) {
+            *held = u8::from(pred(value));
+        }
+        for (at, &eight) in held.as_chunks().0.iter().enumerate() {
+            let bits = u64::from_le_bytes(eight).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+            *row |= bits << (8 * at);
+        }
+    }
+    rows
+}
+
+#[inline(always)]
+fn rows_where_f64(values: &[f64], pred: impl Fn(f64) -> bool) -> Vec<u64> {
+    let mut rows = vec![0; values.len().div_ceil(64)];
+    for (row, values) in rows.iter_mut().zip(values.chunks(64)) {
+        let mut held = [0u8; 64];
+        for (held, &value) in held.iter_mut().zip(values) {
+            *held = u8::from(pred(value));
+        }
+        for (at, &eight) in held.as_chunks().0.iter().enumerate() {
             let bits = u64::from_le_bytes(eight).wrapping_mul(0x0102_0408_1020_4080) >> 56;
             *row |= bits << (8 * at);
         }

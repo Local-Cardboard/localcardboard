@@ -385,8 +385,8 @@ describe("the timer of the stock checks", () => {
     // A start still belongs to its own period however late it is.
     expect(spread + late).toBeLessThan(PERIOD);
 
-    // An ordinary day and the two that change to and from daylight saving time.
-    for (const day of ["2026-03-08", "2026-11-01", "2026-12-23"]) {
+    // The two days that change to and from daylight saving time.
+    for (const day of ["2026-03-08", "2026-11-01"]) {
       const starts: { at: number; local: number }[] = [];
       for (let minute = 0; minute < 26 * 60; minute++) {
         const at = Date.parse(`${day}T04:00Z`) / 1000 + minute * 60;

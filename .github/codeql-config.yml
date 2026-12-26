@@ -1,0 +1,7 @@
+# Read by GitHub's CodeQL default setup, through the repository property
+# github-codeql-config-file. In CodeQL's first five days, 23 of its 25 alerts were on test
+# code, where only the tests supply the input.
+name: Skip the tests
+paths-ignore:
+  - apps/api/test
+  - apps/web/test

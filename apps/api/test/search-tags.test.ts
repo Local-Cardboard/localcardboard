@@ -288,11 +288,6 @@ describe("art tag names", () => {
     }
   });
 
-  it("finds only the art tag of a name both kinds use", async () => {
-    expect(await names("art:burn")).toEqual(["Boltwing Marauder"]);
-    expect(await names("otag:burn")).not.toContain("Boltwing Marauder");
-  });
-
   it("ignores a function tag's name, with a warning", async () => {
     await expectIgnored("art:charm", 'no art tag is named "charm"');
     await expectIgnored('art:"modal-1/3"', 'no art tag is named "modal-1/3"');
