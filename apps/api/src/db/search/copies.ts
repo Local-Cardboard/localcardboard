@@ -188,8 +188,11 @@ export function shownShops(results: SQL, area: Area | undefined): SQL {
   )`;
 }
 
+// Only the page's results are in shown_shop, so FULL JOIN finds what LEFT JOIN would, but must
+// hash or merge. Expecting one result on the page, Postgres looped over them with LEFT JOIN and
+// put every result's shops together again for each one.
 export function joinShownShops(result: SQL): SQL {
-  return sql`LEFT JOIN shown_shop ON shown_shop.result = ${result}`;
+  return sql`FULL JOIN shown_shop ON shown_shop.result = ${result}`;
 }
 export const shownShopsJson = sql`COALESCE(shown_shop.shops, '[]')`;
 
