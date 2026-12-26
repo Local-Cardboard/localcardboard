@@ -75,6 +75,7 @@ export interface Bounds {
 const NO_CARD = {
   place: 0,
   card_key: null,
+  printing_id: null,
   by_id: null,
   by_digital: null,
   shown_name: null,
