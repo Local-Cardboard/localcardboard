@@ -52,6 +52,11 @@ export interface CopyCondition {
 
 export const NEEDS_A_COPY = "needs a copy";
 
+export interface FreshSearchFacts {
+  cards: boolean;
+  prices: boolean;
+}
+
 export interface SearchContext {
   narrowedByName?: boolean;
   hiddenTags: readonly string[];
@@ -59,6 +64,9 @@ export interface SearchContext {
   // For a statement about one card that reads cardTaggings (tags.ts) in place of the
   // tagging table: each tag word looks its tags up there instead of walking the tags.
   oneCard?: boolean;
+  // Freshness of precomputed search fact side tables in the current read snapshot.
+  // Undefined for callers that didn't check freshness (live SQL only).
+  freshFacts?: FreshSearchFacts;
 }
 
 export interface ValueCheck {

@@ -12,6 +12,7 @@ import { refreshCardNames } from "./card-names";
 import { newestSuccessWith, type ImportSave } from "./import-run";
 import { count, countChanged, rows, type Db } from "./query";
 import { cardKeyword, cardPrinting, cardSet, cardType, digitalPrinting } from "./schema";
+import { markSearchFactsFresh, readSearchFactsFreshness, refreshSearchFacts } from "./search-facts";
 import { insertRows, toRows, type Stager, type StagingTable } from "./staging";
 
 export const SCRYFALL_SOURCE = "scryfall";
@@ -103,6 +104,7 @@ export async function saveSnapshot(
   snapshot: ScryfallSnapshot,
   { allowMissing }: { allowMissing: boolean },
 ): Promise<ImportSave<ScryfallCounts>> {
+  const beforeFresh = await readSearchFactsFreshness(tx);
   const { cardFile } = snapshot;
   await insertRows(
     tx,
@@ -162,7 +164,8 @@ export async function saveSnapshot(
     ...letThroughCounts(brakeOverridden),
   };
   await refreshCardNames(tx);
-  if (mergedChanges || setCodesUpdated > 0) return { counts, refresh: "full" };
+  let digitalChanged = false;
+  let otherChanged = false;
   for (const { before, after } of compare) {
     const differences = await count(
       tx,
@@ -171,7 +174,20 @@ export async function saveSnapshot(
         (TABLE ${after} EXCEPT TABLE ${before})
       ) AS differences`,
     );
-    if (differences > 0) return { counts, refresh: "full" };
+    if (differences > 0) {
+      if (after === digitalPrinting) digitalChanged = true;
+      else otherChanged = true;
+    }
+  }
+  const factsNeedRefresh =
+    mergedChanges || setCodesUpdated > 0 || digitalChanged || !beforeFresh.cards;
+  if (factsNeedRefresh) {
+    await refreshSearchFacts(tx);
+  } else {
+    await markSearchFactsFresh(tx, beforeFresh.prices ? ["cards", "prices"] : ["cards"]);
+  }
+  if (mergedChanges || setCodesUpdated > 0 || digitalChanged || otherChanged) {
+    return { counts, refresh: "full" };
   }
   return { counts, refresh: null };
 }

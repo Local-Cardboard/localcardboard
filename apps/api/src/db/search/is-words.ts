@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { foldLettersAndDigits, nameAsMatched } from "@/db/fold";
 import { rows, type Db } from "@/db/query";
-import { cardPrinting, exactNamesOf, type PresentField } from "@/db/schema";
+import { cardPrinting, cardSearchFacts, exactNamesOf, type PresentField } from "@/db/schema";
 import { cardKey, isOfCards, isShown } from "@/db/shown-printings";
 import { landLists, type LandList } from "@/lib/land-list-file";
 import { promoKinds } from "@/lib/search/words";
@@ -87,7 +87,11 @@ const reprints: IsWords = {
   // new in one set the same day are both first prints.
   firstprint: () => sql`NOT ${reprint}`,
   // Printed in one set alone, however many times in it, digital sets counted (#166).
-  unique: () => cardsWhoseEveryGame(sql`${setCount} = 1`),
+  unique: (_term, context) => {
+    if (!context.freshFacts?.cards) return cardsWhoseEveryGame(sql`${setCount} = 1`);
+    return sql`EXISTS (SELECT 1 FROM ${cardSearchFacts}
+      WHERE ${cardSearchFacts.cardKey} = ${cardKey} AND ${cardSearchFacts.sets} = 1)`;
+  },
   // Every printing on Scryfall, and ours are all paper printings.
   paperart: () => sql`true`,
 };

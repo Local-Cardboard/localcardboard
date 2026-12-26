@@ -4,6 +4,7 @@ import { fileName, type OddRecordList } from "@/lib/odd-records";
 import type { BrakeShare } from "@/lib/safety-brake";
 import { count, countChanged, rows, type Db } from "./query";
 import { cardPrinting, type Finish } from "./schema";
+import { markSearchFactsFresh, readSearchFactsFreshness, refreshCheapestUsd } from "./search-facts";
 import type { StagingTable } from "./staging";
 
 export const MTGJSON_SOURCE = "mtgjson";
@@ -49,6 +50,7 @@ export async function applyPrices(
   tx: Db,
   options: ApplyPricesOptions,
 ): Promise<Omit<PriceCounts, "cardRun" | "readAgain">> {
+  const beforeFresh = await readSearchFactsFreshness(tx);
   const date = sql`${options.date}::date`;
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
   const stagedIds = sql.identifier(PRICE_STAGING.identifiers.name);
@@ -139,6 +141,14 @@ export async function applyPrices(
           WHERE g.scryfall_id = t.scryfall_id AND g.finish = t.finish)
         ${notSkipped}`,
   );
+
+  if (beforeFresh.cards) {
+    if (added > 0 || changed > 0 || !beforeFresh.prices) {
+      await refreshCheapestUsd(tx);
+    } else {
+      await markSearchFactsFresh(tx, ["prices"]);
+    }
+  }
 
   return {
     ...options.reading,

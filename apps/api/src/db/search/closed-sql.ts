@@ -5,6 +5,7 @@ import { marketPrice, printingMarketPrice } from "@/db/prices";
 import {
   cardKeyword,
   cardPrinting,
+  cardSearchFacts,
   cardSet,
   cardType,
   cardNameIndex,
@@ -23,6 +24,7 @@ import { readSearch, type Term } from "@/lib/search/reader";
 import { KEY_KIND } from "@/lib/search/suggest-keys";
 import { canonicalValue, searchWords } from "@/lib/search/words";
 import {
+  cardsFactsAreFresh,
   cardTotals,
   everyGameTotals,
   paperPrintCount,
@@ -194,9 +196,22 @@ const queries = {
   printings,
   printingRanks,
   sets,
-  printCounts: sql`SELECT counts.card, counts.total AS counts FROM ${everyGameCounts} AS counts`,
-  illustrationCounts: sql`SELECT counts.card, counts.total::int AS illustrations
-    FROM ${cardTotals(illustrationCount)} AS counts`,
+  printCounts: sql`
+    SELECT ${cardSearchFacts.cardKey} AS card,
+      ARRAY[${cardSearchFacts.prints}, ${cardSearchFacts.paperPrints}, ${cardSearchFacts.sets}, ${cardSearchFacts.paperSets}]::int[] AS counts
+    FROM ${cardSearchFacts}
+    WHERE ${cardsFactsAreFresh}
+    UNION ALL
+    SELECT counts.card, counts.total AS counts FROM ${everyGameCounts} AS counts
+    WHERE NOT ${cardsFactsAreFresh}`,
+  illustrationCounts: sql`
+    SELECT ${cardSearchFacts.cardKey} AS card, ${cardSearchFacts.illustrations}::int AS illustrations
+    FROM ${cardSearchFacts}
+    WHERE ${cardsFactsAreFresh}
+    UNION ALL
+    SELECT counts.card, counts.total::int AS illustrations
+    FROM ${cardTotals(illustrationCount)} AS counts
+    WHERE NOT ${cardsFactsAreFresh}`,
   cardTypes: sql`SELECT DISTINCT ${cardType.lowered} AS value FROM ${cardType} ORDER BY 1`,
   keywords: sql`SELECT DISTINCT ${cardKeyword.folded} AS value FROM ${cardKeyword}
     WHERE ${cardKeyword.folded} <> '' ORDER BY 1`,

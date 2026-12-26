@@ -1,9 +1,11 @@
 import { sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { cardPrinting, cardSet, digitalPrinting } from "@/db/schema";
+import { cardPrinting, cardSet, digitalPrinting, searchFactsState } from "@/db/schema";
 import { cardKey, cardKeyOf, isShown, isShownPrinting } from "@/db/shown-printings";
 import { isCurrent, ownSetIsOne } from "./set-lookup";
 import { hasPromoType } from "./sql-helpers";
+
+export const cardsFactsAreFresh: SQL = sql`((SELECT ${searchFactsState.fresh} FROM ${searchFactsState} WHERE ${searchFactsState.kind} = 'cards') IS TRUE)`;
 
 export function cardsWhose(test: SQL): SQL {
   return sql`(${cardKey} IN (
@@ -20,7 +22,7 @@ export function cardsWhose(test: SQL): SQL {
 // set's digital-only printings digital.
 const inPaperSet = ownSetIsOne(digitalPrinting, isCurrent(cardSet));
 const digitalCard = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
-const everyGame = sql`(
+export const everyGame = sql`(
   SELECT ${cardKey} AS card, ${cardPrinting.setCode} AS set_code,
     ${cardPrinting.variation} AS variation, true AS paper
   FROM ${cardPrinting} WHERE ${isShown}

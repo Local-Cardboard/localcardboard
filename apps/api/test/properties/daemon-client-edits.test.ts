@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { refreshCardNames } from "@/db/card-names";
 import { countChanged } from "@/db/query";
 import { readSearchState, refreshFor } from "@/db/search-edits";
+import { refreshSearchFacts } from "@/db/search-facts";
 import { loadShops } from "@/db/shops";
 import {
   hasRealPostgres,
@@ -19,13 +20,14 @@ import { runs } from "./runs";
 // the shops and their stock, or nothing. A new table joins one of the lists.
 const FULL = [
   ...["card_keyword", "card_name_index", "card_name_mwkey", "card_name_vkey", "card_name_vocab"],
-  ...["card_price", "card_printing", "card_set", "card_type", "digital_printing", "tag", "tagging"],
+  ...["card_price", "card_printing", "card_search_facts", "card_set", "card_type"],
+  ...["digital_printing", "search_facts_state", "tag", "tagging"],
 ];
 const STOCK = ["shop", "stock_arrival", "stock_line"];
 const NOTHING = [
   ...["card_rulings", "card_symbol", "deck_submission", "dropped_stock_line"],
-  ...["import_run", "moxfield_pace", "search_publication", "set_symbol", "shop_click"],
-  ...["shop_weekly_event"],
+  ...["import_run", "moxfield_pace", "printing_search_facts", "search_publication", "set_symbol"],
+  ...["shop_click", "shop_weekly_event"],
 ];
 const TABLES = [...FULL, ...STOCK, ...NOTHING];
 
@@ -59,6 +61,7 @@ describe.runIf(hasRealPostgres)("an edit made in the database by hand", () => {
     await loadShops(database.db, testShops);
     await loadPrintings(database, searchLines);
     await refreshCardNames(database.db);
+    await refreshSearchFacts(database.db);
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea") },
     ]);
