@@ -1,6 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use super::closed::{
+    compute_illustration_counts, compute_print_counts, compute_ranks, fill_native_closed,
+};
 use super::printings::{Printings, Sets};
 use super::queue::{ClosedBatch, Gathered, Ranks};
 use super::tables::Tags;
@@ -11,6 +14,7 @@ use crate::layout::{
     CardSections, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII, TRI_FALSE, TRI_TRUE,
 };
 use crate::loaded::pool_find;
+use crate::plan::Plan;
 use crate::{Result, bail, trigram};
 
 pub struct Assembled {
@@ -57,6 +61,7 @@ pub fn assemble(
     sets: &Sets,
     gathered: &mut Gathered,
     tags: Tags,
+    plan: &Plan,
 ) -> Result<Assembled> {
     let Printings {
         sections: mut c,
@@ -66,6 +71,8 @@ pub fn assemble(
         cards,
         card_index,
         illustrations,
+        extra,
+        ..
     } = printings;
     let n = c.p_sid.len();
     let words = n.div_ceil(64);
@@ -101,14 +108,11 @@ pub fn assemble(
     };
     c.str_flags = string_flags(&str_bytes, &str_off);
 
-    let Some(Ranks {
+    let Ranks {
         name: name_rank,
         setnum: setnum_rank,
         artist: artist_rank,
-    }) = gathered.ranks.take()
-    else {
-        bail!("the printing ranks weren't read");
-    };
+    } = compute_ranks(&c, &str_bytes, &str_off);
     c.p_name_rank = name_rank;
     c.p_setnum_rank = setnum_rank;
     c.p_artist_rank = artist_rank;
@@ -213,23 +217,33 @@ pub fn assemble(
     c.card_sets = vec![0; card_count];
     c.card_paper_sets = vec![0; card_count];
     c.card_illustrations = vec![0; card_count];
-    for (key, counts) in &gathered.print_counts {
-        let Some(&k) = card_index.get(key) else {
-            continue;
-        };
-        let [prints, paper_prints, sets, paper_sets] = counts[..] else {
-            bail!("card {key} has {} print counts, not 4", counts.len());
-        };
-        c.card_prints[k as usize] = prints;
-        c.card_paper_prints[k as usize] = paper_prints;
-        c.card_sets[k as usize] = sets;
-        c.card_paper_sets[k as usize] = paper_sets;
-    }
-    for (key, count) in &gathered.illustration_counts {
-        if let Some(&k) = card_index.get(key) {
-            c.card_illustrations[k as usize] = *count;
+    if let Some(digital) = gathered.digital_printings.take()
+        && extra.present
+    {
+        compute_print_counts(
+            &mut c,
+            &str_bytes,
+            &str_off,
+            sets,
+            &card_index,
+            &extra,
+            &digital,
+        );
+    } else {
+        for (key, counts) in &gathered.print_counts {
+            let Some(&k) = card_index.get(key) else {
+                continue;
+            };
+            let [prints, paper_prints, sets, paper_sets] = counts[..] else {
+                bail!("card {key} has {} print counts, not 4", counts.len());
+            };
+            c.card_prints[k as usize] = prints;
+            c.card_paper_prints[k as usize] = paper_prints;
+            c.card_sets[k as usize] = sets;
+            c.card_paper_sets[k as usize] = paper_sets;
         }
     }
+    compute_illustration_counts(&mut c);
 
     let mut tag_names: Vec<(u32, u32)> = tags
         .names
@@ -246,27 +260,60 @@ pub fn assemble(
     (c.tag_card_off, c.tag_card_items) = (tags.card_off, tags.card_items);
     (c.tag_illus_off, c.tag_illus_items) = (tags.illus_off, tags.illus_items);
 
-    gathered.closed.sort_unstable_by_key(|batch| batch.first);
-    let mut closed_with_nulls = 0;
+    let closed_terms = plan.terms.len();
+    let mut closed_true = vec![0u64; closed_terms * words];
+    c.closed_null_index = vec![-1; closed_terms];
+    let mut term_nulls: Vec<Option<Vec<u64>>> = vec![None; closed_terms];
+    let mut filled = vec![false; closed_terms];
     for ClosedBatch {
-        first,
+        indices,
         truths,
         nulls,
     } in std::mem::take(&mut gathered.closed)
     {
-        if first * words != c.closed_true.len() {
-            bail!("closed-term batches don't line up at term {first}");
+        for (j, &term_idx) in indices.iter().enumerate() {
+            if filled[term_idx] {
+                bail!("closed term {term_idx} was evaluated twice");
+            }
+            filled[term_idx] = true;
+            closed_true[term_idx * words..(term_idx + 1) * words]
+                .copy_from_slice(&truths[j * words..(j + 1) * words]);
         }
-        c.closed_true.extend_from_slice(&truths);
-        c.closed_null_index
-            .extend(std::iter::repeat_n(-1, truths.len() / words));
-        for (term, bits) in nulls {
-            c.closed_null_index[term] = closed_with_nulls;
+        for (term_idx, bits) in nulls {
+            term_nulls[term_idx] = Some(bits);
+        }
+    }
+    fill_native_closed(
+        &c,
+        &str_bytes,
+        &str_off,
+        &tup_items,
+        &tup_off,
+        &number_bits,
+        &ntup_off,
+        sets,
+        &extra,
+        plan,
+        &mut closed_true,
+    )?;
+    c.closed_true = closed_true;
+    for (k, term) in plan.terms.iter().enumerate() {
+        if term.native {
+            filled[k] = true;
+        }
+    }
+    if let Some(missing) = filled.iter().position(|&ok| !ok) {
+        bail!("closed term {missing} wasn't evaluated");
+    }
+    let mut closed_with_nulls = 0;
+    for (term_idx, bits) in term_nulls.into_iter().enumerate() {
+        if let Some(bits) = bits {
+            c.closed_null_index[term_idx] = closed_with_nulls;
             c.closed_null.extend_from_slice(&bits);
             closed_with_nulls += 1;
         }
     }
-    let closed_terms = c.closed_null_index.len();
+    drop(extra);
 
     for column in [
         &mut c.name_name,

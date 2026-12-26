@@ -90,6 +90,22 @@ impl<T: Pod> Interner<T> {
 pub struct Strings(Interner<u8>);
 
 impl Strings {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(&self, id: u32) -> &[u8] {
+        self.0.get(id)
+    }
+
+    pub fn intern_bytes(&mut self, bytes: &[u8]) -> i32 {
+        self.0.intern(bytes) as i32
+    }
+
     pub fn intern(&mut self, text: &str) -> i32 {
         self.0.intern(text.as_bytes()) as i32
     }

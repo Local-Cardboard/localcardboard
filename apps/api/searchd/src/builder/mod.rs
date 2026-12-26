@@ -1,4 +1,5 @@
 pub(crate) mod assemble;
+mod closed;
 pub mod index;
 pub mod order;
 mod printings;
@@ -14,7 +15,7 @@ use postgres::Transaction;
 use serde_json::json;
 
 use self::assemble::assemble;
-use self::printings::{Printings, Sets, read_printings};
+use self::printings::{Printings, Sets, merge_printings, read_printings, read_printings_shard};
 use self::queue::{Done, Gathered, Queue, Task, Work};
 use self::tables::{card_names, name_keys, tag_tables};
 use crate::db::{self, Uuid};
@@ -103,19 +104,23 @@ pub fn build(options: &Options) -> Result<Report> {
     let sets = Sets::read(&mut transaction, &plan.queries.sets)?;
     lap(&mut phases, "ids_and_sets");
 
-    let mut tasks: Vec<Task> = (0..plan.terms.len())
+    let sql_closed: Vec<usize> = plan
+        .terms
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !t.native)
+        .map(|(k, _)| k)
+        .collect();
+    let mut tasks: Vec<Task> = (0..sql_closed.len())
         .step_by(options.batch)
         .map(Task::Closed)
         .collect();
-    tasks.extend([
-        Task::Ranks,
-        Task::PrintCounts,
-        Task::IllustrationCounts,
-        Task::Tags,
-        Task::CardTypes,
-        Task::Keywords,
-        Task::Stock,
-    ]);
+    tasks.push(if plan.queries.digital_printings.is_some() {
+        Task::DigitalPrintings
+    } else {
+        Task::PrintCounts
+    });
+    tasks.extend([Task::Tags, Task::CardTypes, Task::Keywords, Task::Stock]);
     let queue = Queue {
         tasks,
         next: AtomicUsize::new(0),
@@ -124,47 +129,120 @@ pub fn build(options: &Options) -> Result<Report> {
     let work = Work {
         plan: &plan,
         sids: &sids,
+        sql_closed: &sql_closed,
         batch: options.batch,
     };
     let gathered = Mutex::new(Gathered::default());
+    let range_sql = plan.printings_range.as_deref();
+    let shard_count = if options.jobs > 1 && range_sql.is_some() && sids.len() >= 1000 {
+        options.jobs.min(sids.len())
+    } else {
+        1
+    };
     let printings = std::thread::scope(|scope| -> Result<Printings> {
-        let workers: Vec<_> = (1..options.jobs)
-            .map(|_| {
-                let (work, queue, gathered, exported) = (&work, &queue, &gathered, &exported);
-                scope.spawn(move || -> Result<()> {
-                    let run = || -> Result<Vec<Done>> {
-                        let mut client = db::connect(&options.db)?;
-                        let mut transaction = db::read_only(&mut client)?;
-                        db::share_snapshot(
-                            &mut transaction,
-                            exported.as_deref().unwrap_or_default(),
-                        )?;
-                        let done = work.run(&mut transaction, queue)?;
-                        transaction.commit()?;
-                        Ok(done)
-                    };
-                    let done = run().inspect_err(|_| queue.stop.store(true, Atomic::Relaxed))?;
-                    let mut gathered = gathered.lock().unwrap();
-                    done.into_iter().for_each(|d| gathered.add(d));
-                    Ok(())
+        if shard_count > 1 {
+            let range_sql = range_sql.unwrap();
+            let chunk = sids.len().div_ceil(shard_count);
+            let ranges: Vec<&[[u8; 16]]> = sids.chunks(chunk).collect();
+            let workers: Vec<_> = (1..options.jobs)
+                .map(|w| {
+                    let (work, queue, gathered, exported, sets) =
+                        (&work, &queue, &gathered, &exported, &sets);
+                    let my_sids = ranges.get(w).copied();
+                    scope.spawn(move || -> Result<Option<Printings>> {
+                        let run = || -> Result<(Option<Printings>, Vec<Done>)> {
+                            let mut client = db::connect(&options.db)?;
+                            let mut transaction = db::read_only(&mut client)?;
+                            db::share_snapshot(
+                                &mut transaction,
+                                exported.as_deref().unwrap_or_default(),
+                            )?;
+                            let shard = match my_sids {
+                                Some(slice) if !slice.is_empty() => Some(read_printings_shard(
+                                    &mut transaction,
+                                    range_sql,
+                                    slice,
+                                    sets,
+                                )?),
+                                _ => None,
+                            };
+                            let done = work.run(&mut transaction, queue)?;
+                            transaction.commit()?;
+                            Ok((shard, done))
+                        };
+                        let (shard, done) =
+                            run().inspect_err(|_| queue.stop.store(true, Atomic::Relaxed))?;
+                        let mut gathered = gathered.lock().unwrap();
+                        done.into_iter().for_each(|d| gathered.add(d));
+                        Ok(shard)
+                    })
                 })
-            })
-            .collect();
-        let printings = read_printings(&mut transaction, &plan, &sids, &sets);
-        if printings.is_err() {
-            queue.stop.store(true, Atomic::Relaxed);
+                .collect();
+            let first = read_printings_shard(&mut transaction, range_sql, ranges[0], &sets);
+            if first.is_err() {
+                queue.stop.store(true, Atomic::Relaxed);
+            }
+            let first_done = if first.is_ok() {
+                Some(work.run(&mut transaction, &queue))
+            } else {
+                None
+            };
+            let mut shards = Vec::with_capacity(ranges.len());
+            shards.push(first?);
+            if let Some(done) = first_done {
+                let done = done?;
+                let mut gathered = gathered.lock().unwrap();
+                done.into_iter().for_each(|d| gathered.add(d));
+            }
+            for worker in workers {
+                if let Some(shard) = worker
+                    .join()
+                    .map_err(|_| Error("a build connection panicked".into()))??
+                {
+                    shards.push(shard);
+                }
+            }
+            merge_printings(shards, sids.len())
+        } else {
+            let workers: Vec<_> = (1..options.jobs)
+                .map(|_| {
+                    let (work, queue, gathered, exported) = (&work, &queue, &gathered, &exported);
+                    scope.spawn(move || -> Result<()> {
+                        let run = || -> Result<Vec<Done>> {
+                            let mut client = db::connect(&options.db)?;
+                            let mut transaction = db::read_only(&mut client)?;
+                            db::share_snapshot(
+                                &mut transaction,
+                                exported.as_deref().unwrap_or_default(),
+                            )?;
+                            let done = work.run(&mut transaction, queue)?;
+                            transaction.commit()?;
+                            Ok(done)
+                        };
+                        let done =
+                            run().inspect_err(|_| queue.stop.store(true, Atomic::Relaxed))?;
+                        let mut gathered = gathered.lock().unwrap();
+                        done.into_iter().for_each(|d| gathered.add(d));
+                        Ok(())
+                    })
+                })
+                .collect();
+            let printings = read_printings(&mut transaction, &plan, &sids, &sets);
+            if printings.is_err() {
+                queue.stop.store(true, Atomic::Relaxed);
+            }
+            if options.jobs == 1 {
+                let done = work.run(&mut transaction, &queue)?;
+                let mut gathered = gathered.lock().unwrap();
+                done.into_iter().for_each(|d| gathered.add(d));
+            }
+            for worker in workers {
+                worker
+                    .join()
+                    .map_err(|_| Error("a build connection panicked".into()))??;
+            }
+            printings
         }
-        if options.jobs == 1 {
-            let done = work.run(&mut transaction, &queue)?;
-            let mut gathered = gathered.lock().unwrap();
-            done.into_iter().for_each(|d| gathered.add(d));
-        }
-        for worker in workers {
-            worker
-                .join()
-                .map_err(|_| Error("a build connection panicked".into()))??;
-        }
-        printings
     })?;
     let mut gathered = gathered.into_inner().unwrap();
     lap(&mut phases, "printings_and_queue");
@@ -181,7 +259,7 @@ pub fn build(options: &Options) -> Result<Report> {
         .stock
         .take()
         .ok_or_else(|| Error("the stock wasn't read".into()))?;
-    let assembled = assemble(printings, &sets, &mut gathered, tags)?;
+    let assembled = assemble(printings, &sets, &mut gathered, tags, &plan)?;
     let stock = stock.placed(&assembled.place)?;
     let mut meta = json!({
         "builtAtMs": built,

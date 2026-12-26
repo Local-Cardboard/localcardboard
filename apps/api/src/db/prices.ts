@@ -275,24 +275,33 @@ export function printingMarketPriceMeets(
 // printingMarketPrice on each printing reads. `among` lists the printings, when not all.
 export function joinableMarketPrice(
   printing: PrintingFinishes,
-  { finishes = PRINTING_PRICE_ORDER, among }: { finishes?: readonly Finish[]; among?: SQL },
-): { prices: SQL; price: SQL } {
-  const byFinish = finishes.map(
+  {
+    finishes = PRINTING_PRICE_ORDER,
+    among,
+    where,
+  }: { finishes?: readonly Finish[]; among?: SQL; where?: SQL },
+): { prices: SQL; price: SQL; byFinish: Record<Finish, SQL> } {
+  const aggregate = finishes.map(
     (finish) => sql`min(price) FILTER (WHERE finish = ${finish}) AS ${sql.identifier(finish)}`,
   );
-  const inOrder = finishes.map(
-    (finish) =>
-      sql`CASE WHEN ${finishListed(printing, sql`${finish}`)} THEN market.${sql.identifier(finish)} END`,
-  );
+  const finishSql = (finish: Finish) =>
+    sql`CASE WHEN ${finishListed(printing, sql`${finish}`)} THEN market.${sql.identifier(finish)} END`;
+  const inOrder = finishes.map(finishSql);
   const listed = among ? sql` AND scryfall_id IN (${among})` : sql``;
+  const extraWhere = where ? sql` AND ${where}` : sql``;
   return {
     prices: sql`(
-      SELECT scryfall_id, ${sql.join(byFinish, sql`, `)}
+      SELECT scryfall_id, ${sql.join(aggregate, sql`, `)}
       FROM card_price
-      WHERE provider = ${PROVIDER}${listed}
+      WHERE provider = ${PROVIDER}${listed}${extraWhere}
       GROUP BY scryfall_id
     ) AS market ON market.scryfall_id = ${printing.scryfallId}`,
     price: sql`COALESCE(${sql.join(inOrder, sql`, `)})`,
+    byFinish: {
+      nonfoil: finishSql("nonfoil"),
+      foil: finishSql("foil"),
+      etched: finishSql("etched"),
+    },
   };
 }
 

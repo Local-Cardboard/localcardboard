@@ -10,9 +10,8 @@ use crate::{Error, Result, bail};
 
 pub enum Task {
     Closed(usize),
-    Ranks,
     PrintCounts,
-    IllustrationCounts,
+    DigitalPrintings,
     Tags,
     CardTypes,
     Keywords,
@@ -20,7 +19,7 @@ pub enum Task {
 }
 
 pub struct ClosedBatch {
-    pub first: usize,
+    pub indices: Vec<usize>,
     pub truths: Vec<u64>,
     pub nulls: Vec<(usize, Vec<u64>)>,
 }
@@ -31,11 +30,16 @@ pub struct Ranks {
     pub artist: Vec<i32>,
 }
 
+pub struct DigitalPrinting {
+    pub card: Uuid,
+    pub set_code: String,
+    pub set_id: Option<Uuid>,
+}
+
 pub enum Done {
     Closed(ClosedBatch),
-    Ranks(Ranks),
     PrintCounts(Vec<(Uuid, Vec<i32>)>),
-    IllustrationCounts(Vec<(Uuid, i32)>),
+    DigitalPrintings(Vec<DigitalPrinting>),
     Tags(Vec<TagRow>),
     CardTypes(Vec<String>),
     Keywords(Vec<String>),
@@ -67,6 +71,7 @@ impl Queue {
 pub struct Work<'a> {
     pub plan: &'a Plan,
     pub sids: &'a [[u8; 16]],
+    pub sql_closed: &'a [usize],
     pub batch: usize,
 }
 
@@ -100,31 +105,6 @@ impl Work<'_> {
         let queries = &self.plan.queries;
         Ok(match task {
             Task::Closed(first) => self.closed(transaction, *first)?,
-            Task::Ranks => {
-                let n = self.sids.len();
-                let (mut name, mut setnum, mut artist) = (vec![0; n], vec![0; n], vec![-1; n]);
-                let mut at = None;
-                db::stream(
-                    transaction,
-                    "rank_cur",
-                    &queries.printing_ranks,
-                    ROW_BATCH,
-                    |row| {
-                        db::named_columns! { at in row => sid name_rank setnum_rank artist_rank }
-                        let i = self.place(row, sid)?;
-                        name[i] = db::get::<i64>(row, name_rank)? as u32;
-                        setnum[i] = db::get::<i64>(row, setnum_rank)? as u32;
-                        artist[i] =
-                            db::get::<Option<i64>>(row, artist_rank)?.map_or(-1, |r| r as i32);
-                        Ok(())
-                    },
-                )?;
-                Done::Ranks(Ranks {
-                    name,
-                    setnum,
-                    artist,
-                })
-            }
             Task::PrintCounts => Done::PrintCounts(
                 transaction
                     .query(&queries.print_counts, &[])?
@@ -132,13 +112,25 @@ impl Work<'_> {
                     .map(|row| Ok((db::get(row, 0)?, db::get(row, 1)?)))
                     .collect::<Result<_>>()?,
             ),
-            Task::IllustrationCounts => Done::IllustrationCounts(
-                transaction
-                    .query(&queries.illustration_counts, &[])?
-                    .iter()
-                    .map(|row| Ok((db::get(row, 0)?, db::get(row, 1)?)))
-                    .collect::<Result<_>>()?,
-            ),
+            Task::DigitalPrintings => {
+                let sql = queries
+                    .digital_printings
+                    .as_deref()
+                    .ok_or_else(|| Error("digital_printings query is missing".into()))?;
+                Done::DigitalPrintings(
+                    transaction
+                        .query(sql, &[])?
+                        .iter()
+                        .map(|row| {
+                            Ok(DigitalPrinting {
+                                card: db::get(row, 0)?,
+                                set_code: db::get(row, 1)?,
+                                set_id: db::get(row, 2)?,
+                            })
+                        })
+                        .collect::<Result<_>>()?,
+                )
+            }
             Task::Tags => Done::Tags(
                 transaction
                     .query(&queries.tags, &[])?
@@ -160,23 +152,23 @@ impl Work<'_> {
     }
 
     fn closed(&self, transaction: &mut Transaction<'_>, first: usize) -> Result<Done> {
-        let terms = &self.plan.terms[first..(first + self.batch).min(self.plan.terms.len())];
+        let indices = &self.sql_closed[first..(first + self.batch).min(self.sql_closed.len())];
         let words = self.words();
-        let conditions: Vec<String> = terms
+        let conditions: Vec<String> = indices
             .iter()
             .enumerate()
-            .map(|(j, term)| format!("({}) AS c{j}", term.sql))
+            .map(|(j, &term_idx)| format!("({}) AS c{j}", self.plan.terms[term_idx].sql))
             .collect();
         let sql = format!(
             "SELECT \"card_printing\".\"scryfall_id\" AS sid, {} FROM \"card_printing\"",
             conditions.join(", ")
         );
-        let mut truths = vec![0u64; terms.len() * words];
-        let mut nulls: Vec<Option<Vec<u64>>> = vec![None; terms.len()];
+        let mut truths = vec![0u64; indices.len() * words];
+        let mut nulls: Vec<Option<Vec<u64>>> = vec![None; indices.len()];
         let mut seen = 0;
         db::stream(transaction, "closed_cur", &sql, ROW_BATCH, |row| {
             let i = self.place(row, 0)?;
-            for j in 0..terms.len() {
+            for j in 0..indices.len() {
                 match db::get::<Option<bool>>(row, j + 1)? {
                     Some(true) => set_bit(&mut truths[j * words..], i),
                     Some(false) => {}
@@ -192,10 +184,10 @@ impl Work<'_> {
         let nulls = nulls
             .into_iter()
             .enumerate()
-            .filter_map(|(j, b)| Some((first + j, b?)))
+            .filter_map(|(j, b)| Some((indices[j], b?)))
             .collect();
         Ok(Done::Closed(ClosedBatch {
-            first,
+            indices: indices.to_vec(),
             truths,
             nulls,
         }))
@@ -213,9 +205,8 @@ pub fn texts(transaction: &mut Transaction<'_>, sql: &str) -> Result<Vec<String>
 #[derive(Default)]
 pub struct Gathered {
     pub closed: Vec<ClosedBatch>,
-    pub ranks: Option<Ranks>,
     pub print_counts: Vec<(Uuid, Vec<i32>)>,
-    pub illustration_counts: Vec<(Uuid, i32)>,
+    pub digital_printings: Option<Vec<DigitalPrinting>>,
     pub tags: Vec<TagRow>,
     pub card_types: Vec<String>,
     pub keywords: Vec<String>,
@@ -226,9 +217,8 @@ impl Gathered {
     pub fn add(&mut self, done: Done) {
         match done {
             Done::Closed(batch) => self.closed.push(batch),
-            Done::Ranks(ranks) => self.ranks = Some(ranks),
             Done::PrintCounts(rows) => self.print_counts = rows,
-            Done::IllustrationCounts(rows) => self.illustration_counts = rows,
+            Done::DigitalPrintings(rows) => self.digital_printings = Some(rows),
             Done::Tags(rows) => self.tags = rows,
             Done::CardTypes(rows) => self.card_types = rows,
             Done::Keywords(rows) => self.keywords = rows,
