@@ -23,10 +23,10 @@ const QUERY_TIMEOUT_SECONDS = 10;
 const MAIN_QUERY_TIMEOUT_SECONDS = 30;
 
 // Give each heavy workload a small pool so it can't take the connections other
-// requests need, especially shop links and clicks. We chose these sizes on the older
-// 2-CPU rehearsal box, where two busy connections could use both CPUs.
+// requests need, especially shop links and clicks. Cards match card-endpoint's SLOTS (4),
+// since each card read uses ~0.5-2 MiB of sort/CTE memory even for 881-printing cards.
 const POOL_SIZES = {
-  cards: 1,
+  cards: 4,
   deck: 2,
   search: 2,
   // Long searches, such as those with a pattern, have connections of their own.
