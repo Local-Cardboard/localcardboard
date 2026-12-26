@@ -14,18 +14,32 @@ async function render(params: Record<string, string> = {}) {
   return new Response(stream).text();
 }
 
-// What a player reads, with each element's text set apart.
-const text = (html: string) =>
-  html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ");
+// What a player reads, with each element's text set apart and React stream comments omitted.
+function text(html: string) {
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    if (html.startsWith("<!--", i)) {
+      const end = html.indexOf("-->", i + 4);
+      if (end < 0) break;
+      i = end + 3;
+    } else if (html[i] === "<") {
+      const end = html.indexOf(">", i + 1);
+      if (end < 0) break;
+      out += " ";
+      i = end + 1;
+    } else {
+      out += html[i++];
+    }
+  }
+  return out.replace(/\s+/g, " ");
+}
 
 // Each link's address and name.
 const linksIn = (html: string) =>
   [...html.matchAll(/<a href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map(([, href, name]) => ({
     to: new URL(href!.replaceAll("&amp;", "&"), "https://web.test"),
-    name: name!.replace(/<!--[\s\S]*?-->/g, ""),
+    name: text(name!).trim(),
   }));
 
 const requestHeaders = vi.hoisted(() => vi.fn<() => Promise<Headers>>());
