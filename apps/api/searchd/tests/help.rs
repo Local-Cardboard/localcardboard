@@ -17,8 +17,3 @@ fn help_names_the_database_setting_without_showing_its_value() {
         }
     }
 }
-
-#[test]
-fn deliberate_failure_to_prove_ci_blocks() {
-    assert_eq!(1, 2, "deliberate failure, reverted in the next commit");
-}
