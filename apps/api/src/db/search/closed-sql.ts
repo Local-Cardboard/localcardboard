@@ -1,7 +1,5 @@
-import { getColumns, sql, type SQL } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { nameAsMatched, phraseCaseFolded } from "@/db/fold";
-import { joinableMarketPrice } from "@/db/prices";
 import {
   cardKeyword,
   cardPrinting,
@@ -12,15 +10,15 @@ import {
   cardNameVkey,
   cardNameVocab,
   digitalPrinting,
-  exactNamesOf,
-  flavorNameOf,
   tag,
   tagging,
 } from "@/db/schema";
-import { cardKey, cardKeyOf, printingImagesJson, isShown } from "@/db/shown-printings";
+import { snapshotCardPricesQuery } from "@/db/prices";
+import { cardKey, cardKeyOf, isShown } from "@/db/shown-printings";
 import { snapshotShopsQuery, snapshotStockLinesQuery } from "@/db/stock";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
 import { landLists } from "@/lib/land-list-file";
+import { MOST_FACES } from "@/lib/scryfall/shapes";
 import { readSearch, type Term } from "@/lib/search/reader";
 import { KEY_KIND } from "@/lib/search/suggest-keys";
 import { canonicalValue, promoKinds, searchWords } from "@/lib/search/words";
@@ -34,10 +32,9 @@ import {
 } from "./card-printings";
 import { defaultPrinting } from "./representative";
 import { CLOSED_WORDS, closedKey } from "./daemon-ops";
-import { RESULT_KEYS, termCondition } from "./engine";
+import { termCondition } from "./engine";
 import { extraPrinting } from "./extras";
-import { frontStat, rarityPlace, universesBeyond } from "./sql-helpers";
-import { colourPlace } from "./order";
+import { frontStat, universesBeyond } from "./sql-helpers";
 import { illustrationCount } from "./printing-words";
 import { scryfallPreview } from "./printing-nicknames";
 import { wordRarity } from "./suggest-candidates";
@@ -234,39 +231,32 @@ function closedTerms(): { key: string; term: Term }[] {
   return [...terms].map(([key, term]) => ({ key, term }));
 }
 
-const flavor = flavorNameOf(cardPrinting);
 const day = (date: SQL) => sql`(${date} - DATE '1970-01-01')`;
-const elements = (json: SQL) =>
-  sql`CASE WHEN jsonb_typeof(${json}) = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(${json})) END`;
-
-// Decompresses card_printing.data once per row instead of about 20 times. OFFSET 0 is an
-// optimization fence that keeps scryfall_id order.
-const onePrinting = sql.join(
-  Object.values(getColumns(cardPrinting)).map((column) =>
-    column.name === "data"
-      ? sql`CASE WHEN jsonb_typeof(${column}) = 'object' THEN ${column} || '{}'::jsonb ELSE ${column} END AS data`
-      : sql`${column}`,
-  ),
-  sql`, `,
-);
-const printingRows = sql`(SELECT ${onePrinting} FROM ${cardPrinting}
-  ORDER BY ${cardPrinting.scryfallId} OFFSET 0) AS ${cardPrinting}`;
+const flavorPresent = sql`${cardPrinting.presentFields} @> ARRAY['flavor_name']::text[]`;
+const faceFieldArray = (field: string) => {
+  const items = Array.from({ length: MOST_FACES }, (_, number) => {
+    const face = sql.raw(String(number));
+    return sql`d.card_faces->${face}->>${sql.raw(`'${field}'`)}`;
+  });
+  return sql`ARRAY[${sql.join(items, sql`, `)}]`;
+};
+const sameFaceIllus = sql`CASE
+  WHEN cardinality(${cardPrinting.illustrationIds}) = 1 AND ${cardPrinting.name} LIKE '% // %'
+  THEN COALESCE(d.card_faces->0->>'illustration_id' = d.card_faces->1->>'illustration_id', false)
+  ELSE false END`;
 
 const STANDARD_BACK = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
 
-// Pre-aggregates card_price once per printing instead of 6 correlated card_price_pkey
-// lookups per printing (~390x fewer buffer hits).
-function buildPrintingsQuery(range?: { printingWhere: SQL; priceWhere: SQL }): SQL {
-  const rowsQuery = range
-    ? sql`(SELECT ${onePrinting} FROM ${cardPrinting}
-        WHERE ${range.printingWhere} ORDER BY ${cardPrinting.scryfallId} OFFSET 0) AS ${cardPrinting}`
-    : printingRows;
-  const market = joinableMarketPrice(cardPrinting, range ? { where: range.priceWhere } : {});
-
-  return sql`SELECT ${cardPrinting.scryfallId} AS sid,
+// Unordered single-detoast scan over card_printing. `lcb-search build` splits large tables
+// across workers by appending a `ctid` heap-page range filter (`WHERE "card_printing"."ctid" ...`)
+// and computes market prices, printing images JSON, JSONB array extraction, and name/flavor
+// folding in Rust.
+const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   ${cardPrinting.oracleId} IS NULL AS oracle_null, ${cardKey} AS card, (${isShown}) IS TRUE AS shown,
   ${cardPrinting.name} AS name,
-  ${printingImagesJson}::text AS printing_images,
+  (d.image_uris->>'grid' IS NOT NULL) AS img_is_card,
+  CASE WHEN d.image_uris->>'grid' IS NOT NULL THEN d.image_uris
+    ELSE NULLIF(d.card_faces, 'null'::jsonb) END::text AS img_or_faces,
   ${cardPrinting.setCode} AS set_code, ${cardPrinting.setId} AS set_id,
   ${cardPrinting.collectorNumber} AS collector_number,
   ${day(sql`${cardPrinting.releasedAt}`)} AS released_day,
@@ -274,39 +264,36 @@ function buildPrintingsQuery(range?: { printingWhere: SQL; priceWhere: SQL }): S
   extract(year FROM ${cardPrinting.releasedAt})::int AS year,
   ${cardPrinting.lang} AS lang, ${cardPrinting.promo} AS promo, ${cardPrinting.rarity} AS rarity,
   ${cardPrinting.edhrecRank} AS edhrec, ${cardPrinting.pennyRank} AS penny,
-  (${rarityPlace(sql`${cardPrinting.rarity}`)})::int AS rarity_place,
   (${defaultPrinting}) IS TRUE AS is_default, (${universesBeyond}) AS ub,
-  (${market.price})::text AS price,
-  (${market.byFinish.nonfoil})::text AS price_nonfoil,
-  (${market.byFinish.foil})::text AS price_foil,
-  (${market.byFinish.etched})::text AS price_etched,
+  ${cardPrinting.finishes}::text AS finishes_json,
   ${cardPrinting.faceManaValue}[1]::text AS mv1,
   ${frontStat(cardPrinting.facePower)}::text AS power,
   ${frontStat(cardPrinting.faceToughness)}::text AS toughness,
-  (${colourPlace})::int AS colour_place, ${RESULT_KEYS.art} AS art_key,
+  ${sameFaceIllus} AS same_face_illus,
   (${extraPrinting}) IS TRUE AS extra,
   ${cardPrinting.typeLine} AS type_line,
   ${cardPrinting.faceOracleText} AS f_oracle, ${cardPrinting.faceFullOracleText} AS f_full,
   ${cardPrinting.faceTildeOracleText} AS f_tilde, ${cardPrinting.faceTildeFullOracleText} AS f_tilde_full,
   ${cardPrinting.faceFlavorText} AS f_flavor,
-  coalesce(${cardPrinting.data}->'card_faces'->0->>'flavor_text', ${cardPrinting.data}->>'flavor_text') AS front_flavor,
+  coalesce(d.card_faces->0->>'flavor_text', d.flavor_text) AS front_flavor,
   ${cardPrinting.layout} AS layout, ${cardPrinting.foldedKeywords} AS folded_keywords,
   ${cardPrinting.foldedArtist} AS folded_artist, ${cardPrinting.artistCount}::int AS artist_count,
   ${cardPrinting.watermarks} AS watermarks, ${cardPrinting.borderColor} AS border,
-  ${cardPrinting.faceColors}::text[] AS face_colors,
+  ${cardPrinting.faceColors} AS face_colors,
   ${cardPrinting.colorIdentity}::int AS color_identity, ${cardPrinting.producedMana}::int AS produced_mana,
   ${cardPrinting.faceManaValue}::text[] AS f_mv, ${cardPrinting.facePower}::text[] AS f_pow,
   ${cardPrinting.faceToughness}::text[] AS f_tou, ${cardPrinting.faceLoyalty}::text[] AS f_loy,
-  ${elements(sql`${cardPrinting.faceManaCost}`)} AS f_cost,
-  ${elements(sql`${cardPrinting.permanentManaCost}`)} AS f_perm_cost,
-  ${elements(sql`${cardPrinting.games}`)} AS games,
+  ${cardPrinting.faceManaCost}::text AS f_cost_json,
+  ${cardPrinting.permanentManaCost}::text AS f_perm_cost_json,
+  ${cardPrinting.games}::text AS games_json,
   ${cardPrinting.illustrationIds} AS illus,
-  ${exactNamesOf(cardPrinting)} AS exact_names,
-  (${flavor.present}) AS flavor_present, ${flavor.folded} AS flavor_folded,
-  ${nameAsMatched(sql`${cardPrinting.name}`)} AS name_matched,
-  ${nameAsMatched(flavor.whole)} AS flavor_whole_matched,
-  ${phraseCaseFolded(sql`${cardPrinting.name}`)} AS name_phrase,
-  ${phraseCaseFolded(flavor.front)} AS flavor_front_phrase,
+  (${flavorPresent}) AS flavor_present,
+  d.flavor_name AS own_flavor_name,
+  CASE WHEN jsonb_typeof(d.card_faces) = 'array'
+    AND (${flavorPresent} OR d.card_faces->0 ? 'flavor_name')
+    THEN ${faceFieldArray("flavor_name")} END AS face_flavor_names,
+  CASE WHEN ${cardPrinting.name} LIKE '% // % // %' AND jsonb_typeof(d.card_faces) = 'array'
+    THEN ${faceFieldArray("name")} END AS face_names,
   ${cardPrinting.foldedName} AS folded_name,
   ${cardPrinting.frame} AS frame,
   ${cardPrinting.securityStamp} AS security_stamp,
@@ -334,19 +321,17 @@ function buildPrintingsQuery(range?: { printingWhere: SQL; priceWhere: SQL }): S
     | ((${cardPrinting.finishes} ? 'etched')::int << 14)
     | ((CASE WHEN cardinality(${cardPrinting.faceFlavorText}) = 0 THEN false
         WHEN cardinality(${cardPrinting.faceFullOracleText}) <> 1 OR ${cardPrinting.name} LIKE '% // %'
-          THEN (COALESCE(${cardPrinting.data}->'card_faces'->0, ${cardPrinting.data})->>'flavor_text') IS NOT NULL
+          THEN (CASE WHEN d.card_faces->0 IS NOT NULL THEN d.card_faces->0->>'flavor_text'
+            ELSE d.flavor_text END) IS NOT NULL
         ELSE ${cardPrinting.faceFlavorText}[1] IS NOT NULL END)::int << 15)
   ) AS flags
-FROM ${rowsQuery} LEFT JOIN ${market.prices} ORDER BY ${cardPrinting.scryfallId}`;
-}
-
-const printings = buildPrintingsQuery();
-// Sharded printings query for --jobs > 1: searchd substitutes __LO__ and __HI__ with validated
-// scryfall_id UUIDs so each worker streams its primary-key range in parallel.
-const printingsRange = buildPrintingsQuery({
-  printingWhere: sql`${cardPrinting.scryfallId} >= '__LO__'::uuid AND ${cardPrinting.scryfallId} <= '__HI__'::uuid`,
-  priceWhere: sql`scryfall_id >= '__LO__'::uuid AND scryfall_id <= '__HI__'::uuid`,
-});
+FROM ${cardPrinting}
+CROSS JOIN LATERAL jsonb_to_record(${cardPrinting.data}) AS d(
+  image_uris jsonb,
+  card_faces jsonb,
+  flavor_text text,
+  flavor_name text
+)`;
 
 const printingRanks = sql`SELECT ${cardPrinting.scryfallId} AS sid,
   dense_rank() OVER (ORDER BY ${cardPrinting.foldedName} COLLATE "C", ${cardPrinting.name} COLLATE "C") AS name_rank,
@@ -400,6 +385,7 @@ const digitalCard = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfall
 const queries = {
   printingIds: sql`SELECT ${cardPrinting.scryfallId} AS sid FROM ${cardPrinting} ORDER BY 1`,
   printings,
+  cardPrices: snapshotCardPricesQuery,
   printingRanks,
   sets,
   printCounts: sql`SELECT counts.card, counts.total AS counts FROM ${everyGameCounts} AS counts`,
@@ -448,8 +434,6 @@ export function snapshotPlan() {
       sql: text(termCondition(term, "printing", context)),
       ...(isNativeClosedKey(key, landNicknames) && { native: true }),
     })),
-    // Emitted after `queries` and `terms` so callers spying on SQL.toQuery order stay aligned.
-    printingsRange: text(printingsRange),
   };
 }
 

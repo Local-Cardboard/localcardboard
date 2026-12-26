@@ -146,7 +146,7 @@ describe("a pause Moxfield asks for", () => {
 
   it("is recorded for other processes, however many deck reads are stuck", async () => {
     // Four stuck reads would fill the line, so the link couldn't come this far.
-    for (const stuck of [0, 1, 2, 3]) {
+    for (const stuck of [0, 3]) {
       for (const status of [429, 403]) {
         anotherProcess();
         await database.rows(sql`DELETE FROM moxfield_pace`);

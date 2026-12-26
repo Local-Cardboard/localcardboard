@@ -13,7 +13,7 @@ import type { Ruling } from "@/lib/contract";
 import { gzipLines } from "@/lib/gzip-lines";
 import { withDownloadFolder, type HttpClient } from "@/lib/http-client";
 import { fileName, OddRecordList, type OddRecord } from "@/lib/odd-records";
-import { describeProblem, unstorableText } from "@/lib/parse";
+import { describeProblem, hasUnpairedSurrogate, unstorableText } from "@/lib/parse";
 import { fetchBulkListing } from "./api";
 import { isScryfallId, scryfallId, type BulkListing } from "./shapes";
 
@@ -30,20 +30,80 @@ const rulingLine = z
     ruling: { publishedAt: published_at, source, text: comment } satisfies Ruling,
   }));
 
-function readRuling(line: string): z.infer<typeof rulingLine> | { id?: string; problem: string } {
+const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const SURROGATE_CODE_UNIT = /[\ud800-\udfff]/;
+const DAYS_IN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function isIsoDate(value: string): boolean {
+  if (value.length !== 10 || value.charCodeAt(4) !== 45 || value.charCodeAt(7) !== 45) return false;
+  const y0 = value.charCodeAt(0) - 48;
+  const y1 = value.charCodeAt(1) - 48;
+  const y2 = value.charCodeAt(2) - 48;
+  const y3 = value.charCodeAt(3) - 48;
+  const m0 = value.charCodeAt(5) - 48;
+  const m1 = value.charCodeAt(6) - 48;
+  const d0 = value.charCodeAt(8) - 48;
+  const d1 = value.charCodeAt(9) - 48;
+  if ((y0 | y1 | y2 | y3 | m0 | m1 | d0 | d1) < 0) return false;
+  if (y0 > 9 || y1 > 9 || y2 > 9 || y3 > 9 || m0 > 9 || m1 > 9 || d0 > 9 || d1 > 9) return false;
+  const month = m0 * 10 + m1;
+  if (month < 1 || month > 12) return false;
+  const day = d0 * 10 + d1;
+  if (day < 1) return false;
+  if (month === 2) {
+    const year = y0 * 1000 + y1 * 100 + y2 * 10 + y3;
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    return day <= (leap ? 29 : 28);
+  }
+  return day <= DAYS_IN_MONTH[month]!;
+}
+
+type ReadRuling = { oracleId: string; json: string } | { id?: string; problem: string };
+
+function readRuling(line: string): ReadRuling {
   let value: unknown;
   try {
     value = JSON.parse(line);
   } catch {
     return { problem: "not valid JSON" };
   }
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const {
+      object,
+      oracle_id: oracleId,
+      source,
+      published_at: publishedAt,
+      comment,
+    } = value as Record<string, unknown>;
+    if (
+      object === "ruling" &&
+      typeof oracleId === "string" &&
+      oracleId.length === 36 &&
+      GUID.test(oracleId) &&
+      (source === "wotc" || source === "scryfall") &&
+      typeof publishedAt === "string" &&
+      isIsoDate(publishedAt) &&
+      typeof comment === "string" &&
+      comment.length > 0 &&
+      comment.indexOf("\0") === -1 &&
+      (!SURROGATE_CODE_UNIT.test(comment) || !hasUnpairedSurrogate(comment))
+    ) {
+      return {
+        oracleId,
+        json: `{"publishedAt":"${publishedAt}","source":"${source}","text":${JSON.stringify(comment)}}`,
+      };
+    }
+  }
   const result = rulingLine.safeParse(value);
-  const problem = result.success
-    ? unstorableText(result.data.ruling)
-    : describeProblem(result.error);
-  if (result.success && !problem) return result.data;
+  if (result.success) {
+    const json = JSON.stringify(result.data.ruling);
+    const problem = unstorableText(result.data.ruling, json);
+    if (!problem) return { oracleId: result.data.oracleId, json };
+    const id = (value as { oracle_id?: unknown } | null)?.oracle_id;
+    return { ...(isScryfallId(id) && { id }), problem };
+  }
   const id = (value as { oracle_id?: unknown } | null)?.oracle_id;
-  return { ...(isScryfallId(id) && { id }), problem: problem! };
+  return { ...(isScryfallId(id) && { id }), problem: describeProblem(result.error) };
 }
 
 type Reading = { rulings: number; oddRecords: readonly OddRecord[] };
@@ -69,7 +129,7 @@ function rulingReader(client: HttpClient) {
         continue;
       }
       rulings += 1;
-      yield [number, read.oracleId, JSON.stringify(read.ruling)];
+      yield [number, read.oracleId, read.json];
     }
     if (rulings === 0) {
       throw new Error(`${file} holds no rulings, so Scryfall may have changed the format`);

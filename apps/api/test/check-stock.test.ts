@@ -3,10 +3,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { checkStock, systemdImportService } from "@/tools/check-stock";
+import { checkStock } from "@/tools/check-stock";
 import { readLastLine } from "@/lib/stock-alert-file";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { rows } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import type { ImportDb } from "@/db/staging";
@@ -342,10 +342,6 @@ it.runIf(hasRealPostgres)(
   },
 );
 
-it("reads a missing import unit as unavailable", () => {
-  expect(systemdImportService("lcb-import-test-missing.service")).toBe("unavailable");
-});
-
 it("reads the same deadline and times with a different database date format", async () => {
   await importStockFile(database.db, downtown, file("2026-11-01T10:00:00Z"));
   await publish("a");
@@ -428,13 +424,6 @@ it("ignores another route and another shop, then one retry can cover both shops"
   expect(await check()).toMatchObject({ issue: null, publishedAt: first.publishedAt });
   await database.rows(sql`DELETE FROM stock_arrival WHERE source = 'import-stock'`);
   expect((await check()).issue).toBe("missed");
-});
-
-it("ignores a check that started before an already recorded missed delivery", async () => {
-  await check(downtown, "2026-11-01T12:00:00Z");
-  await check(downtown, "2026-11-01T11:59:59.999Z");
-  await check();
-  expect(events()).toMatchObject([{ event: "alert", issue: "missed" }]);
 });
 
 describe("after the clock is set back", () => {

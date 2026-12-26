@@ -102,16 +102,20 @@ impl Strings {
         self.0.get(id)
     }
 
-    pub fn intern_bytes(&mut self, bytes: &[u8]) -> i32 {
-        self.0.intern(bytes) as i32
-    }
-
     pub fn intern(&mut self, text: &str) -> i32 {
         self.0.intern(text.as_bytes()) as i32
     }
 
+    pub fn intern_bytes(&mut self, bytes: &[u8]) -> i32 {
+        self.0.intern(bytes) as i32
+    }
+
     pub fn opt(&mut self, text: Option<&str>) -> i32 {
         text.map_or(-1, |text| self.intern(text))
+    }
+
+    pub fn into_parts(self) -> (Vec<u8>, Vec<u32>) {
+        self.0.into_parts()
     }
 
     pub fn sorted(self) -> (Vec<u8>, Vec<u32>, Vec<u32>) {

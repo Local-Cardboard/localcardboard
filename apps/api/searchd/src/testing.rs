@@ -200,11 +200,18 @@ pub fn open(mut card: CardSections, mut stock: StockSections) -> (TempDir, Loade
         ..Counts::default()
     };
     let shops = vec![true; stock.shop_id.len()];
+    let sets = card
+        .p_own_set
+        .iter()
+        .copied()
+        .max()
+        .map_or(0, |m| (m + 1).max(0) as usize);
     let generation = Generation::named(1);
     let meta = json!({
         "generation": generation,
         "closedKeys": [],
         "shops": { "slug": shops, "arrived": shops },
+        "sets": { "code": vec!["s"; sets] },
     });
     let dir = TempDir::new();
     let path = dir.join("snapshot.bin");

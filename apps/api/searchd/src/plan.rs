@@ -16,8 +16,6 @@ pub struct Plan {
     pub terms: Vec<Term>,
     #[serde(default)]
     pub land_lists: HashMap<String, Vec<String>>,
-    #[serde(default)]
-    pub printings_range: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -25,6 +23,7 @@ pub struct Plan {
 pub struct Queries {
     pub printing_ids: String,
     pub printings: String,
+    pub card_prices: String,
     pub printing_ranks: String,
     pub sets: String,
     pub print_counts: String,

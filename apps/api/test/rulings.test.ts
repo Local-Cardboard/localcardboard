@@ -132,6 +132,19 @@ describe("rulings", () => {
     expect(await load()).toMatchObject({ status: "succeeded", counts: { cardsChanged: 20 } });
   });
 
+  it("counts staged rulings accurately when legacy duplicates meet an odd line", async () => {
+    const { load, nextDay } = fakeRulings([line(BOLT, "2024-01-01", "Bolt."), ...others(20)]);
+    await load();
+    await database.rows(sql`UPDATE card_rulings SET rulings = rulings || rulings`);
+    // BOLT has an odd line so it keeps its stored (duplicated) row in scryfall_ruling_staged,
+    // while the other 20 cards come deduplicated from the file.
+    nextDay([line(BOLT, "someday", "Bad date."), ...others(20)]);
+    expect(await load()).toMatchObject({
+      status: "succeeded",
+      counts: { cards: 21, cardsChanged: 20, oddRecords: [{ id: BOLT }] },
+    });
+  });
+
   it("reads a ruling that holds a line or paragraph separator as it is", async () => {
     await loadPrintings(database, [syntheticPrinting(1)]);
     const text = "One.\u2028Two.\u2029Three.";
@@ -213,19 +226,40 @@ describe("rulings", () => {
       line(BOLT, "2024-01-01", "From elsewhere.", "judge"),
       line(BOLT, "2024-01-01", "Half a pair \ud83c."),
       "{",
+      line(BOLT, "2023-02-29", "Not a leap year."),
+      line(BOLT, "1900-02-29", "Century non-leap year."),
+      line(BOLT, "2024-04-31", "April has 30 days."),
+      line(BOLT, "2024-01-01", "Contains a \0 NUL byte."),
     ];
-    const { load, nextDay } = fakeRulings([...odd, line(BOLT, "2024-01-01", "Fine.")]);
+    const valid = [
+      line(PLAIN, "2024-02-29", 'Quotes "here", slash \\ and newline\nplus \u{1d7d9}.'),
+      line(PLAIN, "2000-02-29", "Century leap year."),
+    ];
+    const { load, nextDay } = fakeRulings([...odd, ...valid]);
     const { status, counts } = await load();
     expect(status).toBe("succeeded");
     expect(counts).toMatchObject({
-      rulings: 1,
+      rulings: 2,
       oddRecords: [
         { line: 1, id: BOLT, problem: expect.stringContaining("published_at") },
         { line: 2, id: BOLT, problem: expect.stringContaining("source") },
         { line: 3, id: BOLT, problem: expect.stringContaining("can't store") },
         { line: 4, problem: "not valid JSON" },
+        { line: 5, id: BOLT, problem: expect.stringContaining("published_at") },
+        { line: 6, id: BOLT, problem: expect.stringContaining("published_at") },
+        { line: 7, id: BOLT, problem: expect.stringContaining("published_at") },
+        { line: 8, id: BOLT, problem: expect.stringContaining("can't store") },
       ],
     });
+    await loadPrintings(database, [syntheticPrinting(2, { name: "Plain Card", oracle_id: PLAIN })]);
+    expect(await rulingsOf(PLAIN)).toEqual([
+      { publishedAt: "2000-02-29", source: "wotc", text: "Century leap year." },
+      {
+        publishedAt: "2024-02-29",
+        source: "wotc",
+        text: 'Quotes "here", slash \\ and newline\nplus \u{1d7d9}.',
+      },
+    ]);
     nextDay([`[${line(BOLT, "2024-01-01", "Fine.")}]`]);
     expect(await load()).toMatchObject({
       status: "failed",

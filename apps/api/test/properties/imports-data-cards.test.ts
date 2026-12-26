@@ -502,8 +502,8 @@ describe("loading a card file", () => {
           return plan["Local Hit Blocks"] + plan["Local Read Blocks"];
         };
         const db = watchingSave(async (statement, _, ask) => {
-          if (!textOf(statement).includes("INSERT INTO card_printing")) return;
-          const once = sql`SELECT length((data - '{}'::text[])::text) FROM scryfall_printing_staging`;
+          if (!textOf(statement).includes("INSERT INTO card_printing (")) return;
+          const once = sql`SELECT length((data - '{}'::text[])::text) FROM scryfall_changed_printings`;
           blocks.push(await localBlocks(once, ask), await localBlocks(statement, ask));
         });
         const outcome = await importScryfall({ db, client: clientFor(quickScryfall({ lines })) });

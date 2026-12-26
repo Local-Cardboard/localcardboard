@@ -95,6 +95,7 @@ export const NOTHING_FOUND = [
       {
         place: 0,
         card_key: null,
+        printing_id: null,
         by_id: null,
         by_digital: null,
         shown_name: null,

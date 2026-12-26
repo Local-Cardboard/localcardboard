@@ -167,7 +167,9 @@ impl SmallInterner {
     }
 }
 
-/// Temporary per-printing data read during `read_printings` and dropped after assembly.
+/// Per-printing data that only the closed terms and print counts read. Each
+/// `read_printing_chunk` fills its own in chunk order, `merge_printings` puts them in
+/// snapshot order, and `assemble` drops the result.
 #[derive(Default)]
 pub struct ExtraPrintingData {
     pub present: bool,
@@ -268,7 +270,7 @@ impl ExtraPrintingData {
                 let id = self.promos.intern(item);
                 self.promo_items.push(id);
                 if is_ff_promo(item) {
-                    set_bit(&mut self.has_ff_promo, i);
+                    grow_and_set(&mut self.has_ff_promo, i);
                 }
             });
         }
@@ -295,7 +297,9 @@ impl ExtraPrintingData {
                             restricted |= bit;
                         }
                         "banned" => banned |= bit,
-                        "not_legal" if k == "vintage" => set_bit(&mut self.vintage_not_legal, i),
+                        "not_legal" if k == "vintage" => {
+                            grow_and_set(&mut self.vintage_not_legal, i);
+                        }
                         _ => {}
                     }
                 }
@@ -307,68 +311,72 @@ impl ExtraPrintingData {
         Ok(())
     }
 
-    pub fn merge_from(&mut self, other: &ExtraPrintingData, base_i: usize) {
-        if !other.present {
-            return;
-        }
-        let frame_map: Vec<u16> = other
-            .frames
-            .names
-            .iter()
-            .map(|s| self.frames.intern(s))
-            .collect();
-        let stamp_map: Vec<u16> = other
-            .stamps
-            .names
-            .iter()
-            .map(|s| self.stamps.intern(s))
-            .collect();
-        let promo_map: Vec<u16> = other
-            .promos
-            .names
-            .iter()
-            .map(|s| self.promos.intern(s))
-            .collect();
-
-        let count = other.flags.len();
-        self.flags.extend_from_slice(&other.flags);
-        self.frame
-            .extend(other.frame.iter().map(|&id| frame_map[id as usize]));
-        self.security_stamp
-            .extend(other.security_stamp.iter().map(|&id| {
-                if id == u16::MAX {
-                    u16::MAX
-                } else {
-                    stamp_map[id as usize]
-                }
-            }));
-        self.meld_role.extend_from_slice(&other.meld_role);
-        self.face_layouts.extend_from_slice(&other.face_layouts);
-        self.frame_effects.extend_from_slice(&other.frame_effects);
-        self.present_fields.extend_from_slice(&other.present_fields);
-        self.legalities_legal
-            .extend_from_slice(&other.legalities_legal);
-        self.legalities_banned
-            .extend_from_slice(&other.legalities_banned);
-        self.legalities_restricted
-            .extend_from_slice(&other.legalities_restricted);
-        for i in 0..count {
-            let from = other.promo_off[i] as usize;
-            let to = other.promo_off[i + 1] as usize;
-            self.promo_items.extend(
-                other.promo_items[from..to]
-                    .iter()
-                    .map(|&id| promo_map[id as usize]),
-            );
-            self.promo_off.push(self.promo_items.len() as u32);
-            if get(&other.has_ff_promo, i) {
-                set_bit(&mut self.has_ff_promo, base_i + i);
-            }
-            if get(&other.vintage_not_legal, i) {
-                set_bit(&mut self.vintage_not_legal, base_i + i);
-            }
+    /// Maps a chunk's frame, stamp and promo IDs to this merged data's own.
+    pub fn maps_from(&mut self, chunk: &ExtraPrintingData) -> ExtraMaps {
+        let map = |into: &mut SmallInterner, from: &SmallInterner| -> Vec<u16> {
+            from.names.iter().map(|name| into.intern(name)).collect()
+        };
+        ExtraMaps {
+            frames: map(&mut self.frames, &chunk.frames),
+            stamps: map(&mut self.stamps, &chunk.stamps),
+            promos: map(&mut self.promos, &chunk.promos),
         }
     }
+
+    /// Appends row `ri` of `chunk` as printing `i`. `merge_printings` calls it in snapshot
+    /// order, so `i` is always the number of rows already here.
+    pub fn push_from(&mut self, chunk: &ExtraPrintingData, maps: &ExtraMaps, ri: usize, i: usize) {
+        debug_assert_eq!(self.flags.len(), i);
+        self.flags.push(chunk.flags[ri]);
+        self.frame.push(maps.frames[chunk.frame[ri] as usize]);
+        let stamp = chunk.security_stamp[ri];
+        self.security_stamp.push(if stamp == u16::MAX {
+            u16::MAX
+        } else {
+            maps.stamps[stamp as usize]
+        });
+        self.meld_role.push(chunk.meld_role[ri]);
+        self.face_layouts.push(chunk.face_layouts[ri]);
+        self.frame_effects.push(chunk.frame_effects[ri]);
+        self.present_fields.push(chunk.present_fields[ri]);
+        self.legalities_legal.push(chunk.legalities_legal[ri]);
+        self.legalities_banned.push(chunk.legalities_banned[ri]);
+        self.legalities_restricted
+            .push(chunk.legalities_restricted[ri]);
+        let from = chunk.promo_off[ri] as usize;
+        let to = chunk.promo_off[ri + 1] as usize;
+        self.promo_items.extend(
+            chunk.promo_items[from..to]
+                .iter()
+                .map(|&id| maps.promos[id as usize]),
+        );
+        self.promo_off.push(self.promo_items.len() as u32);
+        if bit_or_unset(&chunk.has_ff_promo, ri) {
+            grow_and_set(&mut self.has_ff_promo, i);
+        }
+        if bit_or_unset(&chunk.vintage_not_legal, ri) {
+            grow_and_set(&mut self.vintage_not_legal, i);
+        }
+    }
+}
+
+/// How one chunk's small string IDs map into the merged `ExtraPrintingData`.
+pub struct ExtraMaps {
+    frames: Vec<u16>,
+    stamps: Vec<u16>,
+    promos: Vec<u16>,
+}
+
+fn grow_and_set(bits: &mut Vec<u64>, i: usize) {
+    if bits.len() <= i / 64 {
+        bits.resize(i / 64 + 1, 0);
+    }
+    set_bit(bits, i);
+}
+
+fn bit_or_unset(bits: &[u64], i: usize) -> bool {
+    bits.get(i / 64)
+        .is_some_and(|word| word >> (i % 64) & 1 == 1)
 }
 
 fn format_bit(name: &str) -> Option<u32> {
@@ -629,7 +637,7 @@ pub fn compute_ranks(c: &CardSections, str_bytes: &[u8], str_off: &[u32]) -> Ran
 }
 
 /// Computes `card_illustrations` from already-loaded `printings`, matching `illustrationCounts`.
-pub fn compute_illustration_counts(c: &mut CardSections) {
+pub fn compute_illustration_counts(c: &CardSections, card_illustrations: &mut [i32]) {
     let n = c.p_sid.len();
     let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(n);
     for i in 0..n {
@@ -645,14 +653,24 @@ pub fn compute_illustration_counts(c: &mut CardSections) {
     pairs.sort_unstable();
     pairs.dedup();
     for (card, _) in pairs {
-        c.card_illustrations[card as usize] += 1;
+        card_illustrations[card as usize] += 1;
     }
+}
+
+/// Each card's counts, one slot per card, all zero going in.
+pub struct PrintCounts<'a> {
+    pub prints: &'a mut [i32],
+    pub paper_prints: &'a mut [i32],
+    pub sets: &'a mut [i32],
+    pub paper_sets: &'a mut [i32],
 }
 
 /// Computes `card_prints`, `card_paper_prints`, `card_sets`, `card_paper_sets` from
 /// already-loaded `printings` + the small `digital_printing` table.
+#[allow(clippy::too_many_arguments)]
 pub fn compute_print_counts(
-    c: &mut CardSections,
+    c: &CardSections,
+    counts: &mut PrintCounts<'_>,
     str_bytes: &[u8],
     str_off: &[u32],
     sets: &Sets,
@@ -668,8 +686,8 @@ pub fn compute_print_counts(
             continue;
         }
         let card = c.p_card[i];
-        c.card_prints[card as usize] += 1;
-        c.card_paper_prints[card as usize] += 1;
+        counts.prints[card as usize] += 1;
+        counts.paper_prints[card as usize] += 1;
         let code = c.p_set_code[i];
         if code >= 0 {
             set_pairs.push((card, code as u32, true));
@@ -697,9 +715,9 @@ pub fn compute_print_counts(
                     .get(dp.set_code.as_str())
                     .is_some_and(|&s| sets.current[s]),
             };
-            c.card_prints[card as usize] += 1;
+            counts.prints[card as usize] += 1;
             if paper {
-                c.card_paper_prints[card as usize] += 1;
+                counts.paper_prints[card as usize] += 1;
             }
             let code_id = if let Some(id) = pool_find(str_off, str_bytes, dp.set_code.as_bytes()) {
                 id as u32
@@ -718,9 +736,9 @@ pub fn compute_print_counts(
     for (card, code, paper) in set_pairs {
         if prev != Some((card, code)) {
             prev = Some((card, code));
-            c.card_sets[card as usize] += 1;
+            counts.sets[card as usize] += 1;
             if paper {
-                c.card_paper_sets[card as usize] += 1;
+                counts.paper_sets[card as usize] += 1;
             }
         }
     }
