@@ -532,7 +532,7 @@ jobs:
 
   # Vitest picks each shard's files by the hash of their path. The shards pick their own checks
   # rather than wait for another job to, as they take longest. Four at a time on 4 CPUs, one
-  # test file for each. The slowest file takes 30 s, so a fifth shard would save little.
+  # test file for each. The slowest file takes about 21 s.
   test:
     name: Tests (${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: tree-check
