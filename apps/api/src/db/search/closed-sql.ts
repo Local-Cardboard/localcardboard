@@ -9,17 +9,19 @@ import {
   cardNameMwkey,
   cardNameVkey,
   cardNameVocab,
+  digitalPrinting,
   tag,
   tagging,
 } from "@/db/schema";
 import { snapshotCardPricesQuery } from "@/db/prices";
-import { cardKey, isShown } from "@/db/shown-printings";
+import { cardKey, cardKeyOf, isShown } from "@/db/shown-printings";
 import { snapshotShopsQuery, snapshotStockLinesQuery } from "@/db/stock";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
+import { landLists } from "@/lib/land-list-file";
 import { MOST_FACES } from "@/lib/scryfall/shapes";
 import { readSearch, type Term } from "@/lib/search/reader";
 import { KEY_KIND } from "@/lib/search/suggest-keys";
-import { canonicalValue, searchWords } from "@/lib/search/words";
+import { canonicalValue, promoKinds, searchWords } from "@/lib/search/words";
 import {
   cardTotals,
   everyGameTotals,
@@ -34,10 +36,145 @@ import { termCondition } from "./engine";
 import { extraPrinting } from "./extras";
 import { frontStat, universesBeyond } from "./sql-helpers";
 import { illustrationCount } from "./printing-words";
+import { scryfallPreview } from "./printing-nicknames";
 import { wordRarity } from "./suggest-candidates";
-import { heldAlone, setHasPrinting, squashedName } from "./set-lookup";
+import { squashedName } from "./set-lookup";
 
 const ORDERED_COMPARISONS = [":", "!=", "<", "<=", ">", ">="];
+
+// Closed-term keys that searchd's builder computes directly in Rust from columns already
+// streamed in `printings` (plus `sets` and `landLists`), avoiding 18 SQL full-table scans.
+// Any key not listed here falls back to SQL evaluation in `Task::Closed`.
+const NATIVE_IS_WORDS = new Set([
+  // Layout & face words
+  "split",
+  "flip",
+  "transform",
+  "meld",
+  "leveler",
+  "adventure",
+  "class",
+  "prepare",
+  "augmentation",
+  "reversible",
+  "token",
+  "artseries",
+  "planar",
+  "mdfc",
+  "dfc",
+  "doublesided",
+  "meldpart",
+  "meldresult",
+  // Type rules
+  "spell",
+  "permanent",
+  "historic",
+  "party",
+  "outlaw",
+  // Card shapes
+  "bear",
+  "vanilla",
+  "hybrid",
+  "phyrexian",
+  "frenchvanilla",
+  "modal",
+  "etb",
+  "companion",
+  // Set types & card-level properties
+  "alchemy",
+  "masterpiece",
+  "memorabilia",
+  "funny",
+  "related",
+  "unique",
+  // Present fields
+  "indicator",
+  "watermark",
+  "multiverseid",
+  "arenaid",
+  "mtgoid",
+  "tcgplayer",
+  "cardmarket",
+  "illustration",
+  "artist",
+  "flavor",
+  "flavorname",
+  "localizedname",
+  "printedtext",
+  "back",
+  "lights",
+  "stamp",
+  // Flags & finishes
+  "gamechanger",
+  "reserved",
+  "booster",
+  "promo",
+  "spotlight",
+  "digital",
+  "contentwarning",
+  "paperart",
+  "default",
+  "atypical",
+  "extra",
+  "reprint",
+  "firstprint",
+  "full",
+  "hires",
+  "textless",
+  "oversized",
+  "variation",
+  "foil",
+  "nonfoil",
+  "etched",
+  // Promo kinds & special foils
+  ...Object.keys(promoKinds),
+  "universesbeyond",
+  "notuniversesbeyond",
+  "glossy",
+  "surgefoil",
+  "galaxyfoil",
+  "fracturefoil",
+  "ff",
+  "fbb",
+  "scryfallpreview",
+  // Frame & border words
+  "new",
+  "old",
+  "modern",
+  "future",
+  "futureshifted",
+  "colorshifted",
+  "tombstone",
+  "showcase",
+  "extended",
+  "timeshifted",
+  "borderless",
+  // Commander roles
+  "commander",
+  "brawler",
+  "duelcommander",
+  "oathbreaker",
+  "partner",
+]);
+
+function isNativeClosedKey(key: string, landNicknames: ReadonlySet<string>): boolean {
+  const [word, , value] = key.split("|");
+  if (!word || !value) return false;
+  if (word === "is") return NATIVE_IS_WORDS.has(value) || landNicknames.has(value);
+  return (
+    word === "f" ||
+    word === "banned" ||
+    word === "restricted" ||
+    word === "r" ||
+    word === "game" ||
+    word === "frame" ||
+    word === "stamp" ||
+    word === "st" ||
+    word === "layout" ||
+    word === "new" ||
+    word === "cheapest"
+  );
+}
 
 const dialect = new PgDialect();
 
@@ -108,6 +245,8 @@ const sameFaceIllus = sql`CASE
   THEN COALESCE(d.card_faces->0->>'illustration_id' = d.card_faces->1->>'illustration_id', false)
   ELSE false END`;
 
+const STANDARD_BACK = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
+
 // Unordered single-detoast scan over card_printing. `lcb-search build` splits large tables
 // across workers by appending a `ctid` heap-page range filter (`WHERE "card_printing"."ctid" ...`)
 // and computes market prices, printing images JSON, JSONB array extraction, and name/flavor
@@ -155,7 +294,37 @@ const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
     THEN ${faceFieldArray("flavor_name")} END AS face_flavor_names,
   CASE WHEN ${cardPrinting.name} LIKE '% // % // %' AND jsonb_typeof(d.card_faces) = 'array'
     THEN ${faceFieldArray("name")} END AS face_names,
-  ${cardPrinting.foldedName} AS folded_name
+  ${cardPrinting.foldedName} AS folded_name,
+  ${cardPrinting.frame} AS frame,
+  ${cardPrinting.securityStamp} AS security_stamp,
+  ${cardPrinting.meldRole} AS meld_role,
+  ${cardPrinting.faceLayouts}::text AS face_layouts,
+  ${cardPrinting.frameEffects}::text AS frame_effects,
+  ${cardPrinting.promoTypes}::text AS promo_types,
+  ${cardPrinting.presentFields} AS present_fields,
+  ${cardPrinting.legalities}::text AS legalities,
+  (
+    (${cardPrinting.gameChanger})::int
+    | ((${cardPrinting.reserved})::int << 1)
+    | ((${cardPrinting.booster})::int << 2)
+    | ((${cardPrinting.storySpotlight})::int << 3)
+    | ((${cardPrinting.reprint})::int << 4)
+    | ((${cardPrinting.fullArt})::int << 5)
+    | ((${cardPrinting.highresImage})::int << 6)
+    | ((${cardPrinting.textless})::int << 7)
+    | ((${cardPrinting.oversized})::int << 8)
+    | ((${cardPrinting.variation})::int << 9)
+    | (COALESCE(${cardPrinting.cardBackId} <> ${STANDARD_BACK}::uuid, false)::int << 10)
+    | ((${scryfallPreview})::int << 11)
+    | ((${cardPrinting.finishes} ? 'foil')::int << 12)
+    | ((${cardPrinting.finishes} ? 'nonfoil')::int << 13)
+    | ((${cardPrinting.finishes} ? 'etched')::int << 14)
+    | ((CASE WHEN cardinality(${cardPrinting.faceFlavorText}) = 0 THEN false
+        WHEN cardinality(${cardPrinting.faceFullOracleText}) <> 1 OR ${cardPrinting.name} LIKE '% // %'
+          THEN (CASE WHEN d.card_faces->0 IS NOT NULL THEN d.card_faces->0->>'flavor_text'
+            ELSE d.flavor_text END) IS NOT NULL
+        ELSE ${cardPrinting.faceFlavorText}[1] IS NOT NULL END)::int << 15)
+  ) AS flags
 FROM ${cardPrinting}
 CROSS JOIN LATERAL jsonb_to_record(${cardPrinting.data}) AS d(
   image_uris jsonb,
@@ -173,14 +342,34 @@ const printingRanks = sql`SELECT ${cardPrinting.scryfallId} AS sid,
 FROM ${cardPrinting}`;
 
 const promoSet = sql`${cardSet.setType} = 'promo'`;
-const promoLike = sql`(${promoSet} OR NOT ${setHasPrinting(cardSet, sql`NOT ${cardPrinting.promo}`)})`;
-const sets = sql`SELECT ${cardSet.scryfallId} AS id, ${cardSet.code} AS code, ${cardSet.name} AS name,
-  ${squashedName(cardSet)} AS squashed, ${cardSet.setType} AS set_type,
-  ${day(sql`${cardSet.releasedAt}`)} AS released_day, ${cardSet.blockCode} AS block_code,
-  ${cardSet.parentSetCode} AS parent, ${cardSet.missingSince} IS NULL AS current,
-  (${heldAlone(cardSet)}) IS TRUE AS held_alone, (${promoSet}) IS TRUE AS promo,
-  (${promoLike}) IS TRUE AS promo_like
-FROM ${cardSet} ORDER BY ${cardSet.code}, ${cardSet.scryfallId}`;
+const sets = sql`WITH code_holders AS (
+    SELECT code, count(DISTINCT scryfall_id) AS holder_count
+    FROM (
+      SELECT ${cardSet.scryfallId} AS scryfall_id, ${cardSet.code} AS code FROM ${cardSet}
+      UNION ALL
+      SELECT ${cardSet.scryfallId}, unnest(${cardSet.formerCodes}) FROM ${cardSet}
+        WHERE cardinality(${cardSet.formerCodes}) > 0
+    ) AS holder
+    GROUP BY code
+  ), sets_held AS (
+    SELECT ${cardSet.scryfallId} AS id, ${cardSet.code} AS code, ${cardSet.name} AS name,
+      ${squashedName(cardSet)} AS squashed, ${cardSet.setType} AS set_type,
+      ${day(sql`${cardSet.releasedAt}`)} AS released_day, ${cardSet.blockCode} AS block_code,
+      ${cardSet.parentSetCode} AS parent, ${cardSet.missingSince} IS NULL AS current,
+      (code_holders.holder_count = 1) AS held_alone,
+      (${promoSet}) IS TRUE AS promo
+    FROM ${cardSet}
+    JOIN code_holders ON code_holders.code = ${cardSet.code}
+  )
+  SELECT s.id, s.code, s.name, s.squashed, s.set_type, s.released_day, s.block_code, s.parent,
+    s.current, s.held_alone, s.promo,
+    (s.promo OR NOT (
+      EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setId} = s.id AND ${isShown} AND NOT ${cardPrinting.promo})
+      OR (s.held_alone AND EXISTS (SELECT FROM ${cardPrinting}
+        WHERE ${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = s.code AND ${isShown} AND NOT ${cardPrinting.promo}))
+    )) IS TRUE AS promo_like
+  FROM sets_held AS s
+  ORDER BY s.code, s.id`;
 
 const everyGameCounts = everyGameTotals(
   sql`ARRAY[${printCount}, ${paperPrintCount}, ${setCount}, ${paperSetCount}]::int[]`,
@@ -191,6 +380,8 @@ const indexRows = sql`(SELECT max(row_id) + 1 FROM ${cardNameIndex})`;
 // The daemon reads acronyms from each name, so it skips their keys.
 const firstAcronymKey = sql.raw((BigInt(KEY_KIND.acronym) << 56n).toString());
 
+const digitalCard = cardKeyOf(digitalPrinting.oracleId, digitalPrinting.scryfallId);
+
 const queries = {
   printingIds: sql`SELECT ${cardPrinting.scryfallId} AS sid FROM ${cardPrinting} ORDER BY 1`,
   printings,
@@ -200,6 +391,9 @@ const queries = {
   printCounts: sql`SELECT counts.card, counts.total AS counts FROM ${everyGameCounts} AS counts`,
   illustrationCounts: sql`SELECT counts.card, counts.total::int AS illustrations
     FROM ${cardTotals(illustrationCount)} AS counts`,
+  digitalPrintings: sql`SELECT ${digitalCard} AS card, ${digitalPrinting.setCode} AS set_code,
+    ${digitalPrinting.setId} AS set_id
+  FROM ${digitalPrinting} WHERE NOT ${digitalPrinting.variation}`,
   cardTypes: sql`SELECT DISTINCT ${cardType.lowered} AS value FROM ${cardType} ORDER BY 1`,
   keywords: sql`SELECT DISTINCT ${cardKeyword.folded} AS value FROM ${cardKeyword}
     WHERE ${cardKeyword.folded} <> '' ORDER BY 1`,
@@ -225,16 +419,20 @@ const queries = {
 
 export function snapshotPlan() {
   const context = { hiddenTags: hiddenTagIds(), area: undefined };
+  const lists = landLists();
+  const landNicknames = new Set(lists.map(({ nickname }) => nickname));
   return {
     version: 1,
     fallbackTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Chicago",
     hiddenTags: context.hiddenTags,
+    landLists: Object.fromEntries(lists.map(({ nickname, names }) => [nickname, names])),
     queries: Object.fromEntries(
       Object.entries(queries).map(([name, query]) => [name, text(query)]),
     ),
     terms: closedTerms().map(({ key, term }) => ({
       key,
       sql: text(termCondition(term, "printing", context)),
+      ...(isNativeClosedKey(key, landNicknames) && { native: true }),
     })),
   };
 }

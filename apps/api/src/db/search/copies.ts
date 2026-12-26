@@ -119,7 +119,7 @@ export function matchingAndFitting(search: FittingSearch): SQL {
     matching AS (
       SELECT ${matchingColumns}
       FROM ${cardPrinting}
-      WHERE (${cardPrinting.scryfallId} IN (SELECT DISTINCT scryfall_id FROM fitting)) IS TRUE
+      WHERE ${cardPrinting.scryfallId} = ANY(ARRAY(SELECT DISTINCT scryfall_id FROM fitting))
     )`;
   }
   return sql`fitting AS MATERIALIZED (
@@ -138,10 +138,10 @@ export function matchingAndFitting(search: FittingSearch): SQL {
       UNION ALL
       SELECT ${matchingColumns}
       FROM ${cardPrinting}
-      WHERE (${cardPrinting.scryfallId} IN (
+      WHERE ${cardPrinting.scryfallId} = ANY(ARRAY(
         SELECT DISTINCT fitting.scryfall_id FROM fitting
         WHERE (fitting.scryfall_id IN (SELECT scryfall_id FROM printing_match)) IS NOT TRUE
-      )) IS TRUE
+      ))
     )`;
 }
 
@@ -157,14 +157,6 @@ function joinCopies(
 export interface SearchShop extends FoundShop {
   lowestShopPrice: string | null;
 }
-
-// Every fitting printing is already in matching, so FULL JOIN gives the same rows as
-// LEFT JOIN while keeping Postgres from re-running DISTINCT in a Nested Loop when it
-// underestimates matching's size (as in joinLowestShopPrice).
-export const joinHasFittingCopy: SQL = sql`FULL JOIN (SELECT DISTINCT scryfall_id FROM fitting) AS stocked_printing
-  ON stocked_printing.scryfall_id = matching.scryfall_id`;
-
-export const hasFittingCopy: SQL = sql`(stocked_printing.scryfall_id IS NOT NULL)`;
 
 // For the results kept, which hold every result with a fitting copy: FULL JOIN finds what
 // LEFT JOIN would, but can't go over every price again for each result, as with market prices

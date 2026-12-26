@@ -21,9 +21,8 @@ pub enum Task {
     Printings(Option<PrintingRange>),
     CardPrices,
     Closed(Range<usize>),
-    Ranks,
     PrintCounts,
-    IllustrationCounts,
+    DigitalPrintings,
     Tags,
     Taggings,
     CardNames,
@@ -47,13 +46,18 @@ pub struct Ranks {
     pub artist: Vec<i32>,
 }
 
+pub struct DigitalPrinting {
+    pub card: Uuid,
+    pub set_code: String,
+    pub set_id: Option<Uuid>,
+}
+
 pub enum Done {
     Printings(Box<PrintingChunk>),
     CardPrices(CardPrices),
     Closed(ClosedBatch),
-    Ranks(Ranks),
     PrintCounts(Vec<(Uuid, Vec<i32>)>),
-    IllustrationCounts(Vec<(Uuid, i32)>),
+    DigitalPrintings(Vec<DigitalPrinting>),
     Tags(Vec<TagRow>),
     Taggings(RawTaggings),
     CardNames(Box<RawCardNames>),
@@ -126,6 +130,38 @@ fn closed_priority(terms: &[Term]) -> u8 {
     }
 }
 
+/// Each run of neighbouring closed terms that Postgres evaluates. `assemble` fills the terms
+/// marked `native` from the printings already read (`closed::fill_native_closed`), so they
+/// get no task.
+fn sql_closed_runs(terms: &[Term]) -> Vec<Range<usize>> {
+    let mut runs = Vec::new();
+    let mut start = None;
+    for (i, term) in terms.iter().enumerate() {
+        if term.native {
+            if let Some(start) = start.take() {
+                runs.push(start..i);
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(start) = start {
+        runs.push(start..terms.len());
+    }
+    runs
+}
+
+/// The read behind each card's print and set counts: the small `digital_printing` table when
+/// the plan has that query, for `closed::compute_print_counts`, and Postgres's own counts
+/// otherwise.
+fn counts_task(plan: &Plan) -> Task {
+    if plan.queries.digital_printings.is_some() {
+        Task::DigitalPrintings
+    } else {
+        Task::PrintCounts
+    }
+}
+
 /// Builds the work queue for `jobs` connections.
 ///
 /// With `jobs == 1`, keeps closed batches intact and streams `card_printing` in a single
@@ -133,17 +169,18 @@ fn closed_priority(terms: &[Term]) -> u8 {
 /// (`new:*`, `cheapest:*`) into solo tasks, splits large `card_printing` tables into `ctid`
 /// heap-page ranges, and schedules everything longest-first.
 pub fn build_tasks(plan: &Plan, jobs: usize, batch: usize, printing_pages: u64) -> Vec<Task> {
+    let closed_runs = sql_closed_runs(&plan.terms);
     if jobs <= 1 {
         let mut tasks = vec![Task::CardPrices, Task::Printings(None)];
-        tasks.extend(
-            (0..plan.terms.len())
-                .step_by(batch)
-                .map(|first| Task::Closed(first..(first + batch).min(plan.terms.len()))),
-        );
+        for run in closed_runs {
+            tasks.extend(
+                run.clone()
+                    .step_by(batch)
+                    .map(|first| Task::Closed(first..(first + batch).min(run.end))),
+            );
+        }
         tasks.extend([
-            Task::Ranks,
-            Task::PrintCounts,
-            Task::IllustrationCounts,
+            counts_task(plan),
             Task::Tags,
             Task::Taggings,
             Task::CardNames,
@@ -168,19 +205,21 @@ pub fn build_tasks(plan: &Plan, jobs: usize, batch: usize, printing_pages: u64) 
             weighted.push((prio, Task::Closed(range)));
         }
     };
-    for (i, term) in plan.terms.iter().enumerate() {
-        if is_heavy_closed(&term.key) {
-            if let Some(start) = run_start.take() {
-                push_run(&mut weighted, start, i);
+    for run in closed_runs {
+        for i in run.clone() {
+            if is_heavy_closed(&plan.terms[i].key) {
+                if let Some(start) = run_start.take() {
+                    push_run(&mut weighted, start, i);
+                }
+                let prio = closed_priority(&plan.terms[i..i + 1]);
+                weighted.push((prio, Task::Closed(i..i + 1)));
+            } else if run_start.is_none() {
+                run_start = Some(i);
             }
-            let prio = closed_priority(&plan.terms[i..i + 1]);
-            weighted.push((prio, Task::Closed(i..i + 1)));
-        } else if run_start.is_none() {
-            run_start = Some(i);
         }
-    }
-    if let Some(start) = run_start {
-        push_run(&mut weighted, start, plan.terms.len());
+        if let Some(start) = run_start.take() {
+            push_run(&mut weighted, start, run.end);
+        }
     }
 
     // Split `card_printing` across `ctid` heap-page ranges when the table is large enough
@@ -211,11 +250,12 @@ pub fn build_tasks(plan: &Plan, jobs: usize, batch: usize, printing_pages: u64) 
     // with the heavy closed terms and leave the short ones to fill the tail.
     weighted.extend([
         (1, Task::Taggings),
-        (1, Task::Ranks),
         (2, Task::NameWordKeys),
         (2, Task::NameKeys),
-        (3, Task::IllustrationCounts),
-        (3, Task::PrintCounts),
+        match counts_task(plan) {
+            Task::PrintCounts => (3, Task::PrintCounts),
+            small => (5, small),
+        },
         (5, Task::CardPrices),
         (5, Task::Stock),
         (5, Task::CardNames),
@@ -276,31 +316,6 @@ impl Work<'_> {
                 Done::CardPrices(read_card_prices(transaction, &queries.card_prices)?)
             }
             Task::Closed(range) => self.closed(transaction, range.clone())?,
-            Task::Ranks => {
-                let n = self.sids.len();
-                let (mut name, mut setnum, mut artist) = (vec![0; n], vec![0; n], vec![-1; n]);
-                let mut at = None;
-                db::stream(
-                    transaction,
-                    "rank_cur",
-                    &queries.printing_ranks,
-                    ROW_BATCH,
-                    |row| {
-                        db::named_columns! { at in row => sid name_rank setnum_rank artist_rank }
-                        let i = self.place(row, sid)?;
-                        name[i] = db::get::<i64>(row, name_rank)? as u32;
-                        setnum[i] = db::get::<i64>(row, setnum_rank)? as u32;
-                        artist[i] =
-                            db::get::<Option<i64>>(row, artist_rank)?.map_or(-1, |r| r as i32);
-                        Ok(())
-                    },
-                )?;
-                Done::Ranks(Ranks {
-                    name,
-                    setnum,
-                    artist,
-                })
-            }
             Task::PrintCounts => Done::PrintCounts(
                 transaction
                     .query(&queries.print_counts, &[])?
@@ -308,13 +323,25 @@ impl Work<'_> {
                     .map(|row| Ok((db::get(row, 0)?, db::get(row, 1)?)))
                     .collect::<Result<_>>()?,
             ),
-            Task::IllustrationCounts => Done::IllustrationCounts(
-                transaction
-                    .query(&queries.illustration_counts, &[])?
-                    .iter()
-                    .map(|row| Ok((db::get(row, 0)?, db::get(row, 1)?)))
-                    .collect::<Result<_>>()?,
-            ),
+            Task::DigitalPrintings => {
+                let sql = queries
+                    .digital_printings
+                    .as_deref()
+                    .ok_or_else(|| Error("the plan has no digitalPrintings query".into()))?;
+                Done::DigitalPrintings(
+                    transaction
+                        .query(sql, &[])?
+                        .iter()
+                        .map(|row| {
+                            Ok(DigitalPrinting {
+                                card: db::get(row, 0)?,
+                                set_code: db::get(row, 1)?,
+                                set_id: db::get(row, 2)?,
+                            })
+                        })
+                        .collect::<Result<_>>()?,
+                )
+            }
             Task::Tags => Done::Tags(
                 transaction
                     .query(&queries.tags, &[])?
@@ -397,9 +424,8 @@ pub struct Gathered {
     pub printings: Vec<PrintingChunk>,
     pub card_prices: Option<CardPrices>,
     pub closed: Vec<ClosedBatch>,
-    pub ranks: Option<Ranks>,
     pub print_counts: Vec<(Uuid, Vec<i32>)>,
-    pub illustration_counts: Vec<(Uuid, i32)>,
+    pub digital_printings: Option<Vec<DigitalPrinting>>,
     pub tags: Vec<TagRow>,
     pub taggings: Option<RawTaggings>,
     pub card_names: Option<RawCardNames>,
@@ -417,9 +443,8 @@ impl Gathered {
             Done::Printings(chunk) => self.printings.push(*chunk),
             Done::CardPrices(prices) => self.card_prices = Some(prices),
             Done::Closed(batch) => self.closed.push(batch),
-            Done::Ranks(ranks) => self.ranks = Some(ranks),
             Done::PrintCounts(rows) => self.print_counts = rows,
-            Done::IllustrationCounts(rows) => self.illustration_counts = rows,
+            Done::DigitalPrintings(rows) => self.digital_printings = Some(rows),
             Done::Tags(rows) => self.tags = rows,
             Done::Taggings(rows) => self.taggings = Some(rows),
             Done::CardNames(rows) => self.card_names = Some(*rows),
@@ -451,6 +476,7 @@ mod tests {
                 sets: String::new(),
                 print_counts: String::new(),
                 illustration_counts: String::new(),
+                digital_printings: None,
                 card_types: String::new(),
                 keywords: String::new(),
                 tags: String::new(),
@@ -469,8 +495,10 @@ mod tests {
                 .map(|k| Term {
                     key: (*k).to_owned(),
                     sql: "true".into(),
+                    native: false,
                 })
                 .collect(),
+            land_lists: HashMap::new(),
         }
     }
 
@@ -531,6 +559,58 @@ mod tests {
                     assert_eq!(w[0].unwrap().end_page, Some(w[1].unwrap().start_page));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn gives_native_closed_terms_no_task_and_every_other_term_one() {
+        let keys = [
+            "is|:|split",
+            "is|:|madeup",
+            "is|:|alsomadeup",
+            "layout|:|normal",
+            "new|:|madeup",
+            "new|:|rarity",
+            "is|:|thirdmadeup",
+        ];
+        let mut plan = test_plan(&keys);
+        for term in &mut plan.terms {
+            term.native = !term.key.contains("madeup");
+        }
+        for (jobs, batch) in [(1, 1), (1, 24), (4, 1), (4, 24)] {
+            let mut covered: Vec<usize> = build_tasks(&plan, jobs, batch, 27_424)
+                .iter()
+                .filter_map(|t| match t {
+                    Task::Closed(r) => Some(r.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            covered.sort_unstable();
+            assert_eq!(covered, vec![1, 2, 4, 6], "jobs={jobs} batch={batch}");
+        }
+        for term in &mut plan.terms {
+            term.native = true;
+        }
+        for jobs in [1, 4] {
+            let tasks = build_tasks(&plan, jobs, 24, 27_424);
+            assert!(!tasks.iter().any(|t| matches!(t, Task::Closed(_))));
+        }
+    }
+
+    #[test]
+    fn reads_digital_printings_in_place_of_print_counts_when_the_plan_has_them() {
+        let mut plan = test_plan(&["is|:|split"]);
+        for jobs in [1, 4] {
+            let tasks = build_tasks(&plan, jobs, 24, 27_424);
+            assert!(tasks.iter().any(|t| matches!(t, Task::PrintCounts)));
+            assert!(!tasks.iter().any(|t| matches!(t, Task::DigitalPrintings)));
+        }
+        plan.queries.digital_printings = Some("SELECT 1".into());
+        for jobs in [1, 4] {
+            let tasks = build_tasks(&plan, jobs, 24, 27_424);
+            assert!(tasks.iter().any(|t| matches!(t, Task::DigitalPrintings)));
+            assert!(!tasks.iter().any(|t| matches!(t, Task::PrintCounts)));
         }
     }
 

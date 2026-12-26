@@ -4,6 +4,10 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+use super::closed::{
+    PrintCounts, compute_illustration_counts, compute_print_counts, compute_ranks,
+    fill_native_closed,
+};
 use super::printings::{Printings, Sets};
 use super::queue::{ClosedBatch, Gathered, Ranks};
 use super::tables::Tags;
@@ -14,6 +18,7 @@ use crate::layout::{
     CardSections, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII, TRI_FALSE, TRI_TRUE,
 };
 use crate::loaded::pool_find;
+use crate::plan::Plan;
 use crate::stock;
 use crate::{Error, Result, bail, trigram};
 
@@ -208,6 +213,7 @@ pub fn assemble(
     gathered: &mut Gathered,
     tags: Tags,
     stock: stock::Lines,
+    plan: &Plan,
     jobs: usize,
 ) -> Result<Assembled> {
     let Printings {
@@ -218,6 +224,7 @@ pub fn assemble(
         cards,
         card_index,
         illustrations,
+        extra,
     } = printings;
     let n = c.p_sid.len();
     let words = n.div_ceil(64);
@@ -278,14 +285,11 @@ pub fn assemble(
     let (number_bits, ntup_off) = numbers.into_parts();
     let string_count = str_off.len() - 1;
 
-    let Some(Ranks {
+    let Ranks {
         name: name_rank,
         setnum: setnum_rank,
         artist: artist_rank,
-    }) = gathered.ranks.take()
-    else {
-        bail!("the printing ranks weren't read");
-    };
+    } = compute_ranks(&c, &str_bytes, &str_off);
     c.p_name_rank = name_rank;
     c.p_setnum_rank = setnum_rank;
     c.p_artist_rank = artist_rank;
@@ -317,7 +321,8 @@ pub fn assemble(
     let mut set_codes_out: (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     let mut card_counts_out: Result<CardCounts> = Ok(CardCounts::default());
     let mut closed_out: Result<ClosedSections> = Ok(ClosedSections::default());
-    let mut closed_batches = std::mem::take(&mut gathered.closed);
+    let closed_batches = std::mem::take(&mut gathered.closed);
+    let digital = gathered.digital_printings.take();
 
     {
         let c_ref = &c;
@@ -327,7 +332,8 @@ pub fn assemble(
         let cards_ref = &cards;
         let card_index_ref = &card_index;
         let print_counts_ref = &gathered.print_counts;
-        let illustration_counts_ref = &gathered.illustration_counts;
+        let digital_ref = digital.as_deref();
+        let extra_ref = &extra;
         let tag_names_ref = &tags.names;
         let tasks: Vec<Box<dyn FnOnce() + Send + '_>> = vec![
             Box::new(|| {
@@ -438,23 +444,45 @@ pub fn assemble(
                     let mut card_sets = vec![0; card_count];
                     let mut card_paper_sets = vec![0; card_count];
                     let mut card_illustrations = vec![0; card_count];
-                    for (key, counts) in print_counts_ref {
-                        let Some(&k) = card_index_ref.get(key) else {
-                            continue;
-                        };
-                        let [prints, paper_prints, sets, paper_sets] = counts[..] else {
-                            bail!("card {key} has {} print counts, not 4", counts.len());
-                        };
-                        card_prints[k as usize] = prints;
-                        card_paper_prints[k as usize] = paper_prints;
-                        card_sets[k as usize] = sets;
-                        card_paper_sets[k as usize] = paper_sets;
-                    }
-                    for (key, count) in illustration_counts_ref {
-                        if let Some(&k) = card_index_ref.get(key) {
-                            card_illustrations[k as usize] = *count;
+                    if let Some(digital) = digital_ref {
+                        // The queue read these in place of Postgres's own counts, so
+                        // there is nothing to fall back on.
+                        if !extra_ref.present {
+                            bail!(
+                                "the plan reads digital printings, but its printings query \
+                                 lacks the columns the print counts need"
+                            );
+                        }
+                        compute_print_counts(
+                            c_ref,
+                            &mut PrintCounts {
+                                prints: &mut card_prints,
+                                paper_prints: &mut card_paper_prints,
+                                sets: &mut card_sets,
+                                paper_sets: &mut card_paper_sets,
+                            },
+                            str_bytes_ref,
+                            str_off_ref,
+                            sets,
+                            card_index_ref,
+                            extra_ref,
+                            digital,
+                        );
+                    } else {
+                        for (key, counts) in print_counts_ref {
+                            let Some(&k) = card_index_ref.get(key) else {
+                                continue;
+                            };
+                            let [prints, paper_prints, sets, paper_sets] = counts[..] else {
+                                bail!("card {key} has {} print counts, not 4", counts.len());
+                            };
+                            card_prints[k as usize] = prints;
+                            card_paper_prints[k as usize] = paper_prints;
+                            card_sets[k as usize] = sets;
+                            card_paper_sets[k as usize] = paper_sets;
                         }
                     }
+                    compute_illustration_counts(c_ref, &mut card_illustrations);
                     Ok(CardCounts {
                         prints: card_prints,
                         paper_prints: card_paper_prints,
@@ -487,26 +515,43 @@ pub fn assemble(
                 set_codes_out = (printing_set_codes, extra_set_codes);
             }),
             Box::new(|| {
+                // Postgres's batches land at their own terms. The terms marked `native`
+                // stay zero here: `fill_native_closed` fills them after this block, once
+                // the string flags and card counts it reads are in place.
                 closed_out = (|| {
-                    closed_batches.sort_unstable_by_key(|batch| batch.first);
-                    let total_true: usize = closed_batches.iter().map(|b| b.truths.len()).sum();
-                    let mut closed_true = Vec::with_capacity(total_true);
-                    let mut closed_null_index =
-                        Vec::with_capacity(total_true.checked_div(words).unwrap_or(0));
-                    let mut closed_null = Vec::new();
-                    let mut closed_with_nulls = 0;
+                    let terms = plan.terms.len();
+                    let mut closed_true = vec![0u64; terms * words];
+                    let mut filled: Vec<bool> = plan.terms.iter().map(|t| t.native).collect();
+                    let mut term_nulls: Vec<Option<Vec<u64>>> = vec![None; terms];
                     for ClosedBatch {
                         first,
                         truths,
                         nulls,
                     } in closed_batches
                     {
-                        if first * words != closed_true.len() {
+                        let count = truths.len().checked_div(words).unwrap_or(0);
+                        if first + count > terms {
                             bail!("closed-term batches don't line up at term {first}");
                         }
-                        closed_true.extend_from_slice(&truths);
-                        closed_null_index.extend(std::iter::repeat_n(-1, truths.len() / words));
+                        for (k, filled) in filled.iter_mut().enumerate().skip(first).take(count) {
+                            if std::mem::replace(filled, true) {
+                                bail!("closed term {k} was evaluated twice");
+                            }
+                        }
+                        closed_true[first * words..(first + count) * words]
+                            .copy_from_slice(&truths);
                         for (term, bits) in nulls {
+                            term_nulls[term] = Some(bits);
+                        }
+                    }
+                    if let Some(missing) = filled.iter().position(|&ok| !ok) {
+                        bail!("closed term {missing} wasn't evaluated");
+                    }
+                    let mut closed_null_index = vec![-1; terms];
+                    let mut closed_null = Vec::new();
+                    let mut closed_with_nulls = 0;
+                    for (term, bits) in term_nulls.into_iter().enumerate() {
+                        if let Some(bits) = bits {
                             closed_null_index[term] = closed_with_nulls;
                             closed_null.extend_from_slice(&bits);
                             closed_with_nulls += 1;
@@ -622,7 +667,21 @@ pub fn assemble(
     (c.tag_card_off, c.tag_card_items) = (tags.card_off, tags.card_items);
     (c.tag_illus_off, c.tag_illus_items) = (tags.illus_off, tags.illus_items);
 
-    let closed = closed_out?;
+    let mut closed = closed_out?;
+    fill_native_closed(
+        &c,
+        &str_bytes,
+        &str_off,
+        &tup_items,
+        &tup_off,
+        &number_bits,
+        &ntup_off,
+        sets,
+        &extra,
+        plan,
+        &mut closed.truths,
+    )?;
+    drop(extra);
     c.closed_true = closed.truths;
     c.closed_null_index = closed.null_index;
     c.closed_null = closed.nulls;

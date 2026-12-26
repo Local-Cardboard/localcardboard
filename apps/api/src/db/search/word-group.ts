@@ -64,6 +64,8 @@ export interface SearchContext {
   // For a statement about one card that reads cardTaggings (tags.ts) in place of the
   // tagging table: each tag word looks its tags up there instead of walking the tags.
   oneCard?: boolean;
+  // Known card types resolved once from card_type for collapsible OR groups of t: terms.
+  knownTypes?: ReadonlySet<string>;
 }
 
 export interface ValueCheck {

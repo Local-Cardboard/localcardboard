@@ -1,5 +1,13 @@
-import { isTimedOut, lostConnection, readsBefore, type Db } from "@/db/query";
+import {
+  AbortedError,
+  isAborted,
+  isTimedOut,
+  lostConnection,
+  readsBefore,
+  type Db,
+} from "@/db/query";
 import type { SuggestResponse as Suggested } from "@/lib/contract";
+import { clientLeft } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
 import { immediateSuggest, suggestFromDaemon, suggestWhileTyping } from "./suggest";
@@ -16,20 +24,61 @@ const answer = (names: SuggestResponse, late: boolean): Answer => {
 
 interface WaitingNames {
   deadline: number;
+  connected: number;
+  controller: AbortController;
+  leave: () => void;
   names: Promise<SuggestResponse>;
 }
 
 const waiting = new WeakMap<Db, Map<string, WaitingNames>>();
 
+// Follow a shared lookup for one caller. If this caller leaves while others stay, only
+// this caller stops waiting; when the last caller leaves, the shared Postgres read cancels.
+function followLookup(group: WaitingNames, signal: AbortSignal): Promise<SuggestResponse> {
+  if (signal.aborted) return Promise.reject(new AbortedError());
+  group.connected++;
+  return new Promise<SuggestResponse>((resolve, reject) => {
+    const onAbort = () => {
+      if (--group.connected === 0) {
+        group.leave();
+        group.controller.abort();
+      }
+      reject(new AbortedError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    group.names.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 // A lookup shared with an earlier player ends at that player's deadline, or loses its
 // connection too late to read again. A player with time left joins the next one, or starts
 // their own.
-async function fromPostgres(db: Db, text: string, deadline: number): Promise<SuggestResponse> {
+async function fromPostgres(
+  db: Db,
+  text: string,
+  deadline: number,
+  signal: AbortSignal,
+): Promise<SuggestResponse> {
   for (;;) {
+    if (signal.aborted) throw new AbortedError();
     const lookup = joinLookup(db, text, deadline);
     try {
-      return await lookup.names;
+      return await followLookup(lookup, signal);
     } catch (error) {
+      if (signal.aborted) throw new AbortedError();
+      if (isAborted(error)) {
+        if (performance.now() >= deadline) throw error;
+        continue;
+      }
       const endedEarly =
         isTimedOut(error) || (lostConnection(error) && performance.now() >= lookup.deadline);
       if (!endedEarly || lookup.deadline === deadline || performance.now() >= deadline) throw error;
@@ -44,11 +93,12 @@ function joinLookup(db: Db, text: string, deadline: number): WaitingNames {
     waiting.set(db, line);
   }
   const ahead = line.get(text);
-  if (ahead && ahead.deadline <= deadline) return ahead;
+  if (ahead && ahead.deadline <= deadline && !ahead.controller.signal.aborted) return ahead;
+  const controller = new AbortController();
   const leave = () => {
     if (line.get(text) === group) line.delete(text);
   };
-  const read = readsBefore(db, deadline);
+  const read = readsBefore(db, deadline, undefined, controller.signal);
   const lookup = () =>
     read(
       (tx) => {
@@ -60,16 +110,24 @@ function joinLookup(db: Db, text: string, deadline: number): WaitingNames {
   const names = Promise.resolve()
     .then(lookup)
     .catch((error: unknown) => {
-      if (!lostConnection(error) || performance.now() >= deadline) throw error;
+      if (
+        isAborted(error) ||
+        controller.signal.aborted ||
+        !lostConnection(error) ||
+        performance.now() >= deadline
+      ) {
+        throw error;
+      }
       return lookup();
     })
     .finally(leave);
-  const group = { deadline, names };
+  const group: WaitingNames = { deadline, connected: 0, controller, leave, names };
   line.set(text, group);
   return group;
 }
 
 export async function answerSuggest(db: Db, request: Request): Promise<Answer> {
+  if (request.signal.aborted) return clientLeft();
   const text = new URL(request.url).searchParams.get("q") ?? "";
   const immediate = immediateSuggest(text);
   if (immediate) return answer(immediate, false);
@@ -77,10 +135,11 @@ export async function answerSuggest(db: Db, request: Request): Promise<Answer> {
   const deadline = performance.now() + TIME_LIMIT_MS;
   try {
     const names =
-      (await suggestFromDaemon(db, text, deadline, PAIRED_READER_BUDGET_MS)) ??
-      (await fromPostgres(db, text, deadline));
+      (await suggestFromDaemon(db, text, deadline, PAIRED_READER_BUDGET_MS, request.signal)) ??
+      (await fromPostgres(db, text, deadline, request.signal));
     return answer(names, false);
   } catch (error) {
+    if (isAborted(error) || request.signal.aborted) return clientLeft();
     // A connection lost once the player's time is up doesn't change the answer.
     const late = isTimedOut(error) || (lostConnection(error) && performance.now() >= deadline);
     if (!late) throw error;

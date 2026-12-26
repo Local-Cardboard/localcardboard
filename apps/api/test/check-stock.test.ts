@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkStock } from "@/tools/check-stock";
+import { readLastLine } from "@/lib/stock-alert-file";
 import { sendStockAlerts } from "@/tools/send-stock-alerts";
 import { connectForImport } from "@/db/import-client";
 import { rows } from "@/db/query";
@@ -653,3 +654,30 @@ it.runIf(hasRealPostgres)(
     expect(events()).toMatchObject([{ event: "alert" }, { event: "recovery" }]);
   },
 );
+
+describe("readLastLine", () => {
+  it("matches full-file trimEnd().split().at(-1) across chunk boundaries and UTF-8", () => {
+    const missing = join(directory, "missing.jsonl");
+    expect(readLastLine(missing)).toBeUndefined();
+
+    const cases = [
+      "",
+      "   \n\t\r\n",
+      '{"id":"1"}',
+      '{"id":"1"}\n',
+      '{"id":"1"}\n{"id":"2"}\n\n   \n',
+      // Last line spans > 4 KiB chunk boundary with multi-byte UTF-8 characters.
+      `${'{"id":"old"}\n'.repeat(500)}{"id":"long","note":"${"é—🐉".repeat(1500)}"}\n`,
+      // Multi-byte UTF-8 characters right at the 4 KiB boundary from EOF.
+      `${"a".repeat(2000)}\n${"é".repeat(2049)}\n`,
+      // Trailing Unicode whitespace line after a real line.
+      '{"id":"kept"}\n\u00a0\n',
+    ];
+    for (const [index, content] of cases.entries()) {
+      const path = join(directory, `tail-${index}.jsonl`);
+      writeFileSync(path, content, "utf8");
+      const expected = content.trimEnd().split("\n").at(-1) || undefined;
+      expect(readLastLine(path), `case ${index}`).toBe(expected);
+    }
+  });
+});

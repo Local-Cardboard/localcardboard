@@ -22,6 +22,7 @@ use crate::layout::{
     PRICE_STEPS, StockView,
 };
 use crate::loaded::{self, Marks};
+use crate::regex_engine::StartPrefix;
 
 const WORDS_A_LOOK: usize = 64;
 
@@ -332,6 +333,7 @@ fn num_col(q: &Q, col: NumCol, i: usize) -> Option<f64> {
 
 fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     let c = q.c;
+    let hidden = q.hidden_flags();
     let tags = c.tag_id.len();
     let mut seen = vec![false; tags];
     let Some(at) = q
@@ -343,7 +345,7 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     let mut stack = Vec::new();
     for &t in &c.tag_name_items[c.tag_name_off[at] as usize..c.tag_name_off[at + 1] as usize] {
         let t = t as usize;
-        if !q.hidden[t] && !seen[t] {
+        if !hidden[t] && !seen[t] {
             seen[t] = true;
             stack.push(t);
         }
@@ -360,7 +362,7 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
         }
     }
     for (t, s) in seen.iter_mut().enumerate() {
-        *s &= !q.hidden[t];
+        *s &= !hidden[t];
     }
     seen
 }
@@ -982,6 +984,149 @@ fn prefilter_strcol_regex(
     Ok(Some(res))
 }
 
+/// The texts that start with `prefix`, which are neighbours as the texts are in order.
+fn str_prefix_range(c: &CardView, prefix: &[u8]) -> std::ops::Range<usize> {
+    let n = c.str_off.len().saturating_sub(1);
+    let (mut lo, mut hi) = (0usize, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if loaded::text(c, mid) < prefix {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let start = lo;
+    let (mut lo, mut hi) = (start, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if loaded::text(c, mid).starts_with(prefix) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    start..lo
+}
+
+/// The texts whose first byte is from `from` to `to_incl`.
+fn str_first_byte_range(c: &CardView, from: u8, to_incl: u8) -> std::ops::Range<usize> {
+    let n = c.str_off.len().saturating_sub(1);
+    let (mut lo, mut hi) = (0usize, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if loaded::text(c, mid).first().is_none_or(|&b| b < from) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let start = lo;
+    let (mut lo, mut hi) = (start, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if loaded::text(c, mid).first().is_some_and(|&b| b <= to_incl) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    start..lo
+}
+
+/// The texts that start as `sp` says, as ranges of them.
+fn start_prefix_ranges(c: &CardView, sp: &StartPrefix) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    if let Some((pfx, icase)) = &sp.prefix {
+        if !icase {
+            let r = str_prefix_range(c, pfx);
+            if !r.is_empty() {
+                ranges.push(r);
+            }
+        } else {
+            // `pfx.len() <= 2` when `icase == true`, so at most 4 combinations.
+            let mut combos: Vec<Vec<u8>> = vec![Vec::with_capacity(pfx.len())];
+            for &b in pfx {
+                if b.is_ascii_alphabetic() {
+                    let lo = b.to_ascii_lowercase();
+                    let hi = b.to_ascii_uppercase();
+                    let mut next = Vec::with_capacity(combos.len() * 2);
+                    for mut base in combos {
+                        let mut alt = base.clone();
+                        base.push(hi);
+                        alt.push(lo);
+                        next.push(base);
+                        next.push(alt);
+                    }
+                    combos = next;
+                } else {
+                    for base in &mut combos {
+                        base.push(b);
+                    }
+                }
+            }
+            for combo in &combos {
+                let r = str_prefix_range(c, combo);
+                if !r.is_empty() {
+                    ranges.push(r);
+                }
+            }
+        }
+    } else {
+        let mut b = 0u8;
+        while b < 128 {
+            if (sp.first_bytes[(b >> 6) as usize] >> (b & 63)) & 1 == 0 {
+                b += 1;
+                continue;
+            }
+            let from = b;
+            while b < 128 && (sp.first_bytes[(b >> 6) as usize] >> (b & 63)) & 1 != 0 {
+                b += 1;
+            }
+            let r = str_first_byte_range(c, from, b - 1);
+            if !r.is_empty() {
+                ranges.push(r);
+            }
+        }
+    }
+    ranges
+}
+
+/// The texts among `need` and within `ranges` that `m` matches.
+fn matching_in_ranges(
+    q: &mut Q,
+    need: &[u64],
+    ranges: &[std::ops::Range<usize>],
+    m: &Matcher,
+) -> Res<Bits> {
+    let mut val = vec![0u64; need.len()];
+    for range in ranges {
+        if range.is_empty() {
+            continue;
+        }
+        let first_w = range.start / 64;
+        let last_w = (range.end - 1) / 64;
+        for (w, &raw_word) in need[first_w..=last_w].iter().enumerate() {
+            let w = first_w + w;
+            let mut word = raw_word;
+            if w == first_w {
+                word &= !0u64 << (range.start % 64);
+            }
+            if w == last_w && !range.end.is_multiple_of(64) {
+                word &= (1u64 << (range.end % 64)) - 1;
+            }
+            while word != 0 {
+                let id = w * 64 + word.trailing_zeros() as usize;
+                word &= word - 1;
+                if matches(q.c, &mut q.clock, &mut q.scratch, m, id)? {
+                    set(&mut val, id);
+                }
+            }
+        }
+    }
+    Ok(val)
+}
+
 /// The printings whose full oracle text (`fFull`) holds `part`, answered by combining
 /// `CardIndex::Oracle` with the compact reminder-text delta index.
 fn full_oracle_word_part<'a>(
@@ -1499,12 +1644,31 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 return Ok(res);
             }
             let loaded = q.loaded;
+            // A pattern held to the start of a text can only match those that start as it does.
+            let ranges = match m.start_prefix()? {
+                Some(sp) => {
+                    let by_line = sp.line_anchor && {
+                        let marks = loaded.str_marks[*at]
+                            .get_or_init(|| marked(col, &q.all(), q.strings()));
+                        loaded.str_has_newline(*at, marks)
+                    };
+                    (!by_line).then(|| start_prefix_ranges(c, sp))
+                }
+                None => None,
+            };
             let val = if broad(q, dom) {
                 let marks =
                     loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
-                matching(q, marks, m)?
+                match &ranges {
+                    Some(ranges) => matching_in_ranges(q, marks, ranges, m)?,
+                    None => matching(q, marks, m)?,
+                }
             } else {
-                matching(q, &marked(col, dom, q.strings()), m)?
+                let need = marked(col, dom, q.strings());
+                match &ranges {
+                    Some(ranges) => matching_in_ranges(q, &need, ranges, m)?,
+                    None => matching(q, &need, m)?,
+                }
             };
             Cow::Owned(each(w, end, dom, want, |i| {
                 Ok(of_id(col[i], |id| get(&val, id)))
@@ -1519,15 +1683,28 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                 {
                     return Ok(printings);
                 }
-                if *at == ORACLE_TEXT
+                if (*at == ORACLE_TEXT || *at == TILDE_ORACLE_TEXT)
                     && broad_for_prefilter(dom)
                     && let Some(clauses) = m.re_required()?
                 {
                     let clauses = clauses.to_vec();
                     q.clock.check()?;
-                    if let Some(cand) = cnf_printing_candidates(q, &clauses, dom, None, |lit| {
+                    // A word of a text with `~` for the card's name is part of a word of the
+                    // text with the name, but for the printings kept apart.
+                    let apart = (*at == TILDE_ORACLE_TEXT)
+                        .then(|| &q.loaded.text_ext.tilde_oracle(c).extra_rows[..])
+                        .filter(|rows| !rows.is_empty())
+                        .map(|rows| {
+                            let mut bits = q.zeros();
+                            for &i in rows {
+                                set(&mut bits, i as usize);
+                            }
+                            bits
+                        });
+                    let cand = cnf_printing_candidates(q, &clauses, dom, apart.as_deref(), |lit| {
                         oracle_terms_for(c, lit)
-                    }) {
+                    });
+                    if let Some(cand) = cand {
                         let matched = eval_faces_scan(q, col, *at, m, &cand, true)?;
                         return Ok(Cow::Owned(if want {
                             matched
@@ -2575,6 +2752,587 @@ mod tests {
         for (hay, needle) in texts.iter().flat_map(|a| texts.map(|b| (a, b))) {
             let holds = holds_bytes(hay.as_bytes(), needle.as_bytes());
             assert_eq!(holds, hay.contains(needle), "{hay} {needle}");
+        }
+    }
+
+    #[test]
+    fn oracle_prefilter_and_str_prefix_match_exact_scan() {
+        use crate::intern::Interner;
+
+        let oracle_rows: [(&str, &str, &str); 8] = [
+            ("Abzan Guide", "Draw a card.", "Draw a card."),
+            (
+                "Azorius Guildgate",
+                "Azorius Guildgate enters tapped.\n{T}: Add {W} or {U}.",
+                "~ enters tapped.\n{T}: Add {W} or {U}.",
+            ),
+            (
+                "Lightning Bolt",
+                "Lightning Bolt deals 3 damage to any target.",
+                "~ deals 3 damage to any target.",
+            ),
+            (
+                "Blighted Woodland",
+                "Target creature gets \u{2212}1/\u{2212}1 until end of turn.",
+                "Target creature gets \u{2212}1/\u{2212}1 until end of turn.",
+            ),
+            (
+                "Craterhoof Behemoth",
+                "Trample\nWhen Craterhoof Behemoth enters, creatures get +X/+X.",
+                "Trample\nWhen ~ enters, creatures get +X/+X.",
+            ),
+            (
+                "Strample Beast",
+                "Exile target creature. Create a token with indestructible.",
+                "Exile target creature. Create a token with indestructible.",
+            ),
+            (
+                "Destroyer",
+                "Destroy target creature. Draw a card.",
+                "Destroy target creature. Draw a card.",
+            ),
+            ("Vanilla", "", ""),
+        ];
+        // Enough printings for the prefilters to run (`FEWEST_FOR_INDEX`).
+        let n = 1600;
+        let (mut card, stock) = blank_sections(n);
+        let (mut strings, mut tuples) = (Strings::default(), Interner::default());
+        for i in 0..n {
+            let (name, oracle, tilde) = oracle_rows[i % oracle_rows.len()];
+            card.p_name[i] = strings.intern(name);
+            let o_id = strings.intern(oracle);
+            let t_id = strings.intern(tilde);
+            card.p_f_oracle[i] = tuples.intern(&[o_id]) as i32;
+            card.p_f_tilde[i] = tuples.intern(&[t_id]) as i32;
+        }
+        let new_id = put_strings(&mut card, strings);
+        remap(&mut card.p_name, &new_id);
+        (card.tup_items, card.tup_off) = tuples.into_parts();
+        remap(&mut card.tup_items, &new_id);
+        let (_dir, loaded) = open(card, stock);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let mut q = Q::new(
+            &loaded,
+            &c,
+            &s,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(30)),
+        )
+        .unwrap();
+        let dom = q.all();
+
+        let face_cases = [
+            (
+                "fOracle",
+                json!({ "k": "ilike", "s": "draw a card", "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "ilike", "s": "{t}:", "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "ilike", "s": "-1/-1", "minus": true }),
+            ),
+            (
+                "fTilde",
+                json!({ "k": "ilike", "s": "~ enters tapped", "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)draw.*card", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)(draw|exile|destroy)", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)(?<=draw ).*card", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)\ytrample\y", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)token(.|\n)*indestructible", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)^(?!.*creature).*draw", "icase": false, "minus": false }),
+            ),
+        ];
+        for (col_name, matcher) in face_cases {
+            let op =
+                Op::read(&q, &json!({ "op": "faces", "col": col_name, "m": matcher })).unwrap();
+            let Op::Faces { col, at, m } = &op else {
+                unreachable!()
+            };
+            for want in [true, false] {
+                let fast = eval_op(&mut q, &op, &dom, want).unwrap();
+                let scan = eval_faces_scan(&mut q, col, *at, m, &dom, want).unwrap();
+                assert_eq!(&*fast, scan.as_slice(), "{col_name} {matcher} want={want}");
+            }
+        }
+
+        for pat in [r"(?in)^a", r"(?in)^lightning", r"(?in)^[a-c]", r"(?in)^z"] {
+            let m_json = json!({ "k": "re", "src": pat, "icase": false, "minus": false });
+            let op = Op::read(&q, &json!({ "op": "strcol", "col": "name", "m": m_json })).unwrap();
+            let Op::StrCol { m, .. } = &op else {
+                unreachable!()
+            };
+            for want in [true, false] {
+                let fast = eval_op(&mut q, &op, &dom, want).unwrap();
+                let need = marked(c.p_name, &dom, q.strings());
+                let val = matching(&mut q, &need, m).unwrap();
+                let scan = each(q.w, q.clock.deadline(), &dom, want, |i| {
+                    Ok(of_id(c.p_name[i], |id| get(&val, id)))
+                })
+                .unwrap();
+                assert_eq!(&*fast, scan.as_slice(), "name {pat} want={want}");
+            }
+        }
+    }
+
+    #[test]
+    fn oracle_prefilter_and_start_prefix_match_brute_force_on_diverse_corpus() {
+        use crate::intern::Interner;
+        use crate::laws::random;
+
+        // Diverse corpus: multi-face/split/DFC cards (with terms split across faces), Unicode
+        // diacritics & case-folding (ß, İ, K, ſ, é, combining marks, Æ, U+2212 minus), tilde
+        // cards with commas/punctuation/long names, underscores, multiline text, and nulls.
+        // Each entry: (name, oracle_faces, tilde_faces)
+        type CorpusRow<'a> = (&'a str, Option<&'a [&'a str]>, Option<&'a [&'a str]>);
+        let templates: &[CorpusRow<'_>] = &[
+            (
+                "Abzan Guide",
+                Some(&["Draw a card."]),
+                Some(&["Draw a card."]),
+            ),
+            (
+                "Azorius Guildgate",
+                Some(&["Azorius Guildgate enters tapped.\n{T}: Add {W} or {U}."]),
+                Some(&["~ enters tapped.\n{T}: Add {W} or {U}."]),
+            ),
+            (
+                "Alirios, Enraptured",
+                Some(&["Alirios enters tapped.\nAlirios, Enraptured doesn't untap."]),
+                Some(&["~ enters tapped.\n~ doesn't untap."]),
+            ),
+            (
+                "Urza's Saga",
+                Some(&["Urza's Saga's chapter triggers.\n{T}: Add {C}."]),
+                Some(&["~'s chapter triggers.\n{T}: Add {C}."]),
+            ),
+            (
+                "+2 Mace",
+                Some(&["Equip +2 Mace {3}.\nEquipped creature gets +2/+2."]),
+                Some(&["Equip ~ {3}.\nEquipped creature gets +2/+2."]),
+            ),
+            (
+                "Split // Card",
+                Some(&[
+                    "When Split enters",
+                    "the battlefield, exile target creature.",
+                ]),
+                Some(&["When ~ enters", "the battlefield, exile target creature."]),
+            ),
+            (
+                "DFC Front // DFC Back",
+                Some(&[
+                    "Draw two cards, then discard a card.",
+                    "Whenever this creature attacks, create a token with indestructible.",
+                ]),
+                Some(&[
+                    "Draw two cards, then discard a card.",
+                    "Whenever ~ attacks, create a token with indestructible.",
+                ]),
+            ),
+            (
+                "Blighted Woodland",
+                Some(&["Target creature gets \u{2212}1/\u{2212}1 until end of turn."]),
+                Some(&["Target creature gets \u{2212}1/\u{2212}1 until end of turn."]),
+            ),
+            (
+                "Unicode Case \u{0130}stanbul",
+                Some(&[
+                    "\u{212a}night with \u{17f}torm and \u{0130}nk, stra\u{00df}e, caf\u{00e9}, \u{00e9}draw.",
+                ]),
+                Some(&[
+                    "\u{212a}night with \u{17f}torm and \u{0130}nk, stra\u{00df}e, caf\u{00e9}, \u{00e9}draw.",
+                ]),
+            ),
+            (
+                "\u{00c6}ther Vial",
+                Some(&["foo_bar bar_baz foo\u{0301} trample strample\nindestructible"]),
+                Some(&["foo_bar bar_baz foo\u{0301} trample strample\nindestructible"]),
+            ),
+            (
+                "Craterhoof Behemoth",
+                Some(&["Trample\nHaste\nWhen Craterhoof Behemoth enters, creatures get +X/+X."]),
+                Some(&["Trample\nHaste\nWhen ~ enters, creatures get +X/+X."]),
+            ),
+            (
+                "a_card_lower",
+                Some(&[" aaaa \na ba b\ndra\nDestroy all artifacts."]),
+                Some(&[" aaaa \na ba b\ndra\nDestroy all artifacts."]),
+            ),
+            (
+                "Lightning Bolt",
+                Some(&["Lightning Bolt deals 3 damage to any target."]),
+                Some(&["~ deals 3 damage to any target."]),
+            ),
+            ("1996 World Champion", Some(&[""]), Some(&[""])),
+            ("Vanilla", Some(&[]), Some(&[])),
+            ("NullOracle", None, None),
+        ];
+
+        let build = |with_name_newline: bool| {
+            // Enough printings for the prefilters to run on both domains (`FEWEST_FOR_INDEX`).
+            let n = 1600;
+            let (mut card, stock) = blank_sections(n);
+            let (mut strings, mut tuples) = (Strings::default(), Interner::default());
+            for i in 0..n {
+                let (name, oracle, tilde) = templates[i % templates.len()];
+                let name_owned;
+                let name_str = if with_name_newline && i % templates.len() == 0 {
+                    name_owned = format!("{name}\nlightning line");
+                    name_owned.as_str()
+                } else {
+                    name
+                };
+                card.p_name[i] = strings.intern(name_str);
+                if let Some(faces) = oracle {
+                    let ids: Vec<i32> = faces.iter().map(|s| strings.intern(s)).collect();
+                    card.p_f_oracle[i] = tuples.intern(&ids) as i32;
+                }
+                if let Some(faces) = tilde {
+                    let ids: Vec<i32> = faces.iter().map(|s| strings.intern(s)).collect();
+                    card.p_f_tilde[i] = tuples.intern(&ids) as i32;
+                }
+            }
+            let new_id = put_strings(&mut card, strings);
+            remap(&mut card.p_name, &new_id);
+            (card.tup_items, card.tup_off) = tuples.into_parts();
+            remap(&mut card.tup_items, &new_id);
+            open(card, stock)
+        };
+
+        let (_dir, loaded) = build(false);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let mut q = Q::new(
+            &loaded,
+            &c,
+            &s,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(60)),
+        )
+        .unwrap();
+        let all = q.all();
+        let mut partial = q.zeros();
+        for i in (0..q.n).filter(|i| i % 3 != 1) {
+            set(&mut partial, i);
+        }
+
+        // 1. Hand-crafted tricky ILIKE patterns (phrases, punctuation, Unicode, minus, tilde)
+        let ilike_patterns = [
+            "",
+            " ",
+            "draw",
+            "draw a card",
+            "enters the battlefield",
+            "{t}:",
+            "-1/-1",
+            "~ enters tapped",
+            "~'s",
+            "whenever ~ attacks",
+            "equip ~",
+            "knight",
+            "storm",
+            "ink",
+            "straße",
+            "café",
+            "édraw",
+            "foo_bar",
+            "trample",
+            "a ba b",
+            "missing phrase",
+            "---",
+        ];
+        for pat in ilike_patterns {
+            for col_name in ["fOracle", "fTilde"] {
+                for minus in [false, true] {
+                    let m_json = json!({ "k": "ilike", "s": pat, "minus": minus });
+                    let op = Op::read(&q, &json!({ "op": "faces", "col": col_name, "m": m_json }))
+                        .unwrap();
+                    let Op::Faces { col, at, m } = &op else {
+                        unreachable!()
+                    };
+                    for want in [true, false] {
+                        for dom in [&all, &partial] {
+                            let fast = bits::both(&eval_op(&mut q, &op, dom, want).unwrap(), dom);
+                            let scan = eval_faces_scan(&mut q, col, *at, m, dom, want).unwrap();
+                            assert_eq!(
+                                fast, scan,
+                                "ilike mismatch col={col_name} pat={pat:?} minus={minus} want={want}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Randomized + adversarial regex fuzzing across fOracle, fTilde, and name
+        let prefixes = ["", "(?i)", "(?c)", "(?in)", "(?m)", "(?s)", "(?q)"];
+        let atoms = [
+            "draw",
+            "card",
+            "enters",
+            "battlefield",
+            "trample",
+            "exile",
+            "destroy",
+            "a",
+            "t",
+            "1",
+            "~",
+            " ",
+            "-",
+            "_",
+            "foo",
+            "bar",
+            "knight",
+            "storm",
+            "ink",
+            "café",
+            "straße",
+            "\\y",
+            "\\m",
+            "\\M",
+            "\\s",
+            "\\w",
+            "\\W",
+            "\\d",
+            ".",
+            "^",
+            "$",
+            "\\A",
+            "\\Z",
+            "[a-c]",
+            "[A-Z]",
+            "[^a]",
+            "[aé]",
+            "(?=card)",
+            "(?!creature)",
+            "(?<=draw )",
+            "(?<!str)",
+        ];
+        let quants = ["", "", "", "?", "*", "+", "{0,2}", "{1,2}", "{0}", "{2}"];
+        let mut next = random(0xC0DE_5EED);
+        let mut pick = |len: usize| (next() as usize) % len;
+        let scale = std::env::var("LCB_PROPERTY_SCALE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+            .clamp(1, 20);
+        let fuzz_count = 180 * scale;
+
+        let mut regexes: Vec<String> = vec![
+            r"(?in)^a".into(),
+            r"(?in)^lightning".into(),
+            r"(?in)^[a-c]".into(),
+            r"(?c)^a".into(),
+            r"(?c)^A".into(),
+            r"(?in)^a?b".into(),
+            r"(?in)^a*b".into(),
+            r"(?in)^(?:a|b)".into(),
+            r"(?in)^(?:|a)b".into(),
+            r"(?in)^((?:)a)".into(),
+            r"(?in)^foo|bar".into(),
+            r"(?in)^a{0}b".into(),
+            r"(?in)^ab{0}c".into(),
+            r"(?in)^a{2}".into(),
+            r"(?in)^(?<=x)a".into(),
+            r"(?in)^(?=a)a".into(),
+            r"(?in)^$".into(),
+            r"(?in)\ytrample\y".into(),
+            r"(?in)\yfoo\y".into(),
+            r"(?in)\ydraw".into(),
+            r"(?in)draw\y".into(),
+            r"(?in)draw?".into(),
+            r"(?in) a+ ".into(),
+            r"(?in)(a b)+".into(),
+            r"(?in)(draw|exile|destroy)".into(),
+            r"(?in)(draw|)".into(),
+            r"(?in)(?<=draw ).*card".into(),
+            r"(?in)^(?!.*creature).*draw".into(),
+            r"(?in)(draw).*\1".into(),
+            r"(?in)(\w+)\s+\1".into(),
+            r"(?in)foo\u{212a}bar".into(),
+            r"(?in)café".into(),
+            r"(?in)édraw".into(),
+            r"(?in)\y_".into(),
+            r"(?q)enters the battlefield".into(),
+            r"(?q)^a".into(),
+            r"(?s)^abzan".into(),
+            r"(?m)^indestructible".into(),
+        ];
+        for _ in 0..fuzz_count {
+            let pfx = prefixes[pick(prefixes.len())];
+            let kind = pick(5);
+            let body = match kind {
+                0 => {
+                    // Sequence of 2-4 atoms with optional quantifiers
+                    let len = 2 + pick(3);
+                    let mut s = String::new();
+                    for _ in 0..len {
+                        let a = atoms[pick(atoms.len())];
+                        s.push_str(a);
+                        if !matches!(
+                            a,
+                            "\\y"
+                                | "\\m"
+                                | "\\M"
+                                | "^"
+                                | "$"
+                                | "\\A"
+                                | "\\Z"
+                                | "(?=card)"
+                                | "(?!creature)"
+                                | "(?<=draw )"
+                                | "(?<!str)"
+                        ) {
+                            s.push_str(quants[pick(quants.len())]);
+                        }
+                    }
+                    s
+                }
+                1 => {
+                    // Alternation of 2-3 branches
+                    let a = atoms[pick(atoms.len())];
+                    let b = atoms[pick(atoms.len())];
+                    if pick(4) == 0 {
+                        format!("({a}|{b}|)")
+                    } else {
+                        let c = atoms[pick(atoms.len())];
+                        format!("({a}|{b}|{c})")
+                    }
+                }
+                2 => {
+                    // Anchored prefix variant
+                    let anchor = if pick(2) == 0 { "^" } else { "\\A" };
+                    let a = atoms[pick(atoms.len())];
+                    let q = quants[pick(quants.len())];
+                    let b = atoms[pick(atoms.len())];
+                    format!("{anchor}{a}{q}{b}")
+                }
+                3 => {
+                    // Lookaround + literal
+                    let la = ["(?=", "(?!", "(?<=", "(?<!"][pick(4)];
+                    let inner = atoms[pick(15)];
+                    let rest = atoms[pick(15)];
+                    format!("{la}{inner}).*{rest}")
+                }
+                _ => {
+                    // Grouped repeat
+                    let a = atoms[pick(18)];
+                    let b = atoms[pick(18)];
+                    let q = quants[pick(quants.len())];
+                    format!("(?:{a} {b}){q}")
+                }
+            };
+            regexes.push(format!("{pfx}{body}"));
+        }
+
+        for pat in &regexes {
+            // Only test valid patterns that PostgreSQL/regex_engine accepts.
+            if crate::regex_engine::translate(pat, false).is_err() {
+                continue;
+            }
+            // Each pattern is an independent search with its own per-search pattern budget.
+            q.clock = Clock::new(Duration::from_secs(60));
+            let icase = pick(2) == 0;
+            let minus = pick(2) == 0;
+            let m_json = json!({ "k": "re", "src": pat, "icase": icase, "minus": minus });
+            for col_name in ["fOracle", "fTilde"] {
+                let op =
+                    Op::read(&q, &json!({ "op": "faces", "col": col_name, "m": m_json })).unwrap();
+                let Op::Faces { col, at, m } = &op else {
+                    unreachable!()
+                };
+                for want in [true, false] {
+                    let fast = bits::both(&eval_op(&mut q, &op, &all, want).unwrap(), &all);
+                    let scan = eval_faces_scan(&mut q, col, *at, m, &all, want).unwrap();
+                    assert_eq!(
+                        fast, scan,
+                        "regex face mismatch col={col_name} pat={pat:?} icase={icase} minus={minus} want={want}"
+                    );
+                }
+            }
+            let name_op = Op::read(
+                &q,
+                &json!({ "op": "strcol", "col": "name", "m": { "k": "re", "src": pat, "icase": icase, "minus": false } }),
+            )
+            .unwrap();
+            let Op::StrCol { m, .. } = &name_op else {
+                unreachable!()
+            };
+            for want in [true, false] {
+                let fast = bits::both(&eval_op(&mut q, &name_op, &all, want).unwrap(), &all);
+                let need = marked(c.p_name, &all, q.strings());
+                let val = matching(&mut q, &need, m).unwrap();
+                let scan = each(q.w, q.clock.deadline(), &all, want, |i| {
+                    Ok(of_id(c.p_name[i], |id| get(&val, id)))
+                })
+                .unwrap();
+                assert_eq!(
+                    fast, scan,
+                    "regex name mismatch pat={pat:?} icase={icase} want={want}"
+                );
+            }
+        }
+
+        // 3. Snapshot WITH newlines in `p_name`: multiline `(?in)^lightning` must NOT miss lines after `\n`!
+        let (_dir_nl, loaded_nl) = build(true);
+        let (c_nl, s_nl) = (loaded_nl.card_view(), loaded_nl.stock());
+        let mut q_nl = Q::new(
+            &loaded_nl,
+            &c_nl,
+            &s_nl,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(30)),
+        )
+        .unwrap();
+        let all_nl = q_nl.all();
+        for pat in [
+            r"(?in)^lightning",
+            r"(?m)^lightning",
+            r"(?s)^lightning",
+            r"\Aabzan",
+        ] {
+            let op = Op::read(
+                &q_nl,
+                &json!({ "op": "strcol", "col": "name", "m": { "k": "re", "src": pat, "icase": false, "minus": false } }),
+            )
+            .unwrap();
+            let Op::StrCol { m, .. } = &op else {
+                unreachable!()
+            };
+            for want in [true, false] {
+                let fast = bits::both(&eval_op(&mut q_nl, &op, &all_nl, want).unwrap(), &all_nl);
+                let need = marked(c_nl.p_name, &all_nl, q_nl.strings());
+                let val = matching(&mut q_nl, &need, m).unwrap();
+                let scan = each(q_nl.w, q_nl.clock.deadline(), &all_nl, want, |i| {
+                    Ok(of_id(c_nl.p_name[i], |id| get(&val, id)))
+                })
+                .unwrap();
+                assert_eq!(
+                    fast, scan,
+                    "multiline name mismatch pat={pat:?} want={want}"
+                );
+            }
         }
     }
 }

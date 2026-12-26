@@ -1,4 +1,5 @@
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 use memchr::memmem;
 use serde_json::Value;
@@ -7,7 +8,9 @@ use super::{Clock, Q, Res, Stop, fail, flag, need_str};
 use crate::ci_find::{CiFinder, MultiCiFinder};
 use crate::layout::{CardView, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII};
 use crate::loaded;
-use crate::regex_engine::{self, CompileError, Engine, ExactNegKind, ExactNegLiteral, Translated};
+use crate::regex_engine::{
+    self, CompileError, Engine, ExactNegKind, ExactNegLiteral, StartPrefix, Translated,
+};
 
 pub enum Matcher {
     False,
@@ -26,27 +29,30 @@ pub struct Re {
     compiled: OnceCell<Result<CompiledRe, Stop>>,
 }
 
+/// An engine a search compiles when it first needs it, or shares with an earlier one.
+type EngineCell = OnceCell<Result<Arc<Engine>, CompileError>>;
+
 struct Prefilter {
     translated: Translated,
     has_words: bool,
-    engine: OnceCell<Result<Engine, CompileError>>,
+    engine: EngineCell,
 }
 
 struct CompiledNegBypass {
     ascii_words_only: bool,
     pos_ci: Option<CiFinder>,
     pos_t: Translated,
-    pos_re: OnceCell<Result<Engine, CompileError>>,
+    pos_re: EngineCell,
     neg_ci: Option<CiFinder>,
     neg_t: Translated,
-    neg_re: OnceCell<Result<Engine, CompileError>>,
+    neg_re: EngineCell,
     exact_literal: Option<ExactNegLiteral>,
 }
 
 struct CompiledRe {
     translated: Translated,
-    engine: OnceCell<Result<Engine, CompileError>>,
-    twin: Option<(Translated, OnceCell<Result<Engine, CompileError>>)>,
+    engine: EngineCell,
+    twin: Option<(Translated, EngineCell)>,
     backref_prefilter: Option<Prefilter>,
     neg_bypass: Option<CompiledNegBypass>,
     literal: Option<CiFinder>,
@@ -198,6 +204,15 @@ impl Matcher {
         (!part.is_empty() && part.iter().all(u8::is_ascii_alphanumeric)).then(|| part.to_vec())
     }
 
+    /// What every text a pattern matches starts with, if the pattern says and reads each
+    /// text as it's stored.
+    pub fn start_prefix(&self) -> Res<Option<&StartPrefix>> {
+        match self {
+            Matcher::Re(re) if !re.minus => Ok(re.compile()?.translated.start_prefix.as_ref()),
+            _ => Ok(None),
+        }
+    }
+
     /// The lowercase needle of an `Ilike` matcher, if any.
     pub fn ilike_needle(&self) -> Option<&str> {
         match self {
@@ -215,16 +230,12 @@ fn ci_finder(needle: &[u8]) -> Res<CiFinder> {
     CiFinder::new(needle).map_err(|e| Stop::Fail(format!("pattern doesn't compile: {e}")))
 }
 
-fn compiled<'e>(
-    cell: &'e OnceCell<Result<Engine, CompileError>>,
-    t: &Translated,
-    clock: &mut Clock,
-) -> Res<&'e Engine> {
+fn compiled<'e>(cell: &'e EngineCell, t: &Translated, clock: &mut Clock) -> Res<&'e Engine> {
     if cell.get().is_none() {
         // A big pattern takes a tenth of a second.
         clock.check()?;
     }
-    match cell.get_or_init(|| Engine::compile_within(t, &mut clock.patterns)) {
+    match cell.get_or_init(|| Engine::compile_within_shared(t, &mut clock.patterns)) {
         Ok(engine) => Ok(engine),
         Err(CompileError::TooBig) => Err(Stop::TimedOut),
         Err(CompileError::Invalid(message)) => fail(format!("pattern doesn't compile: {message}")),
@@ -234,9 +245,9 @@ fn compiled<'e>(
 impl Re {
     fn compile(&self) -> Res<&CompiledRe> {
         let state = self.compiled.get_or_init(|| {
-            let mut raw = regex_engine::translate(&self.source, self.icase)
+            let raw = regex_engine::translate_cached(&self.source, self.icase)
                 .map_err(|problem| Stop::Fail(format!("invalid pattern: {problem}")))?;
-            let translated = raw.expanded.take().map(|b| *b).unwrap_or(raw);
+            let translated = Translated::clone(raw.expanded.as_deref().unwrap_or(&raw));
             let mut literal = translated.literal.clone().map(String::into_bytes);
             let mut pure = translated.pure;
             let mut alt_finder = None;

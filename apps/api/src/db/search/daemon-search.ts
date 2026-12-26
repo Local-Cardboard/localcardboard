@@ -109,15 +109,21 @@ export async function searchWithDaemon(
   request: Page,
   hiddenTags: readonly string[],
   deadline: number,
+  signal?: AbortSignal,
 ): Promise<SearchResult | undefined> {
   try {
-    return await throughDaemon(db, deadline, (daemon, reserveFallback, generation) =>
-      daemon.withTables(
-        deadline,
-        (tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
-        reserveFallback,
-        generation,
-      ),
+    return await throughDaemon(
+      db,
+      deadline,
+      (daemon, reserveFallback, generation) =>
+        daemon.withTables(
+          deadline,
+          (tables, send) => new Query(tables, send, hiddenTags, request.area).run(request),
+          reserveFallback,
+          generation,
+        ),
+      undefined,
+      signal,
     );
   } catch (error) {
     if (!isTimedOut(error)) throw error;

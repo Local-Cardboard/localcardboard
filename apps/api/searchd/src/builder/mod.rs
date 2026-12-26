@@ -1,4 +1,5 @@
 pub(crate) mod assemble;
+mod closed;
 mod fold;
 pub mod index;
 pub mod order;
@@ -227,7 +228,15 @@ pub fn build(options: &Options) -> Result<Report> {
         .stock
         .take()
         .ok_or_else(|| Error("the stock wasn't read".into()))?;
-    let assembled = assemble(printings, &sets, &mut gathered, tags, stock, options.jobs)?;
+    let assembled = assemble(
+        printings,
+        &sets,
+        &mut gathered,
+        tags,
+        stock,
+        &plan,
+        options.jobs,
+    )?;
     let stock = assembled.stock;
     let mut meta = json!({
         "builtAtMs": built,

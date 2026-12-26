@@ -17,8 +17,8 @@ use crate::query::indexes::{
 use crate::query::mem_index::{CostIndex, StatExtIndex, TextExtIndex};
 use crate::query::ops::{FACE_COLUMNS, STR_COLUMNS};
 use crate::query::runs::{Cards, Lines};
-use crate::query::set;
 use crate::query::sort::{STATIC_ORDERS, SortedOrder};
+use crate::query::{ones, set};
 use crate::suggest::prefixes::Prefixes;
 use crate::{Error, Result, bail, check};
 
@@ -51,7 +51,8 @@ pub struct LoadedSnapshot {
     pub cn_index: OnceLock<CnIndex>,
     pub card_num_cols: [OnceLock<Box<[i32]>>; 5],
     pub sort_orders: [OnceLock<SortedOrder>; STATIC_ORDERS],
-    // The next nine are built from the card part alone, never from stock.
+    // The next ten are built from the card part alone, never from stock.
+    str_has_newline: [OnceLock<bool>; STR_COLUMNS],
     oracle_id_index: OnceLock<OracleIdIndex>,
     watermarks_index: OnceLock<IntCsrIndex>,
     games_index: OnceLock<BitsetIndex>,
@@ -144,6 +145,7 @@ impl LoadedSnapshot {
             cn_index: OnceLock::new(),
             card_num_cols: Default::default(),
             sort_orders: Default::default(),
+            str_has_newline: Default::default(),
             oracle_id_index: OnceLock::new(),
             watermarks_index: OnceLock::new(),
             games_index: OnceLock::new(),
@@ -266,6 +268,13 @@ impl LoadedSnapshot {
     pub fn artist_index(&self) -> &ArtistIndex {
         self.artist_index
             .get_or_init(|| ArtistIndex::build(&self.card, self.words))
+    }
+
+    /// Whether any text of string column `at` holds a line break. `marks` has a bit for
+    /// each of the column's texts.
+    pub fn str_has_newline(&self, at: usize, marks: &[u64]) -> bool {
+        *self.str_has_newline[at]
+            .get_or_init(|| ones(marks).any(|id| text(&self.card, id).contains(&b'\n')))
     }
 
     pub fn oracle_lowers_to_ascii(&self) -> Option<&[u64]> {

@@ -26,9 +26,11 @@
 //! it could find more. A back reference where that may matter is refused as too complex.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt::Write;
+use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
 
 use fancy_regex::CompileError::{DfaBuildError, InnerError};
@@ -202,6 +204,213 @@ pub struct NegBypass {
     pub exact_literal: Option<ExactNegLiteral>,
 }
 
+/// What every text a pattern matches starts with, for a pattern whose every branch is held
+/// to the start. It names ASCII bytes alone, so no text that starts otherwise matches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartPrefix {
+    /// Whether a branch is held to the start of a line and not of the text. Then this
+    /// says nothing of a text with a line break in it.
+    pub line_anchor: bool,
+    /// The first 1 to 8 bytes, and whether in any case.
+    pub prefix: Option<(Vec<u8>, bool)>,
+    /// The first bytes a match may have, one bit for each of the 128.
+    pub first_bytes: [u64; 2],
+}
+
+fn ascii_char_bits(b: u8, icase: bool) -> [u64; 2] {
+    let mut bits = [0u64; 2];
+    let mut set = |b: u8| bits[usize::from(b >> 6)] |= 1u64 << (b & 63);
+    if icase && b.is_ascii_alphabetic() {
+        set(b.to_ascii_lowercase());
+        set(b.to_ascii_uppercase());
+    } else if b < 128 {
+        set(b);
+    }
+    bits
+}
+
+fn union_bits(a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
+    [a[0] | b[0], a[1] | b[1]]
+}
+
+/// What the atom just read says about how a match starts.
+#[derive(Clone, Copy)]
+enum StartHint {
+    /// One ASCII character.
+    Char(u8),
+    /// One character of a class that holds ASCII ones alone.
+    Class([u64; 2]),
+    /// A group, with the bytes each of its branches must start with, if they all say.
+    Sub(Option<[u64; 2]>),
+    StartAnchor {
+        line: bool,
+    },
+    EndAnchor,
+    Other,
+}
+
+impl StartHint {
+    fn of_char(c: char) -> StartHint {
+        if c.is_ascii() {
+            StartHint::Char(c as u8)
+        } else {
+            StartHint::Other
+        }
+    }
+}
+
+enum AnchorState {
+    /// Nothing read yet but constraints that take no time to fail.
+    BeforeAnchor,
+    Anchored {
+        line_anchor: bool,
+    },
+    Prefix {
+        line_anchor: bool,
+        bytes: Vec<u8>,
+        icase: bool,
+        open: bool,
+    },
+    FirstSet {
+        line_anchor: bool,
+        bits: [u64; 2],
+    },
+    None,
+}
+
+/// How a branch's matches start, worked out as its atoms are read.
+struct Lead {
+    anchor: AnchorState,
+    /// None before the first atom that takes text, then the bytes it may start with, if
+    /// it says.
+    first: Option<Option<[u64; 2]>>,
+}
+
+/// How the matches of a branch or of a group start.
+struct Leads {
+    start_prefix: Option<StartPrefix>,
+    first_bytes: Option<[u64; 2]>,
+}
+
+impl Leads {
+    const NONE: Leads = Leads {
+        start_prefix: None,
+        first_bytes: None,
+    };
+
+    fn or(self, other: Leads) -> Leads {
+        Leads {
+            start_prefix: match (self.start_prefix, other.start_prefix) {
+                (Some(a), Some(b)) => Some(StartPrefix {
+                    line_anchor: a.line_anchor || b.line_anchor,
+                    prefix: None,
+                    first_bytes: union_bits(a.first_bytes, b.first_bytes),
+                }),
+                _ => None,
+            },
+            first_bytes: match (self.first_bytes, other.first_bytes) {
+                (Some(a), Some(b)) => Some(union_bits(a, b)),
+                _ => None,
+            },
+        }
+    }
+}
+
+impl Lead {
+    fn new() -> Lead {
+        Lead {
+            anchor: AnchorState::BeforeAnchor,
+            first: None,
+        }
+    }
+
+    /// Takes a constraint. Only an anchor may come before the prefix: a lookaround there
+    /// runs on every text, and may run out of steps on one that the prefix would skip.
+    fn constraint(&mut self, hint: &StartHint) {
+        match (&mut self.anchor, hint) {
+            (AnchorState::BeforeAnchor, &StartHint::StartAnchor { line }) => {
+                self.anchor = AnchorState::Anchored { line_anchor: line };
+            }
+            (AnchorState::Anchored { line_anchor }, &StartHint::StartAnchor { line }) => {
+                *line_anchor &= line;
+            }
+            (AnchorState::BeforeAnchor | AnchorState::Anchored { .. }, _) => {
+                self.anchor = AnchorState::None;
+            }
+            (AnchorState::Prefix { open, .. }, _) => *open = false,
+            (AnchorState::FirstSet { .. } | AnchorState::None, _) => {}
+        }
+    }
+
+    /// Takes an atom that matches text, `low` to `high` times.
+    fn item(&mut self, hint: &StartHint, low: u32, high: u32, icase: bool) {
+        let first = match *hint {
+            _ if low == 0 => None,
+            StartHint::Char(b) => Some(ascii_char_bits(b, icase)),
+            StartHint::Class(bits) if bits != [0, 0] => Some(bits),
+            StartHint::Sub(bits) => bits,
+            _ => None,
+        };
+        if self.first.is_none() {
+            self.first = Some(first);
+        }
+        match &mut self.anchor {
+            AnchorState::BeforeAnchor => self.anchor = AnchorState::None,
+            &mut AnchorState::Anchored { line_anchor } => {
+                self.anchor = match (*hint, first) {
+                    (StartHint::Char(b), Some(_)) => AnchorState::Prefix {
+                        line_anchor,
+                        bytes: vec![b],
+                        icase,
+                        open: high == 1,
+                    },
+                    (_, Some(bits)) => AnchorState::FirstSet { line_anchor, bits },
+                    (_, None) => AnchorState::None,
+                };
+            }
+            AnchorState::Prefix {
+                bytes, icase, open, ..
+            } if *open => {
+                // Each letter in any case doubles the ranges of texts to read.
+                let longest = if *icase { 2 } else { 8 };
+                match *hint {
+                    StartHint::Char(b) if low >= 1 && bytes.len() < longest => {
+                        bytes.push(b);
+                        *open = high == 1 && bytes.len() < longest;
+                    }
+                    _ => *open = false,
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish(self) -> Leads {
+        let start_prefix = match self.anchor {
+            AnchorState::Prefix {
+                line_anchor,
+                bytes,
+                icase,
+                ..
+            } => Some(StartPrefix {
+                line_anchor,
+                first_bytes: ascii_char_bits(bytes[0], icase),
+                prefix: Some((bytes, icase)),
+            }),
+            AnchorState::FirstSet { line_anchor, bits } => Some(StartPrefix {
+                line_anchor,
+                prefix: None,
+                first_bytes: bits,
+            }),
+            _ => None,
+        };
+        Leads {
+            start_prefix,
+            first_bytes: self.first.flatten(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Translated {
     pub source: String,
@@ -220,6 +429,8 @@ pub struct Translated {
     /// Sound linear bypass when the pattern's only backtracking features are non-nested
     /// negative lookarounds `(?!X)` / `(?<!X)` (and optional word constraints).
     pub neg_bypass: Option<NegBypass>,
+    /// What every text the pattern matches starts with, if all its branches say.
+    pub start_prefix: Option<StartPrefix>,
     /// How many characters, constraints, groups and branches the pattern has with its repeats
     /// written out.
     items: u32,
@@ -299,8 +510,9 @@ fn translate_inner(
         items: 0,
         literal: Literal::default(),
         pos_literal: Literal::default(),
+        hint: StartHint::Other,
     };
-    let (req, lit_set) = if quoted {
+    let (req, lit_set, leads) = if quoted {
         let mut req = Req::default();
         let mut run = Vec::new();
         let mut branch = LitBranch::empty();
@@ -316,15 +528,15 @@ fn translate_inner(
         if !run.is_empty() {
             req.and(Req::lit(run));
         }
-        (req, LitSet::single(branch))
+        (req, LitSet::single(branch), Leads::NONE)
     } else {
-        let (width, _, req, lit_set, _) = parser.alternation()?;
+        let (width, _, req, lit_set, _, leads) = parser.alternation()?;
         if parser.at < chars.len() {
             return Err(PARENS);
         }
         // With a back reference, PostgreSQL can miss an empty match at the end of a text.
         parser.unsure |= parser.back_references > 0 && width.least == 0;
-        (req, lit_set)
+        (req, lit_set, leads)
     };
     if parser.unsure {
         return Err(COMPLEX);
@@ -358,6 +570,7 @@ fn translate_inner(
         required: req.clauses,
         has_backref,
         neg_bypass,
+        start_prefix: leads.start_prefix,
         items,
     })
 }
@@ -1000,6 +1213,8 @@ struct Parser<'p> {
     items: u32,
     literal: Literal,
     pos_literal: Literal,
+    /// What the atom just read says about how a match starts.
+    hint: StartHint,
 }
 
 impl Parser<'_> {
@@ -1107,10 +1322,10 @@ impl Parser<'_> {
 
     /// Reads branches up to the end of the group they're in. Gives their width, whether
     /// the text they match settles what each of their items matches, their required runs,
-    /// their literals and the texts they match if those are few.
-    fn alternation(&mut self) -> Result<(Width, bool, Req, LitSet, FiniteSet), Problem> {
+    /// their literals, the texts they match if those are few, and how their matches start.
+    fn alternation(&mut self) -> Result<(Width, bool, Req, LitSet, FiniteSet, Leads), Problem> {
         let first = self.groups.len();
-        let (mut width, mut settled, mut req, mut lits, mut finite) = self.branch()?;
+        let (mut width, mut settled, mut req, mut lits, mut finite, mut leads) = self.branch()?;
         while self.peek() == Some('|') {
             self.at += 1;
             self.out.push('|');
@@ -1124,17 +1339,18 @@ impl Parser<'_> {
                     group.holds = Holds::MaybeNothing;
                 }
             }
-            let (bw, _, b_req, blits, bfin) = self.branch()?;
+            let (bw, _, b_req, blits, bfin, b_leads) = self.branch()?;
+            leads = leads.or(b_leads);
             width = width.or(bw);
             req = Req::or(req, b_req);
             settled = false;
             lits.union_with(blits);
             finite = finite_union(finite, bfin);
         }
-        Ok((width, settled, req, lits, finite))
+        Ok((width, settled, req, lits, finite, leads))
     }
 
-    fn branch(&mut self) -> Result<(Width, bool, Req, LitSet, FiniteSet), Problem> {
+    fn branch(&mut self) -> Result<(Width, bool, Req, LitSet, FiniteSet, Leads), Problem> {
         let mut width = Width::NONE;
         let mut varied = 0;
         let mut req = Req::default();
@@ -1148,6 +1364,7 @@ impl Parser<'_> {
         let mut lits = LitSet::empty();
         let mut finite: FiniteSet = Some(vec![String::new()]);
         let mut saw_atom = false;
+        let mut lead = Lead::new();
         self.items = self.items.saturating_add(1);
         loop {
             self.skip_comments();
@@ -1163,7 +1380,7 @@ impl Parser<'_> {
                     } else {
                         None
                     };
-                    return Ok((width, varied < 2, req, lits, finite));
+                    return Ok((width, varied < 2, req, lits, finite, lead.finish()));
                 }
                 _ => {}
             }
@@ -1178,12 +1395,14 @@ impl Parser<'_> {
             };
             self.items = self.items.saturating_add(1);
             let (atom, atom_req, lit_atom, atom_finite) = self.atom()?;
+            let hint = std::mem::replace(&mut self.hint, StartHint::Other);
             saw_atom = true;
             let Atom::Item {
                 width: mut item,
                 names,
             } = atom
             else {
+                lead.constraint(&hint);
                 lits.push_atom(lit_atom, 1, 1);
                 finite = None;
                 flush_run(&mut req, &mut run);
@@ -1232,6 +1451,7 @@ impl Parser<'_> {
                     AtomReq::None => flush_run(&mut req, &mut run),
                 }
             }
+            lead.item(&hint, low, high, self.icase);
             lits.push_atom(lit_atom, low, high);
             finite = finite_concat(finite, finite_repeat(atom_finite, low, high));
             width = width.then(item);
@@ -1393,6 +1613,7 @@ impl Parser<'_> {
         let src_start = self.at;
         let c = self.peek().unwrap();
         self.at += 1;
+        self.hint = StartHint::Other;
         match c {
             '(' => self.group(src_start),
             '.' => {
@@ -1404,11 +1625,13 @@ impl Parser<'_> {
             '^' => {
                 self.end_literal();
                 self.out.push_str(if self.lines { "(?m:^)" } else { r"\A" });
+                self.hint = StartHint::StartAnchor { line: self.lines };
                 Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             '$' => {
                 self.end_literal();
                 self.out.push_str(if self.lines { "(?m:$)" } else { r"\z" });
+                self.hint = StartHint::EndAnchor;
                 Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             '[' => {
@@ -1418,6 +1641,7 @@ impl Parser<'_> {
             '\\' => self.escape(src_start),
             c => {
                 self.char(c);
+                self.hint = StartHint::of_char(c);
                 let ar = if c.is_ascii_alphanumeric() {
                     AtomReq::AsciiAlnum(c.to_ascii_lowercase() as u8)
                 } else {
@@ -1540,10 +1764,15 @@ impl Parser<'_> {
             None
         };
         self.around += usize::from(lookaround);
-        let (width, settled, inner_req, lits, finite) = self.alternation()?;
+        let (width, settled, inner_req, lits, finite, leads) = self.alternation()?;
         if self.peek() != Some(')') {
             return Err(PARENS);
         }
+        self.hint = if lookaround {
+            StartHint::Other
+        } else {
+            StartHint::Sub(leads.first_bytes)
+        };
         self.at += 1;
         let inner_end = self.out.len();
         self.depth -= 1;
@@ -1616,11 +1845,14 @@ impl Parser<'_> {
             Ok((Atom::Constraint, AtomReq::None, lit, None))
         };
         match c {
-            'd' => class(
-                self,
-                "[0-9]",
-                Some(('0'..='9').map(|d| d.to_string()).collect()),
-            ),
+            'd' => {
+                self.hint = StartHint::Class([0x03ff_0000_0000_0000, 0]);
+                class(
+                    self,
+                    "[0-9]",
+                    Some(('0'..='9').map(|d| d.to_string()).collect()),
+                )
+            }
             'D' => class(self, "[^0-9]", None),
             's' => class(self, &format!("[{SPACE_BODY}]"), None),
             'S' => class(self, &format!("[^{SPACE_BODY}]"), None),
@@ -1653,11 +1885,13 @@ impl Parser<'_> {
             'A' => {
                 self.end_literal();
                 self.out.push_str(r"\A");
+                self.hint = StartHint::StartAnchor { line: false };
                 Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             'Z' => {
                 self.end_literal();
                 self.out.push_str(r"\z");
+                self.hint = StartHint::EndAnchor;
                 Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             _ => {
@@ -1668,6 +1902,7 @@ impl Parser<'_> {
                 match char::from_u32(self.char_entry(c)?) {
                     Some(c) => {
                         self.char(c);
+                        self.hint = StartHint::of_char(c);
                         let ar = if c.is_ascii_alphanumeric() {
                             AtomReq::AsciiAlnum(c.to_ascii_lowercase() as u8)
                         } else {
@@ -2066,11 +2301,13 @@ impl Parser<'_> {
         }
         let mut body = String::new();
         let mut finite_chars: Option<Vec<char>> = (!negated).then(Vec::new);
+        let mut ascii_bits = (!negated).then_some([0u64; 2]);
         let first = self.at;
         while self.peek() != Some(']') || self.at == first {
             match self.bracket_item(self.at == first)? {
                 Item::Dash => return Err(RANGE),
                 Item::Class(class) => {
+                    ascii_bits = None;
                     if class == "0-9" {
                         if let Some(fc) = &mut finite_chars {
                             fc.extend('0'..='9');
@@ -2098,6 +2335,12 @@ impl Parser<'_> {
                         }
                     }
                     self.push_range(&mut body, start, end);
+                    ascii_bits = ascii_bits.filter(|_| start <= end && end < 128);
+                    if let Some(bits) = &mut ascii_bits {
+                        for b in start as u8..=end as u8 {
+                            *bits = union_bits(*bits, ascii_char_bits(b, self.icase));
+                        }
+                    }
                     if let Some(fc) = &mut finite_chars {
                         if start >= 0x20 && end <= 0x7e && end - start <= 128 {
                             for code in start..=end {
@@ -2125,6 +2368,9 @@ impl Parser<'_> {
             (!fc.is_empty() && fc.len() <= MAX_FINITE_SET)
                 .then(|| fc.into_iter().map(|c| c.to_string()).collect())
         });
+        if let Some(bits) = ascii_bits {
+            self.hint = StartHint::Class(bits);
+        }
         Ok((Atom::CHARACTER, LitAtom::Opaque, finite))
     }
 
@@ -2303,6 +2549,7 @@ impl Translated {
             alt_literals: None,
             expanded: None,
             backref_prefilter: None,
+            start_prefix: None,
             items: 0,
         }
     }
@@ -2390,6 +2637,165 @@ impl fancy_regex::Input for Timed<'_> {
     }
 }
 
+/// The most translations kept, each of a pattern no longer than
+/// `TRANSLATE_CACHE_MAX_PATTERN_BYTES` that takes no more than `TRANSLATE_CACHE_MAX_BYTES`.
+const TRANSLATE_CACHE_CAP: usize = 256;
+const TRANSLATE_CACHE_MAX_PATTERN_BYTES: usize = 512;
+const TRANSLATE_CACHE_MAX_BYTES: usize = 64 << 10;
+/// The most compiled engines kept. Each has at most `ENGINE_CACHE_MAX_ENGINES` of `regex`'s
+/// engines, programs of `ENGINE_CACHE_MAX_BYTES` at most, and may keep no more than
+/// `ENGINE_CACHE_DFA_SIZE_LIMIT` of what each works out while matching, so the cache stays
+/// small whatever patterns arrive.
+const ENGINE_CACHE_CAP: usize = 128;
+const ENGINE_CACHE_MAX_BYTES: usize = 256 << 10;
+const ENGINE_CACHE_MAX_ENGINES: usize = 2;
+const ENGINE_CACHE_DFA_SIZE_LIMIT: usize = 512 << 10;
+
+/// Keeps the entries used last. Its keys are patterns alone, so nothing in it changes when
+/// a snapshot or its stock does.
+struct LruCache<K, V> {
+    cap: usize,
+    tick: u64,
+    entries: HashMap<K, (V, u64)>,
+}
+
+impl<K: Eq + Hash, V: Clone> LruCache<K, V> {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            tick: 0,
+            entries: HashMap::with_capacity(cap),
+        }
+    }
+
+    fn get(&mut self, key: &K) -> Option<V> {
+        let entry = self.entries.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.1 = self.tick;
+        Some(entry.0.clone())
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        self.tick = self.tick.wrapping_add(1);
+        let stamp = self.tick;
+        if let Some(existing) = self.entries.get_mut(&key) {
+            existing.0 = value;
+            existing.1 = stamp;
+            return;
+        }
+        if self.entries.len() >= self.cap
+            && let Some(oldest) = self.entries.values().map(|(_, t)| *t).min()
+        {
+            self.entries.retain(|_, (_, t)| *t != oldest);
+        }
+        self.entries.insert(key, (value, stamp));
+    }
+}
+
+type TranslateKey = (String, bool);
+type TranslateVal = Result<Arc<Translated>, Problem>;
+type EngineKey = (String, bool, u32);
+
+#[derive(Clone)]
+struct CachedEngine {
+    engine: Arc<Engine>,
+    parts: Parts,
+}
+
+static TRANSLATE_CACHE: LazyLock<Mutex<LruCache<TranslateKey, TranslateVal>>> =
+    LazyLock::new(|| Mutex::new(LruCache::new(TRANSLATE_CACHE_CAP)));
+
+static ENGINE_CACHE: LazyLock<Mutex<LruCache<EngineKey, CachedEngine>>> =
+    LazyLock::new(|| Mutex::new(LruCache::new(ENGINE_CACHE_CAP)));
+
+impl Translated {
+    /// About how many bytes this keeps on the heap.
+    fn heap_bytes(&self) -> usize {
+        let text = |s: &Option<String>| s.as_ref().map_or(0, String::len);
+        let neg = self.neg_bypass.as_ref().map_or(0, |n| {
+            n.positive.len()
+                + n.negative.len()
+                + n.pos_literal.as_ref().map_or(0, Vec::len)
+                + n.neg_literal.as_ref().map_or(0, Vec::len)
+                + n.exact_literal.as_ref().map_or(0, |e| e.forbidden.len())
+        });
+        let literals = self.alt_literals.as_ref().map_or(0, |branches| {
+            branches.iter().map(|b| b.text.len() + 32).sum::<usize>()
+        });
+        let required = self
+            .required
+            .iter()
+            .flatten()
+            .map(|run| run.len() + 24)
+            .sum::<usize>();
+        self.source.len()
+            + text(&self.linear_words)
+            + text(&self.literal)
+            + neg
+            + literals
+            + required
+            + self
+                .backref_prefilter
+                .as_ref()
+                .map_or(0, |b| b.source.len())
+            + self
+                .start_prefix
+                .as_ref()
+                .map_or(0, |s| 8 + s.prefix.as_ref().map_or(0, |p| p.0.len()))
+            + self
+                .expanded
+                .as_ref()
+                .map_or(0, |e| e.heap_bytes() + size_of::<Translated>())
+    }
+}
+
+/// Translates a pattern as `translate` does, and keeps the result for the next search that
+/// has the same one.
+pub fn translate_cached(pattern: &str, icase: bool) -> Result<Arc<Translated>, Problem> {
+    if pattern.len() > MAX_PATTERN_BYTES {
+        return Err(COMPLEX);
+    }
+    if pattern.len() > TRANSLATE_CACHE_MAX_PATTERN_BYTES {
+        return translate(pattern, icase).map(Arc::new);
+    }
+    let key = (pattern.to_owned(), icase);
+    {
+        let mut cache = TRANSLATE_CACHE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(hit) = cache.get(&key) {
+            return hit;
+        }
+    }
+    let res = translate(pattern, icase).map(Arc::new);
+    if res
+        .as_ref()
+        .is_ok_and(|t| t.heap_bytes() > TRANSLATE_CACHE_MAX_BYTES)
+    {
+        return res;
+    }
+    let mut cache = TRANSLATE_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    cache.insert(key, res.clone());
+    res
+}
+
+fn fancy_refused(e: fancy_regex::Error) -> CompileError {
+    match e {
+        fancy_regex::Error::CompileError(ref inner)
+            if matches!(&**inner, InnerError(e) if e.size_limit().is_some())
+                || matches!(**inner, DfaBuildError(..)) =>
+        {
+            CompileError::TooBig
+        }
+        fancy_regex::Error::ParseError(_, RecursionExceeded) => {
+            CompileError::Invalid(COMPLEX.into())
+        }
+        e => CompileError::Invalid(e.to_string()),
+    }
+}
+
 impl Engine {
     pub fn compile(t: &Translated) -> Result<Engine, CompileError> {
         Engine::compile_within(t, &mut Budget::default())
@@ -2397,34 +2803,75 @@ impl Engine {
 
     /// Compiles one of the patterns of a search, which share a budget.
     pub fn compile_within(t: &Translated, budget: &mut Budget) -> Result<Engine, CompileError> {
+        let parts = Self::parts_of(t)?;
+        let limits = budget.take(parts)?;
+        Self::build(t, limits.size, limits.dfa_size)
+    }
+
+    /// Compiles one of the patterns of a search as `compile_within` does, taking as much
+    /// from the search's budget, but hands out an engine a `regex_check` or an earlier
+    /// search built for the same pattern if one is kept.
+    pub fn compile_within_shared(
+        t: &Translated,
+        budget: &mut Budget,
+    ) -> Result<Arc<Engine>, CompileError> {
+        let key = (t.source.clone(), t.backtracking, t.items);
+        let hit = {
+            let mut cache = ENGINE_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+            cache.get(&key)
+        };
+        if let Some(cached) = hit {
+            let limits = budget.take(cached.parts)?;
+            if limits.size == SIZE_LIMIT {
+                return Ok(cached.engine);
+            }
+            return Self::build(t, limits.size, limits.dfa_size).map(Arc::new);
+        }
+        let parts = Self::parts_of(t)?;
+        let cacheable = parts.engines.len() <= ENGINE_CACHE_MAX_ENGINES
+            && parts.estimated_bytes() <= ENGINE_CACHE_MAX_BYTES;
+        let limits = budget.take(parts.clone())?;
+        let dfa_size = if cacheable && limits.size == SIZE_LIMIT {
+            limits.dfa_size.min(ENGINE_CACHE_DFA_SIZE_LIMIT)
+        } else {
+            limits.dfa_size
+        };
+        let engine = Arc::new(Self::build(t, limits.size, dfa_size)?);
+        if cacheable && limits.size == SIZE_LIMIT {
+            let mut cache = ENGINE_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+            cache.insert(
+                key,
+                CachedEngine {
+                    engine: Arc::clone(&engine),
+                    parts,
+                },
+            );
+        }
+        Ok(engine)
+    }
+
+    fn parts_of(t: &Translated) -> Result<Parts, CompileError> {
         if !t.backtracking {
-            let limits = budget.take(Parts::linear(&t.source))?;
-            return Engine::linear(&t.source, limits.size, limits.dfa_size);
+            return Ok(Parts::linear(&t.source));
         }
         if t.items > MOST_ITEMS {
             return Err(CompileError::TooBig);
         }
-        let refused = |e| match e {
-            fancy_regex::Error::CompileError(ref inner)
-                if matches!(&**inner, InnerError(e) if e.size_limit().is_some())
-                    || matches!(**inner, DfaBuildError(..)) =>
-            {
-                CompileError::TooBig
-            }
-            fancy_regex::Error::ParseError(_, RecursionExceeded) => {
-                CompileError::Invalid(COMPLEX.into())
-            }
-            e => CompileError::Invalid(e.to_string()),
-        };
-        let limits = budget.take(Parts::backtracking(&t.source).map_err(refused)?)?;
+        Parts::backtracking(&t.source).map_err(fancy_refused)
+    }
+
+    fn build(t: &Translated, size: usize, dfa_size: usize) -> Result<Engine, CompileError> {
+        if !t.backtracking {
+            return Engine::linear(&t.source, size, dfa_size);
+        }
         fancy_regex::RegexBuilder::new(&t.source)
             .backref_fold(Some(lower))
             .backtrack_limit(BACKTRACK_LIMIT)
-            .delegate_size_limit(limits.size)
-            .delegate_dfa_size_limit(limits.dfa_size)
+            .delegate_size_limit(size)
+            .delegate_dfa_size_limit(dfa_size)
             .build()
             .map(|re| Engine::Backtracking(re, MOST_ITEMS / t.items.max(1)))
-            .map_err(refused)
+            .map_err(fancy_refused)
     }
 
     fn linear(source: &str, size: usize, dfa_size: usize) -> Result<Engine, CompileError> {
@@ -2482,9 +2929,9 @@ impl Engine {
 /// What PostgreSQL would say is wrong with a pattern, if anything. A pattern too big to
 /// compile here is one PostgreSQL reads, so it passes.
 pub fn problem(pattern: &str) -> Option<String> {
-    match translate(pattern, false) {
+    match translate_cached(pattern, false) {
         Err(problem) => Some(problem.to_string()),
-        Ok(t) => match Engine::compile(&t) {
+        Ok(t) => match Engine::compile_within_shared(&t, &mut Budget::default()) {
             Ok(_) | Err(CompileError::TooBig) => None,
             Err(CompileError::Invalid(message)) => Some(message),
         },

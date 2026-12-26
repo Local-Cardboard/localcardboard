@@ -10,6 +10,7 @@ import { checkDeck } from "@/lib/deck/check";
 import { answerDeck, deckAnswer } from "@/lib/deck/deck-endpoint";
 import {
   answerOnce,
+  jsonReply,
   keptDeckSubmissions,
   resetDeckSubmissions,
   type RepeatLimits,
@@ -726,6 +727,32 @@ describe("repeated deck submissions", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("serves jsonReply with exact Response.json parity on initial and repeat submissions", async () => {
+    const payload = { ok: true, card: "Lim-Dûl's Vault", entries: [1, 2, 3] };
+    const headers = { "Cache-Control": "no-store" };
+    const expected = Response.json(payload, { headers });
+    const expectedBytes = Buffer.from(await expected.arrayBuffer());
+    const key = new TextEncoder().encode("json-reply-parity");
+    let runs = 0;
+    const work = async () => {
+      runs++;
+      return jsonReply(payload, { headers });
+    };
+    const first = await answerOnce(key, new AbortController().signal, work, {});
+    const repeat = await answerOnce(key, new AbortController().signal, work, {});
+    expect(runs).toBe(1);
+    expect(first.repeat).toBeUndefined();
+    expect(repeat.repeat).toBe(true);
+    for (const reply of [first, repeat]) {
+      expect(reply.response.status).toBe(expected.status);
+      expect(Object.fromEntries(reply.response.headers)).toEqual(
+        Object.fromEntries(expected.headers),
+      );
+      expect(Buffer.from(await reply.response.arrayBuffer()).equals(expectedBytes)).toBe(true);
+    }
+    expect(keptDeckSubmissions()).toEqual({ answers: 1, bytes: expectedBytes.byteLength });
   });
 
   it("starts the work again for a copy that joined just as the last copy left", async () => {

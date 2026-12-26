@@ -177,6 +177,48 @@ describe("GET /api/go", () => {
     expect(await clicks()).toHaveLength(1);
   });
 
+  it.runIf(hasRealPostgres).each([
+    { reading: "a click's lookup and count", locked: "shop_click", purpose: "" },
+    { reading: "a prefetch's lookup", locked: "shop", purpose: "prefetch" },
+  ])(
+    "stops $reading in Postgres when the player leaves, counts nothing and looks nothing up again",
+    async ({ locked, purpose }) => {
+      const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
+      const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      const leaving = new AbortController();
+      const asked = new Request("http://127.0.0.1/api/go?shop=test-downtown&from=search", {
+        headers: { "User-Agent": BROWSER, ...(purpose && { Purpose: purpose }) },
+        signal: leaving.signal,
+      });
+      try {
+        await other.begin(async (tx) => {
+          await tx.unsafe(`LOCK TABLE ${locked} IN ACCESS EXCLUSIVE MODE`);
+          const answer = answerGo(database.db, asked, { timeLimitMs: 5_000 });
+          await vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(1), {
+            timeout: 4_000,
+          });
+          const left = performance.now();
+          leaving.abort();
+          const { response, late, clickLost } = await answer;
+          expect(performance.now() - left).toBeLessThan(1_000);
+          expect({ status: response.status, late, clickLost }).toEqual({
+            status: 499,
+            late: false,
+            clickLost: undefined,
+          });
+          // The lock is still held. A statement left running, or a second lookup, would wait on it.
+          expect(await waitingOnLock()).toEqual([]);
+        });
+        expect(await clicks()).toEqual([]);
+        expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
+        expect(await clicks()).toHaveLength(1);
+      } finally {
+        await other.end();
+      }
+    },
+  );
+
   it("doesn't wait for the disk to save the click, and leaves a caller's transaction to wait as it did", async () => {
     await database.rows(sql`CREATE TABLE click_commit (synchronous_commit text)`);
     await database.rows(sql`CREATE FUNCTION note_commit() RETURNS trigger LANGUAGE plpgsql AS $$
