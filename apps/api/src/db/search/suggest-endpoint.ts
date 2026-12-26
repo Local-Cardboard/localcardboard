@@ -1,5 +1,6 @@
 import {
   AbortedError,
+  canReadAgain,
   isAborted,
   isTimedOut,
   lostConnection,
@@ -113,7 +114,7 @@ function joinLookup(db: Db, text: string, deadline: number): WaitingNames {
       if (
         isAborted(error) ||
         controller.signal.aborted ||
-        !lostConnection(error) ||
+        !canReadAgain(error) ||
         performance.now() >= deadline
       ) {
         throw error;

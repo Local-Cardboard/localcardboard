@@ -224,7 +224,10 @@ describe("a shop link", () => {
 
   // (LCB-307)
   it("forwards the player whatever happens to the click, and logs each one that isn't stored", async () => {
-    type Fault = "none" | "unlisted" | "refused" | "cancelled" | "undone" | "disconnected";
+    // "disconnected" loses the connection before the click is sent, "cut off" after.
+    type Fault =
+      | ("none" | "unlisted" | "refused" | "cancelled" | "undone")
+      | ("disconnected" | "cut off");
     const isClickWrite = (n: number) => n === 1;
     // Fails the first transaction, the combined lookup + click write, so the read-only fallback runs.
     const faulty = (fault: Fault): Db => {
@@ -234,8 +237,8 @@ describe("a shop link", () => {
           if (key !== "transaction") return Reflect.get(on, key, receiver) as unknown;
           return async (work: (tx: Db) => Promise<unknown>) => {
             if (!isClickWrite(++transactions)) return on.transaction(work);
-            if (fault === "disconnected")
-              throw Object.assign(new Error("connection closed"), { code: "CONNECTION_CLOSED" });
+            const closed = Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
+            if (fault === "disconnected") throw closed;
             if (fault === "unlisted") await on.execute(sql`UPDATE shop SET listed = false`);
             return on.transaction(async (tx) => {
               if (fault === "refused") await tx.execute(sql`SET TRANSACTION READ ONLY`);
@@ -245,6 +248,7 @@ describe("a shop link", () => {
                   sql`DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = 'query_canceled'; END $$`,
                 );
               if (fault === "undone") throw new Error("the commit failed");
+              if (fault === "cut off") throw closed;
               return result;
             });
           };
@@ -256,7 +260,7 @@ describe("a shop link", () => {
         slug,
         fc.constantFrom<Fault>(
           ...(["none", "none", "unlisted", "unlisted", "refused", "cancelled"] as const),
-          ...(["undone", "disconnected"] as const),
+          ...(["undone", "disconnected", "cut off"] as const),
         ),
         async (shop, fault) => {
           logLines = [];
@@ -274,10 +278,12 @@ describe("a shop link", () => {
           }
           const stored = (await takeClicks()).length;
           const line = JSON.parse(logLines.join("")) as { status: number; clickLost?: true };
+          // A click that never reached Postgres is sent again. Any other failure loses it.
+          const sent = fault === "none" || fault === "disconnected";
           expect({ stored, status: line.status, lost: line.clickLost ?? false }).toEqual({
-            stored: fault === "none" ? 1 : 0,
+            stored: sent ? 1 : 0,
             status: fault === "unlisted" ? 404 : 302,
-            lost: fault !== "none" && fault !== "unlisted",
+            lost: !sent && fault !== "unlisted",
           });
         },
       ),

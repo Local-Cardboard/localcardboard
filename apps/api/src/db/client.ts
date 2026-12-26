@@ -108,7 +108,8 @@ function openPool(name: PoolName): Db {
     connection,
   });
   const db: Db = drizzle({ client });
-  markPoolSettings(db, connection, DIRECT_READ_POOLS.has(name));
+  // close() lets running queries finish and leaves the pool usable.
+  markPoolSettings(db, connection, DIRECT_READ_POOLS.has(name), () => void client.close());
   return db;
 }
 
