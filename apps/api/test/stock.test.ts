@@ -1155,3 +1155,52 @@ describe.each(reads)("the stock lines that count, in %s", (_, read) => {
     ]);
   });
 });
+
+describe("stored card keys on stock lines", () => {
+  it("populates card_key on direct inserts omitting it, including reversible cards without an oracle ID", async () => {
+    await loadPrintings(database, [twoCardReversibleLine()]);
+    const [shopRow] = await database.rows<{ id: number }>(
+      sql`SELECT id FROM shop WHERE slug = 'test-downtown'`,
+    );
+    await database.rows(sql`
+      INSERT INTO stock_line (shop_id, scryfall_id, finish, condition, lang, quantity,
+        in_stock, shop_price, source)
+      VALUES
+        (${shopRow!.id}, ${printingId("Shock")}::uuid, 'nonfoil', 'near_mint', 'en', 1, true, 1.00, 'older-api'),
+        (${shopRow!.id}, ${TWO_CARD_REVERSIBLE_ID}::uuid, 'nonfoil', 'near_mint', 'en', 1, true, 2.00, 'older-api')
+    `);
+    const storedKeys = await database.rows<{ scryfall_id: string; card_key: string | null }>(
+      sql`SELECT scryfall_id::text, card_key::text FROM stock_line ORDER BY scryfall_id`,
+    );
+    expect(storedKeys).toEqual(
+      [
+        { scryfall_id: printingId("Shock"), card_key: cardKey("Shock") },
+        { scryfall_id: TWO_CARD_REVERSIBLE_ID, card_key: TWO_CARD_REVERSIBLE_ID },
+      ].sort((a, b) => a.scryfall_id.localeCompare(b.scryfall_id)),
+    );
+
+    // Clearing card_key on update repopulates it from card_printing.
+    await database.rows(sql`UPDATE stock_line SET card_key = NULL`);
+    const refilled = await database.rows<{ scryfall_id: string; card_key: string | null }>(
+      sql`SELECT scryfall_id::text, card_key::text FROM stock_line ORDER BY scryfall_id`,
+    );
+    expect(refilled).toEqual(storedKeys);
+  });
+
+  it("syncs stock_line.card_key when a printing's oracle ID changes", async () => {
+    await write([shock()]);
+    const oldKey = cardKey("Shock");
+    const newKey = "11111111-2222-4333-8444-555555555555";
+    await database.rows(sql`
+      UPDATE card_printing
+      SET data = jsonb_set(data, '{oracle_id}', to_jsonb(${newKey}::text))
+      WHERE scryfall_id = ${printingId("Shock")}::uuid
+    `);
+    const [storedRow] = await database.rows<{ card_key: string | null }>(
+      sql`SELECT card_key::text FROM stock_line WHERE scryfall_id = ${printingId("Shock")}::uuid`,
+    );
+    expect(storedRow?.card_key).toBe(newKey);
+    expect((await cardsStock(database.db, [oldKey])).copies).toEqual([]);
+    expect((await cardsStock(database.db, [newKey])).copies).toHaveLength(1);
+  });
+});

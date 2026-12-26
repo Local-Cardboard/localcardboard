@@ -20,7 +20,7 @@ import {
   type FoundShopJson,
   readFoundShop,
 } from "./shops";
-import { cardKey, isOfCard, isOfCards, isShown } from "./shown-printings";
+import { cardKey, isOfCard, isShown } from "./shown-printings";
 import type { StockCoverage } from "@/lib/contract";
 import { isStorableText, shownText } from "@/lib/parse";
 import { scryfallLanguages } from "@/lib/scryfall/languages";
@@ -197,23 +197,28 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
     const droppedWon = isLineOf(droppedStockLine, WINNING);
     const [written] = await rows<{ lines: number; notShown: number }>(
       tx,
-      sql`WITH ${stockLines}, ${winning}, written AS (
-          INSERT INTO ${stockLine} (shop_id, scryfall_id, finish, condition, lang, quantity,
-            in_stock, shop_price, source, updated_at)
-          SELECT ${found.id}, scryfall_id, finish, condition, lang, quantity, in_stock,
-            shop_price, ${source}, ${arrival}
+      sql`WITH ${stockLines}, ${winning}, resolved AS (
+          SELECT winning.*, ${cardKey} AS card_key, NOT (${isShown}) AS not_shown
           FROM winning
+          JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = winning.scryfall_id
+        ), written AS (
+          INSERT INTO ${stockLine} (shop_id, scryfall_id, card_key, finish, condition, lang,
+            quantity, in_stock, shop_price, source, updated_at)
+          SELECT ${found.id}, scryfall_id, card_key, finish, condition, lang, quantity, in_stock,
+            shop_price, ${source}, ${arrival}
+          FROM resolved
           ON CONFLICT (shop_id, scryfall_id, finish, condition, lang) DO UPDATE SET
-            quantity = excluded.quantity, in_stock = excluded.in_stock,
+            card_key = excluded.card_key, quantity = excluded.quantity, in_stock = excluded.in_stock,
             shop_price = excluded.shop_price, source = excluded.source,
             updated_at = excluded.updated_at
-          RETURNING scryfall_id
+          RETURNING 1
         ), relisted AS (
           DELETE FROM ${droppedStockLine} USING winning
           WHERE ${droppedStockLine.shopId} = ${found.id} AND ${droppedWon}
         )
-        SELECT count(*)::int AS lines, count(*) FILTER (WHERE NOT (${isShown}))::int AS "notShown"
-        FROM written JOIN ${cardPrinting} USING (scryfall_id)`,
+        SELECT (SELECT count(*)::int FROM written) AS lines,
+          count(*) FILTER (WHERE not_shown)::int AS "notShown"
+        FROM resolved`,
     );
     await tx.execute(
       sql`INSERT INTO ${stockArrival} (shop_id, source, arrived_at, lines_digest)
@@ -545,15 +550,44 @@ export function cardsStockJson(
   cardKeys: SQL,
   { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
 ): { json: SQL; read: (json: string) => CardsStock } {
-  const columns = sql`counted.slug AS shop, line.card_key::text AS card_key,
-    line.scryfall_id::text AS scryfall_id, line.set_code, line.collector_number, line.finish,
-    line.condition, line.lang, line.quantity,
-    (line.shop_price * 100)::float8 AS shop_price_cents, ${lastUpdatedText} AS last_updated,
-    line.made_up,
-    row_number() OVER (ORDER BY ${cardStockOrder}) AS place`;
-  const lines = countingLines(isOfCards(cardKeys), countedShops({ area }), columns);
-  const json = sql`(SELECT COALESCE(json_agg(found ORDER BY place), '[]')::text
-    FROM (${lines} ORDER BY ${cardStockOrder} LIMIT ${most + 1}) AS found)`;
+  // Order counted shops first, then probe each shop's in-stock listings directly by
+  // (shop_id, card_key) via LATERAL so LIMIT stops after `most + 1` rows without scanning
+  // remaining shops or fanning out each card key across all of its printings.
+  const json = sql`(
+    WITH keys AS MATERIALIZED (
+      SELECT ${cardKeys} AS list
+    ),
+    counted AS (
+      SELECT id, slug, distance_miles
+      FROM ${countedShops({ area })} AS counted
+      ORDER BY ${countedShopOrder}
+      OFFSET 0
+    )
+    SELECT COALESCE(json_agg(found), '[]')::text
+    FROM (
+      SELECT per_shop.*
+      FROM counted
+      CROSS JOIN LATERAL (
+        SELECT counted.slug AS shop, line.card_key::text AS card_key,
+          line.scryfall_id::text AS scryfall_id, ${cardPrinting.setCode} AS set_code,
+          ${cardPrinting.collectorNumber} AS collector_number, line.finish,
+          line.condition, line.lang, line.quantity,
+          (line.shop_price * 100)::float8 AS shop_price_cents,
+          ${lastUpdatedText} AS last_updated,
+          line.source = ${MADE_UP_SOURCE} AS made_up
+        FROM ${stockLine} AS line
+        JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = line.scryfall_id
+        WHERE line.shop_id = counted.id
+          AND line.card_key = ANY((SELECT list FROM keys)::uuid[])
+          AND line.in_stock
+          AND ${isShown}
+        ORDER BY ${cardPrinting.setCode}, ${cardPrinting.collectorNumber},
+          ${finishOrder}, ${conditionOrder}, line.lang
+        OFFSET 0
+      ) AS per_shop
+      LIMIT ${most + 1}
+    ) AS found
+  )`;
   const read = (text: string): CardsStock => {
     const found = JSON.parse(text) as {
       shop: string;
