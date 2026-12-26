@@ -275,13 +275,13 @@ describe("GET /api/go", () => {
   });
 
   it.runIf(hasRealPostgres)(
-    "forwards the player and reports a lost click if the shop leaves the list after lookup",
+    "answers 404 and counts nothing if the shop leaves the list while waiting to store the click",
     async () => {
       const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
       let answer: ReturnType<typeof go> | undefined;
       try {
         await other.begin(async (tx) => {
-          // The lookup sees the listed shop. Commit the change once the insert is waiting.
+          // Lookup and click share one statement, so once the unlist commits no redirect is sent.
           await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
           await tx`UPDATE shop SET listed = false WHERE slug = 'test-downtown'`;
           answer = go("?shop=test-downtown&from=search", {}, database.db, 5_000);
@@ -294,11 +294,35 @@ describe("GET /api/go", () => {
             { timeout: 4_000 },
           );
         });
-        expect(await answer).toEqual({ ...forwarded("test-downtown"), clickLost: true });
+        expect(await answer).toEqual({
+          status: 404,
+          location: null,
+          caching: "no-store",
+          late: false,
+        });
         expect(await clicks()).toEqual([]);
       } finally {
         await other.end();
         await database.rows(sql`UPDATE shop SET listed = true WHERE slug = 'test-downtown'`);
+      }
+    },
+  );
+
+  it.runIf(hasRealPostgres)(
+    "still forwards the player with clickLost when shop_click is locked",
+    async () => {
+      const other = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
+      try {
+        await other.begin(async (tx) => {
+          await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
+          expect(await go("?shop=test-downtown&from=search", {}, database.db, 400)).toEqual({
+            ...forwarded("test-downtown"),
+            clickLost: true,
+          });
+        });
+        expect(await clicks()).toEqual([]);
+      } finally {
+        await other.end();
       }
     },
   );

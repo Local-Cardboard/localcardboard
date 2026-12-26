@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -1001,6 +1002,44 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(3);
     for (let n = 0; n < 2; n++) await send(next, { maxReplyBytes: maxReplyBytes - 1 });
     expect(checks).toBe(5);
+  });
+
+  it("stores large JSON replies gzipped, serves gzip when accepted, and decompresses otherwise", async () => {
+    const bigList = Array.from({ length: 80 }, () => "1 Shock").join("\n");
+    const bigBody = json({ list: bigList });
+    const ask = (acceptEncoding?: string) =>
+      answerDeck(
+        (pool) => {
+          if (pool === "deck") checks++;
+          return database.db;
+        },
+        new Request(ADDRESS, {
+          method: "POST",
+          headers: acceptEncoding ? { "Accept-Encoding": acceptEncoding } : undefined,
+          body: bigBody,
+        }),
+        { endpoint: standIn.endpoint },
+      );
+
+    const zipped = await ask("gzip, br");
+    expect(zipped.response.status).toBe(200);
+    expect(zipped.response.headers.get("Content-Encoding")).toBe("gzip");
+    expect(zipped.response.headers.get("Vary")).toContain("Accept-Encoding");
+    expect(zipped.response.headers.get("Cache-Control")).toBe("no-store");
+    const compressedBytes = new Uint8Array(await zipped.response.arrayBuffer());
+    const parsedFromGzip = JSON.parse(gunzipSync(compressedBytes).toString("utf8"));
+    const rawSize = Buffer.byteLength(JSON.stringify(parsedFromGzip));
+    expect(rawSize).toBeGreaterThan(4_096);
+    expect(keptDeckSubmissions()).toEqual({ answers: 1, bytes: compressedBytes.byteLength });
+    expect(compressedBytes.byteLength).toBeLessThan(rawSize / 4);
+
+    const plain = await ask("identity");
+    expect(plain.repeat).toBe(true);
+    expect(plain.response.headers.get("Content-Encoding")).toBeNull();
+    expect(plain.response.headers.get("Vary")).toContain("Accept-Encoding");
+    expect(plain.response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await plain.response.json()).toEqual(parsedFromGzip);
+    expect(checks).toBe(1);
   });
 });
 
