@@ -1,19 +1,26 @@
+use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as Atomic};
 
 use postgres::{Row, Transaction};
 
+use super::printings::{
+    CardPrices, PrintingChunk, PrintingRange, read_card_prices, read_printing_chunk,
+};
 use super::tables::{
     RawCardNames, RawNameKeys, RawNameWordKeys, RawNameWords, RawTaggings, read_card_names,
     read_name_keys, read_name_word_keys, read_name_words, read_taggings,
 };
 use super::{ROW_BATCH, set_bit};
 use crate::db::{self, Uuid};
-use crate::plan::Plan;
+use crate::plan::{Plan, Term};
 use crate::stock;
 use crate::{Error, Result, bail};
 
 pub enum Task {
-    Closed(usize),
+    Printings(Option<PrintingRange>),
+    CardPrices,
+    Closed(Range<usize>),
     Ranks,
     PrintCounts,
     IllustrationCounts,
@@ -41,6 +48,8 @@ pub struct Ranks {
 }
 
 pub enum Done {
+    Printings(Box<PrintingChunk>),
+    CardPrices(CardPrices),
     Closed(ClosedBatch),
     Ranks(Ranks),
     PrintCounts(Vec<(Uuid, Vec<i32>)>),
@@ -78,10 +87,152 @@ impl Queue {
     }
 }
 
+/// Terms that scan `card_printing` with expensive aggregations (`new:*`, `cheapest:*`).
+/// Splitting them into solo tasks when `jobs > 1` eliminates the tail straggler that used
+/// to pack all six into the very last batch.
+fn is_heavy_closed(key: &str) -> bool {
+    key.starts_with("new|") || key.starts_with("cheapest|")
+}
+
+/// Priority tier for LPT (longest-processing-time-first) scheduling when `jobs > 1`:
+/// lower numbers run first so short tasks fill the tail.
+fn closed_priority(terms: &[Term]) -> u8 {
+    if terms.len() == 1 {
+        let key = terms[0].key.as_str();
+        return match key {
+            "new|:|artist" | "new|:|flavor" => 1,
+            "cheapest|:|usd" => 2,
+            _ => 3,
+        };
+    }
+    let has = |pred: fn(&str) -> bool| terms.iter().any(|t| pred(&t.key));
+    if has(|k| {
+        matches!(
+            k,
+            "is|:|frenchvanilla" | "is|:|commander" | "is|:|scryfallpreview"
+        )
+    }) {
+        0
+    } else if has(|k| {
+        matches!(k, "is|:|spell" | "is|:|phyrexian")
+            || k.starts_with("f|")
+            || k.starts_with("banned|")
+    }) {
+        1
+    } else if has(|k| k.starts_with("r|") || k.starts_with("st|")) {
+        3
+    } else {
+        4
+    }
+}
+
+/// Builds the work queue for `jobs` connections.
+///
+/// With `jobs == 1`, keeps closed batches intact and streams `card_printing` in a single
+/// sequential pass to avoid extra scan overhead. With `jobs > 1`, splits heavy closed terms
+/// (`new:*`, `cheapest:*`) into solo tasks, splits large `card_printing` tables into `ctid`
+/// heap-page ranges, and schedules everything longest-first.
+pub fn build_tasks(plan: &Plan, jobs: usize, batch: usize, printing_pages: u64) -> Vec<Task> {
+    if jobs <= 1 {
+        let mut tasks = vec![Task::CardPrices, Task::Printings(None)];
+        tasks.extend(
+            (0..plan.terms.len())
+                .step_by(batch)
+                .map(|first| Task::Closed(first..(first + batch).min(plan.terms.len()))),
+        );
+        tasks.extend([
+            Task::Ranks,
+            Task::PrintCounts,
+            Task::IllustrationCounts,
+            Task::Tags,
+            Task::Taggings,
+            Task::CardNames,
+            Task::NameWords,
+            Task::NameWordKeys,
+            Task::NameKeys,
+            Task::CardTypes,
+            Task::Keywords,
+            Task::Stock,
+        ]);
+        return tasks;
+    }
+
+    let mut weighted: Vec<(u8, Task)> = Vec::new();
+
+    // Split heavy closed terms into solo tasks; group remaining contiguous runs by `batch`.
+    let mut run_start: Option<usize> = None;
+    let push_run = |weighted: &mut Vec<(u8, Task)>, start: usize, end: usize| {
+        for first in (start..end).step_by(batch) {
+            let range = first..(first + batch).min(end);
+            let prio = closed_priority(&plan.terms[range.clone()]);
+            weighted.push((prio, Task::Closed(range)));
+        }
+    };
+    for (i, term) in plan.terms.iter().enumerate() {
+        if is_heavy_closed(&term.key) {
+            if let Some(start) = run_start.take() {
+                push_run(&mut weighted, start, i);
+            }
+            let prio = closed_priority(&plan.terms[i..i + 1]);
+            weighted.push((prio, Task::Closed(i..i + 1)));
+        } else if run_start.is_none() {
+            run_start = Some(i);
+        }
+    }
+    if let Some(start) = run_start {
+        push_run(&mut weighted, start, plan.terms.len());
+    }
+
+    // Split `card_printing` across `ctid` heap-page ranges when the table is large enough
+    // to benefit; the final range has no upper bound so no row can ever be missed.
+    const MIN_PARALLEL_PAGES: u64 = 64;
+    if printing_pages >= MIN_PARALLEL_PAGES {
+        let chunks = jobs.min((printing_pages / 32) as usize).max(2);
+        for k in 0..chunks {
+            let start_page = (printing_pages * k as u64) / chunks as u64;
+            let end_page = if k + 1 == chunks {
+                None
+            } else {
+                Some((printing_pages * (k as u64 + 1)) / chunks as u64)
+            };
+            weighted.push((
+                3,
+                Task::Printings(Some(PrintingRange {
+                    start_page,
+                    end_page,
+                })),
+            ));
+        }
+    } else {
+        weighted.push((3, Task::Printings(None)));
+    }
+
+    // The taggings and name-key tables are the longest of the table reads, so they start
+    // with the heavy closed terms and leave the short ones to fill the tail.
+    weighted.extend([
+        (1, Task::Taggings),
+        (1, Task::Ranks),
+        (2, Task::NameWordKeys),
+        (2, Task::NameKeys),
+        (3, Task::IllustrationCounts),
+        (3, Task::PrintCounts),
+        (5, Task::CardPrices),
+        (5, Task::Stock),
+        (5, Task::CardNames),
+        (5, Task::NameWords),
+        (5, Task::Tags),
+        (5, Task::Keywords),
+        (5, Task::CardTypes),
+    ]);
+    weighted.sort_by_key(|(prio, _)| *prio);
+    weighted.into_iter().map(|(_, task)| task).collect()
+}
+
 pub struct Work<'a> {
     pub plan: &'a Plan,
     pub sids: &'a [[u8; 16]],
-    pub batch: usize,
+    pub set_by_id: &'a HashMap<Uuid, i32>,
+    pub held_by_code: &'a HashMap<&'a str, i32>,
 }
 
 impl Work<'_> {
@@ -113,7 +264,18 @@ impl Work<'_> {
     fn task(&self, transaction: &mut Transaction<'_>, task: &Task) -> Result<Done> {
         let queries = &self.plan.queries;
         Ok(match task {
-            Task::Closed(first) => self.closed(transaction, *first)?,
+            Task::Printings(range) => Done::Printings(Box::new(read_printing_chunk(
+                transaction,
+                &queries.printings,
+                *range,
+                self.sids,
+                self.set_by_id,
+                self.held_by_code,
+            )?)),
+            Task::CardPrices => {
+                Done::CardPrices(read_card_prices(transaction, &queries.card_prices)?)
+            }
+            Task::Closed(range) => self.closed(transaction, range.clone())?,
             Task::Ranks => {
                 let n = self.sids.len();
                 let (mut name, mut setnum, mut artist) = (vec![0; n], vec![0; n], vec![-1; n]);
@@ -178,8 +340,9 @@ impl Work<'_> {
         })
     }
 
-    fn closed(&self, transaction: &mut Transaction<'_>, first: usize) -> Result<Done> {
-        let terms = &self.plan.terms[first..(first + self.batch).min(self.plan.terms.len())];
+    fn closed(&self, transaction: &mut Transaction<'_>, range: Range<usize>) -> Result<Done> {
+        let first = range.start;
+        let terms = &self.plan.terms[range];
         let words = self.words();
         let conditions: Vec<String> = terms
             .iter()
@@ -231,6 +394,8 @@ pub fn texts(transaction: &mut Transaction<'_>, sql: &str) -> Result<Vec<String>
 
 #[derive(Default)]
 pub struct Gathered {
+    pub printings: Vec<PrintingChunk>,
+    pub card_prices: Option<CardPrices>,
     pub closed: Vec<ClosedBatch>,
     pub ranks: Option<Ranks>,
     pub print_counts: Vec<(Uuid, Vec<i32>)>,
@@ -249,6 +414,8 @@ pub struct Gathered {
 impl Gathered {
     pub fn add(&mut self, done: Done) {
         match done {
+            Done::Printings(chunk) => self.printings.push(*chunk),
+            Done::CardPrices(prices) => self.card_prices = Some(prices),
             Done::Closed(batch) => self.closed.push(batch),
             Done::Ranks(ranks) => self.ranks = Some(ranks),
             Done::PrintCounts(rows) => self.print_counts = rows,
@@ -263,5 +430,142 @@ impl Gathered {
             Done::Keywords(rows) => self.keywords = rows,
             Done::Stock(stock) => self.stock = Some(stock),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{Queries, StockQueries};
+
+    fn test_plan(keys: &[&str]) -> Plan {
+        Plan {
+            version: 1,
+            fallback_time_zone: "UTC".into(),
+            hidden_tags: Vec::new(),
+            queries: Queries {
+                printing_ids: String::new(),
+                printings: String::new(),
+                card_prices: String::new(),
+                printing_ranks: String::new(),
+                sets: String::new(),
+                print_counts: String::new(),
+                illustration_counts: String::new(),
+                card_types: String::new(),
+                keywords: String::new(),
+                tags: String::new(),
+                taggings: String::new(),
+                card_names: String::new(),
+                name_words: String::new(),
+                name_word_keys: String::new(),
+                name_keys: String::new(),
+                stock: StockQueries {
+                    shops: String::new(),
+                    lines: String::new(),
+                },
+            },
+            terms: keys
+                .iter()
+                .map(|k| Term {
+                    key: (*k).to_owned(),
+                    sql: "true".into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn covers_every_closed_term_and_page_without_gaps_or_overlaps() {
+        let plan = test_plan(&[
+            "is|:|split",
+            "is|:|frenchvanilla",
+            "layout|:|normal",
+            "new|:|rarity",
+            "new|:|artist",
+            "cheapest|:|usd",
+        ]);
+        for (jobs, pages) in [(1, 27_424), (4, 10), (4, 27_424), (8, 27_424)] {
+            let tasks = build_tasks(&plan, jobs, 2, pages);
+            let mut closed_ranges: Vec<Range<usize>> = tasks
+                .iter()
+                .filter_map(|t| match t {
+                    Task::Closed(r) => Some(r.clone()),
+                    _ => None,
+                })
+                .collect();
+            closed_ranges.sort_by_key(|r| r.start);
+            let mut covered = 0usize;
+            for r in &closed_ranges {
+                assert_eq!(r.start, covered, "gap or overlap at jobs={jobs}");
+                assert!(!r.is_empty());
+                covered = r.end;
+            }
+            assert_eq!(covered, plan.terms.len());
+
+            let once = |want: fn(&Task) -> bool| tasks.iter().filter(|t| want(t)).count() == 1;
+            assert!(
+                once(|t| matches!(t, Task::Taggings))
+                    && once(|t| matches!(t, Task::CardNames))
+                    && once(|t| matches!(t, Task::NameWords))
+                    && once(|t| matches!(t, Task::NameWordKeys))
+                    && once(|t| matches!(t, Task::NameKeys))
+                    && once(|t| matches!(t, Task::CardPrices))
+                    && once(|t| matches!(t, Task::Stock)),
+                "a table read is missing or repeated at jobs={jobs}"
+            );
+
+            let ranges: Vec<Option<PrintingRange>> = tasks
+                .iter()
+                .filter_map(|t| match t {
+                    Task::Printings(r) => Some(*r),
+                    _ => None,
+                })
+                .collect();
+            if jobs == 1 || pages < 64 {
+                assert_eq!(ranges, vec![None]);
+            } else {
+                assert_eq!(ranges.len(), jobs);
+                assert_eq!(ranges.first().unwrap().unwrap().start_page, 0);
+                assert_eq!(ranges.last().unwrap().unwrap().end_page, None);
+                for w in ranges.windows(2) {
+                    assert_eq!(w[0].unwrap().end_page, Some(w[1].unwrap().start_page));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn splits_and_front_loads_heavy_closed_terms_when_parallel() {
+        let plan = test_plan(&[
+            "layout|:|normal",
+            "layout|:|split",
+            "new|:|rarity",
+            "new|:|artist",
+            "new|:|flavor",
+            "cheapest|:|usd",
+        ]);
+        let tasks = build_tasks(&plan, 4, 24, 10_000);
+        let closed_positions: Vec<(usize, Range<usize>)> = tasks
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, t)| match t {
+                Task::Closed(r) => Some((pos, r.clone())),
+                _ => None,
+            })
+            .collect();
+        let artist_pos = closed_positions
+            .iter()
+            .find(|(_, r)| *r == (3..4))
+            .unwrap()
+            .0;
+        let layout_pos = closed_positions
+            .iter()
+            .find(|(_, r)| *r == (0..2))
+            .unwrap()
+            .0;
+        assert!(
+            artist_pos < layout_pos,
+            "heavy term should precede cheap layout batch"
+        );
     }
 }

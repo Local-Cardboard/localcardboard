@@ -1,21 +1,45 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import NotFound from "../app/not-found";
 import Home from "../app/page";
+import { RefusalAlert, SearchShell, ShellSearchBar } from "../app/search-refusal";
 import { askApi } from "./ask-api";
+import { draw } from "./tiny-browser";
 
 async function render(params: Record<string, string> = {}) {
-  return renderToStaticMarkup(await Home({ searchParams: Promise.resolve(params) }));
+  const stream = await renderToReadableStream(
+    await Home({ searchParams: Promise.resolve(params) }),
+  );
+  await stream.allReady;
+  return new Response(stream).text();
 }
 
-// What a player reads, with each element's text set apart.
-const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+// What a player reads, with each element's text set apart and React stream comments omitted.
+function text(html: string) {
+  let out = "";
+  let i = 0;
+  while (i < html.length) {
+    if (html.startsWith("<!--", i)) {
+      const end = html.indexOf("-->", i + 4);
+      if (end < 0) break;
+      i = end + 3;
+    } else if (html[i] === "<") {
+      const end = html.indexOf(">", i + 1);
+      if (end < 0) break;
+      out += " ";
+      i = end + 1;
+    } else {
+      out += html[i++];
+    }
+  }
+  return out.replace(/\s+/g, " ");
+}
 
 // Each link's address and name.
 const linksIn = (html: string) =>
   [...html.matchAll(/<a href="([^"]*)"[^>]*>(.*?)<\/a>/g)].map(([, href, name]) => ({
     to: new URL(href!.replaceAll("&amp;", "&"), "https://web.test"),
-    name,
+    name: text(name!).trim(),
   }));
 
 const requestHeaders = vi.hoisted(() => vi.fn<() => Promise<Headers>>());
@@ -113,13 +137,127 @@ it("keeps failed searches editable without substituting mock prices", async () =
   expect(html).not.toContain("Lantern Games");
 });
 
+it("streams the search shell before the API responds", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  let answer!: (response: Response) => void;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    ),
+  );
+  const stream = await renderToReadableStream(
+    await Home({ searchParams: Promise.resolve({ q: "Lightning Bolt" }) }),
+  );
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let shell = "";
+  while (!shell.includes("Searching…")) {
+    const chunk = await reader.read();
+    expect(chunk.done).toBe(false);
+    shell += decoder.decode(chunk.value, { stream: true });
+  }
+  expect(shell).toContain('role="search"');
+  expect(shell).toContain('value="Lightning Bolt"');
+  expect(shell).toContain('role="status"');
+  expect(text(shell)).toContain("Searching…");
+  expect(text(shell)).toContain("Switch to mock data");
+  expect(shell).not.toContain("Test Shop");
+
+  answer(
+    Response.json({
+      ok: true,
+      total: 1,
+      leftOut: 0,
+      cards: [
+        {
+          name: "Lightning Bolt",
+          cardKey: "bolt",
+          printing: { scryfallId: "print", setCode: "m11", collectorNumber: "149", images: [] },
+          shops: [{ slug: "test", name: "Test Shop", lowestShopPrice: "1.25" }],
+        },
+      ],
+      warnings: [],
+    }),
+  );
+  let rest = "";
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    rest += decoder.decode(next.value, { stream: true });
+  }
+  rest += decoder.decode();
+  expect(text(rest)).toContain("Test Shop $1.25");
+  expect(rest).toContain("M11 #149");
+});
+
 it("explains a search that can't run beside the search bar", async () => {
   vi.stubEnv("API_BASE_URL", "https://example.test");
   const reply = { ok: false, refusal: "unpaired-bracket", message: "Close the bracket" };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...reply, warnings: [] })));
   const html = await render({ q: "(t:elf" });
-  const described = /aria-invalid="true" aria-describedby="([^"]+)"/.exec(html)?.[1];
-  expect(html).toContain(`<p id="${described}" role="alert" class="text-danger">Close the bracket`);
+  expect(html).toContain("has-[~[role=alert]]:border-danger");
+  expect(html).toMatch(/<p id="[^"]+" role="alert" class="text-danger">Close the bracket<\/p>/);
+
+  // Once hydrated, the streamed alert marks the search input invalid and links its description.
+  const mounted = await draw(
+    <SearchShell>
+      <ShellSearchBar
+        action="/"
+        query="(t:elf"
+        keep={{ mode: "live" }}
+        alert={<RefusalAlert message="Close the bracket" />}
+      />
+    </SearchShell>,
+  );
+  const attrs = (node: { props: unknown }) => node.props as Record<string, unknown>;
+  try {
+    const searchInput = mounted.page
+      .all()
+      .find((node) => node.tagName === "INPUT" && attrs(node).type === "search")!;
+    const alert = mounted.page
+      .all()
+      .find((node) => node.tagName === "P" && attrs(node).role === "alert")!;
+    const frame = mounted.page
+      .all()
+      .find(
+        (node) =>
+          node.tagName === "DIV" && String(attrs(node).className).includes("rounded-control"),
+      )!;
+    expect(alert.textContent).toBe("Close the bracket");
+    expect(attrs(alert).id).toBeTruthy();
+    expect(attrs(searchInput)["aria-invalid"]).toBe(true);
+    expect(attrs(searchInput)["aria-describedby"]).toBe(attrs(alert).id);
+    expect(String(attrs(frame).className)).toContain("border-danger");
+  } finally {
+    await mounted.close();
+  }
+
+  // Without a refusal alert, the search bar keeps its normal border and ARIA attributes.
+  const valid = await draw(
+    <SearchShell>
+      <ShellSearchBar action="/" query="Bolt" keep={{ mode: "live" }} alert={null} />
+    </SearchShell>,
+  );
+  try {
+    const searchInput = valid.page
+      .all()
+      .find((node) => node.tagName === "INPUT" && attrs(node).type === "search")!;
+    const frame = valid.page
+      .all()
+      .find(
+        (node) =>
+          node.tagName === "DIV" && String(attrs(node).className).includes("rounded-control"),
+      )!;
+    expect(attrs(searchInput)["aria-invalid"]).toBeUndefined();
+    expect(attrs(searchInput)["aria-describedby"]).toBeUndefined();
+    expect(String(attrs(frame).className)).toContain("border-border-strong");
+  } finally {
+    await valid.close();
+  }
 });
 
 // A visitor's address may go only to an API on the same machine, and only once turned on.
@@ -141,4 +279,63 @@ it.each([
   expect(new Headers(init.headers).get("CF-Connecting-IP") ?? undefined).toBe(sent);
   expect(init.redirect).toBe(sent ? "error" : "follow");
   expect(String(url)).not.toContain("192.0.2.1");
+});
+
+it("skips the default Lightning Bolt search on a shared card link and loads the card on the server", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  const request = vi.fn(async (url: URL) => {
+    if (url.pathname === "/api/cards/bolt") {
+      return Response.json({
+        ok: true,
+        card: {
+          cardKey: "bolt",
+          name: "Lightning Bolt",
+          typeLine: "Instant",
+          manaCost: "{R}",
+          power: null,
+          toughness: null,
+          loyalty: null,
+          defense: null,
+          oracleText: "Deal 3 damage.",
+        },
+        printing: {
+          scryfallId: "p1",
+          setCode: "clu",
+          collectorNumber: "141",
+          releasedAt: "2024-02-23",
+          language: "en",
+          setName: "Ravnica: Clue Edition",
+          setSymbol: null,
+          setType: "draft_innovation",
+          rarity: "uncommon",
+          layout: "normal",
+          legalities: { modern: "legal" },
+          finishes: ["nonfoil"],
+          marketPrices: {},
+          artist: "Christopher Moeller",
+          flavorText: null,
+          images: [
+            {
+              face: 0,
+              name: "Lightning Bolt",
+              urls: { thumb: "/t.webp", grid: "/g.webp", display: "/d.webp" },
+            },
+          ],
+        },
+        faces: [],
+        rulings: [],
+        shops: [],
+        coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
+        printings: [],
+        nextCursor: null,
+      });
+    }
+    return Response.json({ ok: true, shops: [] });
+  });
+  vi.stubGlobal("fetch", request);
+  const html = await render({ card: "bolt", printing: "p1" });
+  const paths = request.mock.calls.map(([url]) => new URL(url).pathname);
+  expect(paths).not.toContain("/api/search");
+  expect(paths).toContain("/api/cards/bolt");
+  expect(html).not.toContain("CLU #141");
 });

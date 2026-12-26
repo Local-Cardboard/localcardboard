@@ -36,6 +36,7 @@ CHECKS = {
         "Kani (1 of 2)", "Kani (2 of 2)",
     ), ()),
     "ci.yml": {"Tree check": (), **CI_JOBS, "Audit": AUDITS},
+    "daemon-cache.yml": {"Build the search daemon": ()},
     "dev-sync-alert.yml": {"File it in Linear": ()},
     # Last, as it runs on every PR edit and could use up the lookups.
     "pr-title.yml": {"PR title": ("Check for a scoped Conventional Commit title",)},

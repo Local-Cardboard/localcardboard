@@ -7,7 +7,7 @@ use super::{Clock, Q, Res, Stop, fail, flag, need_str};
 use crate::ci_find::CiFinder;
 use crate::layout::{CardView, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII};
 use crate::loaded;
-use crate::regex_engine::{self, CompileError, Engine, Translated};
+use crate::regex_engine::{self, CompileError, Engine, ExactNegKind, ExactNegLiteral, Translated};
 
 pub enum Matcher {
     False,
@@ -26,10 +26,22 @@ pub struct Re {
     compiled: OnceCell<Result<CompiledRe, Stop>>,
 }
 
+struct CompiledNegBypass {
+    ascii_words_only: bool,
+    pos_ci: Option<CiFinder>,
+    pos_t: Translated,
+    pos_re: OnceCell<Result<Engine, CompileError>>,
+    neg_ci: Option<CiFinder>,
+    neg_t: Translated,
+    neg_re: OnceCell<Result<Engine, CompileError>>,
+    exact_literal: Option<ExactNegLiteral>,
+}
+
 struct CompiledRe {
     translated: Translated,
     engine: OnceCell<Result<Engine, CompileError>>,
     twin: Option<(Translated, OnceCell<Result<Engine, CompileError>>)>,
+    neg_bypass: Option<CompiledNegBypass>,
     literal: Option<CiFinder>,
     pure: bool,
 }
@@ -47,7 +59,7 @@ enum CompiledIlike {
 }
 
 pub struct Inc {
-    needle: Vec<u8>,
+    pub needle: Vec<u8>,
     finder: OnceCell<memmem::Finder<'static>>,
 }
 
@@ -94,6 +106,19 @@ impl Matcher {
         }
     }
 
+    /// Required lowercase ASCII alphanumeric CNF clauses for a regex matcher without
+    /// backreferences, or `None` if this isn't a regex or has no usable prefilter clauses.
+    pub fn re_required(&self) -> Res<Option<&[Vec<Vec<u8>>]>> {
+        let Matcher::Re(re) = self else {
+            return Ok(None);
+        };
+        let compiled = re.compile()?;
+        if compiled.translated.has_backref || compiled.translated.required.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(&compiled.translated.required))
+    }
+
     /// The lowercase text this finds in any case, if it's letters and digits alone, so
     /// that it's always part of one word.
     pub fn word_part(&self) -> Option<Vec<u8>> {
@@ -102,6 +127,14 @@ impl Matcher {
         };
         let part = like.needle.as_bytes();
         (!part.is_empty() && part.iter().all(u8::is_ascii_alphanumeric)).then(|| part.to_vec())
+    }
+
+    /// The lowercase needle of an `Ilike` matcher, if any.
+    pub fn ilike_needle(&self) -> Option<&str> {
+        match self {
+            Matcher::Ilike(like) => Some(&like.needle),
+            _ => None,
+        }
     }
 }
 
@@ -140,8 +173,25 @@ impl Re {
                 literal = Some(lit.to_ascii_lowercase().into_bytes());
                 pure = false;
             }
+            let neg_bypass = translated
+                .neg_bypass
+                .as_ref()
+                .map(|nb| -> Res<CompiledNegBypass> {
+                    Ok(CompiledNegBypass {
+                        ascii_words_only: nb.ascii_words_only,
+                        pos_ci: nb.pos_literal.as_deref().map(ci_finder).transpose()?,
+                        pos_t: Translated::linear_of(nb.positive.clone()),
+                        pos_re: OnceCell::new(),
+                        neg_ci: nb.neg_literal.as_deref().map(ci_finder).transpose()?,
+                        neg_t: Translated::linear_of(nb.negative.clone()),
+                        neg_re: OnceCell::new(),
+                        exact_literal: nb.exact_literal.clone(),
+                    })
+                })
+                .transpose()?;
             Ok(CompiledRe {
                 twin: translated.linear_twin().map(|t| (t, OnceCell::new())),
+                neg_bypass,
                 translated,
                 engine: OnceCell::new(),
                 literal: literal.map(|l| ci_finder(&l)).transpose()?,
@@ -153,6 +203,78 @@ impl Re {
 
     fn test(&self, clock: &mut Clock, text: &[u8], ascii: bool) -> Res<bool> {
         let re = self.compile()?;
+        // Sound negative-lookaround bypass:
+        // 1) If the linear positive skeleton R_pos does NOT match, P cannot match -> false.
+        // 2) If R_pos matches and the over-approximate negative detector D_neg does NOT match,
+        //    every negative lookaround holds at every position -> true without backtracking.
+        // 3) Otherwise fall back to the full backtracking engine.
+        if let Some(nb) = &re.neg_bypass
+            && (!nb.ascii_words_only || ascii || !regex_engine::words_differ(text))
+        {
+            clock.tick()?;
+            // Exact linear check for single-literal `Y1(?<!X)Y2` / `Y1(?!X)Y2`: scans each
+            // occurrence of `Y` with SIMD CiFinder and checks `X` in place, completely avoiding
+            // `fancy_regex` even when `X` also appears elsewhere in the text.
+            if let (Some(pos_ci), Some(exact)) = (&nb.pos_ci, &nb.exact_literal)
+                && (ascii || std::str::from_utf8(text).is_ok())
+            {
+                let mut from = 0;
+                while let Some(pos) = pos_ci.find_from(text, from) {
+                    let at = pos + exact.offset;
+                    let ok = match exact.kind {
+                        ExactNegKind::Lookbehind => {
+                            at < exact.forbidden.len()
+                                || !text[at - exact.forbidden.len()..at]
+                                    .eq_ignore_ascii_case(&exact.forbidden)
+                        }
+                        ExactNegKind::Lookahead => {
+                            at + exact.forbidden.len() > text.len()
+                                || !text[at..at + exact.forbidden.len()]
+                                    .eq_ignore_ascii_case(&exact.forbidden)
+                        }
+                    };
+                    if ok {
+                        return Ok(true);
+                    }
+                    from = pos + 1;
+                }
+                return Ok(false);
+            }
+            let pos_hit = if let Some(ci) = &nb.pos_ci {
+                Some(ci.find(text))
+            } else {
+                match compiled(&nb.pos_re, &nb.pos_t, clock) {
+                    Ok(engine) => Some(
+                        engine
+                            .is_match_by(text, Some(clock.deadline()))
+                            .map_err(|regex_engine::TooSlow| Stop::TimedOut)?,
+                    ),
+                    Err(Stop::TimedOut) => None,
+                    Err(e) => return Err(e),
+                }
+            };
+            if pos_hit == Some(false) {
+                return Ok(false);
+            }
+            if pos_hit == Some(true) {
+                let neg_hit = if let Some(ci) = &nb.neg_ci {
+                    Some(ci.find(text))
+                } else {
+                    match compiled(&nb.neg_re, &nb.neg_t, clock) {
+                        Ok(engine) => Some(
+                            engine
+                                .is_match_by(text, Some(clock.deadline()))
+                                .map_err(|regex_engine::TooSlow| Stop::TimedOut)?,
+                        ),
+                        Err(Stop::TimedOut) => None,
+                        Err(e) => return Err(e),
+                    }
+                };
+                if neg_hit == Some(false) {
+                    return Ok(true);
+                }
+            }
+        }
         // Not every few texts, as a pattern with many repeats takes a tenth of a second on one.
         clock.check()?;
         let engine = match &re.twin {
@@ -230,7 +352,11 @@ pub fn matches(
         Matcher::Re(re) => {
             let compiled_re = re.compile()?;
             let text = text_of(c, scratch, id, re.minus);
-            if let Some(literal) = &compiled_re.literal {
+            let skip_lit = compiled_re
+                .neg_bypass
+                .as_ref()
+                .is_some_and(|nb| nb.exact_literal.is_some());
+            if !skip_lit && let Some(literal) = &compiled_re.literal {
                 clock.tick()?;
                 let found = literal.find(text);
                 if !found || compiled_re.pure {

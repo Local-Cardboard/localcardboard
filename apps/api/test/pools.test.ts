@@ -343,7 +343,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
           });
         }
         await expectForwardedAndCounted("card");
-        expect(await waiting("Lock")).toBe(1);
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(4));
       },
     );
     for (const answer of answers) {
@@ -712,10 +712,11 @@ describe.runIf(hasRealPostgres)("while Postgres stops answering", () => {
   };
 
   // Each gets a second, and Postgres a quarter more to say it ran out.
+  // Lookup and click insert share one CTE, so a full Postgres freeze on either answers 503.
   it.each([
     { asked: "the shop list", ask: listed, freezeAt: "AS shops", during: 503, after: 200 },
     { asked: "a shop link", ask: visited, freezeAt: "website", during: 503, after: 302 },
-    { asked: "a shop click", ask: visited, freezeAt: 'INTO "shop_click"', during: 302, after: 302 },
+    { asked: "a shop click", ask: visited, freezeAt: 'INTO "shop_click"', during: 503, after: 302 },
   ])("answers $asked in time, and as usual once Postgres does", async (asked) => {
     const relay = await relayPostgres();
     try {

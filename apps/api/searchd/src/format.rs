@@ -353,6 +353,16 @@ pub fn read_directory(file: &File) -> Result<Directory> {
     parse_directory(&head[..read])
 }
 
+pub fn check_section_bounds(directory: &Directory, len: u64) -> Result<()> {
+    for (name, section) in &directory.sections {
+        let end = section.offset.checked_add(section.len);
+        if section.offset % ALIGN != 0 || end.is_none_or(|end| end > len) {
+            bail!("section {name} lies outside the snapshot");
+        }
+    }
+    Ok(())
+}
+
 pub struct Snapshot {
     map: Mmap,
     directory: Directory,
@@ -370,12 +380,7 @@ impl Snapshot {
         // bytes never change while mapped.
         let map = unsafe { Mmap::map(file)? };
         let directory = parse_directory(&map[..map.len().min(DATA_START as usize)])?;
-        for (name, section) in &directory.sections {
-            let end = section.offset.checked_add(section.len);
-            if section.offset % ALIGN != 0 || end.is_none_or(|end| end > map.len() as u64) {
-                bail!("section {name} lies outside the snapshot");
-            }
-        }
+        check_section_bounds(&directory, map.len() as u64)?;
         Ok(Snapshot { map, directory })
     }
 
@@ -693,5 +698,17 @@ mod tests {
             .unwrap()
             .verify_checksums()
             .unwrap();
+    }
+
+    #[test]
+    fn check_section_bounds_rejects_truncated_length() {
+        let scratch = TempDir::new();
+        let out = scratch.join("snap.bin");
+        let bytes = write_sample(&out, &[1, 2, 4]);
+        let file = File::open(&out).unwrap();
+        let dir = read_directory(&file).unwrap();
+        check_section_bounds(&dir, bytes).unwrap();
+        let err = check_section_bounds(&dir, bytes - 1).unwrap_err();
+        assert!(err.0.contains("lies outside the snapshot"), "{err}");
     }
 }

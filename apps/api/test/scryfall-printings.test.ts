@@ -9,6 +9,7 @@ import {
   readPrintings,
   type SetCodes,
 } from "@/lib/scryfall/printings";
+import { fastValidatePrinting, printingShape } from "@/lib/scryfall/shapes";
 import {
   fixtureLines,
   ids,
@@ -244,6 +245,94 @@ describe("processPrintingLine", () => {
     expect(result.kind).toBe("printing");
     if (result.kind === "printing")
       expect(JSON.parse(result.printing.json).brand_new_field).toEqual({ anything: true });
+  });
+
+  it("matches printingShape on every fixture printing and rejects every malformed edge case to Zod fallback", () => {
+    for (const raw of fixtureLines) {
+      const parsed = JSON.parse(raw) as unknown;
+      const fast = fastValidatePrinting(parsed);
+      const zod = printingShape.safeParse(parsed);
+      expect(zod.success).toBe(true);
+      expect(fast).toEqual(zod.success ? zod.data : undefined);
+    }
+
+    const bolt = () => JSON.parse(line(ids.bolt)) as Record<string, unknown>;
+    const transform = () => JSON.parse(line(ids.transform)) as Record<string, unknown>;
+    const reversible = () => JSON.parse(line(ids.reversible)) as Record<string, unknown>;
+
+    const cases: Record<string, unknown>[] = [
+      // Boundary valid cases
+      { ...bolt(), released_at: "2024-02-29" },
+      { ...bolt(), released_at: "2000-02-29" },
+      { ...bolt(), tcgplayer_id: 2147483647, tcgplayer_etched_id: -2147483648 },
+      { ...bolt(), mana_cost: "" },
+      { ...bolt(), produced_mana: ["W", "U", "B", "R", "G", "C", "T"] },
+      // Valid non-HTTPS URL falls back to Zod and still passes
+      {
+        ...bolt(),
+        image_uris: {
+          thumb: "http://cards.scryfall.io/thumb.webp",
+          grid: "http://cards.scryfall.io/grid.webp",
+          display: "http://cards.scryfall.io/display.webp",
+        },
+      },
+      // Invalid dates & leap years
+      { ...bolt(), released_at: "0000-01-01" },
+      { ...bolt(), released_at: "2023-02-29" },
+      { ...bolt(), released_at: "1900-02-29" },
+      { ...bolt(), released_at: "2024-04-31" },
+      { ...bolt(), preview: { previewed_at: "2023-02-29" } },
+      // int32 and safe integer bounds
+      { ...bolt(), tcgplayer_id: 2147483648 },
+      { ...bolt(), tcgplayer_etched_id: -2147483649 },
+      { ...bolt(), edhrec_rank: 1.5 },
+      { ...bolt(), arena_id: Number.MAX_SAFE_INTEGER + 1 },
+      { ...bolt(), multiverse_ids: [1.5] },
+      // optional() vs nullish()
+      { ...bolt(), artist_ids: null },
+      { ...bolt(), promo_types: null },
+      { ...bolt(), colors: null },
+      { ...bolt(), cmc: null },
+      { ...bolt(), card_faces: null },
+      {
+        ...transform(),
+        card_faces: (transform().card_faces as Record<string, unknown>[]).map((f, i) =>
+          i === 0 ? { ...f, layout: null } : f,
+        ),
+      },
+      // Byte limits and disallowed characters
+      { ...bolt(), name: "a".repeat(801) },
+      { ...bolt(), name: "€".repeat(267) }, // 801 UTF-8 bytes
+      { ...bolt(), set: "a".repeat(101) },
+      { ...bolt(), type_line: "a".repeat(1001) },
+      { ...bolt(), promo_types: ["a".repeat(800)] },
+      { ...bolt(), keywords: ["a".repeat(201)] },
+      { ...bolt(), flavor_name: "a\x1fb" },
+      // Legalities, URLs, faces, refinements
+      { ...bolt(), legalities: { modern: 123 } },
+      {
+        ...bolt(),
+        image_uris: { thumb: "not-a-url", grid: "https://a.b/c", display: "https://a.b/d" },
+      },
+      { ...reversible(), card_faces: (reversible().card_faces as unknown[]).slice(0, 1) },
+      JSON.parse(`{"__proto__":{"polluted":true},${line(ids.bolt).slice(1)}`) as Record<
+        string,
+        unknown
+      >,
+    ];
+
+    for (const candidate of cases) {
+      const fast = fastValidatePrinting(candidate);
+      const zod = printingShape.safeParse(candidate);
+      if (fast !== undefined) {
+        expect(zod.success).toBe(true);
+        expect(fast).toEqual(zod.success ? zod.data : undefined);
+      } else if (zod.success) {
+        // Fallback accepted a valid edge case (e.g. http:// URL or __proto__); processPrintingLine must still accept it.
+        const res = processPrintingLine(JSON.stringify(candidate), 1);
+        expect(res.kind).not.toBe("odd");
+      }
+    }
   });
 });
 

@@ -4,12 +4,12 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use super::printings::{Printings, Sets, StringTable};
+use super::printings::{Printings, Sets};
 use super::queue::{ClosedBatch, Gathered, Ranks};
 use super::tables::Tags;
 use super::{index, order};
 use crate::format::Counts;
-use crate::intern::remap;
+use crate::intern::{Strings, remap};
 use crate::layout::{
     CardSections, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII, TRI_FALSE, TRI_TRUE,
 };
@@ -99,7 +99,7 @@ type RowChunk = (Vec<u32>, Vec<u8>);
 /// Sorts all unique strings in byte order via 257-way first-byte radix bucketing, sorting
 /// non-empty buckets in parallel across up to `jobs` threads. Produces the exact same
 /// `(bytes, off, new_id)` as `Strings::sorted`.
-fn sort_strings(strings: StringTable, jobs: usize) -> (Vec<u8>, Vec<u32>, Vec<u32>) {
+fn sort_strings(strings: Strings, jobs: usize) -> (Vec<u8>, Vec<u32>, Vec<u32>) {
     let (raw_bytes, raw_off) = strings.into_parts();
     let count = raw_off.len() - 1;
     let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); 257];
@@ -738,7 +738,6 @@ pub fn assemble(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intern::Strings;
 
     #[test]
     fn parallel_sort_strings_matches_strings_sorted() {
@@ -757,8 +756,8 @@ mod tests {
             "100",
         ];
         let mut reference = Strings::default();
-        let mut table1 = StringTable::default();
-        let mut table4 = StringTable::default();
+        let mut table1 = Strings::default();
+        let mut table4 = Strings::default();
         for s in samples {
             assert_eq!(reference.intern(s), table1.intern(s));
             assert_eq!(reference.intern(s), table4.intern(s));

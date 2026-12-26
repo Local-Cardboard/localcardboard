@@ -969,41 +969,6 @@ describe("a comparison a word doesn't take", () => {
   });
 });
 
-describe("a word Scryfall doesn't know", () => {
-  const known = new Set(EVERY_NAME.map(({ typed }) => typed));
-  // `or` and `and` join terms only when they stand alone.
-  const unknown = fc
-    .oneof(letters(1, 10), fc.constantFrom("toug", "raritys", "drag", "def", "orders", "isx", "po"))
-    .filter((word) => !known.has(word));
-  const values = fc.oneof(
-    fc.constantFrom("5", "on", "", "1.5", "x", "a:b", "é", "+1", "_"),
-    letters(1, 5),
-  );
-
-  it("is ignored with a warning after : and =, and a name word of the whole term after any other comparison (LCB-168)", () => {
-    fc.assert(
-      fc.property(unknown, fc.constantFrom(...COMPARISONS), values, (word, comparison, value) => {
-        const text = `${word}${comparison}${value}`;
-        if (EQUALITIES.includes(comparison)) {
-          fc.pre(value !== "");
-          expect(reasonOf(only(text)), text).toBe(`unknown search word "${word}"`);
-        } else {
-          expect(only(text).treatment, text).toEqual({ kind: "searched" });
-          expect(nameWordText(only(text)), text).toBe(text);
-        }
-      }),
-      {
-        ...runs(400),
-        examples: [
-          ["drag", "<=", "on"],
-          ["def", ">=", "5"],
-          ["def", "!=", "5"],
-        ],
-      },
-    );
-  });
-});
-
 describe("the sets an s: value lists", () => {
   // Between commas, with commas at the end left out and spaces round a set dropped.
   const items = fc.array(

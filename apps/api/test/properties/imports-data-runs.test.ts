@@ -7,7 +7,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import fc from "fast-check";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { runImport, type ImportSource, type SourceFile } from "@/db/import-run";
 import { rows } from "@/db/query";
 import { importRun } from "@/db/schema";

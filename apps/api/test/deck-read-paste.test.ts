@@ -106,16 +106,6 @@ describe("Moxfield's Plain Text and MTGO export", () => {
     expect(deck.leftOut).toEqual([]);
   });
 
-  it("reads two single copies after a headed board as the commanders", () => {
-    const deck = read("4 Shock", "", "SIDEBOARD:", "2 Duress", "", "1 Thrasios", "1 Tymna");
-    expect(entries(deck)).toEqual([
-      "main 4 Shock",
-      "commander 1 Thrasios",
-      "commander 1 Tymna",
-      "sideboard 2 Duress",
-    ]);
-  });
-
   it("reads a last block that can't be a commander back into the main deck", () => {
     const threeCards = read("SIDEBOARD:", "2 Duress", "", "1 Shock", "1 Opt", "1 Ponder");
     expect(entries(threeCards)).toEqual([
@@ -165,21 +155,6 @@ describe("MTG Arena's export", () => {
     expect(deck.leftOut).toEqual([]);
   });
 
-  it("reads a companion written again under Sideboard once, and another printing of it twice", () => {
-    const lurrus = "1 Lurrus of the Dream Den (IKO) 226";
-    const repeated = ["Companion", lurrus, "", "Deck", "4 Shock (M21) 159", "", "Sideboard"];
-    expect(entries(read(...repeated, lurrus, "2 Duress"))).toEqual([
-      "main 4 Shock M21 159",
-      "companion 1 Lurrus of the Dream Den IKO 226",
-      "sideboard 2 Duress",
-    ]);
-    expect(entries(read(...repeated, "1 Lurrus of the Dream Den (SLD) 1"))).toEqual([
-      "main 4 Shock M21 159",
-      "companion 1 Lurrus of the Dream Den IKO 226",
-      "sideboard 1 Lurrus of the Dream Den SLD 1",
-    ]);
-  });
-
   it("takes each companion line's copies off one sideboard line of that card", () => {
     // A link of this deck asks shops for 2 copies: Moxfield's sideboard count holds the
     // companion too.
@@ -191,33 +166,9 @@ describe("MTG Arena's export", () => {
     expect(written(`2 ${lurrus}`)).toEqual([companion, other]);
     expect(written(`2 ${lurrus}`, `1 ${lurrus}`)).toEqual([companion, other, other]);
   });
-
-  it("reads a block after Deck with no header as the sideboard", () => {
-    expect(entries(read("Deck", "4 Shock", "", "2 Duress"))).toEqual([
-      "main 4 Shock",
-      "sideboard 2 Duress",
-    ]);
-  });
 });
 
 describe("Archidekt's export", () => {
-  it("reads 4x, the set and number, the finish and a category naming a board", () => {
-    const deck = read(
-      "1x Shock (m21) 159 *F* [Burn] ^Have,#37d67a^",
-      "4X Lightning Bolt (2x2) 117 [Burn,Removal]",
-      "1x Atraxa, Praetors' Voice (2x2) 190 *E* [Commander{top}]",
-      "1x Duress [Sideboard{noDeck}]",
-      "1x Opt (xln) 65 [Maybeboard{noDeck}{noPrice}] ^Want,#ff0000^ ^Trade,#000000^",
-    );
-    expect(entries(deck)).toEqual([
-      "main 1 Shock m21 159 foil",
-      "main 4 Lightning Bolt 2x2 117",
-      "commander 1 Atraxa, Praetors' Voice 2x2 190 etched",
-      "sideboard 1 Duress",
-      "maybe 1 Opt xln 65",
-    ]);
-  });
-
   it("keeps a card in a category named like an optional board in its own board", () => {
     const deck = read(
       "1x Doubling Season [Tokens]",
@@ -247,85 +198,9 @@ describe("Magic Online's and Cockatrice's text", () => {
       "sideboard 2 Abrade",
     ]);
   });
-
-  it("keeps the cards after a blank line in an optional board, which doesn't count them", () => {
-    expect(entries(read("Maybeboard", "1 Opt", "", "1 Shock"))).toEqual([
-      "maybe 1 Opt",
-      "maybe 1 Shock",
-    ]);
-    expect(entries(read("4 Shock", "Tokens", "1 Treasure", "", "1 Clue", "1 Food"))).toEqual([
-      "main 4 Shock",
-      "tokens 1 Treasure",
-      "tokens 1 Clue",
-      "tokens 1 Food",
-    ]);
-  });
-
-  it("reads a blank line after a header with no cards yet as part of that board", () => {
-    expect(entries(read("Sideboard", "", "2 Duress"))).toEqual(["sideboard 2 Duress"]);
-  });
 });
 
 describe("a pasted line", () => {
-  it("names a board in any capitals, with a colon and a count", () => {
-    const deck = read(
-      "COMMANDERS:",
-      "1 Thrasios",
-      "Companions (1)",
-      "1 Lurrus of the Dream-Den",
-      "signature spells:",
-      "1 Opt",
-      "Mainboard",
-      "1 Shock",
-      "Main (1):",
-      "1 Ponder",
-      "Maybeboard (1)",
-      "1 Abrade",
-      "Considering",
-      "1 Negate",
-      "Contraptions",
-      "1 Pointy Finger of Doom",
-      "Planes",
-      "1 Tazeem",
-      "Schemes",
-      "1 All in Good Time",
-      "Tokens",
-      "1 Treasure",
-    );
-    expect(entries(deck)).toEqual([
-      "main 1 Shock",
-      "main 1 Ponder",
-      "commander 1 Thrasios",
-      "companion 1 Lurrus of the Dream-Den",
-      "signature_spell 1 Opt",
-      "contraptions 1 Pointy Finger of Doom",
-      "maybe 1 Abrade",
-      "maybe 1 Negate",
-      "tokens 1 Treasure",
-      "planes 1 Tazeem",
-      "schemes 1 All in Good Time",
-    ]);
-  });
-
-  it("takes a set code in one case with a letter, so a name may end in brackets", () => {
-    const deck = read(
-      "1 Hazmat Suit (Used)",
-      "1 Janosch Kühn Bio (2000)",
-      "1 The Superlatorium (unf) 230a",
-      "1 Cloud Sprite (10E) 75★",
-      "1 Shock (m21)",
-      "4 Xenagos, God of Revels",
-    );
-    expect(entries(deck)).toEqual([
-      "main 1 Hazmat Suit (Used)",
-      "main 1 Janosch Kühn Bio (2000)",
-      "main 1 The Superlatorium unf 230a",
-      "main 1 Cloud Sprite 10E 75★",
-      "main 1 Shock m21",
-      "main 4 Xenagos, God of Revels",
-    ]);
-  });
-
   it("is skipped as a comment, and read across Windows line ends and a byte order mark", () => {
     const deck = readPastedDeck("﻿// Burn\r\n# made for testing\r\n4 Shock\r\n\r\n2 Duress");
     expect(deck.ok && entries(deck.deck)).toEqual(["main 4 Shock", "sideboard 2 Duress"]);

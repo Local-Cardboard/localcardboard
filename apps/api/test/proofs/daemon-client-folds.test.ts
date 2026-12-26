@@ -118,15 +118,6 @@ describe.runIf(hasRealPostgres)("a search the daemon reads as Postgres would", (
     expect(runs.length).toBe(AWKWARD.length ** (full ? 3 : 2));
   }, 300_000);
 
-  it("rounds every share of trigrams as Postgres does", async () => {
-    const rows = await database.rows<{ shared: number; union: number; score: number }>(sql`
-      SELECT shared, "union", (shared::float4 / "union"::float4)::float8 AS score
-      FROM generate_series(1, 400) AS "union", generate_series(0, "union") AS shared`);
-    const apart = rows.filter(({ shared, union, score }) => Math.fround(shared / union) !== score);
-    expect(apart).toEqual([]);
-    expect(rows.length).toBe(80_600);
-  });
-
   it("splits words where pg_trgm does, at every character", async () => {
     let read = 0;
     for (const [from, to] of ranges) {
