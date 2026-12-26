@@ -372,6 +372,108 @@ describe.skipIf(daemonAvailability.skip)(
         },
       );
 
+      describe("with one byte of the snapshot changed", () => {
+        // A copy of the snapshot with a byte of `section` changed: its first, or the last of `text`.
+        const damagedCopy = (section: string, text: string) => {
+          const bytes = readFileSync(running.snapshot);
+          const directory = JSON.parse(bytes.toString("utf8", 16, 16 + bytes.readUInt32LE(8))) as {
+            sections: Record<string, { offset: number; len: number }>;
+          };
+          const { offset, len } = directory.sections[section]!;
+          const at = bytes.indexOf(text, offset) + Math.max(text.length - 1, 0);
+          expect(at).toBeGreaterThanOrEqual(offset);
+          expect(at).toBeLessThan(offset + len);
+          bytes[at]! ^= 1;
+          const copy = join(running.folder, "damaged");
+          writeFileSync(copy, bytes);
+          return copy;
+        };
+        // Takes the snapshot's place as a new file, so the daemon keeps the bytes it mapped.
+        const damageSnapshot = (section: string, text = "") =>
+          renameSync(damagedCopy(section, text), running.snapshot);
+        const fullCheck = () =>
+          spawnSync(running.binary, ["check", "--snapshot", running.snapshot], {
+            encoding: "utf8",
+          });
+        const pending = [{ revision: "8", full_revision: "7", published_revision: "7" }];
+        const saved = () => join(running.folder, "saved");
+
+        beforeEach(() => linkSync(running.snapshot, saved()));
+
+        // A failed test leaves the damaged file in place, which would fail every test after it.
+        afterEach(async () => {
+          if (fullCheck().status !== 0) renameSync(saved(), running.snapshot);
+          rmSync(saved(), { force: true });
+          await running.ask({ op: "reload", path: running.snapshot });
+        });
+
+        it("publishes nothing when the copied card part is damaged, and keeps a snapshot that a daemon can start from", async () => {
+          const before = running.checkedGeneration();
+          const copy = damagedCopy("str.bytes", "");
+          const misread = join(running.folder, "misread.sh");
+          writeFileSync(
+            misread,
+            `#!/bin/sh
+if [ "$1" = update-stock ]; then
+  for last; do [ "$previous" = --snapshot ] && mv "${copy}" "$last"; previous=$last; done
+fi
+exec "${running.binary}" "$@"
+`,
+            { mode: 0o755 },
+          );
+          await expect(publish("--binary", misread)).rejects.toMatchObject({
+            stderr: expect.stringContaining("section str.bytes fails its checksum"),
+          });
+          expect(existsSync(copy)).toBe(false);
+          expect(await state()).toEqual(pending);
+          expect(running.checkedGeneration()).toBe(before);
+          expect((await running.ask({ op: "ping" })).generation).toBe(before);
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({
+            revision: "8",
+            refresh: "stock",
+          });
+        });
+
+        // The changed metadata still reads as JSON, so only its checksum shows the damage.
+        it.each([
+          { section: "str.bytes", text: "" },
+          { section: "meta_json", text: '"is|:|split' },
+        ])(
+          "holds a stock refresh of a file whose $section is damaged until a run that may build in full replaces it",
+          async ({ section, text }) => {
+            vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+            vi.stubEnv("LCB_SEARCH_FULL_BUILD", "");
+            damageSnapshot(section, text);
+            for (let attempt = 0; attempt < 2; attempt++) {
+              await expect(publishImports(running.binary)).rejects.toThrow(
+                /damaged.*searchd:publish in a quiet window/,
+              );
+              expect(await state()).toEqual(pending);
+            }
+            const { stdout } = await publish();
+            expect(JSON.parse(stdout)).toMatchObject({ revision: "8", refresh: "full" });
+            expect(running.checkedGeneration()).toBe(
+              (await running.ask({ op: "ping" })).generation,
+            );
+            expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+          },
+          15_000,
+        );
+
+        it("replaces a damaged file on a manual run even when nothing is pending", async () => {
+          await database.db.execute(sql`UPDATE search_publication SET revision = 7`);
+          expect(JSON.parse((await publish()).stdout)).toEqual({ status: "idle" });
+          damageSnapshot("str.bytes");
+          expect(fullCheck().stderr).toContain("section str.bytes fails its checksum");
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({
+            revision: "7",
+            refresh: "full",
+          });
+          expect(running.checkedGeneration()).toBe((await running.ask({ op: "ping" })).generation);
+          expect(JSON.parse((await publish()).stdout)).toEqual({ status: "idle" });
+        }, 15_000);
+      });
+
       it.each(["stock", "full"] as const)(
         "excludes another publisher and leaves a later %s change pending",
         async (later) => {

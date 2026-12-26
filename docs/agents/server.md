@@ -62,7 +62,7 @@ podman network rm "$OLD-net"
 | `lcb-player-api.service` | The site, on loopback port 3000 |
 | `lcb-searchd.service` | The search daemon |
 | `lcb-photon.service` | City and ZIP [lookup](#place-lookup-data), on loopback port 2322 |
-| `lcb-search-publish.timer` | [Publishes pending imports](database.md#publish-pending-imports) at 4:30 am America/Chicago, including full builds that imports held |
+| `lcb-search-publish.timer` | [Publishes pending imports](database.md#publish-pending-imports) at 4:30 am America/Chicago, including full builds that imports held, and rebuilds a damaged snapshot |
 
 They expect a `lcb` system account, this checkout installed and built at `/opt/localcardboard/current`, Node 26 at `/usr/local/bin/node`, zoneinfo, and a migrated database with [import and publication rights](database.md#publish-pending-imports). Put `DATABASE_URL` in `/etc/lcb/database.env`, readable only by root. Name the server, user and database in it, as in `postgresql://lcb@/localcardboard?host=/run/postgresql`. The snapshot builder [refuses an address](../../apps/api/searchd/src/db.rs) when the site or its imports could fill in a missing part differently. `/etc/lcb/moxfield.env` can hold `MOXFIELD_USER_AGENT`. The units leave out `LCB_DECK_CLIENT_SOURCE` and `LCB_SEARCH_CLIENT_SOURCE`. Each needs its own check first, for [deck checks](#per-client-deck-check-limit) and [searches](#per-visitor-search-share). [Build the place lookup data](#place-lookup-data) before enabling its service.
 

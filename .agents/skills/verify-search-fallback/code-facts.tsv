@@ -25,6 +25,7 @@ WritesSnapshot: the build's header and meta share the generation	apps/api/search
 AsksReload for build: the path it wrote	apps/api/searchd/src/main.rs	std::fs::canonicalize(&out)
 AsksReload for build, after the lock is released	apps/api/searchd/src/main.rs	.and_then(|path| protocol::reload(&socket, &path))
 TakesLock for update-stock, StockReadFails: it opens the old file under the lock	apps/api/searchd/src/stock_update.rs	let _lock = format::lock(path)?; let snapshot = Snapshot::open(path)?;
+StockReadFails: damaged metadata stops the update instead of getting a new checksum	apps/api/searchd/src/stock_update.rs	serde_json::from_slice(snapshot.verified_raw(META_JSON)?)?;
 StockReadFails: the file changed under the lock	apps/api/searchd/src/stock_update.rs	if format::read_directory(&source)? != directory {
 StockGeneration	apps/api/searchd/src/stock_update.rs	let generation = Generation::mint()?; meta["shops"] = stock.shops_json; meta["stockQueries"] = json!(queries); meta["generation"] = json!(&generation);
 WritesSnapshot: update-stock copies the card part through the checking writer	apps/api/searchd/src/stock_update.rs	format::write_atomically(path, |writer| { writer.copy_card_part(source, directory)?;
@@ -67,7 +68,8 @@ LegacyAdvance: before the update	apps/api/drizzle/20261212011052_published_gener
 ReadChange: one automatic publisher	apps/api/src/db/publish-search.ts	SELECT pg_advisory_lock(${key})
 ReadChange: one manual publisher	apps/api/src/db/publish-search.ts	SELECT pg_try_advisory_lock(${key}) AS acquired
 ReadChange: one row	apps/api/src/db/publish-search.ts	const [change] = await db.select().from(searchPublication);
-CheckBase: confirm both generations	apps/api/src/db/publish-search.ts	const compatible = change.generation === before && checkedGeneration(binary, out) === before;
+CheckBase: confirm both generations	apps/api/src/db/publish-search.ts	const compatible = change.generation === before && checkedGeneration(binary, out, allowFull) === before;
+CheckBase: a run that may build in full checks the whole file	apps/api/src/db/publish-search.ts	const depth = wholeFile ? [] : ["--header-only"]; const check = spawnSync(binary, ["check", ...depth, "--snapshot", path], { encoding: "utf8" });
 CheckBase: skip or refresh stock	apps/api/src/db/publish-search.ts	if (compatible && change.revision === change.publishedRevision) return undefined; const stock = compatible && change.fullRevision <= change.publishedRevision; if (!stock && !allowFull)
 LoadCandidate: new snapshot	apps/api/src/db/publish-search.ts	const run = buildSnapshot({ out: candidate, socket, binary, "stock-only": stock }, lock);
 CheckCandidate: build, reload and ping	apps/api/src/db/publish-search.ts	built.generation === before || built.reloaded.generation !== built.generation || (await daemonGeneration(socket)) !== built.generation

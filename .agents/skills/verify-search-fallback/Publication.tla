@@ -75,10 +75,11 @@ ChooseStandby ==
 CheckBase ==
     /\ stage \in {"read", "promoted"}
     /\ observed' = reader
-    /\ LET compatible == change.generation = reader /\ file = reader
+    \* Only a run that may build in full reads the whole file, so only it finds a damaged one here.
+    /\ \E allowFull \in BOOLEAN, damaged \in BOOLEAN :
+       LET compatible == change.generation = reader /\ file = reader /\ ~(allowFull /\ damaged)
            stock == compatible /\ change.full <= base
-       IN \E allowFull \in BOOLEAN :
-            stage' = IF compatible /\ target = base THEN "idle"
+       IN   stage' = IF compatible /\ target = base THEN "idle"
                      ELSE IF stock THEN "stock"
                      ELSE IF allowFull THEN "full" ELSE "idle"
     /\ UNCHANGED <<database, change, attempt, disk, live, standby, release, request>>

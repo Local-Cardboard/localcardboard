@@ -89,10 +89,9 @@ async function catchUp({ other, out }: Reader, expected: string) {
   }
 }
 
-function checkedGeneration(binary: string, path: string) {
-  const check = spawnSync(binary, ["check", "--header-only", "--snapshot", path], {
-    encoding: "utf8",
-  });
+function checkedGeneration(binary: string, path: string, wholeFile = false) {
+  const depth = wholeFile ? [] : ["--header-only"];
+  const check = spawnSync(binary, ["check", ...depth, "--snapshot", path], { encoding: "utf8" });
   if (check.error) throw check.error;
   if (check.status !== 0) return undefined;
   return generation.parse(JSON.parse(check.stdout).generation);
@@ -127,7 +126,10 @@ async function replaceSnapshot(
 ) {
   const base = lstatSync(out, { throwIfNoEntry: false });
   if (base && !base.isFile()) throw new Error(`not a snapshot file: ${out}`);
-  const compatible = change.generation === before && checkedGeneration(binary, out) === before;
+  // Nothing else reads all of a file that sits on disk before a daemon starts from it. A run
+  // that may build in full reads it, as only that run can replace a damaged one.
+  const compatible =
+    change.generation === before && checkedGeneration(binary, out, allowFull) === before;
   if (compatible && change.revision === change.publishedRevision) return undefined;
   const stock = compatible && change.fullRevision <= change.publishedRevision;
   if (!stock && !allowFull) {
@@ -140,7 +142,12 @@ async function replaceSnapshot(
     mkdirSync(build);
     if (stock) linkSync(out, candidate);
     const run = buildSnapshot({ out: candidate, socket, binary, "stock-only": stock }, lock);
-    if (run.status !== 0) throw new Error("snapshot build or reload failed");
+    if (run.status !== 0) {
+      if (stock && checkedGeneration(binary, out, true) !== before) {
+        throw new Error(`${out} is damaged. Run searchd:publish in a quiet window`);
+      }
+      throw new Error("snapshot build or reload failed");
+    }
     const built = report.parse(JSON.parse(run.stdout));
     if (
       built.generation === before ||
