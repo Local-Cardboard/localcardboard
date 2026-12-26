@@ -41,8 +41,12 @@ export function isTimedOut(error: unknown): boolean {
   return error instanceof DeadlineExceeded || causeWithCode(error, "57014") !== undefined;
 }
 
-// The driver says "destroyed" when a connection it was already closing breaks.
-const LOST = ["57P01", "CONNECTION_CLOSED", "CONNECTION_DESTROYED", "ECONNRESET", "EPIPE"];
+// The driver says "destroyed" when a connection it was already closing breaks, and "cancel
+// unanswered" when it gives up on one that has gone silent.
+const LOST = [
+  ...["57P01", "ECONNRESET", "EPIPE"],
+  ...["CONNECTION_CLOSED", "CONNECTION_DESTROYED", "CANCEL_UNANSWERED"],
+];
 
 export function lostConnection(error: unknown) {
   return LOST.some((code) => causeWithCode(error, code));
