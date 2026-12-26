@@ -8,23 +8,29 @@ import type { Db } from "./query";
 export interface StagingTable {
   name: string;
   columns: Readonly<Record<string, string>>;
+  nullable?: readonly string[];
   primaryKey?: string;
+  onCommitDrop?: boolean;
   storage?: Readonly<Record<string, "PLAIN" | "EXTERNAL" | "EXTENDED" | "MAIN">>;
 }
 
-export type StagingRow = readonly (string | number)[];
+export type StagingRow = readonly (string | number | boolean | null)[];
 
 export async function createStaging(
   db: Db,
   tables: Readonly<Record<string, StagingTable>>,
 ): Promise<void> {
   for (const table of Object.values(tables)) {
+    const nullable = new Set(table.nullable);
     const definition = Object.entries(table.columns).map(
-      ([name, type]) => `${name} ${type} NOT NULL`,
+      ([name, type]) => `${name} ${type}${nullable.has(name) ? "" : " NOT NULL"}`,
     );
     if (table.primaryKey) definition.push(`PRIMARY KEY (${table.primaryKey})`);
+    const lifecycle = table.onCommitDrop ? " ON COMMIT DROP" : "";
     await db.execute(
-      sql.raw(`CREATE TEMPORARY TABLE IF NOT EXISTS ${table.name} (${definition.join(", ")})`),
+      sql.raw(
+        `CREATE TEMPORARY TABLE IF NOT EXISTS ${table.name} (${definition.join(", ")})${lifecycle}`,
+      ),
     );
     for (const [column, mode] of Object.entries(table.storage ?? {})) {
       await db.execute(
@@ -91,15 +97,21 @@ const COPY_NEEDS_ESCAPE = /[\\\t\n\r]/;
 
 // COPY's text format: tab between columns, newline between rows, backslash as its
 // escape character. Those three are escaped in each value, so any text arrives as
-// it was sent. Batch into ~64 KiB chunks so high-row streams (e.g. 522k taggings)
-// don't incur per-row Node stream push overhead.
+// it was sent. Null goes as \\N, which no escaped text can equal. Batch into ~64 KiB
+// chunks so high-row streams (e.g. 522k taggings) don't incur per-row Node stream push
+// overhead.
 async function* copyLines(rows: StagingRows): AsyncGenerator<string> {
   let chunk = "";
   for await (const row of rows) {
     let line = "";
     for (let i = 0; i < row.length; i++) {
       if (i > 0) line += "\t";
-      const text = String(row[i]);
+      const value = row[i];
+      if (value === null) {
+        line += "\\N";
+        continue;
+      }
+      const text = String(value);
       line += COPY_NEEDS_ESCAPE.test(text) ? text.replace(/[\\\t\n\r]/g, copyEscape) : text;
     }
     chunk += `${line}\n`;
@@ -128,6 +140,7 @@ export async function insertRows(db: Db, table: StagingTable, rows: StagingRows)
     if (batch.length === 0) return;
     const values = batch.map((row) => {
       const cells = row.map((value, i) => {
+        if (value === null) return sql`NULL${casts[i]}`;
         const text = String(value);
         return sql`${text}${casts[i]}`;
       });

@@ -18,7 +18,7 @@ use serde_json::json;
 use self::assemble::assemble;
 use self::printings::{Sets, merge_printings};
 use self::queue::{Done, Gathered, Queue, Work, build_tasks};
-use self::tables::{card_names, name_keys, tag_tables};
+use self::tables::build_tags_and_names;
 use crate::db::{self, Uuid};
 use crate::format::{self, Counts, Generation};
 use crate::layout::{META_JSON, TRI_FALSE, TRI_NULL, TRI_TRUE};
@@ -42,6 +42,7 @@ pub struct Report {
 
 const PRINTING_BATCH: u32 = 2000;
 const ROW_BATCH: u32 = 4000;
+const TABLE_BATCH: u32 = 32_768;
 
 fn set_bit(bits: &mut [u64], i: usize) {
     bits[i / 64] |= 1 << (i % 64);
@@ -179,6 +180,8 @@ pub fn build(options: &Options) -> Result<Report> {
         own.into_iter().for_each(|d| gathered.add(d));
         Ok(())
     })?;
+    transaction.commit()?;
+    drop(client);
     let mut gathered = gathered.into_inner().unwrap();
     let card_prices = gathered
         .card_prices
@@ -188,19 +191,44 @@ pub fn build(options: &Options) -> Result<Report> {
         merge_printings(std::mem::take(&mut gathered.printings), &card_prices, &sids)?;
     lap(&mut phases, "printings_and_queue");
 
-    let tags = tag_tables(&mut transaction, &plan, &mut printings, &gathered.tags)?;
-    card_names(&mut transaction, &plan, &mut printings)?;
-    name_keys(&mut transaction, &plan, &mut printings)?;
-    transaction.commit()?;
-    drop(client);
+    let raw_taggings = gathered
+        .taggings
+        .take()
+        .ok_or_else(|| Error("the taggings weren't read".into()))?;
+    let raw_card_names = gathered
+        .card_names
+        .take()
+        .ok_or_else(|| Error("the card names weren't read".into()))?;
+    let raw_name_words = gathered
+        .name_words
+        .take()
+        .ok_or_else(|| Error("the name words weren't read".into()))?;
+    let raw_name_word_keys = gathered
+        .name_word_keys
+        .take()
+        .ok_or_else(|| Error("the name word keys weren't read".into()))?;
+    let raw_name_keys = gathered
+        .name_keys
+        .take()
+        .ok_or_else(|| Error("the name keys weren't read".into()))?;
+    let tags = build_tags_and_names(
+        &mut printings,
+        &gathered.tags,
+        raw_taggings,
+        raw_card_names,
+        raw_name_words,
+        raw_name_word_keys,
+        raw_name_keys,
+        options.jobs,
+    )?;
     lap(&mut phases, "taggings_and_names");
 
     let stock = gathered
         .stock
         .take()
         .ok_or_else(|| Error("the stock wasn't read".into()))?;
-    let assembled = assemble(printings, &sets, &mut gathered, tags)?;
-    let stock = stock.placed(&assembled.place)?;
+    let assembled = assemble(printings, &sets, &mut gathered, tags, stock, options.jobs)?;
+    let stock = assembled.stock;
     let mut meta = json!({
         "builtAtMs": built,
         "stockAtMs": built,
@@ -226,7 +254,7 @@ pub fn build(options: &Options) -> Result<Report> {
 
     let generation = Generation::mint()?;
     meta["generation"] = json!(&generation);
-    let bytes = format::write_atomically(&options.out, |writer| {
+    let bytes = format::write_atomically_with_jobs(&options.out, options.jobs, |writer| {
         assembled.sections.write(writer)?;
         writer.end_card_part()?;
         stock.sections.write(writer)?;

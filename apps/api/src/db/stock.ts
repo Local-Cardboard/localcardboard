@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { Area } from "./geography";
 import { type Db, rows } from "./query";
@@ -21,6 +22,7 @@ import {
   readFoundShop,
 } from "./shops";
 import { cardKey, isOfCard, isShown } from "./shown-printings";
+import { createStaging, type Stager, type StagingRow, type StagingTable } from "./staging";
 import type { StockCoverage } from "@/lib/contract";
 import { isStorableText, shownText } from "@/lib/parse";
 import { scryfallLanguages } from "@/lib/scryfall/languages";
@@ -45,7 +47,173 @@ export type StockWrite =
   | { kind: "unchanged" }
   | { kind: "stale"; latestArrivedAt: Date };
 
-export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWrite> {
+const STOCK_STAGE_COPY_MIN = 500;
+const STOCK_STAGE_JSON_BATCH = 2_000;
+const DIGEST_CHUNK_BYTES = 32 * 1024;
+const EMPTY_LINES_DIGEST = createHash("sha256").update("[]").digest("hex");
+
+const CANONICAL_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SIMPLE_PRICE = /^(\d+)(?:\.(\d{1,2}))?$/;
+
+const FINISH_SET: ReadonlySet<string> = new Set(finishes);
+const CONDITION_SET: ReadonlySet<string> = new Set(conditions);
+
+const SHOP_PRICE_SQL_TYPE = sql.raw(stockLine.shopPrice.getSQLType());
+
+const STOCK_LINE_STAGING: StagingTable = {
+  name: "stock_line_staging",
+  columns: {
+    place: "integer",
+    scryfall_id: "uuid",
+    finish: "text",
+    condition: "text",
+    lang: "text",
+    quantity: "integer",
+    in_stock: "boolean",
+    shop_price: stockLine.shopPrice.getSQLType(),
+  },
+  nullable: ["quantity", "shop_price"],
+  onCommitDrop: true,
+};
+
+// Formats a simple non-zero decimal price (up to 8 whole digits, up to 2 fractional digits)
+// identically to PostgreSQL numeric(10, 2)::text, or returns null for anything that needs
+// PostgreSQL parsing/rounding/refusal (scientific notation, whitespace, >2 decimals, 0, etc.).
+function canonicalSimplePrice(text: string): string | null {
+  const match = SIMPLE_PRICE.exec(text);
+  if (!match) return null;
+  const whole = match[1]!.replace(/^0+/, "") || "0";
+  if (whole.length > 8) return null;
+  const frac = (match[2] ?? "").padEnd(2, "0");
+  if (whole === "0" && frac === "00") return null;
+  return `${whole}.${frac}`;
+}
+
+interface CanonicalSummary {
+  digest: string | null;
+  listedAgain: number | null;
+}
+
+// Computes the exact PostgreSQL lines_digest (and earliest duplicate index) in JS for
+// canonical deliveries, streaming SHA-256 without allocating a multi-megabyte JSON string.
+function computeCanonicalSummary(
+  lines: readonly ShopStockLine[],
+  canonicalPrices: readonly (string | null)[],
+): CanonicalSummary {
+  const n = lines.length;
+  if (n === 0) return { digest: EMPTY_LINES_DIGEST, listedAgain: null };
+
+  const entries = new Array<{ key: string; uuid: string; place: number }>(n);
+  for (let i = 0; i < n; i++) {
+    const line = lines[i]!;
+    const uuid = line.scryfallId.toLowerCase();
+    entries[i] = {
+      key: `${uuid}\0${line.finish}\0${line.condition}\0${line.lang}`,
+      uuid,
+      place: i,
+    };
+  }
+  entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.place - b.place));
+
+  let listedAgain = Infinity;
+  for (let i = 1; i < n; i++) {
+    if (entries[i]!.key === entries[i - 1]!.key) {
+      const dupPlace = entries[i]!.place;
+      if (dupPlace < listedAgain) listedAgain = dupPlace;
+    }
+  }
+  if (listedAgain < Infinity) return { digest: null, listedAgain };
+
+  const hash = createHash("sha256");
+  let chunk = "[";
+  for (let i = 0; i < n; i++) {
+    const { uuid, place } = entries[i]!;
+    const line = lines[place]!;
+    const qty = "quantity" in line ? line.quantity : null;
+    const inStock = "quantity" in line ? line.quantity > 0 : line.inStock;
+    const price = canonicalPrices[place] ?? "null";
+    if (i > 0) chunk += ", ";
+    chunk += `["${uuid}", "${line.finish}", "${line.condition}", "${line.lang}", ${qty}, ${inStock}, ${price}]`;
+    if (chunk.length >= DIGEST_CHUNK_BYTES) {
+      hash.update(chunk, "utf8");
+      chunk = "";
+    }
+  }
+  chunk += "]";
+  hash.update(chunk, "utf8");
+  return { digest: hash.digest("hex"), listedAgain: null };
+}
+
+function* stockStagingRows(lines: readonly ShopStockLine[]): Generator<StagingRow> {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const quantity = "quantity" in line ? line.quantity : null;
+    const inStock = "quantity" in line ? line.quantity > 0 : line.inStock;
+    yield [
+      i + 1,
+      line.scryfallId,
+      line.finish,
+      line.condition,
+      line.lang,
+      quantity,
+      inStock,
+      line.shopPrice,
+    ];
+  }
+}
+
+async function stageStockLines(
+  tx: Db,
+  lines: readonly ShopStockLine[],
+  stage?: Stager,
+): Promise<void> {
+  await createStaging(tx, { lines: STOCK_LINE_STAGING });
+  if (lines.length === 0) return;
+
+  if (stage && lines.length >= STOCK_STAGE_COPY_MIN) {
+    await stage(STOCK_LINE_STAGING, stockStagingRows(lines));
+  } else {
+    for (let start = 0; start < lines.length; start += STOCK_STAGE_JSON_BATCH) {
+      const end = Math.min(start + STOCK_STAGE_JSON_BATCH, lines.length);
+      const batch = new Array(end - start);
+      for (let i = start; i < end; i++) {
+        const line = lines[i]!;
+        const quantity = "quantity" in line ? line.quantity : null;
+        batch[i - start] = {
+          place: i + 1,
+          scryfall_id: line.scryfallId,
+          finish: line.finish,
+          condition: line.condition,
+          lang: line.lang,
+          quantity,
+          in_stock: "quantity" in line ? line.quantity > 0 : line.inStock,
+          shop_price: line.shopPrice,
+        };
+      }
+      const json = JSON.stringify(batch);
+      await tx.execute(
+        sql`INSERT INTO stock_line_staging
+            (place, scryfall_id, finish, condition, lang, quantity, in_stock, shop_price)
+          SELECT place, scryfall_id, finish, condition, lang, quantity, in_stock,
+            shop_price::${SHOP_PRICE_SQL_TYPE}
+          FROM jsonb_to_recordset(${json}::text::jsonb) AS (
+            place integer, scryfall_id uuid, finish text, condition text, lang text,
+            quantity integer, in_stock boolean, shop_price numeric
+          )`,
+      );
+    }
+  }
+
+  if (lines.length >= STOCK_STAGE_COPY_MIN) {
+    await tx.execute(sql`ANALYZE stock_line_staging`);
+  }
+}
+
+export async function writeShopStock(
+  db: Db,
+  stock: ShopStock,
+  options?: { stage?: Stager },
+): Promise<StockWrite> {
   const unstorableStock =
     unstorableTextRefusal("a shop's slug", stock.shop) ??
     unstorableTextRefusal("a stock source", stock.source);
@@ -62,29 +230,46 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
         `${finish}, ${condition}, ${lang})`,
     );
   };
-  const refused = await firstRefusedInputs(db, stock.lines);
-  for (const [index, line] of stock.lines.entries()) {
+
+  // Fast-path canonical UUIDs and simple decimal prices in JS; only send non-canonical or
+  // suspect inputs to Postgres so valid 100k-line deliveries avoid a 6 MB JSON validation RTT.
+  const suspects: { place: number; printing: string | null; price: string | null }[] = [];
+  let canonicalPrices: (string | null)[] | null = new Array<string | null>(stock.lines.length);
+  for (let i = 0; i < stock.lines.length; i++) {
+    const line = stock.lines[i]!;
+    let suspectPrinting: string | null = null;
+    if (typeof line.scryfallId === "string" && isStorableText(line.scryfallId)) {
+      if (!CANONICAL_UUID.test(line.scryfallId)) suspectPrinting = line.scryfallId;
+    }
+    let suspectPrice: string | null = null;
+    if (line.shopPrice === null) {
+      if (canonicalPrices) canonicalPrices[i] = null;
+    } else if (typeof line.shopPrice === "string" && isStorableText(line.shopPrice)) {
+      const formatted = canonicalSimplePrice(line.shopPrice);
+      if (formatted !== null) {
+        if (canonicalPrices) canonicalPrices[i] = formatted;
+      } else {
+        suspectPrice = line.shopPrice;
+      }
+    }
+    if (suspectPrinting !== null || suspectPrice !== null) {
+      canonicalPrices = null;
+      suspects.push({ place: i, printing: suspectPrinting, price: suspectPrice });
+    }
+  }
+
+  const refused =
+    suspects.length > 0 ? await firstRefusedInputs(db, suspects) : { price: null, printing: null };
+  for (let index = 0; index < stock.lines.length; index++) {
+    const line = stock.lines[index]!;
     const problem = lineProblem(line, index === refused.price);
     if (problem) throw refuse(line, problem);
   }
   if (refused.printing !== null) {
     throw refuse(stock.lines[refused.printing]!, "a stock line's printing must be a UUID");
   }
-  const lines = stock.lines.map((line) => {
-    const quantity = "quantity" in line ? line.quantity : null;
-    return {
-      scryfall_id: line.scryfallId,
-      finish: line.finish,
-      condition: line.condition,
-      lang: line.lang,
-      quantity,
-      in_stock: "quantity" in line ? line.quantity > 0 : line.inStock,
-      shop_price: line.shopPrice,
-    };
-  });
-  // One JSON parameter, as text, however many lines: PGlite and postgres.js both send
-  // text unchanged (a jsonb parameter differs between them).
-  const stockLines = stockLinesOf(JSON.stringify(lines));
+
+  const canonical = canonicalPrices ? computeCanonicalSummary(stock.lines, canonicalPrices) : null;
   const arrival = sql`${stock.arrivedAt.toISOString()}::timestamptz`;
   const source = sql`${stock.source}::text`;
   return db.transaction(async (tx) => {
@@ -93,42 +278,95 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
       sql`SELECT ${shop.id} AS id FROM ${shop} WHERE ${shop.slug} = ${stock.shop} FOR NO KEY UPDATE`,
     );
     if (!found) throw new Error(`no shop with the slug ${stock.shop}`);
-    const [row] = await rows<{
+
+    const [arrivalRow] = await rows<{
       arrival: "first" | "later" | "same" | "earlier";
       latest_arrived_at: string | null;
-      digest: string;
-      same_lines: boolean;
-      listed_again: number | null;
-      not_stored: number | null;
+      lines_digest: string | null;
+      has_dropped: boolean;
     }>(
       tx,
-      sql`WITH ${stockLines}
-        SELECT CASE WHEN latest.arrived_at IS NULL THEN 'first'
+      sql`SELECT CASE WHEN latest.arrived_at IS NULL THEN 'first'
             WHEN ${arrival} > latest.arrived_at THEN 'later'
             WHEN ${arrival} = latest.arrived_at THEN 'same'
             ELSE 'earlier' END AS arrival,
           to_char(latest.arrived_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
             AS latest_arrived_at,
-          stock.digest, stock.digest = latest.lines_digest AS same_lines, stock.listed_again,
-          stock.not_stored
-        FROM (
-          SELECT ${stockLinesDigest} AS digest,
-            (SELECT min(again.place)::int - 1 FROM (
-              SELECT place, row_number() OVER (
-                PARTITION BY scryfall_id, finish, condition, lang ORDER BY place) AS nth
-              FROM line) AS again
-            WHERE again.nth > 1) AS listed_again,
-            (SELECT min(place)::int - 1 FROM line WHERE NOT EXISTS (
-              SELECT FROM ${cardPrinting}
-              WHERE ${cardPrinting.scryfallId} = line.scryfall_id)) AS not_stored
-          FROM line
-        ) AS stock
+          latest.lines_digest,
+          EXISTS (SELECT 1 FROM ${droppedStockLine} WHERE ${droppedStockLine.shopId} = ${found.id})
+            AS has_dropped
+        FROM (SELECT 1) AS _
         LEFT JOIN ${stockArrival} AS latest
           ON latest.shop_id = ${found.id} AND latest.source = ${source}`,
     );
-    const latest = row!;
-    const listedAgain = latest.listed_again ?? Infinity;
-    const notStored = latest.not_stored ?? Infinity;
+    const latest = arrivalRow!;
+
+    // Short-circuit identical replays at the same arrival time before staging anything.
+    // A matching SHA-256 digest guarantees every line's printing was already verified when
+    // that arrival was stored, and canonical.listedAgain === null guarantees no duplicates.
+    if (
+      latest.arrival === "same" &&
+      canonical !== null &&
+      canonical.listedAgain === null &&
+      canonical.digest === latest.lines_digest
+    ) {
+      return { kind: "unchanged" };
+    }
+
+    await stageStockLines(tx, stock.lines, options?.stage);
+
+    let digest: string;
+    let listedAgain: number;
+    let notStored: number;
+    let notShownIds: string[] = [];
+    if (canonical !== null) {
+      listedAgain = canonical.listedAgain ?? Infinity;
+      if (stock.lines.length === 0) {
+        notStored = Infinity;
+      } else {
+        const [missing] = await rows<{
+          not_stored: number | null;
+          not_shown_ids: string[] | null;
+        }>(
+          tx,
+          sql`SELECT min(l.place) FILTER (WHERE ${cardPrinting.scryfallId} IS NULL)::int - 1 AS not_stored,
+              array_agg(DISTINCT l.scryfall_id::text)
+                FILTER (WHERE ${cardPrinting.scryfallId} IS NOT NULL AND NOT (${isShown})) AS not_shown_ids
+            FROM stock_line_staging l
+            LEFT JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = l.scryfall_id`,
+        );
+        notStored = missing?.not_stored ?? Infinity;
+        notShownIds = missing?.not_shown_ids ?? [];
+      }
+      digest = canonical.digest ?? "";
+    } else {
+      const [checked] = await rows<{
+        digest: string;
+        listed_again: number | null;
+        not_stored: number | null;
+        not_shown_ids: string[] | null;
+      }>(
+        tx,
+        sql`SELECT ${stockLinesDigest} AS digest,
+            (SELECT min(again.place)::int - 1 FROM (
+              SELECT place, row_number() OVER (
+                PARTITION BY scryfall_id, finish, condition, lang ORDER BY place) AS nth
+              FROM stock_line_staging) AS again
+            WHERE again.nth > 1) AS listed_again,
+            (SELECT min(l.place)::int - 1 FROM stock_line_staging l
+              LEFT JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = l.scryfall_id
+              WHERE ${cardPrinting.scryfallId} IS NULL) AS not_stored,
+            (SELECT array_agg(DISTINCT l.scryfall_id::text) FROM stock_line_staging l
+              JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = l.scryfall_id
+              WHERE NOT (${isShown})) AS not_shown_ids
+          FROM stock_line_staging AS line`,
+      );
+      digest = checked!.digest;
+      listedAgain = checked!.listed_again ?? Infinity;
+      notStored = checked!.not_stored ?? Infinity;
+      notShownIds = checked!.not_shown_ids ?? [];
+    }
+
     if (listedAgain < notStored) {
       throw refuse(
         stock.lines[listedAgain]!,
@@ -139,36 +377,62 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
       throw refuse(stock.lines[notStored]!, "a stock line's printing isn't stored");
     }
     if (latest.arrival === "same") {
-      if (latest.same_lines) return { kind: "unchanged" };
+      if (digest === latest.lines_digest) return { kind: "unchanged" };
       throw new Error(
         `${stock.shop}'s stock from ${stock.source} that arrived at ` +
           `${stock.arrivedAt.toISOString()} was written before with other lines`,
       );
     }
-    const takesHeld = takesOver(arrival, source, stockLine.updatedAt, stockLine.source);
-    const takesDropped = takesOver(
-      arrival,
-      source,
-      droppedStockLine.listedAt,
-      droppedStockLine.source,
-    );
-    const linesHeld = isLineOf(stockLine);
-    const linesDropped = isLineOf(droppedStockLine);
-    // Check each primary key directly. With no statistics for this shop, an anti-join
-    // can scan all its newer lines for every incoming line. Only a matching row can block it.
-    const winning = sql`winning AS (
-      SELECT * FROM line
-      WHERE (SELECT ${takesHeld} FROM ${stockLine}
-          WHERE ${stockLine.shopId} = ${found.id} AND ${linesHeld}) IS NOT FALSE
-        AND (SELECT ${takesDropped} FROM ${droppedStockLine}
-          WHERE ${droppedStockLine.shopId} = ${found.id} AND ${linesDropped}) IS NOT FALSE
-    )`;
+
+    const takesHeld = takesOver(arrival, source, sql`h.updated_at`, sql`h.source`);
+    const takesDropped = takesOver(arrival, source, sql`d.listed_at`, sql`d.source`);
+    const largeBatch = stock.lines.length >= STOCK_STAGE_COPY_MIN;
+    const heldCte = largeBatch
+      ? sql`held AS MATERIALIZED (
+          SELECT scryfall_id, finish, condition, lang, updated_at, source
+          FROM ${stockLine} WHERE ${stockLine.shopId} = ${found.id}
+        ), `
+      : sql``;
+    const heldJoin = largeBatch
+      ? sql`LEFT JOIN held h
+          ON h.scryfall_id = l.scryfall_id AND h.finish = l.finish
+          AND h.condition = l.condition AND h.lang = l.lang`
+      : sql`LEFT JOIN ${stockLine} h
+          ON h.shop_id = ${found.id} AND h.scryfall_id = l.scryfall_id
+          AND h.finish = l.finish AND h.condition = l.condition AND h.lang = l.lang`;
+    const droppedCte =
+      latest.has_dropped && largeBatch
+        ? sql`dropped_prev AS MATERIALIZED (
+            SELECT scryfall_id, finish, condition, lang, listed_at, source
+            FROM ${droppedStockLine} WHERE ${droppedStockLine.shopId} = ${found.id}
+          ), `
+        : sql``;
+    const droppedJoin = !latest.has_dropped
+      ? sql``
+      : largeBatch
+        ? sql`LEFT JOIN dropped_prev d
+            ON d.scryfall_id = l.scryfall_id AND d.finish = l.finish
+            AND d.condition = l.condition AND d.lang = l.lang`
+        : sql`LEFT JOIN ${droppedStockLine} d
+            ON d.shop_id = ${found.id} AND d.scryfall_id = l.scryfall_id
+            AND d.finish = l.finish AND d.condition = l.condition AND d.lang = l.lang`;
+    const droppedFilter = latest.has_dropped
+      ? sql` AND (d.scryfall_id IS NULL OR ${takesDropped})`
+      : sql``;
+    const winningSelect = sql`
+      SELECT l.scryfall_id, l.finish, l.condition, l.lang, l.quantity, l.in_stock, l.shop_price
+      FROM stock_line_staging l
+      ${heldJoin}
+      ${droppedJoin}
+      WHERE (h.scryfall_id IS NULL OR ${takesHeld})${droppedFilter}`;
+
     if (latest.arrival === "earlier") {
-      const heldWon = isLineOf(stockLine, WINNING);
+      const winning = sql`${heldCte}${droppedCte}winning AS MATERIALIZED (${winningSelect})`;
       await tx.execute(
-        sql`WITH ${stockLines}, ${winning}, ended AS (
-            DELETE FROM ${stockLine} USING winning
-            WHERE ${stockLine.shopId} = ${found.id} AND ${heldWon}
+        sql`WITH ${winning}, ended AS (
+            DELETE FROM ${stockLine} s USING winning w
+            WHERE s.shop_id = ${found.id} AND s.scryfall_id = w.scryfall_id
+              AND s.finish = w.finish AND s.condition = w.condition AND s.lang = w.lang
           )
           INSERT INTO ${droppedStockLine}
             (shop_id, scryfall_id, finish, condition, lang, source, listed_at)
@@ -179,65 +443,66 @@ export async function writeShopStock(db: Db, stock: ShopStock): Promise<StockWri
       );
       return { kind: "stale", latestArrivedAt: new Date(latest.latest_arrived_at!) };
     }
-    // For a new source Postgres can expect one stored row and scan the whole delivery for
-    // each one. NOT IN lets it hash the incoming keys once. The primary key and the checks
-    // above keep all four columns non-null on both sides.
+    // For a new source Postgres can expect one stored row and scan stock_line_staging for
+    // each one under NOT EXISTS. NOT IN lets it hash the staged keys once; all four columns
+    // are NOT NULL on both sides.
     await tx.execute(
-      sql`WITH ${stockLines}, dropped AS (
-          DELETE FROM ${stockLine}
-          WHERE ${stockLine.shopId} = ${found.id} AND ${stockLine.source} = ${source}
-            AND (${stockLine.scryfallId}, ${stockLine.finish}, ${stockLine.condition}, ${stockLine.lang})
-              NOT IN (SELECT scryfall_id, finish, condition, lang FROM line)
+      sql`WITH dropped AS (
+          DELETE FROM ${stockLine} s
+          WHERE s.shop_id = ${found.id} AND s.source = ${source}
+            AND (s.scryfall_id, s.finish, s.condition, s.lang)
+              NOT IN (SELECT scryfall_id, finish, condition, lang FROM stock_line_staging)
           RETURNING shop_id, scryfall_id, finish, condition, lang, source, updated_at
         )
         INSERT INTO ${droppedStockLine}
           (shop_id, scryfall_id, finish, condition, lang, source, listed_at)
         SELECT * FROM dropped`,
     );
-    const droppedWon = isLineOf(droppedStockLine, WINNING);
+    // Only materialize `winning` when `relisted` also reads it; otherwise stream directly
+    // into INSERT ... ON CONFLICT without spilling winning rows to disk.
+    const winning = latest.has_dropped
+      ? sql`${heldCte}${droppedCte}winning AS MATERIALIZED (${winningSelect})`
+      : sql`${heldCte}winning AS (${winningSelect})`;
+    const relisted = latest.has_dropped
+      ? sql`, relisted AS (
+          DELETE FROM ${droppedStockLine} d USING winning w
+          WHERE d.shop_id = ${found.id} AND d.scryfall_id = w.scryfall_id
+            AND d.finish = w.finish AND d.condition = w.condition AND d.lang = w.lang
+        )`
+      : sql``;
+    const notShownArray = notShownIds.length > 0 ? `{${notShownIds.join(",")}}` : null;
+    const summarySelect =
+      notShownArray === null
+        ? sql`SELECT count(*)::int AS lines, 0::int AS "notShown" FROM written`
+        : sql`SELECT count(*)::int AS lines,
+            count(*) FILTER (WHERE scryfall_id = ANY(${notShownArray}::text::uuid[]))::int AS "notShown"
+          FROM written`;
     const [written] = await rows<{ lines: number; notShown: number }>(
       tx,
-      sql`WITH ${stockLines}, ${winning}, resolved AS (
-          SELECT winning.*, ${cardKey} AS card_key, NOT (${isShown}) AS not_shown
-          FROM winning
-          JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = winning.scryfall_id
-        ), written AS (
+      sql`WITH ${winning}, written AS (
           INSERT INTO ${stockLine} (shop_id, scryfall_id, card_key, finish, condition, lang,
             quantity, in_stock, shop_price, source, updated_at)
-          SELECT ${found.id}, scryfall_id, card_key, finish, condition, lang, quantity, in_stock,
-            shop_price, ${source}, ${arrival}
-          FROM resolved
+          SELECT ${found.id}, w.scryfall_id, ${cardKey}, w.finish, w.condition, w.lang,
+            w.quantity, w.in_stock, w.shop_price, ${source}, ${arrival}
+          FROM winning w
+          JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = w.scryfall_id
           ON CONFLICT (shop_id, scryfall_id, finish, condition, lang) DO UPDATE SET
             card_key = excluded.card_key, quantity = excluded.quantity, in_stock = excluded.in_stock,
             shop_price = excluded.shop_price, source = excluded.source,
             updated_at = excluded.updated_at
-          RETURNING 1
-        ), relisted AS (
-          DELETE FROM ${droppedStockLine} USING winning
-          WHERE ${droppedStockLine.shopId} = ${found.id} AND ${droppedWon}
-        )
-        SELECT (SELECT count(*)::int FROM written) AS lines,
-          count(*) FILTER (WHERE not_shown)::int AS "notShown"
-        FROM resolved`,
+          RETURNING scryfall_id
+        )${relisted}
+        ${summarySelect}`,
     );
     await tx.execute(
       sql`INSERT INTO ${stockArrival} (shop_id, source, arrived_at, lines_digest)
-        VALUES (${found.id}, ${source}, ${arrival}, ${latest.digest})
+        VALUES (${found.id}, ${source}, ${arrival}, ${digest})
         ON CONFLICT (shop_id, source) DO UPDATE SET
           arrived_at = excluded.arrived_at, lines_digest = excluded.lines_digest`,
     );
     return { kind: "written", ...written! };
   });
 }
-
-const stockLinesOf = (linesJson: string): SQL =>
-  sql`line AS (
-    SELECT * FROM ROWS FROM (jsonb_to_recordset(${linesJson}::text::jsonb) AS (
-      scryfall_id uuid, finish text, condition text, lang text, quantity integer,
-      in_stock boolean, shop_price numeric
-    )) WITH ORDINALITY AS line (scryfall_id, finish, condition, lang, quantity, in_stock,
-      shop_price, place)
-  )`;
 
 const storedShopPrice = sql.raw(`line.shop_price::${stockLine.shopPrice.getSQLType()}`);
 const stockLinesDigest = sql`encode(sha256(convert_to(coalesce(jsonb_agg(
@@ -246,12 +511,6 @@ const stockLinesDigest = sql`encode(sha256(convert_to(coalesce(jsonb_agg(
     ORDER BY line.scryfall_id, line.finish COLLATE "C", line.condition COLLATE "C",
       line.lang COLLATE "C"
   )::text, '[]'), 'UTF8')), 'hex')`;
-
-const LINE = sql.raw("line");
-const WINNING = sql.raw("winning");
-const isLineOf = (table: typeof stockLine | typeof droppedStockLine, lines = LINE): SQL =>
-  sql`${lines}.scryfall_id = ${table.scryfallId} AND ${lines}.finish = ${table.finish}
-    AND ${lines}.condition = ${table.condition} AND ${lines}.lang = ${table.lang}`;
 
 const SCRYFALL_LANGUAGES: ReadonlySet<string> = new Set(scryfallLanguages);
 
@@ -269,9 +528,9 @@ function lineProblem(line: ShopStockLine, priceRefused: boolean): string | undef
     unstorableTextRefusal("a stock line's condition", condition) ??
     unstorableTextRefusal("a stock line's language", lang);
   if (unstorable) return unstorable;
-  if (!finishes.includes(finish))
+  if (!FINISH_SET.has(finish))
     return `a stock line's finish must be ${anyOf(finishes)}, not ${finish}`;
-  if (!conditions.includes(condition)) {
+  if (!CONDITION_SET.has(condition)) {
     return `a stock line's condition must be ${anyOf(conditions)}, not ${condition}`;
   }
   if (!SCRYFALL_LANGUAGES.has(lang))
@@ -310,7 +569,7 @@ const takesOver = (
     OR (${arrivedAt} = ${listedAt} AND ${source} COLLATE "C" < ${listedBy}))`;
 
 function unstorableTextRefusal(what: string, text: string): string | undefined {
-  if (isStorableText(text)) return undefined;
+  if (typeof text === "string" && isStorableText(text)) return undefined;
   return `${what} must be text without U+0000 or an unpaired surrogate, not ${JSON.stringify(text)}`;
 }
 
@@ -330,25 +589,19 @@ function shownPrice(price: string): string {
 
 async function firstRefusedInputs(
   db: Db,
-  lines: readonly ShopStockLine[],
+  suspects: readonly { place: number; printing: string | null; price: string | null }[],
 ): Promise<{ price: number | null; printing: number | null }> {
-  const inputs = JSON.stringify(
-    lines.map(({ scryfallId, shopPrice }) => ({
-      printing: isStorableText(scryfallId) ? scryfallId : null,
-      price: typeof shopPrice === "string" && isStorableText(shopPrice) ? shopPrice : null,
-    })),
-  );
+  const inputs = JSON.stringify(suspects);
   const columnType = stockLine.shopPrice.getSQLType();
   const asColumnType = sql.raw(columnType);
   const taken = takesShopPrice(sql`price::${asColumnType}`);
   const [refused] = await rows<{ price: number | null; printing: number | null }>(
     db,
-    sql`SELECT (min(place) FILTER (WHERE price IS NOT NULL
-          AND NOT CASE WHEN pg_input_is_valid(price, ${columnType}) THEN ${taken} ELSE false END)
-        - 1)::int AS price,
-      (min(place) FILTER (WHERE NOT pg_input_is_valid(printing, 'uuid')) - 1)::int AS printing
-      FROM ROWS FROM (jsonb_to_recordset(${inputs}::text::jsonb) AS (printing text, price text))
-      WITH ORDINALITY AS line (printing, price, place)`,
+    sql`SELECT min(place) FILTER (WHERE price IS NOT NULL
+          AND NOT CASE WHEN pg_input_is_valid(price, ${columnType}) THEN ${taken} ELSE false END)::int
+        AS price,
+      min(place) FILTER (WHERE NOT pg_input_is_valid(printing, 'uuid'))::int AS printing
+      FROM jsonb_to_recordset(${inputs}::text::jsonb) AS line (place integer, printing text, price text)`,
   );
   return refused!;
 }

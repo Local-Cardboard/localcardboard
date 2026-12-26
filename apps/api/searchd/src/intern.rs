@@ -114,6 +114,10 @@ impl Strings {
         text.map_or(-1, |text| self.intern(text))
     }
 
+    pub fn into_parts(self) -> (Vec<u8>, Vec<u32>) {
+        self.0.into_parts()
+    }
+
     pub fn sorted(self) -> (Vec<u8>, Vec<u32>, Vec<u32>) {
         let strings = self.0;
         let mut order: Vec<u32> = (0..strings.len() as u32).collect();
