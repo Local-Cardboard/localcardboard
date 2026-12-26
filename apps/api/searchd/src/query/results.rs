@@ -220,7 +220,7 @@ fn art_of(c: &CardView, i: usize) -> Option<usize> {
 
 /// How many arts `printings` have.
 pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
-    let mut seen = vec![false; q.loaded.art_keys];
+    let mut seen = vec![false; q.loaded.card_part.art_keys];
     ones(printings)
         .filter(|&i| art_of(q.c, i).is_none_or(|art| !std::mem::replace(&mut seen[art], true)))
         .count()
@@ -228,7 +228,7 @@ pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
 
 /// The pictured printing for each art among `listed`.
 pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> Vec<usize> {
-    let mut shown: Vec<Option<u32>> = vec![None; q.loaded.art_keys];
+    let mut shown: Vec<Option<u32>> = vec![None; q.loaded.card_part.art_keys];
     let mut own = Vec::new();
     let key = |i: usize| (!get(in_stock, i), pick.rank(i));
     for i in ones(listed) {
@@ -251,7 +251,7 @@ pub fn lowest_by_art<'a>(
     area: &Area,
 ) -> impl Fn(usize) -> Option<i64> + 'a {
     let (c, s) = (q.c, q.s);
-    let mut shared = vec![None; q.loaded.art_keys];
+    let mut shared = vec![None; q.loaded.card_part.art_keys];
     let mut own = std::collections::HashMap::new();
     for l in found.lines(s, area, 0..s.stock_printing.len()) {
         let (i, cents) = (s.stock_printing[l] as usize, s.stock_price_cents[l]);

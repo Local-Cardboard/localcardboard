@@ -6,7 +6,7 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 use bytemuck::Pod;
-use memmap2::Mmap;
+use memmap2::{Mmap, MmapOptions, UncheckedAdvice};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result, bail};
@@ -15,7 +15,7 @@ pub const MAGIC: &[u8; 8] = b"LCBNAT07";
 pub const VERSION: u32 = 7;
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
-const ALIGN: u64 = 64;
+pub(crate) const ALIGN: u64 = 64;
 
 pub trait Elem: Pod {
     const KIND: &'static str;
@@ -308,6 +308,94 @@ pub fn read_directory(file: &File) -> Result<Directory> {
     parse_directory(&head[..read])
 }
 
+pub fn check_section_bounds(directory: &Directory, file_len: u64) -> Result<()> {
+    for (name, section) in &directory.sections {
+        let end = section.offset.checked_add(section.len);
+        if section.offset % ALIGN != 0 || end.is_none_or(|end| end > file_len) {
+            bail!("section {name} lies outside the snapshot");
+        }
+    }
+    Ok(())
+}
+
+pub fn cast_section<'a, T: Elem>(
+    name: &str,
+    section: &Section,
+    bytes: &'a [u8],
+) -> Result<&'a [T]> {
+    if section.kind != T::KIND {
+        bail!("section {name} holds {}, not {}", section.kind, T::KIND);
+    }
+    let items: &[T] =
+        bytemuck::try_cast_slice(bytes).map_err(|e| Error(format!("section {name}: {e}")))?;
+    if items.len() as u64 != section.count {
+        bail!(
+            "section {name} holds {} items, not {}",
+            items.len(),
+            section.count
+        );
+    }
+    Ok(items)
+}
+
+pub fn tail_raw<'a>(
+    directory: &Directory,
+    base: u64,
+    tail: &'a [u8],
+    name: &str,
+) -> Result<&'a [u8]> {
+    let section = directory
+        .sections
+        .get(name)
+        .ok_or_else(|| Error(format!("no section {name}")))?;
+    let start = section
+        .offset
+        .checked_sub(base)
+        .ok_or_else(|| Error(format!("section {name} lies before the stock tail")))?
+        as usize;
+    let end = start
+        .checked_add(section.len as usize)
+        .filter(|&end| end <= tail.len())
+        .ok_or_else(|| Error(format!("section {name} lies outside the stock tail")))?;
+    Ok(&tail[start..end])
+}
+
+pub fn tail_section<'a, T: Elem>(
+    directory: &Directory,
+    base: u64,
+    tail: &'a [u8],
+    name: &str,
+) -> Result<&'a [T]> {
+    let section = directory
+        .sections
+        .get(name)
+        .ok_or_else(|| Error(format!("no section {name}")))?;
+    cast_section(name, section, tail_raw(directory, base, tail, name)?)
+}
+
+pub fn verify_tail_checksums(directory: &Directory, base: u64, tail: &[u8]) -> Result<()> {
+    for (name, section) in &directory.sections {
+        if section.offset >= base
+            && crc32fast::hash(tail_raw(directory, base, tail, name)?) != section.crc32
+        {
+            bail!("section {name} fails its checksum");
+        }
+    }
+    Ok(())
+}
+
+pub fn map_tail(file: &File, base: u64, file_len: u64) -> Result<Mmap> {
+    let len = usize::try_from(file_len.saturating_sub(base))
+        .map_err(|_| Error("snapshot stock tail too large".into()))?;
+    if len == 0 {
+        bail!("snapshot stock tail is empty");
+    }
+    // SAFETY: snapshot files are written atomically to a temporary path and renamed into
+    // place, never modified in place, so the mapped tail bytes never change.
+    let map = unsafe { MmapOptions::new().offset(base).len(len).map(file)? };
+    Ok(map)
+}
+
 pub struct Snapshot {
     map: Mmap,
     directory: Directory,
@@ -325,12 +413,7 @@ impl Snapshot {
         // bytes never change while mapped.
         let map = unsafe { Mmap::map(file)? };
         let directory = parse_directory(&map[..map.len().min(DATA_START as usize)])?;
-        for (name, section) in &directory.sections {
-            let end = section.offset.checked_add(section.len);
-            if section.offset % ALIGN != 0 || end.is_none_or(|end| end > map.len() as u64) {
-                bail!("section {name} lies outside the snapshot");
-            }
-        }
+        check_section_bounds(&directory, map.len() as u64)?;
         Ok(Snapshot { map, directory })
     }
 
@@ -360,19 +443,7 @@ impl Snapshot {
 
     pub fn section<T: Elem>(&self, name: &str) -> Result<&[T]> {
         let section = self.entry(name)?;
-        if section.kind != T::KIND {
-            bail!("section {name} holds {}, not {}", section.kind, T::KIND);
-        }
-        let items: &[T] = bytemuck::try_cast_slice(self.raw(name)?)
-            .map_err(|e| Error(format!("section {name}: {e}")))?;
-        if items.len() as u64 != section.count {
-            bail!(
-                "section {name} holds {} items, not {}",
-                items.len(),
-                section.count
-            );
-        }
-        Ok(items)
+        cast_section(name, section, self.raw(name)?)
     }
 
     pub fn verify_checksums(&self) -> Result<()> {
@@ -382,6 +453,14 @@ impl Snapshot {
             }
         }
         Ok(())
+    }
+
+    /// Drops check-only pages from this mapping's page tables while leaving them in the OS
+    /// page cache, so steady-state RSS reflects only pages that searches touch.
+    pub fn release_check_pages(&self) {
+        // SAFETY: `self.map` is a read-only shared file mapping, so `MADV_DONTNEED` only
+        // unmaps page-table entries; subsequent reads fault the unchanged file bytes back.
+        let _ = unsafe { self.map.unchecked_advise(UncheckedAdvice::DontNeed) };
     }
 }
 

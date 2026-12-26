@@ -670,7 +670,7 @@ pub(crate) fn eval_faces_scan(
 ) -> Res<Bits> {
     let loaded = q.loaded;
     let val_t = if broad(q, dom) {
-        let marks = loaded.face_marks[at].get_or_init(|| {
+        let marks = loaded.card_part.face_marks[at].get_or_init(|| {
             let tuples = marked(col, &q.all(), q.tuples());
             Marks {
                 strings: tuple_strings(q, &tuples),
@@ -827,8 +827,8 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
         Op::StrCol { col, at, m } => {
             let loaded = q.loaded;
             let val = if broad(q, dom) {
-                let marks =
-                    loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
+                let marks = loaded.card_part.str_marks[*at]
+                    .get_or_init(|| marked(col, &q.all(), q.strings()));
                 matching(q, marks, m)?
             } else {
                 matching(q, &marked(col, dom, q.strings()), m)?
@@ -849,8 +849,8 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             }
         }
         Op::FlavorRe(m) => {
-            let normal = q.loaded.normal;
-            let firsts = q.loaded.first_flavors.get_or_init(|| {
+            let normal = q.loaded.card_part.normal;
+            let firsts = q.loaded.card_part.first_flavors.get_or_init(|| {
                 (0..q.n)
                     .map(|i| match c.p_f_flavor[i] {
                         t if t < 0 => -1,

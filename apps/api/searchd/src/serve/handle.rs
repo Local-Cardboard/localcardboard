@@ -143,7 +143,7 @@ fn run(loaded: &LoadedSnapshot, req: &Value, queued: Instant, out: &mut Vec<u8>)
         }
         "suggest" => {
             let card = loaded.card_view();
-            let prefixes = &loaded.suggest_prefixes;
+            let prefixes = &loaded.card_part.suggest_prefixes;
             suggest::suggest(&card, prefixes, &mut Clock::new(limit), req, out)
         }
         "tags" => tags(loaded, &loaded.card_view(), req, out),

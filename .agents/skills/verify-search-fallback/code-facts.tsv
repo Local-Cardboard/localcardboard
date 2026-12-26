@@ -4,14 +4,15 @@ SendsCall: one load of State.current per call	apps/api/searchd/src/serve/handle.
 DaemonChecksGen	apps/api/searchd/src/serve/handle.rs	check_generation(loaded, req)?;
 SendsCall: a call without gen gets an answer	apps/api/searchd/src/serve/handle.rs	match req.get("gen") { None => Ok(()),
 DaemonChecksGen: only the whole generation, as a string, passes	apps/api/searchd/src/serve/handle.rs	Some(g) if g.as_str() == Some(loaded.generation().as_str()) => Ok(()), Some(_) => fail("stale generation"),
-GenerationNamesOneSnapshot: the daemon holds the file's own generation	apps/api/searchd/src/loaded.rs	pub fn generation(&self) -> &Generation { &self.snapshot.directory().generation }
+GenerationNamesOneSnapshot: the daemon holds the file's own generation	apps/api/searchd/src/loaded.rs	pub fn generation(&self) -> &Generation { &self.directory.generation }
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	let loaded = self.state.current.load_full();
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	let meta = match loaded.meta_json() {
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	out.extend_from_slice(b"\"ok\":true,\"generation\":"); json_out::str(&mut out, loaded.generation().as_str().as_bytes()); out.extend_from_slice(b",\"meta\":");
 ReloadsOneAtATime	apps/api/searchd/src/serve/mod.rs	let _one_at_a_time = state .reloading .lock() .unwrap_or_else(PoisonError::into_inner);
-ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	Some(path) => PathBuf::from(path), None => state.current.load().path.clone(),
-ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	match LoadedSnapshot::open(Path::new(&path)) {
-ReloadOpens, ReloadFails: an open checks the file it maps	apps/api/searchd/src/loaded.rs	let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?; check::check(&Snapshot::from_file(&file)?)?;
+ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	Some(path) => PathBuf::from(path), None => previous.path.clone(),
+ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	match LoadedSnapshot::reload(Path::new(&path), &previous) {
+ReloadOpens, ReloadFails: an open checks the file it maps	apps/api/searchd/src/loaded.rs	let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?; let snapshot = Snapshot::from_file(&file)?; let meta = check::check_and_parse_meta(&snapshot)?;
+ReloadOpens, ReloadFails: a stock reload checks the directory and stock tail	apps/api/searchd/src/loaded.rs	format::verify_tail_checksums(&directory, base, tail)?; let stock = StockView::load_from_tail(&directory, base, tail)?; let meta_bytes = format::tail_raw(&directory, base, tail, META_JSON)?; let meta = check::check_stock_tail(&directory, &stock, meta_bytes, card_part.min_sets)?;
 ReloadFails: the daemon keeps what it serves	apps/api/searchd/src/serve/mod.rs	Err(e) => handle::error_reply(id, &format!("reload failed: {}", e.0), ""),
 ReloadStores	apps/api/searchd/src/serve/mod.rs	state.current.store(Arc::new(fresh));
 DaemonStarts: the --snapshot path	apps/api/searchd/src/serve/mod.rs	let loaded = LoadedSnapshot::open(&options.snapshot)?;
@@ -30,7 +31,7 @@ ReloadNotSent: a failed connection ends the reload before sending	apps/api/searc
 Mint: 32 random bytes	apps/api/searchd/src/format.rs	Self::mint_with(getrandom::fill)
 Mint: 32 random bytes, MintFails: an error stops the write	apps/api/searchd/src/format.rs	let mut bytes = [0u8; 32]; fill(&mut bytes).map_err(|e| Error(format!("snapshot generation: {e}")))?;
 GenerationNamesOneSnapshot: only the 64-digit spelling reads back	apps/api/searchd/src/format.rs	if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-GenerationNamesOneSnapshot: check refuses a meta generation that isn't the header's	apps/api/searchd/src/check.rs	if meta["generation"].as_str() != Some(snapshot.directory().generation.as_str()) {
+GenerationNamesOneSnapshot: check refuses a meta generation that isn't the header's	apps/api/searchd/src/check.rs	if meta.generation.as_deref() != Some(directory.generation.as_str()) {
 WritesSnapshot: one rename	apps/api/searchd/src/format.rs	fs::rename(&tmp, out)?;
 CarriesGen	apps/api/src/db/search/daemon-client.ts	return await work(tables, (body) => this.send(body, deadline, reserveFallback, generation));
 ReadsTables: one cached promise	apps/api/src/db/search/daemon-client.ts	const reading = (this.tables ??= this.startReadTables());

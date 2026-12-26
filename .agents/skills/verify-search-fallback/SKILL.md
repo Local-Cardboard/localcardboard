@@ -231,4 +231,4 @@ Follow the [import guide](../../../docs/agents/database.md#refresh-search-after-
 
 - LCB-302 replaced clock-based generations with random names and limited the ordering in `NoOlderThanServed` to each path.
 - Covered code: the files and lines in `code-facts.tsv`.
-- Synced: Dec 25, 2026. Reviewed the covered files at `98ae8bf61770abd580fe12e6da01149a188e592c`, plus the plain shop distances. The models didn't change. The one covered change since the last sync (`LoadedSnapshot` no longer holds coordinates worked out ahead for each shop) doesn't change which snapshot may answer.
+- Synced: Dec 26, 2026. Reviewed the covered files at `18dda997db376c114f897fc2dee3a46c3a0428bd`, plus single-mmap `LoadedSnapshot::open` and stock-only `LoadedSnapshot::reload` reusing the verified `Arc<CardPart>`. The models didn't change: reloads still serialize under `state.reloading`, validate the replacement directory, stock-tail checksums, and `meta_json` generation before swapping `State.current`, and fall back to a full open and check whenever the card part differs.

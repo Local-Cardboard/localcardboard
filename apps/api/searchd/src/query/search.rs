@@ -125,7 +125,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let allowed = if flag(req, "extrasAll") {
         c.bits_shown
     } else {
-        &loaded.shown_by_default
+        &loaded.card_part.shown_by_default
     };
     let mut matching = bits::both(&matches(q, &tree, &leaves, allowed, true)?, allowed);
     let found = if flag(req, "copy") {
@@ -151,7 +151,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     q.clock.tick()?;
 
-    let cards = &loaded.cards;
+    let cards = &loaded.card_part.cards;
     let pick = Pick {
         c,
         prefer,

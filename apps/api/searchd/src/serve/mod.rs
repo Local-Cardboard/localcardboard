@@ -199,11 +199,12 @@ fn reload(state: &State, req: &Value) -> Vec<u8> {
         .unwrap_or_else(PoisonError::into_inner);
     #[cfg(test)]
     assert!(req.get("panics").is_none(), "a reload that panics");
+    let previous = state.current.load_full();
     let path = match req.get("path").and_then(Value::as_str) {
         Some(path) => PathBuf::from(path),
-        None => state.current.load().path.clone(),
+        None => previous.path.clone(),
     };
-    match LoadedSnapshot::open(Path::new(&path)) {
+    match LoadedSnapshot::reload(Path::new(&path), &previous) {
         Ok(fresh) => {
             let mut out = handle::begin(id);
             out.extend_from_slice(b"\"ok\":true,\"generation\":");

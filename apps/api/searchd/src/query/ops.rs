@@ -449,7 +449,7 @@ impl<'a> Op<'a> {
             "ownSetIn" => Op::OwnSetIn(mask(need_arr(j, "sets")?, 32768, "set")?),
             "rarityIn" => Op::RarityIn {
                 rarity: sid("rarity")?,
-                sld: q.loaded.sld,
+                sld: q.loaded.card_part.sld,
                 left_out: mask(need_arr(j, "leftOut")?, 32768, "set")?,
             },
             "tag" => Op::Tag {

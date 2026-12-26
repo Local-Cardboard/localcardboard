@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(
             suggest(
                 &card,
-                &loaded.suggest_prefixes,
+                &loaded.card_part.suggest_prefixes,
                 &mut expired,
                 &req,
                 &mut out
@@ -174,7 +174,7 @@ mod tests {
             marked_words: vec![],
             joined_by_or: false,
         });
-        let names = Names::new(&card, &loaded.suggest_prefixes);
+        let names = Names::new(&card, &loaded.card_part.suggest_prefixes);
         assert_eq!(
             lists::candidates(&names, &plan, false, &expired).err(),
             Some(Stop::TimedOut)
