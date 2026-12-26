@@ -29,6 +29,17 @@ export interface DirectReply {
   late: boolean;
 }
 
+/** A JSON reply written out once, for `answerOnce` to keep and send without reading it back. */
+export function jsonReply(
+  value: unknown,
+  { status = 200, headers: given }: { status?: number; headers?: HeadersInit } = {},
+  late = false,
+): DirectReply {
+  const headers = new Headers(given);
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  return { status, headers, bodyBytes: Buffer.from(JSON.stringify(value), "utf8"), late };
+}
+
 // The work stopped before it started. `refused` answers the request whose own submission
 // ID could not start it, and each copy of that attempt. Other copies that joined look again.
 type Stopped = { aborted: true } | { refused: () => Answer };

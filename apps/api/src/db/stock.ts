@@ -678,8 +678,21 @@ function inStockAt(shops: SQL): SQL {
       AND EXISTS (${counted})`;
 }
 
+// The same lines when every listed shop is counted, as without an area. Every
+// stock_line.shop_id references shop(id), so leaving out the unlisted shops keeps shop_id
+// off stock_line_pkey: selective searches probe stock_line_scryfall_id_idx once per
+// printing instead of descending stock_line_pkey once per shop.
+function inStockAtAnyListedShop(): SQL {
+  const unlisted = sql`SELECT ${shop.id} FROM ${shop} WHERE NOT ${shop.listed}`;
+  // `+ 0` keeps Postgres from applying shop_id's MCV selectivity (which assumes 10 array
+  // elements and clamps the negation to 1 row when few shops exist), keeping the estimate
+  // near 95% of stock_line while staying off stock_line_pkey.
+  return sql`${stockLine.inStock} AND NOT ((${stockLine.shopId} + 0) = ANY (ARRAY(${unlisted})))
+      AND EXISTS (SELECT FROM ${shop} WHERE ${shop.listed})`;
+}
+
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
-  const available = inStockAt(countedShops({ area }));
+  const available = area ? inStockAt(countedShops({ area })) : inStockAtAnyListedShop();
   return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price

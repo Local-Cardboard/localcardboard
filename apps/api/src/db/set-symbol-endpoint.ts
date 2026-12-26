@@ -44,6 +44,69 @@ function rememberSymbol(cache: Map<string, string>, key: string, svg: string): v
   cache.set(key, svg);
 }
 
+// RFC 9110 §13.1.2: If-None-Match compares entity-tags weakly against "*" or a
+// comma-separated list of quoted tags (optionally prefixed with case-sensitive "W/").
+function matchesIfNoneMatch(header: string | null, etag: string): boolean {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  let i = 0;
+  while (i < trimmed.length) {
+    while (
+      i < trimmed.length &&
+      (trimmed[i] === " " || trimmed[i] === "\t" || trimmed[i] === ",")
+    ) {
+      i++;
+    }
+    if (i >= trimmed.length) break;
+    if (trimmed.startsWith("W/", i)) i += 2;
+    if (trimmed[i] !== '"') {
+      const comma = trimmed.indexOf(",", i);
+      if (comma === -1) break;
+      i = comma + 1;
+      continue;
+    }
+    const end = trimmed.indexOf('"', i + 1);
+    if (end === -1) break;
+    const tag = trimmed.slice(i, end + 1);
+    i = end + 1;
+    while (i < trimmed.length && (trimmed[i] === " " || trimmed[i] === "\t")) i++;
+    if (i < trimmed.length && trimmed[i] !== ",") {
+      const comma = trimmed.indexOf(",", i);
+      if (comma === -1) break;
+      i = comma + 1;
+      continue;
+    }
+    if (tag === etag) return true;
+  }
+  return false;
+}
+
+// One reply for a symbol from the cache above or from Postgres, so both validate alike.
+// The address the API gives out names the version, so what it holds never changes. The
+// ETag is that version, which names the SVG's content: a 304 only ever confirms a copy of
+// the same SVG, also after an import changed the symbol.
+function symbolReply(request: Request, version: string, svg: string, current: boolean): Answer {
+  const etag = `"${version}"`;
+  const headers = { ...(current ? IMMUTABLE_HEADERS : NO_CACHE_HEADERS), ETag: etag };
+  if (
+    (request.method === "GET" || request.method === "HEAD") &&
+    matchesIfNoneMatch(request.headers.get("If-None-Match"), etag)
+  ) {
+    return {
+      response: new Response(null, {
+        status: 304,
+        headers: { "Cache-Control": headers["Cache-Control"], ETag: etag },
+      }),
+      late: false,
+    };
+  }
+  return {
+    response: new Response(request.method === "HEAD" ? null : svg, { headers }),
+    late: false,
+  };
+}
+
 export async function answerSetSymbol(db: Db, request: Request, file: string): Promise<Answer> {
   if (request.signal.aborted) return clientLeft();
   const name = /^([a-z0-9_]+)\.svg$/.exec(file)?.[1];
@@ -54,9 +117,7 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
   const cache = cacheFor(db);
   if (requestedVersion !== null) {
     const cached = cache.get(`${name}\0${requestedVersion}`);
-    if (cached !== undefined) {
-      return { response: new Response(cached, { headers: IMMUTABLE_HEADERS }), late: false };
-    }
+    if (cached !== undefined) return symbolReply(request, requestedVersion, cached, true);
   }
   let symbol: Awaited<ReturnType<typeof readSetSymbol>>;
   try {
@@ -76,12 +137,5 @@ export async function answerSetSymbol(db: Db, request: Request, file: string): P
   }
   if (!symbol) return refuse({ refusal: "not-found", message: "We have no such set symbol." });
   rememberSymbol(cache, `${name}\0${symbol.version}`, symbol.svg);
-  // The address the API gives out names the version, so what it holds never changes.
-  const current = requestedVersion === symbol.version;
-  return {
-    response: new Response(symbol.svg, {
-      headers: current ? IMMUTABLE_HEADERS : NO_CACHE_HEADERS,
-    }),
-    late: false,
-  };
+  return symbolReply(request, symbol.version, symbol.svg, requestedVersion === symbol.version);
 }

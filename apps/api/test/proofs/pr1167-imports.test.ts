@@ -344,6 +344,7 @@ describe("the answer to a symbol's address", () => {
           "cache-control": query.startsWith(`?v=${version}`)
             ? "public, max-age=31536000, immutable"
             : "no-cache",
+          etag: `"${version}"`,
         });
         expect(await response.text()).toBe(drawings[name]);
       }

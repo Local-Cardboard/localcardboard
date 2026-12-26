@@ -173,7 +173,9 @@ it.runIf(hasRealPostgres)(
     for (const params of searches) await open(params, cards);
     expect(await planCount()).toBe(0);
 
-    const large = { ...selection, q: Array(18).fill("t:instant").join(" or ") };
+    // Distinct terms keep the SQL above OfferPlans's size cap even with group deduplication.
+    const largeTerms = ["t:instant", ...Array.from({ length: 40 }, (_, i) => `o:word${i}`)];
+    const large = { ...selection, q: largeTerms.join(" or ") };
     const offer = (await open(large, cards)).offer;
     expect(offer?.status).toBe("unchanged");
     expect((await open(large, cards)).offer).toEqual(offer);

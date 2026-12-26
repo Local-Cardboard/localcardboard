@@ -28,19 +28,28 @@ export const textWords: WordGroup = {
   checks: { kw: keywordCheck },
 };
 
+// Normalizes a non-regex `t:` value to the lowercase form stored in card_type.lowered,
+// or null when the term isn't a plain/quoted `t:` term or ends in a stray backslash.
+export function plainTypeValue(term: Term): string | null {
+  if (term.word !== "t" || term.form === "regex") return null;
+  const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
+  if (typed === null) return null;
+  return lettersLowered(typed.replace(/\s+/g, " ").trim());
+}
+
 // `t:` matches inside the whole type line across faces, whatever its capitals. But a word
 // or phrase that names a type Scryfall knows matches only that whole type, in the type
 // line or given by the rules text (#101, #102). The known types are Scryfall's type
 // catalogs, which each Scryfall import stores in card_type.
-function typeCondition(term: Term, { narrowedByName }: SearchContext): SQL {
+function typeCondition(term: Term, { narrowedByName, knownTypes }: SearchContext): SQL {
   const inside = textMatches(cardPrinting.typeLine, term);
   if (term.form === "regex") return inside;
-  const typed = escapesAsRead(foldAeLigature(marksAsRead(term.value)));
-  if (typed === null) return sql`false`;
-  const type = lettersLowered(typed.replace(/\s+/g, " ").trim());
+  const type = plainTypeValue(term);
+  if (type === null) return sql`false`;
   const types = typesFoundBy(type);
-  const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
   const whole = hasType(types);
+  if (knownTypes?.has(type)) return whole;
+  const known = sql`EXISTS (SELECT 1 FROM ${cardType} WHERE ${cardType.lowered} = ${type})`;
   if (narrowedByName) return sql`(CASE WHEN ${known} THEN ${whole} ELSE ${inside} END)`;
   return sql`((NOT ${known} AND ${inside}) OR (${known} AND ${whole}))`;
 }
