@@ -186,14 +186,26 @@ impl Re {
                     true,
                 )
             } else {
-                (
-                    translated
-                        .required
+                // Keep the primary top-level literal (same as before) plus any longer
+                // required literals (>= 3 bytes) from positive lookarounds/groups. Short
+                // 1-2 byte trailing literals filter little and would change backtrack-limit
+                // behavior on pathological patterns.
+                let mut lits: Vec<Vec<u8>> = translated
+                    .required
+                    .iter()
+                    .filter(|l| l.len() >= 3)
+                    .map(|l| l.as_bytes().to_vec())
+                    .collect();
+                if let Some(primary) = &translated.literal {
+                    let bytes = primary.to_ascii_lowercase().into_bytes();
+                    if !lits
                         .iter()
-                        .map(|l| l.as_bytes().to_vec())
-                        .collect(),
-                    false,
-                )
+                        .any(|existing| memmem::find(existing, &bytes).is_some())
+                    {
+                        lits.push(bytes);
+                    }
+                }
+                (lits, false)
             };
             let literals = raw_literals
                 .iter()
