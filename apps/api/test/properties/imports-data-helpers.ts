@@ -1,5 +1,5 @@
 import type { SQL } from "drizzle-orm";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
 import type { ImportDb } from "@/db/staging";
 

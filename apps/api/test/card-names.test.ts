@@ -6,7 +6,7 @@ import {
   rebuildCardNameIndex,
   refreshCardNames,
 } from "@/db/card-names";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import {
   cardNameIndex,
   cardNameMwkey,

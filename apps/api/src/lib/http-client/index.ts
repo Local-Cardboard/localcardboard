@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -228,8 +228,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         try {
           if (!response.body) throw new Error("empty response");
           const body = Readable.fromWeb(response.body as WebReadableStream<Uint8Array>);
-          await pipeline(body, capAt(maxBytes), createWriteStream(path));
-          problem = await mismatch(path, expected);
+          const meter = capAt(maxBytes, "sha256" in expected);
+          await pipeline(body, meter.stream, createWriteStream(path));
+          problem = mismatch(meter.done(), expected);
           if (!problem) return;
         } catch (error) {
           problem = errorMessage(error);
@@ -243,29 +244,38 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
 // Stops a download once more bytes arrive than its file may hold, so a source that sends
 // too much can't fill the disk. The chunk that passes the cap is never written.
-function capAt(maxBytes: number): Transform {
+function capAt(maxBytes: number, hashSha256: boolean) {
   let read = 0;
-  return new Transform({
+  const hash = hashSha256 ? createHash("sha256") : undefined;
+  const stream = new Transform({
     transform(chunk: Uint8Array, _encoding, done) {
       read += chunk.length;
-      if (read > maxBytes)
+      if (read > maxBytes) {
         done(new Error(`sent more than the ${maxBytes} bytes the file may hold`));
-      else done(null, chunk);
+        return;
+      }
+      hash?.update(chunk);
+      done(null, chunk);
     },
   });
+  return {
+    stream,
+    done: () => ({ bytes: read, sha256: hash?.digest("hex") }),
+  };
 }
 
-async function mismatch(path: string, expected: ExpectedFile): Promise<string | undefined> {
+function mismatch(
+  actual: { bytes: number; sha256?: string },
+  expected: ExpectedFile,
+): string | undefined {
   if ("bytes" in expected) {
-    const { size } = await stat(path);
-    return size === expected.bytes ? undefined : `got ${size} bytes, expected ${expected.bytes}`;
+    return actual.bytes === expected.bytes
+      ? undefined
+      : `got ${actual.bytes} bytes, expected ${expected.bytes}`;
   }
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  const actual = hash.digest("hex");
-  return actual === expected.sha256.toLowerCase()
+  return actual.sha256 === expected.sha256.toLowerCase()
     ? undefined
-    : `SHA-256 ${actual} doesn't match the published ${expected.sha256}`;
+    : `SHA-256 ${actual.sha256} doesn't match the published ${expected.sha256}`;
 }
 
 function retryAfterMs(response: Response): number | undefined {

@@ -285,20 +285,84 @@ export function wordKeys(word: string, add: (kind: KeyKind, text: string) => voi
 }
 
 const NAME_DELETE_LETTERS = { fewest: 4, most: 14 };
+const TRIGRAM_STACK_LIMIT = 64;
+const trigramSeen = new Int32Array(TRIGRAM_STACK_LIMIT);
+const trigramPos = new Int32Array(TRIGRAM_STACK_LIMIT);
+
+function emitTrigramsSet(folded: string, add: (kind: KeyKind, text: string) => void): void {
+  const seen = new Set<string>();
+  for (let i = 0; i + 3 <= folded.length; i++) {
+    const trigram = folded.slice(i, i + 3);
+    if (!seen.has(trigram)) {
+      seen.add(trigram);
+      add(KEY_KIND.trigram, trigram);
+    }
+  }
+}
+
+function hasTwoWords(spaced: string, firstSpace: number): boolean {
+  if (
+    firstSpace > 0 &&
+    spaced.charCodeAt(spaced.length - 1) !== 32 &&
+    spaced.charCodeAt(firstSpace + 1) !== 32
+  ) {
+    return spaced.indexOf(" ", firstSpace + 1) === -1;
+  }
+  return wordsOf(spaced).length === 2;
+}
 
 export function nameKeys(
   row: { folded: string; spaced: string; acronyms: string[] },
   add: (kind: KeyKind, text: string) => void,
 ): void {
   const { folded, spaced } = row;
-  for (const trigram of new Set(trigramsOf(folded))) add(KEY_KIND.trigram, trigram);
-  if (spaced.includes(" ")) {
-    const letters = folded.length;
+  const len = folded.length;
+  if (len >= 3) {
+    const count = len - 2;
+    if (count <= TRIGRAM_STACK_LIMIT) {
+      let seenCount = 0;
+      let nonAscii = false;
+      for (let i = 0; i < count; i++) {
+        const c0 = folded.charCodeAt(i);
+        const c1 = folded.charCodeAt(i + 1);
+        const c2 = folded.charCodeAt(i + 2);
+        if ((c0 | c1 | c2) > 0xff) {
+          nonAscii = true;
+          break;
+        }
+        const packed = (c0 << 16) | (c1 << 8) | c2;
+        let dup = false;
+        for (let j = 0; j < seenCount; j++) {
+          if (trigramSeen[j] === packed) {
+            dup = true;
+            break;
+          }
+        }
+        if (!dup) {
+          trigramSeen[seenCount] = packed;
+          trigramPos[seenCount] = i;
+          seenCount++;
+        }
+      }
+      if (!nonAscii) {
+        for (let j = 0; j < seenCount; j++) {
+          const start = trigramPos[j]!;
+          add(KEY_KIND.trigram, folded.slice(start, start + 3));
+        }
+      } else {
+        emitTrigramsSet(folded, add);
+      }
+    } else {
+      emitTrigramsSet(folded, add);
+    }
+  }
+  const firstSpace = spaced.indexOf(" ");
+  if (firstSpace !== -1) {
     const { fewest, most } = NAME_DELETE_LETTERS;
-    if (wordsOf(spaced).length === 2 && letters >= fewest && letters <= most) {
+    if (len >= fewest && len <= most && hasTwoWords(spaced, firstSpace)) {
       for (const text of deletes1(folded)) add(KEY_KIND.nameDelete, text);
     }
-    if (letters >= 4) {
+    if (len >= 4) {
       const sound = magicPhonetic(folded);
       if (sound.length >= 3) add(KEY_KIND.namePhonetic, sound);
       const skeleton = consonantSkeleton(folded);
@@ -308,12 +372,6 @@ export function nameKeys(
   for (const acronym of row.acronyms) add(KEY_KIND.acronym, acronym);
 }
 
-function trigramsOf(folded: string): string[] {
-  const trigrams: string[] = [];
-  for (let i = 0; i + 3 <= folded.length; i++) trigrams.push(folded.slice(i, i + 3));
-  return trigrams;
-}
-
 // FNV-1a 64's start and prime. The prime is 2^40 + 0x1b3. A JavaScript number holds only
 // 53 bits, so the hash is kept as two 32-bit halves.
 const FNV_START = { high: 0xcbf29ce4, low: 0x84222325 };
@@ -321,18 +379,40 @@ const FNV_PRIME_LOW = 0x1b3;
 const TWO_TO_32 = 0x100000000;
 const UTF8 = new TextEncoder();
 
-function keyHalves(kind: KeyKind, text: string): { high: number; low: number } {
-  const ascii = /^[\x00-\x7f]*$/.test(text);
-  const bytes = ascii ? null : UTF8.encode(text);
-  const length = bytes ? bytes.length : text.length;
-  let { high, low } = FNV_START;
+let lastHigh = 0;
+let lastLow = 0;
+
+function computeKeyHalves(kind: KeyKind, text: string): void {
+  let high = FNV_START.high;
+  let low = FNV_START.low;
+  const length = text.length;
   for (let i = 0; i < length; i++) {
-    low = (low ^ (bytes ? bytes[i]! : text.charCodeAt(i))) >>> 0;
+    const code = text.charCodeAt(i);
+    if (code > 0x7f) {
+      computeKeyHalvesUtf8(kind, text);
+      return;
+    }
+    low = (low ^ code) >>> 0;
     const product = low * FNV_PRIME_LOW;
-    high = (Math.imul(high, FNV_PRIME_LOW) + Math.floor(product / TWO_TO_32) + (low << 8)) >>> 0;
+    high = (Math.imul(high, FNV_PRIME_LOW) + ((product / TWO_TO_32) | 0) + (low << 8)) >>> 0;
     low = product >>> 0;
   }
-  return { high: (kind << 24) | (high & 0xffffff), low };
+  lastHigh = (kind << 24) | (high & 0xffffff);
+  lastLow = low;
+}
+
+function computeKeyHalvesUtf8(kind: KeyKind, text: string): void {
+  const bytes = UTF8.encode(text);
+  let high = FNV_START.high;
+  let low = FNV_START.low;
+  for (let i = 0; i < bytes.length; i++) {
+    low = (low ^ bytes[i]!) >>> 0;
+    const product = low * FNV_PRIME_LOW;
+    high = (Math.imul(high, FNV_PRIME_LOW) + ((product / TWO_TO_32) | 0) + (low << 8)) >>> 0;
+    low = product >>> 0;
+  }
+  lastHigh = (kind << 24) | (high & 0xffffff);
+  lastLow = low;
 }
 
 /**
@@ -340,8 +420,8 @@ function keyHalves(kind: KeyKind, text: string): { high: number; low: number } {
  * @internal Tests call it. The suggester looks keys up by keyRange.
  */
 export function suggestKey(kind: KeyKind, text: string): string {
-  const { high, low } = keyHalves(kind, text);
-  return keyText(high, low);
+  computeKeyHalves(kind, text);
+  return keyText(lastHigh, lastLow);
 }
 
 const HASH_BITS = 56n;
@@ -358,10 +438,29 @@ export function keyRange(kind: KeyKind, text: string, bits: number): [string, st
   return [low.toString(), (low | below).toString()];
 }
 
+// Formats an unsigned 64-bit integer (high * 2^32 + low) in base 10 using exact safe
+// integer arithmetic (2^32 = 4294 * 10^6 + 967296; max t0 <= 4.155e15 < Number.MAX_SAFE_INTEGER).
 function keyText(high: number, low: number): string {
-  return ((BigInt(high) << 32n) | BigInt(low)).toString();
+  const h = high >>> 0;
+  const low0 = low % 1_000_000;
+  const t0 = h * 967_296 + low0;
+  const d0 = t0 % 1_000_000;
+  const t1 = h * 4_294 + (low - low0) / 1_000_000 + (t0 - d0) / 1_000_000;
+  if (t1 === 0) return String(d0);
+  return d0 >= 100_000
+    ? `${t1}${d0}`
+    : d0 >= 10_000
+      ? `${t1}0${d0}`
+      : d0 >= 1_000
+        ? `${t1}00${d0}`
+        : d0 >= 100
+          ? `${t1}000${d0}`
+          : d0 >= 10
+            ? `${t1}0000${d0}`
+            : `${t1}00000${d0}`;
 }
 
+// Power of two (1 << 16) so chunk indexing uses shifts and masks.
 const CHUNK_PAIRS = 65_536;
 
 interface PairChunk {
@@ -375,43 +474,100 @@ interface PairChunk {
 // import's 256 MB heap, so they go in typed arrays a chunk at a time.
 export class KeyPostings {
   private chunks: PairChunk[] = [];
+  private current: PairChunk | null = null;
   length = 0;
 
   add(kind: KeyKind, text: string, id: number, rank = id): void {
-    const at = this.length++ % CHUNK_PAIRS;
+    const at = this.length++ & 0xffff;
     if (at === 0) {
-      this.chunks.push({
+      this.current = {
         high: new Int32Array(CHUNK_PAIRS),
         low: new Uint32Array(CHUNK_PAIRS),
         ids: new Int32Array(CHUNK_PAIRS),
         ranks: new Int32Array(CHUNK_PAIRS),
-      });
+      };
+      this.chunks.push(this.current);
     }
-    const chunk = this.chunks.at(-1)!;
-    const { high, low } = keyHalves(kind, text);
-    chunk.high[at] = high;
-    chunk.low[at] = low;
+    const chunk = this.current!;
+    computeKeyHalves(kind, text);
+    chunk.high[at] = lastHigh;
+    chunk.low[at] = lastLow;
     chunk.ids[at] = id;
     chunk.ranks[at] = rank;
   }
 
   // All pairs of one key land in the same part, so each part's keys can be grouped on
-  // their own.
+  // their own. Partitions indices in O(N) into a single flat Int32Array so only one
+  // part's string keys live on the heap at a time.
   *parts(size: number): Generator<{ keys: string[]; ids: number[]; ranks: number[] }> {
-    const count = Math.max(1, Math.ceil(this.length / size));
-    for (let part = 0; part < count; part++) {
-      const keys: string[] = [];
-      const ids: number[] = [];
-      const ranks: number[] = [];
-      for (let at = 0; at < this.length; at++) {
-        const chunk = this.chunks[Math.floor(at / CHUNK_PAIRS)]!;
-        const i = at % CHUNK_PAIRS;
-        if (chunk.low[i]! % count !== part) continue;
-        keys.push(keyText(chunk.high[i]!, chunk.low[i]!));
-        ids.push(chunk.ids[i]!);
-        ranks.push(chunk.ranks[i]!);
+    const total = this.length;
+    if (total === 0) return;
+    const count = Math.max(1, Math.ceil(total / size));
+    const chunks = this.chunks;
+    const chunkCount = chunks.length;
+
+    if (count === 1) {
+      const keys = new Array<string>(total);
+      const ids = new Array<number>(total);
+      const ranks = new Array<number>(total);
+      let out = 0;
+      for (let c = 0; c < chunkCount; c++) {
+        const chunk = chunks[c]!;
+        const len = c === chunkCount - 1 ? total - c * CHUNK_PAIRS : CHUNK_PAIRS;
+        const { high, low, ids: cIds, ranks: cRanks } = chunk;
+        for (let i = 0; i < len; i++) {
+          keys[out] = keyText(high[i]!, low[i]!);
+          ids[out] = cIds[i]!;
+          ranks[out] = cRanks[i]!;
+          out++;
+        }
       }
-      if (keys.length > 0) yield { keys, ids, ranks };
+      yield { keys, ids, ranks };
+      return;
+    }
+
+    const counts = new Int32Array(count);
+    for (let c = 0; c < chunkCount; c++) {
+      const low = chunks[c]!.low;
+      const len = c === chunkCount - 1 ? total - c * CHUNK_PAIRS : CHUNK_PAIRS;
+      for (let i = 0; i < len; i++) counts[low[i]! % count]!++;
+    }
+
+    const offsets = new Int32Array(count + 1);
+    const write = new Int32Array(count);
+    for (let p = 0; p < count; p++) {
+      const off = offsets[p]!;
+      write[p] = off;
+      offsets[p + 1] = off + counts[p]!;
+    }
+
+    const order = new Int32Array(total);
+    for (let c = 0; c < chunkCount; c++) {
+      const low = chunks[c]!.low;
+      const len = c === chunkCount - 1 ? total - c * CHUNK_PAIRS : CHUNK_PAIRS;
+      const base = c * CHUNK_PAIRS;
+      for (let i = 0; i < len; i++) {
+        const part = low[i]! % count;
+        order[write[part]!++] = base + i;
+      }
+    }
+
+    for (let part = 0; part < count; part++) {
+      const start = offsets[part]!;
+      const len = offsets[part + 1]! - start;
+      if (len === 0) continue;
+      const keys = new Array<string>(len);
+      const ids = new Array<number>(len);
+      const ranks = new Array<number>(len);
+      for (let j = 0; j < len; j++) {
+        const at = order[start + j]!;
+        const chunk = chunks[at >>> 16]!;
+        const i = at & 0xffff;
+        keys[j] = keyText(chunk.high[i]!, chunk.low[i]!);
+        ids[j] = chunk.ids[i]!;
+        ranks[j] = chunk.ranks[i]!;
+      }
+      yield { keys, ids, ranks };
     }
   }
 }

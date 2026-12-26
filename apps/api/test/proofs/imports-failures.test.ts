@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { Client } from "pg";
 import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import type { RunOutcome } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { createStaging, insertRows } from "@/db/staging";

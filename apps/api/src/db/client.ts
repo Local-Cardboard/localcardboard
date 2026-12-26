@@ -1,12 +1,8 @@
-import { DrizzleQueryError } from "drizzle-orm";
-import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { Client } from "pg";
 import postgres, { type Sql } from "postgres";
 import { getDatabaseIdleConnections, getDatabasePoolMax, getDatabaseUrl } from "@/lib/env";
 import { forgetOfferPlans } from "./offer-plans";
 import type { Db as PgDb } from "./query";
-import { copyRows, type ImportDb } from "./staging";
 
 type Db = PostgresJsDatabase & { $client: Sql };
 
@@ -109,27 +105,4 @@ export async function closeDbs(): Promise<void> {
   const open = [...pools.values()];
   pools.clear();
   await Promise.all(open.map((db) => db.$client.end()));
-}
-
-export function connectForImport(): ImportDb {
-  const connectionString = getDatabaseUrl();
-  return {
-    async withSession(work) {
-      const client = new Client({ connectionString });
-      // A disconnect between queries emits 'error', sometimes more than once.
-      let disconnect: Error | undefined;
-      client.on("error", (error) => {
-        disconnect ??= error;
-      });
-      try {
-        await client.connect();
-        return await work(drizzlePg({ client }), copyRows(client));
-      } catch (error) {
-        if (disconnect && error instanceof DrizzleQueryError) throw disconnect;
-        throw error;
-      } finally {
-        await client.end();
-      }
-    },
-  };
 }
