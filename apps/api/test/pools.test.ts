@@ -685,22 +685,35 @@ describe.runIf(hasRealPostgres)("after Postgres has been away", () => {
     relay.away = true;
     // By default the driver waits a random half to all of each step. Take the longest.
     vi.spyOn(Math, "random").mockReturnValue(0.999);
-    const ask = async () => {
-      const response = await listShops(new Request("http://127.0.0.1/api/shops"));
-      if (response.status !== 200) throw new Error(`The shop list answered ${response.status}`);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    // The driver and the route wait on the fake clock, and the sockets run on real time.
+    const ask = async (realMs: number) => {
+      let done = false;
+      const asking = listShops(new Request("http://127.0.0.1/api/shops")).finally(() => {
+        done = true;
+      });
+      while (!done) {
+        await vi.advanceTimersByTimeAsync(10);
+        await delay(realMs);
+      }
+      return (await asking).status;
     };
     try {
       const back = performance.now() + 4_500;
       while (performance.now() < back) {
-        await expect(ask()).rejects.toThrow();
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(await ask(0)).not.toBe(200);
+        await vi.advanceTimersByTimeAsync(50);
       }
       relay.away = false;
-      await vi.waitFor(ask, { timeout: 1_000, interval: 50 });
+      // The clock keeps to real time, so a slow machine still gets a full second.
+      const returned = performance.now();
+      while ((await ask(10)) !== 200) await vi.advanceTimersByTimeAsync(10);
+      expect(performance.now() - returned).toBeLessThan(1_000);
     } finally {
+      vi.useRealTimers();
       await relay.close();
     }
-  }, 20_000);
+  });
 });
 
 // Postgres's own time limits can't end these.

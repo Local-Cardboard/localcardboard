@@ -14,7 +14,7 @@ import {
   type RepeatLimits,
 } from "@/lib/deck/same-submission";
 import { readPastedDeck } from "@/lib/deck/read-paste";
-import { resetMoxfieldGate } from "@/lib/moxfield/gate";
+import { moxfieldSaves, resetMoxfieldGate } from "@/lib/moxfield/gate";
 import * as pace from "@/lib/moxfield/pace";
 import { logged, type Answer } from "@/lib/request-log";
 import { inContract } from "./contract-check";
@@ -50,6 +50,13 @@ let database: TestDatabase;
 let writes: WatchedDatabase;
 let stockArrived: Date;
 let standIn: MoxfieldStandIn;
+
+// Reads stay 1.1 s apart, which proofs/deck-moxfield.test.ts checks. Here the next may go at once.
+const skipMoxfieldGap = async () => {
+  await moxfieldSaves();
+  resetMoxfieldGate();
+  await database.rows(sql`TRUNCATE moxfield_pace`);
+};
 
 const load = async () => {
   await database.rows(sql`TRUNCATE moxfield_pace`);
@@ -708,6 +715,7 @@ describe("repeated deck submissions", () => {
     );
     await delay(80);
     expect(keptDeckSubmissions()).toEqual({ answers: 0, bytes: 0 });
+    await skipMoxfieldGap();
     expect((await send(link, options)).body.entries).toHaveLength(1);
     expect(standIn.asked).toHaveLength(2);
     expect(checks).toBe(2);
@@ -811,6 +819,7 @@ describe("repeated deck submissions", () => {
         expect(standIn.asked).toHaveLength(reads);
         expect(checks).toBe(1);
 
+        await skipMoxfieldGap();
         clock.mockReturnValue(2_000);
         const fresh = await submit("192.0.2.2");
         expect(fresh.response.status).toBe(200);
@@ -833,6 +842,7 @@ describe("repeated deck submissions", () => {
     expect(standIn.asked).toEqual([ASKED_DECK]);
     expect(checks).toBe(2);
 
+    await skipMoxfieldGap();
     await send(link + " ");
     expect(standIn.asked).toEqual([ASKED_DECK, ASKED_DECK]);
     expect(checks).toBe(3);
@@ -1864,6 +1874,7 @@ describe("POST /api/deck with checks in progress", () => {
       await last?.free();
       await first.free();
     }
+    await skipMoxfieldGap();
     const { response } = await submit();
     expect(response.status).toBe(200);
     expect(standIn.asked).toEqual([ASKED_DECK, ASKED_DECK]);
