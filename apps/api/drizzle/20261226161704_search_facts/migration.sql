@@ -1,3 +1,8 @@
+-- Side tables of precomputed search facts and the statement triggers that mark them stale.
+-- Take the Scryfall import lock first, as the migration before this one does, so a running
+-- import cannot deadlock with the locks the foreign key and the triggers need on
+-- card_printing, digital_printing and card_set. db:migrate fills the tables afterwards.
+SELECT pg_advisory_xact_lock(hashtextextended('import_run:scryfall', 0));--> statement-breakpoint
 CREATE TABLE "card_search_facts" (
 	"card_key" uuid PRIMARY KEY,
 	"prints" integer NOT NULL,

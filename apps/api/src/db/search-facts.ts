@@ -28,11 +28,18 @@ import {
 import type { FreshSearchFacts } from "./search/word-group";
 import { cardKey, isShown } from "./shown-printings";
 
-export async function readSearchFactsFreshness(db: Db): Promise<FreshSearchFacts> {
+// An import passes `lock` and holds the flags until it commits. It marks the facts fresh
+// again on the strength of this read, so a write that another session commits after the
+// read must not go unnoticed: that session's trigger waits for the import, then clears the
+// flag. The rows are locked in the order the triggers' own UPDATE reads them.
+export async function readSearchFactsFreshness(
+  db: Db,
+  { lock = false }: { lock?: boolean } = {},
+): Promise<FreshSearchFacts> {
   const found = await rows<{ kind: SearchFactsKind; fresh: boolean }>(
     db,
     sql`SELECT ${searchFactsState.kind} AS kind, ${searchFactsState.fresh} AS fresh
-      FROM ${searchFactsState}`,
+      FROM ${searchFactsState}${lock ? sql` FOR UPDATE` : sql``}`,
   );
   const fresh: FreshSearchFacts = { cards: false, prices: false };
   for (const row of found) {

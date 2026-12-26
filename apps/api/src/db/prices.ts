@@ -50,7 +50,7 @@ export async function applyPrices(
   tx: Db,
   options: ApplyPricesOptions,
 ): Promise<Omit<PriceCounts, "cardRun" | "readAgain">> {
-  const beforeFresh = await readSearchFactsFreshness(tx);
+  const beforeFresh = await readSearchFactsFreshness(tx, { lock: true });
   const date = sql`${options.date}::date`;
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
   const stagedIds = sql.identifier(PRICE_STAGING.identifiers.name);

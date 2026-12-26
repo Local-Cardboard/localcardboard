@@ -145,7 +145,7 @@ export async function saveSnapshot(
   { allowMissing }: { allowMissing: boolean },
   copy: CopyLines | null | undefined = copyFor(tx),
 ): Promise<ImportSave<ScryfallCounts>> {
-  const beforeFresh = await readSearchFactsFreshness(tx);
+  const beforeFresh = await readSearchFactsFreshness(tx, { lock: true });
   const { cardFile } = snapshot;
   await insertRows(
     tx,

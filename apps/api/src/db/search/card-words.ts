@@ -1,5 +1,5 @@
 import { sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { cardPrinting, hasNonCanonicalManaCost, maxStat } from "@/db/schema";
+import { cardPrinting, hasNonCanonicalManaCost, hasRestrictedLegality, maxStat } from "@/db/schema";
 import { MOST_FACES } from "@/lib/scryfall/shapes";
 import {
   readColours,
@@ -333,8 +333,13 @@ function parityTest(mv: SQL, negated: boolean, parity: "even" | "odd"): SQL {
 }
 
 // Restricted cards count as legal in f:, and format aliases apply (f:edh is f:commander).
+// Positive banned: and restricted: probe card_printing_restricted_legalities_idx.
 function legalityCondition(term: Term, legalities: string[]): SQL {
   const format = canonicalValue(term.word, term.value) ?? term.value;
+  if (!term.negated && (legalities === BANNED || legalities === RESTRICTED)) {
+    const status = legalities[0]!;
+    return sql`(${hasRestrictedLegality(cardPrinting)} AND ${cardPrinting.legalities} @> jsonb_build_object(${format}::text, ${status}::text))`;
+  }
   return legalityIn(format, legalities);
 }
 

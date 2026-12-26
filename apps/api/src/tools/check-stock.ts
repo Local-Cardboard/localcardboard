@@ -57,30 +57,34 @@ async function delivery(db: Db, source: string, { slug, firstDay }: StockCheck, 
       FROM import_run
       WHERE source = ${source} AND status = 'succeeded' AND file_updated_at IS NOT NULL
       ORDER BY file_updated_at DESC, search_revision DESC NULLS LAST, id LIMIT 1
-    ), history AS (
-      SELECT max(started_at) AS attempted, max(published_at) AS published
-      FROM import_run WHERE source = ${source}
     )
-    SELECT to_json(attempted) AS "attemptedAt", to_json(saved.finished_at) AS "savedAt",
-      to_json(arrival.arrived_at) AS "receivedAt", to_json(published) AS "publishedAt",
+    SELECT
+      to_json((SELECT started_at FROM import_run
+        WHERE source = ${source} ORDER BY started_at DESC LIMIT 1)) AS "attemptedAt",
+      to_json(saved.finished_at) AS "savedAt",
+      to_json(arrival.arrived_at) AS "receivedAt",
+      to_json((SELECT published_at FROM import_run
+        WHERE source = ${source} AND published_at IS NOT NULL
+        ORDER BY published_at DESC LIMIT 1)) AS "publishedAt",
       saved.search_revision::text AS revision, to_json(day) AS due,
       day >= ${firstDay}::date AND (arrival.arrived_at IS NULL OR
         (arrival.arrived_at AT TIME ZONE 'America/Chicago')::date < day) AS missed,
-      EXISTS (
-        -- A failure logged before the save is older, even if a wrong clock dated it later. A file no
-        -- newer than the saved one has nothing to deliver, so its failed rerun rejects nothing.
-        -- Healthy reruns of it are logged unchanged and couldn't clear the alert.
-        SELECT 1 FROM import_run AS failed
-        WHERE failed.source = ${source} AND failed.status = 'failed'
-          AND failed.file_updated_at IS NOT NULL
-          AND (saved.id IS NULL
-            OR (failed.id >= saved.id AND failed.file_updated_at > saved.file_updated_at))
-      ) AS rejected,
+      -- A failure logged before the save is older, even if a wrong clock dated it later. A file no
+      -- newer than the saved one has nothing to deliver, so its failed rerun rejects nothing.
+      -- Healthy reruns of it are logged unchanged and couldn't clear the alert.
+      CASE WHEN saved.id IS NULL THEN
+        EXISTS (SELECT 1 FROM import_run AS r
+          WHERE r.source = ${source} AND r.status = 'failed' AND r.file_updated_at IS NOT NULL)
+      ELSE
+        EXISTS (SELECT 1 FROM import_run AS r
+          WHERE r.source = ${source} AND r.status = 'failed' AND r.file_updated_at IS NOT NULL
+            AND r.id > saved.id AND r.file_updated_at > saved.file_updated_at)
+      END AS rejected,
       arrival.arrived_at IS NOT NULL AND (saved.published_at IS NULL OR
         arrival.arrived_at IS DISTINCT FROM saved.file_updated_at) AS unconfirmed,
       coalesce(arrival.arrived_at = saved.file_updated_at
         AND saved.search_revision IS NOT NULL AND saved.published_at IS NULL, false) AS pending
-    FROM deadline CROSS JOIN history
+    FROM deadline
     LEFT JOIN saved ON true
     LEFT JOIN shop ON shop.slug = ${slug}
     LEFT JOIN stock_arrival AS arrival ON arrival.shop_id = shop.id

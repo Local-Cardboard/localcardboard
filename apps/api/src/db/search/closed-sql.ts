@@ -10,6 +10,7 @@ import {
   cardNameVkey,
   cardNameVocab,
   digitalPrinting,
+  STANDARD_CARD_BACK,
   tag,
   tagging,
 } from "@/db/schema";
@@ -245,8 +246,6 @@ const sameFaceIllus = sql`CASE
   THEN COALESCE(d.card_faces->0->>'illustration_id' = d.card_faces->1->>'illustration_id', false)
   ELSE false END`;
 
-const STANDARD_BACK = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
-
 // Unordered single-detoast scan over card_printing. `lcb-search build` splits large tables
 // across workers by appending a `ctid` heap-page range filter (`WHERE "card_printing"."ctid" ...`)
 // and computes market prices, printing images JSON, JSONB array extraction, and name/flavor
@@ -314,7 +313,7 @@ const printings = sql`SELECT ${cardPrinting.scryfallId} AS sid,
     | ((${cardPrinting.textless})::int << 7)
     | ((${cardPrinting.oversized})::int << 8)
     | ((${cardPrinting.variation})::int << 9)
-    | (COALESCE(${cardPrinting.cardBackId} <> ${STANDARD_BACK}::uuid, false)::int << 10)
+    | (COALESCE(${cardPrinting.cardBackId} <> ${STANDARD_CARD_BACK}::uuid, false)::int << 10)
     | ((${scryfallPreview})::int << 11)
     | ((${cardPrinting.finishes} ? 'foil')::int << 12)
     | ((${cardPrinting.finishes} ? 'nonfoil')::int << 13)

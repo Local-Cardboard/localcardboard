@@ -1,12 +1,19 @@
 import { sql } from "drizzle-orm";
+import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { rows, type Db } from "@/db/query";
 import { search } from "@/db/search/engine";
 import {
+  markSearchFactsFresh,
   readSearchFactsFreshness,
   refreshCheapestUsd,
   refreshSearchFacts,
 } from "@/db/search-facts";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { createHttpClient } from "@/lib/http-client";
+import { importScryfall } from "@/lib/scryfall/import";
+import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { dayAfter } from "./import-helpers";
+import { fakeScryfall } from "./scryfall-fixtures";
 import {
   digitalHistoryLines,
   digitalHistorySetLines,
@@ -137,4 +144,228 @@ describe("precomputed search facts and staleness fallback", () => {
         .map((card) => card.printing.setCode),
     ).toEqual(["lea"]);
   });
+});
+
+// Every word the side tables answer, and the two that compare a count with a stat.
+const FACT_SEARCHES = [
+  ...["new:art", "new:artist", "-new:artist", "new:flavor", "new:rarity", "new:frame"],
+  ...["cheapest:usd", "prints>=2", "prints=1", "paperprints>=2", "sets>=2", "papersets=1"],
+  ...["illustrations>=2", "illustrations=1", "is:unique", "-is:unique", "sets>tou", "prints<=pow"],
+];
+
+async function printingsFound(text: string): Promise<string[]> {
+  const result = await search(database.db, {
+    text: `${text} unique:prints include:unstocked`,
+    pageSize: 1000,
+  });
+  if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
+  return result.cards.map((card) => card.printing.scryfallId).sort();
+}
+
+async function answers(): Promise<Record<string, string[]>> {
+  const found: Record<string, string[]> = {};
+  for (const text of FACT_SEARCHES) found[text] = await printingsFound(text);
+  return found;
+}
+
+const factTables = (db: Db = database.db) =>
+  Promise.all([
+    rows(db, sql`SELECT * FROM card_search_facts ORDER BY card_key`),
+    rows(db, sql`SELECT * FROM printing_search_facts ORDER BY scryfall_id`),
+  ]);
+
+class Undo extends Error {}
+
+// What a full rebuild would store now, without keeping it.
+async function rebuiltFactTables() {
+  let rebuilt: Awaited<ReturnType<typeof factTables>> | undefined;
+  await database.db
+    .transaction(async (tx) => {
+      await refreshSearchFacts(tx);
+      rebuilt = await factTables(tx);
+      throw new Undo();
+    })
+    .catch((error: unknown) => {
+      if (!(error instanceof Undo)) throw error;
+    });
+  return rebuilt!;
+}
+
+// The side tables are marked fresh, hold what a rebuild would, and every search that reads
+// them finds the printings the live SQL finds once the flags are cleared.
+async function expectFactsCurrent(): Promise<void> {
+  expect(await readSearchFactsFreshness(database.db)).toEqual({ cards: true, prices: true });
+  const stored = await factTables();
+  expect(stored).toEqual(await rebuiltFactTables());
+  const fromFacts = await answers();
+  await database.rows(sql`UPDATE search_facts_state SET fresh = false`);
+  const live = await answers();
+  await database.rows(sql`UPDATE search_facts_state SET fresh = true`);
+  expect(fromFacts).toEqual(live);
+  expect(stored[1].length).toBeGreaterThan(0);
+}
+
+describe("search facts through the Scryfall import's write paths", () => {
+  const DRAGON_SLD = historyId("sld", "7180");
+  const lines = [...historyLines, ...digitalHistoryLines, ...historyDigitalLines];
+  const sets = digitalHistorySetLines.map((line) => JSON.parse(line) as Record<string, unknown>);
+
+  const run = (fake: ReturnType<typeof fakeScryfall>, allowMissing = false) =>
+    importScryfall({
+      db: database.db,
+      client: createHttpClient({ fetch: fake.fetch, sleep: async () => {} }),
+      allowMissing,
+    });
+
+  const nextFile = (fake: ReturnType<typeof fakeScryfall>, next: string[]) =>
+    Object.assign(fake.state, { lines: next, updatedAt: dayAfter(fake.state.updatedAt) });
+
+  async function imported() {
+    const fake = fakeScryfall({ lines, sets });
+    expect(await run(fake)).toMatchObject({ status: "succeeded" });
+    await loadPrices(database, [
+      { scryfallId: DRAGON_SLD, finish: "foil", price: "12.00" },
+      { scryfallId: historyId("fdn", "206"), finish: "nonfoil", price: "0.40" },
+      { scryfallId: historyId("lea", "174"), finish: "nonfoil", price: "900.00" },
+    ]);
+    await expectFactsCurrent();
+    return fake;
+  }
+
+  const printsOf = async (name: string) => {
+    for (let n = 1; n < 40; n += 1) if ((await names(`prints=${n}`)).includes(name)) return n;
+    throw new Error(`${name} has no print count`);
+  };
+
+  it("keeps them right when the same file, and the next day's identical file, change nothing", async () => {
+    const fake = await imported();
+    const before = await factTables();
+
+    expect(await run(fake)).toMatchObject({ status: "unchanged" });
+    await expectFactsCurrent();
+
+    // Every line is skipped by its source hash, so no printing row is written.
+    nextFile(fake, lines);
+    const outcome = await run(fake);
+    expect(outcome.status).not.toBe("failed");
+    await expectFactsCurrent();
+    expect(await factTables()).toEqual(before);
+  });
+
+  it("recomputes them when one line of the file changed", async () => {
+    const fake = await imported();
+    const before = await factTables();
+    const changed = lines.map((line) => {
+      const printing = JSON.parse(line) as Record<string, unknown>;
+      return printing.id === DRAGON_SLD
+        ? JSON.stringify({
+            ...printing,
+            artist: "Someone New",
+            illustration_id: "11111111-2222-4333-8444-555555555555",
+            released_at: "1993-01-01",
+          })
+        : line;
+    });
+    nextFile(fake, changed);
+    expect(await run(fake)).toMatchObject({
+      status: "succeeded",
+      counts: { printings: { changed: 1 } },
+    });
+    await expectFactsCurrent();
+    expect(await factTables()).not.toEqual(before);
+    expect(await printingsFound("new:art")).toContain(DRAGON_SLD);
+  });
+
+  it("drops a printing the file no longer lists", async () => {
+    const fake = await imported();
+    const dragonPrints = await printsOf("Shivan Dragon");
+    nextFile(
+      fake,
+      lines.filter((line) => (JSON.parse(line) as { id: string }).id !== DRAGON_SLD),
+    );
+    expect(await run(fake)).toMatchObject({
+      status: "succeeded",
+      counts: { printings: { markedMissing: 1 } },
+    });
+    await expectFactsCurrent();
+    expect(await printsOf("Shivan Dragon")).toBe(dragonPrints - 1);
+    expect(
+      await database.rows(
+        sql`SELECT 1 FROM printing_search_facts WHERE scryfall_id = ${DRAGON_SLD}::uuid`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("leaves them as they were when an import stops after writing printings, and the next one recovers", async () => {
+    const fake = await imported();
+    const before = await factTables();
+    const firstFile = fake.state.updatedAt;
+    // The safety brake stops this file after the printings are marked missing, and the
+    // whole save rolls back.
+    nextFile(fake, lines.slice(8));
+    expect(await run(fake)).toMatchObject({
+      status: "failed",
+      error: expect.stringMatching(/^safety brake/) as string,
+    });
+    expect(await factTables()).toEqual(before);
+    await expectFactsCurrent();
+
+    Object.assign(fake.state, { lines, updatedAt: dayAfter(dayAfter(firstFile)) });
+    expect((await run(fake)).status).not.toBe("failed");
+    await expectFactsCurrent();
+    expect(await factTables()).toEqual(before);
+  });
+
+  it("fills them on the first import after the migration, though no line of the file changed", async () => {
+    const fake = await imported();
+    const before = await factTables();
+    const emptyAsMigrated = async () => {
+      await database.rows(sql`TRUNCATE card_search_facts, printing_search_facts`);
+      await database.rows(sql`UPDATE search_facts_state SET fresh = false`);
+    };
+
+    // The migration leaves the tables empty and marked stale. Searches read the live SQL.
+    await emptyAsMigrated();
+    expect(await names("is:unique")).toEqual(["Brine Hag", "Mardu Hateblade"]);
+    expect(await run(fake)).toMatchObject({ status: "unchanged" });
+    await expectFactsCurrent();
+    expect(await factTables()).toEqual(before);
+
+    // The same when the first run reads a new file whose every line is skipped by its hash.
+    await emptyAsMigrated();
+    nextFile(fake, lines);
+    expect((await run(fake)).status).not.toBe("failed");
+    await expectFactsCurrent();
+    expect(await factTables()).toEqual(before);
+  });
+
+  // An import marks unchanged facts fresh again on the strength of what it read at its
+  // start. A hand edit that commits just after that read would otherwise be marked fresh.
+  it.runIf(hasRealPostgres)(
+    "makes a hand edit wait for a running import, then leaves the facts marked stale",
+    async () => {
+      await imported();
+      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
+      try {
+        const { edit } = await database.db.transaction(async (tx) => {
+          const fresh = await readSearchFactsFreshness(tx, { lock: true });
+          expect(fresh).toEqual({ cards: true, prices: true });
+          const edit = other`UPDATE card_printing SET missing_since = '2026-10-30'
+            WHERE scryfall_id = ${DRAGON_SLD}::uuid`.then(() => "edited");
+          const waiting = sql`SELECT pid FROM pg_locks WHERE NOT granted
+            AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`;
+          await expect.poll(() => rows(tx, waiting)).toHaveLength(1);
+          await markSearchFactsFresh(tx, ["cards", "prices"]);
+          return { edit };
+        });
+        expect(await edit).toBe("edited");
+      } finally {
+        await other.end();
+      }
+      expect(await readSearchFactsFreshness(database.db)).toEqual({ cards: false, prices: false });
+      const dragonPrints = await printsOf("Shivan Dragon");
+      await refreshSearchFacts(database.db);
+      expect(await printsOf("Shivan Dragon")).toBe(dragonPrints);
+    },
+  );
 });
