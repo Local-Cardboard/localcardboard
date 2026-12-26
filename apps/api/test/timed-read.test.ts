@@ -4,10 +4,12 @@ import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import {
+  canReadAgain,
   DeadlineExceeded,
   isAborted,
   isTimedOut,
   lostConnection,
+  markPoolSettings,
   readsBefore,
   rows,
   writeBefore,
@@ -141,6 +143,118 @@ describe("writeBefore on a pool", () => {
       timedOut: true,
     });
     expect(seen.started).toBe(0);
+  });
+});
+
+describe("a pool whose connections end", () => {
+  const closed = () => Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
+  // Loses the first transactions at BEGIN, or once their work is done.
+  // A promise loses its BEGIN once it settles.
+  function endingPool(...losses: ("begin" | "commit" | Promise<void>)[]) {
+    let begun = 0;
+    const db = {
+      $client: { options: { max: 1 } },
+      async transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
+        const loss = losses[begun++];
+        if (loss instanceof Promise) await loss;
+        if (loss && loss !== "commit") throw closed();
+        const done = await work({ execute: () => Promise.resolve([]) });
+        if (loss === "commit") throw closed();
+        return done;
+      },
+    } as unknown as Db;
+    const renew = vi.fn(async () => true);
+    markPoolSettings(db, {}, false, renew);
+    return { db, renew, begun: () => begun };
+  }
+  const soon = () => performance.now() + 1_000;
+  // The same pool, where something happens just before each transaction begins.
+  const losing = (db: Db, first: () => void) =>
+    Object.assign(Object.create(db) as Db, {
+      transaction: (...args: Parameters<Db["transaction"]>) => (first(), db.transaction(...args)),
+    });
+
+  it("sends a write again only if it was lost before it was sent", async () => {
+    const work = vi.fn(async () => "stored");
+    const idle = endingPool("begin");
+    expect(await writeBefore(idle.db, soon(), work)).toBe("stored");
+    expect(work).toHaveBeenCalledOnce();
+    expect(idle.renew).toHaveBeenCalledOnce();
+
+    work.mockClear();
+    const late = endingPool("commit");
+    await expect(writeBefore(late.db, soon(), work)).rejects.toThrow("closed");
+    expect(work).toHaveBeenCalledOnce();
+    expect(late.begun()).toBe(1);
+  });
+
+  it("gives up after the second loss, and gives its place back", async () => {
+    const { db, begun } = endingPool("begin", "begin");
+    const lost = await writeBefore(db, soon(), async () => 1).catch((e: unknown) => e);
+    expect([lostConnection(lost), canReadAgain(lost), begun()]).toEqual([true, false, 2]);
+    expect(await writeBefore(db, soon(), async () => 1)).toBe(1);
+  });
+
+  it("repeats a request's work once, however many reads it sends later", async () => {
+    const { db, begun } = endingPool("commit", "begin");
+    const { signal } = new AbortController();
+    const read = () => readsBefore(db, soon(), "repeatable read", signal)(async () => 1);
+    expect(canReadAgain(await read().catch((e: unknown) => e))).toBe(true);
+    expect(canReadAgain(await read().catch((e: unknown) => e))).toBe(false);
+    expect(begun()).toBe(2);
+  });
+
+  it("repeats every read a request had sent when its connections ended", async () => {
+    const { db, renew } = endingPool("begin", "begin");
+    (db as { $client?: { options: { max: number } } }).$client = { options: { max: 2 } };
+    const { signal } = new AbortController();
+    const read = readsBefore(db, soon(), "repeatable read", signal);
+    expect(await Promise.all([read(async () => 1), read(async () => 2)])).toEqual([1, 2]);
+    expect(renew).toHaveBeenCalledOnce();
+  });
+
+  // One write is lost once the other has asked for new connections and gone on.
+  it.each([
+    { got: "came", renewed: true, times: 1 },
+    { got: "didn't come", renewed: false, times: 2 },
+  ])("asks for new connections $times time(s) if they $got", async ({ renewed, times }) => {
+    let loseLate!: () => void;
+    const late = new Promise<void>((resolve) => (loseLate = resolve));
+    const { db, renew } = endingPool("begin", late);
+    Object.assign(db, { $client: { options: { max: 2 } } });
+    renew.mockResolvedValue(renewed);
+    const [first, second] = [1, 2].map((n) => writeBefore(db, soon(), async () => n));
+    expect(await first).toBe(1);
+    loseLate();
+    expect(await second).toBe(2);
+    expect(renew).toHaveBeenCalledTimes(times);
+  });
+
+  it("waits for new connections no longer than its time, and gives its place back", async () => {
+    const { db, renew } = endingPool("begin");
+    renew.mockReturnValue(new Promise(() => {}));
+    const lost = await writeBefore(db, performance.now() + 50, async () => 1).catch(
+      (error: unknown) => error,
+    );
+    expect(isTimedOut(lost)).toBe(true);
+    expect(await writeBefore(db, soon(), async () => 2)).toBe(2);
+  });
+
+  it("repeats nothing for a request that has left, or whose time is up", async () => {
+    const visit = new AbortController();
+    const left = endingPool("begin");
+    const lostAsItLeft = losing(left.db, () => visit.abort());
+    await expect(writeBefore(lostAsItLeft, soon(), async () => 1, visit.signal)).rejects.toThrow();
+    expect(left.begun()).toBe(1);
+
+    // The time ran out while Node was busy, so no timer has said so yet.
+    const until = performance.now() + 20;
+    const late = endingPool("begin");
+    const lostTooLate = losing(late.db, () => {
+      while (performance.now() < until);
+    });
+    await expect(writeBefore(lostTooLate, until, async () => 1)).rejects.toThrow();
+    expect(late.begun()).toBe(1);
   });
 });
 
@@ -359,7 +473,7 @@ describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wr
     expect(after!.n).toBe(before!.n);
   });
 
-  it("propagates 57P01 and ECONNRESET on live and aborted queries without leaking the pool slot", async () => {
+  it("repeats a live read lost to 57P01 or ECONNRESET once, without leaking the pool slot", async () => {
     // 1. 57P01 via pg_terminate_backend on a live query vs an aborted query.
     const db = getDb("shops");
     const admin = postgres(getDatabaseUrl(), { max: 1, onnotice: () => {} });
@@ -368,17 +482,37 @@ describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wr
         db,
         performance.now() + 2_000,
       )((tx) => rows<{ pid: number }>(tx, sql`SELECT pg_backend_pid()::int AS pid`));
-      const liveSleep = readsBefore(
-        db,
-        performance.now() + 2_000,
-      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`));
-      await vi.waitFor(async () => {
-        const [row] = await admin`SELECT state FROM pg_stat_activity WHERE pid = ${first!.pid}`;
-        expect(row?.state).toBe("active");
-      });
-      await admin`SELECT pg_terminate_backend(${first!.pid})`;
-      const liveErr = await liveSleep.catch((e: unknown) => e);
+      // A session that was told to end can still look active, so each is ended only once.
+      const told: number[] = [];
+      const endReader = () =>
+        vi.waitFor(async () => {
+          const ended = await admin`SELECT pid, pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE datname = current_database() AND state = 'active' AND query LIKE '%lost read%'
+              AND pid <> pg_backend_pid() AND pid <> ALL(${told}::int[])`;
+          expect(ended).toHaveLength(1);
+          told.push(ended[0]!.pid as number);
+        });
+      const sleep = () =>
+        readsBefore(
+          db,
+          performance.now() + 2_000,
+        )((tx) =>
+          rows<{ pid: number }>(
+            tx,
+            sql`SELECT pg_backend_pid()::int AS pid, pg_sleep(0.3) AS "lost read"`,
+          ),
+        );
+      const liveSleep = sleep();
+      await endReader();
+      expect((await liveSleep)[0]!.pid).not.toBe(first!.pid);
+
+      // A read lost twice reports it, never as aborted.
+      const lostSleep = sleep().catch((e: unknown) => e);
+      await endReader();
+      await endReader();
+      const liveErr = await lostSleep;
       expect(lostConnection(liveErr)).toBe(true);
+      expect(canReadAgain(liveErr)).toBe(false);
       expect(isAborted(liveErr)).toBe(false);
 
       // Pool reconnects cleanly on the next read.
@@ -395,22 +529,19 @@ describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wr
         performance.now() + 2_000,
         undefined,
         cancel.signal,
-      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`));
+      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`)).catch((e: unknown) => e);
       await vi.waitFor(async () => {
         const [row] = await admin`SELECT state FROM pg_stat_activity WHERE pid = ${second!.pid}`;
         expect(row?.state).toBe("active");
       });
       cancel.abort();
       await admin`SELECT pg_terminate_backend(${second!.pid})`;
-      const abortedErr = await abortedSleep.catch((e: unknown) => e);
+      const abortedErr = await abortedSleep;
       expect(isAborted(abortedErr) || lostConnection(abortedErr)).toBe(true);
 
       // The cancel and the terminate race. When the cancel wins, the read settles as aborted
-      // and its connection is idle in the pool before Postgres closes it. postgres.js hands a
-      // connection out until its socket closes, so a read sent in that gap dies with it, as it
-      // would for any idle connection Postgres ends. Wait for the pool to drop the connection.
-      await vi.waitFor(() => expect(db.$client.stats.connections).toBe(0));
-
+      // and its connection is idle in the pool before Postgres closes it. A read sent in that
+      // gap dies with it and is repeated.
       const [recovered] = await readsBefore(
         db,
         performance.now() + 2_000,
@@ -466,15 +597,18 @@ describe.runIf(hasRealPostgres)("server-side statement_timeout safety net and wr
       )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
       expect(ok).toEqual({ n: 1 });
 
-      // Live query hit by TCP RST reports lostConnection, never AbortedError.
+      // A live query hit by a TCP RST is repeated over a new connection.
+      let sent = 0;
       const sleeping = readsBefore(
         proxied,
         performance.now() + 2_000,
-      )((tx) => tx.execute(sql`SELECT pg_sleep(0.8)`));
+      )((tx) => {
+        sent++;
+        return rows<{ n: number }>(tx, sql`SELECT 1::int AS n FROM pg_sleep(0.3)`);
+      });
       setTimeout(resetClients, 40);
-      const resetErr = await sleeping.catch((e: unknown) => e);
-      expect(lostConnection(resetErr)).toBe(true);
-      expect(isAborted(resetErr)).toBe(false);
+      expect(await sleeping).toEqual([{ n: 1 }]);
+      expect(sent).toBe(2);
 
       // Next read reconnects cleanly over the proxy.
       const [afterReset] = await readsBefore(
