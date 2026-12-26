@@ -234,26 +234,51 @@ export function printingMarketPrice(
 // copy. Never null, and false where there is no price, as coalesce(test(the price), false)
 // is.
 
-// The price of one finish. IS TRUE keeps the IN a test, as search/copies.ts's shownShops
-// does: as a plain condition Postgres may run it as a join, one index lookup for each copy
-// again.
+const ALL_FINISHES = sql.raw(PRINTING_PRICE_ORDER.map((f) => `'${f}'`).join(", "));
+const PROVIDER_LITERAL = sql.raw(`'${PROVIDER}'`);
+
+// The price of one finish. IS TRUE keeps the IN a hashed check when negated or broad;
+// for selective positive searches (like usd>100 / usdfoil>100), = ANY(ARRAY(...)) drives
+// card_printing_pkey and the in-stock covering index directly from
+// card_price_provider_finish_price_idx.
 export function marketPriceMeets(
   printing: PrintingFinishes,
   finish: SQLWrapper,
   test: (price: SQL) => SQL,
+  { allowIndex = false, knownFinish }: { allowIndex?: boolean; knownFinish?: Finish } = {},
 ): SQL {
   const meets = test(sql`price`);
+  const finishFilter = knownFinish
+    ? sql`finish = ${sql.raw(`'${knownFinish}'`)}`
+    : sql`finish IN (${ALL_FINISHES})`;
+  if (allowIndex && knownFinish) {
+    const ids = sql`SELECT scryfall_id FROM card_price
+      WHERE provider = ${PROVIDER_LITERAL} AND ${finishFilter} AND ${meets}`;
+    return sql`(${finishListed(printing, finish)}
+      AND ${printing.scryfallId} = ANY(ARRAY(${ids})))`;
+  }
+  if (allowIndex) {
+    const ids = sql`SELECT DISTINCT scryfall_id FROM card_price
+      WHERE provider = ${PROVIDER_LITERAL} AND ${finishFilter} AND ${meets}`;
+    const exact = sql`((${printing.scryfallId}, ${finish}) IN (SELECT scryfall_id, finish FROM card_price
+      WHERE provider = ${PROVIDER_LITERAL} AND ${finishFilter} AND ${meets})) IS TRUE`;
+    return sql`(${printing.scryfallId} = ANY(ARRAY(${ids}))
+      AND ${finishListed(printing, finish)} AND ${exact})`;
+  }
   return sql`(${finishListed(printing, finish)}
     AND ((${printing.scryfallId}, ${finish}) IN (SELECT scryfall_id, finish FROM card_price
-      WHERE provider = ${PROVIDER} AND ${meets})) IS TRUE)`;
+      WHERE provider = ${PROVIDER_LITERAL} AND ${finishFilter} AND ${meets})) IS TRUE)`;
 }
 
 // The one price printingMarketPrice reads. Most printings have a nonfoil price, so those
 // that meet the test and those that miss it are each a hashed list. Only a printing in
-// neither looks up its foil and etched prices.
+// neither looks up its foil and etched prices. For selective positive searches (like
+// usd>100), = ANY(ARRAY(...)) drives card_printing_pkey from
+// card_price_provider_finish_price_idx instead of scanning all of card_printing.
 export function printingMarketPriceMeets(
   printing: PrintingFinishes,
   test: (price: SQL) => SQL,
+  { allowIndex = false }: { allowIndex?: boolean } = {},
 ): SQL {
   const [first, ...rest] = PRINTING_PRICE_ORDER;
   const listed = finishListed(printing, sql`${first}`);
@@ -262,12 +287,16 @@ export function printingMarketPriceMeets(
   const other = test(printingMarketPrice(printing, rest));
   const firstPrice = (is: SQL) => sql`${listed}
       AND ${printing.scryfallId} IN (SELECT scryfall_id FROM card_price
-        WHERE provider = ${PROVIDER} AND finish = ${first} AND ${is})`;
-  return sql`(CASE
+        WHERE provider = ${PROVIDER_LITERAL} AND finish = ${sql.raw(`'${first}'`)} AND ${is})`;
+  const exact = sql`(CASE
     WHEN ${firstPrice(meets)} THEN true
     WHEN ${firstPrice(misses)} THEN false
     ELSE coalesce(${other}, false)
   END)`;
+  if (!allowIndex) return exact;
+  const ids = sql`SELECT DISTINCT scryfall_id FROM card_price
+    WHERE provider = ${PROVIDER_LITERAL} AND finish IN (${ALL_FINISHES}) AND ${meets}`;
+  return sql`(${printing.scryfallId} = ANY(ARRAY(${ids})) AND ${exact})`;
 }
 
 // The same one price for many printings, to join as `JOIN ${prices}`: Postgres reads every

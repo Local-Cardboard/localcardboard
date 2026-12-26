@@ -350,19 +350,26 @@ async function firstRefusedInputs(
 
 // The source dev-stock writes. No shop's inventory route has this name.
 export const MADE_UP_SOURCE = "made-up";
+const MADE_UP_LITERAL = sql.raw(`'${MADE_UP_SOURCE}'`);
 
 function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
-  return sql`WITH line AS MATERIALIZED (
+  return sql`WITH asked AS MATERIALIZED (
+      SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${cardKey} AS card_key,
+        ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number
+      FROM ${cardPrinting}
+      WHERE ${isShown} AND ${printings}
+    ),
+    line AS MATERIALIZED (
       SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
         ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
         ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
         ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
         ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
-        ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
-        ${cardPrinting.collectorNumber} AS collector_number
-      FROM ${cardPrinting}
-      JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
-      WHERE ${stockLine.inStock} AND ${isShown} AND ${printings}
+        asked.card_key, asked.set_code, asked.collector_number
+      FROM asked
+      JOIN ${stockLine} ON ${stockLine.scryfallId} = asked.scryfall_id
+      WHERE ${stockLine.inStock}
+        AND ${stockLine.scryfallId} = ANY(ARRAY(SELECT scryfall_id FROM asked))
     )
     SELECT ${columns}
     FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
@@ -406,12 +413,17 @@ function inStockAt(shops: SQL): SQL {
 }
 
 export function stockSummaryOfShown({ area }: { area?: Area } = {}): SQL {
-  const available = inStockAt(countedShops({ area }));
+  const counted = sql`SELECT counted.id FROM ${countedShops({ area })} AS counted`;
+  // IS TRUE keeps the counted shops as a hashed check so Postgres probes
+  // stock_line_in_stock_scryfall_shop_idx once per printing instead of probing
+  // stock_line_pkey once per (shop, printing) pair when many shops are listed.
   return sql`(SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
       ${stockLine.finish} AS finish, ${stockLine.lang} AS lang,
       ${stockLine.shopPrice} AS shop_price
     FROM ${stockLine}
-    WHERE ${available})`;
+    WHERE ${stockLine.inStock}
+      AND (${stockLine.shopId} IN (${counted})) IS TRUE
+      AND EXISTS (${counted}))`;
 }
 
 export interface CardStockLine {
@@ -598,10 +610,10 @@ export type NoStockYet = { noStockYet: boolean };
 export const madeUpShops = {
   json: sql`(SELECT COALESCE(json_agg(${shop.slug}), '[]')::text
     FROM ${stockArrival} JOIN ${shop} ON ${shop.id} = ${stockArrival.shopId}
-    WHERE ${stockArrival.source} = ${MADE_UP_SOURCE} AND EXISTS (
+    WHERE ${stockArrival.source} = ${MADE_UP_LITERAL} AND EXISTS (
       SELECT FROM ${stockLine}
       WHERE ${stockLine.shopId} = ${stockArrival.shopId}
-        AND ${stockLine.source} = ${stockArrival.source}))`,
+        AND ${stockLine.source} = ${MADE_UP_LITERAL}))`,
   mark<S extends { slug: string }>(
     json: string,
     shops: readonly S[],

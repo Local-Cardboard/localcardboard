@@ -14,8 +14,8 @@ export interface WordGroup {
     string,
     (read: TimedRead, term: Term, context: SearchContext) => Promise<KeptWarning | undefined>
   >;
-  copyConditions?: Record<string, (term: Term) => CopyCondition>;
-  copyIsWords?: Record<string, (term: Term) => CopyCondition>;
+  copyConditions?: Record<string, (term: Term, context: SearchContext) => CopyCondition>;
+  copyIsWords?: Record<string, (term: Term, context: SearchContext) => CopyCondition>;
 }
 
 export const KEPT_TERM_WARNINGS = ["no-such-shop", "outside-area"] as const;
@@ -54,6 +54,7 @@ export const NEEDS_A_COPY = "needs a copy";
 
 export interface SearchContext {
   narrowedByName?: boolean;
+  underNegation?: boolean;
   hiddenTags: readonly string[];
   area?: Area | undefined;
   // For a statement about one card that reads cardTaggings (tags.ts) in place of the

@@ -25,6 +25,7 @@ import { asNameWord, canonicalValue, readsNoNumber, type Treatment } from "@/lib
 import { cardWords } from "./card-words";
 import {
   hasFittingCopy,
+  joinHasFittingCopy,
   joinShownShops,
   matchingAndFitting,
   readShops,
@@ -150,10 +151,12 @@ export async function searchWithTimeLimit<Refused = never>(
   const lookUp = async (step: TimedRead) => {
     const prepared = await prepareSearch(step, typed, context, kept);
     if (!prepared.ok) return { prepared, found: undefined };
-    const { printing, pair, preference, order, displayOptions, extras } = prepared;
+    const { printing, printingCanMatch, pair, preference, order, displayOptions, extras } =
+      prepared;
     const fitting = {
-      printing: sql`${printing} AND ${extras}`,
-      pair: pair && sql`${pair} AND ${extras}`,
+      printing: pair && !printingCanMatch ? undefined : printing,
+      pair,
+      extras,
       area,
       result: prepared.result,
       orderColumns: order.printingColumns,
@@ -227,9 +230,11 @@ async function prepareSearch(
       : extrasCondition(filter, match.narrowedByName);
     const printing = condition(filter, "printing", match);
     const pair = hasCopyWord(filter) ? condition(filter, "pair", match) : undefined;
+    const printingCanMatch = pair ? printingTruth(filter).t : true;
     return {
       ok: true as const,
       printing,
+      printingCanMatch,
       pair,
       result: resultKey(displayOptions.unique),
       preference,
@@ -328,8 +333,13 @@ async function collectKeptWarnings(
 type Side = keyof CopyCondition;
 
 function condition(part: Part, side: Side, context: SearchContext): SQL {
+  const innerContext = part.negated
+    ? { ...context, underNegation: !context.underNegation }
+    : context;
   const test =
-    part.type === "term" ? termCondition(part, side, context) : groupCondition(part, side, context);
+    part.type === "term"
+      ? termCondition(part, side, innerContext)
+      : groupCondition(part, side, innerContext);
   return part.negated ? sql`NOT (${test})` : test;
 }
 
@@ -375,13 +385,65 @@ function groupEntry<T>(
   return value === undefined ? undefined : byIsValue[value];
 }
 
-function copyConditionMaker(term: Term): ((term: Term) => CopyCondition) | undefined {
+function copyConditionMaker(
+  term: Term,
+): ((term: Term, context: SearchContext) => CopyCondition) | undefined {
   return groupEntry(term, groupCopyConditions, groupCopyIsWords);
 }
 
 function hasCopyWord(part: Part): boolean {
   if (part.type === "group") return part.parts.some(hasCopyWord);
   return copyConditionMaker(asNameWord(part) ?? part) !== undefined;
+}
+
+// Possible SQL truth values of a part on the printing side (True, False, Null).
+// A NEEDS_A_COPY term is NULL on the printing side, so a top-level AND with one
+// (such as `shopprice>100` or `shop:slug t:creature`) can never evaluate to TRUE.
+// Computing the full 3VL set keeps negated groups like `-(shopprice>100 t:creature)`
+// where NOT(NULL AND FALSE) = TRUE.
+type TruthSet = { t: boolean; f: boolean; n: boolean };
+const ANY_TRUTH: TruthSet = { t: true, f: true, n: true };
+const ONLY_NULL: TruthSet = { t: false, f: false, n: true };
+
+function negateTruth({ t, f, n }: TruthSet): TruthSet {
+  return { t: f, f: t, n };
+}
+
+function andTruth(a: TruthSet, b: TruthSet): TruthSet {
+  return {
+    t: a.t && b.t,
+    f: a.f || b.f,
+    n: (a.n && (b.t || b.n)) || (b.n && (a.t || a.n)),
+  };
+}
+
+function orTruth(a: TruthSet, b: TruthSet): TruthSet {
+  return {
+    t: a.t || b.t,
+    f: a.f && b.f,
+    n: (a.n && (b.f || b.n)) || (b.n && (a.f || a.n)),
+  };
+}
+
+function printingTruth(part: Part): TruthSet {
+  let inner: TruthSet;
+  if (part.type === "term") {
+    const searched = asNameWord(part) ?? part;
+    if (readsNoNumber(searched)) {
+      inner = { t: false, f: true, n: false };
+    } else {
+      const makeCopy = copyConditionMaker(searched);
+      inner =
+        makeCopy && makeCopy(searched, { hiddenTags: [] }).printing === NEEDS_A_COPY
+          ? ONLY_NULL
+          : ANY_TRUTH;
+    }
+  } else {
+    inner = part.parts
+      .map(printingTruth)
+      .reduce((acc, next) => (part.join === "and" ? andTruth(acc, next) : orTruth(acc, next)));
+  }
+  return part.negated ? negateTruth(inner) : inner;
 }
 
 function copySide(copyCondition: CopyCondition, side: Side): SQL {
@@ -396,7 +458,7 @@ export function termCondition(term: Term, side: Side, context: SearchContext): S
   if (nameWord) return termCondition(nameWord, side, context);
   if (readsNoNumber(term)) return sql`false`;
   const makeCopyCondition = copyConditionMaker(term);
-  if (makeCopyCondition) return copySide(makeCopyCondition(term), side);
+  if (makeCopyCondition) return copySide(makeCopyCondition(term, context), side);
   const makeCondition = groupEntry(term, groupConditions, groupIsWords);
   if (makeCondition) return makeCondition(term, context);
   throw new Error(`search has no condition for ${term.typed}:${term.value}`);
@@ -475,8 +537,12 @@ async function findCards(
   );
   const withStock = pricesMatching
     ? sql`SELECT matching.*, ${hasFittingCopy} AS in_stock, ${matchingPrice.price} AS market_price
-        FROM matching FULL JOIN ${matchingPrice.prices}`
-    : sql`SELECT *, ${hasFittingCopy} AS in_stock FROM matching`;
+        FROM matching
+        ${joinHasFittingCopy}
+        FULL JOIN ${matchingPrice.prices}`
+    : sql`SELECT matching.*, ${hasFittingCopy} AS in_stock
+        FROM matching
+        ${joinHasFittingCopy}`;
   const keptPrice =
     order.marketPrice && !pricesMatching
       ? sql`, ${printingMarketPrice({

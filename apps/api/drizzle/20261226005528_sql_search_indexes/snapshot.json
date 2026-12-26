@@ -1,0 +1,755 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "eeb15088-fc6d-4d2f-880e-4b5115a51022",
+  "prevIds": [
+    "d287c0b6-eb14-4d66-aeca-cd645ae5855f"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_price",
+        "card_price_provider_finish_price_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_price_provider_finish_price_idx",
+        "n|idx|public.card_price_provider_finish_price_idx",
+        "e|idx|public.card_price_provider_finish_price_idx",
+        "n|rel|public.card_price_provider_finish_price_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_price",
+        "n|sch|public",
+        "n|col|public.card_price.provider",
+        "n|col|public.card_price.finish",
+        "n|col|public.card_price.price",
+        "n|col|public.card_price.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_set_lower_number_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_set_lower_number_idx",
+        "n|idx|public.card_printing_set_lower_number_idx",
+        "e|idx|public.card_printing_set_lower_number_idx",
+        "n|rel|public.card_printing_set_lower_number_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.set_code"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_flavor_text_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_flavor_text_idx",
+        "n|idx|public.card_printing_flavor_text_idx",
+        "e|idx|public.card_printing_flavor_text_idx",
+        "n|rel|public.card_printing_flavor_text_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_illustration_ids_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_illustration_ids_idx",
+        "n|idx|public.card_printing_illustration_ids_idx",
+        "e|idx|public.card_printing_illustration_ids_idx",
+        "n|rel|public.card_printing_illustration_ids_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.illustration_ids"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_game_changer_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_game_changer_idx",
+        "n|idx|public.card_printing_game_changer_idx",
+        "e|idx|public.card_printing_game_changer_idx",
+        "n|rel|public.card_printing_game_changer_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_reserved_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_reserved_idx",
+        "n|idx|public.card_printing_reserved_idx",
+        "e|idx|public.card_printing_reserved_idx",
+        "n|rel|public.card_printing_reserved_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_phyrexian_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_phyrexian_idx",
+        "n|idx|public.card_printing_phyrexian_idx",
+        "e|idx|public.card_printing_phyrexian_idx",
+        "n|rel|public.card_printing_phyrexian_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_non_en_lang_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_non_en_lang_idx",
+        "n|idx|public.card_printing_non_en_lang_idx",
+        "e|idx|public.card_printing_non_en_lang_idx",
+        "n|rel|public.card_printing_non_en_lang_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.lang"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "card_printing",
+        "card_printing_etched_idx"
+      ],
+      "writes": [
+        "s|idx|public.card_printing_etched_idx",
+        "n|idx|public.card_printing_etched_idx",
+        "e|idx|public.card_printing_etched_idx",
+        "n|rel|public.card_printing_etched_idx"
+      ],
+      "reads": [
+        "n|tbl|public.card_printing",
+        "n|sch|public",
+        "n|col|public.card_printing.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "stock_line",
+        "stock_line_made_up_shop_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.stock_line_made_up_shop_id_idx",
+        "n|idx|public.stock_line_made_up_shop_id_idx",
+        "e|idx|public.stock_line_made_up_shop_id_idx",
+        "n|rel|public.stock_line_made_up_shop_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.stock_line",
+        "n|sch|public",
+        "n|col|public.stock_line.shop_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "stock_line",
+        "stock_line_in_stock_scryfall_shop_idx"
+      ],
+      "writes": [
+        "s|idx|public.stock_line_in_stock_scryfall_shop_idx",
+        "n|idx|public.stock_line_in_stock_scryfall_shop_idx",
+        "e|idx|public.stock_line_in_stock_scryfall_shop_idx",
+        "n|rel|public.stock_line_in_stock_scryfall_shop_idx"
+      ],
+      "reads": [
+        "n|tbl|public.stock_line",
+        "n|sch|public",
+        "n|col|public.stock_line.scryfall_id",
+        "n|col|public.stock_line.shop_price",
+        "n|col|public.stock_line.shop_id",
+        "n|col|public.stock_line.finish",
+        "n|col|public.stock_line.lang"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "stock_line",
+        "stock_line_in_stock_price_idx"
+      ],
+      "writes": [
+        "s|idx|public.stock_line_in_stock_price_idx",
+        "n|idx|public.stock_line_in_stock_price_idx",
+        "e|idx|public.stock_line_in_stock_price_idx",
+        "n|rel|public.stock_line_in_stock_price_idx"
+      ],
+      "reads": [
+        "n|tbl|public.stock_line",
+        "n|sch|public",
+        "n|col|public.stock_line.shop_price",
+        "n|col|public.stock_line.shop_id",
+        "n|col|public.stock_line.scryfall_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "stock_line",
+        "stock_line_in_stock_finish_idx"
+      ],
+      "writes": [
+        "s|idx|public.stock_line_in_stock_finish_idx",
+        "n|idx|public.stock_line_in_stock_finish_idx",
+        "e|idx|public.stock_line_in_stock_finish_idx",
+        "n|rel|public.stock_line_in_stock_finish_idx"
+      ],
+      "reads": [
+        "n|tbl|public.stock_line",
+        "n|sch|public",
+        "n|col|public.stock_line.finish",
+        "n|col|public.stock_line.scryfall_id",
+        "n|col|public.stock_line.shop_id",
+        "n|col|public.stock_line.shop_price"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "stock_line",
+        "stock_line_in_stock_lang_idx"
+      ],
+      "writes": [
+        "s|idx|public.stock_line_in_stock_lang_idx",
+        "n|idx|public.stock_line_in_stock_lang_idx",
+        "e|idx|public.stock_line_in_stock_lang_idx",
+        "n|rel|public.stock_line_in_stock_lang_idx"
+      ],
+      "reads": [
+        "n|tbl|public.stock_line",
+        "n|sch|public",
+        "n|col|public.stock_line.lang",
+        "n|col|public.stock_line.scryfall_id",
+        "n|col|public.stock_line.shop_id",
+        "n|col|public.stock_line.shop_price"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_price",
+        "name": "card_price_provider_finish_price_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "provider",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "finish",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "price",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_set_lower_number_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "set_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "lower(\"collector_number\")",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_flavor_text_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "(coalesce((\"face_flavor_text\")[1], '') || ' ' || coalesce((\"face_flavor_text\")[2], '') || ' ' || coalesce((\"face_flavor_text\")[3], '') || ' ' || coalesce((\"face_flavor_text\")[4], '') || ' ' || coalesce((\"face_flavor_text\")[5], '')) gin_trgm_ops",
+            "isExpression": true,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "cardinality(\"face_flavor_text\") > 0",
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_illustration_ids_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "illustration_ids",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "gin",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_game_changer_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"game_changer\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_reserved_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"reserved\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_phyrexian_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "(COALESCE(\"face_mana_cost\"->>0, '') ~* '/P\\}' OR COALESCE((\"face_full_oracle_text\")[1], '') ~* '/P\\}' OR COALESCE((\"face_full_oracle_text\")[2], '') ~* '/P\\}' OR COALESCE((\"face_full_oracle_text\")[3], '') ~* '/P\\}' OR COALESCE((\"face_full_oracle_text\")[4], '') ~* '/P\\}' OR COALESCE((\"face_full_oracle_text\")[5], '') ~* '/P\\}')",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_non_en_lang_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "lang",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"lang\" <> 'en'",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "card_printing",
+        "name": "card_printing_etched_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"finishes\" ? 'etched'",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_line",
+        "name": "stock_line_made_up_shop_id_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "shop_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"source\" = 'made-up'",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_line",
+        "name": "stock_line_in_stock_scryfall_shop_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "shop_price",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "shop_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "finish",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "lang",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"in_stock\"",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_line",
+        "name": "stock_line_in_stock_price_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "shop_price",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "shop_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"in_stock\" AND \"shop_price\" IS NOT NULL",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_line",
+        "name": "stock_line_in_stock_finish_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "finish",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "shop_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "shop_price",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"in_stock\" AND \"finish\" <> 'nonfoil'",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "stock_line",
+        "name": "stock_line_in_stock_lang_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "lang",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "scryfall_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "shop_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "shop_price",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"in_stock\" AND \"lang\" <> 'en'",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

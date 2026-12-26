@@ -5,7 +5,7 @@ import { readValue } from "@/lib/search/read";
 import type { Term } from "@/lib/search/reader";
 import { readNumberValue, type StatValue } from "@/lib/search/stats";
 import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
-import { cardsWhose } from "./card-printings";
+import { cardsWithPrinting } from "./card-printings";
 import {
   anyPrintingInSets,
   aSetNamed,
@@ -14,7 +14,6 @@ import {
   named,
   setCodesOf,
   setLookupValue,
-  setsOf,
   setTypeIs,
   squashedName,
 } from "./set-lookup";
@@ -33,7 +32,12 @@ export const setWords: WordGroup = {
       sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`,
     b: (term) => inListedSets(blockSetCodes(term)),
     g: (term) => inListedSets(groupSetCodes(term)),
-    in: (term) => cardsWhose(sql`bool_or(${printedIn(term)})`),
+    in: (term, context) => {
+      const setOnly = otherPlace(asRead(term)) === undefined;
+      const useIndex =
+        setOnly && !context.narrowedByName && !term.negated && !context.underNegation;
+      return cardsWithPrinting(printedIn(term), { useIndex });
+    },
   },
   checks: {
     in: (term) => setCheck(asRead(term), term.value),
@@ -54,15 +58,15 @@ function setCodeCondition(term: Term): SQL {
 const setValueAsRead = (typed: string): string => foldAeLigature(valueAsRead("s", typed));
 
 // The printings in any of the sets an s: value names, each read without the marks s:
-// drops. Each way of naming a set is one list, compared once (LOC-155).
+// drops. One array of codes lets Postgres probe card_printing_set_number_idx once.
 function setsNamedBy(typed: readonly string[]): SQL {
   const values = typed.map(setValueAsRead);
-  const codes = sql.join(
-    values.map((value) => sql`lower(${value})`),
-    sql`, `,
+  const direct = sql.join(
+    values.map((value) => sql`SELECT lower(${value})`),
+    sql` UNION `,
   );
-  const byName = setsOf(values, sql`${member.code} = ${named.code}`);
-  return sql`(${cardPrinting.setCode} IN (${codes}) OR ${byName})`;
+  const byName = setCodesOf(values, sql`${member.code} = ${named.code}`);
+  return sql`${cardPrinting.setCode} = ANY(ARRAY(${direct} UNION ${byName}))`;
 }
 
 export function anyPrintingInSetsNamedByCode(
@@ -143,7 +147,7 @@ function asRead(term: Term): Term {
 // named Planechase, not st:planechase. Then a game, set type or rarity.
 function printedIn(typed: Term): SQL {
   const term = asRead(typed);
-  const inSet = setsOf([term.value], sql`${member.code} = ${named.code}`);
+  const inSet = sql`${cardPrinting.setCode} = ANY(ARRAY(${setCodesOf([term.value], sql`${member.code} = ${named.code}`)}))`;
   const other = otherPlace(term);
   if (other === undefined) return inSet;
   return sql`CASE WHEN ${aSetNamed(term.value)} THEN ${inSet} ELSE ${other} END`;

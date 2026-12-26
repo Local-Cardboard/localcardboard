@@ -279,12 +279,14 @@ describe("art: and function:", () => {
         await fc.assert(
           fc.asyncProperty(known, async (term) => {
             const plan = await planOf(tx, sql`ANALYZE, TIMING off, SUMMARY off`, term);
-            // The innermost one, as art: also has one for a printing's own pictures.
-            const isList = (node: PlanNode) => node["Parent Relationship"] === "SubPlan";
-            const lists = plan.filter(
-              (node) => isList(node) && !nodesOf(node).slice(1).some(isList),
-            );
-            expect(lists.map((node) => node["Actual Loops"])).toEqual([1]);
+            // Each SubPlan or InitPlan for the tags' IDs and tagged items must run once,
+            // never once per printing.
+            const isList = (node: PlanNode) =>
+              node["Parent Relationship"] === "SubPlan" ||
+              node["Parent Relationship"] === "InitPlan";
+            const lists = plan.filter(isList);
+            expect(lists.length).toBeGreaterThan(0);
+            expect(lists.every((node) => node["Actual Loops"] === 1)).toBe(true);
             const [answer] = await onPostgres(tx, [`${term.word}:"${term.value}"`]);
             expect(answer).toEqual(finds(term.kind, term.value, new Set()));
           }),

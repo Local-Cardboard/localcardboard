@@ -23,13 +23,13 @@ import {
   BANNED,
   colourComparison,
   compared,
+  inList,
   LEGAL,
   legalityIn,
   MULTICOLOUR_AS_COUNT,
   numberValue,
   operator,
   RARITIES,
-  rarityPlace,
   RESTRICTED,
   valuesOf,
 } from "./sql-helpers";
@@ -273,8 +273,29 @@ function legalityCondition(term: Term, legalities: string[]): SQL {
 function rarityCondition(term: Term): SQL {
   const typed = term.value.toLowerCase();
   const wanted = RARITIES.findIndex((rarity) => rarity === typed || rarity[0] === typed);
-  const place = rarityPlace(sql`${cardPrinting.rarity}`);
-  return sql`coalesce(${place} ${operator(term.comparison)} ${wanted + 1}, false)`;
+  const matching = RARITIES.filter((_, index) => matchesRarity(index, term.comparison, wanted));
+  if (matching.length === 0) return sql`false`;
+  if (matching.length === 1) return sql`${cardPrinting.rarity} = ${matching[0]!}`;
+  return sql`${cardPrinting.rarity} IN (${inList(matching)})`;
+}
+
+function matchesRarity(index: number, comparison: Comparison, wanted: number): boolean {
+  if (wanted < 0) return false;
+  switch (comparison) {
+    case ":":
+    case "=":
+      return index === wanted;
+    case "!=":
+      return index !== wanted;
+    case "<":
+      return index < wanted;
+    case "<=":
+      return index <= wanted;
+    case ">":
+      return index > wanted;
+    case ">=":
+      return index >= wanted;
+  }
 }
 
 // A card without an EDHREC rank, a basic land among them, matches no comparison, so a

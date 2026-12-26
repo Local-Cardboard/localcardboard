@@ -18,22 +18,28 @@ export const tagWords: WordGroup = {
 
 function functionTagCondition(term: Term, context: SearchContext): SQL {
   const searched = searchedTags("function", term, context);
-  return sql`(${cardPrinting.oracleId} IN (SELECT ${tagging.oracleId} FROM ${tagging}
-    WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} = ANY(ARRAY(${searched})))) IS TRUE`;
+  if (context.narrowedByName || term.negated || context.underNegation || context.oneCard) {
+    return sql`(${cardPrinting.oracleId} IN (SELECT ${tagging.oracleId} FROM ${tagging}
+      WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} = ANY(ARRAY(${searched})))) IS TRUE`;
+  }
+  const oracles = sql`SELECT DISTINCT ${tagging.oracleId} FROM ${tagging}
+    WHERE ${tagging.oracleId} IS NOT NULL AND ${tagging.tagId} = ANY(ARRAY(${searched}))`;
+  return sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ANY(ARRAY(${oracles})))`;
 }
 
-// Each of the printing's pictures is looked up in one hashed list of the tags' pictures,
-// built once: IS TRUE keeps the IN a hashed list (as a join, Postgres walked the tags
-// again for every printing), and IS NOT NULL lets the list read the art taggings'
-// index. Finding the printings by ID instead read card_printing a second time.
-// ARRAY finds the tags' IDs once, before the list. With them as a second IN, a database
-// with no statistics on tag names expected too many pictures to hash and timed out
-// (LCB-343).
+// Positive art: terms probe card_printing_illustration_ids_idx with && against a
+// deduplicated array built once via tagging_art_idx. Negated, name-narrowed and one-card
+// searches keep the hashed IN check so each printing tests in O(1).
 function artTagCondition(term: Term, context: SearchContext): SQL {
   const searched = searchedTags("art", term, context);
-  return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
-    WHERE (picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
-      WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
+  if (context.narrowedByName || term.negated || context.underNegation || context.oneCard) {
+    return sql`EXISTS (SELECT FROM unnest(${cardPrinting.illustrationIds}) AS picture (id)
+      WHERE (picture.id IN (SELECT ${tagging.illustrationId} FROM ${tagging}
+        WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL)) IS TRUE)`;
+  }
+  const illustrations = sql`SELECT DISTINCT ${tagging.illustrationId} FROM ${tagging}
+    WHERE ${tagging.tagId} = ANY(ARRAY(${searched})) AND ${tagging.illustrationId} IS NOT NULL`;
+  return sql`${cardPrinting.illustrationIds} && ARRAY(${illustrations})`;
 }
 
 // The IDs of the tags a term searches: those it names and every tag under them, down
