@@ -22,7 +22,7 @@ import { rows, type Db } from "@/db/query";
 import { cardPrinting, finishes, type Finish } from "@/db/schema";
 import { saveSnapshot, SCRYFALL_STAGING, stagePrintings } from "@/db/scryfall";
 import { createStaging, insertRows, type Stager } from "@/db/staging";
-import { applyTags, TAG_STAGING } from "@/db/tags";
+import { applyTags, stageTags, TAG_STAGING } from "@/db/tags";
 import { MtgjsonTally } from "@/lib/mtgjson/csv";
 import { TYPE_CATALOGS, type TypeCatalogs } from "@/lib/scryfall/api";
 import { PrintingTally, processPrintingLine, type StagedPrinting } from "@/lib/scryfall/printings";
@@ -828,8 +828,7 @@ describe("saving a tag file", () => {
       await forgetLastSave(tx);
       await createStaging(tx, TAG_STAGING);
       lines.forEach((tag, index) => tally.count(tag, "tags", index + 1));
-      const staged = lines.map((tag) => [tag.id, JSON.stringify(tag)] as const);
-      await insertRows(tx, TAG_STAGING.tags, staged);
+      await stageTags((table, stagedRows) => insertRows(tx, table, stagedRows), lines);
       return applyTags(tx, { kind: "function", allowMissing: false, tally });
     };
     const held = (tx: Db) =>
@@ -893,8 +892,7 @@ describe("saving a tag file", () => {
     const save = async (tx: Db, tags: TagRead[]) => {
       await forgetLastSave(tx);
       await createStaging(tx, TAG_STAGING);
-      const staged = tags.map((tag) => [tag.id, JSON.stringify(tag)] as const);
-      await insertRows(tx, TAG_STAGING.tags, staged);
+      await stageTags((table, stagedRows) => insertRows(tx, table, stagedRows), tags);
       return applyTags(tx, { kind: "function", allowMissing: true, tally: new TagTally() });
     };
     const held = async (tx: Db) => {

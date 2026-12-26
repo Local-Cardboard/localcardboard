@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { escapeIdentifier, type Client } from "pg";
+import { Client, escapeIdentifier } from "pg";
 import { from as copyFrom } from "pg-copy-streams";
 import type { Db } from "./query";
 
@@ -49,6 +49,34 @@ export const drainRows: Stager = async (_table, rows) => {
   for await (const row of rows) void row;
 };
 
+export type CopyLines = (
+  table: string,
+  columns: readonly string[],
+  lines: Iterable<string> | AsyncIterable<string>,
+) => Promise<void>;
+
+export function copyText(client: Client): CopyLines {
+  return async (table, columns, lines) => {
+    const target = escapeIdentifier(table);
+    const columnList = columns.map(escapeIdentifier).join(", ");
+    const writable = client.query(copyFrom(`COPY ${target} (${columnList}) FROM STDIN`));
+    await pipeline(Readable.from(lines), writable);
+  };
+}
+
+// Extracts a streaming COPY writer when `db` is backed by a node-postgres Client
+// (including inside a Drizzle transaction on that client). Returns undefined for
+// postgres.js and PGlite, which fall back to driver-agnostic batched SQL writes.
+export function copyFor(db: Db): CopyLines | undefined {
+  const handle = db as unknown as { $client?: unknown; session?: { client?: unknown } };
+  const client = handle.session?.client ?? handle.$client;
+  return client instanceof Client ? copyText(client) : undefined;
+}
+
+export function copyEscapeValue(value: string): string {
+  return value.replace(/[\\\t\n\r]/g, copyEscape);
+}
+
 export function copyRows(client: Client): Stager {
   return async (table, rows) => {
     const target = escapeIdentifier(table.name);
@@ -59,31 +87,28 @@ export function copyRows(client: Client): Stager {
 }
 
 const COPY_CHUNK_BYTES = 64 * 1024;
-const COPY_SPECIAL = /[\\\t\n\r]/;
-const COPY_SPECIAL_GLOBAL = /[\\\t\n\r]/g;
+const COPY_NEEDS_ESCAPE = /[\\\t\n\r]/;
 
 // COPY's text format: tab between columns, newline between rows, backslash as its
 // escape character. Those three are escaped in each value, so any text arrives as
-// it was sent. Rows are batched into chunks so large loads avoid a stream push per row.
+// it was sent. Batch into ~64 KiB chunks so high-row streams (e.g. 522k taggings)
+// don't incur per-row Node stream push overhead.
 async function* copyLines(rows: StagingRows): AsyncGenerator<string> {
-  const lines: string[] = [];
-  let chars = 0;
+  let chunk = "";
   for await (const row of rows) {
     let line = "";
     for (let i = 0; i < row.length; i++) {
       if (i > 0) line += "\t";
       const text = String(row[i]);
-      line += COPY_SPECIAL.test(text) ? text.replace(COPY_SPECIAL_GLOBAL, copyEscape) : text;
+      line += COPY_NEEDS_ESCAPE.test(text) ? text.replace(/[\\\t\n\r]/g, copyEscape) : text;
     }
-    lines.push(line);
-    chars += line.length + 1;
-    if (chars >= COPY_CHUNK_BYTES) {
-      yield `${lines.join("\n")}\n`;
-      lines.length = 0;
-      chars = 0;
+    chunk += `${line}\n`;
+    if (chunk.length >= COPY_CHUNK_BYTES) {
+      yield chunk;
+      chunk = "";
     }
   }
-  if (lines.length > 0) yield `${lines.join("\n")}\n`;
+  if (chunk.length > 0) yield chunk;
 }
 
 function copyEscape(character: string): string {

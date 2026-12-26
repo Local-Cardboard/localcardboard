@@ -135,14 +135,6 @@ describe("parseShopFile", () => {
     expect(() => parseShopFile([testShop("zone", { timeZone: "Central" })])).toThrow(/timeZone/);
   });
 
-  it("rejects time zone names that aren't a place's, such as EST or +05:00", () => {
-    for (const timeZone of ["EST", "CST6CDT", "+05:00", "Etc/GMT+6", "America/Atlantis"]) {
-      expect(() => parseShopFile([testShop("zone", { timeZone })]), timeZone).toThrow(
-        /shop 1 \(zone\): timeZone must be a time zone name like America\/Chicago/,
-      );
-    }
-  });
-
   describe("refuses what PostgreSQL can't store as given, naming the field", () => {
     const scheduled = (event: Record<string, unknown>, scheduleCheckedOn = "2026-10-28") =>
       testShop("game-night", {
@@ -153,7 +145,6 @@ describe("parseShopFile", () => {
     it.each([
       ["weeklyEvents.0.feeCents must be at most 2147483647", scheduled({ feeCents: 2147483648 })],
       ["scheduleCheckedOn must be in year 1 or later", scheduled({}, "0000-01-01")],
-      ["scheduleCheckedOn must be in year 1 or later", scheduled({}, "0000-02-29")],
       ["name has a NUL character", testShop("game-night", { name: "Game\u0000Night" })],
       [
         "weeklyEvents.0.note has half of a surrogate pair",

@@ -159,11 +159,21 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     let (matching, in_stock) = (&found.matching[..], &found.in_stock[..]);
     let listed = if unstocked { matching } else { in_stock };
-    let (mut firsts, mut arts) = (Vec::new(), Vec::new());
+    let page_start = page.saturating_sub(1).saturating_mul(page_size);
+    let page_req = page_start..page_start.saturating_add(page_size);
+    let (mut firsts, mut arts, mut art_name_rows) = (Vec::new(), Vec::new(), None);
     let total;
     match unique {
         Unique::Cards => (firsts, total) = cards.runs.firsts(listed),
         Unique::Prints => total = bits::count(listed),
+        Unique::Art if order == Order::Name && !desc => {
+            let (rows, count) =
+                loaded
+                    .arts
+                    .by_name(c, cards, &pick, listed, in_stock, page_req.clone());
+            art_name_rows = Some(rows);
+            total = count;
+        }
         Unique::Art => {
             arts = one_of_each_art(q, &pick, listed, in_stock);
             total = arts.len();
@@ -186,8 +196,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Cards => loaded.lines_by_printing.of_card(c.p_card[i]),
         _ => lines_of(s, i),
     };
-    let page = page.saturating_sub(1).saturating_mul(page_size);
-    let page = page..page.saturating_add(page_size).min(total);
+    let page = page_req.start..page_req.end.min(total);
     let shown_for = move |first: usize| pick.card(cards, listed, in_stock, first);
     let sort = Sort {
         c,
@@ -210,6 +219,7 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         }
         Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
         Unique::Prints => sort.page(ones(listed), page, lowest),
+        Unique::Art if order == Order::Name && !desc => art_name_rows.unwrap_or_default(),
         Unique::Art if order == Order::ShopPrice => {
             sort.page(arts.into_iter(), page, lowest_by_art(q, &found, &area))
         }

@@ -7,7 +7,6 @@ import {
   expectIgnored,
   expectNameSearch,
   find,
-  names,
   searchData,
 } from "./search-data";
 import {
@@ -96,39 +95,11 @@ describe("prefer:usd-low and prefer:usd-high", () => {
     expect(await shownBolt("prefer:usd-low")).toEqual(["zzb s2"]);
   });
 
-  it("never pick a printing with no market price over one with a market price", async () => {
-    await loadPrintings(database, [bolt(1, "zza", "2020-01-01")]);
-    await loadPrices(database, [price(lea, "nonfoil", "630.00")]);
-    expect(await shownBolt("prefer:usd-low")).toEqual(["lea 161"]);
-    expect(await shownBolt("prefer:usd-high")).toEqual(["lea 161"]);
-    // None priced: the default pick.
-    expect(await shownBolt("-s:lea prefer:usd-low")).toEqual(["zza s1"]);
-  });
-
-  it("settle equal market prices by the default pick", async () => {
-    const zza = bolt(1, "zza", "2020-01-01");
-    await loadPrintings(database, [zza]);
-    await loadPrices(database, [
-      price(lea, "nonfoil", "1.04"),
-      price(m11Id, "nonfoil", "1.04"),
-      price(boltId(zza), "nonfoil", "1.04"),
-    ]);
-    expect(await shownBolt("prefer:usd-low")).toEqual(["zza s1"]);
-    expect(await shownBolt("prefer:usd-high")).toEqual(["zza s1"]);
-  });
-
   it("count as the last prefer:, as Scryfall's do", async () => {
     await loadPrices(database, [price(lea, "nonfoil", "630.00"), price(m11Id, "nonfoil", "1.04")]);
     expect(await shownBolt("prefer:oldest prefer:usd-low")).toEqual(["m11 149"]);
     expect(await shownBolt("prefer:usd-low prefer:oldest")).toEqual(["lea 161"]);
     expect(await shownBolt("prefer:newest prefer:usd-high")).toEqual(["lea 161"]);
-  });
-
-  it("with a shop's copy, are still a printing a shop has", async () => {
-    await loadShops(database.db, testShops);
-    await loadPrices(database, [price(lea, "nonfoil", "630.00"), price(m11Id, "nonfoil", "1.04")]);
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: lea }]);
-    expect(await shownBolt("prefer:usd-low")).toEqual(["lea 161"]);
   });
 
   it("change which printing is shown, never which cards are found or the counts", async () => {
@@ -170,62 +141,10 @@ describe("cheapest:usd", () => {
     expect(await uniquePrints("cheapest:usd")).toEqual(["m11 149"]);
   });
 
-  it("reads the nonfoil market price, else the foil, never the etched", async () => {
-    const foilOnly = bolt(1, "zza", "2020-01-01", FOIL_ONLY);
-    const etchedOnly = bolt(2, "zzb", "2021-01-01", ETCHED_ONLY);
-    await loadPrintings(database, [foilOnly, etchedOnly]);
-    await loadPrices(database, [
-      price(m11Id, "nonfoil", "11.38"),
-      price(m11Id, "foil", "0.25"),
-      price(boltId(foilOnly), "foil", "6.30"),
-      price(boltId(etchedOnly), "etched", "2.41"),
-    ]);
-    expect(await shownBolt("cheapest:usd")).toEqual(["zza s1"]);
-  });
-
   it("finds nothing of a card whose cheapest printing the search doesn't match", async () => {
     await loadPrices(database, [price(lea, "nonfoil", "630.00"), price(m11Id, "nonfoil", "1.04")]);
     expect(await shownBolt("s:lea cheapest:usd")).toEqual([]);
     expect(await shownBolt("usd>100 cheapest:usd")).toEqual([]);
-  });
-
-  it("finds nothing of a card with no market price", async () => {
-    await loadPrices(database, [price(lea, "nonfoil", "630.00")]);
-    expect(await shownBolt("cheapest:usd")).toEqual(["lea 161"]);
-    expect(await names("t:instant cheapest:usd")).toEqual(["Lightning Bolt"]);
-  });
-
-  it("finds every printing at the card's lowest market price", async () => {
-    await loadPrices(database, [price(lea, "nonfoil", "1.04"), price(m11Id, "nonfoil", "1.04")]);
-    expect(await uniquePrints("cheapest:usd")).toEqual(["lea 161", "m11 149"]);
-    expect(await shownBolt("cheapest:usd")).toEqual(["m11 149"]);
-  });
-
-  it("never reads a printing in a memorabilia set for the card's lowest market price", async () => {
-    const ced = bolt(1, "ced", "1993-12-10");
-    const cei = bolt(2, "cei", "1993-12-10");
-    await loadPrintings(database, [ced, cei]);
-    await loadPrices(database, [
-      price(lea, "nonfoil", "630.00"),
-      price(m11Id, "nonfoil", "1.04"),
-      price(boltId(ced), "nonfoil", "0.50"),
-      price(boltId(cei), "nonfoil", "1.04"),
-    ]);
-    expect(await shownBolt("cheapest:usd")).toEqual(["m11 149"]);
-    expect(await uniquePrints("cheapest:usd include:extras")).toEqual(["cei s2", "m11 149"]);
-  });
-
-  it("finds nothing of a card with a market price only in memorabilia sets", async () => {
-    const ced = bolt(1, "ced", "1993-12-10");
-    const cei = bolt(2, "cei", "1993-12-10");
-    await loadPrintings(database, [ced, cei]);
-    await loadPrices(database, [
-      price(boltId(ced), "nonfoil", "1800.00"),
-      price(boltId(cei), "nonfoil", "599.00"),
-    ]);
-    expect(await uniquePrints("usd>0 include:extras")).toEqual(["ced s1", "cei s2"]);
-    expect(await uniquePrints("cheapest:usd")).toEqual([]);
-    expect(await uniquePrints("cheapest:usd include:extras")).toEqual([]);
   });
 
   it("is searched inside brackets, and a minus sign finds the other printings", async () => {

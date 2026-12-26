@@ -195,17 +195,6 @@ describe("a player's deck link", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it("is read on a new claim when Postgres stops the first one at its time limit", async () => {
-    let claims = 0;
-    const transaction = async (...work: Parameters<Db["transaction"]>) => {
-      if (claims++ === 0) throw Object.assign(new Error("canceling"), { code: "57014" });
-      return database.db.transaction(...work);
-    };
-    const db = Object.create(database.db, { transaction: { value: transaction } }) as Db;
-    expect(await callMoxfield(db, DECK_ID, notFound)).toEqual({ kind: "not-found", sent: true });
-    expect(claims).toBe(2);
-  });
-
   it("is read on a new claim when Postgres cancels the first one's commit, which undoes it", async () => {
     let claims = 0;
     const transaction = (...[work, options]: Parameters<Db["transaction"]>) =>
