@@ -11,14 +11,16 @@ REPO = "Local-Cardboard/localcardboard"
 BASE = f"https://github.com/{REPO}"
 AUDITS = ("Audit dependencies", "Rust advisories (warning)")
 WEB_STEPS = ("Web lint", "Web typecheck", "Web test", "Web build")
+# Names from before these steps blocked merges. Older runs still have them.
 LEGACY_WEB_STEPS = tuple(f"{name} (warning)" for name in WEB_STEPS)
+LEGACY_STEPS = (*LEGACY_WEB_STEPS, "Search daemon (warning)")
 CI_JOBS = {
     "Checks": (
         "Show live main CI", "Lint", "Typecheck", "Build", "Guide references (warning)",
         "Secret scan (warning)", "Dev updater ShellCheck (warning)",
         *WEB_STEPS, *LEGACY_WEB_STEPS, *AUDITS,
     ),
-    "Search daemon": ("Search daemon (warning)",),
+    "Search daemon": ("Search daemon", "Search daemon (warning)"),
     **{
         f"Tests ({shard} of 4)": ("Build the search daemon (warning)", "Test")
         for shard in (1, 2, 3, 4)
@@ -165,7 +167,7 @@ def actions(api, start, end, clock=time.monotonic):
             yield f"| **{name}** | {counts(matches)} |"
             for step in steps:
                 observed = [s for j in matches for s in j.get("steps") or [] if s["name"] == step]
-                if step in LEGACY_WEB_STEPS and not observed:
+                if step in LEGACY_STEPS and not observed:
                     continue
                 yield f"| {step} | {counts(observed)} |"
         yield ""
