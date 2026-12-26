@@ -494,6 +494,13 @@ export function printingListingsJson(printing: SQL, shops: SQL): SQL {
     WHERE line.scryfall_id = ${printing} AND line.in_stock)`;
 }
 
+// How many of these shops have one printing in stock, without building or sorting its listings.
+export function printingShopCount(printing: SQL, shops: SQL): SQL {
+  return sql`(SELECT count(DISTINCT line.shop_id)::int
+    FROM ${stockLine} AS line JOIN ${shops} AS counted ON counted.id = line.shop_id
+    WHERE line.scryfall_id = ${printing} AND line.in_stock)`;
+}
+
 // @internal Tests read all printings of a card. The card routes request stock for one printing.
 export async function cardStock(
   db: Db,

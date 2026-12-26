@@ -3,6 +3,15 @@
 import Link from "next/link";
 import type { ReactNode, RefObject } from "react";
 
+let warmed = false;
+const warmModal = () => {
+  if (warmed) return;
+  warmed = true;
+  void import("../card-modal").catch(() => {
+    warmed = false;
+  });
+};
+
 /**
  * Opens the card modal over the page. Only the address changes, so the search behind it isn't run
  * again. The modal reads `fromResults` to know that closing can go back, and shows `picture` until
@@ -22,6 +31,8 @@ export function CardLink({
     <Link
       href={href}
       prefetch={false}
+      onPointerEnter={warmModal}
+      onFocus={warmModal}
       onNavigate={(event) => {
         event.preventDefault();
         const tile = image?.current;

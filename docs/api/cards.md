@@ -12,6 +12,7 @@ Open a card with the `cardKey` from suggestions or search. Both endpoints below 
 | --- | --- |
 | `printing` | The printing to select. Card endpoint only. |
 | `pageSize` | Printings per page, from 1 to 48. The default is 24. |
+| `printingListings` | `all` (default) includes each printing's `listings`; `none` leaves them empty while keeping `shopCount` and the selected printing's `shops`. |
 | `cursor` | The `nextCursor` from the last page. |
 | `place`, `miles` | A [search area](README.md#choose-a-search-area). |
 | `q`, `shop`, `price` | A [price check](#open-a-picture-or-a-shop-price). Card endpoint only. |
@@ -121,7 +122,7 @@ For other errors, see [refusals](README.md#refusals).
 
 ## Response sizes
 
-`pageSize` only limits `printings`. A response always includes every listing for the selected printing and for each printing on the page, and every match in a price check. Ask for compressed replies. In a test with 16 shops and 3,216 listings on a page of 48 printings, compression cut the response from 444 KB to 25 KB.
+`pageSize` only limits `printings`. By default, a response includes every listing for the selected printing and for each printing on the page, and every match in a price check. Clients that don't filter other printings can send `printingListings=none` to leave `printings[].listings` empty while keeping exact `shopCount` and the selected printing's `shops`. Ask for compressed replies. In a test with 16 shops and 3,216 listings on a page of 48 printings, compression cut the response from 444 KB to 25 KB.
 
 ## Price check examples
 

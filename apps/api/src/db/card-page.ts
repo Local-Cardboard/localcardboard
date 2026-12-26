@@ -22,6 +22,7 @@ import { cardKey, isCardImage, isOfCard, isShown, isShownImage } from "./shown-p
 import {
   cardStockRows,
   printingListingsJson,
+  printingShopCount,
   stockedPrintings,
   stockArrivals,
   stockCoverage,
@@ -29,12 +30,14 @@ import {
 } from "./stock";
 
 export type CardSubject = { cardKey: string; printingId?: string } | { printingId: string };
+export type PrintingListingsOption = "all" | "none";
 
 interface PageOptions {
   area?: Area;
   offer?: OfferSelection & { plans: OfferPlans };
   cursor: string | null;
   pageSize: number;
+  printingListings?: PrintingListingsOption;
   now: Date;
 }
 
@@ -52,14 +55,18 @@ interface PageRow {
 }
 
 type ListingRow = Omit<PrintingListing, "madeUp"> & { madeUp: boolean };
-type SummaryRow = Omit<PrintingSummary, "shopCount" | "listings"> & { listings: ListingRow[] };
+type SummaryRow = Omit<PrintingSummary, "shopCount" | "listings"> &
+  ({ listings: ListingRow[]; shopCount?: undefined } | { shopCount: number; listings?: undefined });
 
-function summaryOf({ thumbnail, listings, ...printing }: SummaryRow): PrintingSummary {
+function summaryOf({ thumbnail, listings, shopCount, ...printing }: SummaryRow): PrintingSummary {
   return {
     ...printing,
     thumbnail: isCardImage(thumbnail) ? thumbnail : null,
-    shopCount: new Set(listings.map((listing) => listing.shop)).size,
-    listings: listings.map(({ madeUp, ...listing }) => ({ ...listing, ...(madeUp && { madeUp }) })),
+    shopCount: shopCount ?? new Set(listings.map((listing) => listing.shop)).size,
+    listings: (listings ?? []).map(({ madeUp, ...listing }) => ({
+      ...listing,
+      ...(madeUp && { madeUp }),
+    })),
   };
 }
 
@@ -110,7 +117,7 @@ export const NOT_FOUND = {
 export async function readCardPage(
   db: Db,
   subject: CardSubject,
-  { area, cursor, pageSize, now, offer }: PageOptions,
+  { area, cursor, pageSize, printingListings = "all", now, offer }: PageOptions,
 ): Promise<CardResponse> {
   const key =
     "cardKey" in subject
@@ -134,6 +141,10 @@ export async function readCardPage(
   const listed = sql`listed`;
   const stock = cardStockRows(sql`${cardPrinting.scryfallId} = ${selected}`, listed);
   const matches = offer ? sql`${offerMatches(offer, key, selected)} AS matches,` : sql``;
+  const printingStock =
+    printingListings === "none"
+      ? sql`'shopCount', ${printingShopCount(sql`p.scryfall_id`, listed)}`
+      : sql`'listings', ${printingListingsJson(sql`p.scryfall_id`, listed)}`;
   const cardPage = sql`
       WITH candidates AS (
         SELECT ${cardKey} AS card_key, ${cardPrinting.name} AS name,
@@ -165,7 +176,7 @@ export async function readCardPage(
         )), '[]'::json) FROM listed JOIN ${shop} ON ${shop.id} = listed.id) AS schedules,
         (SELECT COALESCE(json_agg(copies), '[]'::json) FROM (${stock}) copies) AS lines,
         (SELECT COALESCE(json_agg(json_build_object(
-          'listings', ${printingListingsJson(sql`p.scryfall_id`, listed)},
+          ${printingStock},
           'scryfallId', p.scryfall_id, 'setCode', p.set_code, 'setName', p.data->>'set_name',
           'setSymbol', ${setSymbolPath(sql`p.set_id`)},
           'collectorNumber', p.collector_number,
