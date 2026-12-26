@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readCardDetails } from "@/db/card-details";
-import { findWrittenCards } from "@/db/written-cards";
+import { refreshCardNames } from "@/db/card-names";
+import { findWrittenCards, writtenCards } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
 import {
   openTestDatabase,
@@ -585,5 +587,68 @@ describe("an entry's name", () => {
       card("A-Lightning Bolt", "name", aLightningBolt, null),
     );
     expect(await found({ name: "A-Not A Card" })).toEqual({ found: "none" });
+  });
+});
+
+describe("a deck list's entries", () => {
+  it("matches card_name_index identically to card_printing across all name edge cases", async () => {
+    const plusMace = editedLine(shock, 370, { name: "+2 Mace", oracle_id: syntheticId(371) });
+    const blank = editedLine(shock, 372, {
+      name: "_____",
+      oracle_id: syntheticId(373),
+      set: "unh",
+      collector_number: "23",
+    });
+    const jinnie = JSON.parse(fixtureLine(ids.reversible)) as { card_faces: object[] };
+    const [front, back] = jinnie.card_faces;
+    const twoSided = editedLine(fixtureLine(ids.reversible), 374, {
+      card_faces: [front, { ...back, oracle_id: syntheticId(375) }],
+    });
+    await loadPrintings(database, [plusMace, blank, twoSided]);
+
+    const entries = [
+      entry({ name: "Shock" }),
+      entry({ name: "Lightning Bolt" }),
+      entry({ name: "Ice" }),
+      entry({ name: "Fire/Ice" }),
+      entry({ name: "Lim-Dûl's Hex" }),
+      entry({ name: "+2 Mace" }),
+      entry({ name: "2 Mace" }),
+      entry({ name: "Ligĥtniŋ::BøLT" }),
+      entry({ name: "_____" }),
+      entry({ name: "_____", setCode: "unh", collectorNumber: "23" }),
+      entry({ name: "All in Good Time" }),
+      entry({ name: "All in Good Time", section: "schemes" }),
+      entry({ name: "Gifts Given" }),
+      entry({ name: "Gifts Given", section: "tokens" }),
+      entry({ name: "Rules Lawyer" }),
+      entry({ name: "The Superlatorium", section: "attractions" }),
+      entry({ name: "The Superlatorium", section: "attractions", setCode: "zzz" }),
+      entry({ name: "Mechagodzilla, the Weapon" }),
+      entry({ name: "Dracula, Lord of Bats" }),
+      entry({ name: "A-Shock" }),
+      entry({ name: "A-Lightning Bolt" }),
+      entry({ name: "Jinnie Fay, Jetmir's Second // Jinnie Fay, Jetmir's Second" }),
+      entry({ name: "Not A Card" }),
+    ];
+
+    const withoutIndex = await findWrittenCards(database.db, entries);
+    await refreshCardNames(database.db);
+    const withIndex = await findWrittenCards(database.db, entries);
+    expect(withIndex).toEqual(withoutIndex);
+  });
+
+  it("skips the short_flavor scan when a deck has Scryfall IDs and misses but no short names", async () => {
+    const entries = [
+      entry({ name: "Shock", scryfallId: printingId("Shock") }),
+      entry({ name: "Not A Card At All" }),
+    ];
+    const [explained] = await database.rows<{ "QUERY PLAN": unknown }>(
+      sql`EXPLAIN (ANALYZE, FORMAT JSON) ${writtenCards(entries)}`,
+    );
+    const planText = JSON.stringify(explained!["QUERY PLAN"]);
+    expect(planText).toContain('"Subplan Name":"CTE short_flavor"');
+    const match = /"Subplan Name":"CTE short_flavor"[^}]*"Actual Loops":(\d+)/.exec(planText);
+    expect(match?.[1]).toBe("0");
   });
 });

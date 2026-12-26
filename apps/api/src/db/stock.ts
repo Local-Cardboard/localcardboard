@@ -357,20 +357,35 @@ async function firstRefusedInputs(
 export const MADE_UP_SOURCE = "made-up";
 
 function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
-  return sql`WITH line AS MATERIALIZED (
+  return sql`WITH target_printings AS MATERIALIZED (
+      SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${cardKey} AS card_key,
+        ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number
+      FROM ${cardPrinting}
+      WHERE ${isShown} AND ${printings}
+    ),
+    printing_ids AS MATERIALIZED (
+      SELECT array_agg(scryfall_id ORDER BY scryfall_id) AS ids FROM target_printings
+    ),
+    counted_shops AS MATERIALIZED (
+      SELECT * FROM ${counted} AS counted
+    )
+    SELECT ${columns}
+    FROM printing_ids
+    CROSS JOIN counted_shops AS counted
+    CROSS JOIN LATERAL (
       SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
         ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
         ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
         ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
         ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
-        ${cardKey} AS card_key, ${cardPrinting.setCode} AS set_code,
-        ${cardPrinting.collectorNumber} AS collector_number
-      FROM ${cardPrinting}
-      JOIN ${stockLine} ON ${stockLine.scryfallId} = ${cardPrinting.scryfallId}
-      WHERE ${stockLine.inStock} AND ${isShown} AND ${printings}
-    )
-    SELECT ${columns}
-    FROM line JOIN ${counted} AS counted ON counted.id = line.shop_id`;
+        p.card_key, p.set_code, p.collector_number
+      FROM ${stockLine}
+      JOIN target_printings AS p ON p.scryfall_id = ${stockLine.scryfallId}
+      WHERE printing_ids.ids IS NOT NULL
+        AND ${stockLine.shopId} = counted.id
+        AND ${stockLine.inStock}
+        AND ${stockLine.scryfallId} = ANY(printing_ids.ids)
+    ) AS line`;
 }
 
 function hasArrival(shopId: SQLWrapper): SQL {
@@ -553,16 +568,20 @@ export async function cardsStock(
   return stock.read(found!.stock);
 }
 
-export function cardsStockJson(
-  cardKeys: SQL,
+// `column` is the stock_line column the deck's uuid array names: card_key for any printing of
+// each card, scryfall_id for exactly the named printings.
+function deckStockJson(
+  column: "card_key" | "scryfall_id",
+  ids: SQL,
   { area, most = MOST_CARDS_STOCK_LINES }: { area?: Area; most?: number } = {},
 ): { json: SQL; read: (json: string) => CardsStock } {
   // Order counted shops first, then probe each shop's in-stock listings directly by
-  // (shop_id, card_key) via LATERAL so LIMIT stops after `most + 1` rows without scanning
-  // remaining shops or fanning out each card key across all of its printings.
+  // (shop_id, card_key) or (shop_id, scryfall_id) via LATERAL so LIMIT stops after `most + 1`
+  // rows without scanning remaining shops or fanning out each card key across all of its
+  // printings.
   const json = sql`(
     WITH keys AS MATERIALIZED (
-      SELECT ${cardKeys} AS list
+      SELECT ${ids} AS list
     ),
     counted AS (
       SELECT id, slug, distance_miles
@@ -585,7 +604,7 @@ export function cardsStockJson(
         FROM ${stockLine} AS line
         JOIN ${cardPrinting} ON ${cardPrinting.scryfallId} = line.scryfall_id
         WHERE line.shop_id = counted.id
-          AND line.card_key = ANY((SELECT list FROM keys)::uuid[])
+          AND line.${sql.raw(column)} = ANY((SELECT list FROM keys)::uuid[])
           AND line.in_stock
           AND ${isShown}
         ORDER BY ${cardPrinting.setCode}, ${cardPrinting.collectorNumber},
@@ -629,6 +648,21 @@ export function cardsStockJson(
     return { copies, firstShopLeftOut: cut ?? null };
   };
   return { json, read };
+}
+
+export function cardsStockJson(
+  cardKeys: SQL,
+  options: { area?: Area; most?: number } = {},
+): { json: SQL; read: (json: string) => CardsStock } {
+  return deckStockJson("card_key", cardKeys, options);
+}
+
+// Only the named printings' listings, for a deck check that counts exact printings.
+export function printingsStockJson(
+  printingIds: SQL,
+  options: { area?: Area; most?: number } = {},
+): { json: SQL; read: (json: string) => CardsStock } {
+  return deckStockJson("scryfall_id", printingIds, options);
 }
 
 export type NoStockYet = { noStockYet: boolean };
