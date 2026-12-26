@@ -39,6 +39,15 @@ impl Runs {
         self.firsts(rows).1
     }
 
+    /// Every row of each run that `rows` touches.
+    pub fn expand(&self, rows: &[u64]) -> Vec<u64> {
+        if self.first.is_empty() {
+            return Vec::new();
+        }
+        let packed = bits::pack_runs(rows, &self.first, &self.last);
+        bits::fill_runs(&packed, &self.first, &self.last)
+    }
+
     /// The first row of the run holding `row`.
     pub fn start(&self, row: usize) -> usize {
         let mut w = row / 64;

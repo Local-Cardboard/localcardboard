@@ -26,9 +26,11 @@
 //! it could find more. A back reference where that may matter is refused as too complex.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt::Write;
+use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
 
 use fancy_regex::CompileError::{DfaBuildError, InnerError};
@@ -142,6 +144,186 @@ pub fn lowering_to(c: char) -> impl Iterator<Item = char> {
     itself.into_iter().chain(others.map(|&(other, _)| other))
 }
 
+/// Conservative requirement on an ASCII-alphanumeric word in `CardIndex::Oracle`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WordMatch {
+    Exact(Vec<u8>),
+    Prefix(Vec<u8>),
+    Suffix(Vec<u8>),
+    Contains(Vec<u8>),
+}
+
+impl WordMatch {
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            WordMatch::Exact(b)
+            | WordMatch::Prefix(b)
+            | WordMatch::Suffix(b)
+            | WordMatch::Contains(b) => b,
+        }
+    }
+
+    fn downgrade_edge(self) -> WordMatch {
+        match self {
+            WordMatch::Exact(b) => WordMatch::Exact(b),
+            WordMatch::Prefix(b) | WordMatch::Suffix(b) | WordMatch::Contains(b) => {
+                WordMatch::Contains(b)
+            }
+        }
+    }
+
+    fn strength_key(&self) -> (u8, usize) {
+        let kind = match self {
+            WordMatch::Exact(_) => 0,
+            WordMatch::Prefix(_) => 1,
+            WordMatch::Suffix(_) => 2,
+            WordMatch::Contains(_) => 3,
+        };
+        (kind, usize::MAX - self.bytes().len())
+    }
+}
+
+/// Conjunction (AND) of disjunctions (OR) of required oracle word matches.
+/// Empty `clauses` means no restriction (always satisfied).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OracleReq {
+    pub clauses: Vec<Vec<WordMatch>>,
+}
+
+const MAX_REQ_CLAUSES: usize = 8;
+const MAX_OR_TERMS: usize = 16;
+
+impl OracleReq {
+    pub fn is_empty(&self) -> bool {
+        self.clauses.is_empty()
+    }
+
+    fn push_clause(&mut self, mut clause: Vec<WordMatch>) {
+        if clause.is_empty() || clause.len() > MAX_OR_TERMS {
+            return;
+        }
+        clause.sort();
+        clause.dedup();
+        if self.clauses.contains(&clause) {
+            return;
+        }
+        if self.clauses.len() < MAX_REQ_CLAUSES {
+            self.clauses.push(clause);
+        }
+    }
+
+    fn and_with(&mut self, other: OracleReq) {
+        for clause in other.clauses {
+            self.push_clause(clause);
+        }
+    }
+
+    fn best_clause(&self) -> Option<&[WordMatch]> {
+        self.clauses
+            .iter()
+            .min_by_key(|c| {
+                let worst = c.iter().map(WordMatch::strength_key).max();
+                (c.len(), worst)
+            })
+            .map(Vec::as_slice)
+    }
+
+    fn or_all(branches: &[OracleReq]) -> OracleReq {
+        if branches.is_empty() || branches.iter().any(OracleReq::is_empty) {
+            return OracleReq::default();
+        }
+        if branches.len() == 1 {
+            return branches[0].clone();
+        }
+        let mut combined = Vec::new();
+        for branch in branches {
+            let Some(best) = branch.best_clause() else {
+                return OracleReq::default();
+            };
+            combined.extend(best.iter().cloned());
+            if combined.len() > MAX_OR_TERMS {
+                return OracleReq::default();
+            }
+        }
+        let mut out = OracleReq::default();
+        out.push_clause(combined);
+        out
+    }
+
+    fn downgrade_edges(mut self) -> OracleReq {
+        for clause in &mut self.clauses {
+            for word in clause.iter_mut() {
+                let taken = std::mem::replace(word, WordMatch::Contains(Vec::new()));
+                *word = taken.downgrade_edge();
+            }
+            clause.sort();
+            clause.dedup();
+        }
+        self
+    }
+
+    /// Extracts required oracle word tokens from a lowered `Ilike` literal string.
+    pub fn from_ilike(needle: &str) -> OracleReq {
+        let mut req = OracleReq::default();
+        let bytes = needle.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if !bytes[i].is_ascii_alphanumeric() {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            let left_delim = start > 0;
+            let right_delim = i < bytes.len();
+            let tok = bytes[start..i].to_vec();
+            let wm = match (left_delim, right_delim) {
+                (true, true) => WordMatch::Exact(tok),
+                (true, false) => WordMatch::Prefix(tok),
+                (false, true) => WordMatch::Suffix(tok),
+                (false, false) => WordMatch::Contains(tok),
+            };
+            req.push_clause(vec![wm]);
+        }
+        req
+    }
+}
+
+/// Conservative constraint on the first ASCII byte(s) of any matching string, when every
+/// branch of a pattern is anchored at the start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartPrefix {
+    /// True if any branch used multiline `^` (only valid on strings with no `\n`).
+    pub line_anchor: bool,
+    /// Optional 1..=8 byte ASCII prefix and whether case-insensitive.
+    pub prefix: Option<(Vec<u8>, bool)>,
+    /// Allowed ASCII first bytes (bits 0..128); no byte >= 128 can start a match.
+    pub first_bytes: [u64; 2],
+}
+
+fn set_ascii_bit(bits: &mut [u64; 2], b: u8) {
+    if b < 128 {
+        bits[(b >> 6) as usize] |= 1u64 << (b & 63);
+    }
+}
+
+fn ascii_char_bits(b: u8, icase: bool) -> [u64; 2] {
+    let mut bits = [0u64; 2];
+    if icase && b.is_ascii_alphabetic() {
+        set_ascii_bit(&mut bits, b.to_ascii_lowercase());
+        set_ascii_bit(&mut bits, b.to_ascii_uppercase());
+    } else {
+        set_ascii_bit(&mut bits, b);
+    }
+    bits
+}
+
+fn union_bits(a: [u64; 2], b: [u64; 2]) -> [u64; 2] {
+    [a[0] | b[0], a[1] | b[1]]
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Translated {
     pub source: String,
@@ -149,6 +331,8 @@ pub struct Translated {
     pub linear_words: Option<String>,
     pub literal: Option<String>,
     pub pure: bool,
+    pub oracle_req: OracleReq,
+    pub start_prefix: Option<StartPrefix>,
     /// How many characters, constraints, groups and branches the pattern has with its repeats
     /// written out.
     items: u32,
@@ -208,18 +392,21 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         }
         parser.at = close + 1;
     }
-    if quoted {
+    let (oracle_req, start_prefix) = if quoted {
         for &c in &chars[parser.at..] {
             parser.char(c);
         }
+        let lowered: String = chars[parser.at..].iter().copied().map(lower).collect();
+        (OracleReq::from_ilike(&lowered), None)
     } else {
-        let (width, _) = parser.alternation()?;
+        let alt = parser.alternation()?;
         if parser.at < chars.len() {
             return Err(PARENS);
         }
         // With a back reference, PostgreSQL can miss an empty match at the end of a text.
-        parser.unsure |= parser.back_references > 0 && width.least == 0;
-    }
+        parser.unsure |= parser.back_references > 0 && alt.width.least == 0;
+        (alt.oracle_req, alt.start_prefix)
+    };
     if parser.unsure {
         return Err(COMPLEX);
     }
@@ -233,6 +420,8 @@ pub fn translate(pattern: &str, icase: bool) -> Result<Translated, Problem> {
         linear_words,
         literal,
         pure,
+        oracle_req,
+        start_prefix,
         items,
     })
 }
@@ -385,6 +574,111 @@ struct Parser<'p> {
     literal: Literal,
 }
 
+enum AtomHint {
+    Alnum {
+        raw: u8,
+        lower: u8,
+    },
+    DelimAscii(u8),
+    DelimChar,
+    StartAnchor {
+        line: bool,
+    },
+    EndAnchor,
+    LeftBoundary,
+    RightBoundary,
+    WordBoundary,
+    AsciiClass([u64; 2]),
+    Sub {
+        req: OracleReq,
+        first_bytes: Option<[u64; 2]>,
+    },
+    Other,
+}
+
+struct AltResult {
+    width: Width,
+    settled: bool,
+    oracle_req: OracleReq,
+    start_prefix: Option<StartPrefix>,
+    first_bytes: Option<[u64; 2]>,
+}
+
+enum AnchorState {
+    BeforeAnchor,
+    Anchored {
+        line_anchor: bool,
+    },
+    Prefix {
+        line_anchor: bool,
+        bytes: Vec<u8>,
+        icase: bool,
+        open: bool,
+    },
+    FirstSet {
+        line_anchor: bool,
+        bits: [u64; 2],
+    },
+    None,
+}
+
+impl AnchorState {
+    fn into_start_prefix(self) -> Option<StartPrefix> {
+        match self {
+            AnchorState::Prefix {
+                line_anchor,
+                bytes,
+                icase,
+                ..
+            } if !bytes.is_empty() => Some(StartPrefix {
+                line_anchor,
+                first_bytes: ascii_char_bits(bytes[0], icase),
+                prefix: Some((bytes, icase)),
+            }),
+            AnchorState::FirstSet { line_anchor, bits } if bits != [0, 0] => Some(StartPrefix {
+                line_anchor,
+                prefix: None,
+                first_bytes: bits,
+            }),
+            _ => None,
+        }
+    }
+}
+
+fn hint_for_char(c: char) -> AtomHint {
+    if c.is_ascii_alphanumeric() {
+        let raw = c as u8;
+        AtomHint::Alnum {
+            raw,
+            lower: raw.to_ascii_lowercase(),
+        }
+    } else if c.is_ascii() {
+        AtomHint::DelimAscii(c as u8)
+    } else {
+        AtomHint::Other
+    }
+}
+
+fn flush_oracle_run(
+    req: &mut OracleReq,
+    run: &mut Vec<u8>,
+    left_delim: &mut bool,
+    right_delim: bool,
+) {
+    if run.is_empty() {
+        return;
+    }
+    let tok = std::mem::take(run);
+    let wm = match (*left_delim, right_delim) {
+        (true, true) => WordMatch::Exact(tok),
+        (true, false) => WordMatch::Prefix(tok),
+        (false, true) => WordMatch::Suffix(tok),
+        (false, false) => WordMatch::Contains(tok),
+    };
+    *left_delim = false;
+    req.push_clause(vec![wm]);
+}
+
 impl Parser<'_> {
     fn peek(&self) -> Option<char> {
         self.chars.get(self.at).copied()
@@ -422,9 +716,14 @@ impl Parser<'_> {
 
     /// Reads branches up to the end of the group they're in. Gives their width, and whether
     /// the text they match settles what each of their items matches.
-    fn alternation(&mut self) -> Result<(Width, bool), Problem> {
+    fn alternation(&mut self) -> Result<AltResult, Problem> {
         let first = self.groups.len();
-        let (mut width, mut settled) = self.branch()?;
+        let first_branch = self.branch()?;
+        let mut width = first_branch.width;
+        let mut settled = first_branch.settled;
+        let mut branch_reqs = vec![first_branch.oracle_req];
+        let mut start_prefix = first_branch.start_prefix;
+        let mut first_bytes = first_branch.first_bytes;
         while self.peek() == Some('|') {
             self.at += 1;
             self.out.push('|');
@@ -437,17 +736,44 @@ impl Parser<'_> {
                     group.holds = Holds::MaybeNothing;
                 }
             }
-            width = width.or(self.branch()?.0);
+            let next = self.branch()?;
+            width = width.or(next.width);
             settled = false;
+            branch_reqs.push(next.oracle_req);
+            start_prefix = match (start_prefix, next.start_prefix) {
+                (Some(a), Some(b)) => Some(StartPrefix {
+                    line_anchor: a.line_anchor || b.line_anchor,
+                    prefix: None,
+                    first_bytes: union_bits(a.first_bytes, b.first_bytes),
+                }),
+                _ => None,
+            };
+            first_bytes = match (first_bytes, next.first_bytes) {
+                (Some(a), Some(b)) => Some(union_bits(a, b)),
+                _ => None,
+            };
         }
-        Ok((width, settled))
+        Ok(AltResult {
+            width,
+            settled,
+            oracle_req: OracleReq::or_all(&branch_reqs),
+            start_prefix,
+            first_bytes,
+        })
     }
 
-    fn branch(&mut self) -> Result<(Width, bool), Problem> {
+    fn branch(&mut self) -> Result<AltResult, Problem> {
         let mut width = Width::NONE;
         let mut varied = 0;
         let from = self.out.len();
         self.items = self.items.saturating_add(1);
+        let mut oracle_req = OracleReq::default();
+        let mut run = Vec::new();
+        let mut run_left_delim = false;
+        let mut prev_delim = false;
+        let mut anchor = AnchorState::BeforeAnchor;
+        // None => undecided (no consuming atom yet), Some(None) => unconstrained, Some(Some(bits)) => ASCII first bytes.
+        let mut first_bytes: Option<Option<[u64; 2]>> = None;
         loop {
             self.skip_comments();
             match self.peek() {
@@ -456,7 +782,14 @@ impl Parser<'_> {
                     if self.out.len() == from {
                         self.out.push_str(NOTHING);
                     }
-                    return Ok((width, varied < 2));
+                    flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, false);
+                    return Ok(AltResult {
+                        width,
+                        settled: varied < 2,
+                        oracle_req,
+                        start_prefix: anchor.into_start_prefix(),
+                        first_bytes: first_bytes.flatten(),
+                    });
                 }
                 _ => {}
             }
@@ -470,23 +803,207 @@ impl Parser<'_> {
                 items: self.items,
             };
             self.items = self.items.saturating_add(1);
-            let Atom::Item {
-                width: mut item,
-                names,
-            } = self.atom()?
-            else {
-                continue;
+            let (atom, hint) = self.atom()?;
+            let (is_constraint, low, high) = match atom {
+                Atom::Constraint => (true, 1u32, 1u32),
+                Atom::Item {
+                    width: mut item,
+                    names,
+                } => {
+                    self.skip_comments();
+                    // A back reference that doesn't repeat is as long as its group, so it leaves no
+                    // more ways to split the text.
+                    let mut follows_group = names.is_some();
+                    let (low, high) = if self.quantifier_here() {
+                        let (w, low, high) = self.quantifier(item, &start, names)?;
+                        item = w;
+                        follows_group = false;
+                        (low, high)
+                    } else {
+                        (1, 1)
+                    };
+                    width = width.then(item);
+                    varied += usize::from(!item.is_fixed() && !follows_group);
+                    (false, low, high)
+                }
             };
-            self.skip_comments();
-            // A back reference that doesn't repeat is as long as its group, so it leaves no
-            // more ways to split the text.
-            let mut follows_group = names.is_some();
-            if self.quantifier_here() {
-                item = self.quantifier(item, &start, names)?;
-                follows_group = false;
+
+            // Update StartPrefix & unanchored first_bytes.
+            if is_constraint {
+                match hint {
+                    AtomHint::StartAnchor { line } => match &mut anchor {
+                        AnchorState::BeforeAnchor => {
+                            anchor = AnchorState::Anchored { line_anchor: line };
+                        }
+                        AnchorState::Anchored { line_anchor } => {
+                            *line_anchor &= line;
+                        }
+                        AnchorState::Prefix { open, .. } => *open = false,
+                        _ => {}
+                    },
+                    AtomHint::EndAnchor => match &mut anchor {
+                        AnchorState::BeforeAnchor | AnchorState::Anchored { .. } => {
+                            anchor = AnchorState::None;
+                        }
+                        AnchorState::Prefix { open, .. } => *open = false,
+                        _ => {}
+                    },
+                    _ => {
+                        if let AnchorState::Prefix { open, .. } = &mut anchor {
+                            *open = false;
+                        }
+                    }
+                }
+            } else {
+                let atom_first = if low == 0 {
+                    None
+                } else {
+                    match &hint {
+                        AtomHint::Alnum { raw, .. } => Some(ascii_char_bits(*raw, self.icase)),
+                        AtomHint::DelimAscii(b) => Some(ascii_char_bits(*b, false)),
+                        AtomHint::AsciiClass(bits) if *bits != [0, 0] => Some(*bits),
+                        AtomHint::Sub {
+                            first_bytes: Some(bits),
+                            ..
+                        } => Some(*bits),
+                        _ => None,
+                    }
+                };
+                if first_bytes.is_none() {
+                    first_bytes = Some(atom_first);
+                }
+                match &mut anchor {
+                    AnchorState::BeforeAnchor => {
+                        anchor = AnchorState::None;
+                    }
+                    AnchorState::Anchored { line_anchor } => {
+                        let la = *line_anchor;
+                        if low == 0 {
+                            anchor = AnchorState::None;
+                        } else {
+                            anchor = match &hint {
+                                AtomHint::Alnum { raw, .. } => AnchorState::Prefix {
+                                    line_anchor: la,
+                                    bytes: vec![*raw],
+                                    icase: self.icase,
+                                    open: high == 1,
+                                },
+                                AtomHint::DelimAscii(b) => AnchorState::Prefix {
+                                    line_anchor: la,
+                                    bytes: vec![*b],
+                                    icase: self.icase,
+                                    open: high == 1,
+                                },
+                                AtomHint::AsciiClass(bits) if *bits != [0, 0] => {
+                                    AnchorState::FirstSet {
+                                        line_anchor: la,
+                                        bits: *bits,
+                                    }
+                                }
+                                AtomHint::Sub {
+                                    first_bytes: Some(bits),
+                                    ..
+                                } => AnchorState::FirstSet {
+                                    line_anchor: la,
+                                    bits: *bits,
+                                },
+                                _ => AnchorState::None,
+                            };
+                        }
+                    }
+                    AnchorState::Prefix {
+                        bytes, icase, open, ..
+                    } if *open => {
+                        let max_len = if *icase { 2 } else { 8 };
+                        if low >= 1
+                            && let Some(b) = match &hint {
+                                AtomHint::Alnum { raw, .. } => Some(*raw),
+                                AtomHint::DelimAscii(b) => Some(*b),
+                                _ => None,
+                            }
+                            && bytes.len() < max_len
+                        {
+                            bytes.push(b);
+                            if high > 1 || bytes.len() >= max_len {
+                                *open = false;
+                            }
+                        } else {
+                            *open = false;
+                        }
+                    }
+                    _ => {}
+                }
             }
-            width = width.then(item);
-            varied += usize::from(!item.is_fixed() && !follows_group);
+
+            // Update OracleReq.
+            if low == 0 {
+                flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, false);
+                prev_delim = false;
+            } else if high == 1 {
+                match hint {
+                    AtomHint::Alnum { lower, .. } => {
+                        if run.is_empty() {
+                            run_left_delim = prev_delim;
+                        }
+                        run.push(lower);
+                        prev_delim = false;
+                    }
+                    AtomHint::DelimAscii(_) | AtomHint::DelimChar => {
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, true);
+                        prev_delim = true;
+                    }
+                    AtomHint::StartAnchor { .. } | AtomHint::LeftBoundary => {
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, false);
+                        prev_delim = true;
+                    }
+                    AtomHint::EndAnchor | AtomHint::RightBoundary => {
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, true);
+                        prev_delim = false;
+                    }
+                    AtomHint::WordBoundary => {
+                        if !run.is_empty() {
+                            flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, true);
+                            prev_delim = false;
+                        } else {
+                            prev_delim = true;
+                        }
+                    }
+                    AtomHint::Sub { req, .. } => {
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, false);
+                        prev_delim = false;
+                        oracle_req.and_with(req);
+                    }
+                    AtomHint::AsciiClass(_) | AtomHint::Other => {
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, false);
+                        prev_delim = false;
+                    }
+                }
+            } else {
+                // low >= 1 && high > 1 (e.g. +, {1,5}, {2,})
+                match hint {
+                    AtomHint::Alnum { lower, .. } => {
+                        if run.is_empty() {
+                            run_left_delim = prev_delim;
+                        }
+                        run.push(lower);
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, false);
+                        prev_delim = false;
+                    }
+                    AtomHint::DelimAscii(_) | AtomHint::DelimChar => {
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, true);
+                        prev_delim = true;
+                    }
+                    AtomHint::Sub { req, .. } => {
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, false);
+                        prev_delim = false;
+                        oracle_req.and_with(req.downgrade_edges());
+                    }
+                    _ => {
+                        flush_oracle_run(&mut oracle_req, &mut run, &mut run_left_delim, false);
+                        prev_delim = false;
+                    }
+                }
+            }
         }
     }
 
@@ -514,7 +1031,7 @@ impl Parser<'_> {
         item: Width,
         start: &Start,
         names: Option<usize>,
-    ) -> Result<Width, Problem> {
+    ) -> Result<(Width, u32, u32), Problem> {
         let from = self.at;
         self.at += 1;
         let (low, high) = match self.chars[from] {
@@ -567,7 +1084,7 @@ impl Parser<'_> {
                 self.unsure |= refers && low > 1 && item.least == 0;
             }
         }
-        Ok(item.times(low, high))
+        Ok((item.times(low, high), low, high))
     }
 
     /// Works out what the groups in an item hold once it has repeated.
@@ -625,7 +1142,7 @@ impl Parser<'_> {
         Ok((low, high.unwrap_or(u32::MAX)))
     }
 
-    fn atom(&mut self) -> Result<Atom, Problem> {
+    fn atom(&mut self) -> Result<(Atom, AtomHint), Problem> {
         let c = self.peek().unwrap();
         self.at += 1;
         match c {
@@ -634,23 +1151,23 @@ impl Parser<'_> {
                 self.end_literal();
                 self.out
                     .push_str(if self.lines { r"[^\n]" } else { r"(?s:.)" });
-                Ok(Atom::CHARACTER)
+                Ok((Atom::CHARACTER, AtomHint::Other))
             }
             '^' => {
                 self.end_literal();
                 self.out.push_str(if self.lines { "(?m:^)" } else { r"\A" });
-                Ok(Atom::Constraint)
+                Ok((Atom::Constraint, AtomHint::StartAnchor { line: self.lines }))
             }
             '$' => {
                 self.end_literal();
                 self.out.push_str(if self.lines { "(?m:$)" } else { r"\z" });
-                Ok(Atom::Constraint)
+                Ok((Atom::Constraint, AtomHint::EndAnchor))
             }
             '[' => self.bracket(),
             '\\' => self.escape(),
             c => {
                 self.char(c);
-                Ok(Atom::CHARACTER)
+                Ok((Atom::CHARACTER, hint_for_char(c)))
             }
         }
     }
@@ -673,13 +1190,14 @@ impl Parser<'_> {
         }
     }
 
-    fn group(&mut self) -> Result<Atom, Problem> {
+    fn group(&mut self) -> Result<(Atom, AtomHint), Problem> {
         if self.depth >= MAX_DEPTH {
             return Err(COMPLEX);
         }
         self.end_literal();
         let mut capture = false;
         let mut lookaround = false;
+        let mut positive_lookaround = false;
         if self.peek() == Some('?') {
             let rest: String = self.chars[self.at..].iter().take(3).collect();
             let opener = [":", "=", "!", "<=", "<!"]
@@ -689,6 +1207,7 @@ impl Parser<'_> {
             self.at += 1 + opener.len();
             if opener != ":" {
                 lookaround = true;
+                positive_lookaround = matches!(opener, "=" | "<=");
                 self.backtracking = true;
                 self.hard = true;
             }
@@ -708,7 +1227,7 @@ impl Parser<'_> {
         let inner = self.groups.len();
         self.depth += 1;
         self.around += usize::from(lookaround);
-        let (width, settled) = self.alternation()?;
+        let alt = self.alternation()?;
         if self.peek() != Some(')') {
             return Err(PARENS);
         }
@@ -716,82 +1235,117 @@ impl Parser<'_> {
         self.depth -= 1;
         self.around -= usize::from(lookaround);
         self.out.push(')');
-        if !settled {
+        if !alt.settled {
             for group in self.groups[inner..].iter_mut().flatten() {
                 group.holds = Holds::Unsure;
             }
         }
         if capture {
             self.groups[own] = Some(Group {
-                width,
+                width: alt.width,
                 holds: Holds::Text,
                 start,
                 named: false,
             });
         }
-        Ok(if lookaround {
-            Atom::Constraint
+        if lookaround {
+            let hint = if positive_lookaround {
+                AtomHint::Sub {
+                    req: alt.oracle_req,
+                    first_bytes: None,
+                }
+            } else {
+                AtomHint::Other
+            };
+            Ok((Atom::Constraint, hint))
         } else {
-            Atom::item(width)
-        })
+            Ok((
+                Atom::item(alt.width),
+                AtomHint::Sub {
+                    req: alt.oracle_req,
+                    first_bytes: alt.first_bytes,
+                },
+            ))
+        }
     }
 
-    fn escape(&mut self) -> Result<Atom, Problem> {
+    fn escape(&mut self) -> Result<(Atom, AtomHint), Problem> {
         let Some(c) = self.peek() else {
             return Err(ESCAPE);
         };
         self.at += 1;
-        let class = |parser: &mut Parser, class: &str| {
+        let class = |parser: &mut Parser, class: &str, hint: AtomHint| {
             parser.end_literal();
             parser.out.push_str(class);
-            Ok(Atom::CHARACTER)
+            Ok((Atom::CHARACTER, hint))
         };
-        let constraint = |parser: &mut Parser, regex: String, ascii: &'static str| {
-            parser.end_literal();
-            parser.word(&regex, ascii);
-            Ok(Atom::Constraint)
-        };
+        let constraint =
+            |parser: &mut Parser, regex: String, ascii: &'static str, hint: AtomHint| {
+                parser.end_literal();
+                parser.word(&regex, ascii);
+                Ok((Atom::Constraint, hint))
+            };
         match c {
-            'd' => class(self, "[0-9]"),
-            'D' => class(self, "[^0-9]"),
-            's' => class(self, &format!("[{SPACE_BODY}]")),
-            'S' => class(self, &format!("[^{SPACE_BODY}]")),
-            'w' => class(self, WORD),
-            'W' => class(self, NOT_WORD),
+            'd' => class(
+                self,
+                "[0-9]",
+                AtomHint::AsciiClass([0x03ff_0000_0000_0000, 0]),
+            ),
+            'D' => class(self, "[^0-9]", AtomHint::Other),
+            's' => class(self, &format!("[{SPACE_BODY}]"), AtomHint::DelimChar),
+            'S' => class(self, &format!("[^{SPACE_BODY}]"), AtomHint::Other),
+            'w' => class(self, WORD, AtomHint::Other),
+            'W' => class(self, NOT_WORD, AtomHint::DelimChar),
             'y' => constraint(
                 self,
                 format!("(?:(?<={WORD})(?!{WORD})|(?<!{WORD})(?={WORD}))"),
                 r"\b",
+                AtomHint::WordBoundary,
             ),
             'Y' => constraint(
                 self,
                 format!("(?:(?<={WORD})(?={WORD})|(?<!{WORD})(?!{WORD}))"),
                 r"\B",
+                AtomHint::Other,
             ),
-            'm' => constraint(self, format!("(?:(?<!{WORD})(?={WORD}))"), WORD_START),
-            'M' => constraint(self, format!("(?:(?<={WORD})(?!{WORD}))"), WORD_END),
+            'm' => constraint(
+                self,
+                format!("(?:(?<!{WORD})(?={WORD}))"),
+                WORD_START,
+                AtomHint::LeftBoundary,
+            ),
+            'M' => constraint(
+                self,
+                format!("(?:(?<={WORD})(?!{WORD}))"),
+                WORD_END,
+                AtomHint::RightBoundary,
+            ),
             'A' => {
                 self.end_literal();
                 self.out.push_str(r"\A");
-                Ok(Atom::Constraint)
+                Ok((Atom::Constraint, AtomHint::StartAnchor { line: false }))
             }
             'Z' => {
                 self.end_literal();
                 self.out.push_str(r"\z");
-                Ok(Atom::Constraint)
+                Ok((Atom::Constraint, AtomHint::EndAnchor))
             }
             _ => {
                 if let Some(number) = self.named_group(c) {
-                    return self.back_reference(number);
+                    return self.back_reference(number).map(|a| (a, AtomHint::Other));
                 }
-                match char::from_u32(self.char_entry(c)?) {
-                    Some(c) => self.char(c),
+                let hint = match char::from_u32(self.char_entry(c)?) {
+                    Some(c) => {
+                        self.char(c);
+                        hint_for_char(c)
+                    }
                     None => {
                         self.end_literal();
                         self.out.push_str(NEVER);
+                        AtomHint::Other
                     }
-                }
-                Ok(Atom::CHARACTER)
+                };
+                Ok((Atom::CHARACTER, hint))
             }
         }
     }
@@ -917,11 +1471,21 @@ impl Parser<'_> {
         })
     }
 
-    fn bracket(&mut self) -> Result<Atom, Problem> {
+    fn bracket(&mut self) -> Result<(Atom, AtomHint), Problem> {
         self.end_literal();
-        for (constraint, regex, linear) in [
-            ("[:<:]]", format!("(?:(?<!{WORD})(?={WORD}))"), WORD_START),
-            ("[:>:]]", format!("(?:(?<={WORD})(?!{WORD}))"), WORD_END),
+        for (constraint, regex, linear, hint) in [
+            (
+                "[:<:]]",
+                format!("(?:(?<!{WORD})(?={WORD}))"),
+                WORD_START,
+                AtomHint::LeftBoundary,
+            ),
+            (
+                "[:>:]]",
+                format!("(?:(?<={WORD})(?!{WORD}))"),
+                WORD_END,
+                AtomHint::RightBoundary,
+            ),
         ] {
             let ahead: String = self.chars[self.at..]
                 .iter()
@@ -930,7 +1494,7 @@ impl Parser<'_> {
             if ahead == constraint {
                 self.at += constraint.len();
                 self.word(&regex, linear);
-                return Ok(Atom::Constraint);
+                return Ok((Atom::Constraint, hint));
             }
         }
         let negated = self.peek() == Some('^');
@@ -938,11 +1502,16 @@ impl Parser<'_> {
             self.at += 1;
         }
         let mut body = String::new();
+        let mut ascii_only = !negated;
+        let mut ascii_bits = [0u64; 2];
         let first = self.at;
         while self.peek() != Some(']') || self.at == first {
             match self.bracket_item(self.at == first)? {
                 Item::Dash => return Err(RANGE),
-                Item::Class(class) => body.push_str(&class),
+                Item::Class(class) => {
+                    ascii_only = false;
+                    body.push_str(&class);
+                }
                 Item::Char(start) => {
                     let mut end = start;
                     if self.dash_here() {
@@ -960,6 +1529,13 @@ impl Parser<'_> {
                             return Err(RANGE);
                         }
                     }
+                    if ascii_only && start <= 0x7f && end <= 0x7f {
+                        for b in start as u8..=end as u8 {
+                            ascii_bits = union_bits(ascii_bits, ascii_char_bits(b, self.icase));
+                        }
+                    } else {
+                        ascii_only = false;
+                    }
                     self.push_range(&mut body, start, end);
                 }
             }
@@ -968,7 +1544,12 @@ impl Parser<'_> {
         let not = if negated { "^" } else { "" };
         let line = if negated && self.lines { r"\n" } else { "" };
         write!(self.out, "[{not}{body}{line}]").unwrap();
-        Ok(Atom::CHARACTER)
+        let hint = if ascii_only && ascii_bits != [0, 0] {
+            AtomHint::AsciiClass(ascii_bits)
+        } else {
+            AtomHint::Other
+        };
+        Ok((Atom::CHARACTER, hint))
     }
 
     /// Whether a `-` here is a range's, and not the last character in the brackets.
@@ -1206,6 +1787,105 @@ impl fancy_regex::Input for Timed<'_> {
     }
 }
 
+const TRANSLATE_CACHE_CAP: usize = 256;
+const ENGINE_CACHE_CAP: usize = 128;
+/// Cap on estimated program bytes for a compiled engine to be kept in the shared LRU cache,
+/// keeping memory strictly bounded on the 8 GiB server budget.
+const ENGINE_CACHE_MAX_BYTES: usize = 256 << 10;
+const ENGINE_CACHE_MAX_ENGINES: usize = 4;
+
+struct LruCache<K, V> {
+    cap: usize,
+    tick: u64,
+    entries: HashMap<K, (V, u64)>,
+}
+
+impl<K: Eq + Hash, V: Clone> LruCache<K, V> {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            tick: 0,
+            entries: HashMap::with_capacity(cap),
+        }
+    }
+
+    fn get(&mut self, key: &K) -> Option<V> {
+        let entry = self.entries.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.1 = self.tick;
+        Some(entry.0.clone())
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        self.tick = self.tick.wrapping_add(1);
+        let stamp = self.tick;
+        if let Some(existing) = self.entries.get_mut(&key) {
+            existing.0 = value;
+            existing.1 = stamp;
+            return;
+        }
+        if self.entries.len() >= self.cap
+            && let Some(oldest) = self.entries.values().map(|(_, t)| *t).min()
+        {
+            self.entries.retain(|_, (_, t)| *t != oldest);
+        }
+        self.entries.insert(key, (value, stamp));
+    }
+}
+
+type TranslateKey = (String, bool);
+type TranslateVal = Result<Arc<Translated>, Problem>;
+type EngineKey = (String, bool, u32);
+
+#[derive(Clone)]
+struct CachedEngine {
+    engine: Arc<Engine>,
+    parts: Parts,
+}
+
+static TRANSLATE_CACHE: LazyLock<Mutex<LruCache<TranslateKey, TranslateVal>>> =
+    LazyLock::new(|| Mutex::new(LruCache::new(TRANSLATE_CACHE_CAP)));
+
+static ENGINE_CACHE: LazyLock<Mutex<LruCache<EngineKey, CachedEngine>>> =
+    LazyLock::new(|| Mutex::new(LruCache::new(ENGINE_CACHE_CAP)));
+
+/// Translates `pattern`, reusing a bounded process-wide LRU cache.
+pub fn translate_cached(pattern: &str, icase: bool) -> Result<Arc<Translated>, Problem> {
+    if pattern.len() > MAX_PATTERN_BYTES {
+        return Err(COMPLEX);
+    }
+    let key = (pattern.to_owned(), icase);
+    {
+        let mut cache = TRANSLATE_CACHE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(hit) = cache.get(&key) {
+            return hit;
+        }
+    }
+    let res = translate(pattern, icase).map(Arc::new);
+    let mut cache = TRANSLATE_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    cache.insert(key, res.clone());
+    res
+}
+
+fn fancy_refused(e: fancy_regex::Error) -> CompileError {
+    match e {
+        fancy_regex::Error::CompileError(ref inner)
+            if matches!(&**inner, InnerError(e) if e.size_limit().is_some())
+                || matches!(**inner, DfaBuildError(..)) =>
+        {
+            CompileError::TooBig
+        }
+        fancy_regex::Error::ParseError(_, RecursionExceeded) => {
+            CompileError::Invalid(COMPLEX.into())
+        }
+        e => CompileError::Invalid(e.to_string()),
+    }
+}
+
 impl Engine {
     pub fn compile(t: &Translated) -> Result<Engine, CompileError> {
         Engine::compile_within(t, &mut Budget::default())
@@ -1213,34 +1893,69 @@ impl Engine {
 
     /// Compiles one of the patterns of a search, which share a budget.
     pub fn compile_within(t: &Translated, budget: &mut Budget) -> Result<Engine, CompileError> {
+        let parts = Self::parts_of(t)?;
+        let limits = budget.take(parts)?;
+        Self::build(t, limits.size, limits.dfa_size)
+    }
+
+    /// Compiles one of the patterns of a search, sharing bounded compiled engines across
+    /// `regex_check` and `search` while still accounting for the search's own `budget`.
+    pub fn compile_within_shared(
+        t: &Translated,
+        budget: &mut Budget,
+    ) -> Result<Arc<Engine>, CompileError> {
+        let key = (t.source.clone(), t.backtracking, t.items);
+        let hit = {
+            let mut cache = ENGINE_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+            cache.get(&key)
+        };
+        if let Some(cached) = hit {
+            let limits = budget.take(cached.parts)?;
+            if limits.size == SIZE_LIMIT {
+                return Ok(cached.engine);
+            }
+            return Self::build(t, limits.size, limits.dfa_size).map(Arc::new);
+        }
+        let parts = Self::parts_of(t)?;
+        let cacheable = parts.engines.len() <= ENGINE_CACHE_MAX_ENGINES
+            && parts.estimated_bytes() <= ENGINE_CACHE_MAX_BYTES;
+        let limits = budget.take(parts.clone())?;
+        let engine = Arc::new(Self::build(t, limits.size, limits.dfa_size)?);
+        if cacheable && limits.size == SIZE_LIMIT {
+            let mut cache = ENGINE_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+            cache.insert(
+                key,
+                CachedEngine {
+                    engine: Arc::clone(&engine),
+                    parts,
+                },
+            );
+        }
+        Ok(engine)
+    }
+
+    fn parts_of(t: &Translated) -> Result<Parts, CompileError> {
         if !t.backtracking {
-            let limits = budget.take(Parts::linear(&t.source))?;
-            return Engine::linear(&t.source, limits.size, limits.dfa_size);
+            return Ok(Parts::linear(&t.source));
         }
         if t.items > MOST_ITEMS {
             return Err(CompileError::TooBig);
         }
-        let refused = |e| match e {
-            fancy_regex::Error::CompileError(ref inner)
-                if matches!(&**inner, InnerError(e) if e.size_limit().is_some())
-                    || matches!(**inner, DfaBuildError(..)) =>
-            {
-                CompileError::TooBig
-            }
-            fancy_regex::Error::ParseError(_, RecursionExceeded) => {
-                CompileError::Invalid(COMPLEX.into())
-            }
-            e => CompileError::Invalid(e.to_string()),
-        };
-        let limits = budget.take(Parts::backtracking(&t.source).map_err(refused)?)?;
+        Parts::backtracking(&t.source).map_err(fancy_refused)
+    }
+
+    fn build(t: &Translated, size: usize, dfa_size: usize) -> Result<Engine, CompileError> {
+        if !t.backtracking {
+            return Engine::linear(&t.source, size, dfa_size);
+        }
         fancy_regex::RegexBuilder::new(&t.source)
             .backref_fold(Some(lower))
             .backtrack_limit(BACKTRACK_LIMIT)
-            .delegate_size_limit(limits.size)
-            .delegate_dfa_size_limit(limits.dfa_size)
+            .delegate_size_limit(size)
+            .delegate_dfa_size_limit(dfa_size)
             .build()
             .map(|re| Engine::Backtracking(re, MOST_ITEMS / t.items.max(1)))
-            .map_err(refused)
+            .map_err(fancy_refused)
     }
 
     fn linear(source: &str, size: usize, dfa_size: usize) -> Result<Engine, CompileError> {
@@ -1298,9 +2013,9 @@ impl Engine {
 /// What PostgreSQL would say is wrong with a pattern, if anything. A pattern too big to
 /// compile here is one PostgreSQL reads, so it passes.
 pub fn problem(pattern: &str) -> Option<String> {
-    match translate(pattern, false) {
+    match translate_cached(pattern, false) {
         Err(problem) => Some(problem.to_string()),
-        Ok(t) => match Engine::compile(&t) {
+        Ok(t) => match Engine::compile_within_shared(&t, &mut Budget::default()) {
             Ok(_) | Err(CompileError::TooBig) => None,
             Err(CompileError::Invalid(message)) => Some(message),
         },

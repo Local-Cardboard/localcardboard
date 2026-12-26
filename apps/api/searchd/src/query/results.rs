@@ -214,7 +214,7 @@ pub fn lines_of(s: &StockView, printing: usize) -> Range<usize> {
 }
 
 /// Which art a printing has. None when nothing else shares it.
-fn art_of(c: &CardView, i: usize) -> Option<usize> {
+pub fn art_of(c: &CardView, i: usize) -> Option<usize> {
     usize::try_from(c.p_art_key[i]).ok()
 }
 
@@ -228,6 +228,16 @@ pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
 
 /// The pictured printing for each art among `listed`.
 pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> Vec<usize> {
+    one_of_each_art_with_map(q, pick, listed, in_stock).0
+}
+
+/// The pictured printing for each art among `listed`, along with the per-shared-art lookup.
+pub fn one_of_each_art_with_map(
+    q: &Q,
+    pick: &Pick,
+    listed: &[u64],
+    in_stock: &[u64],
+) -> (Vec<usize>, Vec<Option<u32>>) {
     let mut shown: Vec<Option<u32>> = vec![None; q.loaded.art_keys];
     let mut own = Vec::new();
     let key = |i: usize| (!get(in_stock, i), pick.rank(i));
@@ -240,33 +250,35 @@ pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> 
             shown[art] = Some(i as u32);
         }
     }
-    own.extend(shown.into_iter().flatten().map(|i| i as usize));
-    own
+    own.extend(shown.iter().flatten().map(|&i| i as usize));
+    (own, shown)
 }
 
 /// The lowest price in cents at a counted shop for each art, by one of its printings.
 pub fn lowest_by_art<'a>(
     q: &'a Q,
-    found: &Found,
-    area: &Area,
+    found: &'a Found,
+    area: &'a Area,
 ) -> impl Fn(usize) -> Option<i64> + 'a {
     let (c, s) = (q.c, q.s);
     let mut shared = vec![None; q.loaded.art_keys];
-    let mut own = std::collections::HashMap::new();
     for l in found.lines(s, area, 0..s.stock_printing.len()) {
         let (i, cents) = (s.stock_printing[l] as usize, s.stock_price_cents[l]);
         if cents < 0 {
             continue;
         }
-        let lowest = match art_of(c, i) {
-            Some(art) => &mut shared[art],
-            None => own.entry(i).or_insert(None),
-        };
-        *lowest = Some(lowest.map_or(cents, |low: i64| low.min(cents)));
+        if let Some(art) = art_of(c, i) {
+            let lowest = &mut shared[art];
+            *lowest = Some(lowest.map_or(cents, |low: i64| low.min(cents)));
+        }
     }
     move |i| match art_of(c, i) {
         Some(art) => shared[art],
-        None => own.get(&i).copied().flatten(),
+        None => found
+            .lines(s, area, lines_of(s, i))
+            .map(|l| s.stock_price_cents[l])
+            .filter(|&p| p >= 0)
+            .min(),
     }
 }
 

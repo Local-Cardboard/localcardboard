@@ -8,16 +8,18 @@ use super::bits;
 use super::decimal::ExactNumber;
 use super::matcher::{Matcher, matches, matches_raw};
 use super::ops::{
-    Against, By, Cmp, LangFilter, MANA_CAP, NumCol, ORACLE_TEXT, Op, Side, colour_bit,
+    Against, By, Cmp, LangFilter, MANA_CAP, NumCol, ORACLE_TEXT, Op, Side, TILDE_ORACLE_TEXT,
+    colour_bit,
 };
 use super::results::shop_rows;
 use super::texts::{Texts, Trigrams};
 use super::{Bits, Clock, F, Memo, NUL, Q, Res, Stop, T, and3, fail, get, ones, or3, set, tri};
 use crate::layout::{
-    COLOUR_MASKS, CardIndex, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, LineIndex, PRICE_STEPS,
-    StockView,
+    COLOUR_MASKS, CardIndex, CardView, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, LineIndex,
+    PRICE_STEPS, StockView,
 };
 use crate::loaded::{self, Marks};
+use crate::regex_engine::{OracleReq, StartPrefix, WordMatch};
 
 const WORDS_A_LOOK: usize = 64;
 
@@ -321,6 +323,7 @@ fn num_col(q: &Q, col: NumCol, i: usize) -> Option<f64> {
 
 fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     let c = q.c;
+    let hidden = q.hidden_flags();
     let tags = c.tag_id.len();
     let mut seen = vec![false; tags];
     let Some(at) = q
@@ -332,7 +335,7 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
     let mut stack = Vec::new();
     for &t in &c.tag_name_items[c.tag_name_off[at] as usize..c.tag_name_off[at + 1] as usize] {
         let t = t as usize;
-        if !q.hidden[t] && !seen[t] {
+        if !hidden[t] && !seen[t] {
             seen[t] = true;
             stack.push(t);
         }
@@ -349,7 +352,7 @@ fn named_tags(q: &Q, key: &[u8]) -> Vec<bool> {
         }
     }
     for (t, s) in seen.iter_mut().enumerate() {
-        *s &= !q.hidden[t];
+        *s &= !hidden[t];
     }
     seen
 }
@@ -630,6 +633,290 @@ fn stat<'a>(q: &Q<'a>, side: Side, by: &By, dom: &[u64], want: bool) -> Option<C
     Some(printings(q, terms.into_iter().flatten(), None, dom, want))
 }
 
+/// Resolves one `WordMatch` to term indices in `CardIndex::Oracle`.
+fn oracle_terms_for(c: &CardView, wm: &WordMatch, out: &mut Vec<usize>) {
+    let words = Texts {
+        off: c.oracle_off,
+        bytes: c.oracle_bytes,
+    };
+    let n_words = c.oracle_off.len().saturating_sub(1);
+    let first = c.postings().terms(CardIndex::Oracle as usize).start;
+    match wm {
+        WordMatch::Exact(tok) => {
+            if tok.len() < 64 {
+                let mut buf = [0u8; 64];
+                buf[..tok.len()].copy_from_slice(tok);
+                buf[tok.len()] = 0;
+                if let Some(w) = loaded::pool_find(c.oracle_off, c.oracle_bytes, &buf[..=tok.len()])
+                {
+                    out.push(first + w as usize);
+                }
+            } else {
+                let mut buf = Vec::with_capacity(tok.len() + 1);
+                buf.extend_from_slice(tok);
+                buf.push(0);
+                if let Some(w) = loaded::pool_find(c.oracle_off, c.oracle_bytes, &buf) {
+                    out.push(first + w as usize);
+                }
+            }
+        }
+        WordMatch::Prefix(tok) => {
+            let (mut lo, mut hi) = (0usize, n_words);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if words.get(mid) < tok.as_slice() {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            let start = lo;
+            let (mut lo, mut hi) = (start, n_words);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if words.get(mid).starts_with(tok) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            out.extend((start..lo).map(|w| first + w));
+        }
+        WordMatch::Suffix(tok) => {
+            let ends_with = |w: usize| {
+                words
+                    .get(w)
+                    .strip_suffix(b"\0")
+                    .is_some_and(|b| b.ends_with(tok))
+            };
+            if tok.len() < 3 {
+                let finder = memmem::Finder::new(tok);
+                out.extend(
+                    words
+                        .holding(&finder)
+                        .filter(|&w| ends_with(w))
+                        .map(|w| first + w),
+                );
+            } else {
+                let trigrams = Trigrams {
+                    keys: c.oracle_trigram_keys,
+                    off: c.oracle_trigram_off,
+                    items: c.oracle_trigram_items,
+                };
+                out.extend(
+                    trigrams
+                        .holding(tok)
+                        .into_iter()
+                        .map(|w| w as usize)
+                        .filter(|&w| ends_with(w))
+                        .map(|w| first + w),
+                );
+            }
+        }
+        WordMatch::Contains(tok) => {
+            let finder = memmem::Finder::new(tok);
+            if tok.len() < 3 {
+                out.extend(words.holding(&finder).map(|w| first + w));
+            } else {
+                let trigrams = Trigrams {
+                    keys: c.oracle_trigram_keys,
+                    off: c.oracle_trigram_off,
+                    items: c.oracle_trigram_items,
+                };
+                out.extend(
+                    trigrams
+                        .holding(tok)
+                        .into_iter()
+                        .map(|w| w as usize)
+                        .filter(|&w| tok.len() == 3 || finder.find(words.get(w)).is_some())
+                        .map(|w| first + w),
+                );
+            }
+        }
+    }
+}
+
+/// Conservative candidate printings inside `dom` that satisfy `req` in `CardIndex::Oracle`.
+/// Never drops a matching printing (zero false negatives).
+fn oracle_candidates(q: &Q, req: &OracleReq, dom: &[u64]) -> Bits {
+    let c = q.c;
+    let postings = c.postings();
+    // Evaluate single-alternative exact/prefix clauses first to short-circuit fast.
+    let mut order: Vec<usize> = (0..req.clauses.len()).collect();
+    order.sort_unstable_by_key(|&k| {
+        let clause = &req.clauses[k];
+        let kind = clause
+            .iter()
+            .map(|wm| match wm {
+                WordMatch::Exact(_) => 0u8,
+                WordMatch::Prefix(_) => 1,
+                WordMatch::Suffix(_) => 2,
+                WordMatch::Contains(_) => 3,
+            })
+            .max()
+            .unwrap_or(3);
+        let min_len = clause.iter().map(|wm| wm.bytes().len()).min().unwrap_or(0);
+        (clause.len(), kind, usize::MAX - min_len)
+    });
+    let mut cand = dom.to_vec();
+    let mut terms = Vec::new();
+    for k in order {
+        terms.clear();
+        for wm in &req.clauses[k] {
+            oracle_terms_for(c, wm, &mut terms);
+        }
+        if terms.is_empty() {
+            cand.fill(0);
+            return cand;
+        }
+        let held = postings.any(terms.iter().copied());
+        bits::and(&mut cand, &held);
+        if cand.iter().all(|&word| word == 0) {
+            return cand;
+        }
+    }
+    cand
+}
+
+fn str_prefix_range(c: &CardView, prefix: &[u8]) -> std::ops::Range<usize> {
+    let n = c.str_off.len().saturating_sub(1);
+    let (mut lo, mut hi) = (0usize, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if loaded::text(c, mid) < prefix {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let start = lo;
+    let (mut lo, mut hi) = (start, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if loaded::text(c, mid).starts_with(prefix) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    start..lo
+}
+
+fn str_first_byte_range(c: &CardView, from: u8, to_incl: u8) -> std::ops::Range<usize> {
+    let n = c.str_off.len().saturating_sub(1);
+    let (mut lo, mut hi) = (0usize, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if loaded::text(c, mid).first().is_none_or(|&b| b < from) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let start = lo;
+    let (mut lo, mut hi) = (start, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if loaded::text(c, mid).first().is_some_and(|&b| b <= to_incl) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    start..lo
+}
+
+fn start_prefix_ranges(c: &CardView, sp: &StartPrefix) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    if let Some((pfx, icase)) = &sp.prefix {
+        if !icase {
+            let r = str_prefix_range(c, pfx);
+            if !r.is_empty() {
+                ranges.push(r);
+            }
+        } else {
+            // `pfx.len() <= 2` when `icase == true`, so at most 4 combinations.
+            let mut combos: Vec<Vec<u8>> = vec![Vec::with_capacity(pfx.len())];
+            for &b in pfx {
+                if b.is_ascii_alphabetic() {
+                    let lo = b.to_ascii_lowercase();
+                    let hi = b.to_ascii_uppercase();
+                    let mut next = Vec::with_capacity(combos.len() * 2);
+                    for mut base in combos {
+                        let mut alt = base.clone();
+                        base.push(hi);
+                        alt.push(lo);
+                        next.push(base);
+                        next.push(alt);
+                    }
+                    combos = next;
+                } else {
+                    for base in &mut combos {
+                        base.push(b);
+                    }
+                }
+            }
+            for combo in &combos {
+                let r = str_prefix_range(c, combo);
+                if !r.is_empty() {
+                    ranges.push(r);
+                }
+            }
+        }
+    } else {
+        let mut b = 0u8;
+        while b < 128 {
+            if (sp.first_bytes[(b >> 6) as usize] >> (b & 63)) & 1 == 0 {
+                b += 1;
+                continue;
+            }
+            let from = b;
+            while b < 128 && (sp.first_bytes[(b >> 6) as usize] >> (b & 63)) & 1 != 0 {
+                b += 1;
+            }
+            let r = str_first_byte_range(c, from, b - 1);
+            if !r.is_empty() {
+                ranges.push(r);
+            }
+        }
+    }
+    ranges
+}
+
+fn matching_in_ranges(
+    q: &mut Q,
+    need: &[u64],
+    ranges: &[std::ops::Range<usize>],
+    m: &Matcher,
+) -> Res<Bits> {
+    let mut val = vec![0u64; need.len()];
+    for range in ranges {
+        if range.is_empty() {
+            continue;
+        }
+        let first_w = range.start / 64;
+        let last_w = (range.end - 1) / 64;
+        for (w, &raw_word) in need[first_w..=last_w].iter().enumerate() {
+            let w = first_w + w;
+            let mut word = raw_word;
+            if w == first_w {
+                word &= !0u64 << (range.start % 64);
+            }
+            if w == last_w && !range.end.is_multiple_of(64) {
+                word &= (1u64 << (range.end % 64)) - 1;
+            }
+            while word != 0 {
+                let id = w * 64 + word.trailing_zeros() as usize;
+                word &= word - 1;
+                if matches(q.c, &mut q.clock, &mut q.scratch, m, id)? {
+                    set(&mut val, id);
+                }
+            }
+        }
+    }
+    Ok(val)
+}
+
 /// The printings whose oracle text holds what `m` finds, or None unless that's within a
 /// word.
 fn oracle_word<'a>(q: &Q<'a>, m: &Matcher, dom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
@@ -826,27 +1113,68 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
         )?),
         Op::StrCol { col, at, m } => {
             let loaded = q.loaded;
-            let val = if broad(q, dom) {
-                let marks =
-                    loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
-                matching(q, marks, m)?
-            } else {
-                matching(q, &marked(col, dom, q.strings()), m)?
+            let is_broad = broad(q, dom);
+            let ranges = match m.start_prefix()? {
+                Some(sp) => {
+                    let has_nl = if sp.line_anchor {
+                        let marks = loaded.str_marks[*at]
+                            .get_or_init(|| marked(col, &q.all(), q.strings()));
+                        *loaded.str_has_newline[*at]
+                            .get_or_init(|| ones(marks).any(|id| q.text(id).contains(&b'\n')))
+                    } else {
+                        false
+                    };
+                    (!has_nl).then(|| start_prefix_ranges(c, &sp))
+                }
+                None => None,
+            };
+            let val = match (is_broad, &ranges) {
+                (true, Some(ranges)) => {
+                    let marks =
+                        loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
+                    matching_in_ranges(q, marks, ranges, m)?
+                }
+                (false, Some(ranges)) => {
+                    matching_in_ranges(q, &marked(col, dom, q.strings()), ranges, m)?
+                }
+                (true, None) => {
+                    let marks =
+                        loaded.str_marks[*at].get_or_init(|| marked(col, &q.all(), q.strings()));
+                    matching(q, marks, m)?
+                }
+                (false, None) => matching(q, &marked(col, dom, q.strings()), m)?,
             };
             Cow::Owned(each(w, end, dom, want, |i| {
                 Ok(of_id(col[i], |id| get(&val, id)))
             })?)
         }
         Op::Faces { col, at, m } => {
-            let word = if *at == ORACLE_TEXT {
-                oracle_word(q, m, dom, want)
-            } else {
-                None
-            };
-            match word {
-                Some(printings) => printings,
-                None => Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?),
+            if *at == ORACLE_TEXT
+                && let Some(printings) = oracle_word(q, m, dom, want)
+            {
+                return Ok(printings);
             }
+            let can_prefilter =
+                *at == ORACLE_TEXT || (*at == TILDE_ORACLE_TEXT && q.loaded.tilde_matches_oracle);
+            if can_prefilter
+                && bits::count(dom) > 64
+                && let Some(req) = m.oracle_req()?
+            {
+                let cand = oracle_candidates(q, &req, dom);
+                let cand_count = bits::count(&cand);
+                if cand_count == 0 {
+                    return Ok(Cow::Owned(if want { q.zeros() } else { dom.to_vec() }));
+                }
+                if cand_count * 10 < bits::count(dom) * 9 {
+                    let matched = eval_faces_scan(q, col, *at, m, &cand, true)?;
+                    return Ok(Cow::Owned(if want {
+                        matched
+                    } else {
+                        without(dom, &matched)
+                    }));
+                }
+            }
+            Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?)
         }
         Op::FlavorRe(m) => {
             let normal = q.loaded.normal;
@@ -895,11 +1223,22 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             Some(words) => type_words(q, &words, dom, want),
             None => Cow::Owned(eval_type_known_scan(q, line, given, dom, want)?),
         },
-        Op::TupleHas { col, id } => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(of_id(col[i], |t| {
-                id.is_some_and(|id| q.tuple(t).contains(&id))
-            }))
-        })?),
+        Op::TupleHas { col, id } => {
+            let mut cache = [(-1i32, NUL); 64];
+            Cow::Owned(each(w, end, dom, want, |i| {
+                let t = col[i];
+                if t < 0 {
+                    return Ok(NUL);
+                }
+                let slot = &mut cache[(t as usize) & 63];
+                if slot.0 == t {
+                    return Ok(slot.1);
+                }
+                let v = tri(id.is_some_and(|id| q.tuple(t as usize).contains(&id)));
+                *slot = (t, v);
+                Ok(v)
+            })?)
+        }
         Op::Colours(index, table) => colours(q, *index, table, dom, want),
         Op::Mana {
             cmp,
@@ -1016,20 +1355,22 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             });
             Cow::Owned(rows_that(found, dom, want))
         }
-        Op::SetIn(codes) => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(tri(codes.contains(&c.p_set_code[i])))
-        })?),
-        Op::CardsWhose(sub) => {
-            let r = eval_op(q, sub, c.bits_shown, true)?;
-            let mut passes = vec![false; c.card_key.len()];
-            for i in ones(&r) {
-                if get(c.bits_shown, i) {
-                    passes[c.p_card[i] as usize] = true;
-                }
+        Op::SetIn(codes) => match codes.as_slice() {
+            [] => Cow::Owned(if want { q.zeros() } else { dom.to_vec() }),
+            &[code] => {
+                let found = bits::small_within(c.p_set_code, i64::from(code), i64::from(code) + 1);
+                Cow::Owned(rows_that(found, dom, want))
             }
-            Cow::Owned(each(w, end, dom, want, |i| {
-                Ok(tri(passes[c.p_card[i] as usize]))
-            })?)
+            _ => Cow::Owned(each(w, end, dom, want, |i| {
+                Ok(tri(codes.contains(&c.p_set_code[i])))
+            })?),
+        },
+        Op::CardsWhose(sub) => {
+            q.clock.check()?;
+            let r = eval_op(q, sub, c.bits_shown, true)?;
+            let shown_hits = bits::both(&r, c.bits_shown);
+            let cards = q.loaded.cards.runs.expand(&shown_hits);
+            Cow::Owned(rows_that(cards, dom, want))
         }
         Op::OwnSetIn(sets) => Cow::Owned(each(w, end, dom, want, |i| {
             let set = c.p_own_set[i];
@@ -1594,6 +1935,145 @@ mod tests {
         for (hay, needle) in texts.iter().flat_map(|a| texts.map(|b| (a, b))) {
             let holds = holds_bytes(hay.as_bytes(), needle.as_bytes());
             assert_eq!(holds, hay.contains(needle), "{hay} {needle}");
+        }
+    }
+
+    #[test]
+    fn oracle_prefilter_and_str_prefix_match_exact_scan() {
+        use crate::intern::Interner;
+
+        let oracle_rows: [(&str, &str, &str); 8] = [
+            ("Abzan Guide", "Draw a card.", "Draw a card."),
+            (
+                "Azorius Guildgate",
+                "Azorius Guildgate enters tapped.\n{T}: Add {W} or {U}.",
+                "~ enters tapped.\n{T}: Add {W} or {U}.",
+            ),
+            (
+                "Lightning Bolt",
+                "Lightning Bolt deals 3 damage to any target.",
+                "~ deals 3 damage to any target.",
+            ),
+            (
+                "Blighted Woodland",
+                "Target creature gets \u{2212}1/\u{2212}1 until end of turn.",
+                "Target creature gets \u{2212}1/\u{2212}1 until end of turn.",
+            ),
+            (
+                "Craterhoof Behemoth",
+                "Trample\nWhen Craterhoof Behemoth enters, creatures get +X/+X.",
+                "Trample\nWhen ~ enters, creatures get +X/+X.",
+            ),
+            (
+                "Strample Beast",
+                "Exile target creature. Create a token with indestructible.",
+                "Exile target creature. Create a token with indestructible.",
+            ),
+            (
+                "Destroyer",
+                "Destroy target creature. Draw a card.",
+                "Destroy target creature. Draw a card.",
+            ),
+            ("Vanilla", "", ""),
+        ];
+        let n = 128;
+        let (mut card, stock) = blank_sections(n);
+        let (mut strings, mut tuples) = (Strings::default(), Interner::default());
+        for i in 0..n {
+            let (name, oracle, tilde) = oracle_rows[i % oracle_rows.len()];
+            card.p_name[i] = strings.intern(name);
+            let o_id = strings.intern(oracle);
+            let t_id = strings.intern(tilde);
+            card.p_f_oracle[i] = tuples.intern(&[o_id]) as i32;
+            card.p_f_tilde[i] = tuples.intern(&[t_id]) as i32;
+        }
+        let new_id = put_strings(&mut card, strings);
+        remap(&mut card.p_name, &new_id);
+        (card.tup_items, card.tup_off) = tuples.into_parts();
+        remap(&mut card.tup_items, &new_id);
+        let (_dir, loaded) = open(card, stock);
+        let (c, s) = (loaded.card_view(), loaded.stock());
+        let mut q = Q::new(
+            &loaded,
+            &c,
+            &s,
+            &json!({ "today": 0 }),
+            Clock::new(Duration::from_secs(30)),
+        )
+        .unwrap();
+        let dom = q.all();
+
+        let face_cases = [
+            (
+                "fOracle",
+                json!({ "k": "ilike", "s": "draw a card", "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "ilike", "s": "{t}:", "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "ilike", "s": "-1/-1", "minus": true }),
+            ),
+            (
+                "fTilde",
+                json!({ "k": "ilike", "s": "~ enters tapped", "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)draw.*card", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)(draw|exile|destroy)", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)(?<=draw ).*card", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)\ytrample\y", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)token(.|\n)*indestructible", "icase": false, "minus": false }),
+            ),
+            (
+                "fOracle",
+                json!({ "k": "re", "src": r"(?in)^(?!.*creature).*draw", "icase": false, "minus": false }),
+            ),
+        ];
+        for (col_name, matcher) in face_cases {
+            let op =
+                Op::read(&q, &json!({ "op": "faces", "col": col_name, "m": matcher })).unwrap();
+            let Op::Faces { col, at, m } = &op else {
+                unreachable!()
+            };
+            for want in [true, false] {
+                let fast = eval_op(&mut q, &op, &dom, want).unwrap();
+                let scan = eval_faces_scan(&mut q, col, *at, m, &dom, want).unwrap();
+                assert_eq!(&*fast, scan.as_slice(), "{col_name} {matcher} want={want}");
+            }
+        }
+
+        for pat in [r"(?in)^a", r"(?in)^lightning", r"(?in)^[a-c]", r"(?in)^z"] {
+            let m_json = json!({ "k": "re", "src": pat, "icase": false, "minus": false });
+            let op = Op::read(&q, &json!({ "op": "strcol", "col": "name", "m": m_json })).unwrap();
+            let Op::StrCol { m, .. } = &op else {
+                unreachable!()
+            };
+            for want in [true, false] {
+                let fast = eval_op(&mut q, &op, &dom, want).unwrap();
+                let need = marked(c.p_name, &dom, q.strings());
+                let val = matching(&mut q, &need, m).unwrap();
+                let scan = each(q.w, q.clock.deadline(), &dom, want, |i| {
+                    Ok(of_id(c.p_name[i], |id| get(&val, id)))
+                })
+                .unwrap();
+                assert_eq!(&*fast, scan.as_slice(), "name {pat} want={want}");
+            }
         }
     }
 }

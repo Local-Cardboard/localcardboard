@@ -25,7 +25,9 @@ pub struct LoadedSnapshot {
     pub shown_by_default: Vec<u64>,
     pub art_keys: usize,
     pub str_marks: [OnceLock<Vec<u64>>; STR_COLUMNS],
+    pub str_has_newline: [OnceLock<bool>; STR_COLUMNS],
     pub face_marks: [OnceLock<Marks>; FACE_COLUMNS],
+    pub tilde_matches_oracle: bool,
     pub first_flavors: OnceLock<Vec<i32>>,
     pub cards: Cards,
     pub lines_by_printing: Lines,
@@ -73,6 +75,11 @@ impl LoadedSnapshot {
             .filter_map(|&k| usize::try_from(k).ok()?.checked_add(1))
             .max()
             .unwrap_or(0);
+        let tilde_matches_oracle = card
+            .p_f_tilde
+            .iter()
+            .zip(card.p_f_oracle)
+            .all(|(&tilde, &oracle)| tilde < 0 || oracle >= 0);
         let lines = counts.lines as usize;
         Ok(LoadedSnapshot {
             path: path.to_path_buf(),
@@ -88,7 +95,9 @@ impl LoadedSnapshot {
                 .collect(),
             art_keys,
             str_marks: Default::default(),
+            str_has_newline: Default::default(),
             face_marks: Default::default(),
+            tilde_matches_oracle,
             first_flavors: OnceLock::new(),
             cards: Cards::of(&card),
             lines_by_printing: Lines::of(&stock, &card),

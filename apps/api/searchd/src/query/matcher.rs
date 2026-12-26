@@ -1,4 +1,5 @@
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 use memchr::memmem;
 use serde_json::Value;
@@ -7,7 +8,7 @@ use super::{Clock, Q, Res, Stop, fail, flag, need_str};
 use crate::ci_find::CiFinder;
 use crate::layout::{CardView, STR_HOLDS_MINUS, STR_LOWERS_TO_ASCII, STR_NOT_ASCII};
 use crate::loaded;
-use crate::regex_engine::{self, CompileError, Engine, Translated};
+use crate::regex_engine::{self, CompileError, Engine, OracleReq, StartPrefix, Translated};
 
 pub enum Matcher {
     False,
@@ -26,10 +27,12 @@ pub struct Re {
     compiled: OnceCell<Result<CompiledRe, Stop>>,
 }
 
+type EngineCell = OnceCell<Result<Arc<Engine>, CompileError>>;
+
 struct CompiledRe {
-    translated: Translated,
-    engine: OnceCell<Result<Engine, CompileError>>,
-    twin: Option<(Translated, OnceCell<Result<Engine, CompileError>>)>,
+    translated: Arc<Translated>,
+    engine: EngineCell,
+    twin: Option<(Translated, EngineCell)>,
     literal: Option<CiFinder>,
     pure: bool,
 }
@@ -103,6 +106,33 @@ impl Matcher {
         let part = like.needle.as_bytes();
         (!part.is_empty() && part.iter().all(u8::is_ascii_alphanumeric)).then(|| part.to_vec())
     }
+
+    /// Conservative oracle-word requirements for prefiltering `fOracle` / `fTilde`.
+    pub fn oracle_req(&self) -> Res<Option<OracleReq>> {
+        match self {
+            Matcher::Ilike(like) => {
+                let req = OracleReq::from_ilike(&like.needle);
+                Ok((!req.is_empty()).then_some(req))
+            }
+            Matcher::Re(re) => {
+                let compiled = re.compile()?;
+                Ok((!compiled.translated.oracle_req.is_empty())
+                    .then(|| compiled.translated.oracle_req.clone()))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Conservative anchored ASCII start-prefix constraint for `Op::StrCol` regexes.
+    pub fn start_prefix(&self) -> Res<Option<StartPrefix>> {
+        match self {
+            Matcher::Re(re) if !re.minus => {
+                let compiled = re.compile()?;
+                Ok(compiled.translated.start_prefix.clone())
+            }
+            _ => Ok(None),
+        }
+    }
 }
 
 fn lowercase(text: &str) -> String {
@@ -114,7 +144,7 @@ fn ci_finder(needle: &[u8]) -> Res<CiFinder> {
 }
 
 fn compiled<'e>(
-    cell: &'e OnceCell<Result<Engine, CompileError>>,
+    cell: &'e OnceCell<Result<Arc<Engine>, CompileError>>,
     t: &Translated,
     clock: &mut Clock,
 ) -> Res<&'e Engine> {
@@ -122,7 +152,7 @@ fn compiled<'e>(
         // A big pattern takes a tenth of a second.
         clock.check()?;
     }
-    match cell.get_or_init(|| Engine::compile_within(t, &mut clock.patterns)) {
+    match cell.get_or_init(|| Engine::compile_within_shared(t, &mut clock.patterns)) {
         Ok(engine) => Ok(engine),
         Err(CompileError::TooBig) => Err(Stop::TimedOut),
         Err(CompileError::Invalid(message)) => fail(format!("pattern doesn't compile: {message}")),
@@ -132,7 +162,7 @@ fn compiled<'e>(
 impl Re {
     fn compile(&self) -> Res<&CompiledRe> {
         let state = self.compiled.get_or_init(|| {
-            let translated = regex_engine::translate(&self.source, self.icase)
+            let translated = regex_engine::translate_cached(&self.source, self.icase)
                 .map_err(|problem| Stop::Fail(format!("invalid pattern: {problem}")))?;
             let mut literal = translated.literal.clone().map(String::into_bytes);
             let mut pure = translated.pure;

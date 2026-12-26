@@ -14,6 +14,7 @@ pub mod texts;
 pub mod tree;
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -188,6 +189,11 @@ pub struct LeafMemo<'a> {
     pub f: Option<(Option<Bits>, Cow<'a, [u64]>)>,
 }
 
+enum HiddenSpec {
+    Default,
+    Only(Vec<u32>),
+}
+
 pub struct Q<'a> {
     pub loaded: &'a LoadedSnapshot,
     pub c: &'a CardView<'a>,
@@ -196,7 +202,8 @@ pub struct Q<'a> {
     pub w: usize,
     pub wl: usize,
     pub today: i32,
-    pub hidden: Vec<bool>,
+    hidden_spec: HiddenSpec,
+    hidden: OnceCell<Vec<bool>>,
     pub clock: Clock,
     pub scratch: Vec<u8>,
     pub memo: Vec<Option<LeafMemo<'a>>>,
@@ -210,6 +217,20 @@ impl<'a> Q<'a> {
         req: &Value,
         clock: Clock,
     ) -> Res<Q<'a>> {
+        let hidden_spec = match req.get("hidden").and_then(Value::as_array) {
+            Some(named) => {
+                let mut ids = Vec::new();
+                for id in named.iter().filter_map(Value::as_str) {
+                    if let Some(at) =
+                        loaded::parse_uuid(id).and_then(|u| c.tag_id.binary_search(&u).ok())
+                    {
+                        ids.push(at as u32);
+                    }
+                }
+                HiddenSpec::Only(ids)
+            }
+            None => HiddenSpec::Default,
+        };
         Ok(Q {
             loaded,
             c,
@@ -218,10 +239,25 @@ impl<'a> Q<'a> {
             w: loaded.words,
             wl: loaded.line_words,
             today: need_num(req, "today")? as i32,
-            hidden: hidden_tags(loaded, c, req),
+            hidden_spec,
+            hidden: OnceCell::new(),
             clock,
             scratch: Vec::new(),
             memo: Vec::new(),
+        })
+    }
+
+    pub fn hidden_flags(&self) -> &[bool] {
+        self.hidden.get_or_init(|| {
+            let mut flags = vec![false; self.c.tag_id.len()];
+            let ids = match &self.hidden_spec {
+                HiddenSpec::Default => &self.loaded.hidden[..],
+                HiddenSpec::Only(ids) => &ids[..],
+            };
+            for &at in ids {
+                flags[at as usize] = true;
+            }
+            flags
         })
     }
 

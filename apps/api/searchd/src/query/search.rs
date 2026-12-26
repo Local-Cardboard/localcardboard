@@ -1,20 +1,22 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BinaryHeap};
+use std::ops::Range;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use super::ops::Op;
 use super::results::{
-    Area, Found, Pick, Prefer, count_arts, lines_by_art, lines_of, lowest_by_art, one_of_each_art,
-    ones_of,
+    Area, Found, Pick, Prefer, art_of, count_arts, lines_by_art, lines_of, lowest_by_art,
+    one_of_each_art_with_map, ones_of,
 };
 use super::rows::{self, Page};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
-use super::sort::{Order, Sort, by_name};
+use super::sort::{Key, Order, Sort, by_name, by_name_desc, prints_by_name};
 use super::tree::{Leaf, Node, leaf_matches, matches, matching_lines};
 use super::{
-    Memo, Q, Res, Stop, bits, fail, flag, get, need, need_arr, need_str, number, ones, ones_below,
+    Memo, Q, Res, Stop, bits, fail, first_in, flag, get, need, need_arr, need_str, number, ones,
+    ones_below, set,
 };
 use crate::json_out;
 
@@ -159,13 +161,13 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     };
     let (matching, in_stock) = (&found.matching[..], &found.in_stock[..]);
     let listed = if unstocked { matching } else { in_stock };
-    let (mut firsts, mut arts) = (Vec::new(), Vec::new());
+    let (mut firsts, mut arts, mut art_shown) = (Vec::new(), Vec::new(), Vec::new());
     let total;
     match unique {
         Unique::Cards => (firsts, total) = cards.runs.firsts(listed),
         Unique::Prints => total = bits::count(listed),
         Unique::Art => {
-            arts = one_of_each_art(q, &pick, listed, in_stock);
+            (arts, art_shown) = one_of_each_art_with_map(q, &pick, listed, in_stock);
             total = arts.len();
         }
     }
@@ -208,8 +210,41 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         Unique::Cards if order == Order::Name && !desc => {
             by_name(c, cards, (&mut firsts, total), page, shown_for)
         }
+        Unique::Cards if order == Order::Name && desc => {
+            by_name_desc(c, cards, &mut firsts, page, shown_for)
+        }
+        Unique::Cards if order == Order::ShopPrice && !desc && total > 256 => shop_price_asc_cards(
+            q,
+            &found,
+            &area,
+            &sort,
+            (&mut firsts, total),
+            page,
+            shown_for,
+        ),
+        Unique::Cards if order == Order::ShopPrice && desc && total > 256 => shop_price_desc_cards(
+            q,
+            &found,
+            &area,
+            &sort,
+            (&mut firsts, total),
+            page,
+            shown_for,
+        ),
         Unique::Cards => sort.page(ones(&firsts).map(shown_for), page, lowest),
+        Unique::Prints if order == Order::Name => {
+            prints_by_name(c, cards, listed, in_stock, q.today, desc, page)
+        }
+        Unique::Prints if order == Order::ShopPrice && !desc && total > 256 => {
+            shop_price_asc_prints(q, &found, &area, &sort, listed, page)
+        }
+        Unique::Prints if order == Order::ShopPrice && desc && total > 256 => {
+            shop_price_desc_prints(q, &found, &area, &sort, listed, page)
+        }
         Unique::Prints => sort.page(ones(listed), page, lowest),
+        Unique::Art if order == Order::ShopPrice && !desc && total > 256 => {
+            shop_price_asc_art(q, &found, &area, &sort, arts, &art_shown, page)
+        }
         Unique::Art if order == Order::ShopPrice => {
             sort.page(arts.into_iter(), page, lowest_by_art(q, &found, &area))
         }
@@ -264,6 +299,392 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         }
     }
     Ok(())
+}
+
+/// Flushes a finished price tier into `rows`, updating `seen_before`. Returns true when
+/// `rows` has reached `page.len()`.
+fn flush_price_tier(
+    sort: &Sort,
+    tier: &mut Vec<usize>,
+    page: &Range<usize>,
+    seen_before: &mut usize,
+    rows: &mut Vec<usize>,
+    mut resolve: impl FnMut(usize) -> usize,
+) -> bool {
+    if tier.is_empty() {
+        return false;
+    }
+    let count = tier.len();
+    if *seen_before + count <= page.start {
+        *seen_before += count;
+        tier.clear();
+        return false;
+    }
+    for slot in tier.iter_mut() {
+        *slot = resolve(*slot);
+    }
+    tier.sort_unstable_by_key(|&shown| sort.tail(shown));
+    let start = page.start.saturating_sub(*seen_before);
+    let take = (page.len() - rows.len()).min(count - start);
+    rows.extend_from_slice(&tier[start..start + take]);
+    *seen_before += count;
+    tier.clear();
+    rows.len() == page.len()
+}
+
+fn shop_price_asc_cards(
+    q: &Q,
+    found: &Found,
+    area: &Area,
+    sort: &Sort,
+    (firsts, total): (&mut [u64], usize),
+    page: Range<usize>,
+    shown_for: impl Fn(usize) -> usize,
+) -> Vec<usize> {
+    let (c, s, cards) = (q.c, q.s, &q.loaded.cards);
+    let in_stock = &found.in_stock[..];
+    let fitting = found.fitting.as_deref();
+    let mut seen_card = vec![0u64; c.card_key.len().div_ceil(64)];
+    let mut rows = Vec::with_capacity(page.len());
+    let mut tier: Vec<usize> = Vec::new();
+    let mut tier_price = -1i64;
+    let mut seen_before = 0usize;
+
+    let resolve = |p: usize| {
+        let run = cards.runs.start(p)..cards.runs.end(p) + 1;
+        let first = first_in(firsts, run).unwrap();
+        shown_for(first)
+    };
+
+    for &l in s.priced_lines {
+        let l = l as usize;
+        let p = s.stock_printing[l] as usize;
+        if !get(in_stock, p) {
+            continue;
+        }
+        if !area.inside[s.stock_shop[l] as usize] {
+            continue;
+        }
+        if let Some(fits) = fitting
+            && !get(fits, l)
+        {
+            continue;
+        }
+        let card = c.p_card[p] as usize;
+        if get(&seen_card, card) {
+            continue;
+        }
+        set(&mut seen_card, card);
+        let price = s.stock_price_cents[l];
+        if !tier.is_empty()
+            && price != tier_price
+            && flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, resolve)
+        {
+            return rows;
+        }
+        tier_price = price;
+        tier.push(p);
+    }
+    if flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, resolve) {
+        return rows;
+    }
+    if rows.len() < page.len() && seen_before < total {
+        for (w, word) in firsts.iter_mut().enumerate() {
+            let mut m = *word;
+            while m != 0 {
+                let low = m.isolate_lowest_one();
+                let i = (w << 6) | m.trailing_zeros() as usize;
+                m ^= low;
+                if get(&seen_card, c.p_card[i] as usize) {
+                    *word &= !low;
+                }
+            }
+        }
+        let rem_total = total - seen_before;
+        let rem_start = page.start.saturating_sub(seen_before);
+        let rem_end = (rem_start + (page.len() - rows.len())).min(rem_total);
+        if rem_start < rem_end {
+            rows.extend(by_name(
+                c,
+                cards,
+                (firsts, rem_total),
+                rem_start..rem_end,
+                shown_for,
+            ));
+        }
+    }
+    rows
+}
+
+fn shop_price_desc_cards(
+    q: &Q,
+    found: &Found,
+    area: &Area,
+    sort: &Sort,
+    (firsts, total): (&mut [u64], usize),
+    page: Range<usize>,
+    shown_for: impl Fn(usize) -> usize,
+) -> Vec<usize> {
+    let (c, s, cards) = (q.c, q.s, &q.loaded.cards);
+    let in_stock = &found.in_stock[..];
+    let (stock_firsts, _) = cards.runs.firsts(in_stock);
+    let mut seen_card = vec![0u64; c.card_key.len().div_ceil(64)];
+    let mut priced_count = 0usize;
+    let mut heap: BinaryHeap<Key> = BinaryHeap::with_capacity(page.end + 1);
+
+    for sf in ones(&stock_firsts) {
+        let card = c.p_card[sf];
+        let min_price = found
+            .lines(s, area, q.loaded.lines_by_printing.of_card(card))
+            .map(|l| s.stock_price_cents[l])
+            .filter(|&p| p >= 0)
+            .min();
+        let Some(cents) = min_price else {
+            continue;
+        };
+        set(&mut seen_card, card as usize);
+        priced_count += 1;
+        let k1 = -(cents as f64);
+        if heap.len() == page.end && heap.peek().is_some_and(|top| k1 > top.k1) {
+            continue;
+        }
+        let run = cards.runs.start(sf)..cards.runs.end(sf) + 1;
+        let first = first_in(firsts, run).unwrap();
+        let shown = shown_for(first);
+        let key = sort.key_for_price(shown, Some(cents));
+        if heap.len() < page.end {
+            heap.push(key);
+        } else if heap.peek().is_some_and(|top| key < *top) {
+            heap.pop();
+            heap.push(key);
+        }
+    }
+
+    let sorted = heap.into_sorted_vec();
+    let mut rows: Vec<usize> = sorted[page.start.min(sorted.len())..]
+        .iter()
+        .map(|k| k.i)
+        .collect();
+    if rows.len() < page.len() && priced_count < total {
+        for (w, word) in firsts.iter_mut().enumerate() {
+            let mut m = *word;
+            while m != 0 {
+                let low = m.isolate_lowest_one();
+                let i = (w << 6) | m.trailing_zeros() as usize;
+                m ^= low;
+                if get(&seen_card, c.p_card[i] as usize) {
+                    *word &= !low;
+                }
+            }
+        }
+        let rem_total = total - priced_count;
+        let rem_start = page.start.saturating_sub(priced_count);
+        let rem_end = (rem_start + (page.len() - rows.len())).min(rem_total);
+        if rem_start < rem_end {
+            rows.extend(by_name(
+                c,
+                cards,
+                (firsts, rem_total),
+                rem_start..rem_end,
+                shown_for,
+            ));
+        }
+    }
+    rows
+}
+
+fn shop_price_asc_prints(
+    q: &Q,
+    found: &Found,
+    area: &Area,
+    sort: &Sort,
+    listed: &[u64],
+    page: Range<usize>,
+) -> Vec<usize> {
+    let (c, s, cards) = (q.c, q.s, &q.loaded.cards);
+    let in_stock = &found.in_stock[..];
+    let fitting = found.fitting.as_deref();
+    let mut seen_printing = vec![0u64; q.w];
+    let mut rows = Vec::with_capacity(page.len());
+    let mut tier: Vec<usize> = Vec::new();
+    let mut tier_price = -1i64;
+    let mut seen_before = 0usize;
+
+    for &l in s.priced_lines {
+        let l = l as usize;
+        let p = s.stock_printing[l] as usize;
+        if !get(in_stock, p) || get(&seen_printing, p) {
+            continue;
+        }
+        if !area.inside[s.stock_shop[l] as usize] {
+            continue;
+        }
+        if let Some(fits) = fitting
+            && !get(fits, l)
+        {
+            continue;
+        }
+        set(&mut seen_printing, p);
+        let price = s.stock_price_cents[l];
+        if !tier.is_empty()
+            && price != tier_price
+            && flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, |p| p)
+        {
+            return rows;
+        }
+        tier_price = price;
+        tier.push(p);
+    }
+    if flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, |p| p) {
+        return rows;
+    }
+    if rows.len() < page.len() {
+        let mut unpriced = listed.to_vec();
+        bits::and_not(&mut unpriced, &seen_printing);
+        let rem_start = page.start.saturating_sub(seen_before);
+        let rem_end = rem_start + (page.len() - rows.len());
+        rows.extend(prints_by_name(
+            c,
+            cards,
+            &unpriced,
+            in_stock,
+            q.today,
+            false,
+            rem_start..rem_end,
+        ));
+    }
+    rows
+}
+
+fn shop_price_desc_prints(
+    q: &Q,
+    found: &Found,
+    area: &Area,
+    sort: &Sort,
+    listed: &[u64],
+    page: Range<usize>,
+) -> Vec<usize> {
+    let (c, s, cards) = (q.c, q.s, &q.loaded.cards);
+    let in_stock = &found.in_stock[..];
+    let mut seen_printing = vec![0u64; q.w];
+    let mut priced_count = 0usize;
+    let mut heap: BinaryHeap<Key> = BinaryHeap::with_capacity(page.end + 1);
+
+    for p in ones(in_stock) {
+        let min_price = found
+            .lines(s, area, lines_of(s, p))
+            .map(|l| s.stock_price_cents[l])
+            .filter(|&cents| cents >= 0)
+            .min();
+        let Some(cents) = min_price else {
+            continue;
+        };
+        set(&mut seen_printing, p);
+        priced_count += 1;
+        let key = sort.key_for_price(p, Some(cents));
+        if heap.len() < page.end {
+            heap.push(key);
+        } else if heap.peek().is_some_and(|top| key < *top) {
+            heap.pop();
+            heap.push(key);
+        }
+    }
+
+    let sorted = heap.into_sorted_vec();
+    let mut rows: Vec<usize> = sorted[page.start.min(sorted.len())..]
+        .iter()
+        .map(|k| k.i)
+        .collect();
+    if rows.len() < page.len() {
+        let mut unpriced = listed.to_vec();
+        bits::and_not(&mut unpriced, &seen_printing);
+        let rem_start = page.start.saturating_sub(priced_count);
+        let rem_end = rem_start + (page.len() - rows.len());
+        rows.extend(prints_by_name(
+            c,
+            cards,
+            &unpriced,
+            in_stock,
+            q.today,
+            false,
+            rem_start..rem_end,
+        ));
+    }
+    rows
+}
+
+fn shop_price_asc_art(
+    q: &Q,
+    found: &Found,
+    area: &Area,
+    sort: &Sort,
+    arts: Vec<usize>,
+    art_shown: &[Option<u32>],
+    page: Range<usize>,
+) -> Vec<usize> {
+    let (c, s) = (q.c, q.s);
+    let in_stock = &found.in_stock[..];
+    let fitting = found.fitting.as_deref();
+    let mut seen_art = vec![0u64; q.loaded.art_keys.div_ceil(64)];
+    let mut seen_own = vec![0u64; q.w];
+    let mut rows = Vec::with_capacity(page.len());
+    let mut tier: Vec<usize> = Vec::new();
+    let mut tier_price = -1i64;
+    let mut seen_before = 0usize;
+
+    for &l in s.priced_lines {
+        let l = l as usize;
+        let p = s.stock_printing[l] as usize;
+        if !get(in_stock, p) {
+            continue;
+        }
+        if !area.inside[s.stock_shop[l] as usize] {
+            continue;
+        }
+        if let Some(fits) = fitting
+            && !get(fits, l)
+        {
+            continue;
+        }
+        let pictured = match art_of(c, p) {
+            Some(art) => {
+                if get(&seen_art, art) {
+                    continue;
+                }
+                set(&mut seen_art, art);
+                art_shown[art].unwrap() as usize
+            }
+            None => {
+                if get(&seen_own, p) {
+                    continue;
+                }
+                set(&mut seen_own, p);
+                p
+            }
+        };
+        let price = s.stock_price_cents[l];
+        if !tier.is_empty()
+            && price != tier_price
+            && flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, |i| i)
+        {
+            return rows;
+        }
+        tier_price = price;
+        tier.push(pictured);
+    }
+    if flush_price_tier(sort, &mut tier, &page, &mut seen_before, &mut rows, |i| i) {
+        return rows;
+    }
+    if rows.len() < page.len() {
+        let rem_start = page.start.saturating_sub(seen_before);
+        let rem_end = rem_start + (page.len() - rows.len());
+        let unpriced = arts.into_iter().filter(|&i| match art_of(c, i) {
+            Some(art) => !get(&seen_art, art),
+            None => !get(&seen_own, i),
+        });
+        rows.extend(sort.page(unpriced, rem_start..rem_end, |_| None));
+    }
+    rows
 }
 
 fn did_you_mean(

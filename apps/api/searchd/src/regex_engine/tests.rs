@@ -529,3 +529,127 @@ fn keeps_only_the_groups_a_back_reference_names() {
     assert!(runs(r"(?in)^(x)(?:(a)|b\2?)$", "xa"));
     assert!(!runs(r"(?in)^(x)(?:(a)|b\2?)$", "xb"));
 }
+
+#[test]
+fn extracts_sound_oracle_requirements_and_start_prefixes() {
+    let words_of = |s: &str| -> Vec<String> {
+        let lower: String = s.chars().map(lower).collect();
+        lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let req_holds = |req: &OracleReq, text: &str| -> bool {
+        let words = words_of(text);
+        req.clauses.iter().all(|clause| {
+            clause.iter().any(|wm| match wm {
+                WordMatch::Exact(t) => words.iter().any(|w| w.as_bytes() == t.as_slice()),
+                WordMatch::Prefix(t) => words.iter().any(|w| w.as_bytes().starts_with(t)),
+                WordMatch::Suffix(t) => words.iter().any(|w| w.as_bytes().ends_with(t)),
+                WordMatch::Contains(t) => words
+                    .iter()
+                    .any(|w| w.as_bytes().windows(t.len()).any(|win| win == t.as_slice())),
+            })
+        })
+    };
+
+    let samples = [
+        "Draw a card.",
+        "Whenever ~ enters tapped, draw two cards.",
+        "Trample, haste",
+        "Strample is not trample",
+        "Exile target creature.",
+        "Destroy all artifacts.",
+        " aaaa ",
+        "a ba b",
+        "dra",
+        "token\nindestructible",
+        "Lightning Bolt",
+        "Abzan Beastmaster",
+        "craterhoof",
+        "Æther Vial",
+        "",
+    ];
+
+    let patterns = [
+        r"(?in)draw.*card",
+        r"(?in)(draw|exile|destroy)",
+        r"(?in)(?<=draw ).*card",
+        r"(?in)\ytrample\y",
+        r"(?in)^(?!.*creature).*draw",
+        r"(?in)token(.|\n)*indestructible",
+        r"(?in)draw?",
+        r"(?in) a+ ",
+        r"(?in)(a b)+",
+        r"(?in)draw|",
+        r"(?in)^a",
+        r"(?in)^lightning",
+        r"(?in)^[a-c]",
+        r"(?in)^a?b",
+        r"(?in)^foo|bar",
+        r"(?q)draw a card",
+    ];
+    for pat in patterns {
+        let t = translate(pat, false).unwrap();
+        let eng = Engine::compile(&t).unwrap();
+        for &text in &samples {
+            if eng.is_match(text.as_bytes()).unwrap() {
+                assert!(
+                    req_holds(&t.oracle_req, text),
+                    "false negative in oracle_req for {pat} on {text:?}: {:?}",
+                    t.oracle_req
+                );
+                if let Some(sp) = &t.start_prefix
+                    && (!sp.line_anchor || !text.contains('\n'))
+                {
+                    let b = text.as_bytes()[0];
+                    assert!(
+                        b < 128 && (sp.first_bytes[(b >> 6) as usize] >> (b & 63)) & 1 == 1,
+                        "false negative in start_prefix for {pat} on {text:?}: {sp:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Check expected strong extractions.
+    let trample = translate(r"(?in)\ytrample\y", false).unwrap();
+    assert_eq!(
+        trample.oracle_req.clauses,
+        vec![vec![WordMatch::Exact(b"trample".to_vec())]]
+    );
+    let alt = translate(r"(?in)(draw|exile|destroy)", false).unwrap();
+    assert_eq!(alt.oracle_req.clauses.len(), 1);
+    assert_eq!(alt.oracle_req.clauses[0].len(), 3);
+    let neg = translate(r"(?in)^(?!.*creature).*draw", false).unwrap();
+    assert_eq!(
+        neg.oracle_req.clauses,
+        vec![vec![WordMatch::Contains(b"draw".to_vec())]]
+    );
+    let empty_alt = translate(r"(?in)draw|", false).unwrap();
+    assert!(empty_alt.oracle_req.is_empty());
+    let pfx = translate(r"(?in)^lightning", false).unwrap();
+    assert!(pfx.start_prefix.is_some());
+    let unanchored_alt = translate(r"(?in)^foo|bar", false).unwrap();
+    assert!(unanchored_alt.start_prefix.is_none());
+}
+
+#[test]
+fn lru_cache_evicts_at_capacity_and_shared_compile_respects_budget() {
+    let mut cache: LruCache<u32, u32> = LruCache::new(2);
+    cache.insert(1, 10);
+    cache.insert(2, 20);
+    assert_eq!(cache.get(&1), Some(10)); // 1 is now MRU, 2 is LRU
+    cache.insert(3, 30);
+    assert_eq!(cache.get(&2), None);
+    assert_eq!(cache.get(&1), Some(10));
+    assert_eq!(cache.get(&3), Some(30));
+
+    // Shared compile reuses cached Arc<Engine> across calls and still charges Budget.
+    let t = translate_cached(r"(?in)draw.*card", false).unwrap();
+    let e1 = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+    let e2 = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+    assert!(Arc::ptr_eq(&e1, &e2));
+    assert_eq!(problem(r"(?in)draw.*card"), None);
+}
