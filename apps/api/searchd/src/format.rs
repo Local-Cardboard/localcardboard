@@ -16,6 +16,7 @@ pub const VERSION: u32 = 7;
 pub const DATA_START: u64 = 64 * 1024;
 const HEADER_LEN: usize = 16;
 const ALIGN: u64 = 64;
+const PARALLEL_CRC_MIN: usize = 256 * 1024;
 
 pub trait Elem: Pod {
     const KIND: &'static str;
@@ -137,10 +138,16 @@ pub struct Writer {
     at: u64,
     card_end: Option<u64>,
     sections: BTreeMap<String, Section>,
+    jobs: usize,
 }
 
 impl Writer {
+    #[cfg(test)]
     fn create(path: &Path) -> Result<Writer> {
+        Self::create_with_jobs(path, 1)
+    }
+
+    fn create_with_jobs(path: &Path, jobs: usize) -> Result<Writer> {
         let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         let mut file = BufWriter::with_capacity(1 << 20, file);
         file.write_all(&[0; DATA_START as usize])?;
@@ -149,6 +156,7 @@ impl Writer {
             at: DATA_START,
             card_end: None,
             sections: BTreeMap::new(),
+            jobs: jobs.max(1),
         })
     }
 
@@ -174,13 +182,42 @@ impl Writer {
             bail!("section {name} written twice");
         }
         self.pad()?;
-        self.file.write_all(bytes)?;
+        let crc32 = if self.jobs > 1 && bytes.len() >= PARALLEL_CRC_MIN {
+            // Overlap section writing on this thread with parallel CRC32 chunk hashing on
+            // up to `jobs - 1` workers, keeping total active threads <= `jobs`.
+            let workers = (self.jobs - 1).min(bytes.len() / PARALLEL_CRC_MIN).max(1);
+            let chunk_len = bytes.len().div_ceil(workers);
+            std::thread::scope(|scope| -> Result<u32> {
+                let handles: Vec<_> = bytes
+                    .chunks(chunk_len)
+                    .map(|chunk| {
+                        scope.spawn(move || {
+                            let mut hasher = crc32fast::Hasher::new();
+                            hasher.update(chunk);
+                            hasher
+                        })
+                    })
+                    .collect();
+                self.file.write_all(bytes)?;
+                let mut combined = crc32fast::Hasher::new();
+                for handle in handles {
+                    let part = handle
+                        .join()
+                        .map_err(|_| Error("section checksum worker panicked".into()))?;
+                    combined.combine(&part);
+                }
+                Ok(combined.finalize())
+            })?
+        } else {
+            self.file.write_all(bytes)?;
+            crc32fast::hash(bytes)
+        };
         let section = Section {
             offset: self.at,
             len: bytes.len() as u64,
             kind: kind.to_owned(),
             count,
-            crc32: crc32fast::hash(bytes),
+            crc32,
         };
         self.sections.insert(name.to_owned(), section);
         self.at += bytes.len() as u64;
@@ -253,9 +290,17 @@ pub fn write_atomically(
     out: &Path,
     fill: impl FnOnce(&mut Writer) -> Result<(Generation, Counts)>,
 ) -> Result<u64> {
+    write_atomically_with_jobs(out, 1, fill)
+}
+
+pub fn write_atomically_with_jobs(
+    out: &Path,
+    jobs: usize,
+    fill: impl FnOnce(&mut Writer) -> Result<(Generation, Counts)>,
+) -> Result<u64> {
     let tmp = PathBuf::from(format!("{}.tmp.{}", out.display(), std::process::id()));
     let written = (|| {
-        let mut writer = Writer::create(&tmp)?;
+        let mut writer = Writer::create_with_jobs(&tmp, jobs)?;
         let (generation, counts) = fill(&mut writer)?;
         let file = writer.finish(generation, counts)?;
         file.sync_all()?;
@@ -627,6 +672,32 @@ mod tests {
             [1, 2, 4],
             "the mapped file changed"
         );
+    }
+
+    #[test]
+    fn parallel_crc32_matches_serial_bytes() {
+        let scratch = TempDir::new();
+        let serial = scratch.join("serial.bin");
+        let parallel = scratch.join("parallel.bin");
+        let large: Vec<u8> = (0..1_200_000u32)
+            .map(|i| (i.wrapping_mul(31) ^ (i >> 7)) as u8)
+            .collect();
+        let write = |path: &Path, jobs: usize| {
+            write_atomically_with_jobs(path, jobs, |w| {
+                w.put("p.large", &large)?;
+                w.put("p.small", &[1u32, 2, 3])?;
+                w.end_card_part()?;
+                w.put_raw("meta_json", "json", 2, b"{}")?;
+                Ok((Generation::named(11), counts(0)))
+            })
+            .unwrap()
+        };
+        assert_eq!(write(&serial, 1), write(&parallel, 4));
+        assert_eq!(fs::read(&serial).unwrap(), fs::read(&parallel).unwrap());
+        Snapshot::open(&parallel)
+            .unwrap()
+            .verify_checksums()
+            .unwrap();
     }
 
     #[test]
