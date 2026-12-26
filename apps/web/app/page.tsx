@@ -36,7 +36,7 @@ const QUICK_RESULTS_MS = 100;
 async function ifQuick<T>(wanted: Promise<T>): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tooLong = new Promise<undefined>((resolve) => {
-    timer = setTimeout(resolve, QUICK_RESULTS_MS);
+    timer = setTimeout(resolve, QUICK_RESULTS_MS, undefined);
   });
   try {
     return await Promise.race([wanted, tooLong]);
