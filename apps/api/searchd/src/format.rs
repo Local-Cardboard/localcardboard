@@ -531,11 +531,20 @@ impl Snapshot {
 
     fn verify_sections(&self, checked: impl Fn(&Section) -> bool) -> Result<()> {
         for (name, section) in &self.directory.sections {
-            if checked(section) && crc32fast::hash(self.raw(name)?) != section.crc32 {
-                bail!("section {name} fails its checksum");
+            if checked(section) {
+                self.verified_raw(name)?;
             }
         }
         Ok(())
+    }
+
+    /// A section's bytes, once they match its checksum.
+    pub fn verified_raw(&self, name: &str) -> Result<&[u8]> {
+        let bytes = self.raw(name)?;
+        if crc32fast::hash(bytes) != self.entry(name)?.crc32 {
+            bail!("section {name} fails its checksum");
+        }
+        Ok(bytes)
     }
 
     /// Drops check-only pages from this mapping's page tables while leaving them in the OS

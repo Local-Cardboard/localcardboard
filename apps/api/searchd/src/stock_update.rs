@@ -59,7 +59,8 @@ pub fn update(
     let mut place: Vec<u32> = (0..by_name.len() as u32).collect();
     place.sort_unstable_by_key(|&i| by_name[i as usize]);
     let sids: Vec<[u8; 16]> = place.iter().map(|&i| by_name[i as usize]).collect();
-    let mut meta: Value = serde_json::from_slice(snapshot.raw(META_JSON)?)?;
+    // Most of this goes into the new file under a new checksum, which would hide any damage.
+    let mut meta: Value = serde_json::from_slice(snapshot.verified_raw(META_JSON)?)?;
     let queries: StockQueries = match stock_sql {
         Some(plan) => StockPlan::read(plan)?.queries,
         None => serde_json::from_value(meta["stockQueries"].take()).map_err(|_| {

@@ -1,5 +1,6 @@
 import { execFile, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishImports } from "@/db/publish-search";
+import { MESSAGES } from "@/db/search/daemon-connection";
 import { search } from "@/db/search/engine";
 import { suggest } from "@/db/search/suggest";
 import { runSnapshot } from "@/tools/searchd-snapshot";
@@ -302,6 +304,24 @@ describe.skipIf(daemonAvailability.skip)(
         );
       });
 
+      it("says to restart a daemon from another release, which may keep damaged card data", async () => {
+        const installed = () => ({
+          generation: running.checkedGeneration(),
+          messages: MESSAGES - 1,
+        });
+        await withSilentDaemon(
+          undefined,
+          async () => {
+            vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", process.env.LCB_SEARCH_SOCKET);
+            vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
+            const { stdout, stderr } = await publish();
+            expect(JSON.parse(stdout)).toMatchObject({ refresh: "stock" });
+            expect(stderr.match(/is from another release .* Restart it\./g)).toHaveLength(1);
+          },
+          { ping: installed, reload: installed },
+        );
+      });
+
       it("refuses promotion when the standby matches the record but the file is missing", async () => {
         const saved = join(running.folder, "saved");
         const absent = `@absent-${process.pid}`;
@@ -371,6 +391,216 @@ describe.skipIf(daemonAvailability.skip)(
           expect(running.checkedGeneration()).toBe(after.generation);
         },
       );
+
+      describe("with one byte of the snapshot changed", () => {
+        // A copy of the snapshot with a byte of `section` changed: its first, or the last of `text`.
+        const damagedCopy = (section: string, text: string) => {
+          const bytes = readFileSync(running.snapshot);
+          const directory = JSON.parse(bytes.toString("utf8", 16, 16 + bytes.readUInt32LE(8))) as {
+            sections: Record<string, { offset: number; len: number }>;
+          };
+          const { offset, len } = directory.sections[section]!;
+          const at = bytes.indexOf(text, offset) + Math.max(text.length - 1, 0);
+          expect(at).toBeGreaterThanOrEqual(offset);
+          expect(at).toBeLessThan(offset + len);
+          bytes[at]! ^= 1;
+          const copy = join(running.folder, "damaged");
+          writeFileSync(copy, bytes);
+          return copy;
+        };
+        // Takes the snapshot's place as a new file, so the daemon keeps the bytes it mapped.
+        const damageSnapshot = (section: string, text = "") =>
+          renameSync(damagedCopy(section, text), running.snapshot);
+        // Changes the file itself without cutting it short, so a daemon that maps it serves the damage.
+        const damageInPlace = (path = running.snapshot) =>
+          writeFileSync(path, readFileSync(damagedCopy("row.json", '"Sol Ring')), { flag: "r+" });
+        const names = async () => {
+          const found = await search(database.db, SOL_RING_HERE);
+          return found.ok ? found.cards.map((card) => card.name) : found;
+        };
+        const fullCheck = () =>
+          spawnSync(running.binary, ["check", "--snapshot", running.snapshot], {
+            encoding: "utf8",
+          });
+        const pending = [{ revision: "8", full_revision: "7", published_revision: "7" }];
+        const saved = () => join(running.folder, "saved");
+        const importStock = async (revision: number) => {
+          await database.db.execute(sql`UPDATE search_publication SET revision = ${revision}`);
+          vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+          vi.stubEnv("LCB_SEARCH_FULL_BUILD", "");
+          expect(await publishImports(running.binary)).toMatchObject({ refresh: "stock" });
+        };
+
+        beforeEach(async () => {
+          copyFileSync(running.snapshot, saved());
+          await running.ask({ op: "reload", path: running.snapshot, whole: true });
+        });
+
+        // A failed test leaves the damaged file in place, which would fail every test after it.
+        afterEach(async () => {
+          if (fullCheck().status !== 0) renameSync(saved(), running.snapshot);
+          rmSync(saved(), { force: true });
+          await running.ask({ op: "reload", path: running.snapshot, whole: true });
+        });
+
+        it("publishes nothing when the copied card part is damaged, and keeps a snapshot that a daemon can start from", async () => {
+          const before = running.checkedGeneration();
+          const copy = damagedCopy("str.bytes", "");
+          const misread = join(running.folder, "misread.sh");
+          writeFileSync(
+            misread,
+            `#!/bin/sh
+if [ "$1" = update-stock ]; then
+  for last; do [ "$previous" = --snapshot ] && mv "${copy}" "$last"; previous=$last; done
+fi
+exec "${running.binary}" "$@"
+`,
+            { mode: 0o755 },
+          );
+          await expect(publish("--binary", misread)).rejects.toMatchObject({
+            stderr: expect.stringContaining("section str.bytes fails its checksum"),
+          });
+          expect(existsSync(copy)).toBe(false);
+          expect(await state()).toEqual(pending);
+          expect(running.checkedGeneration()).toBe(before);
+          expect((await running.ask({ op: "ping" })).generation).toBe(before);
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({
+            revision: "8",
+            refresh: "stock",
+          });
+        });
+
+        // The changed metadata still reads as JSON, so only its checksum shows the damage.
+        it.each([
+          { section: "str.bytes", text: "" },
+          { section: "meta_json", text: '"is|:|split' },
+        ])(
+          "holds a stock refresh of a file whose $section is damaged until a run that may build in full replaces it",
+          async ({ section, text }) => {
+            vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
+            vi.stubEnv("LCB_SEARCH_FULL_BUILD", "");
+            damageSnapshot(section, text);
+            for (let attempt = 0; attempt < 2; attempt++) {
+              await expect(publishImports(running.binary)).rejects.toThrow(
+                /fails its checksum\. Run searchd:publish in a quiet window/,
+              );
+              expect(await state()).toEqual(pending);
+            }
+            const { stdout, stderr } = await publish();
+            expect(stderr).toContain(
+              `${running.snapshot} fails lcb-search check: section ${section} fails its checksum`,
+            );
+            expect(JSON.parse(stdout)).toMatchObject({ revision: "8", refresh: "full" });
+            expect(running.checkedGeneration()).toBe(
+              (await running.ask({ op: "ping" })).generation,
+            );
+            expect(await search(database.db, SOL_RING_HERE)).toMatchObject({ ok: true, total: 1 });
+          },
+          15_000,
+        );
+
+        it.each([
+          { waiting: "stock waits", revision: 8 },
+          { waiting: "nothing waits", revision: 7 },
+        ])(
+          "stops a daemon serving the damaged file when $waiting",
+          async ({ revision }) => {
+            await database.db.execute(sql`UPDATE search_publication SET revision = 7`);
+            damageInPlace();
+            expect(await names()).toEqual(["Sol Rinf"]);
+            await database.db.execute(sql`UPDATE search_publication SET revision = ${revision}`);
+            expect(JSON.parse((await publish()).stdout)).toMatchObject({ refresh: "full" });
+            expect(await names()).toEqual(["Sol Ring"]);
+          },
+          15_000,
+        );
+
+        // A stock refresh replaces the file, and the daemon keeps the card data it mapped before.
+        it.each([
+          { result: { status: "idle" }, revision: 8 },
+          { result: { refresh: "stock" }, revision: 9 },
+        ])(
+          "stops both daemons serving damage from a file already replaced, in a run that ends $result",
+          async ({ result, revision }) => {
+            const replaced = join(running.folder, "replaced");
+            linkSync(running.snapshot, replaced);
+            const standby = await startSearchDaemon(running.binary, "lcb-replaced-standby-");
+            const both = async () => {
+              const primary = await names();
+              vi.stubEnv("LCB_SEARCH_SOCKET", `@offline-${process.pid}`);
+              const other = await names();
+              vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
+              return [primary, other];
+            };
+            try {
+              await standby.ask({ op: "reload", path: running.snapshot, whole: true });
+              vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby.socket);
+              await importStock(8);
+              damageInPlace(replaced);
+              expect(fullCheck().status).toBe(0);
+              expect(await both()).toEqual([["Sol Rinf"], ["Sol Rinf"]]);
+              await database.db.execute(sql`UPDATE search_publication SET revision = ${revision}`);
+              expect(JSON.parse((await publish()).stdout)).toMatchObject(result);
+              expect(await both()).toEqual([["Sol Ring"], ["Sol Ring"]]);
+            } finally {
+              rmSync(replaced);
+              await standby.stop();
+            }
+          },
+          15_000,
+        );
+
+        it.each([{ standby: "hears of the repair" }, { standby: "misses the repair" }])(
+          "stops a standby serving the damaged file when it $standby",
+          async ({ standby: hears }) => {
+            await database.db.execute(sql`UPDATE search_publication SET revision = 7`);
+            const standby = await startSearchDaemon(running.binary, "lcb-damaged-standby-");
+            try {
+              await standby.ask({ op: "reload", path: running.snapshot, whole: true });
+              damageInPlace();
+              const heard = hears === "hears of the repair";
+              vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", heard ? standby.socket : "");
+              expect(JSON.parse((await publish()).stdout)).toMatchObject({ refresh: "full" });
+              vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby.socket);
+              if (!heard) await importStock(8);
+              vi.stubEnv("LCB_SEARCH_SOCKET", `@offline-${process.pid}`);
+              expect(await names()).toEqual(["Sol Ring"]);
+            } finally {
+              await standby.stop();
+            }
+          },
+          15_000,
+        );
+
+        it("says a check that was killed didn't finish, not that the file fails it", async () => {
+          const killed = join(running.folder, "killed.sh");
+          writeFileSync(
+            killed,
+            `#!/bin/sh
+if [ "$1" = check ]; then kill -KILL $$; fi
+exec "${running.binary}" "$@"
+`,
+            { mode: 0o755 },
+          );
+          const { stdout, stderr } = await publish("--binary", killed);
+          expect(stderr).toContain("didn't finish (SIGKILL). It needs a full build.");
+          expect(stderr).not.toContain("fails");
+          expect(JSON.parse(stdout)).toMatchObject({ refresh: "full" });
+        });
+
+        it("replaces a damaged file on a manual run even when nothing is pending", async () => {
+          await database.db.execute(sql`UPDATE search_publication SET revision = 7`);
+          expect(JSON.parse((await publish()).stdout)).toEqual({ status: "idle" });
+          damageSnapshot("str.bytes");
+          expect(fullCheck().stderr).toContain("section str.bytes fails its checksum");
+          expect(JSON.parse((await publish()).stdout)).toMatchObject({
+            revision: "7",
+            refresh: "full",
+          });
+          expect(running.checkedGeneration()).toBe((await running.ask({ op: "ping" })).generation);
+          expect(JSON.parse((await publish()).stdout)).toEqual({ status: "idle" });
+        }, 15_000);
+      });
 
       it.each(["stock", "full"] as const)(
         "excludes another publisher and leaves a later %s change pending",

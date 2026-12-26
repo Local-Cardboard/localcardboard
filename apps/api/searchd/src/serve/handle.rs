@@ -15,7 +15,7 @@ use crate::suggest;
 /// The version of the messages, sent in every reply. The website reads only the version it was
 /// built with, so an older daemon can't answer it wrongly while a release replaces both. Raise it
 /// here and in daemon-connection.ts when a request, a reply or a row in one changes.
-pub const MESSAGES: u32 = 2;
+pub const MESSAGES: u32 = 3;
 
 const TIME_LIMIT: Duration = Duration::from_secs(5);
 const MAX_TIME_LIMIT_MS: f64 = 60_000.0;

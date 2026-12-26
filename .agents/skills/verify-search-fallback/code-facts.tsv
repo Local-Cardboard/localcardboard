@@ -10,10 +10,11 @@ ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	
 ReadsTables: gen and tables from one load	apps/api/searchd/src/serve/clients.rs	out.extend_from_slice(b"\"ok\":true,\"generation\":"); json_out::str(&mut out, loaded.generation().as_str().as_bytes()); out.extend_from_slice(b",\"meta\":");
 ReloadsOneAtATime	apps/api/searchd/src/serve/mod.rs	let mut current_path = state .reloading .lock() .unwrap_or_else(PoisonError::into_inner);
 ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	Some(path) => PathBuf::from(path), None => current_path.clone(),
-ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	match LoadedSnapshot::reload(Path::new(&path), &current) {
+ReloadOpens: the path the request names	apps/api/searchd/src/serve/mod.rs	let loaded = if whole { LoadedSnapshot::open(&path) } else { LoadedSnapshot::reload(&path, &current) };
 ReloadOpens, ReloadFails: an open checks the file it maps	apps/api/searchd/src/loaded.rs	let snapshot = Snapshot::from_file(file)?; let meta = check::check_and_parse_meta(&snapshot)?;
 ReloadOpens: a reload reads the directory, the stock and the whole file from one open file	apps/api/searchd/src/loaded.rs	let file = File::open(path).map_err(|e| Error(format!("{}: {e}", path.display())))?; let file_len = file.metadata()?.len(); let directory = format::read_directory(&file)?; format::check_section_bounds(&directory, file_len)?; if previous.card_part.can_reuse(&directory, file_len) {
 ReloadOpens: a stock reload keeps the card part only when every card section is the one it holds	apps/api/searchd/src/loaded.rs	if section.offset + section.len > self.card_end || self.card_sections.get(name) != Some(section) { return false; }
+ReloadOpens: a reload of the file already served loads nothing unless asked for the whole file	apps/api/searchd/src/serve/mod.rs	if !whole && same_snapshot(&path, &current) {
 ReloadOpens: a reload of the file already served loads nothing	apps/api/searchd/src/serve/mod.rs	if (meta.dev(), meta.ino()) != current.file_id() || meta.len() != current.bytes() { return false; } format::read_directory(&file).is_ok_and(|dir| dir.generation == *current.generation())
 ReloadOpens, ReloadFails: a stock reload checks the directory and stock tail	apps/api/searchd/src/loaded.rs	format::verify_tail_checksums(&directory, base, tail)?; let stock = StockView::load_from_tail(&directory, base, tail)?; let meta_bytes = format::tail_raw(&directory, base, tail, META_JSON)?; let meta = check::check_stock_tail(&directory, &stock, meta_bytes, card_part.min_sets)?;
 ReloadFails: the daemon keeps what it serves	apps/api/searchd/src/serve/mod.rs	Err(e) => handle::error_reply(id, &format!("reload failed: {}", e.0), ""),
@@ -25,6 +26,7 @@ WritesSnapshot: the build's header and meta share the generation	apps/api/search
 AsksReload for build: the path it wrote	apps/api/searchd/src/main.rs	std::fs::canonicalize(&out)
 AsksReload for build, after the lock is released	apps/api/searchd/src/main.rs	.and_then(|path| protocol::reload(&socket, &path))
 TakesLock for update-stock, StockReadFails: it opens the old file under the lock	apps/api/searchd/src/stock_update.rs	let _lock = format::lock(path)?; let snapshot = Snapshot::open(path)?;
+StockReadFails: damaged metadata stops the update instead of getting a new checksum	apps/api/searchd/src/stock_update.rs	serde_json::from_slice(snapshot.verified_raw(META_JSON)?)?;
 StockReadFails: the file changed under the lock	apps/api/searchd/src/stock_update.rs	if format::read_directory(&source)? != directory {
 StockGeneration	apps/api/searchd/src/stock_update.rs	let generation = Generation::mint()?; meta["shops"] = stock.shops_json; meta["stockQueries"] = json!(queries); meta["generation"] = json!(&generation);
 WritesSnapshot: update-stock copies the card part through the checking writer	apps/api/searchd/src/stock_update.rs	format::write_atomically(path, |writer| { writer.copy_card_part(source, directory)?;
@@ -67,11 +69,14 @@ LegacyAdvance: before the update	apps/api/drizzle/20261212011052_published_gener
 ReadChange: one automatic publisher	apps/api/src/db/publish-search.ts	SELECT pg_advisory_lock(${key})
 ReadChange: one manual publisher	apps/api/src/db/publish-search.ts	SELECT pg_try_advisory_lock(${key}) AS acquired
 ReadChange: one row	apps/api/src/db/publish-search.ts	const [change] = await db.select().from(searchPublication);
-CheckBase: confirm both generations	apps/api/src/db/publish-search.ts	const compatible = change.generation === before && checkedGeneration(binary, out) === before;
-CheckBase: skip or refresh stock	apps/api/src/db/publish-search.ts	if (compatible && change.revision === change.publishedRevision) return undefined; const stock = compatible && change.fullRevision <= change.publishedRevision; if (!stock && !allowFull)
+CheckBase: confirm both generations	apps/api/src/db/publish-search.ts	base && change.generation === before ? checkSnapshot(binary, out, allowFull) : {};
+CheckBase: confirm both generations	apps/api/src/db/publish-search.ts	const compatible = check.generation === before;
+CheckBase: a run that may build in full checks the whole file	apps/api/src/db/publish-search.ts	const depth = wholeFile ? [] : ["--header-only"]; const check = spawnSync(binary, ["check", ...depth, "--snapshot", path], { encoding: "utf8" });
+CheckBase: skip or refresh stock	apps/api/src/db/publish-search.ts	if (compatible && change.revision === change.publishedRevision) { if (allowFull && (await daemonGeneration(socket, installed)) !== before) { throw new Error(`the daemon at ${socket} left generation ${before}`); } return undefined; } const stock = compatible && change.fullRevision <= change.publishedRevision; if (!stock && !allowFull)
 LoadCandidate: new snapshot	apps/api/src/db/publish-search.ts	const run = buildSnapshot({ out: candidate, socket, binary, "stock-only": stock }, lock);
 CheckCandidate: build, reload and ping	apps/api/src/db/publish-search.ts	built.generation === before || built.reloaded.generation !== built.generation || (await daemonGeneration(socket)) !== built.generation
-ReloadInstalled, CheckInstalled: reload and ping	apps/api/src/db/publish-search.ts	const installed = await daemonGeneration(socket, { op: "reload", path: out }); if (installed !== built.generation || (await daemonGeneration(socket)) !== built.generation)
+ReloadInstalled: a run that may build in full has the reader open the whole file	apps/api/src/db/publish-search.ts	const installed = { op: "reload", path: out, whole: allowFull } as const;
+ReloadInstalled, CheckInstalled: reload and ping	apps/api/src/db/publish-search.ts	const loaded = await daemonGeneration(socket, installed); if (loaded !== built.generation || (await daemonGeneration(socket)) !== built.generation)
 Acknowledge: use the captured revision	apps/api/src/db/publish-search.ts	const { revision, publishedRevision } = change; const built = await replaceSnapshot(target, change, lock, allowFull);
 Acknowledge: compare the previous revision	apps/api/src/db/publish-search.ts	.set({ publishedRevision: revision, generation: built.generation }) .where(eq(searchPublication.publishedRevision, publishedRevision))
 FirstPublication: date once through the confirmed revision	apps/api/drizzle/20261212050803_import_publication/migration.sql	UPDATE import_run SET published_at = statement_timestamp() WHERE search_revision <= NEW.published_revision AND published_at IS NULL;
@@ -97,7 +102,7 @@ VerifiedRevision: database bounds	apps/api/src/db/schema.ts	sql`${table.publishe
 FallbackPolicy: valid settings	apps/api/src/lib/env.ts	const SEARCH_FALLBACKS = ["postgres", "off"] as const;
 FallbackPolicy: default	apps/api/src/lib/env.ts	(name) => name === (env.LCB_SEARCH_FALLBACK || "postgres")
 ChooseStandby: require the published generation on the reader and on disk	apps/api/src/db/publish-search.ts	published && primary !== published && (await ping(standby)) === published && checkedGeneration(target.binary, target.out) === published
-RestartStandby: use the installed path even after an interrupted build	apps/api/src/db/publish-search.ts	daemonGeneration(other, { op: "reload", path: out }, READER_PROBE_MS)
+RestartStandby: use the installed path even after an interrupted build	apps/api/src/db/publish-search.ts	const whole = reopen || serving !== before; const reload = { op: "reload", path: out, whole } as const; if ((await daemonGeneration(other, reload, READER_PROBE_MS)) !== expected) {
 StandbyCall: send the same generation	apps/api/src/db/search/daemon-client.ts	const read = async (reader: SearchDaemon) => ({ reader, answer: await attempt(reader) }); const { reader, answer } = await firstAnswer(read(first), () => read(second), deadline);
 ReadPublication: wait only on a stock refresh	apps/api/src/db/search/daemon-client.ts	if (!waitForStock || row.fullRevision > row.publishedRevision) return undefined;
 FallbackPolicy: do not skip a silent reader in daemon-only mode	apps/api/src/db/search/daemon-client.ts	const read = settings.fallback === "off" ? attempt : (reader: SearchDaemon) => whileResponsive(reader, attempt, until);
