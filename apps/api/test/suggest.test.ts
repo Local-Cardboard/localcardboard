@@ -1,8 +1,13 @@
 import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { nameLettersAsRead } from "@/db/fold";
 import { rows } from "@/db/query";
+import { foldName, markedWords, nameAsSpaced } from "@/db/search/daemon-ops";
 import { search } from "@/db/search/engine";
 import { suggest } from "@/db/search/suggest";
+import { suggestCandidates } from "@/db/search/suggest-candidates";
+import { planOf } from "@/lib/search/suggest-plan";
+import { rank } from "@/lib/search/suggest-rank";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import {
   hasRealPostgres,
@@ -229,6 +234,36 @@ describe.runIf(hasRealPostgres)("the suggest statement's guessed cost", () => {
       await suggest(explaining, text);
       expect(costs, text).toHaveLength(1);
       expect(costs[0], text).toBeLessThan(100_000);
+    }
+  });
+});
+
+describe("prefix early-stop and multi-word candidate parity", () => {
+  it("matches full ranking across prefix hits, acronyms and multi-word queries", async () => {
+    for (const text of [
+      "th",
+      "bo",
+      "sol",
+      "jtm",
+      "lightnig bolt",
+      "birds of paradise",
+      "birds of par",
+      "the ring",
+    ]) {
+      const typed = nameLettersAsRead(text);
+      const plan = planOf({
+        typedFolded: foldName(typed),
+        typedSpaced: nameAsSpaced(typed),
+        readWords: typed
+          .split(/\s+/)
+          .map(foldName)
+          .filter((word) => word !== ""),
+        markedWords: markedWords(text),
+        joinedByOr: false,
+      });
+      const full = rank(plan, await suggestCandidates(database.db, plan, "once", false), false);
+      const fast = rank(plan, await suggestCandidates(database.db, plan, "once", true), false);
+      expect(fast, text).toEqual(full);
     }
   });
 });

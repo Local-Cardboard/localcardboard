@@ -285,8 +285,12 @@ it("keeps the selected printing or artwork and never crosses a card sharing that
 it("excludes extras unless the search includes them", async () => {
   await loadStock(database, [{ ...cheap, scryfallId: extra }]);
   expect((await open(selection)).offer?.status).toBe("unavailable");
+  expect((await open({ ...selection, q: "t:instant" })).offer?.status).toBe("unavailable");
   expect(
     (await open({ ...selection, q: "bolt include:extras" })).offer?.matches[0]?.scryfallId,
+  ).toBe(extra);
+  expect(
+    (await open({ ...selection, q: "t:token include:extras" })).offer?.matches[0]?.scryfallId,
   ).toBe(extra);
 });
 
@@ -663,6 +667,9 @@ it("reads the taggings once however many tag terms a price check repeats", async
     const withIgnored = await check("-art:hexhaven function:echoverse");
     expect(withIgnored.offer).toMatchObject({ warnings: [expect.anything()] });
     expect(withIgnored.read).toBe(alone.read);
+    const functionOnly = await check("-otag:sacrificematters");
+    expect(functionOnly.offer).toMatchObject({ status: "unchanged", currentPrice: "1.23" });
+    expect(functionOnly.read).toBeLessThanOrEqual(2 * FUNCTION_TAGGINGS);
   } finally {
     await resetTags(database);
   }
