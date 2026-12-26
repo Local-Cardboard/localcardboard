@@ -350,6 +350,9 @@ export function joinableFinishMarketPrice(
   };
 }
 
+export const snapshotCardPricesQuery = sql`SELECT scryfall_id AS sid, finish, price::text AS price
+  FROM card_price WHERE provider = ${PROVIDER}`;
+
 export interface PrintingMarketPrice {
   price: string;
   priceDate: string;
