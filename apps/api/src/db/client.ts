@@ -1,5 +1,5 @@
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import postgres, { type Sql } from "postgres";
+import postgres, { type Options, type Sql } from "postgres";
 import { getDatabaseIdleConnections, getDatabasePoolMax, getDatabaseUrl } from "@/lib/env";
 import { forgetOfferPlans } from "./offer-plans";
 import { markPoolSettings, type Db as PgDb } from "./query";
@@ -17,6 +17,7 @@ const MAX_RECONNECT_WAIT_SECONDS = 0.25;
 // another. It must outlast every read's own limit. Development tools run longer on "main".
 const QUERY_TIMEOUT_SECONDS = 10;
 const MAIN_QUERY_TIMEOUT_SECONDS = 30;
+const CANCEL_TIMEOUT_SECONDS = 5;
 
 // Give each heavy workload a small pool so it can't take the connections other
 // requests need, especially shop links and clicks. Cards match card-endpoint's SLOTS (4),
@@ -93,7 +94,9 @@ function openPool(name: PoolName): Db {
     // Suggest always forces generic plans so short name queries reuse prepared plans.
     ...(name === "suggest" && { plan_cache_mode: "force_generic_plan" }),
   };
-  const client = postgres(withoutManagedSettings(getDatabaseUrl(), Object.keys(connection)), {
+  const queryTimeout = name === "main" ? MAIN_QUERY_TIMEOUT_SECONDS : QUERY_TIMEOUT_SECONDS;
+  const url = withoutManagedSettings(getDatabaseUrl(), Object.keys(connection));
+  const options: Options<Record<string, never>> = {
     max: name === "main" ? getDatabasePoolMax() : POOL_SIZES[name],
     // A batch of shop lists keeps Node busy formatting replies while shop links wait.
     max_pipeline: name === "shops" ? 1 : undefined,
@@ -102,15 +105,49 @@ function openPool(name: PoolName): Db {
     // growth and gives the cards connection a fresh set of offer plans.
     onclose: name === "cards" ? () => forgetOfferPlans(db) : undefined,
     connect_timeout: CONNECT_TIMEOUT_SECONDS,
-    query_timeout: name === "main" ? MAIN_QUERY_TIMEOUT_SECONDS : QUERY_TIMEOUT_SECONDS,
+    query_timeout: queryTimeout,
+    cancel_timeout: CANCEL_TIMEOUT_SECONDS,
     backoff: (tries) => Math.min(3 ** tries / 100, MAX_RECONNECT_WAIT_SECONDS),
     // Names each connection in pg_stat_activity, so an operator can see which pool holds it.
     connection,
-  });
+  };
+  const { client, renew } = renewable(
+    () => postgres(url, options),
+    queryTimeout + CANCEL_TIMEOUT_SECONDS,
+  );
   const db: Db = drizzle({ client });
-  // close() lets running queries finish and leaves the pool usable.
-  markPoolSettings(db, connection, DIRECT_READ_POOLS.has(name), () => void client.close());
+  markPoolSettings(db, connection, DIRECT_READ_POOLS.has(name), renew);
   return db;
+}
+
+// A client that can replace all its connections at once. The old ones finish their queries, and
+// never hold up the new ones: the driver's own close() waits, in the pool's place, for Postgres
+// to answer, which it never does on a connection that has gone silent. After endSeconds, longer
+// than any query may take, they are cut off.
+function renewable(open: () => Sql, endSeconds: number): { client: Sql; renew: () => void } {
+  let current = open();
+  let closed = false;
+  const ending = new Set<Promise<void>>();
+  const end = async (options?: { timeout?: number }) => {
+    closed = true;
+    await Promise.all([current.end(options), ...ending]);
+  };
+  return {
+    // Every use goes to the current client, so nobody keeps an old one.
+    client: new Proxy(current, {
+      get: (_, key) => (key === "end" ? end : (Reflect.get(current, key) as unknown)),
+      apply: (_, self, args) => Reflect.apply(current, self, args) as unknown,
+    }),
+    renew() {
+      // With no connection left there is nothing to replace, and a new client would forget how
+      // long the driver waits between tries.
+      if (closed || current.stats.connections === 0) return;
+      const ended = current.end({ timeout: endSeconds }).finally(() => ending.delete(ended));
+      ending.add(ended);
+      current = open();
+      drizzle({ client: current }); // Sets how the client reads and writes dates.
+    },
+  };
 }
 
 // postgres.js lets the URL's query override the connection option, so an application_name or

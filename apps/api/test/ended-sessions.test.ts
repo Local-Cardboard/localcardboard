@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as card } from "@/app/api/cards/[cardKey]/route";
@@ -14,6 +15,7 @@ import { GET as shops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
 import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
+import { readsBefore, rows } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { loadShops } from "@/db/shops";
 import { getDatabaseUrl } from "@/lib/env";
@@ -96,9 +98,9 @@ afterAll(async () => {
 });
 
 // Opens every connection the pools may hold, and leaves each one idle.
-async function fillPools() {
+async function fillPools(names = POOLS) {
   let opened = 0;
-  for (const name of POOLS) {
+  for (const name of names) {
     const client = getDb(name).$client;
     const { max } = client.options;
     let arrived = 0;
@@ -118,7 +120,8 @@ async function fillPools() {
 const END_SESSIONS = `
   import postgres from "postgres";
   const sql = postgres(process.env.DATABASE_URL, { max: 1 });
-  const theirs = sql\`datname = current_database() AND application_name LIKE 'localcardboard-%'\`;
+  const theirs = sql\`datname = current_database() AND application_name LIKE 'localcardboard-%'
+    AND state = ANY(\${process.argv.slice(1)})\`;
   const ended = await sql\`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE \${theirs}\`;
   for (;;) {
     const [left] = await sql\`SELECT count(*)::int AS n FROM pg_stat_activity WHERE \${theirs}\`;
@@ -129,8 +132,8 @@ const END_SESSIONS = `
 
 // Ends every session of the pools from another process. This one stands still meanwhile, so it
 // can't see a socket close before it sends its next request.
-function endSessions(): number {
-  const run = ["--input-type=module", "--eval", END_SESSIONS];
+function endSessions(states = ["idle", "active"]): number {
+  const run = ["--input-type=module", "--eval", END_SESSIONS, ...states];
   return Number(execFileSync(process.execPath, run, { encoding: "utf8" }));
 }
 
@@ -365,15 +368,23 @@ describe.runIf(hasRealPostgres)("a write whose session ends while it runs", () =
   });
 });
 
-// Stands between the pools and Postgres. drop() ends every connection without a word, as a
-// killed server does, and stop() also refuses new ones.
+// Stands between the pools and Postgres. drop() ends connections without a word, as a killed
+// server does. silence() leaves them open and passes nothing on, not even their end, as a
+// network that lost them does. hangUp() ends them all and each new one as it opens, and stop()
+// refuses new ones.
 async function relayPostgres() {
   const url = getDatabaseUrl();
   const { path, host, port } = getDb().$client.options;
-  const sockets = new Set<Socket>();
+  const links: [Socket, Socket][] = [];
+  const seen = { opened: 0, hungUp: false, lastUsed: undefined as [Socket, Socket] | undefined };
   const relay = createServer((player) => {
+    seen.opened++;
+    if (seen.hungUp) return void player.destroy();
     const server = path ? connect(path) : connect(port[0]!, host[0]!);
-    for (const socket of [player, server]) sockets.add(socket.on("error", () => {}));
+    for (const socket of [player, server]) socket.on("error", () => {});
+    const link: [Socket, Socket] = [player, server];
+    links.push(link);
+    player.on("data", () => (seen.lastUsed = link));
     player.pipe(server).on("close", () => player.destroy());
     server.pipe(player).on("close", () => server.destroy());
   });
@@ -383,15 +394,48 @@ async function relayPostgres() {
   const relayPort = (relay.address() as AddressInfo).port;
   const relayed = `${url.includes("?") ? "&" : "?"}host=127.0.0.1&port=${relayPort}`;
   vi.stubEnv("DATABASE_URL", url + relayed);
-  const drop = () => sockets.forEach((socket) => socket.destroy());
+  const drop = (some = links) => some.flat().forEach((socket) => socket.destroy());
+  const silence = (some = links) => some.flat().forEach((socket) => socket.unpipe().pause());
+  const hangUp = () => {
+    Object.assign(seen, { opened: 0, hungUp: true });
+    drop();
+  };
   const stop = () => {
     relay.close();
     drop();
   };
-  return { drop, stop };
+  return { links, seen, drop, silence, hangUp, stop };
 }
 
-describe.runIf(hasRealPostgres)("after every connection drops without a word", () => {
+// As many reads as the shop list's pool holds connections. Two on one would run out of time.
+function readsAtOnce() {
+  const db = getDb("shops");
+  const read = async () => {
+    const [row] = await readsBefore(
+      db,
+      performance.now() + 1_000,
+    )((tx) => rows<{ at: unknown }>(tx, sql`SELECT now() AS at FROM pg_sleep(0.4)`));
+    return typeof row!.at; // Drizzle has the driver leave dates as text.
+  };
+  return Promise.all(
+    Array.from({ length: db.$client.options.max }, () => read().catch(() => "failed")),
+  );
+}
+const ALL_READ = ["string", "string", "string", "string"];
+
+// Runs work on the fake clock, while the sockets run on real time. At the default step the
+// clock is never ahead of them.
+async function onFakeClock<T>(work: Promise<T>, stepMs = 1): Promise<T> {
+  let done = false;
+  const working = work.finally(() => (done = true));
+  while (!done) {
+    await vi.advanceTimersByTimeAsync(stepMs);
+    await delay(1);
+  }
+  return working;
+}
+
+describe.runIf(hasRealPostgres)("after connections drop without a word", () => {
   it("answers several requests at once", async () => {
     const relay = await relayPostgres();
     try {
@@ -402,6 +446,107 @@ describe.runIf(hasRealPostgres)("after every connection drops without a word", (
     } finally {
       relay.stop();
     }
+  });
+
+  it("uses the whole pool again at once, though the others never answer", async () => {
+    const relay = await relayPostgres();
+    try {
+      await fillPools(["shops"]);
+      await getDb("shops").$client`SELECT 1`;
+      const next = relay.seen.lastUsed!; // The driver picks the same idle connection again.
+      relay.silence(relay.links.filter((link) => link !== next));
+      relay.drop([next]);
+      expect((await shops(at("/api/shops"))).status).toBe(200);
+      expect(await readsAtOnce()).toEqual(ALL_READ);
+    } finally {
+      relay.stop();
+    }
+  });
+
+  it("uses the whole pool again once the driver gives up on a silent one", async () => {
+    const relay = await relayPostgres();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      await fillPools(["shops"]);
+      relay.silence();
+      expect((await onFakeClock(shops(at("/api/shops")), 20)).status).toBe(503);
+      await onFakeClock(delay(200), 100);
+      expect(await onFakeClock(readsAtOnce())).toEqual(ALL_READ);
+      // The silent ones are cut off in the end, or this would never settle.
+      await onFakeClock(closeDbs(), 100);
+    } finally {
+      vi.useRealTimers();
+      relay.stop();
+    }
+  });
+
+  it("keeps the driver's waits between tries while each new connection is closed", async () => {
+    const relay = await relayPostgres();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      await fillPools(["shops"]);
+      relay.hangUp();
+      let asked = 0;
+      const outage = performance.now() + 12_000;
+      while (performance.now() < outage) {
+        const answer = await onFakeClock(shops(at("/api/shops")), 25);
+        expect(answer.status).toBe(503);
+        asked++;
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      // One each 0.25 s, however many ask.
+      expect(asked).toBeGreaterThan(100);
+      expect(relay.seen.opened).toBeLessThan(60);
+    } finally {
+      vi.useRealTimers();
+      relay.stop();
+    }
+  });
+});
+
+describe.runIf(hasRealPostgres)("while a pool replaces its connections", () => {
+  const slowRead = (onSend = () => {}) =>
+    readsBefore(
+      getDb("shops"),
+      performance.now() + 2_000,
+    )((tx) => {
+      onSend();
+      return rows<{ n: number }>(tx, sql`SELECT 1::int AS n FROM pg_sleep(0.3)`);
+    });
+  const endRunning = () =>
+    vi.waitFor(async () => {
+      const ended = await database.rows(sql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+        WHERE datname = current_database() AND application_name = 'localcardboard-shops'
+          AND state = 'active' LIMIT 1`);
+      expect(ended).toHaveLength(1);
+    });
+
+  it("lets a running read finish, and closes only after it", async () => {
+    await fillPools(["shops"]);
+    let sent = 0;
+    let finished = false;
+    const running = slowRead(() => void sent++).finally(() => (finished = true));
+    await vi.waitFor(() => expect(getDb("shops").$client.stats.idle).toBe(3));
+    endSessions(["idle"]);
+    expect((await shops(at("/api/shops"))).status).toBe(200);
+    expect(finished).toBe(false);
+    await closeDbs();
+    expect(finished).toBe(true);
+    expect(await running).toEqual([{ n: 1 }]);
+    expect(sent).toBe(1);
+  });
+
+  it("opens nothing once it is closed", async () => {
+    await fillPools(["shops"]);
+    const running = slowRead().catch(() => "lost");
+    const others = slowRead().catch(() => "lost");
+    const closing = closeDbs();
+    await endRunning();
+    await Promise.all([running, others, closing]);
+    await delay(50);
+    const left = await database.rows(sql`SELECT FROM pg_stat_activity
+      WHERE datname = current_database() AND application_name = 'localcardboard-shops'`);
+    expect(left).toHaveLength(0);
   });
 });
 

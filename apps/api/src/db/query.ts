@@ -101,7 +101,7 @@ export function errorCode(error: unknown): string | undefined {
 interface PoolReadSettings {
   readonly settings: Readonly<Record<string, string>>;
   readonly implicitDirect: boolean;
-  // Replaces the pool's connections, each once its queries have finished.
+  // Replaces the pool's connections. The old ones still finish their queries.
   readonly renew?: () => void;
   renewed: number;
 }

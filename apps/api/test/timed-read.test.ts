@@ -166,6 +166,11 @@ describe("a pool whose connections end", () => {
     return { db, renew, begun: () => begun };
   }
   const soon = () => performance.now() + 1_000;
+  // The same pool, where something happens just before each transaction begins.
+  const losing = (db: Db, first: () => void) =>
+    Object.assign(Object.create(db) as Db, {
+      transaction: (...args: Parameters<Db["transaction"]>) => (first(), db.transaction(...args)),
+    });
 
   it("sends a write again only if it was lost before it was sent", async () => {
     const work = vi.fn(async () => "stored");
@@ -198,11 +203,29 @@ describe("a pool whose connections end", () => {
   });
 
   it("repeats every read a request had sent when its connections ended", async () => {
-    const { db } = endingPool("begin", "begin");
+    const { db, renew } = endingPool("begin", "begin");
     (db as { $client?: { options: { max: number } } }).$client = { options: { max: 2 } };
     const { signal } = new AbortController();
     const read = readsBefore(db, soon(), "repeatable read", signal);
     expect(await Promise.all([read(async () => 1), read(async () => 2)])).toEqual([1, 2]);
+    expect(renew).toHaveBeenCalledOnce();
+  });
+
+  it("repeats nothing for a request that has left, or whose time is up", async () => {
+    const visit = new AbortController();
+    const left = endingPool("begin");
+    const lostAsItLeft = losing(left.db, () => visit.abort());
+    await expect(writeBefore(lostAsItLeft, soon(), async () => 1, visit.signal)).rejects.toThrow();
+    expect(left.begun()).toBe(1);
+
+    // The time ran out while Node was busy, so no timer has said so yet.
+    const until = performance.now() + 20;
+    const late = endingPool("begin");
+    const lostTooLate = losing(late.db, () => {
+      while (performance.now() < until);
+    });
+    await expect(writeBefore(lostTooLate, until, async () => 1)).rejects.toThrow();
+    expect(late.begun()).toBe(1);
   });
 });
 
