@@ -5,7 +5,7 @@ import { Client } from "pg";
 import postgres, { type Sql } from "postgres";
 import { getDatabaseIdleConnections, getDatabasePoolMax, getDatabaseUrl } from "@/lib/env";
 import { forgetOfferPlans } from "./offer-plans";
-import type { Db as PgDb } from "./query";
+import { markPoolSettings, type Db as PgDb } from "./query";
 import { copyRows, type ImportDb } from "./staging";
 
 type Db = PostgresJsDatabase & { $client: Sql };
@@ -54,7 +54,15 @@ export type PoolName = "main" | keyof typeof POOL_SIZES;
 const pools = new Map<PoolName, Db>();
 
 function openPool(name: PoolName): Db {
-  const client = postgres(withoutApplicationName(getDatabaseUrl()), {
+  const connection: Record<string, string> = {
+    application_name: `localcardboard-${name}`,
+    // Reads take milliseconds, and LLVM JIT compilation can take seconds. Setting it once at
+    // connection startup lets single-statement reads avoid a per-read transaction and set_config.
+    jit: "off",
+    // Suggest always forces generic plans so short name queries reuse prepared plans.
+    ...(name === "suggest" && { plan_cache_mode: "force_generic_plan" }),
+  };
+  const client = postgres(withoutManagedSettings(getDatabaseUrl(), Object.keys(connection)), {
     max: name === "main" ? getDatabasePoolMax() : POOL_SIZES[name],
     // A batch of shop lists keeps Node busy formatting replies while shop links wait.
     max_pipeline: name === "shops" ? 1 : undefined,
@@ -66,22 +74,28 @@ function openPool(name: PoolName): Db {
     query_timeout: name === "main" ? MAIN_QUERY_TIMEOUT_SECONDS : QUERY_TIMEOUT_SECONDS,
     backoff: (tries) => Math.min(3 ** tries / 100, MAX_RECONNECT_WAIT_SECONDS),
     // Names each connection in pg_stat_activity, so an operator can see which pool holds it.
-    connection: { application_name: `localcardboard-${name}` },
+    connection,
   });
   const db: Db = drizzle({ client });
+  // On "main", ad-hoc callers may run multi-statement reads with SET LOCAL; only explicit
+  // single-statement reads (such as /api/go) bypass transactions there.
+  markPoolSettings(db, connection, name !== "main");
   return db;
 }
 
-// postgres.js lets the URL's query override the connection option, so an application_name
-// in DATABASE_URL would give every pool the same name. Drop that one setting from the text,
-// so the rest of the URL, such as a socket in ?host=, reaches postgres.js unchanged.
-function withoutApplicationName(url: string): string {
+// postgres.js lets the URL's query override the connection option, so an application_name or
+// jit setting in DATABASE_URL would override the pool's startup parameters. Drop managed keys
+// from the URL so the rest, such as a socket in ?host=, reaches postgres.js unchanged.
+function withoutManagedSettings(url: string, managed: readonly string[]): string {
   const start = url.indexOf("?");
   if (start === -1) return url;
   const kept = url
     .slice(start + 1)
     .split("&")
-    .filter((setting) => !new URLSearchParams(setting).has("application_name"));
+    .filter((setting) => {
+      const params = new URLSearchParams(setting);
+      return !managed.some((key) => params.has(key));
+    });
   return kept.length === 0 ? url.slice(0, start) : `${url.slice(0, start + 1)}${kept.join("&")}`;
 }
 

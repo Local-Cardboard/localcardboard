@@ -28,6 +28,7 @@ export function suggestFromDaemon(
   text: string,
   deadline: number,
   pairedBudgetMs?: number,
+  signal?: AbortSignal,
 ): Promise<SuggestResponse | undefined> {
   return throughDaemon(
     db,
@@ -35,6 +36,7 @@ export function suggestFromDaemon(
     (daemon, reserveFallback, generation, until) =>
       suggestFrom(daemon.ranker(until, reserveFallback, generation), text),
     pairedBudgetMs,
+    signal,
   );
 }
 

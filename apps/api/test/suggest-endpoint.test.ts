@@ -330,3 +330,44 @@ describe.runIf(hasRealPostgres)("GET /api/suggest's time limit", () => {
     expect(first(answer.body)?.name).toBe("Lightning Bolt");
   });
 });
+
+describe("GET /api/suggest client aborts", () => {
+  it("returns 499 without querying Postgres when already aborted", async () => {
+    const reads = vi.spyOn(database.db, "transaction");
+    try {
+      const cancel = new AbortController();
+      cancel.abort();
+      const request = new Request("http://127.0.0.1/api/suggest?q=lightnig+bolt", {
+        signal: cancel.signal,
+      });
+      const { response, late } = await answerSuggest(database.db, request);
+      expect(response.status).toBe(499);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(late).toBe(false);
+      expect(reads).not.toHaveBeenCalled();
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it("keeps a shared lookup alive when one caller leaves while another stays connected", async () => {
+    const firstCancel = new AbortController();
+    const secondCancel = new AbortController();
+    const ask = (signal: AbortSignal) =>
+      answerSuggest(
+        database.db,
+        new Request("http://127.0.0.1/api/suggest?q=lightnig+bolt", { signal }),
+      );
+    const [left, stayed] = await Promise.all([
+      (async () => {
+        const pending = ask(firstCancel.signal);
+        firstCancel.abort();
+        return pending;
+      })(),
+      ask(secondCancel.signal),
+    ]);
+    expect(left.response.status).toBe(499);
+    expect(stayed.response.status).toBe(200);
+    expect(first((await stayed.response.json()) as SuggestResponse)?.name).toBe("Lightning Bolt");
+  });
+});

@@ -1,5 +1,8 @@
+import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isTimedOut, readsBefore, writeBefore, type Db } from "@/db/query";
+import { closeDbs, getDb } from "@/db/client";
+import { isAborted, isTimedOut, readsBefore, rows, writeBefore, type Db } from "@/db/query";
+import { hasRealPostgres } from "./db";
 
 // A stand-in for a postgres.js pool of two connections. It counts the transactions it
 // is asked to start and how many run at once, and holds each one until released.
@@ -127,4 +130,69 @@ describe("writeBefore on a pool", () => {
     });
     expect(seen.started).toBe(0);
   });
+});
+
+describe("abort propagation on a pool", () => {
+  it("evicts an aborted waiter from the pool gate before it acquires a connection", async () => {
+    const { db, seen, release } = fakePool();
+    const first = settled(readsBefore(db, performance.now() + 10_000)(async () => 1));
+    const second = settled(readsBefore(db, performance.now() + 10_000)(async () => 2));
+    const cancel = new AbortController();
+    const aborted = readsBefore(
+      db,
+      performance.now() + 10_000,
+      undefined,
+      cancel.signal,
+    )(async () => 3);
+    const live = settled(readsBefore(db, performance.now() + 10_000)(async () => 4));
+    cancel.abort();
+    await expect(aborted.catch((error: unknown) => isAborted(error))).resolves.toBe(true);
+    release();
+    expect(await Promise.all([first, second, live])).toEqual([
+      { value: 1 },
+      { value: 2 },
+      { value: 4 },
+    ]);
+    expect(seen.started).toBe(3);
+  });
+
+  it.runIf(hasRealPostgres)(
+    "runs managed single-statement reads in 1 RTT without BEGIN/COMMIT and cancels in-flight queries on abort",
+    async () => {
+      const db = getDb("shops");
+      try {
+        const beginSpy = vi.spyOn(db, "transaction");
+        const [settings] = await readsBefore(
+          db,
+          performance.now() + 5_000,
+        )((tx) => rows<{ jit: string }>(tx, sql`SELECT current_setting('jit') AS jit`));
+        expect(settings).toEqual({ jit: "off" });
+        expect(beginSpy).not.toHaveBeenCalled();
+
+        // Cancel a slow query mid-flight via AbortSignal; Postgres must cancel promptly and free the slot.
+        const cancel = new AbortController();
+        const started = performance.now();
+        const slow = readsBefore(
+          db,
+          performance.now() + 10_000,
+          undefined,
+          cancel.signal,
+        )((tx) => tx.execute(sql`SELECT pg_sleep(5)`));
+        setTimeout(() => cancel.abort(), 50);
+        await expect(slow.catch((error: unknown) => isAborted(error))).resolves.toBe(true);
+        expect(performance.now() - started).toBeLessThan(1_000);
+
+        // Next live read acquires the freed connection right away.
+        const after = performance.now();
+        const [ok] = await readsBefore(
+          db,
+          performance.now() + 5_000,
+        )((tx) => rows<{ n: number }>(tx, sql`SELECT 1::int AS n`));
+        expect(ok).toEqual({ n: 1 });
+        expect(performance.now() - after).toBeLessThan(500);
+      } finally {
+        await closeDbs();
+      }
+    },
+  );
 });

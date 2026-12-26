@@ -1,9 +1,9 @@
 import { recordShopClick } from "@/db/clicks";
-import { isTimedOut, readsBefore, writeBefore, type Db } from "@/db/query";
+import { isAborted, isTimedOut, readsBefore, writeBefore, type Db } from "@/db/query";
 import type { ClickPage } from "@/db/schema";
 import { countedShopWebsite } from "@/db/shops";
 import { isCrawler } from "@/lib/crawler";
-import { refuse } from "@/lib/refusal";
+import { clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 
 const TIME_LIMIT_MS = 1_000;
@@ -31,11 +31,18 @@ export async function answerGo(
   const slug = asked.get("shop") ?? "";
   // Postgres refuses text with a NUL byte, and no listed shop's slug has one.
   if (slug.includes("\0")) return notListed();
+  if (request.signal.aborted) return clientLeft();
   const deadline = performance.now() + timeLimitMs;
   let website: string | undefined;
   try {
-    website = await readsBefore(db, deadline)((tx) => countedShopWebsite(tx, slug));
+    website = await readsBefore(
+      db,
+      deadline,
+      undefined,
+      request.signal,
+    )((tx) => countedShopWebsite(tx, slug), { single: true });
   } catch (error) {
+    if (isAborted(error)) return clientLeft();
     if (!isTimedOut(error)) throw error;
     return refuse(
       { refusal: "timed-out", message: "Finding the shop took too long. Try the link again." },

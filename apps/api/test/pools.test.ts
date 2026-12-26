@@ -287,12 +287,13 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
     vi.stubEnv("LCB_SEARCH_FALLBACK", "postgres");
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const db = getDb("search");
-    const reads = vi.spyOn(db, "transaction");
+    const reads = vi.spyOn(db.$client, "unsafe");
     const ask = (query: string, signal?: AbortSignal) =>
       search(new Request("http://127.0.0.1/api/search?" + query, { signal }));
     const expected = [];
     for (const q of pages) expected.push(await (await ask(q)).json());
     const perRound = reads.mock.calls.length;
+    expect(perRound).toBeGreaterThan(0);
     reads.mockClear();
     const round = () => pages.map((q) => ask(q));
     let replies: Promise<Response>[] = [];

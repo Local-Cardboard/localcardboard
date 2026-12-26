@@ -106,9 +106,20 @@ describe("set symbols", () => {
     expect(shown.headers.get("Content-Type")).toBe("image/svg+xml");
     expect(shown.headers.get("Content-Security-Policy")).toContain("sandbox");
     expect(shown.headers.get("Cache-Control")).toContain("immutable");
-    expect((await openSymbol("/api/set-symbols/m11.svg")).headers.get("Cache-Control")).toBe(
-      "no-cache",
-    );
+    // Repeat versioned reads are served from the in-process cache without querying Postgres.
+    const dbReads = vi.spyOn(database.db, "transaction");
+    try {
+      const cached = await openSymbol(first);
+      expect(await cached.text()).toBe(svg("m11"));
+      expect(cached.headers.get("Cache-Control")).toContain("immutable");
+      expect(dbReads).not.toHaveBeenCalled();
+      expect((await openSymbol("/api/set-symbols/m11.svg")).headers.get("Cache-Control")).toBe(
+        "no-cache",
+      );
+      expect(dbReads).toHaveBeenCalledTimes(1);
+    } finally {
+      dbReads.mockRestore();
+    }
     expect((await openSymbol("/api/set-symbols/default.svg")).status).toBe(404);
 
     // Nothing is missing, so nothing is asked for. --force reads them all again.

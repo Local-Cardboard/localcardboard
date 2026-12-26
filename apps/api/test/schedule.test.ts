@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   eventsThisWeek,
   fromStoredSchedule,
@@ -90,6 +90,29 @@ describe("open at a moment", () => {
   it("doesn't know for a shop with no hours", () => {
     const unlisted: Schedule = { timeZone: "America/Chicago" };
     expect(openAt(unlisted, new Date("2026-11-04T21:00:00Z"))).toBe("unknown");
+  });
+
+  it("memoizes local time formatting per timezone and second across many shops", () => {
+    const moment = new Date("2026-12-01T21:00:00Z");
+    const formatSpy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    try {
+      for (let i = 0; i < 16; i++) {
+        expect(openAt(centralSchedule, moment)).toBe("open");
+        expect(
+          eventsThisWeek(
+            {
+              ...centralSchedule,
+              weeklyEvents: [{ day: "wed", startsAt: "18:00", format: "commander" }],
+            },
+            moment,
+          ),
+        ).toHaveLength(1);
+      }
+      // Only 2 distinct timestamps formatted (now and now - 1h), not 48.
+      expect(formatSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      formatSpy.mockRestore();
+    }
   });
 });
 

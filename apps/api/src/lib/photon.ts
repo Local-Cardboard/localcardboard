@@ -20,7 +20,11 @@ const reply = z.object({
 });
 
 /** Asks our own Photon server for up to eight places. src/tools/places-index.ts builds its data. */
-export async function findPlaces(photon: string, text: string): Promise<Place[]> {
+export async function findPlaces(
+  photon: string,
+  text: string,
+  signal?: AbortSignal,
+): Promise<Place[]> {
   const url = new URL("/api", photon);
   // Lean towards Tulsa, the pilot area, so a short or shared name offers nearby towns first.
   url.search = new URLSearchParams({
@@ -33,10 +37,11 @@ export async function findPlaces(photon: string, text: string): Promise<Place[]>
     countrycode: "US",
     lang: "en",
   }).toString();
+  const timeout = AbortSignal.timeout(LIMIT_MS);
   const response = await fetch(url, {
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(LIMIT_MS),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const { features } = reply.parse(await response.json());

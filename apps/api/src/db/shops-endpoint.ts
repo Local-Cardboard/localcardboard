@@ -1,11 +1,11 @@
 import { sql } from "drizzle-orm";
 import { goPath } from "@/db/go-endpoint";
-import { isTimedOut, readsBefore, rows, type Db } from "@/db/query";
+import { isAborted, isTimedOut, readsBefore, rows, type Db } from "@/db/query";
 import { countedShopDetailsJson, readShopDetails, type ShopDetails } from "@/db/shops";
 import { madeUpShops, stockArrivals, type NoStockYet } from "@/db/stock";
 import type { ListedShop } from "@/lib/contract";
 import { moneyFromCents } from "@/lib/money";
-import { BUSY_SECONDS, refuse } from "@/lib/refusal";
+import { BUSY_SECONDS, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { readUrlArea } from "@/lib/search-area";
@@ -34,13 +34,15 @@ export async function answerShops(
   if ("invalid" in asked) {
     return refuse({ refusal: "bad-request", message: BAD_AREA[asked.invalid] });
   }
+  if (request.signal.aborted) return clientLeft();
   const query = sql`SELECT ${countedShopDetailsJson(asked)} AS shops,
     ${stockArrivals.json} AS arrivals, ${madeUpShops.json} AS "madeUp"`;
   let found: { shops: string; arrivals: string; madeUp: string } | undefined;
   try {
-    const read = readsBefore(db, performance.now() + timeLimitMs);
+    const read = readsBefore(db, performance.now() + timeLimitMs, undefined, request.signal);
     [found] = await read((tx) => rows<NonNullable<typeof found>>(tx, query));
   } catch (error) {
+    if (isAborted(error)) return clientLeft();
     if (!isTimedOut(error)) throw error;
     return refuse(
       {

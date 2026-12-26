@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { isDistance, isOnEarth, type Area } from "@/db/geography";
-import { isTimedOut, readsBefore, type Db } from "@/db/query";
+import { AbortedError, isTimedOut, readsBefore, type Db } from "@/db/query";
 import { countedShopsJson, readCountedShops, type FoundShop } from "@/db/shops";
 import { cardsStockJson, stockArrivals, type NoStockYet } from "@/db/stock";
 import { readWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
@@ -27,6 +27,7 @@ export interface DeckCheckOptions {
   area?: Area;
   timeLimitMs?: number;
   mostStockLines?: number;
+  signal?: AbortSignal;
 }
 
 interface CheckedEntry {
@@ -53,6 +54,7 @@ export async function checkDeck(
     area,
     timeLimitMs = DECK_TIME_LIMIT_MS,
     mostStockLines,
+    signal,
   }: DeckCheckOptions = {},
 ): Promise<DeckCheck> {
   if (area && !isOnEarth(area.place)) {
@@ -62,9 +64,10 @@ export async function checkDeck(
   if (area && !isDistance(area.miles)) {
     throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
   }
+  if (signal?.aborted) throw new AbortedError();
 
   const deadline = performance.now() + timeLimitMs;
-  const read = readsBefore(db, deadline);
+  const read = readsBefore(db, deadline, undefined, signal);
   const sections = includedSections(include);
   const counted = deck.entries.filter(({ section }) => sections.has(section));
   // One statement, so the cards, the stock, the shops ranked and their marks are one

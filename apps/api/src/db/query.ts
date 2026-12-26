@@ -15,10 +15,25 @@ export async function rows<T>(db: Db, query: SQL): Promise<T[]> {
 
 export type TimedRead = <T>(
   query: (tx: Db) => Promise<T>,
-  options?: { maxMs?: number; setting?: { name: string; value: string }; recoverable?: boolean },
+  options?: {
+    maxMs?: number;
+    setting?: { name: string; value: string };
+    recoverable?: boolean;
+    single?: boolean;
+  },
 ) => Promise<T>;
 
 export class DeadlineExceeded extends Error {}
+
+export class AbortedError extends Error {
+  constructor() {
+    super("The request was aborted");
+  }
+}
+
+export function isAborted(error: unknown): boolean {
+  return error instanceof AbortedError;
+}
 
 // Whether a read stopped at its deadline, or Postgres stopped its statement past the
 // timeout with "query_canceled" (57014).
@@ -51,18 +66,106 @@ export function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
+// Connection-level startup parameters guaranteed on pools opened by openPool().
+interface PoolReadSettings {
+  readonly settings: Readonly<Record<string, string>>;
+  readonly implicitDirect: boolean;
+}
+const poolSettings = new WeakMap<Db, PoolReadSettings>();
+
+export function markPoolSettings(
+  db: Db,
+  settings: Readonly<Record<string, string>>,
+  implicitDirect = true,
+): void {
+  poolSettings.set(db, { settings, implicitDirect });
+}
+
+function canReadDirectly(
+  db: Db,
+  nested: boolean,
+  isolationLevel: "repeatable read" | undefined,
+  setting: { name: string; value: string } | undefined,
+  single: boolean | undefined,
+): boolean {
+  if (nested || isolationLevel) return false;
+  const entry = poolSettings.get(db);
+  if (!entry || (!entry.implicitDirect && !single)) return false;
+  if (entry.settings.jit !== "off") return false;
+  if (!setting) return true;
+  return entry.settings[setting.name] === setting.value;
+}
+
+type SignalQuery = { signal?: (signal: AbortSignal) => unknown; cancelled?: boolean };
+type SignalClient = {
+  unsafe?: (...args: unknown[]) => SignalQuery;
+  savepoint?: <T>(fn: (client: SignalClient) => Promise<T>) => Promise<T>;
+};
+type SignalSession = { client?: SignalClient };
+type SignalDb = Db & {
+  session?: SignalSession;
+  _?: { session?: SignalSession; [key: string]: unknown };
+};
+
+function wrapClient(client: SignalClient, signal: AbortSignal): SignalClient {
+  const wrapped: SignalClient = Object.assign(Object.create(client) as SignalClient, {
+    unsafe(...args: unknown[]) {
+      const query = client.unsafe!(...args);
+      if (query && typeof query.signal === "function") {
+        // postgres.js v4 only sets query.cancelled before a query acquires a connection;
+        // without it, a 57014 on an idle-connection prepared statement triggers a silent retry.
+        const markCancelled = () => {
+          query.cancelled = true;
+        };
+        if (signal.aborted) markCancelled();
+        else signal.addEventListener("abort", markCancelled, { once: true });
+        query.signal(signal);
+      }
+      return query;
+    },
+  });
+  if (typeof client.savepoint === "function") {
+    wrapped.savepoint = (fn) => client.savepoint!((nested) => fn(wrapClient(nested, signal)));
+  }
+  return wrapped;
+}
+
+// Attaches an AbortSignal to postgres.js queries issued through a Drizzle Db or transaction
+// without mutating the shared session, so aborting cancels the running Postgres backend query.
+// Non-postgres.js backends (such as PGlite or test doubles) are returned unchanged.
+function withQuerySignal(db: Db, signal: AbortSignal): Db {
+  const candidate = db as SignalDb;
+  const session = candidate.session;
+  const client = session?.client;
+  if (!session || typeof client?.unsafe !== "function") return db;
+  const signalSession = Object.assign(Object.create(session) as SignalSession, {
+    client: wrapClient(client, signal),
+  });
+  return Object.assign(Object.create(db) as SignalDb, {
+    session: signalSession,
+    ...(candidate._ && { _: { ...candidate._, session: signalSession } }),
+  }) as Db;
+}
+
 // PostgreSQL restarts statement_timeout on every statement. Charge each read to the
 // same performance.now() deadline, including time spent waiting for its connection.
 export function readsBefore(
   db: Db,
   deadline: number,
   isolationLevel?: "repeatable read",
+  signal?: AbortSignal,
 ): TimedRead {
   const nested = is(db, PgAsyncTransaction);
   return async (query, options) => {
+    if (signal?.aborted) throw new AbortedError();
     const maxMs = options?.maxMs;
     const until = maxMs === undefined ? deadline : Math.min(deadline, performance.now() + maxMs);
     if (performance.now() >= until) throw new DeadlineExceeded();
+    if (canReadDirectly(db, nested, isolationLevel, options?.setting, options?.single)) {
+      const result = await pooledReadBefore(db, until, query, { signal, direct: true });
+      if (performance.now() >= until) throw new DeadlineExceeded();
+      return result;
+    }
     const run = async (tx: Db) => {
       // SET LOCAL lasts through a successful savepoint. Roll our settings back on
       // success too when the caller owns the transaction. Errors roll back via Drizzle.
@@ -80,8 +183,15 @@ export function readsBefore(
       return value;
     };
     const result = nested
-      ? await db.transaction(run)
-      : await pooledReadBefore(db, until, run, isolationLevel);
+      ? await db
+          .transaction((tx) => run(signal ? withQuerySignal(tx, signal) : tx))
+          .catch((error: unknown) => {
+            if (signal?.aborted && (isAborted(error) || causeWithCode(error, "57014"))) {
+              throw new AbortedError();
+            }
+            throw error;
+          })
+      : await pooledReadBefore(db, until, run, { isolationLevel, signal, direct: false });
     if (performance.now() >= until) throw new DeadlineExceeded();
     return result;
   };
@@ -93,16 +203,18 @@ export function readSnapshot<T>(
   db: Db,
   deadline: number,
   work: (read: TimedRead) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const snapshot = readsBefore(db, deadline, "repeatable read");
+  const snapshot = readsBefore(db, deadline, "repeatable read", signal);
   return snapshot((tx) => {
     let first = true;
     return work(async (query, options) => {
+      if (signal?.aborted) throw new AbortedError();
       if (performance.now() >= deadline) throw new DeadlineExceeded();
       const refresh = !first;
       first = false;
       if (options?.setting || options?.maxMs !== undefined) {
-        return readsBefore(tx, deadline)(query, options);
+        return readsBefore(tx, deadline, undefined, signal)(query, options);
       }
       if (refresh) await tx.execute(sql`SELECT ${timeoutBefore(deadline)}`);
       const result = options?.recoverable ? await tx.transaction(query) : await query(tx);
@@ -151,7 +263,13 @@ function timeoutBefore(until: number): SQL {
 }
 
 // A read waiting for one of the pool's connections. The set keeps arrival order.
-type Waiter = { until: number; admit: () => void; expire: () => void };
+type Waiter = {
+  until: number;
+  aborted: () => boolean;
+  admit: () => void;
+  expire: () => void;
+  abort: () => void;
+};
 type Gate = { free: number; waiting: Set<Waiter> };
 
 const gates = new WeakMap<Db, Gate>();
@@ -174,7 +292,9 @@ function admitNext(gate: Gate): void {
   for (const waiter of gate.waiting) {
     if (gate.free < 1) return;
     gate.waiting.delete(waiter);
-    if (performance.now() >= waiter.until) {
+    if (waiter.aborted()) {
+      waiter.abort();
+    } else if (performance.now() >= waiter.until) {
       waiter.expire();
     } else {
       gate.free--;
@@ -183,42 +303,130 @@ function admitNext(gate: Gate): void {
   }
 }
 
+interface PooledOptions {
+  isolationLevel?: "repeatable read";
+  signal?: AbortSignal;
+  direct?: boolean;
+}
+
 function pooledReadBefore<T>(
   db: Db,
   until: number,
   run: (tx: Db) => Promise<T>,
-  isolationLevel?: "repeatable read",
+  { isolationLevel, signal, direct = false }: PooledOptions = {},
 ): Promise<T> {
+  if (signal?.aborted) return Promise.reject(new AbortedError());
   const gate = gateFor(db);
   return new Promise((resolve, reject) => {
-    const waiter: Waiter = {
-      until,
-      expire() {
-        gate?.waiting.delete(waiter);
-        clearTimeout(timer);
-        reject(new DeadlineExceeded());
-      },
-      admit() {
-        db.transaction((tx) => {
-          // The caller waits no longer than this. The read keeps its place on the connection
-          // until Postgres answers or the driver's query_timeout closes it.
-          expireAt(until + ANSWER_GRACE_MS);
-          return run(tx);
-        }, isolationLevel && { isolationLevel })
-          .finally(() => {
-            clearTimeout(timer);
-            if (!gate) return;
-            gate.free++;
-            admitNext(gate);
-          })
-          .then(resolve, reject);
-      },
-    };
+    let settled = false;
+    let admitted = false;
     let timer: NodeJS.Timeout | undefined;
+    let cancelTimer: NodeJS.Timeout | undefined;
+    const cancelController = new AbortController();
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      clearTimeout(cancelTimer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const finishResolve = (value: T) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const finishReject = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const releaseGate = () => {
+      if (!gate) return;
+      gate.free++;
+      admitNext(gate);
+    };
+    const onAbort = () => {
+      if (!admitted) {
+        gate?.waiting.delete(waiter);
+        finishReject(new AbortedError());
+        return;
+      }
+      // Cancel the running Postgres query and wait for it to settle so callers never
+      // release their request-line or pool place while the query is still active.
+      cancelController.abort();
+    };
     const expireAt = (time: number) => {
       clearTimeout(timer);
-      timer = setTimeout(waiter.expire, Math.ceil(time - performance.now()));
+      timer = setTimeout(waiter.expire, Math.max(0, Math.ceil(time - performance.now())));
     };
+
+    const waiter: Waiter = {
+      until,
+      aborted: () => Boolean(signal?.aborted),
+      abort: () => {
+        gate?.waiting.delete(waiter);
+        finishReject(new AbortedError());
+      },
+      expire() {
+        gate?.waiting.delete(waiter);
+        if (admitted) cancelController.abort();
+        finishReject(new DeadlineExceeded());
+      },
+      admit() {
+        if (settled || signal?.aborted) {
+          releaseGate();
+          finishReject(new AbortedError());
+          return;
+        }
+        admitted = true;
+        let work: Promise<T>;
+        if (direct) {
+          const remaining = Math.ceil(until - performance.now());
+          if (remaining <= 0) {
+            releaseGate();
+            finishReject(new DeadlineExceeded());
+            return;
+          }
+          expireAt(until + ANSWER_GRACE_MS);
+          cancelTimer = setTimeout(() => cancelController.abort(), remaining);
+          const signaled = withQuerySignal(db, cancelController.signal);
+          work = Promise.resolve().then(() => run(signaled));
+        } else {
+          work = db.transaction((tx) => {
+            // The caller waits no longer than this. The read keeps its place on the connection
+            // until Postgres answers or the driver's query_timeout closes it.
+            expireAt(until + ANSWER_GRACE_MS);
+            return run(withQuerySignal(tx, cancelController.signal));
+          }, isolationLevel && { isolationLevel });
+        }
+        work
+          .finally(() => {
+            clearTimeout(cancelTimer);
+            releaseGate();
+          })
+          .then(
+            (value) => finishResolve(value),
+            (error: unknown) => {
+              if (
+                signal?.aborted &&
+                performance.now() < until &&
+                (isAborted(error) || causeWithCode(error, "57014"))
+              ) {
+                finishReject(new AbortedError());
+              } else if (
+                direct &&
+                cancelController.signal.aborted &&
+                causeWithCode(error, "57014")
+              ) {
+                finishReject(new DeadlineExceeded());
+              } else finishReject(error);
+            },
+          );
+      },
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
     expireAt(until);
     if (!gate) return waiter.admit();
     gate.waiting.add(waiter);

@@ -744,6 +744,20 @@ describe.runIf(hasRealPostgres)("checking a deck while a shop and its stock arri
       expect(covers(next, "test-new")).toBe(1);
     });
   }
+
+  it("aborts immediately when given an already-aborted signal without querying Postgres", async () => {
+    const cancel = new AbortController();
+    cancel.abort();
+    const reads = vi.spyOn(database.db, "transaction");
+    try {
+      await expect(checkDeck(database.db, oneShock, { signal: cancel.signal })).rejects.toThrow(
+        "The request was aborted",
+      );
+      expect(reads).not.toHaveBeenCalled();
+    } finally {
+      reads.mockRestore();
+    }
+  });
 });
 
 describe("npm run deck", { timeout: 30_000 }, () => {

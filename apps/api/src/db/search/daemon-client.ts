@@ -2,7 +2,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { is } from "drizzle-orm";
 import { PgAsyncTransaction } from "drizzle-orm/pg-core";
 import { publicationDb } from "@/db/client";
-import { DeadlineExceeded, isTimedOut, readsBefore, type Db } from "@/db/query";
+import {
+  AbortedError,
+  DeadlineExceeded,
+  isAborted,
+  isTimedOut,
+  readsBefore,
+  type Db,
+} from "@/db/query";
 import { searchPublication } from "@/db/schema";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
@@ -61,8 +68,13 @@ const pendingStock = new WeakMap<Db, { generation: string; until: number }>();
 
 // Check Postgres on each new lookup, even after a successful health check.
 // An importer can commit without a socket or stop before sending a notification.
-export async function publishedGeneration(db: Db, deadline: number, waitForStock = false) {
-  const read = readsBefore(db, deadline);
+export async function publishedGeneration(
+  db: Db,
+  deadline: number,
+  waitForStock = false,
+  signal?: AbortSignal,
+) {
+  const read = readsBefore(db, deadline, undefined, signal);
   for (;;) {
     const [row] = await read((tx) => tx.select().from(searchPublication));
     if (!row?.generation) return undefined;
@@ -77,7 +89,14 @@ export async function publishedGeneration(db: Db, deadline: number, waitForStock
     } else if (now >= pending.until) {
       return undefined;
     }
-    await delay(PUBLICATION_RECHECK_MS);
+    if (signal) {
+      await delay(PUBLICATION_RECHECK_MS, undefined, { signal }).catch((error: unknown) => {
+        if (signal.aborted) throw new AbortedError();
+        throw error;
+      });
+    } else {
+      await delay(PUBLICATION_RECHECK_MS);
+    }
   }
 }
 
@@ -285,14 +304,22 @@ export async function throughDaemon<T extends object>(
     until: number,
   ) => Promise<T>,
   pairedBudgetMs?: number,
+  signal?: AbortSignal,
 ): Promise<T | undefined> {
+  if (signal?.aborted) throw new AbortedError();
   const settings = getSearchDaemon();
   if (!settings || is(db, PgAsyncTransaction)) return undefined;
   let readingPublication = true;
   let until = deadline;
   try {
-    const generation = await publishedGeneration(publicationDb(db), deadline, !!settings.standby);
+    const generation = await publishedGeneration(
+      publicationDb(db),
+      deadline,
+      !!settings.standby,
+      signal,
+    );
     readingPublication = false;
+    if (signal?.aborted) throw new AbortedError();
     if (!generation) throw new Error("search publication is pending or unverified");
     if (pairedBudgetMs !== undefined && settings.standby && settings.fallback === "postgres") {
       until = Math.min(deadline, performance.now() + pairedBudgetMs);
@@ -307,6 +334,7 @@ export async function throughDaemon<T extends object>(
     if (!settings.standby) return await read(primary);
     return await readPair(primary, daemonAt(settings.standby), read, until);
   } catch (error) {
+    if (isAborted(error)) throw error;
     if (isTimedOut(error) && (until === deadline || performance.now() >= deadline)) throw error;
     const reason = readingPublication
       ? "couldn't read the search publication"
