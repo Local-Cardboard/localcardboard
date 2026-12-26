@@ -343,7 +343,7 @@ describe.runIf(hasRealPostgres)("independent database pools", () => {
           });
         }
         await expectForwardedAndCounted("card");
-        expect(await waiting("Lock")).toBe(1);
+        await vi.waitFor(async () => expect(await waiting("Lock")).toBe(4));
       },
     );
     for (const answer of answers) {

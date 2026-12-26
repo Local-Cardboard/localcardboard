@@ -483,30 +483,45 @@ export function pricedStockRows(printings: SQL, shopId: SQL): SQL {
         AND ${stockLine.scryfallId} = ANY(ARRAY(${printings}))) AS line`;
 }
 
-// Without an area, most stock is at a counted shop, so each printing stops at its first
-// line there. OFFSET 0 and IS TRUE keep Postgres from turning either subquery into a join,
-// which can read far more lines. Few shops can be in an area, so read only their lines.
-export function stockedPrintings(printings: SQL, shops: SQL, area?: Area): SQL {
-  if (area) {
-    return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
-      WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
-  }
-  return sql`SELECT printing.scryfall_id FROM (${printings}) AS printing WHERE EXISTS (
-      SELECT FROM ${stockLine}
-      WHERE ${stockLine.scryfallId} = printing.scryfall_id AND ${stockLine.inStock}
-        AND (${stockLine.shopId} IN (SELECT counted.id FROM ${shops} AS counted)) IS TRUE
-      OFFSET 0)`;
+// One index lookup over all candidate printings at counted shops. EXISTS skips the
+// stock lines when no shop is counted.
+export function stockedPrintings(printings: SQL, shops: SQL): SQL {
+  return sql`SELECT DISTINCT ${stockLine.scryfallId} AS scryfall_id FROM ${stockLine}
+    WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}`;
 }
 
-// Every listing of one printing at these shops, for the card page to filter by.
-export function printingListingsJson(printing: SQL, shops: SQL): SQL {
-  return sql`(SELECT COALESCE(json_agg(json_build_object(
-      'shop', counted.slug, 'finish', line.finish, 'condition', line.condition,
-      'language', line.lang, 'shopPrice', line.shop_price::text,
-      'madeUp', line.source = ${MADE_UP_SOURCE}
-    ) ORDER BY ${countedShopOrder}, ${finishOrder}, ${conditionOrder}, line.lang), '[]'::json)
-    FROM ${stockLine} AS line JOIN ${shops} AS counted ON counted.id = line.shop_id
-    WHERE line.scryfall_id = ${printing} AND line.in_stock)`;
+// Whether one printing has at least one in-stock listing at a counted shop, stopping at
+// its first matching line. OFFSET 0 and IS TRUE keep Postgres from pulling the subquery
+// into a join, so an ordered scan with LIMIT probes only until the page is full.
+export function hasCountedStock(printingId: SQL, shops: SQL): SQL {
+  return sql`EXISTS (
+    SELECT FROM ${stockLine}
+    WHERE ${stockLine.scryfallId} = ${printingId} AND ${stockLine.inStock}
+      AND (${stockLine.shopId} IN (SELECT counted.id FROM ${shops} AS counted)) IS TRUE
+    OFFSET 0)`;
+}
+
+// Every listing of a page's printings at counted shops, grouped by printing. OFFSET 0
+// with ANY(ARRAY(...)) keeps Postgres on stock_line_scryfall_id_idx even when an area
+// filter underestimates counted shops and would otherwise loop over stock_line_pkey.
+export function printingListingsByPrinting(printings: SQL, shops: SQL): SQL {
+  return sql`SELECT line.scryfall_id,
+      json_agg(json_build_object(
+        'shop', counted.slug, 'finish', line.finish, 'condition', line.condition,
+        'language', line.lang, 'shopPrice', line.shop_price::text,
+        'madeUp', line.source = ${MADE_UP_SOURCE}
+      ) ORDER BY ${countedShopOrder}, ${finishOrder}, ${conditionOrder}, line.lang) AS listings
+    FROM (
+      SELECT ${stockLine.scryfallId} AS scryfall_id, ${stockLine.shopId} AS shop_id,
+        ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
+        ${stockLine.lang} AS lang, ${stockLine.shopPrice} AS shop_price,
+        ${stockLine.source} AS source
+      FROM ${stockLine}
+      WHERE ${stockLine.scryfallId} = ANY (ARRAY(${printings})) AND ${inStockAt(shops)}
+      OFFSET 0
+    ) AS line
+    JOIN ${shops} AS counted ON counted.id = line.shop_id
+    GROUP BY line.scryfall_id`;
 }
 
 // How many of these shops have one printing in stock, without building or sorting its listings.

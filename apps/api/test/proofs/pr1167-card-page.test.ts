@@ -1,5 +1,6 @@
 // Proofs about the listings and shop counts of a card's page (src/db/card-page.ts, with
-// printingListingsJson, stockedPrintings and cardStockRows from src/db/stock.ts). Each runs
+// printingListingsByPrinting, stockedPrintings, hasCountedStock and cardStockRows from
+// src/db/stock.ts). Each runs
 // the real statement on every value of a finite domain, which its comment names. A normal
 // run takes a small domain. LCB_PROOFS=full takes the whole one.
 import { sql } from "drizzle-orm";
