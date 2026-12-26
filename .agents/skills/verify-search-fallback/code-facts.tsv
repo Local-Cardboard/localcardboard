@@ -27,6 +27,7 @@ AsksReload for build, after the lock is released	apps/api/searchd/src/main.rs	.a
 TakesLock for update-stock, StockReadFails: it opens the old file under the lock	apps/api/searchd/src/stock_update.rs	let _lock = format::lock(path)?; let snapshot = Snapshot::open(path)?;
 StockReadFails: the file changed under the lock	apps/api/searchd/src/stock_update.rs	if format::read_directory(&source)? != directory {
 StockGeneration	apps/api/searchd/src/stock_update.rs	let generation = Generation::mint()?; meta["shops"] = stock.shops_json; meta["stockQueries"] = json!(queries); meta["generation"] = json!(&generation);
+WritesSnapshot: update-stock copies the card part through the checking writer	apps/api/searchd/src/stock_update.rs	format::write_atomically(path, |writer| { writer.copy_card_part(source, directory)?;
 WritesSnapshot: update-stock's header and meta share the generation	apps/api/searchd/src/stock_update.rs	Ok((generation.clone(), counts.clone()))
 AsksReload for update-stock, with the lock held	apps/api/searchd/src/stock_update.rs	.and_then(|path| protocol::reload(socket, &path))
 ReloadNotSent: a full queue refuses the connection	apps/api/searchd/src/protocol.rs	let stream = mio::net::UnixStream::connect_addr(&address).map_err(|e| match e.kind() { io::ErrorKind::WouldBlock =>
@@ -35,6 +36,8 @@ Mint: 32 random bytes	apps/api/searchd/src/format.rs	Self::mint_with(getrandom::
 Mint: 32 random bytes, MintFails: an error stops the write	apps/api/searchd/src/format.rs	let mut bytes = [0u8; 32]; fill(&mut bytes).map_err(|e| Error(format!("snapshot generation: {e}")))?;
 GenerationNamesOneSnapshot: only the 64-digit spelling reads back	apps/api/searchd/src/format.rs	if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
 GenerationNamesOneSnapshot: check refuses a meta generation that isn't the header's	apps/api/searchd/src/check.rs	if meta.generation.as_deref() != Some(directory.generation.as_str()) {
+WritesSnapshot: a copied card part is read back and checked before the rename, so the card part a reload keeps is the new file's	apps/api/searchd/src/format.rs	if copied_card_part { verify_copied_card_part(&tmp, &directory)?; }
+WritesSnapshot: every copied card section is checked against the directory	apps/api/searchd/src/format.rs	self.verify_sections(|section| section.offset < card_end)
 WritesSnapshot: one rename	apps/api/searchd/src/format.rs	fs::rename(&tmp, out)?;
 CarriesGen	apps/api/src/db/search/daemon-client.ts	return await work(tables, (body) => this.send(body, deadline, reserveFallback, generation));
 ReadsTables: one cached promise	apps/api/src/db/search/daemon-client.ts	const reading = (this.tables ??= this.startReadTables());

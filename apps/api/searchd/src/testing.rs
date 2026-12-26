@@ -14,6 +14,7 @@ use crate::layout::{CardSections, META_JSON, StockSections, is_printing_column};
 use crate::loaded::LoadedSnapshot;
 use crate::query::ones_below;
 use crate::stock::index_lines;
+use crate::stock_update;
 use crate::suggest::index as suggest_index;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -210,6 +211,18 @@ pub fn write_restocked(
     stock: &mut StockSections,
     generation: &Generation,
 ) {
+    restock_from(base, base, out, stock, generation).unwrap();
+}
+
+/// As `write_restocked`, but the bytes of the card part come from the file at `source`,
+/// which the directory of `base` describes rightly or not.
+pub fn restock_from(
+    base: &Path,
+    source: &Path,
+    out: &Path,
+    stock: &mut StockSections,
+    generation: &Generation,
+) -> crate::Result<u64> {
     let snapshot = Snapshot::open(base).unwrap();
     let directory = snapshot.directory().clone();
     index_lines(stock, directory.counts.printings as usize).unwrap();
@@ -221,12 +234,14 @@ pub fn write_restocked(
     let mut counts = directory.counts.clone();
     counts.shops = stock.shop_id.len() as u64;
     counts.lines = stock.stock_printing.len() as u64;
-    let mut source = File::open(base).unwrap();
-    format::write_atomically(out, |writer| {
-        writer.copy_card_part(&mut source, &directory)?;
-        stock.write(writer)?;
-        writer.put_raw(META_JSON, "json", meta.len() as u64, &meta)?;
-        Ok((generation.clone(), counts))
-    })
-    .unwrap();
+    let mut source = File::open(source).unwrap();
+    stock_update::write(
+        out,
+        &mut source,
+        &directory,
+        stock,
+        &meta,
+        generation,
+        &counts,
+    )
 }

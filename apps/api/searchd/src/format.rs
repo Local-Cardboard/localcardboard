@@ -139,6 +139,7 @@ pub struct Writer {
     card_end: Option<u64>,
     sections: BTreeMap<String, Section>,
     jobs: usize,
+    copied_card_part: bool,
 }
 
 impl Writer {
@@ -157,6 +158,7 @@ impl Writer {
             card_end: None,
             sections: BTreeMap::new(),
             jobs: jobs.max(1),
+            copied_card_part: false,
         })
     }
 
@@ -248,10 +250,11 @@ impl Writer {
         }
         self.at = directory.card_end;
         self.card_end = Some(directory.card_end);
+        self.copied_card_part = true;
         Ok(())
     }
 
-    fn finish(self, generation: Generation, counts: Counts) -> Result<File> {
+    fn finish(self, generation: Generation, counts: Counts) -> Result<(File, Directory)> {
         let Some(card_end) = self.card_end else {
             bail!("the card part was never ended")
         };
@@ -276,7 +279,7 @@ impl Writer {
         header.extend_from_slice(&crc32fast::hash(&json).to_le_bytes());
         header.extend_from_slice(&json);
         file.write_all_at(&header, 0)?;
-        Ok(file)
+        Ok((file, directory))
     }
 }
 
@@ -284,6 +287,11 @@ pub fn lock(path: &Path) -> Result<File> {
     let file = File::create(format!("{}.lock", path.display()))?;
     file.lock()?;
     Ok(file)
+}
+
+/// Where a snapshot is written before it takes the place of `out`.
+fn temporary(out: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.tmp.{}", out.display(), std::process::id()))
 }
 
 pub fn write_atomically(
@@ -298,12 +306,16 @@ pub fn write_atomically_with_jobs(
     jobs: usize,
     fill: impl FnOnce(&mut Writer) -> Result<(Generation, Counts)>,
 ) -> Result<u64> {
-    let tmp = PathBuf::from(format!("{}.tmp.{}", out.display(), std::process::id()));
+    let tmp = temporary(out);
     let written = (|| {
         let mut writer = Writer::create_with_jobs(&tmp, jobs)?;
         let (generation, counts) = fill(&mut writer)?;
-        let file = writer.finish(generation, counts)?;
+        let copied_card_part = writer.copied_card_part;
+        let (file, directory) = writer.finish(generation, counts)?;
         file.sync_all()?;
+        if copied_card_part {
+            verify_copied_card_part(&tmp, &directory)?;
+        }
         Ok(file.metadata()?.len())
     })();
     let bytes = match written {
@@ -320,6 +332,22 @@ pub fn write_atomically_with_jobs(
         .unwrap_or(Path::new("."));
     File::open(parent)?.sync_all()?;
     Ok(bytes)
+}
+
+/// Reads back the file a writer copied a card part into and checks every card section
+/// against the directory. The copied sections keep the checksums of the file they came
+/// from, and a daemon that already holds that card part reloads the new file without
+/// reading them, so nothing else would notice a byte that changed on the way.
+fn verify_copied_card_part(written: &Path, directory: &Directory) -> Result<()> {
+    let snapshot = Snapshot::open(written)?;
+    if snapshot.directory() != directory {
+        bail!("the new snapshot's directory isn't the one written");
+    }
+    snapshot.verify_card_checksums().map_err(|e| {
+        Error(format!(
+            "the card part copied into the new snapshot is damaged: {e}"
+        ))
+    })
 }
 
 pub fn parse_directory(head: &[u8]) -> Result<Directory> {
@@ -492,8 +520,18 @@ impl Snapshot {
     }
 
     pub fn verify_checksums(&self) -> Result<()> {
+        self.verify_sections(|_| true)
+    }
+
+    /// Checks the sections of the card part, which a stock update copies unchanged.
+    pub fn verify_card_checksums(&self) -> Result<()> {
+        let card_end = self.directory.card_end;
+        self.verify_sections(|section| section.offset < card_end)
+    }
+
+    fn verify_sections(&self, checked: impl Fn(&Section) -> bool) -> Result<()> {
         for (name, section) in &self.directory.sections {
-            if crc32fast::hash(self.raw(name)?) != section.crc32 {
+            if checked(section) && crc32fast::hash(self.raw(name)?) != section.crc32 {
                 bail!("section {name} fails its checksum");
             }
         }
@@ -745,6 +783,35 @@ mod tests {
             before.section::<u8>("stock.finish").unwrap(),
             [1, 2, 4],
             "the mapped file changed"
+        );
+    }
+
+    #[test]
+    fn refuses_a_copied_card_part_that_changed_on_the_way() {
+        let scratch = TempDir::new();
+        let old = scratch.join("snap.bin");
+        write_sample(&old, &[1, 2, 4]);
+        let before = fs::read(&old).unwrap();
+        let directory = Snapshot::open(&old).unwrap().directory().clone();
+        let mut source = File::open(&old).unwrap();
+        let failed = write_atomically(&old, |w| {
+            w.copy_card_part(&mut source, &directory)?;
+            let unfinished = OpenOptions::new().write(true).open(temporary(&old))?;
+            unfinished.write_all_at(&[0xff], directory.sections["p.mv1"].offset)?;
+            w.put("stock.finish", &[4u8, 4, 2, 1])?;
+            w.put_raw("meta_json", "json", 2, b"{}")?;
+            Ok((Generation::named(8), counts(4)))
+        });
+        assert_eq!(
+            failed.unwrap_err().0,
+            "the card part copied into the new snapshot is damaged: section p.mv1 fails its checksum"
+        );
+        assert_eq!(fs::read(&old).unwrap(), before, "the old snapshot changed");
+        Snapshot::open(&old).unwrap().verify_checksums().unwrap();
+        assert_eq!(
+            fs::read_dir(scratch.path()).unwrap().count(),
+            1,
+            "the temporary file was left behind"
         );
     }
 

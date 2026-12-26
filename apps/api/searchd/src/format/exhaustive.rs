@@ -11,7 +11,7 @@ fn write(path: &Path, fill: impl FnOnce(&mut Writer)) -> Directory {
     let mut writer = Writer::create(path).unwrap();
     fill(&mut writer);
     let at = writer.at;
-    let file = writer
+    let (file, _) = writer
         .finish(Generation::named(1), Counts::default())
         .unwrap();
     assert_eq!(
