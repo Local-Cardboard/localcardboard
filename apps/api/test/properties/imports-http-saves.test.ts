@@ -2,7 +2,7 @@
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { connectForImport } from "@/db/client";
+import { connectForImport } from "@/db/import-client";
 import { runImport, type ImportSource, type SourceFile } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { searchPublication } from "@/db/schema";

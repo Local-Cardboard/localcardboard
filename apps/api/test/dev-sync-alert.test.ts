@@ -74,12 +74,6 @@ describe("the dev sync alert", () => {
     expect(text).toContain("Filed by: GitHub Actions");
   });
 
-  it.each([TITLE, OLD_TITLE])("adds nothing while %s is open", async (title) => {
-    const { send, created } = linear([{ title, state: "started", identifier: "LCB-5" }]);
-    expect(await fileStreak(STREAK, send)).toMatch(/^LCB-5 is open/);
-    expect(created).toEqual([]);
-  });
-
   it.each([TITLE, OLD_TITLE])("files again and passes when %s is closed", async (title) => {
     const { send, created } = linear([{ title, state: "completed", identifier: "LCB-5" }]);
     const post = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {

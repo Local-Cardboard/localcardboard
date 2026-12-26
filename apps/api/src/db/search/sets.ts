@@ -2,7 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { escapesAsRead, foldAeLigature } from "@/db/fold";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
-import type { Term } from "@/lib/search/reader";
+import type { Comparison, Term } from "@/lib/search/reader";
 import { readNumberValue, type StatValue } from "@/lib/search/stats";
 import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
 import { cardsWithPrinting } from "./card-printings";
@@ -17,7 +17,7 @@ import {
   setTypeIs,
   squashedName,
 } from "./set-lookup";
-import { compared, LEFT_OUT_SET_TYPES, placeNamed } from "./sql-helpers";
+import { compared, LEFT_OUT_SET_TYPES, operator, placeNamed, splitDecimal } from "./sql-helpers";
 import type { ValueCheck, WordGroup } from "./word-group";
 
 // The set words, as Scryfall matches them (research note §2). A set goes by its code, its
@@ -102,7 +102,12 @@ export function anyPrintingInSetsNamedByCode(
 // LOC-69).
 function collectorNumberCondition(term: Term): SQL {
   const number = collectorNumberCompared(term);
-  if (number) return compared(collectorNumberValue, term.comparison, number);
+  if (number) {
+    if (number.kind === "number") {
+      return collectorDigitsCondition(term.comparison, number.number);
+    }
+    return compared(sql`coalesce(${cardPrinting.collectorDigits}, 0)`, term.comparison, number);
+  }
   const typed = escapesAsRead(term.value);
   if (typed === null) return sql`false`;
   return sql`lower(${cardPrinting.collectorNumber}) = lower(${typed})`;
@@ -114,7 +119,25 @@ export function collectorNumberCompared(term: Term): StatValue | undefined {
   return number.ok ? number.value : undefined;
 }
 
-const collectorNumberValue = sql`coalesce(nullif(regexp_replace(${cardPrinting.collectorNumber}, '[^0-9]', '', 'g'), '')::numeric, 0)`;
+function collectorDigitsCondition(comparison: Comparison, number: string): SQL {
+  const { floor, hasFraction } = splitDecimal(number);
+  const zeroOrder = floor > 0n || (floor === 0n && hasFraction) ? -1 : floor < 0n ? 1 : 0;
+  const zeroMatches =
+    comparison === ":" || comparison === "="
+      ? zeroOrder === 0
+      : comparison === "!="
+        ? zeroOrder !== 0
+        : comparison === "<"
+          ? zeroOrder < 0
+          : comparison === "<="
+            ? zeroOrder <= 0
+            : comparison === ">"
+              ? zeroOrder > 0
+              : zeroOrder >= 0;
+  const compare = sql`${cardPrinting.collectorDigits} ${operator(comparison)} ${number}::numeric`;
+  if (zeroMatches) return sql`(${cardPrinting.collectorDigits} IS NULL OR ${compare})`;
+  return sql`(${cardPrinting.collectorDigits} IS NOT NULL AND ${compare})`;
+}
 
 // `b:wwk` finds the printings of every set in Worldwake's block. A set in no block stands
 // for itself and its parent, but not its children, as on Scryfall.

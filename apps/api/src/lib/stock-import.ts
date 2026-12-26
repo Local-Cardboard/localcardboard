@@ -1,6 +1,6 @@
 import { type FileHandle, open, stat } from "node:fs/promises";
 import { runImport, type ImportSource, type RunOutcome } from "@/db/import-run";
-import type { ImportDb } from "@/db/staging";
+import type { ImportDb, Stager } from "@/db/staging";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { parseStockFile } from "./stock-file";
 
@@ -39,6 +39,7 @@ function stockFileSource(slug: string, path: string): StockFileSource {
   let opened: FileHandle | undefined;
   let modified: bigint;
   let lines: ShopStockLine[] | undefined;
+  let stager: Stager | undefined;
   return {
     name: stockImportSource(slug),
     staging: {},
@@ -64,7 +65,8 @@ function stockFileSource(slug: string, path: string): StockFileSource {
       }
       return file;
     },
-    read: async () => {
+    read: async (_file, stage) => {
+      stager = stage;
       const text = await opened!.readFile("utf8");
       // `cp -p` writes over the file it replaces, then sets its time.
       if ((await opened!.stat({ bigint: true })).mtimeNs !== modified) {
@@ -73,12 +75,16 @@ function stockFileSource(slug: string, path: string): StockFileSource {
       lines = parseStockFile(JSON.parse(text));
     },
     save: async (tx, file) => {
-      const write = await writeShopStock(tx, {
-        shop: slug,
-        source: STOCK_FILE_SOURCE,
-        arrivedAt: file.updatedAt,
-        lines: lines!,
-      });
+      const write = await writeShopStock(
+        tx,
+        {
+          shop: slug,
+          source: STOCK_FILE_SOURCE,
+          arrivedAt: file.updatedAt,
+          lines: lines!,
+        },
+        { stage: stager },
+      );
       if (write.kind === "stale") {
         throw new Error(
           `${slug}'s stock that arrived at ${write.latestArrivedAt.toISOString()} is later ` +

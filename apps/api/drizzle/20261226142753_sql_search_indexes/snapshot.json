@@ -2,9 +2,9 @@
   "type": "diff",
   "version": "9",
   "dialect": "postgres",
-  "id": "eeb15088-fc6d-4d2f-880e-4b5115a51022",
+  "id": "8fe3ccad-a8a6-4efb-a73d-0a0d19786cb2",
   "prevIds": [
-    "d287c0b6-eb14-4d66-aeca-cd645ae5855f"
+    "ff91768f-b493-4c20-a2ef-8991309d70ea"
   ],
   "footprints": [
     {
@@ -87,46 +87,6 @@
         "n|tbl|public.card_printing",
         "n|sch|public",
         "n|col|public.card_printing.illustration_ids"
-      ]
-    },
-    {
-      "statementType": "create_index",
-      "statementTarget": [
-        "index",
-        "public",
-        "card_printing",
-        "card_printing_game_changer_idx"
-      ],
-      "writes": [
-        "s|idx|public.card_printing_game_changer_idx",
-        "n|idx|public.card_printing_game_changer_idx",
-        "e|idx|public.card_printing_game_changer_idx",
-        "n|rel|public.card_printing_game_changer_idx"
-      ],
-      "reads": [
-        "n|tbl|public.card_printing",
-        "n|sch|public",
-        "n|col|public.card_printing.scryfall_id"
-      ]
-    },
-    {
-      "statementType": "create_index",
-      "statementTarget": [
-        "index",
-        "public",
-        "card_printing",
-        "card_printing_reserved_idx"
-      ],
-      "writes": [
-        "s|idx|public.card_printing_reserved_idx",
-        "n|idx|public.card_printing_reserved_idx",
-        "e|idx|public.card_printing_reserved_idx",
-        "n|rel|public.card_printing_reserved_idx"
-      ],
-      "reads": [
-        "n|tbl|public.card_printing",
-        "n|sch|public",
-        "n|col|public.card_printing.scryfall_id"
       ]
     },
     {
@@ -423,54 +383,6 @@
         "where": null,
         "with": "",
         "method": "gin",
-        "concurrently": false,
-        "entityType": "indexes"
-      }
-    },
-    {
-      "op": "create",
-      "row": {
-        "schema": "public",
-        "table": "card_printing",
-        "name": "card_printing_game_changer_idx",
-        "nameExplicit": true,
-        "columns": [
-          {
-            "value": "scryfall_id",
-            "isExpression": false,
-            "asc": true,
-            "nullsFirst": false,
-            "opclass": null
-          }
-        ],
-        "isUnique": false,
-        "where": "\"game_changer\"",
-        "with": "",
-        "method": "btree",
-        "concurrently": false,
-        "entityType": "indexes"
-      }
-    },
-    {
-      "op": "create",
-      "row": {
-        "schema": "public",
-        "table": "card_printing",
-        "name": "card_printing_reserved_idx",
-        "nameExplicit": true,
-        "columns": [
-          {
-            "value": "scryfall_id",
-            "isExpression": false,
-            "asc": true,
-            "nullsFirst": false,
-            "opclass": null
-          }
-        ],
-        "isUnique": false,
-        "where": "\"reserved\"",
-        "with": "",
-        "method": "btree",
         "concurrently": false,
         "entityType": "indexes"
       }

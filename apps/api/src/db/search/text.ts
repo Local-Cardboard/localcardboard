@@ -16,6 +16,7 @@ import {
   indexedRulesText,
 } from "@/db/schema";
 import { postgresPattern } from "@/lib/search/patterns";
+import { MOST_FACES } from "@/lib/scryfall/shapes";
 import type { Term } from "@/lib/search/reader";
 import { hasType, textValue, typesFoundBy } from "./sql-helpers";
 import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
@@ -62,12 +63,14 @@ function rulesTextCondition(term: Term, { narrowedByName, underNegation }: Searc
     return sql`(${indexedRulesText(cardPrinting)} ~ ${prefilter} AND ${matches})`;
   }
   const { value, minus } = textValue(term);
-  if (minus) return matches;
   const literal = literalText(value)
     ?.split("~")
     .find((piece) => /[a-z0-9]{3}/i.test(piece));
   if (!literal) return matches;
-  return sql`(${indexedRulesText(cardPrinting)} ILIKE ${`%${likeEscaped(literal)}%`} AND ${matches})`;
+  // A hyphen in `o:` matches both `-` and Unicode `−`, so the trigram prefilter widens
+  // `-` to LIKE's single-character `_` while keeping every trigram around it.
+  const pattern = minus ? likeEscaped(literal).replaceAll("-", "_") : likeEscaped(literal);
+  return sql`(${indexedRulesText(cardPrinting)} ILIKE ${`%${pattern}%`} AND ${matches})`;
 }
 
 const REGEX_SHORTHAND = /^\\(?:smr|smh|smp|smm|spt|spp|sm|sc|ss)/;
@@ -238,11 +241,14 @@ function flavourTextCondition(term: Term, { narrowedByName, underNegation }: Sea
     AND ${matches})`;
 }
 
+// Each face text column is generated from at most MOST_FACES faces, so unrolling avoids
+// a correlated `EXISTS (SELECT FROM unnest(...))` SubPlan that blocks Parallel Seq Scan.
 function someFaceMatches(faces: SQLWrapper, term: Term): SQL {
-  const onlyFace = textMatches(sql`(${faces})[1]`, term);
-  const match = textMatches(sql`face.text`, term);
-  return sql`(CASE WHEN cardinality(${faces}) = 1 THEN COALESCE(${onlyFace}, false)
-    ELSE EXISTS (SELECT FROM unnest(${faces}) AS face (text) WHERE ${match}) END)`;
+  const each = Array.from({ length: MOST_FACES }, (_, i) => {
+    const index = sql.raw(String(i + 1));
+    return sql`COALESCE(${textMatches(sql`(${faces})[${index}]`, term)}, false)`;
+  });
+  return sql`(${sql.join(each, sql` OR `)})`;
 }
 
 function literalText(value: string): string | null {

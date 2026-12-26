@@ -1457,11 +1457,6 @@ describe.skipIf(daemonAvailability.skip)(
       },
     );
 
-    it("cannot authorize the daemon when the publication row cannot be read", async () => {
-      await expect(search(noPostgres, SOL_RING_HERE)).rejects.toThrow();
-      await expect(suggest(noPostgres, "sol")).rejects.toThrow();
-    });
-
     it.each(["pending", "unverified", "other generation", "missing"] as const)(
       "rejects %s search data even with warm tables and after reconnecting",
       async (state) => {

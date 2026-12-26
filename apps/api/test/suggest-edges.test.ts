@@ -1,5 +1,8 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
+import { suggestCandidates } from "@/db/search/suggest-candidates";
+import { planOf } from "@/lib/search/suggest-plan";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { editedLine, importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
@@ -43,6 +46,11 @@ beforeAll(async () => {
       card("Dragon 000", 300),
       ...named("Dire Realm", 400),
       card("Sword of Fire and Ice", 5000),
+      card("Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel", 600),
+      card("Hotel Golf Foxtrot Echo Delta Charlie Bravo Alpha", 601),
+      card("Alpha Bravo Charlie Delta Echo Foxtrot Golf", 602),
+      card("Alpha Bravo Zebra", 603),
+      card("Alphabets Bravely Charlies Deltas Echoes Foxtrots Golfing Hotels", 604),
       ...Array.from({ length: 6 }, (_, n) => card(`Twin Zeta ${n} // Twin Beta ${n}`, 400 + n)),
     ],
   });
@@ -126,3 +134,57 @@ it.each(["twin", "twim"])(
     );
   },
 );
+
+it("matches 8-word queries identically on the 2-rarest intersection path (n > WALK_FROM)", async () => {
+  const queries = [
+    "a b c d e f g h",
+    "alpha bravo charlie delta echo foxtrot golf hotel",
+    "hotel golf foxtrot echo delta charlie bravo alpha",
+    "a b c d e f g z",
+  ];
+  const makePlan = (text: string) => {
+    const words = text.split(" ");
+    return planOf({
+      typedFolded: words.join(""),
+      typedSpaced: text,
+      readWords: words,
+      markedWords: [],
+      joinedByOr: false,
+    });
+  };
+  const baseline = await Promise.all(
+    queries.map(async (text) => ({
+      text,
+      answer: await suggest(database.db, text),
+      words: (await suggestCandidates(database.db, makePlan(text), "once")).words,
+    })),
+  );
+  // Sanity check that the 8-word fixtures actually produce word, part, and out-of-order matches.
+  expect(baseline[0]!.words.map(({ row }) => row.name)).toEqual([
+    "Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel",
+    "Alphabets Bravely Charlies Deltas Echoes Foxtrots Golfing Hotels",
+  ]);
+  expect(baseline[1]!.words.map(({ row }) => row.name)).toEqual([
+    "Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel",
+    "Hotel Golf Foxtrot Echo Delta Charlie Bravo Alpha",
+  ]);
+  expect(baseline[3]!.words).toEqual([]);
+
+  // Force w_rarest.n > WALK_FROM (1500) inside a rolled-back transaction so w_found takes the
+  // 2-rarest intersection branch and filters remaining words in w_row.
+  const nonFuzzy = (answer: Awaited<ReturnType<typeof suggest>>) =>
+    answer.mode === "name" ? answer.names.filter(({ tier }) => tier !== "fuzzy") : answer;
+  const ROLLBACK = new Error("rollback");
+  await expect(
+    database.db.transaction(async (tx) => {
+      await tx.execute(sql`UPDATE card_name_vocab SET doc_freq = doc_freq + 2000`);
+      for (const expected of baseline) {
+        const words = (await suggestCandidates(tx, makePlan(expected.text), "once")).words;
+        expect(words, expected.text).toEqual(expected.words);
+        const answer = await suggest(tx, expected.text);
+        expect(nonFuzzy(answer), expected.text).toEqual(nonFuzzy(expected.answer));
+      }
+      throw ROLLBACK;
+    }),
+  ).rejects.toBe(ROLLBACK);
+});

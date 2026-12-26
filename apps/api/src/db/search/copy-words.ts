@@ -1,9 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import {
-  marketPrice,
   marketPriceMeets,
-  printingMarketPrice,
+  marketPriceMeetsJoin,
   printingMarketPriceMeets,
+  printingMarketPriceMeetsJoin,
 } from "@/db/prices";
 import type { TimedRead } from "@/db/query";
 import { cardPrinting, type Finish } from "@/db/schema";
@@ -99,18 +99,26 @@ function usdCondition(term: Term, context?: SearchContext): CopyCondition {
   const allowIndex =
     !term.negated && !context?.underNegation && !context?.narrowedByName && isSelectivePrice(term);
   return {
-    pair: priceIs(term, marketPrice(copyPrinting, copy.finish), (test) =>
-      marketPriceMeets(copyPrinting, copy.finish, test, { allowIndex }),
+    pair: priceIs(
+      term,
+      (test) => marketPriceMeetsJoin(copyPrinting, copy.finish, test),
+      (test) => marketPriceMeets(copyPrinting, copy.finish, test, { allowIndex }),
     ),
-    printing: priceIs(term, printingMarketPrice(cardPrinting), (test) =>
-      printingMarketPriceMeets(cardPrinting, test, { allowIndex }),
+    printing: priceIs(
+      term,
+      (test) => printingMarketPriceMeetsJoin(cardPrinting, test),
+      (test) => printingMarketPriceMeets(cardPrinting, test, { allowIndex }),
     ),
   };
 }
 
 function shopPriceCondition(term: Term): CopyCondition {
-  const meets = compared(copy.shopPrice, term.comparison, numberValue(term));
-  return { pair: sql`(${copy.shopPrice} IS NOT NULL AND ${meets})`, printing: NEEDS_A_COPY };
+  const value = numberValue(term);
+  const meets = compared(copy.shopPrice, term.comparison, value);
+  if (value.kind === "number") {
+    return { pair: sql`(${copy.shopPrice} IS NOT NULL AND ${meets})`, printing: NEEDS_A_COPY };
+  }
+  return { pair: sql`coalesce(${meets}, false)`, printing: NEEDS_A_COPY };
 }
 
 const FOIL: Finish = "foil";
@@ -121,15 +129,21 @@ function usdFoilCondition(term: Term, context: SearchContext): SQL {
   const foil = sql.raw(`'${FOIL}'`);
   const allowIndex =
     !term.negated && !context.underNegation && !context.narrowedByName && isSelectivePrice(term);
-  return priceIs(term, marketPrice(cardPrinting, foil), (test) =>
-    marketPriceMeets(cardPrinting, foil, test, { allowIndex, knownFinish: FOIL }),
+  return priceIs(
+    term,
+    (test) => marketPriceMeetsJoin(cardPrinting, foil, test),
+    (test) => marketPriceMeets(cardPrinting, foil, test, { allowIndex, knownFinish: FOIL }),
   );
 }
 
-function priceIs(term: Term, lookup: SQL, meets: (test: (price: SQL) => SQL) => SQL): SQL {
+function priceIs(
+  term: Term,
+  meetsStat: (test: (price: SQL) => SQL) => SQL,
+  meetsNumber: (test: (price: SQL) => SQL) => SQL,
+): SQL {
   const value = numberValue(term);
-  if (value.kind === "stat") return compared(lookup, term.comparison, value);
-  return meets((price) => compared(price, term.comparison, value));
+  const test = (price: SQL) => compared(price, term.comparison, value);
+  return value.kind === "stat" ? meetsStat(test) : meetsNumber(test);
 }
 
 function shopCondition(term: Term): CopyCondition {

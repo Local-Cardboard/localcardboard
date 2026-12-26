@@ -79,12 +79,15 @@ export function ownSetIsOne(printing: PrintingSet, which: SQL): SQL {
       SELECT ${cardSet.code} FROM ${cardSet} WHERE ${which} AND ${heldAlone(cardSet)})))`;
 }
 
-// Whether one of the set's shown printings is one of `which`.
+// Whether one of the set's shown printings is one of `which`. Check the legacy
+// set_id IS NULL lookup before heldAlone so sets with no unlinked printings skip
+// scanning card_set for code holders.
 export function setHasPrinting(set: typeof cardSet, which: SQL): SQL {
   const shown = sql`${isShown} AND ${which}`;
   return sql`(EXISTS (SELECT FROM ${cardPrinting} WHERE ${cardPrinting.setId} = ${set.scryfallId} AND ${shown})
-    OR (${heldAlone(set)} AND EXISTS (SELECT FROM ${cardPrinting}
-      WHERE ${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = ${set.code} AND ${shown})))`;
+    OR (EXISTS (SELECT FROM ${cardPrinting}
+      WHERE ${cardPrinting.setId} IS NULL AND ${cardPrinting.setCode} = ${set.code} AND ${shown})
+      AND ${heldAlone(set)}))`;
 }
 
 // Keep the holder lookup an equality join on code. Testing each set against every

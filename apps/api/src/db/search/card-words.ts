@@ -1,5 +1,6 @@
 import { sql, type AnyColumn, type SQL } from "drizzle-orm";
-import { cardPrinting } from "@/db/schema";
+import { cardPrinting, hasNonCanonicalManaCost, maxStat } from "@/db/schema";
+import { MOST_FACES } from "@/lib/scryfall/shapes";
 import {
   readColours,
   readProducedMana,
@@ -23,7 +24,10 @@ import {
   BANNED,
   colourComparison,
   compared,
+  compareInteger,
+  frontTotal,
   inList,
+  INT4_RANGE,
   LEGAL,
   legalityIn,
   MULTICOLOUR_AS_COUNT,
@@ -69,8 +73,10 @@ function colourCondition(term: Term): SQL {
   if (term.word === "id") {
     return colourValueCondition(cardPrinting.colorIdentity, comparison, value);
   }
-  const test = colourValueCondition(sql.raw("face.colors"), comparison, value);
-  return sql`EXISTS (SELECT 1 FROM unnest(${cardPrinting.faceColors}) AS face (colors) WHERE ${test})`;
+  // face_colors holds at most two entries (schema.ts); unrolling keeps Parallel Seq Scan.
+  const first = colourValueCondition(sql`(${cardPrinting.faceColors})[1]`, comparison, value);
+  const second = colourValueCondition(sql`(${cardPrinting.faceColors})[2]`, comparison, value);
+  return sql`(COALESCE(${first}, false) OR COALESCE(${second}, false))`;
 }
 
 const producedKinds = sql`bit_count(${cardPrinting.producedMana}::integer::bit(6))`;
@@ -135,13 +141,37 @@ function compareNumbers(count: SQL, comparison: Comparison, value: number): SQL 
   return sql`${count} ${operator(comparison)} ${number}`;
 }
 
+function canonicalExactManaCost(wanted: ManaCost): string | undefined {
+  const entries = Object.entries(wanted.symbols);
+  if (entries.length > 1) return undefined;
+  if (entries.length === 0) return `{${wanted.generic}}`;
+  const [symbol, count] = entries[0]!;
+  const prefix = wanted.generic > 0n ? `{${wanted.generic}}` : "";
+  return prefix + symbol.repeat(count);
+}
+
 // `m:` tests each face's mana cost. "Greater" means the same symbols and more, "less" a
-// subset, and `:` at least these symbols.
+// subset, and `:` at least these symbols. face_mana_cost holds at most MOST_FACES entries.
 function manaCondition(term: Term): SQL {
   const wanted = readValue(readManaCost(term.value), "mana");
-  const test = compareCosts(sql.raw("face.cost"), term.comparison, wanted);
-  return sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cardPrinting.faceManaCost})
-    AS face (cost) WHERE ${test})`;
+  const each = Array.from({ length: MOST_FACES }, (_, i) => {
+    const index = sql.raw(String(i));
+    const cost = sql`(${cardPrinting.faceManaCost}->>${index})`;
+    const test = compareCosts(cost, term.comparison, wanted);
+    return i === 0
+      ? sql`COALESCE(${test}, false)`
+      : sql`(${cost} IS NOT NULL AND COALESCE(${test}, false))`;
+  });
+  const faceMatches = sql`(${sql.join(each, sql` OR `)})`;
+  if (term.comparison === "=") {
+    const canonical = canonicalExactManaCost(wanted);
+    if (canonical !== undefined) {
+      const exact = JSON.stringify([canonical]);
+      return sql`(${cardPrinting.faceManaCost} @> ${exact}::text::jsonb
+        OR (${hasNonCanonicalManaCost(cardPrinting)} AND ${faceMatches}))`;
+    }
+  }
+  return faceMatches;
 }
 
 function compareCosts(cost: SQL, comparison: Comparison, wanted: ManaCost): SQL {
@@ -164,14 +194,17 @@ function compareCosts(cost: SQL, comparison: Comparison, wanted: ManaCost): SQL 
 }
 
 // Every symbol asked for, and at least as much generic mana. A face with no cost has
-// none of them, not even {0}.
+// none of them, not even {0}. Generic mana is always >= 0, so skip its SubPlan when 0.
 function hasAll(cost: SQL, wanted: ManaCost): SQL {
-  const genericWanted = sql`${String(wanted.generic)}::numeric`;
   const symbolTests = Object.entries(wanted.symbols).map(([symbol, count]) => {
     const found = symbolCount(cost, symbol);
     return sql`${found} >= ${wholeNumber(count)}`;
   });
-  const tests = [sql`${cost} <> ''`, sql`${generic(cost)} >= ${genericWanted}`, ...symbolTests];
+  const genericTest =
+    wanted.generic > 0n
+      ? [sql`${cost} ~ '\\{\\d+\\}'`, sql`${generic(cost)} >= ${String(wanted.generic)}::numeric`]
+      : [];
+  const tests = [sql`${cost} <> ''`, ...symbolTests, ...genericTest];
   return sql`(${sql.join(tests, sql` AND `)})`;
 }
 
@@ -183,12 +216,15 @@ function hasNoOthers(cost: SQL, wanted: ManaCost): SQL {
     (rest, symbol) => sql`replace(${rest}, ${symbol}, '')`,
     sql`regexp_replace(${cost}, '\\{\\d+\\}', '', 'g')`,
   );
-  const genericWanted = sql`${String(wanted.generic)}::numeric`;
+  const genericTest =
+    wanted.generic === 0n
+      ? sql`NOT (${cost} ~ '\\{0*[1-9]\\d*\\}')`
+      : sql`${generic(cost)} <= ${String(wanted.generic)}::numeric`;
   const symbolTests = symbols.map((symbol) => {
     const found = symbolCount(cost, symbol);
     return sql`${found} <= ${wholeNumber(wanted.symbols[symbol]!)}`;
   });
-  const tests = [sql`${others} = ''`, sql`${generic(cost)} <= ${genericWanted}`, ...symbolTests];
+  const tests = [sql`${others} = ''`, genericTest, ...symbolTests];
   return sql`(${sql.join(tests, sql` AND `)})`;
 }
 
@@ -215,8 +251,15 @@ function devotionCondition(term: Term): SQL {
   const symbol = sql.raw(`'\\{[^}]*[${colours.join("")}][^}]*\\}'`);
   const comparison = operator(term.comparison === ":" ? ">=" : term.comparison);
   const wanted = sql.raw(String(count));
-  return sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${cardPrinting.permanentManaCost})
-    AS face (cost) WHERE regexp_count(face.cost, ${symbol}) ${comparison} ${wanted})`;
+  const each = Array.from({ length: MOST_FACES }, (_, i) => {
+    const index = sql.raw(String(i));
+    const cost = sql`(${cardPrinting.permanentManaCost}->>${index})`;
+    const test = sql`regexp_count(${cost}, ${symbol}) ${comparison} ${wanted}`;
+    return i === 0
+      ? sql`COALESCE(${test}, false)`
+      : sql`(${cost} IS NOT NULL AND COALESCE(${test}, false))`;
+  });
+  return sql`(${sql.join(each, sql` OR `)})`;
 }
 
 // `mv`, `pow`, `tou` and `loy` test each face, and `pt` (their total) the front face alone.
@@ -237,15 +280,38 @@ const NUMBER_ON_LEFT: Record<Comparison, Comparison> = {
   ">=": "<=",
 };
 
+const MAX_STAT_COLUMN: Partial<Record<Side, typeof cardPrinting.facePower>> = {
+  pow: cardPrinting.facePower,
+  tou: cardPrinting.faceToughness,
+  loy: cardPrinting.faceLoyalty,
+};
+
+const STAT_SLOTS: Record<Exclude<Side, "pt">, number> = {
+  mv: 2,
+  pow: 3,
+  tou: 3,
+  loy: 3,
+};
+
 function sideCondition(side: Side, value: StatValue, comparison: Comparison): SQL {
   if (value.kind === "number") {
+    const stats = MAX_STAT_COLUMN[side];
+    if (stats && (comparison === ">" || comparison === ">=")) {
+      const highest = maxStat(stats);
+      return sql`(${highest} IS NOT NULL AND ${highest} ${operator(comparison)} ${value.number}::numeric)`;
+    }
     return compared(sql`${value.number}::numeric`, NUMBER_ON_LEFT[comparison], {
       kind: "stat",
       stat: side,
     });
   }
-  const faceMeets = compared(sql`one.stat`, comparison, value);
-  return sql`EXISTS (SELECT 1 FROM unnest(${valuesOf(side)}) AS one (stat) WHERE ${faceMeets})`;
+  if (side === "pt") return compared(frontTotal, comparison, value);
+  const values = valuesOf(side);
+  const each = Array.from({ length: STAT_SLOTS[side] }, (_, i) => {
+    const index = sql.raw(String(i + 1));
+    return compared(sql`(${values})[${index}]`, comparison, value);
+  });
+  return sql`(${sql.join(each, sql` OR `)})`;
 }
 
 function manaValueCondition(term: Term): SQL {
@@ -253,15 +319,17 @@ function manaValueCondition(term: Term): SQL {
   if (value.kind === "number" || value.kind === "stat") {
     return sideCondition("mv", value, term.comparison);
   }
-  const test = parityTest(term.comparison === "!=", value.kind);
-  return sql`EXISTS (SELECT 1 FROM unnest(${cardPrinting.faceManaValue}) AS face (mv) WHERE ${test})`;
+  const negated = term.comparison === "!=";
+  const first = parityTest(sql`(${cardPrinting.faceManaValue})[1]`, negated, value.kind);
+  const second = parityTest(sql`(${cardPrinting.faceManaValue})[2]`, negated, value.kind);
+  return sql`(COALESCE(${first}, false) OR COALESCE(${second}, false))`;
 }
 
 // mv:even, mv=odd and mv!=even. A half is neither even nor odd, so mv!=even finds it.
-function parityTest(negated: boolean, parity: "even" | "odd"): SQL {
+function parityTest(mv: SQL, negated: boolean, parity: "even" | "odd"): SQL {
   const remainder = sql.raw(parity === "even" ? "0" : "1");
   const equals = operator(negated ? "!=" : "=");
-  return sql`mod(face.mv, 2) ${equals} ${remainder}`;
+  return sql`mod(${mv}, 2) ${equals} ${remainder}`;
 }
 
 // Restricted cards count as legal in f:, and format aliases apply (f:edh is f:commander).
@@ -273,34 +341,35 @@ function legalityCondition(term: Term, legalities: string[]): SQL {
 function rarityCondition(term: Term): SQL {
   const typed = term.value.toLowerCase();
   const wanted = RARITIES.findIndex((rarity) => rarity === typed || rarity[0] === typed);
-  const matching = RARITIES.filter((_, index) => matchesRarity(index, term.comparison, wanted));
-  if (matching.length === 0) return sql`false`;
-  if (matching.length === 1) return sql`${cardPrinting.rarity} = ${matching[0]!}`;
-  return sql`${cardPrinting.rarity} IN (${inList(matching)})`;
-}
-
-function matchesRarity(index: number, comparison: Comparison, wanted: number): boolean {
-  if (wanted < 0) return false;
-  switch (comparison) {
-    case ":":
-    case "=":
-      return index === wanted;
-    case "!=":
-      return index !== wanted;
-    case "<":
-      return index < wanted;
-    case "<=":
-      return index <= wanted;
-    case ">":
-      return index > wanted;
-    case ">=":
-      return index >= wanted;
-  }
+  const matched = RARITIES.filter((_, place) => {
+    switch (term.comparison) {
+      case ":":
+      case "=":
+        return place === wanted;
+      case "!=":
+        return place !== wanted;
+      case "<":
+        return place < wanted;
+      case "<=":
+        return place <= wanted;
+      case ">":
+        return place > wanted;
+      case ">=":
+        return place >= wanted;
+    }
+  });
+  if (matched.length === 0) return sql`false`;
+  if (matched.length === 1) return sql`${cardPrinting.rarity} = ${matched[0]!}`;
+  return sql`${cardPrinting.rarity} IN (${inList(matched)})`;
 }
 
 // A card without an EDHREC rank, a basic land among them, matches no comparison, so a
 // minus sign finds it, as Scryfall's syntax guide reads a minus sign.
 function edhrecRankCondition(term: Term): SQL {
-  const rank = compared(cardPrinting.edhrecRank, term.comparison, numberValue(term));
+  const value = numberValue(term);
+  if (value.kind === "number") {
+    return compareInteger(cardPrinting.edhrecRank, term.comparison, value.number, INT4_RANGE, true);
+  }
+  const rank = compared(cardPrinting.edhrecRank, term.comparison, value);
   return sql`coalesce(${rank}, false)`;
 }

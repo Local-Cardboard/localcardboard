@@ -30,17 +30,23 @@ daemon_status() {
 # when the release changed the daemon's messages (MESSAGES).
 # Postgres answers until the new one is published, even if the build fails.
 rebuild() {
+  local rebuild_binary=$1
   # Wait for a publisher that is still writing. It would put the old snapshot back.
   exec 8>>"$snapshot.lock"
   flock 8
   # Without these, going back rebuilds and an API restart cannot bring the old daemon back.
   rm -f "$dir/built" "$snapshot"
   systemctl --user stop "$unit"
-  # Cargo compares file times, so going back to an older checkout would keep the newer binary.
-  export CARGO_TARGET_DIR="$dir/target"
-  cargo clean --release --locked -p lcb-search --manifest-path searchd/Cargo.toml
-  cargo build --release --locked --manifest-path searchd/Cargo.toml
-  install -m 700 "$dir/target/release/lcb-search" "$dir/lcb-search"
+  if [[ $rebuild_binary == yes ]]; then
+    rm -f "$dir/built-daemon" "$dir/lcb-search"
+    # Cargo compares file times, so going back to an older checkout would keep the newer binary.
+    export CARGO_TARGET_DIR="$dir/target"
+    cargo clean --release --locked -p lcb-search --manifest-path searchd/Cargo.toml
+    cargo build --release --locked --manifest-path searchd/Cargo.toml
+    install -m 700 "$dir/target/release/lcb-search" "$dir/lcb-search"
+    echo "$daemon_hash" >"$dir/built-daemon.next"
+    mv -Tf "$dir/built-daemon.next" "$dir/built-daemon"
+  fi
   tool src/tools/searchd-snapshot.ts --binary "$dir/lcb-search" --out "$dir/next.bin"
   mv -Tf "$dir/next.bin" "$snapshot"
   exec 8>&-
@@ -54,16 +60,26 @@ fi
 
 # The daemon's code, the queries that fill its snapshot and the tables they read.
 # A change to any of them can alter answers without a new search revision.
+# Keep the Rust binary hash separate from SQL/drizzle inputs so SQL-only releases rebuild only
+# the snapshot instead of running cargo clean and a full LTO rebuild.
 plan=$(tool src/db/search/closed-sql.ts)
 plan=$(git hash-object --stdin <<<"$plan")
-inputs="$(git rev-parse HEAD:./searchd) $(git rev-parse HEAD:./drizzle) $plan"
+daemon_hash=$(git rev-parse HEAD:./searchd)
+inputs="$daemon_hash $(git rev-parse HEAD:./drizzle) $plan"
 # Direct SQL edits leave no search revision, so record one whenever the data changed. Save what we
 # saw only once it is served, or a failed run would hide an edit from the next.
 seen=$(cat "$dir/seen" 2>/dev/null) || seen=
 now=$(tool src/db/search-edits.ts "$seen")
-if [[ ! -f $dir/built || $(cat "$dir/built") != "$inputs" ]]; then
+built_daemon=$(cat "$dir/built-daemon" 2>/dev/null) || built_daemon=
+if [[ -z $built_daemon && -f $dir/built ]]; then
+  read -r built_daemon _ <"$dir/built" || built_daemon=
+fi
+if [[ ! -x $dir/lcb-search || $built_daemon != "$daemon_hash" ]]; then
   echo 'Rebuilding the search daemon for this release.'
-  rebuild
+  rebuild yes
+elif [[ ! -f $dir/built || $(cat "$dir/built") != "$inputs" ]]; then
+  echo 'Rebuilding the search snapshot for this release.'
+  rebuild no
 elif [[ $status == ok && $now == "$seen" ]]; then
   echo 'The search daemon is up to date.'
   exit 0
@@ -76,6 +92,8 @@ for _ in 1 2 3; do
   sleep "${SEARCH_HEALTH_WAIT:-6}" # The API keeps each health answer for 5 seconds.
   status=$(daemon_status) || status=unknown
   if [[ $status == ok ]]; then
+    echo "$daemon_hash" >"$dir/built-daemon.next"
+    mv -Tf "$dir/built-daemon.next" "$dir/built-daemon"
     echo "$inputs" >"$dir/built.next"
     mv -Tf "$dir/built.next" "$dir/built"
     echo "$now" >"$dir/seen.next"

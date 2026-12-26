@@ -92,7 +92,7 @@ describe("the live services", () => {
     const unset = names.filter((name) => !(name in site.env));
     expect(unset).toEqual(names.filter((name) => name in LEFT_OUT));
     expect(getDatabaseIdleConnections(site.env)).toBe("keep");
-    expect(getDatabasePoolMax(site.env)).toBe(1);
+    expect(getDatabasePoolMax(site.env)).toBe(4);
     expect(getSearchDaemon(site.env)).toMatchObject({ fallback: "postgres" });
     expect(getPhotonUrl(site.env)).toBeDefined();
   });

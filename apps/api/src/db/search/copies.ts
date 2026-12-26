@@ -10,7 +10,7 @@ import {
 } from "@/db/shops";
 import { cardKey, isShown } from "@/db/shown-printings";
 import { stockSummaryOfShown } from "@/db/stock";
-import { representativeColumns } from "./representative";
+import { representativeColumnsFor } from "./representative";
 
 export const copy = {
   scryfallId: sql`stock_copy.scryfall_id`,
@@ -28,16 +28,17 @@ export interface FittingSearch {
   area: Area | undefined;
   result: SQL;
   orderColumns: SQL;
+  includeDefault?: boolean;
 }
 
-const printingColumns = (result: SQL, orderColumns: SQL) =>
+const printingColumns = (result: SQL, orderColumns: SQL, includeDefault = true) =>
   sql`${cardPrinting.scryfallId} AS scryfall_id,
-  ${cardKey} AS card, ${result} AS result, ${representativeColumns}, ${orderColumns}`;
+  ${cardKey} AS card, ${result} AS result, ${representativeColumnsFor({ isDefault: includeDefault })}, ${orderColumns}`;
 
 export function matchingAndFitting(search: FittingSearch): SQL {
   const { printing, pair, selectiveCopy, extras, area, result } = search;
   const fittingColumns = sql`stock_copy.shop_id, stock_copy.shop_price`;
-  const matchingColumns = printingColumns(result, search.orderColumns);
+  const matchingColumns = printingColumns(result, search.orderColumns, search.includeDefault);
   if (!pair) {
     const matchingCopies = joinCopies(sql`matching.scryfall_id`, area, true);
     return sql`matching AS (
