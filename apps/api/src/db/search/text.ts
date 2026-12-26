@@ -8,7 +8,14 @@ import {
   marksAsRead,
   nameLettersAsRead,
 } from "@/db/fold";
-import { cardKeyword, cardPrinting, cardType, indexedRulesText } from "@/db/schema";
+import {
+  cardKeyword,
+  cardPrinting,
+  cardType,
+  indexedFlavorText,
+  indexedRulesText,
+} from "@/db/schema";
+import { postgresPattern } from "@/lib/search/patterns";
 import { MOST_FACES } from "@/lib/scryfall/shapes";
 import type { Term } from "@/lib/search/reader";
 import { hasType, textValue, typesFoundBy } from "./sql-helpers";
@@ -56,9 +63,14 @@ function typeCondition(term: Term, { narrowedByName, knownTypes }: SearchContext
 
 // `o:` and `fo:` match inside one face's rules text, `o:` without reminder text and `fo:`
 // with it, so a pattern can't run from one face into the other.
-function rulesTextCondition(term: Term, { narrowedByName }: SearchContext): SQL {
+function rulesTextCondition(term: Term, { narrowedByName, underNegation }: SearchContext): SQL {
   const matches = someFaceMatches(rulesTextFaces(term), term);
-  if (narrowedByName || term.negated || term.word !== "o" || term.form === "regex") return matches;
+  if (narrowedByName || term.negated || underNegation || term.word !== "o") return matches;
+  if (term.form === "regex") {
+    const prefilter = rulesRegexPrefilter(term.value);
+    if (!prefilter) return matches;
+    return sql`(${indexedRulesText(cardPrinting)} ~ ${prefilter} AND ${matches})`;
+  }
   const { value, minus } = textValue(term);
   const literal = literalText(value)
     ?.split("~")
@@ -68,6 +80,135 @@ function rulesTextCondition(term: Term, { narrowedByName }: SearchContext): SQL 
   // `-` to LIKE's single-character `_` while keeping every trigram around it.
   const pattern = minus ? likeEscaped(literal).replaceAll("-", "_") : likeEscaped(literal);
   return sql`(${indexedRulesText(cardPrinting)} ILIKE ${`%${pattern}%`} AND ${matches})`;
+}
+
+const REGEX_SHORTHAND = /^\\(?:smr|smh|smp|smm|spt|spp|sm|sc|ss)/;
+
+// Rewrite a Scryfall regex into a sound superset pattern for indexedRulesText (which
+// joins faces with spaces and keeps Unicode minus signs) so card_printing_rules_text_idx
+// can narrow candidates without any false negatives. Returns undefined when the pattern
+// uses constructs whose boundary or minus-sign semantics could miss a match, or has no
+// required 3-character alphanumeric run for pg_trgm to index.
+function rulesRegexPrefilter(raw: string): string | undefined {
+  if (raw.includes("~")) return undefined;
+  const read = foldAeLigature(marksAsRead(raw));
+  let rewritten = "";
+  let inClass = false;
+  let depth = 0;
+  let hasTopLevelAlternation = false;
+  let hasTopLevelTrigram = false;
+  let alnumRun = 0;
+  for (let i = 0; i < read.length;) {
+    const ch = read[i]!;
+    if (inClass) {
+      alnumRun = 0;
+      if (ch === "]") {
+        inClass = false;
+        rewritten += ch;
+        i += 1;
+      } else if (ch === "\\") {
+        const next = read[i + 1] ?? "";
+        if (/[xuU0-7\-−]/.test(next)) return undefined;
+        rewritten += read.slice(i, i + 2);
+        i += 2;
+      } else if (ch === "[" && ":.=".includes(read[i + 1] ?? "")) {
+        return undefined;
+      } else if (ch === "-" || ch === "−") {
+        const prev = i > 0 ? read[i - 1]! : "";
+        const next = read[i + 1] ?? "";
+        const isSafeRange =
+          ch === "-" &&
+          /[a-zA-Z0-9]/.test(prev) &&
+          /[a-zA-Z0-9]/.test(next) &&
+          prev.charCodeAt(0) > 45 &&
+          next.charCodeAt(0) > 45;
+        if (!isSafeRange) return undefined;
+        rewritten += ch;
+        i += 1;
+      } else {
+        rewritten += ch;
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      alnumRun = 0;
+      inClass = true;
+      rewritten += ch;
+      i += 1;
+      if (read[i] === "^") {
+        rewritten += "^";
+        i += 1;
+      }
+      if (read[i] === "]") {
+        rewritten += "]";
+        i += 1;
+      }
+    } else if (ch === "(") {
+      alnumRun = 0;
+      if (read[i + 1] === "?") {
+        if (read[i + 2] !== ":") return undefined;
+        rewritten += "(?:";
+        i += 3;
+      } else {
+        rewritten += "(";
+        i += 1;
+      }
+      depth += 1;
+    } else if (ch === ")") {
+      alnumRun = 0;
+      depth = Math.max(0, depth - 1);
+      rewritten += ")";
+      i += 1;
+    } else if (ch === "|") {
+      alnumRun = 0;
+      if (depth === 0) hasTopLevelAlternation = true;
+      rewritten += "|";
+      i += 1;
+    } else if (ch === "\\") {
+      alnumRun = 0;
+      const shorthand = REGEX_SHORTHAND.exec(read.slice(i))?.[0];
+      if (shorthand) {
+        rewritten += shorthand;
+        i += shorthand.length;
+      } else {
+        const next = read[i + 1] ?? "";
+        if (/[AZzxuU0-7\-−]/.test(next)) return undefined;
+        rewritten += read.slice(i, i + 2);
+        i += 2;
+      }
+    } else if (ch === "^") {
+      alnumRun = 0;
+      rewritten += "(?:^| )";
+      i += 1;
+    } else if (ch === "$") {
+      alnumRun = 0;
+      rewritten += "(?:$| )";
+      i += 1;
+    } else if (ch === "-") {
+      alnumRun = 0;
+      rewritten += "[-−]";
+      i += 1;
+    } else if (ch === "−") {
+      return undefined;
+    } else {
+      if (depth === 0 && /[a-zA-Z0-9]/.test(ch)) {
+        const quant = read[i + 1];
+        if (quant === "?" || quant === "*" || (quant === "{" && read[i + 2] === "0")) {
+          alnumRun = 0;
+        } else {
+          alnumRun += 1;
+          if (alnumRun >= 3) hasTopLevelTrigram = true;
+        }
+      } else {
+        alnumRun = 0;
+      }
+      rewritten += ch;
+      i += 1;
+    }
+  }
+  if (inClass || hasTopLevelAlternation || !hasTopLevelTrigram) return undefined;
+  return postgresPattern(rewritten);
 }
 
 // A value holding ~ reads the text with the card itself written ~ (the schema's
@@ -89,15 +230,24 @@ function rulesTextFaces(term: Term) {
 // the answer, as reading it for every printing ran past the time limit. The flavour text
 // column's first entry is a card's own or its front face's, so it decides for a normal
 // layout, which has one face.
-function flavourTextCondition(term: Term): SQL {
-  if (term.form !== "regex") return someFaceMatches(cardPrinting.faceFlavorText, term);
-  const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
-  const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
-  const front = sql`coalesce(${firstFace}, ${wholeCard})`;
-  const firstEntry = textMatches(sql`(${cardPrinting.faceFlavorText})[1]`, term);
-  return sql`(CASE WHEN NOT COALESCE(${firstEntry}, false) THEN false
-    WHEN ${cardPrinting.layout} = 'normal' THEN true
-    ELSE COALESCE(${textMatches(front, term)}, false) END)`;
+function flavourTextCondition(term: Term, { narrowedByName, underNegation }: SearchContext): SQL {
+  if (term.form === "regex") {
+    const firstFace = sql`${cardPrinting.data}->'card_faces'->0->>'flavor_text'`;
+    const wholeCard = sql`${cardPrinting.data}->>'flavor_text'`;
+    const front = sql`coalesce(${firstFace}, ${wholeCard})`;
+    const firstEntry = textMatches(sql`(${cardPrinting.faceFlavorText})[1]`, term);
+    return sql`(CASE WHEN NOT COALESCE(${firstEntry}, false) THEN false
+      WHEN ${cardPrinting.layout} = 'normal' THEN true
+      ELSE COALESCE(${textMatches(front, term)}, false) END)`;
+  }
+  const matches = someFaceMatches(cardPrinting.faceFlavorText, term);
+  if (narrowedByName || term.negated || underNegation) return matches;
+  const { value } = textValue(term);
+  const literal = literalText(value);
+  if (!literal || !/[a-z0-9]{3}/i.test(literal)) return matches;
+  return sql`(cardinality(${cardPrinting.faceFlavorText}) > 0
+    AND ${indexedFlavorText(cardPrinting)} ILIKE ${`%${likeEscaped(literal)}%`}
+    AND ${matches})`;
 }
 
 // Each face text column is generated from at most MOST_FACES faces, so unrolling avoids
