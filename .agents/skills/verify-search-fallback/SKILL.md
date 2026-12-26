@@ -183,7 +183,7 @@ from the same load of `State.current`.
   Generation checks protect correctness. The snapshot model allows rejection of any successful tables read as stale.
 - Every reply carries the version of the messages, `MESSAGES` in [handle.rs](../../../apps/api/searchd/src/serve/handle.rs). The client
   treats a good reply with another version as a failed reader, so a daemon from another release can't answer. `stats` isn't checked,
-  so publishing to such a daemon still works. Raise both constants when a request, a reply or a row changes.
+  so publishing to such a daemon still works, with a warning if it was told to reopen the whole file. Raise both constants when a request, a reply or a row changes.
 - The snapshot model uses one helper and one final call to expose a split answer. A real [Query](../../../apps/api/src/db/search/daemon-search.ts)
   can stop without sending anything or send up to three helpers (`regex_check`, `tags`, `distances`) and `search`.
   All use the `send` that adds `gen`. Count `meta`, probes, retries and other readers separately.

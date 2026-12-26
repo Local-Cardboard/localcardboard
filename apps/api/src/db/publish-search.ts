@@ -25,7 +25,7 @@ import { BINARY, buildSnapshot } from "@/tools/searchd-snapshot";
 import { connectForImport } from "./import-client";
 import { rows } from "./query";
 import { searchPublication } from "./schema";
-import { DaemonConnection } from "./search/daemon-connection";
+import { DaemonConnection, MESSAGES } from "./search/daemon-connection";
 
 const generation = z.string().regex(/^[0-9a-f]{64}$/);
 const acknowledgement = z.object({ ok: z.literal(true), generation });
@@ -44,6 +44,11 @@ async function daemonGeneration(
   try {
     const reply = await connection.call(request, waitMs);
     if (!reply.ok) throw new Error(`the daemon at ${socket} refused: ${reply.error}`);
+    if (request.op === "reload" && request.whole && reply.messages !== MESSAGES) {
+      console.warn(
+        `The daemon at ${socket} is from another release and may keep damaged card data. Restart it.`,
+      );
+    }
     return generation.parse(reply.generation);
   } finally {
     connection.close();

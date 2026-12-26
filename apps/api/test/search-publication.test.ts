@@ -18,6 +18,7 @@ import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { publishImports } from "@/db/publish-search";
+import { MESSAGES } from "@/db/search/daemon-connection";
 import { search } from "@/db/search/engine";
 import { suggest } from "@/db/search/suggest";
 import { runSnapshot } from "@/tools/searchd-snapshot";
@@ -303,6 +304,24 @@ describe.skipIf(daemonAvailability.skip)(
         );
       });
 
+      it("says to restart a daemon from another release, which may keep damaged card data", async () => {
+        const installed = () => ({
+          generation: running.checkedGeneration(),
+          messages: MESSAGES - 1,
+        });
+        await withSilentDaemon(
+          undefined,
+          async () => {
+            vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", process.env.LCB_SEARCH_SOCKET);
+            vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
+            const { stdout, stderr } = await publish();
+            expect(JSON.parse(stdout)).toMatchObject({ refresh: "stock" });
+            expect(stderr.match(/is from another release .* Restart it\./g)).toHaveLength(1);
+          },
+          { ping: installed, reload: installed },
+        );
+      });
+
       it("refuses promotion when the standby matches the record but the file is missing", async () => {
         const saved = join(running.folder, "saved");
         const absent = `@absent-${process.pid}`;
@@ -501,20 +520,31 @@ exec "${running.binary}" "$@"
           { result: { status: "idle" }, revision: 8 },
           { result: { refresh: "stock" }, revision: 9 },
         ])(
-          "stops a daemon serving damage from a file already replaced, in a run that ends $result",
+          "stops both daemons serving damage from a file already replaced, in a run that ends $result",
           async ({ result, revision }) => {
             const replaced = join(running.folder, "replaced");
             linkSync(running.snapshot, replaced);
+            const standby = await startSearchDaemon(running.binary, "lcb-replaced-standby-");
+            const both = async () => {
+              const primary = await names();
+              vi.stubEnv("LCB_SEARCH_SOCKET", `@offline-${process.pid}`);
+              const other = await names();
+              vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
+              return [primary, other];
+            };
             try {
+              await standby.ask({ op: "reload", path: running.snapshot, whole: true });
+              vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", standby.socket);
               await importStock(8);
               damageInPlace(replaced);
               expect(fullCheck().status).toBe(0);
-              expect(await names()).toEqual(["Sol Rinf"]);
+              expect(await both()).toEqual([["Sol Rinf"], ["Sol Rinf"]]);
               await database.db.execute(sql`UPDATE search_publication SET revision = ${revision}`);
               expect(JSON.parse((await publish()).stdout)).toMatchObject(result);
-              expect(await names()).toEqual(["Sol Ring"]);
+              expect(await both()).toEqual([["Sol Ring"], ["Sol Ring"]]);
             } finally {
               rmSync(replaced);
+              await standby.stop();
             }
           },
           15_000,
