@@ -1,5 +1,4 @@
 import { headers } from "next/headers";
-import { Suspense } from "react";
 import { preload } from "react-dom";
 import { ContentAhead } from "../components/ui/card-modal/load-content";
 import { Logo } from "../components/ui/logo";
@@ -9,6 +8,7 @@ import { type GridCard, ResultsGrid } from "./results-grid";
 import { search, visitorAddress } from "./search";
 import { RefusalAlert, SearchShell, ShellSearchBar } from "./search-refusal";
 import { loadContacts } from "./shop-contacts/load";
+import { Wait } from "./wait";
 
 type Params = {
   q?: string | string[];
@@ -25,6 +25,25 @@ const link = "text-content-primary underline underline-offset-4";
 
 /** The player API refuses a longer search. It counts an emoji as one character. */
 const MAX_SEARCH_CHARACTERS = 1000;
+
+/**
+ * How long the page waits for its results before it shows "Searching…" instead. React hides results
+ * that stream in later until 300 ms after the first paint, so streaming quick ones only delays them.
+ */
+const QUICK_RESULTS_MS = 150;
+
+/** What a promise gives if it does so within that time, or else nothing. */
+async function ifQuick<T>(wanted: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLong = new Promise<undefined>((resolve) => {
+    timer = setTimeout(resolve, QUICK_RESULTS_MS, undefined);
+  });
+  try {
+    return await Promise.race([wanted, tooLong]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function ModeLine({
   live,
@@ -197,7 +216,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
   const pendingCard = cardId
     ? loadCard({ card: cardId, printing: printingId }, api)
     : Promise.resolve(undefined);
-  const pendingContacts = cardId ? loadContacts(api) : Promise.resolve(undefined);
+  // The card modal asks for contacts it doesn't get here, so slow ones never hold up the page.
+  const pendingContacts = cardId ? ifQuick(loadContacts(api)) : Promise.resolve(undefined);
   const pending: Promise<SearchResult> = sharedCardOnly
     ? Promise.resolve(undefined)
     : search(query, api, await visitorAddress(api, headers));
@@ -207,6 +227,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
       ? { card: cardId, ...(printingId && { printing: printingId }) }
       : { q: query }),
   });
+
+  const everything = Promise.all([pending, pendingCard, pendingContacts]);
+  const ready = (await ifQuick(everything)) !== undefined;
 
   return (
     <SearchShell>
@@ -221,14 +244,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
               query={query}
               keep={{ mode: live ? "live" : "mock" }}
               alert={
-                <Suspense fallback={null}>
+                <Wait ready={ready} fallback={null}>
                   <SearchRefusal pending={pending} />
-                </Suspense>
+                </Wait>
               }
             />
           </div>
         </div>
-        <Suspense
+        <Wait
+          ready={ready}
           fallback={
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               {/* A shared card link without a search has no search to wait for. */}
@@ -253,7 +277,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Par
             origin={origin}
             switchParams={switchParams}
           />
-        </Suspense>
+        </Wait>
         {cardId && <ContentAhead />}
       </main>
     </SearchShell>

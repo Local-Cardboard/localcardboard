@@ -1,8 +1,10 @@
+import { startTransition, use, useState } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import NotFound from "../app/not-found";
 import Home from "../app/page";
 import { RefusalAlert, SearchShell, ShellSearchBar } from "../app/search-refusal";
+import { Wait } from "../app/wait";
 import { askApi } from "./ask-api";
 import { draw } from "./tiny-browser";
 
@@ -192,6 +194,86 @@ it("streams the search shell before the API responds", async () => {
   rest += decoder.decode();
   expect(text(rest)).toContain("Test Shop $1.25");
   expect(rest).toContain("M11 #149");
+});
+
+// React's streaming script keeps late content hidden until 300 ms after the first paint.
+it("sends quick results with the page instead of streaming them in", async () => {
+  vi.stubEnv("API_BASE_URL", "https://example.test");
+  const card = {
+    name: "Lightning Bolt",
+    cardKey: "bolt",
+    printing: { scryfallId: "print", setCode: "m11", collectorNumber: "149", images: [] },
+    shops: [{ slug: "test", name: "Test Shop", lowestShopPrice: "1.25" }],
+  };
+  for (const [reply, shown] of [
+    [{ ok: true, total: 1, leftOut: 0, cards: [card], warnings: [] }, "Test Shop $1.25"],
+    [{ ok: false, message: "Close the bracket", warnings: [] }, "Close the bracket"],
+  ] as const) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise((answer) => setTimeout(answer, 10, Response.json(reply)))),
+    );
+    // Read right away, as a browser does. Waiting for the whole page would hide any streaming.
+    const page = await Home({ searchParams: Promise.resolve({ q: "Lightning Bolt" }) });
+    const html = await new Response(await renderToReadableStream(page)).text();
+    expect(text(html)).toContain(shown);
+    expect(html).not.toContain("Searching…");
+    // Streamed content arrives in a hidden block that a script moves into place.
+    expect(html).not.toMatch(/<div hidden id="S:|\$RC\(/);
+  }
+});
+
+// Closing a card renders the page again, and its search can take longer than the first one did.
+it("keeps the results on screen while the page is rendered again", async () => {
+  let again!: (ready: boolean, results: Promise<string>) => void;
+  function Results({ results }: { results: Promise<string> }) {
+    return <p>{use(results)}</p>;
+  }
+  const quick = { ready: true, results: Promise.resolve("Test Shop") };
+  function Page() {
+    const [shown, show] = useState(quick);
+    again = (ready, results) => startTransition(() => show({ ready, results }));
+    return (
+      <Wait ready={shown.ready} fallback={<p role="status">Searching…</p>}>
+        <Results results={shown.results} />
+      </Wait>
+    );
+  }
+  const mounted = await draw(<Page />);
+  try {
+    const first = mounted.page.all().find((node) => node.tagName === "P");
+    expect(mounted.page.textContent).toBe("Test Shop");
+    let answer!: (results: string) => void;
+    again(false, new Promise((resolve) => (answer = resolve)));
+    await mounted.wait(400);
+    expect(mounted.page.textContent).toBe("Test Shop");
+    answer("Other Shop");
+    await mounted.wait(400);
+    expect(mounted.page.textContent).toBe("Other Shop");
+    expect(mounted.page.all().find((node) => node.tagName === "P")).toBe(first);
+  } finally {
+    await mounted.close();
+  }
+});
+
+it("shows a shared card without waiting for a shop list that never comes", async () => {
+  vi.stubEnv("API_BASE_URL", "https://stuck-shops.test");
+  const asked: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: URL) => {
+      asked.push(url.pathname);
+      if (url.pathname === "/api/shops") return new Promise(() => {});
+      return Promise.resolve(
+        Response.json({ ok: false, message: "No such card" }, { status: 404 }),
+      );
+    }),
+  );
+  const page = await Home({ searchParams: Promise.resolve({ q: "bolt", card: "bolt" }) });
+  const html = await new Response(await renderToReadableStream(page)).text();
+  expect(asked).toContain("/api/shops");
+  expect(text(html)).toContain("No such card");
+  expect(html).not.toContain("Searching…");
 });
 
 it("explains a search that can't run beside the search bar", async () => {
