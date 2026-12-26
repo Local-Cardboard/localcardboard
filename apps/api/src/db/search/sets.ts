@@ -2,10 +2,10 @@ import { sql, type SQL } from "drizzle-orm";
 import { escapesAsRead, foldAeLigature } from "@/db/fold";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { readValue } from "@/lib/search/read";
-import type { Term } from "@/lib/search/reader";
+import type { Comparison, Term } from "@/lib/search/reader";
 import { readNumberValue, type StatValue } from "@/lib/search/stats";
 import { canonicalValue, setsNamed, valueAsRead } from "@/lib/search/words";
-import { cardsWhose } from "./card-printings";
+import { cardsWithPrinting } from "./card-printings";
 import {
   anyPrintingInSets,
   aSetNamed,
@@ -14,12 +14,11 @@ import {
   named,
   setCodesOf,
   setLookupValue,
-  setsOf,
   setTypeIs,
   squashedName,
 } from "./set-lookup";
-import { compared, LEFT_OUT_SET_TYPES, placeNamed } from "./sql-helpers";
-import type { ValueCheck, WordGroup } from "./word-group";
+import { compared, LEFT_OUT_SET_TYPES, operator, placeNamed, splitDecimal } from "./sql-helpers";
+import type { SearchContext, ValueCheck, WordGroup } from "./word-group";
 
 // The set words, as Scryfall matches them (research note §2). A set goes by its code, its
 // name squashed or a nickname (set-lookup.ts), whatever its capitals. A set the set list
@@ -33,7 +32,12 @@ export const setWords: WordGroup = {
       sql`(${cardPrinting.oracleId} IS NOT NULL AND ${cardPrinting.oracleId} = ${term.value}::uuid)`,
     b: (term) => inListedSets(blockSetCodes(term)),
     g: (term) => inListedSets(groupSetCodes(term)),
-    in: (term) => cardsWhose(sql`bool_or(${printedIn(term)})`),
+    in: (term, context) => {
+      const setOnly = otherPlace(asRead(term)) === undefined;
+      const useIndex =
+        setOnly && !context.narrowedByName && !term.negated && !context.underNegation;
+      return cardsWithPrinting(printedIn(term), { useIndex });
+    },
   },
   checks: {
     in: (term) => setCheck(asRead(term), term.value),
@@ -47,22 +51,38 @@ function inListedSets(codes: SQL): SQL {
   return sql`${cardPrinting.setCode} IN (SELECT unnest(ARRAY(${codes})))`;
 }
 
-function setCodeCondition(term: Term): SQL {
-  return setsNamedBy(readValue(setsNamed(term.value), "s"));
+function setCodeCondition(term: Term, context: SearchContext): SQL {
+  const typed = readValue(setsNamed(term.value), "s");
+  if (term.negated || context.underNegation) {
+    return setsNamedByScan(typed);
+  }
+  return setsNamedBy(typed);
 }
 
 const setValueAsRead = (typed: string): string => foldAeLigature(valueAsRead("s", typed));
 
-// The printings in any of the sets an s: value names, each read without the marks s:
-// drops. Each way of naming a set is one list, compared once (LOC-155).
-function setsNamedBy(typed: readonly string[]): SQL {
+// Negated s: terms (like `-s:alpha`) scan card_printing anyway; avoiding ARRAY(SELECT ...)
+// keeps Postgres's Parallel Seq Scan eligible instead of serializing behind an InitPlan.
+function setsNamedByScan(typed: readonly string[]): SQL {
   const values = typed.map(setValueAsRead);
   const codes = sql.join(
     values.map((value) => sql`lower(${value})`),
     sql`, `,
   );
-  const byName = setsOf(values, sql`${member.code} = ${named.code}`);
+  const byName = sql`${cardPrinting.setCode} IN (${setCodesOf(values, sql`${member.code} = ${named.code}`)})`;
   return sql`(${cardPrinting.setCode} IN (${codes}) OR ${byName})`;
+}
+
+// The printings in any of the sets a positive s: value names, each read without the marks
+// s: drops. One array of codes lets Postgres probe card_printing_set_lower_number_idx once.
+function setsNamedBy(typed: readonly string[]): SQL {
+  const values = typed.map(setValueAsRead);
+  const direct = sql.join(
+    values.map((value) => sql`SELECT lower(${value})`),
+    sql` UNION `,
+  );
+  const byName = setCodesOf(values, sql`${member.code} = ${named.code}`);
+  return sql`${cardPrinting.setCode} = ANY(ARRAY(${direct} UNION ${byName}))`;
 }
 
 export function anyPrintingInSetsNamedByCode(
@@ -98,7 +118,12 @@ export function anyPrintingInSetsNamedByCode(
 // LOC-69).
 function collectorNumberCondition(term: Term): SQL {
   const number = collectorNumberCompared(term);
-  if (number) return compared(collectorNumberValue, term.comparison, number);
+  if (number) {
+    if (number.kind === "number") {
+      return collectorDigitsCondition(term.comparison, number.number);
+    }
+    return compared(sql`coalesce(${cardPrinting.collectorDigits}, 0)`, term.comparison, number);
+  }
   const typed = escapesAsRead(term.value);
   if (typed === null) return sql`false`;
   return sql`lower(${cardPrinting.collectorNumber}) = lower(${typed})`;
@@ -110,7 +135,25 @@ export function collectorNumberCompared(term: Term): StatValue | undefined {
   return number.ok ? number.value : undefined;
 }
 
-const collectorNumberValue = sql`coalesce(nullif(regexp_replace(${cardPrinting.collectorNumber}, '[^0-9]', '', 'g'), '')::numeric, 0)`;
+function collectorDigitsCondition(comparison: Comparison, number: string): SQL {
+  const { floor, hasFraction } = splitDecimal(number);
+  const zeroOrder = floor > 0n || (floor === 0n && hasFraction) ? -1 : floor < 0n ? 1 : 0;
+  const zeroMatches =
+    comparison === ":" || comparison === "="
+      ? zeroOrder === 0
+      : comparison === "!="
+        ? zeroOrder !== 0
+        : comparison === "<"
+          ? zeroOrder < 0
+          : comparison === "<="
+            ? zeroOrder <= 0
+            : comparison === ">"
+              ? zeroOrder > 0
+              : zeroOrder >= 0;
+  const compare = sql`${cardPrinting.collectorDigits} ${operator(comparison)} ${number}::numeric`;
+  if (zeroMatches) return sql`(${cardPrinting.collectorDigits} IS NULL OR ${compare})`;
+  return sql`(${cardPrinting.collectorDigits} IS NOT NULL AND ${compare})`;
+}
 
 // `b:wwk` finds the printings of every set in Worldwake's block. A set in no block stands
 // for itself and its parent, but not its children, as on Scryfall.
@@ -143,7 +186,7 @@ function asRead(term: Term): Term {
 // named Planechase, not st:planechase. Then a game, set type or rarity.
 function printedIn(typed: Term): SQL {
   const term = asRead(typed);
-  const inSet = setsOf([term.value], sql`${member.code} = ${named.code}`);
+  const inSet = sql`${cardPrinting.setCode} = ANY(ARRAY(${setCodesOf([term.value], sql`${member.code} = ${named.code}`)}))`;
   const other = otherPlace(term);
   if (other === undefined) return inSet;
   return sql`CASE WHEN ${aSetNamed(term.value)} THEN ${inSet} ELSE ${other} END`;

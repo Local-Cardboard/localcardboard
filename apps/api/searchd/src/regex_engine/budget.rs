@@ -81,6 +81,7 @@ impl Budget {
 }
 
 /// What's built for a pattern, never less than it will be.
+#[derive(Clone)]
 pub struct Parts {
     /// The most each engine's program can take, and as much again for its reverse.
     pub engines: Vec<usize>,
@@ -89,6 +90,12 @@ pub struct Parts {
 }
 
 impl Parts {
+    pub fn estimated_bytes(&self) -> usize {
+        self.engines.iter().fold(self.rest, |acc, &sz| {
+            acc.saturating_add(sz).saturating_add(ENGINE_SIZE)
+        })
+    }
+
     pub fn linear(source: &str) -> Parts {
         // A pattern can be nested too deep for `fancy_regex` to read and not for `regex`.
         let size = Expr::parse_tree(source).map_or(usize::MAX, |tree| size(&tree.expr));

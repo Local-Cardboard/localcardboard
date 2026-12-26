@@ -1,6 +1,7 @@
 import { createElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import { ResultsGrid } from "../app/results-grid";
 import type { CardModalProps } from "../components/ui/card-modal/context";
 import { ResultTile } from "../components/ui/result-tile";
 import { draw, found, openCardOnce } from "./tiny-browser";
@@ -13,12 +14,6 @@ vi.mock("@base-ui/react/dialog", () => {
     Dialog: { ...Object.fromEntries(names.map((name) => [name, part])), Backdrop: () => null },
   };
 });
-
-// Vitest gets Next's link for the pages router, which this site doesn't use.
-vi.mock("next/link", () => ({
-  default: ({ onNavigate }: { onNavigate: (event: { preventDefault: () => void }) => void }) =>
-    createElement("a", { onClick: () => onNavigate({ preventDefault() {} }) }),
-}));
 
 type Page = Awaited<ReturnType<typeof openCardOnce>>;
 type Handlers = { onLoad: (event: unknown) => void; onError: () => void };
@@ -46,18 +41,34 @@ const arrive = async (page: Page) => {
 };
 
 /** Taps a result tile whose picture is in this state, and returns what the history then holds. */
-async function tap(image: { complete: boolean; naturalWidth: number }) {
+async function tap(image: { complete: boolean; naturalWidth: number }, delegated = false) {
   const pushState = vi.fn<(state: { fromResults: boolean; picture?: string }) => void>();
-  const tile = createElement(ResultTile, {
-    name: "Bolt",
-    image: urls("a").grid,
-    href: "/?card=bolt&printing=a",
-    prices: [],
-  });
-  const page = await draw(tile, { history: { pushState } });
+  const element = delegated
+    ? createElement(ResultsGrid, {
+        cards: [
+          {
+            cardKey: "bolt",
+            name: "Bolt",
+            printing: { id: "a", label: "SET #1" },
+            image: urls("a").grid,
+            prices: [],
+          },
+        ],
+        mode: "live",
+      })
+    : createElement(ResultTile, {
+        name: "Bolt",
+        image: urls("a").grid,
+        href: "/?card=bolt&printing=a",
+        prices: [],
+      });
+  const page = await draw(element, { history: { pushState } });
   const find = (name: string) => page.page.all().find(({ tagName }) => tagName === name)!;
+  const anchor = find("A");
   Object.assign(find("IMG"), image, { src: urls("a").grid });
-  find("A").props.onClick!();
+  const clickEvent = { preventDefault() {}, target: anchor, currentTarget: anchor, button: 0 };
+  if (delegated) (find("DIV").props.onClick as unknown as (e: unknown) => void)(clickEvent);
+  else (anchor.props.onClick as unknown as (e: unknown) => void)(clickEvent);
   await page.close();
   return pushState.mock.calls[0]![0];
 }
@@ -66,9 +77,19 @@ const opened = (state: unknown) => openCardOnce("/?card=bolt&printing=a", { stri
 
 it("hands over the result tile's card image, unless it failed and would be asked for again", async () => {
   const picture = urls("a").grid;
-  expect(await tap({ complete: true, naturalWidth: 488 })).toEqual({ fromResults: true, picture });
-  expect(await tap({ complete: false, naturalWidth: 0 })).toEqual({ fromResults: true, picture });
-  expect(await tap({ complete: true, naturalWidth: 0 })).toEqual({ fromResults: true });
+  for (const delegated of [false, true]) {
+    expect(await tap({ complete: true, naturalWidth: 488 }, delegated)).toEqual({
+      fromResults: true,
+      picture,
+    });
+    expect(await tap({ complete: false, naturalWidth: 0 }, delegated)).toEqual({
+      fromResults: true,
+      picture,
+    });
+    expect(await tap({ complete: true, naturalWidth: 0 }, delegated)).toEqual({
+      fromResults: true,
+    });
+  }
 });
 
 it("shows that image while the card loads", async () => {
@@ -197,4 +218,94 @@ it("never loads it when the player's browser asks to save data", async () => {
   await arrive(page);
   expect(names(page)).toContain("display/c");
   expect(loads).toEqual([]);
+});
+
+it("prioritizes the front card image and holds off on the back face until it draws or turns over", async () => {
+  const images = ["front", "back"].map((id, face) => ({ face, name: id, urls: urls(id) }));
+  const page = await opened(null);
+  page.asked[0]!.answer(found("a", ["a"], { images }));
+  await page.wait();
+
+  const imgProps = () =>
+    page.page
+      .all()
+      .filter(({ tagName }) => tagName === "IMG")
+      .map(({ props }) => props as unknown as { src: string; fetchPriority?: string } & Handlers);
+
+  // Front loads with high priority; back does not compete before front draws or the player turns it.
+  expect(
+    imgProps().map(({ src, fetchPriority }) => [
+      src.replace("https://img.test/", ""),
+      fetchPriority,
+    ]),
+  ).toEqual([
+    ["thumb/front", undefined],
+    ["display/front", "high"],
+  ]);
+
+  // Turning over before front finishes mounts the back immediately with high priority.
+  const turn = async () => {
+    const button = page.page.all().find(({ textContent }) => textContent === "Turn over")!;
+    button.props.onClick!();
+    await page.wait();
+  };
+  await turn();
+  expect(
+    imgProps().map(({ src, fetchPriority }) => [
+      src.replace("https://img.test/", ""),
+      fetchPriority,
+    ]),
+  ).toEqual([
+    ["thumb/front", undefined],
+    ["display/front", "high"],
+    ["display/back", "high"],
+  ]);
+
+  // Turning back before front draws hides the back again; once front draws, back loads at low priority.
+  await turn();
+  expect(names(page)).toEqual(["thumb/front", "display/front"]);
+  await arrive(page);
+  expect(
+    imgProps().map(({ src, fetchPriority }) => [
+      src.replace("https://img.test/", ""),
+      fetchPriority,
+    ]),
+  ).toEqual([
+    ["thumb/front", undefined],
+    ["display/front", "high"],
+    ["display/back", "low"],
+  ]);
+});
+
+it("starts preloading immediately when prefetch arrives after the current picture decoded, without re-rendering the modal", async () => {
+  const loads: { src: string; fetchPriority?: string }[] = [];
+  vi.stubGlobal("navigator", { connection: undefined });
+  vi.stubGlobal(
+    "Image",
+    class {
+      src = "";
+      constructor() {
+        loads.push(this);
+      }
+    },
+  );
+  const page = await openCardOnce("/?card=bolt&printing=b", { strip: true });
+  page.asked[0]!.answer(card("b", ["a", "b", "c", "d"]));
+  await page.wait();
+  await arrive(page);
+
+  page.shown().onPrintingChange("c");
+  await page.wait(160);
+  page.asked[1]!.answer(card("c", ["c"]));
+  await page.wait(160);
+  // Current picture finishes decoding before prefetch d arrives.
+  await arrive(page);
+  expect(loads).toEqual([]);
+
+  const before = page.shown();
+  page.asked[2]!.answer(card("d", ["d"]));
+  await page.wait(200);
+  // Preload starts imperatively without triggering a new CardModal props object / re-render.
+  expect(loads).toEqual([{ src: urls("d").display, fetchPriority: "low" }]);
+  expect(page.shown()).toBe(before);
 });

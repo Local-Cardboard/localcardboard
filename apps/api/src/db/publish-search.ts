@@ -22,7 +22,7 @@ import { z } from "zod";
 import { getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
 import { BINARY, buildSnapshot } from "@/tools/searchd-snapshot";
-import { connectForImport } from "./client";
+import { connectForImport } from "./import-client";
 import { rows } from "./query";
 import { searchPublication } from "./schema";
 import { DaemonConnection } from "./search/daemon-connection";
@@ -90,7 +90,9 @@ async function catchUp({ other, out }: Reader, expected: string) {
 }
 
 function checkedGeneration(binary: string, path: string) {
-  const check = spawnSync(binary, ["check", "--snapshot", path], { encoding: "utf8" });
+  const check = spawnSync(binary, ["check", "--header-only", "--snapshot", path], {
+    encoding: "utf8",
+  });
   if (check.error) throw check.error;
   if (check.status !== 0) return undefined;
   return generation.parse(JSON.parse(check.stdout).generation);

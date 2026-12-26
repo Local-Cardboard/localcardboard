@@ -1,12 +1,8 @@
-import { DrizzleQueryError } from "drizzle-orm";
-import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { Client } from "pg";
 import postgres, { type Sql } from "postgres";
 import { getDatabaseIdleConnections, getDatabasePoolMax, getDatabaseUrl } from "@/lib/env";
 import { forgetOfferPlans } from "./offer-plans";
-import type { Db as PgDb } from "./query";
-import { copyRows, type ImportDb } from "./staging";
+import { markPoolSettings, type Db as PgDb } from "./query";
 
 type Db = PostgresJsDatabase & { $client: Sql };
 
@@ -23,10 +19,10 @@ const QUERY_TIMEOUT_SECONDS = 10;
 const MAIN_QUERY_TIMEOUT_SECONDS = 30;
 
 // Give each heavy workload a small pool so it can't take the connections other
-// requests need, especially shop links and clicks. We chose these sizes on the older
-// 2-CPU rehearsal box, where two busy connections could use both CPUs.
+// requests need, especially shop links and clicks. Cards match card-endpoint's SLOTS (4),
+// since each card read uses ~0.5-2 MiB of sort/CTE memory even for 881-printing cards.
 const POOL_SIZES = {
-  cards: 1,
+  cards: 4,
   deck: 2,
   search: 2,
   // Long searches, such as those with a pattern, have connections of their own.
@@ -36,7 +32,7 @@ const POOL_SIZES = {
   // The health route runs one set of checks at a time. Its own pool keeps a busy site
   // from reading as down.
   health: 1,
-  shops: 1,
+  shops: 4,
   // A pause must reach other processes even when both deck connections are busy.
   moxfield: 1,
   // Searches and suggestions read which generation is published before each lookup. In its own
@@ -51,10 +47,53 @@ const POOL_SIZES = {
 // On the site only the shop link and its click use "main".
 export type PoolName = "main" | keyof typeof POOL_SIZES;
 
+// Hard server-side statement_timeout ceiling (ms) per pool, matching each pool's maximum
+// route time limit. Client-side AbortSignal still enforces tighter per-request deadlines and
+// dropped-connection cancels, while Postgres stops runaway queries even if Node stalls.
+const POOL_STATEMENT_TIMEOUT_MS: Record<PoolName, number> = {
+  main: MAIN_QUERY_TIMEOUT_SECONDS * 1_000,
+  cards: 1_000,
+  deck: 5_000,
+  search: 5_000,
+  longSearch: 5_000,
+  suggest: 200,
+  health: 2_000,
+  shops: 1_000,
+  moxfield: 5_000,
+  publication: 5_000,
+  claims: 1_000,
+};
+
+// Pools whose readsBefore() calls are guaranteed to be single-statement reads when no
+// isolationLevel or per-read setting override is requested. Excluded:
+// - "main": ad-hoc callers and tools may run multi-statement reads with SET LOCAL;
+//   single-statement callers such as /api/go opt in explicitly with { single: true }.
+// - "moxfield": claimMoxfieldSlot() runs INSERT + SELECT FOR UPDATE + UPDATE atomically.
+// - "claims": takeClaim() and sweepSubmissions() run write transactions.
+const DIRECT_READ_POOLS: ReadonlySet<PoolName> = new Set([
+  "cards",
+  "deck",
+  "search",
+  "longSearch",
+  "suggest",
+  "health",
+  "shops",
+  "publication",
+]);
+
 const pools = new Map<PoolName, Db>();
 
 function openPool(name: PoolName): Db {
-  const client = postgres(withoutApplicationName(getDatabaseUrl()), {
+  const connection: Record<string, string> = {
+    application_name: `localcardboard-${name}`,
+    // Reads take milliseconds, and LLVM JIT compilation can take seconds. Setting it once at
+    // connection startup lets single-statement reads avoid a per-read transaction and set_config.
+    jit: "off",
+    statement_timeout: String(POOL_STATEMENT_TIMEOUT_MS[name]),
+    // Suggest always forces generic plans so short name queries reuse prepared plans.
+    ...(name === "suggest" && { plan_cache_mode: "force_generic_plan" }),
+  };
+  const client = postgres(withoutManagedSettings(getDatabaseUrl(), Object.keys(connection)), {
     max: name === "main" ? getDatabasePoolMax() : POOL_SIZES[name],
     // A batch of shop lists keeps Node busy formatting replies while shop links wait.
     max_pipeline: name === "shops" ? 1 : undefined,
@@ -66,22 +105,26 @@ function openPool(name: PoolName): Db {
     query_timeout: name === "main" ? MAIN_QUERY_TIMEOUT_SECONDS : QUERY_TIMEOUT_SECONDS,
     backoff: (tries) => Math.min(3 ** tries / 100, MAX_RECONNECT_WAIT_SECONDS),
     // Names each connection in pg_stat_activity, so an operator can see which pool holds it.
-    connection: { application_name: `localcardboard-${name}` },
+    connection,
   });
   const db: Db = drizzle({ client });
+  markPoolSettings(db, connection, DIRECT_READ_POOLS.has(name));
   return db;
 }
 
-// postgres.js lets the URL's query override the connection option, so an application_name
-// in DATABASE_URL would give every pool the same name. Drop that one setting from the text,
-// so the rest of the URL, such as a socket in ?host=, reaches postgres.js unchanged.
-function withoutApplicationName(url: string): string {
+// postgres.js lets the URL's query override the connection option, so an application_name or
+// jit setting in DATABASE_URL would override the pool's startup parameters. Drop managed keys
+// from the URL so the rest, such as a socket in ?host=, reaches postgres.js unchanged.
+function withoutManagedSettings(url: string, managed: readonly string[]): string {
   const start = url.indexOf("?");
   if (start === -1) return url;
   const kept = url
     .slice(start + 1)
     .split("&")
-    .filter((setting) => !new URLSearchParams(setting).has("application_name"));
+    .filter((setting) => {
+      const params = new URLSearchParams(setting);
+      return !managed.some((key) => params.has(key));
+    });
   return kept.length === 0 ? url.slice(0, start) : `${url.slice(0, start + 1)}${kept.join("&")}`;
 }
 
@@ -109,27 +152,4 @@ export async function closeDbs(): Promise<void> {
   const open = [...pools.values()];
   pools.clear();
   await Promise.all(open.map((db) => db.$client.end()));
-}
-
-export function connectForImport(): ImportDb {
-  const connectionString = getDatabaseUrl();
-  return {
-    async withSession(work) {
-      const client = new Client({ connectionString });
-      // A disconnect between queries emits 'error', sometimes more than once.
-      let disconnect: Error | undefined;
-      client.on("error", (error) => {
-        disconnect ??= error;
-      });
-      try {
-        await client.connect();
-        return await work(drizzlePg({ client }), copyRows(client));
-      } catch (error) {
-        if (disconnect && error instanceof DrizzleQueryError) throw disconnect;
-        throw error;
-      } finally {
-        await client.end();
-      }
-    },
-  };
 }

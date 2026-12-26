@@ -2,7 +2,21 @@ use std::cmp::Ordering;
 
 use serde_json::Value;
 
+use super::ops::Cmp;
 use super::{Res, fail};
+
+/// A single IEEE-754 comparison equivalent to `ExactNumber::cmp_f64(v).is_some_and(|o| cmp.test_ord(o))`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum F64Test {
+    Never,
+    NotNan,
+    Eq(f64),
+    Ne(f64),
+    Lt(f64),
+    Le(f64),
+    Gt(f64),
+    Ge(f64),
+}
 
 /// Past any `i64` either side of 0, so a clamped price never equals a stored one.
 const CENTS_CAP: i128 = 100_000_000_000_000_000_000;
@@ -122,6 +136,36 @@ impl ExactNumber {
         match v.partial_cmp(&self.f)? {
             Ordering::Equal => Some(reverse_sign(self.bias)),
             unequal => Some(unequal),
+        }
+    }
+
+    /// Reduces `self.cmp_f64(v).is_some_and(|o| cmp.test_ord(o))` to a branchless IEEE-754 test
+    /// suitable for SIMD scanning over `&[f64]`.
+    pub fn f64_test(&self, cmp: Cmp) -> F64Test {
+        if self.f.is_nan() {
+            return F64Test::Never;
+        }
+        match self.bias.cmp(&0) {
+            Ordering::Equal => match cmp {
+                Cmp::Eq => F64Test::Eq(self.f),
+                Cmp::Ne => F64Test::Ne(self.f),
+                Cmp::Lt => F64Test::Lt(self.f),
+                Cmp::Le => F64Test::Le(self.f),
+                Cmp::Gt => F64Test::Gt(self.f),
+                Cmp::Ge => F64Test::Ge(self.f),
+            },
+            Ordering::Greater => match cmp {
+                Cmp::Eq => F64Test::Never,
+                Cmp::Ne => F64Test::NotNan,
+                Cmp::Lt | Cmp::Le => F64Test::Le(self.f),
+                Cmp::Gt | Cmp::Ge => F64Test::Gt(self.f),
+            },
+            Ordering::Less => match cmp {
+                Cmp::Eq => F64Test::Never,
+                Cmp::Ne => F64Test::NotNan,
+                Cmp::Lt | Cmp::Le => F64Test::Lt(self.f),
+                Cmp::Gt | Cmp::Ge => F64Test::Ge(self.f),
+            },
         }
     }
 

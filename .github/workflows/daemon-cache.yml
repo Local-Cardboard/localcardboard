@@ -1,0 +1,66 @@
+name: Daemon cache
+
+# Builds main's lcb-search once and saves it for CI's shards of Tests. A run can restore only
+# what its own branch or main saved, and main seldom runs those shards: Tree check
+# reuses the merge queue's result. Without this, each new PR builds the same lcb-search in
+# all four shards. Nothing waits on this run. If it fails, the shards build their own.
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/api/searchd/Cargo.*
+      - apps/api/searchd/src/**
+      # The key names their Rust version.
+      - .github/workflows/ci.yml
+      - .github/workflows/daemon-cache.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the search daemon
+    # A cache saved on a GitHub runner is out of reach of Blacksmith's.
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    env:
+      RUST_VERSION: "1.100.1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The same key and path as in ci.yml. Change them together.
+      - name: Look for this lcb-search
+        id: saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/api/searchd/target/debug/lcb-search
+          key: lcb-search-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.*', 'apps/api/searchd/src/**') }}
+          lookup-only: true
+
+      - name: Build the search daemon
+        if: steps.saved.outputs.cache-hit != 'true'
+        working-directory: apps/api/searchd
+        env:
+          # The tests start and rebuild with lcb-search many times. Level 1 takes about 10 s off
+          # each of the two slowest test files and keeps the debug assertions. It takes longer
+          # to compile, so a shard that builds its own stays at 0.
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST_VERSION"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          else
+            rustup toolchain install "$RUST_VERSION" --profile minimal
+            rustup default "$RUST_VERSION"
+          fi
+          cargo build --locked
+
+      - name: Save the search daemon
+        if: steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/api/searchd/target/debug/lcb-search
+          key: ${{ steps.saved.outputs.cache-primary-key }}

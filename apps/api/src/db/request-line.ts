@@ -1,6 +1,7 @@
 export class RequestLine {
   private active = 0;
   private readonly waiting = new Map<(admit: boolean) => void, number>();
+  private lastCame = -Infinity;
 
   private stalled?: ReturnType<typeof setTimeout>;
 
@@ -27,15 +28,25 @@ export class RequestLine {
   // They get it in a full line too, or they would be turned away while newer players stay.
   wait(signal: AbortSignal, until: number, since = performance.now()) {
     const left = until - performance.now();
-    const behind = [...this.waiting].filter(([, came]) => came > since);
-    const full = this.waiting.size >= this.maxWaiting && !behind.length;
-    if (left <= 0 || signal.aborted || full) return false;
+    if (left <= 0 || signal.aborted) return false;
+    let behind: [(admit: boolean) => void, number][] | undefined;
+    if (this.waiting.size > 0 && !(since >= this.lastCame)) {
+      behind = [];
+      for (const entry of this.waiting) {
+        if (entry[1] > since) behind.push(entry);
+      }
+    }
+    const full = this.waiting.size >= this.maxWaiting && !behind?.length;
+    if (full) return false;
     return new Promise<boolean>((resolve) => {
       const cancel = () => finish(false);
       const timer = setTimeout(cancel, left);
       const finish = (admit: boolean) => {
         this.waiting.delete(finish);
-        if (!this.waiting.size) clearTimeout(this.stalled);
+        if (!this.waiting.size) {
+          clearTimeout(this.stalled);
+          this.lastCame = -Infinity;
+        }
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
         const ready = admit && performance.now() < until;
@@ -43,9 +54,15 @@ export class RequestLine {
         resolve(ready);
       };
       signal.addEventListener("abort", cancel, { once: true });
-      for (const [wake] of behind) this.waiting.delete(wake);
-      for (const [wake, came] of [[finish, since] as const, ...behind])
-        this.waiting.set(wake, came);
+      if (behind?.length) {
+        for (const [wake] of behind) this.waiting.delete(wake);
+        this.waiting.set(finish, since);
+        for (const [wake, came] of behind) this.waiting.set(wake, came);
+        this.lastCame = behind.at(-1)![1];
+      } else {
+        this.waiting.set(finish, since);
+        this.lastCame = since;
+      }
       if (this.waiting.size === 1) this.watchProgress();
     });
   }

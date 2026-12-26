@@ -292,7 +292,6 @@ describe("GET /api/search without the database", () => {
 
   it.each([
     [{ pageSize: "176" }, "pageSize takes a whole number from 1 to 175, not 176"],
-    [{ pageSize: "5000" }, "pageSize takes a whole number from 1 to 175, not 5000"],
     [{ pageSize: "0" }, "pageSize takes a whole number from 1 to 175, not 0"],
     [{ page: "0" }, "page takes a whole number from 1, not 0"],
     [{ page: "1.5" }, "page takes a whole number from 1, not 1.5"],
@@ -758,5 +757,47 @@ describe("players waiting for the same search", () => {
     const answers = await together(read);
     expect(read).toHaveBeenCalledTimes(attempts);
     for (const answer of answers) expect(answer).toEqual({ status: "rejected", reason: error });
+  });
+
+  it("cancels a shared lookup only once every waiting caller has aborted", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+    const observedSignals: AbortSignal[] = [];
+    const lookup = vi
+      .spyOn(engine, "searchWithTimeLimit")
+      .mockImplementation(async (_, asked, _ms, admit, signal) => {
+        const full = admit?.();
+        if (full !== undefined) return full;
+        if (asked.text === "held") {
+          await delay(200);
+          return empty;
+        }
+        if (signal) observedSignals.push(signal);
+        await delay(500);
+        return empty;
+      });
+    try {
+      const held = Array.from({ length: 4 }, () => get({ q: "held" }));
+      const first = new AbortController();
+      const second = new AbortController();
+      const pendingFirst = get({ q: "bolt" }, database.db, 1_000, first.signal);
+      const pendingSecond = get({ q: "bolt" }, database.db, 1_000, second.signal);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(observedSignals).toHaveLength(1);
+      expect(observedSignals[0]!.aborted).toBe(false);
+      // First caller leaves: shared lookup must stay active for the second caller.
+      first.abort();
+      expect(observedSignals[0]!.aborted).toBe(false);
+      // Second caller leaves: now the group signal aborts immediately.
+      second.abort();
+      expect(observedSignals[0]!.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await Promise.all([...held, pendingFirst, pendingSecond]);
+    } finally {
+      lookup.mockRestore();
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
   });
 });

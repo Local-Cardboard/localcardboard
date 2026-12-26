@@ -529,3 +529,551 @@ fn keeps_only_the_groups_a_back_reference_names() {
     assert!(runs(r"(?in)^(x)(?:(a)|b\2?)$", "xa"));
     assert!(!runs(r"(?in)^(x)(?:(a)|b\2?)$", "xb"));
 }
+
+#[test]
+fn backref_prefilter_and_finite_expansion_compile_and_match() {
+    let finite = translate(r"(?in)(\{[WUBRG]\})\1\1", false).unwrap();
+    let exp = finite.expanded.as_ref().expect("finite expansion");
+    assert!(!exp.backtracking);
+    assert_eq!(exp.alt_literals.as_ref().map(Vec::len), Some(5));
+    let eng = Engine::compile(exp).unwrap();
+    assert!(eng.is_match(b"{W}{W}{W}").unwrap());
+    assert!(!eng.is_match(b"{W}{U}{W}").unwrap());
+
+    let alpha = translate(r"(?in)([a-z])\1\1", false).unwrap();
+    let exp_a = alpha.expanded.as_ref().expect("alpha expansion");
+    assert!(!exp_a.backtracking);
+    assert_eq!(exp_a.alt_literals.as_ref().map(Vec::len), Some(26));
+
+    for pat in [
+        r"(?in)([0-9]+)/([0-9]+).*\1/\2",
+        r"(?in)\m([a-z]{4,})\M.*\m\1\M",
+        r"(?in)(\w+) \1",
+    ] {
+        let t = translate(pat, false).unwrap();
+        let (pre, _) = t
+            .backref_prefilter_translated()
+            .unwrap_or_else(|| panic!("expected backref_prefilter for {pat}"));
+        let pre_eng = Engine::compile(&pre).unwrap_or_else(|e| {
+            panic!(
+                "prefilter failed to compile for {pat}: {e:?} ({})",
+                pre.source
+            )
+        });
+        assert!(matches!(pre_eng, Engine::Linear(_)));
+    }
+
+    // Catastrophic quantified capture group must NOT get expanded or prefiltered.
+    let cat = translate(r"(?in)(.|.)+\1xx?z", false).unwrap();
+    assert!(cat.expanded.is_none());
+    assert!(cat.backref_prefilter.is_none());
+}
+
+#[test]
+fn extracts_sound_required_runs_and_start_prefixes() {
+    let samples = [
+        "Draw a card.",
+        "Whenever ~ enters tapped, draw two cards.",
+        "Trample, haste",
+        "Strample is not trample",
+        "Exile target creature.",
+        "Destroy all artifacts.",
+        " aaaa ",
+        "a ba b",
+        "dra",
+        "token\nindestructible",
+        "Lightning Bolt",
+        "lightning\nabzan",
+        "Abzan Beastmaster",
+        "craterhoof",
+        "Æther Vial",
+        "",
+    ];
+    let patterns = [
+        r"(?in)draw.*card",
+        r"(?in)(draw|exile|destroy)",
+        r"(?in)(?<=draw ).*card",
+        r"(?in)\ytrample\y",
+        r"(?in)^(?!.*creature).*draw",
+        r"(?in)token(.|\n)*indestructible",
+        r"(?in)draw?",
+        r"(?in) a+ ",
+        r"(?in)(a b)+",
+        r"(?in)draw|",
+        r"(?in)^a",
+        r"(?in)^lightning",
+        r"(?in)^[a-c]",
+        r"(?in)^a?b",
+        r"(?in)^foo|bar",
+        r"(?in)^(a|l)",
+        r"(?in)^(?:|a)b",
+        r"(?in)^a{2}",
+        r"(?in)^$",
+        r"(?in)^\d|^[t-z]",
+        r"^Abzan",
+        r"\AL",
+        r"(?q)draw a card",
+    ];
+    for pat in patterns {
+        let t = translate(pat, false).unwrap();
+        let eng = Engine::compile(&t).unwrap();
+        for &text in &samples {
+            if !eng.is_match(text.as_bytes()).unwrap() {
+                continue;
+            }
+            let lowered = text.to_ascii_lowercase();
+            for clause in &t.required {
+                assert!(
+                    clause
+                        .iter()
+                        .any(|run| lowered.contains(std::str::from_utf8(run).unwrap())),
+                    "{pat} matches {text:?} without any of {clause:?}"
+                );
+            }
+            if let Some(sp) = &t.start_prefix
+                && (!sp.line_anchor || !text.contains('\n'))
+            {
+                let first = text.as_bytes().first().copied();
+                assert!(
+                    first
+                        .is_some_and(|b| b < 128
+                            && (sp.first_bytes[usize::from(b >> 6)] >> (b & 63)) & 1 == 1),
+                    "{pat} matches {text:?}, which doesn't start as {sp:?} says"
+                );
+                if let Some((prefix, icase)) = &sp.prefix {
+                    let start = text.as_bytes().get(..prefix.len());
+                    assert!(
+                        start.is_some_and(|start| if *icase {
+                            start.eq_ignore_ascii_case(prefix)
+                        } else {
+                            start == prefix
+                        }),
+                        "{pat} matches {text:?}, which doesn't start with {prefix:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    let prefix_of = |pat: &str| translate(pat, false).unwrap().start_prefix;
+    // A letter in any case doubles the ranges of texts to read, so only two are kept.
+    let any_case = prefix_of(r"(?in)^lightning").unwrap();
+    assert_eq!(any_case.prefix, Some((b"li".to_vec(), true)));
+    assert!(any_case.line_anchor);
+    let exact = prefix_of(r"^Lightning Bolt").unwrap();
+    assert_eq!(exact.prefix, Some((b"Lightnin".to_vec(), false)));
+    assert!(!exact.line_anchor);
+    assert!(!prefix_of(r"(?n)\Aa").unwrap().line_anchor);
+    let class = prefix_of(r"^[a-c]").unwrap();
+    assert_eq!(class.prefix, None);
+    assert_eq!(class.first_bytes, [0, 0b111 << (b'a' - 64)]);
+    assert_eq!(
+        prefix_of(r"^a(?=b)c").unwrap().prefix,
+        Some((b"a".to_vec(), false))
+    );
+    // None where a branch isn't held to the start, may start with nothing, or looks around
+    // before its first character: that lookaround runs on every text, and must still run out
+    // of steps on one the prefix would skip.
+    for pat in [
+        r"^foo|bar",
+        r"a^b",
+        r"^a?b",
+        r"^(?:|a)b",
+        r"^$",
+        r"^.a",
+        r"^é",
+        r"^[^a]",
+        r"^[[:alpha:]]",
+        r"^(?=a)a",
+        r"(?=a)^a",
+        r"^(?!b)a",
+        r"^\ma",
+        r"^(?=(?:.|.)+xx?z)q",
+        r"(?q)^a",
+    ] {
+        assert_eq!(prefix_of(pat), None, "{pat}");
+    }
+}
+
+#[test]
+fn lru_cache_evicts_at_capacity_and_shared_compile_respects_budget() {
+    let mut cache: LruCache<u32, u32> = LruCache::new(2);
+    cache.insert(1, 10);
+    cache.insert(2, 20);
+    assert_eq!(cache.get(&1), Some(10)); // 1 is now MRU, 2 is LRU
+    cache.insert(3, 30);
+    assert_eq!(cache.get(&2), None);
+    assert_eq!(cache.get(&1), Some(10));
+    assert_eq!(cache.get(&3), Some(30));
+
+    // Shared compile reuses cached Arc<Engine> across calls and still charges Budget.
+    let t = translate_cached(r"(?in)draw.*card", false).unwrap();
+    let e1 = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+    let e2 = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+    assert!(Arc::ptr_eq(&e1, &e2));
+    assert_eq!(problem(r"(?in)draw.*card"), None);
+}
+
+#[test]
+fn lru_cache_stays_bounded_under_adversarial_flood_and_enforces_budget() {
+    use std::thread;
+
+    // 4 concurrent threads flooding 400 distinct patterns (> caps) plus oversized patterns.
+    let handles: Vec<_> = (0..4)
+        .map(|tid| {
+            thread::spawn(move || {
+                for i in 0..100 {
+                    let pat = format!(r"(?in)word{tid}_{i}.*(?:draw|exile)");
+                    let t = translate_cached(&pat, false).unwrap();
+                    let _ = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+                }
+                // Oversized pattern (> TRANSLATE_CACHE_MAX_PATTERN_BYTES) compiles without entering translate cache.
+                let long_pat = format!(
+                    "(?in){}",
+                    "a".repeat(TRANSLATE_CACHE_MAX_PATTERN_BYTES + 32)
+                );
+                let t = translate_cached(&long_pat, false).unwrap();
+                let _ = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    let t_len = TRANSLATE_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entries
+        .len();
+    let e_len = ENGINE_CACHE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entries
+        .len();
+    assert!(
+        t_len <= TRANSLATE_CACHE_CAP,
+        "TRANSLATE_CACHE exceeded cap: {t_len} > {TRANSLATE_CACHE_CAP}"
+    );
+    assert!(
+        e_len <= ENGINE_CACHE_CAP,
+        "ENGINE_CACHE exceeded cap: {e_len} > {ENGINE_CACHE_CAP}"
+    );
+
+    // Per-search Budget must still reject once exhausted, even when every compile hits ENGINE_CACHE.
+    let t = translate_cached(r"(?in)\w{10}draw", false).unwrap();
+    let _warm = Engine::compile_within_shared(&t, &mut Budget::default()).unwrap();
+    let mut shared_budget = Budget::default();
+    let mut plain_budget = Budget::default();
+    let mut shared_ok = 0usize;
+    let mut plain_ok = 0usize;
+    for _ in 0..2000 {
+        if Engine::compile_within_shared(&t, &mut shared_budget).is_ok() {
+            shared_ok += 1;
+        } else {
+            break;
+        }
+    }
+    for _ in 0..2000 {
+        if Engine::compile_within(&t, &mut plain_budget).is_ok() {
+            plain_ok += 1;
+        } else {
+            break;
+        }
+    }
+    assert!(
+        shared_ok > 0 && shared_ok < 2000,
+        "budget never exhausted: {shared_ok}"
+    );
+    assert_eq!(
+        shared_ok, plain_ok,
+        "cached compile must enforce identical Budget limits"
+    );
+}
+
+#[test]
+fn positive_lookaheads_and_groups_give_required_runs() {
+    let req = |p: &str| -> Vec<Vec<String>> {
+        let mut clauses: Vec<Vec<String>> = (translate(p, false).unwrap().required.iter())
+            .map(|clause| {
+                let mut runs: Vec<String> = (clause.iter())
+                    .map(|run| String::from_utf8(run.clone()).unwrap())
+                    .collect();
+                runs.sort();
+                runs
+            })
+            .collect();
+        clauses.sort();
+        clauses
+    };
+    let all = |runs: &[&str]| -> Vec<Vec<String>> {
+        runs.iter().map(|run| vec![run.to_string()]).collect()
+    };
+    assert_eq!(
+        req("(?in)(?=.*draw)(?=.*discard)"),
+        all(&["discard", "draw"])
+    );
+    assert_eq!(
+        req("(?in)(?=.*draw)(?!.*discard)(?=.*exile)"),
+        all(&["draw", "exile"])
+    );
+    assert_eq!(req("(?in)(?:(?=.*draw))?"), all(&[]));
+    assert_eq!(req("(?in)(?:(?=.*draw))+"), all(&["draw"]));
+    assert_eq!(req("(?in)(?:(?=.*draw)){0}"), all(&[]));
+    assert_eq!(
+        req("(?in)(?=.*draw)|(?=.*discard)"),
+        vec![vec!["discard".to_string(), "draw".to_string()]]
+    );
+    assert_eq!(
+        req("(?in)(?=.*(draw|exile))(?=.*card)"),
+        vec![
+            vec!["card".to_string()],
+            vec!["draw".to_string(), "exile".to_string()]
+        ]
+    );
+    assert_eq!(
+        req("(?in)(?<=draw) a (?=card)"),
+        all(&["a", "card", "draw"])
+    );
+    assert_eq!(req("(?in)(?<!draw)card"), all(&["card"]));
+    assert_eq!(req("(?in)abc(def)?ghi"), all(&["abc", "ghi"]));
+    assert_eq!(req("(?in)colou?r"), all(&["colo", "r"]));
+    assert_eq!(req("(?in)drawn+"), all(&["drawn"]));
+}
+
+#[test]
+fn required_runs_never_miss_a_match_fuzz() {
+    let mut next = crate::laws::random(0x5EED_CAFE_1234_5678);
+    let words = [
+        "draw", "discard", "exile", "card", "a", "ab", "b", "c", "12",
+    ];
+    let quants = ["", "", "?", "*", "+", "{0}", "{0,2}", "{1,2}"];
+    let prefixes = ["(?in)", "(?i)", "(?n)", "(?c)", ""];
+    let corpus = [
+        "",
+        "draw",
+        "DRAW a CARD",
+        "Draw a card, then discard a card.",
+        "Exile target card.\nDraw two cards.",
+        "discard draw exile",
+        "ab c 12",
+        "a b c",
+        "DRAWN CARD",
+        "exile\ndiscard\ndraw",
+        "abc12",
+        "foo bar baz",
+    ];
+    let mut with_clauses = 0;
+    for _ in 0..crate::property_helpers::runs(400).cases {
+        let prefix = prefixes[(next() as usize) % prefixes.len()];
+        let parts = 1 + (next() as usize) % 4;
+        let mut pat = String::from(prefix);
+        for p in 0..parts {
+            if p > 0 && next().is_multiple_of(6) {
+                pat.push('|');
+            }
+            let w = words[(next() as usize) % words.len()];
+            let q = quants[(next() as usize) % quants.len()];
+            match next() % 7 {
+                0 => pat.push_str(&format!("(?=.*{w})")),
+                1 => pat.push_str(&format!("(?!.*{w})")),
+                2 => pat.push_str(&format!("(?<={w})")),
+                3 => pat.push_str(&format!("(?<!{w})")),
+                4 => pat.push_str(&format!("(?:{w}){q}")),
+                5 => {
+                    let w2 = words[(next() as usize) % words.len()];
+                    pat.push_str(&format!("(?:{w}|{w2}){q}"));
+                }
+                _ => {
+                    pat.push_str(w);
+                    pat.push_str(q);
+                }
+            }
+            if next().is_multiple_of(3) {
+                pat.push_str(".*");
+            }
+        }
+        let Ok(t) = translate(&pat, false) else {
+            continue;
+        };
+        let Ok(engine) = Engine::compile(&t) else {
+            continue;
+        };
+        with_clauses += usize::from(!t.required.is_empty());
+        for &text in &corpus {
+            if engine.is_match(text.as_bytes()) != Ok(true) {
+                continue;
+            }
+            let lowered = text.to_ascii_lowercase();
+            for clause in &t.required {
+                assert!(
+                    (clause.iter()).any(|run| lowered.contains(std::str::from_utf8(run).unwrap())),
+                    "{pat:?} matches {text:?} without any of {clause:?}"
+                );
+            }
+        }
+    }
+    assert!(with_clauses > 100, "{with_clauses}");
+}
+
+/// Patterns with a lookaround or a back reference and a class that is smaller in ASCII.
+const WITH_ASCII_TWINS: [&str; 27] = [
+    r"(?in)(\w+)\s+\1",
+    r"(?i)(\w+)\s+\1",
+    r"(?c)(\w+)\s+\1",
+    r"(?in)(\w+)\W+\1",
+    r"(?in)(\S+)\s+\1",
+    r"(?in)\y(\w+)\y.*\1",
+    r"(?in)\y(\w+)\y\s+\1\y",
+    r"(?in)\m(\w+)\M\s+\1",
+    r"(?in)[[:<:]](\w+)[[:>:]]\s+\1",
+    r"(?in)(?=.*\w)(?=.*\s)(\w+)\s+\1",
+    r"(?in)([\w\s]+)\1",
+    r"(?in)([^\W]+)\1",
+    r"(?in)([^\S]+)\1",
+    r"(?in)([[:alpha:]]+)\s+\1",
+    r"(?in)([[:alnum:]]+)\s+\1",
+    r"(?c)([[:upper:]]+)\s+\1",
+    r"(?c)([[:lower:]]+)\s+\1",
+    r"(?in)([[:punct:]]+)\1",
+    r"(?in)([[:print:]]+)\1",
+    r"(?in)([[:graph:]]+)\1",
+    r"(?in)([[:cntrl:]]+)\1",
+    r"(?in)([^[:alpha:]]+)\1",
+    r"(?in)([^[:punct:]]+)\1",
+    r"(?in)([^[:space:]]+)\1",
+    r"(?in)(?<=[\w])(\s+)\1",
+    r"(?in)(\w)\Y\1",
+    r"(?in)(?!\w+ing\M)\m\w+\s(?=\w)",
+];
+
+#[test]
+fn ascii_twin_matches_as_the_engine_does_on_ascii_texts_fuzz() {
+    let mut texts: Vec<String> = vec![
+        String::new(),
+        "Draw a card. Draw a card.".into(),
+        "bolt bolt".into(),
+        "Bolt BOLT".into(),
+        "a\tb  c\nc\r\x0B\x0Cd".into(),
+        "foo_123\tfoo_123".into(),
+        "--- --- !!! !!!".into(),
+        "\x01\x01\x7f\x7f".into(),
+        "1/1 creature token 1/1".into(),
+        "the the quick brown fox".into(),
+        "BOLT BOLT bolt bolt".into(),
+        "Flying\nWhenever this creature attacks, draw a card, then discard a card.".into(),
+    ];
+    let mut next = crate::laws::random(0x1234_ABCD_9876_5432);
+    let alphabet: Vec<char> = (1u8..=127u8).map(char::from).collect();
+    for _ in 0..crate::property_helpers::runs(80).cases {
+        let len = 1 + (next() as usize) % 48;
+        let pick = |n: u64| alphabet[n as usize % alphabet.len()];
+        // Half the texts say a part twice, as a back reference needs.
+        let part: String = (0..len).map(|_| pick(next())).collect();
+        texts.push(match next() % 2 {
+            0 => part,
+            _ => format!("{part} {part}"),
+        });
+    }
+
+    for pattern in WITH_ASCII_TWINS {
+        let t = translate(pattern, false).unwrap();
+        let twin = t
+            .ascii_twin()
+            .unwrap_or_else(|| panic!("no twin for {pattern}"));
+        assert!(twin.source.is_ascii(), "{pattern}");
+        let engine = Engine::compile(&t).unwrap();
+        let quicker = Engine::compile(&twin).unwrap();
+        assert!(matches!(quicker, Engine::AsciiBacktracking(..)));
+        let mut found = 0;
+        for text in &texts {
+            let answer = engine.is_match(text.as_bytes());
+            found += usize::from(answer == Ok(true));
+            assert_eq!(
+                answer,
+                quicker.is_match(text.as_bytes()),
+                "{pattern:?} on {text:?}"
+            );
+        }
+        assert!(found > 0 || pattern.contains("cntrl"), "{pattern}");
+    }
+}
+
+/// A match is stopped by how often it goes back over the text, so a twin that took fewer
+/// steps would answer a search that must time out.
+#[test]
+fn ascii_twin_runs_out_of_steps_where_the_engine_does() {
+    let patterns = [
+        r"(?in)(\w|\w)+\1xx?z",
+        r"(?in)(\w)(?:\w|\s|\w)+\1xx?z",
+        r"(?in)(?=(?:\y\w|\w\y|\s)+!)\w",
+        r"(?in)(?!(?:\w|\s|\w)+\Y!)\m\w+!!",
+        r"(?in)(?<=\y(?:\w\y|\w|\s)+)!!",
+        r"(?in)([[:alpha:]])(?:[[:alnum:]]|[[:space:]]|[[:alpha:]])+\1[[:punct:]]{2}",
+        r"(?c)([[:lower:]])(?:[[:lower:]]|[[:print:]]|[[:graph:]])+\1[[:cntrl:]]",
+        r"(?in)(?=(?:\S|\S|\s)+\Y!)\S",
+        r"(?in)[[:<:]](?:\w|\w)+[[:>:]](\s)\1",
+    ];
+    for pattern in patterns {
+        let t = translate(pattern, false).unwrap();
+        let twin = t
+            .ascii_twin()
+            .unwrap_or_else(|| panic!("no twin for {pattern}"));
+        let engine = Engine::compile(&t).unwrap();
+        let quicker = Engine::compile(&twin).unwrap();
+        let (mut answered, mut stopped) = (0, 0);
+        for count in 1..48 {
+            for (part, end) in [("a", ""), ("ab ", ""), ("marauder ", "!"), ("a", " !")] {
+                let text = part.repeat(count) + end;
+                let answer = engine.is_match(text.as_bytes());
+                match answer {
+                    Ok(_) => answered += 1,
+                    Err(TooSlow) => stopped += 1,
+                }
+                assert_eq!(
+                    answer,
+                    quicker.is_match(text.as_bytes()),
+                    "{pattern:?} on {text:?}"
+                );
+            }
+        }
+        assert!(
+            answered > 0 && stopped > 0,
+            "{pattern}: {answered} {stopped}"
+        );
+    }
+}
+
+#[test]
+fn gives_an_ascii_twin_only_where_it_reads_the_same() {
+    let twin = |pattern: &str| translate(pattern, false).unwrap().ascii_source;
+    // A pattern a linear engine runs needs none.
+    assert_eq!(twin(r"(?in)\w+\s"), None);
+    assert_eq!(twin(r"(?in)\ydraw\y"), None);
+    // Nor does one whose classes are the same in ASCII, unless a back reference compares
+    // letters in any case.
+    assert_eq!(twin(r"(?c)(a|b)c\1[0-9]"), None);
+    assert_eq!(twin(r"(?c)(?=a)[a-c]"), None);
+    assert!(twin(r"(?in)(a+)\1").is_some());
+    // A character beyond ASCII can't be read as bytes.
+    assert_eq!(twin(r"(?in)(\w+)é\1"), None);
+    assert_eq!(twin(r"(?in)(\w+)[a-é]\1"), None);
+    assert_eq!(twin(r"(?in)(\w+)[^\u0100]\1"), None);
+    assert_eq!(twin(r"(?in)(\w+)\uFFFF\1"), None);
+    assert_eq!(
+        twin(r"(?c)(\w+)\s\1").as_deref(),
+        Some(r"(?<g1>[A-Za-z0-9_]{1,})[\t\n\x0B\x0C\r ](?:\k<g1>)")
+    );
+    assert_eq!(
+        twin(r"(?c)(a)\1\y").as_deref(),
+        Some(concat!(
+            r"(?<g1>a)(?:\k<g1>)",
+            "(?:(?<=[A-Za-z0-9_])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]))"
+        ))
+    );
+    // What matches nothing is written without the characters beyond ASCII.
+    assert_eq!(
+        twin(r"(?c)(a)\1\w{0}(?:|b)").as_deref(),
+        Some(r"(?<g1>a)(?:\k<g1>)[A-Za-z0-9_]{0}[^\x00-\x7F]?(?:[^\x00-\x7F]?|b)")
+    );
+}
