@@ -1,12 +1,38 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { CardModal } from "../components/ui/card-modal";
 import type { CardDetails, ModalPrinting, ShopContact } from "../components/ui/card-modal/context";
 import { SearchBar } from "../components/ui/search-bar";
 import type { CardReply } from "./card-details/load";
 import { request, requestAgain, useReturns } from "./request";
+
+const CardModal = dynamic(() =>
+  import("../components/ui/card-modal").then(
+    (code) => code.CardModal,
+    async (error: unknown) => {
+      // After a new version of the site, the old chunk is gone. Reload once if the page answers.
+      const reloaded =
+        typeof performance !== "undefined" &&
+        performance
+          .getEntriesByType("navigation")
+          .some((entry) => (entry as PerformanceNavigationTiming).type === "reload");
+      if (
+        typeof window !== "undefined" &&
+        !reloaded &&
+        (await fetch(location.href, { method: "HEAD", signal: AbortSignal.timeout(10_000) }).then(
+          ({ ok }) => ok,
+          () => false,
+        ))
+      ) {
+        location.reload();
+        return () => null;
+      }
+      throw error;
+    },
+  ),
+);
 
 type Mode = "live" | "mock";
 type Shown = { cardKey: string; name: string };
