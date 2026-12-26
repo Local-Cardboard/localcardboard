@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeadlineExceeded, type Db } from "@/db/query";
+import { cardsAnswerReads, suggest, suggestFromDaemon } from "@/db/search/suggest";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import type { SuggestResponse } from "@/lib/search/suggest-types";
 import { inContract } from "./contract-check";
@@ -34,6 +35,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -126,6 +128,47 @@ describe("GET /api/suggest", () => {
     } finally {
       await client.end();
     }
+  });
+
+  it("answers syntax and under-two-letter texts without Postgres or the search daemon", async () => {
+    const transaction = vi.fn(() => Promise.reject(new Error("database should not be queried")));
+    const nowhere = { transaction } as unknown as Db;
+    vi.stubEnv("LCB_SEARCH_SOCKET", `@lcb-suggest-unused-${process.pid}`);
+    vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
+    for (const text of ["t:creature", 'o:"draw a card"', "f:commander", "c:r", "mv<=2", "or"]) {
+      expect(await get(typed(text), nowhere)).toEqual({
+        late: false,
+        status: 200,
+        type: "application/json",
+        caching: CACHED,
+        body: { ok: true, mode: "syntax", query: text },
+      });
+      expect(await suggest(nowhere, text)).toEqual({ mode: "syntax", query: text });
+      expect(await suggestFromDaemon(nowhere, text, performance.now() + 200)).toEqual({
+        mode: "syntax",
+        query: text,
+      });
+      expect(await cardsAnswerReads(nowhere, text)).toEqual([]);
+    }
+    for (const text of ["", "  ", "a", " l ", "s.", "&"]) {
+      expect(await get(typed(text), nowhere)).toEqual({
+        late: false,
+        status: 200,
+        type: "application/json",
+        caching: CACHED,
+        body: { ok: true, ...noNames(text) },
+      });
+      expect(await suggest(nowhere, text)).toEqual(noNames(text));
+      expect(await suggestFromDaemon(nowhere, text, performance.now() + 200)).toEqual(
+        noNames(text),
+      );
+      expect(await cardsAnswerReads(nowhere, text)).toEqual([]);
+    }
+    expect(transaction).not.toHaveBeenCalled();
+    // Ambiguous `or` texts can match card names like "Fact or Fiction" and still need a lookup.
+    await expect(get(typed("fact or fiction"), nowhere)).rejects.toThrow();
+    await expect(get(typed("bolt or shock"), nowhere)).rejects.toThrow();
+    expect(transaction).toHaveBeenCalledTimes(2);
   });
 });
 
