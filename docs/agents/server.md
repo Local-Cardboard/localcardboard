@@ -176,6 +176,7 @@ Require `places` to be `ok` in `/api/health`, and [look up a city and a ZIP code
 | `shared_buffers` | `2GB` | `128MB` | `card_printing` alone is 585 MB (214 MB heap, 299 MB TOAST, 66 MB indexes) and the database is 804 MB with 16 shops and 88,914 listings. Stock 128 MB thrashes during varied deck checks; 512 MB still rereads 1.4 GB per full search build. `1GB` measured the same as `2GB` today; `2GB` (25% of 8 GiB) leaves room for catalog growth, bulk imports and a second database during restore. |
 | `work_mem` | `16MB` | `4MB` | Stops disk sorts in full search snapshot builds at today's catalog size (`printingRanks` peaked at 16,379 kB, so future sets may spill again harmlessly) and cuts temp bytes by 83% across broad SQL fallback searches, reducing temp-file churn without the doubled ceiling that `32MB` would bring. |
 | `maintenance_work_mem` | `128MB` | `64MB` | Allows a second parallel worker on `card_printing` and `tagging` index builds (about 0.5 s / 27% faster across three index builds), while capping three concurrent autovacuum workers (`autovacuum_max_workers = 3`) at 384 MB. `256MB` and `512MB` were no faster. |
+| `jit` | `off` | `on` | Ubuntu's stock `postgresql-18` recommends `postgresql-18-jit`. Background queries (`searchd` `printings`, rulings `totals`, card-name `nameSources`, and other catalog scans) cross `jit_above_cost` (`100000`) and `jit_optimize_above_cost` (`500000`); turning JIT off server-wide avoids LLVM compile spikes on one-shot scans, backing up the session-level `SET jit = off` in imports, `db:migrate`, `lcb-search` and API reads. |
 
 **Leave everything else at stock.** That includes `effective_cache_size` (stock `4GB`; tested from `1GB` to `6GB` with no plan changes on the 804 MB database), durability settings (`fsync`, `synchronous_commit`, `full_page_writes`, which claims rely on) and statement logging (`log_statement` and `log_min_duration_statement` must stay off so query parameters such as deck submission IDs are never written to Postgres logs).
 
@@ -190,7 +191,7 @@ Require `places` to be `ok` in `/api/health`, and [look up a city and a ZIP code
 runuser -u postgres -- psql -X -c "
   SELECT name, setting, unit, source, sourcefile, pending_restart
   FROM pg_settings
-  WHERE name IN ('shared_buffers', 'work_mem', 'maintenance_work_mem')
+  WHERE name IN ('jit', 'maintenance_work_mem', 'shared_buffers', 'work_mem')
   ORDER BY name;
 "
 ```
