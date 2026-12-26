@@ -52,7 +52,7 @@ The queue runs every check on the PR combined with `main` and the PRs ahead of i
    ```
 
    `gh pr merge` [fails here](https://github.com/cli/cli/issues/13398) because the repository has auto-merge off.
-3. After it lands, wait for the `ci.yml` push run on `main` for that commit. Use the whole workflow result. When Tree check reuses a PR result, Audit can still fail. Never count a cancelled or missing run as green. Rerun it. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR. Fix anything this PR broke in a new PR.
+3. After it lands, wait for the `ci.yml` push run on `main` for that commit. Use the whole workflow result. When Tree check reuses a result, Audit can still fail. Never count a cancelled or missing run as green. Rerun it. If the run failed, record the SHA, run link, cause, owner and corrective action on the PR. Fix anything this PR broke in a new PR.
 
 If the queue removes the PR, read its `merge_group` run in Actions. A conflict may leave no run.
 
@@ -73,7 +73,7 @@ When selecting checks, CI considers both paths of a rename.
 - Changes to the contract source, generator, generated types, `packages/contracts/`, shared configuration or `bun.lock` check both apps. Unknown paths, empty or unavailable diffs, merge queue runs and nightly runs select everything.
 - Changes confined to listed prose paths skip both apps and the dependency install. This guide qualifies. So do the `verify-localcardboard` recipes and each skill's `SKILL.md` and `agents/openai.yaml`. Any other skill file runs every check. `docs/api/README.md` triggers backend tests because contract tests read it. The secret scan and guide check still run as warnings on prose changes, and CI records the tested tree.
 
-On pushes to `main`, Tree check can reuse passing PR results for the same tree and base commit. In that case the separate Audit job runs instead of the others.
+On pushes to `main`, Tree check can reuse a passing result for the same tree and base commit, from the merge queue's run or the PR's own. In that case the separate Audit job runs instead of the others.
 
 Two more workflows run daily on `main`. Neither can block a merge.
 

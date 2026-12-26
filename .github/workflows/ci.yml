@@ -34,9 +34,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # On a push to main it looks for a CI job on the merged PR's head that passed
-  # on the exact tree that landed, against the main it landed on. On a hit the
-  # jobs below are skipped: the same checks already passed on the same change.
+  # On a push to main it looks for a CI job that passed on the exact tree that
+  # landed, against the main it landed on: first the merge queue's, on the pushed
+  # commit itself, then the PR's, on its head. On a hit the checking jobs below are
+  # skipped: the same checks already passed on the same change.
   # The same files on another main are a miss, as the change picks the audits
   # and the search daemon's checks. It trusts only the Tested tree notice the ci
   # job writes last, which names the tree that job checked out and the main it
@@ -75,9 +76,50 @@ jobs:
           # ends in a receipt well inside the job's timeout.
           api() { timeout 20 gh api "$@" < /dev/null; }
           in_time() { [ "$SECONDS" -lt 180 ] || receipt miss "out of time${pr:+, $pr}"; }
+          # Ends the step on a hit: a CI job that passed on this commit, in a run that this event
+          # started, and recorded this tree and main.
+          look() {
+            local commit=$1 event=$2 by=$3 jobs job run from pages count record
+            passed=
+            notices=0
+            other_main=
+            in_time
+            # The job, not the workflow run: a draft's run skips the job. Every attempt, every page.
+            jobs=$(api --paginate "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?check_name=CI&filter=all&per_page=100" \
+              --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")
+                | "\(.id) \(.html_url | capture("/runs/(?<run>[0-9]+)/").run)"') \
+              || receipt miss "lookup failed, $by"
+            [ -n "$jobs" ] || return 0
+            passed=1
+            while read -r job run; do
+              # Only this file's ci job writes the record, as its last step, so one of its jobs
+              # that passed wrote exactly one. A second notice anywhere, say one a test
+              # printed, never matches. The event counts too: only a PR's and the queue's
+              # records name the main they compared the change with.
+              in_time
+              from=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path) \(.event)"') \
+                || receipt miss "lookup failed, $by"
+              [ "$from" = ".github/workflows/ci.yml $event" ] || continue
+              in_time
+              pages=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
+                --jq '[.[] | select(.title == "Tested tree") | .message]') \
+                || receipt miss "lookup failed, $by"
+              count=$(jq -rs 'add | length' <<< "$pages")
+              # A record is the tree, a space and the main: two IDs and nothing else. jq
+              # checks it whole, as the shell drops a newline at the end of what it reads.
+              record=$(jq -rs 'add | .[0] // "" | select(test("\\A[0-9a-f]{40} [0-9a-f]{40}\\z"))' <<< "$pages")
+              if [ "$count" = 1 ] && [ "${record%% *}" = "$TREE" ]; then
+                [ "${record##* }" != "$BEFORE" ] || receipt hit "CI passed on this tree, $by"
+                other_main=1
+              fi
+              notices=$((notices + count))
+            done <<< "$jobs"
+          }
           [ -n "$TREE" ] || receipt miss "no tree in the push"
           # A push that makes the branch has all zeros for what came before.
           [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] || receipt miss "no main before the push"
+          # The queue tests the very commit it lands, with every check selected.
+          look "$SHA" merge_group "merge queue"
           # GitHub links a fresh merge to its PR seconds after the push.
           for wait in 10 20 last; do
             in_time
@@ -90,38 +132,8 @@ jobs:
           [ "$count" != 0 ] || receipt miss "no PR"
           [ "$count" = 1 ] || receipt miss "more than one PR"
           pr="PR #$number head $head"
-          in_time
-          # The job, not the workflow run: a draft's run skips the job. Every attempt, every page.
-          jobs=$(api --paginate "repos/$GITHUB_REPOSITORY/commits/$head/check-runs?check_name=CI&filter=all&per_page=100" \
-            --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")
-              | "\(.id) \(.html_url | capture("/runs/(?<run>[0-9]+)/").run)"') \
-            || receipt miss "lookup failed, $pr"
-          [ -n "$jobs" ] || receipt miss "no green CI on the head, $pr"
-          notices=0
-          other_main=
-          while read -r job run; do
-            # Only this file's ci job writes the record, as its last step, so one of its jobs
-            # that passed wrote exactly one. A second notice anywhere, say one a test
-            # printed, never matches. Only a PR's run counts: its record's main is the one
-            # it compared the change with.
-            in_time
-            from=$(api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.path) \(.event)"') \
-              || receipt miss "lookup failed, $pr"
-            [ "$from" = ".github/workflows/ci.yml pull_request" ] || continue
-            in_time
-            pages=$(api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100" \
-              --jq '[.[] | select(.title == "Tested tree") | .message]') \
-              || receipt miss "lookup failed, $pr"
-            count=$(jq -rs 'add | length' <<< "$pages")
-            # A record is the tree, a space and the main: two IDs and nothing else. jq
-            # checks it whole, as the shell drops a newline at the end of what it reads.
-            record=$(jq -rs 'add | .[0] // "" | select(test("\\A[0-9a-f]{40} [0-9a-f]{40}\\z"))' <<< "$pages")
-            if [ "$count" = 1 ] && [ "${record%% *}" = "$TREE" ]; then
-              [ "${record##* }" != "$BEFORE" ] || receipt hit "CI passed on this tree, $pr"
-              other_main=1
-            fi
-            notices=$((notices + count))
-          done <<< "$jobs"
+          look "$head" pull_request "$pr"
+          [ -n "$passed" ] || receipt miss "no green CI on the head, $pr"
           [ "$notices" -gt 0 ] || receipt miss "no tested tree recorded, $pr"
           [ -z "$other_main" ] || receipt miss "tested on another main, $pr"
           receipt miss "tested tree differs, $pr"
