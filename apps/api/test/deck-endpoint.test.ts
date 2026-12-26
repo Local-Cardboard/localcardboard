@@ -1,9 +1,23 @@
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { gunzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { NodeNextRequest, NodeNextResponse } from "next/dist/server/base-http/node";
+import { sendResponse } from "next/dist/server/send-response";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { loadShops } from "@/db/shops";
 import type { Db } from "@/db/query";
 import { checkDeck } from "@/lib/deck/check";
@@ -1016,41 +1030,44 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(5);
   });
 
-  it("stores large JSON replies gzipped, serves gzip when accepted, and decompresses otherwise", async () => {
-    const bigList = Array.from({ length: 80 }, () => "1 Shock").join("\n");
-    const bigBody = json({ list: bigList });
-    const ask = (acceptEncoding?: string) =>
-      answerDeck(
+  // Next.js drops a route's Content-Encoding header and compresses the reply itself, so a body
+  // the endpoint had already compressed reached every browser compressed twice.
+  it("sends a large reply that clients can read through Next.js, first and repeated", async () => {
+    const compress = createRequire(import.meta.url)("next/dist/compiled/compression")();
+    const body = json({ list: Array.from({ length: 80 }, () => "1 Shock").join("\n") });
+    const server = createServer((req, res) => {
+      compress(req, res, () => {});
+      const request = new Request(ADDRESS, {
+        method: "POST",
+        headers: { "Accept-Encoding": req.headers["accept-encoding"] ?? "" },
+        body,
+      });
+      void answerDeck(
         (pool) => {
           if (pool === "deck") checks++;
           return database.db;
         },
-        new Request(ADDRESS, {
-          method: "POST",
-          headers: acceptEncoding ? { "Accept-Encoding": acceptEncoding } : undefined,
-          body: bigBody,
-        }),
+        request,
         { endpoint: standIn.endpoint },
+      ).then(({ response }) =>
+        sendResponse(new NodeNextRequest(req), new NodeNextResponse(res), response),
       );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void server.close());
+    const { port } = server.address() as AddressInfo;
 
-    const zipped = await ask("gzip, br");
-    expect(zipped.response.status).toBe(200);
-    expect(zipped.response.headers.get("Content-Encoding")).toBe("gzip");
-    expect(zipped.response.headers.get("Vary")).toContain("Accept-Encoding");
-    expect(zipped.response.headers.get("Cache-Control")).toBe("no-store");
-    const compressedBytes = new Uint8Array(await zipped.response.arrayBuffer());
-    const parsedFromGzip = JSON.parse(gunzipSync(compressedBytes).toString("utf8"));
-    const rawSize = Buffer.byteLength(JSON.stringify(parsedFromGzip));
-    expect(rawSize).toBeGreaterThan(4_096);
-    expect(keptDeckSubmissions()).toEqual({ answers: 1, bytes: compressedBytes.byteLength });
-    expect(compressedBytes.byteLength).toBeLessThan(rawSize / 4);
-
-    const plain = await ask("identity");
-    expect(plain.repeat).toBe(true);
-    expect(plain.response.headers.get("Content-Encoding")).toBeNull();
-    expect(plain.response.headers.get("Vary")).toContain("Accept-Encoding");
-    expect(plain.response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await plain.response.json()).toEqual(parsedFromGzip);
+    const replies = [];
+    for (const encoding of ["gzip", "gzip", "identity"]) {
+      const reply = await fetch(`http://127.0.0.1:${port}/`, {
+        headers: { "Accept-Encoding": encoding },
+      });
+      expect(reply.headers.get("Content-Encoding")).toBe(encoding === "gzip" ? "gzip" : null);
+      replies.push(await reply.json());
+    }
+    expect(replies[0].entries).toHaveLength(80);
+    expect(replies[1]).toEqual(replies[0]);
+    expect(replies[2]).toEqual(replies[0]);
     expect(checks).toBe(1);
   });
 });
