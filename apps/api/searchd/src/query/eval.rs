@@ -1,14 +1,17 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use memchr::memmem;
 
 use super::bits;
 use super::decimal::ExactNumber;
+use super::indexes::KwPosting;
 use super::matcher::{Matcher, matches, matches_raw};
 use super::ops::{
-    Against, By, Cmp, LangFilter, MANA_CAP, NumCol, ORACLE_TEXT, Op, Side, colour_bit,
+    Against, By, Cmp, LangFilter, MANA_CAP, NumCol, ORACLE_TEXT, Op, STR_COLLECTOR_NUMBER,
+    STR_FOLDED_KEYWORDS, STR_NAME, STR_TYPE_LINE, Side, colour_bit,
 };
 use super::results::shop_rows;
 use super::texts::{Texts, Trigrams};
@@ -634,12 +637,16 @@ fn stat<'a>(q: &Q<'a>, side: Side, by: &By, dom: &[u64], want: bool) -> Option<C
 /// word.
 fn oracle_word<'a>(q: &Q<'a>, m: &Matcher, dom: &[u64], want: bool) -> Option<Cow<'a, [u64]>> {
     let part = m.word_part()?;
-    let c = q.c;
+    let terms = oracle_terms_for(q.c, &part);
+    Some(printings(q, terms, None, dom, want))
+}
+
+fn oracle_terms_for(c: &crate::layout::CardView, part: &[u8]) -> Vec<usize> {
     let words = Texts {
         off: c.oracle_off,
         bytes: c.oracle_bytes,
     };
-    let finder = memmem::Finder::new(&part);
+    let finder = memmem::Finder::new(part);
     let first = c.postings().terms(CardIndex::Oracle as usize).start;
     let found: Vec<usize> = if part.len() < 3 {
         words.holding(&finder).collect()
@@ -649,15 +656,159 @@ fn oracle_word<'a>(q: &Q<'a>, m: &Matcher, dom: &[u64], want: bool) -> Option<Co
             off: c.oracle_trigram_off,
             items: c.oracle_trigram_items,
         };
-        let held = trigrams
-            .holding(&part)
-            .into_iter()
-            .map(|word| word as usize);
+        let held = trigrams.holding(part).into_iter().map(|word| word as usize);
         held.filter(|&word| part.len() == 3 || finder.find(words.get(word)).is_some())
             .collect()
     };
-    let terms = found.into_iter().map(|word| first + word);
-    Some(printings(q, terms, None, dom, want))
+    found.into_iter().map(|word| first + word).collect()
+}
+
+fn broad_for_prefilter(dom: &[u64]) -> bool {
+    let mut seen = 0usize;
+    dom.chunks(256).any(|words| {
+        seen += bits::count(words);
+        seen >= super::name_index::FEWEST_FOR_INDEX
+    })
+}
+
+/// Evaluates CNF required literal clauses over a printing postings index, intersecting with `dom`
+/// and unioning any conservative `fallback` printings. Returns `None` if no clause has all
+/// literals of length >= 2 or if the candidate set isn't significantly narrower than `dom`.
+fn cnf_printing_candidates(
+    q: &Q,
+    clauses: &[Vec<Vec<u8>>],
+    dom: &[u64],
+    fallback: Option<&[u64]>,
+    mut terms_for_lit: impl FnMut(&[u8]) -> Vec<usize>,
+) -> Option<Bits> {
+    let mut useful: Vec<&[Vec<u8>]> = clauses
+        .iter()
+        .filter(|c| !c.is_empty() && c.iter().all(|lit| lit.len() >= 2))
+        .map(Vec::as_slice)
+        .collect();
+    if useful.is_empty() {
+        return None;
+    }
+    useful.sort_by_key(|c| {
+        let min_len = c.iter().map(Vec::len).min().unwrap_or(0);
+        (c.len(), std::cmp::Reverse(min_len))
+    });
+    let postings = q.c.postings();
+    let mut cand: Option<Bits> = None;
+    for clause in useful {
+        let mut terms = Vec::new();
+        for lit in clause {
+            terms.extend(terms_for_lit(lit));
+        }
+        let held = postings.any(terms);
+        match &mut cand {
+            None => cand = Some(bits::both(&held, dom)),
+            Some(acc) => bits::and(acc, &held),
+        }
+        if cand.as_ref().is_some_and(|b| b.iter().all(|&w| w == 0)) {
+            break;
+        }
+    }
+    let mut cand = cand?;
+    if let Some(fb) = fallback {
+        for ((c_w, &f_w), &d_w) in cand.iter_mut().zip(fb).zip(dom) {
+            *c_w |= f_w & d_w;
+        }
+    }
+    if bits::count(&cand) * 5 >= bits::count(dom) * 4 {
+        return None;
+    }
+    Some(cand)
+}
+
+fn prefilter_strcol_regex(
+    q: &mut Q,
+    col: &[i32],
+    at: usize,
+    m: &Matcher,
+    dom: &[u64],
+    want: bool,
+) -> Res<Option<Bits>> {
+    if !broad_for_prefilter(dom) {
+        return Ok(None);
+    }
+    let Some(clauses) = m.re_required()? else {
+        return Ok(None);
+    };
+    let clauses = clauses.to_vec();
+    q.clock.check()?;
+    let c = q.c;
+    let (cand, non_null) = match at {
+        STR_NAME => {
+            let fb = q.loaded.name_regex_fallback();
+            let first = c.postings().terms(CardIndex::Names as usize).start;
+            let cand = cnf_printing_candidates(q, &clauses, dom, Some(&fb.fallback), |lit| {
+                let finder = memmem::Finder::new(lit);
+                super::name_index::names_holding(c, lit, &finder)
+                    .into_iter()
+                    .map(|name| first + name)
+                    .collect()
+            });
+            (cand, &fb.non_null[..])
+        }
+        STR_TYPE_LINE => {
+            let fb = q.loaded.type_regex_fallback();
+            let unknown = c.postings().terms(CardIndex::Types as usize).start;
+            let cand = cnf_printing_candidates(q, &clauses, dom, Some(&fb.fallback), |lit| {
+                let finder = memmem::Finder::new(lit);
+                let words = c.types_off.len().saturating_sub(1);
+                (0..words)
+                    .filter(|&k| {
+                        let w =
+                            &c.types_bytes[c.types_off[k] as usize..c.types_off[k + 1] as usize];
+                        finder.find(w).is_some()
+                    })
+                    .map(|k| unknown + 1 + k)
+                    .collect()
+            });
+            (cand, &fb.non_null[..])
+        }
+        _ => return Ok(None),
+    };
+    let Some(cand) = cand else {
+        return Ok(None);
+    };
+    let mut res = if bits::count(&cand) <= 8192 {
+        let mut memo: HashMap<i32, bool> = HashMap::new();
+        let target = if want { T } else { F };
+        let mut out = q.zeros();
+        for i in ones(&cand) {
+            let id = col[i];
+            let v = if id < 0 {
+                NUL
+            } else {
+                let hit = match memo.get(&id) {
+                    Some(&h) => h,
+                    None => {
+                        let h = matches(c, &mut q.clock, &mut q.scratch, m, id as usize)?;
+                        memo.insert(id, h);
+                        h
+                    }
+                };
+                tri(hit)
+            };
+            if v == target {
+                set(&mut out, i);
+            }
+        }
+        out
+    } else {
+        let val = matching(q, &marked(col, &cand, q.strings()), m)?;
+        each(q.w, q.clock.deadline(), &cand, want, |i| {
+            Ok(of_id(col[i], |id| get(&val, id)))
+        })?
+    };
+    if !want {
+        for (((r, &d), &ca), &nn) in res.iter_mut().zip(dom).zip(&cand).zip(non_null) {
+            *r |= d & !ca & nn;
+        }
+    }
+    Ok(Some(res))
 }
 
 pub(crate) fn eval_faces_scan(
@@ -825,6 +976,102 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             q, folded, matched, *trigram, *more, dom, want,
         )?),
         Op::StrCol { col, at, m } => {
+            match m {
+                Matcher::Eq(None) => {
+                    return Ok(Cow::Owned(if want {
+                        q.zeros()
+                    } else {
+                        bits::both(dom, &bits::small_within(col, 0, i64::MAX))
+                    }));
+                }
+                Matcher::Eq(Some(id)) => {
+                    let found = if want {
+                        bits::small_eq(col, *id)
+                    } else {
+                        bits::small_ne_nonneg(col, *id)
+                    };
+                    return Ok(Cow::Owned(bits::both(dom, &found)));
+                }
+                Matcher::Cn(needle) if *at == STR_COLLECTOR_NUMBER => {
+                    let ids = q.loaded.cn_index().matching_ids(c, needle);
+                    return Ok(Cow::Owned(match ids.as_slice() {
+                        [] => {
+                            if want {
+                                q.zeros()
+                            } else {
+                                bits::both(dom, &bits::small_within(col, 0, i64::MAX))
+                            }
+                        }
+                        &[id] => {
+                            let found = if want {
+                                bits::small_eq(col, id)
+                            } else {
+                                bits::small_ne_nonneg(col, id)
+                            };
+                            bits::both(dom, &found)
+                        }
+                        many => {
+                            let mut found = q.zeros();
+                            for &id in many {
+                                bits::or(&mut found, &bits::small_eq(col, id));
+                            }
+                            if want {
+                                bits::both(dom, &found)
+                            } else {
+                                let mut out =
+                                    bits::both(dom, &bits::small_within(col, 0, i64::MAX));
+                                bits::and_not(&mut out, &found);
+                                out
+                            }
+                        }
+                    }));
+                }
+                Matcher::Inc(inc)
+                    if *at == STR_FOLDED_KEYWORDS
+                        && inc.needle.len() >= 3
+                        && inc.needle.starts_with(b"|")
+                        && inc.needle.ends_with(b"|")
+                        && !inc.needle[1..inc.needle.len() - 1].contains(&b'|') =>
+                {
+                    let kw = &inc.needle[1..inc.needle.len() - 1];
+                    let idx = q.loaded.keyword_index();
+                    if want {
+                        return Ok(match idx.map.get(kw) {
+                            Some(KwPosting::Bits(bits)) => Cow::Borrowed(bits),
+                            Some(KwPosting::List(items)) => {
+                                let mut out = q.zeros();
+                                for &i in items {
+                                    let i = i as usize;
+                                    if get(dom, i) {
+                                        set(&mut out, i);
+                                    }
+                                }
+                                Cow::Owned(out)
+                            }
+                            None => Cow::Owned(q.zeros()),
+                        });
+                    } else {
+                        let mut out = bits::both(dom, &idx.non_null);
+                        match idx.map.get(kw) {
+                            Some(KwPosting::Bits(bits)) => bits::and_not(&mut out, bits),
+                            Some(KwPosting::List(items)) => {
+                                for &i in items {
+                                    let i = i as usize;
+                                    out[i >> 6] &= !(1u64 << (i & 63));
+                                }
+                            }
+                            None => {}
+                        }
+                        return Ok(Cow::Owned(out));
+                    }
+                }
+                Matcher::Re(_) if *at == STR_NAME || *at == STR_TYPE_LINE => {
+                    if let Some(found) = prefilter_strcol_regex(q, col, *at, m, dom, want)? {
+                        return Ok(Cow::Owned(found));
+                    }
+                }
+                _ => {}
+            }
             let loaded = q.loaded;
             let val = if broad(q, dom) {
                 let marks =
@@ -845,19 +1092,85 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             };
             match word {
                 Some(printings) => printings,
-                None => Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?),
+                None => {
+                    if *at == ORACLE_TEXT
+                        && broad_for_prefilter(dom)
+                        && let Some(clauses) = m.re_required()?
+                    {
+                        let clauses = clauses.to_vec();
+                        q.clock.check()?;
+                        if let Some(cand) = cnf_printing_candidates(q, &clauses, dom, None, |lit| {
+                            oracle_terms_for(c, lit)
+                        }) {
+                            let matched = eval_faces_scan(q, col, *at, m, &cand, true)?;
+                            return Ok(Cow::Owned(if want {
+                                matched
+                            } else {
+                                without(dom, &matched)
+                            }));
+                        }
+                    }
+                    Cow::Owned(eval_faces_scan(q, col, *at, m, dom, want)?)
+                }
             }
         }
         Op::FlavorRe(m) => {
             let normal = q.loaded.normal;
-            let firsts = q.loaded.first_flavors.get_or_init(|| {
-                (0..q.n)
-                    .map(|i| match c.p_f_flavor[i] {
-                        t if t < 0 => -1,
-                        t => q.tuple(t as usize).first().copied().unwrap_or(-1),
-                    })
-                    .collect()
-            });
+            if broad_for_prefilter(dom)
+                && let Some(clauses) = m.re_required()?
+            {
+                let clauses = clauses.to_vec();
+                q.clock.check()?;
+                let fidx = q.loaded.flavor_index();
+                if let Some(cand_flavors) = fidx.candidates(&clauses) {
+                    let mut matched = q.zeros();
+                    let mut front_cache: HashMap<i32, bool> = HashMap::new();
+                    for f in ones(&cand_flavors) {
+                        let ps = fidx.printings(f);
+                        if !ps.iter().any(|&p| get(dom, p as usize)) {
+                            continue;
+                        }
+                        if matches(c, &mut q.clock, &mut q.scratch, m, fidx.str_ids[f] as usize)? {
+                            for &p in ps {
+                                let i = p as usize;
+                                if !get(dom, i) {
+                                    continue;
+                                }
+                                if Some(c.p_layout[i]) == normal {
+                                    set(&mut matched, i);
+                                } else {
+                                    let front = c.p_front_flavor[i];
+                                    if front >= 0 {
+                                        let ok = match front_cache.get(&front) {
+                                            Some(&v) => v,
+                                            None => {
+                                                let v = matches(
+                                                    c,
+                                                    &mut q.clock,
+                                                    &mut q.scratch,
+                                                    m,
+                                                    front as usize,
+                                                )?;
+                                                front_cache.insert(front, v);
+                                                v
+                                            }
+                                        };
+                                        if ok {
+                                            set(&mut matched, i);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return Ok(Cow::Owned(if want {
+                        matched
+                    } else {
+                        without(dom, &matched)
+                    }));
+                }
+            }
+            let firsts = q.loaded.first_flavors();
             let first_flavor = |i: usize| firsts[i];
             let s = q.strings();
             let mut n_first = vec![0; s.div_ceil(64)];
@@ -984,24 +1297,67 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             printings(q, [term], None, dom, want)
         }
         Op::Num {
-            col: col @ (NumCol::Year | NumCol::Edhrec),
+            col,
             by:
                 By {
                     cmp,
                     against: Against::Number(number),
                 },
-        } => {
+        } => match col {
             // An unranked card matches no edhrec: comparison, so -edhrec<1 finds it.
-            let (values, least) = match col {
-                NumCol::Edhrec => (c.p_edhrec, 0),
-                _ => (c.p_year, i64::MIN),
-            };
-            let turns = turns(least, |v| number.cmp_f64(v as f64));
-            let found = comparing(*cmp, least, turns, |from, to| {
-                bits::small_within(values, from, to)
-            });
-            Cow::Owned(rows_that(found, dom, want))
-        }
+            NumCol::Year | NumCol::Edhrec => {
+                let (values, least) = match col {
+                    NumCol::Edhrec => (c.p_edhrec, 0),
+                    _ => (c.p_year, i64::MIN),
+                };
+                let turns = turns(least, |v| number.cmp_f64(v as f64));
+                let found = comparing(*cmp, least, turns, |from, to| {
+                    bits::small_within(values, from, to)
+                });
+                Cow::Owned(rows_that(found, dom, want))
+            }
+            NumCol::Artists => {
+                // Unknown artist count (`< 0`) is NUL: excluded from both `want` and `!want`.
+                let turns = turns(0, |v| number.cmp_f64(v as f64));
+                let found = comparing(*cmp, 0, turns, |from, to| {
+                    bits::small_within(c.p_artist_count, from, to)
+                });
+                if want {
+                    Cow::Owned(bits::both(&found, dom))
+                } else {
+                    let mut out =
+                        bits::both(dom, &bits::small_within(c.p_artist_count, 0, i64::MAX));
+                    bits::and_not(&mut out, &found);
+                    Cow::Owned(out)
+                }
+            }
+            NumCol::CollectorValue => {
+                let found = bits::f64_matching(c.p_collector_value, number.f64_test(*cmp));
+                Cow::Owned(rows_that(found, dom, want))
+            }
+            NumCol::Prints
+            | NumCol::PaperPrints
+            | NumCol::Sets
+            | NumCol::PaperSets
+            | NumCol::Illustrations => {
+                let (slot, raw) = match col {
+                    NumCol::Prints => (0, c.card_prints),
+                    NumCol::PaperPrints => (1, c.card_paper_prints),
+                    NumCol::Sets => (2, c.card_sets),
+                    NumCol::PaperSets => (3, c.card_paper_sets),
+                    NumCol::Illustrations => (4, c.card_illustrations),
+                    _ => unreachable!(),
+                };
+                let run_col = q.loaded.card_num_col(slot, raw);
+                let turns = turns(i64::MIN, |v| number.cmp_f64(v as f64));
+                let mut packed = comparing(*cmp, i64::MIN, turns, |from, to| {
+                    bits::small_within(run_col, from, to)
+                });
+                packed.extend_from_slice(&[0, 0]);
+                let found = q.loaded.cards.runs.fill(&packed);
+                Cow::Owned(rows_that(found, dom, want))
+            }
+        },
         Op::Num { col, by } => Cow::Owned(each(w, end, dom, want, |i| {
             Ok(match num_col(q, *col, i) {
                 None if *col == NumCol::Edhrec => F,
@@ -1016,9 +1372,22 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             });
             Cow::Owned(rows_that(found, dom, want))
         }
-        Op::SetIn(codes) => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(tri(codes.contains(&c.p_set_code[i])))
-        })?),
+        Op::SetIn(codes) => {
+            if codes.is_empty() {
+                Cow::Owned(if want { q.zeros() } else { dom.to_vec() })
+            } else {
+                let idx = q.loaded.set_code_index();
+                let mut found = q.zeros();
+                for &code in codes {
+                    if let Some(rows) = idx.map.get(&code) {
+                        for &i in rows {
+                            set(&mut found, i as usize);
+                        }
+                    }
+                }
+                Cow::Owned(rows_that(found, dom, want))
+            }
+        }
         Op::CardsWhose(sub) => {
             let r = eval_op(q, sub, c.bits_shown, true)?;
             let mut passes = vec![false; c.card_key.len()];
@@ -1101,11 +1470,22 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     c.card_key[c.p_card[i] as usize] == u
                 })))
         })?),
-        Op::Lang(want_lang) => Cow::Owned(each(w, end, dom, want, |i| {
-            Ok(of_id(c.p_lang[i], |l| {
-                *want_lang == LangFilter::Known(l as i32)
-            }))
-        })?),
+        Op::Lang(want_lang) => match want_lang {
+            LangFilter::Any => Cow::Owned(if want { dom.to_vec() } else { q.zeros() }),
+            LangFilter::Unknown => Cow::Owned(if want {
+                q.zeros()
+            } else {
+                bits::both(dom, &bits::small_within(c.p_lang, 0, i64::MAX))
+            }),
+            LangFilter::Known(id) => {
+                let found = if want {
+                    bits::small_eq(c.p_lang, *id)
+                } else {
+                    bits::small_ne_nonneg(c.p_lang, *id)
+                };
+                Cow::Owned(bits::both(dom, &found))
+            }
+        },
         Op::PFinish(_) | Op::PLang(_) | Op::PUsd(_) | Op::PShopPrice(_) | Op::PShop(_) => {
             return fail("a pair op on the printing side");
         }

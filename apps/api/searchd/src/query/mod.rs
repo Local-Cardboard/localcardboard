@@ -1,6 +1,7 @@
 pub mod bits;
 pub mod decimal;
 pub mod eval;
+pub mod indexes;
 pub mod matcher;
 pub mod name_index;
 pub mod ops;

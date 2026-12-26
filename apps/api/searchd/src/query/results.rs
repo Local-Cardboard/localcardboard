@@ -6,7 +6,7 @@ use std::ops::Range;
 use serde_json::Value;
 
 use super::runs::Cards;
-use super::{Bits, F, NUL, Q, Res, T, bits, first_in, get, need_num, ones};
+use super::{Bits, F, NUL, Q, Res, T, bits, first_in, get, need_num, set};
 use crate::geo;
 use crate::layout::{CardView, StockView};
 
@@ -132,6 +132,7 @@ impl Found {
 }
 
 /// Picks the pictured printing of each result.
+#[derive(Clone, Copy)]
 pub struct Pick<'a> {
     pub c: &'a CardView<'a>,
     pub prefer: Prefer,
@@ -143,7 +144,7 @@ impl Pick<'_> {
         self.c.p_released[i] > self.today
     }
 
-    fn rank(&self, i: usize) -> u64 {
+    pub fn rank(&self, i: usize) -> u64 {
         let c = self.c;
         let tail = |p: u64| p << 25 | u64::from(self.future(i)) << 24 | u64::from(c.rank_tail[i]);
         match self.prefer {
@@ -218,26 +219,97 @@ fn art_of(c: &CardView, i: usize) -> Option<usize> {
     usize::try_from(c.p_art_key[i]).ok()
 }
 
+/// Lazy index of artworks across printings: which printings are the sole bearer of their art,
+/// and the CSR list of printings for every shared `p_art_key`.
+pub struct ArtIndex {
+    /// Printings whose `p_art_key` is `< 0` or shared by no other printing.
+    pub solo_art: Box<[u64]>,
+    pub off: Box<[u32]>,
+    pub items: Box<[u32]>,
+}
+
+impl ArtIndex {
+    pub fn of(c: &CardView, art_keys: usize) -> ArtIndex {
+        let n = c.p_art_key.len();
+        let mut counts = vec![0u32; art_keys];
+        for &art in c.p_art_key {
+            if art >= 0 {
+                counts[art as usize] += 1;
+            }
+        }
+        let mut solo_art = vec![0u64; n.div_ceil(64)];
+        let mut off = vec![0u32; art_keys + 1];
+        for (art, &count) in counts.iter().enumerate() {
+            off[art + 1] = off[art] + if count >= 2 { count } else { 0 };
+        }
+        let mut items = vec![0u32; off[art_keys] as usize];
+        let mut fill: Vec<u32> = off[..art_keys].to_vec();
+        for (i, &art) in c.p_art_key.iter().enumerate() {
+            if art < 0 || counts[art as usize] <= 1 {
+                set(&mut solo_art, i);
+            } else {
+                let art = art as usize;
+                items[fill[art] as usize] = i as u32;
+                fill[art] += 1;
+            }
+        }
+        ArtIndex {
+            solo_art: solo_art.into_boxed_slice(),
+            off: off.into_boxed_slice(),
+            items: items.into_boxed_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn members(&self, art: usize) -> &[u32] {
+        &self.items[self.off[art] as usize..self.off[art + 1] as usize]
+    }
+}
+
 /// How many arts `printings` have.
 pub fn count_arts(q: &Q, printings: &[u64]) -> usize {
-    let mut seen = vec![false; q.loaded.art_keys];
-    ones(printings)
-        .filter(|&i| art_of(q.c, i).is_none_or(|art| !std::mem::replace(&mut seen[art], true)))
-        .count()
+    let art_idx = q.loaded.art_index();
+    let mut count = 0usize;
+    let mut seen = vec![0u64; q.loaded.art_keys.div_ceil(64)];
+    for (w, (&word, &solo)) in printings.iter().zip(&art_idx.solo_art).enumerate() {
+        count += (word & solo).count_ones() as usize;
+        let mut shared = word & !solo;
+        while shared != 0 {
+            let i = (w << 6) | shared.trailing_zeros() as usize;
+            shared &= shared - 1;
+            let art = q.c.p_art_key[i] as usize;
+            let aw = art >> 6;
+            let bit = 1u64 << (art & 63);
+            if seen[aw] & bit == 0 {
+                seen[aw] |= bit;
+                count += 1;
+            }
+        }
+    }
+    count
 }
 
 /// The pictured printing for each art among `listed`.
 pub fn one_of_each_art(q: &Q, pick: &Pick, listed: &[u64], in_stock: &[u64]) -> Vec<usize> {
+    let art_idx = q.loaded.art_index();
     let mut shown: Vec<Option<u32>> = vec![None; q.loaded.art_keys];
     let mut own = Vec::new();
     let key = |i: usize| (!get(in_stock, i), pick.rank(i));
-    for i in ones(listed) {
-        let Some(art) = art_of(q.c, i) else {
+    for (w, (&word, &solo)) in listed.iter().zip(&art_idx.solo_art).enumerate() {
+        let mut alone = word & solo;
+        while alone != 0 {
+            let i = (w << 6) | alone.trailing_zeros() as usize;
+            alone &= alone - 1;
             own.push(i);
-            continue;
-        };
-        if shown[art].is_none_or(|now| key(i) < key(now as usize)) {
-            shown[art] = Some(i as u32);
+        }
+        let mut shared = word & !solo;
+        while shared != 0 {
+            let i = (w << 6) | shared.trailing_zeros() as usize;
+            shared &= shared - 1;
+            let art = q.c.p_art_key[i] as usize;
+            if shown[art].is_none_or(|now| key(i) < key(now as usize)) {
+                shown[art] = Some(i as u32);
+            }
         }
     }
     own.extend(shown.into_iter().flatten().map(|i| i as usize));
@@ -273,25 +345,26 @@ pub fn lowest_by_art<'a>(
 /// The listings that count towards the prices of each row on an art page.
 pub fn lines_by_art(q: &Q, found: &Found, area: &Area, rows: &[usize]) -> Vec<Vec<usize>> {
     let (c, s) = (q.c, q.s);
-    let row_of: std::collections::HashMap<usize, usize> = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(x, &i)| Some((art_of(c, i)?, x)))
-        .collect();
-    let mut lines = vec![Vec::new(); rows.len()];
-    if !row_of.is_empty() {
-        for i in ones(&found.in_stock) {
-            if let Some(&x) = art_of(c, i).and_then(|art| row_of.get(&art)) {
-                lines[x].extend(found.lines(s, area, lines_of(s, i)));
+    let art_idx = q.loaded.art_index();
+    rows.iter()
+        .map(|&i| {
+            let mut out = Vec::new();
+            if get(&art_idx.solo_art, i) {
+                if get(&found.in_stock, i) {
+                    out.extend(found.lines(s, area, lines_of(s, i)));
+                }
+            } else {
+                let art = c.p_art_key[i] as usize;
+                for &member in art_idx.members(art) {
+                    let m = member as usize;
+                    if get(&found.in_stock, m) {
+                        out.extend(found.lines(s, area, lines_of(s, m)));
+                    }
+                }
             }
-        }
-    }
-    for (x, &i) in rows.iter().enumerate() {
-        if art_of(c, i).is_none() {
-            lines[x].extend(found.lines(s, area, lines_of(s, i)));
-        }
-    }
-    lines
+            out
+        })
+        .collect()
 }
 
 #[cfg(kani)]
@@ -300,7 +373,7 @@ mod proofs;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::set;
+    use crate::query::{ones, set};
     use crate::testing::empty_sections;
 
     #[test]

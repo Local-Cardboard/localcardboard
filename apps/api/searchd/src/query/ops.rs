@@ -287,6 +287,11 @@ pub const STR_COLUMNS: usize = 6;
 pub const FACE_COLUMNS: usize = 7;
 /// Where `fOracle` is among the face columns.
 pub const ORACLE_TEXT: usize = 0;
+/// Positions among the string columns.
+pub const STR_NAME: usize = 0;
+pub const STR_TYPE_LINE: usize = 1;
+pub const STR_FOLDED_KEYWORDS: usize = 2;
+pub const STR_COLLECTOR_NUMBER: usize = 5;
 
 fn column<'a, const N: usize>(
     cols: [(&str, &'a [i32]); N],
