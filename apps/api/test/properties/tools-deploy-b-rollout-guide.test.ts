@@ -97,31 +97,42 @@ describe.runIf(linux)("the guide's step that migrates the dev database", () => {
       .uniqueArray(migration, { maxLength: 6, selector: ({ name }) => name })
       .map((list) => list.toSorted((a, b) => (a.name < b.name ? -1 : 1)));
     type Applied = { name: string | null; hash: string }[];
-    const given = release.chain((made) =>
-      fc.record({
-        made: fc.constant(made),
-        applied: fc.oneof<fc.Arbitrary<Applied>[]>(
-          fc.nat({ max: made.length }).map((n) => made.slice(0, n)),
-          fc.subarray(made),
-          fc.shuffledSubarray(made),
-          fc
-            .tuple(fc.nat({ max: made.length }), fc.constantFrom<(string | null)[]>("a", "b", null))
-            .map(([n, hash]) =>
-              made.slice(0, n).map((one, i) => {
-                if (i !== n - 1) return one;
-                return hash === null ? { ...one, name: null } : { ...one, hash };
-              }),
-            ),
-          migration.map((extra) => [...made, extra]),
-        ),
-        readable: fc.integer({ min: 0, max: 9 }).map((n) => n > 0),
-      }),
+    const KINDS = ["begins", "skips", "shuffled", "changed", "unnamed", "extra"] as const;
+    type Kind = (typeof KINDS)[number];
+    const histories = (made: typeof files): Record<Kind, fc.Arbitrary<Applied>> => {
+      const begins = fc.nat({ max: made.length }).map((n) => made.slice(0, n));
+      const last = (change: Partial<Applied[number]>) =>
+        begins.map((list) =>
+          list.map((one, i) => (i === list.length - 1 ? { ...one, ...change } : one)),
+        );
+      return {
+        begins,
+        skips: fc.subarray(made),
+        shuffled: fc.shuffledSubarray(made),
+        changed: last({ hash: "c" }),
+        unnamed: last({ name: null }),
+        extra: migration.map((extra) => [...made, extra]),
+      };
+    };
+    const given = (kind: Kind, readable = true) =>
+      release.chain((made) =>
+        fc.record({
+          made: fc.constant(made),
+          applied: histories(made)[kind],
+          readable: fc.constant(readable),
+        }),
+      );
+    // Two of each kind, so at least two of every batch start and three stop. With kinds drawn at
+    // random, about one run of this test in 800 had too few of one side (LCB-517).
+    const batch = fc.tuple(
+      ...[...KINDS, ...KINDS].map((kind) => given(kind)),
+      given("begins", false),
     );
     const [a, b, c] = ["a", "b", "c"].map((name) => ({ name, hash: "a" }));
     const late = { made: [a!, b!, c!], applied: [a!, c!], readable: true };
     const seen = { started: 0, stopped: 0 };
     await fc.assert(
-      fc.asyncProperty(fc.array(given, { minLength: 10, maxLength: 10 }), async (cases) => {
+      fc.asyncProperty(batch, async (cases) => {
         const results = await eachCase(
           dir,
           cases,
