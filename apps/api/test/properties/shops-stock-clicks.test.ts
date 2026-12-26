@@ -225,8 +225,8 @@ describe("a shop link", () => {
   // (LCB-307)
   it("forwards the player whatever happens to the click, and logs each one that isn't stored", async () => {
     type Fault = "none" | "unlisted" | "refused" | "cancelled" | "undone" | "disconnected";
-    const isClickWrite = (n: number) => n === 2;
-    // Fails the second transaction, the one that stores the click, at the given point.
+    const isClickWrite = (n: number) => n === 1;
+    // Fails the first transaction, the combined lookup + click write, so the read-only fallback runs.
     const faulty = (fault: Fault): Db => {
       let transactions = 0;
       return new Proxy(database.db as Db, {
@@ -267,7 +267,7 @@ describe("a shop link", () => {
                 headers: { "User-Agent": PLAYER },
               }),
             );
-            expect(response.status).toBe(302);
+            expect(response.status).toBe(fault === "unlisted" ? 404 : 302);
           } finally {
             if (fault === "unlisted")
               await database.rows(sql`UPDATE shop SET listed = slug <> ${UNLISTED}`);
@@ -276,8 +276,8 @@ describe("a shop link", () => {
           const line = JSON.parse(logLines.join("")) as { status: number; clickLost?: true };
           expect({ stored, status: line.status, lost: line.clickLost ?? false }).toEqual({
             stored: fault === "none" ? 1 : 0,
-            status: 302,
-            lost: fault !== "none",
+            status: fault === "unlisted" ? 404 : 302,
+            lost: fault !== "none" && fault !== "unlisted",
           });
         },
       ),

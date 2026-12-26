@@ -52,6 +52,7 @@ export async function loadCard(
   try {
     const url = new URL(`/api/cards/${wanted.card}`, origin);
     url.searchParams.set("pageSize", wanted.size ?? "48");
+    url.searchParams.set("printingListings", "none");
     if (wanted.printing) url.searchParams.set("printing", wanted.printing);
     if (wanted.cursor) url.searchParams.set("cursor", wanted.cursor);
     const timeout = AbortSignal.timeout(8000);

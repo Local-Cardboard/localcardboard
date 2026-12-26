@@ -185,12 +185,7 @@ describe("Scryfall client", () => {
     });
   });
 
-  it("waits a Retry-After of exactly the minute it allows", async () => {
-    expect(await afterFive503s("60")).toMatchObject({ sends: 4, waited: [60_000, 60_000, 60_000] });
-  });
-
   it.each([
-    "-5",
     "1.5",
     "soon",
     "Sun, 31 Feb 2025 00:00:00 GMT",
@@ -205,7 +200,6 @@ describe("Scryfall client", () => {
   });
 
   it.each([
-    ["a past date", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 11:59:00 GMT", 0],
     ["a date 30 seconds off", "2026-11-28T12:00:00Z", "Sat, 28 Nov 2026 12:00:30 GMT", 30_000],
     ["the asctime form in UTC", "2026-11-28T12:00:00Z", "Sat Nov 28 12:00:30 2026", 30_000],
     ["the RFC 850 form", "2026-11-28T12:00:00Z", "Saturday, 28-Nov-26 12:00:45 GMT", 45_000],

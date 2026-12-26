@@ -110,7 +110,10 @@ describe("the card name index", () => {
           database.db.transaction((tx) => work(watched(tx))),
       };
       await rebuildCardNameIndex(whole as unknown as Db);
-      expect(seen).toBe(11);
+      // 3 nameSources statements + oldIndex read + index delete/insert + oldVocab read +
+      // vocab/vkey rebuild (4 statements, as "sol" -> "sul" changed the vocabulary) +
+      // mwkey delete/upsert.
+      expect(seen).toBe(13);
       const [index, answer] = await read();
       expect(index).not.toBe(before[0]);
       expect(answer).toMatchObject({ names: [{ name: "Solrin Gale" }, { name: "Sul Ring" }] });

@@ -1,7 +1,16 @@
 "use client";
 
-import type { CardFound, PrintingSummary } from "@localcardboard/contracts";
-import { createContext, type ReactNode, useContext, useState } from "react";
+import type { CardFound, PrintingShop, PrintingSummary } from "@localcardboard/contracts";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type FilterName,
   type Filters,
@@ -77,8 +86,8 @@ export type CardModalProps = {
   name?: string;
   /** The result tile's card image, if it pictures the selected printing. It shows until the large one is here. */
   picture?: string;
-  /** The large card image to load next, once the selected printing's is here. */
-  nextPicture?: string;
+  /** Notifies when the selected printing's large card image has decoded and can be drawn. */
+  onPictureDrawn?: (id: string) => void;
   /**
    * The last details that loaded. They can belong to the printing the player just left, so the
    * card stays readable while the next one loads.
@@ -109,6 +118,9 @@ export type CardModalProps = {
 };
 
 const SORT_KEY = "card-modal-sort";
+const EMPTY_SHOPS: PrintingShop[] = [];
+const EMPTY_FINISHES: string[] = [];
+
 /** Browsers that block site storage throw on any use of it. The sort then lasts until the modal closes. */
 function savedSort(): Sort {
   try {
@@ -148,56 +160,209 @@ function facesOn({ card, printing, faces }: CardDetails, side: number): Face[] {
   return faces.slice(printing.images[side]?.face, printing.images[side + 1]?.face);
 }
 
-function useModal(props: CardModalProps & { details: CardDetails }) {
-  const { details, printing, printings } = props;
+type SelectionSlice = {
+  details: CardDetails;
+  current: CardDetails | undefined;
+  printings: ModalPrinting[];
+  printing: string | undefined;
+  selected: ModalPrinting | undefined;
+  more: boolean | undefined;
+  onMore: (() => void) | undefined;
+  status: CardModalProps["status"];
+  message: string | undefined;
+  onRetry: () => void;
+  onPrintingChange: (id: string) => void;
+  link: string;
+  picture: string | undefined;
+  onPictureDrawn: ((id: string) => void) | undefined;
+  onClose: () => void;
+};
+
+type FaceSlice = {
+  side: number;
+  hasBack: boolean;
+  turn: () => void;
+  faces: Face[];
+};
+
+type ShopsSlice = {
+  filters: Filters;
+  filtering: boolean;
+  options: Filters;
+  toggle: (name: FilterName, value: string) => void;
+  clear: () => void;
+  sort: Sort;
+  setSort: (next: Sort) => void;
+  shops: PrintingShop[];
+};
+
+const SelectionContext = createContext<SelectionSlice | null>(null);
+const FaceContext = createContext<FaceSlice | null>(null);
+const ShopsContext = createContext<ShopsSlice | null>(null);
+const ContactsContext = createContext<Record<string, ShopContact> | undefined>(undefined);
+
+/** Keeps a stable callback identity while always calling the latest handler. */
+function useStableCallback<Args extends unknown[]>(
+  fn: ((...args: Args) => void) | undefined,
+): ((...args: Args) => void) | undefined {
+  const ref = useRef(fn);
+  useLayoutEffect(() => {
+    ref.current = fn;
+  });
+  const stable = useCallback((...args: Args) => {
+    ref.current?.(...args);
+  }, []);
+  return fn ? stable : undefined;
+}
+
+export function CardProvider({
+  children,
+  ...props
+}: CardModalProps & { details: CardDetails; children: ReactNode }) {
+  const {
+    details,
+    printing,
+    printings,
+    more,
+    status,
+    message,
+    link,
+    picture,
+    contacts,
+    onMore: onMoreProp,
+    onRetry: onRetryProp,
+    onPrintingChange: onPrintingChangeProp,
+    onPictureDrawn: onPictureDrawnProp,
+    onClose: onCloseProp,
+  } = props;
   const [filters, setFilters] = useState(NO_FILTERS);
   // Only ever runs in the browser, because the modal renders in a portal.
   const [sort, setSortState] = useState(savedSort);
   const [turned, setTurned] = useState(false);
 
+  const onMore = useStableCallback(onMoreProp);
+  const onRetry = useStableCallback(onRetryProp)!;
+  const onPrintingChange = useStableCallback(onPrintingChangeProp)!;
+  const onPictureDrawn = useStableCallback(onPictureDrawnProp);
+  const onClose = useStableCallback(onCloseProp)!;
+
   /** The selected printing's details, or nothing until they load. */
   const current = details.printing.scryfallId === printing ? details : undefined;
-  // The side stays turned while browsing, and one-sided printings ignore it.
-  const side = turned && details.printing.images.length > 1 ? 1 : 0;
+  const selected = useMemo(
+    () => printings.find(({ scryfallId }) => scryfallId === printing),
+    [printings, printing],
+  );
 
-  return {
-    ...props,
-    current,
-    selected: printings.find(({ scryfallId }) => scryfallId === printing),
-    side,
-    turn: () => setTurned(!turned),
-    faces: facesOn(details, side),
-    filters,
-    filtering: Object.values(filters).some((values) => values.length > 0),
-    options: filterOptions(current?.shops ?? [], current?.printing.finishes ?? [], filters),
-    toggle: (name: FilterName, value: string) =>
+  const selectionValue = useMemo<SelectionSlice>(
+    () => ({
+      details,
+      current,
+      printings,
+      printing,
+      selected,
+      more,
+      onMore,
+      status,
+      message,
+      onRetry,
+      onPrintingChange,
+      link,
+      picture,
+      onPictureDrawn,
+      onClose,
+    }),
+    [
+      details,
+      current,
+      printings,
+      printing,
+      selected,
+      more,
+      onMore,
+      status,
+      message,
+      onRetry,
+      onPrintingChange,
+      link,
+      picture,
+      onPictureDrawn,
+      onClose,
+    ],
+  );
+
+  const turn = useCallback(() => setTurned((was) => !was), []);
+  const faceValue = useMemo<FaceSlice>(() => {
+    const hasBack = details.printing.images.length > 1;
+    // The side stays turned while browsing, and one-sided printings ignore it.
+    const side = turned && hasBack ? 1 : 0;
+    return { side, hasBack, turn, faces: facesOn(details, side) };
+  }, [details, turned, turn]);
+
+  const toggle = useCallback(
+    (name: FilterName, value: string) =>
       setFilters((old: Filters) => ({
         ...old,
         [name]: old[name].includes(value)
           ? old[name].filter((one) => one !== value)
           : [...old[name], value],
       })),
-    clear: () => setFilters(NO_FILTERS),
-    sort,
-    setSort: (next: Sort) => {
-      saveSort(next);
-      setSortState(next);
-    },
-    shops: matchingShops(current?.shops ?? [], filters, sort),
-  };
+    [],
+  );
+  const clear = useCallback(() => setFilters(NO_FILTERS), []);
+  const setSort = useCallback((next: Sort) => {
+    saveSort(next);
+    setSortState(next);
+  }, []);
+
+  const filtering =
+    filters.finish.length > 0 || filters.condition.length > 0 || filters.language.length > 0;
+  const options = useMemo(
+    () =>
+      filterOptions(
+        current?.shops ?? EMPTY_SHOPS,
+        current?.printing.finishes ?? EMPTY_FINISHES,
+        filters,
+      ),
+    [current, filters],
+  );
+  const shops = useMemo(
+    () => matchingShops(current?.shops ?? EMPTY_SHOPS, filters, sort),
+    [current, filters, sort],
+  );
+  const shopsValue = useMemo<ShopsSlice>(
+    () => ({ filters, filtering, options, toggle, clear, sort, setSort, shops }),
+    [filters, filtering, options, toggle, clear, sort, setSort, shops],
+  );
+
+  return (
+    <SelectionContext value={selectionValue}>
+      <FaceContext value={faceValue}>
+        <ShopsContext value={shopsValue}>
+          <ContactsContext value={contacts}>{children}</ContactsContext>
+        </ShopsContext>
+      </FaceContext>
+    </SelectionContext>
+  );
 }
 
-const Context = createContext<ReturnType<typeof useModal> | null>(null);
-
-export function CardProvider({
-  children,
-  ...props
-}: CardModalProps & { details: CardDetails; children: ReactNode }) {
-  return <Context value={useModal(props)}>{children}</Context>;
-}
-
-export function useCard() {
-  const value = useContext(Context);
+export function useCardSelection() {
+  const value = useContext(SelectionContext);
   if (!value) throw new Error("Put this inside <CardProvider>");
   return value;
+}
+
+export function useCardFace() {
+  const value = useContext(FaceContext);
+  if (!value) throw new Error("Put this inside <CardProvider>");
+  return value;
+}
+
+export function useCardShops() {
+  const value = useContext(ShopsContext);
+  if (!value) throw new Error("Put this inside <CardProvider>");
+  return value;
+}
+
+export function useCardContacts() {
+  return useContext(ContactsContext);
 }

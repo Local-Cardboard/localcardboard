@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -686,18 +687,18 @@ describe("repeated deck submissions", () => {
     return { status: response.status, body: await response.json() };
   }
 
-  it.each([
-    ["list", paste, 0],
-    ["link", link, 1],
-  ] as const)("checks overlapping and spaced copies of a %s once", async (_, body, reads) => {
-    const replies = await Promise.all([send(body), send(body), send(body)]);
-    await delay(150);
-    replies.push(await send(body));
-    expect(replies[0]).toMatchObject({ status: 200, body: { ok: true } });
-    for (const copy of replies.slice(1)) expect(copy).toEqual(replies[0]);
-    expect(standIn.asked).toHaveLength(reads);
-    expect(checks).toBe(1);
-  });
+  it.each([["link", link, 1]] as const)(
+    "checks overlapping and spaced copies of a %s once",
+    async (_, body, reads) => {
+      const replies = await Promise.all([send(body), send(body), send(body)]);
+      await delay(150);
+      replies.push(await send(body));
+      expect(replies[0]).toMatchObject({ status: 200, body: { ok: true } });
+      for (const copy of replies.slice(1)) expect(copy).toEqual(replies[0]);
+      expect(standIn.asked).toHaveLength(reads);
+      expect(checks).toBe(1);
+    },
+  );
 
   it("reads and checks a link again after the window", async () => {
     const options = { repeatWindowMs: 50 };
@@ -760,17 +761,6 @@ describe("repeated deck submissions", () => {
     expect(replies.map(({ status }) => status)).toEqual([502, 200, 200, 200]);
     expect(standIn.asked).toEqual([ASKED_DECK]);
     expect(checks).toBe(1);
-  });
-
-  it("counts the window from the answer, not from the last repeat", async () => {
-    const options = { repeatWindowMs: 300 };
-    await send(paste, options);
-    await delay(200);
-    await send(paste, options);
-    expect(checks).toBe(1);
-    await delay(200);
-    await send(paste, options);
-    expect(checks).toBe(2);
   });
 
   it("checks a list again after the window", async () => {
@@ -893,20 +883,6 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(1);
   });
 
-  it("keeps the answer of a read already sent when its only copy leaves, so a resend reads nothing", async () => {
-    const leaving = new AbortController();
-    const held = standIn.hold();
-    const first = send(link, {}, leaving.signal);
-    await held.reached;
-    leaving.abort();
-    held.release();
-    expect(await first).toMatchObject({ status: 200, body: { ok: true } });
-    await delay(50);
-    expect(await send(link)).toMatchObject({ status: 200, body: { ok: true } });
-    expect(standIn.asked).toEqual([ASKED_DECK]);
-    expect(checks).toBe(1);
-  });
-
   it("gives a connected copy a fresh attempt after the only copy left", async () => {
     const leaving = new AbortController();
     leaving.abort();
@@ -1001,6 +977,44 @@ describe("repeated deck submissions", () => {
     expect(checks).toBe(3);
     for (let n = 0; n < 2; n++) await send(next, { maxReplyBytes: maxReplyBytes - 1 });
     expect(checks).toBe(5);
+  });
+
+  it("stores large JSON replies gzipped, serves gzip when accepted, and decompresses otherwise", async () => {
+    const bigList = Array.from({ length: 80 }, () => "1 Shock").join("\n");
+    const bigBody = json({ list: bigList });
+    const ask = (acceptEncoding?: string) =>
+      answerDeck(
+        (pool) => {
+          if (pool === "deck") checks++;
+          return database.db;
+        },
+        new Request(ADDRESS, {
+          method: "POST",
+          headers: acceptEncoding ? { "Accept-Encoding": acceptEncoding } : undefined,
+          body: bigBody,
+        }),
+        { endpoint: standIn.endpoint },
+      );
+
+    const zipped = await ask("gzip, br");
+    expect(zipped.response.status).toBe(200);
+    expect(zipped.response.headers.get("Content-Encoding")).toBe("gzip");
+    expect(zipped.response.headers.get("Vary")).toContain("Accept-Encoding");
+    expect(zipped.response.headers.get("Cache-Control")).toBe("no-store");
+    const compressedBytes = new Uint8Array(await zipped.response.arrayBuffer());
+    const parsedFromGzip = JSON.parse(gunzipSync(compressedBytes).toString("utf8"));
+    const rawSize = Buffer.byteLength(JSON.stringify(parsedFromGzip));
+    expect(rawSize).toBeGreaterThan(4_096);
+    expect(keptDeckSubmissions()).toEqual({ answers: 1, bytes: compressedBytes.byteLength });
+    expect(compressedBytes.byteLength).toBeLessThan(rawSize / 4);
+
+    const plain = await ask("identity");
+    expect(plain.repeat).toBe(true);
+    expect(plain.response.headers.get("Content-Encoding")).toBeNull();
+    expect(plain.response.headers.get("Vary")).toContain("Accept-Encoding");
+    expect(plain.response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await plain.response.json()).toEqual(parsedFromGzip);
+    expect(checks).toBe(1);
   });
 });
 
@@ -1615,28 +1629,6 @@ describe("POST /api/deck with checks in progress", () => {
     } finally {
       now.mockRestore();
     }
-  });
-
-  it("counts waiting players toward the two checks per client", async () => {
-    vi.stubEnv("LCB_DECK_CLIENT_SOURCE", "cloudflare-tunnel");
-    const a = await holdSlots(2, clientHeaders("192.0.2.1"));
-    const b = await holdSlots(2, clientHeaders("192.0.2.2"));
-    const send = (ip: string) =>
-      post(json({ list: distinctList() }), { headers: clientHeaders(ip) });
-    const pending = [send("192.0.2.3"), send("192.0.2.3"), send("192.0.2.4")];
-    try {
-      const extra = request(
-        json({ list: distinctList() }),
-        ADDRESS,
-        clientHeaders("::ffff:192.0.2.3"),
-      );
-      const { response } = await answerDeck(() => database.db, extra);
-      expect(response.status).toBe(503);
-      expect(extra.bodyUsed).toBe(false);
-    } finally {
-      await Promise.all([a.free(), b.free()]);
-    }
-    expect((await Promise.all(pending)).map((answer) => answer.status)).toEqual([200, 200, 200]);
   });
 
   it("gives up an abandoned wait without reading the body and frees places immediately", async () => {

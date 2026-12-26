@@ -36,6 +36,16 @@ export function isPlainClick(event: {
   );
 }
 
+let warmed = false;
+/** Starts loading the card modal's own code once a player shows they may open a card. */
+export const warmModal = () => {
+  if (warmed) return;
+  warmed = true;
+  void import("../card-modal").catch(() => {
+    warmed = false;
+  });
+};
+
 /**
  * Opens the card modal over the page. Only the address changes, so the search behind it isn't run
  * again. The modal reads `fromResults` to know that closing can go back, and shows `picture` until
@@ -72,6 +82,8 @@ export function CardLink({
     <a
       href={href}
       data-card-link=""
+      onPointerEnter={delegated ? undefined : warmModal}
+      onFocus={delegated ? undefined : warmModal}
       onClick={onClick}
       // The link's ::after covers the result tile, so the whole tile opens the card.
       className="outline-none after:absolute after:-inset-px after:rounded-panel after:outline-offset-2 after:outline-border-strong focus-visible:after:outline-2"

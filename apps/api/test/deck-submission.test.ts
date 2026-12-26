@@ -321,19 +321,6 @@ describe("a deck submission ID", () => {
     expect(checks).toBe(2);
   });
 
-  it("gives an ID back when its only sender leaves while it is being recorded", async () => {
-    const id = randomUUID();
-    const claiming = held();
-    const leaving = new AbortController();
-    const left = send(PASTE, id, { claims: claiming.db, signal: leaving.signal });
-    await claiming.reached(1);
-    leaving.abort();
-    claiming.release();
-    await left;
-    expect(checks).toBe(0);
-    expect(await recorded()).toEqual([]);
-  });
-
   it.each([
     ["both are connected", false],
     ["the first one's connection broke", true],

@@ -58,6 +58,9 @@ class Box {
   get children() {
     return this.childNodes.filter(({ nodeType }) => nodeType === 1);
   }
+  get options() {
+    return this.children.filter(({ tagName }) => tagName === "OPTION");
+  }
   get firstChild(): Box | null {
     return this.childNodes[0] ?? null;
   }

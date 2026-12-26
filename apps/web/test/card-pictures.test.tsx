@@ -219,3 +219,36 @@ it("never loads it when the player's browser asks to save data", async () => {
   expect(names(page)).toContain("display/c");
   expect(loads).toEqual([]);
 });
+
+it("starts preloading immediately when prefetch arrives after the current picture decoded, without re-rendering the modal", async () => {
+  const loads: { src: string; fetchPriority?: string }[] = [];
+  vi.stubGlobal("navigator", { connection: undefined });
+  vi.stubGlobal(
+    "Image",
+    class {
+      src = "";
+      constructor() {
+        loads.push(this);
+      }
+    },
+  );
+  const page = await openCardOnce("/?card=bolt&printing=b", { strip: true });
+  page.asked[0]!.answer(card("b", ["a", "b", "c", "d"]));
+  await page.wait();
+  await arrive(page);
+
+  page.shown().onPrintingChange("c");
+  await page.wait(160);
+  page.asked[1]!.answer(card("c", ["c"]));
+  await page.wait(160);
+  // Current picture finishes decoding before prefetch d arrives.
+  await arrive(page);
+  expect(loads).toEqual([]);
+
+  const before = page.shown();
+  page.asked[2]!.answer(card("d", ["d"]));
+  await page.wait(200);
+  // Preload starts imperatively without triggering a new CardModal props object / re-render.
+  expect(loads).toEqual([{ src: urls("d").display, fetchPriority: "low" }]);
+  expect(page.shown()).toBe(before);
+});

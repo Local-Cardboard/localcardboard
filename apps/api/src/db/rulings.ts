@@ -1,4 +1,4 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { OddRecord } from "@/lib/odd-records";
 import { BRAKE_LIMITS, letThroughCounts, safetyBrake, type BrakeShare } from "@/lib/safety-brake";
 import { countChanged, rows, type Db } from "./query";
@@ -25,7 +25,8 @@ export async function applyRulings(
   flags: { allowMissing: boolean; oddRecords: readonly OddRecord[] },
 ): Promise<RulingChanges> {
   const staging = sql.identifier(RULING_STAGING.rulings.name);
-  const oddIds = JSON.stringify(flags.oddRecords.flatMap((odd) => (odd.id ? [odd.id] : [])));
+  const oddOracleIds = flags.oddRecords.flatMap((odd) => (odd.id ? [odd.id] : []));
+  const oddIds = JSON.stringify(oddOracleIds);
   const hasOddLine = sql`oracle_id IN (
     SELECT jsonb_array_elements_text(${oddIds}::text::jsonb)::uuid)`;
   // A line the file repeats is one ruling. A card with an odd line keeps what is stored, even
@@ -38,17 +39,32 @@ export async function applyRulings(
     GROUP BY oracle_id
     UNION ALL
     SELECT oracle_id, rulings FROM ${cardRulings} WHERE ${hasOddLine}`);
-  // Stored rulings are counted once each too, as older imports stored a repeated line twice.
-  const rulingsIn = (table: SQL) =>
-    sql`(SELECT count(*)::int FROM (
-      SELECT DISTINCT oracle_id, ruling FROM ${table}, jsonb_array_elements(rulings) AS ruling
-    ) once)`;
+  // Stored rulings are counted once each, as older imports stored a repeated line twice.
+  // Staged rows from the file are already deduplicated by GROUP BY above; only cards kept
+  // from card_rulings due to an odd line can carry legacy duplicates.
+  const heldRulings = sql`(SELECT count(*)::int FROM (
+    SELECT DISTINCT oracle_id, ruling FROM ${cardRulings}, jsonb_array_elements(rulings) AS ruling
+  ) once)`;
+  const stagedRulings =
+    oddOracleIds.length === 0
+      ? sql`coalesce(sum(jsonb_array_length(rulings)), 0)::int`
+      : sql`coalesce(sum(jsonb_array_length(rulings)) FILTER (WHERE NOT ${hasOddLine}), 0)::int
+          + (SELECT count(*)::int FROM (
+              SELECT DISTINCT oracle_id, ruling
+              FROM scryfall_ruling_staged, jsonb_array_elements(rulings) AS ruling
+              WHERE ${hasOddLine}
+            ) odd_once)`;
   const [totals] = await rows<{ cards: number; stored: number; staged: number; held: number }>(
     tx,
-    sql`SELECT (SELECT count(*)::int FROM scryfall_ruling_staged) AS cards,
+    sql`SELECT staged_totals.cards,
           (SELECT count(*)::int FROM ${cardRulings}) AS stored,
-          ${rulingsIn(sql`scryfall_ruling_staged`)} AS staged,
-          ${rulingsIn(sql`${cardRulings}`)} AS held`,
+          staged_totals.staged,
+          ${heldRulings} AS held
+        FROM (
+          SELECT count(*)::int AS cards,
+            ${stagedRulings} AS staged
+          FROM scryfall_ruling_staged
+        ) staged_totals`,
   );
   const { cards, stored, staged, held } = totals!;
 

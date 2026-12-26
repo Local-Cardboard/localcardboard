@@ -6,6 +6,7 @@ import {
   isPlainClick,
   openCardLink,
   setShownCardNames,
+  warmModal,
 } from "../components/ui/card-modal/card-link";
 import { preloadContent } from "../components/ui/card-modal/load-content";
 import { ResultTile } from "../components/ui/result-tile";
@@ -57,7 +58,9 @@ export function ResultsGrid({
   const onIntent = (
     event: PointerEvent<HTMLDivElement> | FocusEvent<HTMLDivElement> | TouchEvent<HTMLDivElement>,
   ) => {
-    if (cardLinkFrom(event.target)) preloadContent();
+    if (!cardLinkFrom(event.target)) return;
+    warmModal();
+    preloadContent();
   };
 
   return (

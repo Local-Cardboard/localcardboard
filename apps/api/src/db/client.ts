@@ -36,7 +36,7 @@ const POOL_SIZES = {
   // The health route runs one set of checks at a time. Its own pool keeps a busy site
   // from reading as down.
   health: 1,
-  shops: 1,
+  shops: 4,
   // A pause must reach other processes even when both deck connections are busy.
   moxfield: 1,
   // Searches and suggestions read which generation is published before each lookup. In its own
@@ -123,6 +123,8 @@ export function connectForImport(): ImportDb {
       });
       try {
         await client.connect();
+        // Background import scans cross jit_above_cost; disable LLVM JIT defensively per session.
+        await client.query("SET jit = off");
         return await work(drizzlePg({ client }), copyRows(client));
       } catch (error) {
         if (disconnect && error instanceof DrizzleQueryError) throw disconnect;
