@@ -92,7 +92,7 @@ GitHub emails a failed run to whoever last edited that workflow's `cron` line, i
 - Billing rounds each job up to a whole minute, so keep each shard of Tests under 60 seconds. When one passes that, or one test file takes most of it, split the file or add a shard. The number of shards is in `ci.yml` and the [Weekly health report](../../.github/weekly_health.py).
 - The shards restore a built `lcb-search`. [Daemon cache](../../.github/workflows/daemon-cache.yml) saves one on `main` whenever the daemon's sources change, because a cache that a PR or the merge queue saves is out of every other PR's reach. The key is in that file and `ci.yml`. Change it in both.
 - Put every new checking job in the `needs` of the `CI` job, or its failure can't stop a merge.
-- When a test file takes over about 9 seconds in CI, add it to the [slow files](../../apps/api/test/slow-files-first.ts), which start first.
+- When a test file takes over about 5 seconds in CI, add it to the [slow files](../../apps/api/test/slow-files-first.ts), which start first.
 - When `bun audit` fails on `main`, in the merge queue or in the nightly run, run `bun audit fix` in a PR of its own.
 - Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
