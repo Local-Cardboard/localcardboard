@@ -126,6 +126,14 @@ beforeEach(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("the pre-push hook", () => {
+  it.each(["packages/contracts/package.json", ".gitignore"])(
+    "checks the whole repo for %s",
+    (file) => {
+      commit(file);
+      expect(commandsStartedByPush()).toEqual([...LINT_STEPS, TYPECHECK].sort());
+    },
+  );
+
   it("generates routes and checks the separate web project", () => {
     mkdirSync(join(checkout, "apps/web"), { recursive: true });
     writeFileSync(join(checkout, "apps/web/package.json"), "{}");
