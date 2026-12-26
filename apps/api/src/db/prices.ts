@@ -53,6 +53,8 @@ export async function applyPrices(
   const stagedPrices = sql.identifier(PRICE_STAGING.prices.name);
   const stagedIds = sql.identifier(PRICE_STAGING.identifiers.name);
   const withheld = await withholdAmbiguous(tx, options);
+  await tx.execute(sql`ANALYZE ${stagedIds}`);
+  await tx.execute(sql`ANALYZE ${stagedPrices}`);
   // One row per printing and finish. A multi-face printing has one MTGJSON ID
   // per face, each with the same TCGplayer price, so faces are grouped together.
   // `?` asks whether the printing's finishes, Scryfall's JSON list, include it.
@@ -68,6 +70,7 @@ export async function applyPrices(
     JOIN ${stagedIds} i ON i.uuid = p.uuid
     JOIN card_printing c ON c.scryfall_id = i.scryfall_id
     GROUP BY c.scryfall_id, p.finish`);
+  await tx.execute(sql`ANALYZE mtgjson_price_grouped`);
 
   const notInCatalogue = await count(
     tx,
@@ -120,25 +123,39 @@ export async function applyPrices(
           AND NOT EXISTS (SELECT 1 FROM card_price t WHERE ${match})
         RETURNING 1`,
   );
-  const skipped = [...options.skippedPrices, ...withheld].map(
-    ({ uuid, finish }) => sql`(${uuid}::uuid, ${finish}::text)`,
-  );
-  const skippedList = sql.join(skipped, sql`, `);
-  const notSkipped =
-    skipped.length === 0
-      ? sql``
-      : sql`AND NOT EXISTS (
-          SELECT 1 FROM ${stagedIds} i
-          WHERE i.scryfall_id = t.scryfall_id
-            AND (i.uuid, t.finish) IN (${skippedList}))`;
-  const keptFromBefore = await count(
-    tx,
-    sql`SELECT count(*) AS n FROM card_price t
-        WHERE t.provider = ${PROVIDER} AND NOT EXISTS (
-          SELECT 1 FROM mtgjson_price_grouped g
-          WHERE g.scryfall_id = t.scryfall_id AND g.finish = t.finish)
-        ${notSkipped}`,
-  );
+  const allSkipped = [...options.skippedPrices, ...withheld];
+  let keptFromBefore: number;
+  if (allSkipped.length === 0) {
+    keptFromBefore = await count(
+      tx,
+      sql`SELECT count(*) AS n FROM card_price t
+          WHERE t.provider = ${PROVIDER} AND NOT EXISTS (
+            SELECT 1 FROM mtgjson_price_grouped g
+            WHERE g.scryfall_id = t.scryfall_id AND g.finish = t.finish)`,
+    );
+  } else {
+    const uuidList = allSkipped.map(({ uuid }) => uuid).join(",");
+    const finishList = allSkipped.map(({ finish }) => finish).join(",");
+    const skippedUuids = `{${uuidList}}`;
+    const skippedFinishes = `{${finishList}}`;
+    keptFromBefore = await count(
+      tx,
+      sql`WITH skipped_keys AS MATERIALIZED (
+            SELECT DISTINCT i.scryfall_id, s.finish
+            FROM unnest(${skippedUuids}::text::uuid[], ${skippedFinishes}::text::text[])
+              AS s(uuid, finish)
+            JOIN ${stagedIds} i ON i.uuid = s.uuid
+          )
+          SELECT count(*) AS n FROM card_price t
+          WHERE t.provider = ${PROVIDER}
+            AND NOT EXISTS (
+              SELECT 1 FROM mtgjson_price_grouped g
+              WHERE g.scryfall_id = t.scryfall_id AND g.finish = t.finish)
+            AND NOT EXISTS (
+              SELECT 1 FROM skipped_keys s
+              WHERE s.scryfall_id = t.scryfall_id AND s.finish = t.finish)`,
+    );
+  }
 
   return {
     ...options.reading,

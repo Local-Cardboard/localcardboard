@@ -161,8 +161,10 @@ export async function saveSnapshot(
     ...cardFile?.summary(),
     ...letThroughCounts(brakeOverridden),
   };
-  await refreshCardNames(tx);
-  if (mergedChanges || setCodesUpdated > 0) return { counts, refresh: "full" };
+  if (mergedChanges || setCodesUpdated > 0) {
+    await refreshCardNames(tx);
+    return { counts, refresh: "full" };
+  }
   for (const { before, after } of compare) {
     const differences = await count(
       tx,

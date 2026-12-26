@@ -76,6 +76,7 @@ const shown = sql`${isShown} AND NOT ${extraPrinting}`;
 const flavor = flavorNameOf(cardPrinting);
 const cardFaces = sql`jsonb_array_elements(NULLIF(${cardPrinting.data}->'card_faces', 'null'::jsonb))`;
 const printedName = sql`${cardPrinting.data}->>'printed_name'`;
+const printedNamePresent = sql`${cardPrinting.presentFields} @> ARRAY['printed_name']::text[]`;
 const foldedPrinted = foldName(printedName);
 const foldedAlias = foldName(sql`alias`);
 const aliasMatched = nameAsMatched(sql`alias`);
@@ -104,11 +105,11 @@ const nameSources = sql`
     UNION
     SELECT ${cardKey}, face->>'flavor_name', ${KIND.flavorName}
     FROM ${cardPrinting}, ${cardFaces} AS face
-    WHERE ${shown} AND face->>'flavor_name' <> ''
+    WHERE ${shown} AND ${flavor.present} AND face->>'flavor_name' <> ''
     UNION
     SELECT ${cardKey}, ${printedName}, ${KIND.printedName}
     FROM ${cardPrinting}
-    WHERE ${shown} AND ${cardPrinting.lang} = 'en' AND ${printedName} <> ''
+    WHERE ${shown} AND ${printedNamePresent} AND ${cardPrinting.lang} = 'en' AND ${printedName} <> ''
       AND ${foldedPrinted} <> ${cardPrinting.foldedName}
   ), folded_other_name AS (
     SELECT card_key, alias, row_kind, ${foldedAlias} AS folded FROM other_name
