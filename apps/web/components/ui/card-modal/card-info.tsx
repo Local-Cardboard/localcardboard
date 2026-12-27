@@ -1,15 +1,15 @@
 "use client";
 
 import type { Finish } from "@localcardboard/contracts";
-import { Fragment, memo, type ReactNode, useEffect, useRef, useState } from "react";
-import { Button } from "../button";
+import { Fragment, memo, type ReactNode, useState } from "react";
 import { NoPrice } from "../shop-prices";
 import { useCardFace, useCardSelection, useCardShops } from "./context";
+import { CopyButtons } from "./copy";
+import { Caret } from "./icon";
 import { plural } from "./listings";
+import { useDesktop } from "./use-media";
 
 export const textLink = "underline underline-offset-4 hover:decoration-2";
-/** Keeps every label's width, so nothing moves when one replaces another. */
-const swap = "grid *:invisible *:col-start-1 *:row-start-1 *:data-shown:visible";
 
 /** Rules text with each {symbol} as its letters. */
 function Symbols({ text }: { text: string }) {
@@ -143,15 +143,6 @@ export const MarketPrices = memo(function MarketPrices() {
   );
 });
 
-export function Caret() {
-  return (
-    <span
-      aria-hidden="true"
-      className="mx-1 -mt-1 block size-2 shrink-0 rotate-45 border-r-[1.5px] border-b-[1.5px] border-current transition-[rotate] duration-feedback ease-feedback group-open/fold:mt-1 group-open/fold:rotate-225 motion-reduce:transition-none"
-    />
-  );
-}
-
 /** Mounts folded content only after the player first opens it. */
 export function Fold({ title, children }: { title: ReactNode; children: ReactNode }) {
   const [opened, setOpened] = useState(false);
@@ -213,33 +204,9 @@ const Legality = memo(function Legality() {
   );
 });
 
-function CopyButton({ label, text }: { label: string; text: () => string }) {
-  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = async () => {
-    clearTimeout(timer.current);
-    try {
-      await navigator.clipboard.writeText(text());
-      setState("done");
-    } catch {
-      setState("failed");
-    }
-    timer.current = setTimeout(() => setState("idle"), 2000);
-  };
-  return (
-    <Button variant="secondary" onClick={() => void copy()}>
-      <span className={swap} aria-live="polite">
-        <span data-shown={state === "idle" || undefined}>{label}</span>
-        <span data-shown={state === "done" || undefined}>Copied</span>
-        <span data-shown={state === "failed" || undefined}>Can’t copy</span>
-      </span>
-    </Button>
-  );
-}
-
 const Links = memo(function Links() {
-  const { details, selected, link } = useCardSelection();
+  const { details, selected } = useCardSelection();
+  const desktop = useDesktop();
   const { name } = details.card;
   const elsewhere = [
     selected && {
@@ -250,10 +217,7 @@ const Links = memo(function Links() {
   ].filter((one) => one !== undefined);
   return (
     <div className="grid gap-3">
-      <div className="flex flex-wrap gap-2">
-        <CopyButton label="Copy name" text={() => name} />
-        <CopyButton label="Copy link" text={() => new URL(link, location.origin).href} />
-      </div>
+      {!desktop && <CopyButtons />}
       <p className="flex flex-wrap gap-x-4">
         {elsewhere.map(({ site, href }) => (
           <a

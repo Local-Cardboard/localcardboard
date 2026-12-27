@@ -4,13 +4,15 @@ import { Dialog } from "@base-ui/react/dialog";
 import { memo } from "react";
 import { CardText, ManaCost, MarketPrices } from "./card-info";
 import { type CardDetails, type CardModalProps, CardProvider } from "./context";
+import { CopyMenu } from "./copy";
 import { body, column, Header } from "./frame";
-import { Printings, useMedia } from "./printings";
+import { Printings } from "./printings";
 import { Shops } from "./shops";
+import { useDesktop } from "./use-media";
 
 const Details = memo(function Details() {
   // Shops fit beside the cards first, and the list needs more room still.
-  const shopsBeside = useMedia("(min-width: 64rem)");
+  const shopsBeside = useDesktop();
   return (
     <div className={body}>
       <Printings>
@@ -27,6 +29,7 @@ const Details = memo(function Details() {
 
 /** The card modal once its card is here. It loads after the page, through `load-content.ts`. */
 export function Content(props: CardModalProps & { details: CardDetails }) {
+  const desktop = useDesktop();
   return (
     <CardProvider {...props}>
       <Header>
@@ -34,6 +37,7 @@ export function Content(props: CardModalProps & { details: CardDetails }) {
           {props.details.card.name}
         </Dialog.Title>
         <ManaCost />
+        {desktop && <CopyMenu />}
       </Header>
       <Details />
     </CardProvider>

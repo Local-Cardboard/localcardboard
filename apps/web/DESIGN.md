@@ -128,7 +128,7 @@ The wordmark is `components/ui/logo.tsx`. It takes the color of the text around 
 - **surface-raised**: Anything that sits above the page or takes typing.
   - Use: Result tiles, fields, menus and the card modal.
 - **surface-raised-hover**: `surface-raised` under the pointer.
-  - Use: Hovered secondary buttons.
+  - Use: Hovered secondary and quiet buttons.
 - **surface-sunken**: An empty space, or a control that can't be used yet.
   - Use: Card image placeholders and disabled buttons.
 - **surface-shops**: Anything a shop reports. Cream in light mode and a warm gray in dark mode, so it never competes with card images.
@@ -232,6 +232,12 @@ It also checks this file and the `.meta.ts` files against the site: tokens that 
 
 Button and the card modal start from shadcn/ui and use Base UI for behavior. After `npx shadcn add`, swap its colors, sizes and `dark:` classes for the roles above. Import `cn` from `lib/utils.ts` instead of the `cn` package. The package doesn't know our names, so it takes `text-title` for a color and drops it. Add new type, radius, shadow and motion names to `lib/utils.ts`. `cn` adds 27 KB to a page, so use it only where a caller's class must replace one of the component's own. Button takes layout classes only and joins them without it.
 
+### Button
+
+- **primary**: The page's main action, once per view.
+- **secondary**: Outlined. Any other action.
+- **quiet**: No outline, and no fill until the pointer is over it. For the card modal on wide windows, where many buttons share the space with the card and its prices.
+
 ### Card modal
 
 `CardModal` is a row of large card images to swipe or step through. The middle one is the selected printing, and its shops and prices follow once the row comes to rest.
@@ -240,6 +246,7 @@ Button and the card modal start from shadcn/ui and use Base UI for behavior. Aft
 - **Shops.** From 64rem, they sit to the right of the card and start at the top. On narrower windows, they come below it.
 - **Bar.** The previous and next buttons and the set stay in view while the page scrolls.
 - **One choice.** Swiping, the list, the arrows and the arrow keys all choose the same printing. It changes 120ms after a swipe rests, so shops don't load for every card that passes.
+- **Buttons.** From 64rem, they are quiet. The filters and sort share one line, and the line below says how the shops are sorted. One copy icon beside the card's name opens **Copy name** and **Copy link**. On narrower windows, buttons keep their outlines, sort is the phone's own list, and the copy buttons sit below the rules text. A message's own button, such as **Try again**, is outlined at every width.
 - **Sizes.** Cards are 124px wide on phones and 150px from 48rem. The selected one grows 1.5, 1.45 and 1.6 times on phones, from 48rem and from 64rem. The window is 760px tall below its header from 64rem, so it doesn't resize between printings.
 - **Loading.** The result tile's card image shows where the card will be until the large one is there, and stays if that one fails. On phones, the card lands lower when its mana cost needs a line of its own.
 - **Missing prices.** Result tiles and the card modal show a muted `$—` where the price would be. Screen readers hear “Price unknown”. If neither the printing nor any shop has the chosen finish, the card modal says the printing doesn’t come in it.
@@ -252,3 +259,13 @@ The maintainer chose this on December 22, 2026 from working prototypes. These we
 - **A strip of small cards above the details.** It was tall, and half the printings had no shops.
 - **A strip of only the printings in shops.** It hid the rest.
 - **The lowest price or the set name under each card.** The bar already names the set, and the player API gives a lowest price only for the selected printing.
+
+The maintainer chose the buttons for wide windows on December 27, 2026, also from working prototypes. Narrow windows are still to be decided. These were turned down:
+
+- **Outlines on every button.** They all had the same weight, so none stood out.
+- **Soft gray pills,** and **related buttons joined in one outline.**
+- **Every filter as a chip.** They pushed shops down.
+- **Everything in one Filter and sort menu.**
+- **Buttons that stay gray until the pointer comes near.** Gray can look disabled.
+- **Filters as a sentence to edit,** and **as full-width rows.** The sentence moved with every choice, and the rows were tall.
+- **Two copy icons side by side,** in the corner with Close, or each on what it copies.

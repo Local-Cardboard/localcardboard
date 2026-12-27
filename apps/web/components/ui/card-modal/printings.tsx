@@ -13,12 +13,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { Button } from "../button";
 import { Credit, SetLine, shopCount } from "./card-info";
 import { type ModalPrinting, useCardFace, useCardSelection, useCardShops } from "./context";
+import { Icon } from "./icon";
 import { label as nameOf, plural } from "./listings";
+import { useDesktop, useMedia } from "./use-media";
 
 const image = "col-start-1 row-start-1 aspect-63/88 w-full rounded-card-image object-contain";
 const flip =
@@ -53,18 +54,6 @@ function windowFromScroll(
     start: Math.max(0, firstVisible - overscan),
     end: Math.min(count, firstVisible + visible + overscan),
   };
-}
-
-export function useMedia(query: string) {
-  return useSyncExternalStore(
-    (changed) => {
-      const media = matchMedia(query);
-      media.addEventListener("change", changed);
-      return () => media.removeEventListener("change", changed);
-    },
-    () => matchMedia(query).matches,
-    () => false,
-  );
 }
 
 /** A plain thumbnail for unselected slides and the printing list, without context or state hooks. */
@@ -203,6 +192,7 @@ const label = (one: ModalPrinting) => `${one.setCode.toUpperCase()} #${one.colle
 /** Loads more printings as it comes into view. Pressing it works too, such as after a failure. */
 function More({ className }: { className: string }) {
   const { more, onMore, printings } = useCardSelection();
+  const desktop = useDesktop();
   const box = useRef<HTMLDivElement>(null);
   const load = useEffectEvent(() => onMore?.());
   useEffect(() => {
@@ -218,7 +208,7 @@ function More({ className }: { className: string }) {
   if (!more) return null;
   return (
     <div ref={box} className={className}>
-      <Button variant="secondary" onClick={onMore}>
+      <Button variant={desktop ? "quiet" : "secondary"} onClick={onMore}>
         Show more
       </Button>
     </div>
@@ -772,11 +762,42 @@ function Switch({ view, onChange }: { view: View; onChange: (view: View) => void
 /** Isolated so flipping a double-faced card doesn't re-render the printings strip or list. */
 function TurnOverButton() {
   const { hasBack, turn } = useCardFace();
+  const desktop = useDesktop();
   if (!hasBack) return null;
   return (
-    <Button variant="secondary" onClick={turn}>
+    <Button variant={desktop ? "quiet" : "secondary"} onClick={turn}>
       Turn over
     </Button>
+  );
+}
+
+/** Stays in view while the page scrolls, with the set between the two steps. */
+function Bar({ step, first, last }: { step: (by: number) => void; first: boolean; last: boolean }) {
+  const desktop = useDesktop();
+  const back = { "aria-label": "Previous printing", disabled: first, onClick: () => step(-1) };
+  const forward = { "aria-label": "Next printing", disabled: last, onClick: () => step(1) };
+  return (
+    <div className="sticky top-0 z-1 grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 border-y border-border bg-surface-raised px-4 py-3 md:px-6">
+      {desktop ? (
+        <Button variant="quiet" className="-ms-3 w-11" {...back}>
+          <Icon name="back" />
+        </Button>
+      ) : (
+        <Button variant="secondary" {...back}>
+          <span aria-hidden="true">←</span>
+        </Button>
+      )}
+      <SetLine />
+      {desktop ? (
+        <Button variant="quiet" className="-me-3 w-11" {...forward}>
+          <Icon name="forward" />
+        </Button>
+      ) : (
+        <Button variant="secondary" {...forward}>
+          <span aria-hidden="true">→</span>
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -844,25 +865,7 @@ export const Printings = memo(function Printings({ children }: { children: React
           <Credit />
           <TurnOverButton />
         </div>
-        <div className="sticky top-0 z-1 grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 border-y border-border bg-surface-raised px-4 py-3 md:px-6">
-          <Button
-            variant="secondary"
-            aria-label="Previous printing"
-            disabled={at <= 0}
-            onClick={() => step(-1)}
-          >
-            <span aria-hidden="true">←</span>
-          </Button>
-          <SetLine />
-          <Button
-            variant="secondary"
-            aria-label="Next printing"
-            disabled={at === printings.length - 1 && !more}
-            onClick={() => step(1)}
-          >
-            <span aria-hidden="true">→</span>
-          </Button>
-        </div>
+        <Bar step={step} first={at <= 0} last={at === printings.length - 1 && !more} />
         {children}
       </div>
     </>

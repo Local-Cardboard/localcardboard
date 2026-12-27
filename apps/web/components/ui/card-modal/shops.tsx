@@ -6,8 +6,9 @@ import type { PrintingShop, StockCoverage, StockLine } from "@localcardboard/con
 import { memo, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../button";
 import { NoPrice } from "../shop-prices";
-import { Caret, Fold, textLink } from "./card-info";
+import { Fold, textLink } from "./card-info";
 import { type ShopContact, useCardContacts, useCardSelection, useCardShops } from "./context";
+import { Caret, Icon } from "./icon";
 import {
   age,
   type FilterName,
@@ -19,23 +20,38 @@ import {
   summary,
 } from "./listings";
 import { area, Loading } from "./loading";
+import { item, popup } from "./menu";
+import { useDesktop } from "./use-media";
 
-const popup =
-  "max-w-[min(320px,calc(100vw-16px))] origin-(--transform-origin) rounded-control border border-border bg-surface-raised text-content-primary shadow-menu transition-[opacity,transform] duration-feedback ease-feedback data-ending-style:opacity-0 data-starting-style:opacity-0 motion-safe:data-ending-style:scale-97 motion-safe:data-starting-style:scale-97";
-const item =
-  "flex min-h-11 min-w-45 cursor-pointer items-center gap-2.5 px-3.5 outline-none select-none first:rounded-t-[7px] last:rounded-b-[7px] data-highlighted:bg-surface-raised-hover";
 const rule = "not-first:border-t not-first:border-content-on-shops/14";
 
 function FilterMenu({ name, title }: { name: FilterName; title: string }) {
   const { options, filters, toggle } = useCardShops();
+  const desktop = useDesktop();
   const count = filters[name].length;
   if (options[name].length === 0) return null;
   return (
     <Menu.Root>
-      <Menu.Trigger render={<Button variant="secondary" />}>
-        {title}
-        {count > 0 && <span className="ms-2 tabular-nums">({count})</span>}
-      </Menu.Trigger>
+      {desktop ? (
+        // The number takes the arrow's place, so four of these still fit on one line.
+        <Menu.Trigger render={<Button variant="quiet" />}>
+          {count > 0 ? (
+            <span className="tabular-nums">
+              {title} ({count})
+            </span>
+          ) : (
+            <>
+              {title}
+              <Caret />
+            </>
+          )}
+        </Menu.Trigger>
+      ) : (
+        <Menu.Trigger render={<Button variant="secondary" />}>
+          {title}
+          {count > 0 && <span className="ms-2 tabular-nums">({count})</span>}
+        </Menu.Trigger>
+      )}
       <Menu.Portal>
         <Menu.Positioner sideOffset={4} align="start">
           <Menu.Popup className={popup}>
@@ -63,75 +79,142 @@ function FilterMenu({ name, title }: { name: FilterName; title: string }) {
   );
 }
 
-const Toolbar = memo(function Toolbar() {
+const Filters = () => (
+  <>
+    <FilterMenu name="finish" title="Finish" />
+    <FilterMenu name="condition" title="Condition" />
+    <FilterMenu name="language" title="Language" />
+  </>
+);
+
+function useSorts(): Record<Sort, string> {
   const { current } = useCardSelection();
-  const { filters, filtering, toggle, clear, sort, setSort, shops } = useCardShops();
-  const id = useId();
   const near = current?.shops.some(({ distanceMiles }) => distanceMiles !== undefined);
-  const sorts: Record<Sort, string> = {
-    shop: near ? "Distance" : "Shop name",
-    price: "Price",
-    freshness: "Freshness",
-  };
+  return { shop: near ? "Distance" : "Shop name", price: "Price", freshness: "Freshness" };
+}
+
+/** The phone's own list of choices. */
+function SortSelect() {
+  const { sort, setSort } = useCardShops();
+  const sorts = useSorts();
+  const id = useId();
+  return (
+    <div className="flex items-center gap-2">
+      <label htmlFor={id} className="text-label text-content-tertiary">
+        Sort
+      </label>
+      <div className="relative">
+        <select
+          id={id}
+          value={sort}
+          onChange={(event) => setSort(SORTS.find((one) => one === event.target.value) ?? "shop")}
+          className="h-11 appearance-none rounded-control border border-border-strong bg-surface-raised ps-3 pe-10"
+        >
+          {SORTS.map((one) => (
+            <option key={one} value={one}>
+              {sorts[one]}
+            </option>
+          ))}
+        </select>
+        <span className="pointer-events-none absolute end-3 top-4.5">
+          <Caret />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function SortMenu() {
+  const { sort, setSort } = useCardShops();
+  const sorts = useSorts();
+  const name = `Sort, now by ${sorts[sort].toLowerCase()}`;
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        render={<Button variant="quiet" aria-label={name} title="Sort" className="ms-auto w-11" />}
+      >
+        <Icon name="sort" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner sideOffset={4} align="end">
+          <Menu.Popup className={popup}>
+            <Menu.RadioGroup value={sort} onValueChange={setSort}>
+              {SORTS.map((one) => (
+                <Menu.RadioItem key={one} value={one} closeOnClick className={item}>
+                  <span
+                    aria-hidden="true"
+                    className="grid size-4.5 place-content-center rounded-full border border-border-strong"
+                  >
+                    <Menu.RadioItemIndicator className="block size-2 rounded-full bg-content-primary" />
+                  </span>
+                  {sorts[one]}
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioGroup>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** What's switched on, each with a way to switch it off. */
+function ChosenFilters() {
+  const { filters, filtering, toggle, clear } = useCardShops();
+  if (!filtering) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {(["finish", "condition", "language"] as const).flatMap((name) =>
+        filters[name].map((value) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => toggle(name, value)}
+            className="relative inline-flex h-9 cursor-pointer items-center gap-2 rounded-control bg-surface-sunken px-3 before:absolute before:inset-x-0 before:-inset-y-1 hover:bg-border"
+          >
+            <span className="sr-only">Remove filter </span>
+            <span className="inline-block first-letter:uppercase">{label(name, value)}</span>
+            <span aria-hidden="true">×</span>
+          </button>
+        )),
+      )}
+      <button type="button" onClick={clear} className={`min-h-11 cursor-pointer px-1 ${textLink}`}>
+        Clear all
+      </button>
+    </div>
+  );
+}
+
+const Toolbar = memo(function Toolbar() {
+  const { sort, shops } = useCardShops();
+  const sorts = useSorts();
+  const desktop = useDesktop();
+  const count = shops.length === 0 ? "No shops" : plural(shops.length, "shop");
+  if (desktop) {
+    return (
+      <div className="grid gap-1">
+        <div className="-mx-3 flex flex-wrap items-center">
+          <Filters />
+          <SortMenu />
+        </div>
+        <ChosenFilters />
+        <p className="text-label text-content-tertiary">
+          <span role="status">{count}</span>
+          {shops.length > 0 && `, by ${sorts[sort].toLowerCase()}`}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <FilterMenu name="finish" title="Finish" />
-        <FilterMenu name="condition" title="Condition" />
-        <FilterMenu name="language" title="Language" />
+        <Filters />
       </div>
       <div className="flex items-center justify-between gap-3">
-        <p role="status">{shops.length === 0 ? "No shops" : plural(shops.length, "shop")}</p>
-        <div className="flex items-center gap-2">
-          <label htmlFor={id} className="text-label text-content-tertiary">
-            Sort
-          </label>
-          <div className="relative">
-            <select
-              id={id}
-              value={sort}
-              onChange={(event) =>
-                setSort(SORTS.find((one) => one === event.target.value) ?? "shop")
-              }
-              className="h-11 appearance-none rounded-control border border-border-strong bg-surface-raised ps-3 pe-10"
-            >
-              {SORTS.map((one) => (
-                <option key={one} value={one}>
-                  {sorts[one]}
-                </option>
-              ))}
-            </select>
-            <span className="pointer-events-none absolute end-3 top-4.5">
-              <Caret />
-            </span>
-          </div>
-        </div>
+        <p role="status">{count}</p>
+        <SortSelect />
       </div>
-      {filtering && (
-        <div className="flex flex-wrap items-center gap-2">
-          {(["finish", "condition", "language"] as const).flatMap((name) =>
-            filters[name].map((value) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => toggle(name, value)}
-                className="relative inline-flex h-9 cursor-pointer items-center gap-2 rounded-control bg-surface-sunken px-3 before:absolute before:inset-x-0 before:-inset-y-1 hover:bg-border"
-              >
-                <span className="sr-only">Remove filter </span>
-                <span className="inline-block first-letter:uppercase">{label(name, value)}</span>
-                <span aria-hidden="true">×</span>
-              </button>
-            )),
-          )}
-          <button
-            type="button"
-            onClick={clear}
-            className={`min-h-11 cursor-pointer px-1 ${textLink}`}
-          >
-            Clear all
-          </button>
-        </div>
-      )}
+      <ChosenFilters />
     </div>
   );
 });
