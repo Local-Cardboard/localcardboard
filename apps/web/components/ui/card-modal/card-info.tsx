@@ -4,10 +4,8 @@ import type { Finish } from "@localcardboard/contracts";
 import { Fragment, memo, type ReactNode, useState } from "react";
 import { NoPrice } from "../shop-prices";
 import { useCardFace, useCardSelection, useCardShops } from "./context";
-import { CopyButtons } from "./copy";
 import { Caret } from "./icon";
 import { label as nameOf, plural } from "./listings";
-import { useDesktop } from "./use-media";
 
 export const textLink = "underline underline-offset-4 hover:decoration-2";
 
@@ -53,7 +51,7 @@ export const Credit = memo(function Credit() {
   );
 });
 
-export const SetLine = memo(function SetLine({ wide }: { wide?: boolean }) {
+export const SetLine = memo(function SetLine() {
   const { current, selected, status } = useCardSelection();
   const printing = current?.printing;
   const label = selected && `${selected.setCode.toUpperCase()} #${selected.collectorNumber}`;
@@ -63,13 +61,12 @@ export const SetLine = memo(function SetLine({ wide }: { wide?: boolean }) {
     label,
     printing?.rarity,
     selected?.releasedAt.slice(0, 4),
-    // Narrow windows say it in the list of printings.
-    wide && selected && selected.language !== "en" && nameOf("language", selected.language),
+    selected && selected.language !== "en" && nameOf("language", selected.language),
     printing?.finishes.join(", "),
   ].filter(Boolean);
   return (
-    <div className={`min-w-0 ${wide ? "" : "text-center"}`} aria-live="polite" aria-atomic="true">
-      <h3 className={wide ? "font-semibold" : "text-heading"}>
+    <div className="min-w-0" aria-live="polite" aria-atomic="true">
+      <h3 className="font-semibold">
         {printing ? (printing.setName ?? printing.setCode.toUpperCase()) : waiting}
       </h3>
       <p className="text-label text-content-tertiary">{facts.join(" · ")}</p>
@@ -198,22 +195,8 @@ export function LegalityList({
 export const shownFormats = (legalities: Partial<Record<string, string>>) =>
   FORMATS.filter((format) => legalities[format]);
 
-const Legality = memo(function Legality() {
-  const { legalities } = useCardSelection().details.printing;
-  const formats = shownFormats(legalities);
-  if (formats.length === 0) return null;
-  return (
-    <div className="border-t border-border">
-      <Fold title={<span className="grow">Format legality</span>}>
-        <LegalityList formats={formats} legalities={legalities} className="grid gap-1 pb-3" />
-      </Fold>
-    </div>
-  );
-});
-
 export const Links = memo(function Links() {
   const { details, selected } = useCardSelection();
-  const desktop = useDesktop();
   const { name } = details.card;
   const elsewhere = [
     selected && {
@@ -223,23 +206,20 @@ export const Links = memo(function Links() {
     { site: "EDHREC", href: `https://edhrec.com/route/?${new URLSearchParams({ cc: name })}` },
   ].filter((one) => one !== undefined);
   return (
-    <div className="grid gap-3">
-      {!desktop && <CopyButtons />}
-      <p className="flex flex-wrap gap-x-4">
-        {elsewhere.map(({ site, href }) => (
-          <a
-            key={site}
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-            className={`inline-flex min-h-11 items-center ${textLink}`}
-          >
-            {site}
-            <span className="sr-only"> (new tab)</span>
-          </a>
-        ))}
-      </p>
-    </div>
+    <p className="flex flex-wrap gap-x-4">
+      {elsewhere.map(({ site, href }) => (
+        <a
+          key={site}
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className={`inline-flex min-h-11 items-center ${textLink}`}
+        >
+          {site}
+          <span className="sr-only"> (new tab)</span>
+        </a>
+      ))}
+    </p>
   );
 });
 
@@ -280,17 +260,6 @@ export const RulesText = memo(function RulesText() {
         );
       })}
     </>
-  );
-});
-
-/** On narrow windows, the rules text, always open, then what players need less often. */
-export const CardText = memo(function CardText() {
-  return (
-    <div className="grid min-w-0 content-start gap-4">
-      <RulesText />
-      <Legality />
-      <Links />
-    </div>
   );
 });
 

@@ -6,7 +6,6 @@ import {
   CardProvider,
   type ModalPrinting,
 } from "../components/ui/card-modal/context";
-import { PrintingTiles } from "../components/ui/card-modal/printing-tiles";
 import { Printings } from "../components/ui/card-modal/printings";
 import { draw, found, openCardOnce } from "./tiny-browser";
 
@@ -52,7 +51,7 @@ function makePrintings(count: number): {
 
 async function mountPrintings(
   count: number,
-  { initial = "p-0", more = false, onMore = () => {}, tiles = false } = {},
+  { initial = "p-0", more = false, onMore = () => {} } = {},
 ) {
   const { printings, detailsFor } = makePrintings(count);
   let choose!: (id: string) => void;
@@ -72,27 +71,13 @@ async function mountPrintings(
       onRetry: () => {},
       onPrintingChange: setPrinting,
       onClose: () => {},
-      children: createElement(tiles ? PrintingTiles : Printings),
+      children: createElement(Printings),
     });
   }
   const drawn = await draw(createElement(Harness));
-  const radioGroups = () =>
-    drawn.page.all().filter((one) => one.getAttribute("role") === "radiogroup");
-  if (!tiles) {
-    // The list opens over the strip, so both are there.
-    const [, showList] = radioGroups()[0]!
-      .all()
-      .filter(({ tagName }) => tagName === "INPUT");
-    showList!.props.onChange!();
-    await drawn.wait();
-  }
-  const strip = () => radioGroups()[1]!;
-  const list = () => radioGroups()[2]!;
   return {
     ...drawn,
-    list,
-    strip,
-    tiles: () => radioGroups()[0]!,
+    tiles: () => drawn.page.all().find((one) => one.getAttribute("role") === "radiogroup")!,
     choose: async (id: string) => {
       choose(id);
       await drawn.wait();
@@ -101,72 +86,8 @@ async function mountPrintings(
   };
 }
 
-it("caps live DOM and img elements on an 880-printing card and keeps the selected printing mounted, focused, and scrolled into view across window boundaries", async () => {
-  const view = await mountPrintings(880);
-  try {
-    const countImgs = () => view.page.all().filter(({ tagName }) => tagName === "IMG").length;
-    const countDom = () => view.page.all().length;
-
-    // Initial mount stays well bounded even with both PrintingList and Slide strip visible.
-    expect(countImgs()).toBeLessThanOrEqual(45);
-    expect(countDom()).toBeLessThan(450);
-
-    // Stepping across a window boundary keeps the chosen printing mounted and scrolled into view.
-    for (const index of [5, 15, 250, 500, 879]) {
-      await view.choose(`p-${index}`);
-      expect(countImgs()).toBeLessThanOrEqual(45);
-      const listChecked = view.list().querySelector(":checked");
-      const stripChecked = view.strip().querySelector(":checked");
-      expect(listChecked).not.toBeNull();
-      expect(stripChecked).not.toBeNull();
-      expect(listChecked?.getAttribute("aria-posinset")).toBe(String(index + 1));
-      expect(listChecked?.getAttribute("aria-setsize")).toBe("880");
-      expect(stripChecked?.getAttribute("aria-posinset")).toBe(String(index + 1));
-      expect(stripChecked?.getAttribute("aria-setsize")).toBe("880");
-      expect(listChecked?.closest("label")?.scrolledIntoView).toBeGreaterThan(0);
-      expect(view.strip().scrollLeft).toBe(index * 100);
-    }
-
-    // Keyboard Home / End / wrap-around move across distant windows and move focus to the checked radio.
-    const press = async (target: ReturnType<typeof view.list>, key: string) => {
-      let prevented = false;
-      (
-        target.props.onKeyDown as unknown as (event: {
-          key: string;
-          preventDefault: () => void;
-        }) => void
-      )({
-        key,
-        preventDefault: () => {
-          prevented = true;
-        },
-      });
-      await view.wait();
-      return prevented;
-    };
-
-    expect(await press(view.list(), "Home")).toBe(true);
-    expect(view.selected()).toBe("p-0");
-    expect(document.activeElement).toBe(view.list().querySelector(":checked"));
-
-    expect(await press(view.list(), "ArrowUp")).toBe(true);
-    expect(view.selected()).toBe("p-879");
-    expect(document.activeElement).toBe(view.list().querySelector(":checked"));
-
-    expect(await press(view.strip(), "ArrowRight")).toBe(true);
-    expect(view.selected()).toBe("p-0");
-    expect(document.activeElement).toBe(view.strip().querySelector(":checked"));
-
-    expect(await press(view.strip(), "End")).toBe(true);
-    expect(view.selected()).toBe("p-879");
-    expect(document.activeElement).toBe(view.strip().querySelector(":checked"));
-  } finally {
-    await view.close();
-  }
-});
-
 it("draws only the tiles near the ones on screen, and keeps the selected one there and focused", async () => {
-  const view = await mountPrintings(880, { tiles: true });
+  const view = await mountPrintings(880);
   try {
     const tiles = () =>
       view
@@ -194,6 +115,16 @@ it("draws only the tiles near the ones on screen, and keeps the selected one the
     expect(await press("End")).toBe(true);
     expect(view.selected()).toBe("p-879");
     expect(document.activeElement).toBe(checked());
+    // The chosen tile comes back after scrolling away from it.
+    view.tiles().scrollLeft = 0;
+    (view.tiles().props.onScroll as unknown as (event: { currentTarget: unknown }) => void)({
+      currentTarget: view.tiles(),
+    });
+    await view.wait();
+    expect(checked()).toBeNull();
+    expect(await press("End")).toBe(true);
+    expect(checked()?.getAttribute("aria-posinset")).toBe("880");
+    expect(document.activeElement).toBe(checked());
     // The browser moves between the tiles that are drawn.
     expect(await press("ArrowLeft")).toBe(false);
   } finally {
@@ -202,7 +133,7 @@ it("draws only the tiles near the ones on screen, and keeps the selected one the
 });
 
 it("keeps the chosen tile drawn when scrolls that change nothing come before the choice", async () => {
-  const view = await mountPrintings(880, { tiles: true });
+  const view = await mountPrintings(880);
   try {
     // React ranks an update by the browser event it comes from, so a key press can go first.
     const during = (type: string, act: () => unknown) => {
@@ -238,9 +169,44 @@ it("keeps the chosen tile drawn when scrolls that change nothing come before the
   }
 });
 
+it("draws the first tile again after a scroll away from it, a jump to the end and back", async () => {
+  const view = await mountPrintings(880);
+  try {
+    view.tiles().scrollLeft = 40 * 100;
+    (view.tiles().props.onScroll as unknown as (event: { currentTarget: unknown }) => void)({
+      currentTarget: view.tiles(),
+    });
+    await view.wait();
+    expect(view.tiles().querySelector(":checked")).toBeNull();
+    for (const index of [879, 0]) {
+      await view.choose(`p-${index}`);
+      const checked = view.tiles().querySelector(":checked");
+      expect(checked?.getAttribute("aria-posinset")).toBe(String(index + 1));
+    }
+  } finally {
+    await view.close();
+  }
+});
+
+it("loads more once the end of a long row is on screen", async () => {
+  const onMore = vi.fn();
+  const view = await mountPrintings(60, { more: true, onMore });
+  try {
+    expect(onMore).not.toHaveBeenCalled();
+    view.tiles().scrollLeft = 56 * 100;
+    (view.tiles().props.onScroll as unknown as (event: { currentTarget: unknown }) => void)({
+      currentTarget: view.tiles(),
+    });
+    await view.wait();
+    expect(onMore).toHaveBeenCalledTimes(1);
+  } finally {
+    await view.close();
+  }
+});
+
 it("steps through the tiles, and loads more before running out", async () => {
   const onMore = vi.fn();
-  const view = await mountPrintings(60, { tiles: true, more: true, onMore, initial: "p-57" });
+  const view = await mountPrintings(60, { more: true, onMore, initial: "p-57" });
   try {
     const button = (name: string) =>
       view.page.all().find((one) => one.getAttribute("aria-label") === name)!;
@@ -263,7 +229,7 @@ it("steps through the tiles, and loads more before running out", async () => {
 
 it("draws every tile of a small card, and no arrows when it has one printing", async () => {
   for (const count of [1, 16]) {
-    const view = await mountPrintings(count, { tiles: true });
+    const view = await mountPrintings(count);
     try {
       const all = view.page.all();
       expect(all.filter(({ tagName }) => tagName === "INPUT")).toHaveLength(count);
@@ -274,60 +240,10 @@ it("draws every tile of a small card, and no arrows when it has one printing", a
   }
 });
 
-it("triggers More pagination when scrolling near the end of windowed printings", async () => {
-  const onMore = vi.fn();
-  const view = await mountPrintings(60, { more: true, onMore });
-  try {
-    // At index 0, More is not mounted yet because the end of the list is off-window.
-    expect(onMore).not.toHaveBeenCalled();
-
-    // Scrolling the printing list near the end mounts More and triggers pagination.
-    view.list().scrollTop = 55 * 78;
-    view.list().props.onScroll!();
-    await view.wait();
-    expect(onMore).toHaveBeenCalledTimes(1);
-
-    // Swiping the strip near the end mounts its More trigger too.
-    view.strip().props.onTouchStart!();
-    view.strip().scrollLeft = 56 * 100;
-    view.strip().props.onScroll!();
-    await view.wait();
-    expect(onMore).toHaveBeenCalledTimes(2);
-  } finally {
-    await view.close();
-  }
-});
-
-it("renders small cards (1 to 16 printings) completely without windowing wrappers", async () => {
-  for (const count of [1, 16]) {
-    const view = await mountPrintings(count);
-    try {
-      const listRadios = view
-        .list()
-        .all()
-        .filter(({ tagName }) => tagName === "INPUT");
-      const stripRadios = view
-        .strip()
-        .all()
-        .filter(({ tagName }) => tagName === "INPUT");
-      expect(listRadios).toHaveLength(count);
-      expect(stripRadios).toHaveLength(count);
-      // No aria-setsize override or spacer custom properties needed when unwindowed.
-      expect(listRadios[0]!.getAttribute("aria-setsize")).toBeNull();
-      expect(view.strip().style.getPropertyValue("--before")).toBe("");
-      // 2 thumbnails per printing (list + strip) + 1 display image on the selected slide.
-      const imgs = view.page.all().filter(({ tagName }) => tagName === "IMG");
-      expect(imgs).toHaveLength(count * 2 + 1);
-    } finally {
-      await view.close();
-    }
-  }
-});
-
 it("keeps More IntersectionObservers connected across printing steps with unchanged summaries", async () => {
   let observations = 0;
   const ids = Array.from({ length: 10 }, (_, i) => `p-${i}`);
-  const page = await openCardOnce("/?card=bolt&printing=p-0", { strip: true });
+  const page = await openCardOnce("/?card=bolt&printing=p-0", { card: true });
   const OriginalIO = globalThis.IntersectionObserver;
   vi.stubGlobal(
     "IntersectionObserver",

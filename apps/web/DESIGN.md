@@ -236,41 +236,36 @@ Button and the card modal start from shadcn/ui and use Base UI for behavior. Aft
 
 - **primary**: The page's main action, once per view.
 - **secondary**: Outlined. Any other action.
-- **quiet**: No outline, and no fill until the pointer is over it. For the card modal on wide windows, where many buttons share the space with the card and its prices.
+- **quiet**: No outline, and no fill until it is hovered or pressed. For the card modal, where many buttons share the space with the card and its prices.
 
 ### Card modal
 
-`CardModal` has two layouts for the same card. Neither changes how a printing is chosen: swiping, the list, the tiles, the arrows and the arrow keys all choose the same one.
+In `CardModal`, one card leads at every width. The tiles, the arrows and the arrow keys all choose the same printing.
 
-From 64rem, one card leads:
-
-- **Card.** The selected printing's card image fills the left side at 340px wide, with its credit, **Turn over** and the Scryfall and EDHREC links below. The links are about the card, so they stay away from the price and shops.
-- **Printings.** A row of tiles heads the right side, next to **Close**. Each has a small card image, the set code and number, and how many shops have it. The row stops at the card, so it never spans the window. A card with one printing shows its tile without arrows.
+- **Printings.** A row of tiles next to **Close**. Each has a small card image, the set code and number, and how many shops have it. Arrows step through them from 48rem. Phones have no room for those, and the row scrolls by touch there. A card with one printing shows its tile without arrows.
+- **Card.** The selected printing's card image, with its credit, **Turn over** and the Scryfall and EDHREC links below. The links are about the card, so they stay away from the price and shops.
 - **Details.** The name, set and market price come next. Then the tabs **Shops**, **Notes & Rules** and **Format legality**, opening on shops. The tabs stay in view while the details scroll.
 - **Notes & Rules.** The card's rulings, oldest first, under who wrote them and the date, then the card's text. About a third of cards have no rulings, and the API can't tell none from not loaded. Those show only the card's text, and nothing says that a card has no rulings.
-- **Size.** The window is 1040 by 720px, so it doesn't resize between printings.
+- **Buttons.** They are quiet. One copy icon beside the card's name opens **Copy name** and **Copy link**. The line below the filters says how the shops are sorted. A message's own button, such as **Try again**, is outlined.
 
-Below 64rem, it is a row of large card images to swipe or step through. The middle one is the selected printing, and its shops and prices follow once the row comes to rest.
+The width decides only where these go:
 
-- **Printing list.** A **Cards | List** switch puts it in the cards' place, so nothing below moves.
-- **Bar.** The previous and next buttons and the set stay in view while the page scrolls. Shops come below it, then the card's text, legality and links.
-- **Swiping.** The printing changes 120ms after a swipe rests, so shops don't load for every card that passes.
-- **Sizes.** Cards are 124px wide on phones and 150px from 48rem. The selected one grows 1.5 and 1.45 times.
+- **From 64rem.** The card fills the left side at 340px wide. The tiles head the right side and stop at the card, so they never span the window. The sort icon shares the filters' line. The window is 1040 by 720px, so it doesn't resize between printings.
+- **Below 64rem.** Everything is in one column. The tiles and **Close** stay at the top while it scrolls, and the tabs stop under them. The card is 200px wide on phones and 260px from 48rem. The window is as tall as the screen and at most 640px wide. On phones, the sort icon sits beside the line that says how the shops are sorted, because the filters fill theirs.
 
 At every width:
 
-- **Buttons.** From 64rem, they are quiet. The filters and sort share one line, and the line below says how the shops are sorted. One copy icon beside the card's name opens **Copy name** and **Copy link**. On narrower windows, buttons keep their outlines, sort is the phone's own list, and the copy buttons sit below the rules text. A message's own button, such as **Try again**, is outlined at every width.
-- **Loading.** The result tile's card image shows where the card will be until the large one is there, and stays if that one fails. On phones, the card lands lower when its mana cost needs a line of its own.
+- **Loading.** The result tile's card image shows where the card will be until the large one is there, and stays if that one fails.
 - **Missing prices.** Result tiles and the card modal show a muted `$—` where the price would be. Screen readers hear “Price unknown”. If neither the printing nor any shop has the chosen finish, the card modal says the printing doesn’t come in it.
 
-The maintainer chose the narrow layout on December 22, 2026 from working prototypes, for every width at the time. These were turned down:
+The first layout, chosen on December 22, 2026, was a row of large card images to swipe through, with a list of printings behind a switch on narrow windows. The maintainer replaced it on December 27, first on wide windows and then on the rest, so both now share one design. These were turned down along the way:
 
 - **Prices in a table with the card beside them,** and **a panel at the side of the results.**
 - **Three open pages for card, printings and shops.** The middle one looked empty for cards with few printings.
 - **Details that unfold under the chosen printing's row.** The page moved with every choice.
-- **A strip of small cards above the details.** It was tall, and half the printings had no shops. The wide layout has since taken a shorter one that says how many shops have each printing.
+- **A strip of small cards above the details.** It was tall, and half the printings had no shops. The tiles are shorter and say how many shops have each printing.
 - **A strip of only the printings in shops.** It hid the rest.
-- **The lowest price or the set name under each card.** The bar already names the set, and the player API gives a lowest price only for the selected printing.
+- **The lowest price or the set name under each card.** The details already name the set, and the player API gives a lowest price only for the selected printing.
 
 The maintainer chose the wide layout on December 27, 2026, also from working prototypes. These were turned down:
 
@@ -280,7 +275,7 @@ The maintainer chose the wide layout on December 27, 2026, also from working pro
 - **The links beside the card's name.**
 - **Hiding Notes & Rules, or saying there are none,** for a card without rulings.
 
-The maintainer chose the buttons for wide windows the same day, also from working prototypes. Narrow windows are still to be decided. These were turned down:
+The maintainer chose the buttons the same day, also from working prototypes. These were turned down:
 
 - **Outlines on every button.** They all had the same weight, so none stood out.
 - **Soft gray pills,** and **related buttons joined in one outline.**

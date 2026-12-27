@@ -24,8 +24,8 @@ export const buttonMeta = {
       instead: '<Button variant="secondary">',
     },
     {
-      when: "Using quiet on narrow windows or a shop area",
-      why: "Phones have no pointer to bring out its fill, and that fill is gray, not cream.",
+      when: "Using quiet on a shop area",
+      why: "Its fill is gray, not cream.",
       instead: '<Button variant="secondary">',
     },
   ],

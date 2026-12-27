@@ -27,7 +27,8 @@ const card = (id: string, list: string[]) =>
   found(id, list, { images: [{ face: 0, name: "Bolt", urls: urls(id) }] });
 /** The pictures on the selected card, such as "grid/a", from the bottom up. */
 const pictures = (page: Page) =>
-  page.page
+  page
+    .card()
     .all()
     .filter(({ tagName }) => tagName === "IMG")
     .map(({ props }) => props as unknown as { src: string; className: string } & Handlers)
@@ -73,7 +74,7 @@ async function tap(image: { complete: boolean; naturalWidth: number }, delegated
   return pushState.mock.calls[0]![0];
 }
 
-const opened = (state: unknown) => openCardOnce("/?card=bolt&printing=a", { strip: true, state });
+const opened = (state: unknown) => openCardOnce("/?card=bolt&printing=a", { card: true, state });
 
 it("hands over the result tile's card image, unless it failed and would be asked for again", async () => {
   const picture = urls("a").grid;
@@ -126,7 +127,7 @@ it("keeps that image under the large one until that can be drawn, for its own pr
   expect(page.shown().picture).toBeUndefined();
   page.asked[1]!.answer(card("b", ["b"]));
   await page.wait(200);
-  expect(names(page)).toEqual(["thumb/a", "thumb/b", "display/b"]);
+  expect(names(page)).toEqual(["thumb/b", "display/b"]);
   // Going back and forward opens b from this entry.
   expect(page.history.state).toEqual({ fromResults: true });
 });
@@ -178,7 +179,7 @@ async function stepped(connection?: { saveData: boolean }) {
       }
     },
   );
-  const page = await openCardOnce("/?card=bolt&printing=b", { strip: true });
+  const page = await openCardOnce("/?card=bolt&printing=b", { card: true });
   page.asked[0]!.answer(card("b", ["a", "b", "c", "d"]));
   await page.wait();
   await arrive(page);
@@ -227,7 +228,8 @@ it("prioritizes the front card image and holds off on the back face until it dra
   await page.wait();
 
   const imgProps = () =>
-    page.page
+    page
+      .card()
       .all()
       .filter(({ tagName }) => tagName === "IMG")
       .map(({ props }) => props as unknown as { src: string; fetchPriority?: string } & Handlers);
@@ -289,7 +291,7 @@ it("starts preloading immediately when prefetch arrives after the current pictur
       }
     },
   );
-  const page = await openCardOnce("/?card=bolt&printing=b", { strip: true });
+  const page = await openCardOnce("/?card=bolt&printing=b", { card: true });
   page.asked[0]!.answer(card("b", ["a", "b", "c", "d"]));
   await page.wait();
   await arrive(page);

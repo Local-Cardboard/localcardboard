@@ -47,26 +47,6 @@ function useTexts() {
   };
 }
 
-function CopyButton({ label, text }: { label: string; text: () => string }) {
-  const { state, copy } = useCopy(text);
-  return (
-    <Button variant="secondary" onClick={copy}>
-      <Label state={state}>{label}</Label>
-    </Button>
-  );
-}
-
-/** On narrow windows, below the rules text. */
-export const CopyButtons = memo(function CopyButtons() {
-  const { name, link } = useTexts();
-  return (
-    <div className="flex flex-wrap gap-2">
-      <CopyButton label="Copy name" text={name} />
-      <CopyButton label="Copy link" text={link} />
-    </div>
-  );
-});
-
 function CopyItem({
   icon,
   label,
@@ -86,7 +66,7 @@ function CopyItem({
   );
 }
 
-/** On wide windows, beside the card's name. */
+/** Beside the card's name. */
 export const CopyMenu = memo(function CopyMenu() {
   const { name, link } = useTexts();
   return (

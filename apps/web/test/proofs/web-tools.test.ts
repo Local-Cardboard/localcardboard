@@ -64,7 +64,7 @@ function read(props: CardModalProps & { details: CardDetails }) {
 describe("an open card", () => {
   // A card with printings a and b on its first page and c on its second. From three addresses,
   // every order of up to `steps` things a player or the API can do: choose a printing in the
-  // strip or with a missing one's button, ask for more, try again, and answer or drop any request,
+  // tiles or with a missing one's button, ask for more, try again, and answer or drop any request,
   // also in the moment between a choice and React drawing it.
   type Page = Awaited<ReturnType<typeof openCard>>;
   /** What the API has said: the printings that are missing, and whether the last page came. */

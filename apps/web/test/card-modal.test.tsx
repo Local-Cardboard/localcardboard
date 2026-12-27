@@ -3,7 +3,7 @@ import { Profiler } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { sampleCard, sampleContacts } from "../app/card-details/samples";
-import { CardText, ManaCost, MarketPrices } from "../components/ui/card-modal/card-info";
+import { ManaCost, MarketPrices, RulesText } from "../components/ui/card-modal/card-info";
 import {
   type CardDetails,
   type CardModalProps,
@@ -17,10 +17,10 @@ import {
   NO_FILTERS,
   summary,
 } from "../components/ui/card-modal/listings";
-import { Printings } from "../components/ui/card-modal/printings";
+import { SelectedCard } from "../components/ui/card-modal/picture";
 import { Shops } from "../components/ui/card-modal/shops";
 import { askApi } from "./ask-api";
-import { draw, found, openCardOnce } from "./tiny-browser";
+import { draw } from "./tiny-browser";
 
 beforeEach(() => vi.stubGlobal("localStorage", { getItem: () => null }));
 
@@ -299,8 +299,8 @@ it("isolates double-faced card flips and shop contact updates from unrelated sub
     >
       <TurnBridge />
       <ManaCost />
-      <Printings />
-      <CardText />
+      <SelectedCard />
+      <RulesText />
       <Profiler
         id="market"
         onRender={() => {
@@ -331,35 +331,4 @@ it("isolates double-faced card flips and shop contact updates from unrelated sub
   // Neither Shops nor MarketPrices subscribes to CardFaceContext, so neither re-renders on flip.
   expect(shopsRenders).toBe(1);
   expect(marketRenders).toBe(1);
-});
-
-it("resolves scroll settle in O(1) layout reads across many printings", async () => {
-  const ids = Array.from({ length: 144 }, (_, i) => `p-${i}`);
-  const page = await openCardOnce("/?card=bolt&printing=p-0", { strip: true });
-  page.asked[0]!.answer(found("p-0", ids));
-  await page.wait();
-
-  const strip = page.strip();
-  let offsetLeftReads = 0;
-  const proto = Object.getPrototypeOf(strip) as Record<string, unknown>;
-  const desc = Object.getOwnPropertyDescriptor(proto, "offsetLeft")!;
-  Object.defineProperty(proto, "offsetLeft", {
-    configurable: true,
-    get() {
-      offsetLeftReads++;
-      return desc.get!.call(this);
-    },
-  });
-  onTestFinished(() => {
-    Object.defineProperty(proto, "offsetLeft", desc);
-  });
-
-  strip.props.onTouchStart!();
-  strip.scrollLeft = 72 * strip.clientWidth;
-  offsetLeftReads = 0;
-  strip.props.onScroll!();
-  await page.wait(120);
-
-  expect(page.shown().printing).toBe("p-72");
-  expect(offsetLeftReads).toBeLessThanOrEqual(8);
 });

@@ -105,22 +105,19 @@ describe("the printing a player chose", () => {
   });
 
   // React stops the last request only after it has drawn the new choice.
-  it("stays chosen when the last one's reply arrives as they swipe on", async () => {
-    const page = await openCardOnce("/?card=bolt&printing=a", { strip: true });
+  it("stays chosen when the last one's reply arrives as they choose another", async () => {
+    const page = await openCardOnce("/?card=bolt&printing=a", { card: true });
     page.asked[0]!.answer(found("a", ["a", "b", "c"]));
     await page.wait();
     page.shown().onPrintingChange("b");
     await page.wait(80);
 
-    const strip = page.strip();
-    strip.props.onTouchStart!();
-    strip.scrollLeft = strip.children[2]!.offsetLeft;
-    strip.props.onScroll!();
-    vi.advanceTimersByTime(120);
+    const tiles = page.page.all().filter(({ tagName }) => tagName === "INPUT");
+    tiles[2]!.props.onChange!();
     page.asked.at(-1)!.answer(found("b", ["b"]));
     await page.wait(400);
-    const middle = page.shown().printings[strip.scrollLeft / strip.clientWidth]!.scryfallId;
-    expect({ middle, chosen: page.shown().printing }).toEqual({ middle: "c", chosen: "c" });
+    expect(page.shown().printing).toBe("c");
+    expect(tiles.map(({ checked }) => checked)).toEqual([false, false, true]);
     expect(page.asked.at(-1)!.printing).toBe("c");
   });
 
@@ -219,7 +216,7 @@ describe("the printing a player chose", () => {
 
 // Stock moves printings between pages, so a page can hold only ones already in the list.
 it("loads on through a page of printings already in the list", async () => {
-  const page = await openCardOnce("/?card=bolt&printing=a", { strip: true });
+  const page = await openCardOnce("/?card=bolt&printing=a", { card: true });
   page.asked[0]!.answer(found("a", ["a", "b"], { nextCursor: "b" }));
   await page.wait();
   page.asked[1]!.answer(found("a", ["a"], { nextCursor: "a" }));

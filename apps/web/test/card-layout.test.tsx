@@ -3,9 +3,13 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { sampleCard } from "../app/card-details/samples";
-import { type CardDetails, CardProvider } from "../components/ui/card-modal/context";
+import {
+  type CardDetails,
+  type CardModalProps,
+  CardProvider,
+} from "../components/ui/card-modal/context";
 import { Notes } from "../components/ui/card-modal/notes";
-import { Wide } from "../components/ui/card-modal/wide";
+import { Content } from "../components/ui/card-modal/content";
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => null });
@@ -17,21 +21,25 @@ function sample(card: string): CardDetails {
   return reply.details;
 }
 
-function markup(details: CardDetails, content: ReactNode, printing?: string) {
+function markup(details: CardDetails, content?: ReactNode, printing?: string) {
+  const props: CardModalProps = {
+    printings: details.printings,
+    printing: printing ?? details.printing.scryfallId,
+    status: printing ? "failed" : "ready",
+    link: "/",
+    onRetry: () => {},
+    onPrintingChange: () => {},
+    onClose: () => {},
+  };
   return renderToStaticMarkup(
     <Dialog.Root open>
-      <CardProvider
-        details={details}
-        printings={details.printings}
-        printing={printing ?? details.printing.scryfallId}
-        status={printing ? "failed" : "ready"}
-        link="/"
-        onRetry={() => {}}
-        onPrintingChange={() => {}}
-        onClose={() => {}}
-      >
-        {content}
-      </CardProvider>
+      {content ? (
+        <CardProvider {...props} details={details}>
+          {content}
+        </CardProvider>
+      ) : (
+        <Content {...props} details={details} />
+      )}
     </Dialog.Root>,
   );
 }
@@ -55,7 +63,7 @@ it("shows only the card's text without rulings, as it can't know that there are 
 });
 
 it("opens on the shops, with the links and every tab in view", () => {
-  const text = read(markup(sample("bolt"), <Wide />));
+  const text = read(markup(sample("bolt")));
   expect(text).toMatch(/Wizards of the Coast.*Scryfall.*EDHREC.*Lightning Bolt/);
   expect(text).toMatch(/Market price, nonfoil.*Shops Notes &amp; Rules Format legality/);
   expect(text).toContain("Lantern Games");
@@ -64,7 +72,7 @@ it("opens on the shops, with the links and every tab in view", () => {
 
 it("says that a printing didn't load, without an empty price box", () => {
   const details = sample("bolt");
-  const html = markup(details, <Wide />, details.printings[1]!.scryfallId);
+  const html = markup(details, undefined, details.printings[1]!.scryfallId);
   expect(read(html)).toContain("Printing details unavailable");
   expect(read(html)).toContain("This printing didn’t load");
   expect(read(html)).not.toContain("Market price");

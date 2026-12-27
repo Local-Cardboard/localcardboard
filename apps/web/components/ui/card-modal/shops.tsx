@@ -21,37 +21,28 @@ import {
 } from "./listings";
 import { area, Loading } from "./loading";
 import { item, popup } from "./menu";
-import { useDesktop } from "./use-media";
 
 const rule = "not-first:border-t not-first:border-content-on-shops/14";
 
 function FilterMenu({ name, title }: { name: FilterName; title: string }) {
   const { options, filters, toggle } = useCardShops();
-  const desktop = useDesktop();
   const count = filters[name].length;
   if (options[name].length === 0) return null;
   return (
     <Menu.Root>
-      {desktop ? (
-        // The number takes the arrow's place, so four of these still fit on one line.
-        <Menu.Trigger render={<Button variant="quiet" />}>
-          {count > 0 ? (
-            <span className="tabular-nums">
-              {title} ({count})
-            </span>
-          ) : (
-            <>
-              {title}
-              <Caret />
-            </>
-          )}
-        </Menu.Trigger>
-      ) : (
-        <Menu.Trigger render={<Button variant="secondary" />}>
-          {title}
-          {count > 0 && <span className="ms-2 tabular-nums">({count})</span>}
-        </Menu.Trigger>
-      )}
+      {/* The number takes the arrow's place, so these still fit on one line. */}
+      <Menu.Trigger render={<Button variant="quiet" />}>
+        {count > 0 ? (
+          <span className="tabular-nums">
+            {title} ({count})
+          </span>
+        ) : (
+          <>
+            {title}
+            <Caret />
+          </>
+        )}
+      </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner sideOffset={4} align="start">
           <Menu.Popup className={popup}>
@@ -93,37 +84,7 @@ function useSorts(): Record<Sort, string> {
   return { shop: near ? "Distance" : "Shop name", price: "Price", freshness: "Freshness" };
 }
 
-/** The phone's own list of choices. */
-function SortSelect() {
-  const { sort, setSort } = useCardShops();
-  const sorts = useSorts();
-  const id = useId();
-  return (
-    <div className="flex items-center gap-2">
-      <label htmlFor={id} className="text-label text-content-tertiary">
-        Sort
-      </label>
-      <div className="relative">
-        <select
-          id={id}
-          value={sort}
-          onChange={(event) => setSort(SORTS.find((one) => one === event.target.value) ?? "shop")}
-          className="h-11 appearance-none rounded-control border border-border-strong bg-surface-raised ps-3 pe-10"
-        >
-          {SORTS.map((one) => (
-            <option key={one} value={one}>
-              {sorts[one]}
-            </option>
-          ))}
-        </select>
-        <span className="pointer-events-none absolute end-3 top-4.5">
-          <Caret />
-        </span>
-      </div>
-    </div>
-  );
-}
-
+/** Phones have no room for it beside the filters, so it goes last, beside how the shops are sorted. */
 function SortMenu() {
   const { sort, setSort } = useCardShops();
   const sorts = useSorts();
@@ -131,7 +92,14 @@ function SortMenu() {
   return (
     <Menu.Root>
       <Menu.Trigger
-        render={<Button variant="quiet" aria-label={name} title="Sort" className="ms-auto w-11" />}
+        render={
+          <Button
+            variant="quiet"
+            aria-label={name}
+            title="Sort"
+            className="-me-3 w-11 max-md:order-last"
+          />
+        }
       >
         <Icon name="sort" />
       </Menu.Trigger>
@@ -188,33 +156,20 @@ function ChosenFilters() {
 const Toolbar = memo(function Toolbar() {
   const { sort, shops } = useCardShops();
   const sorts = useSorts();
-  const desktop = useDesktop();
   const count = shops.length === 0 ? "No shops" : plural(shops.length, "shop");
-  if (desktop) {
-    return (
-      <div className="grid gap-1">
-        <div className="-mx-3 flex flex-wrap items-center">
-          <Filters />
-          <SortMenu />
-        </div>
-        <ChosenFilters />
-        <p className="text-label text-content-tertiary">
-          <span role="status">{count}</span>
-          {shops.length > 0 && `, by ${sorts[sort].toLowerCase()}`}
-        </p>
-      </div>
-    );
-  }
   return (
-    <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-y-1">
+      <div className="-ms-3 flex flex-wrap items-center max-md:col-span-2 max-md:-me-3">
         <Filters />
       </div>
-      <div className="flex items-center justify-between gap-3">
-        <p role="status">{count}</p>
-        <SortSelect />
+      <SortMenu />
+      <div className="col-span-2 empty:hidden">
+        <ChosenFilters />
       </div>
-      <ChosenFilters />
+      <p className="text-label text-content-tertiary md:col-span-2">
+        <span role="status">{count}</span>
+        {shops.length > 0 && `, by ${sorts[sort].toLowerCase()}`}
+      </p>
     </div>
   );
 });

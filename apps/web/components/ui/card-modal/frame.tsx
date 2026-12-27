@@ -3,23 +3,13 @@
 import { Dialog } from "@base-ui/react/dialog";
 import type { ReactNode } from "react";
 import { Button } from "../button";
-import { useDesktop } from "./use-media";
 
-/** Below 64rem, everything is in one column that scrolls. */
-export const body = "min-h-0 overflow-y-auto overscroll-contain scroll-pt-22";
-/** Tall enough for the bar to stay stuck, so Next doesn't move when a printing has fewer shops or a longer credit. */
-export const column = "grid min-h-[calc(100dvh-130px)] min-w-0 content-start gap-4 p-4 md:p-6";
+/** The large card image. Beside its details from 64rem, and above them on narrower windows. */
+export const cardWidth = "w-50 md:w-65 lg:w-85";
 
 function Close({ className }: { className: string }) {
-  const desktop = useDesktop();
   return (
-    <Dialog.Close
-      render={
-        desktop ? <Button variant="quiet" className={className} /> : <Button variant="secondary" />
-      }
-    >
-      Close
-    </Dialog.Close>
+    <Dialog.Close render={<Button variant="quiet" className={className} />}>Close</Dialog.Close>
   );
 }
 
@@ -40,33 +30,39 @@ export function Title({ children }: { children: ReactNode }) {
   );
 }
 
-/** The card's name in `Beside`, with what goes next to it. */
-export const NameRow = ({ children }: { children: ReactNode }) => (
-  <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{children}</div>
+/** The card's name and mana cost. A name of several lines keeps `action` beside it. */
+export const NameRow = ({ children, action }: { children: ReactNode; action?: ReactNode }) => (
+  <div className="flex items-start gap-3">
+    <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{children}</div>
+    {action}
+  </div>
 );
 
-/** From 64rem, the card on the left at full height, and its printings and details on the right. */
-export function Beside({
-  card,
+/**
+ * The printings and Close over the card and its details. Those are one column that scrolls under
+ * them, or side by side from 64rem, each scrolling on its own.
+ */
+export function Layout({
   printings,
+  card,
   children,
 }: {
-  card: ReactNode;
   printings?: ReactNode;
+  card: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <div className="grid min-h-0 grow grid-cols-[404px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
-      <div className="flex overflow-y-auto overscroll-contain px-8 py-4">
+    <div className="min-h-0 grow scroll-pt-19.5 overflow-y-auto overscroll-contain lg:grid lg:grid-cols-[404px_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:overflow-hidden">
+      <div className="sticky top-0 z-2 flex h-19.5 items-center gap-2 border-b border-border bg-surface-raised px-2 md:px-3 lg:static lg:col-start-2 lg:border-s">
+        {printings}
+        <Close className="ms-auto" />
+      </div>
+      <div className="flex px-4 pt-4 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:overflow-y-auto lg:overscroll-contain lg:px-8 lg:pb-4">
         {/* Unlike centering, auto margins keep the top in reach when a short window cuts this off. */}
         <div className="my-auto grid w-full justify-items-center">{card}</div>
       </div>
-      <div className="flex min-h-0 flex-col border-s border-border">
-        <div className="flex min-h-19.5 shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-          {printings}
-          <Close className="ms-auto" />
-        </div>
-        <div className="min-h-0 grow overflow-y-auto overscroll-contain">{children}</div>
+      <div className="border-border lg:col-start-2 lg:overflow-y-auto lg:overscroll-contain lg:border-s">
+        {children}
       </div>
     </div>
   );
