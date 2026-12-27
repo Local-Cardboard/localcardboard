@@ -123,9 +123,13 @@ function describeBriefly(text: string, result: SearchResult, ms: number): string
 interface SearchIo {
   withDb<T>(work: (db: Db) => Promise<T>): Promise<T>;
   print(text: string): void;
+  everyWordSearches?: () => string[];
 }
 
-export async function runSearchCommand(args: string[], { withDb, print }: SearchIo) {
+export async function runSearchCommand(
+  args: string[],
+  { withDb, print, everyWordSearches = everyWordSearch }: SearchIo,
+) {
   const { values, positionals } = parseArgs({
     args: commandArgs(args),
     allowPositionals: true,
@@ -151,7 +155,7 @@ export async function runSearchCommand(args: string[], { withDb, print }: Search
   const page = allPages ? 1 : Number(values.page);
   return withDb(async (db) => {
     if (values.each || values["every-word"]) {
-      const searches = values["every-word"] ? everyWordSearch() : texts;
+      const searches = values["every-word"] ? everyWordSearches() : texts;
       let slow = 0;
       let refused = 0;
       let noCards = 0;

@@ -1,5 +1,6 @@
 import { hash } from "node:crypto";
-import { asc, eq, isNotNull, sql } from "drizzle-orm";
+import { asc, eq, isNotNull, sql, type SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 import {
   cardKeyword,
@@ -9,6 +10,7 @@ import {
   digitalPrinting,
   importRun,
 } from "@/db/schema";
+import { rows, type Db } from "@/db/query";
 import { search } from "@/db/search/engine";
 import type { ImportDb, StagingRow } from "@/db/staging";
 import { findWrittenCards } from "@/db/written-cards";
@@ -16,7 +18,7 @@ import { userAgent, createHttpClient } from "@/lib/http-client";
 import { TYPE_CATALOGS } from "@/lib/scryfall/api";
 import { checkScryfall, importScryfall, type ImportOptions } from "@/lib/scryfall/import";
 import { processPrintingLine } from "@/lib/scryfall/printings";
-import { resetScryfall } from "./db";
+import { hasRealPostgres, resetScryfall } from "./db";
 import { dayAfter, expectPublication, withTestDatabase } from "./import-helpers";
 import {
   fakeScryfall,
@@ -1423,4 +1425,66 @@ describe("incremental printing hashes", () => {
     expect(next.staged.scryfall_changed_printings).toEqual([]);
     expect(next.outcome.counts.printings).toEqual(nothing);
   });
+
+  // Freshly migrated databases run ANALYZE on empty tables (recording relpages = 0,
+  // reltuples = 0). Without enable_nestloop = off around INSERT ... WHERE NOT EXISTS,
+  // Postgres picks a Nested Loop Anti Join whose inner Seq Scan rescans every page
+  // inserted so far for each staged row (O(N^2)).
+  it.runIf(hasRealPostgres)(
+    "avoids a Nested Loop plan when inserting into empty analyzed tables",
+    async () => {
+      await database.db.execute(sql`ANALYZE card_printing`);
+      await database.db.execute(sql`ANALYZE card_set`);
+
+      const dialect = new PgDialect();
+      const plans: Record<string, string> = {};
+      let enableNestloopAtEnd = "";
+
+      const explainInserts = (target: Db): Db =>
+        new Proxy(target, {
+          get(obj, prop, receiver) {
+            if (prop === "transaction") {
+              return (work: (tx: Db) => Promise<unknown>, config?: unknown) =>
+                obj.transaction(async (tx) => {
+                  const result = await work(explainInserts(tx));
+                  const [setting] = await rows<{ enable_nestloop: string }>(
+                    tx,
+                    sql`SHOW enable_nestloop`,
+                  );
+                  enableNestloopAtEnd = setting?.enable_nestloop ?? "";
+                  return result;
+                }, config as never);
+            }
+            if (prop === "execute") {
+              return async (query: SQL) => {
+                const text = dialect.sqlToQuery(query).sql;
+                const match = /\bINSERT INTO (card_printing|card_set) \(data\)/.exec(text);
+                if (match) {
+                  const table = match[1]!;
+                  const explained = await obj.execute(sql.raw(`EXPLAIN (FORMAT JSON) ${text}`));
+                  plans[table] = JSON.stringify(explained);
+                }
+                return obj.execute(query);
+              };
+            }
+            const value = Reflect.get(obj, prop, receiver);
+            return typeof value === "function" ? value.bind(obj) : value;
+          },
+        });
+
+      const watched: ImportDb = {
+        withSession(work) {
+          return database.db.withSession((db, stage) => work(explainInserts(db), stage));
+        },
+      };
+
+      const outcome = await importScryfall({ db: watched, client: clientFor(fakeScryfall()) });
+      if (outcome.status === "failed") throw new Error(outcome.error);
+      expect(plans.card_printing).toBeDefined();
+      expect(plans.card_set).toBeDefined();
+      expect(plans.card_printing).not.toContain('"Node Type":"Nested Loop"');
+      expect(plans.card_set).not.toContain('"Node Type":"Nested Loop"');
+      expect(enableNestloopAtEnd).toBe("on");
+    },
+  );
 });
