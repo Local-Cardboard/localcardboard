@@ -813,7 +813,9 @@ export const Printings = memo(function Printings({ children }: { children: React
           </p>
           {!listBeside && <Switch view={view} onChange={setView} />}
         </div>
-        {/* The strip keeps its space under the list, so nothing below moves when you switch. */}
+        {/* The strip keeps its space under the list, so nothing below moves when you switch. Slides
+            that aren’t drawn leave their space as margins. As padding, they would widen the strip
+            past the window, with nothing left to swipe. */}
         <div className="relative">
           <div
             {...strip}
@@ -821,7 +823,7 @@ export const Printings = memo(function Printings({ children }: { children: React
             aria-labelledby={`${name}-label`}
             inert={listed}
             style={stripStyle}
-            className="relative flex snap-x snap-mandatory gap-(--gap) overflow-x-auto overflow-y-hidden overscroll-x-contain ps-[calc(50%-var(--slide)/2+var(--before,0)*(var(--slide)+var(--gap)))] pe-[calc(50%-var(--slide)/2+var(--after,0)*(var(--slide)+var(--gap)))] pt-[calc(var(--reach)+8px)] pb-3 [scrollbar-width:none] [--gap:2.75rem] [--grow:1.5] [--reach:calc(var(--slide)*88/63*(var(--grow)-1)/2)] [--slide:124px] inert:invisible md:[--gap:3.25rem] md:[--grow:1.45] md:[--slide:150px] lg:[--gap:3.75rem] lg:[--grow:1.6]"
+            className="relative flex snap-x snap-mandatory gap-(--gap) overflow-x-auto overflow-y-hidden overscroll-x-contain px-[calc(50%-var(--slide)/2)] *:first:ms-[calc(var(--before,0)*(var(--slide)+var(--gap)))] *:last:me-[calc(var(--after,0)*(var(--slide)+var(--gap)))] pt-[calc(var(--reach)+8px)] pb-3 [scrollbar-width:none] [--gap:2.75rem] [--grow:1.5] [--reach:calc(var(--slide)*88/63*(var(--grow)-1)/2)] [--slide:124px] inert:invisible md:[--gap:3.25rem] md:[--grow:1.45] md:[--slide:150px] lg:[--gap:3.75rem] lg:[--grow:1.6]"
           >
             {visibleSlides.map((one, offset) => (
               <Slide
