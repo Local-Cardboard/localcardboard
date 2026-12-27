@@ -143,15 +143,16 @@ finish_verification() (
 
 # A failed lookup must never make an active release look disposable.
 discard_release() {
-  local dir=$1 active app fallback=
+  local dir=$1 active app resolved fallback=
   [[ $dir == "$root"/release.???????? && ${dir#"$root/"} =~ ^release\.[a-zA-Z0-9]{8}$ ]] || return 0
   active=$(realpath -e current) || stop 'cannot identify the active release'
   if [[ -L previous ]]; then
     fallback=$(realpath -e previous) || stop 'cannot identify the rollback release'
   fi
   # A link to any folder in a release keeps all of it. -ef also finds one whose api/ has moved.
+  resolved=$(realpath -e "$dir") || stop 'cannot identify the release to discard'
   for app in "$active" "$fallback"; do
-    if [[ $app/ == "$(realpath -e "$dir")"/* || $app -ef $dir/api || $app -ef $dir/api/apps/api ]]; then
+    if [[ $app/ == "$resolved"/* || $app -ef $dir/api || $app -ef $dir/api/apps/api ]]; then
       return 0
     fi
   done

@@ -239,17 +239,17 @@ async function writeEach(deliveries: readonly Delivery[], kinds: readonly Second
       (n int, source text, at timestamptz, digest text) JOIN shop ON slug = 'shop-' || n`);
   await database.rows(sql`ANALYZE shop, stock_line, dropped_stock_line, stock_arrival`);
 
+  // Give each independent shop its own transaction here and in the digest proof.
+  // Otherwise thousands of staging table truncations pile up under savepoints.
   const wrong: unknown[] = [];
-  await database.db.transaction(async (tx) => {
-    for (const [n, { stock, delivery, second }] of writes.entries()) {
-      const wanted = after(stock, delivery) ? kindOf(stock, delivery) : "was written before";
-      const said = await writeShopStock(tx, stockOf(slug(n), delivery, second)).then(
-        ({ kind }) => kind,
-        (error: unknown) => errorMessage(error).replace(/^.*(was written before).*$/, "$1"),
-      );
-      if (said !== wanted) wrong.push({ stock, delivery, said });
-    }
-  });
+  for (const [n, { stock, delivery, second }] of writes.entries()) {
+    const wanted = after(stock, delivery) ? kindOf(stock, delivery) : "was written before";
+    const said = await writeShopStock(database.db, stockOf(slug(n), delivery, second)).then(
+      ({ kind }) => kind,
+      (error: unknown) => errorMessage(error).replace(/^.*(was written before).*$/, "$1"),
+    );
+    if (said !== wanted) wrong.push({ stock, delivery, said });
+  }
 
   // The rows each shop is left with.
   const left = await database.rows<{ listings: object[]; arrivals: object[] }>(sql`
@@ -527,11 +527,14 @@ describe("the digest of a delivery", () => {
       const lists = (full ? [0, 1, 2, 3] : [0, 1, 2]).flatMap(orders);
       const deliveries = [...alone, ...lists];
       await addShops(deliveries.length);
-      await database.db.transaction(async (tx) => {
-        for (const [n, lines] of deliveries.entries()) {
-          await writeShopStock(tx, { shop: `shop-${n}`, source: "a", arrivedAt: day(1), lines });
-        }
-      });
+      for (const [n, lines] of deliveries.entries()) {
+        await writeShopStock(database.db, {
+          shop: `shop-${n}`,
+          source: "a",
+          arrivedAt: day(1),
+          lines,
+        });
+      }
       const digests = () =>
         database.rows<{ digest: string; stored: string | null }>(sql`
         SELECT lines_digest AS digest, (

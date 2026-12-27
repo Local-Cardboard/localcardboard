@@ -591,6 +591,25 @@ mod tests {
     use crate::testing::{blank_sections, open};
 
     #[test]
+    fn back_references_repeat_text_without_rechecking_its_boundaries() {
+        let (card, stock) = blank_sections(1);
+        let (_dir, loaded) = open(card, stock);
+        let (card, stock) = (loaded.card_view(), loaded.stock());
+        let clock = || Clock::new(Duration::from_secs(60));
+        let q = Q::new(&loaded, &card, &stock, &json!({ "today": 0 }), clock()).unwrap();
+        for src in [
+            r"(?in)(^b)\1",
+            r"(?in)((?:\Ab))\1",
+            r"(?in)(\yb)\1",
+            r"(?in)(\m)b\1b",
+        ] {
+            let m = Matcher::read(&q, &json!({ "k": "re", "src": src })).unwrap();
+            assert_eq!(matches_raw(&mut clock(), &m, b"bb"), Ok(true), "{src}");
+            assert_eq!(matches_raw(&mut clock(), &m, b"ba"), Ok(false), "{src}");
+        }
+    }
+
+    #[test]
     fn a_searchs_patterns_share_a_budget_and_its_clock() {
         let (card, stock) = blank_sections(1);
         let (_dir, loaded) = open(card, stock);

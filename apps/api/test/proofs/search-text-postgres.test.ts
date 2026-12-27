@@ -83,9 +83,6 @@ beforeAll(async () => {
       shopPrice: price,
     })),
   );
-  if (gate.skip) return;
-  daemon = await startSearchDaemon(gate.requireBinary(), "lcb-proof-");
-  await verified(database, daemon.checkedGeneration());
 });
 
 afterEach(() => {
@@ -93,10 +90,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-afterAll(async () => {
-  await daemon?.stop();
-  await closeDaemonDatabase(database);
-});
+afterAll(() => closeDaemonDatabase(database));
+
+// Postgres-only proofs can outlast the daemon's idle limit between shuffled suites.
+function useDaemon() {
+  beforeAll(async () => {
+    daemon = await startSearchDaemon(gate.requireBinary(), "lcb-proof-");
+    await verified(database, daemon.checkedGeneration());
+  });
+  afterAll(async () => {
+    await daemon?.stop();
+    daemon = undefined;
+  });
+}
 
 const onPostgres = (text: string) => {
   vi.stubEnv("LCB_SEARCH_SOCKET", "");
@@ -319,6 +325,8 @@ describe("a pattern's brackets", () => {
   });
 
   describe.skipIf(gate.skip)("with a daemon", () => {
+    useDaemon();
+
     it("end where the daemon ends them", LONG, async () => {
       const patterns = patternsOf(full ? 5 : 3);
       const problems = new Map<string, string | null>();
@@ -442,6 +450,8 @@ describe("Postgres", () => {
 });
 
 describe.skipIf(gate.skip)("the search daemon", () => {
+  useDaemon();
+
   const built = (word: string) =>
     Object.entries(searchWords[word]!.values!).flatMap(([value, spec]) =>
       spec.built ? [value] : [],

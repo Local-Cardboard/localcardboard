@@ -508,7 +508,7 @@ fn translate_inner(
         out: String::with_capacity(chars.len() * 2),
         backtracking: false,
         hard: false,
-        lookarounds: 0,
+        constraints: 0,
         has_conditional_backref: false,
         has_positive_lookaround: false,
         has_nested_lookaround: false,
@@ -674,8 +674,8 @@ struct Group {
     in_quantifier: bool,
     /// True if this group contains any back reference or nested capture group.
     has_backref: bool,
-    /// True if this group contains any lookaround.
-    has_lookaround: bool,
+    /// A back reference repeats the text without repeating anchors, word boundaries or lookarounds.
+    has_constraint: bool,
     /// Finite set of fixed non-empty ASCII printable strings this group matches, if <= 32.
     finite: Option<Vec<String>>,
 }
@@ -1227,7 +1227,7 @@ struct Parser<'p> {
     out: String,
     backtracking: bool,
     hard: bool,
-    lookarounds: usize,
+    constraints: usize,
     has_conditional_backref: bool,
     has_positive_lookaround: bool,
     has_nested_lookaround: bool,
@@ -1466,6 +1466,7 @@ impl Parser<'_> {
                 names,
             } = atom
             else {
+                self.constraints += 1;
                 lead.constraint(&hint);
                 lits.push_atom(lit_atom, 1, 1);
                 finite = None;
@@ -1772,7 +1773,6 @@ impl Parser<'_> {
                 lookaround = true;
                 self.backtracking = true;
                 self.hard = true;
-                self.lookarounds += 1;
                 if self.around > 0 {
                     self.has_nested_lookaround = true;
                 }
@@ -1804,7 +1804,7 @@ impl Parser<'_> {
         let start = self.out.len();
         let own = self.groups.len();
         let br_before = self.back_references;
-        let la_before = self.lookarounds;
+        let constraints_before = self.constraints;
         if capture {
             self.groups.push(None);
         }
@@ -1874,7 +1874,7 @@ impl Parser<'_> {
         };
         if capture {
             let has_backref = self.back_references > br_before || self.groups.len() > inner;
-            let has_lookaround = self.lookarounds > la_before;
+            let has_constraint = self.constraints > constraints_before;
             self.groups[own] = Some(Group {
                 width,
                 holds: Holds::Text,
@@ -1885,7 +1885,7 @@ impl Parser<'_> {
                 named: false,
                 in_quantifier: false,
                 has_backref,
-                has_lookaround,
+                has_constraint,
                 finite,
             });
             return Ok((Atom::item(width), atom_req, LitAtom::Group(lits), None));
@@ -2077,7 +2077,7 @@ impl Parser<'_> {
             if !g.named {
                 continue;
             }
-            if g.holds != Holds::Text || g.in_quantifier || g.has_backref || g.has_lookaround {
+            if g.holds != Holds::Text || g.in_quantifier || g.has_backref || g.has_constraint {
                 return None;
             }
             let vals = g.finite.as_deref()?;
@@ -2154,62 +2154,16 @@ impl Parser<'_> {
     /// `(.|.)+\1xx?z` still hit `fancy_regex` / `BACKTRACK_LIMIT`).
     fn backref_prefilter(&self) -> Option<BackrefPrefilter> {
         if self.back_references == 0
-            || self.lookarounds > 0
+            || self.has_positive_lookaround
+            || !self.neg_lookarounds.is_empty()
             || self.has_conditional_backref
             || self.backref_spans.is_empty()
         {
             return None;
         }
         for g in self.groups.iter().flatten() {
-            if g.named && (g.in_quantifier || g.has_backref || g.has_lookaround) {
+            if g.named && (g.in_quantifier || g.has_backref || g.has_constraint) {
                 return None;
-            }
-        }
-        // Pre-linearize each referenced group's body (turning inner `(` into `(?:` and
-        // word constraints into linear `\b`).
-        let linearize = |range: std::ops::Range<usize>| -> String {
-            enum Edit {
-                Open(usize),
-                Word(std::ops::Range<usize>, &'static str),
-            }
-            let mut edits = Vec::new();
-            for g in self.groups.iter().flatten() {
-                if g.start > range.start && g.start < range.end {
-                    edits.push(Edit::Open(g.start));
-                }
-            }
-            for &(ref wr, lin) in &self.words {
-                if wr.start >= range.start && wr.end <= range.end {
-                    edits.push(Edit::Word(wr.clone(), lin));
-                }
-            }
-            edits.sort_unstable_by_key(|e| match e {
-                Edit::Open(at) => *at,
-                Edit::Word(r, _) => r.start,
-            });
-            let mut buf = String::with_capacity(range.len() + 16);
-            let mut at = range.start;
-            for edit in edits {
-                match edit {
-                    Edit::Open(pos) => {
-                        buf.push_str(&self.out[at..pos]);
-                        buf.push_str("?:");
-                        at = pos;
-                    }
-                    Edit::Word(wr, lin) => {
-                        buf.push_str(&self.out[at..wr.start]);
-                        buf.push_str(lin);
-                        at = wr.end;
-                    }
-                }
-            }
-            buf.push_str(&self.out[at..range.end]);
-            buf
-        };
-        let mut group_bodies: Vec<Option<String>> = vec![None; self.groups.len()];
-        for (idx, g) in self.groups.iter().enumerate() {
-            if let Some(g) = g.as_ref().filter(|g| g.named) {
-                group_bodies[idx] = Some(linearize(g.start..g.end));
             }
         }
         enum TopEdit<'a> {
@@ -2225,7 +2179,10 @@ impl Parser<'_> {
             edits.push(TopEdit::Word(wr.clone(), lin));
         }
         for br in &self.backref_spans {
-            let body = group_bodies[br.group].as_deref()?;
+            // The checks above exclude nested captures and constraints, so the body
+            // needs no edits before it can stand in for the captured text.
+            let group = self.groups[br.group].as_ref()?;
+            let body = &self.out[group.start..group.end];
             edits.push(TopEdit::Backref(br.out.clone(), body));
         }
         edits.sort_unstable_by_key(|e| match e {
