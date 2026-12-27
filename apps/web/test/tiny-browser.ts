@@ -25,7 +25,7 @@ vi.mock("../components/ui/card-modal", () => ({
     shown = props;
     const { details } = props;
     if (!withStrip || !details) return null;
-    const children = createElement(Printings, { children: null });
+    const children = createElement(Printings);
     return createElement(CardProvider, { ...props, details, children });
   },
 }));
@@ -298,13 +298,11 @@ export async function openCard(
   {
     strip = false,
     state = null as unknown,
-    wide = false,
     initialCard,
     initialContacts,
   }: {
     strip?: boolean;
     state?: unknown;
-    wide?: boolean;
     initialCard?: Parameters<typeof OpenCard>[0]["initialCard"];
     initialContacts?: Parameters<typeof OpenCard>[0]["initialContacts"];
   } = {},
@@ -350,7 +348,6 @@ export async function openCard(
   const replace = vi.fn<(address: string) => void>();
   const mode = location.searchParams.get("mode") === "mock" ? "mock" : "live";
   const page = createElement(OpenCard, { mode, initialCard, initialContacts });
-  const quiet = { addEventListener() {}, removeEventListener() {} };
   const drawn = await draw(
     createElement(
       AppRouterContext,
@@ -361,12 +358,6 @@ export async function openCard(
       location,
       history,
       fetch,
-      ...(wide && {
-        matchMedia: (query: string) => ({
-          matches: query.includes("80rem") || query.includes("64rem"),
-          ...quiet,
-        }),
-      }),
     },
   );
   return {

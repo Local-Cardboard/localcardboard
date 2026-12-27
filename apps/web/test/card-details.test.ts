@@ -54,7 +54,7 @@ function found() {
       { ...face, oracleId: "oracle-1", illustrationId: "illus-1", image },
       { ...face, oracleId: "oracle-2", illustrationId: "illus-2", image: null },
     ],
-    rulings: [{ source: "wotc", publishedAt: "2024-01-01", comment: "Long ruling text" }],
+    rulings: [{ source: "wotc", publishedAt: "2024-01-01", text: "It can target {R}." }],
     shops: [{ ...shop, goPath: "/api/go?shop=lantern&from=card&printing=one" }],
     printings: [
       { ...summary, setSymbol: SYMBOL, thumbnail: "/i/t.webp?v=2", listings: [listing] },
@@ -138,7 +138,7 @@ it("offers the card's printings when only the printing's ID is damaged", async (
 });
 
 // The API sends every listing of up to 48 printings unless opted out, and nothing in the modal reads them.
-it("leaves each printing's listings, rulings and unused metadata out of what the player downloads, for both old and compact API replies", async () => {
+it("leaves each printing's listings and unused metadata out of what the player downloads, for both old and compact API replies", async () => {
   const legacy = found();
   const compact = {
     ...legacy,
@@ -171,7 +171,7 @@ it("leaves each printing's listings, rulings and unused metadata out of what the
     expect(one).not.toHaveProperty("listings");
   }
   const { details } = fromLegacy;
-  expect(details).not.toHaveProperty("rulings");
+  expect(details.rulings).toEqual(legacy.rulings);
   expect(details).not.toHaveProperty("ok");
   expect(details.card).not.toHaveProperty("oracleId");
   expect(details.card).not.toHaveProperty("keywords");

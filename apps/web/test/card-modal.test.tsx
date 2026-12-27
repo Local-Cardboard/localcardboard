@@ -299,9 +299,8 @@ it("isolates double-faced card flips and shop contact updates from unrelated sub
     >
       <TurnBridge />
       <ManaCost />
-      <Printings>
-        <CardText className="" />
-      </Printings>
+      <Printings />
+      <CardText />
       <Profiler
         id="market"
         onRender={() => {

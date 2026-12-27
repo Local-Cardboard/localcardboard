@@ -70,11 +70,12 @@ type ModalFace = Pick<
   | "flavorText"
   | "image"
 >;
-/** What the card modal reads for one card, leaving out fields the site never shows (such as rulings). */
+/** What the card modal reads for one card, leaving out fields the site never shows. */
 export type CardDetails = {
   card: ModalCard;
   printing: ModalCardPrinting;
   faces: ModalFace[];
+  rulings: CardFound["rulings"];
   shops: CardFound["shops"];
   coverage: CardFound["coverage"];
   printings: ModalPrinting[];

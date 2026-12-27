@@ -17,22 +17,24 @@ import {
 import { Button } from "../button";
 import { Credit, SetLine, shopCount } from "./card-info";
 import { type ModalPrinting, useCardFace, useCardSelection, useCardShops } from "./context";
-import { Icon } from "./icon";
 import { label as nameOf, plural } from "./listings";
-import { useDesktop, useMedia } from "./use-media";
+import { useDesktop } from "./use-media";
 
 const image = "col-start-1 row-start-1 aspect-63/88 w-full rounded-card-image object-contain";
 const flip =
   "transform-3d transition-transform duration-[400ms] ease-modal motion-reduce:transition-none";
 
-const LIST_WINDOW_MIN = 32;
 const LIST_ROW_HEIGHT = 78;
-const LIST_OVERSCAN = 6;
-const LIST_MARGIN = 3;
 
-const STRIP_WINDOW_MIN = 24;
-const STRIP_OVERSCAN = 5;
-const STRIP_MARGIN = 2;
+/**
+ * Which part of a long row or list to draw. Shorter than `min`, all of it. `overscan` is how many
+ * to draw past the screen, and `margin` how few may be left there before drawing more.
+ */
+type Limits = { min: number; overscan: number; margin: number };
+const LIST: Limits = { min: 32, overscan: 6, margin: 3 };
+const STRIP: Limits = { min: 24, overscan: 5, margin: 2 };
+/** How many of the strip's cards fit on screen. */
+const STRIP_VISIBLE = 5;
 
 type Window = { start: number; end: number };
 
@@ -56,8 +58,8 @@ function windowFromScroll(
   };
 }
 
-/** A plain thumbnail for unselected slides and the printing list, without context or state hooks. */
-function Thumbnail({ src }: { src: string | null }) {
+/** A plain thumbnail for unselected slides, the printing list and the tiles, without context or state hooks. */
+export function Thumbnail({ src }: { src: string | null }) {
   return (
     <span className="grid w-full rounded-card-image bg-surface-sunken">
       {src ? (
@@ -70,7 +72,7 @@ function Thumbnail({ src }: { src: string | null }) {
 }
 
 /** The large picture sits over the small one, which is there first. */
-function Picture({
+export function Picture({
   printing,
   isDrawn,
   onDrawn,
@@ -152,7 +154,7 @@ function Picture({
 }
 
 /** One way to choose a printing. The arrow keys move between them. */
-function Choice({
+export function Choice({
   printing: one,
   name,
   selected,
@@ -187,10 +189,10 @@ function Choice({
   );
 }
 
-const label = (one: ModalPrinting) => `${one.setCode.toUpperCase()} #${one.collectorNumber}`;
+export const label = (one: ModalPrinting) => `${one.setCode.toUpperCase()} #${one.collectorNumber}`;
 
 /** Loads more printings as it comes into view. Pressing it works too, such as after a failure. */
-function More({ className }: { className: string }) {
+export function More({ className }: { className: string }) {
   const { more, onMore, printings } = useCardSelection();
   const desktop = useDesktop();
   const box = useRef<HTMLDivElement>(null);
@@ -309,7 +311,7 @@ const PrintingRow = memo(function PrintingRow({
 });
 
 /** Picks a jump target for Home, End, and wrap-around across a windowed radiogroup. */
-function radioJump(
+export function radioJump(
   event: KeyboardEvent<HTMLElement>,
   at: number,
   count: number,
@@ -389,37 +391,12 @@ function useStrip() {
   /** True while the strip is on its way to a card chosen by a button, tap or key. */
   const driven = useRef(false);
   const count = printings.length;
-  const windowed = count > STRIP_WINDOW_MIN;
   const at = printings.findIndex((one) => one.scryfallId === printing);
   /** The last card asked for, so quick presses add up. */
   const asked = useRef(at);
   const prevAt = useRef(at);
 
-  const [range, setRange] = useState<Window>(() =>
-    windowAround(Math.max(0, at), count, 5, STRIP_OVERSCAN),
-  );
-  const [lastAt, setLastAt] = useState(at);
-  const [lastCount, setLastCount] = useState(count);
-  if (windowed && at !== lastAt) {
-    setLastAt(at);
-    setLastCount(count);
-    if (at >= 0) {
-      const nearStart = at < range.start + STRIP_MARGIN && range.start > 0;
-      const nearEnd = at > range.end - 1 - STRIP_MARGIN && range.end < count;
-      const outOfRange = at < range.start || at >= range.end;
-      if (outOfRange || nearStart || nearEnd) {
-        setRange(windowAround(at, count, 5, STRIP_OVERSCAN));
-      }
-    }
-  } else if (windowed && count !== lastCount) {
-    setLastCount(count);
-    if (count > lastCount && range.end >= lastCount) {
-      setRange({ start: range.start, end: Math.min(count, range.end + STRIP_OVERSCAN) });
-    }
-  }
-
-  const start = windowed ? Math.min(range.start, Math.max(0, count - 1)) : 0;
-  const end = windowed ? Math.min(count, Math.max(range.end, start + 1)) : count;
+  const { windowed, start, end, follow } = useDrawnRange(count, at, STRIP, () => STRIP_VISIBLE);
 
   /** Distance from one slide's left edge to the next. */
   const pitch = (box: HTMLElement) => {
@@ -445,7 +422,7 @@ function useStrip() {
 
   // Bring the chosen card to the middle, unless a swipe already put it there.
   useLayoutEffect(() => {
-    const jumped = Math.abs(at - prevAt.current) > STRIP_OVERSCAN;
+    const jumped = Math.abs(at - prevAt.current) > STRIP.overscan;
     prevAt.current = at;
     asked.current = at;
     const box = strip.current;
@@ -505,12 +482,7 @@ function useStrip() {
       const stepPx = pitch(box);
       const approx = Math.max(0, Math.min(count - 1, Math.round(box.scrollLeft / stepPx)));
       const visible = Math.max(1, Math.ceil((box.clientWidth || stepPx) / stepPx));
-      setRange((old) => {
-        const needStart = approx < old.start + STRIP_MARGIN && old.start > 0;
-        const needEnd = approx > old.end - 1 - STRIP_MARGIN && old.end < count;
-        if (!needStart && !needEnd) return old;
-        return windowAround(approx, count, visible, STRIP_OVERSCAN);
-      });
+      follow(approx, approx, windowAround(approx, count, visible, STRIP.overscan));
     }
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
@@ -567,21 +539,70 @@ function useStrip() {
   };
 }
 
+/** Which printings to draw: those near the ones on screen, or near the chosen one after it changes. */
+function useDrawnRange(
+  count: number,
+  at: number,
+  { min, overscan, margin }: Limits,
+  visible: () => number,
+) {
+  const windowed = count > min;
+  // Remembers the choice and length it was made for. React can replay a scroll's update after a
+  // later choice, and an old range on its own would then drop the chosen printing and its focus.
+  const [range, setRange] = useState(() => ({
+    ...windowAround(Math.max(0, at), count, visible(), overscan),
+    at,
+    count,
+  }));
+
+  let start = 0;
+  let end = count;
+  if (windowed) {
+    const grew = count > range.count && range.end >= range.count;
+    end = Math.min(count, range.end + (grew ? overscan : 0));
+    start = Math.min(range.start, Math.max(0, count - 1));
+    if (at !== range.at && at >= 0) {
+      const nearStart = at < start + margin && start > 0;
+      const nearEnd = at > end - 1 - margin && end < count;
+      if (at < start || at >= end || nearStart || nearEnd) {
+        ({ start, end } = windowAround(at, count, visible(), overscan));
+      }
+    }
+    end = Math.max(end, start + 1);
+  }
+
+  /** Draws `next` if `first` to `last`, now on screen, are close to the edge of what is drawn. */
+  const follow = (first: number, last: number, next: Window) => {
+    const nearStart = first < start + margin && start > 0;
+    const nearEnd = last > end - 1 - margin && end < count;
+    if (nearStart || nearEnd) setRange({ ...next, at, count });
+  };
+  return { windowed, start, end, follow };
+}
+
+/** `visible` says how many printings fit on screen. */
+export function useListWindow(count: number, at: number, visible: () => number) {
+  const { windowed, start, end, follow } = useDrawnRange(count, at, LIST, visible);
+  /** Follows a scroll. Takes how many printings are before the screen. */
+  const show = (before: number) => {
+    const fit = visible();
+    const first = Math.floor(before);
+    follow(
+      first,
+      Math.min(count - 1, first + fit),
+      windowFromScroll(first, fit, count, LIST.overscan),
+    );
+  };
+  return { windowed, start, end, show };
+}
+
 /** Isolated so toggling shop filters or sort never re-renders the printing rows. */
-function PrintingListHeader({
-  id,
-  labelled,
-  ref,
-}: {
-  id: string;
-  labelled?: boolean;
-  ref: Ref<HTMLParagraphElement>;
-}) {
+function PrintingListHeader({ id, ref }: { id: string; ref: Ref<HTMLParagraphElement> }) {
   const { printings, more } = useCardSelection();
   const { filtering } = useCardShops();
   return (
     <p ref={ref} id={id} className="px-2 pt-1 pb-2 text-label text-content-tertiary empty:hidden">
-      <span className={labelled ? "" : "sr-only"}>
+      <span className="sr-only">
         {plural(printings.length, "printing")}
         {more && " so far"}
         {filtering && ". "}
@@ -591,13 +612,7 @@ function PrintingListHeader({
   );
 }
 
-const PrintingList = memo(function PrintingList({
-  className,
-  labelled,
-}: {
-  className: string;
-  labelled?: boolean;
-}) {
+const PrintingList = memo(function PrintingList({ className }: { className: string }) {
   const { printings, printing, more, onMore, onPrintingChange } = useCardSelection();
   const name = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -606,35 +621,9 @@ const PrintingList = memo(function PrintingList({
   const [rowHeight, setRowHeight] = useState(LIST_ROW_HEIGHT);
   const pendingFocus = useRef(false);
   const count = printings.length;
-  const windowed = count > LIST_WINDOW_MIN;
   const at = printings.findIndex((one) => one.scryfallId === printing);
-
-  const [range, setRange] = useState<Window>(() =>
-    windowAround(Math.max(0, at), count, 10, LIST_OVERSCAN),
-  );
-  const [lastAt, setLastAt] = useState(at);
-  const [lastCount, setLastCount] = useState(count);
-  if (windowed && at !== lastAt) {
-    setLastAt(at);
-    setLastCount(count);
-    if (at >= 0) {
-      const nearStart = at < range.start + LIST_MARGIN && range.start > 0;
-      const nearEnd = at > range.end - 1 - LIST_MARGIN && range.end < count;
-      const outOfRange = at < range.start || at >= range.end;
-      if (outOfRange || nearStart || nearEnd) {
-        const visible = Math.max(1, Math.ceil((list.current?.clientHeight || 760) / rowHeight));
-        setRange(windowAround(at, count, visible, LIST_OVERSCAN));
-      }
-    }
-  } else if (windowed && count !== lastCount) {
-    setLastCount(count);
-    if (count > lastCount && range.end >= lastCount) {
-      setRange({ start: range.start, end: Math.min(count, range.end + LIST_OVERSCAN) });
-    }
-  }
-
-  const start = windowed ? Math.min(range.start, Math.max(0, count - 1)) : 0;
-  const end = windowed ? Math.min(count, Math.max(range.end, start + 1)) : count;
+  const visible = () => Math.max(1, Math.ceil((list.current?.clientHeight || 760) / rowHeight));
+  const { windowed, start, end, show } = useListWindow(count, at, visible);
   const visibleRows = windowed ? printings.slice(start, end) : printings;
 
   // Keeps the chosen printing visible when it's chosen from somewhere else.
@@ -665,16 +654,7 @@ const PrintingList = memo(function PrintingList({
     const box = list.current;
     if (!box) return;
     const offset = header.current?.offsetHeight ?? 0;
-    const scroll = Math.max(0, box.scrollTop - offset);
-    const visible = Math.max(1, Math.ceil((box.clientHeight || 760) / rowHeight));
-    const first = Math.floor(scroll / rowHeight);
-    const last = Math.min(count - 1, first + visible);
-    setRange((old) => {
-      const needStart = first < old.start + LIST_MARGIN && old.start > 0;
-      const needEnd = last > old.end - 1 - LIST_MARGIN && old.end < count;
-      if (!needStart && !needEnd) return old;
-      return windowFromScroll(first, visible, count, LIST_OVERSCAN);
-    });
+    show(Math.max(0, box.scrollTop - offset) / rowHeight);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -716,7 +696,7 @@ const PrintingList = memo(function PrintingList({
       onKeyDown={onKeyDown}
       className={`overflow-y-auto overscroll-contain [scrollbar-width:thin] ${className}`}
     >
-      <PrintingListHeader ref={header} id={`${name}-label`} labelled={labelled} />
+      <PrintingListHeader ref={header} id={`${name}-label`} />
       {windowed ? (
         <div ref={items} style={spacerStyle} className="pt-(--before) pb-(--after)">
           {rows}
@@ -760,7 +740,7 @@ function Switch({ view, onChange }: { view: View; onChange: (view: View) => void
 }
 
 /** Isolated so flipping a double-faced card doesn't re-render the printings strip or list. */
-function TurnOverButton() {
+export function TurnOverButton() {
   const { hasBack, turn } = useCardFace();
   const desktop = useDesktop();
   if (!hasBack) return null;
@@ -773,39 +753,34 @@ function TurnOverButton() {
 
 /** Stays in view while the page scrolls, with the set between the two steps. */
 function Bar({ step, first, last }: { step: (by: number) => void; first: boolean; last: boolean }) {
-  const desktop = useDesktop();
-  const back = { "aria-label": "Previous printing", disabled: first, onClick: () => step(-1) };
-  const forward = { "aria-label": "Next printing", disabled: last, onClick: () => step(1) };
   return (
     <div className="sticky top-0 z-1 grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 border-y border-border bg-surface-raised px-4 py-3 md:px-6">
-      {desktop ? (
-        <Button variant="quiet" className="-ms-3 w-11" {...back}>
-          <Icon name="back" />
-        </Button>
-      ) : (
-        <Button variant="secondary" {...back}>
-          <span aria-hidden="true">←</span>
-        </Button>
-      )}
+      <Button
+        variant="secondary"
+        aria-label="Previous printing"
+        disabled={first}
+        onClick={() => step(-1)}
+      >
+        <span aria-hidden="true">←</span>
+      </Button>
       <SetLine />
-      {desktop ? (
-        <Button variant="quiet" className="-me-3 w-11" {...forward}>
-          <Icon name="forward" />
-        </Button>
-      ) : (
-        <Button variant="secondary" {...forward}>
-          <span aria-hidden="true">→</span>
-        </Button>
-      )}
+      <Button
+        variant="secondary"
+        aria-label="Next printing"
+        disabled={last}
+        onClick={() => step(1)}
+      >
+        <span aria-hidden="true">→</span>
+      </Button>
     </div>
   );
 }
 
 /**
- * The cards to swipe through, with the list beside them on wide windows and behind a switch on
- * others. Its two parts sit straight in the modal's layout.
+ * On narrow windows, the cards to swipe through, with the list behind a switch. Its parts sit
+ * straight in the modal's column, so the bar sticks for all of it.
  */
-export const Printings = memo(function Printings({ children }: { children: ReactNode }) {
+export const Printings = memo(function Printings() {
   const { printings, printing, more, onPrintingChange } = useCardSelection();
   const drawn = useRef(new Set<string>());
   const isDrawn = useCallback((src: string) => drawn.current.has(src), []);
@@ -814,8 +789,7 @@ export const Printings = memo(function Printings({ children }: { children: React
   }, []);
   const { at, step, windowed, start, end, strip } = useStrip();
   const [view, setView] = useState<View>("Cards");
-  const listBeside = useMedia("(min-width: 80rem)");
-  const listed = !listBeside && view === "List";
+  const listed = view === "List";
   const name = useId();
   const count = printings.length;
   const visibleSlides = windowed ? printings.slice(start, end) : printings;
@@ -824,50 +798,47 @@ export const Printings = memo(function Printings({ children }: { children: React
     : undefined;
   return (
     <>
-      {listBeside && <PrintingList labelled className="p-3" />}
-      {/* On narrow screens this box isn't there, so the bar below sticks for the whole page. */}
-      <div className="contents min-w-0 scroll-pt-22 overflow-y-auto overscroll-contain lg:block xl:border-s xl:border-border">
-        <div className="flex items-center justify-between gap-3 px-4 pt-3 pb-1 md:px-6 xl:justify-center">
-          <p id={`${name}-label`} className="text-label text-content-tertiary">
-            Printing <span className="tabular-nums">{at + 1}</span> of {printings.length}
-            {more && "+"}
-          </p>
-          {!listBeside && <Switch view={view} onChange={setView} />}
-        </div>
-        {/* The strip keeps its space under the list, so nothing below moves when you switch. */}
-        <div className="relative">
-          <div
-            {...strip}
-            role="radiogroup"
-            aria-labelledby={`${name}-label`}
-            inert={listed}
-            style={stripStyle}
-            className="relative flex snap-x snap-mandatory gap-(--gap) overflow-x-auto overflow-y-hidden overscroll-x-contain ps-[calc(50%-var(--slide)/2+var(--before,0)*(var(--slide)+var(--gap)))] pe-[calc(50%-var(--slide)/2+var(--after,0)*(var(--slide)+var(--gap)))] pt-[calc(var(--reach)+8px)] pb-3 [scrollbar-width:none] [--gap:2.75rem] [--grow:1.5] [--reach:calc(var(--slide)*88/63*(var(--grow)-1)/2)] [--slide:124px] inert:invisible md:[--gap:3.25rem] md:[--grow:1.45] md:[--slide:150px] lg:[--gap:3.75rem] lg:[--grow:1.6]"
-          >
-            {visibleSlides.map((one, offset) => (
-              <Slide
-                key={one.scryfallId}
-                printing={one}
-                name={name}
-                selected={one.scryfallId === printing}
-                position={windowed ? start + offset + 1 : undefined}
-                total={windowed ? count : undefined}
-                onSelect={onPrintingChange}
-                isDrawn={isDrawn}
-                onDrawn={onDrawn}
-              />
-            ))}
-            {end === count && <More className="grid shrink-0 place-items-center" />}
-          </div>
-          {listed && <PrintingList className="absolute inset-0 bottom-3 px-2" />}
-        </div>
-        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 px-4 pb-3 text-center">
-          <Credit />
-          <TurnOverButton />
-        </div>
-        <Bar step={step} first={at <= 0} last={at === printings.length - 1 && !more} />
-        {children}
+      <div className="flex items-center justify-between gap-3 px-4 pt-3 pb-1 md:px-6">
+        <p id={`${name}-label`} className="text-label text-content-tertiary">
+          Printing <span className="tabular-nums">{at + 1}</span> of {printings.length}
+          {more && "+"}
+        </p>
+        <Switch view={view} onChange={setView} />
       </div>
+      {/* The strip keeps its space under the list, so nothing below moves when you switch. */}
+      {/* Slides that aren’t drawn leave their space as margins. As padding, they would widen the strip
+          past the window, with nothing left to swipe. */}
+      <div className="relative">
+        <div
+          {...strip}
+          role="radiogroup"
+          aria-labelledby={`${name}-label`}
+          inert={listed}
+          style={stripStyle}
+          className="relative flex snap-x snap-mandatory gap-(--gap) overflow-x-auto overflow-y-hidden overscroll-x-contain px-[calc(50%-var(--slide)/2)] *:first:ms-[calc(var(--before,0)*(var(--slide)+var(--gap)))] *:last:me-[calc(var(--after,0)*(var(--slide)+var(--gap)))] pt-[calc(var(--reach)+8px)] pb-3 [scrollbar-width:none] [--gap:2.75rem] [--grow:1.5] [--reach:calc(var(--slide)*88/63*(var(--grow)-1)/2)] [--slide:124px] inert:invisible md:[--gap:3.25rem] md:[--grow:1.45] md:[--slide:150px]"
+        >
+          {visibleSlides.map((one, offset) => (
+            <Slide
+              key={one.scryfallId}
+              printing={one}
+              name={name}
+              selected={one.scryfallId === printing}
+              position={windowed ? start + offset + 1 : undefined}
+              total={windowed ? count : undefined}
+              onSelect={onPrintingChange}
+              isDrawn={isDrawn}
+              onDrawn={onDrawn}
+            />
+          ))}
+          {end === count && <More className="grid shrink-0 place-items-center" />}
+        </div>
+        {listed && <PrintingList className="absolute inset-0 bottom-3 px-2" />}
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 px-4 pb-3 text-center">
+        <Credit />
+        <TurnOverButton />
+      </div>
+      <Bar step={step} first={at <= 0} last={at === printings.length - 1 && !more} />
     </>
   );
 });

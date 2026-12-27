@@ -6,13 +6,13 @@ import { NoPrice } from "../shop-prices";
 import { useCardFace, useCardSelection, useCardShops } from "./context";
 import { CopyButtons } from "./copy";
 import { Caret } from "./icon";
-import { plural } from "./listings";
+import { label as nameOf, plural } from "./listings";
 import { useDesktop } from "./use-media";
 
 export const textLink = "underline underline-offset-4 hover:decoration-2";
 
 /** Rules text with each {symbol} as its letters. */
-function Symbols({ text }: { text: string }) {
+export function Symbols({ text }: { text: string }) {
   return text.split(/(\{[^}]+\})/).map((part, index) =>
     /^\{.+\}$/.test(part) ? (
       <span
@@ -53,7 +53,7 @@ export const Credit = memo(function Credit() {
   );
 });
 
-export const SetLine = memo(function SetLine() {
+export const SetLine = memo(function SetLine({ wide }: { wide?: boolean }) {
   const { current, selected, status } = useCardSelection();
   const printing = current?.printing;
   const label = selected && `${selected.setCode.toUpperCase()} #${selected.collectorNumber}`;
@@ -63,11 +63,13 @@ export const SetLine = memo(function SetLine() {
     label,
     printing?.rarity,
     selected?.releasedAt.slice(0, 4),
+    // Narrow windows say it in the list of printings.
+    wide && selected && selected.language !== "en" && nameOf("language", selected.language),
     printing?.finishes.join(", "),
   ].filter(Boolean);
   return (
-    <div className="min-w-0 text-center" aria-live="polite" aria-atomic="true">
-      <h3 className="text-heading">
+    <div className={`min-w-0 ${wide ? "" : "text-center"}`} aria-live="polite" aria-atomic="true">
+      <h3 className={wide ? "font-semibold" : "text-heading"}>
         {printing ? (printing.setName ?? printing.setCode.toUpperCase()) : waiting}
       </h3>
       <p className="text-label text-content-tertiary">{facts.join(" · ")}</p>
@@ -79,7 +81,7 @@ const dateFormat = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
   timeZone: "UTC",
 });
-const date = (day: string) => dateFormat.format(new Date(`${day}T00:00:00Z`));
+export const date = (day: string) => dateFormat.format(new Date(`${day}T00:00:00Z`));
 
 /** One price for each finish the player is looking at. Never a judgment about a shop's price. */
 export const MarketPrices = memo(function MarketPrices() {
@@ -170,15 +172,17 @@ const LEGALITY: Record<string, string> = {
   restricted: "Restricted",
 };
 
-function LegalityList({
+export function LegalityList({
   formats,
   legalities,
+  className,
 }: {
   formats: string[];
   legalities: Partial<Record<string, string>>;
+  className: string;
 }) {
   return (
-    <dl className="grid gap-1 pb-3">
+    <dl className={className}>
       {formats.map((format) => (
         <div key={format} className="flex justify-between gap-3">
           <dt className="first-letter:uppercase">{format}</dt>
@@ -191,20 +195,23 @@ function LegalityList({
   );
 }
 
+export const shownFormats = (legalities: Partial<Record<string, string>>) =>
+  FORMATS.filter((format) => legalities[format]);
+
 const Legality = memo(function Legality() {
   const { legalities } = useCardSelection().details.printing;
-  const formats = FORMATS.filter((format) => legalities[format]);
+  const formats = shownFormats(legalities);
   if (formats.length === 0) return null;
   return (
     <div className="border-t border-border">
       <Fold title={<span className="grow">Format legality</span>}>
-        <LegalityList formats={formats} legalities={legalities} />
+        <LegalityList formats={formats} legalities={legalities} className="grid gap-1 pb-3" />
       </Fold>
     </div>
   );
 });
 
-const Links = memo(function Links() {
+export const Links = memo(function Links() {
   const { details, selected } = useCardSelection();
   const desktop = useDesktop();
   const { name } = details.card;
@@ -236,12 +243,12 @@ const Links = memo(function Links() {
   );
 });
 
-/** Rules and flavor text, always open, then what players need less often. */
-export const CardText = memo(function CardText({ className }: { className: string }) {
+/** Rules and flavor text for each face on this side. */
+export const RulesText = memo(function RulesText() {
   const { current, details } = useCardSelection();
   const { faces } = useCardFace();
   return (
-    <div className={`grid min-w-0 content-start gap-4 ${className}`}>
+    <>
       {faces.map((face) => {
         const stats = [
           face.power !== null && face.toughness !== null && `${face.power}/${face.toughness}`,
@@ -272,6 +279,15 @@ export const CardText = memo(function CardText({ className }: { className: strin
           </div>
         );
       })}
+    </>
+  );
+});
+
+/** On narrow windows, the rules text, always open, then what players need less often. */
+export const CardText = memo(function CardText() {
+  return (
+    <div className="grid min-w-0 content-start gap-4">
+      <RulesText />
       <Legality />
       <Links />
     </div>

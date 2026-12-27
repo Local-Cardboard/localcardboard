@@ -14,5 +14,5 @@ export function useMedia(query: string) {
   );
 }
 
-/** Wide enough for shops to sit beside the card, where the card modal's buttons are quiet. */
+/** Wide enough for the card's details to sit beside it, where the card modal's buttons are quiet. */
 export const useDesktop = () => useMedia("(min-width: 64rem)");
