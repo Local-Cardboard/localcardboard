@@ -344,19 +344,26 @@ git -C api commit -q --allow-empty -m retry
 cat >bin/realpath <<'SH'
 #!/bin/sh
 if [ "$*" = "-e current" ] && [ -f "$HOME/fail-path" ] && [ -f "$root/verified" ]; then exit 1; fi
+if [ "$*" = "-e $HOME/dev-storage/release.00000000" ]; then exit 1; fi
 exec /usr/bin/realpath "$@"
 SH
 chmod +x bin/realpath
 touch fail-path
 if bin/sync.sh >log 2>&1; then exit 1; fi
 grep -q 'cannot identify the active release' log
-rm fail-path bin/realpath
+rm fail-path
+mkdir "$root/release.00000000"
+if bin/sync.sh >log 2>&1; then exit 1; fi
+grep -q 'cannot identify the release to discard' log
+[[ -d $root/release.00000000 && -L $root/staged ]]
+rm bin/realpath
 first=$(realpath "$root/current")
 [[ -f ${first%/api/apps/api}/verify/evidence ]]
 [[ -d $first && $first != "$bootstrap" && $(realpath "$root/previous") == "$bootstrap" ]]
 [[ ! -e $root/failed ]]
 bin/sync.sh
 [[ -d $first && $(realpath "$root/current") == "$first" && ! -L $root/staged ]]
+[[ ! -d $root/release.00000000 ]]
 # An old receipt is rechecked once in place. Failed CI cannot refresh it.
 api=$(git -C api rev-parse HEAD)
 [[ $(cat "$root/verified") == "$api built" ]]
