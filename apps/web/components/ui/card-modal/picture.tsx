@@ -21,7 +21,7 @@ function Picture({
   isDrawn: (src: string) => boolean;
   onDrawn: (src: string) => void;
 }) {
-  const { current, picture, onPictureDrawn } = useCardSelection();
+  const { current, picture } = useCardSelection();
   const { side } = useCardFace();
   const [front, back] = current ? current.printing.images : [];
   const frontSrc = front?.urls.display;
@@ -66,7 +66,6 @@ function Picture({
                 () => {
                   onDrawn(front.urls.display);
                   setState("drawn");
-                  onPictureDrawn?.(printing.scryfallId);
                 },
                 () => {},
               );

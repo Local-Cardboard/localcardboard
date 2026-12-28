@@ -87,8 +87,6 @@ export type CardModalProps = {
   name?: string;
   /** The result tile's card image, if it pictures the selected printing. It shows until the large one is here. */
   picture?: string;
-  /** Notifies when the selected printing's large card image has decoded and can be drawn. */
-  onPictureDrawn?: (id: string) => void;
   /**
    * The last details that loaded. They can belong to the printing the player just left, so the
    * card stays readable while the next one loads.
@@ -178,7 +176,6 @@ type SelectionSlice = {
   onPrintingChange: (id: string) => void;
   link: string;
   picture: string | undefined;
-  onPictureDrawn: ((id: string) => void) | undefined;
   onClose: () => void;
 };
 
@@ -237,7 +234,6 @@ export function CardProvider({
     onMore: onMoreProp,
     onRetry: onRetryProp,
     onPrintingChange: onPrintingChangeProp,
-    onPictureDrawn: onPictureDrawnProp,
     onClose: onCloseProp,
   } = props;
   const [filters, setFilters] = useState(NO_FILTERS);
@@ -248,7 +244,6 @@ export function CardProvider({
   const onMore = useStableCallback(onMoreProp);
   const onRetry = useStableCallback(onRetryProp)!;
   const onPrintingChange = useStableCallback(onPrintingChangeProp)!;
-  const onPictureDrawn = useStableCallback(onPictureDrawnProp);
   const onClose = useStableCallback(onCloseProp)!;
 
   /** The selected printing's details, or nothing until they load. */
@@ -274,7 +269,6 @@ export function CardProvider({
       onPrintingChange,
       link,
       picture,
-      onPictureDrawn,
       onClose,
     }),
     [
@@ -292,7 +286,6 @@ export function CardProvider({
       onPrintingChange,
       link,
       picture,
-      onPictureDrawn,
       onClose,
     ],
   );
