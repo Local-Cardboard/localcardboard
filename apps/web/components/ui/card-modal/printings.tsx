@@ -1,31 +1,30 @@
 "use client";
 
-import { Select } from "@base-ui/react/select";
-import type { BaseUIEvent } from "@base-ui/react/types";
-import { type KeyboardEvent, memo, useEffect, useMemo, useState } from "react";
+import { Popover } from "@base-ui/react/popover";
+import {
+  type KeyboardEvent,
+  memo,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "../button";
 import { type ModalPrinting, useCardSelection } from "./context";
-import { Caret } from "./icon";
-import {
-  byStock,
-  everyWord,
-  facts,
-  searchText,
-  setName,
-  shopCount,
-  spoken,
-  when,
-  years,
-} from "./printing-list";
+import { Icon } from "./icon";
+import { byStock, facts, search, setName, shopCount, spoken, stepTo, when } from "./printing-list";
 
 /** A list this short needs no search. */
 const SHORT = 8;
 
-type Matches = (text: string, query: string) => boolean;
-
 function Picture({ of, className }: { of: ModalPrinting; className: string }) {
   return (
-    <span className={`aspect-63/88 shrink-0 rounded-card-image bg-surface-sunken ${className}`}>
+    <span
+      className={`block aspect-63/88 shrink-0 rounded-card-image bg-surface-sunken ${className}`}
+    >
       {of.thumbnail && (
         <img
           src={of.thumbnail}
@@ -44,122 +43,63 @@ const SetSymbol = ({ of }: { of: ModalPrinting }) =>
     <img src={of.setSymbol} alt="" className="set-symbol size-4 shrink-0 object-contain" />
   );
 
-/** The selected printing, in the control. */
-const Chosen = ({ printing }: { printing: ModalPrinting }) => (
-  <>
-    <Picture of={printing} className="block w-9" />
-    <span className="min-w-0 grow text-start">
-      <span className="line-clamp-2 font-semibold max-md:text-label md:line-clamp-1">
-        {setName(printing)}
-      </span>
-      <span className="flex items-center gap-1.5 text-label text-content-tertiary">
-        <SetSymbol of={printing} />
-        <span className="truncate">{facts(printing)}</span>
-      </span>
-    </span>
-  </>
-);
+type TileProps = {
+  printing: ModalPrinting;
+  id: string;
+  highlighted: boolean;
+  selected: boolean;
+  onHighlight: (printing: string) => void;
+  onPress: (printing: string) => void;
+  onReach: (event: PointerEvent) => void;
+};
 
-type ChoiceProps = { printing: ModalPrinting; selected: boolean };
-
-/** The only printing here from its set. Phones have no preview, so they get its facts here. */
-const Line = memo(function Line({ printing, selected }: ChoiceProps) {
+/** Memoized, so moving the highlight redraws two tiles and not hundreds. */
+const Tile = memo(function Tile(props: TileProps) {
+  const { printing, id, highlighted, selected, onHighlight, onPress, onReach } = props;
   return (
-    <Select.Item
-      value={printing.scryfallId}
-      label={searchText(printing)}
+    <div
+      id={id}
+      role="option"
+      aria-selected={selected}
       aria-label={spoken(printing)}
-      className="flex min-h-9 cursor-pointer touch-manipulation items-center gap-3 rounded-inner px-2 py-1 outline-none select-none data-highlighted:bg-surface-raised-hover max-md:min-h-14"
+      tabIndex={-1}
+      // The search keeps the focus, so the player can go on typing.
+      onMouseDown={(event) => event.preventDefault()}
+      // Not on enter: the list also moves under a resting pointer while the arrow keys scroll it.
+      onPointerMove={(event: PointerEvent) => {
+        if (event.pointerType !== "touch" && !highlighted) onHighlight(printing.scryfallId);
+      }}
+      onPointerDown={onReach}
+      onClick={() => onPress(printing.scryfallId)}
+      className={`cursor-pointer touch-manipulation scroll-mt-12 scroll-mb-2 rounded-inner p-1 -outline-offset-2 select-none ${highlighted ? "bg-surface-raised-hover" : ""} ${selected ? "outline-2 outline-border-strong" : ""}`}
     >
-      <Picture of={printing} className="block w-9 md:hidden" />
-      <span className="min-w-0 grow">
-        <span className={`block text-pretty ${selected ? "font-semibold" : ""}`}>
-          {setName(printing)}
-        </span>
-        <span className="block text-label text-content-tertiary md:hidden">{facts(printing)}</span>
-      </span>
-    </Select.Item>
+      <Picture of={printing} className="w-full" />
+    </div>
   );
 });
 
-/** One of several printings from the same set, which only their pictures tell apart. */
-const Tile = memo(function Tile({ printing, selected }: ChoiceProps) {
-  return (
-    <Select.Item
-      value={printing.scryfallId}
-      label={searchText(printing)}
-      aria-label={spoken(printing)}
-      className={`cursor-pointer touch-manipulation rounded-inner p-1 -outline-offset-2 select-none data-highlighted:bg-surface-raised-hover data-highlighted:outline-2 data-highlighted:outline-content-tertiary ${selected ? "outline-2 outline-border-strong" : ""}`}
+/** Names the highlighted printing, because the pictures have no captions. */
+const Caption = ({ of, onChoose }: { of: ModalPrinting; onChoose: () => void }) => (
+  <div className="flex min-h-21 shrink-0 items-center gap-3 border-t border-border px-4 py-2 md:min-h-17">
+    {/* Screen readers hear it from the list. */}
+    <div aria-hidden="true" className="min-w-0 grow">
+      <p className="line-clamp-2 font-semibold">{setName(of)}</p>
+      <p className="flex items-center gap-1.5 text-label text-content-tertiary tabular-nums">
+        <SetSymbol of={of} />
+        {when(of)}
+        <span className="pointer-fine:hidden">· {shopCount(of.shopCount)}</span>
+      </p>
+    </div>
+    <p
+      aria-hidden="true"
+      className={`shrink-0 text-label tabular-nums not-pointer-fine:hidden ${of.shopCount > 0 ? "rounded-inner bg-surface-shops px-2 py-0.5 text-content-on-shops" : "text-content-tertiary"}`}
     >
-      <Picture of={printing} className="block w-9 max-md:w-11" />
-    </Select.Item>
-  );
-});
-
-/** Every printing that fits the search. Its own component, so moving the highlight redraws none. */
-const Choices = memo(function Choices({ query, matches }: { query: string; matches: Matches }) {
-  const { printings, printing } = useCardSelection();
-  const sections = useMemo(() => byStock(printings), [printings]);
-  return sections.map(({ title, sets }) => {
-    const found = sets.flatMap(({ name, items }) => {
-      const fits = items.filter((one) => matches(searchText(one), query));
-      return fits.length > 0 ? [{ name, fits, several: items.length > 1 }] : [];
-    });
-    if (found.length === 0) return null;
-    return (
-      <Select.Group key={title}>
-        <Select.GroupLabel className="sticky top-0 z-1 bg-surface-raised px-2 pt-3 pb-1.5 text-label text-content-tertiary">
-          {title}
-        </Select.GroupLabel>
-        {found.map(({ name, fits, several }) =>
-          several ? (
-            <div key={name} role="group" aria-label={name} className="py-1">
-              <p className="flex items-baseline justify-between gap-3 px-2 py-1">
-                <span className="text-pretty">{name}</span>
-                <span className="shrink-0 text-label text-content-tertiary tabular-nums">
-                  <span className="md:hidden">{years(fits)} · </span>
-                  {fits.length}
-                </span>
-              </p>
-              <div className="flex flex-wrap px-1">
-                {fits.map((one) => (
-                  <Tile
-                    key={one.scryfallId}
-                    printing={one}
-                    selected={one.scryfallId === printing}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : (
-            fits.map((one) => (
-              <Line key={one.scryfallId} printing={one} selected={one.scryfallId === printing} />
-            ))
-          ),
-        )}
-      </Select.Group>
-    );
-  });
-});
-
-/** The highlighted printing, large enough to recognize. Screen readers hear it from the list. */
-const Preview = ({ printing }: { printing: ModalPrinting }) => (
-  <div
-    aria-hidden="true"
-    className="w-50 shrink-0 content-start gap-3 border-s border-border p-4 max-md:hidden md:grid"
-  >
-    <Picture key={printing.scryfallId} of={printing} className="block w-full" />
-    <div className="grid justify-items-start gap-1">
-      <p className="font-semibold text-pretty">{setName(printing)}</p>
-      <p className="flex items-center gap-1.5 text-label text-content-tertiary">
-        <SetSymbol of={printing} />
-        {when(printing)}
-      </p>
-      <p
-        className={`mt-1 text-label tabular-nums ${printing.shopCount > 0 ? "rounded-inner bg-surface-shops px-2 py-0.5 text-content-on-shops" : "text-content-tertiary"}`}
-      >
-        {shopCount(printing.shopCount)}
-      </p>
+      {shopCount(of.shopCount)}
+    </p>
+    <div className="shrink-0 pointer-fine:hidden">
+      <Button variant="secondary" onClick={onChoose}>
+        Choose
+      </Button>
     </div>
   </div>
 );
@@ -187,16 +127,156 @@ function Notes({ empty }: { empty: boolean }) {
 }
 
 const popup =
-  "flex max-h-[min(560px,var(--available-height))] w-[calc(100vw-50px)] origin-(--transform-origin) flex-col overflow-hidden rounded-control border border-border bg-surface-raised text-content-primary shadow-menu outline-none transition-[opacity,scale] duration-feedback ease-feedback data-ending-style:opacity-0 data-starting-style:opacity-0 motion-safe:data-ending-style:scale-97 motion-safe:data-starting-style:scale-97 md:w-(--anchor-width)";
+  "flex max-h-(--available-height) w-[calc(100vw-50px)] origin-(--transform-origin) flex-col overflow-hidden rounded-control border border-border bg-surface-raised text-content-primary shadow-menu outline-none transition-[opacity,scale] duration-feedback ease-feedback data-ending-style:opacity-0 data-starting-style:opacity-0 motion-safe:data-ending-style:scale-97 motion-safe:data-starting-style:scale-97 md:w-(--anchor-width)";
+
+/** Every printing's picture, those in shops first. */
+function Choices({
+  query,
+  onQuery,
+  searchable,
+  count,
+  onChoose,
+}: {
+  query: string;
+  onQuery: (next: string) => void;
+  searchable: boolean;
+  count: string;
+  onChoose: (printing: string) => void;
+}) {
+  const { printings, printing } = useCardSelection();
+  const [marked, setMarked] = useState<string>();
+  // Left and right belong to the search text until up or down moves into the pictures.
+  const [stepped, setStepped] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const finger = useRef(false);
+  const listId = useId();
+  const sections = useMemo(() => byStock(search(printings, query)), [printings, query]);
+  const shown = useMemo(() => sections.flatMap(({ items }) => items), [sections]);
+
+  const find = (id: string | undefined) => shown.findIndex(({ scryfallId }) => scryfallId === id);
+  const at = [find(marked), query.trim() ? -1 : find(printing), 0].find((one) => one >= 0)!;
+  const highlighted = shown[at];
+  const optionId = (id: string) => `${listId}-${id}`;
+
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "center" });
+  }, []);
+
+  const type = (next: string) => {
+    onQuery(next);
+    setMarked(undefined);
+    setStepped(false);
+    list.current?.scrollTo({ top: 0 });
+  };
+  // Safari's click doesn't say what made it, so remember the press before it.
+  const reach = useCallback((event: PointerEvent) => {
+    finger.current = event.pointerType === "touch";
+  }, []);
+  const press = useCallback(
+    (id: string) => {
+      const touch = finger.current;
+      finger.current = false;
+      // A finger can't point at a picture first, so its first tap only names the printing.
+      if (touch && id !== highlighted?.scryfallId) setMarked(id);
+      else onChoose(id);
+    },
+    [highlighted, onChoose],
+  );
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const { key, nativeEvent, target } = event;
+    if (!highlighted || nativeEvent.isComposing || (target as Element).tagName === "BUTTON") return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (key === "Enter") {
+      event.preventDefault();
+      onChoose(highlighted.scryfallId);
+      return;
+    }
+    const sideways = key === "ArrowLeft" || key === "ArrowRight";
+    if (!sideways && key !== "ArrowUp" && key !== "ArrowDown") return;
+    if (sideways && query && !stepped) return;
+    event.preventDefault();
+    setStepped(true);
+    const options = [...(list.current?.querySelectorAll('[role="option"]') ?? [])];
+    const next = stepTo(
+      options.map((one) => one.getBoundingClientRect()),
+      at,
+      key,
+    );
+    setMarked(shown[next]?.scryfallId);
+    options[next]?.scrollIntoView({ block: "nearest" });
+  };
+
+  return (
+    <div className="contents" onKeyDown={onKeyDown}>
+      {searchable && (
+        <div className="relative shrink-0 border-b border-border">
+          <span className="pointer-events-none absolute inset-y-0 start-4 flex items-center text-content-tertiary">
+            <Icon name="search" />
+          </span>
+          <input
+            role="combobox"
+            aria-label="Find a printing"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-autocomplete="list"
+            aria-activedescendant={highlighted && optionId(highlighted.scryfallId)}
+            value={query}
+            onChange={(event) => type(event.target.value)}
+            placeholder={`Search ${count} printings`}
+            autoComplete="off"
+            spellCheck={false}
+            className="h-12 w-full bg-surface-raised ps-10 pe-4 outline-none placeholder:text-content-tertiary"
+          />
+        </div>
+      )}
+      <div
+        ref={list}
+        id={listId}
+        role="listbox"
+        aria-label="Printings"
+        // Without a search, the list takes the focus and the arrow keys.
+        tabIndex={searchable ? -1 : 0}
+        aria-activedescendant={
+          searchable || !highlighted ? undefined : optionId(highlighted.scryfallId)
+        }
+        className={`relative min-h-0 grow overflow-y-auto overscroll-contain px-3 pb-2 outline-none ${highlighted ? "" : "hidden"}`}
+      >
+        {sections.map(({ title, items }) => (
+          <div key={title} role="group" aria-label={title} className="not-first:mt-4">
+            <p className="sticky top-0 z-1 flex items-baseline gap-2 bg-surface-raised px-1 pt-3 pb-2">
+              <span className="font-semibold">{title}</span>
+              <span className="text-label text-content-tertiary tabular-nums">{items.length}</span>
+            </p>
+            <div className="grid grid-cols-3 md:grid-cols-5">
+              {items.map((one) => (
+                <Tile
+                  key={one.scryfallId}
+                  printing={one}
+                  id={optionId(one.scryfallId)}
+                  highlighted={one === highlighted}
+                  selected={one.scryfallId === printing}
+                  onHighlight={setMarked}
+                  onPress={press}
+                  onReach={reach}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      {highlighted && (
+        <Caption of={highlighted} onChoose={() => onChoose(highlighted.scryfallId)} />
+      )}
+      <Notes empty={!highlighted} />
+    </div>
+  );
+}
 
 /** The selected printing, and the list of every other one. */
 function Switcher({ selected }: { selected: ModalPrinting }) {
   const { printings, more, moreFailed, onMore, onPrintingChange } = useCardSelection();
-  const { contains } = Select.useFilter();
-  const matches = useMemo(() => everyWord(contains), [contains]);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [highlighted, setHighlighted] = useState<string>();
   // Set once the player reaches for the control, and then the rest of a long list loads.
   const [wanted, setWanted] = useState(false);
   useEffect(() => {
@@ -206,80 +286,73 @@ function Switcher({ selected }: { selected: ModalPrinting }) {
   }, [wanted, more, moreFailed, printings, onMore]);
 
   const searchable = more || printings.length > SHORT;
-  const count = `${printings.length}${more ? "+" : ""} printings`;
-  const empty = !printings.some((one) => matches(searchText(one), query));
-  const shown = printings.find(({ scryfallId }) => scryfallId === highlighted) ?? selected;
+  const count = `${printings.length}${more ? "+" : ""}`;
 
-  /** Without this, each letter typed on the control would switch to a printing starting with it. */
-  const search = (event: BaseUIEvent<KeyboardEvent>) => {
+  const change = (next: boolean) => {
+    setOpen(next);
+    if (next && moreFailed) onMore?.();
+  };
+  const choose = useCallback(
+    (id: string) => {
+      onPrintingChange(id);
+      setOpen(false);
+    },
+    [onPrintingChange],
+  );
+  /** Typing on the control searches, also until the search has the focus. */
+  const type = (event: KeyboardEvent) => {
     const { key, ctrlKey, metaKey, altKey } = event;
     if (!searchable || key.length !== 1 || ctrlKey || metaKey || altKey) return;
-    // Space opens the list, unless it comes after a word typed before the search had focus.
+    // Space opens the list, unless it comes after a word.
     if (key === " " && !query) return;
-    event.preventBaseUIHandler();
     event.preventDefault();
-    setOpen(true);
+    if (!open) change(true);
     setQuery((typed) => typed + key);
   };
 
-  const select = (
-    <Select.Root
-      value={selected.scryfallId}
-      onValueChange={(id) => id && onPrintingChange(id)}
+  return (
+    <Popover.Root
+      // Otherwise a press outside the list closes the card too.
+      modal
       open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        setHighlighted(undefined);
-        // Try again is out of the keyboard's reach, so opening the list tries too.
-        if (next && moreFailed) onMore?.();
-      }}
-      onItemHighlighted={(id) => id && setHighlighted(id)}
+      onOpenChange={change}
+      // Not sooner, or every printing would flash back while the list fades.
+      onOpenChangeComplete={(next) => !next && setQuery("")}
     >
-      <Select.Trigger
-        aria-label={`Printing: ${spoken(selected)}. ${count}`}
-        onKeyDown={search}
+      <Popover.Trigger
+        aria-label={`Printing: ${spoken(selected)}. ${count} printings`}
+        onKeyDown={type}
         onPointerEnter={() => setWanted(true)}
         onFocus={() => setWanted(true)}
-        className="flex min-w-0 grow cursor-pointer touch-manipulation items-center gap-3 rounded-control border border-border-strong py-1 ps-1.5 pe-2 transition-colors duration-feedback ease-feedback select-none hover:bg-surface-raised-hover data-popup-open:bg-surface-raised-hover"
+        className="flex min-w-0 grow cursor-pointer touch-manipulation items-center gap-3 rounded-control bg-surface-sunken py-1.5 ps-1.5 pe-3 text-start transition-colors duration-feedback ease-feedback select-none hover:bg-surface-raised-hover data-popup-open:bg-surface-raised-hover"
       >
-        <Chosen printing={selected} />
-        <span className="shrink-0 text-label text-content-tertiary tabular-nums max-md:hidden">
-          {count}
+        <Picture of={selected} className="w-9" />
+        <span className="min-w-0 grow">
+          <span className="block truncate text-label text-content-tertiary tabular-nums">
+            Printing, {count} to choose from
+          </span>
+          <span className="block truncate font-semibold">{setName(selected)}</span>
         </span>
-        <Caret />
-      </Select.Trigger>
-      <Select.Portal>
-        <Select.Positioner sideOffset={4} align="start" alignItemWithTrigger={false}>
+        <Icon name="choose" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner sideOffset={6} align="start">
           {/* As tall for every search, so it doesn't jump while the player types. */}
-          <Select.Popup
-            className={`${popup} ${searchable ? "md:h-[min(500px,var(--available-height))]" : ""}`}
+          <Popover.Popup
+            aria-label="Printings"
+            className={`${popup} ${searchable ? "md:h-[min(580px,var(--available-height))]" : ""}`}
           >
-            {searchable && (
-              <Select.Input
-                aria-label="Find a printing"
-                placeholder="Find by set, year or language"
-                autoComplete="off"
-                spellCheck={false}
-                className="h-12 w-full shrink-0 border-b border-border bg-surface-raised px-4 outline-none placeholder:text-content-tertiary"
-              />
-            )}
-            <div className={`min-h-0 grow ${empty ? "hidden" : "flex"}`}>
-              <Select.List className="relative min-w-0 grow scroll-pt-10 overflow-y-auto overscroll-contain px-2 pb-2 outline-none">
-                <Choices query={query} matches={matches} />
-              </Select.List>
-              <Preview printing={shown} />
-            </div>
-            <Notes empty={empty} />
-          </Select.Popup>
-        </Select.Positioner>
-      </Select.Portal>
-    </Select.Root>
-  );
-  if (!searchable) return select;
-  return (
-    <Select.FilterProvider filter={matches} autoHighlight value={query} onValueChange={setQuery}>
-      {select}
-    </Select.FilterProvider>
+            <Choices
+              query={query}
+              onQuery={setQuery}
+              searchable={searchable}
+              count={count}
+              onChoose={choose}
+            />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -290,7 +363,14 @@ export const Printings = memo(function Printings() {
   if (printings.length > 1 || more) return <Switcher selected={selected} />;
   return (
     <div className="flex min-w-0 grow items-center gap-3">
-      <Chosen printing={selected} />
+      <Picture of={selected} className="w-9" />
+      <div className="min-w-0 grow">
+        <p className="truncate font-semibold">{setName(selected)}</p>
+        <p className="flex items-center gap-1.5 text-label text-content-tertiary">
+          <SetSymbol of={selected} />
+          <span className="truncate">{facts(selected)}</span>
+        </p>
+      </div>
     </div>
   );
 });

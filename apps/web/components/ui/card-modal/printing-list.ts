@@ -16,29 +16,23 @@ export const facts = (one: ModalPrinting) => `${when(one)} · ${shopCount(one.sh
 export const spoken = (one: ModalPrinting) =>
   `${setName(one)}, number ${one.collectorNumber}, ${facts(one)}`;
 
-/** Everything a player can search a printing by. */
-export const searchText = (one: ModalPrinting) =>
-  [setName(one), one.setCode, one.collectorNumber, year(one), label("language", one.language)].join(
-    " ",
-  );
+/** Lowercase and without accents, so “pokémon” and “Pokemon” match. */
+const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-/** Finds each typed word on its own, so “secret lair 2024” works. */
-export const everyWord =
-  (contains: (text: string, word: string) => boolean) => (text: string, query: string) =>
-    query
-      .trim()
-      .split(/\s+/)
-      .every((word) => contains(text, word));
-
-/** "2022–2026" */
-export function years(printings: ModalPrinting[]) {
-  const all = printings.map(year).toSorted();
-  const [first] = all;
-  const last = all.at(-1);
-  return first === last ? first : `${first}–${last}`;
+/** The printings with every typed word in their set, code, number, year or language. */
+export function search(printings: ModalPrinting[], query: string) {
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return printings;
+  return printings.filter((one) => {
+    const { setCode, collectorNumber, language } = one;
+    const text = plain(
+      [setName(one), setCode, collectorNumber, year(one), label("language", language)].join(" "),
+    );
+    return words.every((word) => text.includes(word));
+  });
 }
 
-/** Printings under their set's name. Sets keep the order in which their first printing came. */
+/** Printings from the same set together. Sets keep the order in which their first printing came. */
 function bySet(printings: ModalPrinting[]) {
   // Safari 16.4 has no Map.groupBy.
   const sets = new Map<string, ModalPrinting[]>();
@@ -48,12 +42,36 @@ function bySet(printings: ModalPrinting[]) {
     if (set) set.push(one);
     else sets.set(name, [one]);
   }
-  return [...sets].map(([name, items]) => ({ name, items }));
+  return [...sets.values()].flat();
 }
 
-/** The printings that shops reported, then the rest. A set can be in both. */
+/** The printings that shops reported, then the rest. */
 export const byStock = (printings: ModalPrinting[]) =>
   [
-    { title: "In shops", sets: bySet(printings.filter((one) => one.shopCount > 0)) },
-    { title: "None reported", sets: bySet(printings.filter((one) => one.shopCount === 0)) },
-  ].filter(({ sets }) => sets.length > 0);
+    { title: "In shops", items: bySet(printings.filter((one) => one.shopCount > 0)) },
+    { title: "None reported", items: bySet(printings.filter((one) => one.shopCount === 0)) },
+  ].filter(({ items }) => items.length > 0);
+
+type Corner = { top: number; left: number };
+
+/** The picture an arrow key leads to, from where the pictures are. Up and down keep the column. */
+export function stepTo(pictures: Corner[], from: number, key: string) {
+  const step = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
+  const here = pictures[from];
+  const beside = from + step;
+  if (!here || !pictures[beside]) return from;
+  if (key === "ArrowLeft" || key === "ArrowRight") return beside;
+  let best = from;
+  let row: number | undefined;
+  for (let at = beside; pictures[at]; at += step) {
+    const { top, left } = pictures[at]!;
+    // Browsers can place one row's pictures a fraction of a pixel apart.
+    if (Math.abs(top - here.top) < 2) continue;
+    row ??= top;
+    if (Math.abs(top - row) >= 2) break;
+    if (best === from || Math.abs(left - here.left) < Math.abs(pictures[best]!.left - here.left)) {
+      best = at;
+    }
+  }
+  return best;
+}

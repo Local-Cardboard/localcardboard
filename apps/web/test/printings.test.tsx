@@ -2,7 +2,7 @@ import { useState } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { sampleCard } from "../app/card-details/samples";
 import { CardProvider, type ModalPrinting } from "../components/ui/card-modal/context";
-import { byStock, everyWord, searchText, years } from "../components/ui/card-modal/printing-list";
+import { byStock, search, stepTo } from "../components/ui/card-modal/printing-list";
 import { Printings } from "../components/ui/card-modal/printings";
 import { draw } from "./tiny-browser";
 
@@ -66,49 +66,55 @@ async function mount(
   };
 }
 
-it("names each set once per section, with printings in shops first and none left out", () => {
+it("lists printings in shops first, with each set's together and none left out", () => {
   const list = [
     printing("a", { setName: "Secret Lair Drop", shopCount: 1 }),
     printing("b", { shopCount: 2 }),
     printing("c", { setName: "Secret Lair Drop", shopCount: 3 }),
     printing("d", { setName: "Secret Lair Drop" }),
     printing("e", { setName: null }),
+    printing("f", { setName: "Secret Lair Drop" }),
   ];
-  const read = byStock(list).map(({ title, sets }) => [
+  const read = byStock(list).map(({ title, items }) => [
     title,
-    ...sets.map(({ name, items }) => [name, ...items.map((one) => one.scryfallId)]),
+    ...items.map((one) => one.scryfallId),
   ]);
   expect(read).toEqual([
-    ["In shops", ["Secret Lair Drop", "a", "c"], ["Alpha", "b"]],
-    ["None reported", ["Secret Lair Drop", "d"], ["LEA", "e"]],
+    ["In shops", "a", "c", "b"],
+    ["None reported", "d", "f", "e"],
   ]);
   expect(byStock([printing("a")]).map(({ title }) => title)).toEqual(["None reported"]);
 });
 
 it("finds a printing by any mix of its set, code, number, year and language", () => {
-  const matches = everyWord((text, word) => text.toLowerCase().includes(word.toLowerCase()));
-  const one = searchText(
-    printing("1512", {
-      setName: "Secret Lair Drop",
-      setCode: "sld",
-      releasedAt: "2024-04-22",
-      language: "ja",
-    }),
-  );
-  for (const query of ["", " ", "secret lair 2024", "2024 secret", "sld 1512 ", "japanese"])
-    expect(matches(one, query), query).toBe(true);
-  expect(matches(one, "secret 2023")).toBe(false);
-  expect(matches(searchText(printing("a")), "english")).toBe(true);
+  const one = printing("1512", {
+    setName: "Pokémon Drop",
+    setCode: "sld",
+    releasedAt: "2024-04-22",
+    language: "ja",
+  });
+  const finds = (query: string, printings = [one]) => search(printings, query).length > 0;
+  for (const query of ["", " ", "pokemon 2024", "2024 POKÉMON", "sld 1512 ", "japanese"])
+    expect(finds(query), query).toBe(true);
+  expect(finds("pokemon 2023")).toBe(false);
+  expect(finds("english", [printing("a")])).toBe(true);
 });
 
-it("gives a set's years as one year or a range, whatever their order", () => {
-  const from = (year: number) => printing(`${year}`, { releasedAt: `${year}-01-01` });
-  expect(years([from(2024)])).toBe("2024");
-  expect(years([from(2025), from(2022), from(2024)])).toBe("2022–2025");
+it("moves by picture and by row, across short rows and sections", () => {
+  // Five in the first section, over a second one that starts lower: 0 1 2 / 3 4 / 5 6 7.
+  const spots = [0, 1, 2, 3, 4, 5, 6, 7].map((at) => {
+    const [row, column] = at < 5 ? [Math.floor(at / 3), at % 3] : [2.4, at - 5];
+    return { top: row * 100 + (column % 2) * 0.4, left: column * 70 };
+  });
+  const from = (at: number, key: string) => stepTo(spots, at, `Arrow${key}`);
+  expect([from(0, "Right"), from(2, "Right"), from(3, "Left")]).toEqual([1, 3, 2]);
+  expect([from(1, "Down"), from(2, "Down"), from(4, "Down")]).toEqual([4, 4, 6]);
+  expect([from(7, "Up"), from(5, "Up"), from(4, "Up")]).toEqual([4, 3, 1]);
+  expect([from(0, "Up"), from(0, "Left"), from(7, "Down"), from(7, "Right")]).toEqual([0, 0, 7, 7]);
+  expect(stepTo([], 0, "ArrowDown")).toBe(0);
 });
 
-// Base UI would switch to the first printing that starts with the letter. Opening the list needs a
-// real page, so this checks only that Base UI never gets to act on the key.
+// Opening the list needs a real page, so this checks only which keys the control takes.
 it.each([
   { key: "a", taken: true },
   { key: "c", metaKey: true, taken: false },
@@ -125,13 +131,13 @@ it.each([
   } catch {
     // Base UI acted on it, which needs more of an event than this.
   }
-  expect("baseUIHandlerPrevented" in event).toBe(taken);
+  expect(event.preventDefault).toHaveBeenCalledTimes(taken ? 1 : 0);
 });
 
 it("loads the rest of a long list only once the player reaches for it, a page at a time", async () => {
   const onMore = vi.fn();
   const view = await mount(many(48), { more: true, onMore });
-  expect(view.page.textContent).toContain("48+ printings");
+  expect(view.page.textContent).toContain("48+ to choose from");
   expect(onMore).not.toHaveBeenCalled();
   await view.reach();
   expect(onMore).toHaveBeenCalledTimes(1);
@@ -139,7 +145,7 @@ it("loads the rest of a long list only once the player reaches for it, a page at
   expect(onMore).toHaveBeenCalledTimes(2);
   await view.update({ printings: many(100), more: false, moreFailed: false });
   expect(onMore).toHaveBeenCalledTimes(2);
-  expect(view.page.textContent).toContain("100 printings");
+  expect(view.page.textContent).toContain("100 to choose from");
 });
 
 it("doesn't keep asking for a page that failed", async () => {

@@ -242,9 +242,9 @@ Button and the card modal start from shadcn/ui and use Base UI for behavior. Aft
 
 In `CardModal`, one card leads at every width.
 
-- **Printings.** A control next to **Close** shows the selected printing: a small card image, its set's name and symbol, the year and how many shops have it. It opens a list of the others, those in shops first. Each set is named once per section, and a set with several printings shows their pictures. Set codes and collector numbers aren't shown, as they're hard to scan, but the search finds both. A card with one printing shows it without a control.
-- **Preview.** From 48rem, the list has the highlighted printing beside it, with its year and shops. Phones have no room for that. A set's only printing says both in its row there, and a set with several gives their years.
-- **Finding a printing.** Lists of more than eight have a search. Typing on the control searches too. The rest of a long list loads once the player reaches for the control. If some of it fails, the list says so and offers **Try again**.
+- **Printings.** A control next to **Close** shows the selected printing: a small card image, its set's name and how many printings there are. It has a soft fill and no outline. It opens a sheet of card images, five across or three on phones, with those in shops first. Set codes and collector numbers aren't shown, as they're hard to scan, but the search finds both. A card with one printing shows it without a control.
+- **Naming a printing.** The images have no captions. One line under them names the highlighted printing, with its year and shops. A finger can't point first, so the first tap names a printing, and a second tap or **Choose** picks it.
+- **Finding a printing.** Lists of more than eight have a search. Typing on the control searches too. The arrow keys move through the images by row and column. The rest of a long list loads once the player reaches for the control. If some of it fails, the list says so and offers **Try again**.
 - **Card.** The selected printing's card image, with its credit, **Turn over** and the Scryfall and EDHREC links below. The links are about the card, so they stay away from the price and shops.
 - **Details.** The name, set and market price come next. Then the tabs **Shops**, **Notes & Rules** and **Format legality**, opening on shops. The tabs stay in view while the details scroll.
 - **Notes & Rules.** The card's rulings, oldest first, under who wrote them and the date, then the card's text. About a third of cards have no rulings, and the API can't tell none from not loaded. Those show only the card's text, and nothing says that a card has no rulings.
@@ -252,7 +252,7 @@ In `CardModal`, one card leads at every width.
 
 The width decides only where these go:
 
-- **From 64rem.** The card fills the left side at 340px wide, with 20px around it. The printings head the right side, in line with the details below. Their list is as wide as the control. The sort icon shares the filters' line. The window is 1040 by 720px, so it doesn't resize between printings.
+- **From 64rem.** The card fills the left side at 340px wide, with 20px around it. The printings head the right side, in line with the details below. Their list is as wide as the control and up to 580px tall. The sort icon shares the filters' line. The window is 1040 by 720px, so it doesn't resize between printings.
 - **Below 64rem.** Everything is in one column. The printings and **Close** stay at the top while it scrolls, and the tabs stop under them. The card is 200px wide on phones and 260px from 48rem. The window is as tall as the screen and at most 640px wide. On phones, the sort icon sits beside the line that says how the shops are sorted, because the filters fill theirs.
 
 At every width:
@@ -277,11 +277,15 @@ The maintainer chose the wide layout on December 27, 2026, also from working pro
 - **The links beside the card's name.**
 - **Hiding Notes & Rules, or saying there are none,** for a card without rulings.
 
-The maintainer chose the list of printings the same day, for cards with hundreds of them. It replaced a row of tiles with arrows, which cut off the tile at its edge and named printings by set code and number. These were turned down:
+The maintainer chose the sheet of printings the same day, for cards with hundreds of them, and set its size on a live prototype. The first design was a row of tiles with arrows, which cut off the tile at its edge and named printings by set code and number. The second was a list of set names, with small card images under each set that had several and a large one beside the list. Its text had no clear order, and the small images under the names were hard to read. These were also turned down:
 
 - **Arrows beside the list.** The list does their job.
 - **A gallery of large pictures over the details.**
-- **The year and shops on every row.** They belong beside the preview, where they take less space.
+- **One printing per row.** Sol Ring's 32 Secret Lair printings took 32 rows.
+- **Sets on the left and their card images on the right.**
+- **A caption under every card image.** It repeated the set's name and left room for only eight.
+- **Three large card images across.** Barely one row fit.
+- **One card image per set, as a stack that opens.** It hid the other art.
 - **Sets to open one by one,** and **a timeline of years.**
 
 The maintainer chose the buttons the same day, also from working prototypes. These were turned down:
