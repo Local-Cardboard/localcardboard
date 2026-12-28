@@ -106,18 +106,16 @@ describe("the printing a player chose", () => {
 
   // React stops the last request only after it has drawn the new choice.
   it("stays chosen when the last one's reply arrives as they choose another", async () => {
-    const page = await openCardOnce("/?card=bolt&printing=a", { card: true });
+    const page = await openCardOnce("/?card=bolt&printing=a");
     page.asked[0]!.answer(found("a", ["a", "b", "c"]));
     await page.wait();
     page.shown().onPrintingChange("b");
     await page.wait(80);
 
-    const tiles = page.page.all().filter(({ tagName }) => tagName === "INPUT");
-    tiles[2]!.props.onChange!();
+    page.shown().onPrintingChange("c");
     page.asked.at(-1)!.answer(found("b", ["b"]));
     await page.wait(400);
     expect(page.shown().printing).toBe("c");
-    expect(tiles.map(({ checked }) => checked)).toEqual([false, false, true]);
     expect(page.asked.at(-1)!.printing).toBe("c");
   });
 
@@ -219,9 +217,29 @@ it("loads on through a page of printings already in the list", async () => {
   const page = await openCardOnce("/?card=bolt&printing=a", { card: true });
   page.asked[0]!.answer(found("a", ["a", "b"], { nextCursor: "b" }));
   await page.wait();
+  page.page.all().find(({ tagName }) => tagName === "BUTTON")!.props.onPointerEnter!();
+  await page.wait();
   page.asked[1]!.answer(found("a", ["a"], { nextCursor: "a" }));
   await page.wait(1000);
   expect(page.asked.map(({ cursor }) => cursor)).toEqual([null, "b", "a"]);
+});
+
+it("says when more printings didn't load, until asking again works", async () => {
+  const page = await openCardOnce("/?card=bolt&printing=a");
+  page.asked[0]!.answer(found("a", ["a", "b"], { nextCursor: "b" }));
+  await page.wait();
+  expect(page.shown().moreFailed).toBe(false);
+  page.shown().onMore!();
+  page.asked[1]!.drop();
+  await page.wait();
+  expect(page.shown()).toMatchObject({ status: "ready", more: true, moreFailed: true });
+  page.shown().onMore!();
+  await page.wait();
+  expect(page.shown().moreFailed).toBe(false);
+  page.asked[2]!.answer(found("a", ["c"]));
+  await page.wait();
+  expect(page.shown()).toMatchObject({ more: false, moreFailed: false });
+  expect(page.shown().printings.map(({ scryfallId }) => scryfallId)).toEqual(["a", "b", "c"]);
 });
 
 describe("the next printing the way the player is stepping", () => {

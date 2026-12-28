@@ -124,7 +124,7 @@ export const SelectedCard = memo(function SelectedCard() {
           />
         )}
       </div>
-      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-6 lg:mt-3 lg:flex-col">
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-6 lg:flex-col lg:*:last:-mt-1.5">
         <div className="flex min-h-11 items-center gap-4 text-center">
           <Credit />
           <TurnOverButton />

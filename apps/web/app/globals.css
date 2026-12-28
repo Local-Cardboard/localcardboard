@@ -40,3 +40,14 @@
     @apply bg-accent text-content-on-accent;
   }
 }
+
+/* Set symbols are black drawings, so dark mode turns them white. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .set-symbol {
+    filter: invert(1);
+  }
+}
+
+:root[data-theme="dark"] .set-symbol {
+  filter: invert(1);
+}

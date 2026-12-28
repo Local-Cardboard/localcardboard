@@ -245,6 +245,7 @@ function useCardDetails(
     () => initialProblem,
   );
   const [attempt, setAttempt] = useState(0);
+  const [moreFailed, setMoreFailed] = useState(false);
   const paging = useRef(false);
   const moreStop = useRef<AbortController>(undefined);
   const asking = useRef<AbortController>(undefined);
@@ -454,13 +455,18 @@ function useCardDetails(
   const loadMore = async () => {
     if (!cursor || paging.current) return;
     paging.current = true;
+    setMoreFailed(false);
     const stop = new AbortController();
     moreStop.current = stop;
     // Leaves out the chosen printing: if an import removed it, the API would refuse the page.
     const reply = await ask({ card, mode, cursor }, stop.signal);
     paging.current = false;
     if (moreStop.current === stop) moreStop.current = undefined;
-    if (stop.signal.aborted || reply.status !== "found") return;
+    if (stop.signal.aborted) return;
+    if (reply.status !== "found") {
+      setMoreFailed(true);
+      return;
+    }
     setPrintings((old) => merge(old, reply.details.printings));
     setCursor(reply.details.nextCursor);
   };
@@ -469,6 +475,7 @@ function useCardDetails(
     printing,
     printings,
     more: cursor !== null,
+    moreFailed,
     onMore: () => void loadMore(),
     details: latest,
     onPictureDrawn,

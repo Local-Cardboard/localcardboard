@@ -34,7 +34,7 @@ function Waiting({ picture, name }: { picture?: string; name: string }) {
             <WaitingCard picture={picture} />
           </div>
           {/* The credit and links. */}
-          <div className="h-14 lg:h-25" />
+          <div className="h-14 lg:h-22.5" />
         </>
       }
     >
@@ -92,8 +92,7 @@ function Problem(props: CardModalProps) {
 }
 
 /**
- * Open for as long as it is rendered, so the page's address decides which card shows. The
- * tiles and the arrows all choose the same selected printing.
+ * Open for as long as it is rendered, so the page's address decides which card shows.
  */
 export function CardModal(given: CardModalProps) {
   const [open, setOpen] = useState(true);

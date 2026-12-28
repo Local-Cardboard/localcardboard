@@ -98,6 +98,8 @@ export type CardModalProps = {
   printings: ModalPrinting[];
   /** There are printings still to load. */
   more?: boolean;
+  /** The last request for more printings failed. Asking again can work. */
+  moreFailed?: boolean;
   /** Load more printings. */
   onMore?: () => void;
   /** The selected printing's ID. */
@@ -168,6 +170,7 @@ type SelectionSlice = {
   printing: string | undefined;
   selected: ModalPrinting | undefined;
   more: boolean | undefined;
+  moreFailed: boolean | undefined;
   onMore: (() => void) | undefined;
   status: CardModalProps["status"];
   message: string | undefined;
@@ -225,6 +228,7 @@ export function CardProvider({
     printing,
     printings,
     more,
+    moreFailed,
     status,
     message,
     link,
@@ -262,6 +266,7 @@ export function CardProvider({
       printing,
       selected,
       more,
+      moreFailed,
       onMore,
       status,
       message,
@@ -279,6 +284,7 @@ export function CardProvider({
       printing,
       selected,
       more,
+      moreFailed,
       onMore,
       status,
       message,

@@ -1,353 +1,296 @@
 "use client";
 
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  memo,
-  type ReactNode,
-  useEffect,
-  useEffectEvent,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { Select } from "@base-ui/react/select";
+import type { BaseUIEvent } from "@base-ui/react/types";
+import { type KeyboardEvent, memo, useEffect, useMemo, useState } from "react";
 import { Button } from "../button";
-import { shopCount } from "./card-info";
 import { type ModalPrinting, useCardSelection } from "./context";
-import { Icon } from "./icon";
-import { plural } from "./listings";
-import { image } from "./picture";
+import { Caret } from "./icon";
+import {
+  byStock,
+  everyWord,
+  facts,
+  searchText,
+  setName,
+  shopCount,
+  spoken,
+  when,
+  years,
+} from "./printing-list";
 
-/** Rows no longer than this are drawn whole. */
-const WINDOW_MIN = 32;
-/** How many tiles to draw past the screen, and how few may be left there before drawing more. */
-const OVERSCAN = 6;
-const MARGIN = 3;
+/** A list this short needs no search. */
+const SHORT = 8;
 
-function around(index: number, count: number, visible: number) {
-  const half = Math.ceil(visible / 2);
-  return {
-    start: Math.max(0, index - half - OVERSCAN),
-    end: Math.min(count, index + half + OVERSCAN + 1),
-  };
-}
+type Matches = (text: string, query: string) => boolean;
 
-/** Without context or state hooks, as a long row draws many. */
-function Thumbnail({ src }: { src: string | null }) {
+function Picture({ of, className }: { of: ModalPrinting; className: string }) {
   return (
-    <span className="grid w-full rounded-card-image bg-surface-sunken">
-      {src ? (
-        <img src={src} alt="" draggable={false} loading="lazy" className={image} />
-      ) : (
-        <span className={image} />
+    <span className={`aspect-63/88 shrink-0 rounded-card-image bg-surface-sunken ${className}`}>
+      {of.thumbnail && (
+        <img
+          src={of.thumbnail}
+          alt=""
+          draggable={false}
+          loading="lazy"
+          className="size-full rounded-card-image object-contain"
+        />
       )}
     </span>
   );
 }
 
-/** One way to choose a printing. The arrow keys move between them. */
-function Choice({
-  printing: one,
-  name,
-  selected,
-  position,
-  total,
-  onSelect,
-  className,
-  children,
-}: {
-  printing: ModalPrinting;
-  name: string;
-  selected: boolean;
-  position?: number;
-  total?: number;
-  onSelect: (id: string) => void;
-  className: string;
-  children: ReactNode;
-}) {
-  return (
-    <label data-selected={selected || undefined} className={className}>
-      <input
-        type="radio"
-        name={name}
-        className="sr-only"
-        checked={selected}
-        aria-posinset={position}
-        aria-setsize={total}
-        onChange={() => onSelect(one.scryfallId)}
-      />
-      {children}
-    </label>
+const SetSymbol = ({ of }: { of: ModalPrinting }) =>
+  of.setSymbol && (
+    <img src={of.setSymbol} alt="" className="set-symbol size-4 shrink-0 object-contain" />
   );
-}
 
-const label = (one: ModalPrinting) => `${one.setCode.toUpperCase()} #${one.collectorNumber}`;
+/** The selected printing, in the control. */
+const Chosen = ({ printing }: { printing: ModalPrinting }) => (
+  <>
+    <Picture of={printing} className="block w-9" />
+    <span className="min-w-0 grow text-start">
+      <span className="line-clamp-2 font-semibold max-md:text-label md:line-clamp-1">
+        {setName(printing)}
+      </span>
+      <span className="flex items-center gap-1.5 text-label text-content-tertiary">
+        <SetSymbol of={printing} />
+        <span className="truncate">{facts(printing)}</span>
+      </span>
+    </span>
+  </>
+);
 
-/** Loads more printings as it comes into view. Pressing it works too, such as after a failure. */
-function More({ className }: { className: string }) {
-  const { more, onMore, printings } = useCardSelection();
-  const box = useRef<HTMLDivElement>(null);
-  const load = useEffectEvent(() => onMore?.());
-  useEffect(() => {
-    if (!more || !box.current) return;
-    const watcher = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) load();
-    });
-    watcher.observe(box.current);
-    return () => watcher.disconnect();
-    // A page can bring only printings already listed. That still makes a new list, so the pages
-    // after it load too.
-  }, [more, printings]);
-  if (!more) return null;
+type ChoiceProps = { printing: ModalPrinting; selected: boolean };
+
+/** The only printing here from its set. Phones have no preview, so they get its facts here. */
+const Line = memo(function Line({ printing, selected }: ChoiceProps) {
   return (
-    <div ref={box} className={className}>
-      <Button variant="quiet" onClick={onMore}>
-        Show more
-      </Button>
+    <Select.Item
+      value={printing.scryfallId}
+      label={searchText(printing)}
+      aria-label={spoken(printing)}
+      className="flex min-h-9 cursor-pointer touch-manipulation items-center gap-3 rounded-inner px-2 py-1 outline-none select-none data-highlighted:bg-surface-raised-hover max-md:min-h-14"
+    >
+      <Picture of={printing} className="block w-9 md:hidden" />
+      <span className="min-w-0 grow">
+        <span className={`block text-pretty ${selected ? "font-semibold" : ""}`}>
+          {setName(printing)}
+        </span>
+        <span className="block text-label text-content-tertiary md:hidden">{facts(printing)}</span>
+      </span>
+    </Select.Item>
+  );
+});
+
+/** One of several printings from the same set, which only their pictures tell apart. */
+const Tile = memo(function Tile({ printing, selected }: ChoiceProps) {
+  return (
+    <Select.Item
+      value={printing.scryfallId}
+      label={searchText(printing)}
+      aria-label={spoken(printing)}
+      className={`cursor-pointer touch-manipulation rounded-inner p-1 -outline-offset-2 select-none data-highlighted:bg-surface-raised-hover data-highlighted:outline-2 data-highlighted:outline-content-tertiary ${selected ? "outline-2 outline-border-strong" : ""}`}
+    >
+      <Picture of={printing} className="block w-9 max-md:w-11" />
+    </Select.Item>
+  );
+});
+
+/** Every printing that fits the search. Its own component, so moving the highlight redraws none. */
+const Choices = memo(function Choices({ query, matches }: { query: string; matches: Matches }) {
+  const { printings, printing } = useCardSelection();
+  const sections = useMemo(() => byStock(printings), [printings]);
+  return sections.map(({ title, sets }) => {
+    const found = sets.flatMap(({ name, items }) => {
+      const fits = items.filter((one) => matches(searchText(one), query));
+      return fits.length > 0 ? [{ name, fits, several: items.length > 1 }] : [];
+    });
+    if (found.length === 0) return null;
+    return (
+      <Select.Group key={title}>
+        <Select.GroupLabel className="sticky top-0 z-1 bg-surface-raised px-2 pt-3 pb-1.5 text-label text-content-tertiary">
+          {title}
+        </Select.GroupLabel>
+        {found.map(({ name, fits, several }) =>
+          several ? (
+            <div key={name} role="group" aria-label={name} className="py-1">
+              <p className="flex items-baseline justify-between gap-3 px-2 py-1">
+                <span className="text-pretty">{name}</span>
+                <span className="shrink-0 text-label text-content-tertiary tabular-nums">
+                  <span className="md:hidden">{years(fits)} · </span>
+                  {fits.length}
+                </span>
+              </p>
+              <div className="flex flex-wrap px-1">
+                {fits.map((one) => (
+                  <Tile
+                    key={one.scryfallId}
+                    printing={one}
+                    selected={one.scryfallId === printing}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
+            fits.map((one) => (
+              <Line key={one.scryfallId} printing={one} selected={one.scryfallId === printing} />
+            ))
+          ),
+        )}
+      </Select.Group>
+    );
+  });
+});
+
+/** The highlighted printing, large enough to recognize. Screen readers hear it from the list. */
+const Preview = ({ printing }: { printing: ModalPrinting }) => (
+  <div
+    aria-hidden="true"
+    className="w-50 shrink-0 content-start gap-3 border-s border-border p-4 max-md:hidden md:grid"
+  >
+    <Picture key={printing.scryfallId} of={printing} className="block w-full" />
+    <div className="grid justify-items-start gap-1">
+      <p className="font-semibold text-pretty">{setName(printing)}</p>
+      <p className="flex items-center gap-1.5 text-label text-content-tertiary">
+        <SetSymbol of={printing} />
+        {when(printing)}
+      </p>
+      <p
+        className={`mt-1 text-label tabular-nums ${printing.shopCount > 0 ? "rounded-inner bg-surface-shops px-2 py-0.5 text-content-on-shops" : "text-content-tertiary"}`}
+      >
+        {shopCount(printing.shopCount)}
+      </p>
+    </div>
+  </div>
+);
+
+/** Says why the list is empty, or that some of it is missing. */
+function Notes({ empty }: { empty: boolean }) {
+  const { more, moreFailed, onMore } = useCardSelection();
+  return (
+    <div role="status" className="shrink-0 empty:hidden">
+      {empty && !moreFailed && (
+        <p className="p-4 text-content-secondary">
+          {more ? "Still loading printings…" : "No printing matches. Try a set name or a year."}
+        </p>
+      )}
+      {moreFailed && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 border-t border-border px-4 py-2">
+          <p>{empty ? "No match so far. " : ""}Some printings didn’t load.</p>
+          <Button variant="quiet" onClick={onMore} className="-me-3">
+            Try again
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
-/** Picks a jump target for Home, End, and wrap-around across a windowed radiogroup. */
-function radioJump(
-  event: KeyboardEvent<HTMLElement>,
-  at: number,
-  count: number,
-  windowed: boolean,
-) {
-  if (count <= 1) return undefined;
-  if (event.key === "Home") return 0;
-  if (event.key === "End") return count - 1;
-  if (!windowed) return undefined;
-  if ((event.key === "ArrowLeft" || event.key === "ArrowUp") && at === 0) return count - 1;
-  if ((event.key === "ArrowRight" || event.key === "ArrowDown") && at === count - 1) return 0;
-  return undefined;
-}
+const popup =
+  "flex max-h-[min(560px,var(--available-height))] w-[calc(100vw-50px)] origin-(--transform-origin) flex-col overflow-hidden rounded-control border border-border bg-surface-raised text-content-primary shadow-menu outline-none transition-[opacity,scale] duration-feedback ease-feedback data-ending-style:opacity-0 data-starting-style:opacity-0 motion-safe:data-ending-style:scale-97 motion-safe:data-starting-style:scale-97 md:w-(--anchor-width)";
 
-/**
- * Which tiles of a long row to draw: those near the ones on screen, or near the chosen one after
- * it changes or the player `returns` to it. `visible` says how many fit on screen.
- */
-function useDrawnRange(count: number, at: number, returns: number, visible: () => number) {
-  const windowed = count > WINDOW_MIN;
-  // Counts the choices, as a player can come back to the same printing.
-  const [choice, setChoice] = useState({ at, returns, number: 0 });
-  if (at !== choice.at || returns !== choice.returns)
-    setChoice({ at, returns, number: choice.number + 1 });
-  // Remembers the choice and length it was made for. React can replay a scroll's update after a
-  // later choice, and an old range on its own would then drop the chosen printing and its focus.
-  const [range, setRange] = useState(() => ({
-    ...around(Math.max(0, at), count, visible()),
-    choice: 0,
-    count,
-  }));
+/** The selected printing, and the list of every other one. */
+function Switcher({ selected }: { selected: ModalPrinting }) {
+  const { printings, more, moreFailed, onMore, onPrintingChange } = useCardSelection();
+  const { contains } = Select.useFilter();
+  const matches = useMemo(() => everyWord(contains), [contains]);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [highlighted, setHighlighted] = useState<string>();
+  // Set once the player reaches for the control, and then the rest of a long list loads.
+  const [wanted, setWanted] = useState(false);
+  useEffect(() => {
+    if (wanted && more && !moreFailed) onMore?.();
+    // A page can bring only printings already listed. That still makes a new list, so the pages
+    // after it load too.
+  }, [wanted, more, moreFailed, printings, onMore]);
 
-  let start = 0;
-  let end = count;
-  if (windowed) {
-    const grew = count > range.count && range.end >= range.count;
-    end = Math.min(count, range.end + (grew ? OVERSCAN : 0));
-    start = Math.min(range.start, Math.max(0, count - 1));
-    if (choice.number !== range.choice && at >= 0) {
-      const nearStart = at < start + MARGIN && start > 0;
-      const nearEnd = at > end - 1 - MARGIN && end < count;
-      if (at < start || at >= end || nearStart || nearEnd) {
-        ({ start, end } = around(at, count, visible()));
-      }
-    }
-    end = Math.max(end, start + 1);
-  }
+  const searchable = more || printings.length > SHORT;
+  const count = `${printings.length}${more ? "+" : ""} printings`;
+  const empty = !printings.some((one) => matches(searchText(one), query));
+  const shown = printings.find(({ scryfallId }) => scryfallId === highlighted) ?? selected;
 
-  /** Follows a scroll. Takes how many printings are before the screen. */
-  const show = (before: number) => {
-    const fit = visible();
-    const first = Math.floor(before);
-    const last = Math.min(count - 1, first + fit);
-    const nearStart = first < start + MARGIN && start > 0;
-    const nearEnd = last > end - 1 - MARGIN && end < count;
-    if (!nearStart && !nearEnd) return;
-    setRange({
-      start: Math.max(0, first - OVERSCAN),
-      end: Math.min(count, first + fit + OVERSCAN),
-      choice: choice.number,
-      count,
-    });
-  };
-  return { windowed, start, end, show };
-}
-
-/** From one tile's left edge to the next, in a list long enough that every tile is as wide. */
-const PITCH = 172;
-
-const Tile = memo(function Tile({
-  printing,
-  name,
-  selected,
-  position,
-  total,
-  onSelect,
-}: {
-  printing: ModalPrinting;
-  name: string;
-  selected: boolean;
-  /** Set in a long list, where only the tiles near the ones on screen are drawn. */
-  position?: number;
-  total?: number;
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <Choice
-      printing={printing}
-      name={name}
-      selected={selected}
-      position={position}
-      total={total}
-      onSelect={onSelect}
-      className={`relative flex shrink-0 cursor-pointer touch-manipulation items-center gap-2.5 rounded-control p-2 pe-3 -outline-offset-2 outline-border-strong hover:bg-surface-raised-hover has-focus-visible:outline-2 ${selected ? "bg-surface-sunken" : ""} ${position ? "w-42" : ""}`}
-    >
-      <span
-        className={`w-8 shrink-0 rounded-card-image outline-offset-1 outline-border-strong ${selected ? "outline-2" : ""}`}
-      >
-        <Thumbnail src={printing.thumbnail} />
-      </span>
-      <span className="min-w-0 text-label whitespace-nowrap">
-        <span className="block truncate">{label(printing)}</span>
-        <span className="block text-content-tertiary">{shopCount(printing.shopCount)}</span>
-      </span>
-    </Choice>
-  );
-});
-
-/**
- * Every printing in one row. The tiles, arrow keys and arrows all choose one. Phones have no room
- * for the arrows, and the row scrolls by touch there.
- */
-export const Printings = memo(function Printings() {
-  const { printings, printing, more, onMore, onPrintingChange } = useCardSelection();
-  const name = useId();
-  const row = useRef<HTMLDivElement>(null);
-  const tiles = useRef<HTMLDivElement>(null);
-  const [pitch, setPitch] = useState(PITCH);
-  const started = useRef(false);
-  const pendingFocus = useRef(false);
-  /** Presses of Home or End for the printing already chosen, which can be off screen. */
-  const [returns, setReturns] = useState(0);
-  const count = printings.length;
-  const at = printings.findIndex((one) => one.scryfallId === printing);
-  const visible = () => Math.max(1, Math.ceil((row.current?.clientWidth || 440) / pitch));
-  const { windowed, start, end, show } = useDrawnRange(count, at, returns, visible);
-
-  // Brings the chosen printing to the middle, wherever it was chosen.
-  useLayoutEffect(() => {
-    const [first, second] = tiles.current?.children ?? [];
-    if (windowed && first instanceof HTMLElement && second instanceof HTMLElement) {
-      const measured = second.offsetLeft - first.offsetLeft;
-      if (measured > 0 && Math.abs(measured - pitch) > 1) {
-        setPitch(measured);
-        return;
-      }
-    }
-    const box = row.current;
-    const input = box?.querySelector<HTMLInputElement>('input[type="radio"]:checked');
-    const tile = input?.closest("label");
-    if (!box || !input || !tile) return;
-    const left = tile.offsetLeft - (box.clientWidth - tile.offsetWidth) / 2;
-    // Scrolling past many tiles would draw and drop each of them on the way, and quick presses
-    // would leave the row behind.
-    const far = Math.abs(left - box.scrollLeft) > 3 * pitch;
-    if (pendingFocus.current) {
-      pendingFocus.current = false;
-      input.focus({ preventScroll: true });
-    }
-    const still =
-      !started.current ||
-      far ||
-      // Arrow keys repeat quickly.
-      document.activeElement?.matches("input[type=radio]:focus-visible") ||
-      matchMedia("(prefers-reduced-motion: reduce)").matches;
-    started.current = true;
-    box.scrollTo({ left, behavior: still ? "instant" : "smooth" });
-  }, [printing, pitch, returns]);
-
-  const go = (index: number) => {
-    if (more && index >= count - 1) onMore?.();
-    const next = printings[index];
-    if (next) onPrintingChange(next.scryfallId);
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const target = radioJump(event, at, count, windowed);
-    if (target === undefined) return;
+  /** Without this, each letter typed on the control would switch to a printing starting with it. */
+  const search = (event: BaseUIEvent<KeyboardEvent>) => {
+    const { key, ctrlKey, metaKey, altKey } = event;
+    if (!searchable || key.length !== 1 || ctrlKey || metaKey || altKey) return;
+    // Space opens the list, unless it comes after a word typed before the search had focus.
+    if (key === " " && !query) return;
+    event.preventBaseUIHandler();
     event.preventDefault();
-    pendingFocus.current = true;
-    if (target === at) setReturns(returns + 1);
-    else go(target);
+    setOpen(true);
+    setQuery((typed) => typed + key);
   };
 
-  const spacers = windowed
-    ? ({
-        "--before": `${start * pitch}px`,
-        "--after": `${(count - end) * pitch}px`,
-      } as CSSProperties)
-    : undefined;
-  return (
-    <div className="flex min-w-0 items-center gap-1">
-      {/* One printing leaves nowhere to go. */}
-      {(count > 1 || more) && (
-        <Button
-          variant="quiet"
-          aria-label="Previous printing"
-          disabled={at <= 0}
-          onClick={() => go(at - 1)}
-          className="w-11 max-md:hidden"
-        >
-          <Icon name="back" />
-        </Button>
-      )}
-      <div
-        ref={row}
-        role="radiogroup"
-        aria-label={`${plural(count, "printing")}${more ? " so far" : ""}`}
-        onKeyDown={onKeyDown}
-        onScroll={
-          windowed ? ({ currentTarget }) => show(currentTarget.scrollLeft / pitch) : undefined
-        }
-        // Nothing here scrolls up and down, so a mouse wheel can move along the row.
-        onWheel={({ currentTarget, deltaX, deltaY }) => {
-          if (Math.abs(deltaY) > Math.abs(deltaX)) currentTarget.scrollLeft += deltaY;
-        }}
-        className="relative flex min-w-0 gap-1 overflow-x-auto overscroll-contain [scrollbar-width:none]"
+  const select = (
+    <Select.Root
+      value={selected.scryfallId}
+      onValueChange={(id) => id && onPrintingChange(id)}
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        setHighlighted(undefined);
+        // Try again is out of the keyboard's reach, so opening the list tries too.
+        if (next && moreFailed) onMore?.();
+      }}
+      onItemHighlighted={(id) => id && setHighlighted(id)}
+    >
+      <Select.Trigger
+        aria-label={`Printing: ${spoken(selected)}. ${count}`}
+        onKeyDown={search}
+        onPointerEnter={() => setWanted(true)}
+        onFocus={() => setWanted(true)}
+        className="flex min-w-0 grow cursor-pointer touch-manipulation items-center gap-3 rounded-control border border-border-strong py-1 ps-1.5 pe-2 transition-colors duration-feedback ease-feedback select-none hover:bg-surface-raised-hover data-popup-open:bg-surface-raised-hover"
       >
-        <div
-          ref={tiles}
-          style={spacers}
-          className={`flex shrink-0 gap-1 ${windowed ? "ps-(--before) pe-(--after)" : ""}`}
-        >
-          {(windowed ? printings.slice(start, end) : printings).map((one, offset) => (
-            <Tile
-              key={one.scryfallId}
-              printing={one}
-              name={name}
-              selected={one.scryfallId === printing}
-              position={windowed ? start + offset + 1 : undefined}
-              total={windowed ? count : undefined}
-              onSelect={onPrintingChange}
-            />
-          ))}
-        </div>
-        {end === count && <More className="grid shrink-0 place-items-center" />}
-      </div>
-      {(count > 1 || more) && (
-        <Button
-          variant="quiet"
-          aria-label="Next printing"
-          disabled={at === count - 1 && !more}
-          onClick={() => go(at + 1)}
-          className="w-11 max-md:hidden"
-        >
-          <Icon name="forward" />
-        </Button>
-      )}
+        <Chosen printing={selected} />
+        <span className="shrink-0 text-label text-content-tertiary tabular-nums max-md:hidden">
+          {count}
+        </span>
+        <Caret />
+      </Select.Trigger>
+      <Select.Portal>
+        <Select.Positioner sideOffset={4} align="start" alignItemWithTrigger={false}>
+          {/* As tall for every search, so it doesn't jump while the player types. */}
+          <Select.Popup
+            className={`${popup} ${searchable ? "md:h-[min(500px,var(--available-height))]" : ""}`}
+          >
+            {searchable && (
+              <Select.Input
+                aria-label="Find a printing"
+                placeholder="Find by set, year or language"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-12 w-full shrink-0 border-b border-border bg-surface-raised px-4 outline-none placeholder:text-content-tertiary"
+              />
+            )}
+            <div className={`min-h-0 grow ${empty ? "hidden" : "flex"}`}>
+              <Select.List className="relative min-w-0 grow scroll-pt-10 overflow-y-auto overscroll-contain px-2 pb-2 outline-none">
+                <Choices query={query} matches={matches} />
+              </Select.List>
+              <Preview printing={shown} />
+            </div>
+            <Notes empty={empty} />
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>
+  );
+  if (!searchable) return select;
+  return (
+    <Select.FilterProvider filter={matches} autoHighlight value={query} onValueChange={setQuery}>
+      {select}
+    </Select.FilterProvider>
+  );
+}
+
+/** Beside Close. A card with one printing shows it without a list. */
+export const Printings = memo(function Printings() {
+  const { printings, selected, more } = useCardSelection();
+  if (!selected) return null;
+  if (printings.length > 1 || more) return <Switcher selected={selected} />;
+  return (
+    <div className="flex min-w-0 grow items-center gap-3">
+      <Chosen printing={selected} />
     </div>
   );
 });

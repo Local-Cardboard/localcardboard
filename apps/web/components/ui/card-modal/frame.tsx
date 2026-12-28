@@ -52,12 +52,12 @@ export function Layout({
   children: ReactNode;
 }) {
   return (
-    <div className="min-h-0 grow scroll-pt-19.5 overflow-y-auto overscroll-contain lg:grid lg:grid-cols-[404px_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:overflow-hidden">
-      <div className="sticky top-0 z-2 flex h-19.5 items-center gap-2 border-b border-border bg-surface-raised px-2 md:px-3 lg:static lg:col-start-2 lg:border-s">
+    <div className="min-h-0 grow scroll-pt-19.5 overflow-y-auto overscroll-contain lg:grid lg:grid-cols-[380px_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)] lg:overflow-hidden">
+      <div className="sticky top-0 z-2 flex h-19.5 items-center gap-2 border-b border-border bg-surface-raised ps-4 pe-2 md:ps-6 md:pe-3 lg:static lg:col-start-2 lg:border-s">
         {printings}
         <Close className="ms-auto" />
       </div>
-      <div className="flex px-4 pt-4 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:overflow-y-auto lg:overscroll-contain lg:px-8 lg:pb-4">
+      <div className="flex px-4 pt-4 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:overflow-y-auto lg:overscroll-contain lg:px-5 lg:pb-4">
         {/* Unlike centering, auto margins keep the top in reach when a short window cuts this off. */}
         <div className="my-auto grid w-full justify-items-center">{card}</div>
       </div>

@@ -5,7 +5,7 @@ import { Fragment, memo, type ReactNode, useState } from "react";
 import { NoPrice } from "../shop-prices";
 import { useCardFace, useCardSelection, useCardShops } from "./context";
 import { Caret } from "./icon";
-import { label as nameOf, plural } from "./listings";
+import { label as nameOf } from "./listings";
 
 export const textLink = "underline underline-offset-4 hover:decoration-2";
 
@@ -262,5 +262,3 @@ export const RulesText = memo(function RulesText() {
     </>
   );
 });
-
-export const shopCount = (count: number) => (count === 0 ? "None reported" : plural(count, "shop"));
