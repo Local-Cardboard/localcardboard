@@ -2,7 +2,7 @@ import { useState } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { sampleCard } from "../app/card-details/samples";
 import { CardProvider, type ModalPrinting } from "../components/ui/card-modal/context";
-import { byStock, search, stepTo } from "../components/ui/card-modal/printing-list";
+import { arrange, byStock, search, stepTo } from "../components/ui/card-modal/printing-list";
 import { Printings } from "../components/ui/card-modal/printings";
 import { draw } from "./tiny-browser";
 
@@ -75,7 +75,7 @@ it("lists printings in shops first, with each set's together and none left out",
     printing("e", { setName: null }),
     printing("f", { setName: "Secret Lair Drop" }),
   ];
-  const read = byStock(list).map(({ title, items }) => [
+  const read = byStock(arrange([], list)).map(({ title, items }) => [
     title,
     ...items.map((one) => one.scryfallId),
   ]);
@@ -84,6 +84,26 @@ it("lists printings in shops first, with each set's together and none left out",
     ["None reported", "d", "f", "e"],
   ]);
   expect(byStock([printing("a")]).map(({ title }) => title)).toEqual(["None reported"]);
+});
+
+it("adds printings that load later without moving the ones already listed", () => {
+  const first = [
+    printing("a", { setName: "Secret Lair Drop" }),
+    printing("b"),
+    printing("c", { shopCount: 1 }),
+  ];
+  const listed = arrange([], first);
+  const later = [
+    printing("d", { setName: "Secret Lair Drop" }),
+    printing("e", { shopCount: 2 }),
+    printing("f", { setName: "Secret Lair Drop" }),
+  ];
+  const ids = (list: ModalPrinting[]) => list.map(({ scryfallId }) => scryfallId);
+  expect(ids(listed)).toEqual(["c", "a", "b"]);
+  expect(ids(arrange(listed, [...first, ...later]))).toEqual(["c", "a", "b", "e", "d", "f"]);
+  // A printing can leave the list, or come back with new stock.
+  const changed = [printing("b", { shopCount: 4 }), first[2]!];
+  expect(arrange(listed, changed)).toEqual([first[2], changed[0]]);
 });
 
 it("finds a printing by any mix of its set, code, number, year and language", () => {
@@ -137,7 +157,7 @@ it.each([
 it("loads the rest of a long list only once the player reaches for it, a page at a time", async () => {
   const onMore = vi.fn();
   const view = await mount(many(48), { more: true, onMore });
-  expect(view.page.textContent).toContain("48+ to choose from");
+  expect(view.page.textContent).toContain("48+ printings");
   expect(onMore).not.toHaveBeenCalled();
   await view.reach();
   expect(onMore).toHaveBeenCalledTimes(1);
@@ -145,7 +165,7 @@ it("loads the rest of a long list only once the player reaches for it, a page at
   expect(onMore).toHaveBeenCalledTimes(2);
   await view.update({ printings: many(100), more: false, moreFailed: false });
   expect(onMore).toHaveBeenCalledTimes(2);
-  expect(view.page.textContent).toContain("100 to choose from");
+  expect(view.page.textContent).toContain("100 printings");
 });
 
 it("doesn't keep asking for a page that failed", async () => {

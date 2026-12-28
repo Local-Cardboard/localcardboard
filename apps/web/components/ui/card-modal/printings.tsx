@@ -8,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,7 +16,17 @@ import {
 import { Button } from "../button";
 import { type ModalPrinting, useCardSelection } from "./context";
 import { Icon } from "./icon";
-import { byStock, facts, search, setName, shopCount, spoken, stepTo, when } from "./printing-list";
+import {
+  arrange,
+  byStock,
+  facts,
+  search,
+  setName,
+  shopCount,
+  spoken,
+  stepTo,
+  when,
+} from "./printing-list";
 
 /** A list this short needs no search. */
 const SHORT = 8;
@@ -71,9 +82,15 @@ const Tile = memo(function Tile(props: TileProps) {
       }}
       onPointerDown={onReach}
       onClick={() => onPress(printing.scryfallId)}
-      className={`cursor-pointer touch-manipulation scroll-mt-12 scroll-mb-2 rounded-inner p-1 -outline-offset-2 select-none ${highlighted ? "bg-surface-raised-hover" : ""} ${selected ? "outline-2 outline-border-strong" : ""}`}
+      className={`cursor-pointer touch-manipulation scroll-mt-12 scroll-mb-2 relative rounded-inner p-1 -outline-offset-2 outline-border-strong select-none ${highlighted ? "outline-2" : ""}`}
     >
       <Picture of={printing} className="w-full" />
+      {selected && (
+        // Its light edge sets it apart from a card's black border.
+        <span className="absolute end-2 bottom-2 grid size-7 place-content-center rounded-full border-2 border-surface-raised bg-surface-inverse text-content-inverse">
+          <Icon name="done" />
+        </span>
+      )}
     </div>
   );
 });
@@ -150,17 +167,51 @@ function Choices({
   const list = useRef<HTMLDivElement>(null);
   const finger = useRef(false);
   const listId = useId();
-  const sections = useMemo(() => byStock(search(printings, query)), [printings, query]);
+  const [order, setOrder] = useState(() => ({ of: printings, items: arrange([], printings) }));
+  if (order.of !== printings) {
+    setOrder({ of: printings, items: arrange(order.items, printings) });
+  }
+  const sections = useMemo(() => byStock(search(order.items, query)), [order, query]);
   const shown = useMemo(() => sections.flatMap(({ items }) => items), [sections]);
 
   const find = (id: string | undefined) => shown.findIndex(({ scryfallId }) => scryfallId === id);
   const at = [find(marked), query.trim() ? -1 : find(printing), 0].find((one) => one >= 0)!;
   const highlighted = shown[at];
+  const highlightedId = highlighted?.scryfallId;
   const optionId = (id: string) => `${listId}-${id}`;
+  // A ref, so moving the highlight doesn't give every tile a new handler.
+  const latest = useRef(highlightedId);
+  useLayoutEffect(() => {
+    latest.current = highlightedId;
+  }, [highlightedId]);
 
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "center" });
   }, []);
+
+  // Printings in shops that load late push the rest down. Scroll by as much if the player is there.
+  const rest = useRef({ query, top: 0 });
+  const restTop = () => list.current?.querySelector<HTMLElement>("[data-rest]")?.offsetTop ?? 0;
+  useEffect(() => {
+    // The list opens before it has its width, and turning a phone changes it too.
+    const resized = new ResizeObserver(() => {
+      rest.current.top = restTop();
+    });
+    resized.observe(list.current!);
+    return () => resized.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const box = list.current;
+    if (!box) return;
+    const last = rest.current;
+    const top = restTop();
+    rest.current = { query, top };
+    if (last.query !== query || last.top === 0 || top <= last.top) return;
+    const seen = last.top < box.scrollTop + box.clientHeight;
+    const there = box.scrollTop >= last.top || highlighted?.shopCount === 0;
+    if (seen && there) box.scrollTop += top - last.top;
+    // Only a new list moves it, not the highlight.
+  }, [sections, query]);
 
   const type = (next: string) => {
     onQuery(next);
@@ -177,10 +228,10 @@ function Choices({
       const touch = finger.current;
       finger.current = false;
       // A finger can't point at a picture first, so its first tap only names the printing.
-      if (touch && id !== highlighted?.scryfallId) setMarked(id);
+      if (touch && id !== latest.current) setMarked(id);
       else onChoose(id);
     },
-    [highlighted, onChoose],
+    [onChoose],
   );
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const { key, nativeEvent, target } = event;
@@ -239,10 +290,16 @@ function Choices({
         aria-activedescendant={
           searchable || !highlighted ? undefined : optionId(highlighted.scryfallId)
         }
-        className={`relative min-h-0 grow overflow-y-auto overscroll-contain px-3 pb-2 outline-none ${highlighted ? "" : "hidden"}`}
+        className={`relative min-h-0 grow overflow-y-auto overscroll-contain px-3 pb-2 [overflow-anchor:none] outline-none ${highlighted ? "" : "hidden"}`}
       >
         {sections.map(({ title, items }) => (
-          <div key={title} role="group" aria-label={title} className="not-first:mt-4">
+          <div
+            key={title}
+            role="group"
+            aria-label={title}
+            data-rest={items[0]?.shopCount === 0 || undefined}
+            className="not-first:mt-4"
+          >
             <p className="sticky top-0 z-1 flex items-baseline gap-2 bg-surface-raised px-1 pt-3 pb-2">
               <span className="font-semibold">{title}</span>
               <span className="text-label text-content-tertiary tabular-nums">{items.length}</span>
@@ -329,7 +386,7 @@ function Switcher({ selected }: { selected: ModalPrinting }) {
         <Picture of={selected} className="w-9" />
         <span className="min-w-0 grow">
           <span className="block truncate text-label text-content-tertiary tabular-nums">
-            Printing, {count} to choose from
+            {count} printings
           </span>
           <span className="block truncate font-semibold">{setName(selected)}</span>
         </span>

@@ -45,11 +45,28 @@ function bySet(printings: ModalPrinting[]) {
   return [...sets.values()].flat();
 }
 
+const inShops = (one: ModalPrinting) => one.shopCount > 0;
+
+/**
+ * The order to list printings in. Those already listed keep their places, and new ones go after
+ * them, so no picture moves under a pointer while the rest of a long list loads.
+ */
+export function arrange(listed: ModalPrinting[], printings: ModalPrinting[]) {
+  const left = new Map(printings.map((one) => [one.scryfallId, one]));
+  const kept = listed.flatMap(({ scryfallId }) => {
+    const one = left.get(scryfallId);
+    left.delete(scryfallId);
+    return one ? [one] : [];
+  });
+  const added = [...left.values()];
+  return [...kept, ...bySet(added.filter(inShops)), ...bySet(added.filter((one) => !inShops(one)))];
+}
+
 /** The printings that shops reported, then the rest. */
 export const byStock = (printings: ModalPrinting[]) =>
   [
-    { title: "In shops", items: bySet(printings.filter((one) => one.shopCount > 0)) },
-    { title: "None reported", items: bySet(printings.filter((one) => one.shopCount === 0)) },
+    { title: "In shops", items: printings.filter(inShops) },
+    { title: "None reported", items: printings.filter((one) => !inShops(one)) },
   ].filter(({ items }) => items.length > 0);
 
 type Corner = { top: number; left: number };
