@@ -107,7 +107,8 @@ async function SearchResults({
       ? { card: cardId, printing: printingId, mode: resolvedMode, reply: cardReply }
       : undefined;
 
-  // Start fetching the shared card's large picture in parallel with JS instead of waiting for hydration.
+  // Next.js sends this preload as data for its script, not as a <link>, so the picture waits for
+  // JavaScript. The preconnect <link> below is in the HTML, so the host is connected by then.
   const initialPicture =
     initialCard?.reply.status === "found"
       ? initialCard.reply.details.printing.images[0]?.urls.display
@@ -143,6 +144,7 @@ async function SearchResults({
 
   return (
     <>
+      {initialPicture && <link rel="preconnect" href={new URL(initialPicture).origin} />}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         {cards && cards.length > 0 && (
           <p className="bg-accent px-2 font-semibold text-content-on-accent">
