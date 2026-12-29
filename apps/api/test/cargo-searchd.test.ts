@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import {
   acquireBuildLock,
+  configDefinesReleaseProfile,
   evictOldSavedBuilds,
   installBinaryAtomically,
   isBuildEnvVar,
@@ -185,6 +186,39 @@ describe("resolveCargoPlan", () => {
     expect(testLinked.fastLocalRelease).toBe(false);
     expect(testLinked.sharedTargetDir).toBe("/repo/.git/lcb-cargo-test-target");
     expect(testLinked.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
+
+    // Cargo config files or --config flags defining [profile.release] disable fast defaults.
+    const fromConfigFile = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, true);
+    expect(fromConfigFile.fastLocalRelease).toBe(false);
+    expect(fromConfigFile.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
+    expect(fromConfigFile.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
+
+    const fromCliConfig = resolveCargoPlan(
+      {},
+      "/repo/.git",
+      16,
+      ["--config", 'profile.release.lto="thin"'],
+      "build",
+      true,
+    );
+    expect(fromCliConfig.fastLocalRelease).toBe(false);
+    expect(fromCliConfig.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
+    expect(fromCliConfig.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
+  });
+});
+
+describe("configDefinesReleaseProfile", () => {
+  it("detects [profile.release] tables and dotted keys while ignoring comments and other tables", () => {
+    expect(configDefinesReleaseProfile("[profile.release]\nincremental = false\n")).toBe(true);
+    expect(configDefinesReleaseProfile('[profile.release.package."*"]\nopt-level = 3\n')).toBe(
+      true,
+    );
+    expect(configDefinesReleaseProfile('profile.release.lto = "thin"\n')).toBe(true);
+    expect(configDefinesReleaseProfile("[profile]\nrelease.incremental = false\n")).toBe(true);
+    expect(configDefinesReleaseProfile("# [profile.release]\n[build]\nincremental = false\n")).toBe(
+      false,
+    );
+    expect(configDefinesReleaseProfile("[profile.dev]\nopt-level = 1\n")).toBe(false);
   });
 });
 
@@ -350,7 +384,7 @@ edition = "2021"
   git("-C", clone, "worktree", "add", "-q", "-b", "main", mainWt);
   git("-C", clone, "worktree", "add", "-q", "-b", "other", otherWt);
 
-  const cleanEnv = { ...process.env };
+  const cleanEnv: NodeJS.ProcessEnv = { ...process.env, CARGO_HOME: join(root, "cargo-home") };
   delete cleanEnv.CI;
   delete cleanEnv.CARGO_TARGET_DIR;
   delete cleanEnv.CARGO_BUILD_TARGET_DIR;
@@ -762,5 +796,21 @@ describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
     const fileOverride = runVerbose([]);
     expect(fileOverride.status, fileOverride.stderr).toBe(0);
     expect(fileOverride.stderr).not.toContain("-C incremental=");
+  });
+
+  it("skips fast-release defaults when .cargo/config.toml defines [profile.release]", async () => {
+    const { mainWt, cleanEnv, sharedBin, fullSharedBin, run } = createLinkedWorktrees();
+    mkdirSync(join(mainWt, ".cargo"), { recursive: true });
+    writeFileSync(
+      join(mainWt, ".cargo/config.toml"),
+      '[profile.release]\nincremental = false\nlto = "thin"\n',
+    );
+    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+    expect(run(mainWt)).toBe("from-other");
+    // Built with the full-release target instead of injecting fast-release overrides.
+    if (hasFlock) {
+      expect(existsSync(fullSharedBin)).toBe(true);
+      expect(existsSync(sharedBin)).toBe(false);
+    }
   });
 });

@@ -76,6 +76,64 @@ function hasCustomTargetDir(env: Record<string, string | undefined>): boolean {
   return Boolean(env.CARGO_TARGET_DIR || env.CARGO_BUILD_TARGET_DIR);
 }
 
+function cargoConfigPaths(apiRoot: string, env: Record<string, string | undefined>): string[] {
+  const paths: string[] = [];
+  for (let folder = resolve(apiRoot); ; folder = dirname(folder)) {
+    paths.push(join(folder, ".cargo/config.toml"), join(folder, ".cargo/config"));
+    if (folder === dirname(folder)) break;
+  }
+  const cargoHome = env.CARGO_HOME ?? join(homedir(), ".cargo");
+  paths.push(join(cargoHome, "config.toml"), join(cargoHome, "config"));
+  return paths;
+}
+
+/** @internal Exported for tests. */
+export function configDefinesReleaseProfile(content: string): boolean {
+  let inProfileTable = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const header = /^\[\s*([^\]]+?)\s*\]/.exec(line);
+    if (header) {
+      const table = header[1]!.replace(/\s+/g, "");
+      if (table === "profile.release" || table.startsWith("profile.release.")) return true;
+      inProfileTable = table === "profile";
+      continue;
+    }
+    if (/^profile\s*\.\s*release\b/.test(line)) return true;
+    if (inProfileTable && /^release(?:\s*[.=])/.test(line)) return true;
+  }
+  return false;
+}
+
+function cargoConfigHasReleaseOverride(
+  apiRoot: string,
+  env: Record<string, string | undefined>,
+): boolean {
+  for (const path of cargoConfigPaths(apiRoot, env)) {
+    if (!existsSync(path)) continue;
+    try {
+      if (configDefinesReleaseProfile(readFileSync(path, "utf8"))) return true;
+    } catch {
+      // If a config file cannot be read, fail safe and skip injecting fast-release env overrides.
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasCliReleaseProfileConfig(extraArgs: readonly string[]): boolean {
+  for (let i = 0; i < extraArgs.length; i++) {
+    const arg = extraArgs[i]!;
+    if (arg === "--") break;
+    let value: string | undefined;
+    if (arg === "--config") value = extraArgs[++i];
+    else if (arg.startsWith("--config=")) value = arg.slice("--config=".length);
+    if (value && configDefinesReleaseProfile(value)) return true;
+  }
+  return false;
+}
+
 function hasCustomOutputArg(extraArgs: readonly string[]): boolean {
   for (const arg of extraArgs) {
     if (arg === "--") break;
@@ -101,6 +159,7 @@ export function resolveCargoPlan(
   extraArgs: readonly string[] = [],
   subcommand: "build" | "test" = "build",
   linked = false,
+  hasConfigReleaseOverride = false,
 ): CargoPlan {
   const next: Record<string, string | undefined> = { ...env };
   let sharedTargetDir: string | undefined;
@@ -114,7 +173,9 @@ export function resolveCargoPlan(
     !customOutput &&
     !customTargetDir &&
     !isTruthyEnv(env.LCB_SEARCHD_FULL_RELEASE) &&
-    !hasReleaseProfileOverride(env);
+    !hasReleaseProfileOverride(env) &&
+    !hasConfigReleaseOverride &&
+    !hasCliReleaseProfileConfig(extraArgs);
 
   if (fastLocalRelease) {
     Object.assign(next, FAST_LOCAL_RELEASE_ENV);
@@ -204,13 +265,7 @@ function buildInputs(
     const names = [...new Set(listed.split("\0"))]
       .filter((name) => name !== "" && !name.startsWith("target/"))
       .sort();
-    const settings: string[] = [];
-    for (let folder = resolve(apiRoot); ; folder = dirname(folder)) {
-      settings.push(join(folder, ".cargo/config.toml"), join(folder, ".cargo/config"));
-      if (folder === dirname(folder)) break;
-    }
-    const cargoHome = env.CARGO_HOME ?? join(homedir(), ".cargo");
-    settings.push(join(cargoHome, "config.toml"), join(cargoHome, "config"));
+    const settings = cargoConfigPaths(apiRoot, env);
     const paths = [...settings, ...names.map((name) => join(crate, name))];
     // Read before the contents, so an edit between the two shows up as a change later.
     const changed = paths.map((path) =>
@@ -439,6 +494,8 @@ export async function runCargo(
       : ["test", "--manifest-path", "searchd/Cargo.toml", ...extraArgs];
 
   const { common: gitCommonDir, linked } = findGitFolder(apiRoot);
+  const hasConfigReleaseOverride =
+    subcommand === "build" && linked && cargoConfigHasReleaseOverride(apiRoot, baseEnv);
   const plan = resolveCargoPlan(
     baseEnv,
     gitCommonDir,
@@ -446,6 +503,7 @@ export async function runCargo(
     extraArgs,
     subcommand,
     linked,
+    hasConfigReleaseOverride,
   );
 
   // Most worktrees hold a crate some other worktree has built already. Only linked worktrees save
