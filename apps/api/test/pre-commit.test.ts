@@ -120,6 +120,7 @@ beforeEach(() => {
   checkout = sharedCheckout;
   called = sharedCalled;
   rmSync(sharedCalled, { force: true });
+  execFileSync("git", ["reset", "-q"], { cwd: sharedCheckout, env: gitFixtureEnv() });
   for (const entry of readdirSync(sharedCheckout)) {
     if (entry !== ".git") rmSync(join(sharedCheckout, entry), { recursive: true, force: true });
   }
@@ -159,19 +160,55 @@ describe("hooks installed by another worktree", () => {
       expect(push.stdout).toBe('["upstream","remote with spaces"]\nrefs from git\n');
 
       write("apps/web/package.json", "{}");
+      write(`${api}/src/staged.ts`, "export const ok = true;\n");
+      write("apps/web/src/staged.tsx", "export const page = 1;\n");
+      execFileSync("git", ["add", `${api}/src/staged.ts`, "apps/web/src/staged.tsx"], {
+        cwd: checkout,
+        env: gitFixtureEnv(),
+      });
       const guides = api === "." ? "src/tools/check-guides.ts" : "tools/check-guides.ts";
       write(guides, 'console.log("guides checked"); process.exit(1);');
       const commit = runHook();
       expect(commit.status, commit.stderr).toBe(0);
       expect(commit.stdout).toBe("guides checked\n");
       expect(commit.stderr).toContain("Guide check failed");
-      expect(readFileSync(called, "utf8").trim().split(/ *\n/)).toEqual([
+      const invoked = readFileSync(called, "utf8").trim().split(/ *\n/);
+      expect(invoked.slice(0, 2).sort()).toEqual([
         `.bin/next typegen ${api}`,
         ".bin/next typegen apps/web",
-        ".bin/lint-staged",
       ]);
+      expect(invoked.slice(2)).toEqual([".bin/lint-staged"]);
     },
   );
+
+  it("scopes next typegen to staged JS/TS apps and skips it for non-JS/TS commits", () => {
+    write("apps/api/src/tools/pre-push.ts", "process.exit(0);\n");
+    write("apps/web/package.json", "{}");
+    write("tools/check-guides.ts", "process.exit(0);\n");
+    install();
+    const stage = (...files: string[]) => {
+      execFileSync("git", ["reset", "-q"], { cwd: checkout, env: gitFixtureEnv() });
+      rmSync(called, { force: true });
+      for (const file of files) write(file, "content\n");
+      execFileSync("git", ["add", ...files], { cwd: checkout, env: gitFixtureEnv() });
+      const res = runHook();
+      expect(res.status, res.stderr).toBe(0);
+      return readFileSync(called, "utf8").trim().split(/ *\n/);
+    };
+
+    // Docs / shell / Rust-only commit skips both next typegen calls.
+    expect(stage("README.md", "tools/heavy.sh")).toEqual([".bin/lint-staged"]);
+    // API-only TS commit runs only API typegen.
+    expect(stage("apps/api/src/sample.ts")).toEqual([
+      ".bin/next typegen apps/api",
+      ".bin/lint-staged",
+    ]);
+    // Web-only TSX commit runs only web typegen.
+    expect(stage("apps/web/src/page.tsx")).toEqual([
+      ".bin/next typegen apps/web",
+      ".bin/lint-staged",
+    ]);
+  });
 
   it.each(["pre-push", "pre-commit"])("stops %s if neither layout is present", (hook) => {
     install();

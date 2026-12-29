@@ -18,29 +18,48 @@ if [ -n "${LCB_HEAVY_SLOT:-}" ] || ! command -v setsid >/dev/null; then exec "$@
 slots=${LCB_HEAVY_LOCKS:-/tmp/localcardboard-heavy}
 count=${LCB_HEAVY_SLOTS:-2}
 [[ $count =~ ^[1-9][0-9]?$ ]] || { echo "LCB_HEAVY_SLOTS must be a whole number from 1 to 99, not $count" >&2; exit 2; }
+run_in_slot() {
+  local slot=$1
+  shift
+  # The command doesn't inherit the lock, so a server it leaves running can't hold the slot.
+  # It gets a process group of its own, because stopping only a shell script would leave the
+  # build or proof that the script started running.
+  local stopped="" status=0
+  trap 'stopped=1; [ -n "${!-}" ] || exit 143; kill -- "-$!" 2>/dev/null || kill "$!" 2>/dev/null || :' HUP INT TERM
+  LCB_HEAVY_SLOT=$slot setsid "$@" <&0 9>&- &
+  wait "$!" || status=$?
+  if [ -n "$stopped" ]; then
+    # The signal cut wait short, so the command's own status is still to come.
+    while kill -0 -- "-$!" 2>/dev/null; do sleep 0.1; done
+    status=0
+    wait "$!" || status=$?
+  fi
+  exit "$status"
+}
+
+if [ "$count" = 1 ]; then
+  exec 9>"$slots-1.lock"
+  if ! flock -n 9; then
+    echo "Waiting for one of 1 heavy slots ($slots-*.lock)" >&2
+    flock 9
+  fi
+  run_in_slot 1 "$@"
+fi
+
 waiting=0
+delay=0.1
 while :; do
   for ((slot = 1; slot <= count; slot++)); do
     exec 9>"$slots-$slot.lock"
     if flock -n 9; then
-      # The command doesn't inherit the lock, so a server it leaves running can't hold the slot.
-      # It gets a process group of its own, because stopping only a shell script would leave the
-      # build or proof that the script started running.
-      stopped=
-      trap 'stopped=1; [ -n "${!-}" ] || exit 143; kill -- "-$!" 2>/dev/null || kill "$!" 2>/dev/null || :' HUP INT TERM
-      LCB_HEAVY_SLOT=$slot setsid "$@" <&0 9>&- &
-      status=0
-      wait "$!" || status=$?
-      if [ -n "$stopped" ]; then
-        # The signal cut wait short, so the command's own status is still to come.
-        while kill -0 -- "-$!" 2>/dev/null; do sleep 0.1; done
-        status=0
-        wait "$!" || status=$?
-      fi
-      exit "$status"
+      run_in_slot "$slot" "$@"
     fi
   done
   if [ "$waiting" = 0 ]; then echo "Waiting for one of $count heavy slots ($slots-*.lock)" >&2; fi
   waiting=1
-  sleep 2
+  sleep "$delay"
+  case "$delay" in
+    0.1) delay=0.2 ;;
+    0.2) delay=0.5 ;;
+  esac
 done
