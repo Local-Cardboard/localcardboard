@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
 import { askApi } from "./ask-api";
-import { found, gone, openCard, openCardOnce } from "./tiny-browser";
+import { found, gone, matchList, openCard, openCardOnce } from "./tiny-browser";
 
 describe("a card opened from a link", () => {
   // Search syntax has no escape for a quote mark. A reversible printing's name repeats a face, so
@@ -194,18 +194,7 @@ describe("the printing a player chose", () => {
   it("keeps the printings list identity when stepping to a printing whose summary didn't change", async () => {
     const page = await openCardOnce("/?card=bolt&printing=a");
     const first = found("a", ["a", "b"]);
-    first.details.printings[0]!.shopCount = 1;
-    first.details.printings[1]!.shopCount = 1;
-    first.details.printings[0]!.setName = first.details.printing.setName;
-    first.details.printings[1]!.setName = first.details.printing.setName;
-    first.details.printings[0]!.setCode = first.details.printing.setCode;
-    first.details.printings[1]!.setCode = first.details.printing.setCode;
-    first.details.printings[0]!.collectorNumber = first.details.printing.collectorNumber;
-    first.details.printings[1]!.collectorNumber = first.details.printing.collectorNumber;
-    first.details.printings[0]!.releasedAt = first.details.printing.releasedAt;
-    first.details.printings[1]!.releasedAt = first.details.printing.releasedAt;
-    first.details.printings[0]!.thumbnail = first.details.printing.images[0]?.urls.thumb ?? null;
-    first.details.printings[1]!.thumbnail = first.details.printing.images[0]?.urls.thumb ?? null;
+    matchList(first.details);
     page.asked[0]!.answer(first);
     await page.wait();
     const before = page.shown().printings;

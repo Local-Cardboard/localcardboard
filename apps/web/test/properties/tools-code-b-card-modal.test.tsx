@@ -1,10 +1,11 @@
 import type { CardFound, Finish, PrintingShop, StockLine } from "@localcardboard/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sampleCard } from "../../app/card-details/samples";
 import { MarketPrices } from "../../components/ui/card-modal/card-info";
 import { CardProvider } from "../../components/ui/card-modal/context";
 import { type Filters, NO_FILTERS } from "../../components/ui/card-modal/listings";
+import { cardProps, sampleDetails } from "../card";
+import { line as stockLine } from "../tiny-browser";
 
 const FINISHES: Finish[] = ["nonfoil", "foil", "etched"];
 const PRICES = { nonfoil: "1.11", foil: "2.22", etched: "3.33" };
@@ -18,20 +19,11 @@ const choices = (left = FINISHES): Finish[][] => [
   ),
 ];
 
-const sample = sampleCard("bolt");
-if (sample.status !== "found") throw new Error("The sample is missing");
-const { details } = sample;
+const details = sampleDetails("bolt");
 
-const line = (finish: Finish, more: Partial<StockLine> = {}): StockLine => ({
-  finish,
-  condition: "near_mint",
-  language: "en",
-  inStock: true,
-  quantity: 1,
-  shopPrice: "9.99",
-  lastUpdated: "2026-12-01T00:00:00.000Z",
-  ...more,
-});
+/** Has a price, so a shop's price shown as the market price fails. */
+const line = (finish: Finish, more: Partial<StockLine> = {}) =>
+  stockLine({ finish, shopPrice: "9.99", ...more });
 const shop = (slug: string, lines: StockLine[]): PrintingShop => ({
   slug,
   name: slug,
@@ -60,16 +52,7 @@ function read(printing: Partial<CardFound["printing"]>, shops: PrintingShop[], c
   filters = chosen;
   const shown = { ...details, printing: { ...details.printing, ...printing }, shops };
   const html = renderToStaticMarkup(
-    <CardProvider
-      details={shown}
-      printings={shown.printings}
-      printing={shown.printing.scryfallId}
-      status="ready"
-      link="/"
-      onRetry={() => {}}
-      onPrintingChange={() => {}}
-      onClose={() => {}}
-    >
+    <CardProvider {...cardProps(shown)}>
       <MarketPrices />
     </CardProvider>,
   );
