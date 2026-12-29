@@ -103,7 +103,8 @@ const stored = ({ n, card, set, setId, rarity, released, token }: MadePrinting):
 // The marks s: and in: drop from a value before they look a set up.
 const DROPPED_BY_S = /[\s\u200b_\-\u2011.–—'"‘’“”]/g;
 const nameSquashed = (name: string) => name.toLowerCase().replace(/[ &',./:-]/g, "");
-const typedSquashed = (value: string) => value.toLowerCase().replace(/[\s\-_.'‘’]/g, "");
+const typedSquashed = (value: string) =>
+  value.toLowerCase().replace(/[\s\u200b\-\u2011_.'‘’]/g, "");
 
 // Scryfall's nicknames for a set, as measured there (#167).
 const NICKNAMES =
@@ -235,7 +236,9 @@ function plainly({ sets, printings }: Catalogue) {
       if (codes.size > 0) return found(cardsWith(({ set }) => codes.has(set)));
       const other = place(value);
       if (other) return found(cardsWith(other));
-      const reason = `in: "${value}" isn't a set, set type, game, rarity or language`;
+      // The reader makes a U+2011 with no hyphen beside it a hyphen.
+      const read = value.replace(/(?<![-\u2011])\u2011(?![-\u2011])/g, "-");
+      const reason = `in: "${read}" isn't a set, set type, game, rarity or language`;
       return { printings: "all-ignored", warnings: [reason] };
     },
     releasedWith(comparison: (typeof COMPARISONS)[number], code: string): Found {
@@ -365,10 +368,11 @@ const typings = (base: string, marks: readonly string[], most = 3): fc.Arbitrary
       return capitals === "all" ? value.toUpperCase() : value.toLowerCase();
     });
 
+const SPACES = [" ", "\t", "\u00a0", "\u200b", "\u3000", "\ufeff"];
 // Marks Scryfall drops from every set word's value, and marks that stay in it.
-const DROPPED_MARKS = [" ", "\t", "\u00a0", "\u3000", "\ufeff", "-", "_", ".", "'", "‘", "’"];
-// With the marks that only some set words drop.
-const SOMETIMES_DROPPED = [...DROPPED_MARKS, "\u200b", "\u2011", "–", "—"];
+const DROPPED_MARKS = [...SPACES, "-", "\u2011", "_", ".", "'", "‘", "’"];
+// With the dashes, which only s: and in: drop.
+const SOMETIMES_DROPPED = [...DROPPED_MARKS, "–", "—"];
 const KEPT_MARKS = [",", ":", "/", "&", "+", "(", "×", "!"];
 
 const withKeptMark = (base: string) =>
@@ -434,6 +438,10 @@ describe("s:, b:, g: and in: with a set's name, code or nickname", () => {
               { word: "in", value: "aeq," },
               { word: "in", value: "aether quartz," },
               { word: "g", value: "alpha," },
+              ...["q\tul", "q\u200bul", "q_ul", "q.ul"].map((value) => ({
+                word: "s" as const,
+                value,
+              })),
             ],
           ],
         ],

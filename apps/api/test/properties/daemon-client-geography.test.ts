@@ -196,7 +196,13 @@ describe("a place in Postgres", () => {
           }
         },
       ),
-      runs(12),
+      {
+        ...runs(12),
+        // Shops about 3 and 17 miles away.
+        examples: [
+          [[36.2, 36.4].map((lat) => ({ lat, lng: -95.9928 })), { lat: 36.154, lng: -95.9928 }, 10],
+        ],
+      },
     );
   });
 });
