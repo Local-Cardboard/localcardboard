@@ -3,8 +3,9 @@ import { captureEnvironment, findEnvironmentLeaks } from "./test-isolation";
 import { createDatabase, templateDatabaseName, workerDatabaseUrl } from "./worker-databases";
 
 const testDatabase = inject("testDatabase");
+const testDatabaseSkipped = inject("testDatabaseSkipped") === true;
 let workerDatabaseUrlCreated: string | undefined;
-if (testDatabase.kind !== "pglite") {
+if (!testDatabaseSkipped && testDatabase.kind !== "pglite") {
   const url = workerDatabaseUrl(testDatabase.url, process.env.VITEST_POOL_ID!);
   const template = process.env.LCB_TEST_TEMPLATE_DB || templateDatabaseName(testDatabase.url);
   await createDatabase(testDatabase.url, url, template);
@@ -27,8 +28,13 @@ afterAll(() => {
 // Loaded here, before the test file: a file that mocks a module test/db.ts imports would
 // otherwise be the one to load it, and every later file in the worker would get the mocked
 // helper (LCB-299). An import statement would load it before DATABASE_URL is set above.
-const { closeOpenTestDatabases, markDatabaseMigrated } = await import("./db");
-if (workerDatabaseUrlCreated) markDatabaseMigrated(workerDatabaseUrlCreated);
+// Skip loading ./db (PGlite + PostGIS + Drizzle) when no scheduled test uses a database.
+let closeOpenTestDatabases: (() => Promise<string[]>) | undefined;
+if (!testDatabaseSkipped) {
+  const dbModule = await import("./db");
+  closeOpenTestDatabases = dbModule.closeOpenTestDatabases;
+  if (workerDatabaseUrlCreated) dbModule.markDatabaseMigrated(workerDatabaseUrlCreated);
+}
 
 const DECK_SUBMISSIONS = Symbol.for("localcardboard.deckSubmissions");
 
@@ -36,7 +42,7 @@ const DECK_SUBMISSIONS = Symbol.for("localcardboard.deckSubmissions");
 // database or kept deck answer the file clears in one of those counts as clean.
 beforeAll(() => async () => {
   const leaks: string[] = [];
-  const open = await closeOpenTestDatabases();
+  const open = closeOpenTestDatabases ? await closeOpenTestDatabases() : [];
   if (open.length > 0) {
     leaks.push(
       `Test file left ${open.length} test database(s) open; close each in its afterAll:\n${open.join("\n\n")}`,
