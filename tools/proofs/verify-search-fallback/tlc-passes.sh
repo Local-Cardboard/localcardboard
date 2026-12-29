@@ -29,7 +29,7 @@ tlc_init_tools() {
 # shellcheck disable=SC2154 # The caller sets java, jar, tlc_heap and tlc_workers.
 tlc_command() {
   tlc_cmd=("$java" "-Xmx$tlc_heap" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$tlc_workers"
-    -cleanup -metadir "$1/states" -config "$2" "$3")
+    -cleanup -lncheck final -metadir "$1/states" -config "$2" "$3")
 }
 
 # tlc_key <folder> <config> <model file>: call before the run, on the files it will read.
