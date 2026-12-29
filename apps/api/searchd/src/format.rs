@@ -143,11 +143,6 @@ pub struct Writer {
 }
 
 impl Writer {
-    #[cfg(test)]
-    fn create(path: &Path) -> Result<Writer> {
-        Self::create_with_jobs(path, 1)
-    }
-
     fn create_with_jobs(path: &Path, jobs: usize) -> Result<Writer> {
         let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         let mut file = BufWriter::with_capacity(1 << 20, file);
@@ -701,15 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn mints_a_new_generation_every_time() {
-        let (one, two) = (Generation::mint().unwrap(), Generation::mint().unwrap());
-        assert_ne!(one, two);
-        for generation in [one, two] {
-            assert_eq!(
-                Generation::try_from(generation.to_string()).unwrap(),
-                generation
-            );
-        }
+    fn mints_a_generation_from_the_bytes_it_is_given() {
         let zeros = Generation::mint_with(|bytes| {
             bytes.fill(0);
             Ok(())

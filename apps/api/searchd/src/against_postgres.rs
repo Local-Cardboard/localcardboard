@@ -282,7 +282,7 @@ fn random_longer_patterns_match_as_postgres_does() {
 
 /// Every character but NUL, which Postgres can't store.
 fn characters() -> impl Iterator<Item = char> {
-    ('\u{1}'..=char::MAX).filter(|c| *c != '\0')
+    '\u{1}'..=char::MAX
 }
 
 /// The characters each class holds in Postgres, and those it holds here.
@@ -302,22 +302,22 @@ fn classes_hold_the_characters_postgres_gives_them() {
     // and versions of Unicode disagree on whether `ʕ` has a case.
     let unassigned = regex::Regex::new(r"^\p{Cn}$").unwrap();
     let mut wrong = Vec::new();
-    for (class, same) in [
-        (r"\d", true),
-        (r"\s", true),
-        (r"\w", true),
-        ("[[:digit:]]", true),
-        ("[[:space:]]", true),
-        ("[[:xdigit:]]", true),
-        ("[[:alnum:]]", true),
-        ("[[:alpha:]]", true),
-        ("[[:upper:]]", true),
-        ("[[:lower:]]", true),
-        ("[[:blank:]]", true),
-        ("[[:punct:]]", true),
-        ("[[:cntrl:]]", true),
-        ("[[:print:]]", true),
-        ("[[:graph:]]", true),
+    for class in [
+        r"\d",
+        r"\s",
+        r"\w",
+        "[[:digit:]]",
+        "[[:space:]]",
+        "[[:xdigit:]]",
+        "[[:alnum:]]",
+        "[[:alpha:]]",
+        "[[:upper:]]",
+        "[[:lower:]]",
+        "[[:blank:]]",
+        "[[:punct:]]",
+        "[[:cntrl:]]",
+        "[[:print:]]",
+        "[[:graph:]]",
     ] {
         for options in ["(?n)", "(?in)"] {
             let pattern = format!("{options}{class}");
@@ -344,7 +344,7 @@ fn classes_hold_the_characters_postgres_gives_them() {
                 known.len(),
                 &known[..known.len().min(12)]
             );
-            if same && !known.is_empty() {
+            if !known.is_empty() {
                 wrong.push(pattern);
             }
         }

@@ -238,13 +238,7 @@ mod tests {
 
     #[test]
     fn reads_a_time_limit_without_panicking() {
-        for bad in [
-            json!(-1),
-            json!(-0.5),
-            json!("5"),
-            json!(f64::NAN),
-            json!(f64::INFINITY),
-        ] {
+        for bad in [json!(-1), json!(-0.5), json!("5"), json!(null)] {
             let refused = Stop::Fail("timeLimitMs must be a non-negative finite number".into());
             assert_eq!(left(bad.clone()), Err(refused), "{bad}");
         }

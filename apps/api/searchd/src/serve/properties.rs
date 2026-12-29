@@ -11,25 +11,15 @@ use proptest::sample::{Index, select};
 use proptest::test_runner::Config;
 
 use super::*;
-use crate::format::{Counts, Generation};
-use crate::layout::META_JSON;
+use crate::format::Generation;
 use crate::property_helpers::{Queue, runs, unless_stuck};
-use crate::testing::{TempDir, empty_sections};
+use crate::testing::{self, TempDir, empty_sections, names_in};
 
 /// The longest path a Unix socket address holds with the zero that ends it.
 const LONGEST: usize = 107;
 
 fn bind(socket: &Path) -> Result<(UnixListener, Option<(u64, u64)>)> {
     Address::parse(socket.to_str().unwrap()).bind()
-}
-
-fn names_in(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
 }
 
 /// A path `len` bytes long that ends in `name`, in a folder of its own under `dir`. It is
@@ -231,26 +221,9 @@ proptest! {
 fn serving(generation: &Generation) -> (TempDir, State) {
     let dir = TempDir::new();
     let path = dir.join("snapshot.bin");
-    format::write_atomically(&path, |writer| {
-        let (card, stock) = empty_sections();
-        card.write(writer)?;
-        writer.end_card_part()?;
-        stock.write(writer)?;
-        let meta = json!({ "generation": generation, "closedKeys": [], "shops": { "slug": [], "arrived": [] } }).to_string();
-        writer.put_raw(META_JSON, "json", meta.len() as u64, meta.as_bytes())?;
-        Ok((generation.clone(), Counts::default()))
-    })
-    .unwrap();
-    let state = State {
-        current: ArcSwap::from_pointee(LoadedSnapshot::open(&path).unwrap()),
-        reloading: Mutex::new(path),
-        served: AtomicU64::new(0),
-        started: Instant::now(),
-        threads: 1,
-        max_queue: 1,
-        owner: 0,
-        allow_any_user: false,
-    };
+    let (mut card, mut stock) = empty_sections();
+    testing::write(&path, &mut card, &mut stock, generation);
+    let state = State::for_test(LoadedSnapshot::open(&path).unwrap(), path);
     (dir, state)
 }
 

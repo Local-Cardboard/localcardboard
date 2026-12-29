@@ -29,8 +29,6 @@
 (* - What the main connection does before the first thread starts.         *)
 (* - Whether a failure is an error or a panic of the whole build. Neither  *)
 (*   goes on to put the file in place.                                     *)
-(* - The threads of `fill_parallel` in builder/index.rs and of             *)
-(*   `render_rows_part` in order.rs. A build gives both one job.           *)
 (* - The file's bytes, lock, syncs and leftovers: see SnapshotFile.tla.    *)
 (* - A query, connection or disk write that never returns, and an abort.   *)
 (***************************************************************************)
