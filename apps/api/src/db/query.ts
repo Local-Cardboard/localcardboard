@@ -38,7 +38,17 @@ export function isAborted(error: unknown): boolean {
 // Whether a read stopped at its deadline, or Postgres stopped its statement past the
 // timeout with "query_canceled" (57014).
 export function isTimedOut(error: unknown): boolean {
-  return error instanceof DeadlineExceeded || causeWithCode(error, "57014") !== undefined;
+  if (error instanceof DeadlineExceeded) return true;
+  return causeWithCode(error, "57014") !== undefined && !wasCancelled(error);
+}
+
+// Whether a cancel request stopped the statement, not a time limit. The driver's own
+// query_timeout sends one too. Postgres gives both the same code, so only the message differs.
+function wasCancelled(error: unknown): boolean {
+  const stopped = causeWithCode(error, "57014");
+  return (
+    Boolean(stopped?.message.includes("user request")) && !causeWithCode(error, "QUERY_TIMEOUT")
+  );
 }
 
 // The driver says "destroyed" when a connection it was already closing breaks, and "cancel
@@ -493,6 +503,18 @@ function pooledReadBefore<T>(
               return run(withQuerySignal(tx, cancelController.signal));
             }, isolationLevel && { isolationLevel });
         }
+        // A cancel names a connection, not a statement. One sent as its own read ended can arrive
+        // late and stop this work instead. Postgres rolled that back, so send it again. Each
+        // repeat uses up a cancel, so this ends.
+        const uncancelled = async (): Promise<T> => {
+          try {
+            return await attempt();
+          } catch (error) {
+            const ours = cancelController.signal.aborted || performance.now() >= until;
+            if (ours || !wasCancelled(error)) throw error;
+            return uncancelled();
+          }
+        };
         // Postgres can end a session while its connection is idle, and the next query then dies
         // with it. Repeat what is safe to repeat, in the same place and time limit: a direct
         // read, or a transaction lost at its BEGIN, before any of its work was sent. Later than
@@ -501,7 +523,7 @@ function pooledReadBefore<T>(
         const stopped = new Promise<void>((resolve) => {
           cancelController.signal.addEventListener("abort", () => resolve(), { once: true });
         });
-        attempt()
+        uncancelled()
           .catch(async (error: unknown) => {
             if (!lostConnection(error)) throw error;
             const renewed = renewPool(db, sent);
@@ -511,7 +533,7 @@ function pooledReadBefore<T>(
             if (begun || cancelController.signal.aborted || performance.now() >= until) {
               throw error;
             }
-            return attempt().catch((again: unknown) => {
+            return uncancelled().catch((again: unknown) => {
               throw lostConnection(again) ? noteLostTwice(again) : again;
             });
           })
@@ -528,7 +550,7 @@ function pooledReadBefore<T>(
                 (isAborted(error) || causeWithCode(error, "57014"))
               ) {
                 finishReject(new AbortedError());
-              } else if (direct && causeWithCode(error, "57014")) {
+              } else if (wasCancelled(error) || (direct && causeWithCode(error, "57014"))) {
                 finishReject(new DeadlineExceeded());
               } else finishReject(error);
             },

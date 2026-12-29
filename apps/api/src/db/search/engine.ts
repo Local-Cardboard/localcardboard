@@ -153,6 +153,7 @@ export async function searchWithTimeLimit<Refused = never>(
   if (!("reading" in typed)) return typed;
   const kept: SearchWarning[] = [];
   const lookUp = async (step: TimedRead) => {
+    kept.length = 0; // A snapshot can be read again from the start.
     const prepared = await prepareSearch(step, typed, context, kept);
     if (!prepared.ok) return { prepared, found: undefined };
     const {
