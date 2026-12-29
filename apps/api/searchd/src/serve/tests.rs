@@ -367,17 +367,23 @@ fn keeps_a_request_to_its_time_limit() {
 fn says_busy_when_the_queue_is_full() {
     let (_dir, server) = serving(4, |o| Options { max_queue: 1, ..o });
     let mut stream = connect(&server);
+    let gate_name = unique("busy-queue");
+    let gate = handle::test_gate::arm(&gate_name);
     let sleep = |id, ms| json!({ "id": id, "op": "sleep", "ms": ms });
-    // Long enough for a busy machine to fill the queue meanwhile.
-    write_frame(&mut stream, &sleep(1, 2_000)).unwrap();
-    // The queue has room for the second only once the worker has taken the first.
-    while call(&mut stream, json!({ "id": 0, "op": "stats" }))["queueLen"] != 0 {}
+    write_frame(
+        &mut stream,
+        &json!({ "id": 1, "op": "hold", "gate": gate_name }),
+    )
+    .unwrap();
+    // Wait until the worker holds request 1 so the 1-slot queue is free for request 2.
+    gate.wait_entered();
     write_frame(&mut stream, &sleep(2, 1)).unwrap();
     write_frame(&mut stream, &sleep(3, 1)).unwrap();
     let first = read_frame(&mut stream).unwrap();
     assert_eq!(first["id"], 3, "{first}");
     assert_eq!(first["busy"], true);
     assert_eq!(first["error"], "busy");
+    gate.release();
     let mut rest: Vec<i64> = (0..2)
         .map(|_| read_frame(&mut stream).unwrap()["id"].as_i64().unwrap())
         .collect();
@@ -390,10 +396,23 @@ fn says_busy_when_the_queue_is_full() {
 fn patterns_long_searches_and_the_others_never_wait_for_each_other() {
     let (_dir, server) = serving(5, |o| Options { max_queue: 1, ..o });
     let mut stream = connect(&server);
+    let short_name = unique("short-gate");
+    let long_name = unique("long-gate");
+    let short_gate = handle::test_gate::arm(&short_name);
+    let long_gate = handle::test_gate::arm(&long_name);
     let sleep = |id, ms, long| json!({ "id": id, "op": "sleep", "ms": ms, "long": long });
-    write_frame(&mut stream, &sleep(1, 2_000, false)).unwrap();
-    write_frame(&mut stream, &sleep(2, 2_000, true)).unwrap();
-    while call(&mut stream, json!({ "id": 0, "op": "stats" }))["queueLen"] != 0 {}
+    write_frame(
+        &mut stream,
+        &json!({ "id": 1, "op": "hold", "gate": short_name, "long": false }),
+    )
+    .unwrap();
+    write_frame(
+        &mut stream,
+        &json!({ "id": 2, "op": "hold", "gate": long_name, "long": true }),
+    )
+    .unwrap();
+    short_gate.wait_entered();
+    long_gate.wait_entered();
     write_frame(&mut stream, &sleep(3, 1, false)).unwrap();
     write_frame(&mut stream, &sleep(4, 1, true)).unwrap();
     // Both of their workers are taken and both queues are full.
@@ -406,6 +425,8 @@ fn patterns_long_searches_and_the_others_never_wait_for_each_other() {
     for long in [false, true] {
         assert_eq!(call(&mut stream, sleep(6, 1, long))["busy"], true);
     }
+    short_gate.release();
+    long_gate.release();
     let mut rest: Vec<i64> = (0..4)
         .map(|_| read_frame(&mut stream).unwrap()["id"].as_i64().unwrap())
         .collect();

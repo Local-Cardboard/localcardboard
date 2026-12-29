@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { postgis } from "@electric-sql/pglite-postgis";
@@ -13,6 +14,12 @@ import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
 import { insertRows, type ImportDb } from "@/db/staging";
 import { TAG_FILES } from "@/lib/scryfall/tags";
+import {
+  pgliteSnapshotPath,
+  readPgliteSnapshot,
+  removePgliteSnapshot,
+  writePgliteSnapshot,
+} from "./pglite-snapshot";
 import { assertSafeTestDatabase } from "./test-database";
 
 const migrationsFolder = "./drizzle";
@@ -118,9 +125,10 @@ async function listPublicMatviews(db: Db): Promise<string[]> {
   return found.map(({ name }) => name);
 }
 
-async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
-  const client = new PGlite({ extensions: { postgis, pg_trgm } });
-  const db = drizzlePglite({ client });
+function wrapPglite(
+  client: PGlite,
+  db = drizzlePglite({ client }),
+): { client: PGlite; db: Db & ImportDb } {
   // PGlite has one physical session. Reset its locks and temporary tables
   // where a real import would close its connection.
   const connection: ImportDb = {
@@ -132,8 +140,39 @@ async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
       }
     },
   };
-  await migratePglite(db, { migrationsFolder });
   return { client, db: Object.assign(db, connection) };
+}
+
+async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
+  const snapshotPath = pgliteSnapshotPath(migrationsFolder);
+  if (snapshotPath) {
+    const loadDataDir = readPgliteSnapshot(snapshotPath);
+    if (loadDataDir) {
+      let restored: PGlite | undefined;
+      try {
+        restored = new PGlite({ loadDataDir, extensions: { postgis, pg_trgm } });
+        await restored.waitReady;
+        await restored.query("SELECT 1");
+        return wrapPglite(restored);
+      } catch {
+        await restored?.close().catch(() => {});
+        removePgliteSnapshot(snapshotPath);
+      }
+    }
+  }
+
+  const client = new PGlite({ extensions: { postgis, pg_trgm } });
+  const db = drizzlePglite({ client });
+  await migratePglite(db, { migrationsFolder });
+  if (snapshotPath && !existsSync(snapshotPath)) {
+    try {
+      const dumped = await client.dumpDataDir("none");
+      await writePgliteSnapshot(snapshotPath, dumped);
+    } catch {
+      // Snapshot saving is a best-effort speedup; never fail the test run.
+    }
+  }
+  return wrapPglite(client, db);
 }
 
 async function releaseSharedPglite(slot: SharedPgliteSlot, shared: SharedPglite): Promise<void> {

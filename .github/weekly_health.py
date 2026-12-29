@@ -12,6 +12,7 @@ BASE = f"https://github.com/{REPO}"
 AUDITS = ("Audit dependencies", "Rust advisories (warning)")
 WEB_STEPS = ("Web lint", "Web typecheck", "Web test", "Web build")
 CI_JOBS = {
+    "Changes": (),
     "Checks": (
         "Show live main CI", "Lint", "Typecheck", "Build", "Instructions and references", "Search model code facts",
         "Secret scan (warning)", "Dev updater ShellCheck (warning)",
