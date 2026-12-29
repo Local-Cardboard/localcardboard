@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 /** Requests still on their way. */
 let waiting = 0;
 /** Unresolved failures that could leave the page missing data if restored from bfcache. */
-const lost = new Set<() => void>();
 const lostByPath = new Map<string, Set<() => void>>();
 
 function trackLost(path: string, signal?: AbortSignal) {
@@ -13,12 +12,10 @@ function trackLost(path: string, signal?: AbortSignal) {
     lostByPath.set(path, forPath);
   }
   const cleanup = () => {
-    lost.delete(cleanup);
     forPath.delete(cleanup);
     if (forPath.size === 0) lostByPath.delete(path);
     signal?.removeEventListener("abort", cleanup);
   };
-  lost.add(cleanup);
   forPath.add(cleanup);
   // Closing a modal, switching printings or retrying aborts the old request, so its failure is gone.
   signal?.addEventListener("abort", cleanup, { once: true });
@@ -33,7 +30,7 @@ function clearLost(path: string) {
 if (typeof window !== "undefined") {
   // Safari drops requests when the player leaves. If it brings the page back, load what's missing.
   addEventListener("pageshow", ({ persisted }) => {
-    if (persisted && (lost.size > 0 || waiting > 0)) location.reload();
+    if (persisted && (lostByPath.size > 0 || waiting > 0)) location.reload();
   });
 }
 

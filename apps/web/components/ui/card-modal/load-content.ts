@@ -7,8 +7,11 @@ import type { CardModalProps } from "./context";
 let content: typeof import("./content").Content | undefined;
 let pending: Promise<void> | undefined;
 
-/** Next's loader retries a failed load once, then forgets it, so the next call asks again. */
-const loadContent = () => {
+/**
+ * Starts loading the card modal's body on user intent, without competing with initial images.
+ * Next's loader retries a failed load once, then forgets it, so the next call asks again.
+ */
+export const loadContent = () => {
   if (content) return Promise.resolve();
   if (pending) return pending;
   pending = import("./content")
@@ -23,12 +26,6 @@ const loadContent = () => {
     });
   return pending;
 };
-
-/** Starts loading the card modal's body on user intent, without competing with initial images. */
-export function preloadContent() {
-  if (typeof window === "undefined" || content || pending) return;
-  void loadContent();
-}
 
 /**
  * Draws nothing. Put it on a page that opens with a card, which needs this code at once. Next names

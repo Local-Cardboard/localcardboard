@@ -18,28 +18,9 @@ export function SearchShell({ children }: { children: ReactNode }) {
   return <Context value={{ errorId, invalid, setInvalid }}>{children}</Context>;
 }
 
-export function ShellSearchBar({
-  action,
-  query,
-  keep,
-  alert,
-}: {
-  action: string;
-  query: string;
-  keep: Record<string, string>;
-  alert: ReactNode;
-}) {
+export function ShellSearchBar(props: Parameters<typeof SearchBar>[0]) {
   const refusal = useContext(Context);
-  return (
-    <SearchBar
-      action={action}
-      query={query}
-      keep={keep}
-      invalid={refusal?.invalid}
-      errorId={refusal?.errorId}
-      alert={alert}
-    />
-  );
+  return <SearchBar {...props} invalid={refusal?.invalid} errorId={refusal?.errorId} />;
 }
 
 /** Renders the streamed refusal message beside the search bar and marks its field invalid. */
