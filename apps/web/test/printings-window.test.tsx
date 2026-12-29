@@ -1,59 +1,27 @@
 import { createElement, useState } from "react";
 import { expect, it, vi } from "vitest";
-import { sampleCard } from "../app/card-details/samples";
-import {
-  type CardDetails,
-  CardProvider,
-  type ModalPrinting,
-} from "../components/ui/card-modal/context";
+import { CardProvider } from "../components/ui/card-modal/context";
 import { Printings } from "../components/ui/card-modal/printings";
-import { draw, found, openCardOnce } from "./tiny-browser";
+import { draw, found, matchList, openCardOnce, summaryOf } from "./tiny-browser";
 
-function makePrintings(count: number): {
-  printings: ModalPrinting[];
-  detailsFor: (id: string) => CardDetails;
-} {
-  const sample = sampleCard("bolt");
-  if (sample.status !== "found") throw new Error("The sample is missing");
-  const base = sample.details;
-  const printings: ModalPrinting[] = Array.from({ length: count }, (_, i) => ({
-    scryfallId: `p-${i}`,
-    setCode: "lea",
-    setName: "Alpha",
-    setSymbol: null,
-    collectorNumber: `${i + 1}`,
-    releasedAt: "1993-08-05",
-    language: "en",
-    thumbnail: `https://img.test/thumb/p-${i}`,
-    shopCount: i % 3,
-  }));
-  const detailsFor = (id: string): CardDetails => ({
-    ...base,
-    printing: {
-      ...base.printing,
-      scryfallId: id,
-      images: [
-        {
-          face: 0,
-          name: "Forest",
-          urls: {
-            thumb: `https://img.test/thumb/${id}`,
-            grid: `https://img.test/grid/${id}`,
-            display: `https://img.test/display/${id}`,
-          },
-        },
-      ],
-    },
-    printings,
-  });
-  return { printings, detailsFor };
-}
+const thumb = (id: string) => `https://img.test/thumb/${id}`;
+const detailsFor = (id: string) => {
+  const urls = {
+    thumb: thumb(id),
+    grid: `https://img.test/grid/${id}`,
+    display: `https://img.test/display/${id}`,
+  };
+  return found(id, [], { images: [{ face: 0, name: "Forest", urls }] }).details;
+};
 
 async function mountPrintings(
   count: number,
   { initial = "p-0", more = false, onMore = () => {} } = {},
 ) {
-  const { printings, detailsFor } = makePrintings(count);
+  const printings = Array.from({ length: count }, (_, i) => ({
+    ...summaryOf(`p-${i}`),
+    thumbnail: thumb(`p-${i}`),
+  }));
   let choose!: (id: string) => void;
   let selectedId = initial;
   function Harness() {
@@ -215,7 +183,6 @@ it("keeps More IntersectionObservers connected across printing steps with unchan
   let observations = 0;
   const ids = Array.from({ length: 10 }, (_, i) => `p-${i}`);
   const page = await openCardOnce("/?card=bolt&printing=p-0", { strip: true, wide: true });
-  const OriginalIO = globalThis.IntersectionObserver;
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -226,14 +193,7 @@ it("keeps More IntersectionObservers connected across printing steps with unchan
     },
   );
   const first = found("p-0", ids, { nextCursor: "next" });
-  for (const entry of first.details.printings) {
-    entry.shopCount = 1;
-    entry.setName = first.details.printing.setName;
-    entry.setCode = first.details.printing.setCode;
-    entry.collectorNumber = first.details.printing.collectorNumber;
-    entry.releasedAt = first.details.printing.releasedAt;
-    entry.thumbnail = first.details.printing.images[0]?.urls.thumb ?? null;
-  }
+  matchList(first.details);
   page.asked[0]!.answer(first);
   await page.wait();
   const initialObservations = observations;
@@ -244,5 +204,4 @@ it("keeps More IntersectionObservers connected across printing steps with unchan
   page.asked[1]!.answer(found("p-1", ["p-1"]));
   await page.wait();
   expect(observations).toBe(initialObservations);
-  vi.stubGlobal("IntersectionObserver", OriginalIO);
 });

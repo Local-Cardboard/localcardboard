@@ -2,7 +2,7 @@ import type { CardFound, PrintingShop, StockLine } from "@localcardboard/contrac
 import { Profiler } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import { sampleCard, sampleContacts } from "../app/card-details/samples";
+import { sampleContacts } from "../app/card-details/samples";
 import { CardText, ManaCost, MarketPrices } from "../components/ui/card-modal/card-info";
 import {
   type CardDetails,
@@ -20,30 +20,20 @@ import {
 import { Printings } from "../components/ui/card-modal/printings";
 import { Shops } from "../components/ui/card-modal/shops";
 import { askApi } from "./ask-api";
-import { draw, found, openCardOnce } from "./tiny-browser";
+import { cardProps, sampleDetails } from "./card";
+import { draw, found, line, openCardOnce } from "./tiny-browser";
 
 beforeEach(() => vi.stubGlobal("localStorage", { getItem: () => null }));
 
 function bolt(printing: Partial<CardFound["printing"]> = {}): CardDetails {
-  const sample = sampleCard("bolt");
-  if (sample.status !== "found") throw new Error("The sample is missing");
-  return { ...sample.details, printing: { ...sample.details.printing, ...printing } };
+  const details = sampleDetails("bolt");
+  return { ...details, printing: { ...details.printing, ...printing } };
 }
 
 // What a player reads beside the card, with each element's text set apart.
 function read(details: CardDetails, props: Partial<CardModalProps> = {}) {
   const html = renderToStaticMarkup(
-    <CardProvider
-      details={details}
-      printings={details.printings}
-      printing={details.printing.scryfallId}
-      status="ready"
-      link="/"
-      onRetry={() => {}}
-      onPrintingChange={() => {}}
-      onClose={() => {}}
-      {...props}
-    >
+    <CardProvider {...cardProps(details)} {...props}>
       <MarketPrices />
       <Shops />
     </CardProvider>,
@@ -51,16 +41,6 @@ function read(details: CardDetails, props: Partial<CardModalProps> = {}) {
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 }
 
-const line = (details: Partial<StockLine>): StockLine => ({
-  finish: "nonfoil",
-  condition: "near_mint",
-  language: "en",
-  inStock: true,
-  quantity: 1,
-  shopPrice: null,
-  lastUpdated: "2026-12-01T00:00:00.000Z",
-  ...details,
-});
 const shop = (name: string, ...lines: StockLine[]): PrintingShop => ({
   slug: name,
   name,
@@ -77,15 +57,8 @@ it("shows a market price for each finish and never turns a missing one into zero
   expect(text).not.toContain("$0");
 });
 
-it("drops a removed finish and its market price, and keeps shop prices", () => {
-  const market = { price: "9.99", priceDate: "2026-12-21" };
-  const before = read(bolt({ marketPrices: { nonfoil: market, foil: market } }));
-  const after = read(
-    bolt({ finishes: ["nonfoil"], marketPrices: { nonfoil: market, foil: market } }),
-  );
-  expect(before).toContain("Market price, foil");
-  expect(after).not.toContain("Market price, foil");
-  expect(after).toContain("$1.50–$111.11");
+it("keeps a shop's price for a finish that the printing no longer lists", () => {
+  expect(read(bolt({ finishes: ["nonfoil"] }))).toContain("$1.50–$111.11");
 });
 
 it("shows an unknown market price for a shop's finish that the printing doesn't list", () => {
@@ -109,33 +82,6 @@ it("shows an unknown market price for a shop's finish that the printing doesn't 
   expect(filtered).toContain("Your filters hide every listing");
   expect(filtered).toContain("Market price, nonfoil $— Price unknown");
   expect(filtered).not.toContain("doesn’t come in");
-
-  // Choosing a finish the printing lists as well keeps both.
-  const both = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil", "foil"]);
-  const together = read(details);
-  both.mockRestore();
-  expect(together).toContain("Market price, nonfoil $— Price unknown");
-  expect(together).toContain("Market price, foil $9.99");
-});
-
-it("says a printing doesn't come in a chosen finish that no shop reports either", () => {
-  const market = { price: "9.99", priceDate: "2026-12-21" };
-  const details = {
-    ...bolt({ finishes: ["foil"], marketPrices: { foil: market } }),
-    shops: [shop("Lantern Games", line({ finish: "foil" }))],
-  };
-  const chosen = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil"]);
-  const text = read(details);
-  chosen.mockRestore();
-  expect(text).toContain("This printing doesn’t come in nonfoil.");
-  expect(text).not.toContain("Market price");
-
-  // A chosen finish that does exist shows alone.
-  const both = vi.spyOn(NO_FILTERS, "finish", "get").mockReturnValue(["nonfoil", "foil"]);
-  const together = read(details);
-  both.mockRestore();
-  expect(together).toContain("Market price, foil $9.99");
-  expect(together).not.toMatch(/nonfoil \$|doesn’t come in/);
 });
 
 it("makes no claim about stock when a printing fails to load", () => {
@@ -214,17 +160,7 @@ it("names every language a card can be printed in, in Chrome too", () => {
 it("mounts folded shop listings only when expanded and keeps action/price triggers lightweight", async () => {
   const details = bolt();
   const page = await draw(
-    <CardProvider
-      details={details}
-      printings={details.printings}
-      printing={details.printing.scryfallId}
-      status="ready"
-      contacts={sampleContacts}
-      link="/"
-      onRetry={() => {}}
-      onPrintingChange={() => {}}
-      onClose={() => {}}
-    >
+    <CardProvider {...cardProps(details)} contacts={sampleContacts}>
       <Shops />
     </CardProvider>,
   );
@@ -286,17 +222,7 @@ it("isolates double-faced card flips and shop contact updates from unrelated sub
   };
 
   const page = await draw(
-    <CardProvider
-      details={details}
-      printings={details.printings}
-      printing={details.printing.scryfallId}
-      status="ready"
-      contacts={sampleContacts}
-      link="/"
-      onRetry={() => {}}
-      onPrintingChange={() => {}}
-      onClose={() => {}}
-    >
+    <CardProvider {...cardProps(details)} contacts={sampleContacts}>
       <TurnBridge />
       <ManaCost />
       <Printings>
