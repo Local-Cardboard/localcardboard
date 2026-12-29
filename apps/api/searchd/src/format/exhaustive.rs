@@ -4,11 +4,12 @@
 use std::os::unix::fs::MetadataExt;
 
 use super::*;
+use crate::laws::{full, random};
 use crate::layout::{CardSections, META_JSON, StockSections};
 use crate::testing::TempDir;
 
 fn write(path: &Path, fill: impl FnOnce(&mut Writer)) -> Directory {
-    let mut writer = Writer::create(path).unwrap();
+    let mut writer = Writer::create_with_jobs(path, 1).unwrap();
     fill(&mut writer);
     let at = writer.at;
     let (file, _) = writer
@@ -32,10 +33,6 @@ fn lies_apart(directory: &Directory, len: u64) {
         from = section.offset + section.len;
     }
     assert!(from <= len && directory.card_end.is_multiple_of(ALIGN));
-}
-
-fn full() -> bool {
-    std::env::var("LCB_PROOFS").as_deref() == Ok("full")
 }
 
 /// Every file of 4 sections of 6 sizes (3 of 4 in a normal run), the card part ending after
@@ -141,13 +138,11 @@ fn header_of(mut number: impl FnMut() -> u64) -> (usize, usize) {
 fn the_largest_directory_fits_the_header() {
     let (largest, digits) = header_of(|| u64::MAX);
     assert!(largest <= DATA_START as usize, "{largest}");
-    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
     for _ in 0..if full() { 500 } else { 20 } {
         let (len, fewer) = header_of(|| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed >> (seed % 64)
+            let number = next();
+            number >> (number % 64)
         });
         assert!(fewer <= digits);
         assert_eq!(largest - len, digits - fewer);

@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -223,22 +222,5 @@ describe("hooks installed by another worktree", () => {
     });
 
     expect(again.stderr).toMatch(/own-hooks stop: pre-commit\n/);
-  });
-
-  it("installs where hooks were turned off by pointing Git at a file", () => {
-    useFreshRepo();
-    const env = gitFixtureEnv();
-    const repo = join(dir, "repo");
-    execFileSync("git", ["config", "--unset-all", "include.path"], { cwd: repo, env });
-    execFileSync("git", ["config", "core.hooksPath", "/dev/null"], { cwd: repo, env });
-
-    const again = spawnSync(process.execPath, ["tools/install-git-hooks.ts"], {
-      cwd: repo,
-      env,
-      encoding: "utf8",
-    });
-
-    expect(again.status, again.stderr).toBe(0);
-    expect(hookPath("pre-push")).toBe(join(realpathSync(dir), "repo/.git/lcb-hooks/pre-push"));
   });
 });

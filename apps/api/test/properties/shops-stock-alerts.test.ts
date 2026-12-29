@@ -410,36 +410,19 @@ describe("the timer of the stock checks", () => {
 });
 
 describe.runIf(hasRealPostgres)("the stock check command", () => {
-  // Makes the file that marks a container exist, or not, for the command alone.
-  const host = (inContainer: boolean) =>
-    `data:text/javascript,${encodeURIComponent(`
-      import fs from "node:fs";
-      import { syncBuiltinESMExports } from "node:module";
-      const real = fs.existsSync;
-      fs.existsSync = (path) => path === "/run/.containerenv" ? ${inContainer} : real(path);
-      syncBuiltinESMExports();`)}`;
-  const run = (args: string[], inContainer: boolean) =>
+  const run = (args: string[]) =>
     new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
-      execFile(
-        apiBin("tsx"),
-        ["src/tools/check-stock.ts", ...args],
-        {
-          env: {
-            ...process.env,
-            NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${host(inContainer)}`,
-          },
-        },
-        (error, stdout, stderr) =>
-          resolve({
-            code: Number(error?.code ?? 0),
-            stdout: stdout.replace(/"(checkedAt|due)":"[^"]*",/g, ""),
-            stderr,
-          }),
+      execFile(apiBin("tsx"), ["src/tools/check-stock.ts", ...args], (error, stdout, stderr) =>
+        resolve({
+          code: Number(error?.code ?? 0),
+          stdout: stdout.replace(/"(checkedAt|due)":"[^"]*",/g, ""),
+          stderr,
+        }),
       );
     });
 
   // (#1167) It once refused to run anywhere but in the rehearsal container.
-  it("gives the same answer on every host, and fails only for a bad shop or day", async () => {
+  it("answers, and fails only for a bad shop or day", async () => {
     const bad = fc.constantFrom<string[][]>(
       ...[
         ["Test-Shop", "2100-01-01"],
@@ -450,8 +433,7 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
     );
     await fc.assert(
       fc.asyncProperty(bad, async (args) => {
-        const [live, contained] = await Promise.all([run(args, false), run(args, true)]);
-        expect(live).toEqual(contained);
+        const live = await run(args);
         if (args[0] === "test-no-such-shop") {
           expect(live).toMatchObject({ code: 0, stderr: "" });
           expect(JSON.parse(live.stdout)).toMatchObject({

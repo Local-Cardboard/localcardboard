@@ -1,16 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
-import { resetScryfall, resetShops } from "./db";
+import { resetShops } from "./db";
 import { withTestDatabase } from "./import-helpers";
-import { editedLine, importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
-import { syntheticId } from "./scryfall-fixtures";
+import { importNamedCards } from "./proofs/name-catalog";
 
 // Texts with the word or in them, which search reads as a join (LOC-100), on cards named
 // so that the or could be part of a name: the word or itself, the start of a word (Orzhov,
 // Orchard), the end of one (Generator), or two words run together (Kor, Fork, Manor).
 const database = withTestDatabase();
 
-const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
 const NAMES: [string, number][] = [
   ["Fact or Fiction", 700],
   ["More or Less", 30000],
@@ -24,14 +22,13 @@ const NAMES: [string, number][] = [
   ["Manor Gargoyle", 12000],
   ["Torsten, Founder of Benalia", 6000],
 ];
-const cards = NAMES.map(([name, rank], n) =>
-  editedLine(bolt, 400 + n, { oracle_id: syntheticId(4000 + n), name, edhrec_rank: rank }),
-);
 
 beforeAll(async () => {
   await resetShops(database);
-  await resetScryfall(database);
-  await importSnapshot(database, { sets: suggestSetLines, printings: cards });
+  await importNamedCards(
+    database,
+    NAMES.map(([name, rank]) => ({ name, rank })),
+  );
 });
 
 const suggested = (text: string) => suggest(database.db, text);
@@ -48,14 +45,11 @@ describe("a text with or in it", () => {
     expect(answer.mode === "name" && answer.names[0]?.name).toBe(name);
   });
 
-  it.each([["each typed word starts one of its words", "or fiction", "Fact or Fiction"]])(
-    "reads as a name, not surely meant, when %s: %s",
-    async (_, text, name) => {
-      const answer = await suggested(text);
-      expect(answer).toMatchObject({ mode: "name", confident: false });
-      expect(answer.mode === "name" && answer.names[0]?.name).toBe(name);
-    },
-  );
+  it("reads as a name, not surely meant, when each typed word starts one of its words", async () => {
+    const answer = await suggested("or fiction");
+    expect(answer).toMatchObject({ mode: "name", confident: false });
+    expect(answer.mode === "name" && answer.names[0]?.name).toBe("Fact or Fiction");
+  });
 
   it.each([
     ["or starts a word of the one name each word starts", "teysa or scion"],

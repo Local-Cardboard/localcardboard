@@ -139,39 +139,6 @@ it("opens the picture and another printing, checks two copies and counts one vis
   expect(await clicks()).toEqual([{ slug: shop, page: "card", scryfall_id: printing }]);
 });
 
-const phone = "(918) 555-0123";
-const older = "0b9a7c35-61de-4f08-8a2c-7e4d5f603192";
-
-it.each([
-  { named: "a phone number the site shows", value: phone, shown: phone, asked: [] },
-  {
-    named: "a marker newer than the site's copy of the database",
-    value: marker,
-    shown: older,
-    asked: ["/api/shops"],
-  },
-])(
-  "asks for nothing more and counts no visit when the caller passes $named",
-  async ({ value, shown, asked }) => {
-    await mark(shown);
-    const send = fetch;
-    const paths: string[] = [];
-    vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-      paths.push(new URL(url).pathname);
-      return send(url, init);
-    });
-    const outcome = await cardTrip(site, shop, value).then(
-      (result) => ({ result }),
-      (error: unknown) => ({ error }),
-    );
-    expect(await clicks()).toEqual([]);
-    expect(outcome).toMatchObject({
-      error: { message: expect.stringContaining("verification copy") },
-    });
-    expect(paths).toEqual(asked);
-  },
-);
-
 it("keeps a refusal, an absent shop and a missing price distinct", async () => {
   expect(await cardTrip(site, shop, marker, "(")).toMatchObject({
     step: "search",

@@ -11,9 +11,11 @@ import {
   type SearchReading,
   type Term,
 } from "@/lib/search/reader";
+import { inAnyCapitals } from "./runs";
 
-// What the reader-syntax property tests share. The search words are written out here, not
-// read from the words table, so a mistake in that table fails a test.
+// What the reader-syntax and reader-words property tests share. The search words are written
+// out here, never read from words.ts: a law that takes its list from the table still holds when
+// the table loses an entry.
 
 export const COMPARISONS = [":", "=", "!=", "<", "<=", ">", ">="] as const;
 export const EQUALITIES = [":", "="] as const;
@@ -21,80 +23,123 @@ export const INEQUALITIES = ["!=", "<", "<=", ">", ">="] as const;
 
 export const isEquality = (comparison: Comparison) => comparison === ":" || comparison === "=";
 
-// Each number word with its other spellings.
-export const NUMBER_WORDS = {
-  mv: ["manavalue", "cmc"],
-  pow: ["power"],
-  tou: ["toughness"],
-  pt: ["powtou"],
-  loy: ["loyalty"],
-  cn: ["number", "collector", "collectornumber"],
-  year: [],
-  edhrec: ["edhrecrank"],
-  artists: [],
-  prints: [],
-  sets: [],
-  paperprints: [],
-  papersets: [],
-  illustrations: [],
-  usd: [],
-  usdfoil: ["foilusd"],
-  shopprice: [],
-  eur: [],
-  tix: [],
-} as const;
+export const list = (text: string) => text.trim().split(/\s+/);
+
+// Every search word, by the name the site gives it, with the other names Scryfall takes.
+export const NAMES: Record<string, string[]> = {
+  name: ["name"],
+  c: list("c color colors colour colours"),
+  id: list("id identity ci commander"),
+  m: list("m mana"),
+  mv: list("mv manavalue cmc"),
+  devotion: ["devotion"],
+  produces: ["produces"],
+  pow: list("pow power"),
+  tou: list("tou toughness"),
+  pt: list("pt powtou"),
+  loy: list("loy loyalty"),
+  t: list("t type"),
+  o: list("o oracle"),
+  fo: list("fo fulloracle"),
+  kw: list("kw keyword"),
+  ft: list("ft flavor flavour flavortext flavourtext"),
+  s: list("s e set edition"),
+  cn: list("cn number collector collectornumber"),
+  st: list("st settype"),
+  oracleid: ["oracleid"],
+  b: list("b block"),
+  g: list("g group"),
+  r: list("r rarity"),
+  edhrec: list("edhrec edhrecrank"),
+  f: list("f format legal"),
+  banned: ["banned"],
+  restricted: ["restricted"],
+  game: ["game"],
+  year: ["year"],
+  date: ["date"],
+  a: list("a artist"),
+  artists: ["artists"],
+  wm: list("wm watermark"),
+  border: ["border"],
+  frame: ["frame"],
+  stamp: ["stamp"],
+  prints: ["prints"],
+  sets: ["sets"],
+  paperprints: ["paperprints"],
+  papersets: ["papersets"],
+  illustrations: ["illustrations"],
+  new: ["new"],
+  in: ["in"],
+  layout: ["layout"],
+  is: list("is has not"),
+  art: list("art atag arttag"),
+  function: list("function otag oracletag"),
+  lang: list("lang language"),
+  usd: ["usd"],
+  usdfoil: list("usdfoil foilusd"),
+  shopprice: ["shopprice"],
+  shop: ["shop"],
+  cube: ["cube"],
+  lore: ["lore"],
+  eur: ["eur"],
+  tix: ["tix"],
+  order: list("order sort"),
+  direction: list("direction dir"),
+  prefer: ["prefer"],
+  unique: ["unique"],
+  cheapest: ["cheapest"],
+  include: ["include"],
+  display: ["display"],
+};
+export const WORDS = Object.keys(NAMES);
+export const EVERY_NAME = WORDS.flatMap((word) => NAMES[word]!.map((typed) => ({ typed, word })));
+export const namesOf = (words: readonly string[]) =>
+  EVERY_NAME.filter(({ word }) => words.includes(word));
+export const namesButOf = (words: readonly string[]) =>
+  EVERY_NAME.filter(({ word }) => !words.includes(word));
+
+export const OPTIONS = list("order direction prefer unique include display");
+export const COLOUR_WORDS = list("c id produces");
+export const STATS = list("mv pow tou pt loy");
+export const NO_DATA_NUMBERS = list("eur tix");
+export const NUMBER_WORDS = [
+  ...STATS,
+  ...list("cn edhrec year artists prints sets paperprints papersets illustrations"),
+  ...list("usd usdfoil shopprice"),
+  ...NO_DATA_NUMBERS,
+];
+// The words that take only `:` and `=`. The display options take only `:`.
+export const EQUALS_ONLY = list(
+  `name t o fo kw ft s st oracleid b g f banned restricted game a wm border frame stamp new
+   in layout is art function lang shop cube lore cheapest`,
+);
+// The words whose names Scryfall reads without each `_` and lone `-` typed in them.
+export const DROPS_MARKS = list(
+  `name t o fo kw ft s st oracleid b g f banned restricted game a wm border frame stamp new
+   in layout art function lang cube lore cheapest`,
+);
+
+const spellingsOf = (words: readonly string[]) => namesOf(words).map(({ typed }) => typed);
+
+export const NUMBER_WORD_SPELLINGS = spellingsOf(NUMBER_WORDS);
 
 // Each spelling of a stat or the mana value, which number words can be compared with, and the
 // word it stands for.
-export const SIDE_OF: Record<string, string> = {
-  pow: "pow",
-  power: "pow",
-  tou: "tou",
-  toughness: "tou",
-  pt: "pt",
-  powtou: "pt",
-  loy: "loy",
-  loyalty: "loy",
-  mv: "mv",
-  manavalue: "mv",
-  cmc: "mv",
-};
+export const SIDE_OF: Record<string, string> = Object.fromEntries(
+  namesOf(STATS).map(({ typed, word }) => [typed, word]),
+);
 
 // Words that aren't number words and still take every comparison.
-export const WORDS_TAKING_ANY_COMPARISON = [
-  ...["c", "color", "colors", "colour", "colours", "id", "identity", "ci", "commander"],
-  ...["m", "mana", "devotion", "produces", "r", "rarity", "date"],
-];
+export const WORDS_TAKING_ANY_COMPARISON = spellingsOf(list("c id m devotion produces r date"));
 
 // Words that take : and = alone, so any other comparison makes a name word. `shop` takes
 // the same two, but stays an unknown term with another.
-export const WORDS_TAKING_EQUALITY = [
-  ...["name", "t", "type", "o", "oracle", "fo", "fulloracle", "kw", "keyword"],
-  ...["ft", "flavor", "flavour", "flavortext", "flavourtext"],
-  ...["s", "e", "set", "edition", "st", "settype", "oracleid", "b", "block", "g", "group"],
-  ...["f", "format", "legal", "banned", "restricted", "game", "a", "artist", "wm", "watermark"],
-  ...["border", "frame", "stamp", "new", "in", "layout", "is", "has", "not"],
-  ...["art", "atag", "arttag", "function", "otag", "oracletag", "lang", "language"],
-  ...["cube", "lore", "cheapest"],
-];
+export const WORDS_TAKING_EQUALITY = spellingsOf(EQUALS_ONLY.filter((word) => word !== "shop"));
 
 // Display options take a colon alone.
-export const DISPLAY_OPTION_WORDS = [
-  ...["order", "sort", "direction", "dir", "prefer", "unique", "include", "display"],
-];
+export const DISPLAY_OPTION_WORDS = spellingsOf(OPTIONS);
 
-export const NUMBER_WORD_SPELLINGS = Object.entries(NUMBER_WORDS).flatMap(([word, spellings]) => [
-  word,
-  ...spellings,
-]);
-
-export const ALL_WORDS = [
-  ...NUMBER_WORD_SPELLINGS,
-  ...WORDS_TAKING_ANY_COMPARISON,
-  ...WORDS_TAKING_EQUALITY,
-  ...DISPLAY_OPTION_WORDS,
-  "shop",
-];
+export const ALL_WORDS = spellingsOf(WORDS);
 
 export function read(text: string): SearchReading {
   const reading = readSearch(text);
@@ -157,7 +202,7 @@ export function expectSameWithSpaceAt(text: string, at: number) {
 }
 
 const dialect = new PgDialect();
-const render = (condition: SQL) => {
+export const render = (condition: SQL) => {
   const { sql, params } = dialect.sqlToQuery(condition);
   return { sql, params };
 };
@@ -167,8 +212,8 @@ const everythingIsKnown = (async () => true) as unknown as TimedRead;
 
 // What the search asks Postgres for, or its refusal. Two texts that ask for the same find
 // the same printings, whatever the printings are.
-export async function asked(text: string, database: TimedRead = everythingIsKnown) {
-  const prepared = await prepareSqlSearch(database, text, { hiddenTags: [] });
+export async function asked(text: string) {
+  const prepared = await prepareSqlSearch(everythingIsKnown, text, { hiddenTags: [] });
   if (!prepared.ok) return { refusal: prepared.refusal, message: prepared.message };
   const { printing, pair, extras, result, preference, displayOptions } = prepared;
   const { order, direction, unstockedShown } = displayOptions;
@@ -183,14 +228,6 @@ export async function asked(text: string, database: TimedRead = everythingIsKnow
     unstockedShown,
   };
 }
-
-// The text in random capitals, one choice per letter.
-export const inAnyCapitals = (text: string) =>
-  fc
-    .array(fc.boolean(), { minLength: text.length, maxLength: text.length })
-    .map((upper) =>
-      [...text].map((letter, i) => (upper[i] ? letter.toUpperCase() : letter)).join(""),
-    );
 
 export const spelled = (words: readonly string[]) =>
   fc.constantFrom(...words).chain((word) => fc.oneof(fc.constant(word), inAnyCapitals(word)));

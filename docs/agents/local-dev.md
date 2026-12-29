@@ -54,7 +54,6 @@ The links `current`, `previous` and `pending` each select the `apps/api` directo
 Both process directories must resolve to `current`. The stamp's first two fields must match the build ID and Git commit respectively.
 `$root/verified` records the API commit and build ID. It can lag a switch or manual rollback.
 A managed build already serving `main` with a matching receipt needs no restart or rebuild.
-The first run with an old three-field receipt rechecks that build in place before replacing the receipt.
 `$root/observed` records the proposed commit, served commit and build ID from the last successful comparison that skipped a build. A repeat poll can reuse it only when all three match and the deployed receipt still agrees. A dry run repeats the checks without saving the comparison.
 
 - **Interrupted update.** If `pending` or `staged` is a link, leave it in place. Run `systemctl --user start lcb-dev-sync.service`. A normal run restores and locally checks the `pending` build if present, cleans up staging and can continue into another update. A dry run refuses recovery. Recheck the active build even if the command fails. If recovery stalls or paths disagree, stay paused and preserve both builds.
@@ -89,8 +88,7 @@ Confirm asset health reports `ok: true` and recheck both process directories.
 The block removes recorded [contract](#check-a-changed-contract) and [database](#release-a-database-change) checks because they were made with the other build. Before you resume, repeat a check that the next release still needs with the build now running.
 Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready to take updates again.
 
-Keep the installed updater when you roll back. One from before #1097 can delete a release that runs from `apps/api`. An older updater that expects two commit IDs ignores a one-commit hold and can retry a rejected build.
-If you restore those older scripts, keep the timer disabled and do not start the service until you [install an updater that understands the hold](../../deploy/dev/README.md#upgrade-an-existing-installation).
+Keep the installed updater when you roll back.
 
 ## Check a changed contract
 

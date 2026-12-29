@@ -449,7 +449,7 @@ jobs:
       # The same check for the search daemon's crates: cargo-audit reads
       # apps/api/searchd/Cargo.lock against the RustSec advisory list, fetched live. A
       # prebuilt binary, pinned by version and checksum, as building it takes
-      # minutes. The Audit job below has a copy; change both together. A PR runs
+      # minutes. The Audit job below runs the same script. A PR runs
       # it only when it changes apps/api/searchd/Cargo.lock, apps/api/searchd/Cargo.toml or this
       # workflow. Every push to main and every nightly run does. A new check
       # warns first, so continue-on-error shows a finding as an
@@ -460,10 +460,10 @@ jobs:
         if: "!cancelled() && (github.event_name != 'pull_request' || steps.changes.outputs.rust_dependencies == 'true')"
         continue-on-error: true
         timeout-minutes: 2
-        env:
+        env: &rust-advisories-env
           VERSION: 0.23.0
           SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
-        run: |
+        run: &rust-advisories-run |
           name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
           curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-audit.tgz" \
             "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
@@ -756,19 +756,11 @@ jobs:
       - name: Audit dependencies
         run: bun audit
 
-      # A copy of the ci job's step of the same name; change both together.
+      # The same check as the ci job's step of the same name.
       # Rust advisories only warn. !cancelled() runs this step even when bun audit failed.
       - name: Rust advisories (warning)
         if: "!cancelled()"
         continue-on-error: true
         timeout-minutes: 2
-        env:
-          VERSION: 0.23.0
-          SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
-        run: |
-          name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/cargo-audit.tgz" \
-            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$VERSION/$name.tgz"
-          echo "$SHA256  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
-          "$RUNNER_TEMP/$name/cargo-audit" audit --file apps/api/searchd/Cargo.lock
+        env: *rust-advisories-env
+        run: *rust-advisories-run

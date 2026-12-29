@@ -16,6 +16,7 @@ import { createDevAssetsHandler, type DevAssetsOptions } from "@/tools/dev-asset
 import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { loadPrintings } from "../search-fixtures";
+import { webp } from "../webp";
 import { runs } from "./runs";
 
 // The dev asset server's handler, on a database, a client and a file system of the test's own.
@@ -61,22 +62,6 @@ const answering = (getResponse: HttpClient["getResponse"]) => () =>
 
 const asked = (handle: (request: Request) => Promise<Response>, path: string) =>
   handle(new Request(`http://127.0.0.1:3011${path}`));
-
-function chunk(name: string, body: Buffer): Buffer {
-  const head = Buffer.alloc(8);
-  head.write(name, 0, "latin1");
-  head.writeUInt32LE(body.length, 4);
-  return Buffer.concat([head, body, Buffer.alloc(body.length % 2)]);
-}
-
-function webp(label = "picture"): Buffer {
-  const body = Buffer.concat([
-    Buffer.from("WEBP"),
-    chunk("VP8L", Buffer.from([0x2f, 0, 0, 0, 0x10, 0x88, 0x88, 8, 0, 0])),
-    chunk("META", Buffer.from(label)),
-  ]);
-  return Buffer.concat([chunk("RIFF", body).subarray(0, 8), body]);
-}
 
 // Whether the bytes are a WebP file from its first byte to its last: the RIFF size counts what
 // follows it, and the chunks fill that, an image chunk first.
@@ -187,6 +172,8 @@ describe("the dev asset server's link to an image or a ruling list", () => {
         examples: [
           [{ link: "not a url", scryfall: false }, false],
           [{ link: "not a url", scryfall: false }, true],
+          [{ link: "", scryfall: false }, true],
+          [{ link: "https://example.org/rulings", scryfall: false }, true],
         ],
       },
     );
@@ -313,6 +300,7 @@ describe("the dev asset server's cached images", () => {
         expect(isWholeWebp(served)).toBe(true);
         expect(served.equals(good ? bytes : whole)).toBe(true);
         expect((await readFile(cached)).equals(served)).toBe(true);
+        expect(await readdir(folder)).toEqual([name]);
         expect({ downloads, cache: response.headers.get("x-image-cache") }).toEqual(
           good ? { downloads: 0, cache: "hit" } : { downloads: 1, cache: "miss" },
         );
@@ -410,6 +398,7 @@ describe("a dev asset cache that can't be read or written", () => {
           expect(Buffer.from(await response.arrayBuffer()).equals(good)).toBe(true);
         }
         for (const [line] of warned.mock.calls) expect(line).toMatch(/^dev-assets: [^\n]+$/);
+        if (failures.writeFile && !cached) expect(warned).toHaveBeenCalled();
       }),
       {
         ...runs(100),
@@ -580,7 +569,12 @@ describe("a ruling list in several pages on the dev asset server", () => {
           expect(response.status).toBe(200);
           const { rulings } = (await response.json()) as { rulings: { comment: string }[] };
           expect(rulings.map(({ comment }) => comment)).toEqual(read.map((n) => `page ${n}`));
-        } else expect(response.status).toBe(502);
+        } else {
+          expect(response.status).toBe(502);
+          const { error } = (await response.json()) as { error: string };
+          if (typeof end === "object" && length <= 10)
+            expect(error).toBe(`${page(end.back)}: rulings pages loop back to this page`);
+        }
       }),
       {
         ...runs(100),
@@ -724,7 +718,15 @@ describe("the dev asset server's name=", () => {
         examples: [
           [{ name: "Fire // Ice", typed: "Fire/Ice" }],
           [{ name: "Fire // Ice", typed: "Fire//Ice" }],
+          [{ name: "Fire // Ice", typed: "Fire\t  /  \tIce" }],
+          [
+            {
+              name: "Erase (Not the Urza's Legacy One)",
+              typed: "Erase (Not the Urza’s Legacy One)",
+            },
+          ],
           [{ name: "SP//dr, Piloted by Peni", typed: "SP//dr, Piloted by Peni" }],
+          [{ name: "SP//dr, Piloted by Peni", typed: "SP//dr" }],
         ],
       },
     );
@@ -735,7 +737,6 @@ describe("the dev asset server's name=", () => {
 describe("a gallery of cold images on the dev asset server", () => {
   const CARDS = 5;
   const realOpen = scryfallTransport.open;
-  const files = new Map<string, Buffer>();
 
   beforeAll(() => {
     replaceFiles(
@@ -751,7 +752,6 @@ describe("a gallery of cold images on the dev asset server", () => {
   afterAll(restoreFiles);
   afterEach(() => {
     scryfallTransport.open = realOpen;
-    files.clear();
   });
 
   type Fate = "answers" | "stalls" | "can't connect";
@@ -830,7 +830,7 @@ describe("a gallery of cold images on the dev asset server", () => {
           expect(statuses).toEqual(fates.map((each) => (each === "can't connect" ? 502 : 200)));
         },
       ),
-      { ...runs(40), examples: [] },
+      runs(40),
     );
   });
 });

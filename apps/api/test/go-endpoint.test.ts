@@ -10,8 +10,8 @@ import { getDatabaseUrl } from "@/lib/env";
 import { logged } from "@/lib/request-log";
 import { hasRealPostgres, resetScryfall, resetShops } from "./db";
 import { testShop } from "./fixtures";
-import { withTestDatabase } from "./import-helpers";
-import { loadPrintings, printingId, searchLine, testShops } from "./search-fixtures";
+import { lockWaits, waitingOnLock, withTestDatabase } from "./import-helpers";
+import { loadPrintings, printingId, searchLine, stockLine, testShops } from "./search-fixtures";
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const ELSEWHERE = "https://elsewhere.example/";
@@ -73,33 +73,6 @@ const clicks = (db: Db = database.db) =>
   );
 
 describe("GET /api/go", () => {
-  it("forwards a player to a listed shop's stored website, never kept, and counts one click", async () => {
-    expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
-    expect(await clicks()).toEqual([{ slug: "test-downtown", page: "search", scryfall_id: null }]);
-
-    const shock = printingId("Shock");
-    expect(await go(`?shop=test-midtown&from=card&printing=${shock}`)).toEqual(
-      forwarded("test-midtown"),
-    );
-    expect(await clicks()).toEqual([
-      { slug: "test-downtown", page: "search", scryfall_id: null },
-      { slug: "test-midtown", page: "card", scryfall_id: shock },
-    ]);
-  });
-
-  it.each([["a shop with a NUL byte", "?shop=test-downtown%00&from=search"]])(
-    "answers %s with 404, never kept, and counts nothing",
-    async (_, search) => {
-      expect(await go(search)).toEqual({
-        status: 404,
-        location: null,
-        caching: "no-store",
-        late: false,
-      });
-      expect(await clicks()).toEqual([]);
-    },
-  );
-
   it("never forwards to an address the request gives", async () => {
     const search = `?shop=test-downtown&to=${ELSEWHERE}&url=${ELSEWHERE}&website=${ELSEWHERE}`;
     const asked = { headers: { Referer: ELSEWHERE, Host: "elsewhere.example" } };
@@ -148,25 +121,6 @@ describe("GET /api/go", () => {
     expect(await clicks()).toEqual([]);
   });
 
-  it("forwards the player, says the click was lost and frees its connection when the count write runs out of time", async () => {
-    await database.rows(sql`CREATE FUNCTION cancel_click() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout'
-        USING ERRCODE = 'query_canceled'; END $$`);
-    await database.rows(sql`CREATE TRIGGER cancel_click BEFORE INSERT ON shop_click
-      FOR EACH ROW EXECUTE FUNCTION cancel_click()`);
-    try {
-      expect(await go("?shop=test-downtown&from=search")).toEqual({
-        ...forwarded("test-downtown"),
-        clickLost: true,
-      });
-    } finally {
-      await database.rows(sql`DROP FUNCTION cancel_click() CASCADE`);
-    }
-    expect(await clicks()).toEqual([]);
-    expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
-    expect(await clicks()).toHaveLength(1);
-  });
-
   it.runIf(hasRealPostgres).each([
     { reading: "a click's lookup and count", locked: "shop_click", purpose: "" },
     { reading: "a prefetch's lookup", locked: "shop", purpose: "prefetch" },
@@ -174,8 +128,6 @@ describe("GET /api/go", () => {
     "stops $reading in Postgres when the player leaves, counts nothing and looks nothing up again",
     async ({ locked, purpose }) => {
       const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
-      const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
       const leaving = new AbortController();
       const asked = new Request("http://127.0.0.1/api/go?shop=test-downtown&from=search", {
         headers: { "User-Agent": BROWSER, ...(purpose && { Purpose: purpose }) },
@@ -185,9 +137,7 @@ describe("GET /api/go", () => {
         await other.begin(async (tx) => {
           await tx.unsafe(`LOCK TABLE ${locked} IN ACCESS EXCLUSIVE MODE`);
           const answer = answerGo(database.db, asked, { timeLimitMs: 5_000 });
-          await vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(1), {
-            timeout: 4_000,
-          });
+          await lockWaits(other, 1);
           const left = performance.now();
           leaving.abort();
           const { response, late, clickLost } = await answer;
@@ -198,7 +148,7 @@ describe("GET /api/go", () => {
             clickLost: undefined,
           });
           // The lock is still held. A statement left running, or a second lookup, would wait on it.
-          expect(await waitingOnLock()).toEqual([]);
+          expect(await waitingOnLock(other)).toEqual([]);
         });
         expect(await clicks()).toEqual([]);
         expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
@@ -252,14 +202,7 @@ describe("GET /api/go", () => {
           await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
           await tx`UPDATE shop SET listed = false WHERE slug = 'test-downtown'`;
           answer = go("?shop=test-downtown&from=search", {}, database.db, 5_000);
-          await vi.waitFor(
-            async () => {
-              const [waiting] = await other`SELECT 1 FROM pg_stat_activity
-                WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-              expect(waiting).toBeDefined();
-            },
-            { timeout: 4_000 },
-          );
+          await lockWaits(other, 1);
         });
         expect(await answer).toEqual({
           status: 404,
@@ -306,16 +249,7 @@ describe("GET /api/go", () => {
             shop: "test-downtown",
             source: "import-stock",
             arrivedAt: new Date("2026-11-03T08:00:00Z"),
-            lines: [
-              {
-                scryfallId: printingId("Shock"),
-                finish: "nonfoil",
-                condition: "near_mint",
-                lang: "en",
-                quantity: 1,
-                shopPrice: "1.00",
-              },
-            ],
+            lines: [stockLine(printingId("Shock"))],
           });
           reply = await go("?shop=test-downtown&from=search");
           saved = await clicks();

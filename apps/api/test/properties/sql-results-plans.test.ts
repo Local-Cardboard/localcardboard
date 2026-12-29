@@ -6,6 +6,7 @@ import type { Db } from "@/db/query";
 import type { Finish } from "@/db/schema";
 import { search } from "@/db/search/engine";
 import { hasRealPostgres, resetScryfall } from "../db";
+import { stepsOf, type PlanNode } from "./shops-stock-helpers";
 import {
   copyOf,
   emptyCatalogue,
@@ -28,19 +29,6 @@ const COPIES = PRINTINGS;
 const PRICES = 2 * PRINTINGS;
 const SHOPS = ["test-downtown", "test-midtown", "test-oklahoma-city"];
 
-interface PlanNode {
-  "Node Type": string;
-  "Relation Name"?: string;
-  "CTE Name"?: string;
-  "Actual Rows": number;
-  "Actual Loops": number;
-  "Rows Removed by Filter"?: number;
-  "Subplan Name"?: string;
-  Filter?: string;
-  Plans?: PlanNode[];
-}
-
-const withInner = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(withInner)];
 const readBy = (node: PlanNode) =>
   (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"];
 
@@ -48,7 +36,7 @@ const dialect = new PgDialect();
 
 // Each step of the plan the search's own statement ran with.
 async function planOf(db: Db, text: string, pageSize = 175): Promise<PlanNode[]> {
-  let plan: PlanNode | undefined;
+  let plan: PlanNode[] | undefined;
   const explained = (target: Db): Db =>
     new Proxy(target, {
       get(from, key) {
@@ -57,10 +45,7 @@ async function planOf(db: Db, text: string, pageSize = 175): Promise<PlanNode[]>
           return async (statement: SQL) => {
             const { sql: typed } = dialect.sqlToQuery(statement);
             if (!typed.includes("coverage.counted_shops")) return from.execute(statement);
-            const [row] = (await from.execute(
-              sql`EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) ${statement}`,
-            )) as unknown as { "QUERY PLAN": { Plan: PlanNode }[] }[];
-            plan = row!["QUERY PLAN"][0]!.Plan;
+            plan = await stepsOf(from, statement);
             const counts = { counted_shops: 0, shops_with_arrivals: 0, total: 1, left_out: 0 };
             return [{ ...counts, display: null, in_stock: false, shops: "[]" }];
           };
@@ -74,7 +59,7 @@ async function planOf(db: Db, text: string, pageSize = 175): Promise<PlanNode[]>
     });
   const result = await search(explained(db), { text, pageSize });
   if (!result.ok || !plan) throw new Error(`${text}: no plan`);
-  return withInner(plan).filter((node) => node["Actual Loops"] > 0);
+  return plan.filter((node) => node["Actual Loops"] > 0);
 }
 
 const resultsStep = (plan: PlanNode[]) =>

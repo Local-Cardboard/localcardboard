@@ -501,10 +501,7 @@ impl<'a> Op<'a> {
                 let lower = want.bytes().all(|b| !b.is_ascii_uppercase());
                 Op::OracleId(loaded::parse_uuid(want).filter(|_| lower))
             }
-            "lang" => match LangFilter::read(j, |code| q.str_id(code)) {
-                LangFilter::Any => Op::Const(super::T),
-                want => Op::Lang(want),
-            },
+            "lang" => Op::Lang(LangFilter::read(j, |code| q.str_id(code))),
             "pLang" => Op::PLang(LangFilter::read(j, |code| stock_lang(q, code))),
             "pFinish" => Op::PFinish(int(need_num(j, "bit")?) as u8),
             "pUsd" => Op::PUsd(By::read(j)?),

@@ -7,6 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::db::Uuid;
 use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
+use crate::regex_engine::lower;
 use crate::{Error, Result};
 
 /// Mirrors `rarityPlace` in `apps/api/src/db/search/sql-helpers.ts` (1-based, `-1` for NULL).
@@ -175,45 +176,23 @@ fn push_letter_as_read(out: &mut String, c: char) {
     }
 }
 
-/// Matches Postgres `lower(... COLLATE pg_c_utf8)` (1-to-1 simple lowercase):
-/// `İ` (U+0130) lowers to `'i'` (not `"i\u{0307}"`), and `Σ` always lowers to `'σ'`.
-#[inline]
-fn push_pg_lower(out: &mut String, c: char) {
-    if c.is_ascii() {
-        out.push((c as u8).to_ascii_lowercase() as char);
-        return;
-    }
-    if c == '\u{0130}' {
-        out.push('i');
-        return;
-    }
-    for lc in c.to_lowercase() {
-        out.push(lc);
-    }
-}
-
 /// Mirrors `nameLowered` in `apps/api/src/db/fold.ts`:
 /// `lettersAsReadInSql`, `[Ææ] -> 'ae'`, NFD, strip `\u{0300}..=\u{036f}`, `lower()`.
-fn name_lowered_into(text: &str, out: &mut String) {
-    out.clear();
-    if text.is_ascii() {
-        out.reserve(text.len());
-        for b in text.bytes() {
-            out.push(b.to_ascii_lowercase() as char);
-        }
-        return;
-    }
+/// Postgres's `lower(... COLLATE pg_c_utf8)` gives one letter for one: `İ` (U+0130) lowers to
+/// `'i'` (not `"i\u{0307}"`), and `Σ` always lowers to `'σ'`.
+fn name_lowered(text: &str) -> String {
     let mut pre = String::with_capacity(text.len() + 8);
     for c in text.chars() {
         push_letter_as_read(&mut pre, c);
     }
-    out.reserve(pre.len());
+    let mut out = String::with_capacity(pre.len());
     for c in pre.nfd() {
         if matches!(c, '\u{0300}'..='\u{036f}') {
             continue;
         }
-        push_pg_lower(out, c);
+        out.push(lower(c));
     }
+    out
 }
 
 /// Mirrors `nameAsMatched` in `apps/api/src/db/fold.ts`.
@@ -228,8 +207,7 @@ pub fn name_as_matched(text: &str) -> String {
         }
         return out;
     }
-    let mut lowered = String::new();
-    name_lowered_into(text, &mut lowered);
+    let lowered = name_lowered(text);
     lowered.chars().filter(|&c| !is_dropped_char(c)).collect()
 }
 
@@ -245,8 +223,7 @@ pub fn fold_name(text: &str) -> String {
         }
         return out;
     }
-    let mut lowered = String::new();
-    name_lowered_into(text, &mut lowered);
+    let lowered = name_lowered(text);
     lowered
         .bytes()
         .filter(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
@@ -265,7 +242,7 @@ pub fn phrase_case_folded(text: &str) -> String {
         if c == 'Æ' || c == 'æ' {
             out.push_str("ae");
         } else {
-            push_pg_lower(&mut out, c);
+            out.push(lower(c));
         }
     }
     out

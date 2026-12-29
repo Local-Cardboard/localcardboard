@@ -65,7 +65,9 @@ proptest! {
                 prop_assert!(!said.contains(part), "{:?} said {}", line, said);
             }
             if matches!(line[..], ["build" | "update-stock", "-h" | "--help"]) {
-                prop_assert!(said.contains("DATABASE_URL"), "{:?} said {}", line, said);
+                prop_assert!(result.status.success(), "{:?} failed", line);
+                let names = said.contains("--db") && said.contains("DATABASE_URL");
+                prop_assert!(names, "{:?} said {}", line, said);
             }
         }
     }

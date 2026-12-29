@@ -252,7 +252,6 @@ enum StartHint {
     StartAnchor {
         line: bool,
     },
-    EndAnchor,
     Other,
 }
 
@@ -562,9 +561,7 @@ fn translate_inner(
     }
     if ascii {
         parser.name_groups();
-        let mut twin = Translated::linear_of(parser.out);
-        twin.items = parser.items;
-        return Ok(twin);
+        return Ok(Translated::linear_of(parser.out));
     }
     // Only a pattern no linear engine runs, and only where ASCII's classes are smaller or a
     // back reference compares letters in any case, which takes a call for each otherwise.
@@ -1123,12 +1120,8 @@ impl Req {
     const MAX_DISJUNCTS: usize = 16;
 
     fn lit(bytes: Vec<u8>) -> Req {
-        if bytes.is_empty() {
-            Req::default()
-        } else {
-            Req {
-                clauses: vec![vec![bytes]],
-            }
+        Req {
+            clauses: vec![vec![bytes]],
         }
     }
 
@@ -1185,15 +1178,10 @@ impl Req {
             }
             Req { clauses }
         } else {
-            let Some(ca) = Self::best_clause(&a.clauses) else {
-                return Req::default();
-            };
-            let Some(cb) = Self::best_clause(&b.clauses) else {
-                return Req::default();
-            };
-            match merge(ca, cb) {
-                Some(m) => Req { clauses: vec![m] },
-                None => Req::default(),
+            let best = Self::best_clause(&a.clauses).zip(Self::best_clause(&b.clauses));
+            let merged = best.and_then(|(ca, cb)| merge(ca, cb));
+            Req {
+                clauses: merged.into_iter().collect(),
             }
         }
     }
@@ -1669,7 +1657,6 @@ impl Parser<'_> {
         let src_start = self.at;
         let c = self.peek().unwrap();
         self.at += 1;
-        self.hint = StartHint::Other;
         match c {
             '(' => self.group(src_start),
             '.' => {
@@ -1687,7 +1674,6 @@ impl Parser<'_> {
             '$' => {
                 self.end_literal();
                 self.out.push_str(if self.lines { "(?m:$)" } else { r"\z" });
-                self.hint = StartHint::EndAnchor;
                 Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             '[' => {
@@ -1976,7 +1962,6 @@ impl Parser<'_> {
             'Z' => {
                 self.end_literal();
                 self.out.push_str(r"\z");
-                self.hint = StartHint::EndAnchor;
                 Ok((Atom::Constraint, AtomReq::None, LitAtom::Opaque, None))
             }
             _ => {
@@ -2884,9 +2869,6 @@ impl Translated {
 /// Translates a pattern as `translate` does, and keeps the result for the next search that
 /// has the same one.
 pub fn translate_cached(pattern: &str, icase: bool) -> Result<Arc<Translated>, Problem> {
-    if pattern.len() > MAX_PATTERN_BYTES {
-        return Err(COMPLEX);
-    }
     if pattern.len() > TRANSLATE_CACHE_MAX_PATTERN_BYTES {
         return translate(pattern, icase).map(Arc::new);
     }

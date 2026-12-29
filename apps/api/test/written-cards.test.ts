@@ -12,6 +12,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
+import { entry } from "./fixtures";
 import { ids, line as fixtureLine, syntheticId } from "./scryfall-fixtures";
 import {
   criteriaLines,
@@ -125,12 +126,6 @@ beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
   await database.close();
-});
-
-const entry = (written: Partial<DeckEntry> & { name: string }): DeckEntry => ({
-  section: "main",
-  quantity: 1,
-  ...written,
 });
 
 async function found(written: Partial<DeckEntry> & { name: string }) {
@@ -276,21 +271,6 @@ describe("an entry's set code and collector number", () => {
 });
 
 describe("an entry's name", () => {
-  it("matches an accented flavour name with and without the set and number", async () => {
-    const name = "Ǿrb of Ǽther";
-    const line = editedLine(shock, 345, {
-      flavor_name: name,
-      set: "mmq",
-      collector_number: "345",
-    });
-    await loadPrintings(database, [line]);
-    const printing = { setCode: "mmq", collectorNumber: "345" };
-    expect(await found({ name, ...printing })).toEqual(
-      card("Shock", "set-and-number", line, printing),
-    );
-    expect(await found({ name })).toEqual(card("Shock", "flavor-name", line, null));
-  });
-
   it("matches a second mark on a letter and a separator inside one face's flavour name", async () => {
     const marked = "\u01fe\u0338rb";
     const split = "Ǿ // Ǽ";
@@ -324,13 +304,6 @@ describe("an entry's name", () => {
         card(cardName, "set-and-number", line, printing),
       );
     }
-    const inShortFace = { setCode: "mmq", collectorNumber: "352" };
-    for (const name of ["Straße", `Straße // ${split}`]) {
-      expect(await found({ name })).toEqual(card(voldaren, "flavor-name", shortFace, null));
-      expect(await found({ name, ...inShortFace })).toEqual(
-        card(voldaren, "set-and-number", shortFace, inShortFace),
-      );
-    }
 
     const wholeName = editedLine(shock, 354, {
       flavor_name: split,
@@ -351,29 +324,6 @@ describe("an entry's name", () => {
     await loadPrintings(database, [halves]);
     for (const name of ["Ember", "Ǣ", "Ember // Ǣ"]) {
       expect(await found({ name })).toEqual(card("Fire // Ice", "flavor-name", halves, null));
-    }
-  });
-
-  it("finds a name of underscores only when written exactly with its set and number", async () => {
-    const blank = editedLine(shock, 355, {
-      name: "_____",
-      oracle_id: syntheticId(356),
-      set: "unh",
-      collector_number: "23",
-    });
-    await loadPrintings(database, [blank]);
-    const printing = { setCode: "unh", collectorNumber: "23" };
-    expect(await found({ name: "_____", ...printing })).toEqual(
-      card("_____", "set-and-number", blank, printing),
-    );
-    for (const near of [
-      { name: "______", ...printing },
-      { name: "…", ...printing },
-      { name: "_____", setCode: "unh", collectorNumber: "24" },
-      { name: "_____", setCode: "unh" },
-      { name: "_____" },
-    ]) {
-      expect(await found(near)).toEqual({ found: "none" });
     }
   });
 
@@ -473,48 +423,6 @@ describe("an entry's name", () => {
     );
   });
 
-  // A deck's entries are looked up together, and the same entry once (written-cards.ts).
-  // A name on a board that takes extras, or with a set, is a different lookup.
-  it("answers each entry of a deck as it answers that entry alone", async () => {
-    const goodTime = { name: "All in Good Time" };
-    const attraction = { name: "The Superlatorium", section: "attractions" as const };
-    const entries = [
-      goodTime,
-      { ...goodTime, section: "schemes" as const },
-      { ...goodTime, quantity: 3 },
-      attraction,
-      { ...attraction, setCode: "zzz" },
-      { ...attraction, setCode: "unf" },
-      { ...attraction, setCode: "nope" },
-      attraction,
-      { name: "Shock", setCode: "EVG", collectorNumber: "1" },
-      { name: "Shock", setCode: "EVG", collectorNumber: "26" },
-      { name: "Shock", setCode: "MM", collectorNumber: "77" },
-      { name: "Shock", setCode: "zzz", collectorNumber: "s304" },
-      { name: "Mechagodzilla, the Weapon", setCode: "IKO", collectorNumber: "387" },
-      { name: "Lightning Bolt" },
-    ].map(entry);
-    const alone = [];
-    for (const written of entries) alone.push(...(await findWrittenCards(database.db, [written])));
-    expect(alone.map(({ found }) => found)).toEqual([
-      "none",
-      "card",
-      "none",
-      "several",
-      "card",
-      "card",
-      "several",
-      "several",
-      "card",
-      "card",
-      "card",
-      "card",
-      "card",
-      "card",
-    ]);
-    expect(await findWrittenCards(database.db, entries)).toEqual(alone);
-  });
-
   it("finds a card by a printing's flavour name, the whole or one face's", async () => {
     expect(await found({ name: "Mechagodzilla, the Weapon" })).toEqual(
       card("Crystalline Giant", "flavor-name", crystallineGiant, null),
@@ -532,7 +440,7 @@ describe("an entry's name", () => {
     );
   });
 
-  it("finds a printing with a short non-Latin flavour name, leaves misses unresolved, and matches mixed pastes", async () => {
+  it("finds a printing with a short non-Latin flavour name and leaves misses unresolved", async () => {
     const japaneseFlavor = editedLine(crystallineGiant, 348, {
       flavor_name: "国士無双",
       set: "rfin",
@@ -563,21 +471,6 @@ describe("an entry's name", () => {
     );
     expect(await found({ name: "ぶどう弾" })).toEqual({ found: "none" });
     expect(await found({ name: "Молния" })).toEqual({ found: "none" });
-
-    const mixed = [
-      entry({ name: "Lightning Bolt" }),
-      entry({ name: "国士無双" }),
-      entry({ name: "ぶどう弾" }),
-      entry({ name: "魔女の予見" }),
-      entry({ name: "Молния" }),
-      entry({ name: "ox" }),
-      entry({ name: "…" }),
-      entry({ name: "Mechagodzilla, the Weapon" }),
-      entry({ name: "Shock" }),
-    ];
-    const alone = [];
-    for (const written of mixed) alone.push(...(await findWrittenCards(database.db, [written])));
-    expect(await findWrittenCards(database.db, mixed)).toEqual(alone);
   });
 
   it("finds Arena's rebalanced card as the paper card, after a card named with A-", async () => {

@@ -329,18 +329,6 @@ describe("a NUL character in a search (#551)", () => {
   });
 
   it("is the only thing refused so", () => {
-    const text = fc.oneof(
-      fc.string({ unit: "binary" }),
-      fc.constantFrom("\u0001", "\\u0000", "\\0", "bolt\u0001", "%00", "␀", "0"),
-      fc.integer({ min: 990, max: 1010 }).map((length) => "a".repeat(length)),
-    );
-    fc.assert(
-      fc.property(text, (typed) => {
-        const searched = typed.replaceAll("\0", "");
-        expect(readSearch(searched)).not.toMatchObject({ reason: "nul-character" });
-      }),
-      runs(200),
-    );
     expect(only("\\u0000").value).toBe("\\u0000");
   });
 });

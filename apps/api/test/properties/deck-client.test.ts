@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REFUSAL_STATUS } from "@/lib/refusal";
 import { cardTrip } from "../../../../docs/api/card-trip";
 
 // The example client against made-up replies: every refusal the site gives with every
@@ -38,20 +39,7 @@ const answers: Record<string, unknown> = {
   search,
 };
 
-const REFUSALS = [
-  ...[
-    "too-long",
-    "nul-character",
-    "empty",
-    "all-ignored",
-    "option-in-brackets",
-    "unpaired-bracket",
-  ],
-  ...["too-slow", "unreadable-list", "unreadable-place", "unreadable-link", "bad-request"],
-  ...["invalid-cursor", "not-found", "not-found-or-private", "private", "printing-unavailable"],
-  ...["already-submitted", "too-large", "mismatch", "shape", "upstream-too-large", "aborted"],
-  ...["trouble", "busy", "timed-out", "paused", "upstream-busy", "unconfigured", "unavailable"],
-];
+const REFUSALS = Object.keys(REFUSAL_STATUS);
 const WAITS = [undefined, 0, 1, 4, 5, 6, 900];
 
 beforeEach(() => {

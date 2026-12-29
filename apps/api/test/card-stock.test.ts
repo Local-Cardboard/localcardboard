@@ -16,7 +16,7 @@ import {
 } from "./db";
 import { testShop } from "./fixtures";
 import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
-import { loadPrintings, loadStock, testShops } from "./search-fixtures";
+import { loadPrintings, loadStock, stockLine, testShops } from "./search-fixtures";
 
 const cardKey = "4457ed35-7c10-48c8-9776-456485fdf070";
 const first = syntheticId(1);
@@ -172,10 +172,6 @@ it("skips per-printing listings when printingListings=none while keeping shopCou
       ...full,
       printings: full.printings.map((printing) => ({ ...printing, listings: [] })),
     });
-    expect(compact.shops).toEqual(full.shops);
-    expect(compact.printings.map((p) => [p.scryfallId, p.shopCount])).toEqual(
-      full.printings.map((p) => [p.scryfallId, p.shopCount]),
-    );
   }
   const compactByKey = await answerCard(
     database.db,
@@ -374,16 +370,7 @@ it.runIf(hasRealPostgres)(
             shop,
             source: "test",
             arrivedAt: new Date(arrived.getTime() + 1_000),
-            lines: [
-              {
-                scryfallId: printingId,
-                finish: "nonfoil",
-                condition: "near_mint",
-                lang: "en",
-                quantity: 2,
-                shopPrice: "1.23",
-              },
-            ],
+            lines: [stockLine(printingId, { quantity: 2, shopPrice: "1.23" })],
           });
         }
       });

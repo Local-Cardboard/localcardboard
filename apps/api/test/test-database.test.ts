@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { TestProject } from "vitest/node";
 import { gitFixtureEnv } from "./git-fixture";
 import { loadCopy } from "./properties/collected-tests";
+import { temporaryFolder } from "./temporary-folder";
 import {
   assertSafeTestDatabase,
   chooseTestDatabase,
@@ -62,37 +62,33 @@ describe("assertSafeTestDatabase", () => {
 
 describe("chooseTestDatabase", () => {
   it("keeps each worktree's base and workers when the config moves into apps/api", () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "lcb-databases-")));
+    const dir = realpathSync(temporaryFolder("lcb-databases-"));
     const first = join(dir, "one", "same name");
     const second = join(dir, "two\nlines", "same name");
     const git = (...args: string[]) =>
       execFileSync("git", args, { cwd: dir, env: gitFixtureEnv() });
-    try {
-      git("init", "-q", "--template=", first);
-      git("-C", first, "commit", "--allow-empty", "-qm", "start");
-      git("-C", first, "worktree", "add", "-q", "--detach", second);
-      for (const root of [first, second]) mkdirSync(join(root, "apps/api"), { recursive: true });
+    git("init", "-q", "--template=", first);
+    git("-C", first, "commit", "--allow-empty", "-qm", "start");
+    git("-C", first, "worktree", "add", "-q", "--detach", second);
+    for (const root of [first, second]) mkdirSync(join(root, "apps/api"), { recursive: true });
 
-      const bases = [first, second].map((root) => {
-        const choice = chooseTestDatabase({}, join(root, "apps/api"), true);
-        expect(choice).toEqual(chooseTestDatabase({}, root, true));
-        const base = localBaseDatabaseName(root);
-        expect(base).toMatch(/^lcb_test_same_name_/);
-        expect(choice).toEqual({
-          kind: "local",
-          url: `postgresql:///${base}?host=/var/run/postgresql`,
-        });
-        return base;
+    const bases = [first, second].map((root) => {
+      const choice = chooseTestDatabase({}, join(root, "apps/api"), true);
+      expect(choice).toEqual(chooseTestDatabase({}, root, true));
+      const base = localBaseDatabaseName(root);
+      expect(base).toMatch(/^lcb_test_same_name_/);
+      expect(choice).toEqual({
+        kind: "local",
+        url: `postgresql:///${base}?host=/var/run/postgresql`,
       });
-      expect(bases[0]).not.toBe(bases[1]);
-      const listed = listedCheckouts(join(first, "apps/api"));
-      expect(listed).toEqual([first, second]);
-      const databases = bases.flatMap((base) => [base, `${base}_w0`, `${base}_w2`]);
-      expect(staleTestDatabases(databases, listed!, "running")).toEqual([]);
-      expect(staleTestDatabases(databases, [first], "running")).toEqual(databases.slice(3));
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+      return base;
+    });
+    expect(bases[0]).not.toBe(bases[1]);
+    const listed = listedCheckouts(join(first, "apps/api"));
+    expect(listed).toEqual([first, second]);
+    const databases = bases.flatMap((base) => [base, `${base}_w0`, `${base}_w2`]);
+    expect(staleTestDatabases(databases, listed!, "running")).toEqual([]);
+    expect(staleTestDatabases(databases, [first], "running")).toEqual(databases.slice(3));
   });
 });
 
@@ -152,33 +148,29 @@ describe("staleTestDatabases", () => {
 
 describe("cachedTemplateDatabaseName", () => {
   it("changes when a migration is added, edited or renamed, and fits Postgres's name limit", () => {
-    const root = mkdtempSync(join(tmpdir(), "lcb-tpl-digest-"));
-    try {
-      expect(migrationsDigest(join(root, "drizzle"))).toBeUndefined();
-      expect(cachedTemplateDatabaseName(root)).toBeUndefined();
-      const first = join(root, "drizzle/20260101000000_init");
-      mkdirSync(first, { recursive: true });
-      writeFileSync(join(first, "migration.sql"), "CREATE TABLE a (id int);\n");
-      const name1 = cachedTemplateDatabaseName(root)!;
-      expect(name1).toMatch(new RegExp(`^${MIGRATED_TEMPLATE_PREFIX}[0-9a-f]{24}$`));
-      expect(Buffer.byteLength(name1)).toBeLessThanOrEqual(63);
+    const root = temporaryFolder("lcb-tpl-digest-");
+    expect(migrationsDigest(join(root, "drizzle"))).toBeUndefined();
+    expect(cachedTemplateDatabaseName(root)).toBeUndefined();
+    const first = join(root, "drizzle/20260101000000_init");
+    mkdirSync(first, { recursive: true });
+    writeFileSync(join(first, "migration.sql"), "CREATE TABLE a (id int);\n");
+    const name1 = cachedTemplateDatabaseName(root)!;
+    expect(name1).toMatch(new RegExp(`^${MIGRATED_TEMPLATE_PREFIX}[0-9a-f]{24}$`));
+    expect(Buffer.byteLength(name1)).toBeLessThanOrEqual(63);
 
-      writeFileSync(join(first, "migration.sql"), "CREATE TABLE a (id bigint);\n");
-      const name2 = cachedTemplateDatabaseName(root)!;
-      expect(name2).not.toBe(name1);
+    writeFileSync(join(first, "migration.sql"), "CREATE TABLE a (id bigint);\n");
+    const name2 = cachedTemplateDatabaseName(root)!;
+    expect(name2).not.toBe(name1);
 
-      const second = join(root, "drizzle/20260102000000_next");
-      mkdirSync(second, { recursive: true });
-      writeFileSync(join(second, "migration.sql"), "CREATE TABLE b (id int);\n");
-      const name3 = cachedTemplateDatabaseName(root)!;
-      expect(name3).not.toBe(name2);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const second = join(root, "drizzle/20260102000000_next");
+    mkdirSync(second, { recursive: true });
+    writeFileSync(join(second, "migration.sql"), "CREATE TABLE b (id int);\n");
+    const name3 = cachedTemplateDatabaseName(root)!;
+    expect(name3).not.toBe(name2);
   });
 
   it("caches the migrated template on a cold miss, skips migration on a warm hit, and cleans up on migration failure", async () => {
-    const root = mkdtempSync(join(tmpdir(), "lcb-tpl-setup-"));
+    const root = temporaryFolder("lcb-tpl-setup-");
     const firstMigration = join(root, "drizzle/20260101000000_init");
     mkdirSync(firstMigration, { recursive: true });
     writeFileSync(join(firstMigration, "migration.sql"), "CREATE TABLE a (id int);\n");
@@ -295,7 +287,6 @@ describe("cachedTemplateDatabaseName", () => {
       expect(process.env.LCB_TEST_TEMPLATE_DB).toBe(beforeEnv);
     } finally {
       stderr.mockRestore();
-      rmSync(root, { recursive: true, force: true });
     }
   });
 });

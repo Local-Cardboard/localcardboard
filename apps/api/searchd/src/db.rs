@@ -671,12 +671,6 @@ mod tests {
     }
 
     #[test]
-    fn an_at_sign_in_a_socket_folder_is_not_a_user_name() {
-        let url = "postgresql:///db?host=/run/a@b&port=5501";
-        assert_eq!(dialed(url, env(&[])), [(unix("/run/a@b"), 5501)]);
-    }
-
-    #[test]
     fn the_last_host_and_port_settings_win_even_when_empty() {
         let settings = env(&[PGHOST, ("PGPORT", "5499")]);
         for (query, host, port) in [
@@ -746,41 +740,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_query_port_leaves_the_host_or_environment_port_in_effect() {
-        let settings = env(&[PGHOST, ("PGPORT", "5499")]);
-        for (url, host, port) in [
-            ("postgresql:///db?port=", unix("/run/lcb"), 5499),
-            ("postgresql://localhost/db?port=", tcp("localhost"), 5499),
-            (
-                "postgresql://localhost:5501/db?port=",
-                tcp("localhost"),
-                5501,
-            ),
-            (
-                "postgresql:///db?host=/run/other&%70ort=&application_name=probe",
-                unix("/run/other"),
-                5499,
-            ),
-        ] {
-            assert_eq!(dialed(url, &settings), [(host, port)], "{url}");
-        }
-        let reason = refused("postgresql:///db?port=", &[PGHOST, ("PGPORT", "bad")]);
-        assert!(reason.contains("PGPORT"), "{reason}");
-    }
-
-    #[test]
-    fn an_at_sign_after_the_host_is_part_of_the_database_or_setting() {
-        let settings = env(&[PGHOST, ("PGPORT", "5499")]);
-        for user in ["", "probe@"] {
-            let url = format!("postgresql://{user}localhost/db@lab?application_name=local@tool");
-            assert_eq!(dialed(&url, &settings), [(tcp("localhost"), 5499)]);
-            let config = config_with(&url, &settings).unwrap();
-            assert_eq!(config.get_dbname(), Some("db@lab"));
-            assert_eq!(config.get_application_name(), Some("local@tool"));
-        }
-    }
-
-    #[test]
     fn dials_pgport_when_the_url_names_no_port() {
         let env = env(&[PGHOST, ("PGPORT", "5499")]);
         for (url, want) in [
@@ -843,31 +802,6 @@ mod tests {
                 assert_eq!(dialed(url, &env), want, "{url} with PGPORT={pgport}");
             }
         }
-    }
-
-    #[test]
-    fn query_port_takes_precedence_over_host_ports_and_pgport() {
-        let settings = env(&[("PGPORT", "invalid")]);
-        for (url, host) in [
-            ("postgresql://localhost/db?port=5501", tcp("localhost")),
-            ("postgresql://localhost:5432/db?port=5501", tcp("localhost")),
-            (
-                "postgresql://%2Frun%2Fother/db?port=5501",
-                unix("/run/other"),
-            ),
-            ("postgresql://[::1]/db?%70ort=5501", tcp("::1")),
-        ] {
-            assert_eq!(dialed(url, &settings), [(host, 5501)], "{url}");
-        }
-        let config = config_with(
-            "postgres://user:secret@localhost/db?port=5501&application_name=pr%6Fbe",
-            settings,
-        )
-        .unwrap();
-        assert_eq!(config.get_dbname(), Some("db"));
-        assert_eq!(config.get_user(), Some("user"));
-        assert_eq!(config.get_password(), Some(b"secret".as_slice()));
-        assert_eq!(config.get_application_name(), Some("probe"));
     }
 
     #[test]

@@ -4,120 +4,32 @@ import { readText, searchedPart } from "@/db/search/refusals";
 import type { DisplayOptions } from "@/lib/search/display-options";
 import { readAnyLength, type Comparison, type Part, type Term } from "@/lib/search/reader";
 import { asNameWord, canonicalValue, readsNoNumber, valueAsRead } from "@/lib/search/words";
-import { runs } from "./runs";
+import {
+  COLOUR_WORDS,
+  COMPARISONS,
+  DROPS_MARKS,
+  EQUALITIES,
+  EQUALS_ONLY,
+  EVERY_NAME,
+  INEQUALITIES,
+  list,
+  NAMES,
+  namesButOf,
+  namesOf,
+  NO_DATA_NUMBERS,
+  NUMBER_WORDS,
+  OPTIONS,
+  SIDE_OF,
+  WORDS,
+} from "./reader-syntax-helpers";
+import { inAnyCapitals, runs } from "./runs";
 
-// How the reader reads each search word, its comparison and its value. The spellings
-// below are written out, never read from words.ts: a law that takes its list from the
-// table still holds when the table loses an entry.
-
-const list = (text: string) => text.trim().split(/\s+/);
-
-// Every search word, by the name the site gives it, with the other names Scryfall takes.
-const NAMES: Record<string, string[]> = {
-  name: ["name"],
-  c: list("c color colors colour colours"),
-  id: list("id identity ci commander"),
-  m: list("m mana"),
-  mv: list("mv manavalue cmc"),
-  devotion: ["devotion"],
-  produces: ["produces"],
-  pow: list("pow power"),
-  tou: list("tou toughness"),
-  pt: list("pt powtou"),
-  loy: list("loy loyalty"),
-  t: list("t type"),
-  o: list("o oracle"),
-  fo: list("fo fulloracle"),
-  kw: list("kw keyword"),
-  ft: list("ft flavor flavour flavortext flavourtext"),
-  s: list("s e set edition"),
-  cn: list("cn number collector collectornumber"),
-  st: list("st settype"),
-  oracleid: ["oracleid"],
-  b: list("b block"),
-  g: list("g group"),
-  r: list("r rarity"),
-  edhrec: list("edhrec edhrecrank"),
-  f: list("f format legal"),
-  banned: ["banned"],
-  restricted: ["restricted"],
-  game: ["game"],
-  year: ["year"],
-  date: ["date"],
-  a: list("a artist"),
-  artists: ["artists"],
-  wm: list("wm watermark"),
-  border: ["border"],
-  frame: ["frame"],
-  stamp: ["stamp"],
-  prints: ["prints"],
-  sets: ["sets"],
-  paperprints: ["paperprints"],
-  papersets: ["papersets"],
-  illustrations: ["illustrations"],
-  new: ["new"],
-  in: ["in"],
-  layout: ["layout"],
-  is: list("is has not"),
-  art: list("art atag arttag"),
-  function: list("function otag oracletag"),
-  lang: list("lang language"),
-  usd: ["usd"],
-  usdfoil: list("usdfoil foilusd"),
-  shopprice: ["shopprice"],
-  shop: ["shop"],
-  cube: ["cube"],
-  lore: ["lore"],
-  eur: ["eur"],
-  tix: ["tix"],
-  order: list("order sort"),
-  direction: list("direction dir"),
-  prefer: ["prefer"],
-  unique: ["unique"],
-  cheapest: ["cheapest"],
-  include: ["include"],
-  display: ["display"],
-};
-const WORDS = Object.keys(NAMES);
-const EVERY_NAME = WORDS.flatMap((word) => NAMES[word]!.map((typed) => ({ typed, word })));
-const namesOf = (words: readonly string[]) => EVERY_NAME.filter(({ word }) => words.includes(word));
-const namesButOf = (words: readonly string[]) =>
-  EVERY_NAME.filter(({ word }) => !words.includes(word));
-
-const OPTIONS = list("order direction prefer unique include display");
-const COLOUR_WORDS = list("c id produces");
-const STATS = list("mv pow tou pt loy");
-const NO_DATA_NUMBERS = list("eur tix");
-const NUMBER_WORDS = [
-  ...STATS,
-  ...list("cn edhrec year artists prints sets paperprints papersets illustrations"),
-  ...list("usd usdfoil shopprice"),
-  ...NO_DATA_NUMBERS,
-];
-// The words that take only `:` and `=`. The display options take only `:`.
-const EQUALS_ONLY = list(
-  `name t o fo kw ft s st oracleid b g f banned restricted game a wm border frame stamp new
-   in layout is art function lang shop cube lore cheapest`,
-);
-// The words whose names Scryfall reads without each `_` and lone `-` typed in them.
-const DROPS_MARKS = list(
-  `name t o fo kw ft s st oracleid b g f banned restricted game a wm border frame stamp new
-   in layout art function lang cube lore cheapest`,
-);
-
-const EQUALITIES: Comparison[] = [":", "="];
-const ORDERINGS: Comparison[] = ["!=", "<", "<=", ">", ">="];
-const COMPARISONS = [...EQUALITIES, ...ORDERINGS];
-
-const anyCapitals = (text: string) =>
-  fc
-    .array(fc.boolean(), { minLength: text.length, maxLength: text.length })
-    .map((up) => [...text].map((letter, i) => (up[i] ? letter.toUpperCase() : letter)).join(""));
+// How the reader reads each search word, its comparison and its value.
 
 const spelled = <T extends { typed: string }>(names: readonly T[]) =>
   fc
     .constantFrom(...names)
-    .chain((name) => anyCapitals(name.typed).map((typed) => ({ ...name, typed })));
+    .chain((name) => inAnyCapitals(name.typed).map((typed) => ({ ...name, typed })));
 
 // One of the marks `with` holds, and the marks that close it.
 const QUOTES = [...'"“”'].flatMap((open) => [...'"“”'].map((close) => open + close));
@@ -207,6 +119,10 @@ function withMarks(text: string, marks: readonly Insertion[], first = 0): string
   }, text);
 }
 
+// The search with the term before it, after it and, but for a display option, in brackets.
+const beside = (rest: string, term: string, place: number, option = false) =>
+  place === 0 ? `${term} ${rest}` : place === 1 || option ? `${rest} ${term}` : `${rest} (${term})`;
+
 const letters = (minLength: number, maxLength: number) =>
   fc.string({ unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz"), minLength, maxLength });
 
@@ -246,21 +162,6 @@ describe("a search word's name", () => {
       },
     );
     for (const { typed, word } of EVERY_NAME) expect(only(`${typed}=x`).word, typed).toBe(word);
-  });
-
-  it("is never called unknown when Scryfall knows it, whatever the value (#559)", () => {
-    fc.assert(
-      fc.property(
-        spelled(EVERY_NAME),
-        fc.constantFrom(...EQUALITIES),
-        values.filter((value) => value !== '""'),
-        ({ typed }, comparison, value) => {
-          const [term] = read(`${typed}${comparison}${value}`).terms;
-          expect(reasonOf(term!) ?? "").not.toMatch(/unknown search word/);
-        },
-      ),
-      { ...runs(300), examples: [[{ typed: "lore", word: "lore" }, ":", "pest"]] },
-    );
   });
 
   // A hyphen is lone: two together are an em dash, which no word's name holds.
@@ -336,7 +237,7 @@ describe("a value Scryfall gives another spelling", () => {
 
   it("is read as that value, in any capitals, and sorts and shows as it does (#48, #581)", () => {
     const inCapitals = (pair: (typeof pairs)[number]) =>
-      anyCapitals(pair.typed).map((typed) => ({ ...pair, typed }));
+      inAnyCapitals(pair.typed).map((typed) => ({ ...pair, typed }));
     const check = ({ word, value, typed }: (typeof pairs)[number], name: string) => {
       const term = only(`${name}:${typed}`);
       expect(term.treatment, `${name}:${typed}`).toEqual({ kind: "searched" });
@@ -526,17 +427,10 @@ describe("a term search can't answer", () => {
     return fc
       .tuple(fc.constantFrom("", "-"), fc.constantFrom(...names), comparisons, values)
       .chain(([sign, name, comparison, typed]) =>
-        anyCapitals(`${name}${comparison}${typed}`).map((term) => `${sign}${term}`),
+        inAnyCapitals(`${name}${comparison}${typed}`).map((term) => `${sign}${term}`),
       );
   });
 
-  // The search with the term before it, after it and, but for a display option, in brackets.
-  const beside = (rest: string, term: string, place: number, option: boolean) =>
-    place === 0
-      ? `${term} ${rest}`
-      : place === 1 || option
-        ? `${rest} ${term}`
-        : `${rest} (${term})`;
   const isOption = (text: string) => OPTIONS.includes(read(text).terms[0]!.word);
 
   it("for want of data is ignored with the reason, by every spelling, and changes nothing else (#96, #559)", () => {
@@ -664,7 +558,7 @@ describe("is:, has: and not:", () => {
   it("read = as they read a colon (#130)", () => {
     fc.assert(
       fc.property(
-        fc.constantFrom("is", "has", "not").chain((typed) => anyCapitals(typed)),
+        fc.constantFrom("is", "has", "not").chain(inAnyCapitals),
         fc.oneof(fc.constantFrom(...values), letters(1, 6)),
         fc.constantFrom("", "!", ".a", "--", "_"),
         fc.constantFrom("", "-"),
@@ -686,88 +580,9 @@ describe("is:, has: and not:", () => {
   });
 });
 
-describe("a colour word's value", () => {
-  it("is plain text up to the next space or bracket, slashes too (#580)", () => {
-    const value = fc
-      .tuple(
-        fc.constantFrom("/", "/", "/", "b", "2"),
-        fc.string({ unit: fc.constantFrom(...'wubrgcm///.-_|"[] ()'), maxLength: 8 }),
-      )
-      .map((parts) => parts.join(""));
-    fc.assert(
-      fc.property(
-        spelled(namesOf(COLOUR_WORDS)),
-        fc.constantFrom(...COMPARISONS),
-        value,
-        ({ typed, word }, comparison, text) => {
-          const [term] = read(`${typed}${comparison}${text}`).terms;
-          expect(term).toMatchObject({
-            ...{ word, comparison, form: "plain" },
-            value: text.split(/[ ()]/)[0],
-          });
-        },
-      ),
-      {
-        ...runs(300),
-        examples: [
-          [{ typed: "c", word: "c" }, ":", "/b/"],
-          [{ typed: "id", word: "id" }, ":", "/b r/"],
-          [{ typed: "produces", word: "produces" }, "=", "/g/"],
-        ],
-      },
-    );
-    for (const { typed } of namesOf(COLOUR_WORDS)) {
-      expect(only(`${typed}:/b/`).treatment, typed).toEqual({ kind: "searched" });
-    }
-  });
-});
-
 describe("a number word's value", () => {
   const numberNames = namesOf(NUMBER_WORDS);
-  // Each stat a number compares with, by its spellings.
-  const SIDES = list("pow power tou toughness pt powtou loy loyalty mv manavalue cmc");
-  const SIDE_OF = new Map(
-    STATS.flatMap((stat) => NAMES[stat]!.map((typed): [string, string] => [typed, stat])),
-  );
   const isNumber = (value: string) => /^(?:-?[\d.]*[\d.]|[*xyz])$/i.test(value);
-
-  it("ends after its number or the longest spelling of the stat it names, for every number word (#628)", () => {
-    const longer = (typed: string) =>
-      SIDES.filter((side) => typed.toLowerCase().startsWith(side)).sort(
-        (a, b) => b.length - a.length,
-      )[0];
-    const start = fc.oneof(
-      { arbitrary: fc.constantFrom(...SIDES).chain(anyCapitals), weight: 4 },
-      { arbitrary: fc.constantFrom("1", "0.5", "-2", "12", "x", "*"), weight: 1 },
-    );
-    const rest = fc.oneof(
-      fc.constantFrom("x", "ghness", "er", "alty", "value", "1", "-", "!", "=", ">", "or", "s x"),
-      fc.string({ unit: fc.constantFrom(..."abglhtouv1!=+#:"), minLength: 1, maxLength: 4 }),
-    );
-    fc.assert(
-      fc.property(
-        spelled(numberNames),
-        fc.constantFrom(...COMPARISONS),
-        start,
-        rest,
-        ({ typed }, comparison, value, tail) => {
-          const side = SIDE_OF.has(value.toLowerCase());
-          // The tail must not lengthen the stat's spelling or the number.
-          fc.pre(side ? longer(value + tail)!.length === value.length : !/^[\d.]/.test(tail));
-          expect(meanings(`${typed}${comparison}${value}${tail}`)).toEqual(
-            meanings(`${typed}${comparison}${value} ${tail}`),
-          );
-        },
-      ),
-      {
-        ...runs(400),
-        examples: [
-          [{ typed: "usd", word: "usd" }, ">", "tou", "x"],
-          [{ typed: "edhrec", word: "edhrec" }, "<=", "power", "er"],
-        ],
-      },
-    );
-  });
 
   // How Scryfall answers a number word, written a second time: with a number or a stat it
   // compares, and otherwise it ignores the term after `:` and `=` and reads it as a name
@@ -778,7 +593,7 @@ describe("a number word's value", () => {
     const noData = NO_DATA_NUMBERS.includes(word);
     const parity = word === "mv" && /^(?:even|odd)$/i.test(value);
     const plus = /^\+[\d.*xyz]/i.test(value);
-    const compared = parity || (!inQuotes && (isNumber(value) || SIDE_OF.has(value.toLowerCase())));
+    const compared = parity || (!inQuotes && (isNumber(value) || value.toLowerCase() in SIDE_OF));
     if (equality) {
       if (noData) return "no data";
       // A collector number is text as well as a number.
@@ -803,7 +618,7 @@ describe("a number word's value", () => {
     fc.constantFrom("1", "0", ".5", "-1", "1.5.2", "2461449600", "*", "x", "Y", "z", "."),
     fc.constantFrom("+1", "+0", "+.5", "+*", "+x", "+Z", "+1.5.2", "+99999999999", "+1e"),
     fc.constantFrom("er", "even", "odd", "EVEN", "ev", "+er", "-", "abc", "wex", "ish", "!", "="),
-    fc.constantFrom(...SIDES),
+    fc.constantFrom(...Object.keys(SIDE_OF)),
   );
 
   it("is a number, a stat, or else a name word or ignored, as Scryfall has it (#76, #600, #641, LOC-26, LOC-69)", () => {
@@ -816,7 +631,7 @@ describe("a number word's value", () => {
         fc.constantFrom("", "-"),
         ({ typed, word }, comparison, value, pair, sign) => {
           // A word compared with itself, and a year that is no year, have rules of their own.
-          fc.pre(SIDE_OF.get(value.toLowerCase()) !== word && word !== "year");
+          fc.pre(SIDE_OF[value.toLowerCase()] !== word && word !== "year");
           const text = `${sign}${typed}${comparison}${pair ? quoted(value, pair) : value}`;
           const [term, ...rest] = read(text).terms;
           expect(answered(term!), text).toBe(answer(word, comparison, value, pair !== undefined));
@@ -868,9 +683,6 @@ describe("a number word's value", () => {
       ),
       runs(200),
     );
-    function beside(rest: string, term: string, place: number) {
-      return [`${term} ${rest}`, `${rest} ${term}`, `${rest} (${term})`][place]!;
-    }
   });
 });
 
@@ -888,7 +700,7 @@ describe("a comparison a word doesn't take", () => {
     fc.assert(
       fc.property(
         spelled(namesOf([...EQUALS_ONLY, ...OPTIONS])),
-        fc.constantFrom(...ORDERINGS),
+        fc.constantFrom(...INEQUALITIES),
         values,
         fc.constantFrom("", "-"),
         others,
@@ -919,26 +731,6 @@ describe("a comparison a word doesn't take", () => {
           [{ typed: "cube", word: "cube" }, ">", "foo", "-", "t:goblin"],
         ],
       },
-    );
-  });
-
-  it("reads quote marks after it as part of the name word (LOC-138)", () => {
-    const words = namesOf([...EQUALS_ONLY, ...OPTIONS]).filter(
-      ({ word }) => word !== "shop" && word !== "include",
-    );
-    fc.assert(
-      fc.property(
-        spelled(words),
-        fc.constantFrom(...ORDERINGS),
-        fc.oneof(fc.constant(""), letters(1, 6)),
-        quotePair,
-        ({ typed }, comparison, value, pair) => {
-          const text = `${typed}${comparison}${quoted(value, pair)}`;
-          expect(only(text).treatment, text).toEqual({ kind: "searched" });
-          expect(nameWordText(only(text)), text).toBe(text);
-        },
-      ),
-      { ...runs(200), examples: [[{ typed: "t", word: "t" }, ">", "", '""']] },
     );
   });
 

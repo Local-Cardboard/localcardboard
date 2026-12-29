@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { sql, type SQL } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   escapesAsRead,
   foldName as foldNameInSql,
@@ -10,20 +10,20 @@ import {
   phraseValueCaseFolded,
 } from "@/db/fold";
 import { foldName, nameAsSpaced } from "@/db/search/daemon-ops";
-import { openTestDatabase, type TestDatabase } from "../db";
+import { withTestDatabase } from "../import-helpers";
+import { upTo } from "../proofs/search-sql-rows";
 import { runs } from "./runs";
 import { escapesRead, marksRead } from "./sql-words-a-cards";
 
 // The folds of a typed value and of a stored name, which Postgres and TypeScript each have
 // their own copy of: the two agree on every character, whatever the database's locale.
 
-let database: TestDatabase;
+const database = withTestDatabase();
 let locales: string[];
 let characters: string[];
 let isKnown: (character: string) => boolean;
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   // The locales of a database whose locale is C, of this one, and the two whose capitals
   // differ from the others: Turkish has İ and ı, Lithuanian keeps a lowered letter's dot.
   const found = await database.rows<{ name: string }>(sql`SELECT collname AS name FROM pg_collation
@@ -33,10 +33,6 @@ beforeAll(async () => {
   characters = await charactersBothKnow();
   const known = new Set(characters);
   isKnown = (character) => known.has(character);
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 async function inPostgres(texts: readonly string[], fold: (text: SQL) => SQL): Promise<string[]> {
@@ -150,15 +146,8 @@ describe("a name folded to its letters and digits", () => {
 });
 
 // Every text of up to `longest` of these characters.
-function everyText(characters: readonly string[], longest: number): string[] {
-  let latest = [""];
-  const all = [...latest];
-  for (let length = 1; length <= longest; length += 1) {
-    latest = latest.flatMap((start) => characters.map((character) => start + character));
-    all.push(...latest);
-  }
-  return all;
-}
+const everyText = (characters: readonly string[], longest: number) =>
+  upTo(characters, longest).map((each) => each.join(""));
 
 describe("a typed value's marks", () => {
   it("are read as Scryfall reads them, however hyphens and dashes stand together (#616, LOC-27)", () => {

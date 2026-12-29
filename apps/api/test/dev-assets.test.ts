@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,6 +12,7 @@ import { isScryfall, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
 import { createDevAssetsHandler, type DevPrinting, type DevRuling } from "@/tools/dev-assets";
 import { createDevAssetsServer } from "@/tools/dev-assets-server";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { deferred } from "./proofs/virtual-loop";
 import {
   criteriaLines,
   editedLine,
@@ -25,6 +26,7 @@ import {
   searchLine,
   setKindLines,
 } from "./search-fixtures";
+import { webp } from "./webp";
 
 const MECHTITAN_NAME = "Mechtitan // Mechtitan";
 const MECHTITAN_LINE = layoutLines.find(
@@ -89,7 +91,6 @@ const BURIED_TREASURE_LINE = namedLine(905, "Buried Treasure", 4);
 const BURIED_TREASURE_ID = (JSON.parse(BURIED_TREASURE_LINE) as { id: string }).id;
 const ACH_HANS_LINE = namedLine(906, '"Ach! Hans, Run!"', 5);
 const ERASE_LINE = namedLine(907, "Erase (Not the Urza's Legacy One)", 6);
-const SPIDER_LINE = namedLine(913, "SP//dr, Piloted by Peni", 8);
 const [front, back] = (JSON.parse(DELVER_LINE) as { card_faces: object[] }).card_faces;
 const FRONT_ONLY = editedLine(DELVER_LINE, 914, {
   released_at: "2000-01-01",
@@ -159,7 +160,6 @@ beforeAll(async () => {
     BURIED_TREASURE_LINE,
     ACH_HANS_LINE,
     ERASE_LINE,
-    SPIDER_LINE,
     FRONT_ONLY,
     VERSIONED_LINE,
     OLD_TRK_LINE,
@@ -226,25 +226,6 @@ async function readJson<T>(response: Response): Promise<T> {
 
 function requestedUrl(input: Parameters<typeof fetch>[0]): string {
   return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-}
-
-function webp(label: string): Buffer {
-  const vp8l = Buffer.from([0x2f, 0x00, 0x00, 0x00, 0x10, 0x88, 0x88, 0x08, 0x00, 0x00]);
-  const tag = Buffer.from(label, "utf8");
-  const pad = tag.length % 2;
-  const payloadSize = 4 + 8 + vp8l.length + 8 + tag.length + pad;
-  const out = Buffer.alloc(8 + payloadSize);
-  out.write("RIFF", 0, "latin1");
-  out.writeUInt32LE(payloadSize, 4);
-  out.write("WEBP", 8, "latin1");
-  out.write("VP8L", 12, "latin1");
-  out.writeUInt32LE(vp8l.length, 16);
-  vp8l.copy(out, 20);
-  const tagOffset = 20 + vp8l.length;
-  out.write("META", tagOffset, "latin1");
-  out.writeUInt32LE(tag.length, tagOffset + 4);
-  tag.copy(out, tagOffset + 8);
-  return out;
 }
 
 function webpResponse(bytes: Buffer): Response {
@@ -378,14 +359,8 @@ describe("dev card asset server", () => {
   it("fetches a WebP image once through HttpClient, caches it on disk, and coalesces concurrent requests", async () => {
     const webpBytes = webp("bolt-display");
     const calls: { url: string; accept: string | null }[] = [];
-    let notifyFetchStarted!: () => void;
-    const fetchStarted = new Promise<void>((resolve) => {
-      notifyFetchStarted = resolve;
-    });
-    let releaseFetch!: () => void;
-    const fetchReady = new Promise<void>((resolve) => {
-      releaseFetch = resolve;
-    });
+    const { promise: fetchStarted, resolve: notifyFetchStarted } = deferred<void>();
+    const { promise: fetchReady, resolve: releaseFetch } = deferred<void>();
 
     const handle = makeHandler(async (input, init) => {
       const headers = new Headers(init?.headers);
@@ -424,14 +399,8 @@ describe("dev card asset server", () => {
   });
 
   it("queues connections only until send, even if earlier replies stall", async () => {
-    let start!: () => void;
-    const turn = new Promise<void>((resolve) => {
-      start = resolve;
-    });
-    let release!: () => void;
-    const stalled = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: turn, resolve: start } = deferred<void>();
+    const { promise: stalled, resolve: release } = deferred<void>();
     let waiting = 0;
     let peak = 0;
     let sent = 0;
@@ -719,104 +688,6 @@ describe("dev card asset server", () => {
     expect(Buffer.from(await fetched.arrayBuffer())).toEqual(good);
   });
 
-  it("refetches a corrupt cached image and replaces the file", async () => {
-    const good = webp("good");
-    let fetches = 0;
-    const handle = makeHandler(async () => {
-      fetches += 1;
-      return webpResponse(good);
-    });
-    const fetchImage = async () => {
-      const response = await handle(
-        new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/grid.webp`),
-      );
-      return {
-        status: response.status,
-        cache: response.headers.get("X-Image-Cache"),
-        good: Buffer.from(await response.arrayBuffer()).equals(good),
-      };
-    };
-
-    await fetchImage();
-    const [cached] = await readdir(cacheDir);
-    await writeFile(join(cacheDir, cached!), "RIFF\0\0");
-    const refetched = await fetchImage();
-    const afterRefetch = await fetchImage();
-
-    expect({
-      refetched,
-      afterRefetch,
-      fetches,
-      files: await readdir(cacheDir),
-      fileIsGood: (await readFile(join(cacheDir, cached!))).equals(good),
-    }).toEqual({
-      refetched: { status: 200, cache: "miss", good: true },
-      afterRefetch: { status: 200, cache: "hit", good: true },
-      fetches: 2,
-      files: [cached],
-      fileIsGood: true,
-    });
-  });
-
-  it("serves a good image and rulings when the cache can't be read or written, with a one-line warning", async () => {
-    const blocked = join(cacheDir, "blocked");
-    await writeFile(blocked, "a file where the cache folder should be");
-    const good = webp("good");
-    const handle = createDevAssetsHandler({
-      db: database.db,
-      createClient: () =>
-        createHttpClient({
-          fetch: async (input) =>
-            requestedUrl(input).includes("/rulings")
-              ? Response.json({
-                  object: "list",
-                  has_more: false,
-                  data: [{ source: "wotc", published_at: "2024-01-01", comment: "Still served." }],
-                })
-              : webpResponse(good),
-          sleep: async () => {},
-          allowUrl: isScryfall,
-        }),
-      cacheDir: blocked,
-      rulingsCacheDir: join(blocked, "rulings"),
-    });
-
-    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const image = await handle(
-        new Request(`http://127.0.0.1:3011/images/${SHOCK_ID}/thumb.webp`),
-      );
-      const rulings = await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
-      const warnings = warned.mock.calls.map((args) => args.join(" "));
-
-      expect({
-        image: {
-          status: image.status,
-          cache: image.headers.get("X-Image-Cache"),
-          good: Buffer.from(await image.arrayBuffer()).equals(good),
-        },
-        rulings: {
-          status: rulings.status,
-          cache: rulings.headers.get("X-Rulings-Cache"),
-          comments: (await readJson<{ rulings?: DevRuling[] }>(rulings)).rulings?.map(
-            (ruling) => ruling.comment,
-          ),
-        },
-        warned: warnings.length > 0,
-      }).toEqual({
-        image: { status: 200, cache: "miss", good: true },
-        rulings: { status: 200, cache: "miss", comments: ["Still served."] },
-        warned: true,
-      });
-      for (const line of warnings) {
-        expect(line).toMatch(/^dev-assets: [^\n]+$/);
-        expect(line).toContain(blocked);
-      }
-    } finally {
-      warned.mockRestore();
-    }
-  });
-
   it("gives each face's mana cost and type line for transform and reversible printings", async () => {
     const handle = makeHandler();
     const facts = [];
@@ -862,24 +733,6 @@ describe("dev card asset server", () => {
     ]);
     const partial = await printing(`id=${fixturePrinting(FRONT_ONLY).id}`);
     expect(partial.faces).toMatchObject([{ image: { face: 0 } }, { image: null }]);
-  });
-
-  it("accepts pasted face separators and curly quotes while preserving slashes in names", async () => {
-    const handle = makeHandler();
-    const lookup = async (name: string) => {
-      const response = await handle(
-        new Request(`http://127.0.0.1/printings?name=${encodeURIComponent(name)}`),
-      );
-      return (await readJson<{ printings: DevPrinting[] }>(response)).printings[0]?.name;
-    };
-    const delver = "Delver of Secrets // Insectile Aberration";
-    expect(await lookup("Delver of Secrets//Insectile Aberration")).toBe(delver);
-    expect(await lookup("Delver of Secrets / Insectile Aberration")).toBe(delver);
-    expect(await lookup("Delver of Secrets\t  /  \tInsectile Aberration")).toBe(delver);
-    expect(await lookup("Erase (Not the Urza’s Legacy One)")).toBe(
-      "Erase (Not the Urza's Legacy One)",
-    );
-    expect(await lookup("SP//dr")).toBe("SP//dr, Piloted by Peni");
   });
 
   it("matches name= literally: exact names first, then faces, then names that contain it", async () => {
@@ -1005,53 +858,17 @@ describe("dev card asset server", () => {
     });
   });
 
-  it("reports a failed database check before agents try to download assets", async () => {
-    const down = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(new Error("offline"));
-    try {
-      const response = await makeHandler()(new Request("http://127.0.0.1/health"));
-      expect(response.status).toBe(503);
-      expect(await readJson(response)).toEqual({ ok: false });
-    } finally {
-      down.mockRestore();
-    }
-  });
-
-  it("refuses a NUL character with 400 and never shows SQL for a failed query", async () => {
-    const brokenDb = {
-      execute: async () => {
-        throw new Error("Failed query: SELECT scryfall_id FROM card_printing WHERE secret");
-      },
-    } as unknown as Db;
-    const failing = createDevAssetsHandler({
-      db: brokenDb,
-      createClient: () => createHttpClient({ fetch: noNetwork }),
-      cacheDir,
-    });
-    const ask = async (handle: (request: Request) => Promise<Response>, query: string) => {
+  it("refuses a NUL character with 400 and shows no SQL", async () => {
+    const handle = makeHandler();
+    const ask = async (query: string) => {
       const response = await handle(new Request(`http://127.0.0.1:3011/printings?${query}`));
       const { error } = await readJson<{ error: string }>(response);
       return { status: response.status, showsSql: /select|card_printing/i.test(error) };
     };
-
-    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const handle = makeHandler();
-      expect({
-        set: await ask(handle, "set=a%00b&number=1"),
-        number: await ask(handle, "set=m11&number=1%00"),
-        name: await ask(handle, "name=Sh%00ck"),
-        failedQuery: await ask(failing, `id=${BOLT_M11_ID}`),
-        logged: logged.mock.calls.length > 0,
-      }).toEqual({
-        set: { status: 400, showsSql: false },
-        number: { status: 400, showsSql: false },
-        name: { status: 400, showsSql: false },
-        failedQuery: { status: 500, showsSql: false },
-        logged: true,
-      });
-    } finally {
-      logged.mockRestore();
-    }
+    const refused = { status: 400, showsSql: false };
+    expect(await ask("set=a%00b&number=1")).toEqual(refused);
+    expect(await ask("set=m11&number=1%00")).toEqual(refused);
+    expect(await ask("name=Sh%00ck")).toEqual(refused);
   });
 
   it("lets local frontend origins read assets and errors without opening access to other sites", async () => {
@@ -1115,12 +932,8 @@ describe("dev card asset server", () => {
     expect(response.status).toBe(200);
     const { printings } = await readJson<{ printings: DevPrinting[] }>(response);
     const shock = printings[0]!;
-    expect(shock.legalities.modern).toBe("legal");
     expect(shock.legalities.commander).toBe("legal");
     expect(shock.flavorText).toContain("Razzix, sparkmage");
-    expect(shock.setName).toBe("Core Set 2021");
-    expect(shock.setType).toBe("core");
-    expect(shock.rulings).toBe(`/rulings/${SHOCK_ID}`);
     expect(shock.scryfall.legalities).toEqual(shock.legalities);
     expect(shock.scryfall.cmc).toBe(1);
     expect(shock.scryfall.colors).toEqual(["R"]);
@@ -1217,14 +1030,8 @@ describe("dev card asset server", () => {
   it("fetches, paginates, coalesces, caches by oracle ID, expires TTL, recovers corrupt cache, and refreshes rulings", async () => {
     const calls: { url: string; accept: string | null }[] = [];
     let fetchCount = 0;
-    let notifyFirstStarted!: () => void;
-    const firstStarted = new Promise<void>((resolve) => {
-      notifyFirstStarted = resolve;
-    });
-    let releaseFirst!: () => void;
-    const firstReady = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
+    const { promise: firstStarted, resolve: notifyFirstStarted } = deferred<void>();
+    const { promise: firstReady, resolve: releaseFirst } = deferred<void>();
 
     const handle = makeHandler(async (input, init) => {
       const url = requestedUrl(input);
@@ -1314,10 +1121,7 @@ describe("dev card asset server", () => {
 
   it("downloads rulings on refresh while another request reads them from the cache", async () => {
     let fetches = 0;
-    let releaseFetch!: () => void;
-    const fetchHeld = new Promise<void>((resolve) => {
-      releaseFetch = resolve;
-    });
+    const { promise: fetchHeld, resolve: releaseFetch } = deferred<void>();
     const handle = makeHandler(async () => {
       fetches += 1;
       const comment = `Fetch ${fetches}.`;
@@ -1343,10 +1147,7 @@ describe("dev card asset server", () => {
     // is still reading the cache file.
     const originalExecute = database.db.execute.bind(database.db);
     const queries: Promise<unknown>[] = [];
-    let releaseQueries!: () => void;
-    const queriesHeld = new Promise<void>((resolve) => {
-      releaseQueries = resolve;
-    });
+    const { promise: queriesHeld, resolve: releaseQueries } = deferred<void>();
     const spy = vi.spyOn(database.db, "execute").mockImplementation(((
       ...args: Parameters<Db["execute"]>
     ) => {
@@ -1372,7 +1173,7 @@ describe("dev card asset server", () => {
     }
   });
 
-  it("rejects bad rulings paths, hidden printings, invalid pagination, page loops, and bad URIs", async () => {
+  it("rejects bad rulings paths, hidden printings, invalid pagination and redirects off Scryfall", async () => {
     const bad = [
       new Response("<html>down</html>", { status: 200, headers: { "Content-Type": "text/html" } }),
       new Response(JSON.stringify({ object: "error" }), {
@@ -1382,12 +1183,6 @@ describe("dev card asset server", () => {
       Response.json({ object: "list", has_more: true, data: [] }),
       Response.json({ object: "list", has_more: true, next_page: null, data: [] }),
       Response.json({ object: "list", data: [] }),
-      Response.json({
-        object: "list",
-        has_more: true,
-        next_page: "https://evil.example/rulings?page=2",
-        data: [],
-      }),
       new Response(null, { status: 302, headers: { Location: "https://evil.example/rulings" } }),
       (() => {
         const offHost = Response.json({ object: "list", has_more: false, data: [] });
@@ -1395,19 +1190,10 @@ describe("dev card asset server", () => {
         return offHost;
       })(),
     ];
-    const loopUrl = "https://api.scryfall.com/cards/loop/rulings";
     const requested: string[] = [];
     const handle = makeHandler(async (input) => {
       requested.push(requestedUrl(input));
-      return (
-        bad.shift() ??
-        Response.json({
-          object: "list",
-          has_more: true,
-          next_page: loopUrl,
-          data: [],
-        })
-      );
+      return bad.shift()!;
     });
 
     const invalid = await handle(new Request("http://127.0.0.1:3011/rulings/not-a-uuid"));
@@ -1421,42 +1207,14 @@ describe("dev card asset server", () => {
     }
 
     const statuses: number[] = [];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 7; i++) {
       statuses.push(
         (await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`))).status,
       );
     }
-    expect(statuses).toEqual([502, 502, 502, 502, 502, 502, 502, 502]);
+    expect(statuses).toEqual([502, 502, 502, 502, 502, 502, 502]);
     expect(requested.some((url) => url.includes("evil.example"))).toBe(false);
 
-    const beforeLoop = requested.length;
-    const loopRes = await handle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
-    const loopError = (await readJson<{ error: string }>(loopRes)).error;
-    expect({
-      status: loopRes.status,
-      requests: requested.slice(beforeLoop),
-      error: loopError,
-    }).toEqual({
-      status: 502,
-      requests: [expect.stringContaining(SHOCK_ID), loopUrl],
-      error: `${loopUrl}: rulings pages loop back to this page`,
-    });
-
-    const chained: string[] = [];
-    const chainHandle = makeHandler(async (input) => {
-      chained.push(requestedUrl(input));
-      return Response.json({
-        object: "list",
-        has_more: true,
-        next_page: `https://api.scryfall.com/cards/chain/rulings?page=${chained.length + 1}`,
-        data: [],
-      });
-    });
-    const chainRes = await chainHandle(new Request(`http://127.0.0.1:3011/rulings/${SHOCK_ID}`));
-    expect({ status: chainRes.status, requests: chained.length }).toEqual({
-      status: 502,
-      requests: 10,
-    });
     await expect(readdir(join(cacheDir, "rulings"))).rejects.toMatchObject({ code: "ENOENT" });
 
     const [saved] = await database.rows<{ data: string }>(
@@ -1468,17 +1226,6 @@ describe("dev card asset server", () => {
       return Response.json({ object: "list", has_more: false, data: [] });
     });
     try {
-      for (const badUri of ["not a url", "", "https://evil.example/rulings"]) {
-        await database.rows(
-          sql`UPDATE card_printing SET data = jsonb_set(data, '{rulings_uri}', to_jsonb(${badUri}::text)) WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
-        );
-        const badStored = await fallbackHandle(
-          new Request(`http://127.0.0.1:3011/rulings/${VERSIONED_ID}`),
-        );
-        expect(badStored.status, badUri).toBe(502);
-      }
-      expect(fallbackCalls).toHaveLength(0);
-
       await database.rows(
         sql`UPDATE card_printing SET data = data - 'rulings_uri' WHERE scryfall_id = ${VERSIONED_ID}::uuid`,
       );

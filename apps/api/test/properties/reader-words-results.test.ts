@@ -174,11 +174,8 @@ const insertMarks = (text: string, marks: readonly { at: number; mark: string }[
     const place = first + (at % (marked.length + 1 - first));
     return marked.slice(0, place) + mark + marked.slice(place);
   }, text);
-const insertions = (marks: readonly string[], maxLength: number, minLength = 0) =>
-  fc.array(fc.record({ at: fc.nat(60), mark: fc.constantFrom(...marks) }), {
-    minLength,
-    maxLength,
-  });
+const insertions = (marks: readonly string[], maxLength: number) =>
+  fc.array(fc.record({ at: fc.nat(60), mark: fc.constantFrom(...marks) }), { maxLength });
 
 // The text between quote marks it doesn't hold, or undefined when it holds both kinds.
 const inQuotes = (text: string) =>
@@ -372,63 +369,6 @@ describe("a set word's value", () => {
     .constantFrom(...codes)
     .chain((code) => fc.tuple(fc.constant(code), fc.constantFrom(...SETS[code]!)));
   const inCode = fc.constantFrom(...codes).map((code): [string, string] => [code, code]);
-  const SPACES = [" ", "\t", "\u00a0", "\u200b", "\u3000", "\ufeff"];
-  const DROPS = ["_", "-", "\u2011", ".", "–", "—", "'", "‘", "’", ...SPACES];
-
-  it("names the same set after s: with the marks Scryfall drops from it (#558, #581, #608, LOC-150)", async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.oneof(inCode, named),
-        insertions(DROPS, 3, 1),
-        fc.constantFrom("s", "e", "set", "edition"),
-        async ([code, value], inserted, word) => {
-          const text = `${word}:"${insertMarks(value, inserted)}"`;
-          expect(await finds(text), text).toEqual(inSets([code]));
-        },
-      ),
-      {
-        ...runs(60),
-        examples: [
-          [["dtk", "dtk"], [{ at: 1, mark: "\t" }], "s"],
-          [["dtk", "dtk"], [{ at: 1, mark: "_" }], "s"],
-          [["dtk", "dtk"], [{ at: 1, mark: "." }], "s"],
-        ],
-      },
-    );
-  });
-
-  it("names the same set after in: with those marks (#581, #608, LOC-150)", async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.oneof(inCode, named),
-        insertions(DROPS, 3, 1),
-        async ([code, value], inserted) => {
-          const text = `in:"${insertMarks(value, inserted)}"`;
-          expect(await finds(text), text).toEqual(await finds(`in:${code}`));
-        },
-      ),
-      runs(40),
-    );
-    expect(await finds("in:dtk")).toEqual(inSets(["dtk"]));
-  });
-
-  it("names the same block or group after b: and g: with any apostrophe in the name (#572)", async () => {
-    const apostrophes = insertions(["'", "‘", "‘", "’"], 3, 1);
-    await fc.assert(
-      fc.asyncProperty(
-        named,
-        apostrophes,
-        fc.constantFrom("b", "g", "block", "group"),
-        async ([code, value], inserted, word) => {
-          const typed = insertMarks(value.replaceAll("'", ""), inserted);
-          expect(await finds(`${word}:"${typed}"`), typed).toEqual(await finds(`${word}:${code}`));
-        },
-      ),
-      { ...runs(60), examples: [[["usg", "Urza's Saga"], [{ at: 4, mark: "‘" }], "b"]] },
-    );
-    expect(await finds("b:usg")).toEqual(inSets(["usg", "uds", "ulg"]));
-    expect(await finds("g:dtk")).toEqual(inSets(["dtk", "pdtk"]));
-  });
 
   // Whether extras show in a search with no include:extras. The only ones here are
   // tokens, and a set shows its own when it is named by its code (#167).

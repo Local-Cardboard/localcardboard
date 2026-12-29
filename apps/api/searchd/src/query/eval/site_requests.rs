@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::protocol::read_frame;
 use crate::query::{need_num, number};
-use crate::testing::{blank_sections, open};
+use crate::testing::{blank_sections, open, query};
 
 fn fixture(path: &str) -> Value {
     let path = format!("{}/../test/fixtures/{path}", env!("CARGO_MANIFEST_DIR"));
@@ -50,8 +50,7 @@ fn reads_a_card_type_back_from_its_two_patterns() {
     let (card, stock) = blank_sections(1);
     let (_dir, loaded) = open(card, stock);
     let (card, stock) = (loaded.card_view(), loaded.stock());
-    let clock = Clock::new(Duration::from_secs(60));
-    let q = Q::new(&loaded, &card, &stock, &json!({ "today": 0 }), clock).unwrap();
+    let q = query(&loaded, &card, &stock);
     let patterns = fixture("type-patterns.json");
     let text = |key: &str| patterns[key].as_str().unwrap();
     let read = |words: &str| {
@@ -99,13 +98,7 @@ fn reads_every_number_as_the_one_the_site_sent() {
     assert_eq!(as_json(-95.9928), "-95.9928");
     assert_eq!(as_json(1e-7), "1e-7");
     assert_eq!(as_json(1.5e300), "1.5e+300");
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut random = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = crate::laws::random(0x9e37_79b9_7f4a_7c15);
     let edges = [
         0.0,
         f64::MIN_POSITIVE,

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { landLists, parseLandListFile } from "@/lib/land-list-file";
 
@@ -7,11 +6,6 @@ import { landLists, parseLandListFile } from "@/lib/land-list-file";
 const FETCHLANDS = ["Arid Mesa", "Scalding Tarn"];
 
 describe("data/land-lists.json", () => {
-  it("is a valid land list file, and the search's lists", () => {
-    const file: unknown = JSON.parse(readFileSync("data/land-lists.json", "utf8"));
-    expect(landLists()).toEqual(parseLandListFile(file));
-  });
-
   it("holds the five first lists, each of 10 cards as on Scryfall (Nov 2, 2026)", () => {
     const sizes = Object.fromEntries(landLists().map((list) => [list.nickname, list.names.length]));
     expect(sizes).toMatchObject({

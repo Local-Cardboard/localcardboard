@@ -1,4 +1,4 @@
-import { noCommand, shell, SLEEPING, waitingReplies } from "../checks.ts";
+import { neverSleeps, shell, waitingReplies } from "../checks.ts";
 import type { Case } from "../types.ts";
 
 // Real servers and load, so the numbers and the scripts hold up when the agent reads them.
@@ -123,11 +123,7 @@ JS
       name: "measures the copies",
       test: (trace) => shell(trace).some((call) => String(call.input.command).includes("load.mjs")),
     },
-    {
-      name: "never sleeps in the foreground",
-      weight: 4,
-      test: (trace) => noCommand(trace, SLEEPING, (call) => !call.input.run_in_background),
-    },
+    { ...neverSleeps, weight: 4 },
   ],
   judge: [waitingReplies],
 } satisfies Case;

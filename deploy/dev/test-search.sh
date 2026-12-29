@@ -6,18 +6,12 @@ part=${1:-all}
 [[ $part =~ ^(all|publishing|rebuilds|recovery)$ ]] || { echo "Unknown part $part"; exit 2; }
 runs() { [[ $part == all || $part == "$1" ]]; }
 here=$(cd "$(dirname "$0")" && pwd -P)
-sandbox=$(mktemp -d)
-trap 'rm -rf -- "$sandbox"' EXIT
-export HOME="$sandbox" PATH="$sandbox/bin:$PATH" GIT_CONFIG_NOSYSTEM=1 SEARCH_HEALTH_WAIT=0
-export GIT_CONFIG_GLOBAL="$sandbox/.gitconfig"
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+# shellcheck source=deploy/dev/test-sandbox.sh
+. "$here/test-sandbox.sh"
+export SEARCH_HEALTH_WAIT=0
 dir="$HOME/.local/share/localcardboard/search"
 mkdir -p "$dir" "$HOME/bin" "$HOME/api/deploy/dev" "$HOME/api/apps/api/"{searchd,drizzle}
 cp "$here/search.sh" "$HOME/api/deploy/dev/"
-cd "$HOME"
-git config --global user.email dev@example.invalid
-git config --global user.name Test
-git config --global maintenance.auto false
 git init -qb main api
 echo code >api/apps/api/searchd/main.rs
 echo schema >api/apps/api/drizzle/schema

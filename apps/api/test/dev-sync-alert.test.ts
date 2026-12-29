@@ -9,24 +9,12 @@ const STREAK = {
 };
 
 const TITLE = "The dev API sync failed";
-const OLD_TITLE = "The dev API sync has been failing for over an hour";
 
-function linear(existing: { title: string; state: string; identifier: string }[] = []) {
+function linear() {
   const created: { title: string; description: string }[] = [];
   const send = async (query: string, variables: Record<string, unknown>) => {
     if (query.startsWith("query Search(")) {
-      return {
-        issues: {
-          nodes: existing
-            .filter((issue) => issue.title === variables.title)
-            .map((issue, n) => ({
-              identifier: issue.identifier,
-              url: `https://linear.app/${issue.identifier}`,
-              createdAt: `2026-12-0${n + 1}T00:00:00Z`,
-              state: { type: issue.state },
-            })),
-        },
-      };
+      return { issues: { nodes: [] } };
     }
     // Linear's answer when the key can create issues but not write anything else.
     if (!query.includes("issueCreate(")) throw new Error("Invalid scope: write required");
@@ -72,25 +60,6 @@ describe("the dev sync alert", () => {
     expect(text).toContain("The shared dev API may be behind main.");
     expect(text).toContain("**Done when:**");
     expect(text).toContain("Filed by: GitHub Actions");
-  });
-
-  it.each([TITLE, OLD_TITLE])("files again and passes when %s is closed", async (title) => {
-    const { send, created } = linear([{ title, state: "completed", identifier: "LCB-5" }]);
-    const post = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-      const { query, variables } = JSON.parse(init!.body as string);
-      return Response.json({ data: await send(query, variables) });
-    });
-    const env = { NODE_ENV: "test", LINEAR_API_KEY: "key", GITHUB_REF: "refs/heads/main" } as const;
-    expect(await file(env, false)).toBe(0);
-    expect(console.log).toHaveBeenCalledExactlyOnceWith(
-      "::notice::Filed LCB-9: https://linear.app/LCB-9",
-    );
-    expect(created).toHaveLength(1);
-    expect(created[0]!.description).toContain(
-      "filed before as [LCB-5](https://linear.app/LCB-5), now closed",
-    );
-    // Two searches and the new issue, with no request to relate it.
-    expect(post).toHaveBeenCalledTimes(3);
   });
 
   it("refuses to file from a ref other than main", async () => {

@@ -83,11 +83,8 @@ pub fn group(pairs: &[(u32, u32)]) -> Index {
 
 #[cfg(test)]
 mod tests {
+    use super::key as t;
     use super::*;
-
-    fn t(s: &[u8; 3]) -> u32 {
-        u32::from(s[0]) << 16 | u32::from(s[1]) << 8 | u32::from(s[2])
-    }
 
     #[test]
     fn pads_each_word_as_pg_trgm_does() {

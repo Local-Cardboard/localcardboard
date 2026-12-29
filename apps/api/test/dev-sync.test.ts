@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import { promisify } from "node:util";
-import { describe, expect, it, type TestContext } from "vitest";
+import { describe, expect, it } from "vitest";
 import { answerShops } from "@/db/shops-endpoint";
 import { loadShops } from "@/db/shops";
 import { answerPlaces } from "@/lib/places-endpoint";
@@ -13,32 +13,30 @@ import { withTestDatabase } from "./import-helpers";
 import { onLinux } from "./linux-only";
 import { ADJUNTAS_ZIP, OWASSO, startPhoton } from "./photon-server";
 import { testShops } from "./search-fixtures";
+import { updaterScript } from "./updater-script";
 
 const run = promisify(execFile);
 
 const linux = onLinux("dev-sync.test.ts", "the dev machine's updater");
 
-const script =
-  (name: string, ...part: string[]) =>
-  async ({ signal }: TestContext) => {
-    await run(`../../deploy/dev/test-${name}.sh`, part, { signal });
-  };
-
 it.runIf(linux).concurrent(
   "alerts on the first failed update and at most once a day until recovery",
-  script("tell"),
+  updaterScript("tell"),
 );
 
-it.runIf(linux).concurrent("publishes saved data and direct edits", script("search", "publishing"));
+it.runIf(linux).concurrent(
+  "publishes saved data and direct edits",
+  updaterScript("search", "publishing"),
+);
 
 it.runIf(linux).concurrent(
   "rebuilds the search daemon for the running release",
-  script("search", "rebuilds"),
+  updaterScript("search", "rebuilds"),
 );
 
 it.runIf(linux).concurrent(
   "keeps the saved data while the daemon recovers",
-  script("search", "recovery"),
+  updaterScript("search", "recovery"),
 );
 
 // Only the route check touches the database, so the shell tests above avoid booting PGlite.

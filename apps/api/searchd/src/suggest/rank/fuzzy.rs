@@ -227,9 +227,7 @@ impl<'c, 'a> Ranking<'_, 'c, 'a> {
             });
             self.metas.push(meta);
         }
-        found.sort_by(|a, b| {
-            higher_first(a.listed_key, b.listed_key).then(a.row.rank.cmp(&b.row.rank))
-        });
+        found.sort_by(list_order);
         Ok(found)
     }
 }

@@ -1,18 +1,19 @@
 import { parseArgs } from "node:util";
 import { DrizzleQueryError, sql, type SQL } from "drizzle-orm";
 import fc from "fast-check";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "@/db/query";
 import { runSearchCommand } from "@/db/search/command";
 import { commandArgs, readArea } from "@/lib/command-args";
 import { errorMessage } from "@/lib/error-message";
 import { areaError, readUrlArea } from "@/lib/search-area";
-import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "../db";
+import { hasRealPostgres, resetScryfall } from "../db";
+import { withTestDatabase } from "../import-helpers";
 import { loadPrintings } from "../search-fixtures";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { runs } from "./runs";
 
-let database: TestDatabase;
+const database = withTestDatabase();
 
 // A card with a printing for every count of results the tests ask for.
 const PAGE_SIZE = 175;
@@ -20,7 +21,6 @@ const CARD = "Pagination Tester";
 const PRINTINGS = 2 * PAGE_SIZE + 1;
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetScryfall(database);
   await loadPrintings(
     database,
@@ -32,10 +32,6 @@ beforeAll(async () => {
       }),
     ),
   );
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 interface Ran {
