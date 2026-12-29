@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { forget, probe, quota, runAgent } from "./agent.ts";
 import { capture, isCaptured } from "./capture.ts";
 import { cases } from "./cases/index.ts";
+import { defaultEvalConcurrency } from "./confine.ts";
 import { grade } from "./grade.ts";
 import { PROJECT, RESULTS } from "./paths.ts";
 import { makeSandbox } from "./sandbox.ts";
@@ -20,7 +21,7 @@ const { values, positionals } = parseArgs({
   options: {
     case: { type: "string", multiple: true },
     runs: { type: "string", default: "3" },
-    jobs: { type: "string", short: "j", default: "8" },
+    jobs: { type: "string", short: "j", default: String(defaultEvalConcurrency()) },
     setup: { type: "string" },
     label: { type: "string" },
     model: { type: "string", default: "claude-opus-5-6" },

@@ -2,8 +2,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as rest } from "node:timers/promises";
+import { defaultEvalConcurrency } from "./confine.ts";
 
-const SLOTS = Number(process.env.LCB_EVAL_SLOTS ?? 14);
+const configured = Number(process.env.LCB_EVAL_SLOTS);
+const SLOTS =
+  Number.isInteger(configured) && configured >= 1 ? configured : defaultEvalConcurrency();
 
 // flock holds the lock until its input closes, so a batch that dies frees its slots.
 async function take(slot: number) {
