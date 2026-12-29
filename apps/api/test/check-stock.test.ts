@@ -558,10 +558,7 @@ it("adds its record on a line of its own when the file lost its last line break"
 });
 
 it("counts a rejection that reached the source lock after a save, though its process started first", async () => {
-  let letIn!: () => void;
-  const lockedOut = new Promise<void>((resolve) => {
-    letIn = resolve;
-  });
+  const { promise: lockedOut, resolve: letIn } = Promise.withResolvers<void>();
   vi.setSystemTime(Date.now() - 60_000);
   const rejection = importStockFile(
     {

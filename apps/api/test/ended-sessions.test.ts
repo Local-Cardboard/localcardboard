@@ -104,8 +104,7 @@ async function fillPools(names = POOLS) {
     const client = getDb(name).$client;
     const { max } = client.options;
     let arrived = 0;
-    let release!: () => void;
-    const all = new Promise<void>((resolve) => (release = resolve));
+    const { promise: all, resolve: release } = Promise.withResolvers<void>();
     const hold = async () => {
       if (++arrived === max) release();
       await all;
@@ -550,8 +549,7 @@ describe.runIf(hasRealPostgres)("after connections drop without a word", () => {
     const db = getDb("shops");
     const read = () => readsBefore(db, performance.now() + 1_000)((tx) => rows(tx, sql`SELECT 1`));
     try {
-      let release!: () => void;
-      const both = new Promise<void>((resolve) => (release = resolve));
+      const { promise: both, resolve: release } = Promise.withResolvers<void>();
       let held = 0;
       const hold = async () => (++held === 2 && release(), both);
       await Promise.all([db.$client.begin(hold), db.$client.begin(hold)]);

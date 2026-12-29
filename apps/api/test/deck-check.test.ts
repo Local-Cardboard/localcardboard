@@ -1007,8 +1007,7 @@ describe("npm run deck --link", () => {
     const paused = () =>
       database.rows(sql`SELECT blocked_until > clock_timestamp() AS paused FROM moxfield_pace`);
     let closed = false;
-    let close = () => {};
-    const closing = new Promise<void>((resolve) => (close = resolve));
+    const { promise: closing, resolve: close } = Promise.withResolvers<void>();
     const command = runDeckCommand(["--link", DECK_LINK], {
       withDb: async (work) => {
         try {

@@ -610,38 +610,6 @@ async function firstRefusedInputs(
 export const MADE_UP_SOURCE = "made-up";
 const MADE_UP_LITERAL = sql.raw(`'${MADE_UP_SOURCE}'`);
 
-function countingLines(printings: SQL, counted: SQL, columns: SQL): SQL {
-  return sql`WITH target_printings AS MATERIALIZED (
-      SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${cardKey} AS card_key,
-        ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number
-      FROM ${cardPrinting}
-      WHERE ${isShown} AND ${printings}
-    ),
-    printing_ids AS MATERIALIZED (
-      SELECT array_agg(scryfall_id ORDER BY scryfall_id) AS ids FROM target_printings
-    ),
-    counted_shops AS MATERIALIZED (
-      SELECT * FROM ${counted} AS counted
-    )
-    SELECT ${columns}
-    FROM printing_ids
-    CROSS JOIN counted_shops AS counted
-    CROSS JOIN LATERAL (
-      SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
-        ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
-        ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
-        ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
-        ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
-        p.card_key, p.set_code, p.collector_number
-      FROM ${stockLine}
-      JOIN target_printings AS p ON p.scryfall_id = ${stockLine.scryfallId}
-      WHERE printing_ids.ids IS NOT NULL
-        AND ${stockLine.shopId} = counted.id
-        AND ${stockLine.inStock}
-        AND ${stockLine.scryfallId} = ANY(printing_ids.ids)
-    ) AS line`;
-}
-
 function hasArrival(shopId: SQLWrapper): SQL {
   return sql`EXISTS (SELECT FROM ${stockArrival} WHERE ${stockArrival.shopId} = ${shopId})`;
 }
@@ -755,7 +723,35 @@ export function cardStockRows(printings: SQL, shops: SQL): SQL {
   const columns = sql`line.scryfall_id AS "scryfallId", line.finish, line.condition,
     line.lang, line.quantity, line.shop_price::text AS "shopPrice",
     ${lastUpdatedText} AS "lastUpdated", line.made_up AS "madeUp", counted.found AS shop`;
-  return sql`${countingLines(printings, shops, columns)} ORDER BY ${cardStockOrder}`;
+  return sql`WITH target_printings AS MATERIALIZED (
+      SELECT ${cardPrinting.scryfallId} AS scryfall_id, ${cardKey} AS card_key,
+        ${cardPrinting.setCode} AS set_code, ${cardPrinting.collectorNumber} AS collector_number
+      FROM ${cardPrinting}
+      WHERE ${isShown} AND ${printings}
+    ),
+    printing_ids AS MATERIALIZED (
+      SELECT array_agg(scryfall_id ORDER BY scryfall_id) AS ids FROM target_printings
+    ),
+    counted_shops AS MATERIALIZED (
+      SELECT * FROM ${shops} AS counted
+    )
+    SELECT ${columns}
+    FROM printing_ids
+    CROSS JOIN counted_shops AS counted
+    CROSS JOIN LATERAL (
+      SELECT ${stockLine.shopId} AS shop_id, ${stockLine.scryfallId} AS scryfall_id,
+        ${stockLine.finish} AS finish, ${stockLine.condition} AS condition,
+        ${stockLine.lang} AS lang, ${stockLine.quantity} AS quantity,
+        ${stockLine.shopPrice} AS shop_price, ${stockLine.updatedAt} AS updated_at,
+        ${stockLine.source} = ${MADE_UP_SOURCE} AS made_up,
+        p.card_key, p.set_code, p.collector_number
+      FROM ${stockLine}
+      JOIN target_printings AS p ON p.scryfall_id = ${stockLine.scryfallId}
+      WHERE printing_ids.ids IS NOT NULL
+        AND ${stockLine.shopId} = counted.id
+        AND ${stockLine.inStock}
+        AND ${stockLine.scryfallId} = ANY(printing_ids.ids)
+    ) AS line ORDER BY ${cardStockOrder}`;
 }
 
 export function pricedStockRows(printings: SQL, shopId: SQL): SQL {

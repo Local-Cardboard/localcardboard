@@ -484,8 +484,7 @@ describe("Scryfall's transport", () => {
   it("sends nothing on a connection answered before its turn, and tries again", async () => {
     const arrivals: string[] = [];
     const sockets = new Set<Socket>();
-    let close!: (value: unknown) => void;
-    const firstClosed = new Promise<unknown>((resolve) => (close = resolve));
+    const { promise: firstClosed, resolve: close } = Promise.withResolvers<unknown>();
     const server = createTcpServer((socket) => {
       sockets.add(socket);
       socket.on("error", () => {});
@@ -534,8 +533,7 @@ describe("Scryfall's transport", () => {
   it("closes the connection of a request the pace fails to give a turn", async () => {
     const sockets = new Set<Socket>();
     let requests = 0;
-    let close!: (value: unknown) => void;
-    const closed = new Promise<unknown>((resolve) => (close = resolve));
+    const { promise: closed, resolve: close } = Promise.withResolvers<unknown>();
     const server = createTcpServer((socket) => {
       sockets.add(socket);
       socket.on("error", () => {});

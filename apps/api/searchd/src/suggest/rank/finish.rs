@@ -94,7 +94,6 @@ impl<'c, 'a> Ranking<'_, 'c, 'a> {
                 tier: WIRE_TIERS[wire],
             });
         }
-        // TS adds kept, then placed, then fuzzy. Kept leads placed, so it adds nothing.
         let read_keys = if every {
             self.pool_keys(&placed, fuzzy)
         } else {

@@ -43,8 +43,7 @@ const never: Wait = () => new Promise(() => {});
 
 // A time limit the test reaches by hand.
 function heldLimit() {
-  let reach!: () => void;
-  const reached = new Promise<void>((resolve) => (reach = resolve));
+  const { promise: reached, resolve: reach } = Promise.withResolvers<void>();
   const wait: Wait = () => reached;
   return { wait, reach };
 }
@@ -113,10 +112,8 @@ function withNowherePool() {
 
 // A stand-in for a 1-connection pool that holds every read until released.
 function heldPool() {
-  let started!: () => void;
-  const waiting = new Promise<void>((resolve) => (started = resolve));
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
+  const { promise: waiting, resolve: started } = Promise.withResolvers<void>();
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
   const tx = { execute: () => Promise.resolve([]) };
   const db = {
     $client: { options: { max: 1 } },
