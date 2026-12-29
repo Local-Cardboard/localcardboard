@@ -20,6 +20,16 @@ import { dirname, join, resolve } from "node:path";
 const MAX_LOCAL_JOBS = 8;
 const API_ROOT = resolve(import.meta.dirname, "../..");
 const PACKAGE_NAME = "lcb-search";
+// Local linked worktrees iterate on `lcb-search` far more often than they need thin LTO and a
+// single codegen unit. Keeping opt-level=2 without LTO and with incremental compilation cuts
+// crate rebuilds ~4x and 1-file edit rebuilds >50x while staying isolated from plain-clone and CI
+// full-release builds (override with LCB_SEARCHD_FULL_RELEASE=1 or CARGO_PROFILE_RELEASE_*).
+const FAST_LOCAL_RELEASE_ENV: Readonly<Record<string, string>> = {
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "2",
+  CARGO_PROFILE_RELEASE_LTO: "false",
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16",
+  CARGO_INCREMENTAL: "1",
+};
 // About 6 MB each.
 const MAX_SAVED_BUILDS = 20;
 const SAVED_BUILD_FILE = /^[0-9a-f]{64}-[0-9a-f]{64}$/;
@@ -44,6 +54,19 @@ export interface CargoPlan {
   env: Record<string, string | undefined>;
   sharedTargetDir?: string;
   copyReleaseBinary: boolean;
+  fastLocalRelease: boolean;
+}
+
+function isTruthyEnv(value: string | undefined): boolean {
+  return Boolean(value && value !== "0" && value !== "false");
+}
+
+function hasReleaseProfileOverride(env: Record<string, string | undefined>): boolean {
+  return Object.entries(env).some(
+    ([name, value]) =>
+      value !== undefined &&
+      (name.startsWith("CARGO_PROFILE_RELEASE_") || name === "CARGO_INCREMENTAL"),
+  );
 }
 
 function hasCustomOutputArg(extraArgs: readonly string[]): boolean {
@@ -70,21 +93,37 @@ export function resolveCargoPlan(
   cpus: number,
   extraArgs: readonly string[] = [],
   subcommand: "build" | "test" = "build",
+  linked = false,
 ): CargoPlan {
   const next: Record<string, string | undefined> = { ...env };
   let sharedTargetDir: string | undefined;
-  const isCi = Boolean(env.CI && env.CI !== "0" && env.CI !== "false");
+  const isCi = isTruthyEnv(env.CI);
   const customOutput = hasCustomOutputArg(extraArgs) || Boolean(env.CARGO_BUILD_TARGET);
+  const fastLocalRelease =
+    subcommand === "build" &&
+    linked &&
+    !isCi &&
+    !customOutput &&
+    !env.CARGO_TARGET_DIR &&
+    !isTruthyEnv(env.LCB_SEARCHD_FULL_RELEASE) &&
+    !hasReleaseProfileOverride(env);
 
-  // Share compiled Cargo dependencies across linked worktrees for standard builds and tests,
-  // avoiding repeated cold dependency compiles per worktree. Build and test use separate shared
-  // target directories so locks and profiles stay independent; custom target/profile builds,
-  // CI, and explicit CARGO_TARGET_DIR stay untouched.
+  if (fastLocalRelease) {
+    Object.assign(next, FAST_LOCAL_RELEASE_ENV);
+  }
+
+  // Share compiled Cargo dependencies across worktrees for standard builds and tests, avoiding
+  // repeated cold dependency compiles per worktree. Fast local release, full release, and test
+  // use separate shared target directories so locks and profiles stay independent; custom
+  // target/profile builds, CI, and explicit CARGO_TARGET_DIR stay untouched.
   if (!isCi && !env.CARGO_TARGET_DIR && !customOutput && gitCommonDir) {
-    sharedTargetDir = join(
-      gitCommonDir,
-      subcommand === "build" ? "lcb-cargo-target" : "lcb-cargo-test-target",
-    );
+    const targetName =
+      subcommand === "test"
+        ? "lcb-cargo-test-target"
+        : fastLocalRelease
+          ? "lcb-cargo-fast-release-target"
+          : "lcb-cargo-target";
+    sharedTargetDir = join(gitCommonDir, targetName);
     next.CARGO_TARGET_DIR = sharedTargetDir;
   }
 
@@ -97,6 +136,7 @@ export function resolveCargoPlan(
     env: next,
     sharedTargetDir,
     copyReleaseBinary: subcommand === "build" && Boolean(sharedTargetDir),
+    fastLocalRelease,
   };
 }
 
@@ -397,6 +437,7 @@ export async function runCargo(
     availableParallelism(),
     extraArgs,
     subcommand,
+    linked,
   );
 
   // Most worktrees hold a crate some other worktree has built already. Only linked worktrees save
@@ -417,7 +458,7 @@ export async function runCargo(
     }
     return true;
   };
-  let inputs = reusable ? buildInputs(apiRoot, baseEnv) : undefined;
+  let inputs = reusable ? buildInputs(apiRoot, plan.env) : undefined;
   if (inputs && copySaved(inputs.key)) return 0;
 
   // Hold a shared lock across clean, build/test, and copying `lcb-search` into this worktree so
@@ -443,7 +484,7 @@ export async function runCargo(
     if (lock.held && builds && reusable) {
       // Re-check under the lock: another worktree may have just finished building and saving
       // this exact crate while we waited.
-      inputs = buildInputs(apiRoot, baseEnv);
+      inputs = buildInputs(apiRoot, plan.env);
       if (inputs && copySaved(inputs.key)) return 0;
     }
 
@@ -497,7 +538,7 @@ export async function runCargo(
       // Without the clean above, Cargo can take a file with an old date for one it has compiled,
       // and an outdated binary would reach every worktree. Nor is a build saved if a file changed
       // while Cargo was reading it, even if it was changed back.
-      const after = compiledAfresh && inputs ? buildInputs(apiRoot, baseEnv) : undefined;
+      const after = compiledAfresh && inputs ? buildInputs(apiRoot, plan.env) : undefined;
       if (builds && inputs && after?.key === inputs.key && after.changed === inputs.changed) {
         try {
           saveBuild(builds, built, inputs, apiRoot);
