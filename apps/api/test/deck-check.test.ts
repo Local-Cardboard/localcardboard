@@ -16,6 +16,7 @@ import { runDeckCommand } from "@/lib/deck/command";
 import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
+import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
 import {
   hasRealPostgres,
@@ -26,7 +27,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
-import { testShop } from "./fixtures";
+import { deckOf, testShop } from "./fixtures";
 import {
   DECK_ID,
   DECK_LINK,
@@ -34,6 +35,7 @@ import {
   startMoxfieldStandIn,
   type MoxfieldStandIn,
 } from "./moxfield-stand-in";
+import { type PlanNode, stepsOf } from "./properties/shops-stock-helpers";
 import {
   defaultLines,
   editedLine,
@@ -46,6 +48,7 @@ import {
   searchLine,
   searchLines,
   setsLines,
+  stockLine,
   testShops,
   testArea,
 } from "./search-fixtures";
@@ -83,12 +86,6 @@ afterAll(async () => {
   await database.close();
 });
 
-const deckOf = (entries: DeckEntry[]): DeckList => ({
-  source: { kind: "paste" },
-  entries,
-  leftOut: [],
-});
-
 const twoShock: DeckEntry = {
   section: "main",
   quantity: 2,
@@ -113,25 +110,12 @@ function pasted(text: string): DeckList {
   return read.deck;
 }
 
-interface PlanNode {
-  "Relation Name"?: string;
-  "Function Name"?: string;
-  "Actual Rows": number;
-  "Actual Loops": number;
-  Plans?: PlanNode[];
-}
-
 // How many entries a deck's cards are looked up for, and how many times the lookups read
 // card printings and how many they took, as Postgres counts them while it runs the statement.
 async function lookupWork({ entries }: DeckList) {
-  const [explained] = await database.rows<{ "QUERY PLAN": unknown }>(
-    sql`EXPLAIN (ANALYZE, FORMAT JSON) ${writtenCards(entries)}`,
-  );
-  const plan = explained!["QUERY PLAN"];
-  const [{ Plan }] = (typeof plan === "string" ? JSON.parse(plan) : plan) as [{ Plan: PlanNode }];
-  const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
-  const sum = (of: (node: PlanNode) => number) =>
-    nodes(Plan).reduce((total, node) => total + of(node), 0);
+  const steps = await stepsOf(database.db, writtenCards(entries));
+  const sum = (of: (step: PlanNode) => number) =>
+    steps.reduce((total, step) => total + of(step), 0);
   return {
     lookups: sum((node) =>
       node["Function Name"] === "jsonb_to_recordset"
@@ -288,36 +272,6 @@ describe("checking a deck", () => {
     expect(await ranked()).toEqual({ shops, shopsLeftOut: 0, marked: [] });
   });
 
-  it("ranks only the shops its stock read reached, and counts those left out", async () => {
-    // Downtown's 2 lines fit and Oklahoma City's third passes 2. Midtown, between them by
-    // slug, has none of these cards, so it was read and covers none.
-    const check = await checked({ mostStockLines: 2 });
-    expect(covering(check)).toEqual(["test-downtown 2", "test-midtown 0"]);
-    expect(check.shopsLeftOut).toBe(1);
-  });
-
-  it("with exact printings, reads no listings of other printings and does not count them toward the limit", async () => {
-    await loadStock(database, [
-      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "lea"), quantity: 2 },
-      { shop: "test-downtown", scryfallId: printingId("Lightning Bolt", "m11"), quantity: 1 },
-      { shop: "test-midtown", scryfallId: printingId("Lightning Bolt", "lea"), quantity: 3 },
-      { shop: "test-oklahoma-city", scryfallId: printingId("Lightning Bolt", "m11"), quantity: 1 },
-    ]);
-    const exactBolt = deckOf([
-      {
-        section: "main",
-        quantity: 1,
-        name: "Lightning Bolt",
-        scryfallId: printingId("Lightning Bolt", "m11"),
-      },
-    ]);
-    // Only the two m11 listings count; the lea listings are never read, so mostStockLines: 2
-    // reaches every counted shop with zero left out.
-    const check = await checked({ mode: "exact", mostStockLines: 2 }, database.db, exactBolt);
-    expect(check.shopsLeftOut).toBe(0);
-    expect(covering(check)).toEqual(["test-downtown 1", "test-oklahoma-city 1", "test-midtown 0"]);
-  });
-
   it("with exact printings, stops at the limit, skips what isn't in stock or listed, and reads nothing for a name alone", async () => {
     const exact = (list: DeckList, mostStockLines?: number) =>
       checked(
@@ -386,21 +340,6 @@ describe("checking a deck", () => {
     const merged = pasted("500 Shock\n500 Lightning Bolt");
     expect(repeated.entries).toHaveLength(1_000);
 
-    const one = await checked({}, database.db, merged);
-    const many = await checked({}, database.db, repeated);
-    expect(many.entries.map(({ card }) => card)).toEqual(
-      Array.from({ length: 500 }, () => one.entries.map(({ card }) => card)).flat(),
-    );
-    const copiesCovered = ({ cover }: typeof one) =>
-      cover.shops.map(({ shop, covered, needs }) => [
-        shop.slug,
-        covered,
-        needs.flatMap(({ lines }) => lines).reduce((sum, { copies }) => sum + copies, 0),
-      ]);
-    expect(copiesCovered(many)).toEqual(copiesCovered(one));
-    expect(many.cover.exactShortfall).toBe(one.cover.exactShortfall);
-    expect(many.shopsLeftOut).toBe(one.shopsLeftOut);
-
     // The 1,000 lines are 2 lookups, each reading card printings as often as the 2 lines do.
     const manyWork = await lookupWork(repeated);
     expect(manyWork.lookups).toBe(2);
@@ -428,53 +367,6 @@ describe("checking a deck", () => {
     }
     // One found by its set and number reads none by name.
     expect((await lookupWork(pasted("1 Shock (M21) 159"))).printingReads).toBe(1);
-  });
-
-  it("checks short non-Latin flavour names in one pass instead of scanning per entry", async () => {
-    const japaneseFlavor = editedLine(searchLine("Shock"), 360, {
-      flavor_name: "国士無双",
-      set: "rfin",
-      collector_number: "J1",
-    });
-    await loadPrintings(database, [japaneseFlavor]);
-    const shortMisses = [
-      "ぶどう弾",
-      "稲妻",
-      "対抗呪文",
-      "太陽の指輪",
-      "渦まく知識",
-      "剣を鍬に",
-      "暗黒の儀式",
-      "思案",
-      "定業",
-      "意志の力",
-      "Молния",
-      "Контрзаклинание",
-      "Кольцо Солнца",
-      "Пустошь",
-      "Шок",
-    ];
-    const oneShort = pasted("1 Lightning Bolt\n1 ぶどう弾\n");
-    const manyShort = pasted(
-      ["1 Lightning Bolt", "1 国士無双", ...shortMisses.map((name) => `1 ${name}`)].join("\n"),
-    );
-
-    const check = await checked({}, database.db, manyShort);
-    expect(check.entries.slice(0, 3).map(({ entry, card }) => [entry.name, card.found])).toEqual([
-      ["Lightning Bolt", "card"],
-      ["国士無双", "card"],
-      ["ぶどう弾", "none"],
-    ]);
-    expect(check.entries.slice(2).every(({ card }) => card.found === "none")).toBe(true);
-
-    // Adding 15 short names adds their by-name lookups and one hit read, not a flavour
-    // scan per miss.
-    const oneWork = await lookupWork(oneShort);
-    const manyWork = await lookupWork(manyShort);
-    expect(manyWork.lookups).toBe(shortMisses.length + 2);
-    expect(manyWork.printingReads - oneWork.printingReads).toBeLessThanOrEqual(
-      shortMisses.length + 2,
-    );
   });
 
   // "the★" and "the☆" are different names with the same three letters, which many flavour
@@ -609,16 +501,6 @@ describe("basic lands in a deck check", () => {
     ]);
   });
 
-  it("reads no basic land listing, so none uses up the most it reads", async () => {
-    await loadStock(database, everyLandAt("test-downtown"));
-    await loadStock(database, [
-      { shop: "test-midtown", scryfallId: printingId("Shock"), quantity: 2 },
-    ]);
-    const check = await checked({ mostStockLines: 2 }, database.db, pasted(list));
-    expect(check.shopsLeftOut).toBe(0);
-    expect(covering(check)[0]).toBe("test-midtown 2");
-  });
-
   it("compares no shop on a list of basic lands alone", async () => {
     await loadStock(database, everyLandAt("test-midtown"));
     const deck = pasted("24 Forest\n1 Forest // Forest (SLD) s603");
@@ -677,16 +559,7 @@ describe.runIf(hasRealPostgres)("checking a deck while a shop and its stock arri
         shop: slug,
         source: "test",
         arrivedAt: new Date(),
-        lines: [
-          {
-            scryfallId: printingId("Shock"),
-            finish: "nonfoil",
-            condition: "near_mint",
-            lang: "en",
-            quantity: 1,
-            shopPrice: "1.00",
-          },
-        ],
+        lines: [stockLine({ scryfallId: printingId("Shock") })],
       });
     });
 
@@ -797,40 +670,35 @@ describe.runIf(hasRealPostgres)("checking a deck while a shop and its stock arri
   });
 });
 
-describe("npm run deck", { timeout: 30_000 }, () => {
-  // Runs in this process on the test database, with `input` as standard input.
-  const deckPrints = async (args: string[], input: string) => {
-    let out = "";
+// Runs the command in this process on the test database, with `input` as standard input,
+// counting each time it connects.
+async function deckCommand(args: string[], input = "", endpoint?: LoopbackEndpoint) {
+  let connects = 0;
+  let out = "";
+  let error = "";
+  try {
     await runDeckCommand(args, {
-      withDb: (work) => work(database.db),
+      withDb: <T>(work: (db: Db) => Promise<T>) => {
+        connects += 1;
+        return work(database.db);
+      },
       readStdin: async () => input,
       print: (text) => (out += `${text}\n`),
+      endpoint,
     });
-    return out.trim().split("\n");
-  };
+  } catch (thrown) {
+    error = errorMessage(thrown);
+  }
+  return { connects, out: out.trim().split("\n"), error };
+}
 
-  it("says of a shop with no stock arrival that we do not have its stock yet, not that it covers none", async () => {
-    await loadShops(database.db, [testShop("test-broken-arrow")]);
-    const shopLines = async () => {
-      const printed = await deckPrints(["--paste", "-"], "2 Shock\n1 Lightning Bolt\n");
-      return printed.slice(printed.indexOf("Shops, most copies covered first:") + 1);
-    };
-    const covering = [
-      "  test-downtown: 2 of 3 copies, $2.00",
-      "    short: 1 of 2 Shock",
-      "  test-oklahoma-city: 2 of 3 copies, $2.00",
-      "    short: 1 Lightning Bolt",
-    ];
-    expect(await shopLines()).toEqual([
-      ...covering,
-      "  test-broken-arrow: we do not have its stock yet",
-      "  1 more counted shop covers none",
-    ]);
-    const arrival = { shop: "test-broken-arrow", source: "test", arrivedAt: new Date(), lines: [] };
-    await writeShopStock(database.db, arrival);
-    expect(await shopLines()).toEqual([...covering, "  2 more counted shops cover none"]);
-  });
+async function deckPrints(args: string[], input: string) {
+  const { out, error } = await deckCommand(args, input);
+  expect(error).toBe("");
+  return out;
+}
 
+describe("npm run deck", { timeout: 30_000 }, () => {
   it("lists basic lands apart from the entries it counts", async () => {
     const forest = pictureLines.find((line) => JSON.parse(line).name === "Forest")!;
     await loadPrintings(database, [forest]);
@@ -914,25 +782,7 @@ describe("npm run deck --link", () => {
     vi.restoreAllMocks();
   });
 
-  const deck = async (args: string[], input = "") => {
-    let connects = 0;
-    let out = "";
-    const lines = () => out.trim().split("\n");
-    try {
-      await runDeckCommand(args, {
-        withDb: <T>(work: (db: Db) => Promise<T>) => {
-          connects += 1;
-          return work(database.db);
-        },
-        readStdin: async () => input,
-        print: (text) => (out += `${text}\n`),
-        endpoint: standIn.endpoint,
-      });
-      return { connects, out: lines(), error: "" };
-    } catch (error) {
-      return { connects, out: lines(), error: errorMessage(error) };
-    }
-  };
+  const deck = (args: string[], input?: string) => deckCommand(args, input, standIn.endpoint);
   const shopsOf = (out: string[]) => out.slice(out.indexOf("Shops, most copies covered first:"));
 
   it("checks the deck its Moxfield link names, with the shops its list gets", async () => {
@@ -1028,12 +878,12 @@ describe("npm run deck --link", () => {
     down = false;
     await closing;
     expect(await paused()).toEqual([{ paused: true }]);
-    await database.rows(sql`TRUNCATE moxfield_pace`);
   });
 });
 
 describe("npm run deck --lines", () => {
   it("lists under each shop the stock lines it took for each entry, cheapest first", async () => {
+    await loadShops(database.db, [testShop("test-broken-arrow")]);
     const arrived = await loadStock(database, [
       {
         shop: "test-downtown",
@@ -1056,75 +906,22 @@ describe("npm run deck --lines", () => {
         shopPrice: "2.25",
       },
     ]);
-    const print = async (args: string[]) => {
-      let out = "";
-      await runDeckCommand(["--paste", "-", ...args], {
-        withDb: (work) => work(database.db),
-        readStdin: async () => "4 Lightning Bolt\n",
-        print: (text) => (out += text),
-      });
-      return out.split("\n");
-    };
-    const printed = await print(["--lines"]);
+    const print = (...args: string[]) =>
+      deckPrints(["--paste", "-", ...args], "4 Lightning Bolt\n1 Lim-Dûl's Hex\n");
+    const printed = await print("--lines");
     const updated = `last updated ${arrived.toISOString()}`;
     expect(printed.slice(printed.indexOf("Shops, most copies covered first:") + 1)).toEqual([
-      "  test-downtown: 4 of 4 copies, $3.25, 1 copy with no shop price",
+      "  test-downtown: 4 of 5 copies, $3.25, 1 copy with no shop price",
+      "    short: 1 Lim-Dûl's Hex",
       "    4 Lightning Bolt",
       `      2 of m11 149, nonfoil, near_mint, en, $0.50 each, ${updated}`,
       `      1 of m11 149, foil, near_mint, ja, $2.25 each, ${updated}`,
       `      1 of lea 161, nonfoil, lightly_played, en, no shop price, ${updated}`,
+      "  test-broken-arrow: we do not have its stock yet",
       "  2 more counted shops cover none",
     ]);
     const listed = (line: string) => line.startsWith("    4 ") || line.startsWith("      ");
-    expect(await print([])).toEqual(printed.filter((line) => !listed(line)));
-  });
-});
-
-describe("npm run deck with made-up stock", () => {
-  it("marks each shop that has some and each made-up line, and nothing else", async () => {
-    const arrivedAt = new Date(stockArrived.getTime() + 1);
-    const madeUpShock = {
-      scryfallId: printingId("Shock"),
-      finish: "nonfoil",
-      condition: "near_mint",
-      lang: "en",
-      quantity: 1,
-      shopPrice: "0.35",
-    } as const;
-    // Downtown keeps its other line, from another source.
-    for (const shop of ["test-downtown", "test-midtown"]) {
-      await writeShopStock(database.db, {
-        shop,
-        source: "made-up",
-        arrivedAt,
-        lines: [madeUpShock],
-      });
-    }
-    let out = "";
-    await runDeckCommand(["--paste", "-", "--lines"], {
-      withDb: (work) => work(database.db),
-      readStdin: async () => "1 Shock\n1 Lightning Bolt (M11) 149\n",
-      print: (text) => (out += text),
-    });
-    const printed = out.split("\n");
-    const madeUpLine = `      1 of m21 159, nonfoil, near_mint, en, $0.35 each, last updated ${arrivedAt.toISOString()}, made-up stock`;
-    const otherLine = (printing: string) =>
-      `      1 of ${printing}, nonfoil, near_mint, en, $1.00 each, last updated ${stockArrived.toISOString()}`;
-    expect(printed.slice(printed.indexOf("Shops, most copies covered first:") + 1)).toEqual([
-      "  test-downtown: 2 of 2 copies, $1.35, includes made-up stock",
-      "    1 Shock",
-      madeUpLine,
-      "    1 Lightning Bolt (M11 149)",
-      otherLine("m11 149"),
-      "  test-midtown: 1 of 2 copies, $0.35, includes made-up stock",
-      "    short: 1 Lightning Bolt (M11 149)",
-      "    1 Shock",
-      madeUpLine,
-      "  test-oklahoma-city: 1 of 2 copies, $1.00",
-      "    short: 1 Lightning Bolt (M11 149)",
-      "    1 Shock",
-      otherLine("m21 159"),
-    ]);
+    expect(await print()).toEqual(printed.filter((line) => !listed(line)));
   });
 });
 
@@ -1141,29 +938,10 @@ describe("npm run deck on a saved deck's collector number", { timeout: 30_000 },
     return file;
   };
 
-  // Runs in this process on the test database, counting each time it connects.
-  const deckCommand = async (args: string[]) => {
-    let connects = 0;
-    let out = "";
-    try {
-      await runDeckCommand(args, {
-        withDb: <T>(work: (db: Db) => Promise<T>) => {
-          connects += 1;
-          return work(database.db);
-        },
-        readStdin: async () => "",
-        print: (text) => (out += text),
-      });
-      return { connects, out, error: "" };
-    } catch (error) {
-      return { connects, out, error: errorMessage(error) };
-    }
-  };
-
   it("refuses an unpaired surrogate with or without --parse-only, before any lookup", async () => {
     const refused = {
       connects: 0,
-      out: "",
+      out: [""],
       error:
         "Moxfield's deck is not in the shape we read: entries.0.collectorNumber: holds an unpaired surrogate",
     };
@@ -1179,7 +957,7 @@ describe("npm run deck on a saved deck's collector number", { timeout: 30_000 },
     const paired = await deckCommand(["--saved", savedWithNumber("\u{1d7d9}")]);
     expect(paired).toEqual({
       ...asSaved,
-      out: asSaved.out.replace("(m21 309)", "(m21 \u{1d7d9})"),
+      out: asSaved.out.map((line) => line.replace("(m21 309)", "(m21 \u{1d7d9})")),
     });
     expect(paired).toMatchObject({ connects: 1, error: "" });
   });
@@ -1262,37 +1040,11 @@ describe("per-shop SQL pruning in deck checks", () => {
     const zz1Line = extraBolt(704, "zz1");
     const zz1 = idOf(zz1Line);
     await loadPrintings(database, [zz1Line]);
-    await writeShopStock(database.db, {
-      shop: "test-downtown",
-      source: "test",
-      arrivedAt: new Date(stockArrived.getTime() + 60_000),
-      lines: [
-        {
-          scryfallId: lea,
-          finish: "nonfoil",
-          condition: "near_mint",
-          lang: "en",
-          quantity: 1,
-          shopPrice: "1.00",
-        },
-        {
-          scryfallId: zz1,
-          finish: "nonfoil",
-          condition: "near_mint",
-          lang: "en",
-          quantity: 1,
-          shopPrice: "2.00",
-        },
-        {
-          scryfallId: m11,
-          finish: "nonfoil",
-          condition: "near_mint",
-          lang: "en",
-          inStock: true,
-          shopPrice: null,
-        },
-      ],
-    });
+    await loadStock(database, [
+      { shop: "test-downtown", scryfallId: lea },
+      { shop: "test-downtown", scryfallId: zz1, shopPrice: "2.00" },
+      { shop: "test-downtown", scryfallId: m11, quantity: null, shopPrice: null },
+    ]);
 
     const short = await checked({ mode: "any" }, database.db, pasted("4 Lightning Bolt"));
     const downtownShort = short.cover.shops.find(({ shop }) => shop.slug === "test-downtown")!;

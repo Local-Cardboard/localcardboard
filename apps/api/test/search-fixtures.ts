@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import type { Condition, Finish } from "@/db/schema";
-import { cardName } from "@/db/card-names";
+import { cardName, refreshCardNames } from "@/db/card-names";
 import { rebuildFromPrintings, replaceTypes } from "@/db/scryfall";
+import { loadShops } from "@/db/shops";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
 import { createHttpClient } from "@/lib/http-client";
 import { importPrices } from "@/lib/mtgjson/import";
@@ -13,7 +14,7 @@ import { importScryfall } from "@/lib/scryfall/import";
 import { setShape, TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
 import { TAG_FILES } from "@/lib/scryfall/tags";
-import type { TestDatabase } from "./db";
+import { resetScryfall, resetShops, type TestDatabase } from "./db";
 import { testShop } from "./fixtures";
 import {
   cardIdentifierLines,
@@ -313,6 +314,19 @@ export interface TestStockLine {
   shopPrice?: string | null;
 }
 
+// By default one Near Mint English nonfoil copy at $1.00.
+export function stockLine(line: Omit<TestStockLine, "shop">): ShopStockLine {
+  const quantity = line.quantity === undefined ? 1 : line.quantity;
+  return {
+    scryfallId: line.scryfallId,
+    finish: line.finish ?? "nonfoil",
+    condition: line.condition ?? "near_mint",
+    lang: line.lang ?? "en",
+    shopPrice: line.shopPrice === undefined ? "1.00" : line.shopPrice,
+    ...(quantity === null ? { inStock: line.inStock ?? true } : { quantity }),
+  };
+}
+
 // Writes made-up stock lines through the stock module, from the source "test", one
 // shop's whole stock at a time (only tests and the dev seeder write made-up stock). Each shop is named by slug; by default a line is one Near Mint English
 // nonfoil copy at $1.00. Each call replaces the named shops' earlier test stock: it
@@ -328,20 +342,23 @@ export async function loadStock(database: TestDatabase, lines: TestStockLine[]):
       shop,
       source: "test",
       arrivedAt,
-      lines: shopLines.map((line): ShopStockLine => {
-        const quantity = line.quantity === undefined ? 1 : line.quantity;
-        return {
-          scryfallId: line.scryfallId,
-          finish: line.finish ?? "nonfoil",
-          condition: line.condition ?? "near_mint",
-          lang: line.lang ?? "en",
-          shopPrice: line.shopPrice === undefined ? "1.00" : line.shopPrice,
-          ...(quantity === null ? { inStock: line.inStock ?? true } : { quantity }),
-        };
-      }),
+      lines: shopLines.map(stockLine),
     });
   }
   return arrivedAt;
+}
+
+// Every test shop with a website of its own, the search printings, and a Lightning Bolt (LEA)
+// in stock at Downtown.
+export async function loadShopsWithStock(database: TestDatabase, shopPrice?: string) {
+  await resetShops(database);
+  await resetScryfall(database);
+  const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
+  await loadShops(database.db, shops);
+  await loadPrintings(database, searchLines);
+  await refreshCardNames(database.db);
+  const scryfallId = printingId("Lightning Bolt", "lea");
+  await loadStock(database, [{ shop: "test-downtown", scryfallId, shopPrice }]);
 }
 
 // Marks printings missing, as the Scryfall import does when Scryfall stops listing

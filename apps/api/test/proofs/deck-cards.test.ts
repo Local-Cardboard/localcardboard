@@ -19,7 +19,7 @@ import { readPastedDeck } from "@/lib/deck/read-paste";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import { inContract } from "../contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
-import { testShop } from "../fixtures";
+import { deckOf, testShop } from "../fixtures";
 import { syntheticId } from "../scryfall-fixtures";
 import {
   criteriaLines,
@@ -110,11 +110,6 @@ const entry = (name: string, more: Partial<DeckEntry> = {}): DeckEntry => ({
   quantity: 1,
   name,
   ...more,
-});
-const deckOf = (entries: DeckEntry[]): DeckList => ({
-  source: { kind: "paste" },
-  entries,
-  leftOut: [],
 });
 
 async function checked(db: Db, deck: DeckList, options: DeckCheckOptions = {}) {

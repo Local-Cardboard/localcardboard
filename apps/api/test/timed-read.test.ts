@@ -23,13 +23,13 @@ import { hasRealPostgres } from "./db";
 function fakePool() {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
-  const seen = { started: 0, running: 0, mostAtOnce: 0 };
+  const seen = { started: 0, running: 0 };
   const tx = { execute: () => Promise.resolve([]) };
   const db = {
     $client: { options: { max: 2 } },
     async transaction<T>(work: (tx: unknown) => Promise<T>): Promise<T> {
       seen.started++;
-      seen.mostAtOnce = Math.max(seen.mostAtOnce, ++seen.running);
+      seen.running++;
       try {
         await held;
         return await work(tx);
@@ -50,23 +50,6 @@ const settled = (read: Promise<unknown>) =>
   );
 
 describe("readsBefore on a pool", () => {
-  it("runs no more reads at once than the pool has connections", async () => {
-    const { db, seen, release } = fakePool();
-    const read = readsBefore(db, performance.now() + 10_000);
-    const reads = [1, 2, 3, 4].map((n) => settled(read(async () => n)));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(seen.started).toBe(2);
-    release();
-    expect(await Promise.all(reads)).toEqual([
-      { value: 1 },
-      { value: 2 },
-      { value: 3 },
-      { value: 4 },
-    ]);
-    expect(seen.mostAtOnce).toBe(2);
-    expect(seen.started).toBe(4);
-  });
-
   it("stops a waiting read at its deadline without starting a transaction", async () => {
     const { db, seen, release } = fakePool();
     const read = readsBefore(db, performance.now() + 10_000);

@@ -58,7 +58,7 @@ $V sql last 'SELECT s.slug, c.page, c.scryfall_id FROM shop_click c
 )
 ```
 
-Compare the 302 `Location` with `new URL(website).href`. Expect one new row with `SHOP`, the expected page and the printing ID or SQL `NULL`. Check the [log](../../apps/api/src/lib/request-log.ts) for `clickLost` even on a [successful redirect](../../apps/api/test/go-endpoint.test.ts). A prefetch adds no row. See [clicks](../../apps/api/test/clicks.test.ts) and [pool isolation](../../apps/api/test/pools.test.ts).
+Compare the 302 `Location` with `new URL(website).href`. Expect one new row with `SHOP`, the expected page and the printing ID or SQL `NULL`. Check the [log](../../apps/api/src/lib/request-log.ts) for `clickLost` even on a [successful redirect](../../apps/api/test/go-endpoint.test.ts). A prefetch adds no row. See [clicks](../../apps/api/test/properties/shops-stock-clicks.test.ts) and [pool isolation](../../apps/api/test/pools.test.ts).
 
 ## Publish stock
 

@@ -37,6 +37,7 @@ export const quotedIfUnstorable = (text: string) => (storable(text) ? text : JSO
 export interface PlanNode {
   "Node Type": string;
   "Relation Name"?: string;
+  "Function Name"?: string;
   "Actual Rows": number;
   "Actual Loops": number;
   "Rows Removed by Filter"?: number;

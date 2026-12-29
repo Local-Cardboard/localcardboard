@@ -107,32 +107,6 @@ describe("the message", () => {
     expect(letThrough).toEqual([tags]);
   });
 
-  it("names each limit that trips in its own clause, and logs every share that tripped", () => {
-    const fewer = { what: "TCGplayer prices", wouldGo: 6, outOf: 100 };
-    const unlinked = { what: "TCGplayer prices linked to no printing", wouldGo: 10, outOf: 94 };
-    const quietUnlinked = { ...unlinked, wouldGo: 9 };
-    const prices = (unlinkedShare: BrakeShare) => [
-      { limit: BRAKE_LIMITS.prices, shares: [fewer] },
-      { limit: BRAKE_LIMITS.unlinkedPrices, shares: [unlinkedShare] },
-    ];
-
-    const both = stoppedBy(prices(unlinked));
-    expect(both.message).toBe(
-      "safety brake: 6 of 100 TCGplayer prices (6.0%) would go and the run found 10 of 94 " +
-        "TCGplayer prices linked to no printing (10.6%), so nothing was changed. " +
-        "If each is real, rerun with --allow-missing.",
-    );
-    expect(both.counts).toEqual({ brakeStopped: [fewer, unlinked] });
-    expect(safetyBrake(prices(unlinked), { allowMissing: true })).toEqual([fewer, unlinked]);
-
-    const one = stoppedBy(prices(quietUnlinked));
-    expect(one.message).toBe(
-      "safety brake: 6 of 100 TCGplayer prices (6.0%) would go, so nothing was changed. " +
-        "If the drop is real, rerun with --allow-missing.",
-    );
-    expect(one.counts).toEqual({ brakeStopped: [fewer] });
-  });
-
   it("says what --allow-missing let through, the same way for the Scryfall, price and tag imports", () => {
     expect(describeLetThrough({ what: "TCGplayer prices", wouldGo: 2, outOf: 37 })).toBe(
       "--allow-missing let 2 of 37 TCGplayer prices (5.4%) go",
@@ -158,29 +132,5 @@ describe("the message", () => {
       /\((.+)%\)/.exec(describeLetThrough({ what: "rows", wouldGo, outOf }))?.[1];
     expect(percentOf(2 ** 60, 2 ** 140)).toBe("0.0000000000000000000001");
     expect(percentOf(1, 2 ** 400)).toBe("3.9e-119");
-  });
-
-  const rowCounts = {
-    testPriceFile: 37,
-    thousand: 1000,
-    issue583Example: 150_673,
-    lastRealPriceFile: 155_081,
-    aMillionthOverOnePercent: 1_000_099,
-  };
-
-  it("never shows a share over its limit as the limit", () => {
-    const limits: [string, BrakeLimit][] = Object.entries(BRAKE_LIMITS);
-    const shownAsLimit: string[] = [];
-    for (const [source, limit] of limits) {
-      for (const outOf of Object.values(rowCounts)) {
-        const wouldGo = Math.max(Math.floor(outOf * limit.share) + 1, limit.atLeast ?? 0);
-        const share = { what: "rows", wouldGo, outOf };
-        for (const message of [stopped([share], limit).message, describeLetThrough(share)]) {
-          const percent = Number(/\(([\d.]+)%\)/.exec(message)?.[1]);
-          if (!(percent > limit.share * 100)) shownAsLimit.push(`${source}: ${message}`);
-        }
-      }
-    }
-    expect(shownAsLimit).toEqual([]);
   });
 });

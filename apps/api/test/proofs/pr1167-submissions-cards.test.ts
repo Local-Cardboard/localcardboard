@@ -4,6 +4,7 @@ import { onlyAsciiLettersAndDigits } from "@/db/fold";
 import { isShortMatchedName, writtenCards } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
+import { entry } from "../fixtures";
 import { syntheticId } from "../scryfall-fixtures";
 import {
   criteriaLines,
@@ -126,12 +127,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await resetScryfall(database);
   await database.close();
-});
-
-const entry = (written: Partial<DeckEntry> & { name: string }): DeckEntry => ({
-  section: "main",
-  quantity: 1,
-  ...written,
 });
 
 type Row = Record<string, unknown> & { place: number };

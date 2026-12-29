@@ -10,7 +10,7 @@ import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { findWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import { checkDeck } from "@/lib/deck/check";
-import { deckListShape, type DeckEntry, type DeckList } from "@/lib/deck/deck-list";
+import { deckListShape, type DeckEntry } from "@/lib/deck/deck-list";
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import {
   hasRealPostgres,
@@ -19,13 +19,14 @@ import {
   resetShops,
   type TestDatabase,
 } from "../db";
-import { testShop } from "../fixtures";
+import { deckOf, testShop } from "../fixtures";
 import {
   extrasLines,
   loadPrintings,
   loadStock,
   printingId,
   searchLines,
+  stockLine,
   testShops,
 } from "../search-fixtures";
 import { TIME_TO_SHRINK } from "./deck-clock";
@@ -54,11 +55,6 @@ afterAll(async () => {
   await database.close();
 });
 
-const deckOf = (entries: DeckEntry[]): DeckList => ({
-  source: { kind: "paste" },
-  entries,
-  leftOut: [],
-});
 const shocks = deckOf([
   { section: "main", quantity: 4, name: "Shock", scryfallId: printingId("Shock") },
 ]);
@@ -117,16 +113,7 @@ describe.runIf(hasRealPostgres)("a deck check while shops and their stock change
         shop,
         source: "test",
         arrivedAt: new Date(++arrival),
-        lines: [
-          {
-            scryfallId: printingId("Shock"),
-            finish: "nonfoil",
-            condition: "near_mint",
-            lang: "en",
-            quantity: copies,
-            shopPrice: "1.00",
-          },
-        ],
+        lines: [stockLine({ scryfallId: printingId("Shock"), quantity: copies })],
       });
     });
 
