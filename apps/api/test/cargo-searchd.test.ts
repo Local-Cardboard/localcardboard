@@ -19,6 +19,7 @@ import {
   configDefinesReleaseProfile,
   configHasInclude,
   evictOldSavedBuilds,
+  inspectCargoConfig,
   installBinaryAtomically,
   isBuildEnvVar,
   isCacheableBuildArgs,
@@ -188,11 +189,21 @@ describe("resolveCargoPlan", () => {
     expect(testLinked.sharedTargetDir).toBe("/repo/.git/lcb-cargo-test-target");
     expect(testLinked.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
 
-    // Cargo config files or --config flags defining [profile.release] disable fast defaults.
-    const fromConfigFile = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, true);
+    // Cargo config files or --config flags defining [profile.release] or custom build output disable overrides.
+    const fromConfigFile = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, {
+      hasReleaseProfile: true,
+    });
     expect(fromConfigFile.fastLocalRelease).toBe(false);
     expect(fromConfigFile.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
     expect(fromConfigFile.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
+
+    const fromConfigCustomOutput = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, {
+      hasCustomOutput: true,
+    });
+    expect(fromConfigCustomOutput.fastLocalRelease).toBe(false);
+    expect(fromConfigCustomOutput.sharedTargetDir).toBeUndefined();
+    expect(fromConfigCustomOutput.env.CARGO_TARGET_DIR).toBeUndefined();
+    expect(fromConfigCustomOutput.copyReleaseBinary).toBe(false);
 
     const fromCliConfig = resolveCargoPlan(
       {},
@@ -205,24 +216,27 @@ describe("resolveCargoPlan", () => {
     expect(fromCliConfig.fastLocalRelease).toBe(false);
     expect(fromCliConfig.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
     expect(fromCliConfig.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-    const fromCliConfigFile = resolveCargoPlan(
-      {},
-      "/repo/.git",
-      16,
+
+    for (const cliOutputArgs of [
+      ["--config", 'build.target-dir="custom"'],
+      ['--config=build.target="x86_64-unknown-linux-gnu"'],
       ["--config", "extra.toml"],
-      "build",
-      true,
-    );
-    expect(fromCliConfigFile.fastLocalRelease).toBe(false);
-    expect(fromCliConfigFile.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
+    ]) {
+      const cliOut = resolveCargoPlan({}, "/repo/.git", 16, cliOutputArgs, "build", true);
+      expect(cliOut.fastLocalRelease, cliOutputArgs.join(" ")).toBe(false);
+      expect(cliOut.sharedTargetDir, cliOutputArgs.join(" ")).toBeUndefined();
+      expect(cliOut.env.CARGO_TARGET_DIR, cliOutputArgs.join(" ")).toBeUndefined();
+      expect(cliOut.copyReleaseBinary, cliOutputArgs.join(" ")).toBe(false);
+    }
   });
 });
 
-describe("configDefinesReleaseProfile and configHasInclude", () => {
-  it("detects [profile.release] tables, quoted keys, and inline tables while ignoring comments", () => {
+describe("inspectCargoConfig, configDefinesReleaseProfile and configHasInclude", () => {
+  it("detects [profile.release] tables, quoted/escaped keys, and inline tables while ignoring comments", () => {
     expect(configDefinesReleaseProfile("[profile.release]\nincremental = false\n")).toBe(true);
     expect(configDefinesReleaseProfile('[profile."release"]\nincremental = false\n')).toBe(true);
     expect(configDefinesReleaseProfile('[\'profile\'."release"]\nlto = "thin"\n')).toBe(true);
+    expect(configDefinesReleaseProfile('[profile."rele\\u0061se"]\nlto = "thin"\n')).toBe(true);
     expect(configDefinesReleaseProfile('[profile.release.package."*"]\nopt-level = 3\n')).toBe(
       true,
     );
@@ -237,8 +251,10 @@ describe("configDefinesReleaseProfile and configHasInclude", () => {
     expect(configDefinesReleaseProfile("[profile.dev]\nopt-level = 1\n")).toBe(false);
   });
 
-  it("detects top-level Cargo config includes while ignoring comments and nested keys", () => {
+  it("detects top-level Cargo config includes (including Unicode-escaped keys) and build target overrides", () => {
     expect(configHasInclude('include = ["extra.toml"]\n')).toBe(true);
+    expect(configHasInclude('"incl\\u0075de" = ["extra.toml"]\n')).toBe(true);
+    expect(configHasInclude('"incl\\U00000075de" = ["extra.toml"]\n')).toBe(true);
     expect(configHasInclude('include = ["a.toml", { path = "b.toml", optional = true }]\n')).toBe(
       true,
     );
@@ -247,6 +263,14 @@ describe("configDefinesReleaseProfile and configHasInclude", () => {
       false,
     );
     expect(configHasInclude('[alias]\ninclude = "check"\n')).toBe(false);
+
+    expect(inspectCargoConfig('[build]\ntarget-dir = "custom"\n').hasCustomOutput).toBe(true);
+    expect(
+      inspectCargoConfig('[build]\ntarget = "x86_64-unknown-linux-gnu"\n').hasCustomOutput,
+    ).toBe(true);
+    expect(inspectCargoConfig('build.target-dir = "custom"\n').hasCustomOutput).toBe(true);
+    expect(inspectCargoConfig('build = { target-dir = "custom" }\n').hasCustomOutput).toBe(true);
+    expect(inspectCargoConfig("[build]\nincremental = false\n").hasCustomOutput).toBe(false);
   });
 });
 
@@ -851,9 +875,32 @@ describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
     expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
     expect(run(mainWt)).toBe("from-other");
     expect(existsSync(builds)).toBe(false);
-    if (hasFlock) {
-      expect(existsSync(fullSharedBin)).toBe(true);
-      expect(existsSync(sharedBin)).toBe(false);
-    }
+    expect(existsSync(sharedBin)).toBe(false);
+    expect(existsSync(fullSharedBin)).toBe(false);
+  });
+
+  it("bypasses shared target and fast defaults for build.target-dir in .cargo/config.toml and --config", async () => {
+    const { root, mainWt, cleanEnv, sharedBin, fullSharedBin } = createLinkedWorktrees();
+    const cliTarget = join(root, "cli-custom-target");
+    expect(
+      await runCargo("build", ["--config", `build.target-dir=${JSON.stringify(cliTarget)}`], {
+        apiRoot: mainWt,
+        env: cleanEnv,
+      }),
+    ).toBe(0);
+    expect(existsSync(join(cliTarget, "release/lcb-search"))).toBe(true);
+    expect(existsSync(sharedBin)).toBe(false);
+    expect(existsSync(fullSharedBin)).toBe(false);
+
+    const cfgTarget = join(root, "cfg-custom-target");
+    mkdirSync(join(mainWt, ".cargo"), { recursive: true });
+    writeFileSync(
+      join(mainWt, ".cargo/config.toml"),
+      `[build]\ntarget-dir = ${JSON.stringify(cfgTarget)}\n`,
+    );
+    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+    expect(existsSync(join(cfgTarget, "release/lcb-search"))).toBe(true);
+    expect(existsSync(sharedBin)).toBe(false);
+    expect(existsSync(fullSharedBin)).toBe(false);
   });
 });

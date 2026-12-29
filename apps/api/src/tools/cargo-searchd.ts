@@ -87,12 +87,25 @@ function cargoConfigPaths(apiRoot: string, env: Record<string, string | undefine
   return paths;
 }
 
+function decodeTomlBasicString(raw: string): string {
+  // Handle \UXXXXXXXX (8-hex TOML Unicode scalar) before JSON.parse handles \uXXXX and standard escapes.
+  const normalized = raw.replace(/\\U([0-9a-fA-F]{8})/g, (_, hex: string) => {
+    const code = Number.parseInt(hex, 16);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+  });
+  try {
+    return JSON.parse(normalized) as string;
+  } catch {
+    return raw.slice(1, -1);
+  }
+}
+
 function normalizeTomlKey(segment: string): string {
   const trimmed = segment.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return decodeTomlBasicString(trimmed);
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
     return trimmed.slice(1, -1);
   }
   return trimmed;
@@ -126,68 +139,99 @@ function splitDottedKey(key: string): string[] {
 }
 
 /** @internal Exported for tests. */
-export function configHasInclude(content: string): boolean {
-  let inTopLevel = true;
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const header = /^\[{1,2}\s*([^\]]+?)\s*\]{1,2}/.exec(line);
-    if (header) {
-      const parts = splitDottedKey(header[1]!);
-      if (parts.length === 1 && parts[0] === "include") return true;
-      inTopLevel = false;
-      continue;
-    }
-    const eq = line.indexOf("=");
-    if (inTopLevel && eq !== -1) {
-      const parts = splitDottedKey(line.slice(0, eq));
-      if (parts.length === 1 && parts[0] === "include") return true;
-    }
-  }
-  return false;
+export interface CargoConfigFlags {
+  hasInclude: boolean;
+  hasReleaseProfile: boolean;
+  hasCustomOutput: boolean;
 }
 
 /** @internal Exported for tests. */
-export function configDefinesReleaseProfile(content: string): boolean {
-  let inProfileTable = false;
+export function inspectCargoConfig(content: string): CargoConfigFlags {
+  let hasInclude = false;
+  let hasReleaseProfile = false;
+  let hasCustomOutput = false;
+  let currentTable: string[] = [];
+
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
     const header = /^\[{1,2}\s*([^\]]+?)\s*\]{1,2}/.exec(line);
     if (header) {
-      const parts = splitDottedKey(header[1]!);
-      if (parts[0] === "profile" && parts[1] === "release") return true;
-      inProfileTable = parts.length === 1 && parts[0] === "profile";
+      currentTable = splitDottedKey(header[1]!);
+      if (currentTable.length === 1 && currentTable[0] === "include") hasInclude = true;
+      if (currentTable[0] === "profile" && currentTable[1] === "release") hasReleaseProfile = true;
+      if (
+        currentTable[0] === "build" &&
+        (currentTable[1] === "target" || currentTable[1] === "target-dir")
+      ) {
+        hasCustomOutput = true;
+      }
       continue;
     }
     const eq = line.indexOf("=");
     if (eq === -1) continue;
     const parts = splitDottedKey(line.slice(0, eq));
-    // Any inline `profile = { ... }` or dotted `profile.release...` (quoted or bare) counts.
-    if (parts[0] === "profile" && (parts.length === 1 || parts[1] === "release")) return true;
-    if (inProfileTable && parts[0] === "release") return true;
+    if (parts.length === 0) continue;
+    const full = [...currentTable, ...parts];
+    if (currentTable.length === 0 && parts.length === 1 && parts[0] === "include") {
+      hasInclude = true;
+    }
+    if (full[0] === "profile" && (full.length === 1 || full[1] === "release")) {
+      hasReleaseProfile = true;
+    }
+    if (
+      full[0] === "build" &&
+      (full.length === 1 || full[1] === "target" || full[1] === "target-dir")
+    ) {
+      hasCustomOutput = true;
+    }
   }
-  return false;
+
+  return { hasInclude, hasReleaseProfile, hasCustomOutput };
 }
 
-function cargoConfigHasReleaseOverride(
+/** @internal Exported for tests. */
+export function configHasInclude(content: string): boolean {
+  return inspectCargoConfig(content).hasInclude;
+}
+
+/** @internal Exported for tests. */
+export function configDefinesReleaseProfile(content: string): boolean {
+  return inspectCargoConfig(content).hasReleaseProfile;
+}
+
+function inspectCargoConfigFiles(
   apiRoot: string,
   env: Record<string, string | undefined>,
-): boolean {
+): CargoConfigFlags {
+  const combined: CargoConfigFlags = {
+    hasInclude: false,
+    hasReleaseProfile: false,
+    hasCustomOutput: false,
+  };
   for (const path of cargoConfigPaths(apiRoot, env)) {
     if (!existsSync(path)) continue;
     try {
-      const content = readFileSync(path, "utf8");
-      if (configHasInclude(content) || configDefinesReleaseProfile(content)) return true;
+      const flags = inspectCargoConfig(readFileSync(path, "utf8"));
+      if (flags.hasInclude) {
+        // Included files can override any Cargo setting; fail safe across all flags.
+        return { hasInclude: true, hasReleaseProfile: true, hasCustomOutput: true };
+      }
+      if (flags.hasReleaseProfile) combined.hasReleaseProfile = true;
+      if (flags.hasCustomOutput) combined.hasCustomOutput = true;
     } catch {
-      // If a config file cannot be read, fail safe and skip injecting fast-release env overrides.
-      return true;
+      return { hasInclude: true, hasReleaseProfile: true, hasCustomOutput: true };
     }
   }
-  return false;
+  return combined;
 }
 
-function hasCliReleaseProfileConfig(extraArgs: readonly string[]): boolean {
+function inspectCliConfigArgs(extraArgs: readonly string[]): CargoConfigFlags {
+  const combined: CargoConfigFlags = {
+    hasInclude: false,
+    hasReleaseProfile: false,
+    hasCustomOutput: false,
+  };
   for (let i = 0; i < extraArgs.length; i++) {
     const arg = extraArgs[i]!;
     if (arg === "--") break;
@@ -195,12 +239,18 @@ function hasCliReleaseProfileConfig(extraArgs: readonly string[]): boolean {
     if (arg === "--config") value = extraArgs[++i];
     else if (arg.startsWith("--config=")) value = arg.slice("--config=".length);
     if (!value) continue;
-    // `--config <path>` (without `=`) loads an external TOML file; conservatively skip injection.
-    if (!value.includes("=") || configHasInclude(value) || configDefinesReleaseProfile(value)) {
-      return true;
+    // `--config <path>` (without `=`) loads an external TOML file; conservatively disable overrides.
+    if (!value.includes("=")) {
+      return { hasInclude: true, hasReleaseProfile: true, hasCustomOutput: true };
     }
+    const flags = inspectCargoConfig(value);
+    if (flags.hasInclude) {
+      return { hasInclude: true, hasReleaseProfile: true, hasCustomOutput: true };
+    }
+    if (flags.hasReleaseProfile) combined.hasReleaseProfile = true;
+    if (flags.hasCustomOutput) combined.hasCustomOutput = true;
   }
-  return false;
+  return combined;
 }
 
 function hasCustomOutputArg(extraArgs: readonly string[]): boolean {
@@ -228,12 +278,17 @@ export function resolveCargoPlan(
   extraArgs: readonly string[] = [],
   subcommand: "build" | "test" = "build",
   linked = false,
-  hasConfigReleaseOverride = false,
+  configFlags: Partial<CargoConfigFlags> = {},
 ): CargoPlan {
   const next: Record<string, string | undefined> = { ...env };
   let sharedTargetDir: string | undefined;
   const isCi = isTruthyEnv(env.CI);
-  const customOutput = hasCustomOutputArg(extraArgs) || Boolean(env.CARGO_BUILD_TARGET);
+  const cliConfig = inspectCliConfigArgs(extraArgs);
+  const customOutput =
+    hasCustomOutputArg(extraArgs) ||
+    Boolean(env.CARGO_BUILD_TARGET) ||
+    Boolean(configFlags.hasCustomOutput) ||
+    cliConfig.hasCustomOutput;
   const customTargetDir = hasCustomTargetDir(env);
   const fastLocalRelease =
     subcommand === "build" &&
@@ -243,8 +298,10 @@ export function resolveCargoPlan(
     !customTargetDir &&
     !isTruthyEnv(env.LCB_SEARCHD_FULL_RELEASE) &&
     !hasReleaseProfileOverride(env) &&
-    !hasConfigReleaseOverride &&
-    !hasCliReleaseProfileConfig(extraArgs);
+    !configFlags.hasReleaseProfile &&
+    !configFlags.hasInclude &&
+    !cliConfig.hasReleaseProfile &&
+    !cliConfig.hasInclude;
 
   if (fastLocalRelease) {
     Object.assign(next, FAST_LOCAL_RELEASE_ENV);
@@ -568,8 +625,7 @@ export async function runCargo(
       : ["test", "--manifest-path", "searchd/Cargo.toml", ...extraArgs];
 
   const { common: gitCommonDir, linked } = findGitFolder(apiRoot);
-  const hasConfigReleaseOverride =
-    subcommand === "build" && linked && cargoConfigHasReleaseOverride(apiRoot, baseEnv);
+  const configFlags = inspectCargoConfigFiles(apiRoot, baseEnv);
   const plan = resolveCargoPlan(
     baseEnv,
     gitCommonDir,
@@ -577,7 +633,7 @@ export async function runCargo(
     extraArgs,
     subcommand,
     linked,
-    hasConfigReleaseOverride,
+    configFlags,
   );
 
   // Most worktrees hold a crate some other worktree has built already. Only linked worktrees save
