@@ -668,48 +668,77 @@ describe.runIf(hasCargo && hasFlock)(
     });
 
     it("uses [profile.fast-release] in linked worktrees and isolates it from full release and plain clones", async () => {
-      const { clone, mainWt, otherWt, cleanEnv, sharedBin, fullSharedBin, builds, run } =
+      const { clone, mainWt, otherWt, cleanEnv, sharedBin, fullSharedBin, builds, sourceFor, run } =
         createLinkedWorktrees(true);
+      const fastMarker = join(clone, ".git/lcb-cargo-target/.lcb-last-worktree-fast-release");
+      const releaseMarker = join(clone, ".git/lcb-cargo-target/.lcb-last-worktree");
 
       // Linked worktree builds with fast-release, installs at target/release/lcb-search, and saves.
       expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
       expect(run(mainWt)).toBe("from-other");
       expect(existsSync(sharedBin)).toBe(true);
       expect(existsSync(fullSharedBin)).toBe(false);
+      expect(readFileSync(fastMarker, "utf8").trim()).toBe(mainWt);
+      expect(existsSync(releaseMarker)).toBe(false);
       expect(readdirSync(builds)).toHaveLength(1);
 
       // Plain clone builds with full release without touching fast-release or saved builds.
       expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
       expect(run(clone)).toBe("from-other");
       expect(existsSync(fullSharedBin)).toBe(true);
+      expect(readFileSync(releaseMarker, "utf8").trim()).toBe(clone);
+      expect(readFileSync(fastMarker, "utf8").trim()).toBe(mainWt);
       expect(readdirSync(builds)).toHaveLength(1);
+
+      // Switching fast-release worktrees with older, different sources cleans fast-release and rebuilds.
+      const past = new Date(Date.now() - 120_000);
+      writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("fast-other"));
+      utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(run(otherWt)).toBe("fast-other");
+      expect(readFileSync(fastMarker, "utf8").trim()).toBe(otherWt);
+      expect(readFileSync(releaseMarker, "utf8").trim()).toBe(clone);
+      expect(readdirSync(builds)).toHaveLength(2);
 
       // LCB_SEARCHD_FULL_RELEASE=1 in a linked worktree builds full release under a distinct key.
       const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
-      expect(await runCargo("build", [], { apiRoot: otherWt, env: fullEnv })).toBe(0);
-      expect(run(otherWt)).toBe("from-other");
-      expect(readdirSync(builds)).toHaveLength(2);
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
+      expect(run(mainWt)).toBe("from-other");
+      expect(readFileSync(releaseMarker, "utf8").trim()).toBe(mainWt);
+      expect(readdirSync(builds)).toHaveLength(3);
 
-      // Another linked worktree requesting fast-release reuses the fast-release saved build.
+      // Another linked worktree requesting fast-release with matching sources reuses its saved build.
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("fast-other"));
       const beforeFast = statSync(sharedBin).mtimeMs;
-      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(run(mainWt)).toBe("fast-other");
       expect(statSync(sharedBin).mtimeMs).toBe(beforeFast);
+
+      // Explicit --release, -r, and --profile overrides work without duplicate Cargo profile flags.
+      expect(await runCargo("build", ["--release"], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(await runCargo("build", ["-r"], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(
+        await runCargo("build", ["--profile", "dev"], { apiRoot: mainWt, env: cleanEnv }),
+      ).toBe(0);
+      expect(existsSync(join(mainWt, "searchd/target/debug/lcb-search"))).toBe(true);
     });
   },
 );
 
 describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
-  it("falls back to the worktree's local target, installs fast-release at target/release, and skips saving", async () => {
-    const { mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees(true);
+  it("pins Cargo to the worktree's local target (ignoring CARGO_BUILD_TARGET_DIR), installs fast-release at target/release, and skips saving", async () => {
+    const { root, mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees(true);
+    const customTarget = join(root, "ignored-custom-target");
     expect(
       await runCargo("build", [], {
         apiRoot: mainWt,
-        env: cleanEnv,
+        env: { ...cleanEnv, CARGO_BUILD_TARGET_DIR: customTarget },
         acquireLock: async () => ({ held: false, release: async () => {} }),
       }),
     ).toBe(0);
     expect(run(mainWt)).toBe("from-other");
     expect(existsSync(join(mainWt, "searchd/target/fast-release/lcb-search"))).toBe(true);
+    expect(existsSync(customTarget)).toBe(false);
     expect(existsSync(sharedBin)).toBe(false);
     expect(existsSync(builds)).toBe(false);
   });

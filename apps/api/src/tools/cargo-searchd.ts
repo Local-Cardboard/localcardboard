@@ -60,6 +60,21 @@ function hasExplicitReleaseArg(extraArgs: readonly string[]): boolean {
   return false;
 }
 
+function hasExplicitProfileArg(extraArgs: readonly string[]): boolean {
+  for (const arg of extraArgs) {
+    if (arg === "--") break;
+    if (
+      arg === "--release" ||
+      arg === "-r" ||
+      arg === "--profile" ||
+      arg.startsWith("--profile=")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasReleaseProfileEnvOverride(env: Record<string, string | undefined>): boolean {
   return Object.entries(env).some(
     ([name, value]) => value !== undefined && name.startsWith("CARGO_PROFILE_RELEASE_"),
@@ -443,11 +458,16 @@ export async function runCargo(
     linked,
     hasFastProfile,
   );
-  const profileArgs =
+  const buildProfileArgs = hasExplicitProfileArg(extraArgs)
+    ? []
+    : plan.profile === FAST_RELEASE_PROFILE
+      ? ["--profile", FAST_RELEASE_PROFILE]
+      : ["--release"];
+  const cleanBuildProfileArgs =
     plan.profile === FAST_RELEASE_PROFILE ? ["--profile", FAST_RELEASE_PROFILE] : ["--release"];
   const baseArgs =
     subcommand === "build"
-      ? ["build", "--manifest-path", "searchd/Cargo.toml", ...profileArgs, ...extraArgs]
+      ? ["build", "--manifest-path", "searchd/Cargo.toml", ...buildProfileArgs, ...extraArgs]
       : ["test", "--manifest-path", "searchd/Cargo.toml", ...extraArgs];
 
   // Most worktrees hold a crate some other worktree has built already. Only linked worktrees save
@@ -480,10 +500,9 @@ export async function runCargo(
   if (usingSharedTarget && plan.sharedTargetDir) {
     lock = await acquireLock(`${plan.sharedTargetDir}.lock`);
     if (!lock.held) {
-      // Without flock (e.g. macOS), run directly in this worktree's target dir so
-      // concurrent worktrees can never race on shared artifacts.
-      const { CARGO_TARGET_DIR: _ignored, ...localEnv } = plan.env;
-      effectiveEnv = localEnv;
+      // Without flock (e.g. macOS), pin Cargo directly to this worktree's local target dir so
+      // concurrent worktrees never race and the built binary lands at a known path.
+      effectiveEnv = { ...plan.env, CARGO_TARGET_DIR: localTarget };
       usingSharedTarget = false;
       shouldCopy = false;
     }
@@ -528,7 +547,7 @@ export async function runCargo(
         rmSync(markerPath, { force: true });
         const cleanProfile =
           subcommand === "build"
-            ? profileArgs
+            ? cleanBuildProfileArgs
             : extraArgs.includes("--release")
               ? ["--release"]
               : [];
