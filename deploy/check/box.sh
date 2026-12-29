@@ -12,6 +12,7 @@ NET="$BOX-net"
 LABEL="lcb.box=$BOX"
 HELPER=lcb.box.helper=yes
 IMAGE_TAG=localhost/lcb-box:26.04
+IMAGE_HASH_LABEL=lcb.containerfile.sha256
 NODE_IMAGE=docker.io/library/node:26
 CPUS=4
 MEMORY=8g
@@ -105,12 +106,34 @@ check_cap() {
     die "the box is not capped at $CPUS CPUs and $MEMORY with no swap: see the lines above"
 }
 
+# Reuse the tagged image when Containerfile has no COPY/ADD context dependencies and its hash
+# matches the image label, skipping a redundant podman build round-trip on every `up`.
+ensure_image() {
+  local containerfile="$ROOT/deploy/check/Containerfile"
+  if [ -f "$containerfile" ] && ! grep -Eiq '^[[:space:]]*(COPY|ADD)[[:space:]]' "$containerfile"; then
+    local want current id hash
+    want=$(sha256sum "$containerfile" | cut -d' ' -f1)
+    if current=$(podman image inspect -f \
+      "{{.Id}} {{if .Config.Labels}}{{index .Config.Labels \"$IMAGE_HASH_LABEL\"}}{{end}}" \
+      "$IMAGE_TAG" 2>/dev/null); then
+      read -r id hash <<<"$current"
+      if [ -n "$id" ] && [ "$hash" = "$want" ]; then
+        printf '%s\n' "$id"
+        return 0
+      fi
+    fi
+    podman build -q -t "$IMAGE_TAG" --label "$IMAGE_HASH_LABEL=$want" "$ROOT/deploy/check"
+    return
+  fi
+  podman build -q -t "$IMAGE_TAG" "$ROOT/deploy/check"
+}
+
 up() {
   need_podman
   ! podman container exists "$BOX" || die "box $BOX is already up: run deploy/check/box.sh down first"
   start_report up
   local from=$EPOCHREALTIME image_id
-  image_id=$(podman build -q -t "$IMAGE_TAG" "$ROOT/deploy/check")
+  image_id=$(ensure_image)
   podman network exists "$NET" || podman network create --label "$LABEL" "$NET" >/dev/null
   # The checkout is a throwaway overlay (:O): the box may write to it, and the writes stay
   # out of the checkout and go at the next reboot or down.

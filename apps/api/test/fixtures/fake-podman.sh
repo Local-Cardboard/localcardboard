@@ -27,8 +27,34 @@ case "$1 ${2-}" in
 "network rm") names "${@:3}" | while read -r name; do rm -r "$S/networks/$name"; done ;;
 "ps -aq") list containers "$@" ;;
 "rm -f") names "${@:3}" | while read -r name; do rm -r "$S/containers/$name"; done ;;
+"image inspect")
+  shift 2
+  while [[ $1 == -* ]]; do
+    case $1 in -f | --format) shift ;; esac
+    shift
+  done
+  key=${1//[^A-Za-z0-9._-]/_}
+  [ -f "$S/images/$key" ] || { echo "Error: no such image $1" >&2; exit 125; }
+  cat "$S/images/$key"
+  ;;
 build*)
-  echo built-here
+  shift
+  tag="" label=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+    -t) tag=$2; shift ;;
+    --label) label=${2#*=}; shift ;;
+    esac
+    shift
+  done
+  mkdir -p "$S/images"
+  echo build >>"$S/builds"
+  id="built-here-$(wc -l <"$S/builds")"
+  if [ -n "$tag" ]; then
+    key=${tag//[^A-Za-z0-9._-]/_}
+    printf '%s %s\n' "$id" "$label" >"$S/images/$key"
+  fi
+  echo "$id"
   ;;
 run*)
   shift
