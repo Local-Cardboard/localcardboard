@@ -135,7 +135,7 @@ describe("resolveCargoPlan", () => {
     expect(full.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
     expect(full.env.CARGO_INCREMENTAL).toBeUndefined();
 
-    // Explicit Cargo release-profile overrides or CI stay on full-release target without injection.
+    // Explicit Cargo release-profile or incremental overrides and custom target-dir stay untouched.
     const explicitLto = resolveCargoPlan(
       { CARGO_PROFILE_RELEASE_LTO: "thin" },
       "/repo/.git",
@@ -147,6 +147,27 @@ describe("resolveCargoPlan", () => {
     expect(explicitLto.fastLocalRelease).toBe(false);
     expect(explicitLto.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
     expect(explicitLto.env.CARGO_PROFILE_RELEASE_OPT_LEVEL).toBeUndefined();
+
+    for (const overrideEnv of [{ CARGO_INCREMENTAL: "0" }, { CARGO_BUILD_INCREMENTAL: "false" }]) {
+      const inc = resolveCargoPlan(overrideEnv, "/repo/.git", 16, [], "build", true);
+      expect(inc.fastLocalRelease).toBe(false);
+      expect(inc.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
+      expect(inc.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
+      expect(inc.env.CARGO_INCREMENTAL).toBe(overrideEnv.CARGO_INCREMENTAL);
+    }
+
+    const customBuildTargetDir = resolveCargoPlan(
+      { CARGO_BUILD_TARGET_DIR: "/custom/target" },
+      "/repo/.git",
+      16,
+      [],
+      "build",
+      true,
+    );
+    expect(customBuildTargetDir.fastLocalRelease).toBe(false);
+    expect(customBuildTargetDir.sharedTargetDir).toBeUndefined();
+    expect(customBuildTargetDir.env.CARGO_TARGET_DIR).toBeUndefined();
+    expect(customBuildTargetDir.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
 
     const ciLinked = resolveCargoPlan({ CI: "true" }, "/repo/.git", 16, [], "build", true);
     expect(ciLinked.fastLocalRelease).toBe(false);
@@ -174,6 +195,7 @@ describe("isBuildEnvVar", () => {
       "CARGO_HTTP_TIMEOUT",
       "CARGO_BUILD_JOBS",
       "CARGO_TARGET_DIR",
+      "CARGO_BUILD_TARGET_DIR",
       "RUSTDOCFLAGS",
       "HOME",
       "PATH",
@@ -323,8 +345,10 @@ edition = "2021"
   const cleanEnv = { ...process.env };
   delete cleanEnv.CI;
   delete cleanEnv.CARGO_TARGET_DIR;
+  delete cleanEnv.CARGO_BUILD_TARGET_DIR;
   delete cleanEnv.LCB_SEARCHD_FULL_RELEASE;
   delete cleanEnv.CARGO_INCREMENTAL;
+  delete cleanEnv.CARGO_BUILD_INCREMENTAL;
   for (const key of Object.keys(cleanEnv)) {
     if (key.startsWith("CARGO_PROFILE_RELEASE_")) delete cleanEnv[key];
   }
@@ -351,329 +375,349 @@ edition = "2021"
   };
 }
 
-describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }, () => {
-  it("rebuilds lcb-search for a second worktree whose sources are older and different", async () => {
-    const { clone, mainWt, otherWt, cleanEnv, sharedBin, builds, sourceFor, run } =
-      createLinkedWorktrees();
+describe.runIf(hasCargo && hasFlock)(
+  "runCargo across linked worktrees",
+  { timeout: 60_000 },
+  () => {
+    it("rebuilds lcb-search for a second worktree whose sources are older and different", async () => {
+      const { clone, mainWt, otherWt, cleanEnv, sharedBin, builds, sourceFor, run } =
+        createLinkedWorktrees();
 
-    // Give `other`'s source an older mtime than `main`'s subsequent build.
-    const past = new Date(Date.now() - 120_000);
-    utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
-    utimesSync(join(otherWt, "searchd/Cargo.toml"), past, past);
+      // Give `other`'s source an older mtime than `main`'s subsequent build.
+      const past = new Date(Date.now() - 120_000);
+      utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
+      utimesSync(join(otherWt, "searchd/Cargo.toml"), past, past);
 
-    // Edit and build `main` first so the shared target holds newer `from-main` artifacts.
-    writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("from-main"));
+      // Edit and build `main` first so the shared target holds newer `from-main` artifacts.
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("from-main"));
 
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    expect(run(mainWt)).toBe("from-main");
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(run(mainWt)).toBe("from-main");
 
-    // Now build `other` (whose sources are older). Switching worktrees cleans `-p lcb-search`
-    // under the lock so `other` compiles its own binary instead of copying `main`'s newer build.
-    expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
-    expect(run(otherWt)).toBe("from-other");
-    // And `main`'s local binary remains isolated.
-    expect(run(mainWt)).toBe("from-main");
+      // Now build `other` (whose sources are older). Switching worktrees cleans `-p lcb-search`
+      // under the lock so `other` compiles its own binary instead of copying `main`'s newer build.
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(run(otherWt)).toBe("from-other");
+      // And `main`'s local binary remains isolated.
+      expect(run(mainWt)).toBe("from-main");
 
-    // A repeat unchanged build in the same worktree skips `cargo clean` and does not recompile.
-    const beforeRepeat = statSync(sharedBin);
-    expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
-    const afterRepeat = statSync(sharedBin);
-    expect(afterRepeat.ino).toBe(beforeRepeat.ino);
-    expect(afterRepeat.mtimeMs).toBe(beforeRepeat.mtimeMs);
+      // A repeat unchanged build in the same worktree skips `cargo clean` and does not recompile.
+      const beforeRepeat = statSync(sharedBin);
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      const afterRepeat = statSync(sharedBin);
+      expect(afterRepeat.ino).toBe(beforeRepeat.ino);
+      expect(afterRepeat.mtimeMs).toBe(beforeRepeat.mtimeMs);
 
-    // Switching back to `main` copies `main`'s own saved build and compiles nothing.
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    expect(run(mainWt)).toBe("from-main");
-    expect(statSync(sharedBin).ino).toBe(beforeRepeat.ino);
+      // Switching back to `main` copies `main`'s own saved build and compiles nothing.
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(run(mainWt)).toBe("from-main");
+      expect(statSync(sharedBin).ino).toBe(beforeRepeat.ino);
 
-    const compiles = async (apiRoot: string, env = cleanEnv) => {
-      const before = statSync(sharedBin).mtimeMs;
-      expect(await runCargo("build", [], { apiRoot, env })).toBe(0);
-      return statSync(sharedBin).mtimeMs !== before;
-    };
-    const mainSource = join(mainWt, "searchd/src/main.rs");
-    const label = join(mainWt, "searchd/src/label.txt");
+      const compiles = async (apiRoot: string, env = cleanEnv) => {
+        const before = statSync(sharedBin).mtimeMs;
+        expect(await runCargo("build", [], { apiRoot, env })).toBe(0);
+        return statSync(sharedBin).mtimeMs !== before;
+      };
+      const mainSource = join(mainWt, "searchd/src/main.rs");
+      const label = join(mainWt, "searchd/src/label.txt");
 
-    // Any change to the crate, committed or not, is compiled.
-    writeFileSync(mainSource, 'fn main() { print!("{}", include_str!("label.txt")); }\n');
-    for (const text of ["one", "two"]) {
-      writeFileSync(label, text);
-      expect(await compiles(mainWt), text).toBe(true);
-      expect(run(mainWt)).toBe(text);
-    }
-    // So is a change to the compiler's settings.
-    expect(await compiles(mainWt, { ...cleanEnv, RUSTFLAGS: "-Copt-level=1" })).toBe(true);
+      // Any change to the crate, committed or not, is compiled.
+      writeFileSync(mainSource, 'fn main() { print!("{}", include_str!("label.txt")); }\n');
+      for (const text of ["one", "two"]) {
+        writeFileSync(label, text);
+        expect(await compiles(mainWt), text).toBe(true);
+        expect(run(mainWt)).toBe(text);
+      }
+      // So is a change to the compiler's settings.
+      expect(await compiles(mainWt, { ...cleanEnv, RUSTFLAGS: "-Copt-level=1" })).toBe(true);
 
-    // Cargo takes a file with an old date for the one it compiled. That binary isn't saved, so
-    // the other worktree compiles the same crate for itself.
-    expect(await compiles(mainWt)).toBe(true);
-    writeFileSync(label, "old");
-    utimesSync(label, past, past);
-    expect(await compiles(mainWt)).toBe(false);
-    writeFileSync(join(otherWt, "searchd/src/main.rs"), readFileSync(mainSource));
-    writeFileSync(join(otherWt, "searchd/src/label.txt"), "old");
-    expect(await compiles(otherWt)).toBe(true);
-    expect(run(otherWt)).toBe("old");
-    // That one is saved, as it was compiled afresh.
-    expect(await compiles(mainWt)).toBe(false);
-    expect(run(mainWt)).toBe("old");
+      // Cargo takes a file with an old date for the one it compiled. That binary isn't saved, so
+      // the other worktree compiles the same crate for itself.
+      expect(await compiles(mainWt)).toBe(true);
+      writeFileSync(label, "old");
+      utimesSync(label, past, past);
+      expect(await compiles(mainWt)).toBe(false);
+      writeFileSync(join(otherWt, "searchd/src/main.rs"), readFileSync(mainSource));
+      writeFileSync(join(otherWt, "searchd/src/label.txt"), "old");
+      expect(await compiles(otherWt)).toBe(true);
+      expect(run(otherWt)).toBe("old");
+      // That one is saved, as it was compiled afresh.
+      expect(await compiles(mainWt)).toBe(false);
+      expect(run(mainWt)).toBe("old");
 
-    // A damaged saved build is never copied.
-    for (const name of readdirSync(builds)) writeFileSync(join(builds, name), "cut short");
-    expect(await compiles(mainWt)).toBe(true);
-    expect(run(mainWt)).toBe("old");
+      // A damaged saved build is never copied.
+      for (const name of readdirSync(builds)) writeFileSync(join(builds, name), "cut short");
+      expect(await compiles(mainWt)).toBe(true);
+      expect(run(mainWt)).toBe("old");
 
-    // A file outside the crate, or this worktree's path in the binary, keeps a build unsaved.
-    writeFileSync(join(mainWt, "outside.txt"), "outside\n");
-    for (const source of ['include_str!("../../outside.txt")', 'env!("CARGO_MANIFEST_DIR")']) {
-      rmSync(join(clone, ".git/lcb-cargo-fast-release-target/.lcb-last-worktree"));
-      writeFileSync(mainSource, `fn main() { print!("{}", ${source}); }\n`);
+      // A file outside the crate, or this worktree's path in the binary, keeps a build unsaved.
+      writeFileSync(join(mainWt, "outside.txt"), "outside\n");
+      for (const source of ['include_str!("../../outside.txt")', 'env!("CARGO_MANIFEST_DIR")']) {
+        rmSync(join(clone, ".git/lcb-cargo-fast-release-target/.lcb-last-worktree"));
+        writeFileSync(mainSource, `fn main() { print!("{}", ${source}); }\n`);
+        const saved = readdirSync(builds);
+        expect(await compiles(mainWt), source).toBe(true);
+        expect(readdirSync(builds), source).toEqual(saved);
+      }
+      writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("from-other"));
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("from-main"));
+
+      // `searchd:test` shares `<gitCommonDir>/lcb-cargo-test-target` and cleans `-p lcb-search`
+      // on worktree switches so even a worktree with older mtimes runs its own test code.
+      utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
+      expect(
+        await runCargo("test", [], {
+          apiRoot: mainWt,
+          env: { ...cleanEnv, EXPECTED: "from-main" },
+        }),
+      ).toBe(0);
+      expect(
+        await runCargo("test", [], {
+          apiRoot: otherWt,
+          env: { ...cleanEnv, EXPECTED: "from-other" },
+        }),
+      ).toBe(0);
+      if (hasFlock) {
+        expect(existsSync(join(clone, ".git/lcb-cargo-test-target/.lcb-last-worktree"))).toBe(true);
+      }
+    });
+
+    it("ignores in-flight .tmp files and falls back to Cargo on copy ENOENT", async () => {
+      const { mainWt, otherWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      const [savedName] = readdirSync(builds);
+      expect(savedName).toMatch(/^[0-9a-f]{64}-[0-9a-f]{64}$/);
+      const key = savedName!.slice(0, 64);
+
+      // Put an in-flight `.tmp.<pid>` file that sorts before the complete saved build.
+      const inFlight = join(builds, `${key}-${"0".repeat(64)}.tmp.99999`);
+      writeFileSync(inFlight, "partial-write");
+
+      const beforeHit = statSync(sharedBin);
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(run(otherWt)).toBe("from-other");
+      expect(statSync(sharedBin).mtimeMs).toBe(beforeHit.mtimeMs);
+      expect(existsSync(inFlight)).toBe(true);
+
+      // Even when only the `.tmp.<pid>` file exists, readers ignore and preserve it.
+      rmSync(join(builds, savedName!));
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(run(otherWt)).toBe("from-other");
+      expect(existsSync(inFlight)).toBe(true);
+      expect(existsSync(join(builds, savedName!))).toBe(true);
+
+      // If the selected saved build is evicted before copyFileSync runs, treat ENOENT as a miss
+      // and fall through cleanly to Cargo instead of failing.
+      let evicted = false;
+      const beforeFallback = statSync(sharedBin).mtimeMs;
+      expect(
+        await runCargo("build", [], {
+          apiRoot: mainWt,
+          env: cleanEnv,
+          installBinary: (source, destination) => {
+            if (!evicted && source.startsWith(builds)) {
+              evicted = true;
+              rmSync(source);
+            }
+            installBinaryAtomically(source, destination);
+          },
+        }),
+      ).toBe(0);
+      expect(evicted).toBe(true);
+      expect(statSync(sharedBin).mtimeMs).not.toBe(beforeFallback);
+      expect(run(mainWt)).toBe("from-other");
+      expect(existsSync(join(builds, savedName!))).toBe(true);
+    });
+
+    it("re-checks saved builds after acquiring the lock to avoid redundant compiles", async () => {
+      const { root, mainWt, otherWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      const [savedName] = readdirSync(builds);
+      const savedPath = join(builds, savedName!);
+      const stashPath = join(root, "stashed-saved-build");
+      renameSync(savedPath, stashPath);
+
+      // `otherWt` misses the pre-lock check because the build is not saved yet; while waiting on
+      // the lock, another worktree finishes and publishes it. Re-checking under the lock copies it.
+      const before = statSync(sharedBin);
+      expect(
+        await runCargo("build", [], {
+          apiRoot: otherWt,
+          env: cleanEnv,
+          acquireLock: async (lockPath) => {
+            const lock = await acquireBuildLock(lockPath);
+            renameSync(stashPath, savedPath);
+            return lock;
+          },
+        }),
+      ).toBe(0);
+      expect(run(otherWt)).toBe("from-other");
+      expect(statSync(sharedBin).ino).toBe(before.ino);
+      expect(statSync(sharedBin).mtimeMs).toBe(before.mtimeMs);
+    });
+
+    it("saves clean same-worktree builds after target cleanup or a failed build", async () => {
+      const { mainWt, otherWt, cleanEnv, sharedBin, sourceFor, run } = createLinkedWorktrees();
+      // Build v1 in `mainWt`, setting `.lcb-last-worktree` to `mainWt`.
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("v1"));
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+
+      // Remove the shared binary while `.lcb-last-worktree` still points to `mainWt`.
+      rmSync(sharedBin);
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("v2"));
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(run(mainWt)).toBe("v2");
+
+      // Because `mainWt` compiled afresh with no prior binary, `v2` was saved for `otherWt`.
+      writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("v2"));
+      const beforeCopyV2 = statSync(sharedBin);
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(run(otherWt)).toBe("v2");
+      expect(statSync(sharedBin).mtimeMs).toBe(beforeCopyV2.mtimeMs);
+
+      // Switch to `otherWt`, then fail a build in `mainWt`: the retry in `mainWt` still cleans
+      // and saves the resulting binary once fixed.
+      writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("v3"));
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), "fn main() { broken syntax");
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).not.toBe(0);
+
+      writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("v4"));
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(run(mainWt)).toBe("v4");
+
+      writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("v4"));
+      const beforeCopyV4 = statSync(sharedBin);
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(run(otherWt)).toBe("v4");
+      expect(statSync(sharedBin).mtimeMs).toBe(beforeCopyV4.mtimeMs);
+    });
+
+    it("reuses saved builds across diagnostic env vars and safe flags, while RUSTFLAGS busts cache", async () => {
+      const { mainWt, otherWt, cleanEnv, sharedBin, run } = createLinkedWorktrees();
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      const before = statSync(sharedBin);
+
+      // Diagnostic-only env vars still hit the saved build.
+      expect(
+        await runCargo("build", [], {
+          apiRoot: otherWt,
+          env: {
+            ...cleanEnv,
+            RUST_BACKTRACE: "1",
+            RUST_LOG: "debug",
+            CARGO_TERM_COLOR: "always",
+            CARGO_NET_OFFLINE: "true",
+            CARGO_HTTP_TIMEOUT: "30",
+          },
+        }),
+      ).toBe(0);
+      expect(run(otherWt)).toBe("from-other");
+      expect(statSync(sharedBin).mtimeMs).toBe(before.mtimeMs);
+
+      // Harmless Cargo flags (--locked, --quiet) also hit the saved build.
+      expect(
+        await runCargo("build", ["--locked", "--quiet"], { apiRoot: otherWt, env: cleanEnv }),
+      ).toBe(0);
+      expect(statSync(sharedBin).mtimeMs).toBe(before.mtimeMs);
+
+      // Build-affecting env vars bust the saved build cache and recompile.
+      expect(
+        await runCargo("build", [], {
+          apiRoot: otherWt,
+          env: { ...cleanEnv, RUSTFLAGS: "-Copt-level=1" },
+        }),
+      ).toBe(0);
+      expect(statSync(sharedBin).mtimeMs).not.toBe(before.mtimeMs);
+    });
+
+    it("never saves a plain clone's build or gives it a saved one, as a server builds in one", async () => {
+      const { clone, mainWt, cleanEnv, fullSharedBin, builds, run } = createLinkedWorktrees();
+      const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
+      expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
+      expect(existsSync(builds)).toBe(false);
+
+      // Build with the same full-release profile in a linked worktree so the saved key matches clone.
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
       const saved = readdirSync(builds);
-      expect(await compiles(mainWt), source).toBe(true);
-      expect(readdirSync(builds), source).toEqual(saved);
-    }
-    writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("from-other"));
-    writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("from-main"));
+      expect(saved).toHaveLength(1);
+      // A saved build of the same crate that would give itself away if it were used.
+      const key = saved[0]!.slice(0, 64);
+      rmSync(join(builds, saved[0]!));
+      const planted = "#!/bin/sh\necho planted\n";
+      const plantedPath = join(builds, `${key}-${hash("sha256", planted)}`);
+      writeFileSync(plantedPath, planted, { mode: 0o755 });
 
-    // `searchd:test` shares `<gitCommonDir>/lcb-cargo-test-target` and cleans `-p lcb-search`
-    // on worktree switches so even a worktree with older mtimes runs its own test code.
-    utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
-    expect(
-      await runCargo("test", [], {
-        apiRoot: mainWt,
-        env: { ...cleanEnv, EXPECTED: "from-main" },
-      }),
-    ).toBe(0);
-    expect(
-      await runCargo("test", [], {
-        apiRoot: otherWt,
-        env: { ...cleanEnv, EXPECTED: "from-other" },
-      }),
-    ).toBe(0);
-    if (hasFlock) {
-      expect(existsSync(join(clone, ".git/lcb-cargo-test-target/.lcb-last-worktree"))).toBe(true);
-    }
-  });
+      const before = statSync(fullSharedBin).mtimeMs;
+      expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
+      expect(run(clone)).toBe("from-other");
+      expect(statSync(fullSharedBin).mtimeMs).not.toBe(before);
+      expect(readdirSync(builds)).toEqual([basename(plantedPath)]);
+      // A linked worktree does use it.
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
+      expect(run(mainWt)).toBe("planted");
+    });
 
-  it("ignores in-flight .tmp files and falls back to Cargo on copy ENOENT", async () => {
-    const { mainWt, otherWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    const [savedName] = readdirSync(builds);
-    expect(savedName).toMatch(/^[0-9a-f]{64}-[0-9a-f]{64}$/);
-    const key = savedName!.slice(0, 64);
+    it("keeps LCB_SEARCHD_FULL_RELEASE builds separate from fast local release builds", async () => {
+      const { mainWt, otherWt, cleanEnv, sharedBin, fullSharedBin, builds, run } =
+        createLinkedWorktrees();
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(existsSync(sharedBin)).toBe(true);
+      expect(existsSync(fullSharedBin)).toBe(false);
+      expect(readdirSync(builds)).toHaveLength(1);
 
-    // Put an in-flight `.tmp.<pid>` file that sorts before the complete saved build.
-    const inFlight = join(builds, `${key}-${"0".repeat(64)}.tmp.99999`);
-    writeFileSync(inFlight, "partial-write");
+      // Requesting a full release build uses lcb-cargo-target and saves under a distinct cache key.
+      const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: fullEnv })).toBe(0);
+      expect(existsSync(fullSharedBin)).toBe(true);
+      expect(run(otherWt)).toBe("from-other");
+      expect(readdirSync(builds)).toHaveLength(2);
 
-    const beforeHit = statSync(sharedBin);
-    expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
-    expect(run(otherWt)).toBe("from-other");
-    expect(statSync(sharedBin).mtimeMs).toBe(beforeHit.mtimeMs);
-    expect(existsSync(inFlight)).toBe(true);
+      // Another linked worktree requesting full release reuses the full-release saved build.
+      const beforeFull = statSync(fullSharedBin).mtimeMs;
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
+      expect(statSync(fullSharedBin).mtimeMs).toBe(beforeFull);
+    });
 
-    // Even when only the `.tmp.<pid>` file exists, readers ignore and preserve it.
-    rmSync(join(builds, savedName!));
-    expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
-    expect(run(otherWt)).toBe("from-other");
-    expect(existsSync(inFlight)).toBe(true);
-    expect(existsSync(join(builds, savedName!))).toBe(true);
+    it("doesn't save a build if a file was edited and restored while it ran", async () => {
+      const { root, mainWt, cleanEnv, builds, sourceFor } = createLinkedWorktrees();
+      const source = join(mainWt, "searchd/src/main.rs");
+      const original = readFileSync(source);
+      const build = (edit: () => void) =>
+        runCargo("build", [], {
+          apiRoot: mainWt,
+          env: cleanEnv,
+          // Runs once Cargo is done and before the build is saved.
+          installBinary: (from, to) => {
+            edit();
+            installBinaryAtomically(from, to);
+          },
+        });
+      const editAndRestore = () => {
+        writeFileSync(source, sourceFor("edited"));
+        writeFileSync(source, original);
+      };
+      expect(await build(editAndRestore)).toBe(0);
+      expect(existsSync(builds)).toBe(false);
+      rmSync(join(root, "clone/.git/lcb-cargo-fast-release-target/.lcb-last-worktree"));
+      expect(await build(() => {})).toBe(0);
+      expect(readdirSync(builds)).toHaveLength(1);
+    });
+  },
+);
 
-    // If the selected saved build is evicted before copyFileSync runs, treat ENOENT as a miss
-    // and fall through cleanly to Cargo instead of failing.
-    let evicted = false;
-    const beforeFallback = statSync(sharedBin).mtimeMs;
+describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
+  it("falls back to the worktree's local target directory and skips saving", async () => {
+    const { mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
     expect(
       await runCargo("build", [], {
         apiRoot: mainWt,
         env: cleanEnv,
-        installBinary: (source, destination) => {
-          if (!evicted && source.startsWith(builds)) {
-            evicted = true;
-            rmSync(source);
-          }
-          installBinaryAtomically(source, destination);
-        },
+        acquireLock: async () => ({ held: false, release: async () => {} }),
       }),
     ).toBe(0);
-    expect(evicted).toBe(true);
-    expect(statSync(sharedBin).mtimeMs).not.toBe(beforeFallback);
     expect(run(mainWt)).toBe("from-other");
-    expect(existsSync(join(builds, savedName!))).toBe(true);
-  });
-
-  it("re-checks saved builds after acquiring the lock to avoid redundant compiles", async () => {
-    const { root, mainWt, otherWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    const [savedName] = readdirSync(builds);
-    const savedPath = join(builds, savedName!);
-    const stashPath = join(root, "stashed-saved-build");
-    renameSync(savedPath, stashPath);
-
-    // `otherWt` misses the pre-lock check because the build is not saved yet; while waiting on
-    // the lock, another worktree finishes and publishes it. Re-checking under the lock copies it.
-    const before = statSync(sharedBin);
-    expect(
-      await runCargo("build", [], {
-        apiRoot: otherWt,
-        env: cleanEnv,
-        acquireLock: async (lockPath) => {
-          const lock = await acquireBuildLock(lockPath);
-          renameSync(stashPath, savedPath);
-          return lock;
-        },
-      }),
-    ).toBe(0);
-    expect(run(otherWt)).toBe("from-other");
-    expect(statSync(sharedBin).ino).toBe(before.ino);
-    expect(statSync(sharedBin).mtimeMs).toBe(before.mtimeMs);
-  });
-
-  it("saves clean same-worktree builds after target cleanup or a failed build", async () => {
-    const { mainWt, otherWt, cleanEnv, sharedBin, sourceFor, run } = createLinkedWorktrees();
-    // Build v1 in `mainWt`, setting `.lcb-last-worktree` to `mainWt`.
-    writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("v1"));
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-
-    // Remove the shared binary while `.lcb-last-worktree` still points to `mainWt`.
-    rmSync(sharedBin);
-    writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("v2"));
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    expect(run(mainWt)).toBe("v2");
-
-    // Because `mainWt` compiled afresh with no prior binary, `v2` was saved for `otherWt`.
-    writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("v2"));
-    const beforeCopyV2 = statSync(sharedBin);
-    expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
-    expect(run(otherWt)).toBe("v2");
-    expect(statSync(sharedBin).mtimeMs).toBe(beforeCopyV2.mtimeMs);
-
-    // Switch to `otherWt`, then fail a build in `mainWt`: the retry in `mainWt` still cleans
-    // and saves the resulting binary once fixed.
-    writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("v3"));
-    expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
-    writeFileSync(join(mainWt, "searchd/src/main.rs"), "fn main() { broken syntax");
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).not.toBe(0);
-
-    writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("v4"));
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    expect(run(mainWt)).toBe("v4");
-
-    writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("v4"));
-    const beforeCopyV4 = statSync(sharedBin);
-    expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
-    expect(run(otherWt)).toBe("v4");
-    expect(statSync(sharedBin).mtimeMs).toBe(beforeCopyV4.mtimeMs);
-  });
-
-  it("reuses saved builds across diagnostic env vars and safe flags, while RUSTFLAGS busts cache", async () => {
-    const { mainWt, otherWt, cleanEnv, sharedBin, run } = createLinkedWorktrees();
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    const before = statSync(sharedBin);
-
-    // Diagnostic-only env vars still hit the saved build.
-    expect(
-      await runCargo("build", [], {
-        apiRoot: otherWt,
-        env: {
-          ...cleanEnv,
-          RUST_BACKTRACE: "1",
-          RUST_LOG: "debug",
-          CARGO_TERM_COLOR: "always",
-          CARGO_NET_OFFLINE: "true",
-          CARGO_HTTP_TIMEOUT: "30",
-        },
-      }),
-    ).toBe(0);
-    expect(run(otherWt)).toBe("from-other");
-    expect(statSync(sharedBin).mtimeMs).toBe(before.mtimeMs);
-
-    // Harmless Cargo flags (--locked, --quiet) also hit the saved build.
-    expect(
-      await runCargo("build", ["--locked", "--quiet"], { apiRoot: otherWt, env: cleanEnv }),
-    ).toBe(0);
-    expect(statSync(sharedBin).mtimeMs).toBe(before.mtimeMs);
-
-    // Build-affecting env vars bust the saved build cache and recompile.
-    expect(
-      await runCargo("build", [], {
-        apiRoot: otherWt,
-        env: { ...cleanEnv, RUSTFLAGS: "-Copt-level=1" },
-      }),
-    ).toBe(0);
-    expect(statSync(sharedBin).mtimeMs).not.toBe(before.mtimeMs);
-  });
-
-  it("never saves a plain clone's build or gives it a saved one, as a server builds in one", async () => {
-    const { clone, mainWt, cleanEnv, fullSharedBin, builds, run } = createLinkedWorktrees();
-    const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
-    expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
+    expect(existsSync(sharedBin)).toBe(false);
     expect(existsSync(builds)).toBe(false);
-
-    // Build with the same full-release profile in a linked worktree so the saved key matches clone.
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
-    const saved = readdirSync(builds);
-    expect(saved).toHaveLength(1);
-    // A saved build of the same crate that would give itself away if it were used.
-    const key = saved[0]!.slice(0, 64);
-    rmSync(join(builds, saved[0]!));
-    const planted = "#!/bin/sh\necho planted\n";
-    const plantedPath = join(builds, `${key}-${hash("sha256", planted)}`);
-    writeFileSync(plantedPath, planted, { mode: 0o755 });
-
-    const before = statSync(fullSharedBin).mtimeMs;
-    expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
-    expect(run(clone)).toBe("from-other");
-    expect(statSync(fullSharedBin).mtimeMs).not.toBe(before);
-    expect(readdirSync(builds)).toEqual([basename(plantedPath)]);
-    // A linked worktree does use it.
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
-    expect(run(mainWt)).toBe("planted");
-  });
-
-  it("keeps LCB_SEARCHD_FULL_RELEASE builds separate from fast local release builds", async () => {
-    const { mainWt, otherWt, cleanEnv, sharedBin, fullSharedBin, builds, run } =
-      createLinkedWorktrees();
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    expect(existsSync(sharedBin)).toBe(true);
-    expect(existsSync(fullSharedBin)).toBe(false);
-    expect(readdirSync(builds)).toHaveLength(1);
-
-    // Requesting a full release build uses lcb-cargo-target and saves under a distinct cache key.
-    const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
-    expect(await runCargo("build", [], { apiRoot: otherWt, env: fullEnv })).toBe(0);
-    expect(existsSync(fullSharedBin)).toBe(true);
-    expect(run(otherWt)).toBe("from-other");
-    expect(readdirSync(builds)).toHaveLength(2);
-
-    // Another linked worktree requesting full release reuses the full-release saved build.
-    const beforeFull = statSync(fullSharedBin).mtimeMs;
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
-    expect(statSync(fullSharedBin).mtimeMs).toBe(beforeFull);
-  });
-
-  it("doesn't save a build if a file was edited and restored while it ran", async () => {
-    const { root, mainWt, cleanEnv, builds, sourceFor } = createLinkedWorktrees();
-    const source = join(mainWt, "searchd/src/main.rs");
-    const original = readFileSync(source);
-    const build = (edit: () => void) =>
-      runCargo("build", [], {
-        apiRoot: mainWt,
-        env: cleanEnv,
-        // Runs once Cargo is done and before the build is saved.
-        installBinary: (from, to) => {
-          edit();
-          installBinaryAtomically(from, to);
-        },
-      });
-    const editAndRestore = () => {
-      writeFileSync(source, sourceFor("edited"));
-      writeFileSync(source, original);
-    };
-    expect(await build(editAndRestore)).toBe(0);
-    expect(existsSync(builds)).toBe(false);
-    rmSync(join(root, "clone/.git/lcb-cargo-fast-release-target/.lcb-last-worktree"));
-    expect(await build(() => {})).toBe(0);
-    expect(readdirSync(builds)).toHaveLength(1);
   });
 });

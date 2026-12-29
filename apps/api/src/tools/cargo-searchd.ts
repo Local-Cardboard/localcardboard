@@ -21,9 +21,10 @@ const MAX_LOCAL_JOBS = 8;
 const API_ROOT = resolve(import.meta.dirname, "../..");
 const PACKAGE_NAME = "lcb-search";
 // Local linked worktrees iterate on `lcb-search` far more often than they need thin LTO and a
-// single codegen unit. Keeping opt-level=2 without LTO and with incremental compilation cuts
-// crate rebuilds ~4x and 1-file edit rebuilds >50x while staying isolated from plain-clone and CI
-// full-release builds (override with LCB_SEARCHD_FULL_RELEASE=1 or CARGO_PROFILE_RELEASE_*).
+// single codegen unit. Keeping opt-level=2 without cross-crate LTO and with incremental
+// compilation cuts crate rebuilds ~4x and 1-file edit rebuilds >50x while staying isolated from
+// plain-clone and CI full-release builds (override with LCB_SEARCHD_FULL_RELEASE=1 or
+// CARGO_PROFILE_RELEASE_*).
 const FAST_LOCAL_RELEASE_ENV: Readonly<Record<string, string>> = {
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "2",
   CARGO_PROFILE_RELEASE_LTO: "false",
@@ -35,7 +36,7 @@ const MAX_SAVED_BUILDS = 20;
 const SAVED_BUILD_FILE = /^[0-9a-f]{64}-[0-9a-f]{64}$/;
 const BUILD_ENV_VAR = /^(CARGO|RUST|CC|CXX|CFLAGS|CPPFLAGS|CXXFLAGS|LDFLAGS|LD|AR)/;
 const NON_BUILD_ENV_VAR =
-  /^(?:CARGO_BUILD_JOBS|CARGO_TARGET_DIR|CARGO_LOG|CARGO_TERM_.*|CARGO_NET_.*|CARGO_HTTP_.*|RUST_BACKTRACE|RUST_LIB_BACKTRACE|RUST_LOG|RUST_LOG_STYLE|RUST_TEST_.*|RUSTDOC.*)$/;
+  /^(?:CARGO_BUILD_JOBS|CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR|CARGO_LOG|CARGO_TERM_.*|CARGO_NET_.*|CARGO_HTTP_.*|RUST_BACKTRACE|RUST_LIB_BACKTRACE|RUST_LOG|RUST_LOG_STYLE|RUST_TEST_.*|RUSTDOC.*)$/;
 const CACHEABLE_BUILD_ARGS = new Set(["--locked", "--quiet", "-q"]);
 let stagedCounter = 0;
 
@@ -65,8 +66,14 @@ function hasReleaseProfileOverride(env: Record<string, string | undefined>): boo
   return Object.entries(env).some(
     ([name, value]) =>
       value !== undefined &&
-      (name.startsWith("CARGO_PROFILE_RELEASE_") || name === "CARGO_INCREMENTAL"),
+      (name.startsWith("CARGO_PROFILE_RELEASE_") ||
+        name === "CARGO_INCREMENTAL" ||
+        name === "CARGO_BUILD_INCREMENTAL"),
   );
+}
+
+function hasCustomTargetDir(env: Record<string, string | undefined>): boolean {
+  return Boolean(env.CARGO_TARGET_DIR || env.CARGO_BUILD_TARGET_DIR);
 }
 
 function hasCustomOutputArg(extraArgs: readonly string[]): boolean {
@@ -99,12 +106,13 @@ export function resolveCargoPlan(
   let sharedTargetDir: string | undefined;
   const isCi = isTruthyEnv(env.CI);
   const customOutput = hasCustomOutputArg(extraArgs) || Boolean(env.CARGO_BUILD_TARGET);
+  const customTargetDir = hasCustomTargetDir(env);
   const fastLocalRelease =
     subcommand === "build" &&
     linked &&
     !isCi &&
     !customOutput &&
-    !env.CARGO_TARGET_DIR &&
+    !customTargetDir &&
     !isTruthyEnv(env.LCB_SEARCHD_FULL_RELEASE) &&
     !hasReleaseProfileOverride(env);
 
@@ -115,8 +123,8 @@ export function resolveCargoPlan(
   // Share compiled Cargo dependencies across worktrees for standard builds and tests, avoiding
   // repeated cold dependency compiles per worktree. Fast local release, full release, and test
   // use separate shared target directories so locks and profiles stay independent; custom
-  // target/profile builds, CI, and explicit CARGO_TARGET_DIR stay untouched.
-  if (!isCi && !env.CARGO_TARGET_DIR && !customOutput && gitCommonDir) {
+  // target/profile builds, CI, and explicit CARGO_TARGET_DIR/CARGO_BUILD_TARGET_DIR stay untouched.
+  if (!isCi && !customTargetDir && !customOutput && gitCommonDir) {
     const targetName =
       subcommand === "test"
         ? "lcb-cargo-test-target"
