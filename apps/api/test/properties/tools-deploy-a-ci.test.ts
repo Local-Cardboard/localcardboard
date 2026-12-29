@@ -91,7 +91,7 @@ function stepRuns(text: string, event: string, checks: string[]) {
   const comparisons = condition.replace(/^!cancelled\(\) && \((.*)\)$/, "$1").split(" || ");
   return comparisons.some((comparison) => {
     const [, name, sign, wanted] = /^([\w.]+) (==|!=) '([^']*)'$/.exec(comparison) ?? [];
-    const output = /^steps\.changes\.outputs\.(\w+)$/.exec(name ?? "")?.[1];
+    const output = /^needs\.changes\.outputs\.(\w+)$/.exec(name ?? "")?.[1];
     if (!output && name !== "github.event_name") throw new Error(`Can't read: ${condition}`);
     const value = output ? String(checks.includes(output)) : event;
     return (value === wanted) === (sign === "==");

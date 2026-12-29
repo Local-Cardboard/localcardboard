@@ -12,30 +12,131 @@ const read = (path: string) => readFileSync(join("../..", path), "utf8");
 
 const workflow = read(".github/workflows/ci.yml");
 const steps = workflow.split(/^ {6}- /m);
+const jobs = new Map(
+  (workflow.split(/^jobs:$/m)[1] ?? "").split(/^ {2}(?=[\w-]+:$)/m).flatMap((block) => {
+    const id = /^([\w-]+):$/m.exec(block)?.[1];
+    return id ? [[id, block] as const] : [];
+  }),
+);
 
-it("gates database startup and each application step on the selector", () => {
-  expect(workflow).not.toMatch(/^    services:/m);
+it("gates database startup, runner jobs, and each application step on the selector", () => {
+  expect(workflow).not.toMatch(/^ {4}services:/m);
   const step = (name: string) => steps.find((block) => block.startsWith(`name: ${name}\n`));
-  for (const name of [
-    "Lint",
-    "Typecheck",
-    "Start PostgreSQL",
-    "Migrate database",
-    "Test",
-    "Restore Next.js build cache",
-    "Build",
-  ]) {
-    expect(step(name), name).toContain("if: steps.changes.outputs.backend == 'true'");
+  for (const name of ["Lint", "Typecheck", "Restore Next.js build cache", "Build"]) {
+    expect(step(name), name).toContain("if: needs.changes.outputs.backend == 'true'");
   }
-  for (const name of ["Restore Cargo cache", "Search daemon"]) {
-    expect(step(name), name).toContain("if: steps.changes.outputs.rust == 'true'");
-    expect(step(name), name).not.toContain("continue-on-error:");
+  const selected = "!cancelled() && needs.changes.result == 'success'";
+  expect(jobs.get("checks")).toContain(`    if: "${selected}"`);
+  expect(jobs.get("test")).toContain(
+    `    if: "${selected} && needs.changes.outputs.backend == 'true'"`,
+  );
+  expect(jobs.get("searchd")).toContain(
+    `    if: "${selected} && needs.changes.outputs.rust == 'true'"`,
+  );
+  expect(step("Search daemon")).not.toContain("continue-on-error:");
+  expect(step("Restore Cargo cache")).not.toContain("continue-on-error:");
+  for (const name of ["Start PostgreSQL", "Migrate database", "Test"]) {
+    expect(jobs.get("test"), name).toContain(`name: ${name}\n`);
   }
   for (const command of ["lint", "typecheck", "test", "build"]) {
     const block = step(`Web ${command}`);
-    expect(block).toContain("if: steps.changes.outputs.web == 'true'");
+    expect(block).toContain("if: needs.changes.outputs.web == 'true'");
     expect(block).not.toContain("continue-on-error:");
     expect(block).toContain(`run: npm run web:${command}`);
+  }
+});
+
+it("requires every selected job to pass and allows skipping only unselected jobs", () => {
+  const gate = stepScript("require-pass");
+  const check = (needs: Record<string, unknown>) =>
+    spawnSync("bash", ["-ec", gate], {
+      env: { ...env, PATH: process.env.PATH, RESULTS: JSON.stringify(needs) },
+      encoding: "utf8",
+    }).status;
+  const ok = { result: "success" };
+  const skipped = { result: "skipped" };
+  const failed = { result: "failure" };
+  const cancelled = { result: "cancelled" };
+  const tree = { "tree-check": skipped };
+
+  expect(
+    check({
+      ...tree,
+      changes: { ...ok, outputs: { docs_only: "true" } },
+      checks: ok,
+      searchd: skipped,
+      test: skipped,
+    }),
+  ).toBe(0);
+  expect(
+    check({
+      ...tree,
+      changes: { ...ok, outputs: { backend: "false", web: "true", rust: "false" } },
+      checks: ok,
+      searchd: skipped,
+      test: skipped,
+    }),
+  ).toBe(0);
+  expect(
+    check({
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", web: "false", rust: "false" } },
+      checks: ok,
+      searchd: skipped,
+      test: ok,
+    }),
+  ).toBe(0);
+  expect(
+    check({
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", web: "true", rust: "true" } },
+      checks: ok,
+      searchd: ok,
+      test: ok,
+    }),
+  ).toBe(0);
+
+  for (const bad of [
+    { ...tree, changes: failed, checks: skipped, searchd: skipped, test: skipped },
+    { ...tree, changes: { ...ok, outputs: {} }, checks: ok, searchd: skipped, test: skipped },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { docs_only: "true" } },
+      checks: cancelled,
+      searchd: skipped,
+      test: skipped,
+    },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", rust: "false" } },
+      checks: ok,
+      searchd: skipped,
+      test: skipped,
+    },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", rust: "true" } },
+      checks: ok,
+      searchd: skipped,
+      test: ok,
+    },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { backend: "true", rust: "false" } },
+      checks: ok,
+      searchd: failed,
+      test: ok,
+    },
+    {
+      ...tree,
+      changes: { ...ok, outputs: { docs_only: "true" } },
+      checks: ok,
+      searchd: skipped,
+      test: skipped,
+      extra: skipped,
+    },
+  ]) {
+    expect(check(bad), JSON.stringify(bad)).not.toBe(0);
   }
 });
 
