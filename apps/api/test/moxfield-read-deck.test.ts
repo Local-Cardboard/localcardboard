@@ -231,7 +231,7 @@ describe("readMoxfieldDeck's finishes", () => {
   });
 });
 
-describe("readMoxfieldDeck fast path and Zod fallback parity", () => {
+describe("readMoxfieldDeck's texts and split printings", () => {
   it("trims source and entry names while preserving printingData and unknown boards", () => {
     const deck = edited((d) => {
       d.name = "  Fixture Test Deck  ";
@@ -255,7 +255,7 @@ describe("readMoxfieldDeck fast path and Zod fallback parity", () => {
     expect(deckListShape.parse(parsed)).toEqual(parsed);
   });
 
-  it("falls back to Zod with exact error messages on malformed entries and text", () => {
+  it("says what is wrong with a malformed entry or text", () => {
     const badOuter = edited(({ boards }) => {
       (boards.mainboard.cards.EbPg6.card as Record<string, unknown>).name = 42;
     });
