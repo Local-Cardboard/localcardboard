@@ -2,23 +2,21 @@ import { setTimeout as delay } from "node:timers/promises";
 import { sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeadlineExceeded, type Db } from "@/db/query";
 import type { moxfieldPace } from "@/db/schema";
 import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
 import { callMoxfield, moxfieldSaves, resetMoxfieldGate } from "@/lib/moxfield/gate";
 import { claimMoxfieldSlot } from "@/lib/moxfield/pace";
-import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
+import { hasRealPostgres } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { DECK_ID } from "./moxfield-stand-in";
 import { waitOnSetTimeout } from "./proofs/deck-explore";
 
 // The gate in front of Moxfield while Postgres fails it. No request leaves this file: `send`
 // is made up.
 
-let database: TestDatabase;
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
+const database = withTestDatabase();
 beforeEach(async () => {
   resetMoxfieldGate();
   await database.rows(sql`TRUNCATE moxfield_pace`);
@@ -29,7 +27,6 @@ afterEach(() => {
 });
 afterAll(async () => {
   await database.rows(sql`TRUNCATE moxfield_pace`);
-  await database.close();
 });
 
 const limited = async (): Promise<MoxfieldAnswer> => ({ kind: "limited", retryAfterMs: undefined });

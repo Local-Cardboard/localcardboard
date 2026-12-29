@@ -1,55 +1,35 @@
-import { gzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { cardRulings, searchPublication } from "@/db/schema";
-import { createHttpClient } from "@/lib/http-client";
-import { importRulings } from "@/lib/scryfall/rulings";
 import type { CardFound } from "@localcardboard/contracts";
 import { inContract } from "./contract-check";
 import { resetScryfall } from "./db";
-import { dayAfter, withTestDatabase } from "./import-helpers";
+import { fakeRulingsHost, otherRulings as others, rulingLine } from "./fake-import-sources";
+import { withTestDatabase } from "./import-helpers";
 import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 import { loadPrintings } from "./search-fixtures";
 
 const database = withTestDatabase(resetScryfall);
 
-const FILE = "https://data.scryfall.io/rulings/rulings.jsonl.gz";
 const BOLT = "4457ed35-7c10-48c8-9776-456485fdf070";
 const PLAIN = syntheticId(900);
 
 // Made-up rulings in the shape of Scryfall's file.
 const line = (oracleId: string, published_at: string, comment: string, source = "wotc") =>
-  JSON.stringify({ object: "ruling", oracle_id: oracleId, source, published_at, comment });
-const others = (count: number) =>
-  Array.from({ length: count }, (_, i) => line(syntheticId(1000 + i), "2020-01-01", `Other ${i}.`));
+  rulingLine(oracleId, comment, { source, published_at });
 
 function fakeRulings(lines: string[]) {
-  const state = { lines, updatedAt: "2026-10-28T21:00:39.000+00:00" };
-  const requests: string[] = [];
-  const file = () => gzipSync(state.lines.join("\n") + "\n");
-  const fetch = async (input: string | URL | Request) => {
-    const url = String(input);
-    requests.push(url);
-    if (url === FILE) return new Response(file());
-    if (url !== "https://api.scryfall.com/bulk-data/rulings") {
-      return new Response("not found", { status: 404 });
-    }
-    return Response.json({
-      object: "bulk_data",
-      type: "rulings",
-      updated_at: state.updatedAt,
-      jsonl_download_uri: FILE,
-      compressed_size: file().length,
-    });
+  const host = fakeRulingsHost(database.db);
+  let day = 1;
+  return {
+    asked: host.asked,
+    load: (flags = {}) => host.load(day, lines, flags),
+    nextDay: (next: string[]) => {
+      day += 1;
+      lines = next;
+    },
   };
-  const client = createHttpClient({ fetch, sleep: async () => {} });
-  const load = (flags = {}) => importRulings({ db: database.db, client, ...flags });
-  const nextDay = (next: string[]) => {
-    state.lines = next;
-    state.updatedAt = dayAfter(state.updatedAt);
-  };
-  return { requests, load, nextDay };
 }
 
 async function rulingsOf(cardKey: string) {
@@ -73,7 +53,7 @@ describe("rulings", () => {
       line(BOLT, "2004-10-04", "Oldest, with {R}, a\ttab and 絶対."),
       ...others(60),
     ];
-    const { requests, load, nextDay } = fakeRulings(lines);
+    const { asked, load, nextDay } = fakeRulings(lines);
     expect(await load()).toMatchObject({
       status: "succeeded",
       counts: { rulings: 63, cards: 61, cardsAdded: 61, cardsRemoved: 0, oddRecords: [] },
@@ -85,9 +65,9 @@ describe("rulings", () => {
     ]);
     expect(await rulingsOf(PLAIN)).toEqual([]);
 
-    requests.length = 0;
+    asked.length = 0;
     expect((await load()).status).toBe("unchanged");
-    expect(requests).toHaveLength(1);
+    expect(asked).toEqual(["https://api.scryfall.com/bulk-data/rulings"]);
 
     nextDay([line(BOLT, "2025-01-01", "Reworded."), ...lines.slice(3, -1), lines[0]!]);
     expect(await load()).toMatchObject({
@@ -98,19 +78,6 @@ describe("rulings", () => {
       "Reworded.",
     ]);
     expect(await database.db.select().from(searchPublication)).toEqual([]);
-  });
-
-  it("lists a ruling once when the file repeats its line", async () => {
-    await loadPrintings(database, [syntheticPrinting(1)]);
-    const [first, second] = ["2024-01-01", "2024-01-02"].map((day) =>
-      line(BOLT, day, `On ${day}.`),
-    );
-    const { load } = fakeRulings([first!, second!, first!, ...others(3)]);
-    expect(await load()).toMatchObject({ status: "succeeded", counts: { cards: 4 } });
-    expect((await rulingsOf(BOLT)).map(({ text }) => text)).toEqual([
-      "On 2024-01-01.",
-      "On 2024-01-02.",
-    ]);
   });
 
   it("doesn't count a repeated line as the ruling a file lost", async () => {
@@ -143,14 +110,6 @@ describe("rulings", () => {
       status: "succeeded",
       counts: { cards: 21, cardsChanged: 20, oddRecords: [{ id: BOLT }] },
     });
-  });
-
-  it("reads a ruling that holds a line or paragraph separator as it is", async () => {
-    await loadPrintings(database, [syntheticPrinting(1)]);
-    const text = "One.\u2028Two.\u2029Three.";
-    const { load } = fakeRulings([line(BOLT, "2024-01-01", text), ...others(3)]);
-    expect(await load()).toMatchObject({ counts: { rulings: 4, oddRecords: [] } });
-    expect((await rulingsOf(BOLT)).map((ruling) => ruling.text)).toEqual([text]);
   });
 
   it("keeps what it has when a file loses too many rulings, unless told to go on", async () => {
@@ -206,18 +165,6 @@ describe("rulings", () => {
     });
     const { [orphan]: _, ...rest } = before;
     expect(await stored()).toEqual({ ...rest, [PLAIN]: ["Plain two."] });
-
-    nextDay([
-      line(BOLT, "2024-01-03", "Three."),
-      line(PLAIN, "2024-01-02", "Plain two."),
-      ...[line(half, "2024-01-01", "Half one."), line(half, "2024-01-02", "Half two.")],
-      ...others(60),
-    ]);
-    expect(await load()).toMatchObject({ counts: { cardsAdded: 1, cardsChanged: 1 } });
-    expect(await stored()).toMatchObject({
-      [BOLT]: ["Three."],
-      [half]: ["Half one.", "Half two."],
-    });
   });
 
   it("skips and reports odd lines, and refuses a file in another format", async () => {

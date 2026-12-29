@@ -1,31 +1,24 @@
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerGo } from "@/db/go-endpoint";
 import { rows, type Db } from "@/db/query";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { getDatabaseUrl } from "@/lib/env";
 import { logged } from "@/lib/request-log";
-import {
-  hasRealPostgres,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-} from "./db";
+import { hasRealPostgres, resetScryfall, resetShops } from "./db";
 import { testShop } from "./fixtures";
-import { lockWaits, waitingOnLock } from "./import-helpers";
+import { lockWaits, waitingOnLock, withTestDatabase } from "./import-helpers";
 import { loadPrintings, printingId, searchLine, stockLine, testShops } from "./search-fixtures";
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const ELSEWHERE = "https://elsewhere.example/";
 
-let database: TestDatabase;
+const database = withTestDatabase();
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await resetScryfall(database);
   const shops = testShops.map((entry) => ({ ...entry, website: `https://${entry.slug}.example/` }));
@@ -41,10 +34,6 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 interface Asked {

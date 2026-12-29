@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
 import { suggestCandidates } from "@/db/search/suggest-candidates";
 import { planOf } from "@/lib/search/suggest-plan";
-import { openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { resetShops } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { importNamedCards, type NamedCard } from "./proofs/name-catalog";
 
 // Made-up cards at the edges of how suggest finds names (LOC-127): ten names starting a
@@ -11,14 +12,13 @@ import { importNamedCards, type NamedCard } from "./proofs/name-catalog";
 // text but for a mark only another name holds; a typo match on one of two typed words;
 // and a name holding a text behind 400 more popular names that hold each run of three of its
 // letters.
-let database: TestDatabase;
+const database = withTestDatabase();
 
 const card = (name: string, rank: number): NamedCard => ({ name, rank });
 const named = (start: string, count: number) =>
   Array.from({ length: count }, (_, n) => card(`${start} ${n}`, 100 + n));
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await importNamedCards(database, [
     ...named("Qx", 10),
@@ -39,10 +39,6 @@ beforeAll(async () => {
     card("Alpha Bravo Zebra", 603),
     card("Alphabets Bravely Charlies Deltas Echoes Foxtrots Golfing Hotels", 604),
   ]);
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 async function listed(text: string): Promise<string[]> {

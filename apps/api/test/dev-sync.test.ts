@@ -4,11 +4,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { answerShops } from "@/db/shops-endpoint";
 import { loadShops } from "@/db/shops";
 import { answerPlaces } from "@/lib/places-endpoint";
-import { openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { resetShops } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { onLinux } from "./linux-only";
 import { ADJUNTAS_ZIP, OWASSO, startPhoton } from "./photon-server";
 import { testShops } from "./search-fixtures";
@@ -40,15 +41,7 @@ it.runIf(linux).concurrent(
 
 // Only the route check touches the database, so the shell tests above avoid booting PGlite.
 describe("dev updater route checker", () => {
-  let database: TestDatabase;
-
-  beforeAll(async () => {
-    database = await openTestDatabase();
-  });
-
-  afterAll(async () => {
-    await database.close();
-  });
+  const database = withTestDatabase();
 
   it("requires usable places and shops, HTTP 200 and no-store before promotion", async ({
     signal,

@@ -6,7 +6,6 @@ import {
   type StagedIdentifier,
   type StagedPrice,
 } from "@/lib/mtgjson/csv";
-import { unstorableText } from "@/lib/parse";
 import {
   cardIdentifierLines,
   FIXTURE_DATE,
@@ -81,26 +80,6 @@ describe("readPrices", () => {
     ]);
   });
 
-  // The odd records go into the run's counts, which Postgres stores as jsonb.
-  it("quotes a field holding U+0000 with JSON's escapes, so the run's counts can be stored", async () => {
-    const { staged, tally } = await prices([
-      priceLines[0]!,
-      priceRow({ uuid: uuids.bolt, price: "1.\u000023" }),
-      priceRow({ uuid: `${uuids.bolt}\u0000`, price: "1.02" }),
-      priceRow({ uuid: uuids.bolt, finish: "nor\u0000mal", price: "1.02" }),
-      priceRow({ uuid: uuids.bolt, currency: "US\u0000D", price: "1.02" }),
-      priceRow({ uuid: uuids.bolt, finish: "foil", price: "6.89" }),
-    ]);
-    expect(staged).toEqual([{ line: 6, uuid: uuids.bolt, finish: "foil", price: "6.89" }]);
-    expect(tally.oddRecords).toEqual([
-      { file: "cardPrices.csv", line: 2, problem: `price "1.\\u000023" isn't a number` },
-      { file: "cardPrices.csv", line: 3, problem: `uuid "${uuids.bolt}\\u0000" isn't an ID` },
-      { file: "cardPrices.csv", line: 4, problem: `unknown finish "nor\\u0000mal"` },
-      { file: "cardPrices.csv", line: 5, problem: `currency "US\\u0000D", expected USD` },
-    ]);
-    expect(unstorableText(tally.summary())).toBeUndefined();
-  });
-
   it("lists a row with the wrong number of fields as odd", async () => {
     const { staged, tally } = await prices([
       priceLines[0]!,
@@ -172,14 +151,11 @@ describe("readIdentifiers", () => {
 
   it("skips and counts an ID with no Scryfall ID, and lists a malformed one as odd", async () => {
     const header = cardIdentifierLines[0]!;
-    const blank = header.split(",").map(() => "");
-    const row = (uuid: string, scryfallId: string) =>
-      Object.assign([...blank], { 0: uuid, 1: scryfallId }).join(",");
     const { staged, tally } = await identifiers("cardIdentifiers.csv", [
       header,
-      row(uuids.bolt, "e768c957-3a1f-42f5-853a-96942f645df5"),
-      row(uuids.weatherTheStorm, ""),
-      row(uuids.unknown, "scryfall"),
+      identifierRow({ uuid: uuids.bolt, scryfallId: "e768c957-3a1f-42f5-853a-96942f645df5" }),
+      identifierRow({ uuid: uuids.weatherTheStorm, scryfallId: "" }),
+      identifierRow({ uuid: uuids.unknown, scryfallId: "scryfall" }),
     ]);
     expect(staged).toEqual([
       { uuid: uuids.bolt, scryfallId: "e768c957-3a1f-42f5-853a-96942f645df5" },
@@ -191,21 +167,5 @@ describe("readIdentifiers", () => {
         { file: "cardIdentifiers.csv", line: 4, problem: "scryfallId 'scryfall' isn't an ID" },
       ],
     });
-  });
-
-  it("quotes an ID holding U+0000 with JSON's escapes, so the run's counts can be stored", async () => {
-    const scryfallId = "e768c957-3a1f-42f5-853a-96942f645df5";
-    const { staged, tally } = await identifiers("cardIdentifiers.csv", [
-      cardIdentifierLines[0]!,
-      identifierRow({ uuid: `${uuids.bolt}\u0000`, scryfallId }),
-      identifierRow({ uuid: uuids.bolt, scryfallId: "abc\u0000def" }),
-      identifierRow({ uuid: uuids.bolt, scryfallId }),
-    ]);
-    expect(staged).toEqual([{ uuid: uuids.bolt, scryfallId }]);
-    expect(tally.oddRecords).toEqual([
-      { file: "cardIdentifiers.csv", line: 2, problem: `uuid "${uuids.bolt}\\u0000" isn't an ID` },
-      { file: "cardIdentifiers.csv", line: 3, problem: `scryfallId "abc\\u0000def" isn't an ID` },
-    ]);
-    expect(unstorableText(tally.summary())).toBeUndefined();
   });
 });

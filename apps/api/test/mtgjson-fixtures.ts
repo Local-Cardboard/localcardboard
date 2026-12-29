@@ -59,18 +59,16 @@ export function priceRow(row: {
   finish?: string;
   date?: string;
   provider?: string;
-  listing?: string;
-  game?: string;
   currency?: string;
 }): string {
   return [
     row.finish ?? "normal",
     row.currency ?? "USD",
     row.date ?? FIXTURE_DATE,
-    row.game ?? "paper",
+    "paper",
     row.price,
     row.provider ?? "tcgplayer",
-    row.listing ?? "retail",
+    "retail",
     row.uuid,
   ].join(",");
 }

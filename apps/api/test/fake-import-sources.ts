@@ -67,9 +67,13 @@ export const rulingLine = (
 export const otherRulings = (count = 40) =>
   Array.from({ length: count }, (_, i) => rulingLine(syntheticId(1000 + i), `Other ${i}.`));
 
-/** Runs the rulings import against a made-up file host. Each load names its file's day. */
+/**
+ * Runs the rulings import against a made-up file host. Each load names its file's day.
+ * `asked` lists the addresses asked for.
+ */
 export function fakeRulingsHost(db: ImportDb) {
   let day = 0;
+  const asked: string[] = [];
   const clientFor = (lines: readonly string[]) => {
     const file = gzipSync(lines.join("\n") + "\n");
     const listing = {
@@ -79,11 +83,14 @@ export function fakeRulingsHost(db: ImportDb) {
       jsonl_download_uri: RULINGS_FILE,
       compressed_size: file.length,
     };
-    const fetch = async (input: string | URL | Request) =>
-      String(input) === RULINGS_FILE ? new Response(file) : Response.json(listing);
+    const fetch = async (input: string | URL | Request) => {
+      asked.push(String(input));
+      return String(input) === RULINGS_FILE ? new Response(file) : Response.json(listing);
+    };
     return createHttpClient({ fetch, sleep: async () => {} });
   };
   return {
+    asked,
     load(onDay: number, lines: readonly string[], flags: ImportFlags = {}) {
       day = onDay;
       return importRulings({ db, client: clientFor(lines), ...flags });

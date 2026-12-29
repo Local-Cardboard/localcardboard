@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { milesBetween } from "@/db/geography";
 import type { Db } from "@/db/query";
 import { shop } from "@/db/schema";
@@ -15,8 +15,9 @@ import { logged } from "@/lib/request-log";
 import { eventsThisWeek, openAt } from "@/lib/schedule";
 import { parseShopFile, type ShopEntry } from "@/lib/shop-file";
 import { inContract } from "./contract-check";
-import { hasRealPostgres, openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { hasRealPostgres, resetShops } from "./db";
 import { privateLatitude, privatePlace, readShopFile, testShop } from "./fixtures";
+import { withTestDatabase } from "./import-helpers";
 import { OKLAHOMA_CITY, startPhoton, TULSA_ZIP } from "./photon-server";
 import { testPoint, testShops } from "./search-fixtures";
 
@@ -70,19 +71,14 @@ const allShops = [...fileShops, ...testShops, popUp, routed, lateNight, phoenix]
 
 const arrived = new Set(["board-wipe-owasso", "test-pop-up", "test-unlisted"]);
 
-let database: TestDatabase;
+const database = withTestDatabase();
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await loadShops(database.db, allShops);
   for (const shop of arrived) {
     await writeShopStock(database.db, { shop, source: "test", arrivedAt: new Date(), lines: [] });
   }
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 afterEach(() => {

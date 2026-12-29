@@ -145,7 +145,13 @@ describe("a request that fails before any answer", () => {
         await expect(failed).rejects.toThrow(`${url}: gave up after ${tries} (`);
         await expect(failed).rejects.toThrow(REASONS[way](port));
       }),
-      runs(40),
+      {
+        ...runs(40),
+        examples: [
+          ["closed", true, 0],
+          ["closed", false, 0],
+        ],
+      },
     );
   });
 });

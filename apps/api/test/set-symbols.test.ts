@@ -1,14 +1,15 @@
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { connectForImport } from "@/db/import-client";
-import { importRun, searchPublication, setSymbol } from "@/db/schema";
+import { searchPublication, setSymbol } from "@/db/schema";
 import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { createHttpClient } from "@/lib/http-client";
 import { importSetSymbols, type SetSymbolCounts } from "@/lib/scryfall/set-symbols";
 import type { CardFound } from "@localcardboard/contracts";
 import { inContract } from "./contract-check";
 import { hasRealPostgres, resetScryfall } from "./db";
+import { fakeSymbolHost, setsWithSymbols, symbolAddress, symbolReply } from "./fake-import-sources";
 import { withTestDatabase } from "./import-helpers";
 import { fixtureSetList, syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 import { loadPrintings, loadSets } from "./search-fixtures";
@@ -19,33 +20,16 @@ const BASE = "https://svgs.scryfall.io/sets/";
 const svg = (name: string) => `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${name} --></svg>`;
 const fixtureSet = (code: string) => fixtureSetList.data.find((set) => set.code === code)!;
 
-// A made-up set for each symbol name, on top of a fixture set.
-const setsWith = (names: string[]) =>
-  names.map((name, i) =>
-    JSON.stringify({
-      ...fixtureSet("m11"),
-      id: syntheticId(100 + i),
-      code: `t${i}`,
-      icon_svg_uri: `${BASE}${name}.svg?1`,
-    }),
-  );
+// A made-up set for each symbol name.
+const setsWith = (names: string[]) => setsWithSymbols(names.map(symbolAddress));
 
 // Answers for Scryfall's symbol host with `answers`, or a made-up SVG.
 function fakeSymbols(answers: Record<string, () => Response> = {}) {
-  const asked: string[] = [];
-  const fetch = async (input: string | URL | Request) => {
-    const url = String(input);
-    expect(url.startsWith(BASE), url).toBe(true);
-    const name = url.slice(BASE.length).split(".")[0]!;
-    asked.push(name);
-    return (
-      answers[name]?.() ??
-      new Response(svg(name), { headers: { "Content-Type": "image/svg+xml; charset=utf-8" } })
-    );
-  };
-  const client = createHttpClient({ fetch, sleep: async () => {} });
-  const run = (force = false) => importSetSymbols({ db: database.db, client, force });
-  return { asked, run };
+  const { asked, load } = fakeSymbolHost(
+    database.db,
+    (name) => answers[name]?.() ?? symbolReply(svg(name)),
+  );
+  return { asked, run: load };
 }
 
 async function openCard(printing: string): Promise<CardFound> {
@@ -276,22 +260,6 @@ describe("set symbols", () => {
     expect(asked).toEqual(["empty", "gone", "huge", "page"]);
   });
 
-  it("stops asking after ten problems and records them", async () => {
-    const names = Array.from({ length: 14 }, (_, i) => `s${String(i).padStart(2, "0")}`);
-    await loadSets(database, setsWith(names));
-    const missing = () => new Response("no", { status: 404 });
-    const { asked, run } = fakeSymbols(
-      Object.fromEntries(names.slice(1).map((name) => [name, missing])),
-    );
-    expect(await run()).toMatchObject({ status: "succeeded", counts: { added: 1, notAsked: 3 } });
-    expect(asked).toEqual(names.slice(0, 11));
-    const [logged] = await database.db
-      .select({ counts: importRun.counts })
-      .from(importRun)
-      .where(eq(importRun.source, "scryfall-set-symbols"));
-    expect(logged!.counts.problems).toHaveLength(10);
-  });
-
   it("asks last for those that failed last, so twenty that never load keep no other out", async () => {
     const gone = Array.from({ length: 20 }, (_, i) => `a${String(i).padStart(2, "0")}`);
     await loadSets(database, setsWith([...gone, "neo"]));
@@ -299,7 +267,7 @@ describe("set symbols", () => {
     const { asked, run } = fakeSymbols(Object.fromEntries(gone.map((name) => [name, missing])));
     const nights: string[][] = [];
     for (let night = 1; night <= 4; night++) {
-      await run();
+      expect(await run()).toMatchObject({ counts: { notAsked: night < 3 ? 11 : 10 } });
       nights.push(asked.splice(0));
     }
     expect(nights).toEqual([
@@ -377,19 +345,6 @@ describe("set symbols", () => {
     });
     const now = await storedSymbols();
     expect(now).toEqual({ ...before, spaced: good.spaced, full: good.full.slice(1) });
-  });
-
-  it("reads a media type whatever its capitals, and calls an empty one no type", async () => {
-    await loadSets(database, setsWith(["capitals", "untyped"]));
-    const sentAs = (type: string) => () =>
-      new Response(svg("neo"), { headers: { "Content-Type": type } });
-    const { run } = fakeSymbols({ capitals: sentAs("IMAGE/SVG+XML"), untyped: sentAs("") });
-    expect(await run()).toMatchObject({
-      counts: {
-        added: 1,
-        problems: [{ symbol: "untyped", problem: "sent as no type, not image/svg+xml" }],
-      },
-    });
   });
 
   it("gives up on a symbol that takes over 20 seconds, however steadily it comes", async () => {

@@ -1,13 +1,14 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
-import { openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { resetShops } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { importNamedCards } from "./proofs/name-catalog";
 
 // More names tie as typo matches than suggest looks at, all as near `dragon xyz`: the
 // most popular still comes first. And more names are near `zarvok` by a word, Zarvox,
 // than suggest looks at by word_similarity, while Zarvik, further by it, is nearer as a
 // whole, so it comes first (LOC-108).
-let database: TestDatabase;
+const database = withTestDatabase();
 
 const TIED = 120;
 const dragons = Array.from({ length: TIED }, (_, n) => ({
@@ -22,13 +23,8 @@ const zarvoxes = Array.from({ length: 60 }, (_, n) => ({
 const zarvik = { name: "Zarvik", rank: 9000 };
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await importNamedCards(database, [...dragons, ...zarvoxes, zarvik]);
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 it("orders typo matches that tie by popularity, however many tie", async () => {

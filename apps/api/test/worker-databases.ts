@@ -116,7 +116,6 @@ export function migrationsDigest(migrationsFolder: string): string | undefined {
   const entries = readdirSync(migrationsFolder, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .sort((a, b) => a.name.localeCompare(b.name));
-  if (entries.length === 0) return undefined;
   const hash = createHash("sha256");
   let counted = 0;
   for (const entry of entries) {

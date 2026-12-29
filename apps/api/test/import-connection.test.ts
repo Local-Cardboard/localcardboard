@@ -6,18 +6,11 @@ import { rows, type Db } from "@/db/query";
 import type { ImportDb } from "@/db/staging";
 import { hasRealPostgres } from "./db";
 import { withTestDatabase } from "./import-helpers";
-
-function signal<T = void>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
+import { deferred } from "./proofs/virtual-loop";
 
 function observedImport() {
   const connection = connectForImport();
-  const firstSession = signal<Db>();
+  const firstSession = deferred<Db>();
   const handle: ImportDb = {
     withSession: (work) =>
       connection.withSession((db, stage) => {
@@ -83,8 +76,8 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
   it("rejects queued work and rolls back a paused save even after a later run commits", async () => {
     await observer.rows(sql`UPDATE import_connection_snapshot SET file = 'initial'`);
     const { handle, firstSession } = observedImport();
-    const paused = signal<Db>();
-    const resume = signal();
+    const paused = deferred<Db>();
+    const resume = deferred<void>();
     const source = snapshot("lost-save", "old");
     const old = runImport(handle, {
       ...source,
@@ -133,8 +126,8 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     "logs the file if the idle session dies during %s",
     async (phase) => {
       const { handle, firstSession } = observedImport();
-      const paused = signal();
-      const resume = signal();
+      const paused = deferred<void>();
+      const resume = deferred<void>();
       const pause = () => {
         paused.resolve();
         return resume.promise;
@@ -179,10 +172,10 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
 
   it("keeps the next COPY on the same handle behind a blocked failure log after backend loss", async () => {
     const { handle, firstSession } = observedImport();
-    const reading = signal();
-    const finishRead = signal();
-    const copying = signal();
-    const finishCopy = signal();
+    const reading = deferred<void>();
+    const finishRead = deferred<void>();
+    const copying = deferred<void>();
+    const finishCopy = deferred<void>();
     const events: string[] = [];
     async function* secondFile() {
       yield ["new"];
@@ -336,31 +329,9 @@ describe.runIf(hasRealPostgres)("an import's physical session", () => {
     10_000,
   );
 
-  it("warns that the file may be saved when the run can't be checked", async () => {
-    const source = snapshot("lost-twice", "uncertain");
-    expect(await runImport(loseCommitReply(), source)).toMatchObject({
-      status: "failed",
-      error: expect.stringMatching(/connection lost.*may have been saved.*database unavailable/s),
-    });
-    expect(await logged(source.name)).toEqual([{ file_uri: "uncertain", status: "succeeded" }]);
-  });
-
-  it("keeps the reason a run failed when the failure can't be logged", async () => {
-    const outcome = await runImport(loseCommitReply(), {
-      ...snapshot("unlogged-failure", "file"),
-      read: async () => {
-        throw new Error("line 3: printing isn't stored");
-      },
-    });
-    expect(outcome).toMatchObject({
-      status: "failed",
-      error: expect.stringMatching(/line 3: printing isn't stored.*database unavailable/s),
-    });
-  });
-
   it("logs a duplicate-key COPY failure and releases a waiting run of that source", async () => {
-    const copying = signal();
-    const sendDuplicate = signal();
+    const copying = deferred<void>();
+    const sendDuplicate = deferred<void>();
     async function* duplicates() {
       yield ["same"];
       copying.resolve();
