@@ -62,10 +62,8 @@ export async function startMoxfieldStandIn(): Promise<MoxfieldStandIn> {
       answer = { status, body, headers };
     },
     hold() {
-      let arrived = () => {};
-      let release = () => {};
-      const reached = new Promise<void>((resolve) => (arrived = resolve));
-      const released = new Promise<void>((resolve) => (release = resolve));
+      const { promise: reached, resolve: arrived } = Promise.withResolvers<void>();
+      const { promise: released, resolve: release } = Promise.withResolvers<void>();
       held = { arrived, released };
       return {
         reached,

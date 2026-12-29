@@ -398,8 +398,7 @@ describe("long searches and all others", () => {
   ])("each have places of their own %s", async (where, places) => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "");
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     const lookup = vi
       .spyOn(engine, "searchWithTimeLimit")
       .mockImplementation(async (_, _asked, _ms, admit) => {

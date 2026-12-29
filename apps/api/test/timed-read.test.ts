@@ -21,8 +21,7 @@ import { hasRealPostgres } from "./db";
 // A stand-in for a postgres.js pool of two connections. It counts the transactions it
 // is asked to start and how many run at once, and holds each one until released.
 function fakePool() {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
   const seen = { started: 0, running: 0, mostAtOnce: 0 };
   const tx = { execute: () => Promise.resolve([]) };
   const db = {
@@ -104,8 +103,7 @@ describe("readsBefore on a pool", () => {
 describe("a read of a database that stops answering", () => {
   it("ends soon after its deadline, and gives its place back once the database answers", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    let answer!: () => void;
-    const silent = new Promise<void>((resolve) => (answer = resolve));
+    const { promise: silent, resolve: answer } = Promise.withResolvers<void>();
     const { db, seen, release } = fakePool();
     release();
     const reading = Array.from({ length: 2 }, () =>
@@ -218,8 +216,7 @@ describe("a pool whose connections end", () => {
     { got: "came", renewed: true, times: 1 },
     { got: "didn't come", renewed: false, times: 2 },
   ])("asks for new connections $times time(s) if they $got", async ({ renewed, times }) => {
-    let loseLate!: () => void;
-    const late = new Promise<void>((resolve) => (loseLate = resolve));
+    const { promise: late, resolve: loseLate } = Promise.withResolvers<void>();
     const { db, renew } = endingPool("begin", late);
     Object.assign(db, { $client: { options: { max: 2 } } });
     renew.mockResolvedValue(renewed);

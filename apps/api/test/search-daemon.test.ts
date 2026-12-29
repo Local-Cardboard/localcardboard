@@ -944,8 +944,7 @@ describe.skipIf(daemonAvailability.skip)(
 
     it("answers searches and suggestions while others fill their pools in Postgres", async () => {
       const holds: Promise<void>[] = [];
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => (release = resolve));
+      const { promise: released, resolve: release } = Promise.withResolvers<void>();
       let held = 0;
       const hold = async (tx: Db) => {
         await tx.execute(sql`SELECT 1`);
