@@ -1,4 +1,5 @@
 import type { CardFound } from "@localcardboard/contracts";
+import { NextRequest } from "next/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
 import { askApi } from "./ask-api";
@@ -493,56 +494,52 @@ it("shows SSR-loaded initial card details and contacts immediately with no clien
   });
 });
 
-it("reuses cached shop contacts across repeated card opens and separates live from mock mode", async () => {
-  const live = { a: { phone: "555-0100", address: "1 Live St" } };
-  const mock = { b: { phone: "555-0200", address: "2 Mock St" } };
-  const calls: string[] = [];
-  const sharedFetch = vi.fn((input: string) => {
-    calls.push(input);
-    const { pathname, searchParams } = new URL(input, "https://web.test");
-    if (pathname === "/shop-contacts") {
-      const reply = searchParams.get("mode") === "mock" ? mock : live;
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(reply) });
-    }
-    return Promise.resolve({ ok: true, json: () => Promise.resolve(found("a", ["a"])) });
-  });
-  const { AppRouterContext } =
-    await import("next/dist/shared/lib/app-router-context.shared-runtime");
-  const { SearchParamsContext } =
-    await import("next/dist/shared/lib/hooks-client-context.shared-runtime");
-  const { createElement } = await import("react");
-  const { OpenCard } = await import("../app/open-card");
-  const { draw } = await import("./tiny-browser");
+it("asks for the sample contacts when it shows sample cards", async () => {
+  const page = await openCardOnce("/?card=bolt&printing=a&mode=mock");
+  expect(page.contacts).toHaveLength(1);
+});
 
-  const openWith = async (url: string, mode: "live" | "mock") => {
-    const location = new URL(url, "https://web.test");
-    const drawn = await draw(
-      createElement(
-        AppRouterContext,
-        { value: { replace: vi.fn() } as never },
-        createElement(
-          SearchParamsContext,
-          { value: location.searchParams },
-          createElement(OpenCard, { mode }),
-        ),
-      ),
-      {
-        location,
-        history: { back: vi.fn(), replaceState: vi.fn(), state: null },
-        fetch: sharedFetch,
-      },
-    );
-    await drawn.wait(80);
-    await drawn.close();
+// The server keeps the contacts for a minute and tells the browser what is left of it. The page
+// can stay open far longer, and shows many cards.
+it.each([
+  { how: "loaded after it opened", sent: false },
+  { how: "sent with the page", sent: true },
+])("shows a new phone number a minute later, after contacts $how", async ({ sent }) => {
+  let seconds = 0;
+  let phone = "old";
+  vi.spyOn(performance, "now").mockImplementation(() => seconds * 1_000);
+  vi.stubEnv("API_BASE_URL", "https://api.test");
+  onTestFinished(() => void vi.unstubAllEnvs().restoreAllMocks());
+  vi.resetModules();
+  const { GET } = await import("../app/shop-contacts/route");
+  const address = { street: "1 Main St", city: "Tulsa", state: "OK", postalCode: "74103" };
+  const api = async () => Response.json({ ok: true, shops: [{ slug: "a", phone, ...address }] });
+
+  let kept = { until: 0, contacts: {} };
+  /** What the browser answers /shop-contacts with: its own copy, or the server's. */
+  const askContacts = async () => {
+    if (seconds < kept.until) return kept.contacts;
+    vi.stubGlobal("fetch", api);
+    const reply = await GET(new NextRequest("https://web.test/shop-contacts?mode=live"));
+    const maxAge = /max-age=(\d+)/.exec(reply.headers.get("Cache-Control")!)![1];
+    kept = { until: seconds + Number(maxAge), contacts: await reply.json() };
+    return kept.contacts;
+  };
+  const phoneAt = async (time: number, initial = false) => {
+    seconds = time;
+    const contacts = await askContacts();
+    const options = initial ? { initialContacts: contacts } : {};
+    const page = await openCard(`/?card=opened-at-${time}&printing=a`, options);
+    await page.wait(80);
+    page.contacts[0]?.(contacts);
+    await page.wait();
+    const shown = page.shown().contacts?.a?.phone;
+    await page.close();
+    return shown;
   };
 
-  await openWith("/?card=one&printing=a", "live");
-  await openWith("/?card=two&printing=a", "live");
-  await openWith("/?card=three&printing=a&mode=mock", "mock");
-  await openWith("/?card=four&printing=a&mode=mock", "mock");
-
-  expect(calls.filter((url) => url.startsWith("/shop-contacts"))).toEqual([
-    "/shop-contacts?mode=live",
-    "/shop-contacts?mode=mock",
-  ]);
+  await askContacts();
+  kept.until = 0; // That was another player's browser.
+  phone = "new";
+  expect([await phoneAt(59, sent), await phoneAt(61)]).toEqual(["old", "new"]);
 });

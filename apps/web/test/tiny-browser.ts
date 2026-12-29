@@ -292,6 +292,11 @@ export interface Asked {
   drop: () => void;
 }
 
+type Answer = (request: string, options?: { signal?: AbortSignal }) => Promise<unknown>;
+let answerPage: Answer;
+/** One for every page, as in a browser, so what the code keeps for one is there for the next. */
+const browserFetch: Answer = (...request) => answerPage(...request);
+
 /** Opens the page at an address such as "/?card=bolt&printing=a", with the strip if asked. */
 export async function openCard(
   address: string,
@@ -325,10 +330,10 @@ export async function openCard(
       return entry.state;
     },
   };
-  const fetch = (request: string, { signal }: { signal?: AbortSignal } = {}) =>
+  answerPage = (request, { signal } = {}) =>
     new Promise((resolve, reject) => {
       const { pathname, searchParams } = new URL(request, location);
-      if (pathname === "/shop-contacts")
+      if (pathname === "/shop-contacts" && searchParams.get("mode") === mode)
         contacts.push((reply) => resolve({ ok: true, json: () => Promise.resolve(reply) }));
       if (pathname !== "/card-details") return;
       const one: Asked = {
@@ -360,7 +365,7 @@ export async function openCard(
     {
       location,
       history,
-      fetch,
+      fetch: browserFetch,
       ...(wide && {
         matchMedia: (query: string) => ({
           matches: query.includes("80rem") || query.includes("64rem"),
