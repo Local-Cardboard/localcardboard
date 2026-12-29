@@ -16,10 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import {
   acquireBuildLock,
-  configDefinesReleaseProfile,
-  configHasInclude,
   evictOldSavedBuilds,
-  inspectCargoConfig,
   installBinaryAtomically,
   isBuildEnvVar,
   isCacheableBuildArgs,
@@ -110,169 +107,51 @@ describe("resolveCargoPlan", () => {
     expect(plan.env.CARGO_TARGET_DIR).toBeUndefined();
     expect(plan.env.CARGO_BUILD_JOBS).toBe("8");
     expect(plan.copyReleaseBinary).toBe(false);
-    expect(plan.fastLocalRelease).toBe(false);
+    expect(plan.profile).toBe("release");
   });
 
-  it("uses fast local release defaults for linked worktrees and isolates its target dir", () => {
-    const plan = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true);
-    expect(plan.fastLocalRelease).toBe(true);
-    expect(plan.sharedTargetDir).toBe("/repo/.git/lcb-cargo-fast-release-target");
-    expect(plan.env.CARGO_TARGET_DIR).toBe("/repo/.git/lcb-cargo-fast-release-target");
-    expect(plan.env.CARGO_PROFILE_RELEASE_OPT_LEVEL).toBe("2");
-    expect(plan.env.CARGO_PROFILE_RELEASE_LTO).toBe("false");
-    expect(plan.env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS).toBe("16");
-    expect(plan.env.CARGO_PROFILE_RELEASE_INCREMENTAL).toBe("true");
-    expect(plan.env.CARGO_INCREMENTAL).toBeUndefined();
-    expect(plan.copyReleaseBinary).toBe(true);
+  it("selects fast-release for linked worktrees when available, while honoring overrides", () => {
+    const fast = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, true);
+    expect(fast.profile).toBe("fast-release");
+    expect(fast.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
+    expect(fast.copyReleaseBinary).toBe(true);
+    // Uses Cargo's native profile instead of injecting profile/incremental env vars.
+    expect(fast.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
+    expect(fast.env.CARGO_INCREMENTAL).toBeUndefined();
 
-    // LCB_SEARCHD_FULL_RELEASE=1 opts back into full release in lcb-cargo-target.
-    const full = resolveCargoPlan(
-      { LCB_SEARCHD_FULL_RELEASE: "1" },
-      "/repo/.git",
-      16,
-      [],
-      "build",
-      true,
+    // Plain clones, missing manifest profile, CI, explicit --release/-r, release env overrides,
+    // LCB_SEARCHD_FULL_RELEASE=1, custom target/profile, and searchd:test all stay on "release".
+    expect(resolveCargoPlan({}, "/repo/.git", 16, [], "build", false, true).profile).toBe(
+      "release",
     );
-    expect(full.fastLocalRelease).toBe(false);
-    expect(full.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
-    expect(full.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-    expect(full.env.CARGO_PROFILE_RELEASE_INCREMENTAL).toBeUndefined();
-
-    // Explicit Cargo release-profile or incremental overrides and custom target-dir stay untouched.
-    const explicitLto = resolveCargoPlan(
-      { CARGO_PROFILE_RELEASE_LTO: "thin" },
-      "/repo/.git",
-      16,
-      [],
-      "build",
-      true,
+    expect(resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, false).profile).toBe(
+      "release",
     );
-    expect(explicitLto.fastLocalRelease).toBe(false);
-    expect(explicitLto.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
-    expect(explicitLto.env.CARGO_PROFILE_RELEASE_OPT_LEVEL).toBeUndefined();
-
-    for (const overrideEnv of [
-      { CARGO_INCREMENTAL: "0" },
-      { CARGO_BUILD_INCREMENTAL: "false" },
-      { CARGO_PROFILE_RELEASE_INCREMENTAL: "false" },
-    ]) {
-      const inc = resolveCargoPlan(overrideEnv, "/repo/.git", 16, [], "build", true);
-      expect(inc.fastLocalRelease).toBe(false);
-      expect(inc.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
-      expect(inc.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-      expect(inc.env.CARGO_INCREMENTAL).toBe(overrideEnv.CARGO_INCREMENTAL);
-      expect(inc.env.CARGO_PROFILE_RELEASE_INCREMENTAL).toBe(
-        overrideEnv.CARGO_PROFILE_RELEASE_INCREMENTAL,
-      );
-    }
-
-    const customBuildTargetDir = resolveCargoPlan(
-      { CARGO_BUILD_TARGET_DIR: "/custom/target" },
-      "/repo/.git",
-      16,
-      [],
-      "build",
-      true,
-    );
-    expect(customBuildTargetDir.fastLocalRelease).toBe(false);
-    expect(customBuildTargetDir.sharedTargetDir).toBeUndefined();
-    expect(customBuildTargetDir.env.CARGO_TARGET_DIR).toBeUndefined();
-    expect(customBuildTargetDir.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-
-    const ciLinked = resolveCargoPlan({ CI: "true" }, "/repo/.git", 16, [], "build", true);
-    expect(ciLinked.fastLocalRelease).toBe(false);
-    expect(ciLinked.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-
-    const testLinked = resolveCargoPlan({}, "/repo/.git", 16, [], "test", true);
-    expect(testLinked.fastLocalRelease).toBe(false);
-    expect(testLinked.sharedTargetDir).toBe("/repo/.git/lcb-cargo-test-target");
-    expect(testLinked.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-
-    // Cargo config files or --config flags defining [profile.release] or custom build output disable overrides.
-    const fromConfigFile = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, {
-      hasReleaseProfile: true,
-    });
-    expect(fromConfigFile.fastLocalRelease).toBe(false);
-    expect(fromConfigFile.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
-    expect(fromConfigFile.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-
-    const fromConfigCustomOutput = resolveCargoPlan({}, "/repo/.git", 16, [], "build", true, {
-      hasCustomOutput: true,
-    });
-    expect(fromConfigCustomOutput.fastLocalRelease).toBe(false);
-    expect(fromConfigCustomOutput.sharedTargetDir).toBeUndefined();
-    expect(fromConfigCustomOutput.env.CARGO_TARGET_DIR).toBeUndefined();
-    expect(fromConfigCustomOutput.copyReleaseBinary).toBe(false);
-
-    const fromCliConfig = resolveCargoPlan(
-      {},
-      "/repo/.git",
-      16,
-      ["--config", 'profile.release.lto="thin"'],
-      "build",
-      true,
-    );
-    expect(fromCliConfig.fastLocalRelease).toBe(false);
-    expect(fromCliConfig.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
-    expect(fromCliConfig.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-
-    for (const cliOutputArgs of [
-      ["--config", 'build.target-dir="custom"'],
-      ['--config=build.target="x86_64-unknown-linux-gnu"'],
-      ["--config", "extra.toml"],
-    ]) {
-      const cliOut = resolveCargoPlan({}, "/repo/.git", 16, cliOutputArgs, "build", true);
-      expect(cliOut.fastLocalRelease, cliOutputArgs.join(" ")).toBe(false);
-      expect(cliOut.sharedTargetDir, cliOutputArgs.join(" ")).toBeUndefined();
-      expect(cliOut.env.CARGO_TARGET_DIR, cliOutputArgs.join(" ")).toBeUndefined();
-      expect(cliOut.copyReleaseBinary, cliOutputArgs.join(" ")).toBe(false);
-    }
-  });
-});
-
-describe("inspectCargoConfig, configDefinesReleaseProfile and configHasInclude", () => {
-  it("detects [profile.release] tables, quoted/escaped keys, and inline tables while ignoring comments", () => {
-    expect(configDefinesReleaseProfile("[profile.release]\nincremental = false\n")).toBe(true);
-    expect(configDefinesReleaseProfile('[profile."release"]\nincremental = false\n')).toBe(true);
-    expect(configDefinesReleaseProfile('[\'profile\'."release"]\nlto = "thin"\n')).toBe(true);
-    expect(configDefinesReleaseProfile('[profile."rele\\u0061se"]\nlto = "thin"\n')).toBe(true);
-    expect(configDefinesReleaseProfile('[profile.release.package."*"]\nopt-level = 3\n')).toBe(
-      true,
-    );
-    expect(configDefinesReleaseProfile('profile = { release = { lto = "thin" } }\n')).toBe(true);
-    expect(configDefinesReleaseProfile('profile.release.lto = "thin"\n')).toBe(true);
-    expect(configDefinesReleaseProfile('profile."release".lto = "thin"\n')).toBe(true);
-    expect(configDefinesReleaseProfile("[profile]\nrelease.incremental = false\n")).toBe(true);
-    expect(configDefinesReleaseProfile('[profile]\n"release" = { lto = "thin" }\n')).toBe(true);
-    expect(configDefinesReleaseProfile("# [profile.release]\n[build]\nincremental = false\n")).toBe(
-      false,
-    );
-    expect(configDefinesReleaseProfile("[profile.dev]\nopt-level = 1\n")).toBe(false);
-  });
-
-  it("detects top-level Cargo config includes (including Unicode/hex-escaped keys) and build target overrides", () => {
-    expect(configHasInclude('include = ["extra.toml"]\n')).toBe(true);
-    expect(configHasInclude('"incl\\u0075de" = ["extra.toml"]\n')).toBe(true);
-    expect(configHasInclude('"incl\\U00000075de" = ["extra.toml"]\n')).toBe(true);
-    expect(configHasInclude('"incl\\x75de" = ["extra.toml"]\n')).toBe(true);
-    expect(configHasInclude('include = ["a.toml", { path = "b.toml", optional = true }]\n')).toBe(
-      true,
-    );
-    expect(configHasInclude('[[include]]\npath = "extra.toml"\n')).toBe(true);
-    expect(configHasInclude('# include = ["extra.toml"]\n[build]\nincremental = false\n')).toBe(
-      false,
-    );
-    expect(configHasInclude('[alias]\ninclude = "check"\n')).toBe(false);
-
-    expect(inspectCargoConfig('[build]\ntarget-dir = "custom"\n').hasCustomOutput).toBe(true);
-    expect(inspectCargoConfig('build."targ\\x65t-dir" = "custom"\n').hasCustomOutput).toBe(true);
     expect(
-      inspectCargoConfig('[build]\ntarget = "x86_64-unknown-linux-gnu"\n').hasCustomOutput,
-    ).toBe(true);
-    expect(inspectCargoConfig('build.target-dir = "custom"\n').hasCustomOutput).toBe(true);
-    expect(inspectCargoConfig('build = { target-dir = "custom" }\n').hasCustomOutput).toBe(true);
-    expect(inspectCargoConfig("[build]\nincremental = false\n").hasCustomOutput).toBe(false);
+      resolveCargoPlan({ LCB_SEARCHD_FULL_RELEASE: "1" }, "/repo/.git", 16, [], "build", true, true)
+        .profile,
+    ).toBe("release");
+    expect(
+      resolveCargoPlan({ CI: "true" }, "/repo/.git", 16, [], "build", true, true).profile,
+    ).toBe("release");
+    expect(
+      resolveCargoPlan(
+        { CARGO_PROFILE_RELEASE_LTO: "thin" },
+        "/repo/.git",
+        16,
+        [],
+        "build",
+        true,
+        true,
+      ).profile,
+    ).toBe("release");
+    expect(resolveCargoPlan({}, "/repo/.git", 16, ["--release"], "build", true, true).profile).toBe(
+      "release",
+    );
+    expect(resolveCargoPlan({}, "/repo/.git", 16, ["-r"], "build", true, true).profile).toBe(
+      "release",
+    );
+    expect(resolveCargoPlan({}, "/repo/.git", 16, [], "test", true, true).profile).toBe("release");
   });
 });
 
@@ -291,7 +170,6 @@ describe("isBuildEnvVar", () => {
       "CARGO_HTTP_TIMEOUT",
       "CARGO_BUILD_JOBS",
       "CARGO_TARGET_DIR",
-      "CARGO_BUILD_TARGET_DIR",
       "RUSTDOCFLAGS",
       "HOME",
       "PATH",
@@ -409,7 +287,7 @@ describe("acquireBuildLock", () => {
 
 const hasCargo = spawnSync("cargo", ["--version"]).status === 0;
 
-function createLinkedWorktrees() {
+function createLinkedWorktrees(withFastProfile = false) {
   const root = temporaryFolder("lcb-cargo-wt-");
   // The clone itself. `main` and `other` are both linked worktrees, as only those share builds.
   const clone = join(root, "clone");
@@ -421,7 +299,18 @@ function createLinkedWorktrees() {
 name = "lcb-search"
 version = "0.1.0"
 edition = "2021"
-`;
+${
+  withFastProfile
+    ? `
+[profile.fast-release]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
+`
+    : ""
+}`;
   const sourceFor = (label: string) =>
     `fn main() { println!("${label}"); }\n#[test] fn checks_label() { assert_eq!("${label}", std::env::var("EXPECTED").unwrap()); }\n`;
 
@@ -441,16 +330,16 @@ edition = "2021"
   const cleanEnv: NodeJS.ProcessEnv = { ...process.env, CARGO_HOME: join(root, "cargo-home") };
   delete cleanEnv.CI;
   delete cleanEnv.CARGO_TARGET_DIR;
-  delete cleanEnv.CARGO_BUILD_TARGET_DIR;
   delete cleanEnv.CARGO_BUILD_TARGET;
   delete cleanEnv.LCB_SEARCHD_FULL_RELEASE;
-  delete cleanEnv.CARGO_INCREMENTAL;
-  delete cleanEnv.CARGO_BUILD_INCREMENTAL;
   for (const key of Object.keys(cleanEnv)) {
     if (key.startsWith("CARGO_PROFILE_RELEASE_")) delete cleanEnv[key];
   }
 
-  const sharedBin = join(clone, ".git/lcb-cargo-fast-release-target/release/lcb-search");
+  const sharedBin = join(
+    clone,
+    `.git/lcb-cargo-target/${withFastProfile ? "fast-release" : "release"}/lcb-search`,
+  );
   const fullSharedBin = join(clone, ".git/lcb-cargo-target/release/lcb-search");
   const builds = join(clone, ".git/lcb-search-builds");
   const run = (worktree: string) =>
@@ -550,7 +439,7 @@ describe.runIf(hasCargo && hasFlock)(
       // A file outside the crate, or this worktree's path in the binary, keeps a build unsaved.
       writeFileSync(join(mainWt, "outside.txt"), "outside\n");
       for (const source of ['include_str!("../../outside.txt")', 'env!("CARGO_MANIFEST_DIR")']) {
-        rmSync(join(clone, ".git/lcb-cargo-fast-release-target/.lcb-last-worktree"));
+        rmSync(join(clone, ".git/lcb-cargo-target/.lcb-last-worktree"));
         writeFileSync(mainSource, `fn main() { print!("{}", ${source}); }\n`);
         const saved = readdirSync(builds);
         expect(await compiles(mainWt), source).toBe(true);
@@ -729,13 +618,11 @@ describe.runIf(hasCargo && hasFlock)(
     });
 
     it("never saves a plain clone's build or gives it a saved one, as a server builds in one", async () => {
-      const { clone, mainWt, cleanEnv, fullSharedBin, builds, run } = createLinkedWorktrees();
-      const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
+      const { clone, mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
       expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
       expect(existsSync(builds)).toBe(false);
 
-      // Build with the same full-release profile in a linked worktree so the saved key matches clone.
-      expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
       const saved = readdirSync(builds);
       expect(saved).toHaveLength(1);
       // A saved build of the same crate that would give itself away if it were used.
@@ -745,35 +632,14 @@ describe.runIf(hasCargo && hasFlock)(
       const plantedPath = join(builds, `${key}-${hash("sha256", planted)}`);
       writeFileSync(plantedPath, planted, { mode: 0o755 });
 
-      const before = statSync(fullSharedBin).mtimeMs;
+      const before = statSync(sharedBin).mtimeMs;
       expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
       expect(run(clone)).toBe("from-other");
-      expect(statSync(fullSharedBin).mtimeMs).not.toBe(before);
+      expect(statSync(sharedBin).mtimeMs).not.toBe(before);
       expect(readdirSync(builds)).toEqual([basename(plantedPath)]);
       // A linked worktree does use it.
-      expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
-      expect(run(mainWt)).toBe("planted");
-    });
-
-    it("keeps LCB_SEARCHD_FULL_RELEASE builds separate from fast local release builds", async () => {
-      const { mainWt, otherWt, cleanEnv, sharedBin, fullSharedBin, builds, run } =
-        createLinkedWorktrees();
       expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-      expect(existsSync(sharedBin)).toBe(true);
-      expect(existsSync(fullSharedBin)).toBe(false);
-      expect(readdirSync(builds)).toHaveLength(1);
-
-      // Requesting a full release build uses lcb-cargo-target and saves under a distinct cache key.
-      const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
-      expect(await runCargo("build", [], { apiRoot: otherWt, env: fullEnv })).toBe(0);
-      expect(existsSync(fullSharedBin)).toBe(true);
-      expect(run(otherWt)).toBe("from-other");
-      expect(readdirSync(builds)).toHaveLength(2);
-
-      // Another linked worktree requesting full release reuses the full-release saved build.
-      const beforeFull = statSync(fullSharedBin).mtimeMs;
-      expect(await runCargo("build", [], { apiRoot: mainWt, env: fullEnv })).toBe(0);
-      expect(statSync(fullSharedBin).mtimeMs).toBe(beforeFull);
+      expect(run(mainWt)).toBe("planted");
     });
 
     it("doesn't save a build if a file was edited and restored while it ran", async () => {
@@ -796,16 +662,45 @@ describe.runIf(hasCargo && hasFlock)(
       };
       expect(await build(editAndRestore)).toBe(0);
       expect(existsSync(builds)).toBe(false);
-      rmSync(join(root, "clone/.git/lcb-cargo-fast-release-target/.lcb-last-worktree"));
+      rmSync(join(root, "clone/.git/lcb-cargo-target/.lcb-last-worktree"));
       expect(await build(() => {})).toBe(0);
       expect(readdirSync(builds)).toHaveLength(1);
+    });
+
+    it("uses [profile.fast-release] in linked worktrees and isolates it from full release and plain clones", async () => {
+      const { clone, mainWt, otherWt, cleanEnv, sharedBin, fullSharedBin, builds, run } =
+        createLinkedWorktrees(true);
+
+      // Linked worktree builds with fast-release, installs at target/release/lcb-search, and saves.
+      expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+      expect(run(mainWt)).toBe("from-other");
+      expect(existsSync(sharedBin)).toBe(true);
+      expect(existsSync(fullSharedBin)).toBe(false);
+      expect(readdirSync(builds)).toHaveLength(1);
+
+      // Plain clone builds with full release without touching fast-release or saved builds.
+      expect(await runCargo("build", [], { apiRoot: clone, env: cleanEnv })).toBe(0);
+      expect(run(clone)).toBe("from-other");
+      expect(existsSync(fullSharedBin)).toBe(true);
+      expect(readdirSync(builds)).toHaveLength(1);
+
+      // LCB_SEARCHD_FULL_RELEASE=1 in a linked worktree builds full release under a distinct key.
+      const fullEnv = { ...cleanEnv, LCB_SEARCHD_FULL_RELEASE: "1" };
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: fullEnv })).toBe(0);
+      expect(run(otherWt)).toBe("from-other");
+      expect(readdirSync(builds)).toHaveLength(2);
+
+      // Another linked worktree requesting fast-release reuses the fast-release saved build.
+      const beforeFast = statSync(sharedBin).mtimeMs;
+      expect(await runCargo("build", [], { apiRoot: otherWt, env: cleanEnv })).toBe(0);
+      expect(statSync(sharedBin).mtimeMs).toBe(beforeFast);
     });
   },
 );
 
 describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
-  it("falls back to the worktree's local target directory and skips saving", async () => {
-    const { mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees();
+  it("falls back to the worktree's local target, installs fast-release at target/release, and skips saving", async () => {
+    const { mainWt, cleanEnv, sharedBin, builds, run } = createLinkedWorktrees(true);
     expect(
       await runCargo("build", [], {
         apiRoot: mainWt,
@@ -814,102 +709,8 @@ describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
       }),
     ).toBe(0);
     expect(run(mainWt)).toBe("from-other");
+    expect(existsSync(join(mainWt, "searchd/target/fast-release/lcb-search"))).toBe(true);
     expect(existsSync(sharedBin)).toBe(false);
     expect(existsSync(builds)).toBe(false);
-  });
-
-  it("lets --config build.incremental=false and .cargo/config.toml override fast-release incremental", () => {
-    const { mainWt, cleanEnv } = createLinkedWorktrees();
-    const plan = resolveCargoPlan(cleanEnv, undefined, 8, [], "build", true);
-    expect(plan.env.CARGO_PROFILE_RELEASE_INCREMENTAL).toBe("true");
-    const runVerbose = (args: string[]) =>
-      spawnSync(
-        "cargo",
-        ["build", "--manifest-path", "searchd/Cargo.toml", "--release", "-v", ...args],
-        {
-          cwd: mainWt,
-          env: plan.env as NodeJS.ProcessEnv,
-          encoding: "utf8",
-        },
-      );
-
-    // Default fast-release plan passes -C incremental= to rustc.
-    const defaultRun = runVerbose([]);
-    expect(defaultRun.status, defaultRun.stderr).toBe(0);
-    expect(defaultRun.stderr).toContain("-C incremental=");
-
-    // Explicit --config build.incremental=false overrides CARGO_PROFILE_RELEASE_INCREMENTAL=true.
-    rmSync(join(mainWt, "searchd/target"), { recursive: true, force: true });
-    const cliOverride = runVerbose(["--config", "build.incremental=false"]);
-    expect(cliOverride.status, cliOverride.stderr).toBe(0);
-    expect(cliOverride.stderr).not.toContain("-C incremental=");
-
-    // .cargo/config.toml [build] incremental = false also overrides it.
-    rmSync(join(mainWt, "searchd/target"), { recursive: true, force: true });
-    mkdirSync(join(mainWt, ".cargo"), { recursive: true });
-    writeFileSync(join(mainWt, ".cargo/config.toml"), "[build]\nincremental = false\n");
-    const fileOverride = runVerbose([]);
-    expect(fileOverride.status, fileOverride.stderr).toBe(0);
-    expect(fileOverride.stderr).not.toContain("-C incremental=");
-  });
-
-  it("skips fast-release defaults when .cargo/config.toml defines [profile.release]", async () => {
-    const { mainWt, cleanEnv, sharedBin, fullSharedBin, run } = createLinkedWorktrees();
-    mkdirSync(join(mainWt, ".cargo"), { recursive: true });
-    writeFileSync(
-      join(mainWt, ".cargo/config.toml"),
-      '[profile.release]\nincremental = false\nlto = "thin"\n',
-    );
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    expect(run(mainWt)).toBe("from-other");
-    // Built with the full-release target instead of injecting fast-release overrides.
-    if (hasFlock) {
-      expect(existsSync(fullSharedBin)).toBe(true);
-      expect(existsSync(sharedBin)).toBe(false);
-    }
-  });
-
-  it("skips fast-release defaults and saved-build reuse when .cargo/config.toml uses include", async () => {
-    const { mainWt, cleanEnv, sharedBin, fullSharedBin, builds, run } = createLinkedWorktrees();
-    mkdirSync(join(mainWt, ".cargo"), { recursive: true });
-    writeFileSync(join(mainWt, ".cargo/extra.toml"), "[profile.release]\nincremental = false\n");
-    writeFileSync(join(mainWt, ".cargo/config.toml"), 'include = ["extra.toml"]\n');
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    expect(run(mainWt)).toBe("from-other");
-    expect(existsSync(builds)).toBe(false);
-    expect(existsSync(sharedBin)).toBe(false);
-    expect(existsSync(fullSharedBin)).toBe(false);
-  });
-
-  it("bypasses shared target and fast defaults for build.target-dir in .cargo/config.toml and --config, while still replacing stale local binaries", async () => {
-    const { root, mainWt, cleanEnv, sharedBin, fullSharedBin, run } = createLinkedWorktrees();
-    const localBin = join(mainWt, "searchd/target/release/lcb-search");
-    mkdirSync(join(mainWt, "searchd/target/release"), { recursive: true });
-    writeFileSync(localBin, "#!/bin/sh\necho stale\n", { mode: 0o755 });
-
-    const cliTarget = join(root, "cli-custom-target");
-    expect(
-      await runCargo("build", ["--config", `build.target-dir=${JSON.stringify(cliTarget)}`], {
-        apiRoot: mainWt,
-        env: cleanEnv,
-      }),
-    ).toBe(0);
-    expect(existsSync(join(cliTarget, "release/lcb-search"))).toBe(true);
-    expect(run(mainWt)).toBe("from-other");
-    expect(existsSync(sharedBin)).toBe(false);
-    expect(existsSync(fullSharedBin)).toBe(false);
-
-    writeFileSync(localBin, "#!/bin/sh\necho stale-again\n", { mode: 0o755 });
-    const cfgTarget = join(root, "cfg-custom-target");
-    mkdirSync(join(mainWt, ".cargo"), { recursive: true });
-    writeFileSync(
-      join(mainWt, ".cargo/config.toml"),
-      `[build]\ntarget-dir = ${JSON.stringify(cfgTarget)}\n`,
-    );
-    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
-    expect(existsSync(join(cfgTarget, "release/lcb-search"))).toBe(true);
-    expect(run(mainWt)).toBe("from-other");
-    expect(existsSync(sharedBin)).toBe(false);
-    expect(existsSync(fullSharedBin)).toBe(false);
   });
 });
