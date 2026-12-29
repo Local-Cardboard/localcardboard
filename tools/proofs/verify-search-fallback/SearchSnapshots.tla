@@ -196,6 +196,26 @@ HeaderReadableAgain(p) ==
 (* Writers. build: lock, write, unlock, then main.rs asks for a reload.    *)
 (* update-stock: lock, write, ask for a reload, then unlock.               *)
 
+\* Canonicalize dead per-search, per-writer, and promise fields once they can never be
+\* read again by any action or invariant. Doing this inside transitions (instead of a VIEW)
+\* keeps TLC's fast native state fingerprinting with zero per-state VIEW overhead.
+ZeroFloor == [p \in Paths |-> 0]
+UnusedPromise == [st |-> "unused", snap |-> NoSnap]
+CleanPromises(sl, pr, pcs, rds) ==
+    [i \in 1..MaxMetaReads |->
+        IF pr[i].st \in {"ok", "failed"} /\ sl # i
+           /\ \A s \in Searches : pcs[s] = "waitTables" => rds[s] # i
+        THEN UnusedPromise ELSE pr[i]]
+DropSearch(s, endPc) ==
+    /\ pc' = [pc EXCEPT ![s] = endPc]
+    /\ attempt' = [attempt EXCEPT ![s] = 1]
+    /\ reading' = [reading EXCEPT ![s] = 0]
+    /\ tables' = [tables EXCEPT ![s] = NoSnap]
+    /\ step' = [step EXCEPT ![s] = 0]
+    /\ reply' = [reply EXCEPT ![s] = NoReply]
+    /\ used' = [used EXCEPT ![s] = {}]
+    /\ floor' = [floor EXCEPT ![s] = ZeroFloor]
+
 AfterReload(w) == IF Kind(w) = "build" THEN "done" ELSE "reloaded"
 CanWrite(w, p) == Kind(w) = "build" \/ header[p] = "good"
 
@@ -229,23 +249,26 @@ StockReadFails(w) ==
     /\ wpc[w] = "locked"
     /\ header[target[w]] # "good"
     /\ lock' = [lock EXCEPT ![target[w]] = NoWriter]
+    /\ target' = [target EXCEPT ![w] = "none"]
     /\ wpc' = [wpc EXCEPT ![w] = "done"]
-    /\ UNCHANGED <<disk, header, written, nextCid, target, daemonVars, clientVars>>
+    /\ UNCHANGED <<disk, header, written, nextCid, daemonVars, clientVars>>
 
 MintFails(w) ==
     /\ AllowLoss
     /\ wpc[w] = "locked"
     /\ CanWrite(w, target[w])
     /\ lock' = [lock EXCEPT ![target[w]] = NoWriter]
+    /\ target' = [target EXCEPT ![w] = "none"]
     /\ wpc' = [wpc EXCEPT ![w] = "done"]
-    /\ UNCHANGED <<disk, header, written, nextCid, target, daemonVars, clientVars>>
+    /\ UNCHANGED <<disk, header, written, nextCid, daemonVars, clientVars>>
 
 ReleasesLock(w) ==
     /\ \/ Kind(w) = "build" /\ wpc[w] = "written"
        \/ Kind(w) = "stock" /\ wpc[w] = "reloaded"
     /\ lock' = [lock EXCEPT ![target[w]] = NoWriter]
     /\ wpc' = [wpc EXCEPT ![w] = IF Kind(w) = "build" THEN "unlocked" ELSE "done"]
-    /\ UNCHANGED <<disk, header, written, nextCid, target, daemonVars, clientVars>>
+    /\ target' = IF Kind(w) = "stock" THEN [target EXCEPT ![w] = "none"] ELSE target
+    /\ UNCHANGED <<disk, header, written, nextCid, daemonVars, clientVars>>
 
 ReadyToReload(w) ==
     \/ Kind(w) = "build" /\ wpc[w] = "unlocked"
@@ -262,7 +285,8 @@ AsksReload(w) ==
 ReloadNotSent(w) ==
     /\ ReadyToReload(w)
     /\ wpc' = [wpc EXCEPT ![w] = AfterReload(w)]
-    /\ UNCHANGED <<disk, header, written, nextCid, lock, target, daemonVars, clientVars>>
+    /\ target' = IF AfterReload(w) = "done" THEN [target EXCEPT ![w] = "none"] ELSE target
+    /\ UNCHANGED <<disk, header, written, nextCid, lock, daemonVars, clientVars>>
 
 -----------------------------------------------------------------------------
 NoReloadOpen == \A r \in Reloaders : opened[r] = NoSnap
@@ -284,7 +308,8 @@ ReloadFails(w) ==
     /\ header[target[w]] # "good"
     /\ asked' = asked \ {w}
     /\ wpc' = [wpc EXCEPT ![w] = AfterReload(w)]
-    /\ UNCHANGED <<disk, header, written, nextCid, lock, target>>
+    /\ target' = IF AfterReload(w) = "done" THEN [target EXCEPT ![w] = "none"] ELSE target
+    /\ UNCHANGED <<disk, header, written, nextCid, lock>>
     /\ UNCHANGED <<up, current, opened, newestServed, stops, drops, clientVars>>
 
 ReloadStores(r) ==
@@ -294,20 +319,29 @@ ReloadStores(r) ==
     /\ newestServed' = [newestServed EXCEPT ![opened[r].path] = Max(@, opened[r].cid)]
     /\ opened' = [opened EXCEPT ![r] = NoSnap]
     /\ wpc' = IF r = DirectReload THEN wpc ELSE [wpc EXCEPT ![r] = AfterReload(r)]
-    /\ UNCHANGED <<disk, header, written, nextCid, lock, target>>
+    /\ target' = IF r = DirectReload \/ AfterReload(r) # "done" THEN target ELSE [target EXCEPT ![r] = "none"]
+    /\ UNCHANGED <<disk, header, written, nextCid, lock>>
     /\ UNCHANGED <<up, asked, stops, drops, clientVars>>
 
 \* DaemonConnection.end: every waiting call fails, and onClose clears
 \* SearchDaemon.tables.
 ClientSocketCloses ==
-    /\ promise' = [i \in 1..MaxMetaReads |->
-                     IF promise[i].st = "pending"
-                     THEN [promise[i] EXCEPT !.st = "failed"]
-                     ELSE promise[i]]
     /\ slot' = 0
     /\ pc' = [s \in Searches |-> IF pc[s] = "waitReply" THEN "postgres" ELSE pc[s]]
+    /\ attempt' = [s \in Searches |-> IF pc[s] = "waitReply" THEN 1 ELSE attempt[s]]
+    /\ reading' = [s \in Searches |-> IF pc[s] = "waitReply" THEN 0 ELSE reading[s]]
+    /\ tables' = [s \in Searches |-> IF pc[s] = "waitReply" THEN NoSnap ELSE tables[s]]
+    /\ step' = [s \in Searches |-> IF pc[s] = "waitReply" THEN 0 ELSE step[s]]
     /\ reply' = [s \in Searches |-> NoReply]
-    /\ UNCHANGED <<metaReads, attempt, reading, tables, step, used, floor>>
+    /\ used' = [s \in Searches |-> IF pc[s] = "waitReply" THEN {} ELSE used[s]]
+    /\ floor' = [s \in Searches |-> IF pc[s] = "waitReply" THEN ZeroFloor ELSE floor[s]]
+    /\ promise' = CleanPromises(0,
+         [i \in 1..MaxMetaReads |->
+           IF promise[i].st = "pending"
+           THEN [promise[i] EXCEPT !.st = "failed"]
+           ELSE promise[i]],
+         pc', reading')
+    /\ UNCHANGED metaReads
 
 DaemonStops ==
     /\ up
@@ -317,8 +351,9 @@ DaemonStops ==
     /\ asked' = {}
     /\ opened' = [r \in Reloaders |-> NoSnap]
     /\ wpc' = [w \in Writers |-> IF wpc[w] = "waitReload" THEN AfterReload(w) ELSE wpc[w]]
+    /\ target' = [w \in Writers |-> IF wpc[w] = "waitReload" /\ AfterReload(w) = "done" THEN "none" ELSE target[w]]
     /\ ClientSocketCloses
-    /\ UNCHANGED <<disk, header, written, nextCid, lock, target, current, newestServed, drops>>
+    /\ UNCHANGED <<disk, header, written, nextCid, lock, current, newestServed, drops>>
 
 DaemonStarts(p) ==
     /\ ~up
@@ -367,7 +402,7 @@ ReadsTables(s) ==
 
 TablesArrive(i) ==
     /\ promise[i].st = "pending"
-    /\ promise' = [promise EXCEPT ![i].st = "ok"]
+    /\ promise' = CleanPromises(slot, [promise EXCEPT ![i].st = "ok"], pc, reading)
     /\ UNCHANGED <<writerVars, daemonVars, slot, metaReads, pc, attempt, reading, tables, step, reply, used, floor>>
 
 \* A fresh Query compiles the search against these tables.
@@ -378,13 +413,15 @@ GetsTables(s) ==
     /\ pc' = [pc EXCEPT ![s] = "compiled"]
     /\ step' = [step EXCEPT ![s] = 0]
     /\ used' = [used EXCEPT ![s] = {}]
-    /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, attempt, reading, reply, floor>>
+    /\ promise' = CleanPromises(slot, promise, pc', reading)
+    /\ UNCHANGED <<writerVars, daemonVars, slot, metaReads, attempt, reading, reply, floor>>
 
 TablesFail(s) ==
     /\ pc[s] = "waitTables"
     /\ promise[reading[s]].st = "failed"
-    /\ pc' = [pc EXCEPT ![s] = "postgres"]
-    /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, attempt, reading, tables, step, reply, used, floor>>
+    /\ DropSearch(s, "postgres")
+    /\ promise' = CleanPromises(slot, promise, pc', reading')
+    /\ UNCHANGED <<writerVars, daemonVars, slot, metaReads>>
 
 \* One call. work() loads State.current once, checks gen against it, and
 \* answers from it (serve/handle.rs). With the daemon down the connect
@@ -393,23 +430,27 @@ SendsCall(s) ==
     /\ pc[s] = "compiled"
     /\ step[s] < CallsPerSearch
     /\ IF ~up
-       THEN /\ pc' = [pc EXCEPT ![s] = "postgres"]
-            /\ UNCHANGED reply
+       THEN /\ DropSearch(s, "postgres")
+            /\ UNCHANGED <<slot, promise, metaReads>>
        ELSE LET stale == DaemonChecksGen /\ CarriesGen(step[s] + 1) /\ tables[s].gen # current.gen
             IN /\ reply' = [reply EXCEPT ![s] =
                               IF stale THEN StaleReply
                                        ELSE [kind |-> "ok", path |-> current.path, cid |-> current.cid]]
                /\ pc' = [pc EXCEPT ![s] = "waitReply"]
-    /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, attempt, reading, tables, step, used, floor>>
+               /\ UNCHANGED <<slot, promise, metaReads, attempt, reading, tables, step, used, floor>>
+    /\ UNCHANGED <<writerVars, daemonVars>>
 
 GetsOkReply(s) ==
     /\ pc[s] = "waitReply"
     /\ reply[s].kind = "ok"
     /\ used' = [used EXCEPT ![s] = @ \cup {[path |-> reply[s].path, cid |-> reply[s].cid]}]
-    /\ step' = [step EXCEPT ![s] = @ + 1]
-    /\ pc' = [pc EXCEPT ![s] = IF step[s] + 1 = CallsPerSearch THEN "answered" ELSE "compiled"]
+    /\ LET done == step[s] + 1 = CallsPerSearch IN
+       /\ step' = [step EXCEPT ![s] = IF done THEN 0 ELSE @ + 1]
+       /\ pc' = [pc EXCEPT ![s] = IF done THEN "answered" ELSE "compiled"]
+       /\ attempt' = IF done THEN [attempt EXCEPT ![s] = 1] ELSE attempt
+       /\ reading' = IF done THEN [reading EXCEPT ![s] = 0] ELSE reading
     /\ reply' = [reply EXCEPT ![s] = NoReply]
-    /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, attempt, reading, tables, floor>>
+    /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, tables, floor>>
 
 \* StaleGeneration: if (this.tables === reading) this.tables = undefined,
 \* then try again, or throw after MostAttempts so Postgres answers.
@@ -419,30 +460,34 @@ RejectsGeneration(s) ==
        \/ /\ pc[s] = "waitTables"
           /\ promise[reading[s]].st = "ok"
     /\ slot' = IF slot = reading[s] THEN 0 ELSE slot
-    /\ reply' = [reply EXCEPT ![s] = NoReply]
     /\ IF attempt[s] = MostAttempts
-       THEN /\ pc' = [pc EXCEPT ![s] = "postgres"]
-            /\ UNCHANGED <<attempt, tables>>
+       THEN DropSearch(s, "postgres")
        ELSE /\ pc' = [pc EXCEPT ![s] = "needTables"]
             /\ attempt' = [attempt EXCEPT ![s] = @ + 1]
+            /\ reading' = [reading EXCEPT ![s] = 0]
             /\ tables' = [tables EXCEPT ![s] = NoSnap]
-    /\ UNCHANGED <<writerVars, daemonVars, promise, metaReads, reading, step, used, floor>>
+            /\ step' = [step EXCEPT ![s] = 0]
+            /\ reply' = [reply EXCEPT ![s] = NoReply]
+            /\ used' = [used EXCEPT ![s] = {}]
+            /\ UNCHANGED floor
+    /\ promise' = CleanPromises(slot', promise, pc', reading')
+    /\ UNCHANGED <<writerVars, daemonVars, metaReads>>
 
 \* The daemon answers "busy", or a wait (within, DaemonConnection.call)
 \* runs out first. send throws a plain Error, so Postgres answers.
 FallsBack(s) ==
     /\ pc[s] \in {"waitTables", "waitReply"}
-    /\ pc' = [pc EXCEPT ![s] = "postgres"]
-    /\ reply' = [reply EXCEPT ![s] = NoReply]
-    /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, attempt, reading, tables, step, used, floor>>
+    /\ DropSearch(s, "postgres")
+    /\ promise' = CleanPromises(slot, promise, pc', reading')
+    /\ UNCHANGED <<writerVars, daemonVars, slot, metaReads>>
 
 \* The search's own deadline passes: DeadlineExceeded becomes a timed-out
 \* refusal with no cards.
 TimesOut(s) ==
     /\ pc[s] \in {"needTables", "waitTables", "compiled", "waitReply"}
-    /\ pc' = [pc EXCEPT ![s] = "timedOut"]
-    /\ reply' = [reply EXCEPT ![s] = NoReply]
-    /\ UNCHANGED <<writerVars, daemonVars, slot, promise, metaReads, attempt, reading, tables, step, used, floor>>
+    /\ DropSearch(s, "timedOut")
+    /\ promise' = CleanPromises(slot, promise, pc', reading')
+    /\ UNCHANGED <<writerVars, daemonVars, slot, metaReads>>
 
 \* Keeps TLC from calling the end a deadlock.
 Finished ==

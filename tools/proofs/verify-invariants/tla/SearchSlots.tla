@@ -64,6 +64,14 @@ WokenBy(left, limit) ==
     LET free == IF limit > left THEN limit - left ELSE 0
     IN IF free < Len(line) THEN free ELSE Len(line)
 Woken(left, limit) == {line[i] : i \in 1..WokenBy(left, limit)}
+\* Zeroes out dead per-player group numbers once answered, and unreachable batch read slots,
+\* preserving exact reachability for every safety invariant, temporal property, and mutant.
+CleanGroup(st, gr) == [q \in Asks |-> IF st[q] = "answered" THEN 0 ELSE gr[q]]
+CleanRead(gr, op, rd) ==
+    [b \in 1..Batches |->
+        IF (\E q \in Asks : gr[q] = b) \/ (\E a \in Searches : op[a] = b)
+        THEN rd[b] ELSE "none"]
+
 Release(left, limit) ==
     /\ active' = left + WokenBy(left, limit)
     /\ line' = SubSeq(line, WokenBy(left, limit) + 1, Len(line))
@@ -114,8 +122,9 @@ End(p, how) ==
        /\ state' = [q \in Asks |->
              IF q = p \/ q \in sharing THEN then
              ELSE IF q \in Woken(active - 1, limit) THEN "woken" ELSE state[q]]
-       /\ read' = IF group[p] = 0 THEN read ELSE [read EXCEPT ![group[p]] = how]
-       /\ UNCHANGED <<group, open, made>>
+       /\ group' = CleanGroup(state', group)
+       /\ read' = CleanRead(group', open, IF group[p] = 0 THEN read ELSE [read EXCEPT ![group[p]] = how])
+       /\ UNCHANGED <<open, made>>
 
 Finish(p) == state[p] \in Searching /\ End(p, "answered")
 PostgresIsFull(p) == state[p] = "daemon" /\ postgres = PostgresSlots /\ End(p, "full")
@@ -142,7 +151,9 @@ Continue(p) ==
           /\ state' = [q \in Asks |->
                 IF q = p THEN FromRead(b)
                 ELSE IF q \in Woken(active - 1, limit) THEN "woken" ELSE state[q]]
-          /\ UNCHANGED <<postgres, groups>>
+          /\ group' = CleanGroup(state', group)
+          /\ read' = CleanRead(group', open, read)
+          /\ UNCHANGED <<postgres, open, made>>
        \/ /\ state[p] = "woken" /\ read[b] = "none"
           /\ read' = [read EXCEPT ![b] = "going"]
           /\ open' = [open EXCEPT ![AskOf(p)] = 0]
@@ -153,11 +164,15 @@ Continue(p) ==
           /\ UNCHANGED <<active, postgres, group, made>>
        \/ /\ state[p] = "refused" /\ read[b] # "none"
           /\ state' = [state EXCEPT ![p] = FromRead(b)]
-          /\ UNCHANGED <<active, postgres, line, groups>>
+          /\ group' = CleanGroup(state', group)
+          /\ read' = CleanRead(group', open, read)
+          /\ UNCHANGED <<active, postgres, line, open, made>>
        \/ /\ state[p] = "refused" /\ read[b] = "none"
           /\ state' = [state EXCEPT ![p] = "answered"]
           /\ open' = IF others = {} THEN [open EXCEPT ![AskOf(p)] = 0] ELSE open
-          /\ UNCHANGED <<active, postgres, line, group, read, made>>
+          /\ group' = CleanGroup(state', group)
+          /\ read' = CleanRead(group', open', read)
+          /\ UNCHANGED <<active, postgres, line, made>>
 
 Next ==
     /\ UNCHANGED alike
@@ -165,11 +180,13 @@ Next ==
           \/ Arrive(p) \/ Retry(p) \/ UsePostgres(p) \/ Finish(p) \/ PostgresIsFull(p)
           \/ StopWaiting(p) \/ Continue(p)
 
-Fair == \A p \in Asks :
-    /\ WF_vars(UNCHANGED alike /\ Retry(p))
-    /\ WF_vars(UNCHANGED alike /\ Continue(p))
-    /\ WF_vars(UNCHANGED alike /\ StopWaiting(p))
-    /\ WF_vars(UNCHANGED alike /\ (Finish(p) \/ PostgresIsFull(p)))
+\* The four progress actions for a given player are mutually exclusive by state[p]
+\* ("retry", "woken"|"refused", "waiting", "daemon"|"postgres"), so a single WF per
+\* player is logically equivalent to four separate WFs while cutting TLC's fairness work 4x.
+PlayerProgress(p) ==
+    UNCHANGED alike /\ (Retry(p) \/ Continue(p) \/ StopWaiting(p) \/ Finish(p) \/ PostgresIsFull(p))
+
+Fair == \A p \in Asks : WF_vars(PlayerProgress(p))
 
 Spec == Init /\ [][Next]_vars /\ Fair
 
@@ -215,5 +232,8 @@ FullLineKeepsTheFirst ==
 
 NoIdlePlace == Settled /\ line # <<>> => active >= Limit(postgres)
 
-EveryoneIsAnswered == \A p \in Asks : state[p] # "new" ~> state[p] = "answered"
+\* Asks is finite, no player ever returns to "new", and "answered" is absorbing, so every
+\* arrived player eventually reaching "answered" is equivalent to eventually staying in
+\* {"new", "answered"} (1 temporal tableau branch instead of Players branches).
+EveryoneIsAnswered == <>[](\A p \in Asks : state[p] \in {"new", "answered"})
 =============================================================================
