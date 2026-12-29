@@ -36,7 +36,7 @@ import {
   type NameRow,
   type Tier,
 } from "@/lib/search/suggest-rank";
-import { NONE, planFor } from "../suggest-lists";
+import { nameRow, NONE, planFor } from "../suggest-lists";
 import { ownCode } from "./own-code";
 import { textsOf as words } from "./search-text-cases";
 
@@ -407,28 +407,6 @@ describe("the order names are ranked in", () => {
 });
 
 // The ranker on hand-made lists.
-function nameRow(more: Partial<NameRow> = {}): NameRow {
-  const face = more.face ?? "Bolder";
-  return {
-    rowId: 1,
-    cardKey: "card",
-    name: face,
-    face,
-    folded: foldName(face),
-    spaced: nameAsSpaced(face),
-    prior: 1000,
-    namedRank: more.rowId ?? 1,
-    rowKind: ROW_KIND.card,
-    facePlace: null,
-    faceLength: face.length,
-    isFront: true,
-    sets: 1,
-    gameChanger: false,
-    wordCount: nameAsSpaced(face).split(" ").length,
-    ...more,
-  };
-}
-
 describe("the ranker's sort orders", () => {
   type Field = number | null;
   // Each order as the fields it compares, first to last, lowest first and none last.

@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
+import { shopSlug } from "@/lib/shop-file";
 import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
 
@@ -164,10 +165,7 @@ export function systemdImportService(unit: string): ImportService {
 
 if (import.meta.main) {
   try {
-    const slug = z
-      .string()
-      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
-      .parse(process.argv[2]);
+    const slug = z.string().regex(shopSlug).parse(process.argv[2]);
     const firstDay = z.iso.date().parse(process.argv[3]);
     const directory = STOCK_ALERT_DIRECTORY;
     const status = await connectForImport().withSession((db) =>
