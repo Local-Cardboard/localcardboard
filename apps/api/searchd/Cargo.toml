@@ -50,5 +50,14 @@ debug = 0
 codegen-units = 1
 lto = "thin"
 
+# Faster release builds for local linked worktrees (`cargo-searchd.ts` selects this profile
+# unless CI, LCB_SEARCHD_FULL_RELEASE=1, or an explicit release/profile override is set).
+[profile.fast-release]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
+
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
