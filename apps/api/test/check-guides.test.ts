@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkGuides } from "../../../tools/check-guides";
 import gitTrial from "./fixtures/git-guide-ablation.json";
@@ -16,6 +16,35 @@ function example() {
     ["CLAUDE.md", "@AGENTS.md\n"],
     [guide, "## Shop links"],
   ]);
+}
+
+function withSkills() {
+  const skills = { "grill-me": {}, grilling: {}, pr: {} };
+  const files = example()
+    .set("skills-lock.json", JSON.stringify({ skills }))
+    .set(".claude/skills", "../.agents/skills")
+    .set(".agents/skills/pr/CREDITS.md", "# Credits");
+  for (const name of Object.keys(skills)) {
+    files.set(`.agents/skills/${name}/SKILL.md`, `# ${name}`);
+    files.set(`.agents/skills/${name}/agents/openai.yaml`, "interface: {}");
+  }
+  return files;
+}
+
+function checkout() {
+  const cwd = temporaryFolder("lcb-instructions-");
+  const env = gitFixtureEnv();
+  const script = "tools/check-guides.ts";
+  mkdirSync(join(cwd, "tools"));
+  copyFileSync(join(import.meta.dirname, "../../..", script), join(cwd, script));
+  execFileSync("git", ["init", "-q", "--template="], { cwd, env });
+  return {
+    cwd,
+    check() {
+      execFileSync("git", ["add", "."], { cwd, env });
+      return spawnSync(process.execPath, [script], { cwd, env, encoding: "utf8" });
+    },
+  };
 }
 
 function median(triples: string[]) {
@@ -46,21 +75,59 @@ describe("check:guides", () => {
   it.runIf(process.platform === "linux")(
     "rejects a tracked loader symlink without dereferencing it",
     () => {
-      const cwd = temporaryFolder("lcb-instructions-");
-      const env = gitFixtureEnv();
-      const script = "tools/check-guides.ts";
-      mkdirSync(join(cwd, "tools"));
-      copyFileSync(join(import.meta.dirname, "../../..", script), join(cwd, script));
+      const { cwd, check } = checkout();
       writeFileSync(join(cwd, "AGENTS.md"), "Keep credentials private.\n");
       writeFileSync(join(cwd, "alternative.md"), "@AGENTS.md\n");
       symlinkSync("alternative.md", join(cwd, "CLAUDE.md"));
-      execFileSync("git", ["init", "-q", "--template="], { cwd, env });
-      execFileSync("git", ["add", "."], { cwd, env });
-      const result = spawnSync(process.execPath, [script], { cwd, env, encoding: "utf8" });
+      const result = check();
       expect(result.status).toEqual(1);
       expect(result.stderr).toContain("CLAUDE.md must be a regular file");
     },
   );
+
+  it.runIf(process.platform === "linux")(
+    "shares one skill directory and checks its Markdown",
+    () => {
+      const { cwd, check } = checkout();
+      const alias = join(cwd, ".claude/skills");
+      for (const [file, text] of withSkills()) {
+        const path = join(cwd, file);
+        mkdirSync(dirname(path), { recursive: true });
+        if (path === alias) symlinkSync(text, path);
+        else writeFileSync(path, text);
+      }
+      const result = check();
+      expect(result.status, result.stderr).toBe(0);
+      const pr = join(cwd, ".agents/skills/pr/SKILL.md");
+      writeFileSync(pr, "[Missing](gone.md)");
+      expect(check().stderr).toContain("pr/gone.md is missing");
+      unlinkSync(pr);
+      symlinkSync("CREDITS.md", pr);
+      unlinkSync(alias);
+      symlinkSync("../other", alias);
+      const invalid = check();
+      expect(invalid.status).toBe(1);
+      expect(invalid.stderr).toContain("pr/SKILL.md must be a regular file");
+      expect(invalid.stderr).toContain(".claude/skills");
+    },
+  );
+
+  it("requires the skill called by the interview shortcut", () => {
+    const files = withSkills();
+    files.delete(".agents/skills/grilling/SKILL.md");
+    expect(checkGuides(files)).toContainEqual(expect.stringContaining("grilling/SKILL.md"));
+  });
+
+  it.each([
+    "{",
+    JSON.stringify({ skills: { "grill-me": {}, grilling: {} } }),
+    JSON.stringify({ skills: { "grill-me": {}, grilling: {}, other: {} } }),
+    JSON.stringify({ skills: { "grill-me": {}, grilling: {}, pr: {}, other: {} } }),
+  ])("rejects a malformed or out-of-sync skill lock %s", (lock) => {
+    expect(checkGuides(withSkills().set("skills-lock.json", lock))).toContainEqual(
+      expect.stringContaining("skills-lock.json"),
+    );
+  });
 
   it("reproduces the registered decisions for both instruction comparisons", () => {
     expect(retained(trial, (arm) => [arm.hours, arm.visitor])).toMatchObject({
@@ -101,14 +168,17 @@ describe("check:guides", () => {
 
   it.each([
     ".agents/skills/new/SKILL.md",
-    ".claude/skills",
+    ".agents/skills/pr/other.md",
+    ".agents/skills/grilling/extra/SKILL.md",
+    "nested/.agents/skills/pr/SKILL.md",
+    ".claude/skills/pr/SKILL.md",
+    "nested/skills-lock.json",
     ".claude/rules/deploy.md",
     ".cursor/rules/app.mdc",
     ".github/copilot-instructions.md",
     "src/CLAUDE.local.md",
     "GEMINI.md",
     "nested/.claude/commands/new.md",
-    "skills-lock.json",
     "docs/agents/git.md",
     "docs/agents/workflow.md",
     ".codex/skills/sample/references.txt",

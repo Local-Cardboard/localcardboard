@@ -262,6 +262,7 @@ jobs:
               README.md|SECURITY.md|AGENTS.md|CLAUDE.md|GLOSSARY.md|docs/architecture.md) continue ;;
             esac
             [[ "$path" =~ ^docs/research/[a-zA-Z0-9_-]+\.md$ ]] && continue
+            [[ "$path" =~ ^\.agents/skills/((grill-me|grilling|pr)/(SKILL\.md|agents/openai\.yaml)|pr/CREDITS\.md)$ ]] && continue
             case "$path" in
               apps/web/*) web=true ;;
               apps/api/src/lib/contract.ts|apps/api/src/tools/contract-types.ts|docs/api/contract.ts|packages/contracts/*|\

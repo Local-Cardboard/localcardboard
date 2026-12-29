@@ -144,6 +144,12 @@ const moveCases = [
 ] as const;
 
 const singlePathCases = [
+  [".agents/skills/grill-me/SKILL.md", ["docs_only"]],
+  [".agents/skills/grilling/agents/openai.yaml", ["docs_only"]],
+  [".agents/skills/pr/CREDITS.md", ["docs_only"]],
+  [".agents/skills/pr/check.sh", all],
+  [".agents/skills/grilling/extra/SKILL.md", all],
+  [".agents/skills/grill-with-docs/SKILL.md", all],
   [".agents/skills/verify-search-fallback/SKILL.md", all],
   [".agents/skills/linear/agents/openai.yaml", all],
   ["docs/research/example-note.md", ["docs_only"]],

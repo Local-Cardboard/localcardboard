@@ -144,6 +144,11 @@ describe("the documents CI skips", { timeout: 60_000 }, () => {
         "AGENTS.md",
         "CLAUDE.md",
         "GLOSSARY.md",
+        ...["grill-me", "grilling", "pr"].flatMap((name) => [
+          `.agents/skills/${name}/SKILL.md`,
+          `.agents/skills/${name}/agents/openai.yaml`,
+        ]),
+        ".agents/skills/pr/CREDITS.md",
         "docs/architecture.md",
         "README.md",
         "SECURITY.md",

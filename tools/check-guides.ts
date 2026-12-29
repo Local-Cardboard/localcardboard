@@ -1,6 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+const SKILLS = ["grill-me", "grilling", "pr"];
+const SKILL_LINK = ".claude/skills";
+const SKILL_LOCK = "skills-lock.json";
+const SKILL_FILES = new Set([
+  SKILL_LINK,
+  SKILL_LOCK,
+  ".agents/skills/pr/CREDITS.md",
+  ...SKILLS.flatMap((name) => [
+    `.agents/skills/${name}/SKILL.md`,
+    `.agents/skills/${name}/agents/openai.yaml`,
+  ]),
+]);
 
 const DISCOVERY =
   /(?:^|\/)(?:docs\/agents|\.(?:agents?|codex|claude|cursor|windsurf|gemini)\/(?:skills|commands|rules)|\.github\/(?:copilot-instructions\.md|instructions|skills|agents)|\.clinerules)(?:\/|$)|(?:^|\/)(?:skills-lock\.json|\.cursorrules|\.windsurfrules|SKILL\.md)$/i;
@@ -100,6 +113,26 @@ function checkLinks(
   }
 }
 
+function checkSkills(files: ReadonlyMap<string, string>, errors: string[]) {
+  if (![...SKILL_FILES].some((file) => files.has(file))) return;
+  for (const file of SKILL_FILES) {
+    if (!files.has(file)) errors.push(`${file} is missing. Restore the tracked file`);
+  }
+  if (files.has(SKILL_LINK) && files.get(SKILL_LINK) !== "../.agents/skills") {
+    errors.push(`${SKILL_LINK} must link to ../.agents/skills`);
+  }
+  const lock = files.get(SKILL_LOCK);
+  if (lock === undefined) return;
+  try {
+    const names = Object.keys(JSON.parse(lock).skills);
+    if (names.length !== SKILLS.length || !SKILLS.every((name) => names.includes(name))) {
+      errors.push(`${SKILL_LOCK} must list exactly ${SKILLS.join(", ")}`);
+    }
+  } catch {
+    errors.push(`${SKILL_LOCK} must contain a JSON skills object`);
+  }
+}
+
 export function checkGuides(files: ReadonlyMap<string, string>): string[] {
   const errors: string[] = [];
   const paths = new Set<string>();
@@ -109,7 +142,7 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
     if (OUTSIDE.test(file)) continue;
     for (let path = file; path !== "."; path = dirname(path)) paths.add(path);
     if (
-      DISCOVERY.test(file) ||
+      (DISCOVERY.test(file) && !SKILL_FILES.has(file)) ||
       (INSTRUCTION.test(file) && file !== "AGENTS.md" && file !== "CLAUDE.md")
     ) {
       errors.push(
@@ -122,6 +155,7 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
     anchors.set(file, headings(prose));
     docs.set(file, linkTargets(file, prose, errors));
   }
+  checkSkills(files, errors);
   for (const required of ["AGENTS.md", "CLAUDE.md"]) {
     if (!docs.has(required)) errors.push(`${required} is missing. Restore the tracked file`);
   }
@@ -147,10 +181,15 @@ if (import.meta.main) {
     if (!file || OUTSIDE.test(file)) continue;
     const stat = lstatSync(file, { throwIfNoEntry: false });
     if (!stat) continue;
-    if (stat.isSymbolicLink() && INSTRUCTION.test(file)) {
+    if (file === SKILL_LINK) {
+      files.set(file, stat.isSymbolicLink() ? readlinkSync(file) : "");
+      continue;
+    }
+    if (!stat.isFile() && (INSTRUCTION.test(file) || SKILL_FILES.has(file))) {
       errors.push(`${file} must be a regular file`);
     }
-    const read = stat.isFile() && file.endsWith(".md") && !DISCOVERY.test(file);
+    const read =
+      stat.isFile() && (SKILL_FILES.has(file) || (file.endsWith(".md") && !DISCOVERY.test(file)));
     files.set(file, read ? readFileSync(file, "utf8") : "");
   }
   errors.push(...checkGuides(files));

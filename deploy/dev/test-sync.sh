@@ -687,7 +687,8 @@ if runs skips; then
 active=$(realpath -e "$root/current")
 served=$(git -C "$active" rev-parse HEAD)
 count=$(wc -l <builds)
-for file in README.md SECURITY.md AGENTS.md CLAUDE.md GLOSSARY.md docs/architecture.md docs/research/Notes_1.md; do
+for file in README.md SECURITY.md AGENTS.md CLAUDE.md GLOSSARY.md docs/architecture.md docs/research/Notes_1.md \
+  .agents/skills/grill-me/SKILL.md .agents/skills/grilling/agents/openai.yaml .agents/skills/pr/CREDITS.md; do
   mkdir -p "api/$(dirname "$file")"
   echo prose >"api/$file"
 done
@@ -733,7 +734,7 @@ deploy_once
 
 for file in bun.lock apps/web/package.json tsconfig.json apps/web/unknown packages/contracts/index.ts \
   docs/api/README.md docs/api/card-trip.ts docs/agents/nested/unknown.md docs/research/run.sh unknown.md \
-  docs/agents/local-dev.md .agents/skills/linear/SKILL.md .agents/skills/linear/check.sh; do
+  docs/agents/local-dev.md .agents/skills/linear/SKILL.md .agents/skills/linear/check.sh .agents/skills/pr/check.sh; do
   mkdir -p "api/$(dirname "$file")"
   echo changed >"api/$file"
   commit "$file"
