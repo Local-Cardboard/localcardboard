@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { availableParallelism, homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 const MAX_LOCAL_JOBS = 8;
 const API_ROOT = resolve(import.meta.dirname, "../..");
@@ -88,11 +88,13 @@ function cargoConfigPaths(apiRoot: string, env: Record<string, string | undefine
 }
 
 function decodeTomlBasicString(raw: string): string {
-  // Handle \UXXXXXXXX (8-hex TOML Unicode scalar) before JSON.parse handles \uXXXX and standard escapes.
-  const normalized = raw.replace(/\\U([0-9a-fA-F]{8})/g, (_, hex: string) => {
-    const code = Number.parseInt(hex, 16);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : "";
-  });
+  // Handle TOML \xHH (2-hex) and \UXXXXXXXX (8-hex) escapes before JSON.parse handles \uXXXX and standard escapes.
+  const normalized = raw
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex: string) => `\\u00${hex}`)
+    .replace(/\\U([0-9a-fA-F]{8})/g, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    });
   try {
     return JSON.parse(normalized) as string;
   } catch {
@@ -567,6 +569,106 @@ function heldBy(holder: ChildProcessWithoutNullStreams): BuildLock {
   return { held: true, release: () => (released ??= release()) };
 }
 
+function hasMessageFormatArg(extraArgs: readonly string[]): boolean {
+  for (const arg of extraArgs) {
+    if (arg === "--") break;
+    if (arg === "--message-format" || arg.startsWith("--message-format=")) return true;
+  }
+  return false;
+}
+
+function isNativeReleaseExecutable(executable: string): boolean {
+  const profileDir = dirname(executable);
+  if (basename(profileDir) !== "release") return false;
+  // Native builds live directly at <target-dir>/release/<bin>, whereas cross-target builds live at
+  // <target-dir>/<triple>/release/<bin> (one directory below <target-dir>/.rustc_info.json).
+  const targetDir = dirname(profileDir);
+  return existsSync(join(targetDir, ".rustc_info.json"));
+}
+
+function spawnCargoForExecutable(
+  args: string[],
+  env: Record<string, string | undefined>,
+  cwd: string,
+): Promise<{ status: number; executable?: string }> {
+  return new Promise((resolveExit) => {
+    const child = spawn("cargo", [...args, "--message-format=json-render-diagnostics"], {
+      cwd,
+      env: env as NodeJS.ProcessEnv,
+      stdio: ["inherit", "pipe", "inherit"],
+    });
+    let stdout = "";
+    let executable: string | undefined;
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+      let newline = stdout.indexOf("\n");
+      while (newline !== -1) {
+        const line = stdout.slice(0, newline).trim();
+        stdout = stdout.slice(newline + 1);
+        newline = stdout.indexOf("\n");
+        if (!line.startsWith("{")) continue;
+        try {
+          const message = JSON.parse(line) as {
+            reason?: string;
+            executable?: string | null;
+            target?: { name?: string; kind?: string[] };
+          };
+          if (
+            message.reason === "compiler-artifact" &&
+            message.target?.name === PACKAGE_NAME &&
+            message.target.kind?.includes("bin") &&
+            typeof message.executable === "string"
+          ) {
+            executable = message.executable;
+          }
+        } catch {
+          // Ignore non-JSON lines.
+        }
+      }
+    });
+    const forward = (signal: NodeJS.Signals) => {
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+    };
+    const onInt = () => forward("SIGINT");
+    const onTerm = () => forward("SIGTERM");
+    process.on("SIGINT", onInt);
+    process.on("SIGTERM", onTerm);
+    const cleanup = () => {
+      process.off("SIGINT", onInt);
+      process.off("SIGTERM", onTerm);
+    };
+    child.on("error", (error) => {
+      cleanup();
+      console.error(`cargo-searchd: ${error.message}`);
+      resolveExit({ status: 1 });
+    });
+    child.on("close", (code, signal) => {
+      cleanup();
+      const tail = stdout.trim();
+      if (tail.startsWith("{")) {
+        try {
+          const message = JSON.parse(tail) as {
+            reason?: string;
+            executable?: string | null;
+            target?: { name?: string; kind?: string[] };
+          };
+          if (
+            message.reason === "compiler-artifact" &&
+            message.target?.name === PACKAGE_NAME &&
+            message.target.kind?.includes("bin") &&
+            typeof message.executable === "string"
+          ) {
+            executable = message.executable;
+          }
+        } catch {
+          // Ignore trailing non-JSON text.
+        }
+      }
+      resolveExit({ status: signal ? 128 : (code ?? 1), executable });
+    });
+  });
+}
+
 function spawnCargo(
   args: string[],
   env: Record<string, string | undefined>,
@@ -718,8 +820,35 @@ export async function runCargo(
       }
     }
 
-    const status = await spawnCargo(baseArgs, effectiveEnv, apiRoot);
+    const inspectConfiguredBinary =
+      subcommand === "build" &&
+      !shouldCopy &&
+      !isTruthyEnv(baseEnv.CI) &&
+      !hasCustomOutputArg(extraArgs) &&
+      !hasMessageFormatArg(extraArgs) &&
+      !hasCustomTargetDir(baseEnv) &&
+      !baseEnv.CARGO_BUILD_TARGET &&
+      (configFlags.hasCustomOutput || inspectCliConfigArgs(extraArgs).hasCustomOutput);
+
+    let status: number;
+    let configuredExecutable: string | undefined;
+    if (inspectConfiguredBinary) {
+      const result = await spawnCargoForExecutable(baseArgs, effectiveEnv, apiRoot);
+      status = result.status;
+      configuredExecutable = result.executable;
+    } else {
+      status = await spawnCargo(baseArgs, effectiveEnv, apiRoot);
+    }
     if (status !== 0) return status;
+
+    if (
+      configuredExecutable &&
+      existsSync(configuredExecutable) &&
+      isNativeReleaseExecutable(configuredExecutable) &&
+      (!existsSync(destination) || realpathSync(configuredExecutable) !== realpathSync(destination))
+    ) {
+      installBinary(configuredExecutable, destination);
+    }
 
     if (usingSharedTarget && markerPath && compiledAfresh) {
       writeFileSync(markerPath, `${currentWorktree}\n`);

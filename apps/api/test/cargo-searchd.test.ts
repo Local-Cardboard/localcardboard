@@ -251,10 +251,11 @@ describe("inspectCargoConfig, configDefinesReleaseProfile and configHasInclude",
     expect(configDefinesReleaseProfile("[profile.dev]\nopt-level = 1\n")).toBe(false);
   });
 
-  it("detects top-level Cargo config includes (including Unicode-escaped keys) and build target overrides", () => {
+  it("detects top-level Cargo config includes (including Unicode/hex-escaped keys) and build target overrides", () => {
     expect(configHasInclude('include = ["extra.toml"]\n')).toBe(true);
     expect(configHasInclude('"incl\\u0075de" = ["extra.toml"]\n')).toBe(true);
     expect(configHasInclude('"incl\\U00000075de" = ["extra.toml"]\n')).toBe(true);
+    expect(configHasInclude('"incl\\x75de" = ["extra.toml"]\n')).toBe(true);
     expect(configHasInclude('include = ["a.toml", { path = "b.toml", optional = true }]\n')).toBe(
       true,
     );
@@ -265,6 +266,7 @@ describe("inspectCargoConfig, configDefinesReleaseProfile and configHasInclude",
     expect(configHasInclude('[alias]\ninclude = "check"\n')).toBe(false);
 
     expect(inspectCargoConfig('[build]\ntarget-dir = "custom"\n').hasCustomOutput).toBe(true);
+    expect(inspectCargoConfig('build."targ\\x65t-dir" = "custom"\n').hasCustomOutput).toBe(true);
     expect(
       inspectCargoConfig('[build]\ntarget = "x86_64-unknown-linux-gnu"\n').hasCustomOutput,
     ).toBe(true);
@@ -879,8 +881,12 @@ describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
     expect(existsSync(fullSharedBin)).toBe(false);
   });
 
-  it("bypasses shared target and fast defaults for build.target-dir in .cargo/config.toml and --config", async () => {
-    const { root, mainWt, cleanEnv, sharedBin, fullSharedBin } = createLinkedWorktrees();
+  it("bypasses shared target and fast defaults for build.target-dir in .cargo/config.toml and --config, while still replacing stale local binaries", async () => {
+    const { root, mainWt, cleanEnv, sharedBin, fullSharedBin, run } = createLinkedWorktrees();
+    const localBin = join(mainWt, "searchd/target/release/lcb-search");
+    mkdirSync(join(mainWt, "searchd/target/release"), { recursive: true });
+    writeFileSync(localBin, "#!/bin/sh\necho stale\n", { mode: 0o755 });
+
     const cliTarget = join(root, "cli-custom-target");
     expect(
       await runCargo("build", ["--config", `build.target-dir=${JSON.stringify(cliTarget)}`], {
@@ -889,9 +895,11 @@ describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
       }),
     ).toBe(0);
     expect(existsSync(join(cliTarget, "release/lcb-search"))).toBe(true);
+    expect(run(mainWt)).toBe("from-other");
     expect(existsSync(sharedBin)).toBe(false);
     expect(existsSync(fullSharedBin)).toBe(false);
 
+    writeFileSync(localBin, "#!/bin/sh\necho stale-again\n", { mode: 0o755 });
     const cfgTarget = join(root, "cfg-custom-target");
     mkdirSync(join(mainWt, ".cargo"), { recursive: true });
     writeFileSync(
@@ -900,6 +908,7 @@ describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
     );
     expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
     expect(existsSync(join(cfgTarget, "release/lcb-search"))).toBe(true);
+    expect(run(mainWt)).toBe("from-other");
     expect(existsSync(sharedBin)).toBe(false);
     expect(existsSync(fullSharedBin)).toBe(false);
   });
