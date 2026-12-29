@@ -40,20 +40,18 @@ run_in_slot() {
 if [ "$count" = 1 ]; then
   exec 9>"$slots-1.lock"
   if ! flock -n 9; then
-    echo "Waiting for one of 1 heavy slots ($slots-*.lock)" >&2
-    lock_pid=""
     # shellcheck disable=SC2329 # Invoked via signal traps.
     stop_wait() {
-      [ -n "$lock_pid" ] && kill "$lock_pid" 2>/dev/null || :
-      [ -n "$lock_pid" ] && wait "$lock_pid" 2>/dev/null || :
+      [ -n "${!-}" ] && kill "$!" 2>/dev/null || :
+      [ -n "${!-}" ] && wait "$!" 2>/dev/null || :
       exit "$1"
     }
     trap 'stop_wait 129' HUP
     trap 'stop_wait 130' INT
     trap 'stop_wait 143' TERM
     flock 9 </dev/null &
-    lock_pid=$!
-    wait "$lock_pid"
+    echo "Waiting for one of 1 heavy slots ($slots-*.lock)" >&2
+    wait "$!"
     trap - HUP INT TERM
   fi
   run_in_slot 1 "$@"
