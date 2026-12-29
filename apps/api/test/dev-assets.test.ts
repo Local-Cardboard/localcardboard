@@ -236,7 +236,7 @@ function webpResponse(bytes: Buffer): Response {
 }
 
 describe("dev card asset server", () => {
-  it("answers / and /health and rejects non-GET/HEAD methods", async () => {
+  it("answers / and /health", async () => {
     const handle = makeHandler();
 
     const health = await handle(new Request("http://127.0.0.1:3011/health"));
@@ -251,9 +251,6 @@ describe("dev card asset server", () => {
     const head = await handle(new Request("http://127.0.0.1:3011/health", { method: "HEAD" }));
     expect(head.status).toBe(200);
     expect(await head.text()).toBe("");
-
-    const post = await handle(new Request("http://127.0.0.1:3011/printings", { method: "POST" }));
-    expect(post.status).toBe(405);
   });
 
   it("looks up a printing by id, set+number, name, and search query with MTGJSON market prices", async () => {
@@ -905,18 +902,20 @@ describe("dev card asset server", () => {
     }
   });
 
-  it("answers TRACE with 405 and a path that starts with // with 404 over real HTTP", async () => {
+  it("answers TRACE and POST with 405 and a path that starts with // with 404 over real HTTP", async () => {
     const server = createDevAssetsServer(makeHandler()).listen(0, "127.0.0.1");
     await once(server, "listening");
     const { port } = server.address() as AddressInfo;
     try {
       const answers = [
         await sendRaw(port, "TRACE", "/health"),
+        await sendRaw(port, "POST", "/printings"),
         await sendRaw(port, "GET", "//printings?name=Shock"),
         await sendRaw(port, "GET", "//:::"),
         await sendRaw(port, "GET", "/health"),
       ];
       expect(answers).toEqual([
+        { status: 405, body: { error: "only GET and HEAD are allowed" } },
         { status: 405, body: { error: "only GET and HEAD are allowed" } },
         { status: 404, body: { error: "not found" } },
         { status: 404, body: { error: "not found" } },

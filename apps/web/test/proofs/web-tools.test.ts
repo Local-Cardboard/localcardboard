@@ -13,7 +13,6 @@ import { createElement } from "react";
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadCard } from "../../app/card-details/load";
-import { sampleCard } from "../../app/card-details/samples";
 import { CardLink } from "../../components/ui/card-modal/card-link";
 import {
   type CardDetails,
@@ -34,20 +33,10 @@ import {
   type Sort,
   summary,
 } from "../../components/ui/card-modal/listings";
-import { draw, found, gone, openCard } from "../tiny-browser";
+import { cardProps, sampleDetails } from "../card";
+import { draw, found, gone, line, openCard } from "../tiny-browser";
 
 const full = process.env.LCB_PROOFS === "full";
-
-const line = (details: Partial<StockLine>): StockLine => ({
-  finish: "nonfoil",
-  condition: "near_mint",
-  language: "en",
-  inStock: true,
-  quantity: 1,
-  shopPrice: null,
-  lastUpdated: "2026-12-01T00:00:00.000Z",
-  ...details,
-});
 
 /** What the modal's parts read, for these props. */
 function read(props: CardModalProps & { details: CardDetails }) {
@@ -229,7 +218,7 @@ describe("a player's way back from a card", () => {
         const pushState = (next: unknown, _: string, url: string) =>
           add({ address: new URL(url, SITE).href, state: { ...marked, ...(next as object) } });
         vi.stubGlobal("history", { pushState });
-        link.props.onClick!({ preventDefault() {} } as never);
+        link.props.onClick!({ preventDefault() {}, button: 0 } as never);
         vi.unstubAllGlobals();
       }
       return moves;
@@ -302,9 +291,7 @@ describe("a printing's faces", () => {
   // Every printing of up to 5 faces with no picture, one, or two of which the first is face 0's.
   // Nothing checks that Scryfall sends no third picture. A card has two sides, so it can't.
   it("are each shown once across the sides a player can turn to", async () => {
-    const sample = sampleCard("bolt");
-    if (sample.status !== "found") throw new Error("The sample is missing");
-    const { details } = sample;
+    const details = sampleDetails("bolt");
     let card: ReturnType<typeof useCardFace> | undefined;
     const Read = () => {
       card = useCardFace();
@@ -323,14 +310,7 @@ describe("a printing's faces", () => {
         const faces = all as unknown as CardFound["faces"];
         const drawn = await draw(
           createElement(CardProvider, {
-            details: { ...details, printing, faces },
-            printing: printing.scryfallId,
-            printings: [],
-            status: "ready",
-            link: "/",
-            onRetry() {},
-            onPrintingChange() {},
-            onClose() {},
+            ...cardProps({ ...details, printing, faces, printings: [] }),
             children: createElement(Read),
           }),
         );

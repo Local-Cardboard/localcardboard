@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { isDistance, isOnEarth, type Area } from "@/db/geography";
+import { assertArea, type Area } from "@/db/geography";
 import { AbortedError, isTimedOut, readsBefore, type Db } from "@/db/query";
 import { countedShopsJson, readCountedShops, type FoundShop } from "@/db/shops";
 import { deckStockJson, stockArrivals, type NoStockYet } from "@/db/stock";
@@ -57,13 +57,7 @@ export async function checkDeck(
     signal,
   }: DeckCheckOptions = {},
 ): Promise<DeckCheck> {
-  if (area && !isOnEarth(area.place)) {
-    const { lat, lng } = area.place;
-    throw new RangeError(`a search area around ${lat},${lng} isn't on the earth`);
-  }
-  if (area && !isDistance(area.miles)) {
-    throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
-  }
+  if (area) assertArea(area);
   if (signal?.aborted) throw new AbortedError();
 
   const deadline = performance.now() + timeLimitMs;
@@ -142,9 +136,6 @@ function shopsBefore(shops: FoundShop[], leftOut: string | null): FoundShop[] {
   if (leftOut === null) return shops;
   return shops.slice(
     0,
-    Math.max(
-      0,
-      shops.findIndex(({ slug }) => slug === leftOut),
-    ),
+    shops.findIndex(({ slug }) => slug === leftOut),
   );
 }

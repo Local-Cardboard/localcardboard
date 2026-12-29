@@ -205,6 +205,16 @@ export function getDb(name: PoolName = "main"): Db {
   return db;
 }
 
+// Runs a command's work on "main", then ends its connections so the process can exit.
+export async function withDb<T>(work: (db: PgDb) => Promise<T>): Promise<T> {
+  const db = getDb();
+  try {
+    return await work(db);
+  } finally {
+    await db.$client.end();
+  }
+}
+
 // Where a lookup on this pool reads the published generation. Tests and tools bring their own.
 export function publicationDb(db: PgDb): PgDb {
   const lookups = (["search", "longSearch", "suggest"] as const).some(

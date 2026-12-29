@@ -170,6 +170,7 @@ fn oracle_text_strat() -> impl Strategy<Value = String> {
         Just("1/1 white Soldier token, becomes 1/1"),
         Just("2/2 bear and 3/3 beast"),
         Just("whenever a player draws, draw"),
+        Just("two cards are drawn"),
         Just("e\u{301}add x\u{200d}draw"),
         Just("abracadabra aaa bbb zzz"),
         Just(""),
@@ -1319,6 +1320,8 @@ proptest! {
             r"(?in)([a-z])\1{2}",
             r"(?n)([a-z])\1\1",
             r"(?in)(add|draw).*\1",
+            r"(?in)\ydraw\y|draw",
+            r"(?in)\ydraw\y|draw.",
         ];
 
         for pat in patterns {

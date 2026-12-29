@@ -696,10 +696,11 @@ function scoreFuzzy(
             const canSoundNear =
               canSoundEqual && fullCost > 120 && qw.length >= 4 && cw.length >= 4;
             if (canSoundEqual || canSoundNear) {
-              const cSound = (cSounds[cj] ??= {
-                sound: magicPhonetic(cw),
-                mask: alphaMask(magicPhonetic(cw)),
-              });
+              let cSound = cSounds[cj];
+              if (!cSound) {
+                const sound = magicPhonetic(cw);
+                cSound = cSounds[cj] = { sound, mask: alphaMask(sound) };
+              }
               if (canSoundEqual && qSoundText === cSound.sound) {
                 soundExact = true;
                 if (fullCost >= NOT_WITHIN) fullCost = distances(qw, cw).full + britishCost;
@@ -1112,7 +1113,7 @@ function finish(ranking: Ranking, { placed, litFaces }: Deduped, fuzzy: Placed[]
     previous = wire;
     names.push({ name: row.name, face: row.face, cardKey: row.cardKey, tier: WIRE_TIERS[wire]! });
   }
-  const readKeys = every ? poolKeys(candidates, [...kept, ...placed, ...fuzzy]) : [];
+  const readKeys = every ? poolKeys(candidates, [...placed, ...fuzzy]) : [];
   return { syntax: false, names, confident, readKeys };
 }
 

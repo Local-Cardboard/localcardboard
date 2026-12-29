@@ -162,6 +162,15 @@ function Picture({
   );
 }
 
+interface PrintingOption {
+  printing: ModalPrinting;
+  name: string;
+  selected: boolean;
+  position?: number;
+  total?: number;
+  onSelect: (id: string) => void;
+}
+
 /** One way to choose a printing. The arrow keys move between them. */
 function Choice({
   printing: one,
@@ -172,16 +181,7 @@ function Choice({
   onSelect,
   className,
   children,
-}: {
-  printing: ModalPrinting;
-  name: string;
-  selected: boolean;
-  position?: number;
-  total?: number;
-  onSelect: (id: string) => void;
-  className: string;
-  children: ReactNode;
-}) {
+}: PrintingOption & { className: string; children: ReactNode }) {
   return (
     <label data-selected={selected || undefined} className={className}>
       <input
@@ -234,13 +234,7 @@ const Slide = memo(function Slide({
   onSelect,
   isDrawn,
   onDrawn,
-}: {
-  printing: ModalPrinting;
-  name: string;
-  selected: boolean;
-  position?: number;
-  total?: number;
-  onSelect: (id: string) => void;
+}: PrintingOption & {
   isDrawn: (src: string) => boolean;
   onDrawn: (src: string) => void;
 }) {
@@ -281,14 +275,7 @@ const PrintingRow = memo(function PrintingRow({
   position,
   total,
   onSelect,
-}: {
-  printing: ModalPrinting;
-  name: string;
-  selected: boolean;
-  position?: number;
-  total?: number;
-  onSelect: (id: string) => void;
-}) {
+}: PrintingOption) {
   return (
     <Choice
       printing={printing}

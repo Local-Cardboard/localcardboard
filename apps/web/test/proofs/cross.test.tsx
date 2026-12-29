@@ -2,10 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadCard } from "../../app/card-details/load";
-import { sampleCard } from "../../app/card-details/samples";
 import KitchenSink from "../../app/kitchen-sink/page";
 import { CardProvider } from "../../components/ui/card-modal/context";
 import { Shops } from "../../components/ui/card-modal/shops";
+import { cardProps, sampleDetails } from "../card";
 
 // Claim: the website waits for the player API's own answer, asks for page sizes it takes,
 // sends one plain visit for each click on a shop, and never shows players the kitchen sink.
@@ -89,24 +89,13 @@ describe("the card details", () => {
 describe("a click on a shop", () => {
   it("is one plain link, so nothing visits it first", () => {
     vi.stubGlobal("localStorage", { getItem: () => null });
-    const sample = sampleCard("bolt");
-    if (sample.status !== "found") throw new Error("The sample is missing");
-    const { details } = sample;
+    const details = sampleDetails("bolt");
     const shops = details.shops.map((shop) => ({
       ...shop,
       goPath: `https://api.test/api/go?shop=${shop.slug}`,
     }));
     const html = renderToStaticMarkup(
-      <CardProvider
-        details={{ ...details, shops }}
-        printings={details.printings}
-        printing={details.printing.scryfallId}
-        status="ready"
-        link="/"
-        onRetry={() => {}}
-        onPrintingChange={() => {}}
-        onClose={() => {}}
-      >
+      <CardProvider {...cardProps({ ...details, shops })}>
         <Shops />
       </CardProvider>,
     );

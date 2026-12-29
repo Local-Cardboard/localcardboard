@@ -1390,7 +1390,7 @@ describe("importTagFiles (npm run import:tags: both files, each its own run)", (
     });
   });
 
-  it("fast-path tag parser rejects byte-limit and structural edge cases identically to Zod", async () => {
+  it("skips a tag with a text over its byte limit or a field of the wrong type", async () => {
     const longText = "€".repeat(267); // 801 UTF-8 bytes (> 800)
     const oddCases = [
       changedTagLine(tagIds.elwing, { slug: longText }),

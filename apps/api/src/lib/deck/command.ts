@@ -2,14 +2,20 @@ import { readFileSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { getDb } from "@/db/client";
+import { withDb } from "@/db/client";
 import type { Db } from "@/db/query";
 import type { FoundShop } from "@/db/shops";
 import { madeUpShops } from "@/db/stock";
 import type { WrittenCard } from "@/db/written-cards";
 import { readArea } from "@/lib/command-args";
 import { checkDeck } from "@/lib/deck/check";
-import { PRINTING_MODES, type NeedCover, type ShopCover, type TakenLine } from "@/lib/deck/cover";
+import {
+  grouped,
+  PRINTING_MODES,
+  type NeedCover,
+  type ShopCover,
+  type TakenLine,
+} from "@/lib/deck/cover";
 import {
   includedSections,
   OPTIONAL_SECTIONS,
@@ -21,6 +27,7 @@ import {
 import { readPastedDeck } from "@/lib/deck/read-paste";
 import { errorMessage } from "@/lib/error-message";
 import type { LoopbackEndpoint } from "@/lib/http-client/moxfield";
+import { moneyFromCents } from "@/lib/money";
 import { getMoxfieldDeck } from "@/lib/moxfield/deck";
 import { moxfieldSaves } from "@/lib/moxfield/gate";
 import { readMoxfieldDeck } from "@/lib/moxfield/read-deck";
@@ -82,7 +89,7 @@ function describe(
     (entry) => sections.has(entry.section) && !basicLands.has(entry),
   );
   lines.push(`Counted: ${copies(counted)} in ${entries(counted)}`);
-  for (const [section, sectionEntries] of bySection(counted)) {
+  for (const [section, sectionEntries] of grouped(counted, ({ section }) => section)) {
     lines.push(`${section}: ${copies(sectionEntries)} in ${entries(sectionEntries)}`);
     for (const entry of sectionEntries) lines.push(`  ${describeEntry(entry)}${noteOf(entry)}`);
   }
@@ -92,21 +99,11 @@ function describe(
     for (const entry of lands) lines.push(`  ${describeEntry(entry)}${noteOf(entry)}`);
   }
   const notCounted = deck.entries.filter(({ section }) => !sections.has(section));
-  for (const [section, sectionEntries] of bySection(notCounted)) {
+  for (const [section, sectionEntries] of grouped(notCounted, ({ section }) => section)) {
     lines.push(`Not counted: ${section}, ${copies(sectionEntries)}; add --include ${section}`);
   }
   for (const { label, detail } of deck.leftOut) lines.push(`Left out: ${label}, ${detail}`);
   return lines;
-}
-
-function bySection(deckEntries: DeckEntry[]): Map<DeckSection, DeckEntry[]> {
-  const sections = new Map<DeckSection, DeckEntry[]>();
-  for (const entry of deckEntries) {
-    const sectionEntries = sections.get(entry.section) ?? [];
-    sectionEntries.push(entry);
-    sections.set(entry.section, sectionEntries);
-  }
-  return sections;
 }
 
 function describeEntry({ quantity, name, setCode, collectorNumber, finish, lang }: DeckEntry) {
@@ -161,7 +158,7 @@ function describeShop(
   const { shop, covered, pricedSubtotalCents, unpricedCopies, mayHaveMore } = cover;
   const notes = [
     `${covered} of ${copyCount(counted)}`,
-    covered > unpricedCopies ? dollars(pricedSubtotalCents) : undefined,
+    covered > unpricedCopies ? `$${moneyFromCents(pricedSubtotalCents)}` : undefined,
     unpricedCopies > 0 ? `${copyCount(unpricedCopies)} with no shop price` : undefined,
     mayHaveMore ? "may have more" : undefined,
     shop.distanceMiles === undefined ? undefined : `${shop.distanceMiles.toFixed(1)} mi`,
@@ -183,7 +180,7 @@ function describeShop(
 function describeTaken(line: TakenLine): string {
   const { copies, setCode, collectorNumber, finish, condition, lang, shopPriceCents } = line;
   const price =
-    shopPriceCents === null ? "no shop price" : `${dollars(BigInt(shopPriceCents))} each`;
+    shopPriceCents === null ? "no shop price" : `$${moneyFromCents(shopPriceCents)} each`;
   const updated = `last updated ${line.lastUpdated.toISOString()}`;
   const mark = line.madeUp ? ", made-up stock" : "";
   return `      ${copies} of ${setCode} ${collectorNumber}, ${finish}, ${condition}, ${lang}, ${price}, ${updated}${mark}`;
@@ -192,10 +189,6 @@ function describeTaken(line: TakenLine): string {
 function describeShort({ need, covered, mayHaveMore }: NeedCover): string {
   const of = covered > 0 ? `${need.entry.quantity - covered} of ` : "";
   return `${of}${describeEntry(need.entry)}${mayHaveMore ? " (may have more)" : ""}`;
-}
-
-function dollars(cents: bigint): string {
-  return `$${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
 }
 
 interface DeckIo {
@@ -294,14 +287,7 @@ export async function runDeckCommand(
 if (import.meta.main) {
   try {
     await runDeckCommand(process.argv.slice(2), {
-      async withDb(work) {
-        const db = getDb();
-        try {
-          return await work(db);
-        } finally {
-          await db.$client.end();
-        }
-      },
+      withDb,
       readStdin: () => text(process.stdin),
       print: (lines) => console.log(lines),
     });

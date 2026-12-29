@@ -346,9 +346,8 @@ export function marketPriceMeetsJoin(
 export function printingMarketPriceMeetsJoin(
   printing: PrintingFinishes,
   test: (price: SQL) => SQL,
-  finishes: readonly Finish[] = PRINTING_PRICE_ORDER,
 ): SQL {
-  const { table, price } = groupedMarketPrice(printing, { finishes });
+  const { table, price } = groupedMarketPrice(printing, {});
   return sql`EXISTS (SELECT 1 FROM ${table}
     WHERE market.scryfall_id = ${printing.scryfallId} AND ${test(price)})`;
 }

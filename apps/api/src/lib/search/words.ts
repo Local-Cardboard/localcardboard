@@ -17,15 +17,13 @@ import {
 } from "./stats";
 import type { Comparison, SyntaxTerm, Term } from "./reader";
 
-type WordKind = "printing" | "display-option";
-
 export type Treatment =
   | { kind: "searched" }
   | { kind: "no-data" | "unknown" | "invalid" | "replaced"; reason: string };
 
 export interface ValueSpec {
   aliases?: string[];
-  kind?: WordKind;
+  kind?: "display-option";
   noData?: string;
   built?: boolean;
 }
@@ -451,8 +449,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
   year: { built: true, comparesNumbers: true },
   date: { built: true, valueProblem: dateProblem },
 
-  // Who drew a printing and how it looks (#41, built in three parts from #78). Artists
-  // (#78): Scryfall ignores artists:abc.
+  // Artists (#78): Scryfall ignores artists:abc.
   a: { aliases: ["artist"], built: true, comparisons: EQUALS, dropsFromName: true },
   artists: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   wm: {
@@ -476,8 +473,7 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     comparisons: EQUALS,
     dropsFromName: true,
   },
-  // A card's printing history (#42, built in parts from #123). Print counts (#123):
-  // Scryfall ignores prints:abc ("Unknown keyword “prints”"; Nov 2, 2026).
+  // Print counts (#123): Scryfall ignores prints:abc ("Unknown keyword “prints”"; Nov 2, 2026).
   prints: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   sets: { built: true, comparesNumbers: true, valueProblem: numberProblem },
   paperprints: { built: true, comparesNumbers: true, valueProblem: numberProblem },
@@ -521,7 +517,6 @@ export const searchWords: Readonly<Record<string, WordSpec>> = {
     takesQuotes: false,
     dropsFromValue: UNDERSCORES_AND_LONE_HYPHENS,
   },
-  // Tags
   // Art tags (#118): Scryfall ignores a pattern ("Unknown regular expression keyword “art”"; Nov 2, 2026).
   art: {
     aliases: ["atag", "arttag"],
