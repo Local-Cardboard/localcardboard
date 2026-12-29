@@ -51,6 +51,14 @@ const area = { place: "36.154,-95.9928", miles: "10" };
 const cheap = { shop, scryfallId: older, shopPrice: "1.23" };
 let database: TestDatabase;
 
+const artTag = (
+  id: string,
+  slug: string,
+  label: string,
+  illustration_id: string,
+  aliases: string[] = [],
+) => changedTagLine(tagIds.zircon, { id, slug, label, aliases, taggings: [{ illustration_id }] });
+
 beforeAll(async () => {
   database = await openTestDatabase();
   await resetScryfall(database);
@@ -484,28 +492,8 @@ it("keeps tag names and child links current for search and price checks across t
   const sundialA = "00000000-0000-4000-8000-000000000201";
   const sundialB = "00000000-0000-4000-8000-000000000202";
   const sharedTags = [
-    JSON.stringify({
-      object: "tag",
-      id: sundialA,
-      slug: "sundial",
-      label: "sundial",
-      type: "illustration",
-      aliases: [],
-      parent_ids: [],
-      child_ids: [],
-      taggings: [{ illustration_id: art30 }],
-    }),
-    JSON.stringify({
-      object: "tag",
-      id: sundialB,
-      slug: "sun-dial",
-      label: "Sun Dial",
-      type: "illustration",
-      aliases: ["kolaghan's clan"],
-      parent_ids: [],
-      child_ids: [],
-      taggings: [{ illustration_id: art30 }],
-    }),
+    artTag(sundialA, "sundial", "sundial", art30),
+    artTag(sundialB, "sun-dial", "Sun Dial", art30, ["kolaghan's clan"]),
   ];
   const withChanges = (
     changes: Record<string, Record<string, unknown>>,
@@ -686,28 +674,8 @@ it("honours hidden tags in price checks, including hidden parents and shared nam
         }
         return line;
       }),
-      JSON.stringify({
-        object: "tag",
-        id: sundialA,
-        slug: "sundial",
-        label: "sundial",
-        type: "illustration",
-        aliases: [],
-        parent_ids: [],
-        child_ids: [],
-        taggings: [{ illustration_id: defaultArt }],
-      }),
-      JSON.stringify({
-        object: "tag",
-        id: sundialB,
-        slug: "sun-dial",
-        label: "Sun Dial",
-        type: "illustration",
-        aliases: [],
-        parent_ids: [],
-        child_ids: [],
-        taggings: [{ illustration_id: art30 }],
-      }),
+      artTag(sundialA, "sundial", "sundial", defaultArt),
+      artTag(sundialB, "sun-dial", "Sun Dial", art30),
     ],
   });
   const client = createHttpClient({ fetch: fake.fetch, sleep: async () => {} });

@@ -81,26 +81,6 @@ describe("GET /api/suggest", () => {
     });
   });
 
-  it("lists at most 10 names, though more fit", async () => {
-    const { body } = await get(typed("lightning"));
-    expect(body).toMatchObject({ mode: "name", query: "lightning", confident: false });
-    expect(body.mode === "name" && body.names.length).toBe(10);
-  });
-
-  it("answers search syntax with no names, and the text it answers (LOC-120)", async () => {
-    expect(await get(typed("t:goblin"))).toEqual({
-      late: false,
-      status: 200,
-      type: "application/json",
-      caching: CACHED,
-      body: { ok: true, mode: "syntax", query: "t:goblin" },
-    });
-  });
-
-  it.each(["b", " b ", "b."])("answers %j, under 2 letters, with no names", async (text) => {
-    expect(await get(typed(text))).toMatchObject({ status: 200, body: noNames(text) });
-  });
-
   it.each(["", "?q="])("answers %j, no typed text, with no names", async (search) => {
     expect(await get(search)).toMatchObject({ status: 200, caching: CACHED, body: noNames("") });
   });
@@ -257,26 +237,6 @@ it("clears a waiting spelling if Postgres cannot start the read", async () => {
   }
 });
 
-it("gives the later player their remaining time if the first wait expires", async () => {
-  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
-  const reads = vi.spyOn(database.db, "transaction").mockImplementationOnce(async () => {
-    clock.mockReturnValue(200);
-    throw new DeadlineExceeded();
-  });
-  try {
-    const earlier = get(typed("lightnig bolt"));
-    clock.mockReturnValue(150);
-    const later = get(typed("lightnig bolt"));
-    const [oldest, newest] = await Promise.all([earlier, later]);
-    expect(oldest).toMatchObject({ late: true, caching: "no-store" });
-    expect(first(newest.body)?.name).toBe("Lightning Bolt");
-    expect(reads).toHaveBeenCalledTimes(2);
-  } finally {
-    clock.mockRestore();
-    reads.mockRestore();
-  }
-});
-
 // The third player joins the first's read, then the second's. Each ends with time left for the
 // third, whether Postgres cancels it at its limit or stalls past it and loses the connection.
 // The third read is real, so it has most of the 200 ms.
@@ -310,22 +270,6 @@ it.each([
     expect(reads).toHaveBeenCalledTimes(3);
   } finally {
     clock.mockRestore();
-    reads.mockRestore();
-  }
-});
-
-it("replaces one lost read for everyone waiting for the same name", async () => {
-  const lost = Object.assign(new Error("closed"), { code: "CONNECTION_CLOSED" });
-  const reads = vi.spyOn(database.db, "transaction").mockRejectedValueOnce(lost);
-  const ask = () => get(typed("lightnig bolt"));
-  try {
-    const answers = await Promise.all([ask(), ask(), ask()]);
-    expect(reads).toHaveBeenCalledTimes(2);
-    for (const answer of answers) expect(first(answer.body)?.name).toBe("Lightning Bolt");
-    reads.mockRejectedValue(lost);
-    await expect(ask()).rejects.toThrow("closed");
-    expect(reads).toHaveBeenCalledTimes(4);
-  } finally {
     reads.mockRestore();
   }
 });

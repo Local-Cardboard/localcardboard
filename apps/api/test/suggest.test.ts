@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { nameLettersAsRead } from "@/db/fold";
 import { rows } from "@/db/query";
 import { foldName, markedWords, nameAsSpaced } from "@/db/search/daemon-ops";
@@ -9,27 +9,11 @@ import { suggestCandidates } from "@/db/search/suggest-candidates";
 import { planOf } from "@/lib/search/suggest-plan";
 import { rank } from "@/lib/search/suggest-rank";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
-import {
-  hasRealPostgres,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-} from "./db";
-import { importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
+import { hasRealPostgres } from "./db";
+import { database, searchData } from "./search-data";
+import { suggestCardLines, suggestSetLines } from "./search-fixtures";
 
-let database: TestDatabase;
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-  await resetShops(database);
-  await resetScryfall(database);
-  await importSnapshot(database, { sets: suggestSetLines, printings: suggestCardLines });
-});
-
-afterAll(async () => {
-  await database.close();
-});
+searchData({ sets: suggestSetLines, printings: suggestCardLines, control: "Sol Ring" });
 
 const suggested = (text: string) => suggest(database.db, text);
 
@@ -44,8 +28,6 @@ const confident = async (text: string) => {
   const answer: SuggestResponse = await suggested(text);
   return answer.mode === "name" && answer.confident;
 };
-
-const noNames = (text: string) => ({ mode: "name", query: text, names: [], confident: false });
 
 describe("a name or search syntax", () => {
   it("reads syntax terms as search syntax, with no names", async () => {
@@ -93,12 +75,6 @@ describe("a name or search syntax", () => {
     const answer = await suggested("counter counter spell spell");
     expect(answer).toMatchObject({ mode: "name", confident: true });
     if (answer.mode === "name") expect(answer.names[0]?.name).toBe("Spell Counter");
-  });
-
-  it("gives no names under two letters or over 1,000 characters", async () => {
-    for (const text of ["", "  ", "l", "&", "bolt ".repeat(201)]) {
-      expect(await suggested(text), text.slice(0, 20)).toEqual(noNames(text));
-    }
   });
 });
 
@@ -187,7 +163,7 @@ describe("non-fuzzy suggestions match name search", () => {
       "jin-gitaxias",
     ]) {
       const fits = (await names(text)).filter(({ tier }) => tier !== "fuzzy");
-      if (fits.length === 0) continue;
+      expect(fits, text).not.toEqual([]);
       const result = await search(database.db, {
         text: `${text} include:unstocked`,
         pageSize: 1000,

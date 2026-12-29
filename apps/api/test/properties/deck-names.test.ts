@@ -328,7 +328,7 @@ describe("a name matching drops whole", () => {
           );
         });
       }),
-      { ...runs(20), examples: [["_____", ["______"]]] },
+      { ...runs(20), examples: [["_____", ["______", "…"]]] },
     );
   });
 });
@@ -360,6 +360,11 @@ describe("a deck's entries together", () => {
     {
       written: { name: "The Superlatorium", section: "attractions", setCode: "ZZZ" },
       found: "name The Superlatorium",
+      looksUp: "alias",
+    },
+    {
+      written: { name: "The Superlatorium", section: "attractions", setCode: "nope" },
+      found: "several",
       looksUp: "alias",
     },
     {
