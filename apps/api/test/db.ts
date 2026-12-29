@@ -55,7 +55,7 @@ export async function openTestDatabase(): Promise<TestDatabase> {
 }
 
 // Worker databases are cloned from an already-migrated template in globalSetup, so
-// openTestDatabase skips re-reading and hashing all 83 migration files on every test file.
+// openTestDatabase skips re-reading and hashing every migration on each test file.
 const migratedUrls = new Set<string>();
 
 export function markDatabaseMigrated(url: string): void {
@@ -93,9 +93,7 @@ function getSharedPgliteSlot(): SharedPgliteSlot {
 }
 
 export async function resetSharedPglite(): Promise<void> {
-  const store = globalThis as Record<symbol, SharedPgliteSlot | undefined>;
-  const slot = store[SHARED_PGLITE_KEY];
-  if (!slot) return;
+  const slot = getSharedPgliteSlot();
   const previous = slot.instance;
   slot.instance = undefined;
   slot.state = "idle";
@@ -148,14 +146,11 @@ async function releaseSharedPglite(slot: SharedPgliteSlot, shared: SharedPglite)
         await shared.db.execute(sql`DROP TABLE IF EXISTS public.${sql.identifier(table)} CASCADE`);
       }
     }
-    const toTruncate = [...shared.baselineTables];
-    if (toTruncate.length > 0) {
-      const list = sql.join(
-        toTruncate.map((name) => sql`public.${sql.identifier(name)}`),
-        sql`, `,
-      );
-      await shared.db.execute(sql`TRUNCATE ${list} RESTART IDENTITY CASCADE`);
-    }
+    const list = sql.join(
+      [...shared.baselineTables].map((name) => sql`public.${sql.identifier(name)}`),
+      sql`, `,
+    );
+    await shared.db.execute(sql`TRUNCATE ${list} RESTART IDENTITY CASCADE`);
     for (const view of shared.baselineMatviews) {
       await shared.db.execute(sql`REFRESH MATERIALIZED VIEW public.${sql.identifier(view)}`);
     }
@@ -167,6 +162,10 @@ async function releaseSharedPglite(slot: SharedPgliteSlot, shared: SharedPglite)
     }
     await shared.client.close().catch(() => {});
   }
+}
+
+function pgliteHandle(db: Db & ImportDb, close: () => Promise<void>): TestDatabase {
+  return { backend: "pglite", db, rows: (query) => rows(db, query), close };
 }
 
 async function connectTestDatabase(): Promise<TestDatabase> {
@@ -203,12 +202,7 @@ async function connectTestDatabase(): Promise<TestDatabase> {
       };
       slot.instance = shared;
       slot.state = "inUse";
-      return {
-        backend: "pglite",
-        db: shared.db,
-        rows: (query) => rows(shared.db, query),
-        close: () => releaseSharedPglite(slot, shared),
-      };
+      return pgliteHandle(shared.db, () => releaseSharedPglite(slot, shared));
     } catch (error) {
       slot.state = "idle";
       await booted?.client.close().catch(() => {});
@@ -219,21 +213,11 @@ async function connectTestDatabase(): Promise<TestDatabase> {
   if (slot.state === "idle" && slot.instance) {
     const shared = slot.instance;
     slot.state = "inUse";
-    return {
-      backend: "pglite",
-      db: shared.db,
-      rows: (query) => rows(shared.db, query),
-      close: () => releaseSharedPglite(slot, shared),
-    };
+    return pgliteHandle(shared.db, () => releaseSharedPglite(slot, shared));
   }
 
   const dedicated = await bootPglite();
-  return {
-    backend: "pglite",
-    db: dedicated.db,
-    rows: (query) => rows(dedicated.db, query),
-    close: () => dedicated.client.close(),
-  };
+  return pgliteHandle(dedicated.db, () => dedicated.client.close());
 }
 
 export const hasRealPostgres = Boolean(process.env.DATABASE_URL);

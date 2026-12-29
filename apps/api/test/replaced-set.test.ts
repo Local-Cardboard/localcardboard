@@ -5,7 +5,8 @@ import { suggest } from "@/db/search/suggest";
 import { findWrittenCards } from "@/db/written-cards";
 import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { resetScryfall } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { cardNames } from "./search-data";
 import {
   fakeScryfall,
@@ -62,10 +63,9 @@ const digital = { ...emitter, collector_number: "5", digital: true, games: ["are
 const emitterDigital = inTrek(8, oldTrek.id, digital);
 const stillListed = [bannerOld, relicPromo, pennantOld, emitterPaper, emitterDigital];
 
-let database: TestDatabase;
+const database = withTestDatabase();
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetScryfall(database);
   const fake = fakeScryfall({
     sets: [...others, oldTrek],
@@ -84,10 +84,6 @@ beforeAll(async () => {
     updatedAt: nextDay.toISOString().replace("Z", "+00:00"),
   });
   await load();
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 async function found(text: string) {

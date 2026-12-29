@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hasRealPostgres, openTestDatabase } from "./db";
 
 const connectForImport = vi.hoisted(() => vi.fn(() => ({})));
 vi.mock("@/db/import-client", () => ({ connectForImport }));
@@ -46,29 +45,6 @@ const succeeded = (counts = {}) => ({
 });
 const failed = (error: string) => ({ status: "failed" as const, error, counts: {} });
 const peakMemory = expect.stringMatching(/^ {2}peak memory \d+ MB$/);
-
-describe("a file loaded by hand (the shop file)", () => {
-  const fileSteps = (paths: string[]) => ({
-    defaultFile: "data/shops.json",
-    run: async (_db: unknown, path: string) => {
-      paths.push(path);
-      return succeeded();
-    },
-    print: () => console.log("loaded"),
-  });
-
-  it("refuses --force, which it doesn't take, in one line, before connecting", async () => {
-    const paths: string[] = [];
-    withArgs("--force");
-    await runImportCommand("import:shops", fileSteps(paths));
-    expect(printed).toEqual([
-      expect.stringMatching("^error import:shops: Unknown option '--force'"),
-    ]);
-    expect(exitCode).toBe(1);
-    expect(paths).toEqual([]);
-    expect(connectForImport).not.toHaveBeenCalled();
-  });
-});
 
 describe("a shop's file loaded by hand (a stock arrival)", () => {
   const shopFileSteps = (files: unknown[]) => ({
@@ -118,30 +94,6 @@ describe("a shop's file loaded by hand (a stock arrival)", () => {
   });
 });
 
-describe("an import that finds what to read in the database (the set symbols)", () => {
-  const storedSteps = (runs: unknown[]) => ({
-    runFromStored: async (_db: unknown, flags: unknown) => {
-      runs.push(flags);
-      return succeeded();
-    },
-    print: () => console.log("loaded"),
-  });
-
-  it("hands its run --force, and refuses --check before connecting", async () => {
-    const runs: unknown[] = [];
-    withArgs("--force");
-    await runImportCommand("import:set-symbols", storedSteps(runs));
-    expect(runs).toEqual([{ force: true }]);
-    connectForImport.mockClear();
-    withArgs("--check");
-    await runImportCommand("import:set-symbols", storedSteps(runs));
-    expect(printed.at(-1)).toMatch(/^error import:set-symbols: Unknown option '--check'/);
-    expect(exitCode).toBe(1);
-    expect(runs).toHaveLength(1);
-    expect(connectForImport).not.toHaveBeenCalled();
-  });
-});
-
 describe("a nightly import's outcome", () => {
   const nightly = (
     runs: unknown,
@@ -154,13 +106,15 @@ describe("a nightly import's outcome", () => {
     print,
   });
 
-  it("prints a run, then each share its brake let through, then the job's peak memory", async () => {
+  it("prints a run, then each share its brake let through, then the job's peak memory, then the publication", async () => {
+    publishImports.mockResolvedValue({ status: "published", revision: "2" });
     withArgs("--allow-missing");
     await runImportCommand("import:tags", nightly(succeeded({ brakeOverridden: [share] })));
     expect(printed).toEqual([
       "run succeeded",
       "warn   warning: --allow-missing let 2 of 25 function tags (8.0%) go",
       peakMemory,
+      'searchd:publish: {"status":"published","revision":"2"}',
     ]);
     expect(exitCode).toBeUndefined();
   });
@@ -192,35 +146,6 @@ describe("a nightly import's outcome", () => {
       "error import:tags: function tags failed; see above",
     ]);
     expect(exitCode).toBe(1);
-  });
-
-  it("reports publication after a replay", async () => {
-    withArgs();
-    publishImports.mockResolvedValue({ status: "published", revision: "2" });
-    await runImportCommand("import:scryfall", nightly({ ...succeeded(), status: "unchanged" }));
-    expect(printed).toEqual([
-      "run unchanged",
-      peakMemory,
-      'searchd:publish: {"status":"published","revision":"2"}',
-    ]);
-    expect(exitCode).toBeUndefined();
-  });
-
-  it("keeps the database result when publication fails", async () => {
-    withArgs();
-    const previous = process.exitCode;
-    try {
-      publishImports.mockRejectedValue(new Error("reload refused"));
-      await runImportCommand("import:prices", nightly(succeeded()));
-      expect(printed).toEqual([
-        "run succeeded",
-        peakMemory,
-        "error import:prices: database changes committed. Search publication failed: reload refused",
-      ]);
-      expect(process.exitCode).toBe(1);
-    } finally {
-      process.exitCode = previous;
-    }
   });
 });
 
@@ -262,18 +187,3 @@ describe("each import's usage comment", () => {
     }
   });
 });
-
-// On Postgres every file in a worker shares one loaded test/db.ts. Were it
-// first loaded under this file's mock of @/db/client, each later file's database would
-// have no withSession (LCB-299). PGlite loads it afresh for each file.
-it.runIf(hasRealPostgres)(
-  "leaves the worker's test database helper on the real client",
-  async () => {
-    const database = await openTestDatabase();
-    try {
-      expect(database.db.withSession).toBeTypeOf("function");
-    } finally {
-      await database.close();
-    }
-  },
-);

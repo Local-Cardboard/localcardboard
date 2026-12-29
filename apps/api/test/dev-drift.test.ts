@@ -20,8 +20,9 @@ import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
+import { hasRealPostgres } from "./db";
 import { gitFixtureEnv } from "./git-fixture";
+import { withTestDatabase } from "./import-helpers";
 
 const MASCOT = "src/app/LCB-mouth-mascot-(b&w).png";
 const INPUT = "src/app/page.tsx";
@@ -326,13 +327,7 @@ it("reports other checks when the database is unreachable without printing its a
 });
 
 describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 30_000 }, () => {
-  let database: TestDatabase;
-  beforeAll(async () => {
-    database = await openTestDatabase();
-  });
-  afterAll(async () => {
-    await database.close();
-  });
+  const database = withTestDatabase();
 
   it("checks the moved API build against the repository commit, lockfile and both manifests", async () => {
     moveApi();

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { runSearchCommand } from "@/db/search/command";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
@@ -6,14 +6,8 @@ import { errorMessage } from "@/lib/error-message";
 import type { TagKind } from "@/lib/scryfall/shapes";
 
 type Ran = { status: number; stdout: string; stderr: string };
-import {
-  hasRealPostgres,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  resetTags,
-  type TestDatabase,
-} from "./db";
+import { hasRealPostgres, resetScryfall, resetShops, resetTags } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import {
   importTags,
   loadPrintings,
@@ -56,7 +50,7 @@ const allReported = "Coverage: all-reported, 3 of 3 counted shops have sent stoc
 const cardLines = ({ stdout }: Ran) => stdout.split("\n").filter((line) => line.startsWith("  "));
 
 describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
-  let database: TestDatabase;
+  const database = withTestDatabase();
 
   // What the command prints for these arguments and its exit code, a thrown error
   // printed as the command prints it.
@@ -77,7 +71,6 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   const search = (...args: string[]): Promise<Ran> => runWith(args);
 
   beforeAll(async () => {
-    database = await openTestDatabase();
     await resetShops(database);
     await resetScryfall(database);
     await resetTags(database);
@@ -101,10 +94,6 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
       { shop: "test-oklahoma-city", scryfallId: printingId("Firebolt") },
       { shop: "test-unlisted", scryfallId: printingId("Shock"), quantity: 9 },
     ]);
-  });
-
-  afterAll(async () => {
-    await database.close();
   });
 
   it("prints the count, then each card's printing, release date and the shops with their lowest price", async () => {

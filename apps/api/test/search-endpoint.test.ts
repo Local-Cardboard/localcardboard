@@ -8,8 +8,9 @@ import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
 import { logged } from "@/lib/request-log";
 import { inContract } from "./contract-check";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { resetScryfall, resetShops } from "./db";
 import { privateLatitude, privatePlace } from "./fixtures";
+import { withTestDatabase } from "./import-helpers";
 import {
   idIn,
   importSnapshot,
@@ -25,10 +26,9 @@ const bolt = idIn(suggestCardLines, "Lightning Bolt");
 const downtownSol = { shop: "test-downtown", scryfallId: sol, shopPrice: "2.50" };
 const AREA_PARAMS = { place: "36.154,-95.9928", miles: "10" };
 
-let database: TestDatabase;
+const database = withTestDatabase();
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await loadShops(database.db, testShops);
   await resetScryfall(database);
@@ -38,10 +38,6 @@ beforeAll(async () => {
     { shop: "test-midtown", scryfallId: sol, quantity: 2, shopPrice: "1.75" },
     { shop: "test-oklahoma-city", scryfallId: bolt },
   ]);
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 type Params = Record<string, string>;

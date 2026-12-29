@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
 import { suggestCandidates } from "@/db/search/suggest-candidates";
 import { planOf } from "@/lib/search/suggest-plan";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { resetScryfall, resetShops } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { editedLine, importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
@@ -12,7 +13,7 @@ import { syntheticId } from "./scryfall-fixtures";
 // text but for a mark only another name holds; a typo match on one of two typed words;
 // cards whose two faces match as well as each other; and a name holding a text behind 400
 // more popular names that hold each run of three of its letters.
-let database: TestDatabase;
+const database = withTestDatabase();
 
 const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
 let made = 0;
@@ -28,7 +29,6 @@ const named = (start: string, count: number) =>
   Array.from({ length: count }, (_, n) => card(`${start} ${n}`, 100 + n));
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await resetScryfall(database);
   await importSnapshot(database, {
@@ -54,10 +54,6 @@ beforeAll(async () => {
       ...Array.from({ length: 6 }, (_, n) => card(`Twin Zeta ${n} // Twin Beta ${n}`, 400 + n)),
     ],
   });
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 async function listed(text: string): Promise<string[]> {

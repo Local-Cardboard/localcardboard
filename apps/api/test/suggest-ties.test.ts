@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { resetScryfall, resetShops } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { editedLine, importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
@@ -8,7 +9,7 @@ import { syntheticId } from "./scryfall-fixtures";
 // most popular still comes first. And more names are near `zarvok` by a word, Zarvox,
 // than suggest looks at by word_similarity, while Zarvik, further by it, is nearer as a
 // whole, so it comes first (LOC-108).
-let database: TestDatabase;
+const database = withTestDatabase();
 
 const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
 const TIED = 120;
@@ -34,17 +35,12 @@ const zarvik = editedLine(bolt, 300, {
 });
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await resetScryfall(database);
   await importSnapshot(database, {
     sets: suggestSetLines,
     printings: [...dragons, ...zarvoxes, zarvik],
   });
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 it("orders typo matches that tie by popularity, however many tie", async () => {

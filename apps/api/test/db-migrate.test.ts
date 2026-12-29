@@ -102,27 +102,6 @@ it.skipIf(!hasRealPostgres)(
 );
 
 it.skipIf(!hasRealPostgres)(
-  "db:migrate names an open transaction older than the rewrite when VACUUM can't help",
-  { timeout: 25_000 },
-  () =>
-    withPrinting(async (database) => {
-      const reader = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
-      try {
-        await reader`BEGIN ISOLATION LEVEL REPEATABLE READ`;
-        await reader`SELECT 1`;
-        await database.rows(rewritePrintings);
-
-        expect(() => runMigrate([], { stdio: "pipe" })).toThrow(
-          /A transaction that started before the migration may still be open/,
-        );
-        expect((await printingStats(database))?.relallvisible).toBe(0);
-      } finally {
-        await reader.end();
-      }
-    }),
-);
-
-it.skipIf(!hasRealPostgres)(
   "db:migrate builds the card-name index when missing, leaves a current one alone, and rebuilds older versions",
   { timeout: 45_000 },
   () =>

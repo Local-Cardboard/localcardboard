@@ -1,13 +1,14 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
+import { resetScryfall, resetShops } from "./db";
+import { withTestDatabase } from "./import-helpers";
 import { editedLine, importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
 import { syntheticId } from "./scryfall-fixtures";
 
 // Texts with the word or in them, which search reads as a join (LOC-100), on cards named
 // so that the or could be part of a name: the word or itself, the start of a word (Orzhov,
 // Orchard), the end of one (Generator), or two words run together (Kor, Fork, Manor).
-let database: TestDatabase;
+const database = withTestDatabase();
 
 const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
 const NAMES: [string, number][] = [
@@ -28,14 +29,9 @@ const cards = NAMES.map(([name, rank], n) =>
 );
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await resetScryfall(database);
   await importSnapshot(database, { sets: suggestSetLines, printings: cards });
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 const suggested = (text: string) => suggest(database.db, text);

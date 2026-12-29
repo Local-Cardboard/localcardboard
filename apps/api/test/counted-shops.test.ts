@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { countedShops, listCountedShops, loadShops } from "@/db/shops";
-import { openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { resetShops } from "./db";
 import { testShop } from "./fixtures";
+import { withTestDatabase } from "./import-helpers";
 import { testShops, testArea } from "./search-fixtures";
 
 // Which shops count (glossary, "counted shop"): listed shops,
@@ -21,16 +22,11 @@ const dallas = testShop("a-dallas-shop", {
 
 const oklahomaCity = { lat: 35.4676, lng: -97.5164 };
 
-let database: TestDatabase;
+const database = withTestDatabase();
 
 beforeAll(async () => {
-  database = await openTestDatabase();
   await resetShops(database);
   await loadShops(database.db, [...testShops, dallas]);
-});
-
-afterAll(async () => {
-  await database.close();
 });
 
 const slugs = async (filter: Parameters<typeof listCountedShops>[1]) =>

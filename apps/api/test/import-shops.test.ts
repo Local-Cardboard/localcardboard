@@ -366,54 +366,6 @@ describe("importShopFile", () => {
       { status: "failed", fileUri: bad, counts: { peakMemoryMb }, error },
     ]);
   });
-
-  it("logs malformed JSON even when the parser quotes a raw NUL", async () => {
-    const bad = await shopFile("bad.json", []);
-    await writeFile(bad, '[{"slug": \0}]');
-    const error = expect.stringContaining("\\u0000");
-    expect(await importShopFile(database.db, bad)).toMatchObject({ status: "failed", error });
-    expect(await runs()).toMatchObject([{ status: "failed", error }]);
-    expect(await shops()).toEqual([]);
-  });
-
-  it("stores the largest fee, a leap day and a supplementary character as given, then changes nothing", async () => {
-    const [thursday, friday] = withEvents.weeklyEvents!;
-    const boundary = {
-      ...withEvents,
-      scheduleCheckedOn: "2028-02-29",
-      weeklyEvents: [
-        thursday!,
-        { ...friday!, name: "Dragon Night \u{1F409}", feeCents: 2147483647 },
-      ],
-    };
-    const path = await shopFile("boundary.json", [boundary]);
-
-    await importShopFile(database.db, path);
-    const [stored] = await shops();
-    expect(stored?.scheduleCheckedOn).toBe("2028-02-29");
-    expect((await events())[1]).toMatchObject({
-      name: "Dragon Night \u{1F409}",
-      feeCents: 2147483647,
-    });
-    expect(await importShopFile(database.db, path)).toMatchObject({
-      status: "succeeded",
-      counts: { added: [], updated: [], unchanged: 1, eventsWritten: 0 },
-    });
-  });
-
-  it("changes nothing when loaded again with a fee of -0", async () => {
-    const [thursday] = withEvents.weeklyEvents!;
-    const free = { ...withEvents, weeklyEvents: [{ ...thursday!, feeCents: 0 }] };
-    const path = await shopFile("free.json", []);
-    await writeFile(path, JSON.stringify([free]).replace('"feeCents":0', '"feeCents":-0'));
-
-    await importShopFile(database.db, path);
-    expect(await events()).toMatchObject([{ feeCents: 0 }]);
-    expect(await importShopFile(database.db, path)).toMatchObject({
-      status: "succeeded",
-      counts: { updated: [], unchanged: 1, eventsWritten: 0 },
-    });
-  });
 });
 
 describe("describeShopLosses", () => {

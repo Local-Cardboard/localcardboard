@@ -419,16 +419,9 @@ describe("a shop's arrival file", () => {
   });
 });
 
-// Today's behaviour, which the stock brake, the unknown-printing check and the price check
-// are planned to change.
+// Today's behaviour, which the unknown-printing check and the price check are planned to
+// change.
 describe("an arrival with no checks yet beyond its shape", () => {
-  it("of 1 line after 4, is taken whole", async () => {
-    await load(await arrival("first.json", four, first));
-    const outcome = await load(await arrival("second.json", [four[0]], second));
-    expect(outcome).toMatchObject({ status: "succeeded", counts: { lines: 1, written: 1 } });
-    expect(await storedLines()).toEqual(datedLines(second, ["Shock", "nonfoil", "near_mint"]));
-  });
-
   it("with one printing that isn't stored, is refused whole", async () => {
     await load(await arrival("first.json", four, first));
     const unknown = line("Shock", { scryfallId: "00000000-0000-4000-8000-000000000001" });

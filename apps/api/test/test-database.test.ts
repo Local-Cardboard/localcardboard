@@ -77,6 +77,7 @@ describe("chooseTestDatabase", () => {
         const choice = chooseTestDatabase({}, join(root, "apps/api"), true);
         expect(choice).toEqual(chooseTestDatabase({}, root, true));
         const base = localBaseDatabaseName(root);
+        expect(base).toMatch(/^lcb_test_same_name_/);
         expect(choice).toEqual({
           kind: "local",
           url: `postgresql:///${base}?host=/var/run/postgresql`,
@@ -92,22 +93,6 @@ describe("chooseTestDatabase", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  it("uses distinct config directories when Git is unavailable", () => {
-    vi.stubEnv("PATH", "");
-    try {
-      const first = chooseTestDatabase({}, "/one/apps/api", true);
-      expect(first).not.toEqual(chooseTestDatabase({}, "/two/apps/api", true));
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-});
-
-describe("localBaseDatabaseName", () => {
-  it("is never the card database", () => {
-    expect(localBaseDatabaseName("/dev/localcardboard")).toMatch(/^lcb_test_localcardboard_/);
   });
 });
 

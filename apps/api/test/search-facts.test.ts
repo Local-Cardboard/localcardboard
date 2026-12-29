@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { rows, type Db } from "@/db/query";
 import { search } from "@/db/search/engine";
 import {
@@ -11,8 +11,8 @@ import {
 } from "@/db/search-facts";
 import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
-import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
-import { dayAfter } from "./import-helpers";
+import { hasRealPostgres, resetScryfall } from "./db";
+import { dayAfter, withTestDatabase } from "./import-helpers";
 import { fakeScryfall } from "./scryfall-fixtures";
 import {
   digitalHistoryLines,
@@ -30,19 +30,7 @@ import {
   searchLines,
 } from "./search-fixtures";
 
-let database: TestDatabase;
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-beforeEach(async () => {
-  await resetScryfall(database);
-});
-
-afterAll(async () => {
-  await database.close();
-});
+const database = withTestDatabase(resetScryfall);
 
 async function names(text: string): Promise<string[]> {
   const result = await search(database.db, { text: `${text} include:unstocked` });
