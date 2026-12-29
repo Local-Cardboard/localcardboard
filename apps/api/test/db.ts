@@ -125,6 +125,29 @@ async function listPublicMatviews(db: Db): Promise<string[]> {
   return found.map(({ name }) => name);
 }
 
+const realTimers = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+
+function onRealTimers<T>(work: () => T): T {
+  const { setTimeout, clearTimeout } = globalThis;
+  const real = (run: () => void, ms?: number) => realTimers.setTimeout(() => onRealTimers(run), ms);
+  Object.assign(globalThis, { setTimeout: real, clearTimeout: realTimers.clearTimeout });
+  try {
+    return work();
+  } finally {
+    Object.assign(globalThis, { setTimeout, clearTimeout });
+  }
+}
+
+// PGlite waits for Postgres's timeouts, such as statement_timeout, on this process's
+// setTimeout, and leaves the timer set after the statement ends. On a test's fake clock it
+// would count as one of the test's own timers. Postgres reads the real time, so if the fake
+// clock ran it early, it would set another each time.
+class RealTimersPGlite extends PGlite {
+  override execProtocolRawSync(message: Uint8Array): Uint8Array {
+    return onRealTimers(() => super.execProtocolRawSync(message));
+  }
+}
+
 function wrapPglite(
   client: PGlite,
   db = drizzlePglite({ client }),
@@ -150,7 +173,7 @@ async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
     if (loadDataDir) {
       let restored: PGlite | undefined;
       try {
-        restored = new PGlite({ loadDataDir, extensions: { postgis, pg_trgm } });
+        restored = new RealTimersPGlite({ loadDataDir, extensions: { postgis, pg_trgm } });
         await restored.waitReady;
         await restored.query("SELECT 1");
         return wrapPglite(restored);
@@ -161,7 +184,7 @@ async function bootPglite(): Promise<{ client: PGlite; db: Db & ImportDb }> {
     }
   }
 
-  const client = new PGlite({ extensions: { postgis, pg_trgm } });
+  const client = new RealTimersPGlite({ extensions: { postgis, pg_trgm } });
   const db = drizzlePglite({ client });
   await migratePglite(db, { migrationsFolder });
   if (snapshotPath && !existsSync(snapshotPath)) {
