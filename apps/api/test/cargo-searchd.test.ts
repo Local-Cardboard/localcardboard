@@ -118,7 +118,8 @@ describe("resolveCargoPlan", () => {
     expect(plan.env.CARGO_PROFILE_RELEASE_OPT_LEVEL).toBe("2");
     expect(plan.env.CARGO_PROFILE_RELEASE_LTO).toBe("false");
     expect(plan.env.CARGO_PROFILE_RELEASE_CODEGEN_UNITS).toBe("16");
-    expect(plan.env.CARGO_INCREMENTAL).toBe("1");
+    expect(plan.env.CARGO_PROFILE_RELEASE_INCREMENTAL).toBe("true");
+    expect(plan.env.CARGO_INCREMENTAL).toBeUndefined();
     expect(plan.copyReleaseBinary).toBe(true);
 
     // LCB_SEARCHD_FULL_RELEASE=1 opts back into full release in lcb-cargo-target.
@@ -133,7 +134,7 @@ describe("resolveCargoPlan", () => {
     expect(full.fastLocalRelease).toBe(false);
     expect(full.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
     expect(full.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
-    expect(full.env.CARGO_INCREMENTAL).toBeUndefined();
+    expect(full.env.CARGO_PROFILE_RELEASE_INCREMENTAL).toBeUndefined();
 
     // Explicit Cargo release-profile or incremental overrides and custom target-dir stay untouched.
     const explicitLto = resolveCargoPlan(
@@ -148,12 +149,19 @@ describe("resolveCargoPlan", () => {
     expect(explicitLto.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
     expect(explicitLto.env.CARGO_PROFILE_RELEASE_OPT_LEVEL).toBeUndefined();
 
-    for (const overrideEnv of [{ CARGO_INCREMENTAL: "0" }, { CARGO_BUILD_INCREMENTAL: "false" }]) {
+    for (const overrideEnv of [
+      { CARGO_INCREMENTAL: "0" },
+      { CARGO_BUILD_INCREMENTAL: "false" },
+      { CARGO_PROFILE_RELEASE_INCREMENTAL: "false" },
+    ]) {
       const inc = resolveCargoPlan(overrideEnv, "/repo/.git", 16, [], "build", true);
       expect(inc.fastLocalRelease).toBe(false);
       expect(inc.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
       expect(inc.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
       expect(inc.env.CARGO_INCREMENTAL).toBe(overrideEnv.CARGO_INCREMENTAL);
+      expect(inc.env.CARGO_PROFILE_RELEASE_INCREMENTAL).toBe(
+        overrideEnv.CARGO_PROFILE_RELEASE_INCREMENTAL,
+      );
     }
 
     const customBuildTargetDir = resolveCargoPlan(
@@ -719,5 +727,40 @@ describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
     expect(run(mainWt)).toBe("from-other");
     expect(existsSync(sharedBin)).toBe(false);
     expect(existsSync(builds)).toBe(false);
+  });
+
+  it("lets --config build.incremental=false and .cargo/config.toml override fast-release incremental", () => {
+    const { mainWt, cleanEnv } = createLinkedWorktrees();
+    const plan = resolveCargoPlan(cleanEnv, undefined, 8, [], "build", true);
+    expect(plan.env.CARGO_PROFILE_RELEASE_INCREMENTAL).toBe("true");
+    const runVerbose = (args: string[]) =>
+      spawnSync(
+        "cargo",
+        ["build", "--manifest-path", "searchd/Cargo.toml", "--release", "-v", ...args],
+        {
+          cwd: mainWt,
+          env: plan.env as NodeJS.ProcessEnv,
+          encoding: "utf8",
+        },
+      );
+
+    // Default fast-release plan passes -C incremental= to rustc.
+    const defaultRun = runVerbose([]);
+    expect(defaultRun.status, defaultRun.stderr).toBe(0);
+    expect(defaultRun.stderr).toContain("-C incremental=");
+
+    // Explicit --config build.incremental=false overrides CARGO_PROFILE_RELEASE_INCREMENTAL=true.
+    rmSync(join(mainWt, "searchd/target"), { recursive: true, force: true });
+    const cliOverride = runVerbose(["--config", "build.incremental=false"]);
+    expect(cliOverride.status, cliOverride.stderr).toBe(0);
+    expect(cliOverride.stderr).not.toContain("-C incremental=");
+
+    // .cargo/config.toml [build] incremental = false also overrides it.
+    rmSync(join(mainWt, "searchd/target"), { recursive: true, force: true });
+    mkdirSync(join(mainWt, ".cargo"), { recursive: true });
+    writeFileSync(join(mainWt, ".cargo/config.toml"), "[build]\nincremental = false\n");
+    const fileOverride = runVerbose([]);
+    expect(fileOverride.status, fileOverride.stderr).toBe(0);
+    expect(fileOverride.stderr).not.toContain("-C incremental=");
   });
 });
