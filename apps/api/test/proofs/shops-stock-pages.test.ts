@@ -14,7 +14,7 @@ import { resetScryfall, resetShops } from "../db";
 import { testShop } from "../fixtures";
 import { withTestDatabase } from "../import-helpers";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
-import { loadPrintings, testArea } from "../search-fixtures";
+import { loadPrintings, stockLine as line, testArea } from "../search-fixtures";
 
 // Claim: from any stock, the card page, the search results and the deck check agree on
 // which shops count, which have sent stock and which have a printing. The printings come
@@ -52,17 +52,6 @@ const COUNTED = {
 const AREA = { everywhere: undefined, nearby: testArea };
 const QUERY = { everywhere: "", nearby: "place=36.154,-95.9928&miles=10" };
 type Where = keyof typeof COUNTED;
-
-const line = (scryfallId: string, changes: object = {}) =>
-  ({
-    scryfallId,
-    finish: "nonfoil",
-    condition: "near_mint",
-    lang: "en",
-    shopPrice: "1.00",
-    quantity: 1,
-    ...changes,
-  }) as ShopStockLine;
 
 // What a shop can have sent: nothing yet, or a list with some of two printings in stock,
 // one of them in two finishes.

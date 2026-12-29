@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeMadeUpStock } from "@/db/search/dev-stock";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { inventoryRoutes, weekdays } from "@/lib/shop-file";
@@ -23,7 +22,7 @@ import { loadPrintings, printingId, searchLine, testShops } from "../search-fixt
 // at 6 am Central time, and alerts and recoveries take turns and reach the receiver in
 // order even when a tool is killed.
 // Stands for checkStock (src/tools/check-stock.ts), sendStockAlerts
-// (src/tools/send-stock-alerts.ts), importStockFile, importShopFile, writeMadeUpStock and
+// (src/tools/send-stock-alerts.ts), importStockFile, importShopFile and
 // runImport (src/db/import-run.ts).
 // Bounds: each test names its own. LCB_PROOFS=full widens them (about two minutes).
 // The tests of arrivals and alerts take one step from every state, so their laws then hold
@@ -245,11 +244,6 @@ describe("the search's revision", () => {
     expect(await rises([...testShops, { slug: "broken" }])).toEqual(["failed", false]);
     await resetShops(database);
     expect(await rises(testShops)).toEqual(["succeeded", true]);
-  });
-
-  it("rises once with made-up stock", async () => {
-    const write = () => database.db.transaction((tx) => writeMadeUpStock(tx));
-    expect(await raisesTheRevision(write)).toBe(true);
   });
 });
 

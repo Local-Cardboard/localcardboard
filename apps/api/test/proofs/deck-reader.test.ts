@@ -205,40 +205,6 @@ describe("the board a pasted card goes to", () => {
   }, 120_000);
 });
 
-describe("a companion written again in the sideboard", () => {
-  it("loses one copy for each companion line, and at most one line, so 2,001 card lines never fit 1,000 entries", () => {
-    // smt/deck.py carries this bound to every length.
-    let lines = 0;
-    const cards = [
-      "SB: 1 Lurrus",
-      "SB: 2 Lurrus",
-      "1 Lurrus [Companion]",
-      "SB: 1 Opt",
-      "1 Opt [Companion]",
-      "1 Shock",
-    ];
-    for (const written of lists(cards, full ? 7 : 4)) {
-      if (written.length === 0) continue;
-      const { entries } = read(written);
-      const companions = written.filter((line) => line.endsWith("[Companion]")).length;
-      const sideboard = written.filter((line) => line.startsWith("SB:")).length;
-      const dropped = written.length - entries.length;
-      if (dropped < 0 || dropped > Math.min(companions, sideboard)) throw new Error(written.join());
-      for (const name of ["Lurrus", "Opt"]) {
-        const of = written.filter((line) => line.includes(name));
-        const repeats = of.filter((line) => line.endsWith("[Companion]")).length;
-        const once = Math.min(repeats, of.length - repeats);
-        const copies = of.reduce((sum, line) => sum + (line.includes("2") ? 2 : 1), 0) - once;
-        const counted = entries.filter((entry) => entry.name === name);
-        const read = counted.reduce((sum, { quantity }) => sum + quantity, 0);
-        if (read !== copies) throw new Error(written.join());
-      }
-      lines++;
-    }
-    expect(lines).toBe(full ? 335_922 : 1_554);
-  }, 120_000);
-});
-
 describe("a Moxfield deck's copies", () => {
   // One flagged sideboard entry a name, as Moxfield keys a board by card. A second one would
   // lose the companion's copies twice.
@@ -374,10 +340,7 @@ describe("the text a deck sends to Postgres", () => {
       for (let code = 0; code < (full ? 0x180 : 0x80); code++) {
         const changed = put(at, String.fromCharCode(code));
         if (!shapeTakes({ scryfallId: changed })) continue;
-        if (
-          !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(changed) ||
-          changed.endsWith("\n")
-        ) {
+        if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(changed)) {
           throw new Error(JSON.stringify(changed));
         }
         taken++;

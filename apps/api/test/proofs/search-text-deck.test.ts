@@ -7,11 +7,12 @@ import { CHARACTERS, Checked, eachText, full, LONG, printingsIn } from "./search
 // running the real readPastedDeck on every text of a bounded set:
 // - Each line is an entry, a left-out line or one that names no card (blocksOf), but each
 //   companion line's copies come off one sideboard line of its card (withoutRepeatedCompanions).
-//   Decks have up to 3 lines of 15 kinds, or 5 with LCB_PROOFS=full.
+//   Decks have up to 3 lines of 15 kinds, or 5 with LCB_PROOFS=full, and up to 4 lines of the
+//   6 kinds a companion's repeats depend on, or 7.
 // - A printing written as deck sites write it reads back as itself, and no part cut from a
 //   line's end leaves an empty name (readCardLine), for names of up to 3 characters, or 6.
 // The Z3 claims in .agents/skills/verify-invariants/smt/search-text.py carry the last one to
-// lines of any length, and cover the limit on a deck's entries.
+// lines of any length.
 
 function readDeck(text: string) {
   const read = readPastedDeck(text);
@@ -37,6 +38,14 @@ describe("a pasted deck list", () => {
     ["About", "about"],
     ["Name 4 Shock", "name"],
     ["Shock", "unparsed"],
+  ];
+  const REPEATS: [string, Kind][] = [
+    ["SB: 1 Shock", "card"],
+    ["SB: 2 Shock", "card"],
+    ["1 Shock [Companion]", "card"],
+    ["SB: 1 Opt", "card"],
+    ["1 Opt [Companion]", "card"],
+    ["1 Shock", "card"],
   ];
 
   const cardOf = (entry: DeckEntry) => JSON.stringify({ ...entry, section: "", quantity: 0 });
@@ -85,19 +94,21 @@ describe("a pasted deck list", () => {
           text,
         );
       };
-      const extend = (deck: [string, Kind][], left: number) => {
-        for (const line of LINES) {
+      const extend = (lines: [string, Kind][], deck: [string, Kind][], left: number) => {
+        for (const line of lines) {
           const longer = [...deck, line];
           visit(longer);
-          if (left > 1) extend(longer, left - 1);
+          if (left > 1) extend(lines, longer, left - 1);
         }
       };
-      extend([], full ? 5 : 3);
+      extend(LINES, [], full ? 5 : 3);
+      extend(REPEATS, [], full ? 7 : 4);
       expect(checked.broken).toEqual([]);
-      expect(checked.count).toBe(full ? 813_615 : 3_615);
+      expect(checked.count).toBe(full ? 813_615 + 335_922 : 3_615 + 1_554);
     },
   );
 
+  // smt/deck.py proves for decks of any length that over 2,000 card lines never fit.
   it(
     "is refused past the most entries counted, never for the lines a companion repeats",
     LONG,

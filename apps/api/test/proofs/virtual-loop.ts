@@ -96,14 +96,14 @@ export class VirtualLoop {
   }
 
   /** Turns the loop until `work` settles, or nothing is left to wait for. */
-  async settle<T>(work: Promise<T>, until = Infinity): Promise<Settled<T>> {
+  async settle<T>(work: Promise<T>): Promise<Settled<T>> {
     const state: { done?: Settled<T> } = {};
     work.then(
       (value) => (state.done = { at: this.now, value }),
       (error: unknown) => (state.done = { at: this.now, error }),
     );
     await drained();
-    while (!state.done && (await this.turn(until)));
+    while (!state.done && (await this.turn(Infinity)));
     return state.done ?? { at: this.now, pending: true };
   }
 

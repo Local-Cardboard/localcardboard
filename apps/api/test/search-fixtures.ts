@@ -167,6 +167,18 @@ export function setIdOf(code: string): string {
   return fixtureSetIds.get(code) ?? `00000000-0000-4000-a000-${hex}`;
 }
 
+// A made-up set that goes by its code, with `changes` on top.
+export const setLine = (code: string, changes: Record<string, unknown> = {}): string =>
+  JSON.stringify({
+    ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+    id: setIdOf(code),
+    code,
+    name: code,
+    arena_code: undefined,
+    mtgo_code: undefined,
+    ...changes,
+  });
+
 // Loads a snapshot of sets and printings by running the Scryfall import through the fake
 // Scryfall, with Scryfall's type catalogs (#426): printings, sets, keywords, types and
 // digital-only printings are what the import stores. The digital-only printings are lines
@@ -343,6 +355,18 @@ export async function loadStock(database: TestDatabase, lines: TestStockLine[]):
   }
   return arrivedAt;
 }
+
+// One nonfoil, near mint, English copy at $1.00, with `changes` on top.
+export const stockLine = (scryfallId: string, changes: object = {}) =>
+  ({
+    scryfallId,
+    finish: "nonfoil",
+    condition: "near_mint",
+    lang: "en",
+    shopPrice: "1.00",
+    quantity: 1,
+    ...changes,
+  }) as ShopStockLine;
 
 // Marks printings missing, as the Scryfall import does when Scryfall stops listing
 // them. The full card database has none (Oct 30, 2026), so only a

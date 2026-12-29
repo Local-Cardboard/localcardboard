@@ -5,6 +5,7 @@ import { termCondition } from "@/db/search/engine";
 import type { SearchContext } from "@/db/search/word-group";
 import { type Comparison, readSearch, type Term } from "@/lib/search/reader";
 import { resetScryfall, resetShops, type TestDatabase } from "../db";
+import { rolledBack } from "../properties/shops-stock-helpers";
 
 // Set LCB_PROOFS=full to try every value of the larger domains too.
 export const FULL = process.env.LCB_PROOFS === "full";
@@ -97,25 +98,18 @@ export async function truths(
   return found;
 }
 
-class Undo extends Error {}
-
 // Works in a transaction on empty card and shop tables, then puts back all it changed.
 export async function inPassing(
   database: TestDatabase,
   work: (tx: Db, inTransaction: TestDatabase) => Promise<void>,
 ) {
-  await database.db
-    .transaction(async (tx) => {
-      await tx.execute(sql`SET LOCAL jit = off`);
-      const inTransaction = { ...database, rows: <T>(query: SQL) => rows<T>(tx, query) };
-      await resetShops(inTransaction);
-      await resetScryfall(inTransaction);
-      await work(tx, inTransaction);
-      throw new Undo();
-    })
-    .catch((error: unknown) => {
-      if (!(error instanceof Undo)) throw error;
-    });
+  await rolledBack(database.db, async (tx) => {
+    await tx.execute(sql`SET LOCAL jit = off`);
+    const inTransaction = { ...database, rows: <T>(query: SQL) => rows<T>(tx, query) };
+    await resetShops(inTransaction);
+    await resetScryfall(inTransaction);
+    await work(tx, inTransaction);
+  });
 }
 
 export const insertPrintings = (lines: string[]): SQL =>

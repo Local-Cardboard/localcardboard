@@ -9,7 +9,7 @@ import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { resetSubmissionSweep, submissionAttempt } from "@/lib/deck/submission-claims";
 import type { MoxfieldAnswer } from "@/lib/http-client/moxfield";
 import { callMoxfield, resetMoxfieldGate } from "@/lib/moxfield/gate";
-import { waitOnSetTimeout } from "./deck-explore";
+import { statementLimitMs, waitOnSetTimeout } from "./deck-explore";
 import { type Event, everyOrder, type Play, turns } from "./every-order";
 import { fakeClock, resetDeckLine, timeLeft, type Waits } from "./pr1167-submissions-clock";
 import { holdMoxfield, restoreMoxfield } from "./pr1167-submissions-posts";
@@ -224,9 +224,7 @@ describe("the two deck connections", () => {
           };
           const execute = (statement: SQL) =>
             new Promise((_, fail) => {
-              // Postgres stops a read at the limit its first statement sets.
-              const limitMs = Number(dialect.sqlToQuery(statement).params[0]);
-              const limit = setTimeout(() => read.end(), limitMs);
+              const limit = setTimeout(() => read.end(), statementLimitMs(statement));
               read.end = () => {
                 clearTimeout(limit);
                 fail(new Error("ended"));
