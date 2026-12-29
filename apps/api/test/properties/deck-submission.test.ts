@@ -86,7 +86,6 @@ interface Claiming {
 interface Sending {
   claims?: Claiming[];
   moxfieldTakes?: number;
-  repeatWindowMs?: number;
   maxReplyBytes?: number;
 }
 

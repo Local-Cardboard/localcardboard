@@ -6,19 +6,18 @@ import { termCondition } from "@/db/search/engine";
 import { extrasCondition } from "@/db/search/extras";
 import { readSearch } from "@/lib/search/reader";
 import { loadPrintings } from "../search-fixtures";
+import { compare, COMPARISONS } from "../proofs/search-sql-rows";
 import { syntheticId } from "../scryfall-fixtures";
 import { runs } from "./runs";
+import { rolledBack } from "./shops-stock-helpers";
 import {
-  COMPARISONS,
   found,
-  holds,
   insertPrintings,
   onPostgres,
   oracleIdOf,
   printing,
   searchEngines,
   statement,
-  undone,
   type Fields,
   type Found,
 } from "./sql-words-b";
@@ -248,7 +247,7 @@ function plainly({ sets, printings }: Catalogue) {
       const { released } = holder;
       if (released === null) return found([]);
       return found(
-        numbers((each) => holds(comparison, each.released.localeCompare(released, "en"))),
+        numbers((each) => compare(each.released.localeCompare(released, "en"), comparison, 0)),
       );
     },
     // Whether s: shows extras: when a set one of its values names has one, and that value,
@@ -367,7 +366,9 @@ const typings = (base: string, marks: readonly string[], most = 3): fc.Arbitrary
     });
 
 // Marks Scryfall drops from every set word's value, and marks that stay in it.
-const DROPPED_MARKS = [" ", "-", "_", ".", "'"];
+const DROPPED_MARKS = [" ", "\t", "\u00a0", "\u3000", "\ufeff", "-", "_", ".", "'", "‘", "’"];
+// With the marks that only some set words drop.
+const SOMETIMES_DROPPED = [...DROPPED_MARKS, "\u200b", "\u2011", "–", "—"];
 const KEPT_MARKS = [",", ":", "/", "&", "+", "(", "×", "!"];
 
 const withKeptMark = (base: string) =>
@@ -381,11 +382,11 @@ const withKeptMark = (base: string) =>
 function namings(sets: readonly MadeSet[]): fc.Arbitrary<string> {
   return fc.constantFrom(...sets).chain((set) =>
     fc.oneof(
-      { weight: 3, arbitrary: typings(nameSquashed(set.name), DROPPED_MARKS) },
+      { weight: 3, arbitrary: typings(nameSquashed(set.name), SOMETIMES_DROPPED) },
       { weight: 4, arbitrary: withKeptMark(nameSquashed(set.name)) },
       { weight: 1, arbitrary: withKeptMark("limited") },
       { weight: 3, arbitrary: typings(set.name, DROPPED_MARKS, 1) },
-      { weight: 1, arbitrary: typings(set.code, ["-", ","], 1) },
+      { weight: 1, arbitrary: typings(set.code, [...SOMETIMES_DROPPED, ","], 2) },
       {
         weight: 1,
         arbitrary: fc.constantFrom(...KEPT_MARKS).map((mark) => set.name.replaceAll(mark, "")),
@@ -631,7 +632,7 @@ const catalogues: fc.Arbitrary<Catalogue> = fc
   });
 
 async function onlyWith(catalogue: Catalogue, check: (tx: Db) => Promise<void>): Promise<void> {
-  await undone(engines.db, async (tx) => {
+  await rolledBack(engines.db, async (tx) => {
     await tx.execute(sql`DELETE FROM card_set`);
     await tx.execute(sql`DELETE FROM card_printing`);
     await insertSets(tx, catalogue.sets);

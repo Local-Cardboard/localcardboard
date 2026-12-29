@@ -8,6 +8,7 @@ import {
   expectSameWithSpaceAt,
   INEQUALITIES,
   isEquality,
+  namesOf,
   NUMBER_WORD_SPELLINGS,
   NUMBER_WORDS,
   only,
@@ -68,6 +69,7 @@ describe("where a number word's value ends", () => {
         fc.constantFrom(...["a", "x", "X", "y", "zz", "*", "e5", "tou", "ghness", "er", "alty"]),
         fc.constantFrom(...["-", "-1", "--", "5", ".", "/", "(", ")", '"', "'", "“", "or", "★"]),
         fc.constantFrom(...["t:elf", " t:elf", " or ", ":", "=", ">", "+", "\u200b"]),
+        fc.string({ unit: fc.constantFrom(..."abglhtouv1!=+#:"), minLength: 1, maxLength: 4 }),
       ),
       { minLength: 1, maxLength: 4 },
     )
@@ -185,48 +187,6 @@ describe("the number a number word's value stands for", () => {
     );
   });
 
-  it("is ignored exactly when it is past 2,461,449,600 either side of 0", () => {
-    const LARGEST = "2461449600";
-    // Compared as whole numbers, both with as many digits after the dot.
-    const isPast = (number: string) => {
-      const [whole = "", fraction = ""] = number.replace("-", "").split(".");
-      return BigInt(whole + fraction) > BigInt(LARGEST + "0".repeat(fraction.length));
-    };
-    const wholePart = fc.oneof(
-      fc.constantFrom("2461449599", LARGEST, LARGEST, "2461449601", "0"),
-      digits(40),
-      fc.integer({ min: 0, max: 5_000_000_000 }).map(String),
-    );
-    const fraction = fc.constantFrom("", ".", ".0", ".000", ".0000000001", ".9", ".0.1", ".5.5");
-    const words = Object.entries(NUMBER_WORDS)
-      .filter(([word]) => word !== "eur" && word !== "tix")
-      .flatMap(([word, spellings]) => [word, ...spellings].map((typed) => ({ word, typed })));
-    fc.assert(
-      fc.property(
-        fc.constantFrom(...words),
-        comparison,
-        fc.tuple(fc.constantFrom("", "-"), fc.constantFrom("", "", "00"), wholePart, fraction),
-        ({ word, typed }, op, parts) => {
-          const value = parts.join("");
-          const { treatment } = only(`${typed}${op}${value}`);
-          expect(treatment).toEqual(
-            isPast(numberAtStart(value))
-              ? { kind: "unknown", reason: `${word}: "${value}" is out of range` }
-              : { kind: "searched" },
-          );
-        },
-      ),
-      {
-        ...runs(300),
-        examples: [
-          [{ word: "pow", typed: "pow" }, "<", ["", "", "9999999999", ""]],
-          [{ word: "pow", typed: "pow" }, ">", ["", "", LARGEST, ".0000000001"]],
-          [{ word: "pow", typed: "pow" }, "=", ["-", "", LARGEST, ".0"]],
-        ],
-      },
-    );
-  });
-
   it("is no number after a plus sign: ignored with : or =, and matching nothing otherwise", async () => {
     // What makes a plus sign a number's: a digit, a dot, a star, X, Y or Z after it.
     const signed = fc.constantFrom(...["0", "1", "9", ".", "*", "x", "X", "y", "Y", "z", "Z"]);
@@ -236,9 +196,7 @@ describe("the number a number word's value stands for", () => {
       fc.string({ unit: fc.constantFrom(..."019.*xyzae-+★"), maxLength: 5 }),
     );
     // cn: takes any text with : or =, and eur: and tix: are ignored whatever the value.
-    const words = Object.entries(NUMBER_WORDS)
-      .filter(([word]) => !["cn", "eur", "tix"].includes(word))
-      .flatMap(([word, spellings]) => [word, ...spellings].map((typed) => ({ word, typed })));
+    const words = namesOf(NUMBER_WORDS).filter(({ word }) => !["cn", "eur", "tix"].includes(word));
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom(...words),

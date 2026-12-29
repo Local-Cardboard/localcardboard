@@ -3,23 +3,25 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Finish } from "@/db/schema";
 import { loadShops } from "@/db/shops";
+import type { Comparison } from "@/lib/search/reader";
 import { loadPrices, loadPrintings, loadStock, testShops } from "../search-fixtures";
+import { compare, COMPARISONS } from "../proofs/search-sql-rows";
 import { syntheticId } from "../scryfall-fixtures";
 import { runs } from "./runs";
+import { rolledBack } from "./shops-stock-helpers";
+import type { MadePrinting } from "./sql-results-catalogue";
+import { inDirection, SET_AND_NUMBER, type Direction } from "./sql-results-model";
+import { LAYOUTS } from "./sql-words-a-cards";
 import {
   artIdOf,
   compareDecimals,
-  COMPARISONS,
   found,
-  holds,
   insertPrintings,
   listed,
+  numberOf,
   oracleIdOf,
   printing,
   searchEngines,
-  undone,
-  type Compared,
-  type Fields,
   type Found,
 } from "./sql-words-b";
 
@@ -90,7 +92,7 @@ const made = (n: number, changes: Partial<Made> = {}): Made => ({
   ...changes,
 });
 
-const stored = (each: Made): Fields =>
+const stored = (each: Made): MadePrinting =>
   printing(each.n, {
     oracle_id: oracleIdOf(each.card),
     ...{ name: each.name, set: each.set, collector_number: each.number, lang: each.lang },
@@ -110,8 +112,7 @@ const stored = (each: Made): Fields =>
     variation: each.variation,
   });
 
-// The shops a search counts, by the text a search may name each with, and one it doesn't.
-const SHOPS = ["downtown", "midtown", "okc", "unlisted"];
+// The place in testShops of the shop no search counts.
 const UNLISTED = 3;
 const FINISHES: Finish[] = ["nonfoil", "foil", "etched"];
 
@@ -193,13 +194,6 @@ const producers = Array.from({ length: 64 }, (_, bits) =>
   made(2_000 + bits, { mana: KINDS_OF_MANA.filter((_, k) => (bits >> k) & 1) }),
 );
 
-// Scryfall's layouts (https://scryfall.com/docs/api/layouts).
-const LAYOUTS = [
-  ...["normal", "split", "flip", "transform", "modal_dfc", "meld", "leveler", "class", "case"],
-  ...["saga", "adventure", "prepare", "mutate", "prototype", "battle", "planar", "scheme"],
-  ...["vanguard", "token", "double_faced_token", "emblem", "augment", "host", "art_series"],
-  ...["reversible_card", "front_card"],
-];
 const laidOut = LAYOUTS.flatMap((layout, k) => [
   made(3_000 + 3 * k, { layout }),
   // On either face of a card laid out as another.
@@ -399,8 +393,8 @@ function counted(of: Made): Made[] {
 type Truth = boolean | undefined;
 const not = (truth: Truth): Truth => (truth === undefined ? undefined : !truth);
 
-const someMeet = (left: Numbers, comparison: Compared, right: string[]): Truth =>
-  left?.some((a) => right.some((b) => holds(comparison, compareDecimals(a, b))));
+const someMeet = (left: Numbers, comparison: Comparison, right: string[]): Truth =>
+  left?.some((a) => right.some((b) => compare(compareDecimals(a, b), comparison, 0)));
 
 // A printing is found when the search is true of the printing itself or of one copy of it
 // at a listed shop.
@@ -420,7 +414,7 @@ const anyCase = (word: string) =>
 const spelled = (spellings: readonly string[]) => fc.constantFrom(...spellings).chain(anyCase);
 const comparisons = fc.constantFrom(...COMPARISONS);
 
-const FLIPPED: Record<Compared, Compared> = {
+const FLIPPED: Record<Comparison, Comparison> = {
   ...{ ":": ":", "=": "=", "!=": "!=" },
   ...{ "<": ">", "<=": ">=", ">": "<", ">=": "<=" },
 };
@@ -514,7 +508,11 @@ describe("a number word", () => {
                 ...{ word: "usdfoil", spelling: "foilusd", comparison: "<" },
                 value: { typed: "5", number: "5" },
               },
-            ].map((each) => ({ ...each, comparison: each.comparison as Compared, negated: false })),
+            ].map((each) => ({
+              ...each,
+              comparison: each.comparison as Comparison,
+              negated: false,
+            })),
           ],
         ],
       },
@@ -649,11 +647,11 @@ describe("produces:", () => {
     const byNumber = [0, 1, 2, 3, 4, 5, 6].flatMap((count) =>
       COMPARISONS.map((comparison): [string, Found] => [
         `produces${comparison}${count}`,
-        found(findsWhere((view) => holds(comparison, kinds(view) - count))),
+        found(findsWhere((view) => compare(kinds(view), comparison, count))),
       ]),
     );
     // A printing that makes no mana is neither.
-    const several: Record<Compared, (count: number) => boolean> = {
+    const several: Record<Comparison, (count: number) => boolean> = {
       ...{ ":": (n) => n >= 2, "=": (n) => n >= 2, ">": (n) => n >= 2, ">=": (n) => n >= 2 },
       ...{ "<": (n) => n === 1, "!=": (n) => n === 1, "<=": (n) => n >= 1 },
     };
@@ -695,24 +693,11 @@ describe("layout:", () => {
 });
 
 describe("order:released", () => {
-  // Every digit as one number, one with none after them. Then the number with its symbols as
-  // spaces, then as printed, byte by byte.
-  const inOrder = (printings: readonly Made[], direction: "asc" | "desc") => {
-    const bytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
-    const plain = (number: string) =>
-      [...number].map((mark) => (/[0-9A-Za-z-]/.test(mark) ? mark : " ")).join("");
-    const way = direction === "asc" ? 1 : -1;
-    const compare = (a: Made, b: Made) => {
-      const before = bytes(a.released, b.released) || bytes(a.set, b.set);
-      if (before) return way * before;
-      const [x, y] = [digitsOf(a.number), digitsOf(b.number)];
-      if (!x !== !y) return x ? -way : way;
-      const byNumber = x === y ? 0 : BigInt(x) < BigInt(y) ? -1 : 1;
-      const then = bytes(plain(a.number), plain(b.number)) || bytes(a.number, b.number);
-      return way * (byNumber || then);
-    };
-    return printings.toSorted(compare).map(({ n }) => n);
-  };
+  const inOrder = (printings: readonly Made[], direction: Direction) =>
+    printings
+      .map(stored)
+      .sort(inDirection(direction, ({ released_at }) => released_at, ...SET_AND_NUMBER))
+      .map(({ id }) => numberOf(id));
   const DIRECTIONS = ["asc", "desc"] as const;
 
   it("lists one day's printings by set, then by the number their collector number's digits make (#164)", async () => {
@@ -735,7 +720,7 @@ describe("order:released", () => {
     await fc.assert(
       fc.asyncProperty(catalogues, fc.constantFrom(...DIRECTIONS), async (drawnNow, direction) => {
         const all = drawnNow.map((each, k) => made(8_000 + k, each));
-        await undone(engines.db, async (tx) => {
+        await rolledBack(engines.db, async (tx) => {
           await insertPrintings(tx, all.map(stored));
           const options = `order:released direction:${direction}`;
           const { printings } = await listed(tx, "year=2031", { options });
@@ -759,7 +744,7 @@ describe("shop: and shopprice", () => {
   const shopWord = fc
     .constantFrom("downtown", "MIDTOWN", "okc", "test", "nowhere", "hobby")
     .map((value): Asked => {
-      const named = SHOPS.map((_, k) => k).filter(
+      const named = [...testShops.keys()].filter(
         (k) => k !== UNLISTED && testShops[k]!.name.toLowerCase().includes(value.toLowerCase()),
       );
       return {

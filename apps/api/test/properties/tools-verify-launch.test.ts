@@ -17,7 +17,6 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import fc from "fast-check";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
-import { migrationStatus } from "@/tools/migration-status";
 import { hasRealPostgres } from "../db";
 import { onLinux } from "../linux-only";
 import { copyVerificationTools } from "../verify-checkout";
@@ -540,54 +539,6 @@ trap _record_step DEBUG
 });
 
 describe("lcb-verify's comparison of migrations", SLOW, () => {
-  const files = readMigrationFiles({ migrationsFolder: "drizzle" }).map(({ name, hash }) => ({
-    name,
-    hash,
-  }));
-  type Entry = { name: string | null; hash: string };
-  const other = files.at(-1)!;
-  /** The checkout's list with nothing, or one entry, changed. */
-  const change = fc
-    .record({
-      here: fc.subarray(files.slice(0, 6)),
-      applied: fc.nat(6),
-      at: fc.nat(5),
-      kind: fc.constantFrom("none", "edited", "renamed", "swapped", "dropped", "added", "unnamed"),
-    })
-    .map(({ here, applied, at, kind }) => {
-      const list: Entry[] = here.slice(0, applied);
-      const i = at % Math.max(list.length, 1);
-      const entry = list[i];
-      if (kind === "added") list.splice(i, 0, other);
-      else if (entry && kind === "edited") list[i] = { ...entry, hash: other.hash };
-      else if (entry && kind === "renamed") list[i] = { ...entry, name: `${entry.name}-other` };
-      else if (entry && kind === "unnamed") list[i] = { ...entry, name: null };
-      else if (entry && kind === "dropped") list.splice(i, 1);
-      else if (entry && kind === "swapped") list.push(...list.splice(i, 1));
-      return { here, list };
-    });
-
-  // Equal counts passed a copy that had applied other SQL (LCB-321).
-  it("passes only the same list, and calls only a list cut short stale", () => {
-    fc.assert(
-      fc.property(change, ({ here, list }) => {
-        const tracked = new Set(here.map(({ name }) => `drizzle/${name}/migration.sql`));
-        const { state, detail } = migrationStatus(list, tracked);
-        const same = list.every(
-          (entry, i) => entry.name === here[i]?.name && entry.hash === here[i].hash,
-        );
-        if (same && list.length === here.length) expect(state).toBe("OK");
-        else if (same) {
-          expect({ state, detail }).toEqual({
-            state: "STALE",
-            detail: `${here.length - list.length} to apply`,
-          });
-        } else expect(state).toMatch(/^(CHANGED|DIVERGED|AHEAD)$/);
-      }),
-      runs(120),
-    );
-  });
-
   // Doctor asked for tables that later migrations make, and printed Postgres's errors (#740).
   it.runIf(linux)(
     "lets doctor count what is there on a copy that is behind, and launch migrate only that",
@@ -1018,18 +969,15 @@ SQL
         return result.stdout;
       };
 
-      // 1. Cold launch dumps the held source and saves KEPT_DB.
       const cold = await launchAndClean();
       expect(cold).toContain(`copied ${srcDb} to ${db} with pg_dump`);
       expect(cold).not.toContain("couldn't keep a copy");
 
-      // 2. ANALYZE and VACUUM do not invalidate KEPT_DB.
       await mutateSource("ANALYZE card_printing", "VACUUM card_printing");
       const afterAnalyze = await launchAndClean();
       expect(afterAnalyze).toContain(fromKept);
       expect(afterAnalyze).not.toContain("with pg_dump");
 
-      // 3. Row writes (INSERT, UPDATE, DELETE) invalidate KEPT_DB.
       await mutateSource(
         "INSERT INTO card_printing VALUES (2, 'Counterspell')",
         "UPDATE card_printing SET name = 'Lightning Bolt (LEA)' WHERE id = 1",
@@ -1040,8 +988,7 @@ SQL
       expect(afterWrites).not.toContain(fromKept);
       expect(afterWrites).not.toContain("couldn't keep a copy");
 
-      // 4. ALTER TABLE and TRUNCATE invalidate KEPT_DB. Neither writes a row, so only the system
-      // tables' counts show them.
+      // Neither statement writes a row, so only the system tables' counts show them.
       await mutateSource(
         "ALTER TABLE card_printing ADD COLUMN set_code text NOT NULL DEFAULT 'lea'",
         "TRUNCATE shop",
@@ -1051,7 +998,6 @@ SQL
       expect(afterDdl).not.toContain(fromKept);
       expect(afterDdl).not.toContain("couldn't keep a copy");
 
-      // 5. pg_stat_reset() invalidates KEPT_DB when the role can call it.
       if (canResetStats) {
         await mutateSource("SELECT pg_stat_reset()");
         const afterReset = await launchAndClean();

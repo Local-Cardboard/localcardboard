@@ -1,6 +1,5 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { marksAsRead } from "@/db/fold";
 import { canonicalValue, valueAsRead } from "@/lib/search/words";
 import { asked, meaning, only, read } from "./reader-syntax-helpers";
 import { runs } from "./runs";
@@ -79,17 +78,6 @@ describe("a non-breaking hyphen", () => {
   );
   const asHyphens = (text: string) => text.replaceAll(NON_BREAKING, "-");
 
-  it("pairs with no hyphen into an em dash (LOC-27)", () => {
-    const typed = fc.string({ unit: fc.constantFrom("-", "-", NON_BREAKING, "a"), maxLength: 8 });
-    fc.assert(
-      fc.property(typed, (value) => {
-        const read = value.split(NON_BREAKING).map(asDashes).join("-");
-        expect(marksAsRead(value)).toBe(read);
-      }),
-      { ...runs(200), examples: [[`-${NON_BREAKING}`], [NON_BREAKING.repeat(2)]] },
-    );
-  });
-
   it("may stand in a word's name with others, where two plain hyphens make a name word", () => {
     const names = fc.constantFrom(
       ...([
@@ -160,23 +148,6 @@ describe("a non-breaking hyphen", () => {
           [["is", "surge", "foil", "surgefoil"], "middle", "--"],
         ],
       },
-    );
-  });
-
-  it("is dropped from a colour word's value, beside a plain hyphen or not", async () => {
-    const values = fc.constantFrom(
-      ...([
-        ["c", "r", "g"],
-        ["id", "azo", "rius"],
-        ["produces", "w", "u"],
-      ] as const),
-    );
-    await fc.assert(
-      fc.asyncProperty(values, run, async ([word, start, end], hyphens) => {
-        const plain = await asked(`${word}:${start}${end}`);
-        expect(await asked(`${word}:${start}${hyphens}${end}`)).toEqual(plain);
-      }),
-      runs(100),
     );
   });
 

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readCardPage } from "@/db/card-page";
 import { causeWithCode, rows, type Db } from "@/db/query";
 import { applyRulings, RULING_STAGING } from "@/db/rulings";
@@ -12,10 +12,12 @@ import {
   sweepSubmissions,
   type SubmissionAttempt,
 } from "@/lib/deck/submission-claims";
-import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
+import { resetScryfall } from "../db";
+import { withTestDatabase } from "../import-helpers";
 import { syntheticId } from "../scryfall-fixtures";
 import { runs } from "./runs";
-import { insertPrintings, oracleIdOf, printing, undone } from "./sql-words-b";
+import { rolledBack } from "./shops-stock-helpers";
+import { insertPrintings, oracleIdOf, printing } from "./sql-words-b";
 
 // The database guide lists the rights a login needs on newer tables when it doesn't own
 // them. Each list must be enough for that login's whole job, and no longer than it needs.
@@ -62,12 +64,8 @@ async function grant(db: Db, tables: readonly string[], rights: readonly Right[]
   }
 }
 
-let database: TestDatabase;
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
+const database = withTestDatabase();
 beforeEach(() => resetScryfall(database));
-afterAll(() => database.close());
 
 describe("the rights the database guide gives the API on deck_submission (#1167)", () => {
   const TABLES = ["deck_submission"];
@@ -76,26 +74,18 @@ describe("the rights the database guide gives the API on deck_submission (#1167)
 
   type Step = { do: "claim" | "recover" | "release" | "expire" | "sweep"; id: number };
   const everyStep: Step[] = [
-    ...[
-      { do: "claim", id: 0 },
-      { do: "claim", id: 0 },
-      { do: "recover", id: 0 },
-    ],
-    ...[
-      { do: "release", id: 0 },
-      { do: "claim", id: 1 },
-      { do: "release", id: 1 },
-    ],
-    ...[
-      { do: "claim", id: 2 },
-      { do: "expire", id: 2 },
-      { do: "claim", id: 2 },
-    ],
-    ...[
-      { do: "expire", id: 2 },
-      { do: "sweep", id: 0 },
-    ],
-  ] as Step[];
+    { do: "claim", id: 0 },
+    { do: "claim", id: 0 },
+    { do: "recover", id: 0 },
+    { do: "release", id: 0 },
+    { do: "claim", id: 1 },
+    { do: "release", id: 1 },
+    { do: "claim", id: 2 },
+    { do: "expire", id: 2 },
+    { do: "claim", id: 2 },
+    { do: "expire", id: 2 },
+    { do: "sweep", id: 0 },
+  ];
 
   // What each step answers, by the rules alone: an ID starts once, and once more to recover
   // it, until it's a day old.
@@ -291,7 +281,7 @@ describe("the rights the database guide gives the API on card_rulings and set_sy
   it("are enough to answer every card, with rulings and a set symbol or without", async () => {
     await fc.assert(
       fc.asyncProperty(someRulings, someSymbols, async (rulings, symbols) => {
-        await undone(database.db, async (tx) => {
+        await rolledBack(database.db, async (tx) => {
           await insertCards(tx);
           await hold(tx, rulings, symbols);
           const pages = await asLogin(tx, rights, readPages);
@@ -313,7 +303,7 @@ describe("the rights the database guide gives the API on card_rulings and set_sy
   it("are each needed", async () => {
     expect(rights.length).toBeGreaterThan(0);
     for (const left of rights) {
-      await undone(database.db, async (tx) => {
+      await rolledBack(database.db, async (tx) => {
         await insertCards(tx);
         const answered = asLogin(tx, without(rights, left), readPages);
         expect(await answered.then(() => false, refused), `without ${nameOf(left)}`).toBe(true);
@@ -349,7 +339,7 @@ describe("the rights the database guide gives the role that runs the imports (#1
       fc.asyncProperty(
         ...[someRulings, someSymbols, someRulings, someSymbols],
         async (rulingsBefore, symbolsBefore, rulings, symbols) => {
-          await undone(database.db, async (tx) => {
+          await rolledBack(database.db, async (tx) => {
             await insertSets(tx);
             await hold(tx, rulingsBefore, symbolsBefore);
             await asLogin(tx, rights, importBoth(rulings, symbols));
@@ -383,7 +373,7 @@ describe("the rights the database guide gives the role that runs the imports (#1
       { aaa: "<svg>2</svg>", bbb: "<svg/>" },
     );
     for (const left of rights) {
-      await undone(database.db, async (tx) => {
+      await rolledBack(database.db, async (tx) => {
         await insertSets(tx);
         await hold(tx, { 1: ["It can't."], 3: ["Once."] }, { aaa: "<svg>1</svg>" });
         const saved = asLogin(tx, without(rights, left), work);

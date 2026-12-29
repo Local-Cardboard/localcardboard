@@ -166,13 +166,8 @@ describe("the live services", () => {
     const TUNNEL_SECONDS = 90;
     // Node's own limit, when the command names none.
     const kept = Number(site.option("--keepAliveTimeout") ?? 5_000) / 1_000;
-    fc.assert(
-      fc.property(fc.integer({ min: 0, max: TUNNEL_SECONDS * 1_000 }), (idle) => {
-        // The site must never be the first to close, even if its clock starts a little early.
-        expect(kept).toBeGreaterThan(idle / 1_000 + 5);
-      }),
-      { ...runs(100), examples: [[5_100], [TUNNEL_SECONDS * 1_000]] },
-    );
+    // The site must never be the first to close, even if its clock starts a little early.
+    expect(kept).toBeGreaterThan(TUNNEL_SECONDS + 5);
     // A kept connection holds a stopping site open, so a restart needs a limit of its own.
     const stop = seconds(site.last("TimeoutStopSec")) ?? 90;
     expect(stop).toBeGreaterThanOrEqual(10);

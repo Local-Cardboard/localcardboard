@@ -151,11 +151,6 @@ async function push(
   return { code, said: out + err, started, changed, present, web, left };
 }
 
-const SHARED_CONTRACT = new Set([
-  "apps/api/src/lib/contract.ts",
-  "apps/api/src/tools/contract-types.ts",
-]);
-
 function checkTargets(changed: string[] | "all", web: boolean) {
   if (!web) return { checkApi: true, checkWeb: false };
   if (changed === "all") return { checkApi: true, checkWeb: true };
@@ -163,7 +158,6 @@ function checkTargets(changed: string[] | "all", web: boolean) {
   let checkWeb = false;
   for (const path of changed) {
     if (isMarkdown(path)) continue;
-    if (SHARED_CONTRACT.has(path)) return { checkApi: true, checkWeb: true };
     if (path.startsWith("apps/web/")) checkWeb = true;
     else if (path.startsWith("apps/api/")) checkApi = true;
     else return { checkApi: true, checkWeb: true };

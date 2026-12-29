@@ -735,7 +735,6 @@ describe("the dev asset server's name=", () => {
 describe("a gallery of cold images on the dev asset server", () => {
   const CARDS = 5;
   const realOpen = scryfallTransport.open;
-  const files = new Map<string, Buffer>();
 
   beforeAll(() => {
     replaceFiles(
@@ -751,7 +750,6 @@ describe("a gallery of cold images on the dev asset server", () => {
   afterAll(restoreFiles);
   afterEach(() => {
     scryfallTransport.open = realOpen;
-    files.clear();
   });
 
   type Fate = "answers" | "stalls" | "can't connect";
@@ -830,7 +828,7 @@ describe("a gallery of cold images on the dev asset server", () => {
           expect(statuses).toEqual(fates.map((each) => (each === "can't connect" ? 502 : 200)));
         },
       ),
-      { ...runs(40), examples: [] },
+      runs(40),
     );
   });
 });

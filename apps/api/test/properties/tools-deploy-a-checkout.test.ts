@@ -66,10 +66,8 @@ process.exitCode = 0;`;
     const calls = join(dir, "calls");
     writeFileSync(calls, "");
     mkdirSync(bin);
-    for (const name of ["npm", "systemctl"]) {
-      const stub = `#!/bin/sh\necho "${name} $*" >>"$CALLS"\n`;
-      writeFileSync(join(bin, name), stub, { mode: 0o755 });
-    }
+    const npm = `#!/bin/sh\necho "npm $*" >>"$CALLS"\n`;
+    writeFileSync(join(bin, "npm"), npm, { mode: 0o755 });
     // Says that both services run from the folder the tool is in, and passes on all but an install.
     const show = `#!/bin/sh\n[ "$2" != show ] || exec pwd\necho "systemctl $*" >>"$CALLS"\n`;
     writeFileSync(join(bin, "systemctl"), show, { mode: 0o755 });

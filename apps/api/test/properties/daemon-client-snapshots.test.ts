@@ -55,11 +55,7 @@ for (const list of [
   for (const line of list) {
     const { id, object } = JSON.parse(line) as { id: string; object?: string };
     if (object === "set" || lines.has(id)) continue;
-    try {
-      if (processPrintingLine(line, 1).kind === "printing") lines.set(id, line);
-    } catch {
-      // Not a printing, such as a set.
-    }
+    if (processPrintingLine(line, 1).kind === "printing") lines.set(id, line);
   }
 }
 const cards = [...lines.values()].map((line) => JSON.parse(line) as Card);

@@ -7,12 +7,10 @@ import { runs } from "./runs";
 import {
   copyOf,
   emptyCatalogue,
-  fill,
   found,
   idsOf,
   madePrinting,
   printingIdOf,
-  undone,
   type MadePrinting,
   type MadeSet,
 } from "./sql-results-catalogue";
@@ -167,7 +165,7 @@ describe("the terms that show extras", () => {
   });
 });
 
-const here = emptyCatalogue();
+const { inCatalogue } = emptyCatalogue();
 
 describe("a search that names extras", () => {
   // Two sets with a nickname, and two without.
@@ -243,8 +241,7 @@ describe("a search that names extras", () => {
             extras.push(token.id);
             return [plain, token];
           });
-          await undone(here.database, async (tx) => {
-            await fill(tx, { sets, printings });
+          await inCatalogue({ sets, printings }, async (tx) => {
             for (const ask of asked) {
               // `game:paper or` finds every printing, so any extra left out shows.
               const word =
@@ -315,8 +312,7 @@ describe("a comparison a word doesn't take", () => {
           const stock = specs.flatMap(({ finish, stocked }, n) =>
             stocked ? [copyOf(printings[n]!.id, "test-downtown", { finish })] : [],
           );
-          await undone(here.database, async (tx) => {
-            await fill(tx, { printings, stock });
+          await inCatalogue({ printings, stock }, async (tx) => {
             for (const { term, sign, other, join } of asked) {
               const [typed, plain] = term.map((word) =>
                 found(tx, `(${other}${join}${sign}${word}) include:unstocked`),

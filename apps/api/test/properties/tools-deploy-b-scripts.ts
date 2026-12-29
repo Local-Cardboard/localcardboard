@@ -1,11 +1,17 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** The repository's root, whose scripts and guides these tests run as they are. */
 export const REPO = join(import.meta.dirname, "../../../..");
 
 export const repoFile = (path: string) => readFileSync(join(REPO, path), "utf8");
+
+/** Writes a file that can be run, and the folders it is in. */
+export function write(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content, { mode: 0o755 });
+}
 
 /** Runs Bash and gives its exit status and everything it printed. */
 export function bash(

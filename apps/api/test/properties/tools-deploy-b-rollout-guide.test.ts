@@ -1,14 +1,14 @@
 // The commands of the guide's database rollout, cut from it and run against stand-ins.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as MigrationStatus from "@/tools/migration-status";
 import { gitFixtureEnv } from "../git-fixture";
 import { onLinux } from "../linux-only";
 import { runs } from "./runs";
-import { bash, cut, eachCase, repoFile } from "./tools-deploy-b-scripts";
+import { bash, cut, eachCase, repoFile, write } from "./tools-deploy-b-scripts";
 
 const linux = onLinux("properties/tools-deploy-b-rollout-guide.test.ts", "the guide's rollout");
 const GUIDE = repoFile("docs/agents/local-dev.md");
@@ -38,11 +38,6 @@ afterAll(() => {
   vi.resetModules();
   rmSync(dir, { recursive: true, force: true });
 });
-
-function write(path: string, content: string) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content, { mode: 0o755 });
-}
 
 const DEV = ".local/share/localcardboard/dev";
 const [FROM, TO] = ["1".repeat(40), "2".repeat(40)];

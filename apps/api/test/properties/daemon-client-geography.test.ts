@@ -160,7 +160,8 @@ describe("a place in Postgres", () => {
     });
     const distance = fc.oneof(
       fc.double({ min: 0, max: 13_000, minExcluded: true, noNaN: true }),
-      fc.constantFrom(5e-324, 1e305),
+      // The last is the longest whose metres are a finite number.
+      fc.constantFrom(5e-324, 1e305, 1.1170347264862674e305),
     );
     await fc.assert(
       fc.asyncProperty(

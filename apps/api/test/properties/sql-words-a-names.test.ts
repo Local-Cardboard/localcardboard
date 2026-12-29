@@ -112,20 +112,18 @@ const CARDS: MadeUpNames[] = [
 ];
 
 const objects = CARDS.map(({ faces, flavor, artist }, n) => {
-  const [text, cmc] = ["", 1];
   const perFace = Array.isArray(flavor) ? flavor : [];
   const faced = faces.length > 1 || Array.isArray(flavor);
   return madeUp(n, {
     name: faces.join(" // "),
     artist,
-    cmc,
     ...(typeof flavor === "string" && { flavor_name: flavor }),
     ...(faced && {
       layout: "split",
       card_faces: faces.map((face, i) => ({
         name: face,
         type_line: "Instant",
-        oracle_text: text,
+        oracle_text: "",
         flavor_name: perFace[i],
       })),
     }),
