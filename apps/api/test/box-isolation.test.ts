@@ -152,4 +152,39 @@ describe.runIf(linux)("box.sh's box for each checkout", () => {
     }
     expect(boxes[0]).toMatch(/^lcb-box-same_name-/);
   });
+
+  it("reuses a matching cached image across up runs and rebuilds when Containerfile changes", () => {
+    const first = checkout("cache/one");
+    const second = checkout("cache/two");
+    const cf1 = join(root, "cache/one/deploy/check/Containerfile");
+    const cf2 = join(root, "cache/two/deploy/check/Containerfile");
+    const base = "FROM docker.io/library/ubuntu:26.04\nRUN true\n";
+    writeFileSync(cf1, base);
+    writeFileSync(cf2, base);
+    const buildCount = () =>
+      readFileSync(join(state, "builds"), "utf8").trim().split("\n").filter(Boolean).length;
+
+    // First up builds and labels the image.
+    expect(first.passes(["up"])).toContain("systemd: running");
+    expect(buildCount()).toBe(1);
+
+    // Second checkout with identical Containerfile reuses the cached image without rebuilding.
+    expect(second.passes(["up"])).toContain("systemd: running");
+    expect(buildCount()).toBe(1);
+    second.passes(["down"]);
+
+    // Editing Containerfile misses the label hash and triggers a rebuild.
+    writeFileSync(cf2, `${base}RUN echo changed\n`);
+    expect(second.passes(["up"])).toContain("systemd: running");
+    expect(buildCount()).toBe(2);
+    second.passes(["down"]);
+
+    // A COPY/ADD instruction always falls back to podman build so context changes cannot go stale.
+    writeFileSync(cf2, `${base}COPY helper.sh /tmp/helper.sh\n`);
+    expect(second.passes(["up"])).toContain("systemd: running");
+    expect(buildCount()).toBe(3);
+
+    second.passes(["down"]);
+    first.passes(["down"]);
+  });
 });
