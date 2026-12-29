@@ -400,7 +400,11 @@ it("skips the default Lightning Bolt search on a shared card link and loads the 
             {
               face: 0,
               name: "Lightning Bolt",
-              urls: { thumb: "/t.webp", grid: "/g.webp", display: "/d.webp" },
+              urls: {
+                thumb: "/t.webp",
+                grid: "/g.webp",
+                display: "https://pictures.test/display/bolt.webp?1",
+              },
             },
           ],
         },
@@ -420,4 +424,13 @@ it("skips the default Lightning Bolt search on a shared card link and loads the 
   expect(paths).not.toContain("/api/search");
   expect(paths).toContain("/api/cards/bolt");
   expect(html).not.toContain("CLU #141");
+  // The browser connects to the large picture's host while it waits for JavaScript.
+  expect(html).toContain('<link rel="preconnect" href="https://pictures.test"/>');
+});
+
+it("connects to no picture host without a shared card's picture", async () => {
+  vi.stubEnv("API_BASE_URL", undefined);
+  const sample = await render({ card: "bolt" });
+  expect(sample).not.toContain("preconnect");
+  expect(await render({ q: "lightning" })).not.toContain("preconnect");
 });
