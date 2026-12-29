@@ -85,6 +85,25 @@ model_for() {
 cpus=$(getconf _NPROCESSORS_ONLN)
 tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
 tlc_heap=${TLC_HEAP:-4g}
+mutant_jobs=${LCB_TLC_JOBS:-$((tlc_workers < 4 ? tlc_workers : 4))}
+if ! [[ $mutant_jobs =~ ^[1-9][0-9]*$ ]]; then
+  echo "check.sh: LCB_TLC_JOBS must be a positive integer" >&2
+  exit 3
+fi
+if [ "$mutant_jobs" -le 1 ]; then
+  mutant_workers=$tlc_workers
+  mutant_heap=$tlc_heap
+else
+  mutant_workers=$((tlc_workers / mutant_jobs))
+  [ "$mutant_workers" -ge 1 ] || mutant_workers=1
+  if [ -n "${LCB_TLC_MUTANT_HEAP:-}" ]; then
+    mutant_heap=$LCB_TLC_MUTANT_HEAP
+  elif [ "$mutant_jobs" -le 4 ]; then
+    mutant_heap=1g
+  else
+    mutant_heap=512m
+  fi
+fi
 
 scratch_root() {
   if [ -n "${TMPDIR:-}" ]; then
@@ -142,7 +161,18 @@ if [[ ${1:-} == --facts ]]; then
 fi
 
 work=$(mktemp -d "$(scratch_root)/verify-search-fallback.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+job_pids=()
+# shellcheck disable=SC2329 # Invoked via EXIT trap.
+cleanup() {
+  local pid
+  for pid in "${job_pids[@]}"; do
+    pkill -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 install_tools
@@ -167,42 +197,98 @@ if [ "${1:-}" = "--mutants" ]; then
     tlc_keep "$key" "$dir/tlc.out"
     echo "  passes  $config with no mutant ($((SECONDS - started))s)"
   done
+
+  # Prepare all mutant scratch directories in one Node invocation instead of one boot per mutant.
+  manifest="$work/mutants.manifest"
+  node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const [here, work, manifest] = process.argv.slice(1);
+    const modelFor = (cfg) => (cfg.startsWith("Publication") ? "Publication.tla" : "SearchSnapshots.tla");
+    const lines = fs.readFileSync(path.join(here, "mutants.tsv"), "utf8").split(/\r?\n/);
+    const out = [];
+    let idx = 0;
+    for (const line of lines) {
+      if (!line || line.startsWith("#")) continue;
+      const [name, expected = "", old = "", replacement = "", config = ""] = line.split("\t");
+      if (!name) continue;
+      idx++;
+      if (!config || !fs.existsSync(path.join(here, config))) {
+        out.push([idx, "NO_CONFIG", name, expected, config, "", ""].join("\t"));
+        continue;
+      }
+      const model = modelFor(config);
+      const text = fs.readFileSync(path.join(here, model), "utf8");
+      if (text.split(old).length !== 2) {
+        out.push([idx, "STALE", name, expected, config, model, old].join("\t"));
+        continue;
+      }
+      const dir = path.join(work, `mutant-${idx}`);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, model), text.replace(old, () => replacement));
+      fs.copyFileSync(path.join(here, config), path.join(dir, config));
+      out.push([idx, "OK", name, expected, config, model, dir].join("\t"));
+    }
+    fs.writeFileSync(manifest, out.join("\n") + (out.length ? "\n" : ""));
+  ' "$here" "$work" "$manifest"
+
+  fifo="$work/sem"
+  mkfifo "$fifo"
+  exec 7<>"$fifo"
+  rm -f "$fifo"
+  for ((i = 0; i < mutant_jobs; i++)); do printf '\n' >&7; done
+  job_pids=()
+  while IFS=$'\t' read -r idx kind name expected config model dir_or_old; do
+    [ "$kind" = "OK" ] || continue
+    res="$work/mutant-$idx.res"
+    read -r <&7
+    (
+      trap 'printf "\n" >&7' EXIT
+      tlc_workers=$mutant_workers
+      tlc_heap=$mutant_heap
+      started=$SECONDS
+      key=$(tlc_key "$dir_or_old" "$config" "$model")
+      if tlc_reuse "$key" "$dir_or_old/tlc.out" && caught "$expected" "$dir_or_old/tlc.out"; then
+        printf '0\t  caught  %s: %s broke under %s (unchanged since it %s)\n' \
+          "$name" "$expected" "$config" "$(tlc_ran "$dir_or_old/tlc.out")" >"$res"
+      else
+        tlc_run "$key" "$dir_or_old" "$config" "$model" "$dir_or_old/tlc.out" 7>&-
+        if caught "$expected" "$dir_or_old/tlc.out"; then
+          tlc_keep "$key" "$dir_or_old/tlc.out"
+          printf '0\t  caught  %s: %s broke under %s (%ds)\n' \
+            "$name" "$expected" "$config" $((SECONDS - started)) >"$res"
+        else
+          printf '1\t  MISSED  %s: expected %s to break under %s, got: %s\n' \
+            "$name" "$expected" "$config" "$(first_result "$dir_or_old/tlc.out")" >"$res"
+        fi
+      fi
+    ) &
+    job_pids+=("$!")
+  done <"$manifest"
+  for pid in "${job_pids[@]}"; do wait "$pid" || true; done
+  job_pids=()
+  exec 7>&-
+
   missed=0
-  while IFS=$'\t' read -r name expected old new config; do
-    [ -z "$name" ] || [ "${name:0:1}" = "#" ] && continue
-    if [ ! -f "$here/${config:-none}" ]; then
-      echo "  STALE   $name: names no config in this folder"
-      missed=1
-      continue
-    fi
-    dir=$(scratch_copy "$config")
-    model=$(model_for "$config")
-    if ! node -e '
-      const fs = require("node:fs");
-      const [file, old, replacement] = process.argv.slice(1);
-      const text = fs.readFileSync(file, "utf8");
-      if (text.split(old).length !== 2) process.exit(1);
-      fs.writeFileSync(file, text.replace(old, () => replacement));
-    ' "$dir/$model" "$old" "$new"; then
-      echo "  STALE   $name: $model doesn't hold \"$old\" exactly once"
-      missed=1
-      continue
-    fi
-    started=$SECONDS
-    key=$(tlc_key "$dir" "$config" "$model")
-    if tlc_reuse "$key" "$dir/tlc.out" && caught "$expected" "$dir/tlc.out"; then
-      echo "  caught  $name: $expected broke under $config (unchanged since it $(tlc_ran "$dir/tlc.out"))"
-      continue
-    fi
-    tlc_run "$key" "$dir" "$config" "$model" "$dir/tlc.out"
-    if caught "$expected" "$dir/tlc.out"; then
-      tlc_keep "$key" "$dir/tlc.out"
-      echo "  caught  $name: $expected broke under $config ($((SECONDS - started))s)"
-    else
-      echo "  MISSED  $name: expected $expected to break under $config, got: $(first_result "$dir/tlc.out")"
-      missed=1
-    fi
-  done <"$here/mutants.tsv"
+  while IFS=$'\t' read -r idx kind name expected config model dir_or_old; do
+    case "$kind" in
+      NO_CONFIG)
+        echo "  STALE   $name: names no config in this folder"
+        missed=1
+        ;;
+      STALE)
+        echo "  STALE   $name: $model doesn't hold \"$dir_or_old\" exactly once"
+        missed=1
+        ;;
+      OK)
+        res="$work/mutant-$idx.res"
+        code=1 msg="  MISSED  $name: worker produced no result"
+        if [ -f "$res" ]; then IFS=$'\t' read -r code msg <"$res"; fi
+        printf '%s\n' "$msg"
+        [ "$code" = 0 ] || missed=1
+        ;;
+    esac
+  done <"$manifest"
   exit "$missed"
 fi
 

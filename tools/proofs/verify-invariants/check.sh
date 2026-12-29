@@ -10,7 +10,8 @@
 #
 # Z3PY is a Python with z3-solver. JAVA and TLA_JAR default to the copies that
 # verify-search-fallback/check.sh downloads. Logs go to LCB_VERIFY_LOGS. TLC_WORKERS and TLC_HEAP
-# replace its limits of 8 workers and 4 GB (4g), for a model that needs more. A TLA+ check that
+# replace its limits of 8 workers and 4 GB (4g), for a model that needs more. LCB_PROOF_JOBS,
+# LCB_TLC_JOBS, and LCB_KANI_JOBS control Z3, TLA+ mutant, and Kani parallelism. A TLA+ check that
 # passed before and hasn't changed since isn't run again (verify-search-fallback/tlc-passes.sh).
 # LCB_TLC_FRESH=1 runs it anyway.
 #
@@ -168,10 +169,31 @@ scratch_root() {
 logs=${LCB_VERIFY_LOGS:-${XDG_CACHE_HOME:-$HOME/.cache}/lcb-verify-invariants}
 mkdir -p "$logs"
 work=$(mktemp -d "$(scratch_root)/verify-invariants.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+job_pids=()
+# shellcheck disable=SC2329 # Invoked via EXIT trap.
+cleanup() {
+  local pid
+  for pid in "${job_pids[@]}"; do
+    pkill -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 failed=()
+
+sem_open() {
+  local fifo=$work/sem i
+  rm -f "$fifo"
+  mkfifo "$fifo"
+  exec 7<>"$fifo"
+  rm -f "$fifo"
+  for ((i = 0; i < $1; i++)); do printf '\n' >&7; done
+}
+sem_close() { exec 7>&-; }
 
 log_for() { echo "$logs/${1//[^A-Za-z0-9._-]/_}.log"; }
 pass() { echo "PASS  $1 (${2}s)"; }
@@ -182,22 +204,81 @@ fail() {
   if [ -n "${CI:-}" ] && [[ $2 == *"see ${log:-}" ]]; then tail -n 300 "${3:-$log}"; fi
 }
 
-for name in "${z3[@]}"; do
-  log=$(log_for "$name")
-  started=$SECONDS
-  if (cd "$repo" && "$python" "tools/proofs/verify-invariants/smt/${name#z3/}") >"$log" 2>&1; then
-    pass "$name" $((SECONDS - started))
+cpus=$(getconf _NPROCESSORS_ONLN)
+proof_jobs=${LCB_PROOF_JOBS:-$((cpus < 8 ? cpus : 8))}
+[[ $proof_jobs =~ ^[1-9][0-9]*$ ]] || missing "LCB_PROOF_JOBS must be a positive integer"
+
+if [ ${#z3[@]} -gt 0 ]; then
+  if [ "$proof_jobs" -le 1 ] || [ ${#z3[@]} -le 1 ]; then
+    for name in "${z3[@]}"; do
+      log=$(log_for "$name")
+      started=$SECONDS
+      if (cd "$repo" && "$python" "tools/proofs/verify-invariants/smt/${name#z3/}") >"$log" 2>&1; then
+        pass "$name" $((SECONDS - started))
+      else
+        fail "$name" "see $log"
+      fi
+    done
   else
-    fail "$name" "see $log"
+    z3_jobs=$proof_jobs
+    [ "$z3_jobs" -le ${#z3[@]} ] || z3_jobs=${#z3[@]}
+    sem_open "$z3_jobs"
+    job_pids=()
+    for idx in "${!z3[@]}"; do
+      name=${z3[$idx]}
+      log=$(log_for "$name")
+      res=$work/z3-$idx.res
+      read -r <&7
+      (
+        trap 'printf "\n" >&7' EXIT
+        started=$SECONDS
+        if (cd "$repo" && "$python" "tools/proofs/verify-invariants/smt/${name#z3/}") >"$log" 2>&1 7>&-; then
+          printf 'pass\t%d\n' $((SECONDS - started)) >"$res"
+        else
+          printf 'fail\t%d\n' $((SECONDS - started)) >"$res"
+        fi
+      ) &
+      job_pids+=("$!")
+    done
+    for pid in "${job_pids[@]}"; do wait "$pid" || true; done
+    job_pids=()
+    sem_close
+    for idx in "${!z3[@]}"; do
+      name=${z3[$idx]}
+      log=$(log_for "$name")
+      res=$work/z3-$idx.res
+      status=fail elapsed=0
+      if [ -f "$res" ]; then IFS=$'\t' read -r status elapsed <"$res"; fi
+      if [ "$status" = pass ]; then
+        pass "$name" "$elapsed"
+      else
+        fail "$name" "see $log"
+      fi
+    done
   fi
-done
+fi
 
 # TLC takes a worker per CPU and Java a quarter of the memory unless told otherwise, so two runs at
 # once could fill the dev machine. More than 8 workers saved almost no time. CI's runners have 4
 # CPUs and 16 GB, so they get what they always did.
-cpus=$(getconf _NPROCESSORS_ONLN)
 tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
 tlc_heap=${TLC_HEAP:-4g}
+mutant_jobs=${LCB_TLC_JOBS:-$((tlc_workers < 4 ? tlc_workers : 4))}
+[[ $mutant_jobs =~ ^[1-9][0-9]*$ ]] || missing "LCB_TLC_JOBS must be a positive integer"
+if [ "$mutant_jobs" -le 1 ]; then
+  mutant_workers=$tlc_workers
+  mutant_heap=$tlc_heap
+else
+  mutant_workers=$((tlc_workers / mutant_jobs))
+  [ "$mutant_workers" -ge 1 ] || mutant_workers=1
+  if [ -n "${LCB_TLC_MUTANT_HEAP:-}" ]; then
+    mutant_heap=$LCB_TLC_MUTANT_HEAP
+  elif [ "$mutant_jobs" -le 4 ]; then
+    mutant_heap=1g
+  else
+    mutant_heap=512m
+  fi
+fi
 
 # shellcheck source=../verify-search-fallback/tlc-passes.sh
 . "$here/../verify-search-fallback/tlc-passes.sh"
@@ -257,48 +338,114 @@ tlc_pass() {
   fi
 }
 
+declare -A baseline_ok=()
 for config in "${configs[@]}"; do
   log=$(log_for "tla/$config")
   out=$(mktemp "$work/tlc.XXXXXX")
   started=$SECONDS
   tlc "$config" "$out"
   if holds "$out"; then
-    baseline=1
+    baseline_ok["$config"]=1
     tlc_pass "tla/$config" "$out"
     tlc_publish "$out" "$log"
   else
-    baseline=0
+    baseline_ok["$config"]=0
     tlc_publish "$out" "$log"
     fail "tla/$config" "see $log" "$out"
   fi
   rm -f "$out"
-  for row in "${mutants[@]}"; do
-    IFS=$'\t' read -r of property mutant old new <<<"$row"
-    [ "$of" = "$config" ] || continue
-    name=mutant/$config/$mutant
-    if [ "$baseline" = 0 ]; then
-      fail "$name" "not run, as $config fails unmodified"
-      continue
-    fi
-    log=$(log_for "$name")
-    out=$(mktemp "$work/tlc.XXXXXX")
-    started=$SECONDS
-    if ! tlc "$config" "$out" "$property" "$old" "$new"; then
-      tlc_publish "$out" "$log"
-      fail "$name" "stale: $(tail -1 "$out")"
-    elif broke "$out" "$property" "$here/tla/$config"; then
-      tlc_pass "$name" "$out"
-      tlc_publish "$out" "$log"
-    else
-      tlc_publish "$out" "$log"
-      fail "$name" "TLC didn't report $property broken, see $log" "$out"
-    fi
-    rm -f "$out"
-  done
 done
+
+if [ ${#mutants[@]} -gt 0 ]; then
+  if [ "$mutant_jobs" -le 1 ] || [ ${#mutants[@]} -le 1 ]; then
+    # Use the same worker/heap profile for single-mutant and parallel mutant runs so cache keys match.
+    saved_workers=$tlc_workers
+    saved_heap=$tlc_heap
+    tlc_workers=$mutant_workers
+    tlc_heap=$mutant_heap
+    for row in "${mutants[@]}"; do
+      IFS=$'\t' read -r config property mutant old new <<<"$row"
+      name=mutant/$config/$mutant
+      if [ "${baseline_ok["$config"]:-0}" != 1 ]; then
+        fail "$name" "not run, as $config fails unmodified"
+        continue
+      fi
+      log=$(log_for "$name")
+      out=$(mktemp "$work/tlc.XXXXXX")
+      started=$SECONDS
+      if ! tlc "$config" "$out" "$property" "$old" "$new"; then
+        tlc_publish "$out" "$log"
+        fail "$name" "stale: $(tail -1 "$out")"
+      elif broke "$out" "$property" "$here/tla/$config"; then
+        tlc_pass "$name" "$out"
+        tlc_publish "$out" "$log"
+      else
+        tlc_publish "$out" "$log"
+        fail "$name" "TLC didn't report $property broken, see $log" "$out"
+      fi
+      rm -f "$out"
+    done
+    tlc_workers=$saved_workers
+    tlc_heap=$saved_heap
+  else
+    run_jobs=$mutant_jobs
+    [ "$run_jobs" -le ${#mutants[@]} ] || run_jobs=${#mutants[@]}
+    sem_open "$run_jobs"
+    job_pids=()
+    for idx in "${!mutants[@]}"; do
+      IFS=$'\t' read -r config property mutant old new <<<"${mutants[$idx]}"
+      name=mutant/$config/$mutant
+      [ "${baseline_ok["$config"]:-0}" = 1 ] || continue
+      log=$(log_for "$name")
+      res=$work/mutant-$idx.res
+      read -r <&7
+      (
+        trap 'printf "\n" >&7' EXIT
+        tlc_workers=$mutant_workers
+        tlc_heap=$mutant_heap
+        out=$(mktemp "$work/tlc.XXXXXX")
+        started=$SECONDS
+        if ! tlc "$config" "$out" "$property" "$old" "$new" 7>&-; then
+          tlc_publish "$out" "$log"
+          printf 'fail\t%s\n' "stale: $(tail -1 "$out")" >"$res"
+        elif broke "$out" "$property" "$here/tla/$config"; then
+          msg=$(tlc_pass "$name" "$out")
+          tlc_publish "$out" "$log"
+          printf 'pass\t%s\n' "$msg" >"$res"
+        else
+          tlc_publish "$out" "$log"
+          printf 'fail\t%s\n' "TLC didn't report $property broken, see $log" >"$res"
+        fi
+        rm -f "$out"
+      ) &
+      job_pids+=("$!")
+    done
+    for pid in "${job_pids[@]}"; do wait "$pid" || true; done
+    job_pids=()
+    sem_close
+    for idx in "${!mutants[@]}"; do
+      IFS=$'\t' read -r config property mutant old new <<<"${mutants[$idx]}"
+      name=mutant/$config/$mutant
+      if [ "${baseline_ok["$config"]:-0}" != 1 ]; then
+        fail "$name" "not run, as $config fails unmodified"
+        continue
+      fi
+      log=$(log_for "$name")
+      res=$work/mutant-$idx.res
+      status=fail detail="see $log"
+      if [ -f "$res" ]; then IFS=$'\t' read -r status detail <"$res"; fi
+      if [ "$status" = pass ]; then
+        echo "$detail"
+      else
+        fail "$name" "$detail" "$log"
+      fi
+    done
+  fi
+fi
 for name in "${orphans[@]}"; do fail "$name" "no such config"; done
 
-for name in "${kani[@]}"; do
+if [ ${#kani[@]} -eq 1 ]; then
+  name=${kani[0]}
   log=$(log_for "$name")
   started=$SECONDS
   if (cd "$crate" && cargo kani --lib -Z stubbing --exact --harness "${name#kani/}") >"$log" 2>&1 &&
@@ -307,7 +454,35 @@ for name in "${kani[@]}"; do
   else
     fail "$name" "see $log"
   fi
-done
+elif [ ${#kani[@]} -gt 1 ]; then
+  kani_jobs=${LCB_KANI_JOBS:-$((cpus < 4 ? cpus : 4))}
+  [[ $kani_jobs =~ ^[1-9][0-9]*$ ]] || missing "LCB_KANI_JOBS must be a positive integer"
+  kani_cmd=(cargo kani --lib -Z stubbing --exact)
+  if [ "$kani_jobs" -gt 1 ]; then
+    kani_help=$(cargo kani --help 2>&1 || true)
+    if grep -q -- '--jobs' <<<"$kani_help"; then
+      jobs_help=$(grep -A3 -- '--jobs' <<<"$kani_help" || true)
+      if [[ $jobs_help == *unstable-options* ]]; then
+        kani_cmd+=(-Z unstable-options)
+      fi
+      kani_cmd+=(--jobs "$kani_jobs" --output-format terse)
+    fi
+  fi
+  for name in "${kani[@]}"; do
+    kani_cmd+=(--harness "${name#kani/}")
+  done
+  log=$(log_for "kani_batch_${shard}_of_${shards}")
+  started=$SECONDS
+  if (cd "$crate" && "${kani_cmd[@]}") >"$log" 2>&1 &&
+    grep -Eq "Complete - ${#kani[@]} successfully verified harnesses, 0 failures, ${#kani[@]} total\." "$log"; then
+    elapsed=$((SECONDS - started))
+    for name in "${kani[@]}"; do
+      pass "$name" "$elapsed"
+    done
+  else
+    fail "kani (${#kani[@]} harnesses)" "see $log"
+  fi
+fi
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo "${#failed[@]} of the checks failed:"

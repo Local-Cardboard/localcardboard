@@ -577,4 +577,130 @@ esac
     expect(afterPrune.status, detail(afterPrune)).toBe(0);
     expect(existsSync(stale)).toBe(false);
   });
+
+  it("runs Z3 scripts, TLA+ mutants, and Kani harnesses in parallel with deterministic output", () => {
+    const { check, detail, file, says } = checkout();
+
+    // Parallel Z3: stub python3 sleeps briefly so concurrent runs finish faster and preserve order.
+    const z3py = file("z3py");
+    writeFileSync(
+      z3py,
+      `#!/bin/sh
+if [ "$1" = "-c" ]; then exit 0; fi
+if [ "\${FAIL_Z3:-}" = "$(basename "$1")" ]; then echo "broken"; exit 1; fi
+sleep 0.05
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const z3Pass = check(INVARIANTS, ["z3/"], { Z3PY: z3py, LCB_PROOF_JOBS: "4" });
+    expect(z3Pass.status, detail(z3Pass)).toBe(0);
+    const z3Names = z3Pass.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("PASS  z3/"))
+      .map((line) => line.split(/\s+/)[1]);
+    expect(z3Names.length).toBeGreaterThan(2);
+    expect(z3Names).toEqual([...z3Names].sort());
+
+    const failingScript = z3Names[1]!.slice("z3/".length);
+    const z3Fail = check(INVARIANTS, ["z3/"], {
+      Z3PY: z3py,
+      LCB_PROOF_JOBS: "4",
+      FAIL_Z3: failingScript,
+    });
+    expect(z3Fail.status, detail(z3Fail)).toBe(1);
+    expect(z3Fail.stdout).toContain(`FAIL  z3/${failingScript}:`);
+
+    // Parallel TLA+ mutants in verify-invariants keep deterministic order and reuse cached passes.
+    expect(check(INVARIANTS, ["tla/SearchSlots.cfg"]).status).toBe(0);
+    says(
+      [
+        "Error: Invariant NoIdlePlace is violated.",
+        "Error: Invariant EveryPlaceIsHeld is violated.",
+        "Error: Invariant WithinTheLimits is violated.",
+        "Error: Invariant SharedReadGoesOn is violated.",
+        "Error: Invariant OpenGroupsWait is violated.",
+        "Error: Invariant LineIsWaiting is violated.",
+        "Error: Invariant FullLineKeepsTheFirst is violated.",
+        "Error: Action property InOrder is violated.",
+        "Temporal properties were violated.",
+      ].join("\n"),
+    );
+    const parMutants = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], { LCB_TLC_JOBS: "4" });
+    expect(parMutants.status, detail(parMutants)).toBe(0);
+    expect(parMutants.runs, detail(parMutants)).toBe(9);
+    const parMutantsCached = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], { LCB_TLC_JOBS: "4" });
+    expect(parMutantsCached.status, detail(parMutantsCached)).toBe(0);
+    expect(parMutantsCached.runs, detail(parMutantsCached)).toBe(0);
+
+    // Parallel verify-search-fallback --mutants batches preparation and caches all mutant results.
+    says(
+      [
+        PASSED,
+        "Error: Invariant OneSnapshotPerAnswer is violated.",
+        "Error: Invariant GenerationNamesOneSnapshot is violated.",
+        "Error: Invariant NoOlderThanServed is violated.",
+        "Error: Invariant CompatibleStock is violated.",
+        "Error: Invariant ConfirmedReload is violated.",
+        "Error: Invariant VerifiedRevision is violated.",
+        "Error: Invariant FirstPublication is violated.",
+        "Error: Invariant AuthorizedAnswer is violated.",
+        "Error: Invariant FallbackPolicy is violated.",
+        "Error: Invariant AuthorizedPromotion is violated.",
+        "Error: Invariant ReleaseKeepsFile is violated.",
+      ].join("\n"),
+    );
+    const fbMutants = check(FALLBACK, ["--mutants"], { LCB_TLC_JOBS: "4" });
+    expect(fbMutants.status, detail(fbMutants)).toBe(0);
+    expect(fbMutants.stdout).toContain("caught  no gen check in work():");
+    const fbMutantsCached = check(FALLBACK, ["--mutants"], { LCB_TLC_JOBS: "4" });
+    expect(fbMutantsCached.status, detail(fbMutantsCached)).toBe(0);
+    expect(fbMutantsCached.runs, detail(fbMutantsCached)).toBe(0);
+
+    // Batched Kani runs all selected harnesses in one cargo kani invocation with --jobs and checks count.
+    const kaniBin = file("kani-bin");
+    mkdirSync(kaniBin, { recursive: true });
+    const kaniArgs = file("kani.args");
+    const kaniCount = file("kani.count");
+    writeFileSync(kaniCount, "");
+    const searchdSrc = file("apps/api/searchd/src");
+    mkdirSync(searchdSrc, { recursive: true });
+    writeFileSync(
+      join(searchdSrc, "sample.rs"),
+      "#[kani::proof]\nfn alpha() {}\n#[kani::proof]\nfn beta() {}\n",
+    );
+    writeFileSync(
+      join(kaniBin, "cargo"),
+      `#!/bin/sh
+if [ "$1" = "kani" ] && [ "$2" = "--version" ]; then echo "kani 0.69.0"; exit 0; fi
+if [ "$1" = "kani" ] && [ "$2" = "--help" ]; then echo "  -j, --jobs <N>  parallel jobs"; exit 0; fi
+echo run >>"${kaniCount}"
+printf '%s\\n' "$@" >"${kaniArgs}"
+if [ "\${KANI_REPORT:-}" = "short" ]; then
+  echo "Complete - 1 successfully verified harnesses, 0 failures, 1 total."
+  exit 0
+fi
+echo "Complete - 2 successfully verified harnesses, 0 failures, 2 total."
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const kaniEnv = { PATH: `${kaniBin}:${process.env.PATH}`, LCB_KANI_JOBS: "4" };
+    const kaniPass = check(INVARIANTS, ["kani/"], kaniEnv);
+    expect(kaniPass.status, detail(kaniPass)).toBe(0);
+    expect(readFileSync(kaniCount, "utf8").trim().split("\n")).toHaveLength(1);
+    const recorded = readFileSync(kaniArgs, "utf8").trim().split("\n");
+    expect(recorded).toContain("--jobs");
+    expect(recorded).toContain("--output-format");
+    expect(recorded).toContain("terse");
+    expect(recorded).toContain("sample::alpha");
+    expect(recorded).toContain("sample::beta");
+    expect(kaniPass.stdout).toContain("PASS  kani/sample::alpha");
+    expect(kaniPass.stdout).toContain("PASS  kani/sample::beta");
+
+    // A batch that reports fewer verified harnesses than requested fails even on exit 0.
+    const kaniShort = check(INVARIANTS, ["kani/"], { ...kaniEnv, KANI_REPORT: "short" });
+    expect(kaniShort.status, detail(kaniShort)).toBe(1);
+    expect(kaniShort.stdout).toContain("FAIL  kani (2 harnesses):");
+  });
 });
