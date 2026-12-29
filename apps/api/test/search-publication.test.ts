@@ -1,4 +1,5 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   copyFileSync,
   existsSync,
@@ -12,7 +13,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
@@ -37,20 +41,145 @@ import {
 
 const daemonAvailability = daemonTestGate("test/search-publication.test.ts");
 
+// Persistent warm tsx child pool for src/db/publish-search.ts so tests avoid ~37 cold Node+tsx
+// boots while keeping publish-search in a separate process (required when tests hold Postgres
+// table locks while buildSnapshot runs spawnSync).
+const PUBLISH_DRIVER = `
+import { createInterface } from "node:readline";
+import { format } from "node:util";
+const { runPublishCli } = await import(process.env.TOOL);
+const writeReply = process.stdout.write.bind(process.stdout);
+let outLines = [];
+console.log = (...args) => outLines.push(format(...args));
+let seq = 0;
+for await (const line of createInterface({ input: process.stdin })) {
+  const { args, env } = JSON.parse(line);
+  const marker = "__LCB_STDERR_END_" + (++seq) + "__\\n";
+  outLines = [];
+  for (const key of Object.keys(process.env)) {
+    if (!(key in env)) delete process.env[key];
+  }
+  for (const [key, value] of Object.entries(env)) {
+    process.env[key] = value;
+  }
+  process.exitCode = 0;
+  await runPublishCli(args);
+  const code = process.exitCode ?? 0;
+  const stdout = outLines.length ? outLines.join("\\n") + "\\n" : "";
+  process.stderr.write(marker);
+  writeReply(JSON.stringify({ code, stdout, marker }) + "\\n");
+}
+process.exitCode = 0;`;
+
+interface DriverWorker {
+  run(
+    args: string[],
+    env: Record<string, string>,
+  ): Promise<{ code: number; stdout: string; stderr: string }>;
+  stop(): Promise<void>;
+}
+
+function createPublishPool() {
+  const driverDir = mkdtempSync(join(tmpdir(), "lcb-publish-driver-"));
+  const driverPath = join(driverDir, "driver.mjs");
+  writeFileSync(driverPath, PUBLISH_DRIVER);
+  const toolUrl = pathToFileURL("src/db/publish-search.ts").href;
+  const all: DriverWorker[] = [];
+  const idle: DriverWorker[] = [];
+
+  const spawnWorker = (): DriverWorker => {
+    const child = spawn(process.execPath, ["--import", "tsx", driverPath], {
+      env: { ...process.env, TOOL: toolUrl },
+    });
+    let stderrBuf = "";
+    let waitMarker: { marker: string; resolve: (chunk: string) => void } | undefined;
+    const drainStderr = () => {
+      if (!waitMarker) return;
+      const idx = stderrBuf.indexOf(waitMarker.marker);
+      if (idx === -1) return;
+      const captured = stderrBuf.slice(0, idx);
+      stderrBuf = stderrBuf.slice(idx + waitMarker.marker.length);
+      const { resolve } = waitMarker;
+      waitMarker = undefined;
+      resolve(captured);
+    };
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderrBuf += chunk;
+      drainStderr();
+    });
+    const readStderrUntil = (marker: string) =>
+      new Promise<string>((resolve) => {
+        waitMarker = { marker, resolve };
+        drainStderr();
+      });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const worker: DriverWorker = {
+      async run(args, env) {
+        child.stdin.write(`${JSON.stringify({ args, env })}\n`);
+        const line = await lines.next();
+        if (line.done) throw new Error(`The publish driver stopped: ${stderrBuf}`);
+        const { code, stdout, marker } = JSON.parse(line.value) as {
+          code: number;
+          stdout: string;
+          marker: string;
+        };
+        const stderr = await readStderrUntil(marker);
+        return { code, stdout, stderr };
+      },
+      async stop() {
+        child.stdin.end();
+        if (child.exitCode === null) await once(child, "exit");
+      },
+    };
+    all.push(worker);
+    return worker;
+  };
+
+  return {
+    async run(args: string[]): Promise<{ stdout: string; stderr: string }> {
+      const env: Record<string, string> = {};
+      for (const [key, value] of Object.entries(process.env)) {
+        if (value !== undefined) env[key] = value;
+      }
+      const worker = idle.pop() ?? spawnWorker();
+      try {
+        const result = await worker.run(args, env);
+        if (result.code !== 0) {
+          throw Object.assign(new Error(result.stderr || `publish exited ${result.code}`), {
+            code: result.code,
+            stdout: result.stdout,
+            stderr: result.stderr,
+          });
+        }
+        return { stdout: result.stdout, stderr: result.stderr };
+      } finally {
+        idle.push(worker);
+      }
+    },
+    async stop() {
+      await Promise.all(all.map((worker) => worker.stop()));
+      rmSync(driverDir, { force: true, recursive: true });
+    },
+  };
+}
+
 describe.skipIf(daemonAvailability.skip)(
   "with a daemon serving a snapshot of the test database",
   () => {
     let database: TestDatabase;
     let running: RunningDaemon;
+    let publishPool: ReturnType<typeof createPublishPool>;
 
     beforeAll(async () => {
       const binary = daemonAvailability.requireBinary();
       database = await openDaemonDatabase();
       running = await startSearchDaemon(binary, "lcb-search-publication-");
+      publishPool = createPublishPool();
     });
 
     afterAll(async () => {
       try {
+        await publishPool?.stop();
         await running?.stop();
       } finally {
         await closeDaemonDatabase(database);
@@ -74,18 +203,22 @@ describe.skipIf(daemonAvailability.skip)(
           sql`SELECT revision, full_revision, published_revision FROM search_publication`,
         );
       const pending = [{ revision: "8", full_revision: "7", published_revision: "7" }];
-      const publish = (...args: string[]) =>
+      const publishArgs = (...args: string[]) => [
+        "--out",
+        running.snapshot,
+        "--socket",
+        running.socket,
+        "--binary",
+        running.binary,
+        ...args,
+      ];
+      const publish = (...args: string[]) => publishPool.run(publishArgs(...args));
+      const publishCli = (...args: string[]) =>
         promisify(execFile)(process.execPath, [
           "--import",
           "tsx",
           "src/db/publish-search.ts",
-          "--out",
-          running.snapshot,
-          "--socket",
-          running.socket,
-          "--binary",
-          running.binary,
-          ...args,
+          ...publishArgs(...args),
         ]);
 
       beforeEach(async () => {
@@ -687,13 +820,13 @@ kill -KILL "$PPID"
           { mode: 0o755 },
         );
         vi.stubEnv("TMPDIR", running.folder);
-        await expect(publish("--binary", fail)).rejects.toMatchObject({ signal: "SIGKILL" });
+        await expect(publishCli("--binary", fail)).rejects.toMatchObject({ signal: "SIGKILL" });
         expect((await running.ask({ op: "ping" })).generation).not.toBe(before);
         expect(running.checkedGeneration()).toBe(before);
         expect(await state()).toEqual(pending);
         await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/pending/);
         await expect(suggest(database.db, "sol")).rejects.toThrow(/pending/);
-        expect(JSON.parse((await publish()).stdout)).toMatchObject({
+        expect(JSON.parse((await publishCli()).stdout)).toMatchObject({
           revision: "8",
           pending: false,
         });

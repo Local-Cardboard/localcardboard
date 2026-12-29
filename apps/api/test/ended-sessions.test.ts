@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
+import { Worker } from "node:worker_threads";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as card } from "@/app/api/cards/[cardKey]/route";
@@ -76,6 +76,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   if (!hasRealPostgres) return;
+  await stopSessionKiller();
   await database.rows(sql`DELETE FROM search_publication`);
   await database.close();
 });
@@ -99,24 +100,95 @@ async function fillPools(names = POOLS) {
   return opened;
 }
 
-const END_SESSIONS = `
-  import postgres from "postgres";
-  const sql = postgres(process.env.DATABASE_URL, { max: 1 });
-  const theirs = sql\`datname = current_database() AND application_name LIKE 'localcardboard-%'
-    AND state = ANY(\${process.argv.slice(1)})\`;
-  const ended = await sql\`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE \${theirs}\`;
-  for (;;) {
-    const [left] = await sql\`SELECT count(*)::int AS n FROM pg_stat_activity WHERE \${theirs}\`;
-    if (left.n === 0) break;
+const END_SESSIONS_WORKER = `
+  const { parentPort, workerData } = require("node:worker_threads");
+  const signal = new Int32Array(workerData.sab);
+  let postgresMod;
+  let currentUrl;
+  let sql;
+  async function getSql(url) {
+    if (sql && currentUrl === url) return sql;
+    if (sql) await sql.end();
+    if (!postgresMod) postgresMod = (await import("postgres")).default;
+    currentUrl = url;
+    sql = postgresMod(url, { max: 1 });
+    return sql;
   }
-  console.log(ended.length);
-  await sql.end();`;
+  parentPort.on("message", async (msg) => {
+    if (msg.stop) {
+      if (sql) await sql.end();
+      parentPort.postMessage("stopped");
+      return;
+    }
+    try {
+      const client = await getSql(msg.url);
+      const theirs = client\`datname = current_database() AND application_name LIKE 'localcardboard-%'
+        AND state = ANY(\${msg.states})\`;
+      const ended = await client\`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE \${theirs}\`;
+      for (;;) {
+        const [left] = await client\`SELECT count(*)::int AS n FROM pg_stat_activity WHERE \${theirs}\`;
+        if (left.n === 0) break;
+      }
+      Atomics.store(signal, 1, ended.length);
+      Atomics.store(signal, 0, 1);
+    } catch {
+      Atomics.store(signal, 0, -1);
+    } finally {
+      Atomics.notify(signal, 0);
+    }
+  });`;
 
-// Ends every session of the pools from another process. This one stands still meanwhile, so it
-// can't see a socket close before it sends its next request.
+const END_SESSIONS_TIMEOUT_MS = 10_000;
+let sessionKiller: { worker: Worker; signal: Int32Array } | undefined;
+
+function getSessionKiller() {
+  if (!sessionKiller) {
+    const sab = new SharedArrayBuffer(8);
+    const signal = new Int32Array(sab);
+    const worker = new Worker(END_SESSIONS_WORKER, { eval: true, workerData: { sab } });
+    sessionKiller = { worker, signal };
+  }
+  return sessionKiller;
+}
+
+async function stopSessionKiller(): Promise<void> {
+  if (!sessionKiller) return;
+  const { worker } = sessionKiller;
+  sessionKiller = undefined;
+  worker.postMessage({ stop: true });
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      worker.off("message", finish);
+      worker.off("exit", finish);
+      worker.off("error", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 2_000);
+    timer.unref();
+    worker.once("message", finish);
+    worker.once("exit", finish);
+    worker.once("error", finish);
+  });
+  await worker.terminate();
+}
+
+// Ends every session of the pools from a worker thread while synchronously blocking this thread
+// with Atomics.wait, so the main event loop cannot see a socket close before its next request.
 function endSessions(states = ["idle", "active"]): number {
-  const run = ["--input-type=module", "--eval", END_SESSIONS, ...states];
-  return Number(execFileSync(process.execPath, run, { encoding: "utf8" }));
+  const { worker, signal } = getSessionKiller();
+  Atomics.store(signal, 0, 0);
+  worker.postMessage({ url: process.env.DATABASE_URL, states });
+  const waited = Atomics.wait(signal, 0, 0, END_SESSIONS_TIMEOUT_MS);
+  if (waited === "timed-out") {
+    sessionKiller = undefined;
+    void worker.terminate();
+    throw new Error(
+      `endSessions worker timed out after ${END_SESSIONS_TIMEOUT_MS}ms (failed to start or hung)`,
+    );
+  }
+  if (Atomics.load(signal, 0) !== 1) throw new Error("endSessions worker failed");
+  return Atomics.load(signal, 1);
 }
 
 const at = (path: string, init?: RequestInit) => new Request(`http://127.0.0.1${path}`, init);
