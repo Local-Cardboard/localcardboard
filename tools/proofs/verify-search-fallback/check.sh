@@ -242,8 +242,8 @@ reap_one() {
     wait -n -p done_pid 2>/dev/null || rc=$?
     if [ -n "$done_pid" ]; then
       worker_rc["$done_pid"]=$rc
-      unset "active_pids[$done_pid]"
       kill_pgroup "$done_pid"
+      unset "active_pids[$done_pid]"
     elif [ "$rc" -eq 127 ]; then
       running=0
       return 0
@@ -253,8 +253,11 @@ reap_one() {
     local p
     for p in "${!active_pids[@]}"; do
       if ! kill -0 "$p" 2>/dev/null; then
-        unset "active_pids[$p]"
+        rc=0
+        wait "$p" 2>/dev/null || rc=$?
+        worker_rc["$p"]=$rc
         kill_pgroup "$p"
+        unset "active_pids[$p]"
       fi
     done
   fi
@@ -270,8 +273,8 @@ wait_all() {
     rc=0
     wait "$pid" 2>/dev/null || rc=$?
     worker_rc["$pid"]=$rc
-    unset "active_pids[$pid]"
     kill_pgroup "$pid"
+    unset "active_pids[$pid]"
   done
 }
 
