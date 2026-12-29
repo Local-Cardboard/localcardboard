@@ -25,8 +25,14 @@ it("gates database startup, runner jobs, and each application step on the select
   for (const name of ["Lint", "Typecheck", "Restore Next.js build cache", "Build"]) {
     expect(step(name), name).toContain("if: needs.changes.outputs.backend == 'true'");
   }
-  expect(jobs.get("test")).toContain("if: needs.changes.outputs.backend == 'true'");
-  expect(jobs.get("searchd")).toContain("if: needs.changes.outputs.rust == 'true'");
+  const selected = "!cancelled() && needs.changes.result == 'success'";
+  expect(jobs.get("checks")).toContain(`    if: "${selected}"`);
+  expect(jobs.get("test")).toContain(
+    `    if: "${selected} && needs.changes.outputs.backend == 'true'"`,
+  );
+  expect(jobs.get("searchd")).toContain(
+    `    if: "${selected} && needs.changes.outputs.rust == 'true'"`,
+  );
   expect(step("Search daemon")).not.toContain("continue-on-error:");
   expect(step("Restore Cargo cache")).not.toContain("continue-on-error:");
   for (const name of ["Start PostgreSQL", "Migrate database", "Test"]) {

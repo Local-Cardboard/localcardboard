@@ -271,6 +271,9 @@ jobs:
   checks:
     name: Checks
     needs: changes
+    # All three Changes consumers must override implicit success() because
+    # their ancestor Tree check is skipped on PRs and can fail on pushes.
+    if: "!cancelled() && needs.changes.result == 'success'"
     runs-on: ${{ github.event_name == 'workflow_call' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || github.event_name == 'workflow_call' && 15 || 10 }}
     permissions:
@@ -508,7 +511,7 @@ jobs:
   searchd:
     name: Search daemon
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: "!cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true'"
     runs-on: ${{ github.event_name == 'workflow_call' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || github.event_name == 'workflow_call' && 15 || 10 }}
     permissions:
@@ -555,7 +558,7 @@ jobs:
   test:
     name: Tests (${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: changes
-    if: needs.changes.outputs.backend == 'true'
+    if: "!cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true'"
     # We chose the 4-CPU runner on Dec 5, 2026. Nightly runs on GitHub's free 4-CPU runner.
     runs-on: ${{ github.event_name == 'workflow_call' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 5 || github.event_name == 'workflow_call' && 15 || 10 }}
