@@ -3,8 +3,8 @@ name: Proofs
 # The invariant proofs at the full bounds they claim, once a day on main.
 # CI runs the tests among them at smaller bounds, and none of the Z3, TLA+ or Kani checks.
 #
-# Apart from Nightly, whose flex job can wait most of a day to start and hold back the next
-# run. Only its schedule starts it, for the reason nightly.yml gives. Its runs are all on main,
+# Separate from Nightly so a rerun or failure in one doesn't hold back the other.
+# Only its schedule starts it, for the reason nightly.yml gives. Its runs are all on main,
 # so none can hold up a merge.
 #
 # GitHub's runners, as they cost nothing for a public repository and have 4 CPUs and 16 GB.
@@ -206,7 +206,8 @@ jobs:
   tla:
     name: TLA+ (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: ubuntu-24.04
-    # 21 and 14 min.
+    # Check the models took 13m17s on shard 1 and 23m50s on shard 2 (Dec 28, 2026), so keep
+    # the search publication and fallback check on the shorter shard 1.
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -219,7 +220,7 @@ jobs:
         run: bash tools/proofs/verify-search-fallback/check.sh --install
 
       - name: Check search publication and fallback
-        if: matrix.shard == 2
+        if: matrix.shard == 1
         timeout-minutes: 30
         run: |
           bash tools/proofs/verify-search-fallback/check.sh
