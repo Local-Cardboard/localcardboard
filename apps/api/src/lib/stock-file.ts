@@ -9,7 +9,7 @@ const text = storable(z.string().min(1));
 // One stock line as an arrival file lists it. Only its shape is checked here. The stock
 // module refuses a printing that isn't stored, a language Scryfall doesn't use and a bad
 // shop price. A line gives a count, or only whether it is in stock, never both.
-export const stockLineFields = z.strictObject({
+export const lineFields = z.strictObject({
   scryfallId: text,
   finish: z.enum(finishes),
   condition: z.enum(conditions),
@@ -18,7 +18,7 @@ export const stockLineFields = z.strictObject({
   quantity: z.int().optional(),
   inStock: z.boolean().optional(),
 });
-const line = stockLineFields
+const line = lineFields
   .refine((entry) => (entry.quantity === undefined) !== (entry.inStock === undefined), {
     message: "gives quantity or inStock, not both and not neither",
   })

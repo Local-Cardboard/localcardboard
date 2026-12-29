@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { expect, it } from "vitest";
 import { conditions, finishes } from "@/db/schema";
-import { fastParseStockFile, stockFile, stockLineFields } from "@/lib/stock-file";
+import { fastParseStockFile, stockFile, lineFields } from "@/lib/stock-file";
 import { runs } from "./properties/runs";
 
 // Values a field could take or refuse, each tried in every field.
@@ -29,7 +29,7 @@ const count = fc.oneof(
 );
 // The names come from the schema, so a field added to it alone fails here.
 const change = fc.record({
-  key: fc.constantFrom(...Object.keys(stockLineFields.shape), "Lang", "__proto__", "constructor"),
+  key: fc.constantFrom(...Object.keys(lineFields.shape), "Lang", "__proto__", "constructor"),
   value: fc.option(value, { nil: undefined }),
 });
 
