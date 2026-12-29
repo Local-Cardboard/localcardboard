@@ -150,11 +150,20 @@ class Box {
   }
 }
 
+const quiet = { addEventListener() {}, removeEventListener() {} };
+
+/** For `draw`, a screen wide enough for everything the modal shows only on one. */
+export const wideScreen = {
+  matchMedia: (query: string) => ({
+    matches: query.includes("80rem") || query.includes("64rem"),
+    ...quiet,
+  }),
+};
+
 /** Draws with the real React. `wait` lets it and every answered request finish, then `ms` pass. */
 export async function draw(content: ReactNode, globals: Record<string, unknown> = {}) {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const document = { nodeType: 9, activeElement: null as Box | null, addEventListener() {} };
-  const quiet = { addEventListener() {}, removeEventListener() {} };
   const element = (name: string) => new Box(document, name.toUpperCase());
   Object.assign(document, {
     defaultView: globalThis,
@@ -364,7 +373,6 @@ export async function openCard(
   const replace = vi.fn<(address: string) => void>();
   const mode = location.searchParams.get("mode") === "mock" ? "mock" : "live";
   const page = createElement(OpenCard, { mode, initialCard, initialContacts });
-  const quiet = { addEventListener() {}, removeEventListener() {} };
   const drawn = await draw(
     createElement(
       AppRouterContext,
@@ -375,12 +383,7 @@ export async function openCard(
       location,
       history,
       fetch: browserFetch,
-      ...(wide && {
-        matchMedia: (query: string) => ({
-          matches: query.includes("80rem") || query.includes("64rem"),
-          ...quiet,
-        }),
-      }),
+      ...(wide && wideScreen),
     },
   );
   return {

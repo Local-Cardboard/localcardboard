@@ -1,46 +1,16 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { ROW_KIND, type RowKind } from "@/lib/search/suggest-keys";
-import { planOf } from "@/lib/search/suggest-plan";
 import { rank, WORD_LIST, type Candidates, type NameRow } from "@/lib/search/suggest-rank";
+import { nameRow, NONE, planFor } from "../suggest-lists";
 import { runs } from "./runs";
 
 // The order of the names autocomplete lists, on made-up lists with no database.
 // suggest-names.test.ts checks the search daemon's own ranking against this one.
 
-function nameRow(face: string, more: Partial<NameRow>): NameRow {
-  const spaced = face.toLowerCase();
-  return {
-    rowId: more.namedRank!,
-    cardKey: face,
-    name: face,
-    face,
-    folded: spaced.replaceAll(" ", ""),
-    spaced,
-    prior: 1000,
-    namedRank: 0,
-    rowKind: ROW_KIND.card,
-    facePlace: null,
-    faceLength: face.length,
-    isFront: true,
-    sets: 1,
-    gameChanger: false,
-    wordCount: spaced.split(" ").length,
-    ...more,
-  };
-}
-
 function facesListed(text: string, found: Partial<Candidates>): string[] {
-  const plan = planOf({
-    typedFolded: text.replaceAll(" ", ""),
-    typedSpaced: text,
-    readWords: text.split(" "),
-    markedWords: [],
-    joinedByOr: false,
-  });
-  const none = { exact: [], prefix: [], sharedFaces: [], theStripped: [], acronyms: [] };
-  const candidates = { ...none, spacedPrefix: false, words: [], infix: [], pool: [], ...found };
-  return rank(plan, candidates, false).names.map(({ face }) => face);
+  const candidates = { ...NONE, ...found };
+  return rank(planFor(text), candidates, false).names.map(({ face }) => face);
 }
 
 describe("a card with several names that fit the typed text", () => {
@@ -77,7 +47,7 @@ describe("a card with several names that fit the typed text", () => {
             names.map(({ letters, ...more }) => {
               const own = String.fromCharCode(97 + Math.floor(made / 26), 97 + (made % 26));
               const face = `Inv${own}`.padEnd(letters, "x");
-              return nameRow(face, { ...more, cardKey: `card ${card}`, namedRank: made++ });
+              return nameRow({ ...more, face, cardKey: `card ${card}`, rowId: made++ });
             }),
           );
           const isAlias = ({ rowKind }: NameRow) =>
@@ -137,7 +107,7 @@ describe("two names a slip away from the typed text", () => {
   const found = (names: { face: string; prior: number | null }[]): Partial<Candidates> => {
     const byPrior = names.toSorted((a, b) => (a.prior ?? Infinity) - (b.prior ?? Infinity));
     const row = ({ face, prior }: (typeof names)[number], namedRank: number) =>
-      nameRow(face, { prior, namedRank });
+      nameRow({ face, cardKey: face, prior, rowId: namedRank });
     return { pool: byPrior.map((name, n) => ({ row: row(name, n), score: 1, firstWord: null })) };
   };
 

@@ -2,7 +2,7 @@ import { createElement, useState } from "react";
 import { expect, it, vi } from "vitest";
 import { CardProvider } from "../components/ui/card-modal/context";
 import { Printings } from "../components/ui/card-modal/printings";
-import { draw, found, matchList, openCardOnce, summaryOf } from "./tiny-browser";
+import { draw, found, matchList, openCardOnce, summaryOf, wideScreen } from "./tiny-browser";
 
 const thumb = (id: string) => `https://img.test/thumb/${id}`;
 const detailsFor = (id: string) => {
@@ -42,13 +42,7 @@ async function mountPrintings(
       children: createElement(Printings, { children: null }),
     });
   }
-  const quiet = { addEventListener() {}, removeEventListener() {} };
-  const drawn = await draw(createElement(Harness), {
-    matchMedia: (query: string) => ({
-      matches: query.includes("80rem") || query.includes("64rem"),
-      ...quiet,
-    }),
-  });
+  const drawn = await draw(createElement(Harness), wideScreen);
   const radioGroups = () =>
     drawn.page.all().filter((one) => one.getAttribute("role") === "radiogroup");
   const list = () => radioGroups()[0]!;

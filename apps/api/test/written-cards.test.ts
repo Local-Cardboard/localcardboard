@@ -26,8 +26,7 @@ import {
   printingId,
   searchLine,
   searchLines,
-  setIdOf,
-  setListLines,
+  setLine,
 } from "./search-fixtures";
 
 let database: TestDatabase;
@@ -47,17 +46,7 @@ const otherSuperlatorium = editedLine(superlatorium, 302, {
 const shockInCapitals = editedLine(shock, 304, { set: "zzz", collector_number: "S304" });
 
 // dd1, evg and mmq as Scryfall lists them, each with the ID its printings name
-// (setIdOf), as an Arena or Magic Online code finds its set's own printings.
-const setLine = (code: string, codes: { arena_code?: string; mtgo_code?: string }) =>
-  JSON.stringify({
-    ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-    id: setIdOf(code),
-    code,
-    name: code,
-    arena_code: undefined,
-    mtgo_code: undefined,
-    ...codes,
-  });
+// (setLine), as an Arena or Magic Online code finds its set's own printings.
 const sets = [
   setLine("dd1", { arena_code: "evg", mtgo_code: "evg" }),
   setLine("evg", {}),

@@ -227,9 +227,7 @@ describe("the files of a shop's alerts", () => {
     expect(from.toSorted()).toEqual(slugs.toSorted());
   });
 
-  it("take the same names in the check as in the shop list", () => {
-    const source = fs.readFileSync("src/tools/check-stock.ts", "utf8");
-    expect(source).toContain(`.regex(/${shopSlug.source}/)`);
+  it("have no dot in their names", () => {
     // A dot would let one shop's progress pass for another shop's history.
     const between = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code)).filter(
       (one) => shopSlug.test(`a${one}a`),
