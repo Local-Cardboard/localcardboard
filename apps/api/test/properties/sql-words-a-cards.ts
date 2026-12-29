@@ -34,15 +34,21 @@ export interface Found {
   warnings: string[];
 }
 
+// Scryfall's layouts (https://scryfall.com/docs/api/layouts).
+export const LAYOUTS = [
+  ...["normal", "split", "flip", "transform", "modal_dfc", "meld", "leveler", "class", "case"],
+  ...["saga", "adventure", "prepare", "mutate", "prototype", "battle", "planar", "scheme"],
+  ...["vanguard", "token", "double_faced_token", "emblem", "augment", "host", "art_series"],
+  ...["reversible_card", "front_card"],
+];
+
 export type Path = (text: string) => Promise<Found>;
 
 // The printings the search's SQL condition is true of, by number.
 export function onPostgres(database: TestDatabase): Path {
-  const read = <T>(query: (tx: TestDatabase["db"]) => Promise<T>) => query(database.db);
   return async (text) => {
-    const prepared = await prepareSqlSearch(read as never, text, {
+    const prepared = await prepareSqlSearch((query) => query(database.db), text, {
       hiddenTags: [],
-      area: undefined,
     });
     if (!prepared.ok) throw new Error(`${text}: refused (${prepared.message})`);
     const found = await rows<{ id: string }>(

@@ -2,16 +2,14 @@
 # Immediate deployment alerts, with stand-ins for the journal, Git and GitHub.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
-sandbox=$(mktemp -d)
-trap 'rm -rf -- "$sandbox"' EXIT
-export HOME="$sandbox" PATH="$sandbox/bin:$PATH"
+# shellcheck source=deploy/dev/test-sandbox.sh
+. "$here/test-sandbox.sh"
 root="$HOME/.local/share/localcardboard/dev"
 api=$(printf '1%.0s' {1..40})
 served=$(printf '2%.0s' {1..40})
 mkdir -p "$root/current/.next" "$HOME/bin"
 cp "$here/tell.sh" "$HOME/bin/"
 echo "built $served hash" >"$root/current/.next/lcb-dev-build"
-cd "$HOME"
 
 # Only this run's lines of this unit, as the real query returns them.
 cat >bin/journalctl <<'SH'

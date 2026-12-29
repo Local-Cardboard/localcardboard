@@ -123,8 +123,6 @@ describe("npm run deck", () => {
 
   beforeAll(async () => {
     database = await openTestDatabase();
-    // As the site sets it: compiling these statements can take longer than running them.
-    await database.rows(sql`SET jit = off`);
     await resetShops(database);
     await resetScryfall(database);
     await loadShops(

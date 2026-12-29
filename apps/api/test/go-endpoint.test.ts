@@ -16,6 +16,7 @@ import {
   type TestDatabase,
 } from "./db";
 import { testShop } from "./fixtures";
+import { lockWaits, waitingOnLock } from "./import-helpers";
 import { loadPrintings, printingId, searchLine, stockLine, testShops } from "./search-fixtures";
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -138,8 +139,6 @@ describe("GET /api/go", () => {
     "stops $reading in Postgres when the player leaves, counts nothing and looks nothing up again",
     async ({ locked, purpose }) => {
       const other = postgres(getDatabaseUrl(), { max: 2, onnotice: () => {} });
-      const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
       const leaving = new AbortController();
       const asked = new Request("http://127.0.0.1/api/go?shop=test-downtown&from=search", {
         headers: { "User-Agent": BROWSER, ...(purpose && { Purpose: purpose }) },
@@ -149,9 +148,7 @@ describe("GET /api/go", () => {
         await other.begin(async (tx) => {
           await tx.unsafe(`LOCK TABLE ${locked} IN ACCESS EXCLUSIVE MODE`);
           const answer = answerGo(database.db, asked, { timeLimitMs: 5_000 });
-          await vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(1), {
-            timeout: 4_000,
-          });
+          await lockWaits(other, 1);
           const left = performance.now();
           leaving.abort();
           const { response, late, clickLost } = await answer;
@@ -162,7 +159,7 @@ describe("GET /api/go", () => {
             clickLost: undefined,
           });
           // The lock is still held. A statement left running, or a second lookup, would wait on it.
-          expect(await waitingOnLock()).toEqual([]);
+          expect(await waitingOnLock(other)).toEqual([]);
         });
         expect(await clicks()).toEqual([]);
         expect(await go("?shop=test-downtown&from=search")).toEqual(forwarded("test-downtown"));
@@ -216,14 +213,7 @@ describe("GET /api/go", () => {
           await tx`LOCK TABLE shop_click IN ACCESS EXCLUSIVE MODE`;
           await tx`UPDATE shop SET listed = false WHERE slug = 'test-downtown'`;
           answer = go("?shop=test-downtown&from=search", {}, database.db, 5_000);
-          await vi.waitFor(
-            async () => {
-              const [waiting] = await other`SELECT 1 FROM pg_stat_activity
-                WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-              expect(waiting).toBeDefined();
-            },
-            { timeout: 4_000 },
-          );
+          await lockWaits(other, 1);
         });
         expect(await answer).toEqual({
           status: 404,

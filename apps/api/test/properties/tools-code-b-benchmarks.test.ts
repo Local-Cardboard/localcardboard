@@ -5,14 +5,15 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import fc from "fast-check";
 import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readsBefore, rows, type Db } from "@/db/query";
 import * as engine from "@/db/search/engine";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { readJit } from "@/tools/search-bench";
 import { checkBenchmark, countReplies, readSuggestion } from "@/tools/suggest-bench";
 import { checkNames, type EvalEntry } from "@/tools/suggest-eval";
-import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "../db";
+import { hasRealPostgres, resetScryfall } from "../db";
+import { withTestDatabase } from "../import-helpers";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { importSnapshot } from "../search-fixtures";
 import { runs } from "./runs";
@@ -23,13 +24,7 @@ const POSTGRES = { line: "Postgres alone", unexpectedFallback: false };
 const oneIn = <T>(times: number, value: fc.Arbitrary<T>) =>
   fc.oneof({ weight: times - 1, arbitrary: fc.constant(null) }, { weight: 1, arbitrary: value });
 
-let database: TestDatabase;
-
-beforeAll(async () => {
-  database = await openTestDatabase();
-});
-
-afterAll(() => database.close());
+const database = withTestDatabase();
 
 afterEach(() => vi.restoreAllMocks());
 

@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHttpClient } from "@/lib/http-client";
-import type { ScryfallPace } from "@/lib/http-client/scryfall-pace";
+import { countedPace } from "../fake-machine";
 import { selfSigned } from "../self-signed";
 import { runs } from "./runs";
 
@@ -22,19 +22,6 @@ async function listening<S extends Server | ReturnType<typeof createTcpServer>>(
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   return server;
-}
-
-// A pace that gives turns at once, and counts them.
-function countedPace() {
-  const turns = { taken: 0 };
-  const pace: ScryfallPace = {
-    send: (request) => {
-      turns.taken++;
-      return request();
-    },
-    pause: async () => {},
-  };
-  return { pace, turns };
 }
 
 interface Reply {

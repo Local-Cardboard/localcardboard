@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -22,6 +21,7 @@ import { inContract } from "./contract-check";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
 import { ids, line as printingLine, syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 import { importSnapshot, printingId, searchLine, setListLines, testShops } from "./search-fixtures";
+import { temporaryFolder } from "./temporary-folder";
 
 type Route = keyof typeof RESPONSES;
 
@@ -41,33 +41,29 @@ describe("the published contract", () => {
   // Starts the TypeScript compiler: about 3 s in CI, and longer while other test files
   // share its CPUs.
   it("typechecks with the example client in a folder that holds nothing else", () => {
-    const folder = mkdtempSync(join(tmpdir(), "lcb-contract-"));
-    try {
-      for (const file of ["contract.ts", "card-trip.ts"]) {
-        copyFileSync(`../../docs/api/${file}`, join(folder, file));
-      }
-      const compilerOptions = {
-        target: "ES2023",
-        module: "preserve",
-        moduleResolution: "bundler",
-        strict: true,
-        noUncheckedIndexedAccess: true,
-        noEmit: true,
-        types: ["node"],
-        typeRoots: [resolve("node_modules/@types"), resolve("../../node_modules/@types")],
-      };
-      writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions }));
-      const tsc = spawnSync(apiBin("tsc"), ["-p", folder], {
-        encoding: "utf8",
-      });
-      expect({ output: tsc.stdout + tsc.stderr, status: tsc.status, error: tsc.error }).toEqual({
-        output: "",
-        status: 0,
-        error: undefined,
-      });
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
+    const folder = temporaryFolder("lcb-contract-");
+    for (const file of ["contract.ts", "card-trip.ts"]) {
+      copyFileSync(`../../docs/api/${file}`, join(folder, file));
     }
+    const compilerOptions = {
+      target: "ES2023",
+      module: "preserve",
+      moduleResolution: "bundler",
+      strict: true,
+      noUncheckedIndexedAccess: true,
+      noEmit: true,
+      types: ["node"],
+      typeRoots: [resolve("node_modules/@types"), resolve("../../node_modules/@types")],
+    };
+    writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions }));
+    const tsc = spawnSync(apiBin("tsc"), ["-p", folder], {
+      encoding: "utf8",
+    });
+    expect({ output: tsc.stdout + tsc.stderr, status: tsc.status, error: tsc.error }).toEqual({
+      output: "",
+      status: 0,
+      error: undefined,
+    });
   }, 30_000);
 
   function refusalsIn(schema: unknown): string[] {

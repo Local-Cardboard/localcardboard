@@ -131,7 +131,7 @@ mod tests {
     use super::*;
     use crate::check;
     use crate::loaded::LoadedSnapshot;
-    use crate::testing::{TempDir, blank_sections, empty_sections, restock_from};
+    use crate::testing::{TempDir, blank_sections, empty_sections, names_in, restock_from};
 
     const PRINTINGS: usize = 5;
 
@@ -162,15 +162,6 @@ mod tests {
         base
     }
 
-    fn files(dir: &TempDir) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        names
-    }
-
     #[test]
     fn a_stock_update_replaces_the_snapshot_with_one_whose_card_part_checks_out() {
         let dir = TempDir::new();
@@ -185,7 +176,7 @@ mod tests {
         let card = DATA_START as usize..old.card_end as usize;
         assert_eq!(fs::read(&base).unwrap()[card.clone()], before[card]);
         assert_eq!(LoadedSnapshot::open(&base).unwrap().lines, 4);
-        assert_eq!(files(&dir), ["snapshot.bin"]);
+        assert_eq!(names_in(dir.path()), ["snapshot.bin"]);
     }
 
     /// Each card section in turn reaches the new file with one byte changed, as after a
@@ -221,7 +212,7 @@ mod tests {
             );
             assert_eq!(fs::read(&base).unwrap(), before, "the old snapshot changed");
             assert_eq!(
-                files(&dir),
+                names_in(dir.path()),
                 ["damaged.bin", "snapshot.bin"],
                 "the half-written file was left behind"
             );

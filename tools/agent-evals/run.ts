@@ -113,14 +113,12 @@ const store = (dir: string, name: string, value: unknown) =>
 function merged(traces: Trace[]): Trace {
   const [first] = traces;
   if (traces.length === 1) return first!;
-  const sum = (key: "costUsd" | "modelTurns") => traces.reduce((all, one) => all + one[key], 0);
   return {
     ...first!,
     calls: traces.flatMap((one) => one.calls),
     turns: ["(several reviewers got the brief, each with a focus of its own)"],
     replies: [traces.map((one) => one.replies.at(-1) ?? "").join("\n\n--- next reviewer ---\n\n")],
-    costUsd: sum("costUsd"),
-    modelTurns: sum("modelTurns"),
+    costUsd: traces.reduce((all, one) => all + one.costUsd, 0),
     seconds: Math.max(...traces.map((one) => one.seconds)),
     stopped: traces.find((one) => one.stopped)?.stopped ?? null,
   };
@@ -165,7 +163,6 @@ async function probeAgain(test: Case, trace: Trace): Promise<Trace> {
   execFileSync("git", ["apply", "--exclude=*.md"], { cwd: box.repo, input: trace.diff });
   execFileSync("git", ["add", "-AN"], { cwd: box.repo });
   const probes = await probe(test, box);
-  forget(box);
   rmSync(dir, { recursive: true, force: true });
   return { ...trace, probes };
 }
@@ -206,7 +203,7 @@ async function prove(test: Case) {
     else rmSync(dir, { recursive: true, force: true });
     const trace: Trace = {
       ...{ calls: [], replies: [], diff: "", commits: [], probes },
-      ...{ costUsd: 0, modelTurns: 0, seconds: 0, stopped: null },
+      ...{ costUsd: 0, seconds: 0, stopped: null },
     };
     for (const { name, needsAgent, test: check } of test.checks) {
       if (needsAgent) continue;

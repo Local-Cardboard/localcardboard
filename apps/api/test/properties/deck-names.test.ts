@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { rows, type Db } from "@/db/query";
+import type { Db } from "@/db/query";
 import { findWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
@@ -17,11 +17,11 @@ import {
   printingId,
   searchLine,
   searchLines,
-  setIdOf,
-  setListLines,
+  setLine,
 } from "../search-fixtures";
 import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+import { rolledBack, stepsOf, type PlanNode } from "./shops-stock-helpers";
 
 vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
@@ -35,28 +35,15 @@ const digitalShock = editedLine(shock, 701, { digital: true, games: ["arena"], s
 const shockIn = (n: number, set: string, collector_number: string) =>
   editedLine(shock, n, { set, collector_number });
 
-const setLine = (id: string, code: string, changes: Record<string, unknown> = {}) =>
-  JSON.stringify({
-    ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
-    id,
-    code,
-    name: code,
-    arena_code: undefined,
-    mtgo_code: undefined,
-    ...changes,
-  });
-
 let database: TestDatabase;
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  // As the site sets it: compiling these statements can take longer than running them.
-  await database.rows(sql`SET jit = off`);
   await resetScryfall(database);
   await loadSets(database, [
-    setLine(setIdOf("dd1"), "dd1", { arena_code: "evg", mtgo_code: "evg" }),
-    setLine(setIdOf("evg"), "evg"),
-    setLine(setIdOf("m21"), "m21"),
+    setLine("dd1", { arena_code: "evg", mtgo_code: "evg" }),
+    setLine("evg"),
+    setLine("m21"),
   ]);
   await loadPrintings(
     database,
@@ -88,20 +75,15 @@ async function beside(
   { printings, sets = [] }: { printings: string[]; sets?: string[] },
   work: (db: Db) => Promise<void>,
 ) {
-  const undo = new Error("take them out again");
   const values = (lines: string[]) =>
     sql.join(
       lines.map((line) => sql`(${line}::text::jsonb)`),
       sql`, `,
     );
-  const inserting = database.db.transaction(async (tx) => {
+  await rolledBack(database.db, async (tx) => {
     if (sets.length > 0) await tx.execute(sql`INSERT INTO card_set (data) VALUES ${values(sets)}`);
     await tx.execute(sql`INSERT INTO card_printing (data) VALUES ${values(printings)}`);
     await work(tx);
-    throw undo;
-  });
-  await inserting.catch((error: unknown) => {
-    if (error !== undo) throw error;
   });
 }
 
@@ -113,24 +95,9 @@ const cardsOf = (answer: WrittenCard) =>
       ? answer.cards.map(({ cardKey }) => cardKey)
       : [];
 
-interface PlanNode {
-  "Relation Name"?: string;
-  "CTE Name"?: string;
-  "Index Name"?: string;
-  "Actual Loops": number;
-  Plans?: PlanNode[];
-}
-
 // How often Postgres ran each part of looking a list up.
 async function lookupWork(db: Db, entries: readonly DeckEntry[]) {
-  const [explained] = await rows<{ "QUERY PLAN": unknown }>(
-    db,
-    sql`EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) ${writtenCards(entries)}`,
-  );
-  const plan = explained!["QUERY PLAN"];
-  const [{ Plan }] = (typeof plan === "string" ? JSON.parse(plan) : plan) as [{ Plan: PlanNode }];
-  const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
-  const all = nodes(Plan);
+  const all = await stepsOf(db, writtenCards(entries));
   const loops = (is: (node: PlanNode) => boolean) =>
     all.reduce((sum, node) => sum + (is(node) ? node["Actual Loops"] : 0), 0);
   return {
@@ -328,7 +295,7 @@ describe("a name matching drops whole", () => {
           );
         });
       }),
-      { ...runs(20), examples: [["_____", ["______"]]] },
+      { ...runs(20), examples: [["_____", ["______", "…"]]] },
     );
   });
 });
@@ -360,6 +327,11 @@ describe("a deck's entries together", () => {
     {
       written: { name: "The Superlatorium", section: "attractions", setCode: "ZZZ" },
       found: "name The Superlatorium",
+      looksUp: "alias",
+    },
+    {
+      written: { name: "The Superlatorium", section: "attractions", setCode: "nope" },
+      found: "several",
       looksUp: "alias",
     },
     {
@@ -560,7 +532,7 @@ describe("an entry's set code", () => {
         const answer = async (lines: string[]) => {
           let found!: WrittenCard;
           const setLines = all.map(({ id, code, arena, online }) =>
-            setLine(id, code, { arena_code: arena ?? undefined, mtgo_code: online ?? undefined }),
+            setLine(code, { id, arena_code: arena ?? undefined, mtgo_code: online ?? undefined }),
           );
           // A dropped set leaves its code before the current one takes it.
           const isDropped = sql.join(

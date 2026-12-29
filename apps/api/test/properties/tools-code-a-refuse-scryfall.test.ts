@@ -10,7 +10,7 @@ import { scryfallPace } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport } from "@/lib/http-client/scryfall-transport";
 import { API_ROOT } from "@/tools/api-paths";
 import { onLinux } from "../linux-only";
-import { runs } from "./runs";
+import { inAnyCapitals, runs } from "./runs";
 
 let folder: string;
 beforeAll(async () => {
@@ -23,11 +23,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const mixedCase = (text: string) =>
-  fc
-    .array(fc.boolean(), { minLength: text.length, maxLength: text.length })
-    .map((upper) => [...text].map((c, i) => (upper[i] ? c.toUpperCase() : c)).join(""));
-
 const label = fc.stringMatching(/^[a-z0-9]{1,8}$/);
 const rest = fc
   .tuple(fc.constantFrom("", ":8443", ":1"), fc.webPath())
@@ -38,7 +33,7 @@ const scryfallUrl = fc
     subdomains: fc
       .array(label, { maxLength: 2 })
       .map((labels) => labels.map((l) => `${l}.`).join("")),
-    root: fc.constantFrom("scryfall.com", "scryfall.io").chain(mixedCase),
+    root: fc.constantFrom("scryfall.com", "scryfall.io").chain(inAnyCapitals),
     dots: fc.constantFrom("", ".", ".."),
     rest,
   })

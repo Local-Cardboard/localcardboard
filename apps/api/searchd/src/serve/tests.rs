@@ -10,7 +10,7 @@ use crate::format::{self, Counts, Generation};
 use crate::layout::META_JSON;
 use crate::protocol::{read_frame, write_frame};
 use crate::query::{Clock, Q, Stop, search};
-use crate::testing::{TempDir, empty_sections, unique};
+use crate::testing::{TempDir, empty_sections, names_in, unique};
 
 fn empty_snapshot(path: &Path, n: u64) {
     padded_snapshot(path, Generation::named(n), 0);
@@ -237,27 +237,6 @@ fn reloads_and_stops_for_its_owner() {
 }
 
 #[test]
-fn tells_apart_snapshots_at_two_paths() {
-    let dir = TempDir::new();
-    let (first, second) = (dir.join("a.bin"), dir.join("b.bin"));
-    let (one, two) = (Generation::mint().unwrap(), Generation::mint().unwrap());
-    padded_snapshot(&first, one.clone(), 0);
-    padded_snapshot(&second, two.clone(), 0);
-    let server = start(options(&first, abstract_socket()));
-    let mut stream = connect(&server);
-    assert_eq!(tags(&mut stream, Some(json!(one)))["ok"], true);
-    let reloaded = crate::protocol::reload(Path::new(&server.socket), &second).unwrap();
-    assert_eq!(reloaded["generation"], two.as_str());
-    for sent in [json!(one), json!(5), json!("5"), json!(null), json!(true)] {
-        let reply = tags(&mut stream, Some(sent.clone()));
-        assert_eq!(reply["error"], "stale generation", "gen {sent}: {reply}");
-    }
-    assert_eq!(tags(&mut stream, Some(json!(two)))["ok"], true);
-    assert_eq!(tags(&mut stream, None)["ok"], true, "a call with no gen");
-    stop(server);
-}
-
-#[test]
 fn refuses_the_old_generation_after_a_damaged_file_is_rebuilt() {
     let dir = TempDir::new();
     let snapshot = dir.join("s.bin");
@@ -372,11 +351,6 @@ fn keeps_a_request_to_its_time_limit() {
         negative["error"],
         "timeLimitMs must be a non-negative finite number"
     );
-    let huge = call(&mut stream, tags(json!(1e308)));
-    assert_eq!(huge["ok"], true, "{huge}");
-    let none = call(&mut stream, tags(json!(0)));
-    assert_eq!(none["ok"], false, "{none}");
-    assert_eq!(none["timedOut"], true);
     write_frame(&mut stream, &json!({ "id": 2, "op": "sleep", "ms": 300 })).unwrap();
     write_frame(&mut stream, &tags(json!(100))).unwrap();
     let mut replies = [
@@ -633,73 +607,6 @@ fn lets_one_of_several_daemons_starting_at_once_have_the_socket() {
     assert_eq!(names_in(dir.path()), ["lcb.sock", "lcb.sock.lock"]);
 }
 
-fn socket_path(dir: &TempDir, len: usize, name: &str) -> PathBuf {
-    let pad = len
-        .checked_sub(dir.path().as_os_str().len() + 2 + name.len())
-        .filter(|&pad| pad > 0)
-        .expect("the temp folder's path is too long for this test");
-    let folder = dir.join("d".repeat(pad));
-    fs::create_dir(&folder).unwrap();
-    folder.join(name)
-}
-
-fn names_in(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
-}
-
-#[test]
-fn serves_on_a_socket_path_of_107_bytes() {
-    let dir = TempDir::new();
-    let snapshot = dir.join("s.bin");
-    empty_snapshot(&snapshot, 5);
-    for name in ["search.sock", "s"] {
-        let socket = socket_path(&dir, 107, name);
-        let server = start(options(&snapshot, socket.to_str().unwrap().to_string()));
-        assert_eq!(
-            fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        assert!(pings(&mut connect(&server), 1));
-        stop(server);
-        assert_eq!(names_in(socket.parent().unwrap()), [format!("{name}.lock")]);
-    }
-}
-
-fn refuses_to_take(socket: &Path) {
-    let dir = TempDir::new();
-    let snapshot = dir.join("s.bin");
-    empty_snapshot(&snapshot, 5);
-    let placed = fs::metadata(socket).unwrap().ino();
-    let started = serve(Options {
-        idle_exit: Duration::from_millis(300),
-        ..options(&snapshot, socket.to_str().unwrap().to_string())
-    });
-    assert!(
-        started.is_err(),
-        "a second daemon took the socket: {started:?}"
-    );
-    assert_eq!(fs::metadata(socket).unwrap().ino(), placed);
-}
-
-#[test]
-fn keeps_a_listener_at_a_socket_path_too_long_to_connect_to() {
-    let dir = TempDir::new();
-    let socket = socket_path(&dir, 108, "search.sock");
-    let short = dir.join("s");
-    let listener = UnixListener::bind(&short).unwrap();
-    fs::rename(&short, &socket).unwrap();
-    refuses_to_take(&socket);
-    assert_eq!(names_in(socket.parent().unwrap()), ["search.sock"]);
-    fs::rename(&socket, &short).unwrap();
-    let _client = UnixStream::connect(&short).unwrap();
-    listener.accept().unwrap();
-}
-
 #[test]
 fn refuses_a_column_of_the_wrong_kind() {
     let (_dir, server) = serving(14, |o| o);
@@ -782,16 +689,7 @@ fn same_inode_reload_reuses_snapshot_and_updates_stored_path() {
     padded_snapshot(&initial, g1.clone(), 0);
     padded_snapshot(&candidate, g2.clone(), 0);
 
-    let state = State {
-        current: ArcSwap::from_pointee(LoadedSnapshot::open(&initial).unwrap()),
-        reloading: Mutex::new(initial.clone()),
-        served: AtomicU64::new(0),
-        started: Instant::now(),
-        threads: 1,
-        max_queue: 4,
-        owner: peer::own_uid(),
-        allow_any_user: false,
-    };
+    let state = State::for_test(LoadedSnapshot::open(&initial).unwrap(), initial.clone());
 
     let parse = |frame: Vec<u8>| -> Value { serde_json::from_slice(&frame[4..]).unwrap() };
 

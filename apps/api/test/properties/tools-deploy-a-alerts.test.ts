@@ -1,7 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
@@ -9,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { file } from "../../../../.github/dev-sync-alert";
+import { closedPort } from "../closed-port";
 import { runs } from "./runs";
 import { readRoot, ROOT, stepsOf } from "./tools-deploy-a-selector";
 
@@ -18,10 +18,7 @@ describe("the dev updater's alert in Linear", () => {
   const TOOLING = "8372f281-7ab5-44e2-9fd1-82e3134d1b8e";
   const TRIAGE = "b909cdf1-b30b-47aa-ad31-e1c764eebe35";
   const BUG = "6de5a7a3-fb5a-4334-82e4-b02f08a741b5";
-  const TITLES = [
-    "The dev API sync failed",
-    "The dev API sync has been failing for over an hour",
-  ] as const;
+  const TITLE = "The dev API sync failed";
   const OPEN = ["triage", "backlog", "unstarted", "started"];
   const CLOSED = ["completed", "canceled", "duplicate"];
 
@@ -71,7 +68,7 @@ describe("the dev updater's alert in Linear", () => {
   afterEach(() => vi.restoreAllMocks());
 
   const issue = (states: string[]) =>
-    fc.record({ title: fc.constantFrom(...TITLES), state: fc.constantFrom(...states) });
+    fc.record({ title: fc.constant(TITLE), state: fc.constantFrom(...states) });
   const history = fc.oneof(
     { arbitrary: fc.array(issue(CLOSED), { maxLength: 5 }), weight: 2 },
     fc.array(issue([...CLOSED, ...OPEN]), { maxLength: 5 }),
@@ -125,7 +122,7 @@ describe("the dev updater's alert in Linear", () => {
               filed: [
                 {
                   ...{ teamId: TEAM, projectId: TOOLING, stateId: TRIAGE, labelIds: [BUG] },
-                  ...{ title: TITLES[0], description: expect.any(String) },
+                  ...{ title: TITLE, description: expect.any(String) },
                 },
               ],
             });
@@ -133,8 +130,11 @@ describe("the dev updater's alert in Linear", () => {
               expect(filed[0]!.description).toContain(part);
             }
             // It names the latest closed one instead of relating the two.
-            const before = issues.length > 0 ? [`[LCB-${issues.length}]`] : [];
-            expect(filed[0]!.description.match(/\[LCB-\d+\]/g) ?? []).toEqual(before);
+            const last = `LCB-${issues.length}`;
+            const named = filed[0]!.description.match(/\[LCB-\d+\](?:\(.*\), now closed)?/g) ?? [];
+            expect(named).toEqual(
+              issues.length > 0 ? [`[${last}](https://linear.app/${last}), now closed`] : [],
+            );
           }
         },
       ),
@@ -326,14 +326,6 @@ describe("the rehearsal box's alert receiver", { timeout: 60_000 }, () => {
     );
     return { child, said, folder };
   }
-  async function freePort() {
-    const server = createServer().listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const { port } = server.address() as AddressInfo;
-    server.close();
-    await once(server, "close");
-    return port;
-  }
   /** Waits until the receiver answers, or gives up if it stopped. */
   async function post(child: ChildProcess, url: string) {
     while (child.exitCode === null) {
@@ -370,7 +362,7 @@ describe("the rehearsal box's alert receiver", { timeout: 60_000 }, () => {
       rmSync(folder, { recursive: true });
     }
     async function takes(hidden: string) {
-      const port = await freePort();
+      const port = await closedPort();
       const address = `http://127.0.0.1:${port}/${hidden}/`;
       const { child, said, folder } = start(address);
       try {

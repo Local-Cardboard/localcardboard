@@ -20,8 +20,8 @@ import { refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { API_ROOT } from "@/tools/api-paths";
 import { contractTypes } from "@/tools/contract-types";
-import { placeLines } from "@/tools/place-file";
 import { inContract } from "../contract-check";
+import { columns as row, places as build, STATES, type Place } from "./place-file-build";
 import { runs } from "./runs";
 
 afterEach(() => {
@@ -310,25 +310,9 @@ describe("a refusal", () => {
 });
 
 describe("the place file and the lookup that reads it", () => {
-  const STATES: Record<string, string> = {
-    OK: "Oklahoma",
-    AR: "Arkansas",
-    TX: "Texas",
-    FL: "Florida",
-    GA: "Georgia",
-    MN: "Minnesota",
-    NC: "North Carolina",
-    OH: "Ohio",
-    TN: "Tennessee",
-    UT: "Utah",
-    WA: "Washington",
-    DC: "District of Columbia",
-  };
-  const FAR = Object.keys(STATES).filter((state) => state !== "OK" && state !== "AR");
+  const FAR = Object.keys(STATES).filter((state) => !["OK", "AR", "PR"].includes(state));
   const TULSA = { lat: 36.15, lng: -95.99 };
 
-  const row = (columns: Record<number, string>) =>
-    Array.from({ length: 19 }, (_, k) => columns[k] ?? "");
   interface Town {
     name: string;
     state: string;
@@ -347,34 +331,6 @@ describe("the place file and the lookup that reads it", () => {
       10: state,
       14: String(people),
     });
-  const build = async (sources: Partial<Parameters<typeof placeLines>[0]>) => {
-    const { lines } = await placeLines({
-      points: [],
-      zips: [],
-      states: [
-        ...Object.entries(STATES).map(([code, name]) => [`US.${code}`, name]),
-        ["PR.001", "Adjuntas"],
-      ],
-      counties: [],
-      censusPlaces: [],
-      censusZips: [],
-      censusCounties: [],
-      ...sources,
-    });
-    return lines
-      .map((line) => JSON.parse(line) as { type: string; content: [Place] })
-      .filter(({ type }) => type === "Place")
-      .map(({ content }) => content[0]);
-  };
-  interface Place {
-    osm_value: string;
-    importance: number;
-    name: { name: string };
-    address: { state: string; city?: string; county?: string };
-    extra: { st: string };
-    centroid: [number, number];
-  }
-
   // Answers from a place file the way Photon does, as far as these laws need: a name that
   // starts with the text matches, and importance gives way to the distance from the point
   // asked for, if there is one.

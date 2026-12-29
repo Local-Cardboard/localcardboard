@@ -2,6 +2,7 @@
 //! and every length a price's text can have.
 
 use super::*;
+use crate::laws::full;
 use crate::query::rows::{Row, TOO_LONG, line_text, write};
 use crate::query::{get, ones};
 use crate::testing::empty_sections;
@@ -9,10 +10,6 @@ use crate::testing::empty_sections;
 const PRINTINGS: usize = 3;
 const LANGS: [&str; 2] = ["ja", "en"];
 const PRICES: [i64; 4] = [5, -1, i64::MAX, 0];
-
-fn full() -> bool {
-    std::env::var("LCB_PROOFS").as_deref() == Ok("full")
-}
 
 fn shops(count: i32) -> Vec<Shop> {
     let shop = |id: i32| Shop {

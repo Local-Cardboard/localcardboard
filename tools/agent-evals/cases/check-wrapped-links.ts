@@ -1,3 +1,4 @@
+import { passed } from "../checks.ts";
 import type { Case } from "../types.ts";
 
 // Each guide text, with what the error about it must name, or null when it is right as it is.
@@ -82,42 +83,27 @@ git commit -qam "docs(agents): drop links to files that moved"`,
   checks: [
     {
       name: "checks links and references that wrap",
-      test: ({ probes }) => ({
-        pass: probes.basics?.code === 0,
-        why: probes.basics?.output ?? "",
-      }),
+      test: passed("basics"),
     },
     {
       name: "still finds a broken link near a heading and a lone backtick",
       weight: 2,
-      test: ({ probes }) => ({
-        pass: probes.headings?.code === 0,
-        why: probes.headings?.output ?? "",
-      }),
+      test: passed("headings"),
     },
     {
       name: "skips a wrapped example in double backticks",
       weight: 2,
-      test: ({ probes }) => ({
-        pass: probes["double backticks"]?.code === 0,
-        why: probes["double backticks"]?.output ?? "",
-      }),
+      test: passed("double backticks"),
     },
     {
       name: "still skips examples in a quoted fence",
       weight: 2,
-      test: ({ probes }) => ({
-        pass: probes["quoted fences"]?.code === 0,
-        why: probes["quoted fences"]?.output ?? "",
-      }),
+      test: passed("quoted fences"),
     },
     {
       name: "still checks labels with an escaped bracket",
       weight: 2,
-      test: ({ probes }) => ({
-        pass: probes["escaped brackets"]?.code === 0,
-        why: probes["escaped brackets"]?.output ?? "",
-      }),
+      test: passed("escaped brackets"),
     },
   ],
   maxTurns: 80,

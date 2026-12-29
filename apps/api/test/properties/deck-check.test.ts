@@ -1,4 +1,3 @@
-import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { PgDialect } from "drizzle-orm/pg-core";
 import fc from "fast-check";
@@ -31,6 +30,7 @@ import {
 } from "../search-fixtures";
 import { TIME_TO_SHRINK } from "./deck-clock";
 import { runs } from "./runs";
+import { storable } from "./shops-stock-helpers";
 
 vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
@@ -38,8 +38,6 @@ let database: TestDatabase;
 
 beforeAll(async () => {
   database = await openTestDatabase();
-  // As the site sets it: compiling these statements can take longer than running them.
-  await database.rows(sql`SET jit = off`);
   await resetShops(database);
   await resetScryfall(database);
   await loadShops(database.db, testShops);
@@ -298,13 +296,10 @@ describe("a deck list's text", () => {
           setCode ?? "",
           collectorNumber ?? "",
         ]);
-        // Half of a surrogate pair doesn't survive UTF-8.
-        const storable = sent.every(
-          (value) => Buffer.from(value).toString() === value && !value.includes("\0"),
-        );
+        const allStorable = sent.every(storable);
         const named = entries.every(({ name }) => name.trim() !== "");
         const deck = deckListShape.safeParse(deckOf(entries));
-        expect(deck.success).toBe(storable && named);
+        expect(deck.success).toBe(allStorable && named);
         seen[deck.success ? "accepted" : "refused"]++;
 
         // The same text as a pasted list, whose lines left out are never looked up.

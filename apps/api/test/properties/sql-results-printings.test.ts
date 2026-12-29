@@ -3,30 +3,19 @@ import { describe, expect, it } from "vitest";
 import {
   emptyCatalogue,
   EVERY,
-  fill,
   found,
   idsOf,
   madePrinting,
   oracleIdOf,
   printingIdOf,
   setIdFor,
-  undone,
   type Catalogue,
   type MadePrinting,
   type MadeSet,
 } from "./sql-results-catalogue";
 import { databaseRuns, isDefault, isExtra, isJokeCard } from "./sql-results-model";
 
-const here = emptyCatalogue();
-
-const inCatalogue = <T>(
-  catalogue: Catalogue,
-  work: (tx: Parameters<typeof fill>[0]) => Promise<T>,
-) =>
-  undone(here.database, async (tx) => {
-    await fill(tx, catalogue);
-    return work(tx);
-  });
+const { inCatalogue } = emptyCatalogue();
 
 const often = <T>(usual: T, ...others: T[]) =>
   fc.oneof({ weight: 4, arbitrary: fc.constant(usual) }, fc.constantFrom(...others));

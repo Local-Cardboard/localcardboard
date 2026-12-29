@@ -573,10 +573,6 @@ impl Clients {
 
     fn answer(&mut self, token: Token, reply: &[u8]) {
         self.state.served.fetch_add(1, Ordering::Relaxed);
-        self.reply(token, reply);
-    }
-
-    fn reply(&mut self, token: Token, reply: &[u8]) {
         if let Some(client) = self.clients.get_mut(&token) {
             client.send(&[reply]);
         }

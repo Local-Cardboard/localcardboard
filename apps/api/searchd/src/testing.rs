@@ -1,6 +1,6 @@
 //! Fixtures shared by the unit tests.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,6 +10,7 @@ use crate::builder::assemble::string_flags;
 use crate::builder::index;
 use crate::format::{self, Counts, Generation, Snapshot};
 use crate::intern::Strings;
+use crate::laws::full;
 use crate::layout::{CardSections, META_JSON, StockSections, is_printing_column};
 use crate::loaded::LoadedSnapshot;
 use crate::query::ones_below;
@@ -22,11 +23,55 @@ static NEXT: AtomicUsize = AtomicUsize::new(0);
 /// Most threads an exhaustive proof uses, to leave room for other worktrees on the machine.
 const MAX_PROOF_THREADS: usize = 8;
 
-/// Thread count for multi-threaded exhaustive proofs.
-pub fn proof_threads() -> usize {
-    std::thread::available_parallelism()
+/// The dollars a `numeric(10,2)` holds, from 0.
+pub const WHOLE_DOLLARS: u64 = 100_000_000;
+
+/// Runs `check` over the 100 prices of each dollar, or of about 1,000 dollars spread out
+/// unless the run asks for all, on several threads. `check` takes the first dollar, the one
+/// to stop before and the step between two, and gives how many prices it checked.
+pub fn every_price(check: impl Fn(u64, u64, usize) -> u64 + Sync) {
+    let threads = std::thread::available_parallelism()
         .map_or(4, usize::from)
-        .min(MAX_PROOF_THREADS)
+        .min(MAX_PROOF_THREADS) as u64;
+    let step = if full() { 1 } else { 99_991 };
+    let check = &check;
+    let checked: u64 = std::thread::scope(|scope| {
+        let parts: Vec<_> = (0..threads)
+            .map(|part| {
+                let start = WHOLE_DOLLARS * part / threads;
+                let end = WHOLE_DOLLARS * (part + 1) / threads;
+                scope.spawn(move || check(start, end, step))
+            })
+            .collect();
+        parts.into_iter().map(|part| part.join().unwrap()).sum()
+    });
+    if full() {
+        assert_eq!(checked, WHOLE_DOLLARS * 100);
+    } else {
+        assert!(checked >= 100_000);
+    }
+}
+
+/// The names in `folder`, sorted.
+pub fn names_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The request for the printings of a card type, as the site asks for t: with a type
+/// Scryfall knows. `words` is the type, or several with a `|` between them.
+pub fn type_op(words: &str) -> Value {
+    let line = format!(r"(^|\s)({words})(\s|$)");
+    let given = format!(r"(^|\n)~ is also an? ([^.\n]*[ ,])?({words})([ ,.\n]|$)");
+    json!({
+        "op": "typeKnown",
+        "line": { "k": "re", "src": line, "icase": true, "minus": false },
+        "given": { "k": "re", "src": given, "icase": true, "minus": false },
+    })
 }
 
 /// A name no other test in this process uses.
@@ -203,19 +248,9 @@ pub fn write(
     .unwrap();
 }
 
-/// Writes `out` as `update-stock` does: the card part of the snapshot at `base`, copied,
-/// then `stock` and the metadata with the new shops and generation.
-pub fn write_restocked(
-    base: &Path,
-    out: &Path,
-    stock: &mut StockSections,
-    generation: &Generation,
-) {
-    restock_from(base, base, out, stock, generation).unwrap();
-}
-
-/// As `write_restocked`, but the bytes of the card part come from the file at `source`,
-/// which the directory of `base` describes rightly or not.
+/// Writes `out` as `update-stock` does: the card part of the snapshot at `base`, then `stock`
+/// and the metadata with the new shops and generation. The bytes of the card part come from
+/// the file at `source`, which the directory of `base` describes rightly or not.
 pub fn restock_from(
     base: &Path,
     source: &Path,

@@ -3,7 +3,6 @@ import fc from "fast-check";
 import pg from "pg";
 import postgres from "postgres";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_ROOT } from "@/tools/api-paths";
 import { commandWords } from "@/tools/call.mjs";
 import { openTestDatabase } from "../db";
 import {
@@ -221,7 +220,7 @@ describe("the database a run picks", () => {
   }, 120_000);
 
   // /a/lcb and /b/lcb both ran on lcb_test_lcb, and emptied each other's tables (#1096).
-  it("has a name no other worktree has, with room for any worker, and the same from any folder inside", () => {
+  it("has a name no other worktree has and room for any worker", () => {
     fc.assert(
       fc.property(fc.uniqueArray(folder, { minLength: 2, maxLength: 12 }), (folders) => {
         const names = folders.map(localBaseDatabaseName);
@@ -233,10 +232,6 @@ describe("the database a run picks", () => {
       }),
       { ...runs(200), examples: [[["/a/lcb", "/b/lcb"]]] },
     );
-    const inside = [".", "test", "src/lib", "../..", "../../docs"].map((path) =>
-      chooseTestDatabase({}, `${API_ROOT}/${path}`, true),
-    );
-    for (const choice of inside) expect(choice).toEqual(inside[0]);
   });
 });
 

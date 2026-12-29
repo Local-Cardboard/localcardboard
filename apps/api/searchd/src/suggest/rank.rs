@@ -13,7 +13,7 @@ use super::keys::{
     british_normalize, consonant_skeleton, magic_phonetic, skeleton_first_letter,
     sound_first_letter,
 };
-use super::plan::is_stopword;
+use super::plan::{FUZZY_WORDS as MOST_TYPED_WORDS, is_stopword};
 
 mod dedup;
 mod finish;
@@ -33,7 +33,6 @@ const ACRONYM_CONFIDENT_MOST_PRIOR: i64 = 2000;
 const ACRONYM_CONFIDENT_LEAD: i64 = 5;
 const NO_PRIOR: i64 = 2_147_483_647;
 const MOST_COUNTED: i64 = 65_535;
-const MOST_TYPED_WORDS: usize = 8;
 const NAME_WORDS: usize = 12;
 
 pub const ROW_KIND_CARD: u8 = 0;
@@ -337,9 +336,6 @@ pub fn rank<'a>(
     clock: &Clock,
 ) -> Res<Ranked<'a>> {
     let tf = plan.typed_folded;
-    if tf.len() < 2 {
-        return Ok(Ranked::nothing(false, Vec::new()));
-    }
     clock.check()?;
     let mut ranking = Ranking {
         plan,

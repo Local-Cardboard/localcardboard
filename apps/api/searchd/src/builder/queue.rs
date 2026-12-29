@@ -91,45 +91,6 @@ impl Queue {
     }
 }
 
-/// Terms that scan `card_printing` with expensive aggregations (`new:*`, `cheapest:*`).
-/// Splitting them into solo tasks when `jobs > 1` eliminates the tail straggler that used
-/// to pack all six into the very last batch.
-fn is_heavy_closed(key: &str) -> bool {
-    key.starts_with("new|") || key.starts_with("cheapest|")
-}
-
-/// Priority tier for LPT (longest-processing-time-first) scheduling when `jobs > 1`:
-/// lower numbers run first so short tasks fill the tail.
-fn closed_priority(terms: &[Term]) -> u8 {
-    if terms.len() == 1 {
-        let key = terms[0].key.as_str();
-        return match key {
-            "new|:|artist" | "new|:|flavor" => 1,
-            "cheapest|:|usd" => 2,
-            _ => 3,
-        };
-    }
-    let has = |pred: fn(&str) -> bool| terms.iter().any(|t| pred(&t.key));
-    if has(|k| {
-        matches!(
-            k,
-            "is|:|frenchvanilla" | "is|:|commander" | "is|:|scryfallpreview"
-        )
-    }) {
-        0
-    } else if has(|k| {
-        matches!(k, "is|:|spell" | "is|:|phyrexian")
-            || k.starts_with("f|")
-            || k.starts_with("banned|")
-    }) {
-        1
-    } else if has(|k| k.starts_with("r|") || k.starts_with("st|")) {
-        3
-    } else {
-        4
-    }
-}
-
 /// Each run of neighbouring closed terms that Postgres evaluates. `assemble` fills the terms
 /// marked `native` from the printings already read (`closed::fill_native_closed`), so they
 /// get no task.
@@ -164,21 +125,18 @@ fn counts_task(plan: &Plan) -> Task {
 
 /// Builds the work queue for `jobs` connections.
 ///
-/// With `jobs == 1`, keeps closed batches intact and streams `card_printing` in a single
-/// sequential pass to avoid extra scan overhead. With `jobs > 1`, splits heavy closed terms
-/// (`new:*`, `cheapest:*`) into solo tasks, splits large `card_printing` tables into `ctid`
-/// heap-page ranges, and schedules everything longest-first.
+/// With `jobs == 1`, streams `card_printing` in a single sequential pass to avoid extra scan
+/// overhead. With `jobs > 1`, splits large `card_printing` tables into `ctid` heap-page
+/// ranges, and schedules everything longest-first.
 pub fn build_tasks(plan: &Plan, jobs: usize, batch: usize, printing_pages: u64) -> Vec<Task> {
-    let closed_runs = sql_closed_runs(&plan.terms);
+    let closed = sql_closed_runs(&plan.terms).into_iter().flat_map(|run| {
+        run.clone()
+            .step_by(batch)
+            .map(move |first| Task::Closed(first..(first + batch).min(run.end)))
+    });
     if jobs <= 1 {
         let mut tasks = vec![Task::CardPrices, Task::Printings(None)];
-        for run in closed_runs {
-            tasks.extend(
-                run.clone()
-                    .step_by(batch)
-                    .map(|first| Task::Closed(first..(first + batch).min(run.end))),
-            );
-        }
+        tasks.extend(closed);
         tasks.extend([
             counts_task(plan),
             Task::Tags,
@@ -194,33 +152,7 @@ pub fn build_tasks(plan: &Plan, jobs: usize, batch: usize, printing_pages: u64) 
         return tasks;
     }
 
-    let mut weighted: Vec<(u8, Task)> = Vec::new();
-
-    // Split heavy closed terms into solo tasks; group remaining contiguous runs by `batch`.
-    let mut run_start: Option<usize> = None;
-    let push_run = |weighted: &mut Vec<(u8, Task)>, start: usize, end: usize| {
-        for first in (start..end).step_by(batch) {
-            let range = first..(first + batch).min(end);
-            let prio = closed_priority(&plan.terms[range.clone()]);
-            weighted.push((prio, Task::Closed(range)));
-        }
-    };
-    for run in closed_runs {
-        for i in run.clone() {
-            if is_heavy_closed(&plan.terms[i].key) {
-                if let Some(start) = run_start.take() {
-                    push_run(&mut weighted, start, i);
-                }
-                let prio = closed_priority(&plan.terms[i..i + 1]);
-                weighted.push((prio, Task::Closed(i..i + 1)));
-            } else if run_start.is_none() {
-                run_start = Some(i);
-            }
-        }
-        if let Some(start) = run_start.take() {
-            push_run(&mut weighted, start, run.end);
-        }
-    }
+    let mut weighted: Vec<(u8, Task)> = closed.map(|task| (1, task)).collect();
 
     // Split `card_printing` across `ctid` heap-page ranges when the table is large enough
     // to benefit; the final range has no upper bound so no row can ever be missed.
@@ -247,7 +179,7 @@ pub fn build_tasks(plan: &Plan, jobs: usize, batch: usize, printing_pages: u64) 
     }
 
     // The taggings and name-key tables are the longest of the table reads, so they start
-    // with the heavy closed terms and leave the short ones to fill the tail.
+    // first and leave the short ones to fill the tail.
     weighted.extend([
         (1, Task::Taggings),
         (2, Task::NameWordKeys),
@@ -612,40 +544,5 @@ mod tests {
             assert!(tasks.iter().any(|t| matches!(t, Task::DigitalPrintings)));
             assert!(!tasks.iter().any(|t| matches!(t, Task::PrintCounts)));
         }
-    }
-
-    #[test]
-    fn splits_and_front_loads_heavy_closed_terms_when_parallel() {
-        let plan = test_plan(&[
-            "layout|:|normal",
-            "layout|:|split",
-            "new|:|rarity",
-            "new|:|artist",
-            "new|:|flavor",
-            "cheapest|:|usd",
-        ]);
-        let tasks = build_tasks(&plan, 4, 24, 10_000);
-        let closed_positions: Vec<(usize, Range<usize>)> = tasks
-            .iter()
-            .enumerate()
-            .filter_map(|(pos, t)| match t {
-                Task::Closed(r) => Some((pos, r.clone())),
-                _ => None,
-            })
-            .collect();
-        let artist_pos = closed_positions
-            .iter()
-            .find(|(_, r)| *r == (3..4))
-            .unwrap()
-            .0;
-        let layout_pos = closed_positions
-            .iter()
-            .find(|(_, r)| *r == (0..2))
-            .unwrap()
-            .0;
-        assert!(
-            artist_pos < layout_pos,
-            "heavy term should precede cheap layout batch"
-        );
     }
 }

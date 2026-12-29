@@ -133,7 +133,14 @@ describe.runIf(linux)("the rehearsal box of each checkout", { timeout: 60_000 },
           expect(new Set(named.map((each) => each[part])).size).toBe(checkouts.length);
         for (const [, box] of named) expect(box).toMatch(/^lcb-box-[a-z0-9_]{1,24}-[0-9a-f]{16}$/);
       }),
-      { ...runs(6), examples: [[["a/SIDE", "b/SIDE"], { from: "link", LC_ALL: "tr_TR.UTF-8" }]] },
+      {
+        ...runs(6),
+        examples: [
+          [["a/SIDE", "b/SIDE"], { from: "link", LC_ALL: "tr_TR.UTF-8" }],
+          [["a/SIDE", "b/SIDE"], { from: "folder", LC_ALL: "C" }],
+          [["a/SIDE", "b/SIDE"], { from: "elsewhere", LC_ALL: "C" }],
+        ],
+      },
     );
   });
 
@@ -150,8 +157,11 @@ describe.runIf(linux)("the rehearsal box of each checkout", { timeout: 60_000 },
       const { checkouts, box, held, state, remove } = machine(paths);
       // A box from when the folder alone named it may be any checkout's, so it's nobody's now.
       const older = join(state, "containers/lcb-box-same_name");
-      mkdirSync(older);
-      writeFileSync(join(older, "labels"), "lcb.box=lcb-box-same_name\n");
+      const olderNet = join(state, "networks/lcb-box-same_name-net");
+      mkdirSync(join(older, "root"), { recursive: true });
+      mkdirSync(olderNet);
+      for (const each of [older, olderNet])
+        writeFileSync(join(each, "labels"), "lcb.box=lcb-box-same_name\n");
       // What each checkout must have: its box, the marks made in it and helpers left beside it.
       const boxes = paths.map(() => ({ up: false, marks: "", helpers: 0 }));
       for (const [who, what] of history) {
@@ -172,10 +182,12 @@ describe.runIf(linux)("the rehearsal box of each checkout", { timeout: 60_000 },
       const count = boxes.reduce((sum, { up, helpers }) => sum + (up ? 1 : 0) + helpers, 1);
       expect(held("containers")).toHaveLength(count);
       expect(held("containers")).toContain("lcb-box-same_name");
-      expect(held("networks")).toHaveLength(boxes.filter(({ up }) => up).length);
+      expect(held("networks")).toHaveLength(boxes.filter(({ up }) => up).length + 1);
+      expect(held("networks")).toContain("lcb-box-same_name-net");
       remove();
     }
     const both: Command[] = [
+      [0, "mark"],
       ...([0, 1].map((who) => [who, "up"]) as Command[]),
       ...([0, 1].map((who) => [who, "mark"]) as Command[]),
       [1, "down"],

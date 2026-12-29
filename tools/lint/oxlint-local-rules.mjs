@@ -259,11 +259,9 @@ function directiveIn(comment) {
 const banTsComment = {
   meta: {
     type: "problem",
-    hasSuggestions: true,
     messages: {
       tsIgnoreInsteadOfExpectError:
         'Use "@ts-expect-error" instead of "@ts-ignore", as "@ts-ignore" will do nothing if the following line is error-free.',
-      replaceTsIgnoreWithTsExpectError: 'Replace "@ts-ignore" with "@ts-expect-error".',
       tsDirectiveComment: 'Do not use "@ts-{{directive}}" because it alters compilation errors.',
       tsDirectiveCommentRequiresDescription: `Include a description after the "@ts-{{directive}}" directive to explain why the @ts-{{directive}} is necessary. The description must be ${MINIMUM_DESCRIPTION} characters or longer.`,
     },
@@ -277,20 +275,9 @@ const banTsComment = {
           if (!found) continue;
           const { directive, description } = found;
           if (directive === "ignore") {
-            const fixed = comment.value.replace("@ts-ignore", "@ts-expect-error");
             context.report({
               node: comment,
               messageId: "tsIgnoreInsteadOfExpectError",
-              suggest: [
-                {
-                  messageId: "replaceTsIgnoreWithTsExpectError",
-                  fix: (fixer) =>
-                    fixer.replaceText(
-                      comment,
-                      comment.type === "Line" ? `//${fixed}` : `/*${fixed}*/`,
-                    ),
-                },
-              ],
             });
           } else if (directive === "nocheck") {
             // TypeScript reads @ts-nocheck only above the first statement.

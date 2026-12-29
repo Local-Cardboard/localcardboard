@@ -47,7 +47,7 @@ Inside `apps/web`, use the same script names without `web:`, for example `npm te
 
 From the root or `apps/api`, run `npm run dev` for the API on http://127.0.0.1:3000. Use `npm run lint`, `npm run typecheck`, `npm test` and `npm run build` for checks. Root lint and typecheck also cover repository tools. Read the [test database rules](docs/agents/testing.md#running-tests) before running tests.
 
-Backend commands run in `apps/api`, including when started from the root. For example, `npm test -- test/contract.test.ts` runs [the contract tests](apps/api/test/contract.test.ts). Use absolute paths for files outside the workspace. Move local Next.js environment files to `apps/api` when upgrading a checkout. See the [settings template](apps/api/.env.example).
+Backend commands run in `apps/api`, including when started from the root. For example, `npm test -- test/contract.test.ts` runs [the contract tests](apps/api/test/contract.test.ts). Use absolute paths for files outside the workspace. See the [settings template](apps/api/.env.example).
 
 - [Install and launch a verification copy](.agents/skills/verify-localcardboard/SKILL.md#launch). See [task guides](AGENTS.md), [testing](docs/agents/testing.md) and [player journey verification](.agents/skills/verify-localcardboard/SKILL.md).
 - See [local development](docs/agents/local-dev.md) for shared services and [card assets](docs/agents/dev-assets.md) for frontend previews.

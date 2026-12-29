@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { sql, TransactionRollbackError } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { causeWithCode, rows, type Db } from "@/db/query";
 import { cardPrinting } from "@/db/schema";
@@ -13,7 +13,7 @@ import { dayAfter } from "../import-helpers";
 import { fakeScryfall, syntheticId } from "../scryfall-fixtures";
 import { setListLines } from "../search-fixtures";
 import { runs } from "./runs";
-import { rowsRead, stepsOf } from "./shops-stock-helpers";
+import { rolledBack, rowsRead, stepsOf } from "./shops-stock-helpers";
 import { madeUp } from "./sql-words-a-cards";
 
 // What the database itself keeps true of its rows, whatever is written to them: its checks,
@@ -41,19 +41,6 @@ afterAll(async () => {
   }
 });
 
-// Runs `work` in a transaction, or in part of `within`, and takes back what it wrote.
-async function undone<T>(work: (tx: Db) => Promise<T>, within: Db = database.db): Promise<T> {
-  let result: T | undefined;
-  const transaction = within.transaction(async (tx) => {
-    result = await work(tx);
-    tx.rollback();
-  });
-  await transaction.catch((error: unknown) => {
-    if (!(error instanceof TransactionRollbackError)) throw error;
-  });
-  return result as T;
-}
-
 const store = (tx: Db, objects: readonly Record<string, unknown>[]) =>
   tx.execute(sql`INSERT INTO card_printing (data)
     SELECT object FROM jsonb_array_elements(${JSON.stringify(objects)}::text::jsonb) AS object`);
@@ -71,7 +58,7 @@ describe("the search publication", () => {
         [KEPT, 9].map((revision) => ({ published, generation, revision })),
       ),
     );
-    await undone(async (tx) => {
+    await rolledBack(database.db, async (tx) => {
       for (const start of starts) {
         for (const write of writes) {
           await tx.execute(sql`DELETE FROM search_publication`);
@@ -174,12 +161,14 @@ describe("a stored price", () => {
       { weight: 1, arbitrary: power },
       { weight: 1, arbitrary: noNumber },
     );
-    await undone((outer) =>
+    await rolledBack(database.db, (outer) =>
       fc.assert(
         fc.asyncProperty(price, async ({ text, cents }) => {
           const takes = cents !== undefined && cents >= 1n && cents <= LAST;
           for (const [column, write] of Object.entries(writes)) {
-            const kept = await undone((tx) => rows<{ price: string }>(tx, write(text)), outer).then(
+            const kept = await rolledBack(outer, (tx) =>
+              rows<{ price: string }>(tx, write(text)),
+            ).then(
               ([stored]) => stored?.price,
               (error: unknown) => {
                 // A check it fails, or a number too large for the column.
@@ -302,7 +291,7 @@ describe("the index of whole names", () => {
                 WHERE scryfall_id = ${ids}`);
             }
           };
-          await (keep ? database.db.transaction(run) : undone(run));
+          await (keep ? database.db.transaction(run) : rolledBack(database.db, run));
           const [pending] = await database.rows<{ pages: number }>(sql`SELECT
             gin_clean_pending_list('card_printing_exact_names_idx'::regclass)::int AS pages`);
           expect({ kind, pending: pending?.pages }).toEqual({ kind, pending: 0 });
@@ -345,7 +334,7 @@ describe("an exact name of one or two letters", () => {
           area: undefined,
         });
         if (!prepared.ok) throw new Error(prepared.message);
-        const steps = await undone(async (tx) => {
+        const steps = await rolledBack(database.db, async (tx) => {
           await store(
             tx,
             names.map((flavor_name, n) => madeUp(n, { flavor_name })),

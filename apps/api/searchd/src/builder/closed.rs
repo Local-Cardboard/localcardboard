@@ -96,7 +96,7 @@ const LAYOUTS: [&str; 26] = [
     "front_card",
 ];
 
-const FRAME_EFFECTS: [&str; 23] = [
+const FRAME_EFFECTS: [&str; 24] = [
     "legendary",
     "inverted",
     "extendedart",
@@ -120,9 +120,8 @@ const FRAME_EFFECTS: [&str; 23] = [
     "draft",
     "shatteredglass",
     "upsidedowndfc",
+    "waxingandwaningmoondfc",
 ];
-// Note: waxingandwaningmoondfc is 24th; include it cleanly:
-const EXTRA_FRAME_EFFECT: &str = "waxingandwaningmoondfc";
 
 const PRESENT_FIELDS: [&str; 18] = [
     "color_indicator",
@@ -394,9 +393,6 @@ fn layout_bit(name: &str) -> Option<u32> {
 }
 
 fn frame_effect_bit(name: &str) -> Option<u32> {
-    if name == EXTRA_FRAME_EFFECT {
-        return Some(1u32 << FRAME_EFFECTS.len());
-    }
     FRAME_EFFECTS
         .iter()
         .position(|&e| e == name)
@@ -581,17 +577,6 @@ pub fn compute_ranks(c: &CardSections, str_bytes: &[u8], str_off: &[u32]) -> Ran
         })
         .collect();
 
-    let cmp_digits = |a: Option<&str>, b: Option<&str>| -> Ordering {
-        match (a, b) {
-            (Some(x), Some(y)) => x
-                .len()
-                .cmp(&y.len())
-                .then_with(|| x.as_bytes().cmp(y.as_bytes())),
-            (Some(_), None) => Ordering::Less, // Postgres ASC NULLS LAST
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        }
-    };
     let cmp_setnum = |a: usize, b: usize| -> Ordering {
         opt_str(c.p_set_code[a])
             .cmp(&opt_str(c.p_set_code[b]))
@@ -603,7 +588,7 @@ pub fn compute_ranks(c: &CardSections, str_bytes: &[u8], str_off: &[u32]) -> Ran
                 match (pa != u32::MAX, pb != u32::MAX) {
                     (true, true) => {
                         let (ka, kb) = (&cn_keys[pa as usize], &cn_keys[pb as usize]);
-                        cmp_digits(ka.digits.as_deref(), kb.digits.as_deref())
+                        cmp_opt_digits(ka.digits.as_deref(), kb.digits.as_deref())
                             .then_with(|| ka.plain.as_bytes().cmp(kb.plain.as_bytes()))
                             .then_with(|| {
                                 opt_str(c.p_collector_number[a])
@@ -771,46 +756,36 @@ struct CompiledRegexes {
     ci_off_battlefield: CiFinder,
 }
 
-fn compile_pg(pattern: &str, icase: bool) -> Engine {
-    let translated = translate(pattern, icase).expect("static Postgres pattern is valid");
+fn compile_pg(pattern: &str) -> Engine {
+    let translated = translate(pattern, true).expect("static Postgres pattern is valid");
     Engine::compile(&translated).expect("static Postgres pattern compiles")
 }
 
 static REGEXES: LazyLock<CompiledRegexes> = LazyLock::new(|| CompiledRegexes {
-    creature: compile_pg(r"\m(Creature)\M", true),
-    land: compile_pg(r"\m(Land)\M", true),
-    permanent: compile_pg(
-        r"\m(Artifact|Battle|Creature|Enchantment|Land|Planeswalker|Summon)\M",
-        true,
-    ),
-    historic: compile_pg(r"\m(Artifact|Legendary|Saga)\M", true),
+    creature: compile_pg(r"\m(Creature)\M"),
+    land: compile_pg(r"\m(Land)\M"),
+    permanent: compile_pg(r"\m(Artifact|Battle|Creature|Enchantment|Land|Planeswalker|Summon)\M"),
+    historic: compile_pg(r"\m(Artifact|Legendary|Saga)\M"),
     spell_yes: compile_pg(
         r"\m(Creature|Instant|Sorcery|Enchantment|Artifact|Planeswalker|Battle|Summon)\M",
-        true,
     ),
-    spell_no: compile_pg(r"\m(Land|Token|Attraction|Contraption)\M", true),
-    party_line: compile_pg(r"(^|\s)(Cleric|Rogue|Warrior|Wizard)(\s|$)", true),
+    spell_no: compile_pg(r"\m(Land|Token|Attraction|Contraption)\M"),
+    party_line: compile_pg(r"(^|\s)(Cleric|Rogue|Warrior|Wizard)(\s|$)"),
     party_given: compile_pg(
         r"(^|\n)~ is also an? ([^.\n]*[ ,])?(Cleric|Rogue|Warrior|Wizard)([ ,.\n]|$)",
-        true,
     ),
-    outlaw_line: compile_pg(
-        r"(^|\s)(Assassin|Mercenary|Pirate|Rogue|Warlock)(\s|$)",
-        true,
-    ),
+    outlaw_line: compile_pg(r"(^|\s)(Assassin|Mercenary|Pirate|Rogue|Warlock)(\s|$)"),
     outlaw_given: compile_pg(
         r"(^|\n)~ is also an? ([^.\n]*[ ,])?(Assassin|Mercenary|Pirate|Rogue|Warlock)([ ,.\n]|$)",
-        true,
     ),
-    legendary: compile_pg(r"\m(Legendary)\M", true),
-    vehicle: compile_pg(r"\m(Vehicle|Spacecraft)\M", true),
-    background: compile_pg(r"\m(Background)\M", true),
-    planeswalker: compile_pg(r"\m(Planeswalker)\M", true),
-    time_lord_doctor: compile_pg(r"\m(Time Lord Doctor)\M", true),
-    says_commander: compile_pg(r"(^|\n)~ can be your commander", true),
+    legendary: compile_pg(r"\m(Legendary)\M"),
+    vehicle: compile_pg(r"\m(Vehicle|Spacecraft)\M"),
+    background: compile_pg(r"\m(Background)\M"),
+    planeswalker: compile_pg(r"\m(Planeswalker)\M"),
+    time_lord_doctor: compile_pg(r"\m(Time Lord Doctor)\M"),
+    says_commander: compile_pg(r"(^|\n)~ can be your commander"),
     creature_off_battlefield: compile_pg(
         r"(^|\n)As long as ~ isn't on the battlefield, it's an? [^.\n]*\mcreature\M",
-        true,
     ),
     keyword_line: fancy_regex::Regex::new(
         r"^([^,;{(—0-9]*[^,;{(—0-9 ])(?:$| (?:\{[^}]*\})+(?:$| \(| —|,(?! ?\{))|—|,| \()",
@@ -829,12 +804,6 @@ fn pg_match(engine: &Engine, text: &str) -> bool {
 }
 
 fn contains_ascii_icase(haystack: &[u8], needle_lower: &[u8]) -> bool {
-    if needle_lower.is_empty() {
-        return true;
-    }
-    if haystack.len() < needle_lower.len() {
-        return false;
-    }
     haystack
         .windows(needle_lower.len())
         .any(|w| w.eq_ignore_ascii_case(needle_lower))
@@ -1560,7 +1529,6 @@ fn eval_term(ctx: &Ctx<'_>, key: &str, rarities: &[&str; 6], out: &mut [u64]) ->
 fn eval_is_term(ctx: &Ctx<'_>, val: &str, out: &mut [u64]) -> Result<()> {
     let (c, extra, n) = (ctx.c, ctx.extra, ctx.n);
 
-    // Simple flag bit helper
     let flag_bit = match val {
         "gamechanger" => Some(FLAG_GAME_CHANGER),
         "reserved" => Some(FLAG_RESERVED),
@@ -1588,7 +1556,6 @@ fn eval_is_term(ctx: &Ctx<'_>, val: &str, out: &mut [u64]) -> Result<()> {
         return Ok(());
     }
 
-    // Present fields
     let present_name = match val {
         "indicator" => Some("color_indicator"),
         "watermark" => Some("watermark"),

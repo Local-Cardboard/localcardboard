@@ -13,7 +13,7 @@ use super::{PRINTING_BATCH, ROW_BATCH, set_bit, tri};
 use crate::db::{self, Uuid};
 use crate::intern::{Interner, Strings};
 use crate::json_out;
-use crate::layout::{CardSections, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
+use crate::layout::{CardSections, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL, is_printing_column};
 use crate::{Error, Result, bail};
 
 pub struct Sets {
@@ -135,6 +135,7 @@ impl PrintingRange {
 
 /// One heap-range slice of `card_printing`, with per-chunk deduplicated strings, tuples,
 /// numbers, and pre-rendered image JSON ready to merge in `scryfall_id` order.
+#[derive(Default)]
 pub struct PrintingChunk {
     slots: Vec<u32>,
     strings: Strings,
@@ -208,82 +209,6 @@ pub struct PrintingChunk {
     folded_name: Vec<i32>,
 }
 
-impl Default for PrintingChunk {
-    fn default() -> Self {
-        Self {
-            slots: Vec::new(),
-            strings: Strings::default(),
-            tuples: Interner::default(),
-            numbers: Interner::default(),
-            art_keys: Strings::default(),
-            image_off: vec![0],
-            image_json: Vec::new(),
-            illus_off: vec![0],
-            illus_items: Vec::new(),
-            closed_extra: ExtraPrintingData::default(),
-            sid: Vec::new(),
-            oracle_null: Vec::new(),
-            card: Vec::new(),
-            shown: Vec::new(),
-            name: Vec::new(),
-            set_code: Vec::new(),
-            own_set: Vec::new(),
-            collector_number: Vec::new(),
-            collector_value: Vec::new(),
-            released: Vec::new(),
-            spoiled: Vec::new(),
-            year: Vec::new(),
-            lang: Vec::new(),
-            promo: Vec::new(),
-            rarity: Vec::new(),
-            edhrec: Vec::new(),
-            penny: Vec::new(),
-            rarity_place: Vec::new(),
-            is_default: Vec::new(),
-            ub: Vec::new(),
-            finishes_mask: Vec::new(),
-            mv1: Vec::new(),
-            power: Vec::new(),
-            toughness: Vec::new(),
-            colour_place: Vec::new(),
-            art_key: Vec::new(),
-            extra: Vec::new(),
-            also_a: Vec::new(),
-            type_line: Vec::new(),
-            f_oracle: Vec::new(),
-            f_full: Vec::new(),
-            f_tilde: Vec::new(),
-            f_tilde_full: Vec::new(),
-            f_flavor: Vec::new(),
-            front_flavor: Vec::new(),
-            layout: Vec::new(),
-            folded_keywords: Vec::new(),
-            folded_artist: Vec::new(),
-            artist_count: Vec::new(),
-            watermarks: Vec::new(),
-            border: Vec::new(),
-            face_colors: Vec::new(),
-            color_identity: Vec::new(),
-            produced_mana: Vec::new(),
-            f_mv: Vec::new(),
-            f_pow: Vec::new(),
-            f_tou: Vec::new(),
-            f_loy: Vec::new(),
-            f_cost: Vec::new(),
-            f_perm_cost: Vec::new(),
-            games: Vec::new(),
-            exact_names: Vec::new(),
-            flavor_present: Vec::new(),
-            flavor_folded: Vec::new(),
-            name_matched: Vec::new(),
-            flavor_whole_matched: Vec::new(),
-            name_phrase: Vec::new(),
-            flavor_front_phrase: Vec::new(),
-            folded_name: Vec::new(),
-        }
-    }
-}
-
 pub fn string_tuple(
     strings: &mut Strings,
     tuples: &mut Interner<i32>,
@@ -353,7 +278,11 @@ pub fn read_printing_chunk(
         Some(range) => range.sql(base_sql),
         None => base_sql.to_owned(),
     };
-    let mut out = PrintingChunk::default();
+    let mut out = PrintingChunk {
+        image_off: vec![0],
+        illus_off: vec![0],
+        ..PrintingChunk::default()
+    };
     let mut img_buf = Vec::with_capacity(512);
     let mut id_buf = Vec::with_capacity(8);
     let mut art_buf = String::with_capacity(64);
@@ -705,71 +634,13 @@ pub fn merge_printings(
     c.bits_shown = vec![0; words];
     c.bits_extra = vec![0; words];
     c.bits_also_a = vec![0; words];
-    c.p_sid.reserve(n);
-    c.p_oracle_null.reserve(n);
-    c.p_card.reserve(n);
-    c.p_name.reserve(n);
+    c.reserve_rows(is_printing_column, n);
     c.image_off.reserve(n + 1);
     c.image_off.push(0);
     c.image_json.reserve(total_image_bytes);
-    c.p_set_code.reserve(n);
-    c.p_own_set.reserve(n);
-    c.p_collector_number.reserve(n);
-    c.p_collector_value.reserve(n);
-    c.p_released.reserve(n);
-    c.p_spoiled.reserve(n);
-    c.p_year.reserve(n);
-    c.p_lang.reserve(n);
-    c.p_promo.reserve(n);
-    c.p_rarity.reserve(n);
-    c.p_edhrec.reserve(n);
-    c.p_penny.reserve(n);
-    c.p_rarity_place.reserve(n);
-    c.p_is_default.reserve(n);
-    c.p_ub.reserve(n);
-    c.p_price.reserve(n);
-    c.p_price_nonfoil.reserve(n);
-    c.p_price_foil.reserve(n);
-    c.p_price_etched.reserve(n);
-    c.p_mv1.reserve(n);
-    c.p_power.reserve(n);
-    c.p_toughness.reserve(n);
-    c.p_colour_place.reserve(n);
-    c.p_art_key.reserve(n);
-    c.p_type_line.reserve(n);
-    c.p_f_oracle.reserve(n);
-    c.p_f_full.reserve(n);
-    c.p_f_tilde.reserve(n);
-    c.p_f_tilde_full.reserve(n);
-    c.p_f_flavor.reserve(n);
-    c.p_front_flavor.reserve(n);
-    c.p_layout.reserve(n);
-    c.p_folded_keywords.reserve(n);
-    c.p_folded_artist.reserve(n);
-    c.p_artist_count.reserve(n);
-    c.p_watermarks.reserve(n);
-    c.p_border.reserve(n);
-    c.p_face_colors.reserve(n);
-    c.p_color_identity.reserve(n);
-    c.p_produced_mana.reserve(n);
-    c.p_f_mv.reserve(n);
-    c.p_f_pow.reserve(n);
-    c.p_f_tou.reserve(n);
-    c.p_f_loy.reserve(n);
-    c.p_f_cost.reserve(n);
-    c.p_f_perm_cost.reserve(n);
-    c.p_games.reserve(n);
     c.p_illus_off.reserve(n + 1);
     c.p_illus_off.push(0);
     c.p_illus_items.reserve(total_illus);
-    c.p_exact_names.reserve(n);
-    c.p_flavor_present.reserve(n);
-    c.p_flavor_folded.reserve(n);
-    c.p_name_matched.reserve(n);
-    c.p_flavor_whole_matched.reserve(n);
-    c.p_name_phrase.reserve(n);
-    c.p_flavor_front_phrase.reserve(n);
-    c.p_folded_name.reserve(n);
 
     let map_str = |smap: &[i32], id: i32| if id < 0 { -1 } else { smap[id as usize] };
 
@@ -811,9 +682,6 @@ pub fn merge_printings(
             gid
         };
         let mut map_art = |aid: i32| -> i32 {
-            if aid < 0 {
-                return -1;
-            }
             let cached = amap[aid as usize];
             if cached != UNSEEN {
                 return cached;

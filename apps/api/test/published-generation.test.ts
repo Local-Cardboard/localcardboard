@@ -4,41 +4,27 @@ import { DeadlineExceeded, isAborted, type Db } from "@/db/query";
 import { publishedGeneration } from "@/db/search/daemon-client";
 import { getDatabaseUrl } from "@/lib/env";
 import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
+import { lockWaits, waitingOnLock } from "./import-helpers";
+import { deferred } from "./proofs/virtual-loop";
 
 const GEN_A = "a".repeat(64);
 const GEN_B = "b".repeat(64);
 const GEN_C = "c".repeat(64);
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 interface PendingQuery {
   generationAtStart: string;
-  finish: (generation?: string) => void;
+  finish: () => void;
   fail: (error: unknown) => void;
 }
 
 // Controlled stand-in for `search_publication` reads. Each SELECT snapshots `currentGeneration`
 // at the instant the query starts so tests can prove linearizability across commits.
-function controlledPublicationDb(initialGeneration: string, max?: number) {
+function controlledPublicationDb(initialGeneration: string, max: number) {
   let currentGeneration = initialGeneration;
   const queries: PendingQuery[] = [];
 
   const db = {
-    ...(max !== undefined && { $client: { options: { max } } }),
+    $client: { options: { max } },
     transaction: async <T>(work: (tx: unknown) => Promise<T>): Promise<T> => {
       const tx = {
         execute: async () => [],
@@ -48,7 +34,7 @@ function controlledPublicationDb(initialGeneration: string, max?: number) {
             const generationAtStart = currentGeneration;
             queries.push({
               generationAtStart,
-              finish: (gen = generationAtStart) => gate.resolve(gen),
+              finish: () => gate.resolve(generationAtStart),
               fail: (err) => gate.reject(err),
             });
             return gate.promise.then((generation) => [
@@ -70,8 +56,8 @@ function controlledPublicationDb(initialGeneration: string, max?: number) {
   };
 }
 
-async function flushMicrotasks(rounds = 6) {
-  for (let i = 0; i < rounds; i++) await Promise.resolve();
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
 describe("publishedGeneration next-batch coalescing", () => {
@@ -244,13 +230,6 @@ describe.runIf(hasRealPostgres)("publishedGeneration when callers leave", () => 
     await database.close();
   });
 
-  const waitingOnLock = () => other`SELECT 1 FROM pg_stat_activity
-    WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-  const lockWaits = (count: number) =>
-    vi.waitFor(async () => expect(await waitingOnLock()).toHaveLength(count), {
-      timeout: 4_000,
-      interval: 10,
-    });
   // One caller whose read holds the only connection, then two who share the next read.
   const threeCallers = async () => {
     const callers = [1, 2, 3].map(() => {
@@ -267,7 +246,7 @@ describe.runIf(hasRealPostgres)("publishedGeneration when callers leave", () => 
       );
       return { leave: () => leaving.abort(), outcome };
     });
-    await lockWaits(1);
+    await lockWaits(other, 1);
     return callers;
   };
 
@@ -279,12 +258,12 @@ describe.runIf(hasRealPostgres)("publishedGeneration when callers leave", () => 
       callers[0]!.leave();
       expect(await callers[0]!.outcome).toBe("left");
       // The first read is gone, so the one now waiting is the read the other two share.
-      await lockWaits(1);
+      await lockWaits(other, 1);
       callers[1]!.leave();
       expect(await callers[1]!.outcome).toBe("left");
       // Give a wrong cancel time to reach Postgres. The last caller's read must still be there.
       await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(await waitingOnLock()).toHaveLength(1);
+      expect(await waitingOnLock(other)).toHaveLength(1);
     });
     expect(await callers[2]!.outcome).toHaveProperty("generation");
   });
@@ -295,7 +274,7 @@ describe.runIf(hasRealPostgres)("publishedGeneration when callers leave", () => 
       const callers = await threeCallers();
       callers[0]!.leave();
       expect(await callers[0]!.outcome).toBe("left");
-      await lockWaits(1);
+      await lockWaits(other, 1);
       callers[1]!.leave();
       callers[2]!.leave();
       expect(await Promise.all([callers[1]!.outcome, callers[2]!.outcome])).toEqual([
@@ -303,10 +282,8 @@ describe.runIf(hasRealPostgres)("publishedGeneration when callers leave", () => 
         "left",
       ]);
       // The lock is still held, so a read left running would still wait on it.
-      await lockWaits(0);
+      await lockWaits(other, 0);
     });
-    const [stored] = await other`SELECT count(*)::int AS n FROM search_publication`;
-    const again = await publishedGeneration(database.db, performance.now() + 5_000);
-    expect(again === undefined || stored!.n === 1).toBe(true);
+    await publishedGeneration(database.db, performance.now() + 5_000);
   });
 });

@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
-import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "./db";
-import { editedLine, importSnapshot, suggestCardLines, suggestSetLines } from "./search-fixtures";
-import { syntheticId } from "./scryfall-fixtures";
+import { openTestDatabase, resetShops, type TestDatabase } from "./db";
+import { importNamedCards } from "./proofs/name-catalog";
 
 // More names tie as typo matches than suggest looks at, all as near `dragon xyz`: the
 // most popular still comes first. And more names are near `zarvok` by a word, Zarvox,
@@ -10,37 +9,22 @@ import { syntheticId } from "./scryfall-fixtures";
 // whole, so it comes first (LOC-108).
 let database: TestDatabase;
 
-const bolt = suggestCardLines.find((line) => JSON.parse(line).name === "Lightning Bolt")!;
 const TIED = 120;
-const dragons = Array.from({ length: TIED }, (_, n) =>
-  editedLine(bolt, 10 + n, {
-    oracle_id: syntheticId(1000 + n),
-    name: `Dragon ${String(n).padStart(3, "0")}`,
-    edhrec_rank: TIED - n,
-  }),
-);
+const dragons = Array.from({ length: TIED }, (_, n) => ({
+  name: `Dragon ${String(n).padStart(3, "0")}`,
+  rank: TIED - n,
+}));
 
-const zarvoxes = Array.from({ length: 60 }, (_, n) =>
-  editedLine(bolt, 200 + n, {
-    oracle_id: syntheticId(2000 + n),
-    name: `Wanderer of Zarvox Longnamed ${String(n).padStart(3, "0")}`,
-    edhrec_rank: 30000 - n,
-  }),
-);
-const zarvik = editedLine(bolt, 300, {
-  oracle_id: syntheticId(3000),
-  name: "Zarvik",
-  edhrec_rank: 9000,
-});
+const zarvoxes = Array.from({ length: 60 }, (_, n) => ({
+  name: `Wanderer of Zarvox Longnamed ${String(n).padStart(3, "0")}`,
+  rank: 30000 - n,
+}));
+const zarvik = { name: "Zarvik", rank: 9000 };
 
 beforeAll(async () => {
   database = await openTestDatabase();
   await resetShops(database);
-  await resetScryfall(database);
-  await importSnapshot(database, {
-    sets: suggestSetLines,
-    printings: [...dragons, ...zarvoxes, zarvik],
-  });
+  await importNamedCards(database, [...dragons, ...zarvoxes, zarvik]);
 });
 
 afterAll(async () => {
