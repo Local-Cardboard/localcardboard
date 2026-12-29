@@ -60,7 +60,7 @@ const LINT_STEPS = Object.keys(scripts)
     step
       .trim()
       .replace("RAYON_NUM_THREADS=4 ", "")
-      .replace(" --threads=4 --ignore-pattern apps/web", "")
+      .replace(" --ignore-pattern apps/web", "")
       .replace(/ (?:--workspace )?'!apps\/web(?:\/\*\*)?'/, ""),
   );
 const lintStep = (tool: string) => LINT_STEPS.find((step) => step.startsWith(`${tool} `))!;
