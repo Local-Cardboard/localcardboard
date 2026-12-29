@@ -4,10 +4,8 @@ name: Nightly
 # job (ci.yml, called), the every-word check on a fresh load of Scryfall's card file, and the
 # tests on PGlite.
 #
-# PGlite runs on flex, which Blacksmith starts within 24 hours and its price page puts at
-# 60% of the price, so a break it finds can show up a day late. timeout-minutes
-# counts from a job's start, so it can be the job's measured time with margin: no push
-# waits on it.
+# GitHub's runners, as they cost nothing for a public repository and have 4 CPUs and 16 GB.
+# Blacksmith bills every minute, and no push waits on Nightly.
 #
 # Only its schedule starts it, and GitHub runs a scheduled workflow on the default branch, so
 # every run is on main. No workflow_dispatch: a run by hand can pick any branch, and a guard on github.ref can't hold
@@ -20,8 +18,8 @@ on:
 permissions:
   contents: read
 
-# One run at a time, the next queued. A flex job can wait most of a day to start and a failed
-# job can be rerun, so two runs can overlap. The called CI workflow groups only PR runs.
+# One run at a time, the next queued. A failed job can be rerun, so two runs can overlap.
+# The called CI workflow groups only PR runs.
 concurrency:
   group: nightly-run-${{ github.ref }}
   cancel-in-progress: false
@@ -40,12 +38,10 @@ jobs:
 
   every-word:
     name: Every word
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    # 146 s on this runner in the planted run (Nov 30, 2026), most of it the card file.
-    # Each word on include:unstocked (LCB-269) left the check's time about the same: 42 s
-    # before and 41 s after, run back to back on a dev machine's copy with no stock
-    # (Dec 10, 2026).
-    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    # 125 s on Blacksmith 2-CPU (Dec 28, 2026), most of it importing Scryfall's card file.
+    # GitHub's 4-CPU runner has slower single-thread CPUs, so allow generous margin.
+    timeout-minutes: 10
     env:
       # Throwaway credentials for the service container below; nothing real.
       DATABASE_URL: postgres://ci:ci@localhost:5432/ci
@@ -97,9 +93,10 @@ jobs:
 
   pglite:
     name: PGlite
-    runs-on: blacksmith-4vcpu-ubuntu-2404;scheduling=flex
-    # 310 s on this runner in the planted run (Nov 30, 2026).
-    timeout-minutes: 7
+    runs-on: ubuntu-24.04
+    # 136 s on Blacksmith 4-CPU flex (Dec 28, 2026, after per-worker PGlite reuse).
+    # GitHub's 4-CPU / 16 GB runner is free and avoids flex queue waits; allow margin for slower CPUs.
+    timeout-minutes: 15
     env:
       TEST_DATABASE: pglite
     steps:
