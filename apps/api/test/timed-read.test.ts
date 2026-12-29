@@ -135,6 +135,18 @@ describe("a read of a database that stops answering", () => {
   });
 });
 
+it("times out a read that another's cancel stops as its time ends", async () => {
+  const until = performance.now() + 20;
+  const transaction = vi.fn(async () => {
+    while (performance.now() < until);
+    const message = "canceling statement due to user request";
+    throw Object.assign(new Error(message), { code: "57014" });
+  });
+  const db = { $client: { options: { max: 1 } }, transaction } as unknown as Db;
+  expect(await settled(readsBefore(db, until)(async () => 1))).toEqual({ timedOut: true });
+  expect(transaction).toHaveBeenCalledOnce();
+});
+
 describe("writeBefore on a pool", () => {
   it("opens no transaction once its deadline has passed", async () => {
     const { db, seen, release } = fakePool();
