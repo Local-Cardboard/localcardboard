@@ -58,6 +58,13 @@ export function refuseTooLarge(message: string, { unread }: { unread: boolean })
 /** How long a client is asked to wait after a busy or timed-out refusal. */
 export const BUSY_SECONDS = 1;
 
+export const busyAnswer = () =>
+  refuse({
+    refusal: "busy",
+    message: "The site is busy right now. Try again in a second.",
+    retryAfterSeconds: BUSY_SECONDS,
+  });
+
 /**
  * 499 is the status nginx logs for a client that closed its request. It is not a 5xx, so
  * the request log does not count it as our failure. No one receives this answer.

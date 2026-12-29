@@ -284,10 +284,6 @@ function comparedNameEnd(
   return valueEnd < end ? valueEnd : nameWordEnd(text, end);
 }
 
-function isNegatingWord(typed: string, comparison: Comparison): boolean {
-  return (comparison === ":" || comparison === "=") && /^not$/i.test(typed);
-}
-
 type Item = Part | { type: "connector"; connector: Join; span: Span };
 
 class Reader {
@@ -582,7 +578,7 @@ class Reader {
     }
     let flipped = negated;
     if (word === "is" && (comparison === ":" || comparison === "=")) {
-      if (isNegatingWord(typed, comparison)) flipped = !negated;
+      if (/^not$/i.test(typed)) flipped = !negated;
       const end = form === "plain" ? isValueEnd(value) : value.length;
       if (end !== value.length) {
         this.pos -= value.length - end;

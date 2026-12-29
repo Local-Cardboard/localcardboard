@@ -1,6 +1,6 @@
 import type { CardResponse } from "@/lib/contract";
 import { hiddenTagIds } from "@/lib/hidden-tag-file";
-import { BUSY_SECONDS, clientLeft, refuse } from "@/lib/refusal";
+import { BUSY_SECONDS, busyAnswer, clientLeft, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { readUrlArea } from "@/lib/search-area";
 import { isScryfallId } from "@/lib/scryfall/shapes";
@@ -105,12 +105,7 @@ export async function answerCard(
     !line.take(SLOTS) &&
     !(await line.wait(request.signal, start + Math.min(MAX_WAIT_MS, timeLimitMs)))
   ) {
-    return answer({
-      ok: false,
-      refusal: "busy",
-      message: "The site is busy right now. Try again in a second.",
-      retryAfterSeconds: BUSY_SECONDS,
-    });
+    return busyAnswer();
   }
   try {
     const deadline = start + timeLimitMs;

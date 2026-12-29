@@ -1,5 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
-import { isDistance, isOnEarth, type Area } from "@/db/geography";
+import { assertArea, type Area } from "@/db/geography";
 import { joinableMarketPrice, printingMarketPrice } from "@/db/prices";
 import {
   AbortedError,
@@ -45,7 +45,7 @@ import { negatedNewArtistCondition, printingWords } from "./printing-words";
 import { readText, searchedPart, timedOut, warningsFor, type ReadText } from "./refusals";
 import { picksByDefault, picksByMarketPrice, representativeOrder } from "./representative";
 import { setWords } from "./sets";
-import { hasAnyType, termPattern, typesFoundBy } from "./sql-helpers";
+import { hasAnyType, inList, termPattern, typesFoundBy } from "./sql-helpers";
 import { cardTaggings, tagWords } from "./tags";
 import { plainTypeValue, textWords } from "./text";
 import {
@@ -68,7 +68,6 @@ export interface SearchRequest {
 }
 
 export interface SearchCard extends ShownPrinting {
-  printing: ShownPrinting["printing"];
   inStock: boolean;
   shops: SearchShop[];
 }
@@ -135,13 +134,7 @@ export async function searchWithTimeLimit<Refused = never>(
   if (!Number.isSafeInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) {
     throw new RangeError(`page ${page} of ${pageSize} cards isn't a page`);
   }
-  if (area && !isOnEarth(area.place)) {
-    const { lat, lng } = area.place;
-    throw new RangeError(`a search area around ${lat},${lng} isn't on the earth`);
-  }
-  if (area && !isDistance(area.miles)) {
-    throw new RangeError(`a search area of ${area.miles} miles isn't an area`);
-  }
+  if (area) assertArea(area);
   const asked = { text, area, page, pageSize, includeUnstocked, read: parsed };
   const fromDaemon = await searchWithDaemon(db, asked, context.hiddenTags, deadline, signal);
   if (fromDaemon) return fromDaemon;
@@ -264,10 +257,7 @@ async function prepareSearch(
       narrowedByName,
       freshFacts,
       ...(knownTypes && { knownTypes }),
-      ...(checkExtras.narrowArtTags.size > 0 && { narrowArtTags: checkExtras.narrowArtTags }),
-      ...(checkExtras.narrowFunctionTags.size > 0 && {
-        narrowFunctionTags: checkExtras.narrowFunctionTags,
-      }),
+      ...checkExtras,
     };
     const extraTerms = displayOptions.extrasShown ? true : extrasCheck(filter);
     const defaultExtras = extraTerms !== true && extraTerms.length === 0;
@@ -432,25 +422,14 @@ async function checkValue(
   return { known: row?.known === true, extra: row?.extra === true };
 }
 
-async function readKnownTypes(
-  read: TimedRead,
-  types: readonly string[],
-): Promise<ReadonlySet<string>> {
-  const list = sql.join(
-    types.map((type) => sql`${type}`),
-    sql`, `,
-  );
+async function readKnownTypes(read: TimedRead, types: string[]): Promise<ReadonlySet<string>> {
   const found = await read((tx) =>
-    rows<{ lowered?: string }>(
+    rows<{ lowered: string }>(
       tx,
-      sql`SELECT ${cardType.lowered} AS lowered FROM ${cardType} WHERE ${cardType.lowered} IN (${list})`,
+      sql`SELECT ${cardType.lowered} AS lowered FROM ${cardType} WHERE ${cardType.lowered} IN (${inList(types)})`,
     ),
   );
-  const known = new Set<string>();
-  for (const row of found) {
-    if (typeof row.lowered === "string") known.add(row.lowered);
-  }
-  return known;
+  return new Set(found.map(({ lowered }) => lowered));
 }
 
 // What PostgreSQL finds wrong with a pattern, if anything. In a transaction of its
