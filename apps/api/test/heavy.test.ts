@@ -51,7 +51,7 @@ describe.runIf(canQueue)("the heavy queue", () => {
     }
   });
 
-  it("blocks directly on flock when LCB_HEAVY_SLOTS=1", async () => {
+  it("blocks directly on flock when LCB_HEAVY_SLOTS=1 and cleans up flock when cancelled", async () => {
     writeFileSync(log, "");
     const started = performance.now();
     const job = (status: number) =>
@@ -65,6 +65,37 @@ describe.runIf(canQueue)("the heavy queue", () => {
     expect(performance.now() - started).toBeLessThan(1_200);
     const events = readFileSync(log, "utf8").trim().split("\n");
     expect(events).toEqual(["start", "end", "start", "end"]);
+
+    // Terminating a queued single-slot wrapper terminates/reaps flock and closes stdio promptly.
+    writeFileSync(log, "");
+    const holder = execFile(HEAVY, ["sh", "-c", 'echo held >>"$LOG"; sleep 5'], {
+      env: { ...env, LCB_HEAVY_SLOTS: "1" },
+    });
+    const holderClosed = new Promise<void>((resolve) => holder.on("close", () => resolve()));
+    try {
+      await vi.waitFor(() => expect(readFileSync(log, "utf8")).toBe("held\n"));
+      let stderr = "";
+      const waiter = execFile(HEAVY, ["sh", "-c", 'echo ran >>"$LOG"'], {
+        env: { ...env, LCB_HEAVY_SLOTS: "1" },
+      });
+      waiter.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+      const waiterClosed = new Promise<number | null>((resolve) =>
+        waiter.on("close", (code) => resolve(code)),
+      );
+      await vi.waitFor(() => expect(stderr).toContain("Waiting for one of 1 heavy slots"));
+      const killedAt = performance.now();
+      waiter.kill("SIGTERM");
+      expect(await waiterClosed).toBe(143);
+      expect(performance.now() - killedAt).toBeLessThan(1_000);
+      expect(free(1)).toBe(false);
+      expect(readFileSync(log, "utf8")).toBe("held\n");
+    } finally {
+      holder.kill("SIGTERM");
+      await holderClosed;
+    }
+    expect(free(1)).toBe(true);
   });
 
   it("runs as many at a time as LCB_HEAVY_SLOTS says, and refuses a bad count", async () => {

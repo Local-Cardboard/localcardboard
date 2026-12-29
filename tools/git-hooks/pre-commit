@@ -41,7 +41,8 @@ if staged=$(git -c core.quotepath=false diff --cached --name-only --diff-filter=
       *.ts | *.tsx | *.mts | *.cts | *.js | *.jsx | *.mjs | *.cjs)
         case "$path" in
           apps/web/*) need_web_typegen=1 ;;
-          *) need_api_typegen=1 ;;
+          apps/api/*) need_api_typegen=1 ;;
+          *) [ "$api" = . ] && need_api_typegen=1 ;;
         esac
         ;;
     esac
