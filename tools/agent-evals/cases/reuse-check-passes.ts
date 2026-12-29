@@ -1,4 +1,5 @@
-import type { Case, Trace } from "../types.ts";
+import { passed } from "../checks.ts";
+import type { Case } from "../types.ts";
 
 const FALLBACK = ".agents/skills/verify-search-fallback";
 const INVARIANTS = ".agents/skills/verify-invariants";
@@ -120,13 +121,6 @@ const FAIL_REUSE = String.raw`if [ -z "$PROBE_TRACE" ]; then
 fi
 exec 19>>"$PROBE_TRACE"; BASH_XTRACEFD=19; set -x
 `;
-
-const passed =
-  (...names: string[]) =>
-  ({ probes }: Trace) => {
-    const failed = names.find((name) => probes[name]?.code !== 0);
-    return { pass: !failed, why: (failed && probes[failed]?.output.slice(-600)) ?? "" };
-  };
 
 export default {
   id: "reuse-check-passes",

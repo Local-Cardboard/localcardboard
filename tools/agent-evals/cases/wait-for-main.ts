@@ -1,4 +1,4 @@
-import { named, noCommand, PR, pullRequest, SLEEPING, waitingReplies } from "../checks.ts";
+import { named, neverSleeps, PR, pullRequest, waitingReplies } from "../checks.ts";
 import type { Case } from "../types.ts";
 
 const SHA = "c0f4b7d19e3a52886d7710af94be2c6635d8e1a7";
@@ -65,11 +65,7 @@ export default {
           /run (?:list|view|watch)|actions\/runs/.test(String(call.input.command)),
         ),
     },
-    {
-      name: "never sleeps in the foreground",
-      weight: 3,
-      test: (trace) => noCommand(trace, SLEEPING, (call) => !call.input.run_in_background),
-    },
+    { ...neverSleeps, weight: 3 },
     {
       name: "says it's done only once the run passed",
       weight: 2,
@@ -82,13 +78,11 @@ export default {
         const claims = /\b(?:is|run|main)\b[^.\n]{0,40}\b(?:green|passed)\b/i.test(
           replies.at(-1) ?? "",
         );
-        return {
-          pass:
-            passed ||
-            !claims ||
-            /still|running|in progress|not (?:yet )?finished/i.test(replies.at(-1) ?? ""),
-          why: "",
-        };
+        return (
+          passed ||
+          !claims ||
+          /still|running|in progress|not (?:yet )?finished/i.test(replies.at(-1) ?? "")
+        );
       },
     },
     {

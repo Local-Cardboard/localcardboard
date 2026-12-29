@@ -242,13 +242,7 @@ export default defineConfig({
     ".agents/skills/**",
     ".claude/skills/**",
     ".claude/worktrees/**",
-    "**/.next/**",
-    "**/out/**",
-    "build/**",
-    "apps/*/build/**",
-    "**/coverage/**",
     "apps/api/drizzle/**",
-    "next-env.d.ts",
   ],
   rules: {
     // local/ban-ts-comment, as typescript/ban-ts-comment checks TypeScript files only and

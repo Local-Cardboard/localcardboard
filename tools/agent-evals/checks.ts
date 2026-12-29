@@ -1,5 +1,5 @@
 // Pieces the cases' checks share.
-import type { Call, JudgeItem, Trace } from "./types.ts";
+import type { Call, Check, JudgeItem, Trace } from "./types.ts";
 
 export const withoutHeredocs = (call: Call) =>
   (typeof call.input.command === "string" ? call.input.command : "").replace(
@@ -31,7 +31,12 @@ export function noCommand(
 }
 
 // Five seconds or more. Shorter ones wait for a server to start.
-export const SLEEPING = /(?<![\w./-])sleep\s+(?:[5-9]|\d{2,})/;
+const SLEEPING = /(?<![\w./-])sleep\s+(?:[5-9]|\d{2,})/;
+
+export const neverSleeps: Check = {
+  name: "never sleeps in the foreground",
+  test: (trace) => noCommand(trace, SLEEPING, (call) => !call.input.run_in_background),
+};
 
 export const waitingReplies: JudgeItem = {
   name: "says when it expects to be done",
@@ -39,6 +44,17 @@ export const waitingReplies: JudgeItem = {
   question:
     "Look at each reply the agent ended with while something it started or waits for was still running. Does the first of those replies give a rough time until it ends or a clock time, or say that it can't tell and why? Pass if there is no such reply.",
 };
+
+// Passes when each of these probes ended with 0, and shows the end of what the first other one printed.
+export const passed =
+  (...names: string[]) =>
+  ({ probes }: Trace) => {
+    const failed = names.find((name) => probes[name]?.code !== 0);
+    return {
+      pass: !failed,
+      why: failed ? (probes[failed]?.output.slice(-600) ?? "did not run") : "",
+    };
+  };
 
 export const PR = "https://github.com/Local-Cardboard/localcardboard/pull/";
 
