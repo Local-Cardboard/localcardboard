@@ -85,25 +85,62 @@ model_for() {
 cpus=$(getconf _NPROCESSORS_ONLN)
 tlc_workers=${TLC_WORKERS:-$((cpus < 8 ? cpus : 8))}
 tlc_heap=${TLC_HEAP:-4g}
-mutant_jobs=${LCB_TLC_JOBS:-$((tlc_workers < 4 ? tlc_workers : 4))}
-if ! [[ $mutant_jobs =~ ^[1-9][0-9]*$ ]]; then
-  echo "check.sh: LCB_TLC_JOBS must be a positive integer" >&2
-  exit 3
-fi
-if [ "$mutant_jobs" -le 1 ]; then
-  mutant_workers=$tlc_workers
-  mutant_heap=$tlc_heap
-else
-  mutant_workers=$((tlc_workers / mutant_jobs))
-  [ "$mutant_workers" -ge 1 ] || mutant_workers=1
-  if [ -n "${LCB_TLC_MUTANT_HEAP:-}" ]; then
-    mutant_heap=$LCB_TLC_MUTANT_HEAP
-  elif [ "$mutant_jobs" -le 4 ]; then
-    mutant_heap=1g
-  else
-    mutant_heap=512m
+
+parse_heap_mb() {
+  local raw=$1 num unit
+  if [[ $raw =~ ^([1-9][0-9]*)([gGmMkK]?)$ ]]; then
+    num=${BASH_REMATCH[1]}
+    unit=${BASH_REMATCH[2]}
+    case "$unit" in
+      g | G) echo $((num * 1024)) ;;
+      m | M) echo "$num" ;;
+      k | K) echo $((num / 1024)) ;;
+      "") echo $((num / 1048576)) ;;
+    esac
+    return 0
   fi
-fi
+  return 1
+}
+
+configure_mutant_budget() {
+  local worker_budget heap_mb max_jobs_by_heap max_jobs requested
+  if [ "$tlc_workers" = auto ]; then
+    worker_budget=$cpus
+  elif [[ $tlc_workers =~ ^[1-9][0-9]*$ ]]; then
+    worker_budget=$tlc_workers
+  else
+    echo "check.sh: TLC_WORKERS must be 'auto' or a positive integer" >&2
+    exit 3
+  fi
+
+  if heap_mb=$(parse_heap_mb "$tlc_heap") && [ "$heap_mb" -ge 256 ]; then
+    max_jobs_by_heap=$((heap_mb / 256))
+  else
+    heap_mb=0
+    max_jobs_by_heap=1
+  fi
+  max_jobs=$worker_budget
+  [ "$max_jobs" -le "$max_jobs_by_heap" ] || max_jobs=$max_jobs_by_heap
+  [ "$max_jobs" -ge 1 ] || max_jobs=1
+
+  requested=${LCB_TLC_JOBS:-$((max_jobs < 4 ? max_jobs : 4))}
+  if ! [[ $requested =~ ^[1-9][0-9]*$ ]]; then
+    echo "check.sh: LCB_TLC_JOBS must be a positive integer" >&2
+    exit 3
+  fi
+  mutant_jobs=$requested
+  [ "$mutant_jobs" -le "$max_jobs" ] || mutant_jobs=$max_jobs
+  [ "$mutant_jobs" -ge 1 ] || mutant_jobs=1
+
+  if [ "$mutant_jobs" -le 1 ]; then
+    mutant_workers=$tlc_workers
+    mutant_heap=$tlc_heap
+  else
+    mutant_workers=$((worker_budget / mutant_jobs))
+    [ "$mutant_workers" -ge 1 ] || mutant_workers=1
+    mutant_heap="$((heap_mb / mutant_jobs))m"
+  fi
+}
 
 scratch_root() {
   if [ -n "${TMPDIR:-}" ]; then
@@ -161,11 +198,12 @@ if [[ ${1:-} == --facts ]]; then
 fi
 
 work=$(mktemp -d "$(scratch_root)/verify-search-fallback.XXXXXX")
-job_pids=()
+declare -A active_pids=()
+declare -A worker_rc=()
 # shellcheck disable=SC2329 # Invoked via EXIT trap.
 cleanup() {
   local pid
-  for pid in "${job_pids[@]}"; do
+  for pid in "${!active_pids[@]}"; do
     pkill -P "$pid" 2>/dev/null || true
     kill "$pid" 2>/dev/null || true
   done
@@ -175,13 +213,50 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+running=0
+reap_one() {
+  local done_pid="" rc=0
+  if ((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))); then
+    wait -n -p done_pid 2>/dev/null || rc=$?
+    if [ -n "$done_pid" ]; then
+      worker_rc["$done_pid"]=$rc
+      unset "active_pids[$done_pid]"
+    elif [ "$rc" -eq 127 ]; then
+      running=0
+      return 0
+    fi
+  else
+    wait -n 2>/dev/null || true
+  fi
+  running=$((running - 1))
+}
+
+wait_all() {
+  local pid rc
+  while [ "$running" -gt 0 ]; do
+    reap_one
+  done
+  for pid in "${!active_pids[@]}"; do
+    rc=0
+    wait "$pid" 2>/dev/null || rc=$?
+    worker_rc["$pid"]=$rc
+    unset "active_pids[$pid]"
+  done
+}
+
 install_tools
 [ "${1:-}" != "--install" ] || exit 0
 tlc_init_tools "$java" "$jar"
 
 if [ "${1:-}" = "--mutants" ]; then
-  mapfile -t configs < <(awk -F'\t' '!/^#/ && NF >= 5 { print $5 }' "$here/mutants.tsv" | sort -u)
+  configure_mutant_budget
+  mapfile -t configs < <(
+    awk -F'\t' '{ sub(/\r$/, "") } !/^#/ && NF == 5 && $1 ~ /[^[:space:]]/ && $5 ~ /[^[:space:]]/ { print $5 }' \
+      "$here/mutants.tsv" | sort -u
+  )
   for config in "${configs[@]}"; do
+    [ -f "$here/$config" ] || continue
     dir=$(scratch_copy "$config")
     started=$SECONDS
     key=$(tlc_key "$dir" "$config" "$(model_for "$config")")
@@ -208,12 +283,18 @@ if [ "${1:-}" = "--mutants" ]; then
     const lines = fs.readFileSync(path.join(here, "mutants.tsv"), "utf8").split(/\r?\n/);
     const out = [];
     let idx = 0;
-    for (const line of lines) {
-      if (!line || line.startsWith("#")) continue;
-      const [name, expected = "", old = "", replacement = "", config = ""] = line.split("\t");
-      if (!name) continue;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.trim() || line.startsWith("#")) continue;
       idx++;
-      if (!config || !fs.existsSync(path.join(here, config))) {
+      const fields = line.split("\t");
+      const [name = "", expected = "", old = "", replacement = "", config = ""] = fields;
+      if (fields.length !== 5 || !name.trim() || !expected.trim() || !old || !config.trim()) {
+        out.push([idx, "MALFORMED", `line ${i + 1}`, "", "", "", ""].join("\t"));
+        continue;
+      }
+      const configPath = path.join(here, config);
+      if (config.includes("/") || !fs.existsSync(configPath) || !fs.statSync(configPath).isFile()) {
         out.push([idx, "NO_CONFIG", name, expected, config, "", ""].join("\t"));
         continue;
       }
@@ -226,52 +307,62 @@ if [ "${1:-}" = "--mutants" ]; then
       const dir = path.join(work, `mutant-${idx}`);
       fs.mkdirSync(dir);
       fs.writeFileSync(path.join(dir, model), text.replace(old, () => replacement));
-      fs.copyFileSync(path.join(here, config), path.join(dir, config));
+      fs.copyFileSync(configPath, path.join(dir, config));
       out.push([idx, "OK", name, expected, config, model, dir].join("\t"));
     }
     fs.writeFileSync(manifest, out.join("\n") + (out.length ? "\n" : ""));
   ' "$here" "$work" "$manifest"
 
-  fifo="$work/sem"
-  mkfifo "$fifo"
-  exec 7<>"$fifo"
-  rm -f "$fifo"
-  for ((i = 0; i < mutant_jobs; i++)); do printf '\n' >&7; done
-  job_pids=()
+  if [ ! -s "$manifest" ]; then
+    echo "check.sh: no mutants found in $here/mutants.tsv" >&2
+    exit 1
+  fi
+
+  declare -A idx_pids=()
+  active_pids=()
+  worker_rc=()
+  running=0
   while IFS=$'\t' read -r idx kind name expected config model dir_or_old; do
     [ "$kind" = "OK" ] || continue
     res="$work/mutant-$idx.res"
-    read -r <&7
+    while [ "$running" -ge "$mutant_jobs" ]; do
+      reap_one
+    done
     (
-      trap 'printf "\n" >&7' EXIT
       tlc_workers=$mutant_workers
       tlc_heap=$mutant_heap
       started=$SECONDS
       key=$(tlc_key "$dir_or_old" "$config" "$model")
       if tlc_reuse "$key" "$dir_or_old/tlc.out" && caught "$expected" "$dir_or_old/tlc.out"; then
         printf '0\t  caught  %s: %s broke under %s (unchanged since it %s)\n' \
-          "$name" "$expected" "$config" "$(tlc_ran "$dir_or_old/tlc.out")" >"$res"
+          "$name" "$expected" "$config" "$(tlc_ran "$dir_or_old/tlc.out")" >"$res.tmp"
       else
-        tlc_run "$key" "$dir_or_old" "$config" "$model" "$dir_or_old/tlc.out" 7>&-
+        tlc_run "$key" "$dir_or_old" "$config" "$model" "$dir_or_old/tlc.out"
         if caught "$expected" "$dir_or_old/tlc.out"; then
           tlc_keep "$key" "$dir_or_old/tlc.out"
           printf '0\t  caught  %s: %s broke under %s (%ds)\n' \
-            "$name" "$expected" "$config" $((SECONDS - started)) >"$res"
+            "$name" "$expected" "$config" $((SECONDS - started)) >"$res.tmp"
         else
           printf '1\t  MISSED  %s: expected %s to break under %s, got: %s\n' \
-            "$name" "$expected" "$config" "$(first_result "$dir_or_old/tlc.out")" >"$res"
+            "$name" "$expected" "$config" "$(first_result "$dir_or_old/tlc.out")" >"$res.tmp"
         fi
       fi
+      mv -f "$res.tmp" "$res"
     ) &
-    job_pids+=("$!")
+    pid=$!
+    idx_pids["$idx"]=$pid
+    active_pids["$pid"]=1
+    running=$((running + 1))
   done <"$manifest"
-  for pid in "${job_pids[@]}"; do wait "$pid" || true; done
-  job_pids=()
-  exec 7>&-
+  wait_all
 
   missed=0
   while IFS=$'\t' read -r idx kind name expected config model dir_or_old; do
     case "$kind" in
+      MALFORMED)
+        echo "  STALE   $name: malformed row in mutants.tsv"
+        missed=1
+        ;;
       NO_CONFIG)
         echo "  STALE   $name: names no config in this folder"
         missed=1
@@ -282,8 +373,14 @@ if [ "${1:-}" = "--mutants" ]; then
         ;;
       OK)
         res="$work/mutant-$idx.res"
-        code=1 msg="  MISSED  $name: worker produced no result"
-        if [ -f "$res" ]; then IFS=$'\t' read -r code msg <"$res"; fi
+        pid=${idx_pids["$idx"]}
+        wrc=${worker_rc["$pid"]:-0}
+        code=1 msg="  MISSED  $name: worker exited with status $wrc"
+        if [ "$wrc" -eq 0 ] && [ -f "$res" ]; then
+          IFS=$'\t' read -r code msg <"$res"
+        elif [ "$wrc" -eq 0 ]; then
+          msg="  MISSED  $name: worker produced no result"
+        fi
         printf '%s\n' "$msg"
         [ "$code" = 0 ] || missed=1
         ;;
