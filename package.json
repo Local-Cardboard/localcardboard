@@ -82,6 +82,6 @@
   "trustedDependencies": [],
   "lint-staged": {
     "*": "oxfmt --check --no-error-on-unmatched-pattern",
-    "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}": "oxlint --type-aware --max-warnings 0 --no-error-on-unmatched-pattern"
+    "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}": "oxlint --type-aware --max-warnings 0 --threads=4 --no-error-on-unmatched-pattern"
   }
 }

@@ -91,8 +91,8 @@ function checkSystem() {
 function lint(file: string) {
   const { status, stdout, stderr } = spawnSync(
     "node_modules/.bin/oxlint",
-    ["--max-warnings", "0", "--no-error-on-unmatched-pattern", file],
-    { cwd: repo, encoding: "utf8" },
+    ["--max-warnings", "0", "--threads=4", "--no-error-on-unmatched-pattern", file],
+    { cwd: repo, encoding: "utf8", env: { RAYON_NUM_THREADS: "4", ...process.env } },
   );
   if (status !== 0) errors.push(`${stdout}${stderr}`.trim());
 }

@@ -31,5 +31,5 @@ guides=tools/check-guides.ts
 # npm can ask the registry for its own latest version, so run the guide check without it.
 CI=1 node_modules/.bin/next typegen "$api" &&
   { [ ! -f apps/web/package.json ] || CI=1 node_modules/.bin/next typegen apps/web; } &&
-  node_modules/.bin/lint-staged &&
+  RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-4}" node_modules/.bin/lint-staged &&
   { node "$guides" || echo 'Guide check failed. Run npm run check:guides to see the warnings.' >&2; }
