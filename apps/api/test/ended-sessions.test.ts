@@ -101,16 +101,17 @@ async function fillPools(names = POOLS) {
 }
 
 const END_SESSIONS_WORKER = `
-  import { parentPort, workerData } from "node:worker_threads";
-  import postgres from "postgres";
+  const { parentPort, workerData } = require("node:worker_threads");
   const signal = new Int32Array(workerData.sab);
+  let postgresMod;
   let currentUrl;
   let sql;
   async function getSql(url) {
     if (sql && currentUrl === url) return sql;
     if (sql) await sql.end();
+    if (!postgresMod) postgresMod = (await import("postgres")).default;
     currentUrl = url;
-    sql = postgres(url, { max: 1 });
+    sql = postgresMod(url, { max: 1 });
     return sql;
   }
   parentPort.on("message", async (msg) => {
@@ -137,6 +138,7 @@ const END_SESSIONS_WORKER = `
     }
   });`;
 
+const END_SESSIONS_TIMEOUT_MS = 10_000;
 let sessionKiller: { worker: Worker; signal: Int32Array } | undefined;
 
 function getSessionKiller() {
@@ -154,7 +156,20 @@ async function stopSessionKiller(): Promise<void> {
   const { worker } = sessionKiller;
   sessionKiller = undefined;
   worker.postMessage({ stop: true });
-  await once(worker, "message");
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      worker.off("message", finish);
+      worker.off("exit", finish);
+      worker.off("error", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 2_000);
+    timer.unref();
+    worker.once("message", finish);
+    worker.once("exit", finish);
+    worker.once("error", finish);
+  });
   await worker.terminate();
 }
 
@@ -164,7 +179,14 @@ function endSessions(states = ["idle", "active"]): number {
   const { worker, signal } = getSessionKiller();
   Atomics.store(signal, 0, 0);
   worker.postMessage({ url: process.env.DATABASE_URL, states });
-  Atomics.wait(signal, 0, 0);
+  const waited = Atomics.wait(signal, 0, 0, END_SESSIONS_TIMEOUT_MS);
+  if (waited === "timed-out") {
+    sessionKiller = undefined;
+    void worker.terminate();
+    throw new Error(
+      `endSessions worker timed out after ${END_SESSIONS_TIMEOUT_MS}ms (failed to start or hung)`,
+    );
+  }
   if (Atomics.load(signal, 0) !== 1) throw new Error("endSessions worker failed");
   return Atomics.load(signal, 1);
 }
