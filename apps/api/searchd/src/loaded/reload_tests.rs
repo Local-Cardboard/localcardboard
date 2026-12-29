@@ -11,29 +11,12 @@ use crate::format::Generation;
 use crate::layout::{CardSections, StockSections};
 use crate::query::eval::marked;
 use crate::query::ops::STR_FOLDED_ARTIST;
-use crate::query::search;
-use crate::query::sort::Order;
+use crate::query::search::{self, ORDERS};
 use crate::query::{Clock, Q, ones_below};
-use crate::testing::{TempDir, blank_sections, empty_sections, restock_from, write};
+use crate::testing::{TempDir, blank_sections, empty_sections, put_cards, restock_from, write};
 
 const CARDS: usize = 300;
 const TODAY: i32 = 18_005;
-
-/// Every order with a place in `CardPart::sort_orders`.
-const STATIC: [(&str, Order); STATIC_ORDERS] = [
-    ("cmc", Order::Cmc),
-    ("released", Order::Released),
-    ("power", Order::Power),
-    ("toughness", Order::Toughness),
-    ("edhrec", Order::Edhrec),
-    ("rarity", Order::Rarity),
-    ("set", Order::Set),
-    ("artist", Order::Artist),
-    ("penny", Order::Penny),
-    ("spoiled", Order::Spoiled),
-    ("color", Order::Color),
-    ("usd", Order::Usd),
-];
 
 fn next(seed: &mut u64) -> usize {
     *seed = crate::laws::random(*seed)();
@@ -47,17 +30,7 @@ fn cards(usd: i64) -> CardSections {
     let counts: Vec<usize> = (0..CARDS).map(|_| 1 + next(&mut seed) % 4).collect();
     let n: usize = counts.iter().sum();
     let mut card = blank_sections(n).0;
-    card.card_key = (0..CARDS as u128).map(u128::to_be_bytes).collect();
-    card.card_rank = (0..CARDS as u32).collect();
-    for col in [
-        &mut card.card_prints,
-        &mut card.card_paper_prints,
-        &mut card.card_sets,
-        &mut card.card_paper_sets,
-        &mut card.card_illustrations,
-    ] {
-        *col = vec![0; CARDS];
-    }
+    put_cards(&mut card, CARDS);
     let mut i = 0;
     for (k, &count) in counts.iter().enumerate() {
         for _ in 0..count {
@@ -287,9 +260,11 @@ fn answers(loaded: &LoadedSnapshot, requests: &[Value]) -> Vec<String> {
 fn warm(loaded: &LoadedSnapshot) {
     let part = &loaded.card_part;
     let card = part.card_view();
-    for (_, order) in STATIC {
-        part.sort_orders[order.static_index().unwrap()]
-            .get_or_init(|| SortedOrder::build(&card, order));
+    for (_, order) in ORDERS {
+        let Some(at) = order.static_index() else {
+            continue;
+        };
+        part.sort_orders[at].get_or_init(|| SortedOrder::build(&card, order));
     }
     for (slot, col) in [
         card.card_prints,
@@ -380,7 +355,7 @@ fn a_stock_reload_keeps_every_card_cache_and_answers_from_the_new_stock() {
     let requests = stock_requests();
     let every: Vec<Value> = (requests.iter().cloned())
         .chain(warming_requests())
-        .chain(STATIC.iter().flat_map(|(order, _)| {
+        .chain(ORDERS.iter().flat_map(|(order, _)| {
             ["cards", "prints", "art"].map(|unique| {
                 request(
                     json!({ "order": order, "unique": unique, "unstocked": true, "pageSize": 9 }),

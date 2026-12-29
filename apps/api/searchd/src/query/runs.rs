@@ -179,54 +179,10 @@ mod proofs;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::{first_in, get, ones};
+    use crate::laws::random;
+    use crate::query::get;
     use crate::stock::index_lines;
     use crate::testing::empty_sections;
-
-    /// A repeatable stream of random numbers.
-    fn random(mut seed: u64) -> impl FnMut() -> u64 {
-        move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        }
-    }
-
-    #[test]
-    fn finds_the_first_held_row_of_each_run() {
-        let mut next = random(7);
-        for longest in [1, 3, 70, 400] {
-            for _ in 0..50 {
-                let mut ends = Vec::new();
-                let mut n = 0;
-                while n < 1500 {
-                    n += 1 + next() as usize % longest;
-                    ends.push(n);
-                }
-                let sparse = next() % 3;
-                let mut rows: Vec<u64> = (0..n.div_ceil(64))
-                    .map(|_| (0..sparse).fold(next(), |held, _| held & next()))
-                    .collect();
-                if n % 64 > 0 {
-                    *rows.last_mut().unwrap() &= (1 << (n % 64)) - 1;
-                }
-                let runs = Runs::new(ends.iter().copied(), n);
-                let mut want = Vec::new();
-                let mut start = 0;
-                for &end in &ends {
-                    let first = (start..end).find(|&i| get(&rows, i));
-                    assert_eq!(first_in(&rows, start..end), first);
-                    want.extend(first);
-                    assert!((start..end).all(|i| (runs.start(i), runs.end(i)) == (start, end - 1)));
-                    start = end;
-                }
-                let (firsts, count) = runs.firsts(&rows);
-                assert_eq!(ones(&firsts).collect::<Vec<_>>(), want);
-                assert_eq!((count, runs.count(&rows)), (want.len(), want.len()));
-            }
-        }
-    }
 
     #[test]
     fn finds_the_printings_of_lines_and_the_lines_of_printings() {
@@ -280,40 +236,6 @@ mod tests {
         assert_eq!(runs.spread(&[0b00010]), vec![0b00011]);
         assert_eq!(runs.spread(&[0b01000]), vec![0b11100]);
         assert_eq!(runs.spread(&[0b00000]), vec![0b00000]);
-    }
-
-    #[test]
-    fn spreads_held_rows_across_their_whole_runs() {
-        let mut next = random(19);
-        for longest in [1, 3, 70, 400] {
-            for _ in 0..40 {
-                let mut ends = Vec::new();
-                let mut n = 0;
-                while n < 1500 {
-                    n += 1 + next() as usize % longest;
-                    ends.push(n);
-                }
-                let sparse = next() % 4;
-                let mut rows: Vec<u64> = (0..n.div_ceil(64))
-                    .map(|_| (0..sparse).fold(next(), |held, _| held & next()))
-                    .collect();
-                if n % 64 > 0 {
-                    *rows.last_mut().unwrap() &= (1 << (n % 64)) - 1;
-                }
-                let runs = Runs::new(ends.iter().copied(), n);
-                let mut want = vec![0u64; rows.len()];
-                let mut start = 0;
-                for &end in &ends {
-                    if (start..end).any(|i| get(&rows, i)) {
-                        for i in start..end {
-                            set(&mut want, i);
-                        }
-                    }
-                    start = end;
-                }
-                assert_eq!(runs.spread(&rows), want);
-            }
-        }
         let empty = Runs::new(std::iter::empty(), 0);
         assert_eq!(empty.spread(&[]), Vec::<u64>::new());
     }

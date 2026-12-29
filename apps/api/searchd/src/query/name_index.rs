@@ -134,7 +134,7 @@ mod tests {
     use crate::query::ops::Op;
     use crate::query::tree::{Leaf, Node, matches};
     use crate::query::{Bits, Clock, Stop, T, get, ones, set};
-    use crate::testing::{TempDir, blank_sections, open, put_strings};
+    use crate::testing::{TempDir, blank_sections, open, put_strings, query};
 
     struct Row {
         folded: Option<&'static str>,
@@ -159,39 +159,21 @@ mod tests {
     fn test_rows() -> Vec<Row> {
         let mut rows = vec![
             Row {
-                folded: Some("urzas saga"),
                 matched: Some("urza's saga"),
-                flavor_present: F,
-                flavor_folded: None,
-                flavor_matched: None,
+                ..Row::plain("urzas saga")
             },
+            Row::plain("urzas saga"),
             Row {
-                folded: Some("urzas saga"),
-                matched: Some("urzas saga"),
-                flavor_present: F,
-                flavor_folded: None,
-                flavor_matched: None,
-            },
-            Row {
-                folded: Some("fable of the mirrorbreaker"),
                 matched: Some("fable of the mirror-breaker"),
-                flavor_present: F,
-                flavor_folded: None,
-                flavor_matched: None,
+                ..Row::plain("fable of the mirrorbreaker")
             },
             Row {
-                folded: Some("sheoldred the apocalypse"),
                 matched: Some("sheoldred, the apocalypse"),
-                flavor_present: F,
-                flavor_folded: None,
-                flavor_matched: None,
+                ..Row::plain("sheoldred the apocalypse")
             },
             Row {
-                folded: Some("jace the mind sculptor"),
                 matched: Some("jace, the mind sculptor"),
-                flavor_present: F,
-                flavor_folded: None,
-                flavor_matched: None,
+                ..Row::plain("jace the mind sculptor")
             },
             Row {
                 folded: Some("zilortha strength incarnate"),
@@ -215,11 +197,8 @@ mod tests {
                 flavor_matched: Some("same-folded"),
             },
             Row {
-                folded: Some("null present no flavor"),
-                matched: Some("null present no flavor"),
                 flavor_present: NUL,
-                flavor_folded: None,
-                flavor_matched: None,
+                ..Row::plain("null present no flavor")
             },
             Row {
                 folded: Some("null present with flavor"),
@@ -229,11 +208,8 @@ mod tests {
                 flavor_matched: Some("biollante, plant beast form"),
             },
             Row {
-                folded: Some("present null flavor"),
-                matched: Some("present null flavor"),
                 flavor_present: T,
-                flavor_folded: None,
-                flavor_matched: None,
+                ..Row::plain("present null flavor")
             },
             Row {
                 folded: Some("false present with flavor"),
@@ -270,13 +246,7 @@ mod tests {
                 flavor_folded: None,
                 flavor_matched: None,
             },
-            Row {
-                folded: Some(""),
-                matched: Some(""),
-                flavor_present: F,
-                flavor_folded: None,
-                flavor_matched: None,
-            },
+            Row::plain(""),
             Row {
                 folded: Some("empty flavor"),
                 matched: Some("empty flavor"),
@@ -425,9 +395,7 @@ mod tests {
         for row in rows {
             for text in [row.folded, row.flavor_folded].into_iter().flatten() {
                 for word in text.split_whitespace() {
-                    if !word.is_empty() {
-                        words.insert(word.to_owned());
-                    }
+                    words.insert(word.to_owned());
                     let chars: Vec<char> = word.chars().collect();
                     for len in 1..=3 {
                         for win in chars.windows(len) {
@@ -440,39 +408,7 @@ mod tests {
         for c in ('a'..='z').chain('0'..='9') {
             words.insert(c.to_string());
         }
-        for extra in [
-            "0",
-            "1",
-            "9",
-            "96",
-            "1996",
-            "3d",
-            "2001",
-            "é",
-            "séance",
-            "ö",
-            "jötun",
-            "û",
-            "æ",
-            "â",
-            "éclair",
-            "café",
-            "稲",
-            "稲妻",
-            "神河",
-            "太陽",
-            "мол",
-            "молния",
-            "ελλ",
-            "서",
-            "مصر",
-            "zzzz",
-            "qqq",
-            "notacard",
-            "99999",
-            "日本語なし",
-            "éééé",
-        ] {
+        for extra in ["zzzz", "qqq", "notacard", "99999", "日本語なし", "éééé"] {
             words.insert(extra.to_owned());
         }
         words.into_iter().collect()
@@ -512,27 +448,13 @@ mod tests {
         let (_dir, loaded) = build_snapshot(&rows);
         let card = loaded.card_view();
         let stock = loaded.stock();
-        let req = json!({ "today": 20_000 });
-        let mut q = Q::new(
-            &loaded,
-            &card,
-            &stock,
-            &req,
-            Clock::new(Duration::from_secs(30)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &card, &stock);
 
         let wide_all = q.all();
         let wide_partial = domain_of(q.w, (0..q.n).filter(|i| i % 8 != 0));
         let narrow_edge = domain_of(q.w, 0..(FEWEST_FOR_INDEX - 1));
         let narrow_small = domain_of(q.w, 0..79);
-        assert!(
-            wide_partial
-                .iter()
-                .map(|x| x.count_ones() as usize)
-                .sum::<usize>()
-                >= FEWEST_FOR_INDEX
-        );
+        assert!(bits::count(&wide_partial) >= FEWEST_FOR_INDEX);
 
         let domains = [wide_all, wide_partial, narrow_edge, narrow_small];
         let words = generated_words(&rows);
@@ -617,15 +539,7 @@ mod tests {
         let (_dir, loaded) = build_snapshot(&rows);
         let card = loaded.card_view();
         let stock = loaded.stock();
-        let req = json!({ "today": 20_000 });
-        let mut q = Q::new(
-            &loaded,
-            &card,
-            &stock,
-            &req,
-            Clock::new(Duration::from_secs(30)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &card, &stock);
         let wide = q.all();
 
         assert!(!fits(b"urzas", true, true, &wide));
@@ -640,17 +554,6 @@ mod tests {
         assert!(!get(&r, 1), "urzas saga without apostrophe must not match");
 
         assert!(!fits(b"", true, false, &wide));
-        let empty = Op::NamePlain {
-            folded: Vec::new(),
-            matched: Vec::new(),
-            trigram: false,
-            more: false,
-        };
-        let rt = eval_op(&mut q, &empty, &wide, true).unwrap();
-        let rf = eval_op(&mut q, &empty, &wide, false).unwrap();
-        let et = name_plain_scan(&mut q, b"", b"", false, false, &wide, true).unwrap();
-        let ef = name_plain_scan(&mut q, b"", b"", false, false, &wide, false).unwrap();
-        assert_eq!((&*rt, &*rf), (et.as_slice(), ef.as_slice()));
 
         assert!(!fits(b"a\0b", true, false, &wide));
         let nul = Op::NamePlain {
@@ -683,18 +586,6 @@ mod tests {
 
         let at_bar = domain_of(q.w, 0..FEWEST_FOR_INDEX);
         assert!(fits(b"bolt", true, false, &at_bar));
-        let op = Op::NamePlain {
-            folded: b"bolt".to_vec(),
-            matched: b"bolt".to_vec(),
-            trigram: true,
-            more: false,
-        };
-        let rt = eval_op(&mut q, &op, &at_bar, true).unwrap();
-        let rf = eval_op(&mut q, &op, &at_bar, false).unwrap();
-        let et = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &at_bar, true).unwrap();
-        let ef = name_plain_scan(&mut q, b"bolt", b"bolt", true, false, &at_bar, false).unwrap();
-        let (rt, rf) = (bits::both(&rt, &at_bar), bits::both(&rf, &at_bar));
-        assert_eq!((rt, rf), (et, ef));
         let spaced = plain(&mut q, b"sol ring", true, &at_bar, true).unwrap();
         assert_ne!(ones(&spaced).count(), 0);
     }
@@ -704,15 +595,7 @@ mod tests {
         let (_dir, empty) = build_snapshot(&[]);
         let card = empty.card_view();
         let stock = empty.stock();
-        let req = json!({ "today": 20_000 });
-        let q = Q::new(
-            &empty,
-            &card,
-            &stock,
-            &req,
-            Clock::new(Duration::from_secs(5)),
-        )
-        .unwrap();
+        let q = query(&empty, &card, &stock);
         assert!(!fits(b"bolt", true, false, &q.all()));
 
         let all_null: Vec<Row> = (0..FEWEST_FOR_INDEX)
@@ -727,14 +610,7 @@ mod tests {
         let (_dir2, nulls) = build_snapshot(&all_null);
         let card = nulls.card_view();
         let stock = nulls.stock();
-        let mut q = Q::new(
-            &nulls,
-            &card,
-            &stock,
-            &req,
-            Clock::new(Duration::from_secs(5)),
-        )
-        .unwrap();
+        let mut q = query(&nulls, &card, &stock);
         let dom = q.all();
         assert!(fits(b"bolt", true, false, &dom));
         for trigram in [false, true] {

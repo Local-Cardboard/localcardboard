@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -11,9 +12,11 @@ use crate::builder::index;
 use crate::format::{self, Counts, Generation, Snapshot};
 use crate::intern::Strings;
 use crate::laws::full;
-use crate::layout::{CardSections, META_JSON, StockSections, is_printing_column};
+use crate::layout::{
+    CardSections, CardView, META_JSON, StockSections, StockView, is_printing_column,
+};
 use crate::loaded::LoadedSnapshot;
-use crate::query::ones_below;
+use crate::query::{Clock, Q, ones_below};
 use crate::stock::index_lines;
 use crate::stock_update;
 use crate::suggest::index as suggest_index;
@@ -185,6 +188,34 @@ pub fn blank_sections(printings: usize) -> (CardSections, StockSections) {
     (card, stock)
 }
 
+/// Gives a card part `cards` cards, with rising keys and ranks and 1 in each count.
+pub fn put_cards(card: &mut CardSections, cards: usize) {
+    card.card_key = (0..cards as u128).map(u128::to_be_bytes).collect();
+    card.card_rank = (0..cards as u32).collect();
+    for counts in [
+        &mut card.card_prints,
+        &mut card.card_paper_prints,
+        &mut card.card_sets,
+        &mut card.card_paper_sets,
+        &mut card.card_illustrations,
+    ] {
+        *counts = vec![1; cards];
+    }
+}
+
+/// Gives a stock part shops 1 to `shops` with nothing else in their columns, and one
+/// language with no name.
+pub fn blank_shops(stock: &mut StockSections, shops: usize) {
+    stock.shop_id = (1..=shops as i32).collect();
+    stock.fill_empty(
+        |name| name.starts_with("shop.") && !name.contains(".bytes"),
+        shops,
+    );
+    stock.shop_slug_off = vec![0; shops + 1];
+    stock.shop_name_off = vec![0; shops + 1];
+    stock.stock_langs_off = vec![0, 0];
+}
+
 /// Gives a card part its strings, and says which ID each goes by now.
 pub fn put_strings(card: &mut CardSections, strings: Strings) -> Vec<u32> {
     let (bytes, off, new_id) = strings.sorted();
@@ -200,6 +231,16 @@ pub fn open(mut card: CardSections, mut stock: StockSections) -> (TempDir, Loade
     write(&path, &mut card, &mut stock, &Generation::named(1));
     let loaded = LoadedSnapshot::open(&path).unwrap();
     (dir, loaded)
+}
+
+/// A search of `loaded` on day 0 with a minute to answer.
+pub fn query<'a>(
+    loaded: &'a LoadedSnapshot,
+    card: &'a CardView<'a>,
+    stock: &'a StockView<'a>,
+) -> Q<'a> {
+    let clock = Clock::new(Duration::from_secs(60));
+    Q::new(loaded, card, stock, &json!({ "today": 0 }), clock).unwrap()
 }
 
 /// Works out the indexes of the sections and writes them to `path` as a whole snapshot.

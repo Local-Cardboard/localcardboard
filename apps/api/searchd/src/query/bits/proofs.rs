@@ -6,17 +6,13 @@
 //! `pdep`, so `laws.rs` compares the wide build with this one on the CPU.
 
 use super::*;
+use crate::query::get;
 
 /// Stands for `wide` on a CPU without AVX2 and BMI2.
 fn plain() -> bool {
     false
 }
 
-fn get(bits: &[u64], at: usize) -> bool {
-    bits[at / 64] >> (at % 64) & 1 != 0
-}
-
-/// How many of the first `at` bits are set.
 fn set_before(bits: &[u64], at: usize) -> u32 {
     let mut count = 0;
     for (w, word) in bits.iter().enumerate() {
@@ -36,7 +32,7 @@ fn any_between(bits: &[u64], from: usize, to: usize) -> bool {
 
 /// Any way to split 0..n into runs, as `Runs::new` writes it, and n. The rows fill the last
 /// of `W` words in part or whole.
-fn any_runs<const W: usize>() -> ([u64; W], [u64; W], usize) {
+pub fn any_runs<const W: usize>() -> ([u64; W], [u64; W], usize) {
     let n: usize = kani::any();
     kani::assume(n > 64 * (W - 1) && n <= 64 * W);
     let mut last: [u64; W] = kani::any();

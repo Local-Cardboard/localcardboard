@@ -8,7 +8,7 @@ use crate::intern::{Strings, remap};
 use crate::query::ops::Op;
 use crate::query::tree::{Leaf, Node, matches};
 use crate::query::{F, NUL, T, ones_below};
-use crate::testing::{blank_sections, open, put_strings, type_op};
+use crate::testing::{blank_sections, open, put_cards, put_strings, type_op};
 
 const LEAVES: usize = 3;
 /// Every way three conditions can answer.
@@ -144,17 +144,7 @@ fn a_count_over_a_card_reads_every_printing_shown_and_no_other() {
     let n = 3 * cards.len();
     let (mut card, stock) = blank_sections(n);
     card.p_card = (0..n as u32).map(|i| i / 3).collect();
-    card.card_key = (0..cards.len() as u128).map(u128::to_be_bytes).collect();
-    card.card_rank = (0..cards.len() as u32).collect();
-    for counts in [
-        &mut card.card_prints,
-        &mut card.card_paper_prints,
-        &mut card.card_sets,
-        &mut card.card_paper_sets,
-        &mut card.card_illustrations,
-    ] {
-        counts.resize(cards.len(), 0);
-    }
+    put_cards(&mut card, cards.len());
     card.bits_shown = rows_where(n, |i| of(i) >= 3);
     let mut strings = Strings::default();
     let lines = [Some("Elf"), Some("Orc"), None];
