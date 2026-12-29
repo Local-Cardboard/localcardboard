@@ -14,6 +14,7 @@ import { importScryfall } from "@/lib/scryfall/import";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "./db";
 import { dayAfter } from "./import-helpers";
 import { fakeScryfall } from "./scryfall-fixtures";
+import { rolledBack } from "./properties/shops-stock-helpers";
 import {
   digitalHistoryLines,
   digitalHistorySetLines,
@@ -48,6 +49,17 @@ async function names(text: string): Promise<string[]> {
   const result = await search(database.db, { text: `${text} include:unstocked` });
   if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
   return result.cards.map((card) => card.name);
+}
+
+// The sets of the Lightning Bolt printings cheapest:usd finds.
+async function cheapestSet(): Promise<string[]> {
+  const result = await search(database.db, {
+    text: '!"Lightning Bolt" cheapest:usd unique:prints include:unstocked',
+  });
+  if (!result.ok) throw new Error(result.message);
+  return result.cards
+    .filter((card) => card.name === "Lightning Bolt")
+    .map((card) => card.printing.setCode);
 }
 
 describe("precomputed search facts and staleness fallback", () => {
@@ -96,15 +108,6 @@ describe("precomputed search facts and staleness fallback", () => {
     ]);
     expect(await readSearchFactsFreshness(database.db)).toEqual({ cards: true, prices: true });
 
-    const cheapestSet = async () => {
-      const result = await search(database.db, {
-        text: '!"Lightning Bolt" cheapest:usd unique:prints include:unstocked',
-      });
-      if (!result.ok) throw new Error(result.message);
-      return result.cards
-        .filter((card) => card.name === "Lightning Bolt")
-        .map((card) => card.printing.setCode);
-    };
     expect(await cheapestSet()).toEqual(["m11"]);
 
     // Direct price update invalidates only prices, keeping cards fresh.
@@ -134,15 +137,7 @@ describe("precomputed search facts and staleness fallback", () => {
     ]);
     expect(await readSearchFactsFreshness(database.db)).toEqual({ cards: false, prices: false });
 
-    const result = await search(database.db, {
-      text: '!"Lightning Bolt" cheapest:usd unique:prints include:unstocked',
-    });
-    if (!result.ok) throw new Error(result.message);
-    expect(
-      result.cards
-        .filter((card) => card.name === "Lightning Bolt")
-        .map((card) => card.printing.setCode),
-    ).toEqual(["lea"]);
+    expect(await cheapestSet()).toEqual(["lea"]);
   });
 });
 
@@ -174,21 +169,12 @@ const factTables = (db: Db = database.db) =>
     rows(db, sql`SELECT * FROM printing_search_facts ORDER BY scryfall_id`),
   ]);
 
-class Undo extends Error {}
-
 // What a full rebuild would store now, without keeping it.
 async function rebuiltFactTables() {
-  let rebuilt: Awaited<ReturnType<typeof factTables>> | undefined;
-  await database.db
-    .transaction(async (tx) => {
-      await refreshSearchFacts(tx);
-      rebuilt = await factTables(tx);
-      throw new Undo();
-    })
-    .catch((error: unknown) => {
-      if (!(error instanceof Undo)) throw error;
-    });
-  return rebuilt!;
+  return rolledBack(database.db, async (tx) => {
+    await refreshSearchFacts(tx);
+    return factTables(tx);
+  });
 }
 
 // The side tables are marked fresh, hold what a rebuild would, and every search that reads

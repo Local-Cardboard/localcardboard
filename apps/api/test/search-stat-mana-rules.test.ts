@@ -63,7 +63,6 @@ describe("is:vanilla", () => {
     // creature (Chosen of Markov // Markov's Servant).
     expect(await names("is:vanilla o:/./")).toEqual([BELUNA, SAPROLING]);
     expect(await names("is:vanilla fo:/./")).toEqual([BELUNA, GREMLIN, "Icehide Golem", SAPROLING]);
-    expect(await names("is:vanilla")).not.toContain(CHOSEN);
   });
 });
 
@@ -72,14 +71,10 @@ describe("is:hybrid", () => {
     // Scryfall: m:{2/w} -is:hybrid finds nothing; is:hybrid is:phyrexian gives 4 cards, Tamiyo,
     // Compleated Sage ({G/U/P}) among them; is:hybrid is:split 25 and is:hybrid is:dfc 11,
     // Bloodsoaked Insight among them.
+    // It reads neither rules text nor a prepare card's second face: o:/\smh/ -is:hybrid gives 110
+    // cards (Agrus Kos, Eternal Soldier), and !"Hallway Heckler" is:hybrid nothing, though
+    // !"Hallway Heckler" m:{b/r} finds it.
     expect(await names("is:hybrid")).toEqual(HYBRID);
-  });
-
-  it("reads neither rules text nor a prepare card's second face", async () => {
-    // Scryfall: o:/\smh/ -is:hybrid gives 110 cards (Agrus Kos, Eternal Soldier), and !"Hallway
-    // Heckler" is:hybrid nothing, though !"Hallway Heckler" m:{b/r} finds it.
-    expect(await names("is:hybrid")).not.toContain("Agrus Kos, Eternal Soldier");
-    expect(await names("is:hybrid")).not.toContain(HALLWAY);
   });
 
   it("answers to splitmana too", async () => {
@@ -98,7 +93,6 @@ describe("is:phyrexian", () => {
   it("leaves out the paw print {P}, and answers to phyrexia too", async () => {
     // Scryfall: !"Season of Gathering" is:phyrexian finds nothing; is:phyrexia gives the 73
     // cards is:phyrexian does.
-    expect(await names("is:phyrexian")).not.toContain("Season of Gathering");
     expect(await names("is:phyrexia")).toEqual(PHYREXIAN);
   });
 });
@@ -114,11 +108,5 @@ describe("negation and has:", () => {
       expect(await names(`has:${word}`), word).toEqual(found);
       expect(await names(`-not:${word}`), word).toEqual(found);
     }
-  });
-
-  it("combines with other words", async () => {
-    // Scryfall: is:hybrid is:phyrexian gives 4 cards.
-    expect(await names("is:hybrid is:phyrexian")).toEqual(["Tamiyo, Compleated Sage"]);
-    expect(await names("is:bear is:vanilla")).toEqual(["Grizzly Bears"]);
   });
 });

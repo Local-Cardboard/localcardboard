@@ -90,21 +90,8 @@ describe("display options inside brackets", () => {
     }
   });
 
-  it("refuse a sort inside the brackets and accept it outside", async () => {
-    expect(await search(database.db, { text: "(t:goblin order:cmc)" })).toMatchObject({
-      ok: false,
-      refusal: "option-in-brackets",
-    });
-    expect(await search(database.db, { text: "(t:goblin) order:usd" })).toMatchObject({ ok: true });
-
-    const found = await names("(t:wizard) order:usd");
-    expect(found.length).toBeGreaterThan(1);
-    expect(found).toEqual(await names("t:wizard order:usd"));
-  });
-
   it("outside brackets change nothing: an option we have no data for is ignored with its warning", async () => {
-    // order:eur, which stays ignored as order: values are built (this was order:usd until
-    // #145).
+    // order:eur stays ignored as more order: values are built.
     for (const option of ["order:eur", "-order:eur"]) {
       const result = await search(database.db, {
         text: `!"Lightning Bolt" ${option} include:unstocked`,

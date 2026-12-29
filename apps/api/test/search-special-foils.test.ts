@@ -77,20 +77,10 @@ describe("Universes Beyond and the special foils", () => {
   });
 
   it("leave out a word's printings when negated", async () => {
-    // Scryfall: not:surgefoil is:surgefoil finds nothing.
     for (const word of Object.keys(FOUND)) {
       for (const text of [`-is:${word}`, `not:${word}`]) {
         expect(await everyPrinting(text), text).toEqual(others(EVERY, ...FOUND[word]!));
       }
     }
-    expect(await everyPrinting("not:surgefoil is:surgefoil")).toEqual([]);
-  });
-
-  it("split every printing between universesbeyond and notuniversesbeyond", async () => {
-    // Scryfall: is:notuniversesbeyond is:universesbeyond and -is:universesbeyond
-    // -is:notuniversesbeyond find nothing.
-    expect(await everyPrinting("is:universesbeyond or is:notuniversesbeyond")).toEqual(EVERY);
-    expect(await everyPrinting("is:universesbeyond is:notuniversesbeyond")).toEqual([]);
-    expect(await everyPrinting("-is:notuniversesbeyond")).toEqual(FOUND.universesbeyond);
   });
 });

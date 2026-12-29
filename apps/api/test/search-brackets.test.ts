@@ -7,7 +7,7 @@ import { searchLines } from "./search-fixtures";
 // don't pair"). Scryfall refuses a search with a ) that closes nothing or a ( left open,
 // "Your search contains unclosed parentheses.", and so does search, with the brackets as
 // the reader reads them. Which ( is a bracket and which runs on in a name word is the
-// reader's rule, tested in search-reader.test.ts.
+// reader's rule, tested in properties/reader-syntax-names.test.ts.
 
 searchData({ printings: searchLines, control: "Lightning Bolt" });
 
@@ -76,16 +76,6 @@ describe("brackets that don't pair", () => {
           'This search has a ( that no ) closes: a " with no " after it takes in the rest of the search.',
       });
     }
-  });
-
-  // Scryfall, each after game:paper t:dragon date<2026-11-01: (order:name is refused with
-  // "Display options may not be specified inside parentheses.", and order:name) with "Your
-  // search contains unclosed parentheses.".
-  it("leave a display option inside a ( left open to its own refusal, as Scryfall does", async () => {
-    expect(await search(database.db, { text: "t:instant (order:name" })).toMatchObject({
-      ok: false,
-      refusal: "option-in-brackets",
-    });
   });
 
   it("still refuse a search when the sort comes before the open bracket", async () => {

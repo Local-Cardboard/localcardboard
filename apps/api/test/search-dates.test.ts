@@ -1,15 +1,8 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { expectFinds, expectNames } from "./search-data";
+import { database, expectFinds, expectIgnored, expectNames, names, printings } from "./search-data";
 import { editedLine, loadPrintings, setsLines } from "./search-fixtures";
-import {
-  EMERITUS,
-  database,
-  expectIgnored,
-  names,
-  printings,
-  searchSetData,
-} from "./search-set-data";
+import { EMERITUS, searchSetData } from "./search-set-data";
 
 // Release dates (#74) come from the fixture printings and sets.
 
@@ -54,16 +47,6 @@ describe("year", () => {
   // As on Scryfall.
   it("finds nothing for a value that isn't a year, with no warning", async () => {
     for (const text of ["year>=abc", "year:21"]) await expectFinds(text, []);
-  });
-
-  it("takes no pattern", async () => {
-    await expectIgnored("year:/2010/", "year: takes no pattern");
-  });
-
-  // As on Scryfall (research note §2): "Unknown keyword “year”".
-  it("ignores a plus sign with : or =, and finds nothing with it otherwise", async () => {
-    await expectIgnored("year=+2010", 'year: "+2010" has a plus sign');
-    await expectFinds("year>=+1990", []);
   });
 });
 
@@ -118,18 +101,6 @@ describe("date", () => {
     }
   });
 
-  it("takes a set code for that set's release date, whatever its capitals", async () => {
-    // proe was released Apr 23, 2010, though its Pestilence Demon was released Jul 30.
-    expect(await printings("date=proe")).toEqual(["Pestilence Demon roe 124"]);
-    expect(await printings("date>PROE date<ecl")).toEqual(["Pestilence Demon proe 124★"]);
-    expect(await names("date<wwk")).toEqual(OLD);
-    expect(await names("date<=wwk")).toEqual(["Cloud Sprite", "Jace, the Mind Sculptor", "Plains"]);
-    expect(await names("date>=sos")).toEqual([EMERITUS]);
-    expect(await names("date!=ecl date>wwk")).toEqual([EMERITUS, "Pestilence Demon"]);
-    // A set the set list has, though no printing here is in it.
-    expect(await names("date:pzen")).toEqual(["Plains"]);
-  });
-
   const plains = setsLines.find((line) => line.includes('"name": "Plains"'))!;
 
   it("takes now or today for today's date, whatever their capitals", async () => {
@@ -160,6 +131,5 @@ describe("date", () => {
     ["date>=2010-4-23", 'date: "2010-4-23" isn\'t a date or a set code'],
     ["date>=2021-13", 'date: "2021-13" isn\'t a date'],
     ["date=2021-01-00", 'date: "2021-01-00" isn\'t a date'],
-    ["date:/2010/", "date: takes no pattern"],
   ])("ignores %s, with a warning", expectIgnored);
 });

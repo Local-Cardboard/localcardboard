@@ -3,7 +3,6 @@ import { runSearchCommand } from "@/db/search/command";
 import { loadShops } from "@/db/shops";
 import { writeShopStock } from "@/db/stock";
 import { errorMessage } from "@/lib/error-message";
-import type { TagKind } from "@/lib/scryfall/shapes";
 
 type Ran = { status: number; stdout: string; stderr: string };
 import {
@@ -14,27 +13,22 @@ import {
   resetTags,
   type TestDatabase,
 } from "./db";
+import { rolledBack } from "./properties/shops-stock-helpers";
 import {
   importTags,
   loadPrintings,
   loadStock,
   printingId,
   searchLines,
+  tagId,
   testShops,
   testTags,
 } from "./search-fixtures";
-import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 
 // npm run search itself (src/db/search/command.ts): what it prints for each flag, and
 // its exit code, on the search test cards with made-up stock. The search it runs is
 // tested through search() in the other search-*.test.ts files. Most tests run it in
 // this process through runSearchCommand, on the test database.
-
-const tagIdOf = (kind: TagKind, slug: string) => {
-  const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);
-  if (!found) throw new Error(`no ${kind} test tag ${slug}`);
-  return found.id;
-};
 
 // An --each line with its time taken out, as that changes from run to run: "SLOW " when
 // marked slow, then what the search found and the search.
@@ -45,15 +39,7 @@ function untimed(line: string): string {
 
 const eachLines = (stdout: string) => stdout.trimEnd().split("\n").map(untimed);
 
-// A made-up card with one printing more than a page holds, so unique:prints shows it
-// over two pages.
-const PAGED_CARD = "Pagination Tester";
-const pagedPrintings = Array.from({ length: 176 }, (_, n) =>
-  syntheticPrinting(n, { name: PAGED_CARD, oracle_id: "11111111-2222-4333-8444-555555555555" }),
-);
-
 const allReported = "Coverage: all-reported, 3 of 3 counted shops have sent stock";
-const cardLines = ({ stdout }: Ran) => stdout.split("\n").filter((line) => line.startsWith("  "));
 
 describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   let database: TestDatabase;
@@ -82,7 +68,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
     await resetScryfall(database);
     await resetTags(database);
     await loadShops(database.db, testShops);
-    await loadPrintings(database, [...searchLines, ...pagedPrintings]);
+    await loadPrintings(database, searchLines);
     await importTags(database, testTags, searchLines);
     await loadStock(database, [
       { shop: "test-downtown", scryfallId: printingId("Shock"), quantity: 1 },
@@ -154,9 +140,8 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   });
 
   it("marks each shop that has made-up stock, and no other shop", async () => {
-    const undo = new Error("undo");
     let printed = "";
-    const ran = database.db.transaction(async (tx) => {
+    await rolledBack(database.db, async (tx) => {
       await writeShopStock(tx, {
         shop: "test-midtown",
         source: "made-up",
@@ -177,9 +162,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
         withDb: (work) => work(tx),
         print: (text) => (printed += text),
       });
-      throw undo;
     });
-    await expect(ran).rejects.toBe(undo);
     expect(printed.split("\n").at(-1)).toBe(
       "  Shock  m21 159      2020-07-03  test-downtown $1.00 0.7 mi, test-midtown $0.35 5.5 mi (includes made-up stock)",
     );
@@ -206,44 +189,6 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
         "",
       ].join("\n"),
       stderr: "",
-    });
-  });
-
-  it("with --page all, prints every page's cards in order under one count", async () => {
-    const text = `!"${PAGED_CARD}" unique:prints include:unstocked`;
-    const [first, second, every] = await Promise.all([
-      search("--ids", text),
-      search("--ids", "--page", "2", text),
-      search("--ids", "--page", "all", text),
-    ]);
-    expect(first.stdout.split("\n")[0]).toBe("176 cards, page 1 of 2");
-    expect(cardLines(first)).toHaveLength(175);
-    expect(every).toEqual({
-      status: 0,
-      stdout: [
-        "176 cards, every page",
-        allReported,
-        ...cardLines(first),
-        ...cardLines(second),
-        "",
-      ].join("\n"),
-      stderr: "",
-    });
-    const shownIds = cardLines(every).map((card) => card.trim().split(" ")[0]);
-    expect(shownIds.toSorted()).toEqual(pagedPrintings.map((_, n) => syntheticId(n)).toSorted());
-  });
-
-  it("refuses a --page past the last page, naming the last page", async () => {
-    expect(await search("--page", "2", "bolt")).toEqual({
-      status: 1,
-      stdout: "",
-      stderr: "search: page 2 isn't a page; the last is page 1\n",
-    });
-    // Its first card would be past what Postgres can skip.
-    expect(await search("--page", "100000000000000000", "bolt")).toEqual({
-      status: 1,
-      stdout: "",
-      stderr: "search: page 100000000000000000 isn't a page; the last is page 1\n",
     });
   });
 
@@ -288,7 +233,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
       status: 0,
       stdout: `0 cards, page 1 of 1\n${allReported}\n`,
     });
-    const hide = ["--hide", tagIdOf("function", "burn"), "--hide", tagIdOf("art", "squirrel")];
+    const hide = ["--hide", tagId("function", "burn"), "--hide", tagId("art", "squirrel")];
     expect(await search(...hide, text)).toMatchObject({
       status: 0,
       stdout: [
@@ -322,7 +267,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
   // Boltwing Marauder is in no shop's stock, so it is found only on include:unstocked
   // (LCB-269). A refused search is counted as refused, not as finding 0 cards.
   // --every-word runs these three, not its 433 searches, so the test knows what each one finds:
-  // 0 cards, 1 card, and refused. search-word-list.test.ts tests the real list.
+  // 0 cards, 1 card, and refused. properties/tools-code-a-every-word.test.ts tests the real list.
   it("with --every-word, prints a line for each search, then counts the slow, refused and 0-card ones", async () => {
     const { stdout } = await runWith(["--every-word"], () => [
       "boltwing",

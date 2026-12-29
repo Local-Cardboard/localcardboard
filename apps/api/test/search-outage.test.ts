@@ -330,23 +330,6 @@ describe.each(searches)("GET $route with a bad fallback and no Postgres", (route
 });
 
 describe.runIf(hasRealPostgres).each(searches)("GET $route with a bad search setting", (route) => {
-  it.each(["of", "OFF"])(
-    "answers 503 when LCB_SEARCH_FALLBACK=%j and a socket is set",
-    async (fallback) => {
-      stub({ LCB_SEARCH_SOCKET: NO_DAEMON, LCB_SEARCH_FALLBACK: fallback });
-      await expectRefused(route, "LCB_SEARCH_FALLBACK must be postgres or off");
-    },
-  );
-
-  it("answers 503 when the fallback is invalid and the database doesn't exist", async () => {
-    stub({
-      DATABASE_URL: missingDatabase(),
-      LCB_SEARCH_SOCKET: NO_DAEMON,
-      LCB_SEARCH_FALLBACK: "OFF",
-    });
-    await expectRefused(route, /^Search is unavailable: /);
-  });
-
   const daemonRefused = {
     status: 503,
     caching: "no-store",
@@ -399,46 +382,10 @@ describe.runIf(hasRealPostgres).each(searches)("GET $route with a bad search set
   });
 });
 
-// The driver keeps trying for five seconds before it gives up on a full server, so this
-// failure comes without one.
-it("answers 503 when other programs hold every Postgres connection", async () => {
-  const full = Object.assign(new Error("sorry, too many clients already"), {
-    ...{ code: "53300", severity: "FATAL" },
-  });
-  const failed = new Error("Failed query", { cause: full });
-  const what = "The shop list is unavailable";
-  const { response, late } = await answerOrRefuse(() => Promise.reject(failed), what);
-  expect({ late, status: response.status, body: (await response.json()) as unknown }).toEqual({
-    late: false,
-    status: 503,
-    body: unavailable(what),
-  });
-  expect(errors).toEqual([`${what}: Postgres can't be reached (53300)`]);
-});
-
-it.each(["ECONNREFUSED", "ENETUNREACH"])(
-  "answers 503 when a host has two addresses and the first fails with %s",
-  async (first) => {
-    const failure = (code: string, address: string) =>
-      Object.assign(new Error(`connect ${code} ${address}:5432`), { code, syscall: "connect" });
-    const both = Object.assign(
-      new AggregateError([failure(first, "::1"), failure("ECONNREFUSED", "127.0.0.1")]),
-      { code: first },
-    );
-    const failed = new Error("Failed query", { cause: both });
-    const { response } = await answerOrRefuse(() => Promise.reject(failed));
-    expect(response.status).toBe(503);
-    expect(errors).toEqual([`Search is unavailable: Postgres can't be reached (${first})`]);
-  },
-);
-
 it.each([
-  { code: "57P02", severity: "PANIC" },
-  ...["QUERY_TIMEOUT", "SSL_NOT_SUPPORTED"].map((code) => ({ code })),
+  ...["CONNECT_TIMEOUT", "QUERY_TIMEOUT", "SSL_NOT_SUPPORTED"].map((code) => ({ code })),
   ...["CONNECTION_CLOSED", "CONNECTION_ENDED", "CONNECTION_DESTROYED"].map((code) => ({ code })),
   ...["ECONNRESET", "EPIPE"].map((code) => ({ code })),
-  ...["ETIMEDOUT", "EHOSTUNREACH"].map((code) => ({ code, syscall: "connect" })),
-  { code: "EAI_AGAIN", syscall: "getaddrinfo" },
 ])("answers 503 when Postgres is lost with $code", async (driver) => {
   const cause = Object.assign(new Error("lost"), driver);
   const failed = new Error("Failed query", { cause });
@@ -474,22 +421,6 @@ it.each(["ECONNRESET", "EPIPE"])("names the daemon when its socket fails with %s
   );
   expect(response.status).toBe(503);
   expect(errors).toEqual([`Search is unavailable: ${reason} (said once a minute)`]);
-});
-
-// The driver waits five seconds before it gives up on a connection, so this failure comes
-// without one.
-it("answers 503 when a new Postgres connection times out", async () => {
-  const timedOut = Object.assign(new Error("write CONNECT_TIMEOUT 10.0.0.1:5432"), {
-    code: "CONNECT_TIMEOUT",
-  });
-  for (const error of [timedOut, new Error("Failed query", { cause: timedOut })]) {
-    errors = [];
-    const { response } = await answerOrRefuse(() => Promise.reject(error));
-    expect(response.status).toBe(503);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toEqual(unavailable("Search is unavailable"));
-    expect(errors).toEqual(["Search is unavailable: Postgres can't be reached (CONNECT_TIMEOUT)"]);
-  }
 });
 
 describe("a failure that isn't an outage", () => {

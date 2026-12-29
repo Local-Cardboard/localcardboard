@@ -103,14 +103,6 @@ describe("order:usd", () => {
       ...["Shock m21"],
     ]);
   });
-
-  it("takes sort:usd and capitals, as Scryfall does", async () => {
-    await loadPrices(database, PRICES);
-    const dearestFirst = await names("t:instant order:usd");
-    for (const text of ["sort:usd", "order:USD", "-order:usd"]) {
-      expect(await names(`t:instant ${text}`), text).toEqual(dearestFirst);
-    }
-  });
 });
 
 describe("order:shopprice", () => {

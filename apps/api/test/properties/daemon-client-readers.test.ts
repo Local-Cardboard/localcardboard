@@ -543,7 +543,15 @@ describe("the daemon's tables", () => {
         meta = good.meta!;
         expect(await search()).toBe("used");
       }),
-      { ...runs(150), examples: [[[OTHER, PUBLISHED], "object", true]] },
+      {
+        ...runs(150),
+        examples: [
+          [[OTHER, PUBLISHED], "object", true],
+          [[1, 1], "object", true],
+          [[PUBLISHED.toUpperCase(), PUBLISHED.toUpperCase()], "object", true],
+          [[PUBLISHED, PUBLISHED], "missing", true],
+        ],
+      },
     );
   });
 });

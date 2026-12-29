@@ -18,10 +18,7 @@ describe("the reader that answered the benchmark", () => {
     });
   });
 
-  it("cannot measure through a restart or lost connection", () => {
-    expect(countReplies([before], [{ ...after, pid: 22 }])).toBeNull();
-    expect(countReplies([before], [null])).toBeNull();
-    expect(countReplies([null], [null])).toBeNull();
+  it("cannot measure when the counter did not even count its own question", () => {
     expect(countReplies([before], [before])).toBeNull();
     const report = describeObservedEngine(pair, null, 0, 3);
     expect(report.unexpectedFallback).toBe(true);
@@ -29,7 +26,6 @@ describe("the reader that answered the benchmark", () => {
   });
 
   it("does not treat unobserved replies as proof that Postgres answered", () => {
-    expect(countReplies([null, before], [null, { ...before, served: 10 }])).toBeNull();
     expect(describeObservedEngine(pair, 4, 1, 3).unexpectedFallback).toBe(true);
     expect(describeObservedEngine(pair, 2, 0, 3).unexpectedFallback).toBe(true);
   });

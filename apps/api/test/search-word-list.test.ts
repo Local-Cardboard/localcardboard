@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { WORD_GROUPS } from "@/db/search/engine";
 import { representativeOrder } from "@/db/search/representative";
-import { displayOptionsOf } from "@/lib/search/display-options";
-import { readAnyLength, readSearch } from "@/lib/search/reader";
-import {
-  everyBuiltListedValue,
-  everyWordSearch,
-  searchWords,
-  type ValueSpec,
-} from "@/lib/search/words";
+import { readSearch } from "@/lib/search/reader";
+import { searchWords, type ValueSpec } from "@/lib/search/words";
 
 function entries(): [string, ValueSpec][] {
   return Object.entries(searchWords).flatMap(([word, spec]) => [
@@ -23,35 +17,6 @@ describe("the search word list", () => {
   it("marks every word and value either built or as having no data", () => {
     const marked = entries().map(([entry, spec]) => [entry, spec.built === true, !!spec.noData]);
     expect(marked.filter(([, built, noData]) => built === noData)).toEqual([]);
-  });
-
-  it("gives each built listed value as one search, and no other value", () => {
-    const searches = everyBuiltListedValue();
-    const built = entries().filter(([entry, spec]) => entry.includes(":") && spec.built);
-    const isOption = (entry: string) =>
-      searchWords[entry.split(":")[0]!]?.kind === "display-option";
-    expect(new Set(searches).size).toBe(searches.length);
-    expect(searches.toSorted()).toEqual(
-      built
-        .map(([entry]) => (isOption(entry) ? `game:paper include:unstocked ${entry}` : entry))
-        .toSorted(),
-    );
-  });
-
-  // CI's database has no shop stock, so a search that shows only in-stock cards finds 0
-  // cards there, and --every-word would time the word on no cards (LCB-269).
-  it("runs each built listed value on include:unstocked for --every-word, and nothing more", () => {
-    const searches = everyWordSearch();
-    expect(searches).toEqual(
-      everyBuiltListedValue().map((value) =>
-        value.startsWith("game:paper include:unstocked ") ? value : `${value} include:unstocked`,
-      ),
-    );
-    for (const search of searches) {
-      expect(displayOptionsOf(readAnyLength(search)).unstockedShown, search).toBe(true);
-    }
-    expect(searches).toContain("st:core include:unstocked");
-    expect(searches).toContain("game:paper include:unstocked order:cmc");
   });
 
   it("routes each built is: word to the one word group that answers it", () => {

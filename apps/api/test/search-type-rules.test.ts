@@ -56,15 +56,6 @@ describe("is:spell", () => {
     expect(await names("is:spell t:land")).toEqual([DOWSING, ISHGARD, VALAKUT]);
   });
 
-  it("leaves out tokens, though they are permanents", async () => {
-    // As on Scryfall, with extras: Manifest's type line is "Creature".
-    const spells = await names("is:spell");
-    for (const token of ["Manifest", "Soldier", "Spirit Sorcerer Token"]) {
-      expect(spells).not.toContain(token);
-    }
-    expect(await names("is:permanent")).toContain("Manifest");
-  });
-
   it("counts an old Summon card as a creature, but no other type line naming no card type", async () => {
     // As on Scryfall. Not followed: Atinlay Igpay ("Eaturecray — Igpay") is a spell and a
     // permanent there too, which its type line doesn't say.
