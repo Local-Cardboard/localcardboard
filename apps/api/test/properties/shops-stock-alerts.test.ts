@@ -410,9 +410,11 @@ describe("the timer of the stock checks", () => {
 });
 
 describe.runIf(hasRealPostgres)("the stock check command", () => {
-  const run = (args: string[]) =>
+  const run = (args: string[], databaseUrl = process.env.DATABASE_URL) =>
     new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
-      execFile(apiBin("tsx"), ["src/tools/check-stock.ts", ...args], (error, stdout, stderr) =>
+      const env = { ...process.env, DATABASE_URL: databaseUrl };
+      const command = ["src/tools/check-stock.ts", ...args];
+      execFile(apiBin("tsx"), command, { env }, (error, stdout, stderr) =>
         resolve({
           code: Number(error?.code ?? 0),
           stdout: stdout.replace(/"(checkedAt|due)":"[^"]*",/g, ""),
@@ -442,10 +444,20 @@ describe.runIf(hasRealPostgres)("the stock check command", () => {
           });
         } else {
           expect(live).toMatchObject({ code: 1, stdout: "" });
+          expect(live.stderr).toMatch(/^Stock check failed: .*Invalid/s);
         }
       }),
       // The example is the good one, and counts as a run.
       { ...runs(2), examples: [[["test-no-such-shop", "2100-01-01"]]] },
     );
+  }, 60_000);
+
+  it("says why it can't reach the database, without the password", async () => {
+    // Nothing listens on port 1.
+    const unreachable = `postgresql://checker:${SECRET}@127.0.0.1:1/stock`;
+    const { code, stdout, stderr } = await run(["test-shop", "2100-01-01"], unreachable);
+    expect({ code, stdout }).toEqual({ code: 1, stdout: "" });
+    expect(stderr).toContain("connect ECONNREFUSED 127.0.0.1:1");
+    expect(stderr).not.toContain(SECRET);
   }, 60_000);
 });

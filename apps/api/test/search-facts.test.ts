@@ -179,6 +179,28 @@ async function expectFactsCurrent(): Promise<void> {
   expect(stored[1].length).toBeGreaterThan(0);
 }
 
+describe.each([
+  ["all search facts", refreshSearchFacts],
+  ["the cheapest printings", refreshCheapestUsd],
+])("a refresh of %s", (_, refresh) => {
+  it("reports what stopped it, not the aborted transaction", async () => {
+    const stopped = rolledBack(database.db, async (tx) => {
+      await tx.execute(sql`ALTER TABLE printing_search_facts RENAME TO moved_facts`);
+      await refresh(tx);
+    });
+    // undefined_table. Any later statement would fail with 25P02 instead.
+    await expect(stopped).rejects.toMatchObject({ cause: { code: "42P01" } });
+  });
+
+  it("gives the rest of an import's transaction its nested loops back", async () => {
+    const [setting] = await rolledBack(database.db, async (tx) => {
+      await refresh(tx);
+      return rows<{ enable_nestloop: string }>(tx, sql`SHOW enable_nestloop`);
+    });
+    expect(setting).toEqual({ enable_nestloop: "on" });
+  });
+});
+
 describe("search facts through the Scryfall import's write paths", () => {
   const DRAGON_SLD = historyId("sld", "7180");
   const lines = [...historyLines, ...digitalHistoryLines, ...historyDigitalLines];

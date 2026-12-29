@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { connectForImport } from "@/db/import-client";
 import { rows, type Db } from "@/db/query";
+import { errorMessage } from "@/lib/error-message";
 import { shopSlug } from "@/lib/shop-file";
 import { replaceFile, STOCK_ALERT_DIRECTORY, stockAlertRecord } from "@/lib/stock-alert-file";
 import { STOCK_FILE_SOURCE, stockImportSource } from "@/lib/stock-import";
@@ -172,8 +173,9 @@ if (import.meta.main) {
       checkStock(db, { slug, firstDay, directory, service: systemdImportService }),
     );
     console.log(JSON.stringify(status));
-  } catch {
-    console.error("Stock check failed. Check the arguments, database and capture file.");
+  } catch (error) {
+    console.error(`Stock check failed: ${errorMessage(error)}`);
+    console.error("Check the arguments, database and capture file.");
     process.exitCode = 1;
   }
 }
