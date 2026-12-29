@@ -6,6 +6,7 @@ import { findWrittenCards } from "@/db/written-cards";
 import { createHttpClient } from "@/lib/http-client";
 import { importScryfall } from "@/lib/scryfall/import";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "./db";
+import { dayAfter } from "./import-helpers";
 import { cardNames } from "./search-data";
 import {
   fakeScryfall,
@@ -77,11 +78,10 @@ beforeAll(async () => {
     if (outcome.status === "failed") throw new Error(outcome.error);
   };
   await load();
-  const nextDay = new Date(Date.parse(fake.state.updatedAt) + 24 * 60 * 60 * 1000);
   Object.assign(fake.state, {
     sets: [...others, newTrek],
     lines: [...fixtureLines, ...stillListed, relicNew, pennantNew],
-    updatedAt: nextDay.toISOString().replace("Z", "+00:00"),
+    updatedAt: dayAfter(fake.state.updatedAt),
   });
   await load();
 });

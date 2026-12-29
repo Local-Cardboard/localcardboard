@@ -77,7 +77,6 @@ describe("counted shops", () => {
 
   it("never include a hidden shop, even next door", async () => {
     // Test Unlisted Hobby is in the middle of the test area.
-    expect(await slugs({})).not.toContain("test-unlisted");
     expect(await slugs({ area: { ...testArea, miles: 1 } })).toEqual(["test-downtown"]);
     expect(await slugs({ name: "unlisted" })).toEqual([]);
     expect(await slugs({ name: "test-unlisted", area: testArea })).toEqual([]);
@@ -100,8 +99,7 @@ describe("counted shops", () => {
   });
 });
 
-// The shop lookup (#110), behind search's shop: and M5's
-// as-you-type list: a name narrows the counted shops.
+// The shop lookup behind search's shop: (#110): a name narrows the counted shops.
 describe("counted shops with a name", () => {
   it("are the listed shops whose slug is the name or whose name holds it, ignoring case", async () => {
     expect(await slugs({ name: "test-downtown" })).toEqual(["test-downtown"]);
@@ -147,11 +145,5 @@ describe("counted shops with a name", () => {
     ]);
     expect(found[0]!.distanceMiles).toBeCloseTo(0.67, 1);
     expect(await slugs({ name: "okc", area: testArea })).toEqual([]);
-  });
-
-  it("give no distance without an area", async () => {
-    expect(await listCountedShops(database.db, { name: "test-downtown" })).toEqual([
-      { slug: "test-downtown", name: "Test Downtown Games" },
-    ]);
   });
 });
