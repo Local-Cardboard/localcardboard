@@ -17,6 +17,16 @@ import { join } from "node:path";
 export const FAST_VERIFY_SLEEP =
   '#!/bin/sh\ncase "$1" in 0.*) exec /bin/sleep 0.015 ;; 1) exec /bin/sleep 0.03 ;; *) exec /bin/sleep "$@" ;; esac\n';
 
+// migration-status.ts for a checkout whose drizzle/ is always empty, without booting Node and Drizzle
+// on every launch and doctor.
+export const EMPTY_MIGRATION_STATUS = `#!/bin/sh
+if [ "$1" = src/tools/migration-status.ts ] && [ -f "$1" ]; then
+  printf 'database   %s (%s), migrations 0 applied of 0 in this checkout\\n' "$2" "$3"
+  exit 0
+fi
+exec "${process.execPath}" "$@"
+`;
+
 export function copyVerificationTools(checkout: string) {
   const tools = join(checkout, "src/tools");
   mkdirSync(tools, { recursive: true });

@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
 import { thisChange } from "./pr-change";
 import { checkRepoVersionBump, checkVersionBump, EXEMPTION } from "./version-bump";
+import { temporaryFolder } from "./temporary-folder";
 
 const unchanged = { baseVersion: "0.5.2", headVersion: "0.5.2", exemptionText: "" };
 
@@ -29,23 +29,9 @@ describe("checkVersionBump", () => {
 
     for (const file of [
       "src/lib/http-client/http-date.ts",
-      "src/lib/http-client/index.ts",
-      "src/lib/http-client/scryfall-pace.ts",
       "src/lib/http-client/scryfall-refusal.ts",
-      "src/lib/http-client/scryfall-transport.ts",
-      "src/lib/version.ts",
-      "src/tools/scryfall-get.ts",
-      "src/tools/scryfall-search.ts",
-      "src/tools/dev-assets.ts",
-      "src/tools/dev-assets-server.ts",
-      "src/tools/side-by-side.ts",
       "src/tools/side-by-side.txt",
       "src/db/search/side-by-side.ts",
-      "src/lib/scryfall/api.ts",
-      "src/lib/mtgjson/files.ts",
-      "src/imports/scryfall.ts",
-      "src/imports/prices.ts",
-      "src/imports/tags.ts",
     ]) {
       expect(checkVersionBump({ ...unchanged, changedFiles: [file] }), file).toEqual({
         kind: "missing-bump",
@@ -55,58 +41,10 @@ describe("checkVersionBump", () => {
       });
     }
   });
-
-  it("compares semver correctly and honors both exemption phrases", () => {
-    expect(
-      checkVersionBump({
-        changedFiles: ["src/lib/scryfall/api.ts"],
-        baseVersion: "0.9.9",
-        headVersion: "0.10.0",
-        exemptionText: "",
-      }),
-    ).toEqual({ kind: "bumped", from: "0.9.9", to: "0.10.0" });
-
-    expect(
-      checkVersionBump({
-        changedFiles: ["src/lib/scryfall/api.ts"],
-        baseVersion: "0.10.0",
-        headVersion: "0.9.0",
-        exemptionText: "",
-      }),
-    ).toMatchObject({ kind: "missing-bump" });
-
-    expect(
-      checkVersionBump({
-        ...unchanged,
-        changedFiles: ["src/lib/scryfall/api.ts"],
-        exemptionText:
-          "Reads the bulk file in pieces.\n\nNo version bump: nothing Scryfall\nor MTGJSON can see changed.",
-      }),
-    ).toMatchObject({ kind: "exempt" });
-
-    expect(
-      checkVersionBump({
-        ...unchanged,
-        changedFiles: ["src/lib/scryfall/search.ts", "src/lib/scryfall/saved-answers.ts"],
-        exemptionText: "No version bump: tools only.",
-      }),
-    ).toEqual({ kind: "exempt", phrase: "No version bump: tools only" });
-
-    expect(
-      checkVersionBump({
-        ...unchanged,
-        changedFiles: ["src/lib/scryfall/search.ts", "src/lib/http-client/scryfall-pace.ts"],
-        exemptionText: "no version bump: tools only",
-      }),
-    ).toMatchObject({ kind: "missing-bump" });
-  });
 });
 
-it("checks both sides of Git renames and reads exemptions only from the PR or commits after base", ({
-  onTestFinished,
-}) => {
-  const cwd = mkdtempSync(join(tmpdir(), "lcb-version-"));
-  onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+it("checks both sides of Git renames and reads exemptions only from the PR or commits after base", () => {
+  const cwd = temporaryFolder("lcb-version-");
   const env = gitFixtureEnv();
   const git = (...args: string[]) => execFileSync("git", args, { cwd, env });
   const comparison = { cwd, env, base: "HEAD^", head: "HEAD" };

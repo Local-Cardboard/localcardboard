@@ -1,6 +1,6 @@
 import dns from "node:dns";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import {
   createServer as createHttpServer,
   get as httpGet,
@@ -16,7 +16,6 @@ import {
   Socket,
   type AddressInfo,
 } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect as tlsConnect, type TLSSocket } from "node:tls";
@@ -27,6 +26,7 @@ import { createHttpClient, userAgent } from "@/lib/http-client";
 import { scryfallPace, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
 import { selfSigned } from "./self-signed";
+import { temporaryFolder } from "./temporary-folder";
 
 async function refusedPort(): Promise<number> {
   const ipv4 = createTcpServer().listen(0, "127.0.0.1");
@@ -283,17 +283,13 @@ describe("Scryfall's transport", () => {
         response.end();
       },
     ]);
-    const dir = await mkdtemp(join(tmpdir(), "lcb-transport-"));
-    try {
-      await createHttpClient({ scryfallStandIn: scryfall.standIn }).download(
-        "https://data.scryfall.io/default-cards/x.jsonl.gz",
-        join(dir, "x.jsonl.gz"),
-        { bytes: file.length },
-      );
-      expect((await readFile(join(dir, "x.jsonl.gz"))).equals(file)).toBe(true);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const dir = temporaryFolder("lcb-transport-");
+    await createHttpClient({ scryfallStandIn: scryfall.standIn }).download(
+      "https://data.scryfall.io/default-cards/x.jsonl.gz",
+      join(dir, "x.jsonl.gz"),
+      { bytes: file.length },
+    );
+    expect((await readFile(join(dir, "x.jsonl.gz"))).equals(file)).toBe(true);
   });
 
   it("sends to http:// as it was given", async () => {

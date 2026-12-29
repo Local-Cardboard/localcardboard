@@ -96,7 +96,7 @@ GitHub emails a failed run to whoever last edited that workflow's `cron` line, i
 - Put every new checking job in the `needs` of the `CI` job, or its failure can't stop a merge.
 - When a test file takes over about 9 seconds in CI, add it to the [slow files](../../apps/api/test/slow-files-first.ts), which start first.
 - When `bun audit` fails on `main`, in the merge queue or in the nightly run, run `bun audit fix` in a PR of its own.
-- Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR. Update both pins for `cargo-audit` in `ci.yml` together.
+- Keep Rust advisories at warning level until the check has two clean weeks. Fix each advisory in its own PR.
 - Run `actionlint` from the repository root to check workflows locally. If a workflow adds a Blacksmith runner, confirm its exact label before adding it to [actionlint's list](../../.github/actionlint.yaml).
 - To test draft handling, push to a draft and immediately mark it ready. In Actions, compare the head and job names on `synchronize` and `ready_for_review`. A skipped draft must leave the ready run alone and never post a check named `CI`. Require a real `CI` pass on the latest head before merging.
 - When you add or rename a job in a daily workflow, change `CHECKS` in the Weekly health report too.

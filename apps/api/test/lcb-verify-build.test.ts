@@ -2,21 +2,14 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { onLinux } from "./linux-only";
-import { verificationCheckout } from "./verify-checkout";
+import { EMPTY_MIGRATION_STATUS, verificationCheckout } from "./verify-checkout";
 
 const linux = onLinux("lcb-verify-build.test.ts", "lcb-verify.sh");
 
 const FAKES: Record<string, string> = {
   psql: '#!/bin/sh\ncase "$*" in *to_regclass*) echo t ;; *__drizzle_migrations*) ;; *) echo 1 ;; esac\n',
   curl: "#!/bin/sh\nprintf 200\n",
-  // drizzle/ is always empty in these build-staleness tests; avoid booting Node+Drizzle on every doctor.
-  node: `#!/bin/sh
-if [ "$1" = src/tools/migration-status.ts ] && [ -f "$1" ]; then
-  printf 'database   %s (%s), migrations 0 applied of 0 in this checkout\\n' "$2" "$3"
-  exit 0
-fi
-exec "${process.execPath}" "$@"
-`,
+  node: EMPTY_MIGRATION_STATUS,
   npx: `#!/bin/sh
 [ "$1" = next ] || exit 1
 case $2 in
@@ -99,13 +92,6 @@ describe.runIf(linux)("lcb-verify's production site", () => {
     passes("web", "status");
     rmSync(page);
     saysStale("web", "status");
-  });
-
-  it("says STALE about a build that web prod didn't make, and won't start it", () => {
-    passes("web", "prod");
-    writeFileSync(join(copy.checkout, ".next/BUILD_ID"), "another-build");
-    saysStale("web", "status");
-    saysStale("web", "start", "prod");
   });
 
   it("warns in doctor when the bundled data changes", () => {

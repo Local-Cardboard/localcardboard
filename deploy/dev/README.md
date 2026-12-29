@@ -68,7 +68,7 @@ A failure in the later API build or health checks follows [API rollback](../../d
 
 - **Rejected updater.** The guard requests the [failure alert](#troubleshoot-the-linear-alert). Under `root="$HOME/.local/share/localcardboard/dev"`, `updater-failed` holds the six Git entries by their combined hash. Sync stops before deploying while those inputs match, even after unrelated commits. A fix to those files releases the hold. To explicitly retry, pause the timer, wait for both services to finish and confirm `updater-pending` is absent. Fix the cause and remove only `"$root/updater-failed"`. Start `lcb-dev-sync.service` again or repeat the manual installation if still on the pre-#1106 version. Keep the separate API hold `failed` intact.
 - **Recovery stalled.** If `updater-pending` remains after the guard stops, pause the timer. Preserve that directory and its `old` backup. Correct the journaled error, for example a full disk. Run `systemctl --user reset-failed lcb-dev-upgrade.service lcb-dev-upgrade.path` and `systemctl --user enable --now lcb-dev-upgrade.path`. Check the journal for restoration and the hold before retrying. If the guard or path itself is damaged, repair those files from a known working installation before resuming recovery.
-- **Manual install interrupted.** If no transaction is pending, repeat the clean checkout procedure above after fixing the cause. An old updater restored during this first installation still has its old alert delay and needs the manual installation again.
+- **Manual install interrupted.** If no transaction is pending, repeat the clean checkout procedure above after fixing the cause.
 
 Resume with `systemctl --user enable --now lcb-dev-sync.timer` only when ready to accept `main`. Check the next normal run in the journal.
 
@@ -218,7 +218,7 @@ After each service run, [tell.sh](tell.sh) tracks failures in `~/.local/share/lo
 
 Anyone with dispatch access can supply the alert text on `main`. The updater sends the streak start, offered and served API commits and only the last stop line (home replaced by `~`) or exit status. Check the journal for the original cause if later runs report a held release.
 
-The [alert script](../../.github/dev-sync-alert.ts) checks up to 50 exact matches in LCB for each of the current and former alert titles, including archived issues. An open match suppresses even a new streak without adding a comment. Renamed issues and matches outside those results can be missed. If all matches are closed, it files a new issue whose description links the most recently created match.
+The [alert script](../../.github/dev-sync-alert.ts) checks up to 50 exact matches in LCB for the alert title, including archived issues. An open match suppresses even a new streak without adding a comment. Renamed issues and matches outside those results can be missed. If all matches are closed, it files a new issue whose description links the most recently created match.
 
 The script refuses live runs outside `main`. For authentication errors, check the `LINEAR_API_KEY` secret in GitHub’s `ci-alerts` environment. For invalid IDs, look up the team, project, status and labels named in the script in Linear. Renames keep IDs. If Linear rejected a deleted ID, compare the current IDs with the constants and update the stale ones in the script.
 

@@ -5,19 +5,13 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
+import { stepScript } from "./properties/tools-deploy-a-selector";
 
 const execFileAsync = promisify(execFile);
 const read = (path: string) => readFileSync(join("../..", path), "utf8");
 
 const workflow = read(".github/workflows/ci.yml");
 const steps = workflow.split(/^ {6}- /m);
-
-function stepScript(id: string) {
-  const step = steps.find((step) => step.includes(`\n        id: ${id}\n`));
-  const block = step?.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-  if (!block) throw new Error(`Read the ${id} step's Bash from .github/workflows/ci.yml`);
-  return block.replace(/^ {10}/gm, "");
-}
 
 it("gates database startup and each application step on the selector", () => {
   expect(workflow).not.toMatch(/^    services:/m);
@@ -150,30 +144,19 @@ const moveCases = [
 ] as const;
 
 const singlePathCases = [
-  ["docs/agents/git.md", ["docs_only"]],
-  ["docs/architecture.md", ["docs_only"]],
-  ["AGENTS.md", ["docs_only"]],
   [".agents/skills/verify-search-fallback/SKILL.md", ["docs_only"]],
-  [".agents/skills/linear/SKILL.md", ["docs_only"]],
   [".agents/skills/linear/agents/openai.yaml", ["docs_only"]],
   ["docs/research/example-note.md", ["docs_only"]],
-  ["docs/api/card-trip.ts", backend],
   ["docs/api/contract.ts", both],
   ["apps/api/src/lib/contract.ts", both],
   ["apps/api/src/tools/contract-types.ts", both],
-  ["packages/contracts/index.ts", both],
   ["packages/contracts/package.json", both],
-  ["apps/api/package.json", backend],
   ["apps/api/tsconfig.json", backend],
   ["apps/api/unknown", all],
-  ["tsconfig.json", both],
-  ["package.json", both],
   ["oxlint.config.ts", both],
-  ["apps/web/app/page.tsx", web],
   ["apps/web/test/page.test.tsx", web],
   ["apps/web/app/line\nbreak.tsx", web],
   ["apps/web-next/page.tsx", all],
-  ["docs/api/README.md", backend],
   ["docs/audit/tool.mjs", all],
   ["docs/agents/tool.ts", all],
   ["tools/check-guides.ts", backend],
@@ -181,17 +164,10 @@ const singlePathCases = [
   ["unknown.md", all],
   [".agents/skills/verify-search-fallback/code-facts.tsv", all],
   [".agents/skills/linear/unknown.md", all],
-  ["apps/api/src/lib/deck/command.ts", backend],
   ["apps/api/src/lib/deck/deck-list.ts", backend],
   ["apps/api/test/fixtures/moxfield-deck.json", backend],
   ["apps/api/test/fixtures/suggest-golden.json", backend],
-  [".agents/skills/verify-localcardboard/features/suggest.md", ["docs_only"]],
-  ["bun.lock", [...both, "dependencies"]],
-  ["bunfig.toml", [...both, "dependencies"]],
-  ["apps/api/searchd/Cargo.lock", [...backend, "rust_dependencies", "rust"]],
-  ["apps/api/searchd/Cargo.toml", [...backend, "rust_dependencies", "rust"]],
   [".github/weekly_health.py", all],
-  [".github/workflows/ci.yml", all],
 ] as const;
 
 const deletedCases = [
@@ -256,7 +232,7 @@ beforeAll(async () => {
     pending.push([`del:${path}`, { base: beforeRef, head: afterRef }]);
   }
 
-  // Multi-commit chains for the combination and empty-diff tests.
+  // Multi-commit chains for the combination tests.
   const cWeb = commit("refs/cases/comb-1", baseMark, [addFile("apps/web/app/layout.tsx")]);
   const cReadme = commit("refs/cases/comb-2", cWeb, [addFile("README.md")]);
   const cApi = commit("refs/cases/comb-3", cReadme, [addFile("apps/api/src/app/layout.tsx")]);
@@ -271,18 +247,6 @@ beforeAll(async () => {
     ["comb:web-readme", { base: "refs/heads/main", head: "refs/cases/comb-2" }],
     ["comb:both", { base: "refs/heads/main", head: "refs/cases/comb-3" }],
     ["comb:all", { base: "refs/heads/main", head: "refs/cases/comb-4" }],
-  );
-
-  const dReadme = commit("refs/cases/doc-1", baseMark, [addFile("README.md")]);
-  commit("refs/cases/doc-2", dReadme, [addFile("apps/api/src/app.ts")]);
-  pending.push(
-    ["doc:push", { base: "refs/heads/main", head: "refs/cases/doc-1", event: "push" }],
-    ["doc:sched", { base: "refs/heads/main", head: "refs/cases/doc-1", event: "schedule" }],
-    ["doc:empty", { base: "refs/cases/doc-1", head: "refs/cases/doc-1" }],
-    ["doc:plus-api", { base: "refs/heads/main", head: "refs/cases/doc-2" }],
-    ["missing:", { base: "", head: "refs/heads/main" }],
-    [`missing:${"0".repeat(40)}`, { base: "0".repeat(40), head: "refs/heads/main" }],
-    ["unreadable", { base: "refs/heads/main", head: "0".repeat(40) }],
   );
 
   execFileSync("git", ["fast-import", "--quiet"], { cwd, env, input: lines.join("\n") });

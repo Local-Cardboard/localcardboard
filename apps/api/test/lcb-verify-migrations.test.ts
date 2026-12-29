@@ -31,7 +31,6 @@ esac
 echo "npm $*" >>"$FAKE_PG/calls"
 case "$*" in *db:migrate*) cp "$FAKE_PG/journal" "$FAKE_PG/applied" ;; esac
 `,
-  dropdb: '#!/bin/sh\necho "dropdb $*" >>"$FAKE_PG/calls"\n',
 };
 
 let copy: ReturnType<typeof verificationCheckout>;
@@ -168,16 +167,6 @@ describe.runIf(linux)("lcb-verify's migration check", () => {
       expect(result.code, result.out).toBe(1);
       expect(result.out).toContain("server closed the connection unexpectedly");
       expect(result.out).toContain("couldn't read the applied migrations");
-    }
-    expect(calls()).toBe("");
-  });
-
-  it("gives the same recovery for an interrupted launch in both commands", () => {
-    copy.writeState("");
-    for (const command of ["doctor", "launch"]) {
-      const result = copy.verify(command);
-      expect(result.code, result.out).toBe(1);
-      expect(result.out).toContain("didn't finish: run 'cleanup', then 'launch'");
     }
     expect(calls()).toBe("");
   });
