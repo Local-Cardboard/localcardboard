@@ -87,21 +87,85 @@ function cargoConfigPaths(apiRoot: string, env: Record<string, string | undefine
   return paths;
 }
 
+function normalizeTomlKey(segment: string): string {
+  const trimmed = segment.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function splitDottedKey(key: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | undefined;
+  for (let i = 0; i < key.length; i++) {
+    const ch = key[i]!;
+    if (quote) {
+      current += ch;
+      if (ch === "\\" && quote === '"' && i + 1 < key.length) {
+        current += key[++i]!;
+      } else if (ch === quote) {
+        quote = undefined;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+    } else if (ch === ".") {
+      parts.push(normalizeTomlKey(current));
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) parts.push(normalizeTomlKey(current));
+  return parts;
+}
+
+/** @internal Exported for tests. */
+export function configHasInclude(content: string): boolean {
+  let inTopLevel = true;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const header = /^\[{1,2}\s*([^\]]+?)\s*\]{1,2}/.exec(line);
+    if (header) {
+      const parts = splitDottedKey(header[1]!);
+      if (parts.length === 1 && parts[0] === "include") return true;
+      inTopLevel = false;
+      continue;
+    }
+    const eq = line.indexOf("=");
+    if (inTopLevel && eq !== -1) {
+      const parts = splitDottedKey(line.slice(0, eq));
+      if (parts.length === 1 && parts[0] === "include") return true;
+    }
+  }
+  return false;
+}
+
 /** @internal Exported for tests. */
 export function configDefinesReleaseProfile(content: string): boolean {
   let inProfileTable = false;
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
-    const header = /^\[\s*([^\]]+?)\s*\]/.exec(line);
+    const header = /^\[{1,2}\s*([^\]]+?)\s*\]{1,2}/.exec(line);
     if (header) {
-      const table = header[1]!.replace(/\s+/g, "");
-      if (table === "profile.release" || table.startsWith("profile.release.")) return true;
-      inProfileTable = table === "profile";
+      const parts = splitDottedKey(header[1]!);
+      if (parts[0] === "profile" && parts[1] === "release") return true;
+      inProfileTable = parts.length === 1 && parts[0] === "profile";
       continue;
     }
-    if (/^profile\s*\.\s*release\b/.test(line)) return true;
-    if (inProfileTable && /^release(?:\s*[.=])/.test(line)) return true;
+    const eq = line.indexOf("=");
+    if (eq === -1) continue;
+    const parts = splitDottedKey(line.slice(0, eq));
+    // Any inline `profile = { ... }` or dotted `profile.release...` (quoted or bare) counts.
+    if (parts[0] === "profile" && (parts.length === 1 || parts[1] === "release")) return true;
+    if (inProfileTable && parts[0] === "release") return true;
   }
   return false;
 }
@@ -113,7 +177,8 @@ function cargoConfigHasReleaseOverride(
   for (const path of cargoConfigPaths(apiRoot, env)) {
     if (!existsSync(path)) continue;
     try {
-      if (configDefinesReleaseProfile(readFileSync(path, "utf8"))) return true;
+      const content = readFileSync(path, "utf8");
+      if (configHasInclude(content) || configDefinesReleaseProfile(content)) return true;
     } catch {
       // If a config file cannot be read, fail safe and skip injecting fast-release env overrides.
       return true;
@@ -129,7 +194,11 @@ function hasCliReleaseProfileConfig(extraArgs: readonly string[]): boolean {
     let value: string | undefined;
     if (arg === "--config") value = extraArgs[++i];
     else if (arg.startsWith("--config=")) value = arg.slice("--config=".length);
-    if (value && configDefinesReleaseProfile(value)) return true;
+    if (!value) continue;
+    // `--config <path>` (without `=`) loads an external TOML file; conservatively skip injection.
+    if (!value.includes("=") || configHasInclude(value) || configDefinesReleaseProfile(value)) {
+      return true;
+    }
   }
   return false;
 }
@@ -266,6 +335,11 @@ function buildInputs(
       .filter((name) => name !== "" && !name.startsWith("target/"))
       .sort();
     const settings = cargoConfigPaths(apiRoot, env);
+    // Cargo's `include` directive pulls in external config files outside our hash; skip saving or
+    // reusing builds when any applicable Cargo config file uses `include`.
+    for (const path of settings) {
+      if (existsSync(path) && configHasInclude(readFileSync(path, "utf8"))) return undefined;
+    }
     const paths = [...settings, ...names.map((name) => join(crate, name))];
     // Read before the contents, so an edit between the two shows up as a change later.
     const changed = paths.map((path) =>

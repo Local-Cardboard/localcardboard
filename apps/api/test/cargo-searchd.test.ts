@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import {
   acquireBuildLock,
   configDefinesReleaseProfile,
+  configHasInclude,
   evictOldSavedBuilds,
   installBinaryAtomically,
   isBuildEnvVar,
@@ -204,21 +205,48 @@ describe("resolveCargoPlan", () => {
     expect(fromCliConfig.fastLocalRelease).toBe(false);
     expect(fromCliConfig.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
     expect(fromCliConfig.env.CARGO_PROFILE_RELEASE_LTO).toBeUndefined();
+    const fromCliConfigFile = resolveCargoPlan(
+      {},
+      "/repo/.git",
+      16,
+      ["--config", "extra.toml"],
+      "build",
+      true,
+    );
+    expect(fromCliConfigFile.fastLocalRelease).toBe(false);
+    expect(fromCliConfigFile.sharedTargetDir).toBe("/repo/.git/lcb-cargo-target");
   });
 });
 
-describe("configDefinesReleaseProfile", () => {
-  it("detects [profile.release] tables and dotted keys while ignoring comments and other tables", () => {
+describe("configDefinesReleaseProfile and configHasInclude", () => {
+  it("detects [profile.release] tables, quoted keys, and inline tables while ignoring comments", () => {
     expect(configDefinesReleaseProfile("[profile.release]\nincremental = false\n")).toBe(true);
+    expect(configDefinesReleaseProfile('[profile."release"]\nincremental = false\n')).toBe(true);
+    expect(configDefinesReleaseProfile('[\'profile\'."release"]\nlto = "thin"\n')).toBe(true);
     expect(configDefinesReleaseProfile('[profile.release.package."*"]\nopt-level = 3\n')).toBe(
       true,
     );
+    expect(configDefinesReleaseProfile('profile = { release = { lto = "thin" } }\n')).toBe(true);
     expect(configDefinesReleaseProfile('profile.release.lto = "thin"\n')).toBe(true);
+    expect(configDefinesReleaseProfile('profile."release".lto = "thin"\n')).toBe(true);
     expect(configDefinesReleaseProfile("[profile]\nrelease.incremental = false\n")).toBe(true);
+    expect(configDefinesReleaseProfile('[profile]\n"release" = { lto = "thin" }\n')).toBe(true);
     expect(configDefinesReleaseProfile("# [profile.release]\n[build]\nincremental = false\n")).toBe(
       false,
     );
     expect(configDefinesReleaseProfile("[profile.dev]\nopt-level = 1\n")).toBe(false);
+  });
+
+  it("detects top-level Cargo config includes while ignoring comments and nested keys", () => {
+    expect(configHasInclude('include = ["extra.toml"]\n')).toBe(true);
+    expect(configHasInclude('include = ["a.toml", { path = "b.toml", optional = true }]\n')).toBe(
+      true,
+    );
+    expect(configHasInclude('[[include]]\npath = "extra.toml"\n')).toBe(true);
+    expect(configHasInclude('# include = ["extra.toml"]\n[build]\nincremental = false\n')).toBe(
+      false,
+    );
+    expect(configHasInclude('[alias]\ninclude = "check"\n')).toBe(false);
   });
 });
 
@@ -388,6 +416,7 @@ edition = "2021"
   delete cleanEnv.CI;
   delete cleanEnv.CARGO_TARGET_DIR;
   delete cleanEnv.CARGO_BUILD_TARGET_DIR;
+  delete cleanEnv.CARGO_BUILD_TARGET;
   delete cleanEnv.LCB_SEARCHD_FULL_RELEASE;
   delete cleanEnv.CARGO_INCREMENTAL;
   delete cleanEnv.CARGO_BUILD_INCREMENTAL;
@@ -808,6 +837,20 @@ describe.runIf(hasCargo)("runCargo without flock", { timeout: 60_000 }, () => {
     expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
     expect(run(mainWt)).toBe("from-other");
     // Built with the full-release target instead of injecting fast-release overrides.
+    if (hasFlock) {
+      expect(existsSync(fullSharedBin)).toBe(true);
+      expect(existsSync(sharedBin)).toBe(false);
+    }
+  });
+
+  it("skips fast-release defaults and saved-build reuse when .cargo/config.toml uses include", async () => {
+    const { mainWt, cleanEnv, sharedBin, fullSharedBin, builds, run } = createLinkedWorktrees();
+    mkdirSync(join(mainWt, ".cargo"), { recursive: true });
+    writeFileSync(join(mainWt, ".cargo/extra.toml"), "[profile.release]\nincremental = false\n");
+    writeFileSync(join(mainWt, ".cargo/config.toml"), 'include = ["extra.toml"]\n');
+    expect(await runCargo("build", [], { apiRoot: mainWt, env: cleanEnv })).toBe(0);
+    expect(run(mainWt)).toBe("from-other");
+    expect(existsSync(builds)).toBe(false);
     if (hasFlock) {
       expect(existsSync(fullSharedBin)).toBe(true);
       expect(existsSync(sharedBin)).toBe(false);
