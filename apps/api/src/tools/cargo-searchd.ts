@@ -76,12 +76,15 @@ export function resolveCargoPlan(
   const isCi = Boolean(env.CI && env.CI !== "0" && env.CI !== "false");
   const customOutput = hasCustomOutputArg(extraArgs) || Boolean(env.CARGO_BUILD_TARGET);
 
-  // Share compiled Cargo dependencies across linked worktrees for standard release builds,
-  // avoiding repeated 1+ GB cold builds per worktree. Keep `test` and custom target/profile
-  // builds on the worktree's own target so binaries never collide across worktrees, and leave
-  // CI / explicit CARGO_TARGET_DIR untouched.
-  if (subcommand === "build" && !isCi && !env.CARGO_TARGET_DIR && !customOutput && gitCommonDir) {
-    sharedTargetDir = join(gitCommonDir, "lcb-cargo-target");
+  // Share compiled Cargo dependencies across linked worktrees for standard builds and tests,
+  // avoiding repeated cold dependency compiles per worktree. Build and test use separate shared
+  // target directories so locks and profiles stay independent; custom target/profile builds,
+  // CI, and explicit CARGO_TARGET_DIR stay untouched.
+  if (!isCi && !env.CARGO_TARGET_DIR && !customOutput && gitCommonDir) {
+    sharedTargetDir = join(
+      gitCommonDir,
+      subcommand === "build" ? "lcb-cargo-target" : "lcb-cargo-test-target",
+    );
     next.CARGO_TARGET_DIR = sharedTargetDir;
   }
 
@@ -93,7 +96,7 @@ export function resolveCargoPlan(
   return {
     env: next,
     sharedTargetDir,
-    copyReleaseBinary: Boolean(sharedTargetDir),
+    copyReleaseBinary: subcommand === "build" && Boolean(sharedTargetDir),
   };
 }
 
@@ -417,19 +420,20 @@ export async function runCargo(
   let inputs = reusable ? buildInputs(apiRoot, baseEnv) : undefined;
   if (inputs && copySaved(inputs.key)) return 0;
 
-  // Hold a shared lock across clean, build, and copying `lcb-search` into this worktree so
-  // another worktree cannot reuse stale artifacts or replace the shared binary before we copy it.
+  // Hold a shared lock across clean, build/test, and copying `lcb-search` into this worktree so
+  // another worktree cannot reuse stale artifacts or race on the shared Cargo target directory.
   let lock: BuildLock = NO_LOCK;
   let effectiveEnv = plan.env;
-  let shouldCopy =
-    subcommand === "build" && plan.copyReleaseBinary && Boolean(plan.sharedTargetDir);
-  if (shouldCopy && plan.sharedTargetDir) {
+  let usingSharedTarget = Boolean(plan.sharedTargetDir);
+  let shouldCopy = subcommand === "build" && plan.copyReleaseBinary && usingSharedTarget;
+  if (usingSharedTarget && plan.sharedTargetDir) {
     lock = await acquireLock(`${plan.sharedTargetDir}.lock`);
     if (!lock.held) {
-      // Without flock (e.g. macOS), build directly in this worktree's target dir so
-      // concurrent builds can never race on a shared output binary.
+      // Without flock (e.g. macOS), run directly in this worktree's target dir so
+      // concurrent worktrees can never race on shared artifacts.
       const { CARGO_TARGET_DIR: _ignored, ...localEnv } = plan.env;
       effectiveEnv = localEnv;
+      usingSharedTarget = false;
       shouldCopy = false;
     }
   }
@@ -443,27 +447,32 @@ export async function runCargo(
       if (inputs && copySaved(inputs.key)) return 0;
     }
 
-    const built = plan.sharedTargetDir
-      ? join(plan.sharedTargetDir, "release", PACKAGE_NAME)
-      : undefined;
-    const markerPath = plan.sharedTargetDir
-      ? join(plan.sharedTargetDir, ".lcb-last-worktree")
-      : undefined;
+    const built =
+      shouldCopy && plan.sharedTargetDir
+        ? join(plan.sharedTargetDir, "release", PACKAGE_NAME)
+        : undefined;
+    const markerPath =
+      usingSharedTarget && plan.sharedTargetDir
+        ? join(plan.sharedTargetDir, ".lcb-last-worktree")
+        : undefined;
     const currentWorktree = realpathSync(apiRoot);
 
-    if (shouldCopy && plan.sharedTargetDir && built && markerPath) {
+    if (usingSharedTarget && plan.sharedTargetDir && markerPath) {
       // Cargo judges crate freshness by mtime across worktrees sharing CARGO_TARGET_DIR.
       // Record which worktree last built in the shared target: skip `cargo clean` when the
-      // same worktree rebuilds an existing binary (avoiding ~40 s LTO rebuilds on unchanged
-      // sources), and clean only `lcb-search` when switching worktrees or when no prior
-      // `lcb-search` binary exists so compiled dependencies stay cached and clean builds save.
+      // same worktree rebuilds/retests (avoiding unnecessary rebuilds on unchanged sources),
+      // and clean only `lcb-search` when switching worktrees (or when a release build's binary
+      // is missing) so compiled dependencies stay cached.
       const lastWorktree = existsSync(markerPath)
         ? readFileSync(markerPath, "utf8").trim()
         : undefined;
-      if (lastWorktree !== currentWorktree || !existsSync(built)) {
+      const missingReleaseBinary = Boolean(built && !existsSync(built));
+      if (lastWorktree !== currentWorktree || missingReleaseBinary) {
         rmSync(markerPath, { force: true });
+        const cleanProfile =
+          subcommand === "build" || extraArgs.includes("--release") ? ["--release"] : [];
         const cleaned = await spawnCargo(
-          ["clean", "--manifest-path", "searchd/Cargo.toml", "--release", "-p", PACKAGE_NAME],
+          ["clean", "--manifest-path", "searchd/Cargo.toml", ...cleanProfile, "-p", PACKAGE_NAME],
           effectiveEnv,
           apiRoot,
         );
@@ -475,13 +484,14 @@ export async function runCargo(
     const status = await spawnCargo(baseArgs, effectiveEnv, apiRoot);
     if (status !== 0) return status;
 
-    if (shouldCopy && plan.sharedTargetDir && built && markerPath) {
+    if (usingSharedTarget && markerPath && compiledAfresh) {
+      writeFileSync(markerPath, `${currentWorktree}\n`);
+    }
+
+    if (shouldCopy && plan.sharedTargetDir && built) {
       if (!existsSync(built)) {
         console.error(`cargo-searchd: expected built binary at ${built}`);
         return 1;
-      }
-      if (compiledAfresh) {
-        writeFileSync(markerPath, `${currentWorktree}\n`);
       }
       installBinary(built, destination);
       // Without the clean above, Cargo can take a file with an old date for one it has compiled,

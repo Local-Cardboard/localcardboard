@@ -5,9 +5,13 @@ edition = "2024"
 publish = false
 description = "Local Cardboard's search snapshot builder and daemon"
 
+[lib]
+doctest = false
+
 [[bin]]
 name = "lcb-search"
 path = "src/main.rs"
+test = false
 
 [dependencies]
 aho-corasick = "1.1.5"
@@ -33,6 +37,14 @@ unicode-normalization = "0.1.26"
 # cargo kani sets this cfg when it checks the proof harnesses.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+# Keep line tables for clear backtraces while stripping full DWARF from dependencies,
+# cutting debug target size, cold compile CPU, and peak RAM without affecting release builds.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
 
 [profile.release]
 codegen-units = 1

@@ -88,12 +88,17 @@ describe("resolveCargoPlan", () => {
     expect(afterSeparator.copyReleaseBinary).toBe(true);
   });
 
-  it("keeps searchd:test on the worktree target while still capping local jobs", () => {
+  it("shares a separate test target dir for searchd:test while capping local jobs", () => {
     const plan = resolveCargoPlan({}, "/repo/.git", 16, [], "test");
-    expect(plan.sharedTargetDir).toBeUndefined();
-    expect(plan.env.CARGO_TARGET_DIR).toBeUndefined();
+    expect(plan.sharedTargetDir).toBe("/repo/.git/lcb-cargo-test-target");
+    expect(plan.env.CARGO_TARGET_DIR).toBe("/repo/.git/lcb-cargo-test-target");
     expect(plan.env.CARGO_BUILD_JOBS).toBe("8");
     expect(plan.copyReleaseBinary).toBe(false);
+
+    // Custom output args keep searchd:test on the worktree's own target.
+    const custom = resolveCargoPlan({}, "/repo/.git", 16, ["--target-dir=local"], "test");
+    expect(custom.sharedTargetDir).toBeUndefined();
+    expect(custom.env.CARGO_TARGET_DIR).toBeUndefined();
   });
 
   it("falls back cleanly outside a git repository", () => {
@@ -364,7 +369,9 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
     writeFileSync(join(otherWt, "searchd/src/main.rs"), sourceFor("from-other"));
     writeFileSync(join(mainWt, "searchd/src/main.rs"), sourceFor("from-main"));
 
-    // `searchd:test` stays on each worktree's own target and runs each worktree's own code.
+    // `searchd:test` shares `<gitCommonDir>/lcb-cargo-test-target` and cleans `-p lcb-search`
+    // on worktree switches so even a worktree with older mtimes runs its own test code.
+    utimesSync(join(otherWt, "searchd/src/main.rs"), past, past);
     expect(
       await runCargo("test", [], {
         apiRoot: mainWt,
@@ -377,6 +384,9 @@ describe.runIf(hasCargo)("runCargo across linked worktrees", { timeout: 60_000 }
         env: { ...cleanEnv, EXPECTED: "from-other" },
       }),
     ).toBe(0);
+    if (hasFlock) {
+      expect(existsSync(join(clone, ".git/lcb-cargo-test-target/.lcb-last-worktree"))).toBe(true);
+    }
   });
 
   it("ignores in-flight .tmp files and falls back to Cargo on copy ENOENT", async () => {
