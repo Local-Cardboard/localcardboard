@@ -27,8 +27,6 @@ async function lookup(q) {
   return RESPONSES["POST /api/places"][200].parse(reply);
 }
 
-// The updater also checks older releases, whose lookup gave slightly different points and no
-// state for a ZIP code. Check the first place only.
 async function point(q, name, kind, lat, lng) {
   const reply = await lookup(q);
   assert(reply.ok && reply.places.length > 0, `Expected a place for ${q}`);
