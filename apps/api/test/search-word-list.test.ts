@@ -42,11 +42,14 @@ describe("the search word list", () => {
     expect([...conditioned, ...checked].filter((word) => !answerable.includes(word))).toEqual([]);
   });
 
+  // engine.ts joins the word groups with Object.assign, where a second builder for a
+  // word would silently replace the first.
   it("routes each word, and each word's value check, to one word group", () => {
     const kinds = [
       ["conditions", "copyConditions"],
       ["checks"],
       ["isWords", "copyIsWords"],
+      ["keptWarnings"],
     ] as const;
     for (const kind of kinds) {
       const listed = WORD_GROUPS.flatMap((group) =>

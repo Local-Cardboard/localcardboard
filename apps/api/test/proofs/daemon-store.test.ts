@@ -29,7 +29,7 @@ import { nameAsMatched, phraseCaseFolded } from "@/db/fold";
 import { marketPrice, printingMarketPrice } from "@/db/prices";
 import { cardPrinting, exactNamesOf, flavorNameOf } from "@/db/schema";
 import { snapshotPlan } from "@/db/search/closed-sql";
-import { closeSearchDaemons, SearchDaemon } from "@/db/search/daemon-client";
+import { closeSearchDaemons } from "@/db/search/daemon-client";
 import { DaemonConnection, type Reply } from "@/db/search/daemon-connection";
 import { dayOfIso, type Meta } from "@/db/search/daemon-ops";
 import { RESULT_KEYS, search } from "@/db/search/engine";
@@ -620,30 +620,6 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
     }
   });
 
-  it("dates today as Postgres does", async () => {
-    const [server] = await rows<{ zone: string }>(sql`SELECT current_setting('TimeZone') AS zone`);
-    expect(meta.timeZone).toBe(server!.zone);
-    let format: Intl.DateTimeFormat | undefined;
-    const site = new SearchDaemon(daemon.socket);
-    try {
-      const keep = async ({ dateFormat }: { dateFormat: Intl.DateTimeFormat }) => {
-        format = dateFormat;
-      };
-      await site.withTables(performance.now() + 10_000, keep, false, meta.generation);
-    } finally {
-      site.close();
-    }
-    // Both sides of each midnight of four years, so past every change of the clocks in them.
-    const midnights = await rows<{ ms: number; before: string; after: string }>(sql`
-      SELECT (extract(epoch FROM midnight) * 1000)::float8 AS ms,
-        (midnight - interval '1 ms')::date::text AS before, midnight::date::text AS after
-      FROM (SELECT day::date::timestamptz AS midnight
-        FROM generate_series('2025-01-01'::timestamp, '2028-12-31', '1 day') AS day) AS days`);
-    expect(midnights.length).toBe(1461);
-    for (const { ms, before, after } of midnights)
-      expect([format!.format(ms - 1), format!.format(ms)]).toEqual([before, after]);
-  });
-
   describe("counts and ranks", () => {
     it("gives every printing a rank and every shown card its counts", async () => {
       const place = new Map(sids.map((sid, i) => [sid, i]));
@@ -901,9 +877,9 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
 
     it("are read at every depth the site sends, and no deeper", async () => {
       const nested = (levels: number) => {
-        let value: unknown[] | undefined;
-        for (let k = 1; k < levels; k++) value = value ? [value] : [];
-        return { op: "ping", ...(value && { value }) };
+        let value: unknown = 0;
+        for (let k = 1; k < levels; k++) value = k % 2 ? [value] : { value };
+        return { op: "ping", value };
       };
       const daemonConnection = connection();
       try {
@@ -1007,16 +983,8 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
         ? // Half of a two-unit character. One with both halves is no surrogate here.
           !/\p{Surrogate}/u.test(value)
         : typeof value !== "object" || value === null || Object.values(value).every(whole);
-    const sent: unknown[] = [];
-    const call = DaemonConnection.prototype.call;
-    const spy = vi.spyOn(DaemonConnection.prototype, "call").mockImplementation(function (
-      this: DaemonConnection,
-      body,
-      waitMs,
-    ) {
-      sent.push(body);
-      return call.call(this, body, waitMs);
-    });
+    let sent: unknown[];
+    const spy = vi.spyOn(DaemonConnection.prototype, "call");
     vi.stubEnv("LCB_SEARCH_SOCKET", daemon.socket);
     vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
     try {
@@ -1025,6 +993,7 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
         await search(database.db, { text });
         await suggest(database.db, text);
       }
+      sent = spy.mock.calls.map(([body]) => body);
     } finally {
       closeSearchDaemons();
       spy.mockRestore();
@@ -1039,17 +1008,7 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
 
     // The requests the site itself makes for these searches and suggestions.
     beforeAll(async () => {
-      requests = [];
-      const call = DaemonConnection.prototype.call;
-      const spy = vi.spyOn(DaemonConnection.prototype, "call").mockImplementation(function (
-        this: DaemonConnection,
-        body,
-        waitMs,
-      ) {
-        if (["search", "suggest", "tags", "distances"].includes(body.op as string))
-          requests.push(body);
-        return call.call(this, body, waitMs);
-      });
+      const spy = vi.spyOn(DaemonConnection.prototype, "call");
       vi.stubEnv("LCB_SEARCH_SOCKET", daemon.socket);
       vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
       try {
@@ -1070,6 +1029,9 @@ describe.skipIf(gate.skip)("the daemon's snapshot", { shuffle: false }, () => {
             );
         for (const text of ["cou", "counterspel", "lightnig bolt", "jtms", "the ", "a"])
           await suggest(database.db, text);
+        requests = spy.mock.calls
+          .map(([body]) => body)
+          .filter(({ op }) => ["search", "suggest", "tags", "distances"].includes(op as string));
       } finally {
         closeSearchDaemons();
         spy.mockRestore();

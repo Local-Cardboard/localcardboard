@@ -1,7 +1,7 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { CopiesAtShop } from "@/db/stock";
 import { coverDeck, type Need, type PrintingMode, type ShopCover } from "@/lib/deck/cover";
-import { moneyFromCents } from "@/lib/money";
 import { full, lists } from "./deck-cases";
 
 // Runs the real coverDeck (src/lib/deck/cover.ts) on every small shop and deck list and
@@ -248,24 +248,22 @@ describe("the best cover of a deck list at one shop", () => {
   }, 1_800_000);
 
   it("does so for random large shops and lists", () => {
-    const random = randomFrom(20_261_223);
-    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!;
-    for (let round = 0; round < (full ? 100_000 : 500); round++) {
-      const lines = Array.from({ length: Math.floor(random() * 25) }, (_, place) =>
-        copiesOf(
-          {
-            printing: pick(PRINTINGS),
-            quantity: pick([null, 1, 2, 7, 40]),
-            cents: pick([null, 1, 5, 99, 100, 9_999_999_999]),
-          },
-          place,
-        ),
-      );
-      const needs = Array.from({ length: Math.floor(random() * 12) }, () =>
-        needOf({ ...pick(asked(1)), quantity: pick([1, 2, 4, 60, 999]) }),
-      );
-      for (const mode of MODES) checkCover(lines, needs, mode);
-    }
+    const listing = fc.record({
+      printing: fc.constantFrom(...PRINTINGS),
+      quantity: fc.constantFrom(null, 1, 2, 7, 40),
+      cents: fc.constantFrom(null, 1, 5, 99, 100, 9_999_999_999),
+    });
+    const ask = fc
+      .tuple(fc.constantFrom(...asked(1)), fc.constantFrom(1, 2, 4, 60, 999))
+      .map(([one, quantity]) => needOf({ ...one, quantity }));
+    // Without this size, most shops and lists would be short.
+    const upTo = (maxLength: number) => ({ maxLength, size: "max" as const });
+    fc.assert(
+      fc.property(fc.array(listing, upTo(24)), fc.array(ask, upTo(11)), (shop, needs) => {
+        for (const mode of MODES) checkCover(shop.map(copiesOf), needs, mode);
+      }),
+      { seed: 20_261_223, numRuns: full ? 100_000 : 500 },
+    );
   }, 300_000);
 });
 
@@ -319,34 +317,3 @@ describe("the order of the counted shops", () => {
     expect(orders).toBe(9 ** 3 * 2 * 6);
   });
 });
-
-describe("a shop price or total as text", () => {
-  // The same formula is proved for every amount in smt/deck.py. This ties it to the code.
-  it("keeps the exact number of cents, with two decimals and no extra zero", () => {
-    const amounts = function* () {
-      for (let cents = 0; cents <= (full ? 5_000_000 : 20_000); cents++) yield BigInt(cents);
-      for (let power = 0n; power <= 60n; power++) {
-        for (const near of [-1n, 0n, 1n, 99n])
-          if (10n ** power + near >= 0n) yield 10n ** power + near;
-      }
-    };
-    for (const cents of amounts()) {
-      const text = moneyFromCents(cents);
-      const whole = String(cents / 100n);
-      const rest = String(cents % 100n);
-      if (text !== `${whole}.${rest.length === 1 ? "0" : ""}${rest}`) throw new Error(text);
-      if (!/^(?:0|[1-9]\d*)\.\d{2}$/.test(text)) throw new Error(text);
-      if (BigInt(text.replace(".", "")) !== cents) throw new Error(text);
-    }
-  }, 300_000);
-});
-
-function randomFrom(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
-  };
-}

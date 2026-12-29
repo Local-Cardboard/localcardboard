@@ -62,8 +62,7 @@ const KINDS: (Kind | undefined)[] = [
   ]),
 ];
 
-async function put(kind: Kind | undefined): Promise<string> {
-  const id = randomUUID();
+async function put(kind: Kind | undefined, id: string = randomUUID()): Promise<string> {
   if (kind) {
     await database.rows(sql`INSERT INTO deck_submission (id, claimed_at, recovered_at)
       SELECT ${id}, at, CASE WHEN ${kind.recovered} THEN at END
@@ -110,10 +109,7 @@ describe("a claim", () => {
         const attempt = submissionAttempt(() => database.db, id, { recovery });
         expect(await attempt.claim()).toBe("claimed");
         await database.rows(sql`TRUNCATE deck_submission`);
-        if (kind)
-          await database.rows(sql`INSERT INTO deck_submission (id, claimed_at, recovered_at)
-            SELECT ${id}, at, CASE WHEN ${kind.recovered} THEN at END
-            FROM (SELECT now() - ${kind.age}::interval AS at) AS old`);
+        await put(kind, id);
         await attempt.release();
         const [row] = after(kind, recovery ? "free recovery" : "free original");
         const left = await read(id);
@@ -152,7 +148,7 @@ describe("a deck check that Postgres fails", () => {
 
 describe("the sweep", () => {
   it("deletes expired rows and no others", async () => {
-    const ids = await Promise.all(KINDS.slice(1).map(put));
+    const ids = await Promise.all(KINDS.slice(1).map((kind) => put(kind)));
     expect(await sweepSubmissions(() => database.db, 3)).toBe(true);
     const kept = KINDS.slice(1).map((kind) => !kind!.expired);
     expect(await Promise.all(ids.map(async (id) => (await read(id)) !== undefined))).toEqual(kept);

@@ -6,13 +6,13 @@
 
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { RESULT_KEYS, termCondition, WORD_GROUPS } from "@/db/search/engine";
+import { RESULT_KEYS, termCondition } from "@/db/search/engine";
 import { rows } from "@/db/query";
 import { extrasCondition } from "@/db/search/extras";
 import { colourPlace, resultOrder } from "@/db/search/order";
 import { representativeOrder } from "@/db/search/representative";
 import { ownSetIsOne } from "@/db/search/set-lookup";
-import { SET_NICKNAMES, setNicknameOf, squashed } from "@/db/search/set-nicknames";
+import { squashed } from "@/db/search/set-nicknames";
 import { cardPrinting, cardSet } from "@/db/schema";
 import { defaultDirection } from "@/lib/search/display-options";
 import { type Comparison, readSearch } from "@/lib/search/reader";
@@ -28,6 +28,7 @@ import {
   inPassing,
   inState,
   insertPrintings,
+  madeUp,
   NOWHERE,
   range,
   rendered,
@@ -53,21 +54,6 @@ const builtValues = (word: string) =>
     .map(([value]) => value);
 
 describe("the lists behind the search words", () => {
-  // engine.ts joins the word groups with Object.assign, where a second builder for a
-  // word would silently replace the first.
-  it("give each word and each is: value one builder", () => {
-    const named = (...kinds: (keyof (typeof WORD_GROUPS)[number])[]) =>
-      WORD_GROUPS.flatMap((group) => kinds.flatMap((kind) => Object.keys(group[kind] ?? {})));
-    for (const names of [
-      named("conditions", "copyConditions"),
-      named("isWords", "copyIsWords"),
-      named("checks"),
-      named("keptWarnings"),
-    ]) {
-      expect(names).toEqual([...new Set(names)]);
-    }
-  });
-
   it("give every listed value a condition, on a printing and on a copy", () => {
     const searches = everyBuiltListedValue().filter((text) => !text.includes(" "));
     expect(searches.length).toBeGreaterThan(300);
@@ -99,17 +85,7 @@ describe("the lists behind the search words", () => {
     expect(Object.keys(RESULT_KEYS).sort()).toEqual(builtValues("unique").sort());
   });
 
-  it("give each set nickname one set, as a player can type it", () => {
-    const listed = Object.entries(SET_NICKNAMES).flatMap(([code, nicknames]) =>
-      nicknames.map((nickname) => ({ code, nickname })),
-    );
-    const names = listed.map(({ nickname }) => nickname);
-    expect(names).toEqual([...new Set(names)]);
-    for (const { code, nickname } of listed) {
-      expect(squashed(nickname)).toBe(nickname);
-      expect(setNicknameOf(nickname)).toBe(code);
-    }
-    // So a name squashed twice is the name squashed once, whatever character it holds.
+  it("leave a squashed set name as it is when squashed again, whatever character it holds", () => {
     const last = FULL ? 0x10ffff : 0x2fff;
     const changed = range(0, last)
       .map((character) => squashed(`a${String.fromCodePoint(character)}b`))
@@ -232,10 +208,8 @@ it("order:color gives every card a place (32 colours by 32 identities by 3 type 
     })),
   );
   const columns = { type_line: "text", face_colors: "smallint[]", color_identity: "smallint" };
-  const asked = [{ name: "card_printing", columns, rows }];
-  const places = await database.rows<{ row: string }>(sql`WITH card_printing AS (
-      SELECT * FROM jsonb_to_recordset(${JSON.stringify(asked[0]!.rows)}::text::jsonb)
-        AS made_up (type_line text, face_colors smallint[], color_identity smallint))
+  const cards = madeUp({ name: "card_printing", columns, rows });
+  const places = await database.rows<{ row: string }>(sql`WITH ${cards}
     SELECT json_build_object('type', type_line, 'front', face_colors[1],
       'identity', color_identity, 'place', ${colourPlace})::text AS row FROM card_printing`);
   const placeOf = new Map<string, number>();

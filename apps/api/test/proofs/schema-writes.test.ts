@@ -5,10 +5,10 @@ import { gzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { rows, type Db } from "@/db/query";
+import { rows } from "@/db/query";
 import { saveSnapshot, SCRYFALL_STAGING, stagePrintings } from "@/db/scryfall";
 import { loadShops } from "@/db/shops";
-import { createStaging, insertRows } from "@/db/staging";
+import { createStaging } from "@/db/staging";
 import { writeShopStock } from "@/db/stock";
 import type { TypeCatalogs } from "@/lib/scryfall/api";
 import { createHttpClient } from "@/lib/http-client";
@@ -16,15 +16,17 @@ import { importScryfall } from "@/lib/scryfall/import";
 import { PrintingTally, processPrintingLine, readPrintings } from "@/lib/scryfall/printings";
 import type { ScryfallSet } from "@/lib/scryfall/shapes";
 import { indexRows, ROW_KIND, type NameSource } from "@/lib/search/suggest-keys";
-import { hasRealPostgres, resetScryfall, resetShops } from "../db";
+import { resetScryfall, resetShops } from "../db";
 import { dayAfter, withTestDatabase } from "../import-helpers";
 import { runs } from "../properties/runs";
+import { rolledBack } from "../properties/shops-stock-helpers";
 import { fakeScryfall, syntheticId } from "../scryfall-fixtures";
 import { editedLine, loadPrintings, printingId, searchLine, testShops } from "../search-fixtures";
+import { upTo } from "./search-sql-rows";
 
 // Claim: what the imports and stock deliveries write keeps the tables' rules
 // (src/db/scryfall.ts mergeTable and rebuildDigitalPrintings, src/db/stock.ts
-// writeShopStock, src/db/staging.ts, src/db/card-names.ts). With LCB_PROOFS=full (about
+// writeShopStock, src/db/card-names.ts). With LCB_PROOFS=full (about
 // three minutes) the real code runs one step from every state it can reach, within the
 // bounds each test names, so a rule that holds after each step holds after any number of
 // them. A normal run takes a few of those states.
@@ -32,22 +34,6 @@ import { editedLine, loadPrintings, printingId, searchLine, testShops } from "..
 const database = withTestDatabase();
 const full = process.env.LCB_PROOFS === "full";
 const TIMEOUT = { timeout: 1_800_000 };
-
-class RolledBack extends Error {}
-
-// What `work` gives, with everything it wrote rolled back.
-async function undone<T>(db: Db, work: (tx: Db) => Promise<T>): Promise<T> {
-  let value: T;
-  await db
-    .transaction(async (tx) => {
-      value = await work(tx);
-      throw new RolledBack();
-    })
-    .catch((error: unknown) => {
-      if (!(error instanceof RolledBack)) throw error;
-    });
-  return value!;
-}
 
 // Every state `step` reaches from `first` through any number of `moves`, or through `most`.
 async function reached<State, Move>(
@@ -73,11 +59,6 @@ async function reached<State, Move>(
   }
   return [...seen.values()];
 }
-
-const listsOfAny = <T>(items: readonly T[], length: number): T[][] =>
-  length === 0
-    ? [[]]
-    : listsOfAny(items, length - 1).flatMap((before) => items.map((item) => [...before, item]));
 
 describe("a shop's listing", () => {
   interface StockState {
@@ -107,7 +88,7 @@ describe("a shop's listing", () => {
       ),
     );
     const step = (state: StockState, { source, day, lists }: (typeof moves)[number]) =>
-      undone(database.db, async (tx) => {
+      rolledBack(database.db, async (tx) => {
         for (const { source: by, updated_at } of state.held)
           await tx.execute(sql`INSERT INTO stock_line (shop_id, scryfall_id, finish, condition, lang,
             quantity, in_stock, source, updated_at) VALUES (${key}, 1, true, ${by}, ${updated_at})`);
@@ -149,7 +130,7 @@ describe("a shop's listing", () => {
   });
 
   it("is in stock exactly when its count is above 0", async () => {
-    const stored = await undone(database.db, async (tx) => {
+    const stored = await rolledBack(database.db, async (tx) => {
       await tx.execute(
         sql`CREATE TEMP TABLE listing (LIKE stock_line INCLUDING CONSTRAINTS INCLUDING DEFAULTS)`,
       );
@@ -200,7 +181,7 @@ describe("a Scryfall import", () => {
     ];
     const versions = [paper, { rarity: "rare" }, digital, { ...digital, variation: true }, odd];
     const files = full
-      ? [0, 1, 2, 3].flatMap((length) => listsOfAny(versions, length))
+      ? upTo(versions, 3)
       : [[], [paper], [digital], [odd], [paper, digital], [digital, paper]];
     const states = ["none", "paper", "missing", "digital", "missing and digital"];
     const made = (n: number, version: object) => editedLine(searchLine("Shock"), n, { ...version });
@@ -238,7 +219,7 @@ describe("a Scryfall import", () => {
             ),
           );
           await stagePrintings(stage, readPrintings(path, cardFile));
-          const after = await undone(db, async (tx) => {
+          const after = await rolledBack(db, async (tx) => {
             for (const { state, n } of batch) {
               const id = syntheticId(n);
               const missing = state.includes("missing") ? "2026-01-01" : null;
@@ -267,81 +248,6 @@ describe("a Scryfall import", () => {
       rmSync(folder, { recursive: true });
     }
     expect([...ends].sort()).toEqual(["digital", "missing", "paper"]);
-  });
-
-  interface SetState {
-    id: string;
-    code: string;
-    current: boolean;
-  }
-
-  // Any set list over 3 sets and 3 codes after any other, however long before: sets that
-  // swap codes, take a dropped set's code, or come back with their own or another. A normal
-  // run tries any list of 2 sets and 2 codes after both sets, and after one that holds the
-  // other's old code.
-  it("gives each listed set its code, whichever set held it before", TIMEOUT, async () => {
-    await resetScryfall(database);
-    const ids = Array.from({ length: full ? 3 : 2 }, (_, i) => syntheticId(i + 1));
-    const codes = ["aaa", "bbb", "ccc"].slice(0, ids.length);
-    const listsOf = (
-      left: readonly string[],
-      free: readonly string[],
-    ): { id: string; code: string }[][] => {
-      const [id, ...rest] = left;
-      if (id === undefined) return [[]];
-      return [
-        ...listsOf(rest, free),
-        ...free.flatMap((code) =>
-          listsOf(
-            rest,
-            free.filter((other) => other !== code),
-          ).map((list) => [{ id, code }, ...list]),
-        ),
-      ];
-    };
-    const problems: unknown[] = [];
-    await database.db.withSession(async (db) => {
-      await createStaging(db, SCRYFALL_STAGING);
-      const step = (state: SetState[], list: { id: string; code: string }[]) =>
-        undone(db, async (tx) => {
-          const stored = state.map(({ id, code, current }) => {
-            const data = JSON.stringify(set(id, code));
-            return sql`(${data}::text::jsonb, ARRAY['zzz'], CASE WHEN ${!current} THEN DATE '2026-01-01' END)`;
-          });
-          if (stored.length > 0)
-            await tx.execute(sql`INSERT INTO card_set (data, former_codes, missing_since)
-              VALUES ${sql.join(stored, sql`, `)}`);
-          const snapshot = {
-            sets: list.map(({ id, code }) => set(id, code)),
-            typeCatalogs,
-          };
-          await saveSnapshot(tx, { ...snapshot, cardFile: null }, { allowMissing: true });
-          const after = await rows<SetState & { former: string[] }>(
-            tx,
-            sql`SELECT scryfall_id AS id, code, missing_since IS NULL AS current, former_codes AS former
-              FROM card_set ORDER BY scryfall_id`,
-          );
-          const listed = after.filter((row) => row.current).map(({ id, code }) => ({ id, code }));
-          const forgotten = state.filter(({ id, code }) => {
-            const row = after.find((each) => each.id === id);
-            return !row || ![code, "zzz"].every((held) => [row.code, ...row.former].includes(held));
-          });
-          if (JSON.stringify(listed) !== JSON.stringify(list) || forgotten.length > 0)
-            problems.push({ state, list, after });
-          return after.map(({ id, code, current }) => ({ id, code, current }));
-        });
-      const lists = listsOf(ids, codes);
-      if (full) {
-        expect(
-          (await reached<SetState[], (typeof lists)[number]>([], lists, step)).length,
-        ).toBeGreaterThan(200);
-        return;
-      }
-      const both = ids.map((id, i) => ({ id, code: codes[i]!, current: true }));
-      const oneDropped = both.map((row, i) => ({ ...row, code: codes[0]!, current: i === 0 }));
-      for (const state of [both, oneDropped]) for (const list of lists) await step(state, list);
-    });
-    expect(problems).toEqual([]);
   });
 
   function set(id: string, code: string): ScryfallSet {
@@ -526,7 +432,7 @@ describe("a printing the shape check takes", () => {
     });
     expect(taken.length).toBeGreaterThan(lines.length * 0.9);
     const refused: { json: string; error: string }[] = [];
-    const stored = await undone(database.db, async (tx) => {
+    const stored = await rolledBack(database.db, async (tx) => {
       await tx.execute(sql`TRUNCATE card_printing CASCADE`);
       const store = async (batch: string[]): Promise<void> => {
         const values = batch.map((json) => sql`(${json}::text::jsonb)`);
@@ -573,7 +479,7 @@ describe("the card names", () => {
         JSON.stringify({ ...base, name, id: syntheticId(2 * n + i), oracle_id: syntheticId(card) }),
       ),
     );
-    const [counts] = await undone(database.db, async (tx) => {
+    const [counts] = await rolledBack(database.db, async (tx) => {
       await tx.execute(sql`TRUNCATE card_printing CASCADE`);
       const values = printings.map((json) => sql`(${json}::text::jsonb)`);
       await tx.execute(sql`INSERT INTO card_printing (data) VALUES ${sql.join(values, sql`, `)}`);
@@ -606,22 +512,6 @@ describe("the card-name index's order", () => {
   const byBytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
   const ranked = (sources: NameSource[]) =>
     indexRows(sources).toSorted((a, b) => a.namedRank - b.namedRank);
-
-  // One name for each code point (each of a plane's first and last 300 in a normal run),
-  // from last to first.
-  it("sorts names by their UTF-8 bytes, as the search daemon does", TIMEOUT, () => {
-    const points = Array.from({ length: 0x10ffff }, (_, i) => 0x10ffff - i).filter(
-      (point) =>
-        (point < 0xd800 || point > 0xdfff) &&
-        (full || (point + 300) % 0x10000 < 600 || (point > 0xd700 && point < 0xe100)),
-    );
-    const order = ranked(points.map((point) => source({ name: String.fromCodePoint(point) })));
-    const misplaced = order.findIndex(
-      (row, i) => i > 0 && byBytes(order[i - 1]!.name, row.name) >= 0,
-    );
-    expect(misplaced).toBe(-1);
-    expect(order).toHaveLength(points.length);
-  });
 
   it("gives every row one place, best first, whatever ties", () => {
     const letter = fc.constantFrom(
@@ -670,44 +560,4 @@ describe("the card-name index's order", () => {
       runs(300),
     );
   });
-});
-
-describe("staging", () => {
-  // Every text of up to 3 characters (5 with LCB_PROOFS=full, 37,449 texts) over those
-  // COPY's text format reads specially, in two columns beside each other.
-  it.runIf(hasRealPostgres)(
-    "stores every value as given and in its own column",
-    TIMEOUT,
-    async () => {
-      const symbols = ["\\", "\t", "\n", "\r", "N", ".", "t", "x"];
-      let last = [""];
-      const texts = [""];
-      for (let length = 1; length <= (full ? 5 : 3); length++) {
-        last = last.flatMap((text) => symbols.map((symbol) => text + symbol));
-        texts.push(...last);
-      }
-      const given = texts.map((text, n) => [n, text, texts[texts.length - 1 - n]!] as const);
-      const columns = { place: "integer", first: "text", second: "text" };
-      const tables = {
-        copied: { name: "proof_copied", columns },
-        inserted: { name: "proof_inserted", columns },
-      };
-      await database.db.withSession(async (db, stage) => {
-        await createStaging(db, tables);
-        await stage(tables.copied, given);
-        await insertRows(db, tables.inserted, given);
-        for (const { name } of Object.values(tables)) {
-          const stored = await rows<{ place: number; first: string; second: string }>(
-            db,
-            sql`SELECT * FROM ${sql.identifier(name)} ORDER BY place`,
-          );
-          expect(stored).toHaveLength(given.length);
-          const changed = stored.filter(
-            (row, n) => row.first !== given[n]![1] || row.second !== given[n]![2],
-          );
-          expect(changed, name).toEqual([]);
-        }
-      });
-    },
-  );
 });

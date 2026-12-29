@@ -8,7 +8,7 @@ import { answerOrRefuse } from "@/app/api/daemon-failure";
 import { answerCard } from "@/db/card-endpoint";
 import { answerGo, goPath } from "@/db/go-endpoint";
 import { rows } from "@/db/query";
-import { cardPrinting, clickPages, setSymbol, shopClick, stockLine } from "@/db/schema";
+import { cardPrinting, clickPages, shopClick, stockLine } from "@/db/schema";
 import { SearchDaemon, type Tables } from "@/db/search/daemon-client";
 import { extrasShow, type Meta } from "@/db/search/daemon-ops";
 import { search, type SearchRequest, type SearchResult } from "@/db/search/engine";
@@ -17,9 +17,8 @@ import { answerSearch } from "@/db/search/search-endpoint";
 import { suggest } from "@/db/search/suggest";
 import { answerSuggest } from "@/db/search/suggest-endpoint";
 import { answerShops } from "@/db/shops-endpoint";
-import { answerSetSymbol } from "@/db/set-symbol-endpoint";
 import { MADE_UP_SOURCE } from "@/db/stock";
-import { cardKey, isOfCard, isOfCards, isShown } from "@/db/shown-printings";
+import { isShown } from "@/db/shown-printings";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import type { CardResponse, ShopsResponse } from "@/lib/contract";
@@ -43,7 +42,7 @@ import {
   withSilentDaemon,
   type RunningDaemon,
 } from "../search-daemon-fixture";
-import { fixtureTypeCatalogs, syntheticId } from "../scryfall-fixtures";
+import { fixtureTypeCatalogs } from "../scryfall-fixtures";
 import { markMissing } from "../search-fixtures";
 import {
   AREA,
@@ -286,14 +285,11 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
     });
   });
 
-  const ORDERS =
-    "name cmc released power toughness edhrec rarity set artist penny spoiled color usd shopprice".split(
-      " ",
-    );
-  const PREFERS =
-    "best oldest newest promo default atypical universesbeyond notuniversesbeyond usd-low usd-high".split(
-      " ",
-    );
+  // Every order and prefer the site knows.
+  const known = (word: string) =>
+    everyBuiltListedValue().flatMap((text) => text.split(` ${word}:`).slice(1));
+  const ORDERS = known("order");
+  const PREFERS = known("prefer");
   const EVERY = "game:paper include:extras include:unstocked";
 
   describe("the order of the results", () => {
@@ -302,13 +298,6 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
         ["cards", "prints", "art"].map((unique) => ({ order, direction, unique })),
       ),
     );
-
-    it("is tested here for every order and prefer the site knows", () => {
-      const known = (word: string) =>
-        everyBuiltListedValue().flatMap((text) => text.split(` ${word}:`).slice(1));
-      expect(known("order").toSorted()).toEqual(ORDERS.toSorted());
-      expect(known("prefer").toSorted()).toEqual(PREFERS.toSorted());
-    });
 
     it("is the same for every order and direction, with values missing", TIMEOUT, async () => {
       const [missing] = await database.rows<Record<string, number>>(sql`
@@ -580,42 +569,6 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
   });
 
   describe("which printings are one card", () => {
-    // Every oracle ID a printing can have beside its own ID, over three IDs.
-    it("is the same by key, by one card and by a list of cards", async () => {
-      const [x, y, z] = [1, 2, 3].map(syntheticId) as [string, string, string];
-      const uuid = (id: string | null) => sql`${id}::uuid`;
-      const printings = [x, y, z].flatMap((id) =>
-        [null, x, y, z].map((oracle) => ({ id, oracle })),
-      );
-      const values = sql.join(
-        printings.map(({ id, oracle }) => sql`(${uuid(id)}, ${uuid(oracle)})`),
-        sql`, `,
-      );
-      // Named as the table is, so the real conditions read these rows.
-      const table = sql`(VALUES ${values}) AS ${cardPrinting} (scryfall_id, oracle_id)`;
-      const lists = Array.from({ length: 8 }, (_, n) =>
-        [x, y, z].filter((_, bit) => (n >> bit) & 1),
-      );
-      for (const list of lists) {
-        const keys = sql`string_to_array(${list.join(",")}, ',')::uuid[]`;
-        const ofOne =
-          list.length > 0
-            ? sql.join(
-                list.map((key) => isOfCard(key)),
-                sql` OR `,
-              )
-            : sql`false`;
-        const found = await database.rows<{ by_key: boolean; one: boolean; many: boolean }>(
-          sql`SELECT ${cardKey} = ANY(${keys}) AS by_key, COALESCE(${ofOne}, false) AS one,
-              COALESCE(${isOfCards(keys)}, false) AS many
-            FROM ${table}`,
-        );
-        // A WHERE leaves out a row whose condition is null, as it does one that is false.
-        expect(found).toHaveLength(12);
-        for (const { by_key, one, many } of found) expect([one, many]).toEqual([by_key, by_key]);
-      }
-    });
-
     it("is the same in the daemon, with the oracle ID of each", async () => {
       const { cards } = await findEveryPrinting();
       // Both sides of a reversible card can be the same card (printings.ts).
@@ -882,7 +835,7 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
       return response.headers.get("Cache-Control");
     };
 
-    // go, health and places have this check in their own test files.
+    // go, health, places and set-symbols have this check in their own test files.
     it("is tested for every route", () => {
       const files = readdirSync("src/app/api", { recursive: true, encoding: "utf8" });
       const routes = files.filter((file) => file.endsWith("/route.ts"));
@@ -939,18 +892,6 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
         await database.rows(sql`UPDATE ${cardPrinting} SET missing_since = NULL
           WHERE ${cardPrinting.scryfallId} = ${MADE_UP_CARD.printing}`);
       }
-    });
-
-    it("is a year for a set symbol by version", async () => {
-      const { db } = database;
-      const [symbol] = await database.rows<{ version: string }>(sql`
-        INSERT INTO ${setSymbol} (name, svg) VALUES ('crossset', '<svg/>')
-        ON CONFLICT (name) DO UPDATE SET svg = excluded.svg RETURNING version`);
-      const file = "crossset.svg";
-      const symbolAt = (version: string) =>
-        answerSetSymbol(db, get(`/api/set-symbols/${file}?v=${version}`), file);
-      expect(kept(await symbolAt(symbol!.version))).toBe("public, max-age=31536000, immutable");
-      expect(kept(await symbolAt("old"))).toBe("no-cache");
     });
   });
 

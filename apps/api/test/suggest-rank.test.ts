@@ -8,7 +8,6 @@ import {
   NOT_WITHIN,
 } from "@/lib/search/suggest-distance";
 import { ROW_KIND, type RowKind } from "@/lib/search/suggest-keys";
-import { planOf } from "@/lib/search/suggest-plan";
 import {
   rank,
   TIER,
@@ -17,6 +16,7 @@ import {
   type Candidates,
   type NameRow,
 } from "@/lib/search/suggest-rank";
+import { NONE, planFor } from "./suggest-lists";
 
 // The ranker on hand-made lists, with no database. Postgres and the search daemon fetch
 // these lists, and both rank them with these steps.
@@ -44,28 +44,6 @@ function nameRow(
     gameChanger: false,
     wordCount: nameAsSpaced(face).split(" ").length,
   };
-}
-
-const NONE: Candidates = {
-  exact: [],
-  prefix: [],
-  sharedFaces: [],
-  theStripped: [],
-  spacedPrefix: false,
-  acronyms: [],
-  words: [],
-  infix: [],
-  pool: [],
-};
-
-function planFor(text: string) {
-  return planOf({
-    typedFolded: foldName(text),
-    typedSpaced: nameAsSpaced(text),
-    readWords: nameAsSpaced(text).split(" ").filter(Boolean),
-    markedWords: [],
-    joinedByOr: false,
-  });
 }
 
 const listed = (ranked: ReturnType<typeof rank>) =>

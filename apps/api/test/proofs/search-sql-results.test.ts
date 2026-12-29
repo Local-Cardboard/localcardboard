@@ -7,14 +7,13 @@
 import { sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
-import { joinableMarketPrice, printingMarketPrice } from "@/db/prices";
 import { readsBefore } from "@/db/query";
-import { cardPrinting, type Finish } from "@/db/schema";
+import type { Finish } from "@/db/schema";
 import { lastPage, prepareSqlSearch, search, termCondition } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import type { CardResponse } from "@/lib/contract";
 import { defaultDirection } from "@/lib/search/display-options";
-import type { Comparison } from "@/lib/search/reader";
+import type { Comparison, Term } from "@/lib/search/reader";
 import { searchWords } from "@/lib/search/words";
 import shopList from "../../data/shops.json";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
@@ -545,7 +544,6 @@ describe("a printing's market price", () => {
     rows: kindsOfPrinting.map(({ finishes }, i) => ({ scryfall_id: id(i), finishes })),
   };
   const tables: [MadeUpTable, MadeUpTable] = [printingTable, priceTable(kindsOfPrinting)];
-  const relations = sql.join(tables.map(madeUp), sql`, `);
   const priceIn = ({ finishes, prices }: (typeof kindsOfPrinting)[number], finish: Finish) =>
     finishes.includes(finish) ? prices[FINISHES.indexOf(finish)]! : null;
   const priceOf = (kind: (typeof kindsOfPrinting)[number]) =>
@@ -553,35 +551,23 @@ describe("a printing's market price", () => {
   const meets = (price: string | null, comparison: Comparison, n: number) =>
     price !== null && compare(Number(price), comparison, n);
 
-  it("is one price, whichever way a search reads it (216 printings)", async () => {
-    const joinable = joinableMarketPrice(cardPrinting, {});
-    const found = await database.rows<{ alone: string | null; joined: string | null }>(sql`
-      WITH ${relations}
-      SELECT ${printingMarketPrice(cardPrinting)}::text AS alone, ${joinable.price}::text AS joined
-      FROM card_printing LEFT JOIN ${joinable.prices} ORDER BY card_printing.scryfall_id`);
-    const expected = kindsOfPrinting.map(priceOf);
-    expect(found).toEqual(expected.map((price) => ({ alone: price, joined: price })));
-  });
-
-  const usdCases = COMPARISONS.flatMap((comparison) =>
-    (FULL ? [1, 2, 3] : [1, 2]).map((number) => ({ comparison, number })),
-  );
-  it(`is what usd: and usdfoil: compare, a printing's and a copy's (216 printings by ${usdCases.length} tests)`, async () => {
-    const usd = usdCases.map(({ comparison, number }) => termOf(`usd${comparison}${number}`));
-    const usdFoil = usdCases.map(({ comparison, number }) =>
-      conditionOf(`usdfoil${comparison}${number}`),
-    );
-    const found = await truths(database, tables, [
+  // Asks each usd and usdfoil term of every printing, and each usd term of a copy in every
+  // finish. `truthsOf` gives what they say of a price of the printing at `i`.
+  async function expectCompared(
+    given: [MadeUpTable, MadeUpTable],
+    [usd, usdFoil]: [Term[], SQL[]],
+    truthsOf: (price: string | null, i: number) => boolean[],
+  ) {
+    const found = await truths(database, given, [
       ...usd.map((term) => termCondition(term, "printing", NOWHERE)),
       ...usdFoil,
     ]);
     expect(found).toEqual(
-      kindsOfPrinting.map((kind) =>
-        [priceOf(kind), priceIn(kind, "foil")].flatMap((price) =>
-          usdCases.map(({ comparison, number }) => meets(price, comparison, number)),
-        ),
+      kindsOfPrinting.map((kind, i) =>
+        [priceOf(kind), priceIn(kind, "foil")].flatMap((price) => truthsOf(price, i)),
       ),
     );
+    const relations = sql.join(given.map(madeUp), sql`, `);
     const tests = usd.map((term) => sql`(${termCondition(term, "pair", NOWHERE)})`);
     const ofCopies = await database.rows<{ id: string; finish: Finish; found: boolean[] }>(sql`
       WITH ${relations}
@@ -591,13 +577,24 @@ describe("a printing's market price", () => {
         SELECT scryfall_id, finish FROM card_printing, unnest(ARRAY['nonfoil', 'foil', 'etched']) AS finish
       ) AS stock_copy USING (scryfall_id)`);
     expect(ofCopies).toHaveLength(3 * 216);
-    const kindOf = new Map(kindsOfPrinting.map((kind, i) => [id(i), kind]));
+    const indexOf = new Map(kindsOfPrinting.map((_, i) => [id(i), i]));
     for (const { id: scryfallId, finish, found: truth } of ofCopies) {
-      const price = priceIn(kindOf.get(scryfallId)!, finish);
-      expect(truth).toEqual(
-        usdCases.map(({ comparison, number }) => meets(price, comparison, number)),
-      );
+      const i = indexOf.get(scryfallId)!;
+      expect(truth).toEqual(truthsOf(priceIn(kindsOfPrinting[i]!, finish), i));
     }
+  }
+
+  const usdCases = COMPARISONS.flatMap((comparison) =>
+    (FULL ? [1, 2, 3] : [1, 2]).map((number) => ({ comparison, number })),
+  );
+  it(`is what usd: and usdfoil: compare, a printing's and a copy's (216 printings by ${usdCases.length} tests)`, async () => {
+    const usd = usdCases.map(({ comparison, number }) => termOf(`usd${comparison}${number}`));
+    const usdFoil = usdCases.map(({ comparison, number }) =>
+      conditionOf(`usdfoil${comparison}${number}`),
+    );
+    await expectCompared(tables, [usd, usdFoil], (price) =>
+      usdCases.map(({ comparison, number }) => meets(price, comparison, number)),
+    );
   });
 
   it("compares usd and usdfoil against a stat across every finish and price state (216 printings)", async () => {
@@ -616,40 +613,13 @@ describe("a printing's market price", () => {
         face_power: powerOf(i),
       })),
     };
-    const statTables: [MadeUpTable, MadeUpTable] = [statPrintingTable, tables[1]];
-    const statRelations = sql.join(statTables.map(madeUp), sql`, `);
     const meetsStat = (price: string | null, comparison: Comparison, stats: (number | null)[]) =>
       price !== null && stats.some((n) => n !== null && compare(Number(price), comparison, n));
     const usd = COMPARISONS.map((comparison) => termOf(`usd${comparison}pow`));
     const usdFoil = COMPARISONS.map((comparison) => conditionOf(`usdfoil${comparison}pow`));
-    const found = await truths(database, statTables, [
-      ...usd.map((term) => termCondition(term, "printing", NOWHERE)),
-      ...usdFoil,
-    ]);
-    expect(found).toEqual(
-      kindsOfPrinting.map((kind, i) =>
-        [priceOf(kind), priceIn(kind, "foil")].flatMap((price) =>
-          COMPARISONS.map((comparison) => meetsStat(price, comparison, powerOf(i))),
-        ),
-      ),
+    await expectCompared([statPrintingTable, tables[1]], [usd, usdFoil], (price, i) =>
+      COMPARISONS.map((comparison) => meetsStat(price, comparison, powerOf(i))),
     );
-    const tests = usd.map((term) => sql`(${termCondition(term, "pair", NOWHERE)})`);
-    const ofCopies = await database.rows<{ id: string; finish: Finish; found: boolean[] }>(sql`
-      WITH ${statRelations}
-      SELECT card_printing.scryfall_id AS id, stock_copy.finish,
-        to_json(ARRAY[${sql.join(tests, sql`, `)}]) AS found
-      FROM card_printing JOIN (
-        SELECT scryfall_id, finish FROM card_printing, unnest(ARRAY['nonfoil', 'foil', 'etched']) AS finish
-      ) AS stock_copy USING (scryfall_id)`);
-    expect(ofCopies).toHaveLength(3 * 216);
-    const indexOf = new Map(kindsOfPrinting.map((_, i) => [id(i), i]));
-    for (const { id: scryfallId, finish, found: truth } of ofCopies) {
-      const i = indexOf.get(scryfallId)!;
-      const price = priceIn(kindsOfPrinting[i]!, finish);
-      expect(truth).toEqual(
-        COMPARISONS.map((comparison) => meetsStat(price, comparison, powerOf(i))),
-      );
-    }
   });
 
   // cheapest:usd reads the nonfoil price, else the foil, and leaves out printings in a

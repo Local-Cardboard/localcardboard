@@ -10,7 +10,7 @@ import { errorMessage } from "@/lib/error-message";
 import { hasRealPostgres, resetScryfall, resetShops } from "../db";
 import { testShop } from "../fixtures";
 import { withTestDatabase } from "../import-helpers";
-import { loadPrintings, printingId, searchLine } from "../search-fixtures";
+import { loadPrintings, printingId, searchLine, stockLine as lineOf } from "../search-fixtures";
 
 // Claim: what a shop has on sale follows from the deliveries it was sent, whatever order
 // they were written in. A listing is on sale when the latest delivery to list it is also
@@ -51,15 +51,7 @@ async function addShops(count: number): Promise<void> {
 }
 
 const stockLine = (changes: Partial<Record<keyof ShopStockLine | "quantity", unknown>> = {}) =>
-  ({
-    scryfallId: printings[0],
-    finish: "nonfoil",
-    condition: "near_mint",
-    lang: "en",
-    shopPrice: "1.00",
-    quantity: 1,
-    ...changes,
-  }) as ShopStockLine;
+  lineOf(printings[0], changes);
 
 // A delivery lists some of two listings, 0 and 1. The second differs from the first in one
 // part of what tells listings apart: its printing, finish, condition or language.

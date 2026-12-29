@@ -16,8 +16,8 @@ apps/api/test/proofs/schema-writes.test.ts and searchd's db::proofs run the same
 code.
 
 Run: $Z3PY schema.py, which prints `proved <claim>` a line and exits 1 if a claim fails or a
-broken version passes. With --code it also compares the comparator here with the real one on
-random names, which needs Node.
+broken version passes. It also compares the comparator here with the real one on random names,
+which needs Node.
 """
 
 import json
@@ -297,6 +297,5 @@ def compare_with_code():
     print(f"the code agrees on {places} places in {len(lists)} lists")
 
 
-if "--code" in sys.argv:
-    compare_with_code()
+compare_with_code()
 sys.exit(failed)

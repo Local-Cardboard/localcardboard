@@ -1,11 +1,11 @@
 import type { SQL } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
 import { vi } from "vitest";
 import type { Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
+import { statementLimitMs } from "./deck-explore";
 import { turns } from "./every-order";
 import { endReads, LINK } from "./pr1167-submissions-posts";
 
@@ -13,7 +13,6 @@ import { endReads, LINK } from "./pr1167-submissions-posts";
 
 const LINE = Symbol.for("localcardboard.deckRequests");
 const globals = globalThis as unknown as Record<symbol, unknown>;
-const dialect = new PgDialect();
 
 // A line served less often than every 200 ms counts as stalled.
 const TURN_MS = 190;
@@ -71,8 +70,7 @@ export async function timeLeft({
   const queue = deckLine();
   const limits: number[] = [];
   const execute = (query: SQL) => {
-    const { params } = dialect.sqlToQuery(query);
-    limits.push(params.find((param) => typeof param === "number")!);
+    limits.push(statementLimitMs(query));
     return new Promise(() => {});
   };
   const transaction = (work: (tx: Db) => Promise<unknown>) => work({ execute } as unknown as Db);
