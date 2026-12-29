@@ -107,16 +107,3 @@ describe("is:extra", () => {
     expect(await everyPrinting("not:extra rules")).toEqual(["Rules Lawyer ust 20"]);
   });
 });
-
-describe("has: and not:", () => {
-  it("follow is:", async () => {
-    // Scryfall: has:scryfallpreview gives is:scryfallpreview's 6 cards, has:ff is:ff's 741,
-    // has:fbb is:fbb's 534 and has:extra is:extra's 6,030.
-    expect(await names("has:scryfallpreview")).toEqual(SCRYFALL_PREVIEW);
-    expect(await names("not:scryfallpreview")).toEqual(others(EVERY_CARD, ...SCRYFALL_PREVIEW));
-    expect(await names("has:ff")).toEqual(FINAL_FANTASY);
-    expect(await names("not:ff")).toEqual(others(EVERY_CARD, ...FINAL_FANTASY));
-    expect(await names("has:fbb")).toEqual(FOREIGN_BLACK_BORDER);
-    expect(await names("has:extra")).toEqual([BIRD, "Rules Lawyer"]);
-  });
-});

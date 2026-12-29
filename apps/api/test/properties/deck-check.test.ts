@@ -113,7 +113,7 @@ describe.runIf(hasRealPostgres)("a deck check while shops and their stock change
         shop,
         source: "test",
         arrivedAt: new Date(++arrival),
-        lines: [stockLine({ scryfallId: printingId("Shock"), quantity: copies })],
+        lines: [stockLine(printingId("Shock"), { quantity: copies })],
       });
     });
 

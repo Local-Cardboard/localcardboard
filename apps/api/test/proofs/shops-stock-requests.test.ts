@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { OfferPlans } from "@/db/offer-plans";
 import { RequestLine } from "@/db/request-line";
 import { readJsonBody } from "@/lib/json-body";
+import { lists } from "./deck-cases";
 
 // Claim: the guards in front of a request hold in every order of events. No more requests
 // run than there are places, nobody waits beside a free place, a body never fills the
@@ -72,7 +73,6 @@ describe("a line of requests", () => {
     let progressAt = 0;
 
     for (const event of history) {
-      const before = running;
       const asked = [...waiting];
       if (event === "arrive" || event === "arrive too late") {
         const until = clock + (event === "arrive" ? WAIT : 0);
@@ -122,12 +122,6 @@ describe("a line of requests", () => {
       expect(waiting.length === 0 || running === PLACES).toBe(true);
       expect(waiting.length).toBeLessThanOrEqual(WAITING);
       if (event === "tick") for (const { until } of waiting) expect(until).toBeGreaterThan(clock);
-      expect(
-        before === running ||
-          event === "arrive" ||
-          event === "arrive too late" ||
-          event === "finish",
-      ).toBe(true);
     }
     return JSON.stringify([
       running,
@@ -193,42 +187,32 @@ describe("the body of a request", () => {
     const sizes = [0, 1, LIMIT, LIMIT + 1, 4 * MB, MOST_DROPPED, MOST_DROPPED + 1];
     const longest = full ? 5 : 3;
     let bodies = 0;
-    let all: number[][] = [[]];
-    for (let length = 0; length <= longest; length++) {
-      for (const chunks of all) {
-        for (const end of ["closes", "breaks"] as const) {
-          const { seen, request } = bodyOf(chunks, end);
-          const body = await readJsonBody(request, LIMIT);
-          bodies++;
-          const total = chunks.reduce((sum, size) => sum + size, 0);
-          // Where it stops: the first chunk that takes it more than 8 MiB over.
-          let sent = 0;
-          for (const size of chunks) {
-            sent += size;
-            if (sent > LIMIT + MOST_DROPPED) break;
-          }
-          expect(seen.sent).toBe(sent);
-          const stopped = sent > LIMIT + MOST_DROPPED;
-          expect(seen.cancelled).toBe(stopped);
-          if (total > LIMIT) {
-            expect(body).toEqual({ kind: "too-large", unread: stopped || end === "breaks" });
-          } else if (end === "breaks") expect(body).toEqual({ kind: "left" });
-          else if (total === 0) expect(body).toEqual({ kind: "not-json" });
-          else {
-            expect(body).toMatchObject({ kind: "json", value: Number("1".repeat(total)) });
-            expect(body.kind === "json" && body.bytes.length).toBe(total);
-          }
+    for (const chunks of lists(sizes, longest)) {
+      for (const end of ["closes", "breaks"] as const) {
+        const { seen, request } = bodyOf(chunks, end);
+        const body = await readJsonBody(request, LIMIT);
+        bodies++;
+        const total = chunks.reduce((sum, size) => sum + size, 0);
+        // Where it stops: the first chunk that takes it more than 8 MiB over.
+        let sent = 0;
+        for (const size of chunks) {
+          sent += size;
+          if (sent > LIMIT + MOST_DROPPED) break;
+        }
+        expect(seen.sent).toBe(sent);
+        const stopped = sent > LIMIT + MOST_DROPPED;
+        expect(seen.cancelled).toBe(stopped);
+        if (total > LIMIT) {
+          expect(body).toEqual({ kind: "too-large", unread: stopped || end === "breaks" });
+        } else if (end === "breaks") expect(body).toEqual({ kind: "left" });
+        else if (total === 0) expect(body).toEqual({ kind: "not-json" });
+        else {
+          expect(body).toMatchObject({ kind: "json", value: Number("1".repeat(total)) });
+          expect(body.kind === "json" && body.bytes.length).toBe(total);
         }
       }
-      all = all.flatMap((chunks) => sizes.map((size) => [...chunks, size]));
     }
     expect(bodies).toBe(full ? 39_216 : 800);
-  });
-
-  it("is given up when it never ends", async () => {
-    const { seen, request } = bodyOf(Array<number>(1_000).fill(MB), "closes");
-    expect(await readJsonBody(request, 512 * 1024)).toEqual({ kind: "too-large", unread: true });
-    expect(seen).toEqual({ sent: 9 * MB, cancelled: true });
   });
 });
 

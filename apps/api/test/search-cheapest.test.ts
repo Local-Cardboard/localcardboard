@@ -126,11 +126,7 @@ describe("prefer:usd-low and prefer:usd-high", () => {
 // matches. So a card whose cheapest printing doesn't match, or with no market price
 // at all, isn't found, and the one printing shown is that one.
 describe("cheapest:usd", () => {
-  const uniquePrints = async (text: string) =>
-    (await find(`!"Lightning Bolt" ${text} unique:prints`)).cards
-      .filter((card) => card.name === "Lightning Bolt")
-      .map((card) => `${card.printing.setCode} ${card.printing.collectorNumber}`)
-      .sort();
+  const uniquePrints = async (text: string) => (await shownBolt(`${text} unique:prints`)).sort();
 
   it("finds each card's cheapest printing, whatever prefer: says", async () => {
     await loadPrices(database, [price(lea, "nonfoil", "630.00"), price(m11Id, "nonfoil", "1.04")]);

@@ -16,7 +16,7 @@ import { createHttpClient } from "@/lib/http-client";
 import { acronymsOf } from "@/lib/search/suggest-keys";
 import type { Suggestion, SuggestResponse } from "@/lib/search/suggest-types";
 import { API_ROOT, apiBin } from "./api-paths";
-import { loadGoldenList } from "./suggest-eval";
+import { loadList } from "./suggest-eval";
 
 const PORT = 3170;
 const SITE = `http://127.0.0.1:${PORT}`;
@@ -79,7 +79,7 @@ function startsOf(name: string): string[] {
 }
 
 async function benchTexts(db: Db): Promise<{ texts: BenchText[]; golden: number }> {
-  const golden = [...new Set((await loadGoldenList()).map(({ text }) => text))];
+  const golden = [...new Set((await loadList("golden")).map(({ text }) => text))];
   const best = await rows<{ name: string }>(
     db,
     sql`SELECT ${cardName.name} AS name FROM ${cardName} GROUP BY ${cardName.name}

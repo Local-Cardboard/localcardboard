@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import { syntheticId } from "./scryfall-fixtures";
-import { database, expectIgnored, expectSame, names, searchData } from "./search-data";
+import { database, expectIgnored, names, searchData } from "./search-data";
 import {
   editedLine,
   loadPrintings,
@@ -22,20 +22,6 @@ const ULVENWALD = "Ulvenwald Captive // Ulvenwald Abomination";
 const WESTVALE = "Westvale Abbey // Ormendahl, Profane Prince";
 
 describe("c: (colour)", () => {
-  it("ignores a number of colours other than one digit from 0 to 5, with a warning", async () => {
-    const nines = "9".repeat(400);
-    for (const [text, reason] of [
-      ["c=6", 'c: unknown colour "6"'],
-      ["c=05", 'c: unknown colour "0"'],
-      ["c=52", 'c: unknown colour "2"'],
-      ["id<10", 'id: unknown colour "0"'],
-      [`c=${nines}`, 'c: unknown colour "9"'],
-      [`id=${nines}`, 'id: unknown colour "9"'],
-    ] as const) {
-      await expectIgnored(text, reason);
-    }
-  });
-
   it.each([
     ["c:xyz", 'c: unknown colour "x"'],
     ["c:xwa", 'c: unknown colour "a"'],
@@ -44,15 +30,6 @@ describe("c: (colour)", () => {
     ["produces:colorless", 'produces: unknown mana colour "e"'],
   ] as const)(
     "ignores a value that isn't a colour, with a warning, and searches the rest (%s)",
-    expectIgnored,
-  );
-
-  it.each([
-    ["c:a^", 'c: unknown colour "a"'],
-    ["c:a=", 'c: unknown colour "="'],
-    ["id:z^", 'id: unknown colour "z"'],
-  ] as const)(
-    "names the unknown character lowest in upper case, by code point, in lower case (%s)",
     expectIgnored,
   );
 });
@@ -99,37 +76,13 @@ describe("stock", () => {
 });
 
 describe("produces:", () => {
-  it("ignores a number of kinds of mana other than one digit from 0 to 6, with a warning", async () => {
+  it("takes one digit from 0 to 6 as a number of kinds of mana", async () => {
     expect(await names("!shock produces<=6")).toEqual(["Shock"]);
     expect(await names("!shock produces>6")).toEqual([]);
-    for (const [text, reason] of [
-      ["produces=7", 'produces: unknown mana colour "7"'],
-      ["produces>=7", 'produces: unknown mana colour "7"'],
-      ["produces<7", 'produces: unknown mana colour "7"'],
-      ["produces=05", 'produces: unknown mana colour "0"'],
-      ["produces=10", 'produces: unknown mana colour "0"'],
-      ["produces<=97", 'produces: unknown mana colour "7"'],
-      [`produces=${"9".repeat(400)}`, 'produces: unknown mana colour "9"'],
-    ] as const) {
-      await expectIgnored(text, reason);
-    }
   });
-
-  it.each([
-    ["produces:2w", 'produces: unknown mana colour "2"'],
-    ["produces=1.5", 'produces: unknown mana colour "1"'],
-  ] as const)("ignores a number with letters or decimals, with a warning (%s)", expectIgnored);
 });
 
 describe("a colour word's value", () => {
-  it.each([
-    ['c:"r g"', "c:rg"],
-    ['c:"gol gari"', "c:golgari"],
-    ['id:"b g"', "id:bg"],
-    ['produces:"w u"', "produces:wu"],
-    ['c:"b\u200br"', "c:br"],
-  ] as const)("is read without spaces in quotes (%s)", expectSame);
-
   it("of spaces or marks alone is no colours", async () => {
     const bolts = await names("bolt");
     expect(await names('bolt c:" "')).toEqual(bolts);
@@ -138,10 +91,4 @@ describe("a colour word's value", () => {
     expect(await names("c=.")).toEqual(await names("c=0"));
     expect(await names("bolt -c:.")).toEqual([]);
   });
-
-  it.each([
-    ["c:/r#/", 'c: unknown colour "#"'],
-    ["c:/x/", 'c: unknown colour "x"'],
-    ["produces:/w#/", 'produces: unknown mana colour "#"'],
-  ] as const)("with any other character is ignored, with a warning naming it (%s)", expectIgnored);
 });

@@ -103,6 +103,13 @@ export interface Area {
   miles: number;
 }
 
+export function assertArea({ place, miles }: Area): void {
+  if (!isOnEarth(place)) {
+    throw new RangeError(`a search area around ${place.lat},${place.lng} isn't on the earth`);
+  }
+  if (!isDistance(miles)) throw new RangeError(`a search area of ${miles} miles isn't an area`);
+}
+
 export type InvalidArea = { invalid: "place" | "miles"; value: string | undefined };
 
 export function parseArea(

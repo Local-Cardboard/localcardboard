@@ -8,6 +8,7 @@ import { openTestDatabase, resetScryfall, resetShops, resetTags, type TestDataba
 import { syntheticId } from "../scryfall-fixtures";
 import {
   daemonTestGate,
+  fromPostgres,
   startSearchDaemon,
   verified,
   type RunningDaemon,
@@ -196,14 +197,6 @@ export function searchEngines(
       vi.unstubAllEnvs();
     }
   };
-  const onlyPostgres = async <T>(work: () => Promise<T>): Promise<T> => {
-    vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    try {
-      return await work();
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  };
   const read: Reader = (text, options) => listed(database.db, text, options);
 
   return {
@@ -211,7 +204,7 @@ export function searchEngines(
       return database.db;
     },
     async each(work) {
-      await onlyPostgres(() => work(read, "Postgres"));
+      await fromPostgres(() => work(read, "Postgres"));
       if (daemon) await throughDaemon(() => work(read, "the search daemon"));
     },
     async expectFound(expected, options) {
@@ -228,7 +221,7 @@ export function searchEngines(
         return all;
       };
       const answers = options?.copies
-        ? await onlyPostgres(oneByOne)
+        ? await fromPostgres(oneByOne)
         : await onPostgres(database.db, texts, options);
       expect(onEach(answers), "Postgres").toEqual(wanted);
       if (!daemon) return;

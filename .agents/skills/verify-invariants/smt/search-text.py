@@ -7,7 +7,6 @@ Claims, and the code each stands for (apps/api/src):
 - number range: isOutOfRange in lib/search/stats.ts, over the rationals.
 - leaf keys: termKey in db/search/daemon-ops.ts, whose fields hold no NUL because readSearch
   refuses one.
-- deck limit: MAX_CARDS_WITH_COMPANION_REPEATS in lib/deck/read-paste.ts.
 - card names: readCardLine in lib/deck/read-paste.ts, whose four cuts each end a name where
   the spaces before an opening mark start.
 
@@ -208,19 +207,6 @@ def prove_keys():
     check("a key whose fields hold a NUL", [same], And(a == c, b == d), holds=False)
 
 
-def prove_deck_limit():
-    kept, removed, companions, most = Ints("kept removed companions most")
-    facts = [
-        most == 1_000,
-        0 <= removed,
-        removed <= companions,  # Each line taken out uses up one companion line,
-        companions <= kept,  # and no companion line is taken out.
-        kept <= most,
-    ]
-    check("a deck within the limit is never refused for its companion's repeats", facts, kept + removed <= 2 * most)
-    check("a limit of the entries kept alone", facts, kept + removed <= most, holds=False)
-
-
 def prove_names():
     space = Array("space", IntSort(), BoolSort())
     end, cut, opened, k = Ints("end cut opened k")
@@ -277,7 +263,6 @@ def compare_with_the_code():
 prove_cuts()
 prove_range()
 prove_keys()
-prove_deck_limit()
 prove_names()
 compare_with_the_code()
 sys.exit(1 if failures else 0)

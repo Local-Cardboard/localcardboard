@@ -374,7 +374,7 @@ it.runIf(hasRealPostgres)(
             shop,
             source: "test",
             arrivedAt: new Date(arrived.getTime() + 1_000),
-            lines: [stockLine({ scryfallId: printingId, quantity: 2, shopPrice: "1.23" })],
+            lines: [stockLine(printingId, { quantity: 2, shopPrice: "1.23" })],
           });
         }
       });

@@ -341,6 +341,8 @@ describe("the live units", () => {
     const folders = new Set<string | undefined>();
     for (const file of services) {
       const found = resolve(live(file));
+      // Only the daemon's own user may reload it (searchd/src/serve/peer.rs). Whoever publishes by
+      // hand must use that account too.
       expect(found.one("User"), file).toBe("lcb");
       const command = found.one("ExecStart")!;
       const named = [...found.env.values(), found.one("WorkingDirectory")!, command].join(" ");

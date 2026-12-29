@@ -14,10 +14,7 @@ let kept: { origin: string; until: number; contacts: Promise<Contacts> } | undef
 export function contactsMaxAge(origin?: string): number {
   if (!origin) return Math.floor(KEPT_MS / 1000);
   if (kept?.origin !== origin) return 0;
-  return Math.max(
-    0,
-    Math.min(Math.floor(KEPT_MS / 1000), Math.ceil((kept.until - performance.now()) / 1000)),
-  );
+  return Math.max(0, Math.ceil((kept.until - performance.now()) / 1000));
 }
 
 /** Each shop's phone and address by slug. Empty when they can't load, so the modal leaves them out. */

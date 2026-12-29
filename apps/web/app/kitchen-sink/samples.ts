@@ -9,21 +9,18 @@ export const listings: ShopPrice[] = [
     id: "lantern-nm",
     shop: "Lantern Games",
     price: "1.50",
-    details: "Near Mint · 3 copies",
     href,
   },
   {
     id: "lantern-foil",
     shop: "Lantern Games",
     price: "111.11",
-    details: "Lightly Played · foil · 1 copy",
     href,
   },
   {
     id: "spire",
     shop: "Spire Cards",
     price: null,
-    details: "Moderately Played · quantity unknown",
     href,
   },
 ];

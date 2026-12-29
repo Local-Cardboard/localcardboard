@@ -1,4 +1,5 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import type { WrittenCard } from "@/lib/contract";
 import type { DeckEntry, DeckSection } from "@/lib/deck/deck-list";
 import {
   foldName,
@@ -22,31 +23,11 @@ import { extraPrintingWith } from "./search/extras";
 import { heldAlone, isCurrent } from "./search/set-lookup";
 import { cardKey, cardKeyOf, isOfCard, isShown, sharedNumberOrder } from "./shown-printings";
 
-interface ProvenPrinting {
-  scryfallId: string;
-  setCode: string;
-  collectorNumber: string;
-}
-
-interface NamedCard {
-  cardKey: string;
-  name: string;
-}
-
-type FoundBy = "id" | "digital-id" | "set-and-number" | "name" | "flavor-name" | "rebalanced-name";
-
-export type WrittenCard =
-  | {
-      found: "card";
-      by: FoundBy;
-      cardKey: string;
-      name: string;
-      printing: ProvenPrinting | null;
-    }
-  | { found: "several"; cards: NamedCard[] }
-  | { found: "not-shown" }
-  | { found: "digital-only" }
-  | { found: "none" };
+export type { WrittenCard };
+type CardFound = Extract<WrittenCard, { found: "card" }>;
+type NamedCard = Extract<WrittenCard, { found: "several" }>["cards"][number];
+type FoundBy = CardFound["by"];
+type ProvenPrinting = NonNullable<CardFound["printing"]>;
 
 const SECTIONS_WITH_EXTRAS: ReadonlySet<DeckSection> = new Set(["tokens", "planes", "schemes"]);
 
@@ -89,7 +70,7 @@ export async function findWrittenCards(
 type WrittenCardRow = {
   place: number;
   card_key: string | null;
-  printing_id?: string | null;
+  printing_id: string | null;
 } & {
   [K in keyof Answers]: string | null;
 };
@@ -217,7 +198,7 @@ function readWrittenCard(row: WrittenCardRow): WrittenCard {
     throw new Error(`entry ${row.place} counts as card ${row.card_key}, not ${cardKey}`);
   }
   const printingId = card.found === "card" ? (card.printing?.scryfallId ?? null) : null;
-  if (row.printing_id !== undefined && row.printing_id !== printingId) {
+  if (row.printing_id !== printingId) {
     throw new Error(`entry ${row.place} counts as printing ${row.printing_id}, not ${printingId}`);
   }
   return card;

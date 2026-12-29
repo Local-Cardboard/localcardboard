@@ -20,10 +20,11 @@ export const stepsOf = (workflow: string) =>
     .slice(1)
     .map((text) => ({ text, name: /^(?: {8})?name: (.+)$/m.exec(text)?.[1] ?? "" }));
 
-function changesScript() {
-  const step = stepsOf("ci.yml").find(({ text }) => /^ {8}id: changes$/m.test(text));
-  const block = step?.text.match(/^ {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-  if (!block) throw new Error("Read the changes step's Bash from .github/workflows/ci.yml");
+/** The Bash of the step of ci.yml with this ID. */
+export function stepScript(id: string) {
+  const step = stepsOf("ci.yml").find(({ text }) => text.includes(`\n        id: ${id}\n`));
+  const block = step?.text.match(/^ {8}run: \|[+-]?\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
+  if (!block) throw new Error(`Read the ${id} step's Bash from .github/workflows/ci.yml`);
   return block.replace(/^ {10}/gm, "");
 }
 
@@ -48,7 +49,7 @@ export function selector() {
   const git = (args: string[], input = "") =>
     execFileSync("git", args, { cwd, env, input, encoding: "utf8", stdio: "pipe" }).trim();
   git(["init", "-q", "-b", "main", "--template="]);
-  writeFileSync(join(cwd, "step.sh"), changesScript());
+  writeFileSync(join(cwd, "step.sh"), stepScript("changes"));
 
   /** Saves each set of files as a commit on a branch of that name, in one Git command. */
   function save(commits: Record<string, Files>) {

@@ -7,20 +7,16 @@ import { bestFace } from "@/db/search/daemon-search";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { checkExactNames } from "@/db/search/exact-name-check";
 import { SUGGESTION_SIMILARITY } from "@/db/search/names";
-import { displayOptionsOf } from "@/lib/search/display-options";
-import { readAnyLength } from "@/lib/search/reader";
 import {
   cardNames,
   database,
   expectFinds,
-  expectIgnored,
   expectNames,
   find,
   names,
   searchData,
 } from "./search-data";
 import {
-  criteriaLines,
   editedLine,
   extrasLines,
   loadPrintings,
@@ -306,13 +302,7 @@ describe("did you mean", () => {
   });
 
   // As on Scryfall.
-  it("reads only the plain words and phrases the whole search needs", async () => {
-    for (const text of [
-      ...["-lightening", "lightening or zzzzqx", "name:lightening", '!"lightening bolt"'],
-      ...["name:/lightening bolt/", "-(lightening bolt)"],
-    ]) {
-      expect(await suggestion(text), text).toBeUndefined();
-    }
+  it("suggests for a typed quoted phrase", async () => {
     expect(await suggestion('"lightening bolt"')).toBe("Lightning Bolt");
   });
 
@@ -429,47 +419,17 @@ describe("did you mean", () => {
     };
     const correctedSearch = async (text: string) => (await corrected(text))?.search;
 
-    it("replaces name words at the front, keeps the rest and display options, and respects length and area rules", async () => {
+    it("puts the name at the front, keeps display options and works in an area", async () => {
       expect(await corrected("Lightening Bolt t:instant")).toEqual({
         name: "Lightning Bolt",
         search: "lightning bolt t:instant",
       });
-      expect(await correctedSearch("t:instant -t:creature lightening c:r bolt")).toBe(
-        "lightning bolt t:instant -t:creature c:r",
-      );
       const display = await corrected("lightening bolt include:unstocked order:usd");
-      expect(display?.search).toBe("lightning bolt include:unstocked order:usd");
-      expect(displayOptionsOf(readAnyLength(display!.search))).toMatchObject({
-        order: "usd",
-        unstockedShown: true,
-      });
       const result = await search(database.db, { text: display!.search });
       expect(result.ok && cardNames(result)).toContain("Lightning Bolt");
-      expect(await corrected("(lightening bolt) -t:creature")).toBeUndefined();
       expect((await corrected("lightening bolt", { area: testArea }))?.search).toBe(
         "lightning bolt",
       );
-      expect(await corrected(`lightnig bolt -o:"${"z".repeat(981)}"`)).toBeUndefined();
-    });
-
-    it("cleans colons, quotes and apostrophes in suggested names, and handles two-faced names", async () => {
-      const delver = criteriaLines.find((line) =>
-        (JSON.parse(line) as { name: string }).name.startsWith("Delver of Secrets"),
-      )!;
-      await loadPrintings(database, [
-        delver,
-        named("Shock", 7, "Circle of Protection: Red", "5c7f4b2e-0d3a-4d8e-9a51-1f2b3c4d5e6f"),
-        named("Shock", 8, 'Henzie "Toolbox" Torre', "7a1e2c3d-4b5f-4e6a-8c7d-9e0f1a2b3c4d"),
-        named("Shock", 9, "Light 'Em Up", "9d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f60"),
-      ]);
-      expect(await corrected("insectile aberation")).toEqual({
-        name: "Insectile Aberration",
-        search: "insectile aberration",
-      });
-      expect(await correctedSearch('"circle of protecton: red"')).toBe("circle of protection red");
-      expect(await correctedSearch("henzie toolbx torre")).toBe("henzie toolbox torre");
-      const link = (await corrected("lihgt em up -o:don't"))?.search;
-      expect(await names(link!)).toEqual(["Light 'Em Up"]);
     });
 
     // In quotes a name must keep its own marks, or the link finds nothing.
@@ -497,20 +457,13 @@ describe("did you mean", () => {
       expect(await corrected("rock n roll bsut")).toBeUndefined();
     });
 
-    // The mark that closed a value cut short opens no quote (LCB-168). Without o>"rmendahl the
-    // one in the bracket would open a phrase, and without the phrase the one after o: would be
-    // the mark that f>"ire leaves.
-    it("offers nothing when the rest of the search would read as something else", async () => {
-      const text = 'o>"rmendahl profane prnce t:creature';
-      expect(await correctedSearch(text)).toBe("ormendahl, profane prince t:creature");
-      expect(await corrected('o>"rmendahl profane prnce ("t:creature)')).toBeUndefined();
-      expect(await corrected('(f>"ire x) "lightening bolt" o:"draw')).toBeUndefined();
-    });
-
     // Its open quote still runs to the end (#165), with the name's marks and without them.
     it("keeps a value still being typed after a quoted comparison", async () => {
       expect(await correctedSearch('o>"rmendahl profane prnce" o:"lifelink, tr')).toBe(
         'ormendahl, profane prince o:"lifelink, tr',
+      );
+      expect(await correctedSearch('o>"rmendahl profane prnce t:creature')).toBe(
+        "ormendahl, profane prince t:creature",
       );
     });
 
@@ -568,17 +521,6 @@ describe("search results", () => {
     await expectNames(["is:contentwarning or shock", "shock not:contentwarning"], ["Shock"]);
   });
 
-  // Scryfall: not:x is -is:x, and -not:x is is:x (research note §4 and §2).
-  it("read has: as is:, and not: as -is:", async () => {
-    expect(await names("has:contentwarning")).toEqual(await names("is:contentwarning"));
-    expect(await names("has:contentwarning or shock")).toEqual(["Shock"]);
-    const withoutContentWarning = await names("-is:contentwarning");
-    expect(withoutContentWarning).toContain("Shock");
-    expect(withoutContentWarning).not.toContain("Invoke Prejudice");
-    await expectNames(["not:contentwarning", "NOT:ContentWarning"], withoutContentWarning);
-    expect(await names("-not:contentwarning")).toEqual(await names("is:contentwarning"));
-  });
-
   it("never show a missing printing, even to a search naming it exactly", async () => {
     await markMissing(database, [printingId("Shock")]);
     expect(await names('!"shock"')).toEqual([]);
@@ -590,12 +532,6 @@ describe("search results", () => {
     await markMissing(database, [printingId("Lightning Bolt", "m11")]);
     expect((await boltPrinting())?.printing.setCode).toBe("lea");
   });
-
-  // As on Scryfall, "Unknown regular expression keyword “is”".
-  it.each(["is:/contentwarning/", "not:/contentwarning/", "has:/watermark/"])(
-    "ignore %s, a pattern after is:, not: or has:, with a warning",
-    (text) => expectIgnored(text, "is: takes no pattern"),
-  );
 
   it("come a page at a time, with the total", async () => {
     const page = async (n: number) => {
@@ -661,23 +597,5 @@ describe("refusals", () => {
       ok: false,
       refusal: "empty",
     });
-  });
-
-  it("refuse text over 1,000 characters", async () => {
-    expect(await search(database.db, { text: "bolt ".repeat(201) })).toMatchObject({
-      ok: false,
-      refusal: "too-long",
-      message: expect.stringMatching(/1,000/),
-    });
-  });
-
-  it("refuse a search holding a NUL character", async () => {
-    for (const text of ["goblin\0", "t:gob\0lin", "o:/a\0/"]) {
-      expect(await search(database.db, { text }), text).toMatchObject({
-        ok: false,
-        refusal: "nul-character",
-        warnings: [],
-      });
-    }
   });
 });

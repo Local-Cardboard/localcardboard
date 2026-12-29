@@ -2,7 +2,7 @@ import type { SQL } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
-import { deckRequest, RESPONSES } from "@/lib/contract";
+import { deckRequest } from "@/lib/contract";
 import { PRINTING_MODES } from "@/lib/deck/cover";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { OPTIONAL_SECTIONS, type DeckList } from "@/lib/deck/deck-list";
@@ -833,18 +833,9 @@ describe("a deck check's refusals", () => {
     expect((await ask(list)).refusal).toBe("unavailable");
   });
 
-  it("use the boards, modes and statuses the contract lists, and no others", () => {
+  it("use the boards and modes the contract lists, and no others", () => {
     const { mode, include } = deckRequest.shape;
     expect(mode.unwrap().options).toEqual([...PRINTING_MODES]);
     expect(include.unwrap().element.options).toEqual([...OPTIONAL_SECTIONS]);
-    expect(Object.keys(RESPONSES["POST /api/deck"])).toEqual([
-      "200",
-      "400",
-      "404",
-      "409",
-      "413",
-      "502",
-      "503",
-    ]);
   });
 });

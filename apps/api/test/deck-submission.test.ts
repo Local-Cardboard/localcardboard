@@ -133,8 +133,7 @@ const recorded = () =>
   );
 
 function held() {
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
   let started = 0;
   const db = {
     transaction: async (...work: Parameters<Db["transaction"]>) => {

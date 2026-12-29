@@ -1,17 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { suggest } from "@/db/search/suggest";
-import {
-  checkNames,
-  GROUPS,
-  loadGoldenList,
-  scoreSuggest,
-  type ScoreName,
-} from "@/tools/suggest-eval";
+import { checkNames, GROUPS, loadList, scoreSuggest, type ScoreName } from "@/tools/suggest-eval";
 import { syntheticPrinting } from "./scryfall-fixtures";
 import { database, searchData } from "./search-data";
 import { suggestCardLines, suggestSetLines } from "./search-fixtures";
 
-const golden = await loadGoldenList();
+const golden = await loadList("golden");
 
 // On the test cards alone, suggest is confident on Mikaeus, the Lunarch for this entry.
 // The Monarch is a token there, which suggest never lists, and the test cards lack the

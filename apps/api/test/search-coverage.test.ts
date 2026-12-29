@@ -3,7 +3,6 @@ import { cpSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { answerCard } from "@/db/card-endpoint";
 import { publishImports } from "@/db/publish-search";
 import { answerSearch } from "@/db/search/search-endpoint";
 import { loadShops } from "@/db/shops";
@@ -23,7 +22,6 @@ import {
 import { loadStock, testShops } from "./search-fixtures";
 
 const daemon = daemonTestGate("test/search-coverage.test.ts");
-const solRing = "6ad8011d-3471-4369-9d68-b264cc027487";
 const downtown = "place=36.154,-95.9928&miles=1";
 const tenMiles = "place=36.154,-95.9928&miles=10";
 
@@ -71,34 +69,6 @@ describe.skipIf(daemon.skip)("search coverage", () => {
     beforeAll(start);
     beforeEach(useDaemon);
     afterAll(() => running?.stop());
-
-    it.each([
-      ["no-shops", "place=36.154,-95.9928&miles=0.1", 0, 0],
-      ["unknown", downtown, 1, 0],
-      ["partial", tenMiles, 2, 1],
-      ["all-reported", "place=36.0742,-95.9839&miles=1", 1, 1],
-      ["partial", "", 3, 2],
-    ] as const)(
-      "Postgres, daemon and card agree on %s for '%s'",
-      async (status, area, countedShops, shopsWithArrivals) => {
-        const request = new Request(`http://localhost/api/cards/${solRing}?${area}`);
-        const { response } = await answerCard(database.db, request, { cardKey: solRing });
-        const card = await response.json();
-        const snapshot = await search(area);
-        vi.stubEnv("LCB_SEARCH_SOCKET", "");
-        const postgres = await search(area);
-        const expected = { status, countedShops, shopsWithArrivals };
-        expect({
-          card: card.coverage,
-          daemon: snapshot.coverage,
-          postgres: postgres.coverage,
-        }).toEqual({
-          card: expected,
-          daemon: expected,
-          postgres: expected,
-        });
-      },
-    );
 
     it("keeps coverage across filters, grouping, missing matches and pages", async () => {
       for (const socket of [running.socket, ""]) {

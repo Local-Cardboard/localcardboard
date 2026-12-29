@@ -43,19 +43,11 @@ import {
 } from "../fake-import-sources";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { loadPrintings, loadSets } from "../search-fixtures";
+import { sequences as lists, upTo as listsUpTo } from "./search-sql-rows";
 
 const database = withEmptyImports();
 const full = process.env.LCB_PROOFS === "full";
 const BOLT = "4457ed35-7c10-48c8-9776-456485fdf070";
-
-/** Every list of `length` values, in every order and with repeats. */
-const lists = <T>(values: readonly T[], length: number): T[][] =>
-  length === 0
-    ? [[]]
-    : lists(values, length - 1).flatMap((list) => values.map((value) => [...list, value]));
-
-const listsUpTo = <T>(values: readonly T[], most: number): T[][] =>
-  Array.from({ length: most + 1 }, (_, length) => lists(values, length)).flat();
 
 /** Every way to take up to `most` values when neither order nor place matters. */
 const choices = <T>(values: readonly T[], most: number): T[][] =>

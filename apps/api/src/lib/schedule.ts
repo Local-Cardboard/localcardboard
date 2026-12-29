@@ -51,10 +51,8 @@ function timeZoneCacheFor(timeZone: string): TimeZoneCache {
 function localMoment(timeZone: string, moment: Date): LocalMoment {
   const cache = timeZoneCacheFor(timeZone);
   const second = Math.floor(moment.getTime() / 1000);
-  if (!Number.isNaN(second)) {
-    if (cache.last?.second === second) return cache.last.value;
-    if (cache.prev?.second === second) return cache.prev.value;
-  }
+  if (cache.last?.second === second) return cache.last.value;
+  if (cache.prev?.second === second) return cache.prev.value;
   let year = 0;
   let month = 0;
   let dayNum = 0;
@@ -94,10 +92,8 @@ function localMoment(timeZone: string, moment: Date): LocalMoment {
     day: weekday.toLowerCase() as Weekday,
     time: `${hour}:${minute}:${sec}`,
   };
-  if (!Number.isNaN(second)) {
-    cache.prev = cache.last;
-    cache.last = { second, value };
-  }
+  cache.prev = cache.last;
+  cache.last = { second, value };
   return value;
 }
 

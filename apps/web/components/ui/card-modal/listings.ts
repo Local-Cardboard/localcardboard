@@ -8,6 +8,17 @@ export const NO_FILTERS: Filters = { finish: [], condition: [], language: [] };
 export const SORTS = ["shop", "price", "freshness"] as const;
 export type Sort = (typeof SORTS)[number];
 
+/** Formats shown in the card modal's legality section. */
+export const FORMATS = [
+  "standard",
+  "pioneer",
+  "modern",
+  "legacy",
+  "vintage",
+  "commander",
+  "pauper",
+];
+
 const CONDITIONS: Record<Condition, string> = {
   near_mint: "Near Mint",
   lightly_played: "Lightly Played",

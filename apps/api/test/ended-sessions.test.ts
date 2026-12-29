@@ -87,8 +87,7 @@ async function fillPools(names = POOLS) {
     const client = getDb(name).$client;
     const { max } = client.options;
     let arrived = 0;
-    let release!: () => void;
-    const all = new Promise<void>((resolve) => (release = resolve));
+    const { promise: all, resolve: release } = Promise.withResolvers<void>();
     const hold = async () => {
       if (++arrived === max) release();
       await all;
@@ -351,6 +350,64 @@ describe.runIf(hasRealPostgres)("a write whose session ends while it runs", () =
   });
 });
 
+// Cancels the statement that waits for the table's lock, then lets go of the table. Postgres does
+// the same to whatever a connection runs when a cancel meant for its last read arrives late.
+async function cancelWaiting(table: string, ask: () => Promise<Response>) {
+  const { answer } = await getDb("health").$client.begin(async (lock) => {
+    await lock`LOCK TABLE ${lock(table)} IN ACCESS EXCLUSIVE MODE`;
+    const answer = ask();
+    await vi.waitFor(
+      async () => {
+        const cancelled = await lock`SELECT pg_cancel_backend(pid) FROM pg_locks
+          WHERE relation = ${table}::regclass AND NOT granted`;
+        expect(cancelled).toHaveLength(1);
+      },
+      { interval: 5 },
+    );
+    return { answer };
+  });
+  return answer;
+}
+
+describe.runIf(hasRealPostgres)("a request stopped by a cancel meant for another", () => {
+  const unknownShop: Asked = {
+    what: "a search that has already kept a warning",
+    ask: () => search(at("/api/search?q=bolt+shop:nowhere")),
+    body: { ok: true, warnings: [{ kind: "no-such-shop" }] },
+  };
+  const quotedShop: Asked = {
+    what: "a card with a price found at one shop",
+    ask: () => {
+      const query = `printing=${BOLT}&q=bolt+shop:test-downtown&shop=test-downtown&price=2.50`;
+      const params = Promise.resolve({ cardKey: BOLT_CARD });
+      return card(at(`/api/cards/${BOLT_CARD}?${query}`), { params });
+    },
+    body: { ok: true, offer: { status: "unchanged" } },
+  };
+  it.each([
+    ["a card", "card_printing"],
+    [quotedShop.what, "shop"], // Stopped in a savepoint, while its search is read.
+    ["a card with a shop's price", "stock_line"],
+    ["a printing", "card_printing"],
+    ["a search", "card_printing"],
+    ["a search that reads one snapshot", "shop"],
+    ["a search that reads one snapshot", "card_printing"],
+    [unknownShop.what, "card_printing"],
+    ["a long search", "card_printing"],
+    ["a suggestion", "card_name_index"],
+    ["the shop list", "shop"],
+    ["a set symbol", "set_symbol"],
+    ["a shop link nobody clicked", "shop"],
+    ["a shop click", "shop"],
+    ["a shop click", "shop_click"],
+    ["a deck check", "card_printing"],
+    ["a deck check with a submission ID", "deck_submission"],
+  ])("answers %s, stopped at %s", async (what, table) => {
+    const asked = [...routes, unknownShop, quotedShop].find((route) => route.what === what)!;
+    await expectAnswered({ ...asked, ask: () => cancelWaiting(table, asked.ask) });
+  });
+});
+
 // Stands between the pools and Postgres. drop() ends connections without a word, as a killed
 // server does. silence() leaves them open and passes nothing on, not even their end, as a
 // network that lost them does. refuse() refuses new ones, and stop() ends all of them too.
@@ -475,8 +532,7 @@ describe.runIf(hasRealPostgres)("after connections drop without a word", () => {
     const db = getDb("shops");
     const read = () => readsBefore(db, performance.now() + 1_000)((tx) => rows(tx, sql`SELECT 1`));
     try {
-      let release!: () => void;
-      const both = new Promise<void>((resolve) => (release = resolve));
+      const { promise: both, resolve: release } = Promise.withResolvers<void>();
       let held = 0;
       const hold = async () => (++held === 2 && release(), both);
       await Promise.all([db.$client.begin(hold), db.$client.begin(hold)]);

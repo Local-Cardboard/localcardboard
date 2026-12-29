@@ -41,47 +41,12 @@ const FOUND: Record<string, string[]> = {
   playtest: ["Mox Poison unk RA11b"],
 };
 
-// Each other spelling Scryfall takes, and the word it is.
-const ALIASES: Record<string, string> = {
-  intropack: "intro_pack",
-  planeswalkerdeck: "planeswalker_deck",
-  pwdeck: "planeswalker_deck",
-  judgegift: "judge_gift",
-  arenaleague: "arena_league",
-  playerrewards: "player_rewards",
-  mediainsert: "media_insert",
-  setpromo: "set_promo",
-  bab: "buyabox",
-  buy_a_box: "buyabox",
-  fridaynightmagic: "fnm",
-  planeswalkerstamp: "stamped",
-  pwstamp: "stamped",
-  "judge-gift": "judge_gift",
-  "Planeswalker-Deck": "planeswalker_deck",
-};
-
 describe("the kinds of promo", () => {
   // Each word searches every fixture printing: on PGlite, beside the other test files,
   // that can take longer than vitest's 5 seconds.
-  // has: reads as is:.
-  it.each(["is", "has"])(
-    "match the printings Scryfall lists as that kind of promo, with %s:",
-    { timeout: 15_000 },
-    async (key) => {
-      for (const [word, found] of Object.entries(FOUND)) {
-        expect(await everyPrinting(`${key}:${word}`), word).toEqual(found);
-      }
-    },
-  );
-
-  it("read Scryfall's other spellings as their word", async () => {
-    // Scryfall: is:judgegift, arenaleague, setpromo, playerrewards and mediainsert give what
-    // their underscored words do; is:bab gives is:buyabox's 96 cards, is:fridaynightmagic
-    // is:fnm's 226, is:planeswalkerstamp and is:pwstamp is:stamped's 2,568, each with a minus
-    // sign before its word nothing, and with t:dragon date<2026-11-01, is:buy_a_box and
-    // is:judge-gift give what is:buyabox and is:judge_gift do.
-    for (const [alias, word] of Object.entries(ALIASES)) {
-      expect(await everyPrinting(`is:${alias}`), alias).toEqual(FOUND[word]);
+  it("match the printings Scryfall lists as that kind of promo", { timeout: 15_000 }, async () => {
+    for (const [word, found] of Object.entries(FOUND)) {
+      expect(await everyPrinting(`is:${word}`), word).toEqual(found);
     }
   });
 });

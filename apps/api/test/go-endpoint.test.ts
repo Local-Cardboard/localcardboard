@@ -270,7 +270,7 @@ describe("GET /api/go", () => {
             shop: "test-downtown",
             source: "import-stock",
             arrivedAt: new Date("2026-11-03T08:00:00Z"),
-            lines: [stockLine({ scryfallId: printingId("Shock") })],
+            lines: [stockLine(printingId("Shock"))],
           });
           reply = await go("?shop=test-downtown&from=search");
           saved = await clicks();

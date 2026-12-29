@@ -30,7 +30,9 @@ import { printingShape, type ScryfallSet } from "@/lib/scryfall/shapes";
 import { TagTally, type TagRead } from "@/lib/scryfall/tags";
 import { hasRealPostgres, resetScryfall, resetTags } from "../db";
 import { withTestDatabase } from "../import-helpers";
+import { rolledBack } from "../properties/shops-stock-helpers";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
+import { sequences as tuples } from "./search-sql-rows";
 
 const full = process.env.LCB_PROOFS === "full";
 
@@ -45,29 +47,9 @@ beforeEach(async () => {
   emptied = true;
 });
 
-class RolledBack extends Error {}
-
-// Runs `work` and undoes what it wrote, so each case starts from the same tables.
-async function undone<T>(db: Db, work: (tx: Db) => Promise<T>): Promise<T> {
-  let result: { value: T } | undefined;
-  try {
-    await db.transaction(async (tx) => {
-      result = { value: await work(tx) };
-      throw new RolledBack();
-    });
-  } catch (error) {
-    if (!(error instanceof RolledBack)) throw error;
-  }
-  return result!.value;
-}
 const inUndoneSession = <T>(work: (tx: Db) => Promise<T>): Promise<T> =>
-  database.db.withSession((db) => undone(db, work));
+  database.db.withSession((db) => rolledBack(db, work));
 
-// Every list of `length` entries of `of`.
-function* tuples<T>(of: readonly T[], length: number): Generator<T[]> {
-  if (length === 0) return yield [];
-  for (const start of tuples(of, length - 1)) for (const each of of) yield [...start, each];
-}
 // Every choice of up to `most` entries of `of`, repeats allowed, whatever their order.
 function* multisets<T>(of: readonly T[], most: number, from = 0): Generator<T[]> {
   yield [];
@@ -219,7 +201,7 @@ describe("saving a night's card file, sets and types", () => {
     await saveNight(tx, first);
     const held = await searched(tx);
     for (const [what, night] of later) {
-      await undone(tx, async (again) => {
+      await rolledBack(tx, async (again) => {
         const { refresh } = await saveNight(again, night);
         const saved = await searched(again);
         const changed = changedTables(held, saved);
@@ -859,7 +841,7 @@ describe("saving a tag file", () => {
           const other = { slug: "other", aliases: ["other"], taggings: [syntheticId(1)] };
           return way === "on two lines" ? [{ ...tag, ...other }] : [];
         });
-        await undone(tx, async (again) => {
+        await rolledBack(tx, async (again) => {
           expect(await save(again, lines, tally)).toMatchObject(NO_TAG_CHANGES);
           expect(await held(again)).toEqual(before);
         });
@@ -946,18 +928,18 @@ describe("staging", () => {
 
   // COPY's text format gives a meaning to a tab, a line feed, a carriage return and a
   // backslash alone, also in \\N (null) and \\. (the end).
-  // Bounds: every string of up to 6 of those six characters (55,987), or 4 in a normal run
-  // (1,555), in a row of three columns and in a row of its own.
+  // Bounds: every string of up to 6 of those six characters and the letters of \\t and \\x
+  // (299,593), or 4 in a normal run (4,681), in a row of three columns and in a row of its own.
   it.runIf(hasRealPostgres)(
     "stores the same text through COPY as through inserts",
     async () => {
-      const characters = ["\t", "\n", "\r", "\\", "N", "."];
+      const characters = ["\t", "\n", "\r", "\\", "N", ".", "t", "x"];
       const texts = Array.from({ length: (full ? 6 : 4) + 1 }, (_, length) => [
         ...tuples(characters, length),
       ])
         .flat()
         .map((each) => each.join(""));
-      expect(texts).toHaveLength(full ? 55_987 : 1555);
+      expect(texts).toHaveLength(full ? 299_593 : 4_681);
       const three = texts.map((text, n) => [text, JSON.stringify({ [text]: [text] }), n] as const);
       const one = texts.map((text) => [text]);
       await database.db.withSession(async (db, copy) => {

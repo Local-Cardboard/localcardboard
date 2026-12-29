@@ -155,6 +155,7 @@ describe("suggestKey", () => {
       ...ENCODED.flat(),
       "",
       "é",
+      "jötun grunt",
       "z".repeat(200),
       // Cover every leading-zero padding bucket in the lower 6 decimal digits.
       "k88922",

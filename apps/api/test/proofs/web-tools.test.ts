@@ -26,22 +26,13 @@ import type { CardFound } from "@localcardboard/contracts";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { testShop } from "../fixtures";
 import { onLinux } from "../linux-only";
+import { stepScript } from "../properties/tools-deploy-a-selector";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { layoutLines, loadPrintings, loadStock, searchLines } from "../search-fixtures";
 
 const full = process.env.LCB_PROOFS === "full";
 const root = "../..";
 const linux = onLinux("proofs/web-tools.test.ts", "the dev machine's updater");
-const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
-
-/** The Bash that a step of ci.yml runs. */
-function stepScript(id: string): string {
-  const step = workflow.split(/^ {6}- /m).find((part) => part.includes(`        id: ${id}\n`));
-  const block = step?.match(/^ {8}run: \|\n((?: {10}[^\n]*\n|\n)+)/m)?.[1];
-  if (!block) throw new Error(`Read the ${id} step's Bash from ci.yml`);
-  return block.replace(/^ {10}/gm, "");
-}
-
 /** What the script prints, run as GitHub runs it. */
 function bash(script: string, env: Record<string, string> = {}): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "lcb-web-tools-"));

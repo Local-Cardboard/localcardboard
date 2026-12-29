@@ -10,7 +10,7 @@ import {
   phraseValueCaseFolded,
   shopNameFolded,
 } from "@/db/fold";
-import type { Area } from "@/db/geography";
+import { METRES_PER_MILE, milesFromMetres, type Area } from "@/db/geography";
 import { isTimedOut, type Db } from "@/db/query";
 import { shownImages } from "@/db/shown-printings";
 import { stockCoverage } from "@/db/stock";
@@ -53,7 +53,6 @@ import {
   dayOfIso,
   extrasShow,
   F,
-  foldLettersAndDigits,
   foldName,
   groupRelated,
   NUL,
@@ -93,8 +92,6 @@ import {
   wholeTypes,
 } from "./sql-helpers";
 import { missingShopWarning, type KeptWarning } from "./word-group";
-
-const METRES_PER_MILE = 1609.344;
 
 const FINISH_BIT: Record<string, number> = { nonfoil: 1, foil: 2, etched: 4 };
 const KEPT_WARNING_WORD = "shop";
@@ -303,10 +300,7 @@ class Query {
     return copyWordOf(asNameWord(part) ?? part) !== undefined;
   }
 
-  private printingOp(typed: Term): Op {
-    const nameWord = asNameWord(typed);
-    if (nameWord) return this.printingOp(nameWord);
-    const term = typed;
+  private printingOp(term: Term): Op {
     if (readsNoNumber(term)) return constant(F);
     const copy = copyWordOf(term);
     if (copy) return this.copyPrintingSide(term, copy);
@@ -329,7 +323,7 @@ class Query {
     fo: (q, t) => q.rulesTextCondition(t),
     ft: (q, t) => q.flavourTextCondition(t),
     kw: (_, t) => {
-      const folded = foldLettersAndDigits(nameLettersAsRead(t.value));
+      const folded = foldName(t.value);
       if (folded === "") return constant(F);
       return { op: "strcol", col: "foldedKeywords", m: { k: "inc", s: `|${folded}|` } };
     },
@@ -404,7 +398,7 @@ class Query {
     if (term.exact) {
       const matched = nameWordAsMatched(read);
       if (matched === "") return constant(T);
-      return { op: "nameExact", matched, folded: foldName(nameLettersAsRead(read)) };
+      return { op: "nameExact", matched, folded: foldName(read) };
     }
     if (term.form === "regex") {
       return { op: "strcol", col: "name", m: reMatcher(postgresPattern(read), false, false) };
@@ -425,7 +419,7 @@ class Query {
     if (holdsControlCharacter(read)) return constant(F);
     return {
       op: "namePlain",
-      folded: foldName(nameLettersAsRead(read)),
+      folded: foldName(read),
       matched,
       more: /[^a-z0-9]/.test(matched),
       trigram: hasTrigram(matched),
@@ -664,7 +658,7 @@ class Query {
     (query: Query, term: Term, tagCounts: TagCounts) => { known: boolean; reason: string }[]
   > = {
     kw: (q, term) => {
-      const folded = foldLettersAndDigits(nameLettersAsRead(term.value));
+      const folded = foldName(term.value);
       const known =
         !holdsControlCharacter(term.value) && folded !== "" && q.tables.keywords.has(folded);
       return [{ known, reason: `unknown keyword "${term.value}"` }];
@@ -706,7 +700,7 @@ class Query {
     const area = this.area;
     if (this.shopsNamed(term.value, area ? true : undefined).length > 0) return undefined;
     const { slug, name } = this.tables.meta.shops;
-    const miles = (k: number) => Math.round(this.metres![k]! * 1e8) / 1e8 / METRES_PER_MILE;
+    const miles = (k: number) => milesFromMetres(this.metres![k]!);
     const outside = (area ? this.shopsNamed(term.value, false) : [])
       .map((k) => ({ k, name: name[k]!, distanceMiles: miles(k) }))
       .sort(

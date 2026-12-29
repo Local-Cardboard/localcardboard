@@ -517,6 +517,7 @@ fn translate_inner(
         groups: Vec::new(),
         backref_spans: Vec::new(),
         back_references: 0,
+        octal_past_groups: false,
         maybe_named: 0,
         unsure: false,
         around: 0,
@@ -961,25 +962,13 @@ impl LitSet {
         }
         let mut out = Vec::with_capacity(self.branches.len());
         for b in self.branches {
-            out.push(b.finish(icase)?);
-        }
-        let all_exact = out.iter().all(|b| b.exact_substr) || out.iter().all(|b| b.exact_word);
-        let mut deduped: Vec<BranchLit> = Vec::with_capacity(out.len());
-        for b in out {
-            let dup = if all_exact {
-                deduped.iter().any(|e| {
-                    e.text == b.text
-                        && e.exact_substr == b.exact_substr
-                        && e.exact_word == b.exact_word
-                })
-            } else {
-                deduped.iter().any(|e| e.text == b.text)
-            };
-            if !dup {
-                deduped.push(b);
+            let b = b.finish(icase)?;
+            // One text can be a whole word in one branch and any part of a word in another.
+            if !out.contains(&b) {
+                out.push(b);
             }
         }
-        Some(deduped)
+        Some(out)
     }
 }
 
@@ -1237,6 +1226,8 @@ struct Parser<'p> {
     groups: Vec<Option<Group>>,
     backref_spans: Vec<BackrefSpan>,
     back_references: usize,
+    /// Whether an escape such as `\12` is octal only because so few groups were opened.
+    octal_past_groups: bool,
     /// The latest group a back reference names that may hold nothing, by number.
     maybe_named: usize,
     /// Whether a back reference may find other text than PostgreSQL's would.
@@ -1993,6 +1984,7 @@ impl Parser<'_> {
                     let atom = self.back_reference(number, src_start)?;
                     return Ok((atom, AtomReq::None, LitAtom::Opaque, None));
                 }
+                self.octal_past_groups |= matches!(c, '1'..='9');
                 match char::from_u32(self.char_entry(c)?) {
                     Some(c) => {
                         self.char(c);
@@ -2068,6 +2060,10 @@ impl Parser<'_> {
     /// alternation without back references.
     fn expand_finite_groups(&self) -> Option<Translated> {
         if self.back_references == 0 || self.maybe_named > 0 || self.has_conditional_backref {
+            return None;
+        }
+        // Each copy keeps the other groups, so the count could reach such a number.
+        if self.octal_past_groups {
             return None;
         }
         let mut named_groups: Vec<(usize, &Group, &[String])> = Vec::new();

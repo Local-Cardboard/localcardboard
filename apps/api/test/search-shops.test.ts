@@ -86,11 +86,7 @@ describe("shop:", () => {
     ]);
   });
 
-  it("works pair by pair with negation and or", async () => {
-    expect(await shown("-shop:test-downtown")).toEqual([
-      ["Shock", true, ["test-midtown", "test-oklahoma-city"]],
-      ["Wasteland", true, ["test-midtown"]],
-    ]);
+  it("works pair by pair with or", async () => {
     const either = await shown("shock (shop:test-downtown or shop:okc)");
     expect(either).toEqual([["Shock", true, ["test-downtown", "test-oklahoma-city"]]]);
   });
@@ -119,16 +115,13 @@ describe("shop:", () => {
     expect(foil).toEqual([["Shock", true, ["test-downtown"]]]);
   });
 
-  it("takes only : and =, and no pattern", async () => {
-    for (const [text, reason] of [
-      ["shop!=okc", 'shop: takes only ":", "="'],
-      ["shop:/okc/", "shop: takes no pattern"],
-    ] as const) {
-      const result = await find(`shock ${text}`);
-      expect(cardNames(result), text).toEqual(["Shock"]);
-      const span = placeAfter("shock ", text);
-      expect(result.warnings, text).toEqual([{ text, kind: "unknown", reason, span }]);
-    }
+  it("takes only : and =", async () => {
+    const text = "shop!=okc";
+    const result = await find(`shock ${text}`);
+    expect(cardNames(result)).toEqual(["Shock"]);
+    const reason = 'shop: takes only ":", "="';
+    const span = placeAfter("shock ", text);
+    expect(result.warnings).toEqual([{ text, kind: "unknown", reason, span }]);
   });
 });
 

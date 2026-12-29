@@ -852,6 +852,7 @@ export type PrintingSummary = z.infer<typeof printingSummary>;
 export type Ruling = z.infer<typeof ruling>;
 export type StockCoverage = z.infer<typeof stockCoverage>;
 export type ListedShop = z.infer<typeof listedShop>;
+export type WrittenCard = z.infer<typeof writtenCard>;
 export type DeckChecked = z.infer<typeof deckChecked>;
 export type DeckRequest = z.infer<typeof deckRequest>;
 

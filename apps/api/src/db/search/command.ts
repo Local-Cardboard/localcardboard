@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { getDb } from "@/db/client";
+import { withDb } from "@/db/client";
 import type { Db } from "@/db/query";
 import { madeUpShops } from "@/db/stock";
 import { commandArgs, readArea } from "@/lib/command-args";
@@ -210,14 +210,7 @@ export async function runSearchCommand(
 if (import.meta.main) {
   try {
     process.exitCode = await runSearchCommand(process.argv.slice(2), {
-      async withDb(work) {
-        const db = getDb();
-        try {
-          return await work(db);
-        } finally {
-          await db.$client.end();
-        }
-      },
+      withDb,
       print: (lines) => console.log(lines),
     });
   } catch (error) {

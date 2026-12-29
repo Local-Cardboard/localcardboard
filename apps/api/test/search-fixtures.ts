@@ -168,6 +168,18 @@ export function setIdOf(code: string): string {
   return fixtureSetIds.get(code) ?? `00000000-0000-4000-a000-${hex}`;
 }
 
+// A made-up set that goes by its code, with `changes` on top.
+export const setLine = (code: string, changes: Record<string, unknown> = {}): string =>
+  JSON.stringify({
+    ...(JSON.parse(setListLines[0]!) as Record<string, unknown>),
+    id: setIdOf(code),
+    code,
+    name: code,
+    arena_code: undefined,
+    mtgo_code: undefined,
+    ...changes,
+  });
+
 // Loads a snapshot of sets and printings by running the Scryfall import through the fake
 // Scryfall, with Scryfall's type catalogs (#426): printings, sets, keywords, types and
 // digital-only printings are what the import stores. The digital-only printings are lines
@@ -314,19 +326,6 @@ export interface TestStockLine {
   shopPrice?: string | null;
 }
 
-// By default one Near Mint English nonfoil copy at $1.00.
-export function stockLine(line: Omit<TestStockLine, "shop">): ShopStockLine {
-  const quantity = line.quantity === undefined ? 1 : line.quantity;
-  return {
-    scryfallId: line.scryfallId,
-    finish: line.finish ?? "nonfoil",
-    condition: line.condition ?? "near_mint",
-    lang: line.lang ?? "en",
-    shopPrice: line.shopPrice === undefined ? "1.00" : line.shopPrice,
-    ...(quantity === null ? { inStock: line.inStock ?? true } : { quantity }),
-  };
-}
-
 // Writes made-up stock lines through the stock module, from the source "test", one
 // shop's whole stock at a time (only tests and the dev seeder write made-up stock). Each shop is named by slug; by default a line is one Near Mint English
 // nonfoil copy at $1.00. Each call replaces the named shops' earlier test stock: it
@@ -342,7 +341,17 @@ export async function loadStock(database: TestDatabase, lines: TestStockLine[]):
       shop,
       source: "test",
       arrivedAt,
-      lines: shopLines.map(stockLine),
+      lines: shopLines.map((line): ShopStockLine => {
+        const quantity = line.quantity === undefined ? 1 : line.quantity;
+        return {
+          scryfallId: line.scryfallId,
+          finish: line.finish ?? "nonfoil",
+          condition: line.condition ?? "near_mint",
+          lang: line.lang ?? "en",
+          shopPrice: line.shopPrice === undefined ? "1.00" : line.shopPrice,
+          ...(quantity === null ? { inStock: line.inStock ?? true } : { quantity }),
+        };
+      }),
     });
   }
   return arrivedAt;
@@ -360,6 +369,18 @@ export async function loadShopsWithStock(database: TestDatabase, shopPrice?: str
   const scryfallId = printingId("Lightning Bolt", "lea");
   await loadStock(database, [{ shop: "test-downtown", scryfallId, shopPrice }]);
 }
+
+// One nonfoil, near mint, English copy at $1.00, with `changes` on top.
+export const stockLine = (scryfallId: string, changes: object = {}) =>
+  ({
+    scryfallId,
+    finish: "nonfoil",
+    condition: "near_mint",
+    lang: "en",
+    shopPrice: "1.00",
+    quantity: 1,
+    ...changes,
+  }) as ShopStockLine;
 
 // Marks printings missing, as the Scryfall import does when Scryfall stops listing
 // them. The full card database has none (Oct 30, 2026), so only a
@@ -686,6 +707,12 @@ function tagFileLine(tag: TestTag, tags: TestTag[], lines: string[]): string {
       [taggedColumn]: taggedId(tag.kind, target, lines),
     })),
   });
+}
+
+export function tagId(kind: TagKind, slug: string): string {
+  const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);
+  if (!found) throw new Error(`no ${kind} test tag ${slug}`);
+  return found.id;
 }
 
 // The oracle or illustration ID a test tagging names.

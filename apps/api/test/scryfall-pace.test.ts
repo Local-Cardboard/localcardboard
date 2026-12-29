@@ -77,8 +77,7 @@ describe("the machine's turns for Scryfall", () => {
   it("reserves its turn before sleeping, so a process asking while it sleeps goes after it", async () => {
     const machine = fakeMachine(500);
     const dir = await paceFolder();
-    let firstAsleep!: () => void;
-    const asleep = new Promise<void>((resolve) => (firstAsleep = resolve));
+    const { promise: asleep, resolve: firstAsleep } = Promise.withResolvers<void>();
     const first = paceOn(machine, dir, (ms) => {
       firstAsleep();
       return machine.sleep(ms);
