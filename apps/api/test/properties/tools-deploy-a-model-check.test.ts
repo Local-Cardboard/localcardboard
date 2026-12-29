@@ -392,9 +392,18 @@ esac
     function check(script: string, args: string[] = [], more: Record<string, string> = {}) {
       const beforeRuns = readFileSync(file("runs"), "utf8").length;
       const beforeVersions = readFileSync(file("versions"), "utf8").length;
-      const own = { ...env, CI: "", LCB_TLC_FRESH: "", LCB_VERIFY_CACHE: repo, ...more };
+      const own = {
+        ...env,
+        CI: "",
+        LCB_TLC_FRESH: "",
+        LCB_VERIFY_CACHE: repo,
+        LCB_VERIFY_LOGS: file("logs"),
+        JAVA: file("java"),
+        TLA_JAR: "",
+        ...more,
+      };
       const { status, stdout, stderr } = spawnSync("bash", [file(`${script}/check.sh`), ...args], {
-        env: { ...own, LCB_VERIFY_LOGS: file("logs"), JAVA: file("java"), TLA_JAR: "" },
+        env: own,
         encoding: "utf8",
       });
       return {
@@ -576,5 +585,322 @@ esac
     const afterPrune = check(INVARIANTS, ["tla/SearchSlots.cfg"]);
     expect(afterPrune.status, detail(afterPrune)).toBe(0);
     expect(existsSync(stale)).toBe(false);
+  });
+
+  it("runs Z3 scripts, TLA+ mutants, and Kani harnesses in parallel with deterministic output", () => {
+    const { check, detail, file, says } = checkout();
+
+    // Parallel Z3: prove actual concurrent overlap via a 2-worker barrier file, plus deterministic order.
+    const z3Barrier = file("z3-barrier");
+    mkdirSync(z3Barrier, { recursive: true });
+    const z3py = file("z3py");
+    writeFileSync(
+      z3py,
+      `#!/bin/sh
+if [ "$1" = "-c" ]; then exit 0; fi
+base=$(basename "$1")
+if [ "\${FAIL_Z3:-}" = "$base" ]; then echo "broken"; exit 1; fi
+if [ -n "\${CHECK_OVERLAP:-}" ]; then
+  touch "${z3Barrier}/$base"
+  i=0
+  while [ "$(ls "${z3Barrier}" | wc -l)" -lt 2 ] && [ "$i" -lt 40 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  [ "$(ls "${z3Barrier}" | wc -l)" -ge 2 ] || { echo "no concurrent overlap"; exit 1; }
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const z3Pass = check(INVARIANTS, ["z3/"], {
+      Z3PY: z3py,
+      LCB_PROOF_JOBS: "4",
+      CHECK_OVERLAP: "1",
+    });
+    expect(z3Pass.status, detail(z3Pass)).toBe(0);
+    const z3Names = z3Pass.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("PASS  z3/"))
+      .map((line) => line.split(/\s+/)[1]);
+    expect(z3Names.length).toBeGreaterThan(2);
+    expect(z3Names).toEqual([...z3Names].sort());
+
+    const failingScript = z3Names[1]!.slice("z3/".length);
+    const z3Fail = check(INVARIANTS, ["z3/"], {
+      Z3PY: z3py,
+      LCB_PROOF_JOBS: "4",
+      FAIL_Z3: failingScript,
+    });
+    expect(z3Fail.status, detail(z3Fail)).toBe(1);
+    expect(z3Fail.stdout).toContain(`FAIL  z3/${failingScript}:`);
+
+    // TLC_WORKERS=auto works cleanly for --facts and mutant runs without bash arithmetic failures.
+    expect(check(FALLBACK, ["--facts"], { TLC_WORKERS: "auto" }).status).toBe(0);
+
+    // Parallel TLA+ mutants keep deterministic order, reuse cached passes, and share cache keys
+    // symmetrically between single-mutant and multi-mutant invocations.
+    const tlcDefaultBudget = { TLC_WORKERS: "8", TLC_HEAP: "4g", LCB_TLC_JOBS: "4" };
+    says(
+      [
+        PASSED,
+        "Error: Invariant NoIdlePlace is violated.",
+        "Error: Invariant EveryPlaceIsHeld is violated.",
+        "Error: Invariant WithinTheLimits is violated.",
+        "Error: Invariant SharedReadGoesOn is violated.",
+        "Error: Invariant OpenGroupsWait is violated.",
+        "Error: Invariant LineIsWaiting is violated.",
+        "Error: Invariant FullLineKeepsTheFirst is violated.",
+        "Error: Action property InOrder is violated.",
+        "Temporal properties were violated.",
+      ].join("\n"),
+    );
+    expect(check(INVARIANTS, ["tla/SearchSlots.cfg"], tlcDefaultBudget).status).toBe(0);
+    // Single-to-multiple cache reuse: warm 1 mutant, then run all 9 in parallel => only 8 fresh runs.
+    const singleWarm = check(
+      INVARIANTS,
+      ["mutant/SearchSlots.cfg/the place is given back"],
+      tlcDefaultBudget,
+    );
+    expect(singleWarm.status, detail(singleWarm)).toBe(0);
+    expect(singleWarm.runs, detail(singleWarm)).toBe(1);
+    const parMutants = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], tlcDefaultBudget);
+    expect(parMutants.status, detail(parMutants)).toBe(0);
+    expect(parMutants.runs, detail(parMutants)).toBe(8);
+    const parMutantsCached = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], tlcDefaultBudget);
+    expect(parMutantsCached.status, detail(parMutantsCached)).toBe(0);
+    expect(parMutantsCached.runs, detail(parMutantsCached)).toBe(0);
+    // Multiple-to-single cache reuse: select a different mutant first populated by the parallel batch.
+    const singleMutantCached = check(
+      INVARIANTS,
+      ["mutant/SearchSlots.cfg/a woken player isn't counted"],
+      tlcDefaultBudget,
+    );
+    expect(singleMutantCached.status, detail(singleMutantCached)).toBe(0);
+    expect(singleMutantCached.runs, detail(singleMutantCached)).toBe(0);
+
+    // Respects configured TLC_HEAP and TLC_WORKERS totals, proves concurrent mutant overlap,
+    // and terminates/reaps a killed worker's Java child before releasing its slot.
+    const isAlive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const tlcBarrier = file("tlc-barrier");
+    mkdirSync(tlcBarrier, { recursive: true });
+    const javaCapture = file("java-budget");
+    const budgetArgs = file("budget.args");
+    const termMarker = file("term-once");
+    const termJavaPid = file("term-java.pid");
+    const concurrentViolation = file("term-concurrent-violation");
+    writeFileSync(
+      javaCapture,
+      `#!/bin/sh
+case "$*" in
+  *tlc2.TLC*)
+    printf '%s\\n' "$*" >>"${budgetArgs}"
+    if [ -n "\${CHECK_TLC_OVERLAP:-}" ]; then
+      touch "${tlcBarrier}/$$"
+      i=0
+      while [ "$(ls "${tlcBarrier}" | wc -l)" -lt 2 ] && [ "$i" -lt 40 ]; do
+        sleep 0.05
+        i=$((i + 1))
+      done
+      [ "$(ls "${tlcBarrier}" | wc -l)" -ge 2 ] || { echo "no concurrent TLC overlap"; exit 1; }
+    fi
+    if [ "\${TERM_FIRST_MUTANT:-}" = "1" ] && [ ! -f "${termMarker}" ]; then
+      : >"${termMarker}"
+      echo "$$" >"${termJavaPid}"
+      kill -TERM "$PPID"
+      sleep 30
+    fi
+    if [ "\${TERM_FIRST_MUTANT:-}" = "mutant-dir" ]; then
+      case "$(basename "$PWD")" in
+        mutant-*)
+          if [ ! -f "${termMarker}" ]; then
+            : >"${termMarker}"
+            echo "$$" >"${termJavaPid}"
+            kill -TERM "$PPID"
+            sleep 30
+          elif [ -f "${termJavaPid}" ] && kill -0 "$(cat "${termJavaPid}")" 2>/dev/null; then
+            echo "first java still alive during second mutant" >"${concurrentViolation}"
+          fi
+          ;;
+      esac
+    fi
+    cat "${file("says")}"
+    ;;
+  *) echo 21 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const budgeted = check(INVARIANTS, ["mutant/SearchSlots.cfg/the place is given back"], {
+      JAVA: javaCapture,
+      TLC_HEAP: "1g",
+      TLC_WORKERS: "2",
+      LCB_TLC_JOBS: "4",
+      LCB_TLC_FRESH: "1",
+    });
+    expect(budgeted.status, detail(budgeted)).toBe(0);
+    const calls = readFileSync(budgetArgs, "utf8").trim().split("\n");
+    // Baseline uses 1g / 2 workers; mutant is capped at 2 jobs => 512m / 1 worker (<= 1g total).
+    expect(calls.some((line) => line.includes("-Xmx512m") && line.includes("-workers 1"))).toBe(
+      true,
+    );
+
+    // Prove real concurrent overlap across TLA+ mutant workers with explicit budget (host-env safe).
+    expect(
+      check(INVARIANTS, ["tla/SearchSlots.cfg"], { ...tlcDefaultBudget, JAVA: javaCapture }).status,
+    ).toBe(0);
+    const tlcOverlap = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], {
+      ...tlcDefaultBudget,
+      JAVA: javaCapture,
+      CHECK_TLC_OVERLAP: "1",
+    });
+    expect(tlcOverlap.status, detail(tlcOverlap)).toBe(0);
+
+    // Worker receiving SIGTERM during TLC terminates its Java child, releases its slot, and fails cleanly.
+    const termBudget = { JAVA: javaCapture, TLC_WORKERS: "4", TLC_HEAP: "3g", LCB_TLC_JOBS: "2" };
+    expect(check(INVARIANTS, ["tla/SearchSlots.cfg"], termBudget).status).toBe(0);
+    rmSync(termMarker, { force: true });
+    rmSync(termJavaPid, { force: true });
+    const invTerm = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], {
+      ...termBudget,
+      TERM_FIRST_MUTANT: "1",
+    });
+    expect(invTerm.status, detail(invTerm)).toBe(1);
+    expect(invTerm.stderr).not.toContain("Bad file descriptor");
+    expect(invTerm.stdout).toContain("worker exited with status 143");
+    expect(invTerm.stdout).toContain("PASS  mutant/SearchSlots.cfg/");
+    expect(isAlive(Number(readFileSync(termJavaPid, "utf8").trim()))).toBe(false);
+
+    // Parallel verify-search-fallback --mutants batches prep, caches passes, terminates orphaned
+    // Java on SIGTERM before releasing slots, and rejects malformed/path-traversal rows.
+    says(
+      [
+        PASSED,
+        "Error: Invariant OneSnapshotPerAnswer is violated.",
+        "Error: Invariant GenerationNamesOneSnapshot is violated.",
+        "Error: Invariant NoOlderThanServed is violated.",
+        "Error: Invariant CompatibleStock is violated.",
+        "Error: Invariant ConfirmedReload is violated.",
+        "Error: Invariant VerifiedRevision is violated.",
+        "Error: Invariant FirstPublication is violated.",
+        "Error: Invariant AuthorizedAnswer is violated.",
+        "Error: Invariant FallbackPolicy is violated.",
+        "Error: Invariant AuthorizedPromotion is violated.",
+        "Error: Invariant ReleaseKeepsFile is violated.",
+      ].join("\n"),
+    );
+    const fbAutoBudget = { TLC_HEAP: "4g", TLC_WORKERS: "auto", LCB_TLC_JOBS: "4" };
+    const fbMutants = check(FALLBACK, ["--mutants"], fbAutoBudget);
+    expect(fbMutants.status, detail(fbMutants)).toBe(0);
+    expect(fbMutants.stdout).toContain("caught  no gen check in work():");
+    const fbMutantsCached = check(FALLBACK, ["--mutants"], fbAutoBudget);
+    expect(fbMutantsCached.status, detail(fbMutantsCached)).toBe(0);
+    expect(fbMutantsCached.runs, detail(fbMutantsCached)).toBe(0);
+
+    // Worker receiving SIGTERM with LCB_TLC_JOBS=1 terminates its Java child before starting the next mutant.
+    const fbMutantsFile = file(`${FALLBACK}/mutants.tsv`);
+    const origFbMutants = readFileSync(fbMutantsFile, "utf8");
+    const twoFbMutants = origFbMutants
+      .split("\n")
+      .filter((line) => line.trim() && !line.startsWith("#"))
+      .slice(0, 2)
+      .join("\n");
+    writeFileSync(fbMutantsFile, `${twoFbMutants}\n`);
+    rmSync(termMarker, { force: true });
+    rmSync(termJavaPid, { force: true });
+    rmSync(concurrentViolation, { force: true });
+    const fbTerm = check(FALLBACK, ["--mutants"], {
+      JAVA: javaCapture,
+      TLC_WORKERS: "4",
+      TLC_HEAP: "4g",
+      LCB_TLC_JOBS: "1",
+      TERM_FIRST_MUTANT: "mutant-dir",
+    });
+    expect(fbTerm.status, detail(fbTerm)).toBe(1);
+    expect(fbTerm.stderr).not.toContain("Bad file descriptor");
+    expect(fbTerm.stdout).toContain("worker exited with status 143");
+    expect(fbTerm.stdout).toContain("caught  ");
+    expect(existsSync(concurrentViolation)).toBe(false);
+    expect(isAlive(Number(readFileSync(termJavaPid, "utf8").trim()))).toBe(false);
+
+    // Malformed row (empty mutant name), invalid config paths (./Chart.cfg, ../Chart.cfg), and empty manifest fail.
+    writeFileSync(fbMutantsFile, `${origFbMutants}\n\tOneSnapshotPerAnswer\ta\tb\tChart.cfg\n`);
+    const malformed = check(FALLBACK, ["--mutants"], tlcDefaultBudget);
+    expect(malformed.status, detail(malformed)).toBe(1);
+    expect(malformed.stdout).toContain("malformed row in mutants.tsv");
+    writeFileSync(
+      fbMutantsFile,
+      "dot-path\tOneSnapshotPerAnswer\ta\tb\t./Chart.cfg\nparent-path\tOneSnapshotPerAnswer\ta\tb\t../Chart.cfg\n",
+    );
+    const badConfigPaths = check(FALLBACK, ["--mutants"], tlcDefaultBudget);
+    expect(badConfigPaths.status, detail(badConfigPaths)).toBe(1);
+    expect(badConfigPaths.runs, detail(badConfigPaths)).toBe(0);
+    expect(badConfigPaths.stdout).toContain("STALE   dot-path: names no config in this folder");
+    expect(badConfigPaths.stdout).toContain("STALE   parent-path: names no config in this folder");
+    writeFileSync(fbMutantsFile, "# empty\n");
+    const emptyMutants = check(FALLBACK, ["--mutants"], tlcDefaultBudget);
+    expect(emptyMutants.status, detail(emptyMutants)).toBe(1);
+    writeFileSync(fbMutantsFile, origFbMutants);
+
+    // Batched Kani runs all selected harnesses in one cargo kani invocation with --jobs, verifies
+    // exact count, and isolates verification from concurrent clobbering of the shared log path.
+    const kaniBin = file("kani-bin");
+    mkdirSync(kaniBin, { recursive: true });
+    const kaniArgs = file("kani.args");
+    const kaniCount = file("kani.count");
+    writeFileSync(kaniCount, "");
+    const searchdSrc = file("apps/api/searchd/src");
+    mkdirSync(searchdSrc, { recursive: true });
+    writeFileSync(
+      join(searchdSrc, "sample.rs"),
+      "#[kani::proof]\nfn alpha() {}\n#[kani::proof]\nfn beta() {}\n",
+    );
+    writeFileSync(
+      join(kaniBin, "cargo"),
+      `#!/bin/sh
+if [ "$1" = "kani" ] && [ "$2" = "--version" ]; then echo "kani 0.69.0"; exit 0; fi
+if [ "$1" = "kani" ] && [ "$2" = "--help" ]; then echo "  -j, --jobs <N>  parallel jobs"; exit 0; fi
+echo run >>"${kaniCount}"
+printf '%s\\n' "$@" >"${kaniArgs}"
+if [ -n "\${CLOBBER_KANI_LOG:-}" ]; then
+  echo "Complete - 2 successfully verified harnesses, 0 failures, 2 total." >"\$CLOBBER_KANI_LOG"
+fi
+if [ "\${KANI_REPORT:-}" = "short" ]; then
+  echo "Complete - 1 successfully verified harnesses, 0 failures, 1 total."
+  exit 0
+fi
+echo "Complete - 2 successfully verified harnesses, 0 failures, 2 total."
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    const kaniEnv = { PATH: `${kaniBin}:${process.env.PATH}`, LCB_KANI_JOBS: "4" };
+    const kaniPass = check(INVARIANTS, ["kani/"], kaniEnv);
+    expect(kaniPass.status, detail(kaniPass)).toBe(0);
+    expect(readFileSync(kaniCount, "utf8").trim().split("\n")).toHaveLength(1);
+    const recorded = readFileSync(kaniArgs, "utf8").trim().split("\n");
+    expect(recorded).toContain("--jobs");
+    expect(recorded).toContain("--output-format");
+    expect(recorded).toContain("terse");
+    expect(recorded).toContain("sample::alpha");
+    expect(recorded).toContain("sample::beta");
+    expect(kaniPass.stdout).toContain("PASS  kani/sample::alpha");
+    expect(kaniPass.stdout).toContain("PASS  kani/sample::beta");
+
+    // A batch that reports fewer verified harnesses fails even if the shared log is clobbered.
+    const kaniShort = check(INVARIANTS, ["kani/"], {
+      ...kaniEnv,
+      KANI_REPORT: "short",
+      CLOBBER_KANI_LOG: file("logs/kani_batch_1_of_1.log"),
+    });
+    expect(kaniShort.status, detail(kaniShort)).toBe(1);
+    expect(kaniShort.stdout).toContain("FAIL  kani (2 harnesses):");
   });
 });
