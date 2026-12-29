@@ -200,12 +200,33 @@ fi
 work=$(mktemp -d "$(scratch_root)/verify-search-fallback.XXXXXX")
 declare -A active_pids=()
 declare -A worker_rc=()
+kill_pgroup() {
+  local pgid=$1 i=0
+  kill -0 -- "-$pgid" 2>/dev/null || return 0
+  kill -TERM -- "-$pgid" 2>/dev/null || true
+  while kill -0 -- "-$pgid" 2>/dev/null && [ "$i" -lt 40 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  if kill -0 -- "-$pgid" 2>/dev/null; then
+    kill -KILL -- "-$pgid" 2>/dev/null || true
+    i=0
+    while kill -0 -- "-$pgid" 2>/dev/null && [ "$i" -lt 40 ]; do
+      sleep 0.05
+      i=$((i + 1))
+    done
+  fi
+}
 # shellcheck disable=SC2329 # Invoked via EXIT trap.
 cleanup() {
   local pid
   for pid in "${!active_pids[@]}"; do
+    kill -TERM -- "-$pid" 2>/dev/null || true
     pkill -P "$pid" 2>/dev/null || true
     kill "$pid" 2>/dev/null || true
+  done
+  for pid in "${!active_pids[@]}"; do
+    kill_pgroup "$pid"
   done
   wait 2>/dev/null || true
   rm -rf "$work"
@@ -222,12 +243,20 @@ reap_one() {
     if [ -n "$done_pid" ]; then
       worker_rc["$done_pid"]=$rc
       unset "active_pids[$done_pid]"
+      kill_pgroup "$done_pid"
     elif [ "$rc" -eq 127 ]; then
       running=0
       return 0
     fi
   else
     wait -n 2>/dev/null || true
+    local p
+    for p in "${!active_pids[@]}"; do
+      if ! kill -0 "$p" 2>/dev/null; then
+        unset "active_pids[$p]"
+        kill_pgroup "$p"
+      fi
+    done
   fi
   running=$((running - 1))
 }
@@ -242,6 +271,7 @@ wait_all() {
     wait "$pid" 2>/dev/null || rc=$?
     worker_rc["$pid"]=$rc
     unset "active_pids[$pid]"
+    kill_pgroup "$pid"
   done
 }
 
@@ -251,29 +281,8 @@ tlc_init_tools "$java" "$jar"
 
 if [ "${1:-}" = "--mutants" ]; then
   configure_mutant_budget
-  mapfile -t configs < <(
-    awk -F'\t' '{ sub(/\r$/, "") } !/^#/ && NF == 5 && $1 ~ /[^[:space:]]/ && $5 ~ /[^[:space:]]/ { print $5 }' \
-      "$here/mutants.tsv" | sort -u
-  )
-  for config in "${configs[@]}"; do
-    [ -f "$here/$config" ] || continue
-    dir=$(scratch_copy "$config")
-    started=$SECONDS
-    key=$(tlc_key "$dir" "$config" "$(model_for "$config")")
-    if tlc_reuse "$key" "$dir/tlc.out" && passed "$dir/tlc.out"; then
-      echo "  passes  $config with no mutant (unchanged since it $(tlc_ran "$dir/tlc.out"))"
-      continue
-    fi
-    tlc_run "$key" "$dir" "$config" "$(model_for "$config")" "$dir/tlc.out"
-    if ! passed "$dir/tlc.out"; then
-      echo "  BROKEN  $config fails with no mutant, so its mutants prove nothing: $(first_result "$dir/tlc.out")"
-      exit 1
-    fi
-    tlc_keep "$key" "$dir/tlc.out"
-    echo "  passes  $config with no mutant ($((SECONDS - started))s)"
-  done
 
-  # Prepare all mutant scratch directories in one Node invocation instead of one boot per mutant.
+  # Validate mutants.tsv and prepare all mutant scratch directories in one Node invocation.
   manifest="$work/mutants.manifest"
   node -e '
     const fs = require("node:fs");
@@ -294,7 +303,14 @@ if [ "${1:-}" = "--mutants" ]; then
         continue;
       }
       const configPath = path.join(here, config);
-      if (config.includes("/") || !fs.existsSync(configPath) || !fs.statSync(configPath).isFile()) {
+      if (
+        config.includes("/") ||
+        config.includes("\\") ||
+        config === "." ||
+        config === ".." ||
+        !fs.existsSync(configPath) ||
+        !fs.statSync(configPath).isFile()
+      ) {
         out.push([idx, "NO_CONFIG", name, expected, config, "", ""].join("\t"));
         continue;
       }
@@ -318,6 +334,24 @@ if [ "${1:-}" = "--mutants" ]; then
     exit 1
   fi
 
+  mapfile -t configs < <(awk -F'\t' '$2 == "OK" { print $5 }' "$manifest" | sort -u)
+  for config in "${configs[@]}"; do
+    dir=$(scratch_copy "$config")
+    started=$SECONDS
+    key=$(tlc_key "$dir" "$config" "$(model_for "$config")")
+    if tlc_reuse "$key" "$dir/tlc.out" && passed "$dir/tlc.out"; then
+      echo "  passes  $config with no mutant (unchanged since it $(tlc_ran "$dir/tlc.out"))"
+      continue
+    fi
+    tlc_run "$key" "$dir" "$config" "$(model_for "$config")" "$dir/tlc.out"
+    if ! passed "$dir/tlc.out"; then
+      echo "  BROKEN  $config fails with no mutant, so its mutants prove nothing: $(first_result "$dir/tlc.out")"
+      exit 1
+    fi
+    tlc_keep "$key" "$dir/tlc.out"
+    echo "  passes  $config with no mutant ($((SECONDS - started))s)"
+  done
+
   declare -A idx_pids=()
   active_pids=()
   worker_rc=()
@@ -328,6 +362,7 @@ if [ "${1:-}" = "--mutants" ]; then
     while [ "$running" -ge "$mutant_jobs" ]; do
       reap_one
     done
+    set -m
     (
       tlc_workers=$mutant_workers
       tlc_heap=$mutant_heap
@@ -348,8 +383,9 @@ if [ "${1:-}" = "--mutants" ]; then
         fi
       fi
       mv -f "$res.tmp" "$res"
-    ) &
+    ) </dev/null &
     pid=$!
+    set +m
     idx_pids["$idx"]=$pid
     active_pids["$pid"]=1
     running=$((running + 1))

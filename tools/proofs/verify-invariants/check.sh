@@ -171,12 +171,33 @@ mkdir -p "$logs"
 work=$(mktemp -d "$(scratch_root)/verify-invariants.XXXXXX")
 declare -A active_pids=()
 declare -A worker_rc=()
+kill_pgroup() {
+  local pgid=$1 i=0
+  kill -0 -- "-$pgid" 2>/dev/null || return 0
+  kill -TERM -- "-$pgid" 2>/dev/null || true
+  while kill -0 -- "-$pgid" 2>/dev/null && [ "$i" -lt 40 ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  if kill -0 -- "-$pgid" 2>/dev/null; then
+    kill -KILL -- "-$pgid" 2>/dev/null || true
+    i=0
+    while kill -0 -- "-$pgid" 2>/dev/null && [ "$i" -lt 40 ]; do
+      sleep 0.05
+      i=$((i + 1))
+    done
+  fi
+}
 # shellcheck disable=SC2329 # Invoked via EXIT trap.
 cleanup() {
   local pid
   for pid in "${!active_pids[@]}"; do
+    kill -TERM -- "-$pid" 2>/dev/null || true
     pkill -P "$pid" 2>/dev/null || true
     kill "$pid" 2>/dev/null || true
+  done
+  for pid in "${!active_pids[@]}"; do
+    kill_pgroup "$pid"
   done
   wait 2>/dev/null || true
   rm -rf "$work"
@@ -194,12 +215,20 @@ reap_one() {
     if [ -n "$done_pid" ]; then
       worker_rc["$done_pid"]=$rc
       unset "active_pids[$done_pid]"
+      kill_pgroup "$done_pid"
     elif [ "$rc" -eq 127 ]; then
       running=0
       return 0
     fi
   else
     wait -n 2>/dev/null || true
+    local p
+    for p in "${!active_pids[@]}"; do
+      if ! kill -0 "$p" 2>/dev/null; then
+        unset "active_pids[$p]"
+        kill_pgroup "$p"
+      fi
+    done
   fi
   running=$((running - 1))
 }
@@ -221,6 +250,7 @@ wait_all() {
     wait "$pid" 2>/dev/null || rc=$?
     worker_rc["$pid"]=$rc
     unset "active_pids[$pid]"
+    kill_pgroup "$pid"
   done
 }
 
@@ -260,6 +290,7 @@ if [ ${#z3[@]} -gt 0 ]; then
       log=$(log_for "$name")
       res=$work/z3-$idx.res
       throttle "$z3_jobs"
+      set -m
       (
         started=$SECONDS
         if (cd "$repo" && "$python" "tools/proofs/verify-invariants/smt/${name#z3/}") >"$log" 2>&1; then
@@ -268,8 +299,9 @@ if [ ${#z3[@]} -gt 0 ]; then
           printf 'fail\t%d\n' $((SECONDS - started)) >"$res.tmp"
         fi
         mv -f "$res.tmp" "$res"
-      ) &
+      ) </dev/null &
       pid=$!
+      set +m
       idx_pids[idx]=$pid
       active_pids["$pid"]=1
       running=$((running + 1))
@@ -475,6 +507,7 @@ if [ ${#mutants[@]} -gt 0 ]; then
       res=$work/mutant-$idx.res
       out=$work/mutant-$idx.out
       throttle "$run_jobs"
+      set -m
       (
         tlc_workers=$mutant_workers
         tlc_heap=$mutant_heap
@@ -491,8 +524,9 @@ if [ ${#mutants[@]} -gt 0 ]; then
           printf 'fail\t%s\n' "TLC didn't report $property broken, see $log" >"$res.tmp"
         fi
         mv -f "$res.tmp" "$res"
-      ) &
+      ) </dev/null &
       pid=$!
+      set +m
       idx_pids[idx]=$pid
       active_pids["$pid"]=1
       running=$((running + 1))

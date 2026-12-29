@@ -640,6 +640,7 @@ exit 0
 
     // Parallel TLA+ mutants keep deterministic order, reuse cached passes, and share cache keys
     // symmetrically between single-mutant and multi-mutant invocations.
+    const tlcDefaultBudget = { TLC_WORKERS: "8", TLC_HEAP: "4g", LCB_TLC_JOBS: "4" };
     says(
       [
         PASSED,
@@ -654,35 +655,47 @@ exit 0
         "Temporal properties were violated.",
       ].join("\n"),
     );
-    expect(check(INVARIANTS, ["tla/SearchSlots.cfg"]).status).toBe(0);
+    expect(check(INVARIANTS, ["tla/SearchSlots.cfg"], tlcDefaultBudget).status).toBe(0);
     // Single-to-multiple cache reuse: warm 1 mutant, then run all 9 in parallel => only 8 fresh runs.
-    const singleWarm = check(INVARIANTS, ["mutant/SearchSlots.cfg/the place is given back"], {
-      LCB_TLC_JOBS: "4",
-    });
-    expect(singleWarm.status, detail(singleWarm)).toBe(0);
-    expect(singleWarm.runs, detail(singleWarm)).toBe(1);
-    const parMutants = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], { LCB_TLC_JOBS: "4" });
-    expect(parMutants.status, detail(parMutants)).toBe(0);
-    expect(parMutants.runs, detail(parMutants)).toBe(8);
-    const parMutantsCached = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], { LCB_TLC_JOBS: "4" });
-    expect(parMutantsCached.status, detail(parMutantsCached)).toBe(0);
-    expect(parMutantsCached.runs, detail(parMutantsCached)).toBe(0);
-    // Multiple-to-single cache reuse: selecting 1 mutant reuses the pass cached by the parallel batch.
-    const singleMutantCached = check(
+    const singleWarm = check(
       INVARIANTS,
       ["mutant/SearchSlots.cfg/the place is given back"],
-      { LCB_TLC_JOBS: "4" },
+      tlcDefaultBudget,
+    );
+    expect(singleWarm.status, detail(singleWarm)).toBe(0);
+    expect(singleWarm.runs, detail(singleWarm)).toBe(1);
+    const parMutants = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], tlcDefaultBudget);
+    expect(parMutants.status, detail(parMutants)).toBe(0);
+    expect(parMutants.runs, detail(parMutants)).toBe(8);
+    const parMutantsCached = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], tlcDefaultBudget);
+    expect(parMutantsCached.status, detail(parMutantsCached)).toBe(0);
+    expect(parMutantsCached.runs, detail(parMutantsCached)).toBe(0);
+    // Multiple-to-single cache reuse: select a different mutant first populated by the parallel batch.
+    const singleMutantCached = check(
+      INVARIANTS,
+      ["mutant/SearchSlots.cfg/a woken player isn't counted"],
+      tlcDefaultBudget,
     );
     expect(singleMutantCached.status, detail(singleMutantCached)).toBe(0);
     expect(singleMutantCached.runs, detail(singleMutantCached)).toBe(0);
 
     // Respects configured TLC_HEAP and TLC_WORKERS totals, proves concurrent mutant overlap,
-    // and recovers cleanly without deadlocking when a worker receives SIGTERM.
+    // and terminates/reaps a killed worker's Java child before releasing its slot.
+    const isAlive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
     const tlcBarrier = file("tlc-barrier");
     mkdirSync(tlcBarrier, { recursive: true });
     const javaCapture = file("java-budget");
     const budgetArgs = file("budget.args");
     const termMarker = file("term-once");
+    const termJavaPid = file("term-java.pid");
+    const concurrentViolation = file("term-concurrent-violation");
     writeFileSync(
       javaCapture,
       `#!/bin/sh
@@ -700,15 +713,21 @@ case "$*" in
     fi
     if [ "\${TERM_FIRST_MUTANT:-}" = "1" ] && [ ! -f "${termMarker}" ]; then
       : >"${termMarker}"
+      echo "$$" >"${termJavaPid}"
       kill -TERM "$PPID"
-      sleep 5
+      sleep 30
     fi
-    if [ "\${TERM_FIRST_MUTANT:-}" = "mutant-dir" ] && [ ! -f "${termMarker}" ]; then
+    if [ "\${TERM_FIRST_MUTANT:-}" = "mutant-dir" ]; then
       case "$(basename "$PWD")" in
         mutant-*)
-          : >"${termMarker}"
-          kill -TERM "$PPID"
-          sleep 5
+          if [ ! -f "${termMarker}" ]; then
+            : >"${termMarker}"
+            echo "$$" >"${termJavaPid}"
+            kill -TERM "$PPID"
+            sleep 30
+          elif [ -f "${termJavaPid}" ] && kill -0 "$(cat "${termJavaPid}")" 2>/dev/null; then
+            echo "first java still alive during second mutant" >"${concurrentViolation}"
+          fi
           ;;
       esac
     fi
@@ -733,32 +752,34 @@ esac
       true,
     );
 
-    // Prove real concurrent overlap across TLA+ mutant workers (warm baseline under javaCapture first).
-    expect(check(INVARIANTS, ["tla/SearchSlots.cfg"], { JAVA: javaCapture }).status).toBe(0);
+    // Prove real concurrent overlap across TLA+ mutant workers with explicit budget (host-env safe).
+    expect(
+      check(INVARIANTS, ["tla/SearchSlots.cfg"], { ...tlcDefaultBudget, JAVA: javaCapture }).status,
+    ).toBe(0);
     const tlcOverlap = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], {
+      ...tlcDefaultBudget,
       JAVA: javaCapture,
-      LCB_TLC_JOBS: "4",
       CHECK_TLC_OVERLAP: "1",
     });
     expect(tlcOverlap.status, detail(tlcOverlap)).toBe(0);
 
-    // Worker receiving SIGTERM during TLC does not lose a slot or deadlock.
-    expect(
-      check(INVARIANTS, ["tla/SearchSlots.cfg"], { JAVA: javaCapture, TLC_HEAP: "2g" }).status,
-    ).toBe(0);
+    // Worker receiving SIGTERM during TLC terminates its Java child, releases its slot, and fails cleanly.
+    const termBudget = { JAVA: javaCapture, TLC_WORKERS: "4", TLC_HEAP: "3g", LCB_TLC_JOBS: "2" };
+    expect(check(INVARIANTS, ["tla/SearchSlots.cfg"], termBudget).status).toBe(0);
+    rmSync(termMarker, { force: true });
+    rmSync(termJavaPid, { force: true });
     const invTerm = check(INVARIANTS, ["mutant/SearchSlots.cfg/"], {
-      JAVA: javaCapture,
-      TLC_HEAP: "2g",
-      LCB_TLC_JOBS: "2",
+      ...termBudget,
       TERM_FIRST_MUTANT: "1",
     });
     expect(invTerm.status, detail(invTerm)).toBe(1);
     expect(invTerm.stderr).not.toContain("Bad file descriptor");
     expect(invTerm.stdout).toContain("worker exited with status 143");
     expect(invTerm.stdout).toContain("PASS  mutant/SearchSlots.cfg/");
+    expect(isAlive(Number(readFileSync(termJavaPid, "utf8").trim()))).toBe(false);
 
-    // Parallel verify-search-fallback --mutants batches prep, caches passes, recovers from SIGTERM,
-    // and rejects malformed rows.
+    // Parallel verify-search-fallback --mutants batches prep, caches passes, terminates orphaned
+    // Java on SIGTERM before releasing slots, and rejects malformed/path-traversal rows.
     says(
       [
         PASSED,
@@ -775,17 +796,15 @@ esac
         "Error: Invariant ReleaseKeepsFile is violated.",
       ].join("\n"),
     );
-    const fbMutants = check(FALLBACK, ["--mutants"], { LCB_TLC_JOBS: "4", TLC_WORKERS: "auto" });
+    const fbAutoBudget = { TLC_HEAP: "4g", TLC_WORKERS: "auto", LCB_TLC_JOBS: "4" };
+    const fbMutants = check(FALLBACK, ["--mutants"], fbAutoBudget);
     expect(fbMutants.status, detail(fbMutants)).toBe(0);
     expect(fbMutants.stdout).toContain("caught  no gen check in work():");
-    const fbMutantsCached = check(FALLBACK, ["--mutants"], {
-      LCB_TLC_JOBS: "4",
-      TLC_WORKERS: "auto",
-    });
+    const fbMutantsCached = check(FALLBACK, ["--mutants"], fbAutoBudget);
     expect(fbMutantsCached.status, detail(fbMutantsCached)).toBe(0);
     expect(fbMutantsCached.runs, detail(fbMutantsCached)).toBe(0);
 
-    // Worker receiving SIGTERM with LCB_TLC_JOBS=1 reclaims slot cleanly and runs remaining mutants.
+    // Worker receiving SIGTERM with LCB_TLC_JOBS=1 terminates its Java child before starting the next mutant.
     const fbMutantsFile = file(`${FALLBACK}/mutants.tsv`);
     const origFbMutants = readFileSync(fbMutantsFile, "utf8");
     const twoFbMutants = origFbMutants
@@ -795,8 +814,12 @@ esac
       .join("\n");
     writeFileSync(fbMutantsFile, `${twoFbMutants}\n`);
     rmSync(termMarker, { force: true });
+    rmSync(termJavaPid, { force: true });
+    rmSync(concurrentViolation, { force: true });
     const fbTerm = check(FALLBACK, ["--mutants"], {
       JAVA: javaCapture,
+      TLC_WORKERS: "4",
+      TLC_HEAP: "4g",
       LCB_TLC_JOBS: "1",
       TERM_FIRST_MUTANT: "mutant-dir",
     });
@@ -804,14 +827,25 @@ esac
     expect(fbTerm.stderr).not.toContain("Bad file descriptor");
     expect(fbTerm.stdout).toContain("worker exited with status 143");
     expect(fbTerm.stdout).toContain("caught  ");
+    expect(existsSync(concurrentViolation)).toBe(false);
+    expect(isAlive(Number(readFileSync(termJavaPid, "utf8").trim()))).toBe(false);
 
-    // Malformed row (empty mutant name) fails instead of being silently skipped.
+    // Malformed row (empty mutant name), invalid config paths (./Chart.cfg, ../Chart.cfg), and empty manifest fail.
     writeFileSync(fbMutantsFile, `${origFbMutants}\n\tOneSnapshotPerAnswer\ta\tb\tChart.cfg\n`);
-    const malformed = check(FALLBACK, ["--mutants"], { LCB_TLC_JOBS: "4" });
+    const malformed = check(FALLBACK, ["--mutants"], tlcDefaultBudget);
     expect(malformed.status, detail(malformed)).toBe(1);
     expect(malformed.stdout).toContain("malformed row in mutants.tsv");
+    writeFileSync(
+      fbMutantsFile,
+      "dot-path\tOneSnapshotPerAnswer\ta\tb\t./Chart.cfg\nparent-path\tOneSnapshotPerAnswer\ta\tb\t../Chart.cfg\n",
+    );
+    const badConfigPaths = check(FALLBACK, ["--mutants"], tlcDefaultBudget);
+    expect(badConfigPaths.status, detail(badConfigPaths)).toBe(1);
+    expect(badConfigPaths.runs, detail(badConfigPaths)).toBe(0);
+    expect(badConfigPaths.stdout).toContain("STALE   dot-path: names no config in this folder");
+    expect(badConfigPaths.stdout).toContain("STALE   parent-path: names no config in this folder");
     writeFileSync(fbMutantsFile, "# empty\n");
-    const emptyMutants = check(FALLBACK, ["--mutants"], { LCB_TLC_JOBS: "4" });
+    const emptyMutants = check(FALLBACK, ["--mutants"], tlcDefaultBudget);
     expect(emptyMutants.status, detail(emptyMutants)).toBe(1);
     writeFileSync(fbMutantsFile, origFbMutants);
 
