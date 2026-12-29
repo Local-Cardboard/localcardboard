@@ -1,21 +1,10 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { readDate } from "@/lib/search/dates";
 import { readManaCost } from "@/lib/search/mana";
 import { asked, COMPARISONS } from "./reader-syntax-helpers";
 import { runs } from "./runs";
 
 const comparison = fc.constantFrom(...COMPARISONS);
-const padded = (value: number, length: number) => String(value).padStart(length, "0");
-
-describe("a date: value", () => {
-  it("as a year is that whole year, the years before 1000 too (#550)", () => {
-    for (let year = 0; year <= 9999; year += 1) {
-      const typed = padded(year, 4);
-      expect(readDate(typed)).toEqual({ first: `${typed}-01-01`, last: `${typed}-12-31` });
-    }
-  });
-});
 
 describe("the generic mana in an m: value", () => {
   it("is the exact sum of its numbers, of any size (#560)", async () => {

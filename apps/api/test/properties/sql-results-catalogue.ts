@@ -8,6 +8,7 @@ import { processPrintingLine } from "@/lib/scryfall/printings";
 import { setShape } from "@/lib/scryfall/shapes";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { testShops } from "../search-fixtures";
+import { rolledBack } from "./shops-stock-helpers";
 
 // Small made-up catalogues for the property tests of search results. Each is written in a
 // transaction that is undone, so a run takes milliseconds and leaves the tables empty.
@@ -181,23 +182,9 @@ export async function fill(tx: Db, catalogue: Catalogue): Promise<void> {
   }
 }
 
-// Runs `work` on the database as if it held only the catalogue, then undoes everything.
-export async function undone<T>(database: TestDatabase, work: (tx: Db) => Promise<T>): Promise<T> {
-  const undo = new Error("undo");
-  let result: T | undefined;
-  await database.db
-    .transaction(async (tx: Db) => {
-      result = await work(tx);
-      throw undo;
-    })
-    .catch((error: unknown) => {
-      if (error !== undo) throw error;
-    });
-  return result as T;
-}
-
-// The test file's database, holding testShops and nothing else.
-export function emptyCatalogue(): { readonly database: TestDatabase } {
+// The test file's database, holding testShops and nothing else. `inCatalogue` runs `work` on
+// it as if it held only the catalogue too, then undoes everything.
+export function emptyCatalogue() {
   const held: { database?: TestDatabase } = {};
   beforeAll(async () => {
     held.database = await openTestDatabase();
@@ -214,6 +201,11 @@ export function emptyCatalogue(): { readonly database: TestDatabase } {
     get database() {
       return held.database!;
     },
+    inCatalogue: <T>(catalogue: Catalogue, work: (tx: Db) => Promise<T>) =>
+      rolledBack(held.database!.db, async (tx) => {
+        await fill(tx, catalogue);
+        return work(tx);
+      }),
   };
 }
 

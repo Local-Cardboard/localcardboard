@@ -35,23 +35,6 @@ $B exec '/usr/local/bin/node --version'
 
 Require `up` to pass both Podman and host cgroup checks. On failure, compare its report with `memory.max=8589934592`, `memory.swap.max=0` and `cpu.max=400000 100000`. Check that the user's slice has CPU and memory controllers. In-box `nproc` and `free` can show host resources. `reboot` checks boot only.
 
-### Older boxes
-
-`box.sh` warns about older boxes and leaves them alone. Folder names could collide across checkouts. Old reports default to `~/lcb-box/<folder>/evidence/`. Use the name from the warning and identify the mounted checkout.
-
-```sh
-OLD=lcb-box-example
-podman inspect -f '{{range .Config.CreateCommand}}{{println .}}{{end}}' "$OLD" | grep :/checkout:
-```
-
-**Stop if ownership or use is uncertain.** Only for your own unused box, save needed files with `podman cp`, then remove it directly. An older `box.sh down` can delete a sibling's box.
-
-```sh
-podman ps -aq --filter "label=lcb.box=$OLD" --filter label=lcb.box.helper=yes | xargs -r podman rm -f -t 0
-podman rm -f -t 10 "$OLD"
-podman network rm "$OLD-net"
-```
-
 ## The live services
 
 [deploy/live](../../deploy/live/) holds the live server's systemd units and Postgres memory settings. No live server exists yet. The unit files are the list of settings each service runs with, and the [recovery](#rehearse-a-restore) rehearsal runs copies of the same files, so change a setting there and nowhere else.
@@ -182,7 +165,7 @@ Require `places` to be `ok` in `/api/health`, and [look up a city and a ZIP code
 
 **Leave everything else at stock.** That includes `effective_cache_size` (stock `4GB`; tested from `1GB` to `6GB` with no plan changes on the 804 MB database), durability settings (`fsync`, `synchronous_commit`, `full_page_writes`, which claims rely on) and statement logging (`log_statement` and `log_min_duration_statement` must stay off so query parameters such as deck submission IDs are never written to Postgres logs).
 
-**Memory budget (8 GiB, no swap).** The site opens at most 25 Postgres connections (`deck` 2, `search` 2, `longSearch` 2 for searches with a pattern or many terms, `suggest` 2, `cards` 4, `shops` 4, `main` 4, `health` 1, `moxfield` 1, plus `publication` 2 and `claims` 1 for single-row statements). Nightly `lcb-search-publish` uses `--jobs 1` with up to 2 parallel workers on `printingRanks`, and each shop runs its own `lcb-stock-check@<slug>` every five minutes ([spread over three minutes](#stock-alerts), ~72 MiB and 1 Postgres connection per shop for about a second; with 16 shops on the rehearsal box at most two overlapped and used up to 181 MiB with file cache, against 637 MiB when all 16 started together).
+**Memory budget (8 GiB, no swap).** The site opens at most 25 Postgres connections (`deck` 2, `search` 2, `longSearch` 2 for searches with a pattern or many terms, `suggest` 2, `cards` 4, `shops` 4, `main` 4, `health` 1, `moxfield` 1, plus `publication` 2 and `claims` 1 for single-row statements). Nightly `lcb-search-publish` uses `--jobs 1`, and each shop runs its own `lcb-stock-check@<slug>` every five minutes ([spread over three minutes](#stock-alerts), ~72 MiB and 1 Postgres connection per shop for about a second; with 16 shops on the rehearsal box at most two overlapped and used up to 181 MiB with file cache, against 637 MiB when all 16 started together).
 
 - **Expected peak:** On the rehearsal box with all four services, a varied deck rush, concurrent searches, suggestions, offers, place lookups, shop visits, a full search build and a 5,461-line stock import running together, whole-box peak memory was 2.11 GiB (with 759 MiB of `shared_buffers` populated), 0 swap and 0 out-of-memory kills. Summed sort and hash memory per query measured ~1.7 MiB per 1,000-entry deck check, ~24 MiB per broad SQL search, ~0.5 MiB per SQL suggestion and ~39 MiB for `printingRanks` (~90 MiB combined across active pools). Combining a full 2,048 MiB `shared_buffers`, the highest peak seen per service across runs (API 641, Photon 620, publish 461, stock import 140 MiB), 520 MiB for the search daemon, ~90 MiB active `work_mem`, and allowances for Postgres backends (~300 MiB, plus ~125 MiB for the 2 pattern search connections), autovacuum (384 MiB) and the OS (~200 MiB) gives ~5.4 GiB, or ~5.6 GiB with two stock checks that happen to overlap (excluding catalog imports). A release also runs a temporary daemon that answers no searches. It peaked at 174 MiB on a development machine, for ~5.7 GiB in all. The 2.11 GiB peak, the service peaks and the ~90 MiB were measured before pattern searches had 2 connections of their own. The ~125 MiB is how much those raised median Postgres backend memory (244 to 370 MiB, 6 runs each) with every pool busy, on 4 CPUs and 8 GiB with the live Postgres settings. The API's figure comes from 20 s rushes of 40 to 80 deck checks a second: 641 MiB before the deck waiting line and 623 MiB with it. The search daemon's 520 MiB is an allowance for two large searches at once, not a measurement: with `--threads 2` it runs two workers for ordinary searches, two for searches with a pattern and two for others with many terms. Only a pattern makes a search large.
 - **Theoretical ceiling:** Multiplying every `Sort`, `Hash`, `Memoize` and hashed `Aggregate` node in each API pool's heaviest query plus `printingRanks` by `work_mem` (`hash_mem_multiplier = 2.0`, including parallel workers) gives ~5.1 GiB for `work_mem` alone (816 MiB/deck × 2, 592 MiB/search × 2, 592 MiB/long search × 2, 448 MiB/suggest × 2, 176 MiB/cards, 32 MiB/shops, 80 MiB/`printingRanks`), putting a literal node-by-node ceiling around 10.1 GiB+ including one stock import, before other importers and per-shop stock checks. Most of those nodes run over small bounded inputs (16 shops, 1,008 sets or one card per `LATERAL` row) and cannot approach `16MB`, which is why `16MB` fits while `32MB` would double the ceiling unnecessarily.
@@ -340,8 +323,6 @@ A rejected file takes precedence over a missed delivery. A failed run of a file 
 | `unconfirmed` | If still running five minutes after `savedAt`, check for a blocking publisher. Retry an inactive unit or fix systemd access if unreadable. |
 
 Unit state alone cannot identify the revision. For a stopped or failed unit the check rereads the save and retries once if it changed. If it changes again and the check fails, history stays intact. Recheck after import.
-
-For a legacy save without a revision, overlapping attempts leave publication unconfirmed. Only a rejection of a newer file, logged after the save, takes precedence. An unchanged retry cannot date the old publication. Supply the next genuine delivery.
 
 Inside the box, copy a current fixture to `/srv/stock/rehearsal-shop.json` with `cp -p` to preserve arrival time. Retry **through the service**. A direct run can leave a stale `failed` state and a false `failed-refresh`. Starting an active unit won't launch another import. An unchanged file preserves `receivedAt` and `savedAt` but can finish pending publication.
 

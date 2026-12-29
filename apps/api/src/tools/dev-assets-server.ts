@@ -55,11 +55,7 @@ async function respond(req: IncomingMessage, res: ServerResponse, handle: Handle
     }
   }
   const response = await answer(req, handle);
-  const headers: Record<string, string> = {};
-  response.headers.forEach((value, key) => {
-    headers[key] = value;
-  });
-  res.writeHead(response.status, headers);
+  res.writeHead(response.status, Object.fromEntries(response.headers));
   if (response.body) {
     const body = Buffer.from(await response.arrayBuffer());
     res.end(body);

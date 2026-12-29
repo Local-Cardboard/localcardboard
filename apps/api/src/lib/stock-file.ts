@@ -1,32 +1,24 @@
 import { z } from "zod";
 import { type Condition, conditions, type Finish, finishes } from "@/db/schema";
 import type { ShopStockLine } from "@/db/stock";
-import { hasNulCharacter, hasUnpairedSurrogate, isStorableText } from "@/lib/parse";
-
-function storable<T extends z.ZodType<string>>(schema: T): T {
-  return schema
-    .refine((value) => !hasNulCharacter(value), "has a NUL character (\\u0000)")
-    .refine(
-      (value) => !hasUnpairedSurrogate(value),
-      "has half of a surrogate pair (\\uD800 to \\uDFFF) without the other half",
-    );
-}
+import { isStorableText } from "@/lib/parse";
+import { storable } from "@/lib/shop-file";
 
 const text = storable(z.string().min(1));
 
 // One stock line as an arrival file lists it. Only its shape is checked here. The stock
 // module refuses a printing that isn't stored, a language Scryfall doesn't use and a bad
 // shop price. A line gives a count, or only whether it is in stock, never both.
-const line = z
-  .strictObject({
-    scryfallId: text,
-    finish: z.enum(finishes),
-    condition: z.enum(conditions),
-    lang: text,
-    shopPrice: text.nullable(),
-    quantity: z.int().optional(),
-    inStock: z.boolean().optional(),
-  })
+export const lineFields = z.strictObject({
+  scryfallId: text,
+  finish: z.enum(finishes),
+  condition: z.enum(conditions),
+  lang: text,
+  shopPrice: text.nullable(),
+  quantity: z.int().optional(),
+  inStock: z.boolean().optional(),
+});
+const line = lineFields
   .refine((entry) => (entry.quantity === undefined) !== (entry.inStock === undefined), {
     message: "gives quantity or inStock, not both and not neither",
   })
@@ -34,7 +26,7 @@ const line = z
     quantity === undefined ? { ...rest, inStock: inStock! } : { ...rest, quantity },
   );
 
-const stockFile = z.array(line);
+export const stockFile = z.array(line);
 
 const FINISH_SET: ReadonlySet<string> = new Set(finishes);
 const CONDITION_SET: ReadonlySet<string> = new Set(conditions);
@@ -52,9 +44,9 @@ function isValidStorableText(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && isStorableText(value);
 }
 
-// Fast-path validation for valid files; any invalid entry falls back to Zod so every
-// error message and issue list stays bit-for-bit identical.
-function fastParseStockFile(data: unknown): ShopStockLine[] | null {
+// Reads a valid file much faster than `stockFile`, and gives null for any other, whose problems
+// `stockFile` then lists. test/stock-file.test.ts checks that the two take the same files.
+export function fastParseStockFile(data: unknown): ShopStockLine[] | null {
   if (!Array.isArray(data)) return null;
   const out = new Array<ShopStockLine>(data.length);
   for (let i = 0; i < data.length; i++) {

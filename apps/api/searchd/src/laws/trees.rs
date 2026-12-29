@@ -8,7 +8,7 @@ use crate::intern::{Strings, remap};
 use crate::query::ops::Op;
 use crate::query::tree::{Leaf, Node, matches};
 use crate::query::{F, NUL, T, ones_below};
-use crate::testing::{blank_sections, open, put_cards, put_strings};
+use crate::testing::{blank_sections, open, put_cards, put_strings, type_op};
 
 const LEAVES: usize = 3;
 /// Every way three conditions can answer.
@@ -157,13 +157,7 @@ fn a_count_over_a_card_reads_every_printing_shown_and_no_other() {
     remap(&mut card.tup_items, &new_id);
     let (_dir, loaded) = open(card, stock);
     let holds_orc = json!({ "op": "strcol", "col": "typeLine", "m": { "k": "ilike", "s": "orc" } });
-    let line = r"(^|\s)(orc)(\s|$)";
-    let given = r"(^|\n)~ is also an? ([^.\n]*[ ,])?(orc)([ ,.\n]|$)";
-    let is_orc = json!({
-        "op": "typeKnown",
-        "line": { "k": "re", "src": line, "icase": true, "minus": false },
-        "given": { "k": "re", "src": given, "icase": true, "minus": false },
-    });
+    let is_orc = type_op("orc");
     let mut next = random(23);
     asking(&loaded, |q| {
         for (sub, lends) in [(holds_orc, false), (is_orc, true)] {

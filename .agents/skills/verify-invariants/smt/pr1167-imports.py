@@ -3,10 +3,12 @@
 read:   readText in apps/api/src/lib/scryfall/set-symbols.ts keeps at most MAX_BYTES of a
         reply, returns exactly the replies that fit, and refuses the others. For any number
         of chunks of any size that come within MAX_BODY_MS and are UTF-8.
-cents:  a shop price's text without its point is its whole cents (docs/api/cards.md), for
-        every value of stock_line.shop_price, numeric(10,2) above 0.
+cents:  a shop price has at most eight digits before its point, and text without its last
+        zeros would lose a place. For every value of stock_line.shop_price, numeric(10,2)
+        above 0. deck.py proves that the text without its point is its whole cents
+        (docs/api/cards.md).
 
-apps/api/test/proofs/pr1167-imports.test.ts and pr1167-card-page.test.ts run the real code
+apps/api/test/proofs/pr1167-imports.test.ts and shops-stock-prices.test.ts run the real code
 on the sizes and prices where these translations could go wrong.
 
 Run with: $Z3PY .agents/skills/verify-invariants/smt/pr1167-imports.py
@@ -79,14 +81,7 @@ reader_claims(read_text(over=lambda t: t >= MAX_BYTES), False, "read: refuses a 
 # without the point the dollars' digits move up two places.
 cents, dollars, rest = Int("cents"), Int("dollars"), Int("rest")
 printed = [0 < cents, cents < 10**10, cents == 100 * dollars + rest, 0 <= rest, rest < 100]
-report("cents: the digits read as whole cents", printed, dollars * 100 + rest == cents)
 report("cents: at most eight digits before the point", printed, And(0 <= dollars, dollars < 10**8))
-other = Int("other")
-report(
-    "cents: equal text means an equal amount",
-    [*printed, 0 < other, other < 10**10, other == 100 * dollars + rest],
-    other == cents,
-)
 # Text that drops a last 0, as "0.5" or "12.5" would, loses a place.
 shortened = If(rest % 10 == 0, dollars * 10 + rest / 10, dollars * 100 + rest)
 report("cents: text without its last zeros", printed, shortened == cents, holds=False)

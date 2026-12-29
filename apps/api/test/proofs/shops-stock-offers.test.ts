@@ -46,16 +46,7 @@ async function stock(lines: ShopStockLine[], slug = shop): Promise<void> {
   await writeShopStock(database.db, { shop: slug, source: "test", arrivedAt, lines });
 }
 
-const line = (scryfallId: string, changes: object = {}) =>
-  ({
-    scryfallId,
-    finish: "nonfoil",
-    condition: "near_mint",
-    lang: "en",
-    shopPrice: "1.00",
-    quantity: 1,
-    ...changes,
-  }) as ShopStockLine;
+const line = fixtures.stockLine;
 
 // Lightning Bolt in two printings, another Bolt, and 6 cards in 4 printings each for the
 // words that compare a card's own printings. Three of those are in two digital sets too. No

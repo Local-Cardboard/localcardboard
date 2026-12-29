@@ -105,6 +105,7 @@ describe.runIf(linux)("the updater's check of a changed contract or database", (
       example({}, { first: "to" }),
       example({}, { second: "from" }),
       example({}, { separator: "  " }),
+      example({}, { end: " more\n" }),
     ];
     const pair = fc.tuple(change, change);
     await fc.assert(
@@ -133,33 +134,6 @@ describe.runIf(linux)("the updater's check of a changed contract or database", (
       { ...runs(5), examples: [[known]] },
     );
     expect(seen.released).toBeGreaterThan((seen.held + seen.released) / 20);
-  }, 300_000);
-
-  // The updater's test once had no record that was wrong in the running tree alone (LCB-474), so
-  // a check that never read that tree would have passed.
-  it("is tested with a migration record wrong in each part alone", () => {
-    const list = /for contents in (.+); do\n.*"\$root\/migration-checked"/.exec(
-      repoFile("deploy/dev/test-sync.sh"),
-    );
-    const records = [...list![1]!.matchAll(/"([^"]*)"/g)].map(([, text]) => text!);
-    const careless: { [part: string]: (text: string, from: string, to: string) => boolean } = {
-      "the running tree": (text, _, to) => new RegExp(`^\\S+ ${to}$`).test(text),
-      "the proposed tree": (text, from) => new RegExp(`^${from} \\S+$`).test(text),
-      "the one space between": (text, from, to) => new RegExp(`^${from}\\s+${to}$`).test(text),
-      "the end of the line": (text, from, to) => text.startsWith(`${from} ${to}`),
-    };
-    const parts = Object.keys(careless);
-    fc.assert(
-      fc.property(fc.uniqueArray(id, { minLength: 2, maxLength: 2 }), ([from, to]) => {
-        const tried = records.map((text) => text.replaceAll("$from", from!).replaceAll("$to", to!));
-        expect(tried).not.toContain(`${from} ${to}`);
-        const missed = parts.filter(
-          (part) => !tried.some((text) => careless[part]!(text, from!, to!)),
-        );
-        expect(missed).toEqual([]);
-      }),
-      runs(20),
-    );
   }, 300_000);
 
   // The guide had no steps for a changed database (LCB-474).

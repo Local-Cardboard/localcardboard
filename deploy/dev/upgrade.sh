@@ -18,7 +18,7 @@ edits=$(git status --porcelain --untracked-files=normal)
 deploy/dev/sync.sh --check-main "$revision"
 
 # Install the independent recovery path first. Never replace it from a
-# scheduled run. The same transaction handles the pre-#1106 installation.
+# scheduled run.
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 units=(lcb-dev-upgrade.service lcb-dev-upgrade.path)
@@ -29,7 +29,7 @@ bash -n "$stage/guard.sh"
 exec 9>"$root/sync.lock"
 flock 9
 [[ ! -e $root/updater-pending ]] || stop 'finish pending recovery first'
-# As in the old installer, either half of a pause means keep updates off.
+# Either half of a pause means keep updates off.
 active=$(systemctl --user show lcb-dev-sync.timer -p ActiveState --value)
 enabled=$(systemctl --user show lcb-dev-sync.timer -p UnitFileState --value)
 if [[ $active != active || $enabled != enabled ]]; then

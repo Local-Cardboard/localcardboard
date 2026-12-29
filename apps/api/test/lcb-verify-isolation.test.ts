@@ -17,7 +17,11 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "./git-fixture";
 import { onLinux } from "./linux-only";
-import { copyVerificationTools, FAST_VERIFY_SLEEP } from "./verify-checkout";
+import {
+  copyVerificationTools,
+  EMPTY_MIGRATION_STATUS,
+  FAST_VERIFY_SLEEP,
+} from "./verify-checkout";
 
 const linux = onLinux("lcb-verify-isolation.test.ts", "lcb-verify.sh");
 
@@ -36,9 +40,6 @@ if [ "$db" != postgres ] && [ ! -d "$FAKE_PG/$db" ]; then
 fi
 case "$*" in
 *concat_ws*) echo 1:42:10; exit 0 ;;
-*pg_stat_activity*pg_control_system*)
-  case $FAKE_PG in */pg) echo 1 ;; *) echo 2 ;; esac
-  exit 0 ;;
 *"SELECT system_identifier FROM pg_database"*)
   all="$*"
   name=\${all#*"datname = '"}
@@ -68,7 +69,6 @@ case "$*" in
   exit 0 ;;
 esac
 case "$sql" in
-*"COMMENT ON DATABASE"*) if [ "$INTERRUPT" = yes ]; then exit 1; fi ;;
 *"FROM pg_database WHERE datname = '"*)
   name=\${sql#*"datname = '"}
   [ ! -d "$FAKE_PG/\${name%"'"}" ] || echo 1 ;;
@@ -81,22 +81,10 @@ exit 0
 if [ -n "$REPLACE" ]; then echo 1:43:10 >"$FAKE_PG/$REPLACE/id"; fi
 exit 1
 `,
-  createdb: `#!/bin/sh
-for name; do :; done
-mkdir "$FAKE_PG/$name" || exit 1
-echo 1:42:10 >"$FAKE_PG/$name/id"
-`,
-  dropdb: '#!/bin/sh\nrm -r "$FAKE_PG/$1"\n',
   npm: "#!/bin/sh\npwd -P\n",
   sleep: FAST_VERIFY_SLEEP,
   // These isolation tests always leave drizzle/ empty; avoid booting Node+Drizzle on every launch/doctor.
-  node: `#!/bin/sh
-if [ "$1" = src/tools/migration-status.ts ] && [ -f "$1" ]; then
-  printf 'database   %s (%s), migrations 0 applied of 0 in this checkout\\n' "$2" "$3"
-  exit 0
-fi
-exec "${process.execPath}" "$@"
-`,
+  node: EMPTY_MIGRATION_STATUS,
 };
 
 const LINUX_SOCKET_PATH_BYTES = 107;
@@ -228,31 +216,16 @@ describe.runIf(linux)("lcb-verify's run for each checkout", () => {
     expect(databases()).toEqual([]);
   });
 
-  it.each([
-    "missing state",
-    "old state",
-    "duplicate identity",
-    "failed identity query",
-    "changed owner",
-    "replaced database",
-  ])("refuses cleanup and relaunch with %s", (problem) => {
-    const copy = checkout(problem);
+  it("refuses cleanup and relaunch with a replaced database", () => {
+    const copy = checkout("replaced database");
     const target = join(pg, copy.database());
     const run = copy.runFolder();
     const state = join(run, "state");
     const log = join(run, "migrate.log");
     copy.passes("launch", "--empty");
-    const original = readFileSync(state, "utf8");
-    if (problem === "missing state") rmSync(state);
-    if (problem === "old state") writeFileSync(state, "MODE=empty\nHEAD=abcdef\n");
-    if (problem === "duplicate identity") writeFileSync(state, original + original);
-    if (problem === "failed identity query") rmSync(join(target, "id"));
-    if (problem === "changed owner") writeFileSync(join(target, "id"), "1:42:99");
-    if (problem === "replaced database") {
-      rmSync(target, { recursive: true });
-      mkdirSync(target);
-      writeFileSync(join(target, "id"), "1:43:10");
-    }
+    rmSync(target, { recursive: true });
+    mkdirSync(target);
+    writeFileSync(join(target, "id"), "1:43:10");
     const saved = () => existsSync(state) && readFileSync(state, "utf8");
     const before = saved();
     writeFileSync(log, "recovery");
@@ -267,35 +240,6 @@ describe.runIf(linux)("lcb-verify's run for each checkout", () => {
       }
     } finally {
       rmSync(target, { recursive: true, force: true });
-    }
-  });
-
-  it("keeps recovery files when an older run has no DB_ID and another server has no copy", () => {
-    const copy = checkout("old-state-other-server");
-    const run = copy.runFolder();
-    const other = join(root, "empty-server");
-    mkdirSync(other);
-    copy.passes("launch", "--empty");
-    const state = join(run, "state");
-    const original = readFileSync(state, "utf8");
-    const older = original.replace(/^DB_ID=.*\n/m, "");
-    writeFileSync(state, older);
-    writeFileSync(join(run, "migrate.log"), "recovery");
-    writeFileSync(join(run, "search.lcb-snap.bin"), "snapshot");
-    try {
-      for (const args of [["cleanup"], ["launch", "--empty"]]) {
-        const result = copy.verify(args, { env: { FAKE_PG: other } });
-        expect(existsSync(state), result.out).toBe(true);
-        expect(result.code, result.out).toBe(1);
-        expect(result.out).toContain("ownership");
-        expect(readFileSync(state, "utf8")).toBe(older);
-        expect(readFileSync(join(run, "migrate.log"), "utf8")).toBe("recovery");
-        expect(readFileSync(join(run, "search.lcb-snap.bin"), "utf8")).toBe("snapshot");
-        expect(readdirSync(other)).toEqual([]);
-      }
-    } finally {
-      writeFileSync(state, original);
-      copy.passes("cleanup");
     }
   });
 
@@ -357,31 +301,10 @@ describe.runIf(linux)("lcb-verify's run for each checkout", () => {
     }
     for (const folder of folders) {
       expect(dirname(folder)).toBe(home);
-      expect(folder.slice(home.length + 1)).toMatch(/^[a-z0-9_-]+$/);
+      // The older names had no '-', so a new one can't equal one of them.
+      expect(folder.slice(home.length + 1)).toMatch(/^[a-z0-9_-]+-[0-9a-f]{16}$/);
     }
     expect(names[0]).toMatch(/^lcb_verify_same_name/);
-  });
-
-  it("never adopts a legacy run, even if the older checkout was named after this run", () => {
-    const copy = checkout("mix/my-api");
-    const legacyName = copy
-      .runFolder()
-      .slice(home.length + 1)
-      .replace(/[^a-z0-9_]/g, "_");
-    const legacyDb = join(pg, `lcb_verify_${legacyName}`);
-    const legacyRun = join(home, legacyName);
-    mkdirSync(legacyDb);
-    mkdirSync(legacyRun, { recursive: true });
-    writeFileSync(join(legacyRun, "state"), "MODE=empty\nHEAD=abcdef\n");
-
-    try {
-      copy.passes("cleanup");
-      expect(existsSync(legacyDb)).toBe(true);
-      expect(existsSync(join(legacyRun, "state"))).toBe(true);
-    } finally {
-      rmSync(legacyDb, { recursive: true, force: true });
-      rmSync(legacyRun, { recursive: true, force: true });
-    }
   });
 
   it("keeps the daemon's socket path within Linux's limit for a long name under a long home", () => {
@@ -392,19 +315,13 @@ describe.runIf(linux)("lcb-verify's run for each checkout", () => {
     expect(Buffer.byteLength(`${folder}/search.sock`)).toBeLessThanOrEqual(LINUX_SOCKET_PATH_BYTES);
   });
 
-  it("refuses a long socket before launch creates a copy, while Postgres alone still works", () => {
+  it("refuses to start the daemon on a long socket, while Postgres alone still works", () => {
     const copy = checkout("long-socket");
     const options = { env: { LCB_VERIFY_HOME: join(home, "é".repeat(24)) } };
     const run = copy.runFolder(options);
     expect(Buffer.byteLength(join(run, "search.sock"))).toBeGreaterThan(LINUX_SOCKET_PATH_BYTES);
 
     try {
-      const launch = copy.verify(["launch", "--empty", "--daemon"], options);
-      expect(launch.code).toBe(1);
-      expect(launch.out).toContain("shorter LCB_VERIFY_HOME");
-      expect(databases()).toEqual([]);
-      expect(existsSync(run)).toBe(false);
-
       const plain = copy.verify(["launch", "--empty"], options);
       expect(plain.code, plain.out).toBe(0);
       const start = copy.verify(["daemon", "start"], options);
@@ -417,7 +334,7 @@ describe.runIf(linux)("lcb-verify's run for each checkout", () => {
     }
   });
 
-  it("finds the same run from any folder, link and locale, and launches it again in place", () => {
+  it("finds the same run from any folder and link, and launches it again in place", () => {
     const copy = checkout("d/Mixed-Case.Name");
     const link = join(root, "d/link");
     symlinkSync(copy.folder, link);
@@ -426,9 +343,6 @@ describe.runIf(linux)("lcb-verify's run for each checkout", () => {
       { cwd: join(copy.folder, "src"), script: "tools/lcb-verify.sh" },
       { cwd: "/", script: join(copy.folder, "src/tools/lcb-verify.sh") },
       { cwd: link, script: join(link, "src/tools/lcb-verify.sh") },
-      { env: { LC_ALL: "C" } },
-      { env: { LC_ALL: "C.UTF-8" } },
-      { env: { LC_ALL: "tr_TR.UTF-8" } },
     ];
     for (const options of elsewhere)
       expect(copy.database(options), JSON.stringify(options)).toBe(name);

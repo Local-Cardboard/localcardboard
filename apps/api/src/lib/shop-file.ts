@@ -25,7 +25,7 @@ export const eventFormats = [
 export const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export type Weekday = (typeof weekdays)[number];
 
-function storable<T extends z.ZodType<string>>(schema: T): T {
+export function storable<T extends z.ZodType<string>>(schema: T): T {
   return schema
     .refine((value) => !hasNulCharacter(value), "has a NUL character (\\u0000)")
     .refine(

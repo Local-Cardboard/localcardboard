@@ -261,13 +261,8 @@ export function evictOldSavedBuilds(
     .filter((name) => SAVED_BUILD_FILE.test(name))
     .map((name) => join(folder, name))
     .flatMap((path) => {
-      try {
-        const entry = stat(path);
-        return entry ? [{ path, used: entry.mtimeMs }] : [];
-      } catch (error) {
-        if (isEnoent(error)) return [];
-        throw error;
-      }
+      const entry = stat(path);
+      return entry ? [{ path, used: entry.mtimeMs }] : [];
     })
     .sort((a, b) => {
       if (a.path === keepPath) return -1;
@@ -454,7 +449,7 @@ export async function runCargo(
     const markerPath = plan.sharedTargetDir
       ? join(plan.sharedTargetDir, ".lcb-last-worktree")
       : undefined;
-    const currentWorktree = existsSync(apiRoot) ? realpathSync(apiRoot) : resolve(apiRoot);
+    const currentWorktree = realpathSync(apiRoot);
 
     if (shouldCopy && plan.sharedTargetDir && built && markerPath) {
       // Cargo judges crate freshness by mtime across worktrees sharing CARGO_TARGET_DIR.
@@ -486,12 +481,9 @@ export async function runCargo(
         return 1;
       }
       if (compiledAfresh) {
-        mkdirSync(plan.sharedTargetDir, { recursive: true });
         writeFileSync(markerPath, `${currentWorktree}\n`);
       }
-      if (resolve(built) !== resolve(destination)) {
-        installBinary(built, destination);
-      }
+      installBinary(built, destination);
       // Without the clean above, Cargo can take a file with an old date for one it has compiled,
       // and an outdated binary would reach every worktree. Nor is a build saved if a file changed
       // while Cargo was reading it, even if it was changed back.

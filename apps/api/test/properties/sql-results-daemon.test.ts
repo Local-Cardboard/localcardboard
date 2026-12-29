@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import fc from "fast-check";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Finish } from "@/db/schema";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { resetScryfall } from "../db";
@@ -20,10 +20,6 @@ import { databaseRuns, PREFERENCES } from "./sql-results-model";
 
 const here = emptyCatalogue();
 const gate = daemonTestGate("test/properties/sql-results-daemon.test.ts");
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
 
 const FINISHES: Finish[] = ["nonfoil", "foil", "etched"];
 const each = <T>(...values: T[]) => fc.constantFrom(...values);

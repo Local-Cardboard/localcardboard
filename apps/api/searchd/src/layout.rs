@@ -47,6 +47,13 @@ macro_rules! sections {
                 })*
             }
 
+            /// Makes room for `rows` rows in every section `chosen` names.
+            pub fn reserve_rows(&mut self, chosen: impl Fn(&str) -> bool, rows: usize) {
+                $(if chosen($name) {
+                    self.$field.reserve(rows);
+                })*
+            }
+
             /// Moves row `order[at]` to `at` in every section `chosen` names.
             pub fn permute_rows(&mut self, chosen: impl Fn(&str) -> bool, order: &[u32]) {
                 $(if chosen($name) {

@@ -148,7 +148,6 @@ it("keeps the connection after an oversized body it read to the end", async () =
 
 it("aborts the upstream Photon fetch and logs no unavailability error when the client leaves", async () => {
   const errors = vi.spyOn(console, "error").mockReturnValue();
-  const originalFetch = globalThis.fetch;
   let upstreamAborted = false;
   vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
     return new Promise((_resolve, reject) => {
@@ -162,23 +161,19 @@ it("aborts the upstream Photon fetch and logs no unavailability error when the c
       );
     });
   });
-  try {
-    const cancel = new AbortController();
-    const pending = POST(
-      new Request("http://localhost/api/places", {
-        method: "POST",
-        body: JSON.stringify({ q: "Owasso" }),
-        signal: cancel.signal,
-      }),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    cancel.abort();
-    const response = await pending;
-    expect(upstreamAborted).toBe(true);
-    expect(response.status).toBe(499);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(errors).not.toHaveBeenCalled();
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const cancel = new AbortController();
+  const pending = POST(
+    new Request("http://localhost/api/places", {
+      method: "POST",
+      body: JSON.stringify({ q: "Owasso" }),
+      signal: cancel.signal,
+    }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  cancel.abort();
+  const response = await pending;
+  expect(upstreamAborted).toBe(true);
+  expect(response.status).toBe(499);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(errors).not.toHaveBeenCalled();
 });

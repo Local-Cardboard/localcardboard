@@ -3,6 +3,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Db } from "@/db/query";
 import { hasRealPostgres } from "../db";
+import { rolledBack } from "./shops-stock-helpers";
 import {
   copyOf,
   emptyCatalogue,
@@ -13,7 +14,6 @@ import {
   madePrinting,
   pictureIdOf,
   printingIdOf,
-  undone,
   type Catalogue,
   type MadePrinting,
   type MadeSet,
@@ -116,7 +116,7 @@ const catalogues = fc
   });
 
 const inCatalogue = <T>(catalogue: Catalogue, work: (tx: Db) => Promise<T>) =>
-  undone(here.database, async (tx) => {
+  rolledBack(here.database.db, async (tx) => {
     await lettersBeforeDigits(tx);
     await fill(tx, catalogue);
     return work(tx);

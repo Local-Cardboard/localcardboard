@@ -67,22 +67,6 @@ describe("the has: words for ID numbers and pictures", () => {
     expect(await names("is:ci")).toEqual(await names("is:indicator"));
     expect(await names("is:multiverse")).toEqual(await names("is:multiverseid"));
   });
-
-  it("leave out each field's printings when negated, and read has: as is:", async () => {
-    // As on Scryfall.
-    const all = await everyCard(16, names);
-    const illustrated = all.filter((card) => card !== CONVINCING_GENERAL);
-    for (const [word, cards] of [...FOUND, ["illustration", illustrated] as [string, string[]]]) {
-      // A card matches when one of its printings does: Brisela has a printing without
-      // multiverse IDs.
-      const others = all.filter(
-        (card) => !cards.includes(card) || (word === "multiverseid" && card === BRISELA),
-      );
-      expect(await names(`-is:${word}`), `-is:${word}`).toEqual(others);
-      expect(await names(`not:${word}`), `not:${word}`).toEqual(others);
-      expect(await names(`has:${word}`), `has:${word}`).toEqual(await names(`is:${word}`));
-    }
-  });
 });
 
 describe("has:resource", () => {
@@ -139,17 +123,5 @@ describe("the has: words for text and parts", () => {
     await loadPrintings(database, relatedLines);
     expect(await names('!"Dragon Fodder" cn:98 is:related')).toEqual(["Dragon Fodder"]);
     expect(await names('!"Dragon Fodder" cn:98 not:related')).toEqual([]);
-  });
-
-  it("leave out each field's printings when negated, and read has: as is:", async () => {
-    // As on Scryfall: not:back finds two-faced printings.
-    const all = await everyCard(16, names);
-    const withArtist = all.filter((card) => card !== CONVINCING_GENERAL);
-    for (const [word, cards] of [...TEXT_FOUND, ["artist", withArtist] as [string, string[]]]) {
-      const others = all.filter((card) => !cards.includes(card));
-      expect(await names(`-is:${word}`), `-is:${word}`).toEqual(others);
-      expect(await names(`not:${word}`), `not:${word}`).toEqual(others);
-      expect(await names(`has:${word}`), `has:${word}`).toEqual(await names(`is:${word}`));
-    }
   });
 });

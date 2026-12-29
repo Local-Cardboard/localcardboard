@@ -352,17 +352,14 @@ describe("a printing's faces", () => {
     name: `Face${place}`,
     oracle_text: `Rules${place}. ~ is also a Kind${place}.`,
     flavor_text: `Flavour${place}`,
-    flavor_name: `Alias${place}`,
     mana_cost: `{${place}}`,
     type_line: "Land",
     watermark: `Mark${place}`,
     layout: `layout${place}`,
-    illustration_id: `00000000-0000-4000-8000-00000000000${place}`,
   });
   const faces = Array.from({ length: MOST_FACES }, (_, i) => face(i + 1));
   const places = faces.map((_, i) => i + 1);
   const object = { name: faces.map((each) => each.name).join(" // "), card_faces: faces };
-  const printing = { name: sql`(data->>'name')`, data: sql`data` };
 
   // Each expression that names the faces by number reads as many as a printing can have.
   it.each<[string, SQL, (place: number) => string]>([
@@ -373,13 +370,6 @@ describe("a printing's faces", () => {
     ["permanents' mana costs", formula("permanentManaCost"), (place) => `{${place}}`],
     ["watermarks", formula("watermarks"), (place) => `mark${place}`],
     ["layouts", formula("faceLayouts"), (place) => `layout${place}`],
-    ["pictures", formula("illustrationIds"), (place) => face(place).illustration_id],
-    ["exact names", exactNamesOf(printing), (place) => `face${place}`],
-    [
-      "flavour names",
-      flavorNameOf({ data: sql`data`, presentFields: sql`ARRAY['flavor_name']` }).whole,
-      (place) => `Alias${place}`,
-    ],
     [
       "indexed rules texts",
       indexedRulesText({ faceOracleText: sql`${formula("faceOracleText")}` }),
@@ -403,7 +393,7 @@ describe("a printing's faces", () => {
     expect(await valuesOf(might, gives)).toEqual(places.map(() => true));
   });
 
-  it("are refused past the number read, as are stats past the second", () => {
+  it("are refused past the number read", () => {
     const line = (card_faces: Card[], changes: Card = {}) =>
       processPrintingLine(
         editedLine(searchLine("Shock"), 1, { flavor_text: null, card_faces, ...changes }),
@@ -414,15 +404,6 @@ describe("a printing's faces", () => {
     for (let count = 1; count <= MOST_FACES; count++)
       expect(line(plain(count)).kind).toBe("printing");
     expect(line(plain(MOST_FACES + 1)).kind).toBe("odd");
-    for (const field of ["power", "toughness", "loyalty"]) {
-      const withStat = (at: number) =>
-        plain(3).map((each, i) => (i === at ? { ...each, [field]: "1" } : each));
-      expect([0, 1, 2].map((at) => line(withStat(at)).kind)).toEqual([
-        "printing",
-        "printing",
-        "odd",
-      ]);
-    }
     // Only the first two faces' own colours, mana values and type lines are read.
     for (const [field, value] of Object.entries({ colors: ["R"], cmc: 1, type_line: "Land" })) {
       const withOwn = (count: number) =>

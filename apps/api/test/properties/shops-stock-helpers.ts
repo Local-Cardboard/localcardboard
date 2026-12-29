@@ -17,6 +17,27 @@ export async function rolledBack<T>(db: Db, work: (tx: Db) => Promise<T>): Promi
   return result!;
 }
 
+// A database that runs `after` once each statement of its transactions has answered.
+export function pausing(db: Db, after: (statement: number) => Promise<void>): Db {
+  const wrap = (real: Db, inside: boolean): Db =>
+    new Proxy(real, {
+      get(on, key, receiver) {
+        if (key === "transaction")
+          return (work: (tx: Db) => Promise<unknown>) =>
+            on.transaction((tx) => work(wrap(tx, true)));
+        if (key === "execute" && inside)
+          return async (query: SQL) => {
+            const answer: unknown = await on.execute(query);
+            await after(++count);
+            return answer;
+          };
+        return Reflect.get(on, key, receiver) as unknown;
+      },
+    });
+  let count = 0;
+  return wrap(db, false);
+}
+
 // Every row a stock write can touch, as one text.
 export async function storedStock(db: Db): Promise<string> {
   const table = (name: string) =>
@@ -36,7 +57,12 @@ export const quotedIfUnstorable = (text: string) => (storable(text) ? text : JSO
 
 export interface PlanNode {
   "Node Type": string;
+  "Parent Relationship"?: string;
+  "Subplan Name"?: string;
   "Relation Name"?: string;
+  "CTE Name"?: string;
+  "Index Name"?: string;
+  Filter?: string;
   "Actual Rows": number;
   "Actual Loops": number;
   "Rows Removed by Filter"?: number;

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { connect, createServer, type AddressInfo, type Socket } from "node:net";
+import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,20 +10,13 @@ import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getDatabaseUrl } from "@/lib/env";
 import { API_ROOT } from "@/tools/api-paths";
+import { closedPort } from "../closed-port";
 import { hasRealPostgres, openTestDatabase, resetScryfall, type TestDatabase } from "../db";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { loadPrintings } from "../search-fixtures";
 import { runs } from "./runs";
 
 // `npm run dev:assets` itself: the process, its signals and its connections to Postgres.
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((done) => server.close(done));
-  return port;
-}
 
 let folder: string;
 beforeAll(async () => {
@@ -32,7 +25,7 @@ beforeAll(async () => {
 afterAll(() => rm(folder, { recursive: true, force: true }));
 
 async function startServer(env: Record<string, string> = {}) {
-  const port = await freePort();
+  const port = await closedPort();
   const child = spawn(
     process.execPath,
     // Without tsx's own process between, so a signal and a kill reach the server itself.

@@ -2,6 +2,7 @@ import type { Socket } from "node:net";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DaemonConnection } from "@/db/search/daemon-connection";
+import { deferred, frame } from "../proofs/virtual-loop";
 import { withSocketServer } from "../socket-server";
 import { runs } from "./runs";
 
@@ -16,23 +17,10 @@ function levelsOf(value: unknown): number {
   return 1 + Math.max(0, ...Object.values(value).map(levelsOf));
 }
 
-function frame(body: object): Buffer {
-  const json = Buffer.from(JSON.stringify(body));
-  const head = Buffer.alloc(4);
-  head.writeUInt32LE(json.length, 0);
-  return Buffer.concat([head, json]);
-}
-
 // The daemon can't tell which request it couldn't read, so its answer names none.
 const UNREAD = { id: null, ok: false, error: "bad JSON" };
 
 // Serves every run of one property. `onAsked` gets each request the daemon could read.
-function later<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => (resolve = done));
-  return { promise, resolve };
-}
-
 async function withDaemon(
   work: (daemon: {
     address: string;
@@ -41,7 +29,7 @@ async function withDaemon(
   }) => Promise<void>,
 ) {
   let listener: (asked: Asked, connection: Socket) => void = () => {};
-  let sawUnreadable = later<void>();
+  let sawUnreadable = deferred<void>();
   const serve = (connection: Socket) => {
     connection.on("error", () => {});
     let held: Buffer[] = [];
@@ -73,7 +61,7 @@ async function withDaemon(
       address,
       take: (next) => {
         listener = next;
-        sawUnreadable = later<void>();
+        sawUnreadable = deferred<void>();
       },
       unread: () => sawUnreadable.promise,
     }),
@@ -178,7 +166,7 @@ describe("a connection to the search daemon", () => {
       await fc.assert(
         fc.asyncProperty(plan, async ({ order, unread, pieces }) => {
           const asked = new Map<number, number>();
-          const all = later<Socket>();
+          const all = deferred<Socket>();
           daemon.take(({ id, call }, connection) => {
             asked.set(call, id);
             if (asked.size === order.length) all.resolve(connection);
@@ -307,7 +295,7 @@ describe("a connection to the search daemon", () => {
       await fc.assert(
         fc.asyncProperty(plan, async ({ calls, busyFrom, busyMs }) => {
           const asked = new Map<number, number>();
-          const all = later<Socket>();
+          const all = deferred<Socket>();
           daemon.take(({ id, call }, connection) => {
             asked.set(call, id);
             if (asked.size === calls.length) all.resolve(connection);

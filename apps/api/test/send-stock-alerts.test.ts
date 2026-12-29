@@ -277,8 +277,7 @@ describe("a shop's file", () => {
     expect(sentThrough()).toBe("2026-11-01T12:01:00.000Z");
   });
 
-  // Exercises the sampled-hash cursor (>16 KiB): steady state, append, and mid-file deletion.
-  it("tracks progress incrementally on a long history and detects mid-file deletion", async () => {
+  it("sends only what is new on a long history, also after a record in its middle was deleted", async () => {
     const base = Date.parse("2026-10-01T00:00:00Z");
     const rows: string[] = [];
     const sent: string[] = [];
@@ -299,7 +298,6 @@ describe("a shop's file", () => {
       progress(),
       JSON.stringify({ sent, sentThrough: lastAt, triedAt: lastAt, failures: 0 }) + "\n",
     );
-    // Warm cursor, then verify steady-state sends nothing.
     await runs(0, 1);
     expect(notices()).toEqual([]);
 
@@ -313,7 +311,7 @@ describe("a shop's file", () => {
       [`stock:${slug}:new-1`, "ok"],
     ]);
 
-    // Delete a record in the middle and append a new alert; cursor mismatch forces full scan.
+    // Delete a record in the middle and append a new alert.
     const current = readFileSync(file(), "utf8").split("\n").filter(Boolean);
     current.splice(50, 1);
     current.push(JSON.stringify({ id: "new-3", ...line(slug, "alert", "2026-11-01T12:11:00Z") }));

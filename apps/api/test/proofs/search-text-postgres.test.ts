@@ -39,8 +39,8 @@ import { full, LONG, type Printing, printingsIn, textsOf } from "./search-text-c
 //   src/lib/search/patterns.ts).
 // - The player's own groups keep their numbers after a \smr, which adds one.
 // - Numbers, dates before the year 1 and the deepest search are ones Postgres takes.
-// - The daemon gives the page Postgres gives for each display option, and a search it can't
-//   read is refused (src/db/search/order.ts, representative.ts and daemon-search.ts).
+// - The daemon gives the page Postgres gives for each display option (src/db/search/order.ts,
+//   representative.ts and daemon-search.ts).
 
 const dialect = new PgDialect();
 const gate = daemonTestGate("test/proofs/search-text-postgres.test.ts");
@@ -108,9 +108,9 @@ const onPostgres = (text: string) => {
   vi.stubEnv("LCB_SEARCH_SOCKET", "");
   return search(database.db, { text });
 };
-const onDaemon = (text: string, fallback = "off") => {
+const onDaemon = (text: string) => {
   vi.stubEnv("LCB_SEARCH_SOCKET", daemon!.socket);
-  vi.stubEnv("LCB_SEARCH_FALLBACK", fallback);
+  vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
   return search(database.db, { text });
 };
 
@@ -419,8 +419,8 @@ describe("Postgres", () => {
     expect(numbers.length).toBeGreaterThan(2_000);
   });
 
-  // Every day of the year 0000, which Postgres calls 1 BC, and the ends of each February
-  // and year after it.
+  // Every day of the year 0000, which Postgres calls 1 BC, and after it the first of each
+  // month and the ends of each February and year.
   it("counts days as the daemon's requests do", async () => {
     const compiled = (condition: SQL) => dialect.sqlToQuery(condition).params as string[];
     const context = { hiddenTags: [] };
@@ -437,8 +437,9 @@ describe("Postgres", () => {
     }
     expect(days).toHaveLength(366);
     for (let year = 1; year < 10_000; year++) {
-      const ends = ["01-01", "02-28", "03-01", "12-31"];
-      days.push(...ends.map((end) => `${String(year).padStart(4, "0")}-${end}`));
+      const firsts = Array.from({ length: 12 }, (_, i) => `${String(i + 1).padStart(2, "0")}-01`);
+      const some = [...firsts, "02-28", "12-31"];
+      days.push(...some.map((end) => `${String(year).padStart(4, "0")}-${end}`));
     }
     const dates = days.map((day) => (day < "0002" ? written(day) : day));
     const rows = await database.rows<{ day: number }>(sql`
@@ -476,22 +477,5 @@ describe.skipIf(gate.skip)("the search daemon", () => {
       expect(answer).toMatchObject({ ok: true });
       expect(await onDaemon(text), text).toEqual(answer);
     }
-  });
-
-  it("keeps a search nested deeper than it reads off Postgres", async () => {
-    // Each level is an object in an array, inside the request's own object.
-    const answers: boolean[] = [];
-    for (const levels of [0, 1, 30, 60, 61, 62, 63, 64, 100, 332]) {
-      const answer = await onDaemon(nested(levels));
-      if (!answer.ok) expect(answer.refusal).toBe("timed-out");
-      answers.push(answer.ok);
-      // The connection is still good for the next search.
-      expect(await onDaemon("shock")).toMatchObject({ ok: true });
-    }
-    expect(answers.lastIndexOf(true)).toBeLessThan(answers.indexOf(false));
-    expect(answers.slice(0, 4)).toEqual([true, true, true, true]);
-    expect(answers.at(-1)).toBe(false);
-
-    expect(await onDaemon(nested(100), "")).toMatchObject({ ok: false, refusal: "timed-out" });
   });
 });

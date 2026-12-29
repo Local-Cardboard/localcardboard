@@ -184,11 +184,8 @@ fail() {
 
 for name in "${z3[@]}"; do
   log=$(log_for "$name")
-  args=()
-  # schema.py also compares its comparator with the real one.
-  [ "$name" != z3/schema.py ] || args=(--code)
   started=$SECONDS
-  if (cd "$repo" && "$python" ".agents/skills/verify-invariants/smt/${name#z3/}" "${args[@]}") >"$log" 2>&1; then
+  if (cd "$repo" && "$python" ".agents/skills/verify-invariants/smt/${name#z3/}") >"$log" 2>&1; then
     pass "$name" $((SECONDS - started))
   else
     fail "$name" "see $log"

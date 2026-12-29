@@ -53,11 +53,9 @@ export async function markSearchFactsFresh(
   tx: Db,
   kinds: readonly SearchFactsKind[],
 ): Promise<void> {
-  if (kinds.length === 0) return;
-  // Lock in deterministic order ('cards' before 'prices') to avoid deadlocks.
-  const ordered = [...new Set(kinds)].sort();
+  // The rows lock in this order, so callers list 'cards' before 'prices' to avoid deadlocks.
   const values = sql.join(
-    ordered.map((kind) => sql`(${kind}, true)`),
+    kinds.map((kind) => sql`(${kind}, true)`),
     sql`, `,
   );
   await tx.execute(

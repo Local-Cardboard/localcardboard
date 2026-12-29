@@ -30,8 +30,7 @@ state() { [ -f "$STATE" ] && sed -n "s/^$1=//p" "$STATE" || true; }
 # Replaces the file in one move, so a stop here can't lose what it says about the copy.
 set_state() {
   local new="$STATE.$$"
-  mkdir -p "$RUN_DIR" &&
-    { [ ! -f "$STATE" ] || sed "/^$1=/d" "$STATE"; } >"$new" &&
+  { [ ! -f "$STATE" ] || sed "/^$1=/d" "$STATE"; } >"$new" &&
     say "$1=$2" >>"$new" && mv -f "$new" "$STATE"
 }
 db_exists() {
@@ -510,9 +509,8 @@ start_site() {
 }
 
 build_inputs() {
-  local input inputs=(src)
-  if [[ $ROOT != "$CHECKOUT" ]]; then inputs+=("$CHECKOUT/package.json" "$CHECKOUT/bun.lock"); fi
-  for input in data/hidden-tags.json data/land-lists.json next.config.ts tsconfig.json package.json bun.lock; do
+  local input inputs=(src "$CHECKOUT/package.json" "$CHECKOUT/bun.lock")
+  for input in data/hidden-tags.json data/land-lists.json next.config.ts tsconfig.json package.json; do
     [ ! -e "$ROOT/$input" ] || inputs+=("$input")
   done
   (cd "$ROOT" && find "${inputs[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum) |
@@ -690,7 +688,6 @@ start_daemon() {
     return
   fi
   if daemon_alive; then die "the search daemon isn't answering: see $RUN_DIR/searchd.log"; fi
-  mkdir -p "$RUN_DIR"
   # Keep the fractions of a second. In whole seconds, a file saved earlier in the
   # same second would count as changed after the build, and doctor would say STALE.
   local since

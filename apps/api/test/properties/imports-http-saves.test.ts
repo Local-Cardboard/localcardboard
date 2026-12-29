@@ -7,6 +7,7 @@ import { runImport, type ImportSource, type SourceFile } from "@/db/import-run";
 import { rows, type Db } from "@/db/query";
 import { searchPublication } from "@/db/schema";
 import { createHttpClient } from "@/lib/http-client";
+import { TYPE_CATALOGS as CATALOGS } from "@/lib/scryfall/api";
 import { importScryfall } from "@/lib/scryfall/import";
 import { hasRealPostgres, resetScryfall } from "../db";
 import { dayAfter, withTestDatabase } from "../import-helpers";
@@ -15,18 +16,6 @@ import { runs } from "./runs";
 
 const database = withTestDatabase(resetScryfall);
 
-// Scryfall's nine catalogs of types (research note §2, "t: and the types Scryfall knows").
-const CATALOGS = [
-  "card-types",
-  "supertypes",
-  "artifact-types",
-  "battle-types",
-  "creature-types",
-  "enchantment-types",
-  "land-types",
-  "planeswalker-types",
-  "spell-types",
-];
 const TYPES = ["Artifact", "Communicator", "Elf", "Legendary", "Saga", "Siege", "Time Lord"];
 
 describe("the types t: knows", () => {

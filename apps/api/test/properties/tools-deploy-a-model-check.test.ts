@@ -409,16 +409,17 @@ esac
       `status=${String(res.status)}\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`;
     const edit = (path: string) =>
       writeFileSync(file(path), `${readFileSync(file(path), "utf8")}\n`);
-    return { check, detail, edit, file, says };
-  }
-
-  it("runs again only once its model, config, TLC, flags or Java has changed", () => {
-    const { check, detail, edit, file } = checkout();
+    /** Checks one model, which passes, and gives how often it ran. */
     const slots = (more?: Record<string, string>) => {
       const res = check(INVARIANTS, ["tla/SearchSlots.cfg"], more);
       expect(res.status, detail(res)).toBe(0);
       return res.runs;
     };
+    return { check, detail, edit, file, says, slots };
+  }
+
+  it("runs again only once its model, config, TLC, flags or Java has changed", () => {
+    const { edit, file, slots } = checkout();
     expect([slots(), slots()]).toEqual([1, 0]);
     for (const path of [MODEL, CONFIG]) {
       edit(path);
@@ -436,12 +437,7 @@ esac
   });
 
   it("always runs in CI and with LCB_TLC_FRESH=1", () => {
-    const { check, detail } = checkout();
-    const slots = (more?: Record<string, string>) => {
-      const res = check(INVARIANTS, ["tla/SearchSlots.cfg"], more);
-      expect(res.status, detail(res)).toBe(0);
-      return res.runs;
-    };
+    const { slots } = checkout();
     expect(slots({ CI: "true" })).toBe(1);
     expect(slots()).toBe(1);
     expect([slots({ CI: "true" }), slots({ LCB_TLC_FRESH: "1" }), slots()]).toEqual([1, 1, 0]);
@@ -459,50 +455,28 @@ esac
         const failed = check(script, args, { LCB_TLC_FRESH });
         expect(failed.status, detail(failed)).toBe(1);
         expect(failed.runs, detail(failed)).toBe(1);
+        expect(failed.stdout, detail(failed)).toContain("FAIL");
       }
     }
   });
 
   it("is reused only for a pass, and says so with when it ran", () => {
-    const { check, detail, says } = checkout();
-    says("Error: Invariant Safe is violated.");
-    for (const script of [SKILL, INVARIANTS]) {
-      const args = script === SKILL ? [] : ["tla/SearchSlots.cfg"];
-      const failed = [check(script, args), check(script, args)];
-      for (const res of failed) expect(res.status, detail(res)).toBe(1);
-      expect(failed.map(({ runs }) => runs)).toEqual([1, 1]);
-      expect(failed[1]!.stdout, detail(failed[1]!)).toContain("FAIL");
-    }
-    says(PASSED);
+    const { check, detail } = checkout();
     const fresh = check(SKILL);
     expect(fresh.status, detail(fresh)).toBe(0);
     expect(fresh.runs, detail(fresh)).toBe(FALLBACK.length);
+    expect(fresh.versionRuns, detail(fresh)).toBe(1);
     const again = check(SKILL);
     expect(again.status, detail(again)).toBe(0);
     expect(again.runs, detail(again)).toBe(0);
+    expect(again.versionRuns, detail(again)).toBe(1);
     expect(again.stdout, detail(again)).toContain("ran 2026-12-25 00:45:18, took 07s");
     // A mutant is another model, so the pass above never stands in for it.
     const mutants = check(INVARIANTS, ["mutant/SearchSlots.cfg/the place is given"]);
     expect(mutants.status, detail(mutants)).toBe(1);
     expect(mutants.runs, detail(mutants)).toBeGreaterThan(1);
+    expect(mutants.versionRuns, detail(mutants)).toBe(1);
     expect(mutants.stdout, detail(mutants)).toContain("FAIL  mutant/SearchSlots.cfg/");
-  });
-
-  it("precomputes java version once per invocation across multiple checks", () => {
-    const { check, detail } = checkout();
-    const fallbackFresh = check(SKILL);
-    expect(fallbackFresh.status, detail(fallbackFresh)).toBe(0);
-    expect(fallbackFresh.runs, detail(fallbackFresh)).toBe(FALLBACK.length);
-    expect(fallbackFresh.versionRuns, detail(fallbackFresh)).toBe(1);
-
-    const fallbackReused = check(SKILL);
-    expect(fallbackReused.status, detail(fallbackReused)).toBe(0);
-    expect(fallbackReused.runs, detail(fallbackReused)).toBe(0);
-    expect(fallbackReused.versionRuns, detail(fallbackReused)).toBe(1);
-
-    const invariantsRun = check(INVARIANTS, ["SearchSlots.cfg"]);
-    expect(invariantsRun.status, detail(invariantsRun)).toBe(1);
-    expect(invariantsRun.versionRuns, detail(invariantsRun)).toBe(1);
   });
 
   it("isolates each TLC run from concurrent overwrites of the shared log path", () => {

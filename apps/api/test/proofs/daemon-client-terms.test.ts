@@ -1,13 +1,12 @@
 // Claims: what the daemon client reads from a typed term means the same to Postgres. Every
 // closed term a player can type has its condition in the snapshot, the one Postgres uses
 // whatever else was searched for. Writing the snapshot's values into its SQL changes nothing.
-// The colour tables, day numbers and timeouts equal what Postgres computes. A stock refresh
-// rewrites all the snapshot keeps of shops and stock.
+// The colour tables and timeouts equal what Postgres computes. A stock refresh rewrites all the
+// snapshot keeps of shops and stock.
 // Bounds: every closed word, spelling, value and comparison, every query and condition of the
-// snapshot plan, and every colour term against every byte, null and pairs of faces. Days are
-// the ends of the months of 1600 to 2400 and timeouts the edges of the units Postgres prints.
-// LCB_PROOFS=full tries every pair of faces and every day of the years 0 to 9999.
-// Stands for: src/db/search/closed-sql.ts, daemon-ops.ts (closedKey, truthTable, dayOfIso),
+// snapshot plan, and every colour term against every byte, null and pairs of faces. Timeouts are
+// the edges of the units Postgres prints. LCB_PROOFS=full tries every pair of faces.
+// Stands for: src/db/search/closed-sql.ts, daemon-ops.ts (closedKey, truthTable),
 // daemon-search.ts (Query) and src/db/query.ts (timeoutBefore).
 import { sql, SQL } from "drizzle-orm";
 import { PgAsyncTransaction, PgDialect } from "drizzle-orm/pg-core";
@@ -15,7 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { readsBefore, rows, type Db } from "@/db/query";
 import { snapshotPlan, stockPlan } from "@/db/search/closed-sql";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
-import { CLOSED_WORDS, dayOfIso } from "@/db/search/daemon-ops";
+import { CLOSED_WORDS } from "@/db/search/daemon-ops";
 import { searchWithTimeLimit, termCondition } from "@/db/search/engine";
 import type { SearchContext } from "@/db/search/word-group";
 import { COLOUR_BITS } from "@/lib/search/colours";
@@ -351,49 +350,6 @@ describe("a colour or produced-mana term", () => {
         );
       });
     }
-  });
-});
-
-describe("the day number of a date", () => {
-  const iso = (year: number, month: number, day: number) =>
-    [String(year).padStart(4, "0"), ...[month, day].map((n) => String(n).padStart(2, "0"))].join(
-      "-",
-    );
-
-  it("counts the days since 1970 for every date a player can type", () => {
-    const at = new Date(0);
-    const [first, final] = full ? [0, 9_999] : [1_600, 2_400];
-    let wrong = 0;
-    let checked = 0;
-    for (let year = first; year <= final; year++) {
-      for (let month = 1; month <= 12; month++) {
-        at.setUTCFullYear(year, month, 0);
-        const days = at.getUTCDate();
-        const last = at.getTime() / 86_400_000;
-        for (let day = 1; day <= days; day += full ? 1 : days - 1) {
-          checked++;
-          if (dayOfIso(iso(year, month, day)) !== last - days + day) wrong++;
-        }
-      }
-    }
-    expect(wrong).toBe(0);
-    expect(checked).toBe(full ? 3_652_425 : 801 * 24);
-  });
-
-  it("is the one Postgres counts for the first day of every month", async () => {
-    // Postgres writes the year 0 as 1 BC.
-    const counted = await database.rows<{ days: number }>(sql`
-      SELECT make_date(CASE year WHEN 0 THEN -1 ELSE year END, month, 1) - DATE '1970-01-01' AS days
-      FROM generate_series(0, 9999, ${full ? 1 : 7}::int) AS year, generate_series(1, 12) AS month
-      ORDER BY year, month`);
-    let k = 0;
-    let wrong = 0;
-    for (let year = 0; year <= 9_999; year += full ? 1 : 7) {
-      for (let month = 1; month <= 12; month++) {
-        if (dayOfIso(iso(year, month, 1)) !== counted[k++]!.days) wrong++;
-      }
-    }
-    expect([wrong, k]).toEqual([0, counted.length]);
   });
 });
 

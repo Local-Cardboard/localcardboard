@@ -204,13 +204,7 @@ mod tests {
 
     #[test]
     fn writes_floats_as_display_does() {
-        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
-        let mut next = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
+        let mut next = crate::laws::random(0x9E37_79B9_7F4A_7C15);
         let same = |f: f64| assert_eq!(text(|o| float(o, f)), f.to_string());
         for _ in 0..200_000 {
             let exponent = 1023 - 12 + next() % 24;

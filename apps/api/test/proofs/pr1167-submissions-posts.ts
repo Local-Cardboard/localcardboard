@@ -8,6 +8,7 @@ import type { Db } from "@/db/query";
 import { RequestLine } from "@/db/request-line";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { DECK_LINK, moxfieldDeck } from "../moxfield-stand-in";
+import { NOTHING_FOUND } from "../properties/deck-clock";
 import { type Event, type Play, turns } from "./every-order";
 
 // Posts to the real answerDeck, for everyOrder. Only Postgres and Moxfield's server are made up.
@@ -71,25 +72,6 @@ export interface Bounds {
   claimConnections?: number;
 }
 
-// A deck of one card that no printing has, and no shops.
-const NO_CARD = {
-  place: 0,
-  card_key: null,
-  printing_id: null,
-  by_id: null,
-  by_digital: null,
-  shown_name: null,
-  by_number: null,
-  by_name: null,
-  by_flavor_name: null,
-  by_rebalanced_name: null,
-};
-const FOUND = {
-  cards: JSON.stringify([NO_CARD]),
-  stock: "[]",
-  shops: "[]",
-  arrivals: "[]",
-};
 type End = "ok" | "down";
 
 export const LINK = JSON.stringify({ link: DECK_LINK });
@@ -323,7 +305,7 @@ export class Posts implements Play {
     this.start(post);
     const transaction = () =>
       new Promise((resolve, reject) => {
-        const end = (how: End) => (how === "ok" ? resolve([FOUND]) : reject(new Error(how)));
+        const end = (how: End) => (how === "ok" ? resolve(NOTHING_FOUND) : reject(new Error(how)));
         this.checks.push({ post, end });
       });
     return { transaction } as unknown as Db;

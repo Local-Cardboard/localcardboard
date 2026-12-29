@@ -9,7 +9,7 @@ use crate::postings::{Builder, LISTED, push_once};
 use crate::query::name_index::{character, plain_tri};
 use crate::query::{get, set};
 use crate::regex_engine::{is_space, lower};
-use crate::{Error, Result, bail, trigram};
+use crate::{Result, bail, trigram};
 
 pub(crate) type PostingsPart = (Vec<u32>, Vec<u32>, Vec<u64>, Vec<u32>, Vec<u32>);
 
@@ -43,67 +43,11 @@ pub(crate) struct OraclePart {
 }
 
 pub fn fill(c: &mut CardSections) -> Result<()> {
-    fill_parallel(c, 1)
-}
-
-pub fn fill_parallel(c: &mut CardSections, jobs: usize) -> Result<()> {
-    let (types_part, colours_part, stats_part, names_part, oracle_part) = if jobs <= 1 {
-        (
-            build_types(c)?,
-            build_colours(c)?,
-            build_stats(c)?,
-            build_names(c)?,
-            build_oracle(c)?,
-        )
-    } else {
-        std::thread::scope(|scope| -> Result<_> {
-            let h_oracle = scope.spawn(|| build_oracle(c));
-            let h_names = if jobs >= 3 {
-                Some(scope.spawn(|| build_names(c)))
-            } else {
-                None
-            };
-            let h_stats = if jobs >= 4 {
-                Some(scope.spawn(|| build_stats(c)))
-            } else {
-                None
-            };
-            let h_types = if jobs >= 5 {
-                Some(scope.spawn(|| build_types(c)))
-            } else {
-                None
-            };
-            let colours_part = build_colours(c)?;
-            let types_part = match h_types {
-                Some(h) => h
-                    .join()
-                    .map_err(|_| Error("types index worker panicked".into()))??,
-                None => build_types(c)?,
-            };
-            let stats_part = match h_stats {
-                Some(h) => h
-                    .join()
-                    .map_err(|_| Error("stats index worker panicked".into()))??,
-                None => build_stats(c)?,
-            };
-            let names_part = match h_names {
-                Some(h) => h
-                    .join()
-                    .map_err(|_| Error("names index worker panicked".into()))??,
-                None => build_names(c)?,
-            };
-            let oracle_part = h_oracle
-                .join()
-                .map_err(|_| Error("oracle index worker panicked".into()))??;
-            Ok((
-                types_part,
-                colours_part,
-                stats_part,
-                names_part,
-                oracle_part,
-            ))
-        })?
-    };
+    let types_part = build_types(c)?;
+    let colours_part = build_colours(c)?;
+    let stats_part = build_stats(c)?;
+    let names_part = build_names(c)?;
+    let oracle_part = build_oracle(c)?;
     apply_parts(
         c,
         types_part,
@@ -543,47 +487,15 @@ mod exhaustive;
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use serde_json::json;
 
-    use serde_json::{Value, json};
-
+    use super::exhaustive::{found, same};
     use super::*;
     use crate::intern::{Interner, Strings, remap};
-    use crate::loaded::LoadedSnapshot;
-    use crate::query::eval::{eval_faces_scan, eval_op, eval_type_known_scan, name_plain_scan};
+    use crate::query::eval::eval_type_known_scan;
     use crate::query::ops::Op;
-    use crate::query::{Bits, Clock, F, NUL, Q, T, bits, ones_below, tri};
-    use crate::testing::{blank_sections, open, put_strings};
-
-    /// Checks both answers to each op of a search against `want`, which gives an op's
-    /// printings by whether they match.
-    fn check(
-        loaded: &LoadedSnapshot,
-        ops: impl IntoIterator<Item = Value>,
-        want: impl Fn(&mut Q, &Op, bool) -> Bits,
-    ) {
-        let (card, stock) = (loaded.card_view(), loaded.stock());
-        let clock = Clock::new(Duration::from_secs(60));
-        let mut q = Q::new(loaded, &card, &stock, &json!({ "today": 0 }), clock).unwrap();
-        let every = q.all();
-        for json in ops {
-            let op = Op::read(&q, &json).unwrap();
-            for matching in [true, false] {
-                let found = eval_op(&mut q, &op, &every, matching).unwrap();
-                let found = bits::both(&found, &every);
-                assert_eq!(found, want(&mut q, &op, matching), "{json} {matching}");
-            }
-        }
-    }
-
-    /// The printings `value` gives T, or F if they're not to match.
-    fn scan(q: &Q, matching: bool, value: impl Fn(usize) -> u8) -> Bits {
-        let mut rows = q.zeros();
-        for i in (0..q.n).filter(|&i| value(i) == if matching { T } else { F }) {
-            set(&mut rows, i);
-        }
-        rows
-    }
+    use crate::query::tri;
+    use crate::testing::{blank_sections, open, put_strings, type_op};
 
     #[test]
     fn finds_type_words() {
@@ -649,230 +561,48 @@ mod tests {
             "instant",
             "notatype",
         ]
-        .map(|words| {
-            let line = format!(r"(^|\s)({words})(\s|$)");
-            let given = format!(r"(^|\n)~ is also an? ([^.\n]*[ ,])?({words})([ ,.\n]|$)");
-            json!({
-                "op": "typeKnown",
-                "line": { "k": "re", "src": line, "icase": true, "minus": false },
-                "given": { "k": "re", "src": given, "icase": true, "minus": false },
-            })
-        });
-        check(&loaded, ops, |q, op, matching| {
+        .map(type_op);
+        same(&loaded, ops, |q, op, every, matching| {
             let Op::TypeKnown { line, given } = op else {
                 unreachable!()
             };
-            let every = q.all();
-            eval_type_known_scan(q, line, given, &every, matching).unwrap()
+            eval_type_known_scan(q, line, given, every, matching).unwrap()
         });
     }
 
     #[test]
-    fn finds_colours_and_stats() {
-        let none = f64::NAN;
-        // Each printing's face colours, identity, mana made and mana values.
-        let rows: [(&[f64], i32, i32, &[f64]); 8] = [
-            (&[0.0], 0, 32, &[0.0]),
-            (&[8.0], 8, 8, &[1.0]),
-            (&[8.0, 2.0], 10, 10, &[2.0, 4.0]),
-            (&[24.0], 24, 24, &[3.0]),
-            (&[1.0, 16.0, 31.0], 31, 63, &[0.5, 3.0]),
-            (&[none], -1, -1, &[none]),
-            (&[], 4, 0, &[]),
-            (&[12.0], 12, 40, &[-0.0, 6.0, 7.0]),
+    fn finds_odd_and_even_mana_values() {
+        // The mana values of each printing's faces.
+        let rows: [&[f64]; 8] = [
+            &[0.0],
+            &[1.0],
+            &[2.0, 4.0],
+            &[3.0],
+            &[0.5, 3.0],
+            &[f64::NAN],
+            &[],
+            &[-0.0, 6.0, 7.0],
         ];
         let (mut card, stock) = blank_sections(rows.len());
         let mut tuples = Interner::<u64>::default();
-        let mut tuple = |numbers: &[f64]| {
-            let numbers: Vec<u64> = numbers.iter().map(|v| v.to_bits()).collect();
-            tuples.intern(&numbers) as i32
-        };
-        for (i, &(faces, identity, mana, values)) in rows.iter().enumerate() {
-            card.p_face_colors[i] = tuple(faces);
-            card.p_color_identity[i] = identity;
-            card.p_produced_mana[i] = mana;
-            card.p_f_mv[i] = tuple(values);
+        for (i, values) in rows.iter().enumerate() {
+            let values: Vec<u64> = values.iter().map(|v| v.to_bits()).collect();
+            card.p_f_mv[i] = tuples.intern(&values) as i32;
         }
         let (numbers, off) = tuples.into_parts();
         card.ntup_items = numbers.into_iter().map(f64::from_bits).collect();
         card.ntup_off = off;
         let (_dir, loaded) = open(card, stock);
 
-        let allows: [fn(usize) -> bool; 11] = [
-            |_| false,
-            |v| v == 0,
-            |v| v == 8,
-            |v| v & 8 == 8,
-            |v| v & !8 == 0,
-            |v| v & !10 == 0,
-            |v| (v & 31).count_ones() >= 2,
-            |v| v != 8,
-            |v| v == 32,
-            |v| v & 40 != 0,
-            |_| true,
-        ];
-        for allows in allows {
-            let table: String = (0..256)
-                .map(|v| if allows(v) { '1' } else { '0' })
-                .collect();
-            let ops = ["colourFaces", "colourId", "produced"]
-                .map(|op| json!({ "op": op, "table": table }));
-            check(&loaded, ops, |q, op, matching| {
-                let Op::Colours(index, _) = op else {
-                    unreachable!()
-                };
-                let c = q.c;
-                let one = |v: i32| if v < 0 { NUL } else { tri(allows(v as usize)) };
-                scan(q, matching, |i| match index {
-                    CardIndex::Identity => one(c.p_color_identity[i]),
-                    CardIndex::Mana => one(c.p_produced_mana[i]),
-                    _ => tri(rows[i].0.iter().any(|&v| !v.is_nan() && allows(v as usize))),
-                })
-            });
-        }
-
-        let numbers = [
-            "-Infinity",
-            "-1",
-            "0",
-            "0.5",
-            "2.5",
-            "3",
-            "3.00000000000000001",
-            "7",
-            "Infinity",
-            "NaN",
-        ];
-        for number in numbers {
-            let value: f64 = number.parse().unwrap();
-            let ops = ["=", "!=", "<", "<=", ">", ">="]
-                .map(|cmp| json!({ "op": "side", "side": "mv", "cmp": cmp, "n": number }));
-            check(&loaded, ops, |q, op, matching| {
-                let Op::Side { by, .. } = op else {
-                    unreachable!()
-                };
-                // Just over 3, which a double can't tell from 3.
-                let over = f64::from(u8::from(number.len() > 9 && value == 3.0)) / 4.0;
-                let holds =
-                    |&v: &f64| !v.is_nan() && !value.is_nan() && by.cmp.test(v, value + over);
-                scan(q, matching, |i| tri(rows[i].3.iter().any(holds)))
-            });
-        }
         let ops = [(0, false), (1, false), (0, true), (1, true)]
             .map(|(rest, neg)| json!({ "op": "mvParity", "rem": rest, "neg": neg }));
-        check(&loaded, ops, |q, op, matching| {
+        same(&loaded, ops, |q, op, _, matching| {
             let &Op::MvParity { odd, neg } = op else {
                 unreachable!()
             };
             let rest = f64::from(u8::from(odd));
             let holds = |v: &f64| !v.is_nan() && (v % 2.0 == rest) != neg;
-            scan(q, matching, |i| tri(rows[i].3.iter().any(holds)))
-        });
-    }
-
-    #[test]
-    fn finds_names() {
-        let mut rows = vec![
-            (Some("lightning bolt"), F, None),
-            (Some("bolt bend"), F, None),
-            (Some("bola colt"), F, None),
-            (Some("aaa"), F, None),
-            (Some("aaaa"), F, None),
-            (Some("goblin guide"), T, Some("bolt of doom")),
-            (Some("godzilla king"), T, Some("godzilla king")),
-            (Some("hidden flavor"), F, Some("bolt hidden")),
-            (Some("unsure"), NUL, Some("bolt maybe")),
-            (Some("unsure"), NUL, None),
-            (Some("a flavor name with no text"), T, None),
-            (None, T, Some("bolt only flavor")),
-            (None, NUL, Some("bolt unsure of both")),
-            (None, F, None),
-            (Some("12345"), F, None),
-        ];
-        rows.resize(1100, (Some("grizzly bears"), F, None));
-        let (mut card, stock) = blank_sections(rows.len());
-        let mut strings = Strings::default();
-        for (i, &(name, shown, flavor)) in rows.iter().enumerate() {
-            card.p_folded_name[i] = strings.opt(name);
-            card.p_flavor_present[i] = shown;
-            card.p_flavor_folded[i] = strings.opt(flavor);
-        }
-        let new_id = put_strings(&mut card, strings);
-        remap(&mut card.p_folded_name, &new_id);
-        remap(&mut card.p_flavor_folded, &new_id);
-        let (_dir, loaded) = open(card, stock);
-
-        for name in [
-            "a", "b", "z", "1", "bo", "bol", "bolt", "aaa", "aaaa", "godzilla", "missing",
-        ] {
-            let ops = [false, true].map(|trigram| {
-                json!({
-                    "op": "namePlain",
-                    "folded": name,
-                    "matched": name,
-                    "more": false,
-                    "trigram": trigram,
-                })
-            });
-            check(&loaded, ops, |q, op, matching| {
-                let &Op::NamePlain { trigram, .. } = op else {
-                    unreachable!()
-                };
-                let (name, every) = (name.as_bytes(), q.all());
-                name_plain_scan(q, name, name, trigram, false, &every, matching).unwrap()
-            });
-        }
-    }
-
-    #[test]
-    fn finds_parts_of_oracle_words() {
-        let mut rows = vec![
-            Some(vec!["Draw a card."]),
-            Some(vec!["Whenever a player draws a card, you gain 1 life."]),
-            Some(vec!["Target player puts the drawn card on top."]),
-            Some(vec!["You may withdraw from combat."]),
-            Some(vec!["{T}: Add {G}.", "Transform: Flying, trample."]),
-            Some(vec![
-                "Target creature gets \u{2212}1/\u{2212}1 until end of turn.",
-            ]),
-            Some(vec!["\u{212a}night with \u{17f}torm."]),
-            Some(vec!["aaa aaaa abcd"]),
-            Some(vec!["dr aw"]),
-            Some(vec![""]),
-            Some(vec![]),
-            None,
-        ];
-        rows.resize(300, Some(vec!["Draw two cards, then discard a card."]));
-        let (mut card, stock) = blank_sections(rows.len());
-        let (mut strings, mut tuples) = (Strings::default(), Interner::default());
-        for (i, faces) in rows.iter().enumerate() {
-            if let Some(faces) = faces {
-                let ids: Vec<i32> = faces.iter().map(|face| strings.intern(face)).collect();
-                card.p_f_oracle[i] = tuples.intern(&ids) as i32;
-            }
-        }
-        let new_id = put_strings(&mut card, strings);
-        (card.tup_items, card.tup_off) = tuples.into_parts();
-        remap(&mut card.tup_items, &new_id);
-        let (_dir, loaded) = open(card, stock);
-
-        let ops = [
-            "draw", "DRAW", "dra", "dr", "d", "1", "knight", "storm", "k", "s", "flying", "aaa",
-            "aaaa", "missing", "draw a", "-1/-1", "",
-        ]
-        .into_iter()
-        .flat_map(|part| {
-            [false, true].map(|minus| {
-                let m = json!({ "k": "ilike", "s": part, "minus": minus });
-                json!({ "op": "faces", "col": "fOracle", "m": m })
-            })
-        });
-        check(&loaded, ops, |q, op, matching| {
-            let Op::Faces { col, at, m } = op else {
-                unreachable!()
-            };
-            let every = ones_below(q.n);
-            eval_faces_scan(q, col, *at, m, &every, matching).unwrap()
+            found(q, matching, |i| tri(rows[i].iter().any(holds)))
         });
     }
 }

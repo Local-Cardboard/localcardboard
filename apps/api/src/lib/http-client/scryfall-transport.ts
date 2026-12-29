@@ -32,10 +32,6 @@ export function validateRequestHeaders(headers: Record<string, string>): void {
   }
 }
 
-export function scryfallRequestHeaders(headers: Record<string, string>): Record<string, string> {
-  return { ...headers, "Accept-Encoding": "identity" };
-}
-
 export interface ScryfallStandIn {
   port: number;
   ca?: string | Buffer;
@@ -85,7 +81,7 @@ export const scryfallTransport = {
     const target = new URL(url);
     const request = target.protocol === "http:" ? httpRequest : httpsRequest;
     const sent = request(target, {
-      headers: scryfallRequestHeaders(headers),
+      headers: { ...headers, "Accept-Encoding": "identity" },
       agent: agents[target.protocol],
       signal: unsent,
       ...(standIn && { port: standIn.port, ca: standIn.ca, lookup: toLoopback }),

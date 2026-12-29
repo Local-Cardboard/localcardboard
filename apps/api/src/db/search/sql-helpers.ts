@@ -336,13 +336,10 @@ export function hasTrigram(matched: string): boolean {
 
 export const TODAY = new Set(["now", "today"]);
 
-function textPattern(value: string): string {
-  return postgresPattern(foldAeLigature(marksAsRead(value)));
-}
-
 // The pattern a term's /…/ runs as. A name's runs over the name as written.
 export function termPattern(term: Term): string {
-  return term.word === "name" ? postgresPattern(marksAsRead(term.value)) : textPattern(term.value);
+  const read = marksAsRead(term.value);
+  return postgresPattern(term.word === "name" ? read : foldAeLigature(read));
 }
 
 // A text word's value with its marks read as Scryfall reads them, and whether it reads

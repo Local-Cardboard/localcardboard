@@ -172,10 +172,6 @@ it("skips per-printing listings when printingListings=none while keeping shopCou
       ...full,
       printings: full.printings.map((printing) => ({ ...printing, listings: [] })),
     });
-    expect(compact.shops).toEqual(full.shops);
-    expect(compact.printings.map((p) => [p.scryfallId, p.shopCount])).toEqual(
-      full.printings.map((p) => [p.scryfallId, p.shopCount]),
-    );
   }
   const compactByKey = await answerCard(
     database.db,

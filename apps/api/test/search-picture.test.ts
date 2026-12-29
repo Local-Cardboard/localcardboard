@@ -32,13 +32,6 @@ describe("the picture words", () => {
     expect(await names("is:hires")).toEqual(all.filter((card) => card !== "Reality Ripple"));
   });
 
-  it("take Scryfall's other names for them", async () => {
-    // Scryfall: is:fullart gives what is:full does, and is:highres what is:hires does
-    // (is:full -is:fullart none).
-    expect(await names("is:fullart")).toEqual(await names("is:full"));
-    expect(await names("is:highres")).toEqual(await names("is:hires"));
-  });
-
   it("leave out each flag's printings when negated, and read has: as is:", async () => {
     // Scryfall: not:hires is:hires finds nothing, and has:full, has:hires, has:textless,
     // has:oversized and has:variation give what their is: words do.

@@ -28,12 +28,6 @@ case "$1 ${2-}" in
 "ps -aq") list containers "$@" ;;
 "rm -f") names "${@:3}" | while read -r name; do rm -r "$S/containers/$name"; done ;;
 build*)
-  if [[ -n ${FAKE_PODMAN_RETAG:-} ]]; then
-    while [ "$#" -gt 0 ]; do
-      if [ "$1" = -t ]; then echo "$2" >"$S/retagged"; break; fi
-      shift
-    done
-  fi
   echo built-here
   ;;
 run*)
@@ -56,11 +50,6 @@ run*)
   esac || { echo "Error: no network $network" >&2; exit 125; }
   mkdir "$S/containers/$name" || { echo "Error: the name $name is in use" >&2; exit 125; }
   mkdir "$S/containers/$name/root"
-  if [ -n "$detach" ]; then
-    image=$1
-    if [[ -e $S/retagged && $image == "$(cat "$S/retagged")" ]]; then image=sibling; fi
-    echo "$image" >"$S/containers/$name/root/image"
-  fi
   for label in "${labels[@]}"; do echo "$label"; done >"$S/containers/$name/labels"
   ln -s "$checkout" "$S/containers/$name/root/checkout"
   [ -n "$detach" ] || [ -n "${FAKE_PODMAN_HELPER_STAYS:-}" ] || rm -r "$S/containers/$name"

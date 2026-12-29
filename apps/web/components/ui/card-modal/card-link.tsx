@@ -1,7 +1,7 @@
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
-import { preloadContent } from "./load-content";
+import { loadContent } from "./load-content";
 
 type TileImage = Pick<HTMLImageElement, "complete" | "naturalWidth" | "src">;
 
@@ -18,17 +18,10 @@ export function shownCardName(cardKey: string) {
 }
 
 /** True for an unmodified primary click that should open the card modal in place. */
-export function isPlainClick(event: {
-  defaultPrevented?: boolean;
-  button?: number;
-  metaKey?: boolean;
-  ctrlKey?: boolean;
-  shiftKey?: boolean;
-  altKey?: boolean;
-}) {
+export function isPlainClick(event: MouseEvent) {
   return (
     !event.defaultPrevented &&
-    (event.button === undefined || event.button === 0) &&
+    event.button === 0 &&
     !event.metaKey &&
     !event.ctrlKey &&
     !event.shiftKey &&
@@ -56,7 +49,7 @@ export function openCardLink(href: string, tile?: TileImage | null) {
   // failure, it would ask again.
   const failed = tile?.complete && tile.naturalWidth === 0;
   const picture = failed ? undefined : tile?.src;
-  preloadContent();
+  void loadContent();
   history.pushState({ fromResults: true, picture }, "", href);
 }
 
@@ -82,8 +75,6 @@ export function CardLink({
     <a
       href={href}
       data-card-link=""
-      onPointerEnter={delegated ? undefined : warmModal}
-      onFocus={delegated ? undefined : warmModal}
       onClick={onClick}
       // The link's ::after covers the result tile, so the whole tile opens the card.
       className="outline-none after:absolute after:-inset-px after:rounded-panel after:outline-offset-2 after:outline-border-strong focus-visible:after:outline-2"

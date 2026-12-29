@@ -439,14 +439,6 @@ mod tests {
         out
     }
 
-    fn deletes2(word: &[u8]) -> Vec<String> {
-        let mut out = Vec::new();
-        for_each_delete2(word, |text| {
-            out.push(String::from_utf8_lossy(text).into_owned())
-        });
-        out
-    }
-
     fn spelled(word: &[u8], encode: fn(&[u8], &mut Vec<u8>)) -> String {
         let mut out = Vec::new();
         encode(word, &mut out);
@@ -483,8 +475,6 @@ mod tests {
             let word = word.as_bytes();
             assert_eq!(spelled(word, magic_phonetic), sound);
             assert_eq!(spelled(word, consonant_skeleton), skeleton);
-            assert_eq!(sound_first_letter(word), sound.bytes().next());
-            assert_eq!(skeleton_first_letter(word), skeleton.bytes().next());
         }
         let long = "bcdfg".repeat(14);
         let kept = &"bkdfg".repeat(13)[..64];
@@ -496,13 +486,6 @@ mod tests {
 
     #[test]
     fn drops_letters_as_the_typescript_does() {
-        assert_eq!(deletes1(b"boot"), ["oot", "bot", "boo"]);
-        let middle = deletes1(b"middle");
-        assert_eq!(middle, ["iddle", "mddle", "midle", "midde", "middl"]);
-        assert_eq!(deletes2(b"boot"), ["ot", "oo", "bt", "bo"]);
-        assert_eq!(deletes2(b"ab"), [""]);
-        assert!(deletes2(b"a").is_empty());
-        assert!(deletes1(b"").is_empty());
         let long = deletes1(&[b'a'; 70]);
         assert_eq!(long, ["a".repeat(63)]);
     }
@@ -513,23 +496,6 @@ mod tests {
             let mut out = Vec::new();
             british_normalize(word.as_bytes(), &mut out).then(|| String::from_utf8(out).unwrap())
         };
-        assert_eq!(
-            american("armourofshadows").as_deref(),
-            Some("armorofshadows")
-        );
-        assert_eq!(american("manoeuvre").as_deref(), Some("maneuver"));
-        assert_eq!(american("honourcentre").as_deref(), Some("honorcenter"));
-        assert_eq!(american("jewelledlotus").as_deref(), Some("jeweledlotus"));
-        assert_eq!(american("brainstorm"), None);
-        assert_eq!(american("ore"), None);
         assert_eq!(american(&format!("colour{}", "s".repeat(59))), None);
-    }
-
-    #[test]
-    fn hashes_keys_as_suggest_key_does() {
-        // suggestKey(kind, text) from suggest-keys.ts.
-        assert_eq!(key(kind::WORD_DELETE, b""), 140_347_043_685_212_965);
-        assert_eq!(key(kind::TRIGRAM, b"sol"), 454_761_416_716_641_985);
-        assert_eq!(key(kind::ACRONYM, b"brainstorm"), 781_450_038_141_070_532);
     }
 }

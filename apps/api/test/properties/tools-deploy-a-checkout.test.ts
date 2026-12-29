@@ -66,10 +66,8 @@ process.exitCode = 0;`;
     const calls = join(dir, "calls");
     writeFileSync(calls, "");
     mkdirSync(bin);
-    for (const name of ["npm", "systemctl"]) {
-      const stub = `#!/bin/sh\necho "${name} $*" >>"$CALLS"\n`;
-      writeFileSync(join(bin, name), stub, { mode: 0o755 });
-    }
+    const npm = `#!/bin/sh\necho "npm $*" >>"$CALLS"\n`;
+    writeFileSync(join(bin, "npm"), npm, { mode: 0o755 });
     // Says that both services run from the folder the tool is in, and passes on all but an install.
     const show = `#!/bin/sh\n[ "$2" != show ] || exec pwd\necho "systemctl $*" >>"$CALLS"\n`;
     writeFileSync(join(bin, "systemctl"), show, { mode: 0o755 });
@@ -146,6 +144,8 @@ process.exitCode = 0;`;
       installed: undefined,
       beside: undefined,
     };
+    const hoisted = { ...twice, name: "b" as const, root: undefined, installed: "1.0.0" as const };
+    const beside = { ...hoisted, name: "c" as const, beside: "2.0.0" as const };
     let run = 0;
     const ran: string[] = [];
     await fc.assert(
@@ -206,7 +206,7 @@ process.exitCode = 0;`;
         expect((named?.split(", ") ?? []).sort(), said).toEqual(wrong.sort());
         ran.push(...wrong);
       }),
-      { ...runs(7), examples: [[true, ["docs/a b/new.ts"], [twice]]] },
+      { ...runs(7), examples: [[true, ["docs/a b/new.ts"], [twice, hoisted, beside]]] },
     );
     expect(ran.length).toBeGreaterThan(0);
   });

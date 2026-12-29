@@ -535,19 +535,15 @@ describe("card_name_index", () => {
     expect(narset?.acronyms).toEqual(["null"]);
 
     // Case B: 0 changes -> early exit with 0 writes.
-    const xminBeforeB = {
+    const xmins = async () => ({
       idx: await xminOf("card_name_index"),
       vocab: await xminOf("card_name_vocab"),
       vkey: await xminOf("card_name_vkey"),
       mwkey: await xminOf("card_name_mwkey"),
-    };
+    });
+    const xminBeforeB = await xmins();
     await rebuildCardNameIndex(database.db);
-    expect({
-      idx: await xminOf("card_name_index"),
-      vocab: await xminOf("card_name_vocab"),
-      vkey: await xminOf("card_name_vkey"),
-      mwkey: await xminOf("card_name_mwkey"),
-    }).toEqual(xminBeforeB);
+    expect(await xmins()).toEqual(xminBeforeB);
 
     // Case A1 (wordsChanged = false): swap two adjacent EDHREC ranks (< 25% rows changed).
     const vkeyXminBeforeA1 = await xminOf("card_name_vkey");

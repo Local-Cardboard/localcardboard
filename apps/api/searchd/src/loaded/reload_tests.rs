@@ -13,15 +13,13 @@ use crate::query::eval::marked;
 use crate::query::ops::STR_FOLDED_ARTIST;
 use crate::query::search::{self, ORDERS};
 use crate::query::{Clock, Q, ones_below};
-use crate::testing::{TempDir, blank_sections, empty_sections, put_cards, write, write_restocked};
+use crate::testing::{TempDir, blank_sections, empty_sections, put_cards, restock_from, write};
 
 const CARDS: usize = 300;
 const TODAY: i32 = 18_005;
 
 fn next(seed: &mut u64) -> usize {
-    *seed ^= *seed << 13;
-    *seed ^= *seed >> 7;
-    *seed ^= *seed << 17;
+    *seed = crate::laws::random(*seed)();
     (*seed >> 11) as usize
 }
 
@@ -325,12 +323,14 @@ fn write_three(dir: &TempDir) -> [std::path::PathBuf; 3] {
         &mut first_stock(printings),
         &Generation::named(1),
     );
-    write_restocked(
+    restock_from(
+        &base,
         &base,
         &restocked,
         &mut second_stock(printings),
         &Generation::named(2),
-    );
+    )
+    .unwrap();
     write(
         &rebuilt,
         &mut cards(150),

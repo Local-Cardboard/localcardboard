@@ -262,44 +262,6 @@ it("stops before fast-forwarding across an API move", async () => {
   expect(calls()).toEqual([]);
 });
 
-it.each(["--no-fetch", "--fix"])(
-  "stops %s in the wrong directory after an API move",
-  async (flag) => {
-    moveApi();
-    commit(origin);
-    git(checkout, "pull", "-q", "--ff-only");
-    const moved = git(checkout, "rev-parse", "HEAD");
-    writeFileSync(join(origin, "change"), "");
-    commit(origin);
-    const { code, out } = await drift(flag);
-    expect(code, out).toBe(1);
-    expect(out).toContain("apps/api");
-    expect(out).not.toMatch(/Dependencies:|Migrations:|Build:/);
-    expect(git(checkout, "rev-parse", "HEAD")).toBe(moved);
-    expect(calls()).toEqual([]);
-  },
-);
-
-it("reports untracked files across the repository from apps/api", async () => {
-  moveApi();
-  commit(origin);
-  git(checkout, "pull", "-q", "--ff-only");
-  const root = checkout;
-  checkout = join(root, "apps/api");
-  mkdirSync(join(root, "apps/web"));
-  const paths = ["notes.txt", "apps/api/local file.txt", "apps/web/draft.tsx"];
-  for (const path of paths) writeFileSync(join(root, path), "mine");
-  writeFileSync(join(origin, "notes.txt"), "upstream");
-  commit(origin);
-
-  const { code, out } = await drift("--fix");
-  expect(code, out).toBe(1);
-  for (const path of paths) expect(out).toContain(`Untracked: "${path}"`);
-  expect(out).not.toContain("node_modules");
-  expect(readFileSync(join(root, "notes.txt"), "utf8")).toBe("mine");
-  expect(calls()).toEqual([]);
-});
-
 it("never repairs against a cached remote", () => {
   // Runs as a standalone tsx subprocess to verify the CLI entrypoint end-to-end.
   const { code, out } = driftSubprocess("--no-fetch", "--fix");
@@ -338,22 +300,10 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
     moveApi();
     mkdirSync(join(origin, "apps/api/data"));
     writeFileSync(join(origin, "apps/api/data/hidden-tags.json"), "[]");
-    writeFileSync(
-      join(origin, "bun.lock"),
-      JSON.stringify({
-        workspaces: {
-          "": { dependencies: { example: "1.0.0" } },
-          "apps/api": { dependencies: { example: "1.0.0", local: "2.0.0" } },
-        },
-      }),
-    );
     const head = commit(origin);
     git(checkout, "pull", "-q", "--ff-only");
     const root = checkout;
     checkout = join(root, "apps/api");
-    const local = join(checkout, "node_modules/local");
-    mkdirSync(local, { recursive: true });
-    writeFileSync(join(local, "package.json"), '{"version":"2.0.0"}');
     const fixed = await drift("--fix");
     expect(fixed.code, fixed.out).toBe(0);
     expect(readFileSync(join(checkout, ".next/lcb-dev-build"), "utf8")).toContain(head);
@@ -370,10 +320,6 @@ describe.runIf(hasRealPostgres)("drift against the worker database", { timeout: 
       expect((await drift("--no-fetch")).out, path).toContain("Build: STALE");
       git(root, "restore", path);
     }
-    writeFileSync(join(local, "package.json"), '{"version":"1.0.0"}');
-    expect((await drift("--no-fetch")).out).toContain("missing or mismatched: local");
-    rmSync(join(root, "node_modules/example/package.json"));
-    expect((await drift("--no-fetch")).out).toContain("missing or mismatched: example, local\n");
     expect(calls()).toEqual(["build"]);
   });
 

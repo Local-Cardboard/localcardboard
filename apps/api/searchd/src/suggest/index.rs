@@ -15,8 +15,6 @@ const LOW_HALF: u32 = 0xFFFF;
 pub const WORD_KEY_BITS: [(u8, u32); 5] = [(1, 30), (2, 30), (3, 28), (4, 28), (5, 29)];
 /// Name key kinds and the hash bits each keeps. Items hold name places.
 pub const NAME_KEY_BITS: [(u8, u32); 3] = [(7, 29), (8, 28), (9, 28)];
-pub const RUN_KIND: u8 = 6;
-pub const ACRONYM_KIND: u8 = 10;
 
 /// The hash bits a kind keeps: trigram runs and acronyms keep all of them.
 pub fn key_bits(kind: u8) -> u32 {

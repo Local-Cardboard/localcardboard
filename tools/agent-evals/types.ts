@@ -25,7 +25,6 @@ export type Trace = {
   // What each of the case's probes printed, by name.
   probes: Record<string, { code: number | null; output: string }>;
   costUsd: number;
-  modelTurns: number;
   seconds: number;
   // Why the run ended early, if it did.
   stopped: string | null;
@@ -115,5 +114,4 @@ export type Grade = {
   // From 0 to 1. Only a counted judge question gives anything between.
   score: number;
   why: string;
-  by: "code" | "judge";
 };

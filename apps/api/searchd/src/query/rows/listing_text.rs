@@ -12,9 +12,7 @@
 
 use super::{TOO_LONG, line_text, written};
 use crate::db::cents;
-use crate::testing::proof_threads;
-
-const WHOLE_DOLLARS: u64 = 100_000_000;
+use crate::testing::every_price;
 
 /// The text a snapshot keeps for a listing, or none if it doesn't fit.
 fn kept(shop: u32, cents: i64) -> Option<Vec<u8>> {
@@ -53,24 +51,7 @@ fn writes_exactly(from: u64, to: u64, step: usize) -> u64 {
 
 #[test]
 fn every_price_is_written_as_postgres_writes_it() {
-    let full = std::env::var("LCB_PROOFS").is_ok_and(|v| v == "full");
-    let threads = proof_threads() as u64;
-    let step = if full { 1 } else { 99_991 };
-    let checked: u64 = std::thread::scope(|scope| {
-        let parts: Vec<_> = (0..threads)
-            .map(|part| {
-                let start = WHOLE_DOLLARS * part / threads;
-                let end = WHOLE_DOLLARS * (part + 1) / threads;
-                scope.spawn(move || writes_exactly(start, end, step))
-            })
-            .collect();
-        parts.into_iter().map(|part| part.join().unwrap()).sum()
-    });
-    if full {
-        assert_eq!(checked, WHOLE_DOLLARS * 100);
-    } else {
-        assert!(checked >= 100_000);
-    }
+    every_price(writes_exactly);
 }
 
 #[test]

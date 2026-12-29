@@ -1,13 +1,14 @@
-import { sql, type SQL } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { rows, type Db } from "@/db/query";
+import type { Db } from "@/db/query";
 import { prepareSqlSearch } from "@/db/search/engine";
 import type { TagKind } from "@/lib/scryfall/shapes";
 import { hasRealPostgres } from "../db";
 import { loadPrintings } from "../search-fixtures";
 import { syntheticId } from "../scryfall-fixtures";
 import { runs } from "./runs";
+import { rolledBack, stepsOf, type PlanNode } from "./shops-stock-helpers";
 import {
   artIdOf,
   found,
@@ -16,7 +17,6 @@ import {
   oracleIdOf,
   printing,
   searchEngines,
-  undone,
   type Fields,
   type Found,
 } from "./sql-words-b";
@@ -132,14 +132,13 @@ function finds(kind: TagKind, value: string, hidden: ReadonlySet<string>): Found
   const holding = TAGS.filter(
     (tag) => tag.kind === kind && tag.names.some((name) => letters(name) === letters(value)),
   );
-  const word = kind;
   if (holding.length === 0) {
-    const reason = `no ${word} tag is named "${value}"`;
+    const reason = `no ${kind} tag is named "${value}"`;
     return { printings: "all-ignored", warnings: [reason] };
   }
   const shown = holding.filter(({ id }) => !hidden.has(id));
   if (shown.length === 0) {
-    return { printings: "all-ignored", warnings: [`the ${word} tag "${value}" is hidden`] };
+    return { printings: "all-ignored", warnings: [`the ${kind} tag "${value}" is hidden`] };
   }
   // A hidden tag's own taggings are left out, and those of the tags under it count.
   const reached = new Set<MadeTag>();
@@ -188,26 +187,12 @@ type Term = typeof terms extends fc.Arbitrary<infer T> ? T : never;
 // list (tags.ts). A negated term always takes the hashed list, so each term tries both.
 const bothWays = ({ word, value }: Term) => [`${word}:"${value}"`, `-${word}:"${value}"`];
 
-interface PlanNode {
-  "Node Type": string;
-  "Parent Relationship"?: string;
-  "Relation Name"?: string;
-  "CTE Name"?: string;
-  "Actual Loops"?: number;
-  "Actual Rows"?: number;
-  Plans?: PlanNode[];
-}
-
 const nodesOf = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodesOf)];
 
-async function planOf(db: Db, how: SQL, text: string): Promise<PlanNode[]> {
+async function planOf(db: Db, text: string): Promise<PlanNode[]> {
   const search = await prepareSqlSearch((query) => query(db), text, { hiddenTags: [] });
   if (!search.ok) throw new Error(search.message);
-  const [explained] = await rows<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(
-    db,
-    sql`EXPLAIN (${how}, FORMAT JSON) SELECT scryfall_id FROM card_printing WHERE ${search.printing}`,
-  );
-  return nodesOf(explained!["QUERY PLAN"][0].Plan);
+  return stepsOf(db, sql`SELECT scryfall_id FROM card_printing WHERE ${search.printing}`);
 }
 
 describe("art: and function:", () => {
@@ -247,7 +232,7 @@ describe("art: and function:", () => {
     await fc.assert(
       fc.asyncProperty(known, async (term) => {
         for (const text of bothWays(term)) {
-          const plan = await planOf(engines.db, sql`COSTS off`, text);
+          const plan = await planOf(engines.db, text);
           const scans = plan.filter((node) => node["Relation Name"] === "card_printing");
           expect(scans, text).toHaveLength(1);
         }
@@ -262,7 +247,7 @@ describe("art: and function:", () => {
   it.runIf(hasRealPostgres)(
     "read what the tags tag once, not once a printing, when Postgres has no statistics on them (LCB-343)",
     async () => {
-      await undone(engines.db, async (tx) => {
+      await rolledBack(engines.db, async (tx) => {
         await tx.execute(sql`SET LOCAL work_mem = '64kB'`);
         for (const table of ["tag", "tagging"].map((name) => sql.identifier(name))) {
           await tx.execute(
@@ -289,7 +274,7 @@ describe("art: and function:", () => {
         await fc.assert(
           fc.asyncProperty(known, async (term) => {
             for (const text of bothWays(term)) {
-              const plan = await planOf(tx, sql`ANALYZE, TIMING off, SUMMARY off`, text);
+              const plan = await planOf(tx, text);
               const lists = plan.filter(
                 (node) => readsTaggings(node) && !nodesOf(node).slice(1).some(readsTaggings),
               );
@@ -298,7 +283,7 @@ describe("art: and function:", () => {
                 text,
               ).toEqual([1]);
               // A list kept in a CTE is filled once, yet could still be read for each printing.
-              const read = plan.map((node) => node["Actual Rows"]! * node["Actual Loops"]!);
+              const read = plan.map((node) => node["Actual Rows"] * node["Actual Loops"]);
               expect(Math.max(...read), text).toBeLessThan(40_000);
             }
             const [answer] = await onPostgres(tx, [`${term.word}:"${term.value}"`]);

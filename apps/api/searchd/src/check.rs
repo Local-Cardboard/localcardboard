@@ -1020,13 +1020,6 @@ fn check_stock_terms(stock: &StockView) -> Result<()> {
 }
 
 #[cfg(test)]
-fn has_arrival_flags(meta: &Value, shops: usize) -> bool {
-    meta["shops"]["arrived"]
-        .as_array()
-        .is_some_and(|flags| flags.len() == shops && flags.iter().all(Value::is_boolean))
-}
-
-#[cfg(test)]
 mod laws;
 
 #[cfg(test)]
@@ -1098,21 +1091,11 @@ mod tests {
     }
 
     #[test]
-    fn requires_one_true_or_false_arrival_flag_for_each_shop() {
-        let flags = |arrived: Value| json!({ "shops": { "arrived": arrived } });
-        assert!(has_arrival_flags(&flags(json!([true, false])), 2));
-        assert!(has_arrival_flags(&flags(json!([])), 0));
-        assert!(!has_arrival_flags(&json!({ "shops": {} }), 0));
-        assert!(!has_arrival_flags(&flags(json!([true])), 2));
-        assert!(!has_arrival_flags(&flags(json!([1, 0])), 2));
-        assert!(!has_arrival_flags(&flags(json!(null)), 0));
-    }
-
-    #[test]
     fn refuses_a_snapshot_whose_shops_have_no_arrival_flags() {
         for shops in [
             json!({ "slug": [] }),
             json!({ "slug": [], "arrived": [true] }),
+            json!({ "slug": [], "arrived": null }),
         ] {
             let refused = checked_snapshot(json!(Generation::named(1)), shops.clone(), |_| {});
             assert_eq!(

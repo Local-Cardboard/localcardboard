@@ -39,9 +39,6 @@ describe("collapsed OR-groups of positive known t: types", () => {
       type_line: "Legendary Creature — Time Lord Doctor",
     });
     await loadPrintings(database, [snowGolem, timeLord]);
-    await database.rows(
-      sql`INSERT INTO card_type (catalog, type) VALUES ('creature-types', 'Time Lord') ON CONFLICT DO NOTHING`,
-    );
 
     const fiftyTypes = [
       "goblin",

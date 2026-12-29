@@ -36,7 +36,6 @@ type Event = {
   message?: { content: string | Block[] };
   result?: string;
   total_cost_usd?: number;
-  num_turns?: number;
   tasks?: unknown[];
   tool_use_id?: string;
   output_file?: string;
@@ -173,7 +172,6 @@ export async function runAgent(
   const calls = new Map<string, Call>();
   const replies: string[] = [];
   let costUsd = 0;
-  let modelTurns = 0;
   let stopped: string | null = null;
   let errors = "";
   let turn = 0;
@@ -234,7 +232,6 @@ export async function runAgent(
     if (event.type !== "result") continue;
     replies[turn] = event.result || lastText;
     costUsd = event.total_cost_usd ?? costUsd;
-    modelTurns += event.num_turns ?? 0;
     if (event.subtype !== "success") stopped = event.subtype ?? "error";
     turn++;
     const next = turns[turn];
@@ -260,7 +257,6 @@ export async function runAgent(
     commits: git("log", "--format=%s", `${box.base}..HEAD`).split("\n").filter(Boolean),
     probes: await probe(test, box),
     costUsd,
-    modelTurns,
     seconds: Math.round((Date.now() - started) / 1000),
     stopped,
   };

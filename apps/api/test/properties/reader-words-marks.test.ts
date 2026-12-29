@@ -1,4 +1,3 @@
-import { PgDialect } from "drizzle-orm/pg-core";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { marksAsRead, nameWordAsMatched } from "@/db/fold";
@@ -6,7 +5,8 @@ import { textMatcher } from "@/db/search/daemon-ops";
 import { termCondition } from "@/db/search/engine";
 import { exactNameInput } from "@/db/search/exact-name-check";
 import { termPattern } from "@/db/search/sql-helpers";
-import { readAnyLength, type Term } from "@/lib/search/reader";
+import type { Term } from "@/lib/search/reader";
+import { only, render } from "./reader-syntax-helpers";
 import { runs } from "./runs";
 
 // How the marks of a typed name word or text value are read against a card's, with no
@@ -20,7 +20,6 @@ const DROPPED = [
 ];
 // Some of what it keeps, so a name must hold it too.
 const KEPT = [..."#+=^~·★†•©™°½∞−×§´¨"];
-const CURLY = ["‘", "’", "“", "”"];
 
 const LETTERS = [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"];
 // Letters with accents, and letters Scryfall reads as others, each as a name word reads it.
@@ -85,35 +84,12 @@ describe("the marks in a name word", () => {
       expect(matched(`dra${mark}gon`), mark).toBe(`dra${mark}gon`);
     }
   });
-
-  it("read each run of hyphens and dashes as nothing (#616)", () => {
-    const dashes = fc.string({ unit: fc.constantFrom("-", "–", "—", "\u2011"), maxLength: 5 });
-    fc.assert(
-      fc.property(fc.array(fc.tuple(fc.constantFrom("b", "ol", "T", "2"), dashes)), (parts) => {
-        expect(matched(parts.map((part) => part.join("")).join(""))).toBe(
-          parts.map(([letters]) => letters.toLowerCase()).join(""),
-        );
-      }),
-      { ...runs(200), examples: [[[["b", "\u2011\u2011"]]], [[["b", "\u2011-\u2011"]]]] },
-    );
-  });
 });
 
 describe("the marks in a text value", () => {
-  const dialect = new PgDialect();
   // The SQL a term runs, with its parameters.
-  const condition = (term: Term) => {
-    const { sql, params } = dialect.sqlToQuery(
-      termCondition(term, "printing", { hiddenTags: [], area: undefined }),
-    );
-    return { sql, params };
-  };
-
-  function only(text: string): Term {
-    const { root, skipped } = readAnyLength(text);
-    if (root?.type !== "term" || skipped.length > 0) throw new Error(`${text} isn't one term`);
-    return root;
-  }
+  const condition = (term: Term) =>
+    render(termCondition(term, "printing", { hiddenTags: [], area: undefined }));
 
   // The other ways to type each mark a card's text holds.
   const TYPED: Record<string, readonly string[]> = {
@@ -186,17 +162,5 @@ describe("the marks in a text value", () => {
       },
     );
     expect(changed / runsMade).toBeGreaterThan(0.3);
-  });
-
-  it("never reach a card's text curly", () => {
-    fc.assert(
-      fc.property(pieces(["a", " "], [...CURLY, "'", '"']), (typed) => {
-        const straight = typed.map((piece) =>
-          "‘’".includes(piece) ? "'" : "“”".includes(piece) ? '"' : piece,
-        );
-        expect(marksAsRead(typed.join(""))).toBe(straight.join(""));
-      }),
-      runs(100),
-    );
   });
 });

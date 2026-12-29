@@ -24,6 +24,9 @@ const DAEMON = `#!/usr/bin/env node
 const fs = require("node:fs");
 const net = require("node:net");
 const path = process.argv[process.argv.indexOf("--socket") + 1];
+const snapshot = process.argv.indexOf("--snapshot") + 1;
+const generation = snapshot && fs.existsSync(process.argv[snapshot])
+  ? JSON.parse(fs.readFileSync(process.argv[snapshot], "utf8")).generation : "g1";
 let served = 0;
 const serve = () => net.createServer((conn) => {
   let got = Buffer.alloc(0);
@@ -40,7 +43,7 @@ const serve = () => net.createServer((conn) => {
       }
       const reply = req.op === "ping" && process.env.PING_ERROR
         ? { id: req.id, ok: false, error: process.env.PING_ERROR }
-        : { id: req.id, ok: true, ...fields, generation: "g1" };
+        : { id: req.id, ok: true, ...fields, generation };
       const body = Buffer.from(JSON.stringify(reply));
       const head = Buffer.alloc(4);
       head.writeUInt32LE(body.length);
@@ -134,10 +137,22 @@ function daemonLeft() {
   copy.writeState("MODE=clone\nHEAD=abcdef\nDAEMON_PID=2147483647\nSEARCH_VIA=daemon\n");
 }
 
+function installDaemon(checkout: string) {
+  for (const file of ["card-database-tests.mjs", "call.mjs"]) {
+    copyFileSync(
+      new URL(`../src/tools/${file}`, import.meta.url),
+      join(checkout, "src/tools", file),
+    );
+  }
+  const bin = join(checkout, "searchd/target/release/lcb-search");
+  mkdirSync(dirname(bin), { recursive: true });
+  writeFileSync(bin, DAEMON, { mode: 0o755 });
+  return bin;
+}
+
 function createDaemonCopy() {
   const localCopy = verificationCheckout({
     psql: "#!/bin/sh\necho 1\n",
-    dropdb: "#!/bin/sh\n",
     npm: `#!/bin/sh
 echo "$*" >>"$FAKE_PG"
 if [ "$3" = searchd:snapshot ]; then
@@ -147,15 +162,7 @@ fi
 `,
     npx: "#!/bin/sh\nexit 1\n",
   });
-  for (const file of ["card-database-tests.mjs", "call.mjs"]) {
-    copyFileSync(
-      new URL(`../src/tools/${file}`, import.meta.url),
-      join(localCopy.checkout, "src/tools", file),
-    );
-  }
-  const localDaemon = join(localCopy.checkout, "searchd/target/release/lcb-search");
-  mkdirSync(dirname(localDaemon), { recursive: true });
-  writeFileSync(localDaemon, DAEMON, { mode: 0o755 });
+  const localDaemon = installDaemon(localCopy.checkout);
   const localSocket = join(dirname(localCopy.state), "search.sock");
   const localOthers: ChildProcess[] = [];
   const localServers: Server[] = [];
@@ -566,35 +573,6 @@ describe.runIf(linux)("lcb-verify env", () => {
   });
 });
 
-const SNAPSHOT_DAEMON = `#!/usr/bin/env node
-const fs = require("node:fs");
-const net = require("node:net");
-const snap = process.argv[process.argv.indexOf("--snapshot") + 1];
-const path = process.argv[process.argv.indexOf("--socket") + 1];
-const generation = JSON.parse(fs.readFileSync(snap, "utf8")).generation;
-let served = 0;
-const serve = () => net.createServer((conn) => {
-  let got = Buffer.alloc(0);
-  conn.on("data", (chunk) => {
-    got = Buffer.concat([got, chunk]);
-    while (got.length >= 4 && got.length >= 4 + got.readUInt32LE(0)) {
-      const req = JSON.parse(got.toString("utf8", 4, 4 + got.readUInt32LE(0)));
-      got = got.subarray(4 + got.readUInt32LE(0));
-      const fields = req.op === "stats" ? { pid: process.pid, snapshotBytes: 1048576, served } : {};
-      const reply = { id: req.id, ok: true, ...fields, generation };
-      const body = Buffer.from(JSON.stringify(reply));
-      const head = Buffer.alloc(4);
-      head.writeUInt32LE(body.length);
-      served++;
-      conn.write(Buffer.concat([head, body]));
-    }
-  });
-}).listen(path);
-net.connect({ path })
-  .on("connect", () => process.exit(1))
-  .on("error", () => { fs.rmSync(path, { force: true }); serve(); });
-`;
-
 describe.runIf(linux)("lcb-verify's single-build publication", () => {
   const OLD_GEN = "a".repeat(64);
   const BUILT_GEN = "b".repeat(64);
@@ -620,15 +598,7 @@ fi
       npx: "#!/bin/sh\nexit 1\n",
     });
     mkdirSync(harness.pg, { recursive: true });
-    for (const file of ["card-database-tests.mjs", "call.mjs"]) {
-      copyFileSync(
-        new URL(`../src/tools/${file}`, import.meta.url),
-        join(harness.checkout, "src/tools", file),
-      );
-    }
-    const bin = join(harness.checkout, "searchd/target/release/lcb-search");
-    mkdirSync(dirname(bin), { recursive: true });
-    writeFileSync(bin, SNAPSHOT_DAEMON, { mode: 0o755 });
+    installDaemon(harness.checkout);
     const npmCalls = () =>
       existsSync(join(harness.pg, "npm_calls"))
         ? readFileSync(join(harness.pg, "npm_calls"), "utf8").trim().split("\n")

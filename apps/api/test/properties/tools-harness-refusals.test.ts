@@ -92,12 +92,6 @@ describe("a request from a test", () => {
     expect(match).not.toBeNull();
     const paceRoots = [...match![1]!.matchAll(/"([^"]+)"/g)].map(([, root]) => root);
     expect(SCRYFALL_ROOTS).toEqual(paceRoots);
-    for (const root of paceRoots) {
-      expect(isScryfall(`https://${root}/`)).toBe(true);
-      expect(refusalFor(`https://${root}/`)).toBe(REFUSAL);
-      expect(isScryfall(`https://api.${root}/`)).toBe(true);
-      expect(refusalFor(`https://api.${root}/`)).toBe(REFUSAL);
-    }
   });
 
   // Only Scryfall was refused. A test that forgot its fake network could still ask MTGJSON

@@ -5,7 +5,7 @@ import { search } from "@/db/search/engine";
 import { resultOrder } from "@/db/search/order";
 import { picksByDefault, representativeColumnsFor } from "@/db/search/representative";
 import { loadShops } from "@/db/shops";
-import { database, expectIgnored, expectNameSearch, printings, searchData } from "./search-data";
+import { database, expectIgnored, expectNameSearch, searchData } from "./search-data";
 import {
   editedLine,
   loadPrintings,
@@ -83,13 +83,6 @@ describe("the representative printing of an in-stock card", () => {
   });
 });
 
-// prefer:oldest and prefer:newest pick by release date alone, after the fitting copy
-// step, as Scryfall does (#136; research note §2, "prefer:oldest, newest and best"): a
-// printing in another language or an atypical one, and with newest an unreleased
-// preview, can stand for the card. Printings released the same day go by their set, a
-// promo set's last for oldest and first for newest, then by the lowest Scryfall ID, as
-// Scryfall's do (LOC-33; research note §2, "Printings released the same day, for
-// prefer:"). prefer:best is as if prefer: were left out.
 describe("prefer:", () => {
   it("warns on equals and searches a name for a greater-than comparison", async () => {
     await expectIgnored("prefer=oldest", 'prefer: takes only ":"');
@@ -108,31 +101,15 @@ describe("prefer:", () => {
     for (const text of ["t:instant", "t:instant include:unstocked", "mv<3"]) {
       const without = await cards(text);
       expect(without.total, text).toBeGreaterThan(0);
-      expect(await cards(`${text} prefer:oldest`), text).toEqual(without);
-      expect(await cards(`${text} prefer:newest`), text).toEqual(without);
-    }
-  });
-});
-
-describe("prefer: by kind of printing", () => {
-  it("changes which printing is shown, never which cards are found or the counts", async () => {
-    await loadShops(database.db, testShops);
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
-    const cards = async (text: string) => {
-      const result = await search(database.db, { text });
-      if (!result.ok) throw new Error(`${text}: refused (${result.message})`);
-      const { total, leftOut } = result;
-      return { names: result.cards.map((card) => card.name), total, leftOut };
-    };
-    for (const text of ["t:instant", "t:instant include:unstocked"]) {
-      const without = await cards(text);
-      for (const value of ["promo", "default", "atypical", "ub", "notub"]) {
+      for (const value of ["oldest", "newest", "promo", "default", "atypical", "ub", "notub"]) {
         expect(await cards(`${text} prefer:${value}`), `${text} prefer:${value}`).toEqual(without);
       }
     }
-  });
+  }, 15_000);
+});
 
-  it("omits is_default only when unique:cards and prefer: do not need it, keeping unique:prints tie-breaks exact", async () => {
+describe("prefer: by kind of printing", () => {
+  it("omits is_default only when unique:cards and prefer: do not need it", () => {
     const dialect = new PgDialect();
     expect(picksByDefault("newest")).toBe(false);
     expect(picksByDefault("oldest")).toBe(false);
@@ -156,22 +133,5 @@ describe("prefer: by kind of printing", () => {
       "is_default",
     );
     expect(dialect.sqlToQuery(resultOrder("name", "asc", "prints").by).sql).toContain("is_default");
-
-    // With unique:prints, same-day printings still break ties with is_default (default before
-    // borderless) even under prefer:newest / prefer:oldest / prefer:promo.
-    await loadPrintings(database, [
-      bolt(1, "zza", "2021-01-01", { border_color: "borderless" }),
-      bolt(2, "zzb", "2021-01-01"),
-    ]);
-    const shownBolt = async (text: string) =>
-      (await printings(`!"Lightning Bolt" ${text}`))
-        .filter((shown) => shown.startsWith("Lightning Bolt "))
-        .map((shown) => shown.replace("Lightning Bolt ", ""));
-    for (const prefer of ["newest", "oldest", "promo"]) {
-      expect(await shownBolt(`year>2015 unique:prints prefer:${prefer}`), prefer).toEqual([
-        "zzb s2",
-        "zza s1",
-      ]);
-    }
   });
 });

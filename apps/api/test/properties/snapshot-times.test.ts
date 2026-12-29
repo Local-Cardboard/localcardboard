@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,6 +10,7 @@ import { snapshotPlan } from "@/db/search/closed-sql";
 import { loadShops } from "@/db/shops";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
 import { closeDaemonDatabase, daemonTestGate, type Session } from "../search-daemon-fixture";
+import { SnapshotFile } from "../proofs/daemon-store-snapshot";
 import { importSnapshot, suggestCardLines, suggestSetLines, testShops } from "../search-fixtures";
 import { runs } from "./runs";
 
@@ -101,18 +102,10 @@ async function waitingForLock(
 
 // What a snapshot file says about itself, read from its directory and its meta section.
 function readFile(path: string) {
-  const bytes = readFileSync(path);
-  const directory = JSON.parse(bytes.toString("utf8", 16, 16 + bytes.readUInt32LE(8))) as {
-    generation: string;
-    counts: { lines: number };
-    sections: Record<string, { offset: number; len: number }>;
-  };
-  const { offset, len } = directory.sections.meta_json!;
-  const meta = JSON.parse(bytes.toString("utf8", offset, offset + len)) as {
-    builtAtMs: number;
-    stockAtMs: number;
-  };
-  return { ...meta, generation: directory.generation, lines: directory.counts.lines };
+  const file = new SnapshotFile(path);
+  const meta = file.json("meta_json") as { builtAtMs: number; stockAtMs: number };
+  const { generation, counts } = file.directory;
+  return { ...meta, generation, lines: counts.lines };
 }
 
 function run(command: Command, jobs: number): Promise<number | null> {

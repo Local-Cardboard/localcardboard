@@ -4,14 +4,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -19,7 +17,7 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { gitFixtureEnv } from "../git-fixture";
 import { runs } from "./runs";
-import { bash, eachCase, REPO, repoFile } from "./tools-deploy-b-scripts";
+import { bash, eachCase, REPO, repoFile, write } from "./tools-deploy-b-scripts";
 
 const HOOKS = ["pre-commit", "pre-push"] as const;
 const RUNNERS = ["npx", "npm", "bunx", "bun", "pnpm", "yarn"];
@@ -37,11 +35,6 @@ const NEEDS = { "pre-commit": [...RUNS, ...TYPES], "pre-push": TYPES };
 let dir: string;
 let installed: string;
 let path: string;
-
-function write(file: string, content: string): void {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, content, { mode: 0o755 });
-}
 
 beforeAll(() => {
   dir = realpathSync(mkdtempSync(join(tmpdir(), "lcb-hooks-")));

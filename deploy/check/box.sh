@@ -8,7 +8,6 @@ ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 FOLDER=$(printf %s "${ROOT##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -c '[:lower:][:digit:]' _)
 NAME="${FOLDER:0:24}-$(printf %s "$ROOT" | sha256sum | cut -c1-16)"
 BOX="lcb-box-$NAME"
-OLD_BOX="lcb-box-$FOLDER"
 NET="$BOX-net"
 LABEL="lcb.box=$BOX"
 HELPER=lcb.box.helper=yes
@@ -53,14 +52,7 @@ need_podman() {
 need_box() {
   need_podman
   podman container exists "$BOX" && return
-  older_box
   die "box $BOX is not up: run deploy/check/box.sh up"
-}
-older_box() {
-  podman container exists "$OLD_BOX" || return 0
-  printf '%s\n' >&2 \
-    "box.sh: older box $OLD_BOX is still there. An older box.sh made it for any checkout called ${ROOT##*/}," \
-    "so it may be another's. box.sh never uses or removes it: see 'Older boxes' in docs/agents/server.md"
 }
 seconds_since() { awk -v from="$1" -v to="$EPOCHREALTIME" 'BEGIN { printf "%.1f", to - from }'; }
 
@@ -116,7 +108,6 @@ check_cap() {
 up() {
   need_podman
   ! podman container exists "$BOX" || die "box $BOX is already up: run deploy/check/box.sh down first"
-  older_box
   start_report up
   local from=$EPOCHREALTIME image_id
   image_id=$(podman build -q -t "$IMAGE_TAG" "$ROOT/deploy/check")
@@ -199,7 +190,6 @@ down() {
   [ -z "$(podman ps -aq --filter "label=$LABEL")" ] && [ -z "$(podman network ls -q --filter "label=$LABEL")" ] ||
     die "something of $BOX is left: see podman ps -a and podman network ls"
   say "box $BOX is down: no container or network left"
-  older_box
 }
 
 command=${1:-help}

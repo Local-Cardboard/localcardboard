@@ -1,11 +1,6 @@
-//! Failures of the system that no client can bring about over its connection.
-
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream as StdStream};
-use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
 
-use arc_swap::ArcSwap;
 use serde_json::json;
 
 use super::*;
@@ -25,16 +20,7 @@ impl Loop {
     fn new() -> Loop {
         let (card, stock) = testing::empty_sections();
         let (dir, loaded) = testing::open(card, stock);
-        let state = Arc::new(State {
-            current: ArcSwap::from_pointee(loaded),
-            reloading: Mutex::new(dir.join("snapshot.bin")),
-            served: AtomicU64::new(0),
-            started: Instant::now(),
-            threads: 1,
-            max_queue: 1,
-            owner: peer::own_uid(),
-            allow_any_user: false,
-        });
+        let state = Arc::new(State::for_test(loaded, dir.join("snapshot.bin")));
         let address = SocketAddr::from_abstract_name(unique("loop")).unwrap();
         let listener = StdListener::bind_addr(&address).unwrap();
         listener.set_nonblocking(true).unwrap();

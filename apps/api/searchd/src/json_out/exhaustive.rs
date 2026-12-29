@@ -1,10 +1,7 @@
 //! `str`, `iso_day` and `float` against what they should write.
 
 use super::*;
-
-fn full() -> bool {
-    std::env::var("LCB_PROOFS").as_deref() == Ok("full")
-}
+use crate::laws::{full, random};
 
 fn parsed(text: &str) -> String {
     let mut out = Vec::new();
@@ -83,14 +80,11 @@ fn every_day_is_the_calendars() {
 #[test]
 fn floats_of_every_size_are_written_as_display_does() {
     let each = if full() { 40_000 } else { 20 };
-    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = random(0x9E37_79B9_7F4A_7C15);
     let (mut out, mut want) = (Vec::new(), String::new());
     for top in 0..1_u64 << 12 {
         for _ in 0..each {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            let f = f64::from_bits(top << 52 | seed >> 12);
+            let f = f64::from_bits(top << 52 | next() >> 12);
             if !f.is_finite() {
                 continue;
             }

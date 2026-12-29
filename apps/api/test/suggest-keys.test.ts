@@ -155,6 +155,7 @@ describe("suggestKey", () => {
       ...ENCODED.flat(),
       "",
       "é",
+      "jötun grunt",
       "z".repeat(200),
       // Cover every leading-zero padding bucket in the lower 6 decimal digits.
       "k88922",
@@ -170,31 +171,24 @@ describe("suggestKey", () => {
 });
 
 describe("KeyPostings", () => {
-  it("gives each key's pairs in one part, so a hash two texts share groups as one key", () => {
+  it("gives the keys in ascending order, each with its ids once and by rank", () => {
     const postings = new KeyPostings();
-    for (let id = 0; id < 50; id++) postings.add(KEY_KIND.trigram, "sol", id, 50 - id);
-    for (let id = 0; id < 70_000; id++) postings.add(KEY_KIND.wordDelete, `w${id}`, id);
-    const parts = [...postings.parts(16_000)];
-    expect(parts.length).toBeGreaterThan(1);
-    expect(parts.reduce((pairs, part) => pairs + part.keys.length, 0)).toBe(70_050);
+    const sols = Array.from({ length: 5_000 }, (_, id) => id);
+    for (const id of sols) postings.add(KEY_KIND.trigram, "sol", id, 5_000 - id);
+    postings.add(KEY_KIND.trigram, "sol", 7, 4_993);
+    const words = Array.from({ length: 70_000 }, (_, id) => id);
+    for (const id of words) postings.add(KEY_KIND.wordDelete, `w${id}`, id);
 
-    const sol = suggestKey(KEY_KIND.trigram, "sol");
-    const holding = parts.filter((part) => part.keys.includes(sol));
-    expect(holding).toHaveLength(1);
-    const [part] = holding;
-    const at = part!.keys.flatMap((key, i) => (key === sol ? [i] : []));
-    expect(at.map((i) => part!.ids[i])).toEqual(Array.from({ length: 50 }, (_, id) => id));
-    expect(at.map((i) => part!.ranks[i])).toEqual(Array.from({ length: 50 }, (_, id) => 50 - id));
-
-    const last = suggestKey(KEY_KIND.wordDelete, "w69999");
-    const lastPart = parts.find((candidate) => candidate.keys.includes(last))!;
-    expect(lastPart.ids[lastPart.keys.indexOf(last)]).toBe(69_999);
-
-    // Single-part fast path and empty postings yield exact pairs without partitioning.
-    const single = [...postings.parts(100_000)];
-    expect(single).toHaveLength(1);
-    expect(single[0]!.keys).toHaveLength(70_050);
-    expect([...new KeyPostings().parts(100)]).toEqual([]);
+    const groups = [...postings.sortedGroups()];
+    const keys = groups.map(({ key }) => BigInt(key));
+    expect(keys.findIndex((key, i) => i > 0 && key <= keys[i - 1]!)).toBe(-1);
+    const idsOf = new Map(groups.map(({ key, idsLiteral }) => [key, idsLiteral]));
+    expect(idsOf.size).toBe(70_001);
+    const solsByRank = sols.toReversed().join();
+    expect(idsOf.get(suggestKey(KEY_KIND.trigram, "sol"))).toBe(`{${solsByRank}}`);
+    const wordIds = (id: number) => idsOf.get(suggestKey(KEY_KIND.wordDelete, `w${id}`));
+    expect(words.filter((id) => wordIds(id) !== `{${id}}`)).toEqual([]);
+    expect([...new KeyPostings().sortedGroups()]).toEqual([]);
   });
 });
 

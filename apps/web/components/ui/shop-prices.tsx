@@ -3,8 +3,6 @@ export type ShopPrice = {
   shop: string;
   /** US dollars, such as "1.50". Null means unknown, never free. */
   price: string | null;
-  /** Condition, finish and copies, when one listing is shown. */
-  details?: string;
   /** The API's shop link, unchanged. */
   href?: string;
 };
@@ -29,7 +27,7 @@ export function ShopPrices({ prices }: { prices: ShopPrice[] }) {
   }
   return (
     <ul className="grid gap-2 rounded-control bg-surface-shops px-3 py-2 text-content-on-shops">
-      {prices.map(({ id, shop, price, details, href }) => (
+      {prices.map(({ id, shop, price, href }) => (
         <li key={id} className="flex flex-wrap gap-x-3">
           {/* Long names wrap beside the price. In very narrow tiles, the price drops below. */}
           <div className="min-w-0 grow basis-20">
@@ -41,7 +39,6 @@ export function ShopPrices({ prices }: { prices: ShopPrice[] }) {
             ) : (
               shop
             )}
-            {details && <p className="text-label text-content-on-shops-secondary">{details}</p>}
           </div>
           {price === null ? (
             <span className="ms-auto text-content-on-shops-secondary">

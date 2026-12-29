@@ -199,6 +199,7 @@ fn oracle_text_strat() -> impl Strategy<Value = String> {
         Just("1/1 white Soldier token, becomes 1/1"),
         Just("2/2 bear and 3/3 beast"),
         Just("whenever a player draws, draw"),
+        Just("two cards are drawn"),
         Just("e\u{301}add x\u{200d}draw"),
         Just("abracadabra aaa bbb zzz"),
         Just(""),
@@ -216,15 +217,8 @@ fn fold_ascii(s: &str) -> String {
 const ALL_CMPS: [Cmp; 6] = [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge];
 
 fn xorshift(seed: &mut u64) -> u64 {
-    let mut s = *seed;
-    if s == 0 {
-        s = 0x9e37_79b9_7f4a_7c15;
-    }
-    s ^= s << 13;
-    s ^= s >> 7;
-    s ^= s << 17;
-    *seed = s;
-    s
+    *seed = crate::laws::random((*seed).max(1))();
+    *seed
 }
 
 fn rand_range(seed: &mut u64, bound: usize) -> usize {
@@ -1229,6 +1223,8 @@ proptest! {
             r"(?in)([a-z])\1{2}",
             r"(?n)([a-z])\1\1",
             r"(?in)(add|draw).*\1",
+            r"(?in)\ydraw\y|draw",
+            r"(?in)\ydraw\y|draw.",
         ];
 
         for pat in patterns {

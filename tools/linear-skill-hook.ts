@@ -1,6 +1,6 @@
 // PreToolUse hook: a Linear call runs only once the whole linear skill is in this agent's context.
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 type HookInput = {
   cwd?: string;
@@ -24,15 +24,9 @@ function* strings(value: unknown): Generator<string> {
 }
 
 function findFile(dir: string, filename: string): string | undefined {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isFile() && entry.name === filename) return full;
-    if (entry.isDirectory()) {
-      const nested = findFile(full, filename);
-      if (nested) return nested;
-    }
-  }
-  return undefined;
+  const paths = readdirSync(dir, { recursive: true, encoding: "utf8" });
+  const found = paths.find((path) => basename(path) === filename);
+  return found && join(dir, found);
 }
 
 function stripFrontmatter(text: string): string {

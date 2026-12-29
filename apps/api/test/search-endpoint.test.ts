@@ -342,7 +342,11 @@ describe("GET /api/search without the database", () => {
   it("answers a text over 1,000 characters with the engine's refusal", async () => {
     const text = "sol ring".padEnd(1_001);
     const refused = await engine.search(nowhere, { text });
-    expect(refused).toMatchObject({ ok: false, refusal: "too-long" });
+    expect(refused).toMatchObject({
+      ok: false,
+      refusal: "too-long",
+      message: expect.stringMatching(/1,000/),
+    });
     expect(await get({ q: text }, nowhere)).toEqual(answered(refused));
   });
 });
@@ -398,8 +402,7 @@ describe("long searches and all others", () => {
   ])("each have places of their own %s", async (where, places) => {
     vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
     vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "");
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     const lookup = vi
       .spyOn(engine, "searchWithTimeLimit")
       .mockImplementation(async (_, _asked, _ms, admit) => {
@@ -527,47 +530,48 @@ describe("players waiting for the same search", () => {
   };
   const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
+    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
+
   async function together(
     read: (ms: number) => Promise<engine.SearchResult>,
     firstSignal?: AbortSignal,
     secondSignal?: AbortSignal,
   ) {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
-    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
-    const lookup = vi
-      .spyOn(engine, "searchWithTimeLimit")
-      .mockImplementation(async (_, asked, ms, admit) => {
-        const full = admit?.();
-        if (full !== undefined) return full;
-        if (asked.text !== "held") return read(ms);
-        await delay(400);
-        return empty;
-      });
-    try {
-      const ask = (q: string, signal?: AbortSignal) =>
-        get({ q }, database.db, 1_000, signal).then(({ body, late }) => ({
-          body,
-          late,
-          at: performance.now(),
-        }));
-      const held = Array.from({ length: 4 }, () => ask("held"));
-      const first = ask("bolt", firstSignal);
-      await vi.advanceTimersByTimeAsync(300);
-      const replies = Promise.allSettled([first, ask("bolt", secondSignal)]);
-      await vi.advanceTimersByTimeAsync(50);
-      const cancel = new AbortController();
-      const gone = answerSearch(database.db, searchRequest({ q: "bolt" }, cancel.signal), 1_000);
-      cancel.abort();
-      expect((await gone).response.status).toBe(503);
-      await vi.advanceTimersByTimeAsync(1_050);
-      await Promise.all(held);
-      return await replies;
-    } finally {
-      lookup.mockRestore();
-      vi.unstubAllEnvs();
-      vi.useRealTimers();
-    }
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, asked, ms, admit) => {
+      const full = admit?.();
+      if (full !== undefined) return full;
+      if (asked.text !== "held") return read(ms);
+      await delay(400);
+      return empty;
+    });
+    const ask = (q: string, signal?: AbortSignal) =>
+      get({ q }, database.db, 1_000, signal).then(({ body, late }) => ({
+        body,
+        late,
+        at: performance.now(),
+      }));
+    const held = Array.from({ length: 4 }, () => ask("held"));
+    const first = ask("bolt", firstSignal);
+    await vi.advanceTimersByTimeAsync(300);
+    const replies = Promise.allSettled([first, ask("bolt", secondSignal)]);
+    await vi.advanceTimersByTimeAsync(50);
+    const cancel = new AbortController();
+    const gone = answerSearch(database.db, searchRequest({ q: "bolt" }, cancel.signal), 1_000);
+    cancel.abort();
+    expect((await gone).response.status).toBe(503);
+    await vi.advanceTimersByTimeAsync(1_050);
+    await Promise.all(held);
+    return await replies;
   }
 
   it("lets each player wait up to their own limit for one shared read", async () => {
@@ -586,18 +590,13 @@ describe("players waiting for the same search", () => {
 
   // With a search on Postgres, 4 searches may run. Without one, 24 may.
   it("lets everyone in line in as soon as the last search on Postgres ends", async () => {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
-    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
     const started: string[] = [];
-    const lookup = vi
-      .spyOn(engine, "searchWithTimeLimit")
-      .mockImplementation(async (_, { text }, _ms, admit) => {
-        started.push(text);
-        if (text === "postgres") admit!();
-        await delay(text === "postgres" ? 100 : 1_000);
-        return empty;
-      });
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { text }, _ms, admit) => {
+      started.push(text);
+      if (text === "postgres") admit!();
+      await delay(text === "postgres" ? 100 : 1_000);
+      return empty;
+    });
     const inTurn = ["one", "two", "three", "postgres", "next", "last"];
     const answers = inTurn.map((q) => get({ q }));
     try {
@@ -608,31 +607,23 @@ describe("players waiting for the same search", () => {
     } finally {
       await vi.advanceTimersByTimeAsync(5_000);
       await Promise.all(answers);
-      lookup.mockRestore();
-      vi.unstubAllEnvs();
-      vi.useRealTimers();
     }
   });
 
   it("answers in order of arrival while the daemon is down, though 24 at a time try it", async () => {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
-    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
     const read: number[] = [];
     let turnedAway = 0;
-    const lookup = vi
-      .spyOn(engine, "searchWithTimeLimit")
-      .mockImplementation(async (_, { page }, _ms, admit) => {
-        await delay(2); // The daemon turns it down.
-        const refused = admit!();
-        if (refused) {
-          turnedAway++;
-          return refused;
-        }
-        read.push(page!);
-        await delay(100);
-        return empty;
-      });
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { page }, _ms, admit) => {
+      await delay(2); // The daemon turns it down.
+      const refused = admit!();
+      if (refused) {
+        turnedAway++;
+        return refused;
+      }
+      read.push(page!);
+      await delay(100);
+      return empty;
+    });
     const pages = Array.from({ length: 60 }, (_, k) => k + 1);
     const answers: Promise<unknown>[] = [];
     try {
@@ -647,25 +638,17 @@ describe("players waiting for the same search", () => {
     } finally {
       await vi.advanceTimersByTimeAsync(5_000);
       await Promise.all(answers);
-      lookup.mockRestore();
-      vi.unstubAllEnvs();
-      vi.useRealTimers();
     }
   });
 
   it("turns away the newest player when others fill the line while 24 try the daemon", async () => {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
-    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
-    const lookup = vi
-      .spyOn(engine, "searchWithTimeLimit")
-      .mockImplementation(async (_, { page }, _ms, admit) => {
-        await delay(2); // The daemon turns it down.
-        const refused = admit!();
-        if (refused) return refused;
-        await delay(page! <= 4 ? 500 : 10);
-        return empty;
-      });
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(async (_, { page }, _ms, admit) => {
+      await delay(2); // The daemon turns it down.
+      const refused = admit!();
+      if (refused) return refused;
+      await delay(page! <= 4 ? 500 : 10);
+      return empty;
+    });
     const answers: ReturnType<typeof get>[] = [];
     const arrive = () => answers.push(get({ q: "bolt", page: String(answers.length + 1) }));
     try {
@@ -684,9 +667,6 @@ describe("players waiting for the same search", () => {
     } finally {
       await vi.advanceTimersByTimeAsync(5_000);
       await Promise.all(answers);
-      lookup.mockRestore();
-      vi.unstubAllEnvs();
-      vi.useRealTimers();
     }
   });
 
@@ -760,13 +740,9 @@ describe("players waiting for the same search", () => {
   });
 
   it("cancels a shared lookup only once every waiting caller has aborted", async () => {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-    vi.stubEnv("LCB_SEARCH_SOCKET", "@main");
-    vi.stubEnv("LCB_SEARCH_STANDBY_SOCKET", "@standby");
     const observedSignals: AbortSignal[] = [];
-    const lookup = vi
-      .spyOn(engine, "searchWithTimeLimit")
-      .mockImplementation(async (_, asked, _ms, admit, signal) => {
+    vi.spyOn(engine, "searchWithTimeLimit").mockImplementation(
+      async (_, asked, _ms, admit, signal) => {
         const full = admit?.();
         if (full !== undefined) return full;
         if (asked.text === "held") {
@@ -776,28 +752,23 @@ describe("players waiting for the same search", () => {
         if (signal) observedSignals.push(signal);
         await delay(500);
         return empty;
-      });
-    try {
-      const held = Array.from({ length: 4 }, () => get({ q: "held" }));
-      const first = new AbortController();
-      const second = new AbortController();
-      const pendingFirst = get({ q: "bolt" }, database.db, 1_000, first.signal);
-      const pendingSecond = get({ q: "bolt" }, database.db, 1_000, second.signal);
-      await vi.advanceTimersByTimeAsync(250);
-      expect(observedSignals).toHaveLength(1);
-      expect(observedSignals[0]!.aborted).toBe(false);
-      // First caller leaves: shared lookup must stay active for the second caller.
-      first.abort();
-      expect(observedSignals[0]!.aborted).toBe(false);
-      // Second caller leaves: now the group signal aborts immediately.
-      second.abort();
-      expect(observedSignals[0]!.aborted).toBe(true);
-      await vi.advanceTimersByTimeAsync(1_000);
-      await Promise.all([...held, pendingFirst, pendingSecond]);
-    } finally {
-      lookup.mockRestore();
-      vi.unstubAllEnvs();
-      vi.useRealTimers();
-    }
+      },
+    );
+    const held = Array.from({ length: 4 }, () => get({ q: "held" }));
+    const first = new AbortController();
+    const second = new AbortController();
+    const pendingFirst = get({ q: "bolt" }, database.db, 1_000, first.signal);
+    const pendingSecond = get({ q: "bolt" }, database.db, 1_000, second.signal);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(observedSignals).toHaveLength(1);
+    expect(observedSignals[0]!.aborted).toBe(false);
+    // First caller leaves: shared lookup must stay active for the second caller.
+    first.abort();
+    expect(observedSignals[0]!.aborted).toBe(false);
+    // Second caller leaves: now the group signal aborts immediately.
+    second.abort();
+    expect(observedSignals[0]!.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await Promise.all([...held, pendingFirst, pendingSecond]);
   });
 });

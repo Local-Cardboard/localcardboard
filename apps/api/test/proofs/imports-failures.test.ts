@@ -4,7 +4,6 @@
 // (src/db/import-run.ts), the saves of card files, prices, tags and rulings (src/db/), the
 // text checks on what each source sends (src/lib/parse.ts) and applyTags' lock.
 import { hash } from "node:crypto";
-import { gzipSync } from "node:zlib";
 import { sql } from "drizzle-orm";
 import { Client } from "pg";
 import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -16,12 +15,13 @@ import { applyTags, stageTags, TAG_STAGING } from "@/db/tags";
 import { createHttpClient } from "@/lib/http-client";
 import { importPrices } from "@/lib/mtgjson/import";
 import { importScryfall } from "@/lib/scryfall/import";
-import { importRulings } from "@/lib/scryfall/rulings";
 import { TAG_KINDS, type TagKind } from "@/lib/scryfall/shapes";
 import { importTagFile } from "@/lib/scryfall/tag-import";
 import { TagTally } from "@/lib/scryfall/tags";
 import { hasRealPostgres, resetScryfall, resetTags } from "../db";
+import { fakeRulingsHost, rulingLine } from "../fake-import-sources";
 import { dayAfter, withTestDatabase } from "../import-helpers";
+import { textsIn, withText } from "../json-texts";
 import { fakeMtgjson, pricesOn } from "../mtgjson-fixtures";
 import {
   fakeScryfall,
@@ -46,24 +46,7 @@ const importing = (fake: { fetch: Fetch }) => ({
   ...{ db: database.db, client: client(fake), allowMissing: true },
 });
 
-const ruling = (n: number, comment = `Ruling ${n}.`) =>
-  JSON.stringify({
-    ...{ object: "ruling", oracle_id: syntheticId(n), source: "wotc" },
-    ...{ published_at: "2020-01-01", comment },
-  });
-function fakeRulings(lines: string[], updatedAt = "2026-10-28T21:00:39.000+00:00") {
-  const state = { lines, updatedAt };
-  const uri = "https://data.scryfall.io/rulings/rulings.jsonl.gz";
-  const file = () => gzipSync(`${state.lines.join("\n")}\n`);
-  const fetch: Fetch = async (input) =>
-    String(input) === uri
-      ? new Response(file())
-      : Response.json({
-          ...{ object: "bulk_data", type: "rulings", updated_at: state.updatedAt },
-          ...{ jsonl_download_uri: uri, compressed_size: file().length },
-        });
-  return { state, fetch };
-}
+const ruling = (n: number, comment = `Ruling ${n}.`) => rulingLine(syntheticId(n), comment);
 
 // A line of the file with some fields changed.
 const changed = (line: string, changes: Record<string, unknown>) =>
@@ -118,14 +101,15 @@ const sources = {
     return run;
   },
   "a rulings file": async () => {
-    const fake = fakeRulings([1, 2, 3].map((n) => ruling(n)));
-    const run = () => importRulings(importing(fake));
-    await succeed(run());
-    Object.assign(fake.state, {
-      updatedAt: dayAfter(fake.state.updatedAt),
-      lines: [ruling(2, "Reworded."), ruling(3), ruling(4)],
-    });
-    return run;
+    const host = fakeRulingsHost(database.db);
+    await succeed(
+      host.load(
+        1,
+        [1, 2, 3].map((n) => ruling(n)),
+      ),
+    );
+    const second = [ruling(2, "Reworded."), ruling(3), ruling(4)];
+    return () => host.load(2, second, { allowMissing: true });
   },
 } satisfies Record<string, FirstNight>;
 type Source = keyof typeof sources;
@@ -229,23 +213,7 @@ describe.runIf(hasRealPostgres)("an import that fails at any statement", () => {
 describe("text no Postgres column can store", () => {
   // U+0000 and each half of a surrogate pair, alone, after a field's own text and in its place.
   const added = ["\0", "\ud83c", "\udccf"];
-  type Path = (string | number)[];
 
-  // Every place in a JSON value that holds text, an object's own keys aside.
-  function textsIn(value: unknown): Path[] {
-    if (typeof value === "string") return [[]];
-    if (value === null || typeof value !== "object") return [];
-    return Object.entries(value).flatMap(([key, held]) =>
-      textsIn(held).map((path) => [Array.isArray(value) ? Number(key) : key, ...path]),
-    );
-  }
-  function withText<T>(value: T, path: Path, change: (text: string) => string): T {
-    if (path.length === 0) return change(value as string) as T;
-    const [key, ...rest] = path;
-    const copy = (Array.isArray(value) ? [...value] : { ...value }) as Record<string, unknown>;
-    copy[key!] = withText(copy[key!], rest, change);
-    return copy as T;
-  }
   // The value with each of its texts spoiled in each of the six ways, or a few of those from
   // all over it in a normal run.
   const spoiled = <T>(value: T, some: number): T[] => {
@@ -317,8 +285,10 @@ describe("text no Postgres column can store", () => {
     const rulings = spoiled(JSON.parse(ruling(1)) as object, 10).map((spoilt) =>
       JSON.stringify(spoilt),
     );
+    const host = fakeRulingsHost(database.db);
     for (const night of inParts(rulings, 10)) {
-      await expectLogged(night[0]!, importRulings(forced(fakeRulings([ruling(2), ...night]))));
+      const run = host.load(1, [ruling(2), ...night], { allowMissing: true, force: true });
+      await expectLogged(night[0]!, run);
     }
   }, 300_000);
 

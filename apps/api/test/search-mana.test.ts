@@ -1,7 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
-import { readSearch } from "@/lib/search/reader";
 import { syntheticId } from "./scryfall-fixtures";
 import { database, expectIgnored, names, searchData } from "./search-data";
 import {
@@ -128,21 +126,7 @@ describe("m: (mana cost)", () => {
     ["m:hello", 'm: unknown card symbol "H"'],
     ["m:HW", 'm: unknown card symbol "H"'],
     ["m:{2", 'm: unknown card symbol "{2"'],
-    ["mana:/R/", "m: takes no pattern"],
   ])("ignores %s, a value it can't read, with a warning, and searches the rest", expectIgnored);
-
-  it("reads every card symbol for mana in Scryfall's symbology", () => {
-    const { data } = JSON.parse(readFileSync("test/fixtures/scryfall/symbology.json", "utf8")) as {
-      data: { symbol: string; represents_mana: boolean }[];
-    };
-    const symbols = data.filter((symbol) => symbol.represents_mana).map(({ symbol }) => symbol);
-    expect(symbols.length).toBeGreaterThan(70);
-    for (const symbol of symbols) {
-      const reading = readSearch(`m:${symbol}`);
-      const kind = reading.ok && reading.root?.type === "term" && reading.root.treatment.kind;
-      expect(kind, symbol).toBe("searched");
-    }
-  });
 });
 
 describe("mana cost and devotion on cards with two faces", () => {

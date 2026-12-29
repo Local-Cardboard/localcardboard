@@ -47,7 +47,23 @@ pub struct State {
     allow_any_user: bool,
 }
 
-#[derive(Clone)]
+#[cfg(test)]
+impl State {
+    /// A daemon that serves `loaded`, read from the file at `path`.
+    fn for_test(loaded: LoadedSnapshot, path: PathBuf) -> State {
+        State {
+            current: ArcSwap::from_pointee(loaded),
+            reloading: Mutex::new(path),
+            served: AtomicU64::new(0),
+            started: Instant::now(),
+            threads: 1,
+            max_queue: 1,
+            owner: peer::own_uid(),
+            allow_any_user: false,
+        }
+    }
+}
+
 enum Address {
     Abstract(Vec<u8>),
     Path(PathBuf),
