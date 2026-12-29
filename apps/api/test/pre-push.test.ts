@@ -28,12 +28,12 @@ const LINT_STEPS = Object.keys(scripts)
   .flatMap((name) => scripts[name]!.split("&&"))
   .map((step) => step.trim())
   .filter((step) => !step.startsWith("bun run --parallel"))
-  // The hook runs these same tools across all workspaces, on as many threads as they like.
+  // The hook runs these same tools across all workspaces with the same 4-thread Oxlint cap.
   .map((step) =>
     step
       .replace("next typegen apps/api", "next typegen")
       .replace("RAYON_NUM_THREADS=4 ", "")
-      .replace(" --threads=4 --ignore-pattern apps/web", "")
+      .replace(" --ignore-pattern apps/web", "")
       .replace(" '!apps/web/**'", "")
       .replace(" --workspace '!apps/web'", ""),
   );
@@ -195,7 +195,7 @@ describe("the pre-push hook", () => {
           "knip --production --no-progress --workspace !apps/web",
           "next typegen apps/api",
           "oxfmt --check --no-error-on-unmatched-pattern apps/api/src/lib/cards.ts",
-          "oxlint --type-aware --max-warnings 0 --ignore-pattern apps/web",
+          "oxlint --type-aware --max-warnings 0 --threads=4 --ignore-pattern apps/web",
         ].sort(),
       );
 
@@ -213,7 +213,7 @@ describe("the pre-push hook", () => {
           "next typegen apps/api",
           "next typegen apps/web",
           "oxfmt --check --no-error-on-unmatched-pattern apps/web/app/page.tsx",
-          "oxlint --type-aware --max-warnings 0 apps/web",
+          "oxlint --type-aware --max-warnings 0 --threads=4 apps/web",
         ].sort(),
       );
 
@@ -228,7 +228,7 @@ describe("the pre-push hook", () => {
           "bun check --no-script --project apps/api",
           "bun check --no-script --project apps/web",
           "knip --no-progress",
-          "oxlint --type-aware --max-warnings 0",
+          "oxlint --type-aware --max-warnings 0 --threads=4",
         ]),
       );
     } finally {
