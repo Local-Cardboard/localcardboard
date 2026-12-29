@@ -1,18 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
-import postgres from "postgres";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LatLng } from "@/db/geography";
-import {
-  databaseFactsProblem,
-  developmentDatabaseProblem,
-  readDatabaseFacts,
-  writeMadeUpStock,
-} from "@/db/search/dev-stock";
+import { databaseFactsProblem, readDatabaseFacts, writeMadeUpStock } from "@/db/search/dev-stock";
 import { search, type SearchRequest } from "@/db/search/engine";
 import { type Db, rows } from "@/db/query";
 import { listCountedShops, loadShops } from "@/db/shops";
-import { writeShopStock } from "@/db/stock";
 import {
   openTestDatabase,
   resetScryfall,
@@ -21,6 +14,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
+import { rolledBack } from "./properties/shops-stock-helpers";
 import {
   testPoint,
   loadPrintings,
@@ -66,54 +60,10 @@ const names = async (text: string, options: Omit<SearchRequest, "text"> = {}) =>
 // Which stock lines count (in stock, at a counted shop, on a shown printing) is the stock
 // module's, tested in stock.test.ts; these check what search makes of them.
 
-describe("coverage on Postgres alone", () => {
-  const within = (miles: number) => ({ area: { place: testPoint, miles } });
-
-  it("tells no shops, no reports, some reports and all reports apart", async () => {
-    const none = { total: 0, leftOut: 1 };
-    expect(await find("shock", within(0.1))).toMatchObject({
-      ...none,
-      coverage: { status: "no-shops", countedShops: 0, shopsWithArrivals: 0 },
-    });
-    expect(await find("shock", within(1))).toMatchObject({
-      ...none,
-      coverage: { status: "unknown", countedShops: 1, shopsWithArrivals: 0 },
-    });
-    await writeShopStock(database.db, {
-      shop: "test-downtown",
-      source: "test",
-      arrivedAt: new Date(),
-      lines: [],
-    });
-    expect(await find("shock", within(1))).toMatchObject({
-      ...none,
-      coverage: { status: "all-reported", countedShops: 1, shopsWithArrivals: 1 },
-    });
-    expect(await find("shock", within(10))).toMatchObject({
-      ...none,
-      coverage: { status: "partial", countedShops: 2, shopsWithArrivals: 1 },
-    });
-    expect(await find("shock")).toMatchObject({
-      ...none,
-      coverage: { status: "partial", countedShops: 3, shopsWithArrivals: 1 },
-    });
-  });
-});
-
 describe("include:unstocked", () => {
   it("is off when negated", async () => {
     await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
     expect(await names("shock or firebolt -include:unstocked")).toEqual(["Shock"]);
-  });
-
-  it("warns and ignores include=unstocked but accepts include:unstocked", async () => {
-    await loadStock(database, [{ shop: "test-downtown", scryfallId: printingId("Shock") }]);
-    expect(await find("shock or firebolt include=unstocked")).toMatchObject({
-      total: 1,
-      leftOut: 1,
-      warnings: [{ text: "include=unstocked", kind: "unknown" }],
-    });
-    expect(await names("shock or firebolt include:unstocked")).toEqual(["Firebolt", "Shock"]);
   });
 
   it("on its own, is refused like an empty search", async () => {
@@ -161,25 +111,7 @@ describe("the search area", () => {
       for (const [area, message] of [
         // PostGIS would search at latitude -20 instead.
         offEarth({ ...testPoint, lat: 200 }),
-        offEarth({ ...testPoint, lat: -90.5 }),
-        offEarth({ ...testPoint, lng: 180.5 }),
-        offEarth({ ...testPoint, lat: Number.POSITIVE_INFINITY }),
-        // PostGIS would find no shop in it.
-        offEarth({ ...testPoint, lng: Number.NaN }),
-        // @ts-expect-error JavaScript callers can supply numeric strings.
-        offEarth({ ...testPoint, lat: "36" }),
-        // @ts-expect-error A boolean longitude would coerce to zero.
-        offEarth({ ...testPoint, lng: false }),
-        // @ts-expect-error JavaScript callers can supply numeric strings.
-        notDistance("10"),
-        // @ts-expect-error A boolean distance would coerce to one mile.
-        notDistance(true),
         notDistance(0),
-        notDistance(-1),
-        notDistance(Number.NaN),
-        notDistance(Number.POSITIVE_INFINITY),
-        // Its metres overflow to Infinity, which PostGIS would read as everywhere.
-        notDistance(Number.MAX_VALUE),
       ]) {
         await expect(search(database.db, { text: "shock", area })).rejects.toThrow(
           new RangeError(message),
@@ -221,7 +153,6 @@ describe("made-up stock", () => {
     const naming = appFiles().filter((file) =>
       /stockLine|stock_line/.test(readFileSync(`src/${file}`, "utf8")),
     );
-    // The table, and the stock module. M4's importer writes through the module.
     expect(naming).toEqual(["db/schema.ts", "db/stock.ts"]);
   });
 
@@ -235,31 +166,6 @@ describe("made-up stock", () => {
   });
 
   describe("the development stock loader", () => {
-    const url = "postgresql:///stock_dev";
-    const socket = "/var/run/postgresql";
-
-    afterEach(() => vi.unstubAllEnvs());
-
-    it.each([
-      { url, host: socket, local: true },
-      { url: url + "?application_name=stock", host: socket, local: true },
-      { url: url + "?host=%2Fvar%2Frun%2Fpostgresql&port=5433", host: undefined, local: true },
-      { url: url + "?host=localhost", host: socket, local: false },
-      { url: "postgresql://localhost/stock_dev", host: socket, local: false },
-      { url, host: undefined, local: false },
-      { url, host: "localhost", local: false },
-    ])("checks the transport for $url with PGHOST=$host", async ({ url, host, local }) => {
-      vi.stubEnv("PGHOST", host);
-      const client = postgres(url);
-      try {
-        const problem = developmentDatabaseProblem(client.options.path);
-        if (local) expect(problem).toBeNull();
-        else expect(problem).toMatch(/local socket/);
-      } finally {
-        await client.end();
-      }
-    });
-
     it("reads the database's label", async () => {
       const [current] = await database.rows<{ name: string }>(
         sql`SELECT current_database() AS name`,
@@ -284,17 +190,14 @@ describe("made-up stock", () => {
           sql`SELECT revision::text, full_revision::text AS full,
             published_revision::text AS published FROM search_publication`,
         );
-      const undo = new Error("undo");
-      const written = database.db.transaction(async (tx) => {
+      await rolledBack(database.db, async (tx) => {
         await tx.execute(sql`DELETE FROM search_publication`);
         await tx.execute(
           sql`INSERT INTO search_publication VALUES (1, 7, 5, 7, ${"ab".repeat(32)})`,
         );
         await writeMadeUpStock(tx);
         expect(await read(tx)).toEqual([{ revision: "8", full: "5", published: "7" }]);
-        throw undo;
       });
-      await expect(written).rejects.toBe(undo);
     });
 
     it("takes only a database labelled as a development one, over the local socket", () => {

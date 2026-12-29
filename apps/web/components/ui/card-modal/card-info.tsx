@@ -5,7 +5,7 @@ import { Fragment, memo, type ReactNode, useEffect, useRef, useState } from "rea
 import { Button } from "../button";
 import { NoPrice } from "../shop-prices";
 import { useCardFace, useCardSelection, useCardShops } from "./context";
-import { plural } from "./listings";
+import { FORMATS, plural } from "./listings";
 
 export const textLink = "underline underline-offset-4 hover:decoration-2";
 /** Keeps every label's width, so nothing moves when one replaces another. */
@@ -171,7 +171,6 @@ export function Fold({ title, children }: { title: ReactNode; children: ReactNod
   );
 }
 
-const FORMATS = ["standard", "pioneer", "modern", "legacy", "vintage", "commander", "pauper"];
 const LEGALITY: Record<string, string> = {
   legal: "Legal",
   not_legal: "Not legal",

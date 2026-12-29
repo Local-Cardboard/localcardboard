@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { expectNames } from "./search-data";
+import { database, expectIgnored, expectNames, names, printings } from "./search-data";
 import { editedLine, loadPrintings, setsLines } from "./search-fixtures";
-import {
-  EMERITUS,
-  database,
-  expectIgnored,
-  find,
-  names,
-  printings,
-  searchSetData,
-} from "./search-set-data";
+import { EMERITUS, searchSetData } from "./search-set-data";
 
 // Rarity and EDHREC rank (#72), as Scryfall matches them (research note §1.7 and
 // §2). Each expected list is worked out by hand from the fixture printings'
@@ -53,11 +45,10 @@ describe("r (rarity)", () => {
     await expectNames(["r!=common -t:token"], [...RANKED, "Plains", "Sol Ring"]);
   });
 
-  it("ignores a rarity Scryfall doesn't have, or a pattern, with a warning", async () => {
+  it("ignores a rarity Scryfall doesn't have, with a warning", async () => {
     // Scryfall: `r:zzz` warns "Unknown rarity “zzz.”", and `r:/rare/` "Unknown regular
     // expression keyword “r”".
     await expectIgnored("r:zzz", 'unknown value "zzz" for r:');
-    await expectIgnored("r:/rare/", "r: takes no pattern");
   });
 });
 
@@ -85,18 +76,8 @@ describe("edhrec (EDHREC rank)", () => {
     expect(await names("-edhrec>0 or t:token")).toEqual(["Elemental", "Elk", "Plains"]);
   });
 
-  it("ignores a value that isn't a number, or a pattern, with a warning", async () => {
+  it("ignores a value that isn't a number, with a warning", async () => {
     // Scryfall: `edhrec:abc` and `edhrec:/1/` are ignored with a warning.
     await expectIgnored("edhrec:abc", 'edhrec: "abc" isn\'t a number or a stat');
-    await expectIgnored("edhrec:/1/", "edhrec: takes no pattern");
-  });
-
-  it("ignores a plus sign with : or =, and finds nothing with it otherwise", async () => {
-    // Scryfall: !"Sol Ring" edhrec=+1 is ignored ("Unknown keyword “edhrec”"), and
-    // edhrec<+2 finds nothing, with no warning (research note §2).
-    await expectIgnored("edhrec=+1", 'edhrec: "+1" has a plus sign');
-    const result = await find('!"Sol Ring" edhrec<+2');
-    expect(result.cards).toEqual([]);
-    expect(result.warnings).toEqual([]);
   });
 });

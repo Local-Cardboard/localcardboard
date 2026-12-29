@@ -1,4 +1,5 @@
 import { sql, type SQL } from "drizzle-orm";
+import { isScryfallId } from "@/lib/scryfall/shapes";
 import { rows, type Db } from "./query";
 import { cardPrinting, clickPages, shop, shopClick, type ClickPage } from "./schema";
 
@@ -8,13 +9,11 @@ export interface ShopClick {
   scryfallId?: string;
 }
 
-const SCRYFALL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const isClickPage = (page: string | undefined): page is ClickPage =>
   clickPages.includes(page as ClickPage);
 
 function storedPrintingOrNull(scryfallId: string | undefined): SQL {
-  if (scryfallId === undefined || !SCRYFALL_ID.test(scryfallId)) return sql`NULL::uuid`;
+  if (!isScryfallId(scryfallId)) return sql`NULL::uuid`;
   return sql`(SELECT ${cardPrinting.scryfallId} FROM ${cardPrinting}
     WHERE ${cardPrinting.scryfallId} = ${scryfallId})`;
 }

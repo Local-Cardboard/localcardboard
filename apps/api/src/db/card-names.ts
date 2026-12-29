@@ -255,10 +255,8 @@ export async function rebuildCardNameIndex(db: Db, copy?: CopyLines | null): Pro
     // Release the full oldIndex snapshot before writing or reading card_name_vocab.
     oldIndex.length = 0;
 
-    // Case B: zero changes -> early exit with 0 writes, 0 WAL, 0 dead tuples.
     if (changedRows.length === 0 && deleteRowIds.length === 0) return;
 
-    // Case A2: large shift (>= 25% of rows) -> DELETE + single-pass sorted COPY.
     const changedTotal = changedRows.length + Math.max(0, oldLength - newIndex.length);
     const maxLen = Math.max(oldLength, newIndex.length);
     if (changedTotal / maxLen >= DIFF_CHANGE_RATIO_LIMIT) {
@@ -270,9 +268,13 @@ export async function rebuildCardNameIndex(db: Db, copy?: CopyLines | null): Pro
       return;
     }
 
-    // Case A1: small shift -> diff-only updates.
     // Delete changed/removed row_ids before inserting replacements to avoid named_rank UNIQUE conflicts.
-    await deleteIntIds(tx, cardNameIndex, cardNameIndex.rowId.name, deleteRowIds);
+    for (let start = 0; start < deleteRowIds.length; start += IDS_PER_DELETE) {
+      const batch = pgArray(deleteRowIds.slice(start, start + IDS_PER_DELETE));
+      await tx.execute(
+        sql`DELETE FROM ${cardNameIndex} WHERE "row_id" = ANY(${batch}::text::int[])`,
+      );
+    }
     if (changedRows.length > 0) await writeIndexRows(tx, changedRows, writer);
 
     await diffUpdateVocabAndVkey(tx, newIndex, writer);
@@ -333,7 +335,7 @@ async function diffUpdateVocabAndVkey(
       oldRow.docFreq !== nextRow.docFreq ||
       oldRow.firstCount !== nextRow.firstCount ||
       oldRow.firstMinPrior !== nextRow.firstMinPrior ||
-      !intArraysEqual(oldRow.rowIds, nextRow.rowIds)
+      !arraysEqual(oldRow.rowIds, nextRow.rowIds)
     ) {
       changedVocab.push(nextRow);
     }
@@ -459,7 +461,7 @@ function indexRowEqual(old: StoredIndexRow, next: IndexRow): boolean {
     old.theStripped === next.theStripped &&
     old.firstCharMask === next.firstCharMask &&
     old.wordCount === next.wordCount &&
-    stringArraysEqual(old.acronyms, next.acronyms)
+    arraysEqual(old.acronyms, next.acronyms)
   );
 }
 
@@ -468,19 +470,11 @@ function mwkeyFieldsEqual(old: StoredIndexRow, next: IndexRow): boolean {
     old.namedRank === next.namedRank &&
     old.folded === next.folded &&
     old.spaced === next.spaced &&
-    stringArraysEqual(old.acronyms, next.acronyms)
+    arraysEqual(old.acronyms, next.acronyms)
   );
 }
 
-function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
-function intArraysEqual(a: readonly number[], b: readonly number[]): boolean {
+function arraysEqual(a: readonly (string | number)[], b: readonly (string | number)[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false;
@@ -495,14 +489,6 @@ function pgArray(values: readonly (string | number)[]): string {
 function pgQuotedArray(values: readonly string[]): string {
   const quoted = values.map((v) => `"${v}"`);
   return `{${quoted.join(",")}}`;
-}
-
-async function deleteIntIds(tx: Db, table: PgTable, column: string, ids: number[]): Promise<void> {
-  const col = sql.identifier(column);
-  for (let start = 0; start < ids.length; start += IDS_PER_DELETE) {
-    const batch = pgArray(ids.slice(start, start + IDS_PER_DELETE));
-    await tx.execute(sql`DELETE FROM ${table} WHERE ${col} = ANY(${batch}::text::int[])`);
-  }
 }
 
 function pgTextArrayCopyField(items: readonly string[]): string {

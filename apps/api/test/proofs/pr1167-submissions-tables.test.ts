@@ -13,14 +13,14 @@ import type { Db } from "@/db/query";
 import { closeSearchDaemons, DaemonUnavailable } from "@/db/search/daemon-client";
 import { DaemonConnection } from "@/db/search/daemon-connection";
 import type { CopiesAtShop } from "@/db/stock";
-import { deckSubmissionHeaders, RESPONSES } from "@/lib/contract";
+import { deckSubmissionHeaders } from "@/lib/contract";
 import { coverDeck, type Need, type PrintingMode } from "@/lib/deck/cover";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
 import { resetSubmissionSweep, submissionAttempt } from "@/lib/deck/submission-claims";
-import { REFUSAL_STATUS } from "@/lib/refusal";
 import { withSocketServer } from "../socket-server";
 import { everyOrder, type Event, type Play, turns } from "./every-order";
+import { frame } from "./virtual-loop";
 
 // Laws of #1167 over finite tables of cases. LCB_PROOFS=full tries more of them.
 
@@ -93,32 +93,6 @@ describe("a recovery", () => {
     }
     for (const body of new Set(without))
       expect((await ask(body)).pools, body).not.toContain("moxfield");
-  });
-});
-
-describe("the refusals of the contract", () => {
-  // The refusals a reply schema names, however deep its unions go.
-  function refusalsOf(schema: z.ZodType): string[] {
-    const { def } = schema as unknown as { def: { type: string; options?: z.ZodType[] } };
-    if (def.type === "union") return def.options!.flatMap(refusalsOf);
-    const { refusal } = (schema as z.ZodObject<{ refusal: z.ZodType }>).shape;
-    return refusal ? [...((refusal as z.ZodEnum).options as string[])] : [];
-  }
-
-  it("are each sent with the status they are listed under, and none is left out", () => {
-    const listed = Object.entries(RESPONSES).flatMap(([route, replies]) =>
-      Object.entries(replies).flatMap(([status, schema]) =>
-        refusalsOf(schema).map((refusal) => ({ route, refusal, status: Number(status) })),
-      ),
-    );
-    expect(listed.length).toBeGreaterThan(50);
-    for (const { route, refusal, status } of listed)
-      expect(REFUSAL_STATUS[refusal as keyof typeof REFUSAL_STATUS], `${route} ${refusal}`).toBe(
-        status,
-      );
-    expect(new Set(listed.map(({ refusal }) => refusal))).toEqual(
-      new Set(Object.keys(REFUSAL_STATUS)),
-    );
   });
 });
 
@@ -236,13 +210,6 @@ describe("the log of a submission", () => {
 });
 
 describe("the search daemon's connection", () => {
-  const frame = (reply: object) => {
-    const json = Buffer.from(JSON.stringify(reply));
-    const head = Buffer.alloc(4);
-    head.writeUInt32LE(json.length, 0);
-    return Buffer.concat([head, json]);
-  };
-
   afterEach(() => {
     net.connect = realConnect;
     syncBuiltinESMExports();

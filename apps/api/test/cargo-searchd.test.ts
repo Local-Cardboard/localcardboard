@@ -189,7 +189,7 @@ describe("evictOldSavedBuilds", () => {
           sawVanished = true;
           rmSync(vanished);
         }
-        return statSync(path);
+        return statSync(path, { throwIfNoEntry: false });
       });
 
       expect(sawVanished).toBe(true);

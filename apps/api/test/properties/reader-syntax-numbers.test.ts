@@ -152,7 +152,7 @@ describe("where a number word's value ends", () => {
 });
 
 describe("the number a number word's value stands for", () => {
-  it("is 0 for a lone star, X, Y, Z or dot, in every number word with every comparison", async () => {
+  it("is 0 for a lone star, X, Y, Z or dot, in every number word with every comparison (LOC-142)", async () => {
     for (const word of NUMBER_WORD_SPELLINGS) {
       for (const op of COMPARISONS) {
         const zero = await asked(`t:elf ${word}${op}0`);

@@ -114,11 +114,6 @@ export async function expectFinds(text: string, expected: readonly string[]) {
   expect(result.warnings, text).toEqual([]);
 }
 
-// The search finds what `same` finds, with no warning.
-export async function expectSame(text: string, same: string) {
-  await expectFinds(text, await names(same));
-}
-
 export async function expectNameSearch(text: string, name: string) {
   const expected = await find(`name:${name}`);
   const result = await find(text);

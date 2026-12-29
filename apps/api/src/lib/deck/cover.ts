@@ -230,7 +230,7 @@ const price = ({ line }: LineLeft) => line.shopPriceCents ?? 0;
 const cheapestFirst = (a: LineLeft, b: LineLeft) =>
   unpriced(a) - unpriced(b) || price(a) - price(b);
 
-function grouped<T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
+export function grouped<T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> {
   const groups = new Map<K, T[]>();
   for (const item of items) {
     const key = keyOf(item);

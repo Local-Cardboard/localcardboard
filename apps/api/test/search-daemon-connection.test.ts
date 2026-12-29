@@ -1,6 +1,7 @@
 import type { Socket } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import { DaemonConnection } from "@/db/search/daemon-connection";
+import { frame } from "./proofs/virtual-loop";
 import { withSocketServer } from "./socket-server";
 
 interface StandIn {
@@ -11,8 +12,7 @@ interface StandIn {
   answerHeld(): void;
 }
 
-// A stand-in for the daemon. Like the real one, it answers a request it can't read at once,
-// with no id, and answers the rest later from its workers.
+// A stand-in for the daemon, which holds each request until the test has it answer.
 async function withStandIn(work: (daemon: StandIn) => Promise<void>) {
   const held: { connection: Socket; id: number }[] = [];
   const readers: (() => void)[] = [];
@@ -25,11 +25,7 @@ async function withStandIn(work: (daemon: StandIn) => Promise<void>) {
         const end = 4 + unread.readUInt32LE(0);
         const text = unread.toString("utf8", 4, end);
         unread = unread.subarray(end);
-        if (unreadable(text)) {
-          reply(connection, { id: null, ok: false, error: "bad JSON" });
-        } else {
-          held.push({ connection, id: (JSON.parse(text) as { id: number }).id });
-        }
+        held.push({ connection, id: (JSON.parse(text) as { id: number }).id });
         read += 1;
         for (const reader of readers.splice(0)) reader();
       }
@@ -44,28 +40,10 @@ async function withStandIn(work: (daemon: StandIn) => Promise<void>) {
           check();
         }),
       answerHeld: () => {
-        for (const { connection, id } of held.splice(0)) reply(connection, { id, ok: true });
+        for (const { connection, id } of held.splice(0)) connection.write(frame({ id, ok: true }));
       },
     }),
   );
-}
-
-// What serde_json, which reads requests in the daemon, refuses: JSON nested 128 levels deep,
-// or a lone surrogate. JSON.stringify writes a lone surrogate as an escape like \ud800.
-function unreadable(text: string): boolean {
-  return depthOf(JSON.parse(text)) >= 128 || /\\ud[89a-f]/.test(text);
-}
-
-function depthOf(value: unknown): number {
-  if (typeof value !== "object" || value === null) return 0;
-  return 1 + Math.max(0, ...Object.values(value).map(depthOf));
-}
-
-function reply(connection: Socket, body: object) {
-  const json = Buffer.from(JSON.stringify(body));
-  const head = Buffer.alloc(4);
-  head.writeUInt32LE(json.length, 0);
-  connection.write(Buffer.concat([head, json]));
 }
 
 describe("a DaemonConnection", () => {

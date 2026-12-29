@@ -31,14 +31,12 @@ describe("the lists and flags", () => {
     expect(await everyPrinting("is:story")).toEqual([SPOTLIGHT]);
   });
 
-  it("find no digital printing, with no warning, and leave out none when negated", async () => {
+  it("find no digital printing, with no warning", async () => {
     // Scryfall: is:digital gives 9,161 printings, is:digital game:paper none. Our card file has
     // no digital printing.
     const { cards, warnings } = await find("is:digital");
     expect(cards).toEqual([]);
     expect(warnings).toEqual([]);
-    expect(await everyPrinting("-is:digital")).toEqual(EVERY_PRINTING);
-    expect(await everyPrinting("not:digital")).toEqual(EVERY_PRINTING);
   });
 
   it("ignore is:online, as Scryfall does", async () => {

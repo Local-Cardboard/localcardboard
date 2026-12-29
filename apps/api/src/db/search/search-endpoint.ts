@@ -5,7 +5,7 @@ import { RequestLine } from "@/db/request-line";
 import type { SearchResponse } from "@/lib/contract";
 import { countsSearchVisitors, getSearchDaemon } from "@/lib/env";
 import { errorMessage } from "@/lib/error-message";
-import { BUSY_SECONDS, refuse } from "@/lib/refusal";
+import { busyAnswer, refuse } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { areaError, readUrlArea } from "@/lib/search-area";
 import { visitorFrom } from "@/lib/visitor";
@@ -116,13 +116,6 @@ async function visitorTurn(
   };
   return { visitor, searching: false, end };
 }
-
-const busyAnswer = () =>
-  refuse({
-    refusal: "busy",
-    message: "The site is busy right now. Try again in a second.",
-    retryAfterSeconds: BUSY_SECONDS,
-  });
 
 // Each shop's link names the search page and the pictured printing, the one the player
 // looked at there. The price can belong to another printing.

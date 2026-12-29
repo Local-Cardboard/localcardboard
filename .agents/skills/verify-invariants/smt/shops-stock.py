@@ -1,19 +1,15 @@
-"""Proves the order that settles two deliveries and the arithmetic of a price in cents.
+"""Proves the order that settles two deliveries.
 
 Claims:
   - `takesOver` (apps/api/src/db/stock.ts) is a strict total order on a delivery's time and
     source, for every time and any way to order the sources. So of any two deliveries one
     takes over, and which one never depends on a third;
   - a listing goes to the greatest claim on it, whichever delivery is written first, for
-    any number of deliveries: a write replaces the claim only with a greater one;
-  - a price's cents (`(line.shop_price * 100)::float8`) are exact for every price
-    numeric(10, 2) can hold, and `moneyFromCents` (apps/api/src/lib/money.ts) writes the
-    dollars and cents they came from.
+    any number of deliveries: a write replaces the claim only with a greater one.
 
 These are translated by hand. The real code runs against the same laws in
-apps/api/test/proofs/shops-stock-deliveries.test.ts and
-apps/api/test/proofs/shops-stock-prices.test.ts. Each claim must also fail for a broken
-version, so the claims say something.
+apps/api/test/proofs/shops-stock-deliveries.test.ts. Each claim must also fail for a broken
+version, so the claims say something. deck.py proves the arithmetic of a price in cents.
 
 Run with `python3 shops-stock.py` where `z3-solver` is installed. It exits with 1 if a
 claim doesn't hold or a broken version passes.
@@ -23,11 +19,8 @@ import sys
 
 from z3 import (
     And,
-    BitVec,
     Const,
     DeclareSort,
-    Float32,
-    Float64,
     ForAll,
     Function,
     If,
@@ -36,12 +29,8 @@ from z3 import (
     BoolSort,
     Not,
     Or,
-    RNE,
     Solver,
     Xor,
-    fpSignedToFP,
-    fpToSBV,
-    RTZ,
     sat,
     unsat,
 )
@@ -108,35 +97,6 @@ def winner_laws(takes):
     }
 
 
-MOST = 9_999_999_999
-cents = BitVec("cents", 64)
-whole, rest, n = Ints("whole rest n")
-
-
-def float_laws(kind):
-    """The number a price in cents becomes, read back as a whole number."""
-    held = fpSignedToFP(RNE(), cents, kind)
-    return {
-        "a price's cents are exact as a float": Implies(
-            And(cents >= 1, cents <= MOST), fpToSBV(RTZ(), held, cents.sort()) == cents
-        )
-    }
-
-
-def money_laws(per_dollar):
-    """`whole / 100n` and `whole % 100n`, written as dollars, a point and two digits."""
-    dollars, left = n / per_dollar, n % per_dollar
-    return {
-        "a price's text gives back its cents, in two digits": Implies(
-            And(n >= 1, n <= MOST),
-            And(dollars * 100 + left == n, 0 <= left, left < 100, 0 <= dollars, dollars < 10**8),
-        ),
-        "two prices with one text are one price": Implies(
-            And(n >= 0, whole >= 0, n / 100 == whole / 100, n % 100 == whole % 100), n == whole
-        ),
-    }
-
-
 def holds(claim):
     solver = Solver()
     solver.set("timeout", 60_000)
@@ -148,8 +108,6 @@ failed = False
 claims = {
     **order_laws(takes_over),
     **winner_laws(takes_over),
-    **float_laws(Float64()),
-    **money_laws(100),
 }
 for name, claim in claims.items():
     result = holds(claim)
@@ -166,8 +124,6 @@ broken = {
         **order_laws(lets_a_tie_through),
         **winner_laws(lets_a_tie_through),
     },
-    "cents in a 32-bit float": float_laws(Float32()),
-    "a dollar of 128 cents": money_laws(128),
 }
 for name, mutant in broken.items():
     caught = [claim for claim, formula in mutant.items() if holds(formula) == sat]

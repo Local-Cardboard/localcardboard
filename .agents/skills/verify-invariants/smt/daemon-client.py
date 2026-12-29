@@ -146,8 +146,9 @@ least = lambda a, b: If(a < b, a, b)
 left, used, share, whole = Reals("left used share whole")
 wait, limit = split(left, True, GRACE, least)
 holds("split: the daemon gives up first, with the fallback", And(limit > 0, limit < wait), [left > 0])
+wait_alone, limit_alone = split(left, False, SUGGEST_GRACE)
 holds("split: the daemon gives up first, without it",
-      And(left > 0, left < left + SUGGEST_GRACE), [left > 0])
+      And(limit_alone > 0, limit_alone < wait_alone), [left > 0])
 breaks("split: the daemon has all the player's time", limit >= left, [left > 0])
 
 within = [whole > 0, share > 0, left >= whole * share, used >= 0, used <= wait]

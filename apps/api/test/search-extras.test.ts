@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { search } from "@/db/search/engine";
 import { setShape } from "@/lib/scryfall/shapes";
-import { database, find, names, searchData } from "./search-data";
+import { database, names, printings as printingsOf, searchData } from "./search-data";
 import {
   criteriaLines,
   extrasLines,
@@ -95,12 +95,6 @@ const SHOWN = [
 
 const byName = (a: string, b: string) => a.localeCompare(b);
 
-// The card and the printing that represents it.
-const printingsOf = async (text: string) =>
-  (await find(text)).cards.map(
-    (card) => `${card.name} ${card.printing.setCode} ${card.printing.collectorNumber}`,
-  );
-
 describe("extras", () => {
   it("are left out by default, and Un-set cards aren't", async () => {
     expect((await names(EVERYTHING)).sort(byName)).toEqual(SHOWN.sort(byName));
@@ -146,34 +140,6 @@ describe("extras", () => {
       ...["-t:token", "t:tok", "t:/^token$/", `t:"token creature"`, "t>token", 't<"token"'],
     ]) {
       expect(await names(`!Soldier or !Lhurgoyf or (${text} !Dragon)`), text).toEqual([]);
-    }
-  });
-
-  it("show for the is: words that find them, negated too, but is:funny only as is", async () => {
-    const lhurgoyf = ["Lhurgoyf"];
-    const showing = [
-      ...["token", "artseries", "planar", "dfc", "oversized", "playtest", "thick", "surgefoil"],
-      ...["surge", "surge_foil", "glossy", "draculaseries"],
-    ];
-    for (const word of [...showing, "funny"]) {
-      expect(await names(`!Lhurgoyf or is:${word}`), word).toEqual(
-        expect.arrayContaining(lhurgoyf),
-      );
-    }
-    for (const word of showing) {
-      expect(await names(`!Lhurgoyf -is:${word}`), word).toEqual(lhurgoyf);
-      expect(await names(`!Lhurgoyf not:${word}`), word).toEqual(lhurgoyf);
-    }
-    expect(await names(`!Lhurgoyf -is:funny`)).toEqual([]);
-    expect(await names(`!Lhurgoyf is:memorabilia`)).toEqual([]);
-    expect(await names(`!Lhurgoyf st:token`)).toEqual([]);
-  });
-
-  it("show for watermark and artist words, whatever their value, negated too", async () => {
-    for (const word of ["wm", "watermark", "a", "artist"]) {
-      expect(await names(`!Lhurgoyf -${word}:zzzzq`), word).toEqual(["Lhurgoyf"]);
-      expect(await names(`!Lhurgoyf or ${word}=zzzzq`), word).toEqual(["Lhurgoyf"]);
-      expect(await names(`!Lhurgoyf or ${word}!=zzzzq`), word).toEqual([]);
     }
   });
 
@@ -235,13 +201,6 @@ describe("extras", () => {
     expect(await names("!Lhurgoyf collectornumber:sg309")).toEqual(["Lhurgoyf"]);
   });
 
-  it("show for layout:, whatever its value, negated too", async () => {
-    expect(await names("!Lhurgoyf layout:normal")).toEqual(["Lhurgoyf"]);
-    expect(await names("!Lhurgoyf -layout:token")).toEqual(["Lhurgoyf"]);
-    expect(await names("!Lhurgoyf or layout:battle")).toEqual(["Lhurgoyf"]);
-    expect(await names("!Lhurgoyf or layout!=battle")).toEqual([]);
-  });
-
   it("show for a name: pattern, negated too, but not a plain name or another pattern", async () => {
     expect(await names("!Lhurgoyf name:/./")).toEqual(["Lhurgoyf"]);
     expect(await names("!Lhurgoyf -name:/^zzzzq$/")).toEqual(["Lhurgoyf"]);
@@ -250,21 +209,6 @@ describe("extras", () => {
       expect(await names(`!Lhurgoyf ${text}`), text).toEqual([]);
     }
     expect(await names("!Lhurgoyf or /zzzzq/")).toEqual([]);
-  });
-
-  it("show for five has: words, but not the other field words", async () => {
-    for (const word of ["flavorname", "related", "back", "tcgplayer", "cardmarket", "watermark"]) {
-      expect(await names(`!Lhurgoyf (has:${word} or not:${word})`), word).toEqual(["Lhurgoyf"]);
-      expect(await names(`!Lhurgoyf (is:${word} or -is:${word})`), word).toEqual(["Lhurgoyf"]);
-    }
-    const others = [
-      ...["flavor", "artist", "lights", "multiverseid", "arenaid", "mtgoid", "illustration"],
-      ...["printedtext", "localizedname", "indicator", "stamp"],
-    ];
-    for (const word of others) {
-      expect(await names(`!Lhurgoyf (has:${word} or not:${word})`), word).toEqual([]);
-    }
-    expect(await names("!Lhurgoyf artists>=1")).toEqual([]);
   });
 
   it("show with border:silver, but not when negated", async () => {

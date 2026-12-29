@@ -469,8 +469,7 @@ describe("Scryfall's transport", () => {
   // A server can answer a connection left idle, with a 408, before any request comes.
   it("sends nothing on a connection answered before its turn, and tries again", async () => {
     const arrivals: string[] = [];
-    let close!: (value: unknown) => void;
-    const firstClosed = new Promise<unknown>((resolve) => (close = resolve));
+    const { promise: firstClosed, resolve: close } = Promise.withResolvers<unknown>();
     const { port, sockets } = await tcpStandIn((socket, { size }) => {
       if (size === 1) {
         socket.once("close", close);
@@ -510,8 +509,7 @@ describe("Scryfall's transport", () => {
 
   it("closes the connection of a request the pace fails to give a turn", async () => {
     let requests = 0;
-    let close!: (value: unknown) => void;
-    const closed = new Promise<unknown>((resolve) => (close = resolve));
+    const { promise: closed, resolve: close } = Promise.withResolvers<unknown>();
     const { port } = await tcpStandIn((socket) => {
       socket.on("data", () => requests++);
       socket.once("close", close);

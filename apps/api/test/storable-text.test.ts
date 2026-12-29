@@ -18,35 +18,21 @@ import { deckListShape } from "@/lib/deck/deck-list";
 import { processPrintingLine } from "@/lib/scryfall/printings";
 import { readTags, TagTally } from "@/lib/scryfall/tags";
 import { parseShopFile } from "@/lib/shop-file";
+import { type Path, textsIn, withText } from "./json-texts";
 
 const BAD = { "U+0000": "\0", "a lone high surrogate": "\uD800", "a lone low surrogate": "\uDC00" };
 const UNSTORABLE = /[\0\p{Surrogate}]/u;
 const REFUSED = Symbol("refused");
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-type Path = (string | number)[];
-
-function* stringPaths(value: Json, path: Path = []): Generator<Path> {
-  if (typeof value === "string") yield path;
-  else if (Array.isArray(value))
-    for (const [i, item] of value.entries()) yield* stringPaths(item, [...path, i]);
-  else if (value && typeof value === "object") {
-    for (const [key, item] of Object.entries(value)) yield* stringPaths(item, [...path, key]);
-  }
-}
 
 const textAt = (value: Json, path: Path) =>
   path.reduce<Json>((inner, key) => (inner as Record<string | number, Json>)[key]!, value);
 
-function withBad(value: Json, path: Path, bad: string): Json {
-  const copy = structuredClone(value);
-  let parent = copy as Record<string | number, Json>;
-  for (const key of path.slice(0, -1)) parent = parent[key] as Record<string | number, Json>;
-  const last = path.at(-1)!;
-  const text = parent[last] as string;
-  const middle = Math.ceil(text.length / 2);
-  parent[last] = text.slice(0, middle) + bad + text.slice(middle);
-  return copy;
-}
+const withBad = (value: Json, path: Path, bad: string) =>
+  withText(value, path, (text) => {
+    const middle = Math.ceil(text.length / 2);
+    return text.slice(0, middle) + bad + text.slice(middle);
+  });
 
 // Where `value` holds a key or string Postgres can't store. A reader decodes what it sends
 // as JSON first, as Postgres reads its escapes; other text is only text.
@@ -198,7 +184,7 @@ describe("text Postgres can't store", () => {
 
     const reached: string[] = [];
     let tried = 0;
-    for (const path of stringPaths(input)) {
+    for (const path of textsIn(input)) {
       for (const [label, bad] of Object.entries(BAD)) {
         tried += 1;
         const changed = withBad(input, path, bad);

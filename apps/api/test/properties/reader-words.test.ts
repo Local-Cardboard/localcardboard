@@ -444,6 +444,8 @@ describe("the marks in a word's value", () => {
         ],
       },
     );
+    // A value without quote marks, too.
+    expect(canonicalValue("frame", only("frame:show.case").value)).toBe("showcase");
   });
 
   const marked = (word: string, value: string, inserted: Insertion[]): Marked => ({
@@ -510,7 +512,7 @@ describe("a term search can't answer", () => {
     ...["is:translucent", "is:newinpauper", "is:rebalanced", "lore:pest", "cube:vintage", "eur:1"],
     ...["eur:abc", "tix:0.5", "new:language", "in:ja", "in:japanese", "cheapest:eur"],
     ...["cheapest:tix", "order:eur", "order:tix", "order:review", "prefer:eur-low"],
-    ...["prefer:tix-high", "display:grid"],
+    ...["prefer:eur-high", "prefer:tix-low", "prefer:tix-high", "display:grid"],
   ];
   const spelling = fc.constantFrom(...NO_DATA).chain((text) => {
     const [word, value] = text.split(":") as [string, string];
@@ -553,6 +555,7 @@ describe("a term search can't answer", () => {
         ],
       },
     );
+    for (const text of NO_DATA) expect(only(text).treatment.kind, text).toBe("no-data");
   });
 
   // Only names and the type line and text words run a pattern.
@@ -584,6 +587,9 @@ describe("a term search can't answer", () => {
         ],
       },
     );
+    for (const { typed, word } of namesButOf(plain)) {
+      expect(reasonOf(only(`${typed}:/x/`)), typed).toBe(`${word}: takes no pattern`);
+    }
     for (const { typed } of namesOf(TAKES_PATTERNS)) {
       expect(only(`${typed}:/^x$/`), typed).toMatchObject({
         ...{ form: "regex", value: "^x$" },

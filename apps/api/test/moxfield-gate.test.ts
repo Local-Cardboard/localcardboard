@@ -214,8 +214,7 @@ describe("a player's deck link", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     // The reservation is stored at once, and the connection falls silent before saying so. Then
     // giving it back fails twice.
-    let confirm = () => {};
-    const silent = new Promise<void>((resolve) => (confirm = resolve));
+    const { promise: silent, resolve: confirm } = Promise.withResolvers<void>();
     let claims = 0;
     const transaction = async (...work: Parameters<Db["transaction"]>) => {
       const claimed = await database.db.transaction(...work);
@@ -241,10 +240,8 @@ describe("a player's deck link", () => {
 });
 
 it("reserves nothing when Postgres answers the reservation after its caller stopped waiting", async () => {
-  let reserved = () => {};
-  const reserving = new Promise<void>((resolve) => (reserved = resolve));
-  let reply = () => {};
-  const silent = new Promise<void>((resolve) => (reply = resolve));
+  const { promise: reserving, resolve: reserved } = Promise.withResolvers<void>();
+  const { promise: silent, resolve: reply } = Promise.withResolvers<void>();
   let ended: Promise<unknown> | undefined;
   const transaction = (...[work, options]: Parameters<Db["transaction"]>) => {
     const result = database.db.transaction((tx) => {

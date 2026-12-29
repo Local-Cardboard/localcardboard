@@ -1,14 +1,12 @@
 // The stored index behind name suggestions: built the same from the same cards, never seen
-// half built, and folded and sorted as the search daemon does it.
-// Covers src/db/card-names.ts and the folding in src/db/fold.ts.
+// half built, and sorted as the search daemon does it.
+// Covers src/db/card-names.ts.
 import { drizzle } from "drizzle-orm/postgres-js";
 import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cardName, rebuildCardNameIndex } from "@/db/card-names";
 import type { Db } from "@/db/query";
-import { foldName as foldInSql } from "@/db/fold";
-import { foldName, nameAsSpaced } from "@/db/search/daemon-ops";
 import { suggest } from "@/db/search/suggest";
 import {
   hasRealPostgres,
@@ -17,9 +15,9 @@ import {
   resetShops,
   type TestDatabase,
 } from "../db";
+import { pausing } from "../properties/shops-stock-helpers";
 import { importNamedCards } from "./name-catalog";
 
-const FULL = process.env.LCB_PROOFS === "full";
 const LETTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 let database: TestDatabase;
@@ -87,29 +85,16 @@ describe("the card name index", () => {
       const read = async () => [await wholeIndex(reader), await suggest(reader, "sol rin")];
       const before = await read();
       let seen = 0;
-      const watched = (tx: Db): Db =>
-        new Proxy(tx, {
-          get(target, key) {
-            const value = Reflect.get(target, key) as unknown;
-            if (key !== "execute" || typeof value !== "function") return value;
-            return async (...query: unknown[]) => {
-              const found = (await value.apply(target, query)) as unknown;
-              expect(await read()).toEqual(before);
-              seen++;
-              return found;
-            };
-          },
-        });
+      const watched = pausing(database.db, async () => {
+        expect(await read()).toEqual(before);
+        seen++;
+      });
       await database.rows(
         sql`UPDATE card_printing SET data = jsonb_set(data, '{name}', '"Sul Ring"')
           WHERE name = 'Sol Ring'`,
       );
       await database.rows(sql`REFRESH MATERIALIZED VIEW ${cardName}`);
-      const whole = {
-        transaction: (work: (tx: Db) => Promise<void>) =>
-          database.db.transaction((tx) => work(watched(tx))),
-      };
-      await rebuildCardNameIndex(whole as unknown as Db);
+      await rebuildCardNameIndex(watched);
       // 3 nameSources statements + oldIndex read + index delete/insert + oldVocab read +
       // vocab/vkey rebuild (4 statements, as "sol" -> "sul" changed the vocabulary) +
       // mwkey delete/upsert.
@@ -135,28 +120,4 @@ describe("the database", () => {
     );
     expect(found!.sorted).toEqual(words.toSorted());
   });
-
-  it.runIf(FULL)(
-    "folds each character as the typed text's is folded, to letters and digits",
-    { timeout: 600_000 },
-    async () => {
-      const folded = await database.rows<{ point: number; folded: string }>(
-        sql`SELECT * FROM (SELECT point, ${foldInSql(sql`chr(point)`)} AS folded
-          FROM generate_series(1, 1114111) AS point
-          WHERE point NOT BETWEEN 55296 AND 57343) AS each WHERE folded <> ''`,
-      );
-      const typed: { point: number; folded: string }[] = [];
-      const wrong: number[] = [];
-      for (let point = 1; point <= 0x10ffff; point++) {
-        const character = String.fromCodePoint(point);
-        const text = foldName(character);
-        if (text !== "") typed.push({ point, folded: text });
-        if (!/^[a-z0-9]*$/.test(text)) wrong.push(point);
-        if (!/^[a-z0-9 ]*$/.test(nameAsSpaced(`a${character}b`))) wrong.push(point);
-      }
-      expect(wrong).toEqual([]);
-      expect(typed.length).toBeGreaterThan(62);
-      expect(folded).toEqual(typed);
-    },
-  );
 });

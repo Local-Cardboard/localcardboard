@@ -15,6 +15,8 @@ import { syntheticId, syntheticPrinting } from "./scryfall-fixtures";
 // LCB_PROOFS=full compares millions more (searchd/src/against_postgres.rs).
 
 const RULES_TEXTS = {
+  "All then a line": "Pay it all.\nStop.",
+  "All then dots": "Pay it all...",
   "Backspace after a": "a\bz",
   "Braces as typed": "{,2}",
   "Capital É": "SÉANCE",
@@ -85,6 +87,11 @@ const LAWS: [law: string, text: string, finds: Name[]][] = [
     String.raw`o:/a\12b/`,
     ["Line after a"],
   ],
+  [
+    "reads such a number after a repeated letter late in the alphabet",
+    String.raw`o:/([a-z])\1(\W)\12/`,
+    ["All then a line"],
+  ],
   ["reads { before a comma as typed", "o:/draw.{,10}card/", []],
   ["lets a pattern start with { and a comma", "o:/{,2}/", ["Braces as typed"]],
   ["repeats a group that holds only a lookaround", "o:/(?:(?=a)){2}abc/", ["Letters"]],
@@ -136,6 +143,11 @@ const LAWS: [law: string, text: string, finds: Name[]][] = [
     "respects word boundaries \\b at start, middle and end",
     String.raw`o:/\bdraw\b/`,
     ["Discard after draw", "Double draw"],
+  ],
+  [
+    "finds a word's other forms with a branch after the whole word",
+    String.raw`o:/\bdraw\b|draw/`,
+    ["Discard after draw", "Double draw", "Withdrawn"],
   ],
   [
     "respects Postgres \\m and \\M word boundaries",

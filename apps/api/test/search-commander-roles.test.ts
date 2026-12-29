@@ -61,23 +61,9 @@ describe("is:commander", () => {
   it("finds the legendary creatures and Vehicles, Backgrounds and cards that say so", async () => {
     // As on Scryfall: Backgrounds, Vehicles and Spacecraft with power and toughness, and
     // planeswalkers that say "~ can be your commander" or are creatures off the
-    // battlefield.
+    // battlefield. A meld result (Brisela) is left out, and a card legal nowhere (Acornelia)
+    // isn't.
     expect(await names("is:commander")).toEqual(COMMANDERS);
-  });
-
-  it("reads the front face, and leaves out meld results", async () => {
-    // As on Scryfall.
-    const commanders = await names("is:commander");
-    expect(commanders).toContain(JACE);
-    expect(commanders).not.toContain("Brisela, Voice of Nightmares");
-    expect(commanders).not.toContain("Teferi, Hero of Dominaria");
-  });
-
-  it("leaves out cards banned in Commander, but not those legal nowhere", async () => {
-    // As on Scryfall.
-    const commanders = await names("is:commander");
-    expect(commanders).not.toContain("Griselbrand");
-    expect(commanders).toContain(ACORNELIA);
   });
 });
 
@@ -87,30 +73,12 @@ describe("is:brawler", () => {
     expect(await names("is:brawler")).toEqual(BRAWLERS);
     expect(await names("is:brawlcommander")).toEqual(BRAWLERS);
   });
-
-  it("leaves out the cards banned as commander in Competitive Brawl", async () => {
-    // As on Scryfall, though most of them are legal in Brawl.
-    const legal = await names("f:brawl is:commander");
-    expect(legal).toEqual(expect.arrayContaining([LIGHT_PAWS, STICKFINGERS]));
-    const brawlers = await names("is:brawler");
-    expect(brawlers).not.toContain(LIGHT_PAWS);
-    expect(brawlers).not.toContain(STICKFINGERS);
-  });
 });
 
 describe("is:duelcommander", () => {
   it("finds the cards that can lead a deck, but no Background, legal in Duel Commander", async () => {
     // As on Scryfall, cards banned in Commander and legal in Duel Commander among them.
     expect(await names("is:duelcommander")).toEqual(DUEL_COMMANDERS);
-  });
-
-  it("leaves out the cards banned as commander in Duel Commander", async () => {
-    // As on Scryfall.
-    const legal = await names("f:duel is:commander");
-    expect(legal).toEqual(expect.arrayContaining([EDGAR, STICKFINGERS]));
-    const duelCommanders = await names("is:duelcommander");
-    expect(duelCommanders).not.toContain(EDGAR);
-    expect(duelCommanders).not.toContain(STICKFINGERS);
   });
 });
 

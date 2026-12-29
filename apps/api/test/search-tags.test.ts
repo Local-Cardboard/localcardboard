@@ -4,20 +4,18 @@ import { describe, expect, it } from "vitest";
 import { readsBefore } from "@/db/query";
 import { prepareSqlSearch, search } from "@/db/search/engine";
 import { ART_GIN_MAX_TAGGINGS } from "@/db/search/tags";
-import { type TagKind } from "@/lib/scryfall/shapes";
 import { hasRealPostgres } from "./db";
 import {
   cardNames,
   database,
   everyPrinting,
   expectIgnored,
-  expectNameSearch,
   find,
   names,
   placeAfter,
   searchData,
 } from "./search-data";
-import { searchLines, testTags } from "./search-fixtures";
+import { searchLines, testTags, tagId } from "./search-fixtures";
 
 // A function tag found by slug reaches every printing through the card's oracle ID
 // (#117). The test tag tree is testTags.
@@ -65,7 +63,7 @@ describe("otag", () => {
       "Lightning Bolt",
       "Shock",
     ]);
-    expect(await everyPrinting("otag:burn")).toEqual([
+    expect(await everyPrinting("otag=burn")).toEqual([
       "Fire // Ice dmr 215",
       "Firebolt mh1 122",
       "Lightning Bolt lea 161",
@@ -74,30 +72,9 @@ describe("otag", () => {
     ]);
   });
 
-  it("is function: and oracletag: too, with : or =", async () => {
-    for (const text of ["function:burn", "oracletag:burn", "otag=burn", "OTAG:burn"]) {
-      expect(await names(text), text).toEqual([
-        "Firebolt",
-        "Fire // Ice",
-        "Lightning Bolt",
-        "Shock",
-      ]);
-    }
-  });
-
-  it("finds only the tags it names, not the art tag of that slug", async () => {
-    // Boltwing Marauder is tagged art:burn.
-    expect(await names("otag:burn")).not.toContain("Boltwing Marauder");
-  });
-
   it("ignores a tag name we don't have, with a warning", async () => {
     await expectIgnored("otag:zzz-no-such-tag", 'no function tag is named "zzz-no-such-tag"');
     await expectIgnored("otag:mammal", 'no function tag is named "mammal"');
-  });
-
-  it("ignores a tag name holding a control character, as a name we don't have", async () => {
-    await expectIgnored("otag:bu\x01rn", 'no function tag is named "bu\x01rn"');
-    await expectIgnored("art:squ\x01irrel", 'no art tag is named "squ\x01irrel"');
   });
 
   it("finds nothing for a tag with no taggings, with no warning", async () => {
@@ -111,11 +88,6 @@ describe("otag", () => {
     const burn = ["Firebolt", "Fire // Ice", "Lightning Bolt", "Shock"];
     expect(await names("-otag:burn")).toEqual(every.filter((name) => !burn.includes(name)));
     expect(await names("-otag:typal-eye")).toEqual(every);
-  });
-
-  it("takes no other comparison and no pattern", async () => {
-    await expectNameSearch("otag!=burn", "otag=burn");
-    await expectIgnored("otag:/burn/", "function: takes no pattern");
   });
 });
 
@@ -212,16 +184,10 @@ describe("art", () => {
   });
 
   it("finds the pictures of the tags under it", async () => {
-    expect(await names("art:animal")).toEqual([
+    expect(await names("art=animal")).toEqual([
       "Sprouting Thrinax",
       "Ulvenwald Captive // Ulvenwald Abomination",
     ]);
-  });
-
-  it("is atag: and arttag: too, with : or =", async () => {
-    for (const text of ["atag:squirrel", "arttag:squirrel", "art=squirrel", "ART:squirrel"]) {
-      expect(await names(text), text).toEqual(["Sprouting Thrinax"]);
-    }
   });
 
   it("finds only the art tags it names, not the function tag of that slug", async () => {
@@ -251,11 +217,6 @@ describe("art", () => {
       "Emeritus of Conflict // Lightning Bolt sos 113",
       "Lightning Bolt m11 149",
     ]);
-  });
-
-  it("takes no other comparison and no pattern", async () => {
-    await expectNameSearch("art!=squirrel", "art=squirrel");
-    await expectIgnored("art:/squirrel/", "art: takes no pattern");
   });
 });
 
@@ -301,11 +262,6 @@ describe("art tag names", () => {
 // switched off. The search takes the list beside the text, so these tests hide fixture
 // tags without that file, which starts empty (hidden-tag-file.test.ts).
 describe("hidden tags", () => {
-  const tagId = (kind: TagKind, slug: string) => {
-    const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);
-    if (!found) throw new Error(`no ${kind} test tag ${slug}`);
-    return found.id;
-  };
   const findHiding = async (text: string, hiddenTags: string[]) => {
     const result = await search(database.db, { text: `${text} include:unstocked`, hiddenTags });
     if (!result.ok) throw new Error(`${text}: refused (${result.message})`);

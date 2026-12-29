@@ -53,7 +53,7 @@ def mutant(claim, law):
     print(f"MISSED {claim}: {result}")
 
 
-# moneyFromCents, lib/money.ts. Real code: test/proofs/deck-cover.test.ts.
+# moneyFromCents, lib/money.ts. Real code: test/properties/tools-code-a-replies.test.ts.
 cents, more = Ints("cents more")
 whole, rest = cents / 100, cents % 100
 prove(
@@ -243,7 +243,8 @@ mutant(
 )
 
 # The early refusal in blocksOf, lib/deck/read-paste.ts. Each companion line lets
-# withoutRepeatedCompanions drop one sideboard line. Real code: test/proofs/deck-reader.test.ts.
+# withoutRepeatedCompanions drop one sideboard line. Real code:
+# test/proofs/search-text-deck.test.ts.
 MAX_ENTRIES = constant("lib/deck/deck-list.ts", "MAX_ENTRIES")
 MAX_CARDS = MAX_ENTRIES * constant(
     "lib/deck/read-paste.ts", "MAX_CARDS_WITH_COMPANION_REPEATS", r"MAX_ENTRIES \* "

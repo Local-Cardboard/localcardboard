@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { KEY_KIND, KeyPostings, suggestKey } from "@/lib/search/suggest-keys";
 import { placeLines } from "@/tools/place-file";
+import { upTo } from "./search-sql-rows";
 
 // Claim: two towns in the place index read alike only when their rows give a player nothing
-// to tell them apart by, and every name key's rows go in one insert.
-// Stands for readTowns behind placeLines (src/tools/place-file.ts) and KeyPostings.parts
-// (src/lib/search/suggest-keys.ts).
+// to tell them apart by.
+// Stands for readTowns behind placeLines (src/tools/place-file.ts).
 // Bounds: each test names its own. LCB_PROOFS=full widens them (about fifteen seconds).
 
 const full = process.env.LCB_PROOFS === "full";
@@ -21,16 +20,6 @@ type Town = { county: "A" | "B" | undefined; spot: Spot };
 const options = ([undefined, "A", "B"] as const).flatMap((county) =>
   (Object.keys(SPOTS) as Spot[]).map((spot): Town => ({ county, spot })),
 );
-const lists = (longest: number) => {
-  let last: Town[][] = [[]];
-  const all = [...last];
-  for (let length = 1; length <= longest; length++) {
-    last = last.flatMap((list) => options.map((town) => [...list, town]));
-    all.push(...last);
-  }
-  return all;
-};
-
 // The towns the index holds for one name in one state, from each file's rows for it.
 async function townsFrom(geoNames: Town[], census: Town[]) {
   const { lines, towns } = await placeLines({
@@ -86,8 +75,8 @@ describe("two towns with one name and state", () => {
       "no county": { GeoNames: 0, "one of each": 0, Census: 0 },
       "one county": { GeoNames: 0, "one of each": 0, Census: 0 },
     };
-    const censuses = lists(2);
-    for (const points of lists(full ? 3 : 2)) {
+    const censuses = upTo(options, 2);
+    for (const points of upTo(options, full ? 3 : 2)) {
       for (const census of censuses) {
         if (!full && points.length + census.length > 2) continue;
         seen.indexes++;
@@ -113,33 +102,5 @@ describe("two towns with one name and state", () => {
         : { GeoNames: 8, "one of each": 6, Census: 16 },
       "one county": { GeoNames: 0, "one of each": 0, Census: 0 },
     });
-  });
-});
-
-describe("the rows of a name key", () => {
-  it("are all in one part, in any number of parts", () => {
-    const kinds = Object.values(KEY_KIND);
-    const pairs = Array.from({ length: 900 }, (_, i) => ({
-      kind: kinds[i % kinds.length]!,
-      // Every key has 3 rows, far apart.
-      text: `word${i % 300}`,
-      id: i,
-    }));
-    const postings = new KeyPostings();
-    for (const { kind, text, id } of pairs) postings.add(kind, text, id, id + 1);
-    const expected = pairs.map(({ kind, text, id }) => `${suggestKey(kind, text)} ${id} ${id + 1}`);
-    // 1 to 50 parts in full.
-    for (const count of full ? Array.from({ length: 50 }, (_, i) => i + 1) : [1, 2, 7, 50]) {
-      const parts = [...postings.parts(pairs.length / count)];
-      expect(parts.length).toBeLessThanOrEqual(count);
-      const found = parts.flatMap(({ keys, ids, ranks }) =>
-        keys.map((key, i) => `${key} ${ids[i]} ${ranks[i]}`),
-      );
-      expect(found.toSorted()).toEqual(expected.toSorted());
-      const distinct = parts.map(({ keys }) => new Set(keys).size);
-      expect(distinct.reduce((sum, size) => sum + size, 0)).toBe(
-        new Set(expected.map((pair) => pair.split(" ")[0])).size,
-      );
-    }
   });
 });

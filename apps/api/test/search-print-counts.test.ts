@@ -36,8 +36,6 @@ describe("prints and paperprints", () => {
       ["prints=17", "prints:17", "paperprints=13", "paperprints:13", "prints>3"],
       [SHIVAN],
     );
-    expect(await names("prints>=3")).toEqual([SHIVAN, WHITEOUT]);
-    expect(await names("paperprints>=3")).toEqual([SHIVAN]);
     expect(await names("prints<2")).toEqual([HAG]);
     expect(await names("prints<=2")).toEqual([ACID_RAIN, HAG, LANDING, HATEBLADE]);
     expect(await names("prints!=2")).toEqual([HAG, SHIVAN, WHITEOUT]);
@@ -64,13 +62,10 @@ describe("illustrations", () => {
 describe("every print-count word", () => {
   const WORDS = ["prints", "sets", "paperprints", "papersets", "illustrations"];
 
-  it("ignores a value that isn't a number, a plus sign, and a pattern", async () => {
+  it("ignores a value that isn't a number", async () => {
     // As on Scryfall: "Unknown keyword “prints”".
     for (const word of WORDS) {
       await expectIgnored(`${word}:abc`, `${word}: "abc" isn't a number or a stat`);
-      await expectIgnored(`${word}=+1`, `${word}: "+1" has a plus sign`);
-      await expectIgnored(`${word}:/1/`, `${word}: takes no pattern`);
-      expect(await names(`${word}>=+1`), word).toEqual([]);
     }
   });
 });

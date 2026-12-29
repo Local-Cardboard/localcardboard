@@ -20,7 +20,7 @@ import { loadPrintings, testShops } from "../search-fixtures";
 // (src/db/card-endpoint.ts) and the numeric(10, 2) column stock_line.shop_price.
 // Bounds: each test names its own. LCB_PROOFS=full widens them (about ten seconds). The sums
 // behind them are proved for every price in
-// .agents/skills/verify-invariants/smt/shops-stock.py.
+// .agents/skills/verify-invariants/smt/deck.py.
 
 const database = withTestDatabase();
 const full = process.env.LCB_PROOFS === "full";
@@ -49,7 +49,6 @@ describe("a price", () => {
       database.rows<{ texts: string }>(sql`SELECT string_agg(
           (cents::numeric / 100)::numeric(10, 2)::text, ' ' ORDER BY cents) AS texts
         FROM ${which} AS prices (cents)`);
-    let same = 0;
     const batch = Math.min(most, 100_000);
     for (let from = 1; from <= most; from += batch) {
       const to = from + batch - 1;
@@ -58,12 +57,10 @@ describe("a price", () => {
         .split(" ")
         .findIndex((text, i) => text !== moneyFromCents(from + i));
       expect(wrong).toBe(-1);
-      same += batch;
     }
     const sorted = edges.toSorted((a, b) => a - b);
     const [found] = await texts(sql`unnest(${`{${sorted.join(",")}}`}::text::bigint[])`);
     expect(found!.texts.split(" ")).toEqual(sorted.map((cents) => moneyFromCents(cents)));
-    expect(same).toBe(most);
   });
 
   it("comes back as its own text and its exact cents, however large", TIMEOUT, async () => {

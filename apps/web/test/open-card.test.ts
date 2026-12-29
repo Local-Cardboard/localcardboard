@@ -1,8 +1,9 @@
 import type { CardFound } from "@localcardboard/contracts";
+import { NextRequest } from "next/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { CardReply } from "../app/card-details/load";
 import { askApi } from "./ask-api";
-import { found, gone, openCard, openCardOnce } from "./tiny-browser";
+import { found, gone, matchList, openCard, openCardOnce } from "./tiny-browser";
 
 describe("a card opened from a link", () => {
   // Search syntax has no escape for a quote mark. A reversible printing's name repeats a face, so
@@ -193,18 +194,7 @@ describe("the printing a player chose", () => {
   it("keeps the printings list identity when stepping to a printing whose summary didn't change", async () => {
     const page = await openCardOnce("/?card=bolt&printing=a");
     const first = found("a", ["a", "b"]);
-    first.details.printings[0]!.shopCount = 1;
-    first.details.printings[1]!.shopCount = 1;
-    first.details.printings[0]!.setName = first.details.printing.setName;
-    first.details.printings[1]!.setName = first.details.printing.setName;
-    first.details.printings[0]!.setCode = first.details.printing.setCode;
-    first.details.printings[1]!.setCode = first.details.printing.setCode;
-    first.details.printings[0]!.collectorNumber = first.details.printing.collectorNumber;
-    first.details.printings[1]!.collectorNumber = first.details.printing.collectorNumber;
-    first.details.printings[0]!.releasedAt = first.details.printing.releasedAt;
-    first.details.printings[1]!.releasedAt = first.details.printing.releasedAt;
-    first.details.printings[0]!.thumbnail = first.details.printing.images[0]?.urls.thumb ?? null;
-    first.details.printings[1]!.thumbnail = first.details.printing.images[0]?.urls.thumb ?? null;
+    matchList(first.details);
     page.asked[0]!.answer(first);
     await page.wait();
     const before = page.shown().printings;
@@ -493,56 +483,52 @@ it("shows SSR-loaded initial card details and contacts immediately with no clien
   });
 });
 
-it("reuses cached shop contacts across repeated card opens and separates live from mock mode", async () => {
-  const live = { a: { phone: "555-0100", address: "1 Live St" } };
-  const mock = { b: { phone: "555-0200", address: "2 Mock St" } };
-  const calls: string[] = [];
-  const sharedFetch = vi.fn((input: string) => {
-    calls.push(input);
-    const { pathname, searchParams } = new URL(input, "https://web.test");
-    if (pathname === "/shop-contacts") {
-      const reply = searchParams.get("mode") === "mock" ? mock : live;
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(reply) });
-    }
-    return Promise.resolve({ ok: true, json: () => Promise.resolve(found("a", ["a"])) });
-  });
-  const { AppRouterContext } =
-    await import("next/dist/shared/lib/app-router-context.shared-runtime");
-  const { SearchParamsContext } =
-    await import("next/dist/shared/lib/hooks-client-context.shared-runtime");
-  const { createElement } = await import("react");
-  const { OpenCard } = await import("../app/open-card");
-  const { draw } = await import("./tiny-browser");
+it("asks for the sample contacts when it shows sample cards", async () => {
+  const page = await openCardOnce("/?card=bolt&printing=a&mode=mock");
+  expect(page.contacts).toHaveLength(1);
+});
 
-  const openWith = async (url: string, mode: "live" | "mock") => {
-    const location = new URL(url, "https://web.test");
-    const drawn = await draw(
-      createElement(
-        AppRouterContext,
-        { value: { replace: vi.fn() } as never },
-        createElement(
-          SearchParamsContext,
-          { value: location.searchParams },
-          createElement(OpenCard, { mode }),
-        ),
-      ),
-      {
-        location,
-        history: { back: vi.fn(), replaceState: vi.fn(), state: null },
-        fetch: sharedFetch,
-      },
-    );
-    await drawn.wait(80);
-    await drawn.close();
+// The server keeps the contacts for a minute and tells the browser what is left of it. The page
+// can stay open far longer, and shows many cards.
+it.each([
+  { how: "loaded after it opened", sent: false },
+  { how: "sent with the page", sent: true },
+])("shows a new phone number a minute later, after contacts $how", async ({ sent }) => {
+  let seconds = 0;
+  let phone = "old";
+  vi.spyOn(performance, "now").mockImplementation(() => seconds * 1_000);
+  vi.stubEnv("API_BASE_URL", "https://api.test");
+  onTestFinished(() => void vi.unstubAllEnvs().restoreAllMocks());
+  vi.resetModules();
+  const { GET } = await import("../app/shop-contacts/route");
+  const address = { street: "1 Main St", city: "Tulsa", state: "OK", postalCode: "74103" };
+  const api = async () => Response.json({ ok: true, shops: [{ slug: "a", phone, ...address }] });
+
+  let kept = { until: 0, contacts: {} };
+  /** What the browser answers /shop-contacts with: its own copy, or the server's. */
+  const askContacts = async () => {
+    if (seconds < kept.until) return kept.contacts;
+    vi.stubGlobal("fetch", api);
+    const reply = await GET(new NextRequest("https://web.test/shop-contacts?mode=live"));
+    const maxAge = /max-age=(\d+)/.exec(reply.headers.get("Cache-Control")!)![1];
+    kept = { until: seconds + Number(maxAge), contacts: await reply.json() };
+    return kept.contacts;
+  };
+  const phoneAt = async (time: number, initial = false) => {
+    seconds = time;
+    const contacts = await askContacts();
+    const options = initial ? { initialContacts: contacts } : {};
+    const page = await openCard(`/?card=opened-at-${time}&printing=a`, options);
+    await page.wait(80);
+    page.contacts[0]?.(contacts);
+    await page.wait();
+    const shown = page.shown().contacts?.a?.phone;
+    await page.close();
+    return shown;
   };
 
-  await openWith("/?card=one&printing=a", "live");
-  await openWith("/?card=two&printing=a", "live");
-  await openWith("/?card=three&printing=a&mode=mock", "mock");
-  await openWith("/?card=four&printing=a&mode=mock", "mock");
-
-  expect(calls.filter((url) => url.startsWith("/shop-contacts"))).toEqual([
-    "/shop-contacts?mode=live",
-    "/shop-contacts?mode=mock",
-  ]);
+  await askContacts();
+  kept.until = 0; // That was another player's browser.
+  phone = "new";
+  expect([await phoneAt(59, sent), await phoneAt(61)]).toEqual(["old", "new"]);
 });

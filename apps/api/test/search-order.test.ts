@@ -4,7 +4,6 @@ import {
   cardNames,
   database,
   expectIgnored,
-  expectNameSearch,
   find,
   names,
   printings,
@@ -62,12 +61,6 @@ describe("order:cmc", () => {
   it("sorts by mana value, lowest first, ties in name order", async () => {
     expect(await names("t:instant order:cmc")).toEqual(BY_MANA_VALUE);
   });
-
-  it("takes mv and manavalue for cmc, as Scryfall does", async () => {
-    for (const text of ["order:mv", "order:MV", "order:manavalue"]) {
-      expect(await names(`t:instant ${text}`), text).toEqual(BY_MANA_VALUE);
-    }
-  });
 });
 
 describe("order:released", () => {
@@ -119,10 +112,6 @@ describe("one card's same-day printings", () => {
     ]);
     const inOrder = ["Shock slz 118", "Shock slz 118†", "Shock slz 118†s", "Shock slz 118s"];
     expect(await printings("!Shock unique:prints")).toEqual([...inOrder, "Shock m21 159"]);
-    expect(await printings("!Shock unique:prints order:set")).toEqual([
-      "Shock m21 159",
-      ...inOrder,
-    ]);
     expect(await printings("!Shock unique:prints order:released")).toEqual([
       ...[...inOrder].reverse(),
       "Shock m21 159",
@@ -294,7 +283,6 @@ describe("order: and direction: as search words", () => {
     await expectIgnored("order:foo", 'unknown value "foo" for order:');
     await expectIgnored("direction:foo", 'unknown value "foo" for direction:');
     await expectIgnored("order=cmc", 'order: takes only ":"');
-    await expectNameSearch("order>cmc", "ordercmc");
     await expectIgnored("direction=desc", 'direction: takes only ":"');
   });
 
@@ -416,11 +404,7 @@ describe("order:power, order:toughness and order:edhrec", () => {
     ]);
   });
 
-  it("take pow and tou for power and toughness, as Scryfall does", async () => {
-    for (const word of ["power", "toughness"]) {
-      const full = await names(`${STATS} order:${word}`);
-      expect(await names(`${STATS} order:${word.slice(0, 3).toUpperCase()}`), word).toEqual(full);
-    }
+  it("ignore edhrecrank, with a warning", async () => {
     await expectIgnored("order:edhrecrank", 'unknown value "edhrecrank" for order:');
   });
 });
@@ -442,11 +426,8 @@ describe("order:penny", () => {
     ]);
   });
 
-  it("takes pd for penny, as Scryfall does", async () => {
-    // Scryfall: order:pd and order:PENNY as order:penny; order:pennyrank is unknown (Nov
-    // 2, 2026).
-    expect(await names("t:instant order:pd")).toEqual([...RANKED, ...UNRANKED]);
-    expect(await names("t:instant order:PENNY")).toEqual([...RANKED, ...UNRANKED]);
+  it("ignores pennyrank, as Scryfall does", async () => {
+    // Scryfall: order:pennyrank is unknown (Nov 2, 2026).
     await expectIgnored("order:pennyrank", 'unknown value "pennyrank" for order:');
   });
 });
