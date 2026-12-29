@@ -2,17 +2,14 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { Area } from "@/db/geography";
 import { printingMarketPrices } from "@/db/prices";
-import type { Db } from "@/db/query";
 import type { Finish } from "@/db/schema";
 import {
   emptyCatalogue,
-  fill,
   found,
   idsOf,
   madePrinting,
   pictureIdOf,
   printingIdOf,
-  undone,
   type Catalogue,
   type MadePrinting,
   type MadeSet,
@@ -31,13 +28,7 @@ import {
   priceIn,
 } from "./sql-results-model";
 
-const here = emptyCatalogue();
-
-const inCatalogue = <T>(catalogue: Catalogue, work: (tx: Db) => Promise<T>) =>
-  undone(here.database, async (tx) => {
-    await fill(tx, catalogue);
-    return work(tx);
-  });
+const { inCatalogue } = emptyCatalogue();
 
 const FINISHES: Finish[] = ["nonfoil", "foil", "etched"];
 const SHOPS = ["test-downtown", "test-midtown", "test-oklahoma-city", "test-unlisted"];

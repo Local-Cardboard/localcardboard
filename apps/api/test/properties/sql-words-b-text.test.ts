@@ -7,6 +7,8 @@ import { hasRealPostgres } from "../db";
 import { loadPrintings } from "../search-fixtures";
 import { syntheticId } from "../scryfall-fixtures";
 import { runs } from "./runs";
+import { rolledBack } from "./shops-stock-helpers";
+import { marksRead } from "./sql-words-a-cards";
 import {
   found,
   insertPrintings,
@@ -14,7 +16,6 @@ import {
   onPostgres,
   printing,
   searchEngines,
-  undone,
   type Fields,
   type Found,
 } from "./sql-words-b";
@@ -251,10 +252,6 @@ describe("t: with a type Scryfall knows (#101, #102)", () => {
   });
 });
 
-// The marks of a typed value as Scryfall reads them.
-const marksRead = (typed: string) =>
-  typed.replace(/–|--/g, "—").replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replaceAll("\u2011", "-");
-
 describe("o: and fo: with hyphens and minus signs (#598)", () => {
   // o: reads the text's minus signs as hyphens when the value may hold one.
   const read = (word: string, text: string) => (word === "o" ? text.replaceAll("−", "-") : text);
@@ -417,7 +414,7 @@ describe("ft: patterns", () => {
       await fc.assert(
         fc.asyncProperty(patterns, async (pattern) => {
           const search = [`ft:/${pattern}/`, `-ft:/${pattern}/`];
-          await undone(engines.db, async (tx) => {
+          await rolledBack(engines.db, async (tx) => {
             // A copy with plain columns, where a printing's JSON can say what they don't.
             await tx.execute(
               sql`CREATE TEMP TABLE card_printing ON COMMIT DROP AS TABLE public.card_printing`,
@@ -450,35 +447,27 @@ describe("ft: patterns", () => {
 describe("kw: with a keyword's letters written as others", () => {
   // Letters Scryfall reads as plain ones, by the ones it reads them as.
   const LETTERS: [plain: string, others: string][] = [
-    ...([
-      ["ae", "æÆ"],
-      ["oe", "œŒ"],
-      ["ij", "ĳĲ"],
-      ["th", "þÞ"],
-      ["ss", "ßẞ"],
-    ] as [string, string][]),
-    ...([
-      ["ng", "ŋŊ"],
-      ["a", "áâäÅ"],
-      ["c", "çĆ"],
-      ["d", "ðÐđĐ"],
-      ["e", "éèêË"],
-    ] as [string, string][]),
-    ...([
-      ["g", "ğ"],
-      ["h", "ħĦ"],
-      ["i", "ıíïÎ"],
-      ["k", "ĸ"],
-      ["l", "łŁŀĿ"],
-    ] as [string, string][]),
-    ...([
-      ["n", "ŉñÑ"],
-      ["o", "øØóÖ"],
-      ["r", "ř"],
-      ["s", "šŞ"],
-      ["t", "ŧŦ"],
-      ["u", "üÚ"],
-    ] as [string, string][]),
+    ["ae", "æÆ"],
+    ["oe", "œŒ"],
+    ["ij", "ĳĲ"],
+    ["th", "þÞ"],
+    ["ss", "ßẞ"],
+    ["ng", "ŋŊ"],
+    ["a", "áâäÅ"],
+    ["c", "çĆ"],
+    ["d", "ðÐđĐ"],
+    ["e", "éèêË"],
+    ["g", "ğ"],
+    ["h", "ħĦ"],
+    ["i", "ıíïÎ"],
+    ["k", "ĸ"],
+    ["l", "łŁŀĿ"],
+    ["n", "ŉñÑ"],
+    ["o", "øØóÖ"],
+    ["r", "ř"],
+    ["s", "šŞ"],
+    ["t", "ŧŦ"],
+    ["u", "üÚ"],
   ];
 
   it("finds that keyword, whatever its capitals, spaces and hyphens, and warns of an unknown one (LOC-86)", async () => {

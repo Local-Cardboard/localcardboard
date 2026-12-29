@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { openTestDatabase, resetScryfall, resetShops, type TestDatabase } from "../db";
+import { compare, COMPARISONS } from "../proofs/search-sql-rows";
 import {
   closeDaemonDatabase,
   daemonTestGate,
@@ -412,13 +413,6 @@ describe.skipIf(daemon.skip)("a set's name or nickname", () => {
   });
 });
 
-const COMPARISONS = [":", "=", "!=", "<", "<=", ">", ">="] as const;
-const meets = (order: number, comparison: string) =>
-  ({
-    ...{ ":": order === 0, "=": order === 0, "!=": order !== 0 },
-    ...{ "<": order < 0, "<=": order <= 0, ">": order > 0, ">=": order >= 0 },
-  })[comparison]!;
-
 describe.skipIf(daemon.skip)("year:", () => {
   it("compares the release year with any number exactly", async () => {
     const whole = fc.oneof(
@@ -444,7 +438,7 @@ describe.skipIf(daemon.skip)("year:", () => {
         const wanted = exactly(typed);
         return expectSplit(`year${comparison}${typed}`, ({ released }) => {
           const year = exactly(released.slice(0, 4));
-          return meets(year < wanted ? -1 : year > wanted ? 1 : 0, comparison);
+          return compare(year < wanted ? -1 : year > wanted ? 1 : 0, comparison, 0);
         });
       }),
       {
@@ -496,7 +490,7 @@ describe.skipIf(daemon.skip)("date:", () => {
         const { typed, first, last } = period;
         // Days written year first compare as their text does.
         return expectSplit(`date${comparison}${typed}`, ({ released }) =>
-          meets(released < first ? -1 : released > last ? 1 : 0, comparison),
+          compare(released < first ? -1 : released > last ? 1 : 0, comparison, 0),
         );
       }),
       {
@@ -532,7 +526,7 @@ describe.skipIf(daemon.skip)("one stat against another", () => {
         for (const comparison of COMPARISONS) {
           await expectSplit(`${left}${comparison}${right}`, (card) =>
             values(card, left).some((a) =>
-              values(card, right).some((b) => meets(a - b, comparison)),
+              values(card, right).some((b) => compare(a, comparison, b)),
             ),
           );
         }

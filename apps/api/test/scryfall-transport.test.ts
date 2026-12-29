@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createHttpClient, userAgent } from "@/lib/http-client";
 import { scryfallPace, type ScryfallPace } from "@/lib/http-client/scryfall-pace";
 import { scryfallTransport, type ScryfallStandIn } from "@/lib/http-client/scryfall-transport";
+import { countedPace } from "./fake-machine";
 import { selfSigned } from "./self-signed";
 import { temporaryFolder } from "./temporary-folder";
 
@@ -123,20 +124,6 @@ function shortWait() {
     return setTimeout.call(this, ms === 300_000 ? 100 : ms, ...rest);
   });
   onTestFinished(() => shortened.mockRestore());
-}
-
-// A pace that counts the turns taken and sends at once, and keeps the pauses asked for.
-function countedPace() {
-  const turns = { taken: 0 };
-  const pauses: number[] = [];
-  const pace: ScryfallPace = {
-    send: (request) => {
-      turns.taken++;
-      return request();
-    },
-    pause: async (ms) => void pauses.push(ms),
-  };
-  return { pace, turns, pauses };
 }
 
 const sets = "https://api.scryfall.com/sets";

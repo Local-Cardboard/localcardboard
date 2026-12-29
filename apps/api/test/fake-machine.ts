@@ -61,6 +61,20 @@ export function paceOn(
   return createScryfallPace({ dir, now: machine.now, sleep });
 }
 
+// A pace that counts the turns taken and sends at once, and keeps the pauses asked for.
+export function countedPace() {
+  const turns = { taken: 0 };
+  const pauses: number[] = [];
+  const pace: ScryfallPace = {
+    send: (request) => {
+      turns.taken++;
+      return request();
+    },
+    pause: async (ms) => void pauses.push(ms),
+  };
+  return { pace, turns, pauses };
+}
+
 // The gaps between sends, in the order they went out.
 export function gaps(times: number[]): number[] {
   const sorted = [...times].sort((a, b) => a - b);

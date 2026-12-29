@@ -5,8 +5,8 @@ import { colourComparison } from "@/db/search/sql-helpers";
 import { readColours, withoutMarks } from "@/lib/search/colours";
 import { readValue } from "@/lib/search/read";
 import type { Comparison } from "@/lib/search/reader";
-import { asked, COMPARISONS, inAnyCapitals, only } from "./reader-syntax-helpers";
-import { runs } from "./runs";
+import { asked, COMPARISONS, only } from "./reader-syntax-helpers";
+import { inAnyCapitals, runs } from "./runs";
 
 const COLOUR_WORDS = {
   c: ["c", "color", "colors", "colour", "colours"],
@@ -173,6 +173,9 @@ describe("a colour word's value", () => {
           [{ word: "c", typed: "c" }, ":", "b r", ['"', '"']],
           [{ word: "c", typed: "c" }, ":", "b\u200br", ['"', '"']],
           [{ word: "produces", typed: "produces" }, ":", "w\u200bu", ["'", "'"]],
+          [{ word: "c", typed: "c" }, ":", "r\u2011--g", ["", ""]],
+          // Not a pattern (#580).
+          [{ word: "id", typed: "id" }, ":", "/b/", ["", ""]],
         ],
       },
     );

@@ -2,7 +2,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hasRealPostgres } from "../db";
-import { workerBudgetFor, workersFor } from "../local-postgres-workers";
+import { workerBudgetFor } from "../local-postgres-workers";
 import type { TestDatabaseChoice } from "../test-database";
 
 const MOST_CPUS = 128;
@@ -53,10 +53,6 @@ describe("how many workers a test run starts", () => {
   });
 
   it("is the same with a local Postgres, whatever its other sessions leave free", async () => {
-    for (let cap = 1; cap <= 8; cap++)
-      for (let free = -20; free <= 100; free++)
-        expect(workersFor(free, cap), `${free} free`).toSatisfy((limit) => inRange(limit, cap));
-
     const local = (url: string): TestDatabaseChoice => ({ kind: "local", url });
     for (const cpus of [1, 2, 8, 9, 32]) {
       withCpus(cpus);

@@ -6,19 +6,18 @@ import { termCondition } from "@/db/search/engine";
 import { extrasCondition } from "@/db/search/extras";
 import { readSearch } from "@/lib/search/reader";
 import { loadPrintings } from "../search-fixtures";
+import { compare, COMPARISONS } from "../proofs/search-sql-rows";
 import { syntheticId } from "../scryfall-fixtures";
 import { runs } from "./runs";
+import { rolledBack } from "./shops-stock-helpers";
 import {
-  COMPARISONS,
   found,
-  holds,
   insertPrintings,
   onPostgres,
   oracleIdOf,
   printing,
   searchEngines,
   statement,
-  undone,
   type Fields,
   type Found,
 } from "./sql-words-b";
@@ -104,7 +103,8 @@ const stored = ({ n, card, set, setId, rarity, released, token }: MadePrinting):
 // The marks s: and in: drop from a value before they look a set up.
 const DROPPED_BY_S = /[\s\u200b_\-\u2011.–—'"‘’“”]/g;
 const nameSquashed = (name: string) => name.toLowerCase().replace(/[ &',./:-]/g, "");
-const typedSquashed = (value: string) => value.toLowerCase().replace(/[\s\-_.'‘’]/g, "");
+const typedSquashed = (value: string) =>
+  value.toLowerCase().replace(/[\s\u200b\-\u2011_.'‘’]/g, "");
 
 // Scryfall's nicknames for a set, as measured there (#167).
 const NICKNAMES =
@@ -236,7 +236,9 @@ function plainly({ sets, printings }: Catalogue) {
       if (codes.size > 0) return found(cardsWith(({ set }) => codes.has(set)));
       const other = place(value);
       if (other) return found(cardsWith(other));
-      const reason = `in: "${value}" isn't a set, set type, game, rarity or language`;
+      // The reader makes a U+2011 with no hyphen beside it a hyphen.
+      const read = value.replace(/(?<![-\u2011])\u2011(?![-\u2011])/g, "-");
+      const reason = `in: "${read}" isn't a set, set type, game, rarity or language`;
       return { printings: "all-ignored", warnings: [reason] };
     },
     releasedWith(comparison: (typeof COMPARISONS)[number], code: string): Found {
@@ -248,7 +250,7 @@ function plainly({ sets, printings }: Catalogue) {
       const { released } = holder;
       if (released === null) return found([]);
       return found(
-        numbers((each) => holds(comparison, each.released.localeCompare(released, "en"))),
+        numbers((each) => compare(each.released.localeCompare(released, "en"), comparison, 0)),
       );
     },
     // Whether s: shows extras: when a set one of its values names has one, and that value,
@@ -366,8 +368,11 @@ const typings = (base: string, marks: readonly string[], most = 3): fc.Arbitrary
       return capitals === "all" ? value.toUpperCase() : value.toLowerCase();
     });
 
+const SPACES = [" ", "\t", "\u00a0", "\u200b", "\u3000", "\ufeff"];
 // Marks Scryfall drops from every set word's value, and marks that stay in it.
-const DROPPED_MARKS = [" ", "-", "_", ".", "'"];
+const DROPPED_MARKS = [...SPACES, "-", "\u2011", "_", ".", "'", "‘", "’"];
+// With the dashes, which only s: and in: drop.
+const SOMETIMES_DROPPED = [...DROPPED_MARKS, "–", "—"];
 const KEPT_MARKS = [",", ":", "/", "&", "+", "(", "×", "!"];
 
 const withKeptMark = (base: string) =>
@@ -381,11 +386,11 @@ const withKeptMark = (base: string) =>
 function namings(sets: readonly MadeSet[]): fc.Arbitrary<string> {
   return fc.constantFrom(...sets).chain((set) =>
     fc.oneof(
-      { weight: 3, arbitrary: typings(nameSquashed(set.name), DROPPED_MARKS) },
+      { weight: 3, arbitrary: typings(nameSquashed(set.name), SOMETIMES_DROPPED) },
       { weight: 4, arbitrary: withKeptMark(nameSquashed(set.name)) },
       { weight: 1, arbitrary: withKeptMark("limited") },
       { weight: 3, arbitrary: typings(set.name, DROPPED_MARKS, 1) },
-      { weight: 1, arbitrary: typings(set.code, ["-", ","], 1) },
+      { weight: 1, arbitrary: typings(set.code, [...SOMETIMES_DROPPED, ","], 2) },
       {
         weight: 1,
         arbitrary: fc.constantFrom(...KEPT_MARKS).map((mark) => set.name.replaceAll(mark, "")),
@@ -433,6 +438,10 @@ describe("s:, b:, g: and in: with a set's name, code or nickname", () => {
               { word: "in", value: "aeq," },
               { word: "in", value: "aether quartz," },
               { word: "g", value: "alpha," },
+              ...["q\tul", "q\u200bul", "q_ul", "q.ul"].map((value) => ({
+                word: "s" as const,
+                value,
+              })),
             ],
           ],
         ],
@@ -631,7 +640,7 @@ const catalogues: fc.Arbitrary<Catalogue> = fc
   });
 
 async function onlyWith(catalogue: Catalogue, check: (tx: Db) => Promise<void>): Promise<void> {
-  await undone(engines.db, async (tx) => {
+  await rolledBack(engines.db, async (tx) => {
     await tx.execute(sql`DELETE FROM card_set`);
     await tx.execute(sql`DELETE FROM card_printing`);
     await insertSets(tx, catalogue.sets);

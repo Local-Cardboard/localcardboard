@@ -160,7 +160,8 @@ describe("a place in Postgres", () => {
     });
     const distance = fc.oneof(
       fc.double({ min: 0, max: 13_000, minExcluded: true, noNaN: true }),
-      fc.constantFrom(5e-324, 1e305),
+      // The last is the longest whose metres are a finite number.
+      fc.constantFrom(5e-324, 1e305, 1.1170347264862674e305),
     );
     await fc.assert(
       fc.asyncProperty(
@@ -195,7 +196,13 @@ describe("a place in Postgres", () => {
           }
         },
       ),
-      runs(12),
+      {
+        ...runs(12),
+        // Shops about 3 and 17 miles away.
+        examples: [
+          [[36.2, 36.4].map((lat) => ({ lat, lng: -95.9928 })), { lat: 36.154, lng: -95.9928 }, 10],
+        ],
+      },
     );
   });
 });

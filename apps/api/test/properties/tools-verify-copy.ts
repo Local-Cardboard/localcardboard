@@ -95,9 +95,6 @@ stop_at after
 
 const STAND_INS: Record<string, string> = {
   psql: PSQL,
-  git: `#!/bin/sh
-case "$*" in *--show-toplevel) printf '%s\\n' "$FAKE_REPO" ;; *HEAD) echo abcdef ;; *) exit 1 ;; esac
-`,
   pg_dump: `#!/bin/sh
 step=dump
 . "$FAKE_BIN/step"

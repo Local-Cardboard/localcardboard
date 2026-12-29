@@ -1,7 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
@@ -9,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { file } from "../../../../.github/dev-sync-alert";
+import { closedPort } from "../closed-port";
 import { runs } from "./runs";
 import { readRoot, ROOT, stepsOf } from "./tools-deploy-a-selector";
 
@@ -326,14 +326,6 @@ describe("the rehearsal box's alert receiver", { timeout: 60_000 }, () => {
     );
     return { child, said, folder };
   }
-  async function freePort() {
-    const server = createServer().listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const { port } = server.address() as AddressInfo;
-    server.close();
-    await once(server, "close");
-    return port;
-  }
   /** Waits until the receiver answers, or gives up if it stopped. */
   async function post(child: ChildProcess, url: string) {
     while (child.exitCode === null) {
@@ -370,7 +362,7 @@ describe("the rehearsal box's alert receiver", { timeout: 60_000 }, () => {
       rmSync(folder, { recursive: true });
     }
     async function takes(hidden: string) {
-      const port = await freePort();
+      const port = await closedPort();
       const address = `http://127.0.0.1:${port}/${hidden}/`;
       const { child, said, folder } = start(address);
       try {
