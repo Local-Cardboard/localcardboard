@@ -177,6 +177,17 @@ export async function startSearchDaemon(
   }
 }
 
+// Runs `work` on Postgres, then puts back the daemon socket that was set.
+export async function fromPostgres<T>(work: () => Promise<T>): Promise<T> {
+  const socket = process.env.LCB_SEARCH_SOCKET;
+  vi.stubEnv("LCB_SEARCH_SOCKET", "");
+  try {
+    return await work();
+  } finally {
+    vi.stubEnv("LCB_SEARCH_SOCKET", socket);
+  }
+}
+
 // A daemon that answers only meta, with `tables`, and the ops in `answers`.
 export async function withSilentDaemon(
   tables: object | undefined,

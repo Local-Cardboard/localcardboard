@@ -73,6 +73,7 @@ describe.skipIf(daemonAvailability.skip)(
         database.rows(
           sql`SELECT revision, full_revision, published_revision FROM search_publication`,
         );
+      const pending = [{ revision: "8", full_revision: "7", published_revision: "7" }];
       const publish = (...args: string[]) =>
         promisify(execFile)(process.execPath, [
           "--import",
@@ -98,9 +99,7 @@ describe.skipIf(daemonAvailability.skip)(
         expect(await publishImports(running.binary)).toBeUndefined();
         vi.stubEnv("LCB_SEARCH_SNAPSHOT", running.snapshot);
         await expect(publishImports(running.binary)).rejects.toThrow(/set both/);
-        expect(await state()).toEqual([
-          { revision: "8", full_revision: "7", published_revision: "7" },
-        ]);
+        expect(await state()).toEqual(pending);
       });
 
       it("rejects the old generation when a previous publisher advances only the revision", async () => {
@@ -422,7 +421,6 @@ describe.skipIf(daemonAvailability.skip)(
           spawnSync(running.binary, ["check", "--snapshot", running.snapshot], {
             encoding: "utf8",
           });
-        const pending = [{ revision: "8", full_revision: "7", published_revision: "7" }];
         const saved = () => join(running.folder, "saved");
         const importStock = async (revision: number) => {
           await database.db.execute(sql`UPDATE search_publication SET revision = ${revision}`);
@@ -693,9 +691,7 @@ kill -KILL "$PPID"
         await expect(publish("--binary", fail)).rejects.toMatchObject({ signal: "SIGKILL" });
         expect((await running.ask({ op: "ping" })).generation).not.toBe(before);
         expect(running.checkedGeneration()).toBe(before);
-        expect(await state()).toEqual([
-          { revision: "8", full_revision: "7", published_revision: "7" },
-        ]);
+        expect(await state()).toEqual(pending);
         await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(/pending/);
         await expect(suggest(database.db, "sol")).rejects.toThrow(/pending/);
         expect(JSON.parse((await publish()).stdout)).toMatchObject({
@@ -770,9 +766,7 @@ kill -KILL "$PPID"
         await expect(publish()).rejects.toThrow(/LCB_SEARCH_SOCKET/);
         expect(running.checkedGeneration()).toBe(before);
         expect((await running.ask({ op: "ping" })).generation).toBe(before);
-        expect(await state()).toEqual([
-          { revision: "8", full_revision: "7", published_revision: "7" },
-        ]);
+        expect(await state()).toEqual(pending);
       });
 
       it("keeps the file and pending revision on a failed build or wrong socket", async () => {
@@ -780,9 +774,7 @@ kill -KILL "$PPID"
         await expect(publish("--binary", "/bin/false")).rejects.toThrow(/build or reload failed/);
         await expect(publish("--socket", "@wrong")).rejects.toThrow(/LCB_SEARCH_SOCKET/);
         expect(running.checkedGeneration()).toBe(before);
-        expect(await state()).toEqual([
-          { revision: "8", full_revision: "7", published_revision: "7" },
-        ]);
+        expect(await state()).toEqual(pending);
       });
 
       it.each(["refusal", "wrong reload generation", "wrong serving generation"])(
@@ -809,9 +801,7 @@ kill -KILL "$PPID"
             },
           );
           expect(running.checkedGeneration()).toBe(before);
-          expect(await state()).toEqual([
-            { revision: "8", full_revision: "7", published_revision: "7" },
-          ]);
+          expect(await state()).toEqual(pending);
         },
       );
     });

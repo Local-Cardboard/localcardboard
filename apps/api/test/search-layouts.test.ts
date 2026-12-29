@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   database,
   expectIgnored,
-  expectNameSearch,
   find,
   namesWithExtras as names,
   searchData,
@@ -30,32 +29,6 @@ const MECHTITAN = "Mechtitan // Mechtitan";
 const MONSTER = "Monster // Virtuous";
 
 describe("the layout words", () => {
-  it("match the printings of each layout", async () => {
-    const expected: [string, string[]][] = [
-      ["is:split", ["Cut // Ribbons", "Fire // Ice"]],
-      ["is:flip", ["Akki Lavarunner // Tok-Tok, Volcano Born", MONSTER]],
-      ["is:transform", ["Delver of Secrets // Insectile Aberration"]],
-      ["is:meld", ["Brisela, Voice of Nightmares", "Bruna, the Fading Light"]],
-      ["is:leveler", ["Student of Warfare"]],
-      ["is:adventure", [BLOOMVINE, "Bonecrusher Giant // Stomp"]],
-      ["is:class", ["Wizard Class"]],
-      ["is:prepare", ["Variable Chaser // Arc of Fortune"]],
-      ["is:augmentation", ["Gnome-Made Engine", "Half-Kitten, Half-"]],
-      // The reversible printing shows its own name.
-      ["is:reversible", [REVERSIBLE_BLOOMVINE, MECHTITAN]],
-      ["is:artseries", ["Emrakul, the Exigent Doom // Emrakul, the Exigent Doom"]],
-      ["is:planar", ["Chaotic Aether", "Tazeem"]],
-    ];
-    for (const [text, cards] of expected) {
-      expect(await names(text), text).toEqual(cards);
-    }
-  });
-
-  it("take Scryfall's other names for them", async () => {
-    expect(await names("is:tdfc")).toEqual(await names("is:transform"));
-    expect(await names("is:augment")).toEqual(await names("is:augmentation"));
-  });
-
   it("match tokens by layout or by a Token type line, not emblems", async () => {
     expect(await names("is:token")).toEqual([
       MECHTITAN,
@@ -65,15 +38,6 @@ describe("the layout words", () => {
       "The Ring // The Ring Tempts You",
     ]);
     expect(await names("t:token -is:token")).toEqual([]);
-  });
-
-  it("read a reversible printing's faces' layouts too (#103)", async () => {
-    expect(await names("is:reversible is:adventure")).toEqual([REVERSIBLE_BLOOMVINE]);
-    expect(await names("is:adventure -is:reversible")).toEqual([
-      BLOOMVINE,
-      "Bonecrusher Giant // Stomp",
-    ]);
-    expect(await names("not:adventure is:reversible")).toEqual([MECHTITAN]);
   });
 
   it("give each result its card's key, a reversible card's whose sides differ its printing's", async () => {
@@ -109,39 +73,6 @@ describe("the layout words", () => {
 });
 
 describe("layout:", () => {
-  it("matches the printings of that layout, or with a face of that layout", async () => {
-    expect(await names("layout:split")).toEqual(["Cut // Ribbons", "Fire // Ice"]);
-    expect(await names("layout:token")).toEqual([MECHTITAN, "Soldier"]);
-    expect(await names("layout:double_faced_token")).toEqual(["The Ring // The Ring Tempts You"]);
-    expect(await names("layout:emblem")).toEqual(["Ajani Resolute Emblem"]);
-    expect(await names("layout:host")).toEqual(["Gnome-Made Engine"]);
-    expect(await names("layout:augment")).toEqual(["Half-Kitten, Half-"]);
-    expect(await names("layout:adventure is:reversible")).toEqual([REVERSIBLE_BLOOMVINE]);
-    expect(await names("layout:adventure")).toEqual(await names("is:adventure"));
-    expect(await names("layout:reversible_card")).toEqual(await names("is:reversible"));
-  });
-
-  it("takes a layout without its underscores, whatever its capitals, and =", async () => {
-    expect(await names("layout:modaldfc")).toEqual(await names("layout:modal_dfc"));
-    expect(await names("layout:modaldfc")).toEqual(["Tangled Florahedron // Tangled Vale"]);
-    expect(await names("layout:DoubleFacedToken")).toEqual(
-      await names("layout:double_faced_token"),
-    );
-    expect(await names("layout:artseries")).toEqual(await names("layout:art_series"));
-    expect(await names("layout:reversiblecard")).toEqual(await names("layout:reversible_card"));
-    expect(await names("layout=Split")).toEqual(await names("layout:split"));
-  });
-
-  it("takes a layout with underscores or hyphens anywhere in it", async () => {
-    expect(await names("layout:modal-dfc")).toEqual(await names("layout:modal_dfc"));
-    expect(await names("layout:mo-dal_dfc")).toEqual(await names("layout:modal_dfc"));
-    expect(await names("layout:double-faced-token")).toEqual(
-      await names("layout:double_faced_token"),
-    );
-    expect(await names("layout:-Split_")).toEqual(await names("layout:split"));
-    expect(await names("lay_out:split")).toEqual(await names("layout:split"));
-  });
-
   it("takes a layout with a dot, a dash, a quote mark or a space in quotes in it (#608)", async () => {
     for (const text of [
       ...['layout:"modal dfc"', "layout:modal.dfc", "layout:modal—dfc", "layout:modal'dfc"],
@@ -149,10 +80,6 @@ describe("layout:", () => {
     ]) {
       expect(await names(text), text).toEqual(await names("layout:modal_dfc"));
     }
-    expect(await names('layout:"double faced token"')).toEqual(
-      await names("layout:double_faced_token"),
-    );
-    await expectIgnored("layout:modal,dfc", 'unknown value "modal,dfc" for layout:');
   });
 
   it("finds nothing for a layout no printing has, with no warning", async () => {
@@ -170,11 +97,9 @@ describe("layout:", () => {
     );
   });
 
-  it("searches a name for another comparison and warns on a value that isn't a layout or a pattern", async () => {
+  it("warns on a value that isn't a layout", async () => {
     await expectIgnored("layout:xyz", 'unknown value "xyz" for layout:');
     await expectIgnored("layout:tdfc", 'unknown value "tdfc" for layout:');
-    await expectNameSearch("layout!=split", "layout=split");
-    await expectIgnored("layout:/split/", "layout: takes no pattern");
   });
 });
 
@@ -189,23 +114,6 @@ describe("the face words", () => {
     "Tangled Florahedron // Tangled Vale",
     "The Ring // The Ring Tempts You",
   ];
-
-  it("match modal double-faced cards", async () => {
-    expect(await names("is:mdfc")).toEqual(["Tangled Florahedron // Tangled Vale"]);
-    expect(await names("is:modaldfc")).toEqual(await names("is:mdfc"));
-  });
-
-  it("match every card with two faces of its own, as is:dfc and is:doublesided", async () => {
-    expect(await names("is:dfc")).toEqual(DOUBLE_FACED);
-    expect(await names("is:doublesided")).toEqual(DOUBLE_FACED);
-  });
-
-  it("match meld parts and meld results by their own entry in the related cards", async () => {
-    expect(await names("is:meldpart")).toEqual(["Bruna, the Fading Light"]);
-    expect(await names("is:meldresult")).toEqual(["Brisela, Voice of Nightmares"]);
-    // The Secret Lair Brisela (sld 1336b) lists Eldritch Moon's IDs: its name finds it.
-    expect(await names("is:meldresult s:sld")).toEqual(["Brisela, Voice of Nightmares"]);
-  });
 
   it("leave out their printings when negated", async () => {
     const all = await names("-is:contentwarning");

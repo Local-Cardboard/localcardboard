@@ -36,6 +36,7 @@ import { runs } from "../properties/runs";
 import {
   closeDaemonDatabase,
   daemonTestGate,
+  fromPostgres,
   startSearchDaemon,
   TABLES,
   verified,
@@ -117,18 +118,9 @@ describe.skipIf(gate.skip)("the two search engines and the card page", () => {
     };
   });
 
-  async function onPostgres<T>(work: () => Promise<T>): Promise<T> {
-    vi.stubEnv("LCB_SEARCH_SOCKET", "");
-    try {
-      return await work();
-    } finally {
-      vi.stubEnv("LCB_SEARCH_SOCKET", running.socket);
-    }
-  }
-
   async function onBoth<T>(work: () => Promise<T>, about: string): Promise<T> {
     const daemon = await work();
-    expect(daemon, about).toEqual(await onPostgres(work));
+    expect(daemon, about).toEqual(await fromPostgres(work));
     return daemon;
   }
 

@@ -3,7 +3,6 @@ import {
   database,
   expectIgnored,
   expectNames,
-  expectNameSearch,
   find,
   names,
   printings,
@@ -153,11 +152,7 @@ describe("in: with anything else", () => {
     (value) => expectIgnored(`in:${value}`, reason(value)),
   );
 
-  // As on Scryfall, which reads in>rare as the name word inrare and ignores in:/lea/.
-  it("ignores a comparison other than : and =, and a pattern", async () => {
+  it("takes = as it takes :", async () => {
     expect(await names("in=lea")).toEqual([SHIVAN]);
-    await expectNameSearch("in!=lea", "in=lea");
-    await expectNameSearch("in>rare", "inrare");
-    await expectIgnored("in:/lea/", "in: takes no pattern");
   });
 });

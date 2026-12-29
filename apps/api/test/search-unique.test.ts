@@ -152,6 +152,7 @@ describe("the order of one card's printings", () => {
     expect(await shownBolts("unique:prints")).toEqual(order);
     expect(await shownBolts("unique:prints prefer:oldest")).toEqual(order);
     expect(await shownBolts("unique:prints prefer:newest")).toEqual(order);
+    expect(await shownBolts("unique:prints prefer:promo")).toEqual(order);
   });
 
   it("puts the printings a shop has first", async () => {

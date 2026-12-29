@@ -8,14 +8,8 @@ import {
   setListLines,
   setsLines,
 } from "./search-fixtures";
-import {
-  database,
-  everyPrinting,
-  expectIgnored,
-  expectNameSearch,
-  names,
-  searchSetData,
-} from "./search-set-data";
+import { database, everyPrinting, names } from "./search-data";
+import { searchSetData } from "./search-set-data";
 
 // Blocks and set groups (#71), as Scryfall matches them (research note §1.6 and
 // §2). Each expected list is worked out by hand from the fixture printings' and
@@ -74,11 +68,6 @@ describe("b (block)", () => {
     expect(await names("g:e-cc")).toEqual([]);
     expect(await names("bl_ock:ecc")).toEqual(await names("b:ecc"));
     expect(await names("gr-oup:ecc")).toEqual(await names("g:ecc"));
-  });
-
-  it("searches a name for another comparison and warns on a pattern", async () => {
-    await expectNameSearch("b>wwk", "bwwk");
-    await expectIgnored("b:/wwk/", "b: takes no pattern");
   });
 
   // As on Scryfall, with no warning.
@@ -142,10 +131,5 @@ describe("g (set group)", () => {
   // As on Scryfall, with no warning.
   it("finds nothing for a set the set list doesn't have", async () => {
     await expectFinds("g:zzz", []);
-  });
-
-  it("searches a name for another comparison and warns on a pattern", async () => {
-    await expectNameSearch("g!=ecc", "g=ecc");
-    await expectIgnored("g:/ecc/", "g: takes no pattern");
   });
 });

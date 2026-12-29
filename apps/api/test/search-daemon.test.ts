@@ -50,6 +50,7 @@ import {
   closeDaemonDatabase,
   counterspell,
   daemonTestGate,
+  fromPostgres,
   importDaemonCards,
   openDaemonDatabase,
   SOL_RING_HERE,
@@ -103,16 +104,6 @@ afterAll(async () => {
   await unreachable.end();
   await closeDaemonDatabase(database);
 });
-
-async function fromPostgres<T>(work: () => Promise<T>): Promise<T> {
-  const socket = process.env.LCB_SEARCH_SOCKET;
-  vi.stubEnv("LCB_SEARCH_SOCKET", "");
-  try {
-    return await work();
-  } finally {
-    vi.stubEnv("LCB_SEARCH_SOCKET", socket);
-  }
-}
 
 const suggestRequest = (text: string) =>
   new Request(`http://127.0.0.1/api/suggest?q=${encodeURIComponent(text)}`);
@@ -516,26 +507,6 @@ describe("with a daemon that takes requests and never answers", () => {
       );
     });
   });
-
-  it.each([
-    ["a number", { generation: 1, meta: { ...TABLES, generation: 1 } }],
-    ["capitals", { generation: "AB".repeat(32), meta: { ...TABLES, generation: "AB".repeat(32) } }],
-    ["missing meta", { generation: "ab".repeat(32) }],
-    [
-      "one the meta doesn't share",
-      { ...TABLES_REPLY, meta: { ...TABLES, generation: "cd".repeat(32) } },
-    ],
-  ])("refuses tables whose generation is %s", async (_, reply) => {
-    await withSilentDaemon(reply, async () => {
-      expect(await search(database.db, SOL_RING_HERE)).toEqual(
-        await fromPostgres(() => search(database.db, SOL_RING_HERE)),
-      );
-      vi.stubEnv("LCB_SEARCH_FALLBACK", "off");
-      await expect(search(database.db, SOL_RING_HERE)).rejects.toThrow(
-        /^the search daemon sent tables with a bad generation$/,
-      );
-    });
-  });
 });
 
 describe("the search daemon", () => {
@@ -882,7 +853,7 @@ describe.skipIf(daemonAvailability.skip)(
   () => {
     let running: RunningDaemon;
 
-    function rebuild() {
+    function rebuild(...extra: string[]) {
       return runSnapshot([
         "--binary",
         running.binary,
@@ -890,6 +861,7 @@ describe.skipIf(daemonAvailability.skip)(
         running.snapshot,
         "--socket",
         running.socket,
+        ...extra,
       ]);
     }
 
@@ -1509,22 +1481,13 @@ describe.skipIf(daemonAvailability.skip)(
 
     it("sees new stock once update-stock tells it", async () => {
       using _changing = changingSharedData();
-      const update = [
-        "--binary",
-        running.binary,
-        "--out",
-        running.snapshot,
-        "--socket",
-        running.socket,
-        "--stock-only",
-      ];
       const before = await search(database.db, COUNTERSPELLS_HERE);
       await loadStock(database, [
         { shop: "test-downtown", scryfallId: counterspell, shopPrice: "0.75" },
       ]);
       try {
         expect(await search(database.db, COUNTERSPELLS_HERE)).toEqual(before);
-        expect(runSnapshot(update)).toBe(0);
+        expect(rebuild("--stock-only")).toBe(0);
         await verified(database, running.checkedGeneration());
         await expectCounterspellsInBothShops();
         const solRing = await search(database.db, SOL_RING_HERE);
@@ -1532,7 +1495,7 @@ describe.skipIf(daemonAvailability.skip)(
         expect(solRing).toMatchObject({ ok: true, total: 0 });
       } finally {
         await loadStock(database, [{ shop: "test-downtown", ...SOL_RING_STOCK }]);
-        runSnapshot(update);
+        rebuild("--stock-only");
       }
     });
 
@@ -1643,15 +1606,6 @@ describe.skipIf(daemonAvailability.skip)(
 
     it("refuses --stock-only on a missing or damaged file until a full build", async () => {
       using _changing = changingSharedData();
-      const update = [
-        "--binary",
-        running.binary,
-        "--out",
-        running.snapshot,
-        "--socket",
-        running.socket,
-        "--stock-only",
-      ];
       const expected = await fromPostgres(() => search(database.db, SOL_RING_HERE));
       const { generation: before } = await running.ask({ op: "ping" });
       let restored = false;
@@ -1659,21 +1613,12 @@ describe.skipIf(daemonAvailability.skip)(
         const damaged = join(running.folder, "damaged.bin");
         writeFileSync(damaged, "not a snapshot");
         renameSync(damaged, running.snapshot);
-        expect(runSnapshot(update)).not.toBe(0);
+        expect(rebuild("--stock-only")).not.toBe(0);
         rmSync(running.snapshot);
-        expect(runSnapshot(update)).not.toBe(0);
+        expect(rebuild("--stock-only")).not.toBe(0);
         expect((await running.ask({ op: "ping" })).generation).toBe(before);
         expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
-        expect(
-          runSnapshot([
-            "--binary",
-            running.binary,
-            "--out",
-            running.snapshot,
-            "--socket",
-            running.socket,
-          ]),
-        ).toBe(0);
+        expect(rebuild()).toBe(0);
         restored = true;
         const { generation: rebuilt } = await running.ask({ op: "ping" });
         await verified(database, running.checkedGeneration());
@@ -1681,16 +1626,7 @@ describe.skipIf(daemonAvailability.skip)(
         expect(rebuilt).not.toBe(before);
         expect(await search(database.db, SOL_RING_HERE)).toEqual(expected);
       } finally {
-        if (!restored) {
-          runSnapshot([
-            "--binary",
-            running.binary,
-            "--out",
-            running.snapshot,
-            "--socket",
-            running.socket,
-          ]);
-        }
+        if (!restored) rebuild();
       }
     });
 

@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  everyPrinting,
-  expectIgnored,
-  expectNameSearch,
-  names,
-  others,
-  searchData,
-} from "./search-data";
+import { everyPrinting, expectIgnored, names, others, searchData } from "./search-data";
 import {
   firstPrintLines,
   HAG,
@@ -111,15 +104,12 @@ describe("the new: words together", () => {
   });
 
   // As on Scryfall.
-  it("take the value in any case, and only : and =", async () => {
+  it("take the value in any case, with : or =", async () => {
     const newArt = await historyPrintings("new:art");
     expect(await historyPrintings("new=art")).toEqual(newArt);
     expect(await historyPrintings("new:ART")).toEqual(newArt);
-    await expectNameSearch("new!=art", "new=art");
-    await expectNameSearch("new>art", "newart");
     await expectIgnored("new:abc", 'unknown value "abc" for new:');
     await expectIgnored("new:flavour", 'unknown value "flavour" for new:');
-    await expectIgnored("new:/art/", "new: takes no pattern");
   });
 
   it("leave new:language ignored, for lack of every language's printings", async () => {

@@ -329,7 +329,15 @@ describe.runIf(hasRealPostgres)("npm run search -- --page", () => {
     await fc.assert(
       fc.asyncProperty(totals, async (total) => {
         const last = Math.max(1, Math.ceil(total / PAGE_SIZE));
-        const every = cards(await search(["--ids", "--page", "all", text(total)]));
+        const ran = await search(["--ids", "--page", "all", text(total)]);
+        expect(ran.status).toBe(0);
+        // One count and one coverage line, however many pages.
+        const lines = ran.printed.flatMap((page) => page.split("\n"));
+        expect(lines.filter((line) => !line.startsWith("  "))).toEqual([
+          `${total} ${total === 1 ? "card" : "cards"}, every page`,
+          expect.stringMatching(/^Coverage: /),
+        ]);
+        const every = cards(ran);
         const paged: (string | undefined)[] = [];
         for (let page = 1; page <= last; page += 1) {
           paged.push(...cards(await search(["--ids", "--page", String(page), text(total)])));

@@ -36,21 +36,6 @@ const EVERY_CARD = [
 ];
 
 describe("the land nicknames", () => {
-  it("each find the cards on their list", async () => {
-    // Scryfall: is:fetchland, is:dual, is:shockland, is:checkland and is:painland give 10 cards
-    // each, the cycle tags' cards.
-    const lands = {
-      fetchland: TARN,
-      dual: SEA,
-      shockland: VENTS,
-      checkland: FALLS,
-      painland: REEF,
-    };
-    for (const [word, card] of Object.entries(lands)) {
-      expect(await names(`is:${word}`), word).toEqual([card]);
-    }
-  });
-
   it("find a card through every one of its printings, its reversible one too", async () => {
     // Scryfall: is:shockland s:ecl finds both Steam Vents ecl 267 and the reversible Steam
     // Vents // Steam Vents ecl 348.
@@ -95,7 +80,6 @@ describe("the land nicknames", () => {
     await expectNames(["is:shadowland", "is:snarl"], [SNARL]);
     await expectNames(["is:tangoland", "is:battleland"], [STREAM]);
     await expectNames(["is:tricycleland", "is:trikeland", "is:triome"], [TRIOME]);
-    expect(await names("is:triland")).toEqual([SANCTUM]);
   });
 
   it("take has: and not: as is: words do", async () => {

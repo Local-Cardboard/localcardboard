@@ -671,6 +671,12 @@ function tagFileLine(tag: TestTag, tags: TestTag[], lines: string[]): string {
   });
 }
 
+export function tagId(kind: TagKind, slug: string): string {
+  const found = testTags.find((tag) => tag.kind === kind && tag.slug === slug);
+  if (!found) throw new Error(`no ${kind} test tag ${slug}`);
+  return found.id;
+}
+
 // The oracle or illustration ID a test tagging names.
 export function taggedId(kind: TagKind, target: string, lines: string[]): string {
   if (/^[0-9a-f-]{36}$/.test(target)) return target;

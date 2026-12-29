@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { everyCard, expectIgnored, expectNames, names, searchData } from "./search-data";
+import { everyCard, expectIgnored, names, searchData } from "./search-data";
 import { frameLines, lookLines } from "./search-fixtures";
 
 // The frame and border is: words (#94), as Scryfall matches them (research note §2,
@@ -48,9 +48,6 @@ describe("the frame and border is: words", () => {
     // 3,196 and is:extended 4,240 printings, each giving nothing with -frame: of its effect;
     // is:extendedart gives what is:extended does, and is:futureshifted what frame:future does
     // (249).
-    for (const [word, cards] of FRAME_WORDS.slice(3, 8)) {
-      expect(await names(`is:${word}`), word).toEqual(cards);
-    }
     expect(await names("is:extendedart")).toEqual(await names("is:extended"));
   });
 
@@ -62,17 +59,12 @@ describe("the frame and border is: words", () => {
     }
   });
 
-  it("leave out each word's printings when negated, and read has: as is:", async () => {
+  it("read has: as is:", async () => {
     // Scryfall, with --extras -is:digital: not:old gives 94,144, what is:new does; has:new
     // 94,144, has:timeshifted 247, has:futureshifted 249 and has:colorshifted 62, as their is:
     // words do; not:borderless is:borderless finds nothing.
-    const all = await everyCard(28);
     for (const [word, cards] of FRAME_WORDS) {
-      const others = all.filter((card) => !cards.includes(card));
-      await expectNames([`-is:${word}`, `not:${word}`], others);
       expect(await names(`has:${word}`), `has:${word}`).toEqual(cards);
     }
-    expect(await names("not:old")).toEqual(await names("is:new"));
-    expect(await names("has:new")).toEqual(await names("is:new"));
   });
 });

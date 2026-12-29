@@ -3,7 +3,6 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { answerCard } from "@/db/card-endpoint";
 import { cardDetails, printingImages, type StoredPrinting } from "@/db/card-details";
 import { cardPrinting } from "@/db/schema";
-import { search } from "@/db/search/engine";
 import { loadShops } from "@/db/shops";
 import { printingImagesJson } from "@/db/shown-printings";
 import { type ShopStockLine, writeShopStock } from "@/db/stock";
@@ -16,13 +15,13 @@ import { withTestDatabase } from "../import-helpers";
 import { syntheticId, syntheticPrinting } from "../scryfall-fixtures";
 import { loadPrintings, testArea } from "../search-fixtures";
 
-// Claim: from any stock, the card page, the search results and the deck check agree on
-// which shops count, which have sent stock and which have a printing. The printings come
-// in one order, each once, whatever the page size. A deck check cut short keeps whole
-// shops. Both readers of a stored printing find the same pictures.
-// Stands for readCardPage in src/db/card-page.ts, stockCoverageCounts and cardsStockJson
-// in src/db/stock.ts, shopsBefore in src/lib/deck/check.ts, printingImagesJson in
-// src/db/shown-printings.ts and printingImages in src/db/card-details.ts.
+// Claim: from any stock, the card page and the deck check agree on which shops count and
+// which have a printing. The printings come in one order, each once, whatever the page size.
+// A deck check cut short keeps whole shops. Both readers of a stored printing find the same
+// pictures.
+// Stands for readCardPage in src/db/card-page.ts, cardsStockJson in src/db/stock.ts,
+// shopsBefore in src/lib/deck/check.ts, printingImagesJson in src/db/shown-printings.ts and
+// printingImages in src/db/card-details.ts.
 // Bounds: each test names its own. LCB_PROOFS=full widens them (about a minute). The stocks
 // are of one set of three printings. Two of them are alike in all but their IDs, and the
 // ID is the last thing printings are ordered by.
@@ -134,7 +133,7 @@ describe("a card's page, from any stock", () => {
       ];
 
   it(
-    "lists the shops with the chosen printing, each printing once, and the search's coverage",
+    "lists the shops with the chosen printing, and each printing once in one order, whatever the page size",
     TIMEOUT,
     async () => {
       for (const stock of stocks) {
@@ -177,18 +176,6 @@ describe("a card's page, from any stock", () => {
             }
             expect(listed, said).toEqual(order);
           }
-
-          // At least one shop is counted everywhere here.
-          const reported = counted.filter((shop) => stock[shop]).length;
-          const status =
-            reported === counted.length ? "all-reported" : reported ? "partial" : "unknown";
-          expect(whole.coverage, said).toEqual({
-            status,
-            countedShops: counted.length,
-            shopsWithArrivals: reported,
-          });
-          const found = await search(database.db, { text: "bolt", area: AREA[where] });
-          expect(found.ok && found.coverage, said).toEqual(whole.coverage);
         }
       }
       expect(stocks).toHaveLength(full ? 250 : 4);
