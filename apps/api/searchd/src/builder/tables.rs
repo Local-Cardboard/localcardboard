@@ -12,6 +12,7 @@ use crate::db::{self, Uuid};
 use crate::intern::{Interner, remap};
 use crate::plan::Plan;
 use crate::suggest::index::{self, NAME_KEY_BITS, WORD_KEY_BITS};
+use crate::suggest::keys::kind;
 use crate::{Error, Result, bail};
 
 pub struct Tags {
@@ -30,6 +31,7 @@ pub struct RawTaggings {
     pub illus: Vec<(Uuid, Uuid)>,
 }
 
+#[derive(Default)]
 pub struct RawCardNames {
     pub strings: Interner<u8>,
     pub card_keys: Vec<Uuid>,
@@ -240,9 +242,6 @@ impl<'a> FromSql<'a> for TextArray<'a> {
 }
 
 pub fn csr(groups: usize, pairs: Vec<(u32, u32)>) -> (Vec<u32>, Vec<u32>) {
-    if pairs.is_empty() {
-        return (vec![0u32; groups + 1], Vec::new());
-    }
     let mut counts = vec![0u32; groups + 1];
     for &(group, _) in &pairs {
         counts[group as usize + 1] += 1;
@@ -319,30 +318,7 @@ pub fn read_taggings(transaction: &mut Transaction<'_>, plan: &Plan) -> Result<R
 }
 
 pub fn read_card_names(transaction: &mut Transaction<'_>, plan: &Plan) -> Result<RawCardNames> {
-    let mut out = RawCardNames {
-        strings: Interner::default(),
-        card_keys: Vec::new(),
-        name_name: Vec::new(),
-        name_face: Vec::new(),
-        name_folded: Vec::new(),
-        name_spaced: Vec::new(),
-        name_name_matched: Vec::new(),
-        name_prior: Vec::new(),
-        name_face_place: Vec::new(),
-        name_face_length: Vec::new(),
-        name_front: Vec::new(),
-        name_kind: Vec::new(),
-        name_sets: Vec::new(),
-        name_game_changer: Vec::new(),
-        name_word_count: Vec::new(),
-        name_rank: Vec::new(),
-        name_by_rank: Vec::new(),
-        sug_stripped_text: Vec::new(),
-        sug_stripped_rank: Vec::new(),
-        sug_acronym_text: Vec::new(),
-        sug_acronym_rank: Vec::new(),
-        sug_acronym_spoken: Vec::new(),
-    };
+    let mut out = RawCardNames::default();
     let mut seen_acronyms: Vec<i32> = Vec::new();
     let mut at = None;
     db::stream(
@@ -530,7 +506,7 @@ pub fn read_name_keys(transaction: &mut Transaction<'_>, plan: &Plan) -> Result<
             db::named_columns! { at in row => k row_ids }
             let key = db::get::<i64>(row, k)? as u64;
             let rows: Int4Array<'_> = db::get(row, row_ids)?;
-            if key >> index::HASH_BITS == u64::from(index::RUN_KIND) {
+            if key >> index::HASH_BITS == u64::from(kind::TRIGRAM) {
                 out.run_keys.push(key);
                 out.run_row_ids.extend(rows.iter());
                 out.run_off
@@ -910,46 +886,28 @@ pub fn build_tags_and_names(
 mod tests {
     use super::*;
 
-    fn pg_int4_array(items: &[i32]) -> Vec<u8> {
-        if items.is_empty() {
-            let mut buf = Vec::with_capacity(12);
-            buf.extend_from_slice(&0i32.to_be_bytes());
-            buf.extend_from_slice(&0i32.to_be_bytes());
-            buf.extend_from_slice(&Type::INT4.oid().to_be_bytes());
-            return buf;
+    /// An array as Postgres sends it: its dimensions, whether it holds a null and its type,
+    /// then its length and lower bound unless it's empty, then each item behind its length.
+    fn pg_array(element: &Type, items: Vec<&[u8]>) -> Vec<u8> {
+        let mut head = vec![i32::from(!items.is_empty()), 0, element.oid() as i32];
+        if !items.is_empty() {
+            head.extend([items.len() as i32, 1]);
         }
-        let mut buf = Vec::with_capacity(20 + items.len() * 8);
-        buf.extend_from_slice(&1i32.to_be_bytes());
-        buf.extend_from_slice(&0i32.to_be_bytes());
-        buf.extend_from_slice(&Type::INT4.oid().to_be_bytes());
-        buf.extend_from_slice(&(items.len() as i32).to_be_bytes());
-        buf.extend_from_slice(&1i32.to_be_bytes());
-        for &v in items {
-            buf.extend_from_slice(&4i32.to_be_bytes());
-            buf.extend_from_slice(&v.to_be_bytes());
+        let mut buf: Vec<u8> = head.into_iter().flat_map(i32::to_be_bytes).collect();
+        for item in items {
+            buf.extend_from_slice(&(item.len() as i32).to_be_bytes());
+            buf.extend_from_slice(item);
         }
         buf
     }
 
+    fn pg_int4_array(items: &[i32]) -> Vec<u8> {
+        let items: Vec<_> = items.iter().map(|v| v.to_be_bytes()).collect();
+        pg_array(&Type::INT4, items.iter().map(|v| &v[..]).collect())
+    }
+
     fn pg_text_array(items: &[&str]) -> Vec<u8> {
-        if items.is_empty() {
-            let mut buf = Vec::with_capacity(12);
-            buf.extend_from_slice(&0i32.to_be_bytes());
-            buf.extend_from_slice(&0i32.to_be_bytes());
-            buf.extend_from_slice(&Type::TEXT.oid().to_be_bytes());
-            return buf;
-        }
-        let mut buf = Vec::new();
-        buf.extend_from_slice(&1i32.to_be_bytes());
-        buf.extend_from_slice(&0i32.to_be_bytes());
-        buf.extend_from_slice(&Type::TEXT.oid().to_be_bytes());
-        buf.extend_from_slice(&(items.len() as i32).to_be_bytes());
-        buf.extend_from_slice(&1i32.to_be_bytes());
-        for &s in items {
-            buf.extend_from_slice(&(s.len() as i32).to_be_bytes());
-            buf.extend_from_slice(s.as_bytes());
-        }
-        buf
+        pg_array(&Type::TEXT, items.iter().map(|s| s.as_bytes()).collect())
     }
 
     #[test]

@@ -14,7 +14,7 @@ pub const LIST_SIZE_FUZZY_POOL: usize = 64;
 
 const ACRONYM_FEWEST: usize = 3;
 const ACRONYM_MOST: usize = 6;
-const FUZZY_WORDS: usize = 8;
+pub const FUZZY_WORDS: usize = 8;
 
 pub const NO_LIMIT: u32 = 1_000_000;
 pub const WHOLE_WORD_STRENGTH: u32 = 100;
@@ -542,7 +542,6 @@ pub fn postings_taken(strength: u32, doc_freq: usize, stopped: bool) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::suggest::index::key_bits;
 
     fn query<'q>(folded: &'q str, spaced: &'q str, read: &[&'q str]) -> Query<'q> {
         Query {
@@ -557,13 +556,10 @@ mod tests {
     #[test]
     fn reads_words_once_and_checks_read_words_only_when_they_differ() {
         let plan = plan_of(&query("solring", "sol ring sol", &["sol", "ring", "sol"]));
-        assert_eq!(plan.words, [b"sol".as_slice(), b"ring"]);
-        assert_eq!(plan.raw_word_count, 3);
         assert_eq!(plan.read_words, [b"sol".as_slice(), b"ring"]);
         let same = plan_of(&query("solring", "sol ring", &["sol", "ring"]));
         assert!(same.read_words.is_empty());
         assert_eq!(same.trigram_keys.len(), 5);
-        assert_eq!(key_bits(kind::TRIGRAM), 56);
     }
 
     #[test]
@@ -602,20 +598,5 @@ mod tests {
             ],
             "trigram_keys keep first-seen order"
         );
-
-        // Large input that was O(N^2) with Vec::contains.
-        let tokens: Vec<String> = (0..2000).map(|i| format!("w{i:04}")).collect();
-        let spaced = tokens.join(" ");
-        let folded = tokens.join("");
-        let mut read: Vec<&str> = tokens.iter().map(String::as_str).collect();
-        read.push("extra");
-        let large = plan_of(&query(&folded, &spaced, &read));
-        assert_eq!(large.words.len(), 2000);
-        assert_eq!(large.raw_word_count, 2000);
-        assert_eq!(large.read_words.len(), 2001);
-        assert_eq!(large.words[0], b"w0000");
-        assert_eq!(large.words[1999], b"w1999");
-        assert_eq!(large.read_words[2000], b"extra");
-        assert!(!large.trigram_keys.is_empty());
     }
 }

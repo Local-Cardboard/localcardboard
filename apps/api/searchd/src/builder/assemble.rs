@@ -1,5 +1,3 @@
-#[cfg(test)]
-use std::cmp::Ordering;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -30,19 +28,8 @@ pub struct Assembled {
     pub stock: stock::Stock,
 }
 
-#[cfg(test)]
-pub fn rank_by(n: usize, cmp: impl Fn(usize, usize) -> Ordering) -> Vec<u32> {
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_unstable_by(|&a, &b| cmp(a, b).then(a.cmp(&b)));
-    let mut rank = vec![0; n];
-    for (place, &i) in order.iter().enumerate() {
-        rank[i] = place as u32;
-    }
-    rank
-}
-
 /// Computes ranks from a flat per-row key, breaking ties by row index `i` (strict total order).
-fn rank_by_key<K: Ord>(n: usize, key: impl Fn(usize) -> K) -> Vec<u32> {
+pub(super) fn rank_by_key<K: Ord>(n: usize, key: impl Fn(usize) -> K) -> Vec<u32> {
     let mut keyed: Vec<(K, u32)> = (0..n).map(|i| (key(i), i as u32)).collect();
     keyed.sort_unstable();
     let mut rank = vec![0; n];
@@ -109,28 +96,22 @@ fn sort_strings(strings: Strings, jobs: usize) -> (Vec<u8>, Vec<u32>, Vec<u32>) 
     let count = raw_off.len() - 1;
     let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); 257];
     let mut counts = [0usize; 257];
-    for id in 0..count {
-        let start = raw_off[id] as usize;
-        let end = raw_off[id + 1] as usize;
-        let b = if start == end {
+    let bucket_of = |id: usize| {
+        let (start, end) = (raw_off[id] as usize, raw_off[id + 1] as usize);
+        if start == end {
             0
         } else {
             1 + raw_bytes[start] as usize
-        };
-        counts[b] += 1;
+        }
+    };
+    for id in 0..count {
+        counts[bucket_of(id)] += 1;
     }
     for (bucket, &len) in buckets.iter_mut().zip(&counts) {
         bucket.reserve_exact(len);
     }
     for id in 0..count {
-        let start = raw_off[id] as usize;
-        let end = raw_off[id + 1] as usize;
-        let b = if start == end {
-            0
-        } else {
-            1 + raw_bytes[start] as usize
-        };
-        buckets[b].push(id as u32);
+        buckets[bucket_of(id)].push(id as u32);
     }
 
     let raw_bytes_ref = &raw_bytes;
@@ -400,13 +381,7 @@ pub fn assemble(
                 }
                 illus_print = (illus_print_off, illus_print_items);
 
-                let mut by_key: Vec<usize> = (0..card_count).collect();
-                by_key.sort_unstable_by_key(|&k| cards_ref[k]);
-                let mut ranks = vec![0; card_count];
-                for (rank, &k) in by_key.iter().enumerate() {
-                    ranks[k] = rank as u32;
-                }
-                card_rank = ranks;
+                card_rank = rank_by_key(card_count, |k| cards_ref[k]);
             }),
             Box::new(|| {
                 let mut cn_ids: Vec<u32> = c_ref
@@ -720,14 +695,10 @@ pub fn assemble(
     } else {
         let row_chunks = jobs.min(n.div_ceil(8192)).max(1);
         let row_step = n.div_ceil(row_chunks);
-        let row_ranges: Vec<(usize, usize)> = if n == 0 {
-            vec![(0, 0)]
-        } else {
-            (0..n)
-                .step_by(row_step)
-                .map(|s| (s, (s + row_step).min(n)))
-                .collect()
-        };
+        let row_ranges: Vec<(usize, usize)> = (0..n)
+            .step_by(row_step)
+            .map(|s| (s, (s + row_step).min(n)))
+            .collect();
         let mut row_results: Vec<Option<Result<RowChunk>>> =
             (0..row_ranges.len()).map(|_| None).collect();
         let mut types_out: Option<Result<index::TypesPart>> = None;

@@ -215,15 +215,8 @@ const ALL_PREFERS: [Prefer; 10] = [
 const ALL_CMPS: [Cmp; 6] = [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge];
 
 fn xorshift(seed: &mut u64) -> u64 {
-    let mut s = *seed;
-    if s == 0 {
-        s = 0x9e37_79b9_7f4a_7c15;
-    }
-    s ^= s << 13;
-    s ^= s >> 7;
-    s ^= s << 17;
-    *seed = s;
-    s
+    *seed = crate::laws::random((*seed).max(1))();
+    *seed
 }
 
 fn rand_range(seed: &mut u64, bound: usize) -> usize {

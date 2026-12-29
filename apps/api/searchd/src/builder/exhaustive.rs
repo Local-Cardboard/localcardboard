@@ -1,16 +1,13 @@
 //! The orders and lists a build works out, for every small input.
 
-use super::assemble::rank_by;
+use super::assemble::rank_by_key;
 use super::order::by_name;
+use crate::laws::full;
 use crate::layout::is_printing_column;
 use crate::postings::{Builder, LISTED, Postings, push_once};
 use crate::query::{ones, set};
 use crate::testing::empty_sections;
 use crate::trigram;
-
-fn full() -> bool {
-    std::env::var("LCB_PROOFS").as_deref() == Ok("full")
-}
 
 /// Every order of `0..n`.
 fn orders(n: u32) -> Vec<Vec<u32>> {
@@ -39,7 +36,7 @@ fn lists(len: usize, below: u32) -> impl Iterator<Item = Vec<u32>> {
 #[test]
 fn ranks_are_strict_for_every_tie() {
     for keys in lists(6, 6) {
-        let rank = rank_by(6, |a, b| keys[a].cmp(&keys[b]));
+        let rank = rank_by_key(6, |i| keys[i]);
         let mut sorted = rank.clone();
         sorted.sort_unstable();
         assert_eq!(sorted, [0, 1, 2, 3, 4, 5]);

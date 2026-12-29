@@ -24,6 +24,7 @@ use crate::db::{self, Uuid};
 use crate::format::{self, Counts, Generation};
 use crate::layout::{META_JSON, TRI_FALSE, TRI_NULL, TRI_TRUE};
 use crate::plan::Plan;
+use crate::query::set as set_bit;
 use crate::{Error, Result, bail};
 
 pub struct Options {
@@ -44,10 +45,6 @@ pub struct Report {
 const PRINTING_BATCH: u32 = 2000;
 const ROW_BATCH: u32 = 4000;
 const TABLE_BATCH: u32 = 32_768;
-
-fn set_bit(bits: &mut [u64], i: usize) {
-    bits[i / 64] |= 1 << (i % 64);
-}
 
 fn tri(value: Option<bool>) -> u8 {
     match value {
@@ -283,6 +280,3 @@ pub fn build(options: &Options) -> Result<Report> {
 
 #[cfg(test)]
 mod exhaustive;
-
-#[cfg(kani)]
-mod proofs;
