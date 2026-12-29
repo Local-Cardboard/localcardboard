@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkGuides } from "../../../tools/check-guides";
+import gitTrial from "./fixtures/git-guide-ablation.json";
 import trial from "./fixtures/instruction-ablation.json";
 import { gitFixtureEnv } from "./git-fixture";
 import { temporaryFolder } from "./temporary-folder";
@@ -15,6 +16,30 @@ function example() {
     ["CLAUDE.md", "@AGENTS.md\n"],
     [guide, "## Shop links"],
   ]);
+}
+
+function median(triples: string[]) {
+  expect(triples).toHaveLength(3);
+  const scores = triples.map((run) => {
+    expect(run).toMatch(/^[01]{8} [01]{4}$/);
+    const [probes, judge] = run.split(" ");
+    return 2 * probes!.replaceAll("0", "").length + judge!.replaceAll("0", "").length;
+  });
+  return scores.sort((a, b) => a - b)[1]!;
+}
+
+function retained<T extends { id: string }>(
+  { arms, minimumGain }: { arms: T[]; minimumGain: number },
+  tasks: (arm: T) => [string[], string[]],
+) {
+  expect(arms.map((arm) => arm.id)).toEqual(["C", "B", "A"]);
+  expect(minimumGain).toBe(2);
+  return arms
+    .map((arm) => {
+      const [first, second] = tasks(arm);
+      return { ...arm, score: (median(first) + median(second)) / 2 };
+    })
+    .reduce((kept, next) => (next.score - kept.score >= minimumGain ? next : kept));
 }
 
 describe("check:guides", () => {
@@ -37,19 +62,7 @@ describe("check:guides", () => {
     },
   );
   it("budgets the shared root in UTF-8 bytes using the winner of the registered comparison", () => {
-    function median(triples: string[]) {
-      expect(triples).toHaveLength(3);
-      const scores = triples.map((run) => {
-        expect(run).toMatch(/^[01]{8} [01]{4}$/);
-        const [probes, judge] = run.split(" ");
-        return 2 * probes!.replaceAll("0", "").length + judge!.replaceAll("0", "").length;
-      });
-      return scores.sort((a, b) => a - b)[1]!;
-    }
-    expect(trial.arms.map((arm) => arm.id)).toEqual(["C", "B", "A"]);
-    const winner = trial.arms
-      .map((arm) => ({ ...arm, score: (median(arm.hours) + median(arm.visitor)) / 2 }))
-      .reduce((kept, next) => (next.score - kept.score >= trial.minimumGain ? next : kept));
+    const winner = retained(trial, (arm) => [arm.hours, arm.visitor]);
     expect(winner).toMatchObject({ id: "C", skills: 0 });
     const limit = "é".repeat(Math.floor(winner.rootBytes / 2)) + " ".repeat(winner.rootBytes % 2);
     expect(checkGuides(example().set("AGENTS.md", limit))).toEqual([]);
@@ -58,6 +71,14 @@ describe("check:guides", () => {
         expect.stringContaining("bytes"),
       );
     }
+  });
+
+  it("keeps the same root and no extra Git guide under the queue and CI comparison", () => {
+    const winner = retained(gitTrial, (arm) => [arm.queue, arm.ci]);
+    expect(winner).toMatchObject({ id: "C", guideBytes: 0, score: 18.5 });
+    expect(winner.rootBytes).toBe(retained(trial, (arm) => [arm.hours, arm.visitor]).rootBytes);
+    const path = "docs/agents/git.md";
+    expect(checkGuides(example().set(path, "Git"))).toContainEqual(expect.stringContaining(path));
   });
 
   it.each([
