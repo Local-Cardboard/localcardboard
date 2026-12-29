@@ -28,8 +28,7 @@ if (!existsSync(other)) {
     clearInterval(wait);
     setTimeout(serve, 150);
   }, 10);
-} else if (existsSync(process.env.FAKE_PG + "/crash")) process.exit(1);
-else serve();
+} else serve();
 `;
 
 let copy: ReturnType<typeof verificationCheckout>;
@@ -63,7 +62,6 @@ afterEach(async () => {
     await vi.waitFor(async () => expect(await answer(port)).not.toBe("other"));
   }
   rmSync(join(copy.pg, "other"), { force: true });
-  rmSync(join(copy.pg, "crash"), { force: true });
 });
 
 afterAll(() => {

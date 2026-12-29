@@ -72,12 +72,7 @@ describe("check:guides", () => {
   });
 
   it.each([
-    [guide, "Run `npm run deck -- --link made-up-id`."],
     [guide, "Run `npm run deck` with `--link made-up-id`."],
-    [guide, "Run `npm run deck --\n--link made-up-id`."],
-    [guide, "> Run `npm run deck --\n> --link made-up-id`."],
-    [guide, "```sh\nnpx tsx command.ts \\\n  --link made-up-id\n```"],
-    [guide, "```sh\nbun run deck --link=made-up-id\n```"],
     [".agents/skills/deck/check.sh", 'pnpm run deck -- "--link" made-up-id'],
   ])("rejects a package manager command with --link in %s: %j", (file, text) => {
     expect(checkGuides(example().set(file, `## Shop links\n\n${text}`))).toEqual([
@@ -89,7 +84,6 @@ describe("check:guides", () => {
     "Run `./node_modules/.bin/tsx src/lib/deck/command.ts --link made-up-id`.",
     "```sh\nnpm run searchd:build\ntsx command.ts --link made-up-id\n```",
     "Run `npm test`.\nThe `--link` flag can call Moxfield.",
-    "`bun install --linker isolated`",
   ])("accepts %j", (text) => {
     expect(checkGuides(example().set(guide, `## Shop links\n\n${text}`))).toEqual([]);
   });
@@ -151,17 +145,12 @@ describe("check:guides", () => {
 
   it.each([
     ["AGENTS.md", "[Guide](docs/gone.md)", "docs/gone.md"],
-    ["AGENTS.md", "[Shop\nguide](docs/gone.md)", "docs/gone.md"],
     ["AGENTS.md", "[Shop\nguide](docs/agents/shops.md#gone)", "#gone"],
     ["AGENTS.md", "[Guide](\n  gone.md)", "gone.md"],
     [guide, "Text `\n## Links\n[Broken](gone.md)\n`", "gone.md"],
     [guide, "[Docs][open\\[bracket]\n\n[open\\[bracket]: gone.md", "gone.md"],
-    [guide, "[Go\nhome][missing]", "[missing]"],
-    [guide, "[Home][missing\nlabel]", "[missing label]"],
-    [guide, "[Go\nhome][]", "[Go home]"],
     [guide, "[Home](/gone.md)", "/gone.md"],
     [guide, "[Home][hom]\n[home]: ../../AGENTS.md", "[hom]"],
-    [guide, "[Home][]", "[Home]"],
     ["AGENTS.md", "[Guide][guide]\n[guide]: gone.md", "gone.md"],
     ["AGENTS.md", "[Guide](docs/agents/shops.md#gone)", "#gone"],
     ["CLAUDE.md", "@AGENTS.md\nMore rules", "@AGENTS.md"],

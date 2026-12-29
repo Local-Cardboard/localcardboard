@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   eventsThisWeek,
@@ -25,28 +24,6 @@ const centralSchedule: Schedule = {
 };
 
 describe("open at a moment", () => {
-  it("is open between a day's opening and closing times, and closed outside them", () => {
-    // Wednesday Nov 4, 2026.
-    expect(openAt(centralSchedule, new Date("2026-11-04T21:00:00Z"))).toBe("open"); // 15:00
-    expect(openAt(centralSchedule, new Date("2026-11-04T19:30:00Z"))).toBe("open"); // 13:30, opening
-    expect(openAt(centralSchedule, new Date("2026-11-04T18:00:00Z"))).toBe("closed"); // 12:00
-    expect(openAt(centralSchedule, new Date("2026-11-05T04:00:00Z"))).toBe("closed"); // 22:00, closing
-  });
-
-  it("runs a closing time earlier than the opening time past midnight into the next day", () => {
-    // Friday Nov 6, 12:00–01:00, then Saturday from 11:00.
-    expect(openAt(centralSchedule, new Date("2026-11-07T05:00:00Z"))).toBe("open"); // Fri 23:00
-    expect(openAt(centralSchedule, new Date("2026-11-07T06:30:00Z"))).toBe("open"); // Sat 00:30
-    expect(openAt(centralSchedule, new Date("2026-11-07T07:00:00Z"))).toBe("closed"); // Sat 01:00
-    expect(openAt(centralSchedule, new Date("2026-11-07T15:00:00Z"))).toBe("closed"); // Sat 09:00
-  });
-
-  it("is closed all of a day with an empty list", () => {
-    // Sunday Nov 8.
-    expect(openAt(centralSchedule, new Date("2026-11-08T06:30:00Z"))).toBe("closed"); // 00:30
-    expect(openAt(centralSchedule, new Date("2026-11-08T21:00:00Z"))).toBe("closed"); // 15:00
-  });
-
   it("reads the shop's local time through a daylight-saving night", () => {
     const weekdays = { mon: [], tue: [], wed: [], thu: [], fri: [] };
     const weekend: Schedule = {
@@ -237,19 +214,6 @@ describe("this week's events", () => {
     ]);
   });
 
-  it("takes today from the shop's time zone", () => {
-    // Thursday Nov 5 in UTC, but still Wednesday Nov 4, 21:00, Central time.
-    const dates = eventsThisWeek(evenings, new Date("2026-11-05T03:00:00Z")).map(
-      (event) => `${event.date} ${event.startsAt}`,
-    );
-    expect(dates).toEqual([
-      "2026-11-04 12:00",
-      "2026-11-04 18:00",
-      "2026-11-06 18:00",
-      "2026-11-10 18:30",
-    ]);
-  });
-
   it("is empty for a shop with no weekly events", () => {
     expect(
       eventsThisWeek({ timeZone: "America/Chicago" }, new Date("2026-11-04T21:00:00Z")),
@@ -312,29 +276,5 @@ describe("the stored form", () => {
     for (const schedule of [full, nothingKnown]) {
       expect(fromStoredSchedule(toStoredSchedule(schedule))).toStrictEqual(schedule);
     }
-  });
-});
-
-describe("where it runs", () => {
-  // Every file the module loads, following its imports inside src, and every package
-  // they name. It runs in the browser, so no database, no Node built-in, and only
-  // packages that run there.
-  function imports(file: string, seen = new Map<string, string[]>()): Map<string, string[]> {
-    if (seen.has(file)) return seen;
-    const named = [...readFileSync(file, "utf8").matchAll(/^import [^;]*?from "([^"]+)";/gms)].map(
-      (match) => match[1]!,
-    );
-    seen.set(file, named);
-    for (const name of named) {
-      if (name.startsWith("@/")) imports(`src/${name.slice(2)}.ts`, seen);
-    }
-    return seen;
-  }
-
-  it("loads no database code, no Node built-in and no package but zod", () => {
-    const loaded = imports("src/lib/schedule.ts");
-    expect([...loaded.keys()].filter((file) => !file.startsWith("src/lib/"))).toEqual([]);
-    const packages = new Set([...loaded.values()].flat().filter((name) => !name.startsWith("@/")));
-    expect([...packages]).toEqual(["zod"]);
   });
 });

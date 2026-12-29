@@ -146,6 +146,8 @@ process.exitCode = 0;`;
       installed: undefined,
       beside: undefined,
     };
+    const hoisted = { ...twice, name: "b" as const, root: undefined, installed: "1.0.0" as const };
+    const beside = { ...hoisted, name: "c" as const, beside: "2.0.0" as const };
     let run = 0;
     const ran: string[] = [];
     await fc.assert(
@@ -206,7 +208,7 @@ process.exitCode = 0;`;
         expect((named?.split(", ") ?? []).sort(), said).toEqual(wrong.sort());
         ran.push(...wrong);
       }),
-      { ...runs(7), examples: [[true, ["docs/a b/new.ts"], [twice]]] },
+      { ...runs(7), examples: [[true, ["docs/a b/new.ts"], [twice, hoisted, beside]]] },
     );
     expect(ran.length).toBeGreaterThan(0);
   });

@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { evaluateLinearSkillHook } from "../../../tools/linear-skill-hook";
+import { temporaryFolder } from "./temporary-folder";
 
 const SKILL_BODY = [
   "# Linear",
@@ -17,11 +17,8 @@ const SKILL_BODY = [
 
 const SKILL_FILE = `---\nname: linear\ndescription: Use before any Linear tool call.\n---\n\n${SKILL_BODY}\n`;
 
-const tempDirs: string[] = [];
-
 function setupTempProject() {
-  const dir = mkdtempSync(join(tmpdir(), "lcb-linear-hook-"));
-  tempDirs.push(dir);
+  const dir = temporaryFolder("lcb-linear-hook-");
   mkdirSync(join(dir, ".agents/skills/linear"), { recursive: true });
   writeFileSync(join(dir, ".agents/skills/linear/SKILL.md"), SKILL_FILE);
   return dir;
@@ -30,10 +27,6 @@ function setupTempProject() {
 function jsonl(entries: unknown[]): string {
   return entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
 }
-
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
 
 describe("linear-skill-hook", () => {
   it("allows calls when the full skill body is in the transcript", () => {
