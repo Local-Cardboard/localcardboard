@@ -521,7 +521,7 @@ rm "$root/contract-checked"
 echo "$from $to" >"$root/migration-checked"
 echo "$from" >applied
 switches=$(wc -l <restarts)
-refuse 'the drift check failed for a release with database changes.*#release-a-database-change'
+refuse 'the drift check failed for a release with database changes.*deploy/dev/migrate\.sh'
 grep -q 'Migrations: STALE' log
 [[ -f $root/migration-checked && ! -e $root/failed && ! -L $root/staged ]]
 echo "$to" >applied

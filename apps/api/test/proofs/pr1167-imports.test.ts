@@ -265,39 +265,47 @@ describe("saving set symbols", () => {
   const rowsOf = (state: (string | null)[]) =>
     state.flatMap((svg, i) => (svg === null ? [] : [{ name: `s${i}`, svg }]));
 
-  async function saveEach(save: () => ReturnType<typeof saveSetSymbols>) {
-    for (const before of states) {
-      for (const staged of states) {
-        await database.rows(sql`DELETE FROM set_symbol`);
-        if (rowsOf(before).length > 0) await database.db.insert(setSymbol).values(rowsOf(before));
-        await createStaging(database.db, SET_SYMBOL_STAGING);
-        const lines = rowsOf(staged).map(({ name, svg }) => [name, svg]);
-        await insertRows(database.db, SET_SYMBOL_STAGING.symbols, lines);
-        const added = staged.filter((svg, i) => svg !== null && before[i] === null);
-        const changed = staged.filter((svg, i) => svg && before[i] && svg !== before[i]);
-        expect(await save()).toEqual({ added: added.length, changed: changed.length });
-        const now = await database.db
-          .select({ name: setSymbol.name, svg: setSymbol.svg })
-          .from(setSymbol)
-          .orderBy(setSymbol.name);
-        expect(now).toEqual(rowsOf(before.map((svg, i) => staged[i] ?? svg)));
-      }
+  async function saveEach(
+    before: (string | null)[],
+    signal: AbortSignal,
+    save: () => ReturnType<typeof saveSetSymbols>,
+  ) {
+    for (const staged of states) {
+      signal.throwIfAborted();
+      await database.rows(sql`DELETE FROM set_symbol`);
+      if (rowsOf(before).length > 0) await database.db.insert(setSymbol).values(rowsOf(before));
+      await createStaging(database.db, SET_SYMBOL_STAGING);
+      const lines = rowsOf(staged).map(({ name, svg }) => [name, svg]);
+      await insertRows(database.db, SET_SYMBOL_STAGING.symbols, lines);
+      const added = staged.filter((svg, i) => svg !== null && before[i] === null);
+      const changed = staged.filter((svg, i) => svg && before[i] && svg !== before[i]);
+      expect(await save()).toEqual({ added: added.length, changed: changed.length });
+      const now = await database.db
+        .select({ name: setSymbol.name, svg: setSymbol.svg })
+        .from(setSymbol)
+        .orderBy(setSymbol.name);
+      expect(now).toEqual(rowsOf(before.map((svg, i) => staged[i] ?? svg)));
     }
   }
 
-  it("counts exactly the new and the redrawn ones", () =>
-    saveEach(() => saveSetSymbols(database.db)));
+  it.for(states)("counts new and redrawn symbols from stored pair %#", (before, { signal }) =>
+    saveEach(before, signal, () => saveSetSymbols(database.db)),
+  );
 
   // A key lock marks xmax on the stored rows, which the count of new rows reads.
-  it.runIf(hasRealPostgres)("counts the same while another session locks the rows", () =>
-    database.db.withSession((other) =>
-      saveEach(() =>
-        other.transaction(async (tx) => {
-          await tx.execute(sql`SELECT FROM set_symbol FOR KEY SHARE`);
-          return saveSetSymbols(database.db);
-        }),
+  it.runIf(hasRealPostgres).for(states)(
+    "counts the same with the stored pair %# locked in another session",
+    (before, { signal }) =>
+      database.db.withSession((other) =>
+        saveEach(before, signal, () =>
+          other.transaction(async (tx) => {
+            await tx.execute(sql`SELECT FROM set_symbol FOR KEY SHARE`);
+            // After cancellation a reset may already be waiting for this lock on the saving connection.
+            signal.throwIfAborted();
+            return saveSetSymbols(database.db);
+          }),
+        ),
       ),
-    ),
   );
 });
 

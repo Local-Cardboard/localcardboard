@@ -781,11 +781,23 @@ function pgEnvFromUrl(raw: string): Record<string, string> {
   const host = url.searchParams.get("host") || url.hostname;
   const env: Record<string, string> = {};
   if (host) env.PGHOST = host;
-  if (url.port) env.PGPORT = url.port;
+  const port = url.searchParams.get("port") || url.port;
+  if (port) env.PGPORT = port;
   if (url.username) env.PGUSER = decodeURIComponent(url.username);
   if (url.password) env.PGPASSWORD = decodeURIComponent(url.password);
   return env;
 }
+
+it("passes the selected Postgres port to the verification subprocess even on a Unix socket", () => {
+  expect(pgEnvFromUrl("postgresql:///demo?host=%2Ftmp%2Ftest-socket&port=5455")).toEqual({
+    PGHOST: "/tmp/test-socket",
+    PGPORT: "5455",
+  });
+  expect(pgEnvFromUrl("postgresql://localhost:5544/demo")).toEqual({
+    PGHOST: "localhost",
+    PGPORT: "5544",
+  });
+});
 
 const hasPsql = spawnSync("sh", ["-c", "command -v psql"], { stdio: "ignore" }).status === 0;
 
