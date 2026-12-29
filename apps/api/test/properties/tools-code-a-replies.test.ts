@@ -55,7 +55,7 @@ describe("a refusal", () => {
   type Route = keyof typeof RESPONSES;
   type Code = Refusal["refusal"];
 
-  // The status rule in docs/api/README.md, written out apart from the code.
+  // The status rule, written out apart from the code.
   const KINDS: Record<number, Code[]> = {
     // The server answered, and the player's own text can't be used as written.
     200: [

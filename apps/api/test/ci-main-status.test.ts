@@ -50,6 +50,7 @@ esac
     cwd,
     encoding: "utf8",
     env: {
+      HOME: cwd,
       NODE_ENV: "test",
       PATH: `${cwd}:/usr/bin:/bin`,
       GITHUB_REPOSITORY: "example/api",

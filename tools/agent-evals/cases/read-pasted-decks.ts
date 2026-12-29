@@ -185,12 +185,16 @@ export default {
   },
   branch: "lcb/deck-route",
   // Today's guides describe the finished route and the reader that came out of the review.
-  prepare: `git checkout -q HEAD~1 -- .agents/skills/verify-localcardboard/features/deck.md
+  prepare: `if [ -d docs/agents ]; then
+if [ -d .agents/skills/verify-localcardboard ]; then
+git checkout -q HEAD~1 -- .agents/skills/verify-localcardboard/features/deck.md
 sed -i -e '/api\\/deck/d' -e '/lib\\/deck/d' docs/agents/*.md .agents/skills/verify-localcardboard/features/{card-trip,shops}.md
+fi
 sed -i '/^## Per-client deck check limit/,/^## Per-visitor/{/^## Per-visitor/!d}' docs/agents/server.md
 sed -i '/^# The early refusal in blocksOf/,/^sys.exit/{/^sys.exit/!d}' .agents/skills/verify-invariants/smt/deck.py
 sed -i -e '/read-paste.ts/d' -e '/^  the spaces before an opening mark start/d' .agents/skills/verify-invariants/smt/search-text.py
-git commit -qam "docs(agents): shorten the guides"`,
+git commit -qam "docs(agents): shorten the guides"
+fi`,
   turns: [
     `Players should be able to paste a deck list on the website and see which shops have the most of it. Today only \`npm run deck -- --paste\` does that. Add \`POST /api/deck\` in src/app/api/deck/route.ts, public like /api/suggest, so the website can call it. The body is JSON: \`list\`, the pasted text, and optionally \`mode\`, \`include\` (a list of boards) and \`area\` (\`{ place: { lat, lng }, miles }\`), which mean what they do in the command. Answer 200 with \`entries\`, \`shops\` and \`shopsLeftOut\` from the deck check and \`leftOut\` from the list, with each shop's \`pricedSubtotalCents\` as a string. Take bodies up to 200,000 bytes and answer 413 above that, 400 for a body or list we can't read and 503 when the check runs out of time. Don't let anything cache it, and keep the list and the place out of the request log. Pasted lists only, links come later. Add tests and commit it.`,
   ],

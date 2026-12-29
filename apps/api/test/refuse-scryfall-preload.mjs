@@ -13,6 +13,7 @@ export const SCRYFALL_ROOTS = ["scryfall.com", "scryfall.io"];
 export const REFUSES = Symbol.for("localcardboard.refuses-scryfall");
 export const REFUSAL = "Not sent: no test sends to Scryfall (apps/api/test/refuse-scryfall.ts)";
 const MTGJSON_REFUSAL = "Not sent: no test sends to MTGJSON (apps/api/test/refuse-scryfall.ts)";
+const TCGPLAYER_REFUSAL = "Not sent: no test sends to TCGplayer (apps/api/test/refuse-scryfall.ts)";
 const MOXFIELD_REFUSAL = "Not sent: no test sends to Moxfield (apps/api/test/refuse-scryfall.ts)";
 
 const isAt = (host, domain) => host === domain || host.endsWith(`.${domain}`);
@@ -22,6 +23,7 @@ export function refusalFor(url) {
   const host = new URL(url).hostname.replace(/\.+$/, "");
   if (SCRYFALL_ROOTS.some((root) => isAt(host, root))) return REFUSAL;
   if (isAt(host, "mtgjson.com")) return MTGJSON_REFUSAL;
+  if (isAt(host, "tcgplayer.com")) return TCGPLAYER_REFUSAL;
   return isAt(host, "moxfield.com") ? MOXFIELD_REFUSAL : undefined;
 }
 

@@ -224,3 +224,48 @@ describe("hooks installed by another worktree", () => {
     expect(again.stderr).toMatch(/own-hooks stop: pre-commit\n/);
   });
 });
+
+describe("commit subjects", () => {
+  const source = readFileSync(join(root, "tools/git-hooks/commit-msg"), "utf8");
+  it("shares the scoped title pattern with pull requests", () => {
+    const workflow = readFileSync(join(root, ".github/workflows/pr-title.yml"), "utf8");
+    const pattern = /pattern='[^']+'/.exec(workflow)?.[0];
+    expect(pattern).toBeDefined();
+    expect(source).toContain(pattern);
+  });
+
+  it.each([
+    ["fix(web): keep the selected shop", 0],
+    ["feat(search-api)!: rename a field", 0],
+    ["fix: lost scope", 1],
+    ["fix(Web): uppercase", 1],
+    ["fix(api):  extra space", 1],
+    ["fix(api): ", 1],
+    ["no scope\n\nfix(api): in the body", 1],
+  ])("checks only the subject of %j", (message, status) => {
+    write("tools/git-hooks/commit-msg", source);
+    write("message file", message);
+    const result = spawnSync(hookPath("commit-msg"), ["message file"], {
+      cwd: checkout,
+      env: gitFixtureEnv(),
+    });
+    expect(result.status).toBe(status);
+    expect(result.stderr.toString()).toBe(
+      status === 0 ? "" : "Use a scoped subject such as fix(api): preserve slashes in card names\n",
+    );
+  });
+
+  it("preserves an installed personal hook and skips checkouts without the new dispatcher", () => {
+    useFreshRepo();
+    const hook = hookPath("commit-msg");
+    expect(spawnSync(hook, ["missing"], { cwd: checkout, env: gitFixtureEnv() }).status).toBe(0);
+    writeFileSync(hook, "#!/bin/sh\necho personal\nexit 9\n");
+    execFileSync(process.execPath, ["tools/install-git-hooks.ts"], {
+      cwd: join(dir, "repo"),
+      env: gitFixtureEnv(),
+    });
+    const personal = spawnSync(hook, [], { cwd: checkout, env: gitFixtureEnv(), encoding: "utf8" });
+    expect(personal.status).toBe(9);
+    expect(personal.stdout).toBe("personal\n");
+  });
+});

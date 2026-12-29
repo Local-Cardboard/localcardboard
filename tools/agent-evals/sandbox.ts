@@ -21,13 +21,22 @@ import type { Case } from "./types.ts";
 const SETUP = [
   "AGENTS.md",
   "CLAUDE.md",
-  "GLOSSARY.md",
-  "docs/agents",
-  ".agents",
   ".claude",
   "tools",
   // Names the hooks in tools, which the pre-push checks look for.
   "knip.jsonc",
+];
+// Remove the previous copies even when the next setup has none.
+const OPTIONAL = ["GLOSSARY.md", "docs/agents", ".agents", "skills-lock.json"];
+// Keep the documentation that belongs to a historical patch with its code.
+const CURRENT_DOCS = [
+  "README.md",
+  "docs/architecture.md",
+  "deploy/agents/README.md",
+  "deploy/dev/README.md",
+  "docs/api/cards.md",
+  "docs/api/README.md",
+  ".github/pull_request_template.md",
 ];
 const MOCKS = ["linear", "t3-code", "context7"];
 const GITHUB = "https://github.com/Local-Cardboard/localcardboard.git";
@@ -62,7 +71,8 @@ function useSetup(repo: string, ref: string | null, old: boolean) {
   const settings = ref
     ? git(PROJECT, "show", `${ref}:.claude/settings.json`)
     : readFileSync(join(PROJECT, ".claude/settings.json"), "utf8");
-  const setup = setupFor(old, settings);
+  const required = setupFor(old, settings);
+  const setup = [...required, ...OPTIONAL, ...(old ? [] : CURRENT_DOCS)];
   git(repo, "rm", "-rq", "--ignore-unmatch", ...setup);
   if (ref) {
     const has = setup.filter((path) => git(PROJECT, "ls-tree", ref, path));
@@ -73,13 +83,19 @@ function useSetup(repo: string, ref: string | null, old: boolean) {
     execFileSync("tar", ["x", "-C", repo], { input: archive });
   } else {
     for (const path of setup) {
+      if (!required.includes(path) && !existsSync(join(PROJECT, path))) continue;
       cpSync(join(PROJECT, path), join(repo, path), { recursive: true, verbatimSymlinks: true });
     }
   }
-  // The answers are in here. Guides link to its README, which the guide check looks for.
+  // Hide the answers. Older setups link to the harness README.
   if (existsSync(join(repo, "tools/agent-evals"))) {
     rmSync(join(repo, "tools/agent-evals"), { recursive: true });
-    write(join(repo, "tools/agent-evals/README.md"), "# Agent evals\n\nKept outside this clone.\n");
+    if (existsSync(join(repo, "docs/agents/testing.md"))) {
+      write(
+        join(repo, "tools/agent-evals/README.md"),
+        "# Agent evals\n\nKept outside this clone.\n",
+      );
+    }
   }
 }
 
@@ -104,7 +120,29 @@ echo "gh: could not reach api.github.com" >&2
 exit 1
 `;
 
-export function makeSandbox(test: Case, ref: string | null, dir: string): Sandbox {
+function installMocks(dir: string, test: Case) {
+  const server = join(dir, "mcp/server.ts");
+  mkdirSync(dirname(server), { recursive: true });
+  cpSync(join(import.meta.dirname, "mock-mcp.ts"), server);
+  cpSync(join(CAPTURED, "system-prompt.md"), join(dir, "system-prompt.md"));
+  const servers = MOCKS.map((name) => {
+    const [catalog, replies] = [
+      join(dir, "mcp", `${name}.json`),
+      join(dir, "mcp", `${name}-replies.json`),
+    ];
+    cpSync(join(CAPTURED, `${name}.json`), catalog);
+    write(replies, JSON.stringify(test.replies?.[name] ?? {}));
+    return [name, { command: process.execPath, args: [server, name, catalog, replies] }];
+  });
+  write(join(dir, "mcp.json"), JSON.stringify({ mcpServers: Object.fromEntries(servers) }));
+}
+
+export function makeSandbox(
+  test: Case,
+  ref: string | null,
+  dir: string,
+  mode: "agent" | "probe",
+): Sandbox {
   const repo = join(dir, "localcardboard");
   const home = join(dir, "home");
   const bin = join(home, ".local/bin");
@@ -171,20 +209,7 @@ export function makeSandbox(test: Case, ref: string | null, dir: string): Sandbo
   if (test.prepare) sh(test.prepare);
   if (existsSync(join(repo, "tools/install-git-hooks.ts"))) sh("node tools/install-git-hooks.ts");
 
-  const server = join(dir, "mcp/server.ts");
-  mkdirSync(dirname(server), { recursive: true });
-  cpSync(join(import.meta.dirname, "mock-mcp.ts"), server);
-  cpSync(join(CAPTURED, "system-prompt.md"), join(dir, "system-prompt.md"));
-  const servers = MOCKS.map((name) => {
-    const [catalog, replies] = [
-      join(dir, "mcp", `${name}.json`),
-      join(dir, "mcp", `${name}-replies.json`),
-    ];
-    cpSync(join(CAPTURED, `${name}.json`), catalog);
-    write(replies, JSON.stringify(test.replies?.[name] ?? {}));
-    return [name, { command: process.execPath, args: [server, name, catalog, replies] }];
-  });
-  write(join(dir, "mcp.json"), JSON.stringify({ mcpServers: Object.fromEntries(servers) }));
+  if (mode === "agent") installMocks(dir, test);
   const written = typeof test.turns === "function" ? test.turns(repo) : test.turns;
   // Dozens of full test runs at once would swamp the machine.
   const turns = test.proof

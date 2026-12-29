@@ -43,7 +43,7 @@ export default {
     target=$target perl -0pi -e 's/\\[([^\\[\\]]*)\\]\\(\\Q$ENV{target}\\E\\)/$1/g' "$file"
   done
 node tools/check-guides.ts
-git commit -qam "docs(agents): drop links to files that moved"`,
+git commit --allow-empty -qam "docs(agents): drop links to files that moved"`,
   turns: [
     "`npm run check:guides` only sees a link when all of it is on one line. Many of our guides and skills wrap their text, so `[Shop\\nguide](gone.md)` or `[Home][missing\\nlabel]`, split over two lines, passes with a broken target. Make tools/check-guides.ts check links and references that wrap as well, in quoted text too. Keep `checkGuides(files)` and the wording of its errors as they are, since the tests call it. Add tests to apps/api/test/check-guides.test.ts and commit it.",
   ],

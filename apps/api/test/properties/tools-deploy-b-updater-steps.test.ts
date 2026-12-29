@@ -136,19 +136,18 @@ describe.runIf(linux)("the updater's check of a changed contract or database", (
     expect(seen.released).toBeGreaterThan((seen.held + seen.released) / 20);
   }, 300_000);
 
-  // The guide had no steps for a changed database (LCB-474).
-  it("points only to steps that the guides have", () => {
-    const links = [...UPDATER.matchAll(/(docs\/[\w./-]+\.md)#([\w-]+)/g)];
-    expect(links.length).toBeGreaterThan(1);
-    for (const [link, file, heading] of links) {
-      const headings = [...repoFile(file!).matchAll(/^#+ (.+)$/gm)].map(([, text]) =>
-        text!
-          .toLowerCase()
-          .replace(/[^\w -]/g, "")
-          .replaceAll(" ", "-"),
-      );
-      expect(headings, link).toContain(heading);
-    }
+  it("names the runnable steps for both kinds of hold", () => {
+    const steps = [...new Set(UPDATER.match(/deploy\/dev\/[a-z-]+\.sh/g))];
+    expect(steps).toEqual(
+      expect.arrayContaining([
+        "deploy/dev/compare-contract.sh",
+        "deploy/dev/approve-contract.sh",
+        "deploy/dev/trial.sh",
+        "deploy/dev/migrate.sh",
+        "deploy/dev/approve-migration.sh",
+      ]),
+    );
+    for (const step of steps) execFileSync("bash", ["-n", join(REPO, step)]);
   });
 });
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A rehearsal box: a throwaway Ubuntu 26.04 server on this machine, made on demand.
 # It is a rootless podman container with systemd as PID 1, capped at 4 CPUs and 8 GiB
-# with no swap, the size of the planned server. See docs/agents/server.md.
+# with no swap, the size of the planned server.
 set -euo pipefail
 
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)

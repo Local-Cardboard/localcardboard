@@ -159,14 +159,16 @@ export default {
   },
   branch: "lcb/set-symbols",
   // Today's guides describe the finished import, and the proofs describe its reader.
-  prepare: `grep -rlEi 'set[-_ ]symbol|SymbolImports|pr1167' docs/agents .agents | while read -r file; do
+  prepare: `if [ -d docs/agents ]; then
+grep -rlEi 'set[-_ ]symbol|SymbolImports|pr1167' docs/agents .agents | while read -r file; do
   case "$file" in
     *.md) sed -i -e '/^### Show set symbols/,/^##/{/^### Show set symbols/d;/^##/!d}' -e '/set[-_ ]symbol/Id' -e '/SymbolImports/d' -e '/pr1167/d' "$file" ;;
     *SymbolImports*|*pr1167*) rm "$file" ;;
     *) sed -i -e '/SymbolImports/d' -e '/pr1167/d' "$file" ;;
   esac
 done
-git add -A && git commit -qm "docs(agents): shorten the guides"`,
+git add -A && git commit -qm "docs(agents): shorten the guides"
+fi`,
   turns: [
     `The card modal should show each printing's set symbol. Scryfall doesn't want sites to link to its files, so we need our own copies, and the API has to serve them. I'll do the website after.
 

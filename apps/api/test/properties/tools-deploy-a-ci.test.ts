@@ -13,9 +13,13 @@ const AREAS: { needs: string[]; paths: string[] }[] = [
   {
     needs: [],
     paths: [
-      ...["README.md", "AGENTS.md", "docs/architecture.md", "docs/agents/git.md"],
-      ...["docs/research/note.md", ".agents/skills/linear/SKILL.md"],
-      ".agents/skills/verify-localcardboard/features/deck.md",
+      "README.md",
+      "AGENTS.md",
+      "CLAUDE.md",
+      "GLOSSARY.md",
+      "docs/architecture.md",
+      "SECURITY.md",
+      "docs/research/note.md",
     ],
   },
   { needs: ["web"], paths: ["apps/web/app/page.tsx", "apps/web/package.json"] },
@@ -42,11 +46,21 @@ const AREAS: { needs: string[]; paths: string[] }[] = [
     needs: ["backend", "rust", "rust_dependencies"],
     paths: ["apps/api/searchd/Cargo.toml", "apps/api/searchd/Cargo.lock"],
   },
-  { needs: ALL, paths: [".github/workflows/ci.yml", "tools/new.ts", "docs/new.md", "LICENSE"] },
+  {
+    needs: ALL,
+    paths: [
+      ".github/workflows/ci.yml",
+      "tools/new.ts",
+      "docs/new.md",
+      "LICENSE",
+      ".agents/skills/linear/SKILL.md",
+      "docs/agents/git.md",
+    ],
+  },
 ];
 
 // Where a file can be. The star is the part of its name that a test picks.
-const DOCUMENTS = ["docs/agents/*.md", "docs/research/*.md"];
+const DOCUMENTS = ["docs/research/*.md"];
 const FOLDERS = [
   ...["apps/api/src/lib/*.ts", "apps/api/src/db/search/*.ts", "apps/api/src/lib/search/*.ts"],
   ...["apps/api/drizzle/*.sql", "apps/api/searchd/src/*.rs", "apps/web/app/*.tsx"],
@@ -93,8 +107,8 @@ describe("CI's choice of checks", { timeout: 60_000 }, () => {
 
   it("is every check, and never an error, when it can't read a whole diff (#470, #1045)", () => {
     ci.save({
-      older: { "README.md": "old\n", "docs/agents/a.md": "old\n" },
-      newer: { "README.md": "new\n", "docs/agents/a.md": "old\n" },
+      older: { "README.md": "old\n", "docs/research/a.md": "old\n" },
+      newer: { "README.md": "new\n", "docs/research/a.md": "old\n" },
     });
     const blob = ci.git(["rev-parse", "newer:README.md"]);
     // Git has this commit but not its files, as in a clone cut short.
@@ -177,7 +191,7 @@ describe("CI's choice of checks", { timeout: 60_000 }, () => {
     // Code that becomes a document, by Git's own default settings.
     const documented = {
       from: ["apps/api/src/lib/*.ts", "plain"] as [string, string],
-      to: ["docs/agents/*.md", "plain"] as [string, string],
+      to: ["docs/research/*.md", "plain"] as [string, string],
       ...{ text: "same\n", edited: false },
     };
     fc.assert(

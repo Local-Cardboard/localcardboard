@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getColumns } from "drizzle-orm";
+import { deckSubmission, shopClick } from "@/db/schema";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { logged, type Answer } from "@/lib/request-log";
 
 const START = "2026-12-10T18:00:00.000Z";
@@ -113,5 +115,47 @@ describe("logged", () => {
     expect(lines()).toEqual([expect.objectContaining({ route: "/api/suggest" })]);
     for (const part of ["elsewhere", "q=", "lightning", "bolt", "deck", "Opt"])
       expect(written.join("")).not.toContain(part);
+  });
+});
+
+describe("player privacy", () => {
+  it("allows route labels only, without request text or identifiers", () => {
+    type Route = Parameters<typeof logged>[0];
+    expectTypeOf<"/api/search?q=private">().not.toExtend<Route>();
+    expectTypeOf<`/api/cards/${string}`>().not.toExtend<Route>();
+    expectTypeOf<"/api/shops">().toExtend<Route>();
+  });
+
+  it("limits what a click or submission can persist", () => {
+    expect(Object.keys(getColumns(shopClick)).sort()).toEqual([
+      "clickedAt",
+      "page",
+      "scryfallId",
+      "shopId",
+    ]);
+    expect(Object.keys(getColumns(deckSubmission)).sort()).toEqual([
+      "claimedAt",
+      "id",
+      "recoveredAt",
+    ]);
+  });
+
+  it("keeps headers, POST bodies and location out of log lines even on failure", async () => {
+    const attempt = new Request("http://127.0.0.1/api/places?place=23,45", {
+      method: "POST",
+      body: "private place",
+      headers: { "CF-Connecting-IP": "192.0.2.13", Cookie: "visitor=private" },
+    });
+    const failure = new Error("private place");
+    const handle = logged(
+      "/api/places",
+      answerAfter(2, () => {
+        throw failure;
+      }),
+    );
+    await expect(handle(attempt)).rejects.toBe(failure);
+    expect(lines()).toEqual([
+      { time: START, route: "/api/places", status: 500, ms: 2, late: false },
+    ]);
   });
 });

@@ -1,6 +1,6 @@
 // How requests to Scryfall leave this machine, checked with the real pace and the real
 // transport. The pace's own steps are proved on a model of it
-// (.agents/skills/verify-invariants/tla/ScryfallPace.tla), and the first two tests here tie
+// (tools/proofs/verify-invariants/tla/ScryfallPace.tla), and the first two tests here tie
 // the two together by stopping the real code between its steps. They stand for
 // createScryfallPace (src/lib/http-client/scryfall-pace.ts) and scryfallTransport.open
 // (src/lib/http-client/scryfall-transport.ts).

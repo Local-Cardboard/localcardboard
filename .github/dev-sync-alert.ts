@@ -33,8 +33,7 @@ type Issue = {
 type Send = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
 
 const TITLE = "The dev API sync failed";
-const GUIDE =
-  "https://github.com/Local-Cardboard/localcardboard/blob/main/docs/agents/local-dev.md";
+const SCRIPTS = "https://github.com/Local-Cardboard/localcardboard/blob/main/deploy/dev";
 
 // What tell.sh sends: the last run's stop line, when the failures began, and two API commits.
 export type Streak = { reason: string; since: string; api: string; served: string };
@@ -128,7 +127,7 @@ function describe(streak: Streak, before: Issue | undefined): string {
 
 +++ Agent notes
 
-- Guide: [update the dev API](${GUIDE}#update-the-dev-api). A contract change needs [a recorded check](${GUIDE}#check-a-changed-contract).
+- Check the [updater](${SCRIPTS}/sync.sh). For a contract change, [compare the types](${SCRIPTS}/compare-contract.sh) before [recording the review](${SCRIPTS}/approve-contract.sh).
 - Evidence: \`journalctl --user -u lcb-dev-sync.service -u lcb-dev-upgrade.service -n 30\` on the dev machine.
 - Related: LCB-385${before ? `, ${before.identifier}` : ""}.
 

@@ -26,7 +26,7 @@ const execFileAsync = promisify(execFile);
 // What the search model check says about the code changed since someone last compared the
 // models with it. Only that report runs here: Java is a stub that checks nothing.
 
-const SKILL = ".agents/skills/verify-search-fallback";
+const FALLBACK = "tools/proofs/verify-search-fallback";
 
 let dir: string;
 let env: NodeJS.ProcessEnv;
@@ -38,7 +38,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** What a commit changes: the `- Synced:` line, another line of that file, or other files. */
+/** What a commit changes: the reviewed revision, another line of that file, or other files. */
 const edit = fc.uniqueArray(
   fc.constantFrom("synced", "synced", "skill", "covered-1", "covered-2", "covered-1", "other"),
   { minLength: 1, maxLength: 3 },
@@ -69,7 +69,7 @@ function commitsOf({ before, main, branch: own, joinedBy }: History): Commit[] {
   if (joinedBy === "rebase" || own.length === 0) grow([...main, ...own], tip);
   else if (joinedBy === "squash") grow([...main, [...new Set(own.flat())]], tip);
   else {
-    // Two sides that both change the `- Synced:` line conflict, and a person picks one.
+    // Two sides that both change the reviewed revision conflict, and a person picks one.
     const bothSync = [main, own].every((side) => side.flat().includes("synced"));
     const ours = main.map((edits) => edits.filter((each) => !bothSync || each !== "synced"));
     const theirs = grow(own, tip);
@@ -85,10 +85,10 @@ function filesAt(commits: Commit[], at: number): Record<string, string> {
   const seen = reachable(commits, at);
   const touched = (what: string) => seen.filter((k) => commits[k]!.edits.includes(what)).join(" ");
   const synced = touched("synced");
-  // The hash is of a commit on the branch, which a squash or a rebase leaves behind.
-  const line = synced && `- Synced: ${synced}. Reviewed at \`${"0123456789".repeat(4)}\`.\n`;
+  // A squash or a rebase can leave the recorded hash behind.
+  const line = synced && `reviewed\t${synced}\n`;
   return {
-    [`${SKILL}/SKILL.md`]: `# Models\n\nThe \`- Synced:\` line.\n${line}\nMore ${touched("skill")}\n`,
+    [`${FALLBACK}/review.tsv`]: `${line}other\t${touched("skill")}\n`,
     ...Object.fromEntries(
       Object.entries(NAMES).map(([what, path]) => [path, `fact ${touched(what)}\n`]),
     ),
@@ -123,12 +123,12 @@ function expected(commits: Commit[], depth: number | null) {
 let cases = 0;
 async function report(commits: Commit[], depth: number | null) {
   const repo = join(dir, String(++cases));
-  const skill = join(repo, SKILL);
+  const skill = join(repo, FALLBACK);
   for (const folder of [skill, join(repo, ".git/objects"), join(repo, ".git/refs")])
     mkdirSync(folder, { recursive: true });
   writeFileSync(join(repo, ".git/HEAD"), "ref: refs/heads/main\n");
   for (const file of ["check.sh", "tlc-passes.sh"])
-    copyFileSync(join(ROOT, SKILL, file), join(skill, file));
+    copyFileSync(join(ROOT, FALLBACK, file), join(skill, file));
   for (const file of ["Any.tla", "Any.cfg"]) writeFileSync(join(skill, file), "");
   for (const [path, content] of Object.entries(filesAt(commits, commits.length - 1))) {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
@@ -190,7 +190,7 @@ async function report(commits: Commit[], depth: number | null) {
 }
 
 describe("the search model check's report of changed code", { timeout: 60_000 }, () => {
-  it("starts at the last commit that changed the Synced line, however branches joined (LCB-305, #902)", async () => {
+  it("starts at the last commit that changed the reviewed revision, however branches joined (LCB-305, #902)", async () => {
     const squashed: History = {
       ...{ before: [["other"]], main: [], branch: [["synced", "covered-1"], ["covered-2"]] },
       ...{ joinedBy: "squash", depth: null },
@@ -248,7 +248,7 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
       run: (runEnv: NodeJS.ProcessEnv) =>
         execFileAsync(
           "bash",
-          [join(ROOT, ".agents/skills/verify-invariants/check.sh"), "tla/SearchSlots.cfg"],
+          [join(ROOT, "tools/proofs/verify-invariants/check.sh"), "tla/SearchSlots.cfg"],
           { env: runEnv, encoding: "utf8" },
         ),
       prefix: "verify-invariants.",
@@ -256,7 +256,7 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
     {
       name: "verify-search-fallback",
       run: (runEnv: NodeJS.ProcessEnv) =>
-        execFileAsync("bash", [join(ROOT, SKILL, "check.sh"), "Mint.cfg"], {
+        execFileAsync("bash", [join(ROOT, FALLBACK, "check.sh"), "Mint.cfg"], {
           env: runEnv,
           encoding: "utf8",
         }),
@@ -346,23 +346,23 @@ describe("TLC scratch_root and -cleanup in both proof scripts", { timeout: 30_00
 });
 
 describe("a model check that passed before", { timeout: 60_000 }, () => {
-  const INVARIANTS = ".agents/skills/verify-invariants";
+  const INVARIANTS = "tools/proofs/verify-invariants";
   const MODEL = `${INVARIANTS}/tla/SearchSlots.tla`;
   const CONFIG = `${INVARIANTS}/tla/SearchSlots.cfg`;
   const PASSED = "Model checking completed. No error has been found.";
   const FINISHED = "Finished in 07s at (2026-12-25 00:45:18)";
-  const FALLBACK = ["SearchSnapshots.cfg", "Paths.cfg", "Mint.cfg", "Publication.cfg"];
+  const CONFIGS = ["SearchSnapshots.cfg", "Paths.cfg", "Mint.cfg", "Publication.cfg"];
 
-  /** Both skills in a repository of their own, with a Java that counts TLC runs and says what it's told. */
+  /** Both proof runners in a repository of their own, with a Java that counts TLC runs and says what it's told. */
   function checkout() {
     const repo = mkdtempSync(join(dir, "passes-"));
     const file = (path: string) => join(repo, path);
-    for (const skill of [SKILL, INVARIANTS])
+    for (const skill of [FALLBACK, INVARIANTS])
       cpSync(join(ROOT, skill), file(skill), { recursive: true });
     mkdirSync(file("src"), { recursive: true });
     writeFileSync(file("src/fact.ts"), "fact\n");
     writeFileSync(
-      file(`${SKILL}/code-facts.tsv`),
+      file(`${FALLBACK}/code-facts.tsv`),
       "# Part, file and code.\nPart\tsrc/fact.ts\tfact\n",
     );
     execFileSync("git", ["init", "-q", "--template=", repo], { env });
@@ -418,6 +418,42 @@ esac
     return { check, detail, edit, file, says, slots };
   }
 
+  it("rejects changed, missing and empty code facts without starting Java", () => {
+    const { check, file } = checkout();
+    const facts = () => check(FALLBACK, ["--facts"]);
+    expect(facts()).toMatchObject({
+      status: 0,
+      runs: 0,
+      versionRuns: 0,
+      stdout: expect.stringContaining("all match"),
+    });
+    writeFileSync(file("src/fact.ts"), "different");
+    for (const missing of [false, true]) {
+      if (missing) rmSync(file("src/fact.ts"));
+      expect(facts()).toMatchObject({
+        status: 2,
+        runs: 0,
+        versionRuns: 0,
+        stdout: expect.stringContaining("Part: src/fact.ts"),
+      });
+    }
+    for (const invalid of [
+      "",
+      "# empty\n",
+      "Part\tsrc/fact.ts\t ",
+      "Part\t../outside\tfact",
+      "Part\t/foo\tfact",
+    ]) {
+      writeFileSync(file(`${FALLBACK}/code-facts.tsv`), invalid);
+      expect(facts()).toMatchObject({
+        status: 3,
+        runs: 0,
+        versionRuns: 0,
+        stderr: expect.stringContaining("malformed"),
+      });
+    }
+  });
+
   it("runs again only once its model, config, TLC, flags or Java has changed", () => {
     const { edit, file, slots } = checkout();
     expect([slots(), slots()]).toEqual([1, 0]);
@@ -430,7 +466,7 @@ esac
     edit("tla2tools-1.7.4.jar");
     expect(slots()).toBe(1);
     expect(slots({ JAVA_SAYS: "22" })).toBe(1);
-    const passes = file(`${SKILL}/tlc-passes.sh`);
+    const passes = file(`${FALLBACK}/tlc-passes.sh`);
     const flagged = readFileSync(passes, "utf8").replace("-cleanup ", "-cleanup -deadlock ");
     writeFileSync(passes, flagged);
     expect([slots(), slots()], "a new TLC flag").toEqual([1, 0]);
@@ -445,8 +481,8 @@ esac
 
   it("is forgotten once a fresh run fails", () => {
     const { check, detail, says } = checkout();
-    for (const script of [SKILL, INVARIANTS]) {
-      const args = script === SKILL ? [] : ["tla/SearchSlots.cfg"];
+    for (const script of [FALLBACK, INVARIANTS]) {
+      const args = script === FALLBACK ? [] : ["tla/SearchSlots.cfg"];
       says(PASSED);
       const passed = check(script, args);
       expect(passed.status, detail(passed)).toBe(0);
@@ -462,11 +498,11 @@ esac
 
   it("is reused only for a pass, and says so with when it ran", () => {
     const { check, detail } = checkout();
-    const fresh = check(SKILL);
+    const fresh = check(FALLBACK);
     expect(fresh.status, detail(fresh)).toBe(0);
-    expect(fresh.runs, detail(fresh)).toBe(FALLBACK.length);
+    expect(fresh.runs, detail(fresh)).toBe(CONFIGS.length);
     expect(fresh.versionRuns, detail(fresh)).toBe(1);
-    const again = check(SKILL);
+    const again = check(FALLBACK);
     expect(again.status, detail(again)).toBe(0);
     expect(again.runs, detail(again)).toBe(0);
     expect(again.versionRuns, detail(again)).toBe(1);
@@ -483,7 +519,7 @@ esac
     const { check, detail, file, says } = checkout();
     says("Error: Invariant Safe is violated.");
     const targets = [
-      { script: SKILL, args: [] as string[], sharedLog: file("last-tlc-SearchSnapshots.out") },
+      { script: FALLBACK, args: [] as string[], sharedLog: file("last-tlc-SearchSnapshots.out") },
       {
         script: INVARIANTS,
         args: ["tla/SearchSlots.cfg"],

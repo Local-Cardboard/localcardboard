@@ -76,7 +76,7 @@ fn every_day_is_the_calendars() {
 }
 
 /// Random floats of every sign and exponent, against the standard library's shortest text.
-/// `.agents/skills/verify-invariants/smt/daemon-store.py` proves why `shortest` finds it.
+/// `tools/proofs/verify-invariants/smt/daemon-store.py` proves why `shortest` finds it.
 #[test]
 fn floats_of_every_size_are_written_as_display_does() {
     let each = if full() { 40_000 } else { 20 };

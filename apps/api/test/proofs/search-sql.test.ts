@@ -2,7 +2,7 @@
 // real condition runs on every row of a made-up table, and its answers are compared with the
 // law written out here. Each test's name gives its bounds, which LCB_PROOFS=full widens. The
 // laws for costs and orders of any size are in
-// .agents/skills/verify-invariants/smt/search-sql.py.
+// tools/proofs/verify-invariants/smt/search-sql.py.
 
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

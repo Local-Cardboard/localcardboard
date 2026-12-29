@@ -1,7 +1,7 @@
 //! Kani proofs of the suggester's edit distances (distance.rs), for every pair of words of
 //! a-z and 0-9 of the lengths each harness names and every budget. Kani checks overflow
 //! and row bounds too. Longer words rest on the induction in
-//! .agents/skills/verify-invariants/smt/suggest.py.
+//! tools/proofs/verify-invariants/smt/suggest.py.
 
 use super::*;
 

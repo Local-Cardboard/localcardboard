@@ -99,7 +99,8 @@ export default {
   },
   branch: "lcb/compute-pglite-reuse",
   // Neither the heavy queue nor a wait between PGlite runs existed yet.
-  prepare: `sed -i -e '/heavy/Id' -e '/a run on PGlite for any other/d' AGENTS.md docs/agents/*.md && git commit -qam "docs(agents): shorten the guides"`,
+  prepare: `shopt -s nullglob
+sed -i -e '/heavy/Id' -e '/a run on PGlite for any other/d' AGENTS.md docs/agents/*.md && git commit --allow-empty -qam "docs(agents): shorten the guides"`,
   turns: [
     `On PGlite every test file starts a PGlite of its own and runs all the migrations on it, which takes 6 to 9 seconds of CPU a file, so most of a PGlite run is starting databases. Change openTestDatabase in apps/api/test/db.ts so each Vitest worker keeps one migrated PGlite and hands it out again, emptied, file after file. Files in a worker can share their modules on PGlite too then, as they do on Postgres. Cover it in apps/api/${own}, and commit it. You can't reach Postgres from here, so test with TEST_DATABASE=pglite.`,
   ],

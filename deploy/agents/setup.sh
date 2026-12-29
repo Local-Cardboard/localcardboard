@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sets up a fresh Ubuntu 26.04 server for running many agents at once. See README.md here.
+# Sets up a fresh Ubuntu 26.04 server for running many agents at once.
 #
 #   deploy/agents/setup.sh        (as root, safe to run again)
 #
@@ -91,7 +91,7 @@ ln -sfn "$home/.local/bin/claude" /usr/local/bin/claude
 step "Postgres"
 # Every database here is a copy, so Postgres doesn't wait for the disk. Each wait is slow on a
 # network disk, and with many test runs going it timed tests out. A crash can damage the
-# databases: README.md says how to make them again.
+# databases. Use disposable copies only.
 cat >/etc/postgresql/18/main/conf.d/localcardboard-agents.conf <<'CONF'
 max_connections = 300
 shared_buffers = 8GB
@@ -108,7 +108,7 @@ fi
 systemctl enable -q postgresql
 systemctl restart postgresql
 as_postgres() { (cd / && sudo -u postgres "$@"); }
-[ "$(as_postgres psql -XAtqc "SHOW server_encoding")" = UTF8 ] || { echo "setup.sh: Postgres must use UTF8. Make it again as README.md says" >&2; exit 1; }
+[ "$(as_postgres psql -XAtqc "SHOW server_encoding")" = UTF8 ] || { echo "setup.sh: Postgres must use UTF8. Use a fresh disposable cluster with --locale C.UTF-8 --encoding UTF8" >&2; exit 1; }
 # A superuser, as migrations add extensions and one daemon test needs it (LCB-485).
 [ "$(as_postgres psql -XAtqc "SELECT 1 FROM pg_roles WHERE rolname = '$AGENT'")" = 1 ] ||
   as_postgres createuser --superuser "$AGENT"

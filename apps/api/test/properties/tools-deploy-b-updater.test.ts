@@ -390,8 +390,8 @@ describe.runIf(linux)("the dev updater", () => {
     ];
     const prose = [
       "README.md",
-      "docs/agents/shops.md",
-      ".agents/skills/linear/SKILL.md",
+      "docs/research/shops.md",
+      "SECURITY.md",
       "apps/web/app/style.css",
       "apps/web/public/logo.png",
     ];
@@ -481,7 +481,7 @@ describe.runIf(linux)("the dev updater", () => {
         times: 4,
         examples: [
           { steps: [edit("apps/web/app/style.css")], hold: "" },
-          { steps: [edit("README.md"), edit("docs/agents/shops.md"), all], hold: "" },
+          { steps: [edit("README.md"), edit("docs/research/shops.md"), all], hold: "" },
           { steps: [{ kind: "empty" }], hold: "" },
         ],
       },
@@ -522,10 +522,8 @@ describe.runIf(linux)("the dev updater", () => {
   }, 300_000);
 
   // The refusal once named no trees and no steps, and nothing let the release go out (LCB-474).
-  it("names the two trees that, entered into the guide's record step, release the change", async () => {
-    const guide = repoFile("docs/agents/local-dev.md");
-    const section = cut(guide, "**Record and release.**", "\n## ");
-    const recordStep = cut(section, "```bash\n", "\n```").slice("```bash\n".length);
+  it("names the two trees that, entered into the migration approval script, release the change", async () => {
+    const recordStep = `bash "${join(REPO, "deploy/dev/approve-migration.sh")}"`;
     const change = fc.record({
       schema: fc.stringMatching(/^[a-z]{1,8}$/),
       record: fc.constantFrom("missing", "swapped", "older"),
@@ -559,7 +557,7 @@ SH
         const message = held.out.split("\n").find((line) => line.startsWith("Dev update stopped:"));
         const ids = message?.match(/[0-9a-f]{40}/g);
         expect(ids, message).toHaveLength(2);
-        expect(message).toMatch(/docs\/agents\/local-dev\.md#release-a-database-change/);
+        expect(message).toMatch(/deploy\/dev\/approve-migration\.sh/);
 
         const released = await sandbox.run(recordStep, {}, ids!.map((id) => `${id}\n`).join(""));
         expect(released.status, released.out).toBe(0);

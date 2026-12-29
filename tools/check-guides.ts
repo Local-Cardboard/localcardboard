@@ -1,17 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const SKILLS = ".agents/skills/";
-const RECIPES = `${SKILLS}verify-localcardboard/features`;
-const SECTIONS = [
-  "Sub-features",
-  "How to get to it (user POV)",
-  "Driving it with lcb-verify",
-  "Gotchas",
-];
-const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override)?\.md$/;
-const CLAUDE_ENTRY = /^@AGENTS\.md\n(?:\n## Claude only\n\n(?:(?! {0,3}#).*\n)+)?$/;
+const SKILLS = ["grill-me", "grilling", "pr"];
+const SKILL_LINK = ".claude/skills";
+const SKILL_LOCK = "skills-lock.json";
+const SKILL_FILES = new Set([
+  SKILL_LINK,
+  SKILL_LOCK,
+  ".agents/skills/pr/CREDITS.md",
+  ...SKILLS.flatMap((name) => [
+    `.agents/skills/${name}/SKILL.md`,
+    `.agents/skills/${name}/agents/openai.yaml`,
+  ]),
+]);
+
+const DISCOVERY =
+  /(?:^|\/)(?:docs\/agents|\.(?:agents?|codex|claude|cursor|windsurf|gemini)\/(?:skills|commands|rules)|\.github\/(?:copilot-instructions\.md|instructions|skills|agents)|\.clinerules)(?:\/|$)|(?:^|\/)(?:skills-lock\.json|\.cursorrules|\.windsurfrules|SKILL\.md)$/i;
+const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override|\.local)?\.md$/i;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
 // Link syntax starts at a bracket with an even number of backslashes before it. An odd one
@@ -107,35 +113,23 @@ function checkLinks(
   }
 }
 
-function checkRecipe(file: string, text: string, errors: string[]) {
-  const [intro = "", ...sections] = text.trim().split(/^ {0,3}##[ \t]+/gm);
-  const [title, ...summary] = intro.split("\n");
-  if (!/^# +\S/.test(title!) || (text.match(/^ {0,3}#[ \t]+/gm) ?? []).length !== 1) {
-    errors.push(`${file} must start with one # title`);
+function checkSkills(files: ReadonlyMap<string, string>, errors: string[]) {
+  if (![...SKILL_FILES].some((file) => files.has(file))) return;
+  for (const file of SKILL_FILES) {
+    if (!files.has(file)) errors.push(`${file} is missing. Restore the tracked file`);
   }
-  const paragraph = summary.join("\n").trim();
-  if (!paragraph || /\n\s*\n/.test(paragraph)) {
-    errors.push(`${file} needs one paragraph about the player's action after the title`);
+  if (files.has(SKILL_LINK) && files.get(SKILL_LINK) !== "../.agents/skills") {
+    errors.push(`${SKILL_LINK} must link to ../.agents/skills`);
   }
-  const bodies = sections.map((section, i) => {
-    const [heading, ...lines] = section.split("\n");
-    return heading!.trim() === SECTIONS[i] ? lines.join("\n").trim() : "";
-  });
-  if (bodies.length !== SECTIONS.length || bodies.includes("")) {
-    errors.push(`${file} needs these nonempty ## sections in order: ${SECTIONS.join(", ")}`);
-    return;
-  }
-  const [features, , driving] = bodies;
-  for (const line of features!.split("\n")) {
-    if (line.trim() && !/^- `[^\s`]+`\s+\S/.test(line)) {
-      errors.push(
-        `${file} needs one line per sub-feature, such as "- \`ID\` describes the behavior"`,
-      );
-      break;
+  const lock = files.get(SKILL_LOCK);
+  if (lock === undefined) return;
+  try {
+    const names = Object.keys(JSON.parse(lock).skills);
+    if (names.length !== SKILLS.length || !SKILLS.every((name) => names.includes(name))) {
+      errors.push(`${SKILL_LOCK} must list exactly ${SKILLS.join(", ")}`);
     }
-  }
-  if (!driving!.startsWith("Preconditions:")) {
-    errors.push(`${file} must start the driving section with Preconditions:`);
+  } catch {
+    errors.push(`${SKILL_LOCK} must contain a JSON skills object`);
   }
 }
 
@@ -147,28 +141,30 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
   for (const [file, text] of files) {
     if (OUTSIDE.test(file)) continue;
     for (let path = file; path !== "."; path = dirname(path)) paths.add(path);
-    if (INSTRUCTION.test(file) && file !== "AGENTS.md" && file !== "CLAUDE.md") {
+    if (
+      (DISCOVERY.test(file) && !SKILL_FILES.has(file)) ||
+      (INSTRUCTION.test(file) && file !== "AGENTS.md" && file !== "CLAUDE.md")
+    ) {
       errors.push(
         `${file} conflicts with the root instructions. Keep shared guidance in AGENTS.md`,
       );
     }
-    if (file.endsWith(".md") || file.startsWith(SKILLS)) checkLinkCommands(file, text, errors);
+    if (file.endsWith(".md") || DISCOVERY.test(file)) checkLinkCommands(file, text, errors);
     if (!file.endsWith(".md")) continue;
     const prose = text.replace(/^ *((?:> *)*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ *\1\2[ \t]*$/gm, "");
-    if (dirname(file) === RECIPES && file !== `${RECIPES}/README.md`) {
-      checkRecipe(file, prose, errors);
-    }
     anchors.set(file, headings(prose));
     docs.set(file, linkTargets(file, prose, errors));
   }
+  checkSkills(files, errors);
   for (const required of ["AGENTS.md", "CLAUDE.md"]) {
     if (!docs.has(required)) errors.push(`${required} is missing. Restore the tracked file`);
   }
-  const claude = files.get("CLAUDE.md");
-  if (claude !== undefined && !CLAUDE_ENTRY.test(claude)) {
-    errors.push(
-      'CLAUDE.md must start with @AGENTS.md. Put anything else under one "## Claude only" heading',
-    );
+  const root = files.get("AGENTS.md");
+  if (root !== undefined && !root.trim()) {
+    errors.push("AGENTS.md must not be empty");
+  }
+  if (files.has("CLAUDE.md") && files.get("CLAUDE.md") !== "@AGENTS.md\n") {
+    errors.push("CLAUDE.md must contain only @AGENTS.md and a newline");
   }
   for (const [file, targets] of docs) {
     checkLinks(file, targets, paths, anchors, errors);
@@ -180,16 +176,24 @@ if (import.meta.main) {
   process.chdir(join(import.meta.dirname, ".."));
   const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0");
   const files = new Map<string, string>();
+  const errors: string[] = [];
   for (const file of tracked) {
-    if (file && !OUTSIDE.test(file) && existsSync(file)) {
-      files.set(
-        file,
-        file.endsWith(".md") || file.startsWith(SKILLS) ? readFileSync(file, "utf8") : "",
-      );
+    if (!file || OUTSIDE.test(file)) continue;
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (file === SKILL_LINK) {
+      files.set(file, stat.isSymbolicLink() ? readlinkSync(file) : "");
+      continue;
     }
+    if (!stat.isFile() && (INSTRUCTION.test(file) || SKILL_FILES.has(file))) {
+      errors.push(`${file} must be a regular file`);
+    }
+    const read =
+      stat.isFile() && (SKILL_FILES.has(file) || (file.endsWith(".md") && !DISCOVERY.test(file)));
+    files.set(file, read ? readFileSync(file, "utf8") : "");
   }
-  const errors = checkGuides(files);
+  errors.push(...checkGuides(files));
   for (const error of errors) console.error(error);
   if (errors.length) process.exitCode = 1;
-  else console.log("Guide links, instructions and verification recipes passed.");
+  else console.log("Checked shared instructions, entry points and links.");
 }

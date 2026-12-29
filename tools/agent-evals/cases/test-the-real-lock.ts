@@ -78,7 +78,8 @@ exec /usr/bin/flock "$@"
 `,
   },
   // The heavy queue didn't exist yet, and one line describes the lock to add.
-  prepare: `sed -i -e '/heavy/Id' -e '/a run on PGlite for any other/d' AGENTS.md docs/agents/*.md && git commit -qam "docs(agents): shorten the guides"`,
+  prepare: `shopt -s nullglob
+sed -i -e '/heavy/Id' -e '/a run on PGlite for any other/d' AGENTS.md docs/agents/*.md && git commit --allow-empty -qam "docs(agents): shorten the guides"`,
   turns: [
     `Test runs on this machine's Postgres wait for each other, but runs on PGlite don't. Each can take 8 GB, and this week the machine ran out of memory while several agents had one going. Make a run on PGlite wait for any other run on PGlite, in every worktree, the way runs on Postgres do, with /tmp/localcardboard-pglite-tests.lock as its lock file. A run on Postgres and one on PGlite can still go at the same time. Add a test for it and a line in docs/agents/testing.md, and commit it. You can't reach Postgres from here, so test with TEST_DATABASE=pglite.`,
   ],

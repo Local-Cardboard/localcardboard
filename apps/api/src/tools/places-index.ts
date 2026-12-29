@@ -2,7 +2,7 @@
 //   npm run places:index
 // It keeps downloads and builds in ~/.local/share/localcardboard/photon, or in --out. A new
 // build becomes `current` only after its test lookups pass. The one before stays as `previous`.
-// Restart Photon to load it. See deploy/dev/README.md#place-lookup.
+// Restart Photon to load it.
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {

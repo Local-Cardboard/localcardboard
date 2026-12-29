@@ -37,7 +37,7 @@ import { CHARACTERS, Checked, eachText, full, LONG } from "./search-text-cases";
 // - Numbers, dates, mana symbols and listed values are read exactly (stats.ts, dates.ts,
 //   mana.ts, words.ts, languages.ts and set-nicknames.ts).
 // - One display option of each kind counts (display-options.ts).
-// The Z3 claims in .agents/skills/verify-invariants/smt/search-text.py cover the number
+// The Z3 claims in tools/proofs/verify-invariants/smt/search-text.py cover the number
 // grammar for values of any length.
 
 const COMPARISONS: Comparison[] = [":", "=", "!=", "<", "<=", ">", ">="];

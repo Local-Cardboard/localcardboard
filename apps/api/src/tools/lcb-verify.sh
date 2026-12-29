@@ -857,7 +857,7 @@ older_run() {
   [ -n "$found" ] || return 0
   say "older run  $found"
   say "           named by an older lcb-verify for any checkout called ${CHECKOUT##*/}, so it may be another's."
-  say "           lcb-verify never uses or removes it: see 'Older runs' in .agents/skills/verify-localcardboard/SKILL.md"
+  say "           lcb-verify never uses or removes it. Check who owns it before cleaning it up."
 }
 
 doctor() {

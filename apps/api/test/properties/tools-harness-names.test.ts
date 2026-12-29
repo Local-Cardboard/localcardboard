@@ -201,9 +201,13 @@ const settings = fc.record(
 
 describe("the database a run picks", () => {
   // With no DATABASE_URL a run used PGlite even beside a Postgres, and skipped 14 tests (#493).
-  it("is the given one, else PGlite only when asked for or with no socket, else a local one of its own", () => {
+  it("uses one database and refuses conflicting choices", () => {
     fc.assert(
       fc.property(settings, folder, fc.boolean(), (env, root, socket) => {
+        if (env.DATABASE_URL && env.TEST_DATABASE === "pglite") {
+          expect(() => chooseTestDatabase(env, root, socket)).toThrow("Unset DATABASE_URL");
+          return;
+        }
         const choice = chooseTestDatabase(env, root, socket);
         if (env.DATABASE_URL) {
           expect(choice).toEqual({ kind: "given", url: env.DATABASE_URL });

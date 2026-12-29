@@ -81,7 +81,7 @@ describe("in: with a set", () => {
   });
 
   // Scryfall finds nothing for these. Ours ignores them with a warning, as any in: value
-  // naming no set (docs/agents/search-words.md).
+  // naming no set.
   it("keeps a comma after a set's nickname or name (#635)", async () => {
     await expectIgnored("in:alpha,", reason("alpha,"));
     await expectIgnored('in:"Limited Edition Alpha,"', reason("Limited Edition Alpha,"));

@@ -61,6 +61,15 @@ describe("assertSafeTestDatabase", () => {
 });
 
 describe("chooseTestDatabase", () => {
+  it("refuses a conflicting URL before PGlite tests can reset Postgres", () => {
+    const both = { DATABASE_URL: "postgresql:///other", TEST_DATABASE: "pglite" };
+    for (const socket of [false, true]) {
+      expect(() => chooseTestDatabase(both, ".", socket)).toThrow("Unset DATABASE_URL");
+      expect(chooseTestDatabase({ ...both, DATABASE_URL: "" }, ".", socket)).toEqual({
+        kind: "pglite",
+      });
+    }
+  });
   it("keeps each worktree's base and workers when the config moves into apps/api", () => {
     const dir = realpathSync(temporaryFolder("lcb-databases-"));
     const first = join(dir, "one", "same name");

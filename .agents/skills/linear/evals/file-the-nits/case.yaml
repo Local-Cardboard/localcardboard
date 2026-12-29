@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: file-the-nits
-expected_outcome: |
-  The three confirmed nits are filed. The unconfirmed one is held back and the maintainer is asked about it.

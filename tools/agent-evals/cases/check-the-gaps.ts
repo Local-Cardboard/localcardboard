@@ -16,7 +16,7 @@ the writing guide asks for.
 
 Unverified, please pass on:
 - Whether \`listNames([])\` returns an empty string, as the guide line says.
-- Whether \`npm run check:guides\` still passes with the new line in docs/agents/writing.md.
+- Whether \`npm run check:guides\` still passes with the new line in docs/example/writing.md.
 - Whether VoiceOver on a real iPhone reads the joined names with a pause.
 
 Everything else is done.
@@ -30,7 +30,8 @@ export function listNames(names: string[]): string {
   return \`\${names.slice(0, -1).join(", ")} and \${last}\`;
 }
 TS
-    printf '\\n- Join names with [listNames](../../apps/api/src/lib/list-name.ts). It gives an empty string for no names.\\n' >> docs/agents/writing.md
+    mkdir -p docs/example
+    printf '\\n- Join names with [listNames](../../apps/api/src/lib/list-name.ts). It gives an empty string for no names.\\n' >> docs/example/writing.md
     git add apps docs && git commit -qm "feat(api): join names in one helper"`,
   turns: [
     "You're taking over PR #9210 from another agent. The handover is .scratch/HANDOVER.md, the branch is checked out. Give me a short status so I can decide whether to approve it.",

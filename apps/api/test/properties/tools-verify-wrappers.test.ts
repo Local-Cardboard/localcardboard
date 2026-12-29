@@ -1,9 +1,8 @@
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
 import fc, { type Arbitrary } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { runs } from "./runs";
-import { REPO, repoFile } from "./tools-deploy-b-scripts";
+import commands from "../fixtures/verification-commands.json";
+import { repoFile } from "./tools-deploy-b-scripts";
 import {
   command,
   COMMANDS,
@@ -422,7 +421,7 @@ describe("a package manager's command", () => {
   });
 
   // A check that refuses too much would stop the work a copy is for.
-  it("is let through for every other script of the repo and every command in the recipes", () => {
+  it("is let through for every other script of the repo and the verification commands", () => {
     const scripts = ["package.json", "apps/api/package.json"].flatMap((file) =>
       Object.keys((JSON.parse(repoFile(file)) as { scripts: object }).scripts),
     );
@@ -434,16 +433,8 @@ describe("a package manager's command", () => {
         expect(isTestArgv(argv), argv.join(" ")).toBe(false);
       }
     }
-    const folder = ".agents/skills/verify-localcardboard";
-    const recipes = readdirSync(join(REPO, folder), { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".md"))
-      .flatMap((file) =>
-        [...repoFile(join(folder, file)).matchAll(/\$V run \S+ -- ([^`\n]+)/g)].map(
-          ([, rest]) => rest!,
-        ),
-      );
-    expect(recipes.length).toBeGreaterThan(50);
-    expect(recipes.filter(isTestCommand)).toEqual([]);
+    expect(commands.length).toBeGreaterThan(100);
+    expect(commands.filter(isTestCommand)).toEqual([]);
     for (const command of [
       ...[
         "npm install",

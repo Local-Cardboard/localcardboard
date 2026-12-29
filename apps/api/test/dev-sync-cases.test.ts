@@ -14,16 +14,20 @@ const CASES = [
   ],
   ["releases a database change only from the build that was tried on it", "another-build"],
   ["migrates only to what main has once it holds the lock", "migrate-after-wait"],
-  ["runs none of the guide's steps while an update is unfinished", "unfinished-update"],
-  ["records no check if an update starts while the guide waits for the IDs", "record-after-wait"],
+  ["runs none of the rollout steps while an update is unfinished", "unfinished-update"],
+  ["records no check if an update starts while an operator waits for the IDs", "record-after-wait"],
+  [
+    "refuses a running timer, changed checkout or wrong build before rotating links",
+    "unsafe-rollback",
+  ],
   ["lets no manual rollback start during an update", "rollback-beside-run"],
   ["keeps a checked release live when a folder is in a record's place", "folder-as-record"],
   ["releases the fix for a running release that a killed update left on hold", "broken-on-hold"],
 ] as const;
 
-// The guide's steps for an operator (docs/agents/local-dev.md) beside the updater.
+// The rollout scripts in deploy/dev beside the updater.
 // Run all cases in one invocation so the shared sandbox snapshot is built once and restored per case.
-describe.runIf(linux)("operator guide cases beside the updater", () => {
+describe.runIf(linux)("operator cases beside the updater", () => {
   const outcomes = new Map<string, string>();
   let output = "";
   let exitError: Error | undefined;

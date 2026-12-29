@@ -368,7 +368,7 @@ describe("the live units", () => {
     }
   });
 
-  // Every copy that a script or a guide makes with deploy/check/live-unit.sh.
+  // Every copy that a script makes with deploy/check/live-unit.sh.
   it("lend a rehearsal copy none of their secrets, folders, sockets or addresses", () => {
     const starter = readFileSync("../../deploy/check/live-unit.sh", "utf8");
     const [, dropped] = starter.match(/printf '%s=\\n' (.*)/)!;
@@ -379,7 +379,7 @@ describe("the live units", () => {
     expect(always.map(([key]) => key)).toEqual(
       expect.arrayContaining(["User", "WorkingDirectory", "EnvironmentFile"]),
     );
-    const texts = globSync("../../{deploy,docs,.agents}/**/*.{sh,md}").toSorted();
+    const texts = globSync("../../deploy/**/*.sh").toSorted();
     const copies = texts.flatMap((maker) => {
       const text = readFileSync(maker, "utf8");
       const made = /live[-_]unit(?:\.sh)?"? (lcb-[\w-]+@?) .*<<'?UNIT'?\n([\s\S]*?)\nUNIT\n/g;

@@ -5,7 +5,7 @@
 //! in apps/api/src/db/schema.ts let in). Otherwise every price below `$1,000`, those around
 //! each power of ten and the top edge, plus a spread of 100,000 across the range. Collector
 //! numbers are 280,000 random pairs, beside the proof for all of them in
-//! .agents/skills/verify-invariants/smt/schema.py.
+//! tools/proofs/verify-invariants/smt/schema.py.
 //! Stands for `cents` and `number` (src/db.rs), `p_collector_value`
 //! (src/builder/printings.rs) and `ExactNumber` (src/query/decimal.rs).
 //! Run: `LCB_PROOFS=full cargo test --release --lib db::proofs`.

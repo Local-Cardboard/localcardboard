@@ -106,6 +106,7 @@ cat >bin/systemctl <<'SH'
 set -e
 case $* in
   '--user is-active --quiet lcb-dev-upgrade.path') exit 0 ;;
+  '--user show lcb-dev-sync.timer -p ActiveState --value') echo "${TIMER_ACTIVE:-inactive}" ;;
   '--user is-enabled --quiet lcb-searchd.service') [ -f "$HOME/search-on" ] ;;
   *MainPID*) echo 123 ;;
   *WorkingDirectory*) echo "$HOME/.local/share/localcardboard/dev/current" ;;
@@ -497,7 +498,7 @@ echo "$from" >applied
 echo added >api/apps/api/drizzle/table
 commit migration
 to=$(git -C api rev-parse HEAD:apps/api/drizzle)
-held="database changes need a separate rollout, from $from to $to. See docs/agents/local-dev.md#release-a-database-change"
+held="database changes need a separate rollout, from $from to $to. See deploy/dev/trial.sh, deploy/dev/migrate.sh and deploy/dev/approve-migration.sh"
 count=$(wc -l <builds)
 refuse "$held"
 check_alert failure
@@ -520,7 +521,7 @@ rm "$root/contract-checked"
 echo "$from $to" >"$root/migration-checked"
 echo "$from" >applied
 switches=$(wc -l <restarts)
-refuse 'the drift check failed for a release with database changes.*#release-a-database-change'
+refuse 'the drift check failed for a release with database changes.*deploy/dev/migrate\.sh'
 grep -q 'Migrations: STALE' log
 [[ -f $root/migration-checked && ! -e $root/failed && ! -L $root/staged ]]
 echo "$to" >applied
@@ -686,10 +687,8 @@ if runs skips; then
 active=$(realpath -e "$root/current")
 served=$(git -C "$active" rev-parse HEAD)
 count=$(wc -l <builds)
-for file in README.md AGENTS.md CLAUDE.md GLOSSARY.md deploy/dev/README.md docs/architecture.md \
-  docs/agents/local-dev.md docs/research/Notes_1.md .agents/skills/verify-localcardboard/SKILL.md \
-  .agents/skills/verify-search-fallback/SKILL.md .agents/skills/verify-localcardboard/features/search.md \
-  .agents/skills/linear/SKILL.md .agents/skills/linear/agents/openai.yaml; do
+for file in README.md SECURITY.md AGENTS.md CLAUDE.md GLOSSARY.md docs/architecture.md docs/research/Notes_1.md \
+  .agents/skills/grill-me/SKILL.md .agents/skills/grilling/agents/openai.yaml .agents/skills/pr/CREDITS.md; do
   mkdir -p "api/$(dirname "$file")"
   echo prose >"api/$file"
 done
@@ -735,7 +734,7 @@ deploy_once
 
 for file in bun.lock apps/web/package.json tsconfig.json apps/web/unknown packages/contracts/index.ts \
   docs/api/README.md docs/api/card-trip.ts docs/agents/nested/unknown.md docs/research/run.sh unknown.md \
-  .agents/skills/linear/unknown.md .agents/skills/linear/check.sh; do
+  docs/agents/local-dev.md .agents/skills/linear/SKILL.md .agents/skills/linear/check.sh .agents/skills/pr/check.sh; do
   mkdir -p "api/$(dirname "$file")"
   echo changed >"api/$file"
   commit "$file"
