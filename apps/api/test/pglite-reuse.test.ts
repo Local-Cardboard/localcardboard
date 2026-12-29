@@ -175,6 +175,26 @@ describe.skipIf(hasRealPostgres)("PGlite worker reuse", { timeout: 90_000 }, () 
     }
   });
 
+  it("keeps Postgres's timeouts off a test's fake clock, even one that runs out during it", async () => {
+    const database = await openTestDatabase();
+    const limit = (ms: number) =>
+      database.rows(sql`SELECT set_config('statement_timeout', ${String(ms)}, false)`);
+    try {
+      await limit(100);
+      const { promise: ranOut, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 200);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await limit(60_000);
+      await database.rows(sql`SELECT 1`);
+      expect(vi.getTimerCount()).toBe(0);
+      await ranOut;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      await database.close();
+    }
+  });
+
   it("saves a migrated snapshot, boots subsequent instances from it, and recovers from a corrupt file", async () => {
     const snapshotDir = temporaryFolder("lcb-pglite-snap-");
     vi.stubEnv("LCB_PGLITE_SNAPSHOT_DIR", snapshotDir);
