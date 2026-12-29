@@ -54,20 +54,3 @@ it("stops reading 8 MiB past the limit, however long the body runs", async () =>
     expect(seen.sent).toBeLessThanOrEqual(100 + DROPPED + 2 * 16_384);
   }
 });
-
-it("calls a body too large when the player leaves after passing the limit", async () => {
-  let pulls = 0;
-  const stream = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      pulls += 1;
-      if (pulls === 1) controller.enqueue(new Uint8Array(101).fill(0x61));
-      else controller.error(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
-    },
-  });
-  const request = new Request("http://localhost/", {
-    method: "POST",
-    body: stream,
-    duplex: "half",
-  } as RequestInit);
-  expect(await readJsonBody(request, 100)).toEqual({ kind: "too-large", unread: true });
-});

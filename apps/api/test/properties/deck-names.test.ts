@@ -6,6 +6,7 @@ import type { Db } from "@/db/query";
 import { findWrittenCards, writtenCards, type WrittenCard } from "@/db/written-cards";
 import type { DeckEntry } from "@/lib/deck/deck-list";
 import { openTestDatabase, resetScryfall, type TestDatabase } from "../db";
+import { entry } from "../fixtures";
 import { syntheticId } from "../scryfall-fixtures";
 import {
   criteriaLines,
@@ -25,7 +26,6 @@ import { rolledBack, stepsOf, type PlanNode } from "./shops-stock-helpers";
 vi.setConfig({ testTimeout: TIME_TO_SHRINK });
 
 type Written = Partial<DeckEntry> & { name: string };
-const entry = (written: Written): DeckEntry => ({ section: "main", quantity: 1, ...written });
 
 const shock = searchLine("Shock");
 const dracula = readFileSync("test/fixtures/face-flavor-name.jsonl", "utf8").trim();

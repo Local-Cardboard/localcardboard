@@ -62,6 +62,7 @@ export interface PlanNode {
   "Relation Name"?: string;
   "CTE Name"?: string;
   "Index Name"?: string;
+  "Function Name"?: string;
   Filter?: string;
   "Actual Rows": number;
   "Actual Loops": number;

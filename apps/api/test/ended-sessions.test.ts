@@ -13,11 +13,9 @@ import { GET as search } from "@/app/api/search/route";
 import { GET as setSymbol } from "@/app/api/set-symbols/[file]/route";
 import { GET as shops } from "@/app/api/shops/route";
 import { GET as suggest } from "@/app/api/suggest/route";
-import { refreshCardNames } from "@/db/card-names";
 import { closeDbs, getDb, type PoolName } from "@/db/client";
 import { readsBefore, rows } from "@/db/query";
 import { closeSearchDaemons } from "@/db/search/daemon-client";
-import { loadShops } from "@/db/shops";
 import { getDatabaseUrl } from "@/lib/env";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
@@ -27,16 +25,10 @@ import { answerHealth } from "@/lib/health/health-endpoint";
 import { createHealth } from "@/lib/health/index";
 import { postgresCheck } from "@/lib/health/postgres";
 import { resetMoxfieldGate } from "@/lib/moxfield/gate";
-import {
-  hasRealPostgres,
-  openTestDatabase,
-  resetScryfall,
-  resetShops,
-  type TestDatabase,
-} from "./db";
+import { hasRealPostgres, openTestDatabase, type TestDatabase } from "./db";
 import { DECK_LINK, moxfieldDeck, startMoxfieldStandIn } from "./moxfield-stand-in";
 import { TABLES_REPLY, withSilentDaemon } from "./search-daemon-fixture";
-import { loadPrintings, loadStock, printingId, searchLines, testShops } from "./search-fixtures";
+import { loadShopsWithStock, printingId } from "./search-fixtures";
 
 const BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const BOLT = printingId("Lightning Bolt", "lea");
@@ -51,16 +43,7 @@ let database: TestDatabase;
 beforeAll(async () => {
   if (!hasRealPostgres) return;
   database = await openTestDatabase();
-  await resetShops(database);
-  await resetScryfall(database);
-  const listed = testShops.map((shop) => ({
-    ...shop,
-    website: `https://${shop.slug}.example/`,
-  }));
-  await loadShops(database.db, listed);
-  await loadPrintings(database, searchLines);
-  await refreshCardNames(database.db);
-  await loadStock(database, [{ shop: "test-downtown", scryfallId: BOLT, shopPrice: "2.50" }]);
+  await loadShopsWithStock(database, "2.50");
   await database.rows(
     sql`INSERT INTO set_symbol (name, svg) VALUES ('ended', '<svg xmlns="http://www.w3.org/2000/svg"/>')`,
   );

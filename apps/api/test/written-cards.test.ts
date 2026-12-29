@@ -12,6 +12,7 @@ import {
   watchDatabaseWrites,
   type WatchedDatabase,
 } from "./db";
+import { entry } from "./fixtures";
 import { ids, line as fixtureLine, syntheticId } from "./scryfall-fixtures";
 import {
   criteriaLines,
@@ -125,12 +126,6 @@ beforeEach(() => writes.loadUnlessHeld(load));
 
 afterAll(async () => {
   await database.close();
-});
-
-const entry = (written: Partial<DeckEntry> & { name: string }): DeckEntry => ({
-  section: "main",
-  quantity: 1,
-  ...written,
 });
 
 async function found(written: Partial<DeckEntry> & { name: string }) {

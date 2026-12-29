@@ -20,6 +20,7 @@ import {
   loadStock,
   printingId,
   searchLines,
+  stockLine,
   tagId,
   testShops,
   testTags,
@@ -146,16 +147,7 @@ describe.runIf(hasRealPostgres)("npm run search", { timeout: 30_000 }, () => {
         shop: "test-midtown",
         source: "made-up",
         arrivedAt: new Date(),
-        lines: [
-          {
-            scryfallId: printingId("Shock"),
-            finish: "nonfoil",
-            condition: "near_mint",
-            lang: "en",
-            quantity: 1,
-            shopPrice: "0.35",
-          },
-        ],
+        lines: [stockLine(printingId("Shock"), { shopPrice: "0.35" })],
       });
       const args = ["--place", "36.154,-95.9928", "--miles", "10", "shock"];
       await runSearchCommand(args, {

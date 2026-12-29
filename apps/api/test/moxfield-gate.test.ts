@@ -281,10 +281,7 @@ it("reserves nothing when Postgres answers the reservation after its caller stop
 describe.runIf(hasRealPostgres)("a claim on the pacing row", () => {
   it("ends at its time limit while another session holds the row, and then reserves nothing", async () => {
     await database.rows(sql`INSERT INTO moxfield_pace (id) VALUES (1)`);
-    const [found] = await database.rows<{ name: string }>(sql`SELECT current_database() AS name`);
-    const url = new URL(process.env.DATABASE_URL!);
-    url.pathname = `/${found!.name}`;
-    const client = postgres(url.href, { max: 1, onnotice: () => {} });
+    const client = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
     const claim = (ms: number) => claimMoxfieldSlot(drizzle({ client }), performance.now() + ms);
     try {
       await client`SELECT 1`;

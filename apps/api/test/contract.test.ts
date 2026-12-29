@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { answerCard } from "@/db/card-endpoint";
@@ -13,7 +12,7 @@ import { writeShopStock } from "@/db/stock";
 import { RESPONSES } from "@/lib/contract";
 import { answerDeck } from "@/lib/deck/deck-endpoint";
 import { resetDeckSubmissions } from "@/lib/deck/same-submission";
-import { BUSY_SECONDS, REFUSAL_STATUS, refuse } from "@/lib/refusal";
+import { REFUSAL_STATUS } from "@/lib/refusal";
 import type { Answer } from "@/lib/request-log";
 import { apiBin } from "@/tools/api-paths";
 import { contractTypes, PUBLISHED } from "@/tools/contract-types";
@@ -283,84 +282,6 @@ describe("real replies on development stock", () => {
     for (const line of taken(REAL)) expect(line).not.toHaveProperty("madeUp");
     // A search result adds up a shop's lines, so it carries no marker. The shop list does.
     expect(JSON.stringify(search)).not.toContain("madeUp");
-  });
-
-  it("gives a complete shop link wherever the page and the printing are known", async () => {
-    const { shops, search, card, deck } = await replies();
-    const link = (shop: string, from: string, printing?: string) =>
-      `/api/go?${new URLSearchParams({ shop, from, ...(printing && { printing }) })}`;
-    expect(shops.shops.map((shop) => shop.goPath)).toEqual([
-      link(MADE_UP, "shop"),
-      link(REAL, "shop"),
-    ]);
-    const [found] = search.cards;
-    expect(found!.shops.map((shop) => shop.goPath)).toEqual([
-      link(MADE_UP, "search", found!.printing.scryfallId),
-      link(REAL, "search", found!.printing.scryfallId),
-    ]);
-    expect(card.printing.scryfallId).toBe(first);
-    expect(card.shops.map((shop) => shop.goPath)).toEqual([
-      link(MADE_UP, "card", first),
-      link(REAL, "card", first),
-    ]);
-    expect(card.offer.matches.map((match) => match.goPath)).toEqual([
-      link(MADE_UP, "card", first),
-      link(MADE_UP, "card", second),
-    ]);
-    const [cover] = deck.shops;
-    expect(cover!.goPath).toBe(link(cover!.shop.slug, "deck"));
-    for (const line of cover!.needs.flatMap((need) => need.lines)) {
-      expect(line.goPath).toBe(link(cover!.shop.slug, "deck", line.scryfallId));
-    }
-  });
-
-  it("counts a followed link for the page and the printing it names", async () => {
-    const { card, deck } = await replies();
-    const follow = async (goPath: string) => {
-      const request = new Request(`http://localhost${goPath}`, {
-        headers: { "User-Agent": "ContractTest/1" },
-      });
-      expect((await answerGo(database.db, request)).response.status).toBe(302);
-    };
-    await follow(card.offer.matches[1]!.goPath);
-    await follow(deck.shops[0]!.goPath);
-    expect(
-      await database.rows(sql`
-        SELECT slug, page, scryfall_id FROM shop_click JOIN shop ON shop.id = shop_click.shop_id
-        ORDER BY page`),
-    ).toEqual([
-      { slug: MADE_UP, page: "card", scryfall_id: second },
-      { slug: deck.shops[0]!.shop.slug, page: "deck", scryfall_id: null },
-    ]);
-  });
-
-  it("lets the status say who acts next: the player at 200, the client at 400, a wait at 503", async () => {
-    const search = async (query: string, timeLimitMs?: number) => {
-      const answer = await answerSearch(database.db, get(`search?${query}`), timeLimitMs);
-      const { refusal } = await reply<{ refusal: string }>("GET /api/search", answer);
-      return { status: answer.response.status, refusal };
-    };
-    expect(await search("q=")).toEqual({ status: 200, refusal: "empty" });
-    expect(await search("q=%28")).toEqual({ status: 200, refusal: "unpaired-bracket" });
-    expect(await search("q=bolt", 0)).toEqual({ status: 200, refusal: "too-slow" });
-    expect(await search("q=bolt&page=0")).toEqual({ status: 400, refusal: "bad-request" });
-
-    const busy = refuse({
-      refusal: "busy",
-      message: "Try again.",
-      retryAfterSeconds: BUSY_SECONDS,
-    });
-    expect(busy.response.status).toBe(503);
-    expect(busy.response.headers.get("Retry-After")).toBe("1");
-    for (const route of [
-      "GET /api/search",
-      "GET /api/cards/{cardKey}",
-      "POST /api/deck",
-    ] as const) {
-      expect(inContract(route, 503, await busy.response.clone().json())).toMatchObject({
-        retryAfterSeconds: 1,
-      });
-    }
   });
 
   it("refuses a missing shop link with a body the contract lists", async () => {

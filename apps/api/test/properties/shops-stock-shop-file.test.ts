@@ -151,6 +151,8 @@ describe("a shop file", () => {
         examples: [
           ["website", "\ud83c\t\udfb2", 0, { text: "2026-11-01", real: true }, false],
           ["name", "\ud83c\t\udfb2", 0, { text: "2026-11-01", real: true }, false],
+          ["weeklyEvents.1.name", "\u{1F409}", -0, { text: "2028-02-29", real: true }, false],
+          ["name", "\u{1F409}", 2 ** 31 - 1, { text: "0001-01-01", real: true }, false],
         ],
       },
     );

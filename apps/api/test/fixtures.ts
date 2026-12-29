@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { DeckEntry, DeckList } from "@/lib/deck/deck-list";
 import type { ShopEntry } from "@/lib/shop-file";
 
 // Four decimal places keep the latitude distinct from seconds in a request log.
@@ -27,3 +28,16 @@ export function testShop(slug: string, overrides: Partial<ShopEntry> = {}): Shop
     ...overrides,
   };
 }
+
+// An entry of a deck list, one copy in the main deck unless `written` says otherwise.
+export const entry = (written: Partial<DeckEntry> & { name: string }): DeckEntry => ({
+  section: "main",
+  quantity: 1,
+  ...written,
+});
+
+export const deckOf = (entries: DeckEntry[]): DeckList => ({
+  source: { kind: "paste" },
+  entries,
+  leftOut: [],
+});

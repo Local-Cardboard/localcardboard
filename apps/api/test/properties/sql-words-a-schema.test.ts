@@ -13,7 +13,7 @@ import { dayAfter } from "../import-helpers";
 import { fakeScryfall, syntheticId } from "../scryfall-fixtures";
 import { setListLines } from "../search-fixtures";
 import { runs } from "./runs";
-import { rolledBack } from "./shops-stock-helpers";
+import { rolledBack, rowsRead, stepsOf } from "./shops-stock-helpers";
 import { madeUp } from "./sql-words-a-cards";
 
 // What the database itself keeps true of its rows, whatever is written to them: its checks,
@@ -302,15 +302,6 @@ describe("the index of whole names", () => {
   });
 });
 
-interface Plan {
-  "Node Type": string;
-  "Index Name"?: string;
-  "Actual Rows"?: number;
-  "Rows Removed by Index Recheck"?: number;
-  "Rows Removed by Filter"?: number;
-  Plans?: Plan[];
-}
-
 describe("an exact name of one or two letters", () => {
   it("reads only the flavour names that begin and end with it (LOC-156)", async () => {
     const word = fc.string({
@@ -336,13 +327,6 @@ describe("an exact name of one or two letters", () => {
       maxLength: 2,
     });
     const reads = <T>(query: (tx: Db) => Promise<T>) => query(database.db);
-    // What the index gives, but for printings taken back, which stay in it until a vacuum.
-    const rowsRead = (plan: Plan): number =>
-      (plan["Node Type"] === "Bitmap Heap Scan"
-        ? plan["Actual Rows"]! +
-          (plan["Rows Removed by Index Recheck"] ?? 0) +
-          (plan["Rows Removed by Filter"] ?? 0)
-        : 0) + (plan.Plans ?? []).reduce((total, inner) => total + rowsRead(inner), 0);
     await fc.assert(
       fc.asyncProperty(flavorNames, typed, async (names, name) => {
         const prepared = await prepareSqlSearch(reads, `!${name}`, {
@@ -350,7 +334,7 @@ describe("an exact name of one or two letters", () => {
           area: undefined,
         });
         if (!prepared.ok) throw new Error(prepared.message);
-        const plan = await rolledBack(database.db, async (tx) => {
+        const steps = await rolledBack(database.db, async (tx) => {
           await store(
             tx,
             names.map((flavor_name, n) => madeUp(n, { flavor_name })),
@@ -358,13 +342,9 @@ describe("an exact name of one or two letters", () => {
           // Among so few printings Postgres would read them all, or all with a flavour name.
           await tx.execute(sql`SET LOCAL enable_seqscan = off`);
           await tx.execute(sql`DROP INDEX card_printing_present_fields_idx`);
-          const [explained] = await rows<{ "QUERY PLAN": [{ Plan: Plan }] }>(
-            tx,
-            sql`EXPLAIN (ANALYZE, FORMAT JSON) SELECT FROM ${cardPrinting} WHERE ${prepared.printing}`,
-          );
-          return explained!["QUERY PLAN"][0].Plan;
+          return stepsOf(tx, sql`SELECT FROM ${cardPrinting} WHERE ${prepared.printing}`);
         });
-        expect(JSON.stringify(plan)).toContain("card_printing_flavor_name_idx");
+        expect(JSON.stringify(steps)).toContain("card_printing_flavor_name_idx");
         const folded = names.map((flavor) =>
           flavor
             .toLowerCase()
@@ -372,7 +352,11 @@ describe("an exact name of one or two letters", () => {
             .replace(/[^a-z]/g, ""),
         );
         const alike = folded.filter((flavor) => flavor.startsWith(name) && flavor.endsWith(name));
-        expect(rowsRead(plan)).toBeLessThanOrEqual(alike.length);
+        // What the index gives, but for printings taken back, which stay in it until a vacuum.
+        const read = steps
+          .filter((step) => step["Node Type"] === "Bitmap Heap Scan")
+          .reduce((total, step) => total + rowsRead(step), 0);
+        expect(read).toBeLessThanOrEqual(alike.length);
       }),
       runs(15),
     );

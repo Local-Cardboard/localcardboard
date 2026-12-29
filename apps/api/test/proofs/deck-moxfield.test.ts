@@ -403,10 +403,7 @@ describe("the pacing row", () => {
   it.runIf(hasRealPostgres)(
     "never gives too short a wait to a claim that waited for the row",
     async () => {
-      const url = new URL(process.env.DATABASE_URL!);
-      const [found] = await database.rows<{ name: string }>(sql`SELECT current_database() AS name`);
-      url.pathname = `/${found!.name}`;
-      const other = postgres(url.href, { max: 1, onnotice: () => {} });
+      const other = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
       try {
         const db = drizzle({ client: other });
         await pace.finishMoxfieldSlot(db, "infinity", { gapMs: 0, pauseMs: 0, reason: "none" });

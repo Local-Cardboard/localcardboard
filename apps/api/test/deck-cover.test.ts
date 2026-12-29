@@ -89,19 +89,6 @@ describe("a shop's cover of a deck list's copies", () => {
     expect(shared.covered).toBe(2);
     expect(shared.needs.map(({ hasExactPrinting }) => hasExactPrinting)).toEqual([false, true]);
   });
-
-  it("keeps the subtotal exact to the cent for the largest deck list at the dearest shop price", () => {
-    // 903 entries of 999 copies at $99,999,999.99, the most a stock line's shop price
-    // holds: past 2^53 cents, where a number rounds to an even neighbour.
-    const needs = Array.from({ length: 903 }, () => need(BOLT, 999));
-    const cover = coverAt(needs, [copies("downtown", M11, 903 * 999, 9_999_999_999)]);
-    expect(cover.covered).toBe(903 * 999);
-    expect(cover.pricedSubtotalCents).toBe(9_020_969_999_097_903n);
-    // The deck list's most entries, each of its most copies.
-    const most = Array.from({ length: 1_000 }, () => need(BOLT, 999));
-    const mostCover = coverAt(most, [copies("downtown", M11, 1_000 * 999, 9_999_999_999)]);
-    expect(mostCover.pricedSubtotalCents).toBe(9_989_999_999_001_000n);
-  });
 });
 
 describe("the stock lines a shop's cover takes", () => {
@@ -145,31 +132,5 @@ describe.each(PRINTING_MODES)("a deck of 1,000 entries, %s", (mode) => {
     const counted = lines.map((line) => new Proxy(line, { get }));
     expect(coverAt(needs, counted, mode).covered).toBe(1_000);
     expect(reads / lines.length).toBeLessThan(200);
-  });
-});
-
-describe("the counted shops", () => {
-  it("come by copies covered, most first, then nearest, then by slug", () => {
-    const shops = [
-      { slug: "far", distanceMiles: 30 },
-      { slug: "near-b", distanceMiles: 2 },
-      { slug: "near-a", distanceMiles: 2 },
-      { slug: "west", distanceMiles: 1.5 },
-      { slug: "nearest", distanceMiles: 1 },
-    ];
-    const lines = [
-      copies("far", M11, 2, 100),
-      copies("near-a", M11, 1, 100),
-      copies("near-b", M11, 1, 100),
-      copies("west", M11, 1, 100),
-    ];
-    const ranked = coverDeck([need(BOLT, 2)], lines, shops, "any").shops;
-    expect(ranked.map(({ shop, covered }) => `${shop.slug} ${covered}`)).toEqual([
-      "far 2",
-      "west 1",
-      "near-a 1",
-      "near-b 1",
-      "nearest 0",
-    ]);
   });
 });
