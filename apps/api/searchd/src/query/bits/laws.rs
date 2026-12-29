@@ -54,8 +54,12 @@ fn check_runs(rows: &[u64], ends: &[usize]) {
     for (k, &end) in ends.iter().enumerate() {
         set(&mut first, start);
         set(&mut last, end - 1);
-        assert_eq!((runs.start(end - 1), runs.end(start)), (start, end - 1));
-        if let Some(row) = (start..end).find(|&row| get(rows, row)) {
+        for row in start..end {
+            assert_eq!((runs.start(row), runs.end(row)), (start, end - 1));
+        }
+        let held = (start..end).find(|&row| get(rows, row));
+        assert_eq!(first_in(rows, start..end), held);
+        if let Some(row) = held {
             set(&mut firsts, row);
             set(&mut touched, k);
             (start..end).for_each(|row| set(&mut filled, row));
@@ -63,6 +67,8 @@ fn check_runs(rows: &[u64], ends: &[usize]) {
         start = end;
     }
     let held = count(&firsts);
+    assert_eq!(runs.count(rows), held, "{rows:x?} {ends:?}");
+    assert_eq!(runs.spread(rows), filled, "{rows:x?} {ends:?}");
     assert_eq!(runs.firsts(rows), (firsts, held), "{rows:x?} {ends:?}");
     let packed = pack_runs(rows, &first, &last);
     assert_eq!(packed[..words], touched[..], "{rows:x?} {ends:?}");

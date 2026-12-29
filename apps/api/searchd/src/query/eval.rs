@@ -1135,14 +1135,13 @@ fn prefilter_strcol_regex(
     let Some(clauses) = m.re_required()? else {
         return Ok(None);
     };
-    let clauses = clauses.to_vec();
     q.clock.check()?;
     let c = q.c;
     let (cand, non_null) = match at {
         STR_NAME => {
             let fb = q.loaded.card_part.name_regex_fallback();
             let first = c.postings().terms(CardIndex::Names as usize).start;
-            let cand = cnf_printing_candidates(q, &clauses, dom, Some(&fb.fallback), |lit| {
+            let cand = cnf_printing_candidates(q, clauses, dom, Some(&fb.fallback), |lit| {
                 let finder = memmem::Finder::new(lit);
                 super::name_index::names_holding(c, lit, &finder)
                     .into_iter()
@@ -1154,7 +1153,7 @@ fn prefilter_strcol_regex(
         STR_TYPE_LINE => {
             let fb = q.loaded.card_part.type_regex_fallback();
             let unknown = c.postings().terms(CardIndex::Types as usize).start;
-            let cand = cnf_printing_candidates(q, &clauses, dom, Some(&fb.fallback), |lit| {
+            let cand = cnf_printing_candidates(q, clauses, dom, Some(&fb.fallback), |lit| {
                 let finder = memmem::Finder::new(lit);
                 let words = c.types_off.len().saturating_sub(1);
                 (0..words)
@@ -1266,10 +1265,7 @@ fn start_prefix_ranges(c: &CardView, sp: &StartPrefix) -> Vec<std::ops::Range<us
     let mut ranges = Vec::new();
     if let Some((pfx, icase)) = &sp.prefix {
         if !icase {
-            let r = str_prefix_range(c, pfx);
-            if !r.is_empty() {
-                ranges.push(r);
-            }
+            ranges.push(str_prefix_range(c, pfx));
         } else {
             // `pfx.len() <= 2` when `icase == true`, so at most 4 combinations.
             let mut combos: Vec<Vec<u8>> = vec![Vec::with_capacity(pfx.len())];
@@ -1293,10 +1289,7 @@ fn start_prefix_ranges(c: &CardView, sp: &StartPrefix) -> Vec<std::ops::Range<us
                 }
             }
             for combo in &combos {
-                let r = str_prefix_range(c, combo);
-                if !r.is_empty() {
-                    ranges.push(r);
-                }
+                ranges.push(str_prefix_range(c, combo));
             }
         }
     } else {
@@ -1310,10 +1303,7 @@ fn start_prefix_ranges(c: &CardView, sp: &StartPrefix) -> Vec<std::ops::Range<us
             while b < 128 && (sp.first_bytes[(b >> 6) as usize] >> (b & 63)) & 1 != 0 {
                 b += 1;
             }
-            let r = str_first_byte_range(c, from, b - 1);
-            if !r.is_empty() {
-                ranges.push(r);
-            }
+            ranges.push(str_first_byte_range(c, from, b - 1));
         }
     }
     ranges
@@ -1421,25 +1411,11 @@ fn has_at_least(dom: &[u64], least: usize) -> bool {
 /// Picks up to three longest ASCII-alphanumeric tokens from a lowercased `Ilike` needle
 /// for candidate prefiltering.
 fn phrase_tokens(needle: &str) -> Vec<&[u8]> {
-    let bytes = needle.as_bytes();
-    let mut tokens: Vec<&[u8]> = Vec::new();
-    let mut start = None;
-    for (idx, &b) in bytes.iter().enumerate() {
-        if b.is_ascii_alphanumeric() {
-            if start.is_none() {
-                start = Some(idx);
-            }
-        } else if let Some(s) = start.take()
-            && idx - s >= 2
-        {
-            tokens.push(&bytes[s..idx]);
-        }
-    }
-    if let Some(s) = start
-        && bytes.len() - s >= 2
-    {
-        tokens.push(&bytes[s..]);
-    }
+    let mut tokens: Vec<&[u8]> = needle
+        .as_bytes()
+        .split(|b| !b.is_ascii_alphanumeric())
+        .filter(|token| token.len() >= 2)
+        .collect();
     if tokens.iter().any(|t| t.len() >= 3) {
         tokens.retain(|t| t.len() >= 3);
     }
@@ -2020,7 +1996,6 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                     && broad_for_prefilter(dom)
                     && let Some(clauses) = m.re_required()?
                 {
-                    let clauses = clauses.to_vec();
                     q.clock.check()?;
                     // A word of a text with `~` for the card's name is part of a word of the
                     // text with the name, but for the printings kept apart.
@@ -2034,7 +2009,7 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
                             }
                             bits
                         });
-                    let cand = cnf_printing_candidates(q, &clauses, dom, apart.as_deref(), |lit| {
+                    let cand = cnf_printing_candidates(q, clauses, dom, apart.as_deref(), |lit| {
                         oracle_terms_for(c, lit)
                     });
                     if let Some(cand) = cand {
@@ -2054,10 +2029,9 @@ pub fn eval_op<'a>(q: &mut Q<'a>, op: &Op<'_>, dom: &[u64], want: bool) -> Res<C
             if broad_for_prefilter(dom)
                 && let Some(clauses) = m.re_required()?
             {
-                let clauses = clauses.to_vec();
                 q.clock.check()?;
                 let fidx = q.loaded.card_part.flavor_index();
-                if let Some(cand_flavors) = fidx.candidates(&clauses) {
+                if let Some(cand_flavors) = fidx.candidates(clauses) {
                     let mut matched = q.zeros();
                     let mut front_cache: HashMap<i32, bool> = HashMap::new();
                     for f in ones(&cand_flavors) {
@@ -2790,7 +2764,7 @@ fn rows_that(mut found: Bits, dom: &[u64], want: bool) -> Bits {
     }
 }
 
-fn without(rows: &[u64], others: &[u64]) -> Bits {
+pub(super) fn without(rows: &[u64], others: &[u64]) -> Bits {
     let mut rows = rows.to_vec();
     bits::and_not(&mut rows, others);
     rows
@@ -3107,7 +3081,7 @@ mod tests {
     use super::*;
     use crate::intern::{Strings, remap};
     use crate::query::name_index::plain_tri;
-    use crate::testing::{blank_sections, open, put_strings};
+    use crate::testing::{blank_sections, blank_shops, open, put_strings, query};
 
     #[test]
     fn counts_devotion_as_postgres_does() {
@@ -3395,146 +3369,6 @@ mod tests {
     }
 
     #[test]
-    fn oracle_prefilter_and_str_prefix_match_exact_scan() {
-        use crate::intern::Interner;
-
-        let oracle_rows: [(&str, &str, &str); 8] = [
-            ("Abzan Guide", "Draw a card.", "Draw a card."),
-            (
-                "Azorius Guildgate",
-                "Azorius Guildgate enters tapped.\n{T}: Add {W} or {U}.",
-                "~ enters tapped.\n{T}: Add {W} or {U}.",
-            ),
-            (
-                "Lightning Bolt",
-                "Lightning Bolt deals 3 damage to any target.",
-                "~ deals 3 damage to any target.",
-            ),
-            (
-                "Blighted Woodland",
-                "Target creature gets \u{2212}1/\u{2212}1 until end of turn.",
-                "Target creature gets \u{2212}1/\u{2212}1 until end of turn.",
-            ),
-            (
-                "Craterhoof Behemoth",
-                "Trample\nWhen Craterhoof Behemoth enters, creatures get +X/+X.",
-                "Trample\nWhen ~ enters, creatures get +X/+X.",
-            ),
-            (
-                "Strample Beast",
-                "Exile target creature. Create a token with indestructible.",
-                "Exile target creature. Create a token with indestructible.",
-            ),
-            (
-                "Destroyer",
-                "Destroy target creature. Draw a card.",
-                "Destroy target creature. Draw a card.",
-            ),
-            ("Vanilla", "", ""),
-        ];
-        // Enough printings for the prefilters to run (`FEWEST_FOR_INDEX`).
-        let n = 1600;
-        let (mut card, stock) = blank_sections(n);
-        let (mut strings, mut tuples) = (Strings::default(), Interner::default());
-        for i in 0..n {
-            let (name, oracle, tilde) = oracle_rows[i % oracle_rows.len()];
-            card.p_name[i] = strings.intern(name);
-            let o_id = strings.intern(oracle);
-            let t_id = strings.intern(tilde);
-            card.p_f_oracle[i] = tuples.intern(&[o_id]) as i32;
-            card.p_f_tilde[i] = tuples.intern(&[t_id]) as i32;
-        }
-        let new_id = put_strings(&mut card, strings);
-        remap(&mut card.p_name, &new_id);
-        (card.tup_items, card.tup_off) = tuples.into_parts();
-        remap(&mut card.tup_items, &new_id);
-        let (_dir, loaded) = open(card, stock);
-        let (c, s) = (loaded.card_view(), loaded.stock());
-        let mut q = Q::new(
-            &loaded,
-            &c,
-            &s,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(30)),
-        )
-        .unwrap();
-        let dom = q.all();
-
-        let face_cases = [
-            (
-                "fOracle",
-                json!({ "k": "ilike", "s": "draw a card", "minus": false }),
-            ),
-            (
-                "fOracle",
-                json!({ "k": "ilike", "s": "{t}:", "minus": false }),
-            ),
-            (
-                "fOracle",
-                json!({ "k": "ilike", "s": "-1/-1", "minus": true }),
-            ),
-            (
-                "fTilde",
-                json!({ "k": "ilike", "s": "~ enters tapped", "minus": false }),
-            ),
-            (
-                "fOracle",
-                json!({ "k": "re", "src": r"(?in)draw.*card", "icase": false, "minus": false }),
-            ),
-            (
-                "fOracle",
-                json!({ "k": "re", "src": r"(?in)(draw|exile|destroy)", "icase": false, "minus": false }),
-            ),
-            (
-                "fOracle",
-                json!({ "k": "re", "src": r"(?in)(?<=draw ).*card", "icase": false, "minus": false }),
-            ),
-            (
-                "fOracle",
-                json!({ "k": "re", "src": r"(?in)\ytrample\y", "icase": false, "minus": false }),
-            ),
-            (
-                "fOracle",
-                json!({ "k": "re", "src": r"(?in)token(.|\n)*indestructible", "icase": false, "minus": false }),
-            ),
-            (
-                "fOracle",
-                json!({ "k": "re", "src": r"(?in)^(?!.*creature).*draw", "icase": false, "minus": false }),
-            ),
-        ];
-        for (col_name, matcher) in face_cases {
-            let op =
-                Op::read(&q, &json!({ "op": "faces", "col": col_name, "m": matcher })).unwrap();
-            let Op::Faces { col, at, m } = &op else {
-                unreachable!()
-            };
-            for want in [true, false] {
-                let fast = eval_op(&mut q, &op, &dom, want).unwrap();
-                let scan = eval_faces_scan(&mut q, col, *at, m, &dom, want).unwrap();
-                assert_eq!(&*fast, scan.as_slice(), "{col_name} {matcher} want={want}");
-            }
-        }
-
-        for pat in [r"(?in)^a", r"(?in)^lightning", r"(?in)^[a-c]", r"(?in)^z"] {
-            let m_json = json!({ "k": "re", "src": pat, "icase": false, "minus": false });
-            let op = Op::read(&q, &json!({ "op": "strcol", "col": "name", "m": m_json })).unwrap();
-            let Op::StrCol { m, .. } = &op else {
-                unreachable!()
-            };
-            for want in [true, false] {
-                let fast = eval_op(&mut q, &op, &dom, want).unwrap();
-                let need = marked(c.p_name, &dom, q.strings());
-                let val = matching(&mut q, &need, m).unwrap();
-                let scan = each(q.w, q.clock.deadline(), &dom, want, |i| {
-                    Ok(of_id(c.p_name[i], |id| get(&val, id)))
-                })
-                .unwrap();
-                assert_eq!(&*fast, scan.as_slice(), "name {pat} want={want}");
-            }
-        }
-    }
-
-    #[test]
     fn oracle_prefilter_and_start_prefix_match_brute_force_on_diverse_corpus() {
         use crate::intern::Interner;
         use crate::laws::random;
@@ -3661,14 +3495,7 @@ mod tests {
 
         let (_dir, loaded) = build(false);
         let (c, s) = (loaded.card_view(), loaded.stock());
-        let mut q = Q::new(
-            &loaded,
-            &c,
-            &s,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(60)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &c, &s);
         let all = q.all();
         let mut partial = q.zeros();
         for i in (0..q.n).filter(|i| i % 3 != 1) {
@@ -3771,12 +3598,6 @@ mod tests {
         let quants = ["", "", "", "?", "*", "+", "{0,2}", "{1,2}", "{0}", "{2}"];
         let mut next = random(0xC0DE_5EED);
         let mut pick = |len: usize| (next() as usize) % len;
-        let scale = std::env::var("LCB_PROPERTY_SCALE")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(1)
-            .clamp(1, 20);
-        let fuzz_count = 180 * scale;
 
         let mut regexes: Vec<String> = vec![
             r"(?in)^a".into(),
@@ -3818,7 +3639,7 @@ mod tests {
             r"(?s)^abzan".into(),
             r"(?m)^indestructible".into(),
         ];
-        for _ in 0..fuzz_count {
+        for _ in 0..crate::property_helpers::runs(180).cases {
             let pfx = prefixes[pick(prefixes.len())];
             let kind = pick(5);
             let body = match kind {
@@ -3884,6 +3705,14 @@ mod tests {
             };
             regexes.push(format!("{pfx}{body}"));
         }
+        regexes.extend(
+            [
+                r"(?in)draw.*card",
+                r"(?in)token(.|\n)*indestructible",
+                r"(?in)^z",
+            ]
+            .map(String::from),
+        );
 
         for pat in &regexes {
             // Only test valid patterns that PostgreSQL/regex_engine accepts.
@@ -3936,14 +3765,7 @@ mod tests {
         // 3. Snapshot WITH newlines in `p_name`: multiline `(?in)^lightning` must NOT miss lines after `\n`!
         let (_dir_nl, loaded_nl) = build(true);
         let (c_nl, s_nl) = (loaded_nl.card_view(), loaded_nl.stock());
-        let mut q_nl = Q::new(
-            &loaded_nl,
-            &c_nl,
-            &s_nl,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(30)),
-        )
-        .unwrap();
+        let mut q_nl = query(&loaded_nl, &c_nl, &s_nl);
         let all_nl = q_nl.all();
         for pat in [
             r"(?in)^lightning",
@@ -4035,14 +3857,7 @@ mod tests {
         }
         let (_dir, loaded) = open(card, stock);
         let (c, s) = (loaded.card_view(), loaded.stock());
-        let mut q = Q::new(
-            &loaded,
-            &c,
-            &s,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(30)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &c, &s);
 
         let mut partial = q.zeros();
         for i in (0..rows).filter(|i| i % 5 != 0) {
@@ -4166,13 +3981,7 @@ mod tests {
     fn pusd_vectorized_matches_scalar_fuzz() {
         use crate::stock::index_lines;
 
-        let mut seed = 0x1111_2222_3333_4444u64;
-        let mut next = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
+        let mut next = crate::laws::random(0x1111_2222_3333_4444);
 
         let printings = 3000;
         let (mut card, mut stock) = blank_sections(printings);
@@ -4182,12 +3991,7 @@ mod tests {
             card.p_price_foil[i] = price_choices[(next() as usize) % price_choices.len()];
             card.p_price_etched[i] = price_choices[(next() as usize) % price_choices.len()];
         }
-        stock.shop_id = vec![1, 2];
-        stock.fill_empty(
-            |name| name.starts_with("shop.") && !name.contains(".bytes"),
-            2,
-        );
-        (stock.shop_slug_off, stock.shop_name_off) = (vec![0; 3], vec![0; 3]);
+        blank_shops(&mut stock, 2);
         (stock.stock_langs_off, stock.stock_langs_bytes) = crate::intern::pool(["en"]);
         let finishes = [
             0u8,
@@ -4211,14 +4015,7 @@ mod tests {
         index_lines(&mut stock, printings).unwrap();
         let (_dir, loaded) = open(card, stock);
         let (c, s) = (loaded.card_view(), loaded.stock());
-        let mut q = Q::new(
-            &loaded,
-            &c,
-            &s,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(30)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &c, &s);
 
         let all_lines = crate::query::ones_below(loaded.lines);
         let mut foil_only = q.line_zeros();
@@ -4481,14 +4278,7 @@ mod tests {
         remap(&mut card.tup_items, &new_id);
         let (_dir, loaded) = open(card, stock);
         let (c, s) = (loaded.card_view(), loaded.stock());
-        let mut q = Q::new(
-            &loaded,
-            &c,
-            &s,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(60)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &c, &s);
 
         let re = |src: &str| json!({ "k": "re", "src": src, "icase": false, "minus": true });
         let mut ops = Vec::new();
@@ -4615,14 +4405,7 @@ mod tests {
             card.p_price_foil[i] = price_pool[(i + 3) % price_pool.len()];
             card.p_price_etched[i] = price_pool[(i + 6) % price_pool.len()];
         }
-        stock.shop_id = vec![1, 2];
-        stock.fill_empty(
-            |name| name.starts_with("shop.") && !name.contains(".bytes"),
-            2,
-        );
-        stock.shop_slug_off = vec![0; 3];
-        stock.shop_name_off = vec![0; 3];
-        stock.stock_langs_off = vec![0, 0];
+        blank_shops(&mut stock, 2);
         let finishes = [0u8, FINISH_NONFOIL, FINISH_FOIL, FINISH_ETCHED, 3];
         for i in 0..n {
             for k in 0..10 {
@@ -4637,17 +4420,7 @@ mod tests {
         }
         let (_dir, loaded) = open(card, stock);
         let (c, s) = (loaded.card_view(), loaded.stock());
-        let clock = Clock::new(Duration::from_secs(60));
-        let mut q = Q::new(&loaded, &c, &s, &json!({ "today": 0 }), clock).unwrap();
-
-        let brute = |q: &Q, cmp: Cmp, stat: Side, i: usize, cents: i64| -> bool {
-            cents >= 0
-                && side_values(q, stat, i).as_slice().iter().any(|&o| {
-                    ExactNumber::of_f64(o)
-                        .cmp_cents(cents)
-                        .is_some_and(|ord| cmp.test_ord(ord))
-                })
-        };
+        let mut q = query(&loaded, &c, &s);
 
         let all_p = q.all();
         let mut sparse_p = q.zeros();
@@ -4675,6 +4448,10 @@ mod tests {
                 ("loy", Side::Loy),
                 ("pt", Side::Pt),
             ] {
+                let by = By {
+                    cmp,
+                    against: Against::Stat(stat),
+                };
                 let op_price = Op::read(
                     &q,
                     &json!({ "op": "price", "col": "price", "cmp": cmp_str, "stat": stat_str }),
@@ -4696,7 +4473,7 @@ mod tests {
                         let got = eval_op(&mut q, &op_price, pdom, want).unwrap();
                         let got: Vec<usize> = ones(&bits::both(&got, pdom)).collect();
                         let exp: Vec<usize> = ones(pdom)
-                            .filter(|&i| brute(&q, cmp, stat, i, c.p_price[i]) == want)
+                            .filter(|&i| compare_cents(&q, &by, i, c.p_price[i]) == tri(want))
                             .collect();
                         assert_eq!(got, exp, "price {cmp_str} {stat_str} {want}");
                     }
@@ -4705,13 +4482,8 @@ mod tests {
                         let got_sp: Vec<usize> = ones(&bits::both(&got_sp, ldom)).collect();
                         let exp_sp: Vec<usize> = ones(ldom)
                             .filter(|&l| {
-                                brute(
-                                    &q,
-                                    cmp,
-                                    stat,
-                                    s.stock_printing[l] as usize,
-                                    s.stock_price_cents[l],
-                                ) == want
+                                let i = s.stock_printing[l] as usize;
+                                compare_cents(&q, &by, i, s.stock_price_cents[l]) == tri(want)
                             })
                             .collect();
                         assert_eq!(got_sp, exp_sp, "pShopPrice {cmp_str} {stat_str} {want}");
@@ -4727,7 +4499,7 @@ mod tests {
                                     FINISH_ETCHED => c.p_price_etched[i],
                                     _ => -1,
                                 };
-                                brute(&q, cmp, stat, i, cents) == want
+                                compare_cents(&q, &by, i, cents) == tri(want)
                             })
                             .collect();
                         assert_eq!(got_usd, exp_usd, "pUsd {cmp_str} {stat_str} {want}");

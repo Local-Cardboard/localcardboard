@@ -11,19 +11,7 @@ use crate::query::{first_in, get};
 const WORDS: usize = 3;
 
 fn any_runs() -> (Runs, usize) {
-    let n: usize = kani::any();
-    kani::assume(n > 64 * (WORDS - 1) && n <= 64 * WORDS);
-    let mut last: [u64; WORDS] = kani::any();
-    let tail = !0 >> (64 * WORDS - n);
-    last[WORDS - 1] &= tail;
-    kani::assume(get(&last, n - 1));
-    let mut first = [0; WORDS];
-    let mut carry = 1;
-    for w in 0..WORDS {
-        first[w] = last[w] << 1 | carry;
-        carry = last[w] >> 63;
-    }
-    first[WORDS - 1] &= tail;
+    let (first, last, n) = bits::proofs::any_runs::<WORDS>();
     let runs = Runs {
         first: first.to_vec(),
         last: last.to_vec(),

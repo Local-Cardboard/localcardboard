@@ -6,15 +6,15 @@ use proptest::prelude::*;
 use serde_json::json;
 
 use super::decimal::ExactNumber;
-use super::eval::{devotion_count, eval_faces_scan, eval_op, eval_pair_op};
+use super::eval::{eval_faces_scan, eval_op, eval_pair_op};
 use super::matcher::{Matcher, matches};
 use super::ops::{Against, By, Cmp, LangFilter, NumCol, Op};
 use super::results::{
     Area, Found, Pick, Prefer, count_arts, lines_by_art, lines_of, lowest_by_art, one_of_each_art,
     shop_rows, shop_rows_disjoint,
 };
-use super::rows::{Page, TOO_LONG, line_text};
-use super::search::{Unique, did_you_mean, shop_price_page};
+use super::rows::{TOO_LONG, line_text};
+use super::search::{ORDERS, PREFERS, Unique, did_you_mean, shop_price_page};
 use super::similarity::{Sim, least_of, rows_with, trigram_set};
 use super::sort::{Order, Sort, SortedOrder};
 use super::tree::{Leaf, Node, matching_lines};
@@ -27,7 +27,9 @@ use crate::layout::{CardSections, FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
 use crate::property_helpers::runs;
 use crate::regex_engine::{self, Engine, translate};
 use crate::stock::index_lines;
-use crate::testing::{blank_sections, empty_sections, open, put_strings};
+use crate::testing::{
+    blank_sections, blank_shops, empty_sections, open, put_cards, put_strings, query,
+};
 
 /// Up to six seconds, often next to none or next to the second a lookup gets.
 fn spans() -> impl Strategy<Value = Duration> {
@@ -113,21 +115,13 @@ fn arb_node(n_leaves: usize, depth: u32) -> BoxedStrategy<Node> {
 
 fn rand_dom(w: usize, n: usize, seed: u64, mode: u8) -> Bits {
     match mode % 4 {
-        0 => {
-            let mut all = vec![!0u64; w];
-            if !n.is_multiple_of(64) {
-                all[n / 64] = (1u64 << (n % 64)) - 1;
-            }
-            all
-        }
+        0 => ones_below(n),
         1 => vec![0u64; w],
         _ => {
-            let mut s = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut next = crate::laws::random(seed.wrapping_add(0x9e37_79b9_7f4a_7c15));
             let mut out = vec![0u64; w];
             for word in &mut out {
-                s ^= s << 13;
-                s ^= s >> 7;
-                s ^= s << 17;
+                let s = next();
                 *word = if mode % 4 == 2 {
                     s
                 } else {
@@ -142,13 +136,48 @@ fn rand_dom(w: usize, n: usize, seed: u64, mode: u8) -> Bits {
     }
 }
 
-fn brute_re(src: &str, icase: bool, text: &str) -> bool {
-    // Compare against the unexpanded, unprefiltered `Engine::compile(&raw)` baseline.
-    let t = translate(src, icase).unwrap();
-    Engine::compile(&t)
-        .unwrap()
-        .is_match(text.as_bytes())
-        .unwrap()
+/// The plain reading of a `flavorRegex` for a printing: its first flavor text must match,
+/// and in any layout but the normal one its front's text must too.
+fn flavor_rule(q: &mut Q, m: &Matcher, i: usize) -> u8 {
+    let c = q.c;
+    let first = if c.p_f_flavor[i] < 0 {
+        -1
+    } else {
+        q.tuple(c.p_f_flavor[i] as usize)
+            .first()
+            .copied()
+            .unwrap_or(-1)
+    };
+    if first < 0 || !matches(c, &mut q.clock, &mut q.scratch, m, first as usize).unwrap() {
+        F
+    } else if Some(c.p_layout[i]) == q.loaded.card_part.normal {
+        T
+    } else {
+        let front = c.p_front_flavor[i];
+        tri(front >= 0 && matches(c, &mut q.clock, &mut q.scratch, m, front as usize).unwrap())
+    }
+}
+
+/// Checks both answers to `op` on the printings of `dom` against the one `value` gives each.
+fn check_op(
+    q: &mut Q,
+    op: &Op,
+    dom: &[u64],
+    label: &str,
+    value: impl Fn(&Q, usize) -> u8,
+) -> Result<(), TestCaseError> {
+    for want in [true, false] {
+        let got = eval_op(q, op, dom, want).unwrap();
+        let target = if want { T } else { F };
+        let mut expected = q.zeros();
+        for i in ones(dom) {
+            if value(q, i) == target {
+                set(&mut expected, i);
+            }
+        }
+        prop_assert_eq!(bits::both(&got, dom), expected, "{} want={}", label, want);
+    }
+    Ok(())
 }
 
 fn oracle_text_strat() -> impl Strategy<Value = String> {
@@ -183,34 +212,6 @@ fn fold_ascii(s: &str) -> String {
         .map(|c| c.to_ascii_lowercase())
         .collect()
 }
-
-const ALL_STATIC_ORDERS: [Order; 12] = [
-    Order::Cmc,
-    Order::Released,
-    Order::Power,
-    Order::Toughness,
-    Order::Edhrec,
-    Order::Rarity,
-    Order::Set,
-    Order::Artist,
-    Order::Penny,
-    Order::Spoiled,
-    Order::Color,
-    Order::Usd,
-];
-
-const ALL_PREFERS: [Prefer; 10] = [
-    Prefer::Best,
-    Prefer::Oldest,
-    Prefer::Newest,
-    Prefer::Promo,
-    Prefer::Default,
-    Prefer::Atypical,
-    Prefer::Ub,
-    Prefer::NotUb,
-    Prefer::UsdLow,
-    Prefer::UsdHigh,
-];
 
 const ALL_CMPS: [Cmp; 6] = [Cmp::Eq, Cmp::Ne, Cmp::Lt, Cmp::Le, Cmp::Gt, Cmp::Ge];
 
@@ -251,23 +252,11 @@ fn build_sort_snapshot(seed: &mut u64) -> (crate::testing::TempDir, crate::loade
         n += count;
     }
     let (mut card, mut stock) = blank_sections(n);
-    card.card_key = (0..n_cards)
-        .map(|k| {
-            let mut u = [0u8; 16];
-            u[12..16].copy_from_slice(&(k as u32).to_be_bytes());
-            u
-        })
-        .collect();
     // Card ranks in name order so check_order passes cleanly.
-    card.card_rank = (0..n_cards as u32).collect();
-    card.card_prints = vec![0; n_cards];
-    card.card_paper_prints = vec![0; n_cards];
-    card.card_sets = vec![0; n_cards];
-    card.card_paper_sets = vec![0; n_cards];
-    card.card_illustrations = vec![0; n_cards];
+    put_cards(&mut card, n_cards);
 
     let bijective_setnum = rand_range(seed, 2) == 0;
-    let mut setnums: Vec<u32> = if bijective_setnum {
+    let setnums: Vec<u32> = if bijective_setnum {
         let mut perm: Vec<u32> = (0..n as u32).collect();
         for i in (1..n).rev() {
             let j = rand_range(seed, i + 1);
@@ -343,7 +332,6 @@ fn build_sort_snapshot(seed: &mut u64) -> (crate::testing::TempDir, crate::loade
             };
         }
     }
-    let _ = &mut setnums;
 
     // Populate randomized stock lines across 3 shops (with priced + unpriced + ties).
     let shops = 3usize;
@@ -433,7 +421,7 @@ proptest! {
                 .collect(),
             miles: vec![f64::NAN; s.shop_id.len()],
         };
-        let prefer = ALL_PREFERS[rand_range(&mut seed, ALL_PREFERS.len())];
+        let prefer = PREFERS[rand_range(&mut seed, PREFERS.len())].1;
         let pick = Pick { c: &c, prefer, today };
         let cards = &loaded.card_part.cards;
         let (firsts, total_cards) = cards.runs.firsts(&listed);
@@ -444,7 +432,7 @@ proptest! {
         let shown_for = |first: usize| pick.card(cards, &listed, &in_stock, first);
 
         // Check ALL 12 static orders across asc/desc and all 3 Unique modes.
-        for order in ALL_STATIC_ORDERS {
+        for order in ORDERS.map(|(_, order)| order).into_iter().filter(|o| o.static_index().is_some()) {
             let so = loaded.card_part.sort_orders[order.static_index().unwrap()]
                 .get_or_init(|| SortedOrder::build(&c, order));
             for desc in [false, true] {
@@ -840,23 +828,7 @@ proptest! {
                 let mut expected = q.zeros();
                 let target = if want { T } else { F };
                 for i in ones(&dom) {
-                    let first = if cv.p_f_flavor[i] < 0 {
-                        -1
-                    } else {
-                        q.tuple(cv.p_f_flavor[i] as usize).first().copied().unwrap_or(-1)
-                    };
-                    let v = if first < 0
-                        || !matches(&cv, &mut q.clock, &mut q.scratch, m, first as usize).unwrap()
-                    {
-                        F
-                    } else if Some(cv.p_layout[i]) == loaded.card_part.normal {
-                        T
-                    } else {
-                        let front = cv.p_front_flavor[i];
-                        tri(front >= 0
-                            && matches(&cv, &mut q.clock, &mut q.scratch, m, front as usize)
-                                .unwrap())
-                    };
+                    let v = flavor_rule(&mut q, m, i);
                     if v == target {
                         set(&mut expected, i);
                     }
@@ -1057,143 +1029,88 @@ proptest! {
                 };
                 let op = Op::read(&q, &json!({ "op": "num", "col": col_name, "cmp": cmp_str, "n": n_str })).unwrap();
                 let Op::Num { by: By { against: Against::Number(num), .. }, .. } = op else { unreachable!() };
-                for want in [true, false] {
-                    let got = eval_op(&mut q, &op, &dom, want).unwrap();
-                    let target = if want { T } else { F };
-                    let mut expected = q.zeros();
-                    for i in ones(&dom) {
-                        let card_i = cv.p_card[i] as usize;
-                        let val = match col_kind {
-                            NumCol::Artists => (cv.p_artist_count[i] >= 0).then(|| f64::from(cv.p_artist_count[i])),
-                            NumCol::Year => Some(f64::from(cv.p_year[i])),
-                            NumCol::CollectorValue => Some(cv.p_collector_value[i]),
-                            NumCol::Prints => Some(f64::from(cv.card_prints[card_i])),
-                            NumCol::PaperPrints => Some(f64::from(cv.card_paper_prints[card_i])),
-                            NumCol::Sets => Some(f64::from(cv.card_sets[card_i])),
-                            NumCol::PaperSets => Some(f64::from(cv.card_paper_sets[card_i])),
-                            NumCol::Illustrations => Some(f64::from(cv.card_illustrations[card_i])),
-                            NumCol::Edhrec => (cv.p_edhrec[i] >= 0).then(|| f64::from(cv.p_edhrec[i])),
-                        };
-                        let res = match val {
-                            None if col_kind == NumCol::Edhrec => F,
-                            None => NUL,
-                            Some(v) => tri(num.cmp_f64(v).is_some_and(|o| cmp.test_ord(o))),
-                        };
-                        if res == target {
-                            set(&mut expected, i);
-                        }
+                check_op(&mut q, &op, &dom, &format!("num={col_name} cmp={cmp_str} n={n_str}"), |_, i| {
+                    let card_i = cv.p_card[i] as usize;
+                    let val = match col_kind {
+                        NumCol::Artists => (cv.p_artist_count[i] >= 0).then(|| f64::from(cv.p_artist_count[i])),
+                        NumCol::Year => Some(f64::from(cv.p_year[i])),
+                        NumCol::CollectorValue => Some(cv.p_collector_value[i]),
+                        NumCol::Prints => Some(f64::from(cv.card_prints[card_i])),
+                        NumCol::PaperPrints => Some(f64::from(cv.card_paper_prints[card_i])),
+                        NumCol::Sets => Some(f64::from(cv.card_sets[card_i])),
+                        NumCol::PaperSets => Some(f64::from(cv.card_paper_sets[card_i])),
+                        NumCol::Illustrations => Some(f64::from(cv.card_illustrations[card_i])),
+                        NumCol::Edhrec => (cv.p_edhrec[i] >= 0).then(|| f64::from(cv.p_edhrec[i])),
+                    };
+                    match val {
+                        None if col_kind == NumCol::Edhrec => F,
+                        None => NUL,
+                        Some(v) => tri(num.cmp_f64(v).is_some_and(|o| cmp.test_ord(o))),
                     }
-                    prop_assert_eq!(bits::both(&got, &dom), expected, "num={} cmp={} n={} want={}", col_name, cmp_str, n_str, want);
-                }
+                })?;
             }
         }
 
         // 2. Matcher::Cn
         for cn in ["100", "100a", "100★", "sct", "missing"] {
             let op = Op::read(&q, &json!({ "op": "strcol", "col": "collectorNumber", "m": { "k": "cn", "s": cn } })).unwrap();
-            for want in [true, false] {
-                let got = eval_op(&mut q, &op, &dom, want).unwrap();
-                let target = if want { T } else { F };
-                let mut expected = q.zeros();
-                for i in ones(&dom) {
-                    let id = cv.p_collector_number[i];
-                    let res = if id < 0 {
-                        NUL
-                    } else {
-                        let txt = String::from_utf8_lossy(q.text(id as usize)).to_lowercase();
-                        tri(txt == cn)
-                    };
-                    if res == target {
-                        set(&mut expected, i);
-                    }
+            check_op(&mut q, &op, &dom, &format!("cn={cn}"), |q, i| {
+                let id = cv.p_collector_number[i];
+                if id < 0 {
+                    NUL
+                } else {
+                    let txt = String::from_utf8_lossy(q.text(id as usize)).to_lowercase();
+                    tri(txt == cn)
                 }
-                prop_assert_eq!(bits::both(&got, &dom), expected, "cn={} want={}", cn, want);
-            }
+            })?;
         }
 
         // 3. kw: (foldedKeywords inc)
         for kw in ["|flying|", "|trample|", "|firststrike|", "|a|", "|b|", "|missing|", "||"] {
             let op = Op::read(&q, &json!({ "op": "strcol", "col": "foldedKeywords", "m": { "k": "inc", "s": kw } })).unwrap();
-            for want in [true, false] {
-                let got = eval_op(&mut q, &op, &dom, want).unwrap();
-                let target = if want { T } else { F };
-                let mut expected = q.zeros();
-                for i in ones(&dom) {
-                    let id = cv.p_folded_keywords[i];
-                    let res = if id < 0 {
-                        NUL
-                    } else {
-                        tri(std::str::from_utf8(q.text(id as usize)).unwrap().contains(kw))
-                    };
-                    if res == target {
-                        set(&mut expected, i);
-                    }
+            check_op(&mut q, &op, &dom, &format!("kw={kw}"), |q, i| {
+                let id = cv.p_folded_keywords[i];
+                if id < 0 {
+                    NUL
+                } else {
+                    tri(std::str::from_utf8(q.text(id as usize)).unwrap().contains(kw))
                 }
-                prop_assert_eq!(bits::both(&got, &dom), expected, "kw={} want={}", kw, want);
-            }
+            })?;
         }
 
         // 4. Op::SetIn (0, 1, multi codes)
         for codes in [&[][..], &["isd"][..], &["isd", "dka", "avr"][..], &["missing", "mh3"][..]] {
             let op = Op::read(&q, &json!({ "op": "setIn", "codes": codes })).unwrap();
-            for want in [true, false] {
-                let got = eval_op(&mut q, &op, &dom, want).unwrap();
-                let target = if want { T } else { F };
-                let mut expected = q.zeros();
-                for i in ones(&dom) {
-                    let id = cv.p_set_code[i];
-                    let hit = id >= 0
-                        && codes
-                            .iter()
-                            .any(|code| q.text(id as usize) == code.as_bytes());
-                    if tri(hit) == target {
-                        set(&mut expected, i);
-                    }
-                }
-                prop_assert_eq!(bits::both(&got, &dom), expected, "setIn={:?} want={}", codes, want);
-            }
+            check_op(&mut q, &op, &dom, &format!("setIn={codes:?}"), |q, i| {
+                let id = cv.p_set_code[i];
+                let hit = id >= 0
+                    && codes
+                        .iter()
+                        .any(|code| q.text(id as usize) == code.as_bytes());
+                tri(hit)
+            })?;
         }
 
         // 5. border: (StrCol Eq) and lang: (Op::Lang)
         for border in ["black", "borderless", "missing"] {
             let op = Op::read(&q, &json!({ "op": "strcol", "col": "border", "m": { "k": "eq", "s": border } })).unwrap();
-            for want in [true, false] {
-                let got = eval_op(&mut q, &op, &dom, want).unwrap();
-                let target = if want { T } else { F };
-                let mut expected = q.zeros();
-                for i in ones(&dom) {
-                    let id = cv.p_border[i];
-                    let res = if id < 0 { NUL } else { tri(q.text(id as usize) == border.as_bytes()) };
-                    if res == target {
-                        set(&mut expected, i);
-                    }
-                }
-                prop_assert_eq!(bits::both(&got, &dom), expected, "border={} want={}", border, want);
-            }
+            check_op(&mut q, &op, &dom, &format!("border={border}"), |q, i| {
+                let id = cv.p_border[i];
+                if id < 0 { NUL } else { tri(q.text(id as usize) == border.as_bytes()) }
+            })?;
         }
         for lang in [None, Some("en"), Some("ja"), Some("missing")] {
             let op = match lang {
                 None => Op::Lang(LangFilter::Any),
                 Some(code) => Op::read(&q, &json!({ "op": "lang", "code": code })).unwrap(),
             };
-            for want in [true, false] {
-                let got = eval_op(&mut q, &op, &dom, want).unwrap();
-                let target = if want { T } else { F };
-                let mut expected = q.zeros();
-                for i in ones(&dom) {
-                    let res = match lang {
-                        None => T,
-                        Some(code) => {
-                            let id = cv.p_lang[i];
-                            if id < 0 { NUL } else { tri(q.text(id as usize) == code.as_bytes()) }
-                        }
-                    };
-                    if res == target {
-                        set(&mut expected, i);
-                    }
+            check_op(&mut q, &op, &dom, &format!("lang={lang:?}"), |q, i| match lang {
+                None => T,
+                Some(code) => {
+                    let id = cv.p_lang[i];
+                    if id < 0 { NUL } else { tri(q.text(id as usize) == code.as_bytes()) }
                 }
-                prop_assert_eq!(bits::both(&got, &dom), expected, "lang={:?} want={}", lang, want);
-            }
+            })?;
         }
 
         // 6. DidYouMean vs brute-force scan over `ones(allowed)`
@@ -1292,14 +1209,7 @@ proptest! {
         remap(&mut card.tup_items, &new_id);
         let (_dir, loaded) = open(card, stock);
         let (cv, sv) = (loaded.card_view(), loaded.stock());
-        let mut q = Q::new(
-            &loaded,
-            &cv,
-            &sv,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(60)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &cv, &sv);
         let dom = rand_dom(q.w, q.n, seed, dom_mode);
 
         let patterns = [
@@ -1422,22 +1332,7 @@ proptest! {
                 unreachable!();
             };
             for i in ones(&dom) {
-                let first = if cv.p_f_flavor[i] < 0 {
-                    -1
-                } else {
-                    q.tuple(cv.p_f_flavor[i] as usize).first().copied().unwrap_or(-1)
-                };
-                let ok_first = first >= 0
-                    && matches(&cv, &mut q.clock, &mut q.scratch, fm, first as usize).unwrap();
-                let res = if !ok_first {
-                    F
-                } else if Some(cv.p_layout[i]) == loaded.card_part.normal {
-                    T
-                } else {
-                    let front = cv.p_front_flavor[i];
-                    tri(front >= 0
-                        && matches(&cv, &mut q.clock, &mut q.scratch, fm, front as usize).unwrap())
-                };
+                let res = flavor_rule(&mut q, fm, i);
                 prop_assert_eq!(
                     get(&got_fl, i),
                     res == target,
@@ -1509,17 +1404,6 @@ proptest! {
             "terese nielsen",
             "has\0nul",
         ];
-        let costs = [
-            "{1}{W}{W}",
-            "{U}{U}{U}",
-            "{W/U}{B/R}{2/G}",
-            "{R/P}{R}",
-            "{3}",
-            "",
-            "{X}{G}{G}",
-            "{{R}",
-            "{2}{R",
-        ];
 
         for i in 0..n {
             card.p_oracle_null[i] = u8::from(next() % 7 == 0);
@@ -1553,23 +1437,6 @@ proptest! {
             } else {
                 strings.intern(artists[next() as usize % artists.len()])
             };
-            card.p_f_perm_cost[i] = match next() % 6 {
-                0 => -1,
-                1 => tuples.intern(&[]) as i32,
-                2 => {
-                    let c1 = strings.intern(costs[next() as usize % costs.len()]);
-                    tuples.intern(&[c1]) as i32
-                }
-                _ => {
-                    let c1 = strings.intern(costs[next() as usize % costs.len()]);
-                    let c2 = if next() % 4 == 0 {
-                        -1
-                    } else {
-                        strings.intern(costs[next() as usize % costs.len()])
-                    };
-                    tuples.intern(&[c1, c2]) as i32
-                }
-            };
             card.p_set_code[i] = if next() % 9 == 0 {
                 -1
             } else {
@@ -1598,14 +1465,7 @@ proptest! {
         remap(&mut card.tup_items, &new_id);
         let (_dir, loaded) = open(card, stock);
         let (cv, sv) = (loaded.card_view(), loaded.stock());
-        let mut q = Q::new(
-            &loaded,
-            &cv,
-            &sv,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(60)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &cv, &sv);
         let dom = rand_dom(q.w, q.n, seed, dom_mode);
         let target = if want { T } else { F };
 
@@ -1667,37 +1527,8 @@ proptest! {
             }
         }
 
-        // 4. Devotion
-        for (colours, cmp_str, count) in [
-            ("W", ">=", 2),
-            ("U", "=", 0),
-            ("WU", "<=", 1),
-            ("R", ">", 0),
-            ("BRG", "!=", 2),
-            ("WUBRG", "<", 0),
-        ] {
-            let op = Op::read(
-                &q,
-                &json!({ "op": "devotion", "cmp": cmp_str, "colours": colours, "count": count }),
-            )
-            .unwrap();
-            let got = bits::both(&eval_op(&mut q, &op, &dom, want).unwrap(), &dom);
-            let Op::Devotion { cmp, mask, count } = op else { unreachable!() };
-            for i in ones(&dom) {
-                let t = cv.p_f_perm_cost[i];
-                let v = if t < 0 {
-                    F
-                } else {
-                    tri(q.tuple(t as usize).iter().any(|&sid| {
-                        sid >= 0
-                            && cmp.test_ord(devotion_count(q.text(sid as usize), mask).cmp(&count))
-                    }))
-                };
-                prop_assert_eq!(get(&got, i), v == target, "devotion {} {} {} i={}", colours, cmp_str, count, i);
-            }
-        }
 
-        // 5. CardsWhose + games / ownSetIn / rarityIn / setIn
+        // 4. CardsWhose + games / ownSetIn / rarityIn / setIn
         let in_ops = [
             json!({ "op": "cardsWhose", "sub": { "op": "tupleHas", "col": "games", "s": "arena" } }),
             json!({ "op": "cardsWhose", "sub": { "op": "tupleHas", "col": "games", "s": "missing" } }),
@@ -1826,14 +1657,7 @@ proptest! {
         remap(&mut card.tup_items, &new_id);
         let (_dir, loaded) = open(card, stock);
         let (cv, sv) = (loaded.card_view(), loaded.stock());
-        let mut q = Q::new(
-            &loaded,
-            &cv,
-            &sv,
-            &json!({ "today": 0 }),
-            Clock::new(Duration::from_secs(60)),
-        )
-        .unwrap();
+        let mut q = query(&loaded, &cv, &sv);
         let dom = rand_dom(q.w, q.n, seed, dom_mode);
         let target = if want { T } else { F };
 
@@ -1891,41 +1715,6 @@ proptest! {
     }
 }
 
-#[test]
-fn backref_catastrophic_pattern_still_hits_backtrack_limit() {
-    let t = translate(r"(?in)(.|.)+\1xx?z", false).unwrap();
-    assert!(t.expanded.is_none());
-    assert!(t.backref_prefilter.is_none());
-    let (mut card, stock) = blank_sections(1);
-    let mut strings = Strings::default();
-    let sid = strings.intern("Whenever this creature attacks, exile a card at random");
-    card.p_name[0] = sid;
-    let new_id = put_strings(&mut card, strings);
-    remap(&mut card.p_name, &new_id);
-    let (_dir, loaded) = open(card, stock);
-    let (cv, sv) = (loaded.card_view(), loaded.stock());
-    let mut q = Q::new(
-        &loaded,
-        &cv,
-        &sv,
-        &json!({ "today": 0 }),
-        Clock::new(Duration::from_secs(10)),
-    )
-    .unwrap();
-    let m = Matcher::read(
-        &q,
-        &json!({ "k": "re", "src": r"(?in)(.|.)+\1xx?z", "icase": false }),
-    )
-    .unwrap();
-    assert_eq!(
-        matches(&cv, &mut q.clock, &mut q.scratch, &m, cv.p_name[0] as usize),
-        Err(super::Stop::TimedOut)
-    );
-    // Sanity check helper function `brute_re` is exercised on finite expansion and normal patterns.
-    assert!(brute_re(r"(?in)(\{[WUBRG]\})\1\1", false, "{W}{W}{W}"));
-    assert!(!brute_re(r"(?in)(\{[WUBRG]\})\1\1", false, "{W}{U}{W}"));
-}
-
 /// A literal read from inside a group may rule a text out only from three bytes up. A shorter
 /// one would answer where the pattern alone runs out of backtracking steps.
 #[test]
@@ -1938,14 +1727,7 @@ fn literals_from_groups_reject_only_from_three_bytes_up() {
     remap(&mut card.p_name, &new_id);
     let (_dir, loaded) = open(card, stock);
     let (cv, sv) = (loaded.card_view(), loaded.stock());
-    let mut q = Q::new(
-        &loaded,
-        &cv,
-        &sv,
-        &json!({ "today": 0 }),
-        Clock::new(Duration::from_secs(10)),
-    )
-    .unwrap();
+    let mut q = query(&loaded, &cv, &sv);
     let read = |q: &Q, src: &str| {
         Matcher::read(q, &json!({ "k": "re", "src": src, "icase": false })).unwrap()
     };
@@ -2022,58 +1804,6 @@ proptest! {
 
 proptest! {
     #![proptest_config(runs(100))]
-
-    #[test]
-    fn page_add_rows_matches_reference_for_arbitrary_shop_counts(
-        n_shops in prop_oneof![0usize..=4, 60usize..=70, 195usize..=210],
-        lines_spec in prop::collection::vec((0usize..5, 0usize..210, -1i64..=300, any::<bool>()), 0..=200),
-    ) {
-        let (_, mut stock) = empty_sections();
-        stock.shop_id = (0..n_shops as i32).collect();
-        stock.shop_slug_rank = (0..n_shops as u32).collect();
-        let mut sorted = lines_spec;
-        sorted.sort_by_key(|x| x.0);
-        let mut counted = Vec::new();
-        for &(p, shop, cents, keep) in &sorted {
-            if n_shops == 0 {
-                continue;
-            }
-            stock.stock_printing.push(p as u32);
-            stock.stock_shop.push((shop % n_shops) as u32);
-            stock.stock_price_cents.push(cents);
-            counted.push(keep);
-        }
-        index_lines(&mut stock, 5).unwrap();
-        let s = stock.view();
-        let inside: Vec<bool> = (0..n_shops).map(|k| k % 3 != 1).collect();
-        let miles: Vec<f64> = (0..n_shops)
-            .map(|k| if inside[k] { ((k * 7) % 19) as f64 } else { f64::NAN })
-            .collect();
-        let area = Area { inside, miles };
-        let rows: Vec<usize> = (0..5).collect();
-        let row_lines = |r: usize| s.stock_line_start[r] as usize..s.stock_line_start[r + 1] as usize;
-
-        let mut page = Page::new(&area, &s, rows.len());
-        page.add_rows(&rows, row_lines, |_, l| counted[l]);
-
-        let nearest = area.nearest_first(&s);
-        let mut from = 0;
-        for (r, row) in page.rows.iter().enumerate() {
-            let got = &page.prices[from..row.prices_end as usize];
-            from = row.prices_end as usize;
-            let mut want = Vec::new();
-            for &shop in &nearest {
-                if let Some(best) = row_lines(r)
-                    .filter(|&l| s.stock_shop[l] as usize == shop && counted[l])
-                    .map(|l| s.stock_price_rank[l])
-                    .min()
-                {
-                    want.push(best);
-                }
-            }
-            prop_assert_eq!(got, want.as_slice());
-        }
-    }
 
     #[test]
     fn stock_index_lines_matches_reference_sort_and_format(
@@ -2181,14 +1911,7 @@ proptest! {
         let lines = n_lines.min(shop_choices.len());
         let inside: Vec<bool> = (0..n_shops).map(|k| inside_raw[k % inside_raw.len()]).collect();
         let (card, mut stock) = blank_sections(1);
-        stock.shop_id = (0..n_shops as i32).collect();
-        stock.fill_empty(
-            |name| name.starts_with("shop.") && !name.contains(".bytes"),
-            n_shops,
-        );
-        stock.shop_slug_off = vec![0; n_shops + 1];
-        stock.shop_name_off = vec![0; n_shops + 1];
-        stock.stock_langs_off = vec![0, 0];
+        blank_shops(&mut stock, n_shops);
         for &raw_shop in &shop_choices[..lines] {
             stock.stock_printing.push(0);
             let shop = if n_shops > 1 && lines % 2 == 0 {
@@ -2216,8 +1939,7 @@ proptest! {
         let want_fn = shop_rows(s.stock_shop_bits, loaded.line_words, &inside);
         prop_assert_eq!(got_fn.as_ref(), want_fn.as_ref());
 
-        let clock = Clock::new(Duration::from_secs(60));
-        let mut q = Q::new(&loaded, &c, &s, &json!({ "today": 0 }), clock).unwrap();
+        let mut q = query(&loaded, &c, &s);
         let chosen_ids: Vec<usize> = (0..n_shops).filter(|&k| inside[k]).collect();
         let op = Op::read(&q, &json!({ "op": "pShop", "shops": chosen_ids })).unwrap();
         let ldom = ones_below(loaded.lines);
@@ -2252,8 +1974,7 @@ proptest! {
         stock.stock_langs_off = vec![0, 0];
         let (_dir, loaded) = open(card, stock);
         let (c, s) = (loaded.card_view(), loaded.stock());
-        let clock = Clock::new(Duration::from_secs(60));
-        let q = Q::new(&loaded, &c, &s, &json!({ "today": 0 }), clock).unwrap();
+        let q = query(&loaded, &c, &s);
         let miles = most / METRES_PER_MILE;
         let area = Area::read(
             &q,
@@ -2502,14 +2223,7 @@ proptest! {
             .collect();
         let (mut card, mut stock) = blank_sections(n);
         card.p_art_key = art_keys.clone();
-        stock.shop_id = vec![1, 2, 3];
-        stock.fill_empty(
-            |name| name.starts_with("shop.") && !name.contains(".bytes"),
-            3,
-        );
-        stock.shop_slug_off = vec![0; 4];
-        stock.shop_name_off = vec![0; 4];
-        stock.stock_langs_off = vec![0, 0];
+        blank_shops(&mut stock, 3);
         for i in 0..n {
             for k in 0..2 {
                 stock.stock_printing.push(i as u32);

@@ -45,6 +45,38 @@ fn lookup<T: Copy>(v: &str, names: &[(&str, T)], what: &str) -> Res<T> {
         .ok_or_else(|| Stop::Fail(format!("unknown {what} {v}")))
 }
 
+/// The orders a search can ask for, by the name it sends.
+pub(crate) const ORDERS: [(&str, Order); 14] = [
+    ("name", Order::Name),
+    ("cmc", Order::Cmc),
+    ("released", Order::Released),
+    ("power", Order::Power),
+    ("toughness", Order::Toughness),
+    ("edhrec", Order::Edhrec),
+    ("rarity", Order::Rarity),
+    ("set", Order::Set),
+    ("artist", Order::Artist),
+    ("penny", Order::Penny),
+    ("spoiled", Order::Spoiled),
+    ("color", Order::Color),
+    ("usd", Order::Usd),
+    ("shopprice", Order::ShopPrice),
+];
+
+/// The printings a search can prefer, by the name it sends.
+pub(crate) const PREFERS: [(&str, Prefer); 10] = [
+    ("best", Prefer::Best),
+    ("oldest", Prefer::Oldest),
+    ("newest", Prefer::Newest),
+    ("promo", Prefer::Promo),
+    ("default", Prefer::Default),
+    ("atypical", Prefer::Atypical),
+    ("universesbeyond", Prefer::Ub),
+    ("notuniversesbeyond", Prefer::NotUb),
+    ("usd-low", Prefer::UsdLow),
+    ("usd-high", Prefer::UsdHigh),
+];
+
 pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
     let (loaded, c, s) = (q.loaded, q.c, q.s);
     let leaves = need_arr(req, "leaves")?
@@ -76,44 +108,10 @@ pub fn search(q: &mut Q, req: &Value, out: &mut Vec<u8>) -> Res<()> {
         ],
         "unique",
     )?;
-    let order = lookup(
-        need_str(req, "order")?,
-        &[
-            ("name", Order::Name),
-            ("cmc", Order::Cmc),
-            ("released", Order::Released),
-            ("power", Order::Power),
-            ("toughness", Order::Toughness),
-            ("edhrec", Order::Edhrec),
-            ("rarity", Order::Rarity),
-            ("set", Order::Set),
-            ("artist", Order::Artist),
-            ("penny", Order::Penny),
-            ("spoiled", Order::Spoiled),
-            ("color", Order::Color),
-            ("usd", Order::Usd),
-            ("shopprice", Order::ShopPrice),
-        ],
-        "order",
-    )?;
+    let order = lookup(need_str(req, "order")?, &ORDERS, "order")?;
     let desc = flag(req, "desc");
     let prefer = match req.get("prefer").and_then(Value::as_str) {
-        Some(p) => lookup(
-            p,
-            &[
-                ("best", Prefer::Best),
-                ("oldest", Prefer::Oldest),
-                ("newest", Prefer::Newest),
-                ("promo", Prefer::Promo),
-                ("default", Prefer::Default),
-                ("atypical", Prefer::Atypical),
-                ("universesbeyond", Prefer::Ub),
-                ("notuniversesbeyond", Prefer::NotUb),
-                ("usd-low", Prefer::UsdLow),
-                ("usd-high", Prefer::UsdHigh),
-            ],
-            "prefer",
-        )?,
+        Some(p) => lookup(p, &PREFERS, "prefer")?,
         None if order == Order::Usd => Prefer::UsdLow,
         None => Prefer::Best,
     };
@@ -663,7 +661,7 @@ mod tests {
     use crate::intern::pool;
     use crate::query::{Clock, set};
     use crate::stock::index_lines;
-    use crate::testing::{blank_sections, open};
+    use crate::testing::{blank_sections, open, put_cards};
 
     /// Compares each `order:name` page (`dir:desc`, `unique:prints`) and each
     /// `order:shopprice` page with `Sort::page` on random snapshots: ties, unpriced and
@@ -672,11 +670,6 @@ mod tests {
     fn shop_price_and_name_fast_paths_match_sort_page_on_random_snapshots() {
         let mut next = crate::laws::random(0x5097_981CE);
         let mut below = |n: usize| (next() as usize) % n;
-        let scale = std::env::var("LCB_PROPERTY_SCALE")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(1)
-            .clamp(1, 20);
 
         let prefers = [
             Prefer::Best,
@@ -688,7 +681,7 @@ mod tests {
             Prefer::UsdHigh,
         ];
 
-        for trial in 0..(12 * scale) {
+        for trial in 0..crate::property_helpers::runs(12).cases as usize {
             let num_cards = 1 + below(45);
             let mut p_card = Vec::new();
             let mut p_name_rank = Vec::new();
@@ -708,7 +701,7 @@ mod tests {
             }
             // Deliberately create equal name ranks (ties) and renamed printings within cards.
             let name_buckets = (num_cards / 2).max(2);
-            let shared_arts = (num_cards / 2).max(2);
+            let shared_arts = (num_cards / 2).max(2).min(num_cards);
             let mut tail_counter = 0u32;
             for card_id in 0..num_cards {
                 let copies = 1 + below(5);
@@ -754,17 +747,8 @@ mod tests {
             card.rank_oldest = rank_oldest;
             card.rank_newest = rank_newest;
             card.rank_promo = rank_promo;
-            card.card_key = (0..num_cards).map(|i| (i as u128).to_be_bytes()).collect();
+            put_cards(&mut card, num_cards);
             card.card_rank = card_rank;
-            for col in [
-                &mut card.card_prints,
-                &mut card.card_paper_prints,
-                &mut card.card_sets,
-                &mut card.card_paper_sets,
-                &mut card.card_illustrations,
-            ] {
-                col.resize(num_cards, 1);
-            }
             card.bits_shown = ones_below(n);
             order::by_name(&mut card);
 

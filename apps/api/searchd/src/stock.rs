@@ -360,13 +360,11 @@ mod exhaustive;
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::query::eval::eval_pair_op;
     use crate::query::ops::Op;
-    use crate::query::{Clock, Q, bits, ones, ones_below};
-    use crate::testing::{blank_sections, open};
+    use crate::query::{bits, ones, ones_below};
+    use crate::testing::{blank_sections, open, query};
 
     #[test]
     fn arrivals_follow_the_same_shop_order_as_slugs() {
@@ -411,8 +409,7 @@ mod tests {
         }
         let (_dir, loaded) = open(card, stock);
         let (card, s) = (loaded.card_view(), loaded.stock());
-        let clock = Clock::new(Duration::from_secs(60));
-        let mut q = Q::new(&loaded, &card, &s, &json!({ "today": 0 }), clock).unwrap();
+        let mut q = query(&loaded, &card, &s);
         let every = ones_below(1350);
         let mut check = |op: Value, holds: &dyn Fn(usize) -> bool| {
             let read = Op::read(&q, &op).unwrap();

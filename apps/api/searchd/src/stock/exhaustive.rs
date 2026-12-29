@@ -139,7 +139,7 @@ fn every_small_stock_keeps_each_line_with_its_printing_and_price() {
 
 /// A text's length depends on how many digits its numbers have, so the least and most of
 /// each length stand for every shop and price. A row's room holds none of them, each one
-/// alone and 40 times, and a pair of every two lengths.
+/// alone and 500 times, and a pair of every two lengths.
 #[test]
 fn every_length_of_price_fits_its_room() {
     let edges = |most: u64, digits: u32| {
@@ -190,7 +190,7 @@ fn every_length_of_price_fits_its_room() {
     let mut one_of_each = Vec::new();
     for (l, &listing) in listings.iter().enumerate() {
         writes(&[l as u32]);
-        writes(&[l as u32; 40]);
+        writes(&[l as u32; 500]);
         if lengths.insert(want(listing).len()) {
             one_of_each.push(l as u32);
         }

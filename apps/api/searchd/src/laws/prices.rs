@@ -1,4 +1,4 @@
-//! Prices on a page and typed numbers: `rows::Page`, `rows::write`, listings by price, and
+//! Prices on a page and typed numbers: `rows::Page`, listings by price, and
 //! `ExactNumber`.
 
 use std::cmp::Ordering;
@@ -10,10 +10,10 @@ use crate::query::decimal::ExactNumber;
 use crate::query::eval::eval_pair_op;
 use crate::query::ops::Op;
 use crate::query::results::Area;
-use crate::query::rows::{Page, Row, write};
+use crate::query::rows::Page;
 use crate::query::{bits, ones_below};
 use crate::stock::index_lines;
-use crate::testing::{blank_sections, empty_sections, open};
+use crate::testing::{blank_sections, blank_shops, empty_sections, open};
 
 /// Each shop's lowest price among `lines`, nearest first, worked out one shop at a time.
 fn lowest_at_each(
@@ -147,63 +147,11 @@ fn each_shop_shows_its_lowest_price_past_64_shops() {
             slug_rank.swap(k, below(k + 1));
         }
         let lines: Vec<(usize, i64)> = (0..below(300))
-            .map(|_| (below(shops), below(8) as i64 * 25 - 25))
-            .collect();
-        let lines: Vec<(usize, i64)> = lines
-            .into_iter()
-            .map(|(shop, cents)| (shop, cents.max(-1)))
+            .map(|_| (below(shops), (below(8) as i64 * 25 - 25).max(-1)))
             .collect();
         let counted: Vec<bool> = lines.iter().map(|_| below(4) > 0).collect();
         let split = below(lines.len() + 1);
         check_prices(&Area { inside, miles }, &slug_rank, &lines, &counted, split);
-    }
-}
-
-/// Writes one row with these prices, each a shop and its cents, and gives how many bytes the
-/// prices took.
-fn written(prices: &[(u32, i64)]) -> usize {
-    let (mut card, _) = blank_sections(1);
-    card.row_off = vec![0, 0];
-    card.image_off = vec![0, 0];
-    let (_, mut stock) = empty_sections();
-    (stock.stock_shop, stock.stock_price_cents) = prices.iter().copied().unzip();
-    stock.priced_lines = (0..prices.len() as u32).collect();
-    stock.stock_text = (prices.iter())
-        .map(|&(shop, cents)| crate::query::rows::line_text(shop, cents))
-        .collect();
-    let mut out = Vec::new();
-    let row = Row {
-        printing: 0,
-        prices_end: prices.len() as u32,
-    };
-    let ranks = stock.priced_lines.clone();
-    let (c, s) = (card.view(), stock.view());
-    write(&mut out, &c, &s, &[0], &[row], &ranks, b"");
-    let right: String = (prices.iter())
-        .map(|&(shop, cents)| match u64::try_from(cents) {
-            Ok(cents) => format!(",{shop},\"{}.{:02}\"", cents / 100, cents % 100),
-            Err(_) => format!(",{shop},null"),
-        })
-        .collect();
-    assert_eq!(String::from_utf8(out).unwrap(), format!("0{right}]"));
-    right.len()
-}
-
-/// A price's text only grows with the digits of its shop and price, so the last number of
-/// each length shows the most it takes. `write` makes room for 40 bytes, and stops if a row
-/// doesn't fit, so rows of the longest prices show that the room is enough.
-#[test]
-fn a_price_never_takes_more_room_than_a_row_makes_for_it() {
-    let shops = (0..10).map(|n| 10u32.pow(n) - 1).chain([u32::MAX]);
-    let mut most = 0;
-    for shop in shops {
-        for cents in (0..=18).map(|n| 10i64.pow(n) - 1).chain([i64::MAX, -1]) {
-            most = most.max(written(&[(shop, cents)]));
-        }
-    }
-    assert_eq!(most, 34);
-    for count in [0, 2, 40, 500] {
-        assert_eq!(written(&vec![(u32::MAX, i64::MAX); count]), 34 * count);
     }
 }
 
@@ -223,14 +171,7 @@ fn listings_up_to_a_price_are_the_cheapest_ones() {
             *cents = -1;
         }
         let (card, mut stock) = blank_sections(1);
-        stock.shop_id = vec![1];
-        stock.fill_empty(
-            |name| name.starts_with("shop.") && !name.contains(".bytes"),
-            1,
-        );
-        stock.shop_slug_off = vec![0, 0];
-        stock.shop_name_off = vec![0, 0];
-        stock.stock_langs_off = vec![0, 0];
+        blank_shops(&mut stock, 1);
         stock.stock_printing = vec![0; lines];
         stock.stock_shop = vec![0; lines];
         stock.stock_finish = vec![0; lines];

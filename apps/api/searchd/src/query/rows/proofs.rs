@@ -3,7 +3,7 @@
 //!
 //! It runs the real `add` and `Room` through the steps of `write` for a row of two prices,
 //! each short or long. A long price's text takes up to 34 bytes, which
-//! `laws/prices.rs` measures. `Room` checks every write against the room `add` made, so a
+//! `stock/exhaustive.rs` measures. `Room` checks every write against the room `add` made, so a
 //! row that didn't fit would stop here, and `add` claims no byte that wasn't written.
 
 use super::*;

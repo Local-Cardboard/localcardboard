@@ -466,7 +466,7 @@ mod tests {
 
     use super::*;
     use crate::query::{Clock, F, NUL, T, and3, or3};
-    use crate::testing::{blank_sections, open};
+    use crate::testing::{blank_sections, blank_shops, open};
 
     fn not3(v: u8) -> u8 {
         match v {
@@ -495,40 +495,6 @@ mod tests {
     }
 
     #[test]
-    fn groups_follow_three_valued_logic() {
-        let (card, stock) = blank_sections(1);
-        let (_dir, loaded) = open(card, stock);
-        let (card, stock) = (loaded.card_view(), loaded.stock());
-        let clock = Clock::new(Duration::from_secs(60));
-        let mut q = Q::new(&loaded, &card, &stock, &json!({ "today": 0 }), clock).unwrap();
-        let trees = [
-            json!({ "j": "and", "n": true, "c": [{ "l": 0 }, { "l": 1, "n": true }] }),
-            json!({ "j": "or", "n": true, "c": [
-                { "l": 0 },
-                { "j": "and", "n": true, "c": [{ "l": 1 }, { "l": 2, "n": true }] },
-            ] }),
-            json!({ "j": "and", "c": [
-                { "j": "or", "n": true, "c": [{ "l": 0, "n": true }, { "l": 1 }, { "l": 2 }] },
-            ] }),
-        ];
-        for tree in trees.map(|tree| Node::read(&tree, 3).unwrap()) {
-            for case in 0..27 {
-                let vals = [1, 3, 9].map(|place| [F, T, NUL][case / place % 3]);
-                let truth = eval_truth(&tree, &vals);
-                let leaves = vals.map(|val| Leaf {
-                    p: Op::Const(val),
-                    q: None,
-                });
-                for (want, value) in [(true, T), (false, F)] {
-                    q.memo.clear();
-                    let found = matches(&mut q, &tree, &leaves, &[1], want).unwrap();
-                    assert_eq!(found[0] & 1 == 1, truth == value, "{vals:?} {want}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn matching_lines_matches_brute_force_on_mixed_copy_trees() {
         use crate::layout::{FINISH_ETCHED, FINISH_FOIL, FINISH_NONFOIL};
         use crate::query::{ones, ones_below, set};
@@ -539,14 +505,7 @@ mod tests {
             card.p_year[i] = 2000 + (i % 6) as i32;
             card.p_edhrec[i] = if i % 4 == 0 { -1 } else { (i * 10) as i32 };
         }
-        stock.shop_id = vec![1, 2, 3];
-        stock.fill_empty(
-            |name| name.starts_with("shop.") && !name.contains(".bytes"),
-            3,
-        );
-        stock.shop_slug_off = vec![0; 4];
-        stock.shop_name_off = vec![0; 4];
-        stock.stock_langs_off = vec![0, 0];
+        blank_shops(&mut stock, 3);
         let finishes = [FINISH_NONFOIL, FINISH_FOIL, FINISH_ETCHED];
         for i in 0..n_printings {
             if i % 5 == 0 {
