@@ -7,11 +7,8 @@ part=${1:-all}
 [[ $part =~ ^(all|recovery|records|skips|holds)$ ]] || { echo "Unknown part $part"; exit 2; }
 runs() { [[ $part == all || $part == "$1" ]]; }
 here=$(cd "$(dirname "$0")" && pwd -P)
-sandbox=$(mktemp -d)
-trap 'rm -rf -- "$sandbox"' EXIT
-export HOME="$sandbox" PATH="$sandbox/bin:$PATH" GIT_CONFIG_NOSYSTEM=1
-export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL="$sandbox/.gitconfig"
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+# shellcheck source=deploy/dev/test-sandbox.sh
+. "$here/test-sandbox.sh"
 export root="$HOME/.local/share/localcardboard/dev"
 mkdir -p "$root" "$HOME/bin" "$HOME/api/docs/api" "$HOME"/api/apps/api/{src/tools,drizzle}
 # The user can put the large builds on another disk.
@@ -20,11 +17,6 @@ ln -sT "$HOME/dev-storage" "$root"
 cp "$here"/{sync,tell}.sh "$HOME/bin/"
 # Keep the deployment matrix independent of the updater file set.
 ln -s /usr/bin/true "$root/guard.sh"
-cd "$HOME"
-git config --global user.email dev@example.invalid
-git config --global user.name Test
-# A commit starts maintenance in the background. Its lock can vanish while cp reads the repository.
-git config --global maintenance.auto false
 git init -qb main api
 git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard.git
 commit() { git -C api add . && git -C api commit -qm "$1"; }

@@ -6,20 +6,15 @@ part=${1:-all}
 [[ $part =~ ^(all|updates|sources|startups)$ ]] || { echo "Unknown part $part"; exit 2; }
 runs() { [[ $part == all || $part == "$1" ]]; }
 here=$(cd "$(dirname "$0")" && pwd -P)
-sandbox=$(mktemp -d)
-trap 'rm -rf -- "$sandbox"' EXIT
-export HOME="$sandbox" PATH="$sandbox/bin:$PATH" XDG_RUNTIME_DIR="$sandbox/run"
-export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_GLOBAL="$sandbox/.gitconfig" GIT_CONFIG_NOSYSTEM=1
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE DBUS_SESSION_BUS_ADDRESS
-cd "$HOME"
+# shellcheck source=deploy/dev/test-sandbox.sh
+. "$here/test-sandbox.sh"
+export XDG_RUNTIME_DIR="$sandbox/run"
+unset DBUS_SESSION_BUS_ADDRESS
 export root="$HOME/.local/share/localcardboard/dev"
 conf="$HOME/.config/systemd/user"
 mkdir -p bin run api/deploy/dev "$root/bin" "$root/current" "$conf"
 echo keep >"$root/failed"
 echo keep >"$conf/lcb-dev-sync.env"
-git config --global user.email dev@example.invalid
-git config --global user.name Test
-git config --global maintenance.auto false
 git config --global "url.file://$HOME/api.insteadOf" https://github.com/Local-Cardboard/localcardboard.git
 git init -qb main api
 cp "$here"/{upgrade.sh,guard.sh,sync.sh,tell.sh,check.sh,check.mjs,lcb-dev-*} api/deploy/dev/
