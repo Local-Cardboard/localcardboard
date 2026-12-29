@@ -7,9 +7,25 @@ import { availableParallelism, homedir, totalmem } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_CONFIG, PROJECT } from "./paths.ts";
 
-const CPUS = 4;
+const GIB = 1024 ** 3;
+const AGENT_CPUS = 4;
+const AGENT_MEMORY_GIB = 5;
+const SLICE_MEMORY_SHARE = 2 / 3;
 const READ = "read-file,read-dir,execute";
 const WRITE = `${READ},write-file,truncate,refer,remove-dir,remove-file,make-dir,make-reg,make-sym,make-sock,make-fifo`;
+
+// Sizes default eval concurrency to fit both the shared systemd slice memory cap (2/3 of RAM,
+// 5 GiB per agent) and the per-agent CPU slice (4 CPUs via taskset), avoiding oversubscription
+// and cgroup OOM kills on machines with 16–32 GB RAM.
+export function defaultEvalConcurrency(
+  cpus = availableParallelism(),
+  totalMemoryBytes = totalmem(),
+): number {
+  const byCpu = Math.floor(cpus / AGENT_CPUS);
+  const sliceMemoryBytes = Math.round(totalMemoryBytes * SLICE_MEMORY_SHARE);
+  const byMemory = Math.floor(sliceMemoryBytes / (AGENT_MEMORY_GIB * GIB));
+  return Math.max(1, Math.min(byCpu, byMemory));
+}
 
 // Classic BPF for x86-64: socket(AF_UNIX, ...) fails with EACCES, everything else runs.
 const NO_UNIX_SOCKETS = [
@@ -41,7 +57,7 @@ const SLICE = "localcardboardevals.slice";
 function memoryLimit(dir: string) {
   const runtime = `/run/user/${process.getuid?.()}`;
   if (!existsSync(`${runtime}/systemd/private`)) return [];
-  const all = `MemoryMax=${Math.round((totalmem() * 2) / 3)}`;
+  const all = `MemoryMax=${Math.round(totalmem() * SLICE_MEMORY_SHARE)}`;
   execFileSync(
     "systemctl",
     ["--user", "set-property", "--runtime", SLICE, all, "MemorySwapMax=0"],
@@ -53,7 +69,14 @@ function memoryLimit(dir: string) {
     ...["env", `XDG_RUNTIME_DIR=${runtime}`, "systemd-run", "--user", "--scope", "-q", "--collect"],
     // Without this, systemd fills in $NAME and ${NAME} in the scripts we run.
     ...["--expand-environment=no", `--slice=${SLICE}`],
-    ...["-p", "MemoryMax=5G", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue"],
+    ...[
+      "-p",
+      `MemoryMax=${AGENT_MEMORY_GIB}G`,
+      "-p",
+      "MemorySwapMax=0",
+      "-p",
+      "OOMPolicy=continue",
+    ],
     ...["env", `XDG_RUNTIME_DIR=${join(dir, "run")}`],
   ];
 }
@@ -81,10 +104,10 @@ export function confined(dir: string, gitDir: string, command: string[]) {
     ...[dir, "/tmp", "/dev", CLAUDE_CONFIG].map((path) => `path-beneath:${WRITE}:${path}`),
   ].flatMap((rule) => ["--landlock-rule", rule]);
   // Test runners and compilers size themselves by the CPUs they may use.
-  const first = Math.floor(Math.random() * Math.max(1, availableParallelism() - CPUS + 1));
+  const first = Math.floor(Math.random() * Math.max(1, availableParallelism() - AGENT_CPUS + 1));
   return [
     ...memoryLimit(dir),
-    ...["taskset", "-c", `${first}-${Math.min(first + CPUS, availableParallelism()) - 1}`],
+    ...["taskset", "-c", `${first}-${Math.min(first + AGENT_CPUS, availableParallelism()) - 1}`],
     "setpriv",
     "--no-new-privs",
     "--landlock-access",
