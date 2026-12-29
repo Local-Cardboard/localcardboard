@@ -40,11 +40,15 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 # Keep line tables for clear backtraces while stripping full DWARF from dependencies,
 # cutting debug target size, cold compile CPU, and peak RAM without affecting release builds.
+# Light optimization (opt-level = 1 for the crate, 2 for dependencies) keeps debug assertions
+# and fast incremental rebuilds while cutting regex/proptest unit test wall time by ~10x.
 [profile.dev]
 debug = "line-tables-only"
+opt-level = 1
 
 [profile.dev.package."*"]
 debug = 0
+opt-level = 2
 
 [profile.release]
 codegen-units = 1

@@ -1002,34 +1002,38 @@ fn ascii_twin_runs_out_of_steps_where_the_engine_does() {
         r"(?in)(?=(?:\S|\S|\s)+\Y!)\S",
         r"(?in)[[:<:]](?:\w|\w)+[[:>:]](\s)\1",
     ];
-    for pattern in patterns {
-        let t = translate(pattern, false).unwrap();
-        let twin = t
-            .ascii_twin()
-            .unwrap_or_else(|| panic!("no twin for {pattern}"));
-        let engine = Engine::compile(&t).unwrap();
-        let quicker = Engine::compile(&twin).unwrap();
-        let (mut answered, mut stopped) = (0, 0);
-        for count in 1..48 {
-            for (part, end) in [("a", ""), ("ab ", ""), ("marauder ", "!"), ("a", " !")] {
-                let text = part.repeat(count) + end;
-                let answer = engine.is_match(text.as_bytes());
-                match answer {
-                    Ok(_) => answered += 1,
-                    Err(TooSlow) => stopped += 1,
+    std::thread::scope(|scope| {
+        for pattern in patterns {
+            scope.spawn(move || {
+                let t = translate(pattern, false).unwrap();
+                let twin = t
+                    .ascii_twin()
+                    .unwrap_or_else(|| panic!("no twin for {pattern}"));
+                let engine = Engine::compile(&t).unwrap();
+                let quicker = Engine::compile(&twin).unwrap();
+                let (mut answered, mut stopped) = (0, 0);
+                for count in 1..48 {
+                    for (part, end) in [("a", ""), ("ab ", ""), ("marauder ", "!"), ("a", " !")] {
+                        let text = part.repeat(count) + end;
+                        let answer = engine.is_match(text.as_bytes());
+                        match answer {
+                            Ok(_) => answered += 1,
+                            Err(TooSlow) => stopped += 1,
+                        }
+                        assert_eq!(
+                            answer,
+                            quicker.is_match(text.as_bytes()),
+                            "{pattern:?} on {text:?}"
+                        );
+                    }
                 }
-                assert_eq!(
-                    answer,
-                    quicker.is_match(text.as_bytes()),
-                    "{pattern:?} on {text:?}"
+                assert!(
+                    answered > 0 && stopped > 0,
+                    "{pattern}: {answered} {stopped}"
                 );
-            }
+            });
         }
-        assert!(
-            answered > 0 && stopped > 0,
-            "{pattern}: {answered} {stopped}"
-        );
-    }
+    });
 }
 
 #[test]

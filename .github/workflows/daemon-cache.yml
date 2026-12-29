@@ -48,7 +48,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: daemon-cache-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: daemon-cache-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: |
             daemon-cache-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
             cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-

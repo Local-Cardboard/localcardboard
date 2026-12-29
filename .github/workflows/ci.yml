@@ -532,7 +532,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       # A failure here fails the CI job, so it blocks the merge. So does a failed download of the
@@ -614,7 +614,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       # The Cargo cache can bring back an lcb-search built from an older tree, and Test's

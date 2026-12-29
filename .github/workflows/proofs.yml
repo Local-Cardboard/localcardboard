@@ -82,7 +82,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: proofs-api-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       - name: Build the search daemon
@@ -150,7 +150,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: proofs-searchd-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: proofs-searchd-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: proofs-searchd-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-
 
       - name: Prove
@@ -253,7 +253,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             apps/api/searchd/target
-          key: proofs-kani-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock') }}
+          key: proofs-kani-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-${{ hashFiles('apps/api/searchd/Cargo.lock', 'apps/api/searchd/Cargo.toml') }}
           restore-keys: proofs-kani-cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ env.KANI_VERSION }}-
 
       # Setup would download the bundle itself, but checks no checksum.
