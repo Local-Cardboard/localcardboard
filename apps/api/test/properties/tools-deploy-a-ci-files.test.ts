@@ -143,6 +143,7 @@ describe("the documents CI skips", { timeout: 60_000 }, () => {
       expect.arrayContaining([
         "AGENTS.md",
         "CLAUDE.md",
+        "GLOSSARY.md",
         "docs/architecture.md",
         "README.md",
         "SECURITY.md",

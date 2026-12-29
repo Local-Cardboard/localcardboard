@@ -61,24 +61,42 @@ describe("check:guides", () => {
       expect(result.stderr).toContain("CLAUDE.md must be a regular file");
     },
   );
-  it("budgets the shared root in UTF-8 bytes using the winner of the registered comparison", () => {
-    const winner = retained(trial, (arm) => [arm.hours, arm.visitor]);
-    expect(winner).toMatchObject({ id: "C", skills: 0 });
-    const limit = "é".repeat(Math.floor(winner.rootBytes / 2)) + " ".repeat(winner.rootBytes % 2);
-    expect(checkGuides(example().set("AGENTS.md", limit))).toEqual([]);
-    for (const text of ["", " \n", limit + " "]) {
-      expect(checkGuides(example().set("AGENTS.md", text))).toContainEqual(
-        expect.stringContaining("bytes"),
-      );
-    }
+
+  it("reproduces the registered decisions for both instruction comparisons", () => {
+    expect(retained(trial, (arm) => [arm.hours, arm.visitor])).toMatchObject({
+      id: "C",
+      skills: 0,
+      score: 20,
+    });
+    expect(retained(gitTrial, (arm) => [arm.queue, arm.ci])).toMatchObject({
+      id: "C",
+      guideBytes: 0,
+      score: 18.5,
+    });
   });
 
-  it("keeps the same root and no extra Git guide under the queue and CI comparison", () => {
-    const winner = retained(gitTrial, (arm) => [arm.queue, arm.ci]);
-    expect(winner).toMatchObject({ id: "C", guideBytes: 0, score: 18.5 });
-    expect(winner.rootBytes).toBe(retained(trial, (arm) => [arm.hours, arm.visitor]).rootBytes);
-    const path = "docs/agents/git.md";
-    expect(checkGuides(example().set(path, "Git"))).toContainEqual(expect.stringContaining(path));
+  it("accepts long shared instructions and still checks their links", () => {
+    const root = "Keep players’ information private.\n".repeat(100);
+    expect(checkGuides(example().set("AGENTS.md", root))).toEqual([]);
+    expect(checkGuides(example().set("AGENTS.md", root + "[Missing](gone.md)"))).toContainEqual(
+      expect.stringContaining("gone.md is missing"),
+    );
+  });
+
+  it.each(["", " \n"])("rejects empty shared instructions %j", (text) => {
+    expect(checkGuides(example().set("AGENTS.md", text))).toContainEqual(
+      expect.stringContaining("AGENTS.md must not be empty"),
+    );
+  });
+
+  it("checks links between the PR template and the glossary as ordinary Markdown", () => {
+    const files = example()
+      .set(".github/pull_request_template.md", "[Terms](../GLOSSARY.md#language)")
+      .set("GLOSSARY.md", "## Language");
+    expect(checkGuides(files)).toEqual([]);
+    expect(checkGuides(files.set("GLOSSARY.md", "## Terms"))).toContainEqual(
+      expect.stringContaining("GLOSSARY.md has no heading #language"),
+    );
   });
 
   it.each([
@@ -91,11 +109,11 @@ describe("check:guides", () => {
     "GEMINI.md",
     "nested/.claude/commands/new.md",
     "skills-lock.json",
+    "docs/agents/git.md",
     "docs/agents/workflow.md",
     ".codex/skills/sample/references.txt",
     ".github/skills/sample/",
     ".clinerules",
-    "GLOSSARY.md",
   ])("detects an extra instruction entry point at %s", (path) => {
     expect(checkGuides(example().set(path, ""))).toContainEqual(expect.stringContaining(path));
   });

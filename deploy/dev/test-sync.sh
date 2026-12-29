@@ -687,7 +687,7 @@ if runs skips; then
 active=$(realpath -e "$root/current")
 served=$(git -C "$active" rev-parse HEAD)
 count=$(wc -l <builds)
-for file in README.md SECURITY.md AGENTS.md CLAUDE.md docs/architecture.md docs/research/Notes_1.md; do
+for file in README.md SECURITY.md AGENTS.md CLAUDE.md GLOSSARY.md docs/architecture.md docs/research/Notes_1.md; do
   mkdir -p "api/$(dirname "$file")"
   echo prose >"api/$file"
 done

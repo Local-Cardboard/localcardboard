@@ -111,7 +111,7 @@ backend_inputs() {
   git -C "$1" ls-tree -rz --full-tree "$2^{commit}" |
     LC_ALL=C grep -zEv \
       -e "$file"'apps/web/(app|components|test|public)/.+\.(tsx?|jsx?|css|svg|png|jpe?g|webp|ico|woff2?)$' \
-      -e "$file"'(README|SECURITY|AGENTS|CLAUDE|docs/architecture)\.md$' \
+      -e "$file"'(README|SECURITY|AGENTS|CLAUDE|GLOSSARY|docs/architecture)\.md$' \
       -e "$file"'docs/research/[a-zA-Z0-9_-]+\.md$' |
     git hash-object --stdin || stop "cannot compare backend inputs at $2"
 }

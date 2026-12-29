@@ -16,6 +16,7 @@ const AREAS: { needs: string[]; paths: string[] }[] = [
       "README.md",
       "AGENTS.md",
       "CLAUDE.md",
+      "GLOSSARY.md",
       "docs/architecture.md",
       "SECURITY.md",
       "docs/research/note.md",

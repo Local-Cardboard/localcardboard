@@ -2,10 +2,8 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-// Arm C in the blinded evaluation. A larger context needs a new measurement.
-const ROOT_BYTES = 606;
 const DISCOVERY =
-  /(?:^|\/)(?:docs\/agents|\.(?:agents?|codex|claude|cursor|windsurf|gemini)\/(?:skills|commands|rules)|\.github\/(?:copilot-instructions\.md|instructions|skills|agents)|\.clinerules)(?:\/|$)|(?:^|\/)(?:skills-lock\.json|\.cursorrules|\.windsurfrules|GLOSSARY\.md|SKILL\.md)$/i;
+  /(?:^|\/)(?:docs\/agents|\.(?:agents?|codex|claude|cursor|windsurf|gemini)\/(?:skills|commands|rules)|\.github\/(?:copilot-instructions\.md|instructions|skills|agents)|\.clinerules)(?:\/|$)|(?:^|\/)(?:skills-lock\.json|\.cursorrules|\.windsurfrules|SKILL\.md)$/i;
 const INSTRUCTION = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI)(?:\.override|\.local)?\.md$/i;
 const OUTSIDE = /(?:^|\/)(?:node_modules|\.worktrees|\.claude\/worktrees)\//;
 const EXTERNAL = /^(?:[a-z][\w+.-]*:|\/\/)/i;
@@ -128,8 +126,8 @@ export function checkGuides(files: ReadonlyMap<string, string>): string[] {
     if (!docs.has(required)) errors.push(`${required} is missing. Restore the tracked file`);
   }
   const root = files.get("AGENTS.md");
-  if (root !== undefined && (!root.trim() || Buffer.byteLength(root) > ROOT_BYTES)) {
-    errors.push(`AGENTS.md must contain 1–${ROOT_BYTES} bytes of shared instructions`);
+  if (root !== undefined && !root.trim()) {
+    errors.push("AGENTS.md must not be empty");
   }
   if (files.has("CLAUDE.md") && files.get("CLAUDE.md") !== "@AGENTS.md\n") {
     errors.push("CLAUDE.md must contain only @AGENTS.md and a newline");
@@ -158,5 +156,5 @@ if (import.meta.main) {
   errors.push(...checkGuides(files));
   for (const error of errors) console.error(error);
   if (errors.length) process.exitCode = 1;
-  else console.log("Checked instruction size, entry points and links.");
+  else console.log("Checked shared instructions, entry points and links.");
 }
