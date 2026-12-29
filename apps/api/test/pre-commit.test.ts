@@ -120,6 +120,7 @@ beforeEach(() => {
   checkout = sharedCheckout;
   called = sharedCalled;
   rmSync(sharedCalled, { force: true });
+  execFileSync("git", ["reset", "-q"], { cwd: sharedCheckout, env: gitFixtureEnv() });
   for (const entry of readdirSync(sharedCheckout)) {
     if (entry !== ".git") rmSync(join(sharedCheckout, entry), { recursive: true, force: true });
   }
@@ -159,17 +160,24 @@ describe("hooks installed by another worktree", () => {
       expect(push.stdout).toBe('["upstream","remote with spaces"]\nrefs from git\n');
 
       write("apps/web/package.json", "{}");
+      write(`${api}/src/staged.ts`, "export const ok = true;\n");
+      write("apps/web/src/staged.tsx", "export const page = 1;\n");
+      execFileSync("git", ["add", `${api}/src/staged.ts`, "apps/web/src/staged.tsx"], {
+        cwd: checkout,
+        env: gitFixtureEnv(),
+      });
       const guides = api === "." ? "src/tools/check-guides.ts" : "tools/check-guides.ts";
       write(guides, 'console.log("guides checked"); process.exit(1);');
       const commit = runHook();
       expect(commit.status, commit.stderr).toBe(0);
       expect(commit.stdout).toBe("guides checked\n");
       expect(commit.stderr).toContain("Guide check failed");
-      expect(readFileSync(called, "utf8").trim().split(/ *\n/)).toEqual([
+      const invoked = readFileSync(called, "utf8").trim().split(/ *\n/);
+      expect(invoked.slice(0, 2).sort()).toEqual([
         `.bin/next typegen ${api}`,
         ".bin/next typegen apps/web",
-        ".bin/lint-staged",
       ]);
+      expect(invoked.slice(2)).toEqual([".bin/lint-staged"]);
     },
   );
 
